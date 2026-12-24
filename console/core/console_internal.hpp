@@ -218,6 +218,8 @@ void device_charge(int64_t units);
 void device_label(uint8_t* idx, uint8_t* lvl, const char* text, int x, int y);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
+// Appends one line to the cart's log (for the host's own messages, as vox natives do for misuse).
+void device_log_text(const std::string& s);
 
 // Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes): the CONSOLE palette. It never changes;
 // the colours on screen are Device::pal_rgba, which start as this and which a cart may replace (palette()).

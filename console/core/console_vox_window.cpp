@@ -1,0 +1,346 @@
+// console_vox_window.cpp - the endless block world: a window of 256 x 256 columns that follows the camera (docs/guide/40-console/00-ember-pocket.md,
+// "Endless worlds"). The cells are laid out as in any 256 x 64 x 256 world, and the column of the world place (x, z) is the physical column
+// (x & 255, z & 255), so nothing is ever moved when the player walks: a piece of 16 x 16 columns that leaves is cleared, the piece that comes
+// takes its slot. The window holds 16 x 16 pieces; the wanted ones are the piece of the camera and 8 each way west and north, 7 east and south.
+//
+// Every tick (land_pump): the pieces that are no longer wanted are forgotten (the player's changes to them are kept, the light they gave to their
+// neighbours is taken out), then the nearest missing wanted piece is made until the tick's budget is spent. A piece is made by the land rule (the
+// author's Ember function, run by the host), written raw and clipped to the piece, so the order the pieces come in can never matter; then the
+// player's kept changes are put back, the heights are made, and the light is made, both ways over the borders (console_vox_light.cpp). All whole
+// numbers: the same window on every platform.
+#include "console_vox_internal.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace ember::console::vox {
+
+uint8_t g_win_nbr[256];
+static uint64_t g_order_rng = 0;   // the shuffled order of the control
+int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten
+
+namespace {
+
+constexpr int64_t kMaxEdits = 262144;   // the changes kept for pieces that are not in the window, at most (about 2 MB)
+constexpr int kLocalBits = 14;          // 16 x 16 columns of 64 cells
+
+struct Win {
+    bool res[256] = {};
+    int64_t rcx[256] = {}, rcz[256] = {};
+    uint32_t stamp[256] = {};
+    std::vector<uint8_t> touched[256];                                    // a bit for each cell of the piece that the cart wrote while the piece was here
+    std::unordered_map<uint64_t, std::vector<std::pair<uint16_t, uint8_t>>> store;   // the changes of the pieces that are not here: local cell, block (0 air)
+    int64_t nstore = 0;
+    bool full = false;                                                    // the store has been full (the changes beyond it are lost)
+    bool active = false;                                                  // a land rule runs
+    int64_t lcx = 0, lcz = 0;
+    int lslot = 0;
+    int64_t stray = 0;                                                    // cells the rule tried to write outside its piece
+};
+Win W;
+
+inline uint64_t key_of(int64_t cx, int64_t cz) { return (uint64_t(cx) & 0xFFFFFFFFull) << 32 | (uint64_t(cz) & 0xFFFFFFFFull); }
+inline int slot_of_piece(int64_t cx, int64_t cz) { return int(((cx & 15) << 4) | (cz & 15)); }
+inline int64_t cell_at_phys(int px, int y, int pz) { return (int64_t(px) * 256 + pz) * 64 + y; }
+
+void update_nbr(int s) {
+    const int sx = s >> 4, sz = s & 15;
+    static const int dx[4] = {1, -1, 0, 0}, dz[4] = {0, 0, 1, -1};
+    uint8_t m = 0;
+    if (W.res[s])
+        for (int d = 0; d < 4; ++d) {
+            const int n = (((sx + dx[d]) & 15) << 4) | ((sz + dz[d]) & 15);
+            if (W.res[n] && W.rcx[n] == W.rcx[s] + dx[d] && W.rcz[n] == W.rcz[s] + dz[d]) m |= uint8_t(1 << d);
+        }
+    g_win_nbr[s] = m;
+}
+// the residency of a slot changed: its flags and the flags of the four slots round it
+void update_around(int s) {
+    const int sx = s >> 4, sz = s & 15;
+    update_nbr(s);
+    update_nbr((((sx + 1) & 15) << 4) | sz);
+    update_nbr((((sx + 15) & 15) << 4) | sz);
+    update_nbr((sx << 4) | ((sz + 1) & 15));
+    update_nbr((sx << 4) | ((sz + 15) & 15));
+}
+
+// the 16 stripes of 1,024 bytes of a piece: what a GPU host sends as one rectangle (1,024 x 16 when the cells are read as rows of 16,384)
+void touch_piece(int s) {
+    const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
+    for (int i = 0; i < 16; ++i) touch_range(cell_at_phys(px0 + i, 0, pz0), 1024);
+    W.stamp[s] = g_stamp;
+}
+
+void clear_cells(int s) {
+    State& S = mut();
+    const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
+    for (int i = 0; i < 16; ++i) {
+        const int64_t at = cell_at_phys(px0 + i, 0, pz0);
+        std::memset(S.cells + at, 0x87, 1024);
+        std::memset(S.xl + at, 0, 1024);
+        for (int k = 0; k < 16; ++k) {
+            S.top[int64_t(px0 + i) * 256 + pz0 + k] = 0;
+            S.cover[int64_t(px0 + i) * 256 + pz0 + k] = 0;
+        }
+    }
+}
+
+void evict(int s) {
+    State& S = mut();
+    if (!W.res[s]) return;
+    // the player's changes: what is in the touched cells now is kept for the day the piece comes back
+    std::vector<uint8_t>& tb = W.touched[s];
+    const uint64_t key = key_of(W.rcx[s], W.rcz[s]);
+    if (g_vox_knob[4]) { std::vector<uint8_t>().swap(W.touched[s]); }
+    auto it = W.store.find(key);
+    if (it != W.store.end()) { W.nstore -= int64_t(it->second.size()); W.store.erase(it); }
+    if (!tb.empty()) {
+        std::vector<std::pair<uint16_t, uint8_t>> v;
+        const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
+        for (int local = 0; local < (1 << kLocalBits); ++local) {
+            if (!(tb[size_t(local >> 3)] & (1 << (local & 7)))) continue;
+            const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
+            const int c = S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)];
+            v.emplace_back(uint16_t(local), uint8_t(is_air(c) ? 0 : c));
+        }
+        if (W.nstore + int64_t(v.size()) > kMaxEdits) {
+            W.full = true;   // beyond the cap the changes are lost; the piece comes back as the land rule makes it
+        } else if (!v.empty()) {
+            W.nstore += int64_t(v.size());
+            W.store[key] = std::move(v);
+        }
+        tb.clear();
+        tb.shrink_to_fit();
+    }
+    LightSeeds* seeds = light_piece_seeds(s);
+    W.res[s] = false;
+    update_around(s);
+    clear_cells(s);
+    int64_t u = 0;
+    light_piece_remove(seeds, &u);
+    light_piece_drop(seeds);
+    touch_piece(s);
+}
+
+// The piece (cx, cz) whose cells the land rule has written (the rest of the slot is empty air): the changes come back, the heights, the light.
+int64_t finish(int s, int64_t cx, int64_t cz) {
+    State& S = mut();
+    const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
+    int64_t units = 1500;   // 256 columns
+    auto it = W.store.find(key_of(cx, cz));
+    if (it != W.store.end()) {
+        std::vector<uint8_t>& tb = W.touched[s];
+        tb.assign(size_t(1) << (kLocalBits - 3), 0);
+        for (const auto& e : it->second) {
+            const int local = e.first, lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
+            S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)] = e.second == 0 ? uint8_t(0x80) : e.second;
+            tb[size_t(local >> 3)] |= uint8_t(1 << (local & 7));
+        }
+        units += int64_t(it->second.size()) >> 2;
+        W.nstore -= int64_t(it->second.size());
+        W.store.erase(it);
+    }
+    W.res[s] = true;
+    W.rcx[s] = cx;
+    W.rcz[s] = cz;
+    update_around(s);
+    int64_t scanned = 0;
+    for (int i = 0; i < 16; ++i)
+        for (int k = 0; k < 16; ++k) {
+            const int64_t col = int64_t(px0 + i) * 256 + pz0 + k;
+            S.top[col] = uint8_t(rescan_col(col, S.sy - 1, &scanned));
+        }
+    units += scanned >> 3;
+    int64_t lu = 0;
+    light_piece_add(s, &lu);
+    units += lu;
+    touch_piece(s);
+    return units;
+}
+
+int64_t piece_of_cam(int64_t v) { return fl_shr(v, 12); }   // 1/256 block -> piece
+
+}  // namespace
+
+// ------------------------------------------------------------------ the window's geometry
+bool win_locate(int64_t x, int64_t z, int* px, int* pz) {
+    const int64_t cx = fl_shr(x, 4), cz = fl_shr(z, 4);
+    const int s = slot_of_piece(cx, cz);
+    if (!W.res[s] || W.rcx[s] != cx || W.rcz[s] != cz) return false;
+    *px = int(x & 255);
+    *pz = int(z & 255);
+    return true;
+}
+bool win_resident_slot(int slot) { return slot >= 0 && slot < 256 && W.res[slot]; }
+bool win_piece_at(int slot, int64_t* cx, int64_t* cz) {
+    if (slot < 0 || slot > 255 || !W.res[slot]) return false;
+    *cx = W.rcx[slot];
+    *cz = W.rcz[slot];
+    return true;
+}
+void test_knob(int which, int value) {
+    if (which >= 0 && which < 8) g_vox_knob[which] = value;
+    if (which == 3) g_order_rng = 0;
+}
+int win_pieces() {
+    int n = 0;
+    for (int s = 0; s < 256; ++s) n += W.res[s] ? 1 : 0;
+    return n;
+}
+uint32_t win_piece_stamp(int slot) { return slot >= 0 && slot < 256 ? W.stamp[slot] : 0; }
+int64_t win_edit_count() { return W.nstore; }
+
+void win_free() {
+    W = Win();
+    std::memset(g_win_nbr, 0, sizeof g_win_nbr);
+}
+
+void win_note(int px, int y, int pz) {
+    if (W.active) return;   // the land rule's own writes are the piece, not a change
+    const int s = win_slot(px, pz);
+    if (!W.res[s]) return;
+    std::vector<uint8_t>& tb = W.touched[s];
+    if (tb.empty()) tb.assign(size_t(1) << (kLocalBits - 3), 0);
+    const int local = (((px & 15) * 16 + (pz & 15)) << 6) | y;
+    tb[size_t(local >> 3)] |= uint8_t(1 << (local & 7));
+}
+
+// ------------------------------------------------------------------ a land rule is running
+bool land_mode() { return W.active; }
+bool land_active(int64_t* x0, int64_t* z0) {
+    if (!W.active) return false;
+    *x0 = W.lcx * 16;
+    *z0 = W.lcz * 16;
+    return true;
+}
+int64_t land_get(int64_t x, int64_t y, int64_t z) {
+    if (fl_shr(x, 4) != W.lcx || fl_shr(z, 4) != W.lcz || y < 0) return -1;
+    if (y >= mut().sy) return 0;
+    const int v = mut().cells[cell_at_phys(int(x & 255), int(y), int(z & 255))];
+    return is_air(v) ? 0 : v;
+}
+int64_t land_set(int64_t x, int64_t y, int64_t z, int64_t id, bool* bad) {
+    if (y < 0 || y >= mut().sy) {
+        *bad = true;
+        return -1;
+    }
+    if (fl_shr(x, 4) != W.lcx || fl_shr(z, 4) != W.lcz) {   // another piece: dropped, so the order can never matter
+        ++W.stray;
+        return -1;
+    }
+    uint8_t& c = mut().cells[cell_at_phys(int(x & 255), int(y), int(z & 255))];
+    const int old = is_air(c) ? 0 : c;
+    c = id == 0 ? uint8_t(0x80) : uint8_t(id);
+    return old;
+}
+int64_t land_fill(const int64_t lo[3], const int64_t hi[3], int id, int over, bool ball, int64_t bc[3], int64_t r, int64_t* units) {
+    State& S = mut();
+    const int64_t x0 = std::max(lo[0], W.lcx * 16), x1 = std::min(hi[0], W.lcx * 16 + 15);
+    const int64_t z0 = std::max(lo[2], W.lcz * 16), z1 = std::min(hi[2], W.lcz * 16 + 15);
+    const int64_t y0 = std::max<int64_t>(lo[1], 0), y1 = std::min<int64_t>(hi[1], S.sy - 1);
+    if (lo[0] < W.lcx * 16 || hi[0] > W.lcx * 16 + 15 || lo[2] < W.lcz * 16 || hi[2] > W.lcz * 16 + 15) ++W.stray;
+    *units = 1;
+    if (x0 > x1 || z0 > z1 || y0 > y1) return 0;
+    int64_t changed = 0, visited = 0;
+    for (int64_t x = x0; x <= x1; ++x)
+        for (int64_t z = z0; z <= z1; ++z) {
+            uint8_t* c = S.cells + cell_at_phys(int(x & 255), 0, int(z & 255));
+            for (int64_t y = y0; y <= y1; ++y) {
+                if (ball) {
+                    const int64_t dx = x - bc[0], dy = y - bc[1], dz = z - bc[2];
+                    if (16 * (dx * dx + dy * dy + dz * dz) > r * r) continue;
+                }
+                ++visited;
+                const int cur = c[y];
+                if (over >= 0 && (over == 0 ? !is_air(cur) : cur != over)) continue;
+                if (id == 0 ? is_air(cur) : cur == id) continue;
+                c[y] = id == 0 ? uint8_t(0x80) : uint8_t(id);
+                ++changed;
+            }
+        }
+    *units = 1 + (x1 - x0 + 1) * (z1 - z0 + 1) + (visited >> 4);
+    return changed;
+}
+int64_t land_strays() { return W.stray; }
+
+// ------------------------------------------------------------------ the tick's work
+namespace {
+bool wanted(int64_t cx, int64_t cz, int64_t pcx, int64_t pcz) { return cx >= pcx - 8 && cx <= pcx + 7 && cz >= pcz - 8 && cz <= pcz + 7; }
+
+int64_t gap(int64_t p, int64_t lo, int64_t hi) { return p < lo ? lo - p : (p > hi ? p - hi : 0); }   // from a block to a range of blocks
+}  // namespace
+
+int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
+    State& S = mut();
+    *made = 0;
+    if (!S.cells || !S.endless || W.active) return 0;
+    const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
+    for (int s = 0; s < 256; ++s)
+        if (W.res[s] && !wanted(W.rcx[s], W.rcz[s], pcx, pcz)) evict(s);
+    const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);   // the camera's block
+    int64_t spent = 0;
+    uint64_t& rng = g_order_rng;
+    if (g_vox_knob[3] >= 2 && rng == 0) rng = 0x9E3779B97F4A7C15ull * uint64_t(g_vox_knob[3]);
+    while (spent < budget) {
+        // the nearest missing wanted piece: by the largest gap on an axis, then the sum of squares, then the place (so the order is the same everywhere)
+        int64_t bc = 0, bcx = 0, bcz = 0, bd2 = 0;
+        int64_t nmiss = 0;
+        bool have = false;
+        for (int64_t cx = pcx - 8; cx <= pcx + 7; ++cx)
+            for (int64_t cz = pcz - 8; cz <= pcz + 7; ++cz) {
+                const int s = slot_of_piece(cx, cz);
+                if (W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz) continue;
+                const int64_t dx = gap(bx, cx * 16, cx * 16 + 15), dz = gap(bz, cz * 16, cz * 16 + 15);
+                int64_t d = std::max(dx, dz), d2 = dx * dx + dz * dz;
+                if (g_vox_knob[3] == 1) { d = -d; d2 = -d2; }   // the control: the farthest first
+                ++nmiss;
+                if (g_vox_knob[3] >= 2) {   // the control of the order: any piece (a coin for each, so the order is a shuffle)
+                    rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+                    if (!have || (rng >> 20) % uint64_t(nmiss) == 0) { have = true; bcx = cx; bcz = cz; }
+                    continue;
+                }
+                if (!have || d < bc || (d == bc && d2 < bd2)) { have = true; bc = d; bd2 = d2; bcx = cx; bcz = cz; }
+            }
+        if (nmiss == 0) break;
+        const int s = slot_of_piece(bcx, bcz);
+        if (W.res[s]) evict(s);   // not wanted any more, but the loop above leaves nothing in the way; kept for safety
+        int64_t lu = 0;
+        bool ok = true;
+        W.active = true;
+        W.lcx = bcx;
+        W.lcz = bcz;
+        W.lslot = s;
+        W.stray = 0;
+        if (rule) ok = rule(ctx, bcx * 16, bcz * 16, &lu);
+        W.active = false;
+        if (!ok) clear_cells(s);   // a rule that failed leaves an empty piece (the caller says so in the log)
+        spent += lu + finish(s, bcx, bcz);
+        ++*made;
+    }
+    return spent;
+}
+
+int64_t ready_radius(int64_t* units) {
+    State& S = mut();
+    *units = 1;
+    if (!S.cells || !S.endless) return 0;
+    if (!lit()) return 0;   // a relight is going on: nothing is complete
+    const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
+    const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
+    int64_t best = int64_t(1) << 20;
+    for (int64_t cx = pcx - 9; cx <= pcx + 8; ++cx)
+        for (int64_t cz = pcz - 9; cz <= pcz + 8; ++cz) {
+            const int s = slot_of_piece(cx, cz);
+            if (wanted(cx, cz, pcx, pcz) && W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz) continue;
+            const int64_t d = std::max(gap(bx, cx * 16, cx * 16 + 15), gap(bz, cz * 16, cz * 16 + 15));
+            if (d < best) best = d;
+        }
+    *units = 1 + 324 / 8;
+    // the cells inside are made and lit with what is there; light within 14 cells of the rim can still gain from the piece that is to come
+    return best;
+}
+
+}  // namespace ember::console::vox

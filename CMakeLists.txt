@@ -3233,6 +3233,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox_pack.cpp
         console/core/console_vox_gpu.cpp
         console/core/console_vox_path.cpp
+        console/core/console_vox_window.cpp
+        console/core/console_land.cpp
         console/core/console_body.cpp
         console/core/console_blob.cpp
         console/core/console_jit.cpp
