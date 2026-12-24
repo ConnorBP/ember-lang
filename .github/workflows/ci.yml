@@ -420,7 +420,7 @@ jobs:
           # abort is a failed test or a dead runner, both fail here.
           # --trust-test-flags: the repo's own corpus may grant itself PERM_FFI
           # through `// flags: --ffi` (RV16: never honoured without it).
-          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { tail -60 lang.log; exit 1; }
+          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { grep -A 12 '^not ok' lang.log | head -120; tail -5 lang.log; exit 1; }
           tail -5 lang.log
           # Floor on the number of tests the runner found and ran, so a broken
           # glob or a wrong cwd cannot turn into an empty, green run.

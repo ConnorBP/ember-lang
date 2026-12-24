@@ -923,7 +923,7 @@ struct Checker {
     }
     static bool is_err_ty(const Type* t) { return t && t->is_error; }
     // Non-fatal deprecation notice (the CLI prints these to stderr but still runs).
-    void warn(const std::string& m, uint32_t l, uint32_t c) {
+    void sema_warn(const std::string& m, uint32_t l, uint32_t c) {
         warns.push_back({m, l, c});
     }
 
@@ -1015,7 +1015,7 @@ struct Checker {
             sema_err(label + " writes through parameter " + n + "; '" + root + "' is const",
                 arg.loc.line, arg.loc.col);
         else if (!sig || sig->may_write_params.count(pos1 - 1))
-            warn(label + " may write through parameter " + n + "; '" + root +
+            sema_warn(label + " may write through parameter " + n + "; '" + root +
                 "' is const (cannot be proven read-only)", arg.loc.line, arg.loc.col);
     }
     // A write through a local that holds a const view: `s[i] = v`, `s[i].f += v`, `s[i]++`.
@@ -1266,7 +1266,7 @@ struct Checker {
                 const std::string msg = std::string("this ") + (is_match ? "pattern" : "case") + " can never match: " + desc +
                     " is already handled by an earlier " + (is_match ? "arm" : "case") + " (remove it or reorder the " +
                     (is_match ? "arms" : "cases") + ")";
-                if (multi) sema_err(msg, lo->loc.line, lo->loc.col); else warn(msg, lo->loc.line, lo->loc.col);
+                if (multi) sema_err(msg, lo->loc.line, lo->loc.col); else sema_warn(msg, lo->loc.line, lo->loc.col);
             }
             if (!guarded) {
                 cover.push_back({a, b});
@@ -1343,11 +1343,11 @@ struct Checker {
         if (missing.empty()) return;
         const bool multi = missing.find(',') != std::string::npos;
         if (is_match) {
-            warn("match on " + subject + " is not exhaustive: missing " +
+            sema_warn("match on " + subject + " is not exhaustive: missing " +
                  (is_enum ? "variant(s) " : "") + missing + "; add the " +
                  (is_enum ? "arm(s)" : (multi ? "arms" : "arm")) + " or a '_' arm", line, col);
         } else {
-            warn("switch on " + subject + " has no default and does not cover " +
+            sema_warn("switch on " + subject + " has no default and does not cover " +
                  (is_enum ? "variant(s) " : "") + missing + "; add the " +
                  (is_enum ? "case(s)" : (multi ? "cases" : "case")) + " or a default", line, col);
         }
@@ -2876,7 +2876,7 @@ struct Checker {
         const auto* lit = dynamic_cast<const LambdaExpr*>(&e);
         if (!(lit && lit->captures.empty()) && current_func)
             current_func->lambda_env_escapes = true;
-        warn("lambda " + destination +
+        sema_warn("lambda " + destination +
              " may outlive its stack-allocated capture environment; compile with "
              "GC lambda environments or keep the lambda within its creating frame",
              e.loc.line, e.loc.col);
@@ -5150,7 +5150,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             auto qit = script_slots->find(current_ns + "::" + id->name);
             if (qit != script_slots->end()) {
                 if (sit != script_slots->end())
-                    warn("inside namespace '" + current_ns + "', '&" + id->name + "' now means '&" + current_ns + "::" + id->name +
+                    sema_warn("inside namespace '" + current_ns + "', '&" + id->name + "' now means '&" + current_ns + "::" + id->name +
                         "' (before, the top-level '" + id->name + "' won); rename one of the two functions to say which you want",
                         h->loc.line, h->loc.col);
                 id->name = current_ns + "::" + id->name; sit = qit;
@@ -5489,7 +5489,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             auto qsit = script_slots->find(qualified);
             if (qsit != script_slots->end() && natives->find(qualified) == natives->end()) {
                 if (sit != script_slots->end())
-                    warn("inside namespace '" + current_ns + "', '" + c->name + "()' now means '" + qualified +
+                    sema_warn("inside namespace '" + current_ns + "', '" + c->name + "()' now means '" + qualified +
                         "()' (before, the top-level '" + c->name + "()' won); rename one of the two functions "
                         "to say which you want", c->loc.line, c->loc.col);
                 c->name = qualified;
@@ -6404,7 +6404,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
         if (!cv_src.empty() && !(dynamic_cast<Ident*>(a->target.get()) &&
                                  lookup_local_var(static_cast<Ident*>(a->target.get())->name)))
-            warn("const data escapes as a mutable slice ('" + cv_src + "' is const)",
+            sema_warn("const data escapes as a mutable slice ('" + cv_src + "' is const)",
                 a->value->loc.line, a->value->loc.col);
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             const bool local_view = is_local_view_value(rt, *a->value);
@@ -6804,7 +6804,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             const Type* want = fit->second.ty;
             const Type* got = check_value(kv.second, want);
             if (const std::string cv = const_view_source(*kv.second); !cv.empty())   // GA-SAFE-01b
-                warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
                     kv.second->loc.line, kv.second->loc.col);
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
@@ -6869,7 +6869,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             for (auto& el : al->elements) {
                 const Type* got = check_value(el, lelem);
                 if (const std::string cv = const_view_source(*el); !cv.empty())   // GA-SAFE-01b
-                    warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                    sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
                         el->loc.line, el->loc.col);
                 if (!types_compatible(lelem, got))
                     sema_err("list element type mismatch (expected " + lelem->to_string() +
@@ -6961,7 +6961,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         for (auto& el : al->elements) {
             const Type* got = check_value(el, elem_ty);
             if (const std::string cv = const_view_source(*el); !cv.empty())   // GA-SAFE-01b
-                warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
                     el->loc.line, el->loc.col);
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +
@@ -7160,7 +7160,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                     + std::string(vt->is_slice ? "" : " (inside an aggregate)") + HINT_STACK_SLICE,
                     rs->loc.line, rs->loc.col);
             if (const std::string cv = const_view_source(*rs->value); !cv.empty())   // GA-SAFE-01b
-                warn("const data escapes as a mutable slice ('" + cv + "' is const)",
+                sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
                     rs->value->loc.line, rs->value->loc.col);
             if (vt && vt->is_lambda)
                 report_lambda_env_escape(*rs->value, "returned from a function");
@@ -7370,7 +7370,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             if (sw_new_form) {
                 const std::string gaps = uncovered_ints(subj_ty, sw_cover, sw_full);
                 if (!gaps.empty())
-                    warn("switch on " + subj_ty->to_string() + " does not handle " + gaps + "; add a default", sw->loc.line, sw->loc.col);
+                    sema_warn("switch on " + subj_ty->to_string() + " does not handle " + gaps + "; add a default", sw->loc.line, sw->loc.col);
             }
         }
         // A switch with a `default` whose every arm returns ends the function. An
@@ -7480,7 +7480,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             if (ms_new_form) {
                 const std::string gaps = uncovered_ints(subj_ty, ms_cover, ms_full);
                 if (!gaps.empty())
-                    warn("match on " + subj_ty->to_string() + " does not handle " + gaps + "; add a '_' arm", ms->loc.line, ms->loc.col);
+                    sema_warn("match on " + subj_ty->to_string() + " does not handle " + gaps + "; add a '_' arm", ms->loc.line, ms->loc.col);
             }
         }
         // A match whose arms all return ends the function when it has an unguarded `_`
@@ -10192,7 +10192,7 @@ struct ConstInitPass {
                 "assign it in your @entry function" +
                 (c.strict_globals ? std::string() : " (an error under --strict-globals)");
             if (c.strict_globals) c.sema_err(msg, line, col);
-            else c.warn(msg, line, col);
+            else c.sema_warn(msg, line, col);
         }
     }
 
@@ -10690,7 +10690,7 @@ SemaResult sema(Program& prog,
                 else {
                     std::string list;
                     for (const auto& k : known) list += (list.empty() ? "@" : ", @") + k;
-                    c.warn("unknown annotation '@" + a.name + "' on fn '" + f.name + "' has no effect unless the host reads it; "
+                    c.sema_warn("unknown annotation '@" + a.name + "' on fn '" + f.name + "' has no effect unless the host reads it; "
                         "the language's own are " + list, ln, cl);
                 }
             }

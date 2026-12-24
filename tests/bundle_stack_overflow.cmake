@@ -5,7 +5,8 @@ execute_process(COMMAND ${BUNDLER} ${SRC} ${OUT_DIR}/deep_bundle --stub ${STUB} 
 if(NOT brc EQUAL 0)
     message(FATAL_ERROR "bundling failed (${brc}): ${berr}")
 endif()
-execute_process(COMMAND ${OUT_DIR}/deep_bundle RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+# With the usual 8 MiB stack: some machines (GitHub's Linux runners) allow 16 MiB, where 15 MiB of frames simply fit.
+execute_process(COMMAND sh -c "ulimit -s 8192 && exec \"$1\"" sh ${OUT_DIR}/deep_bundle RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc EQUAL 70)
     message(FATAL_ERROR "expected exit 70 (a stack overflow trap), got ${rc}: ${err}")
 endif()

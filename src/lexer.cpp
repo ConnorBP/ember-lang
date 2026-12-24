@@ -1,4 +1,5 @@
 #include "lexer.hpp"
+#include <cmath>
 #include <cctype>
 #include <cstring>
 #include <stdexcept>
@@ -31,7 +32,11 @@ static bool parse_float_literal(const std::string& text, double& out) {
     iss.imbue(std::locale::classic());
     double v = 0.0;
     iss >> v;
-    if (iss.fail()) return false;
+    if (iss.fail()) {
+        // libc++ calls a subnormal value (1.0e-310) out of range although it has stored the right number; from_chars takes it.
+        if (std::fpclassify(v) != FP_SUBNORMAL) return false;
+        iss.clear();
+    }
     if (iss.peek() != std::char_traits<char>::eof()) return false;  // trailing junk
     out = v;
     return true;

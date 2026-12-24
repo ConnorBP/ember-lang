@@ -43,8 +43,8 @@ for F in "$CASEDIR"/*.ember; do
     N=$((N + 1))
     $T "$RUNNER" --backend interp --all-cases "$F" >"$OUT1" 2>&1
     $T "$RUNNER" --backend tw --all-cases "$F" >"$OUT2" 2>&1
-    if [ "$(grep -c '^CASE ' "$OUT1")" -lt 5 ] || ! cmp -s "$OUT1" "$OUT2"; then
-        echo "MISMATCH $(basename "$F") interp vs tw:"; diff "$OUT1" "$OUT2" | head -6; FAILS=$((FAILS + 1))
+    if [ "$(grep -c '^CASE ' "$OUT1")" -lt 5 ] || [ "$(cat "$OUT1")" != "$(cat "$OUT2")" ]; then   # no cmp or diff: the Windows runner has neither
+        echo "MISMATCH $(basename "$F") interp vs tw:"; grep -vxF -f "$OUT1" "$OUT2" | head -6; FAILS=$((FAILS + 1))
     fi
 done
 echo "tw_new_forms: $N files, $FAILS mismatches"

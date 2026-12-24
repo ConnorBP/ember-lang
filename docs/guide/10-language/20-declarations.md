@@ -106,8 +106,10 @@ A field can have a default, written like a parameter default: a literal after th
 
 ```ember
 struct Ship { x: i64 = 0; y: i64 = 0; hp: i64 = 100; speed: f32 = 1.5f; alive: bool = true; }
-let a = Ship {};                 // hp 100, speed 1.5, alive true, everything else 0
-let b = Ship { hp: 40, x: 8 };   // y, speed and alive from the defaults
+fn launch() {
+    let a = Ship {};                 // hp 100, speed 1.5, alive true, everything else 0
+    let b = Ship { hp: 40, x: 8 };   // y, speed and alive from the defaults
+}
 ```
 
 The default is a bare literal of the field's type (a number, a negative number, `true`/`false`, or a string for a slice field), not an expression. A field with no default must still be written in every literal (`struct literal for 'Ship' is missing field 'hp' ...`). A variable declared without an initializer (`let s: Ship;`, a `global` with no `=`) stays all zero: defaults only apply to struct literals (and `new Ship { ... }`).
