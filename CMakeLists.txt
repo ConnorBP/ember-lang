@@ -311,6 +311,7 @@ set(EMBER_FRONTEND_SOURCES
     src/types.cpp
     src/parser.cpp
     src/sema.cpp
+    src/list_store.cpp      # growable lists T[..]: the module-owned store and its natives (plan_TYPED_CONTAINERS.md)
     src/codegen.cpp
     src/codegen_level.cpp
     src/thin_lower.cpp
@@ -1020,6 +1021,11 @@ set_tests_properties(handle_table PROPERTIES TIMEOUT 120)
 add_executable(store_quota_test tests/store_quota_test.cpp)
 target_link_libraries(store_quota_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_map ember_ext_math Threads::Threads)
 add_test(NAME store_quota COMMAND store_quota_test)
+
+add_executable(list_store_test tests/list_store_test.cpp)
+target_link_libraries(list_store_test PRIVATE ember ember_frontend Threads::Threads)
+add_test(NAME list_store COMMAND list_store_test)
+add_test(NAME list_store_guard COMMAND list_store_test guard)
 set_tests_properties(store_quota PROPERTIES TIMEOUT 120)
 
 # store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
@@ -3804,3 +3810,13 @@ if(NOT EMBER_WASM_INTERP AND EMBER_BUILD_VST3)
     # ---- the music generator as a VST3 instrument (docs/planning/plan_MUSIC_PLUGIN.md) ----
     add_subdirectory(examples/music_plugin)
 endif()
+
+# list_store_faults_test: the same unit test with the store's built-in faults compiled in; each fault must make it fail
+# (a control that must fail: docs/planning/plan_TYPED_CONTAINERS.md 9.3).
+add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
+target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
+target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
+foreach(_lf 1 2 3 4 5 6 10)
+    add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -E env LIST_FAULT=${_lf} $<TARGET_FILE:list_store_faults_test> guard)
+    set_tests_properties(list_store_fault_${_lf} PROPERTIES WILL_FAIL TRUE)
+endforeach()
