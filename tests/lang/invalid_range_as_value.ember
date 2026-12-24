@@ -1,0 +1,6 @@
+// expect-error: a range (`a..b`) is not a value of its own: write it in `for (i in a..b)`, as a slice `arr[a..b]`, or as `a..=b` in a match or case pattern
+// expect-error-count: 1
+fn main() -> i64 {
+    let r = 0..5;
+    return 0;
+}

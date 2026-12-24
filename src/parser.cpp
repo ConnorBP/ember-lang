@@ -226,6 +226,9 @@ struct P {
 
     const Token& expect(Tk k, const char* what) {
         if (!at(k)) {
+            if (at(Tk::DotDot) && k != Tk::DotDot)   // `let r = 0..5;`: a range is not a value
+                throw ParseError("a range (`a..b`) is not a value of its own: write it in `for (i in a..b)`, as a slice "
+                                 "`arr[a..b]`, or as `a..=b` in a match or case pattern", peek().line, peek().col);
             // Anchor the error right after the last successfully-consumed
             // token, not at whatever unrelated token the parser next
             // stumbles on - a missing ';' can otherwise get reported many
