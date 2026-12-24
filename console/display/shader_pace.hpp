@@ -5,7 +5,8 @@
 //   good    60 pictures under 40 ms: marker away, the record is kept (the host stores it)
 //   slow    6 in a row over 40 ms: pixels 1 x 2, then 2 x 2, then every other picture; one step back up after 5 s with room
 //   bad     one picture over 1 s: 2 x 2 at once; a second time: off for this run
-//   locked  the marker was still there at the next start (the machine stopped), or two lost contexts: off until the key changes
+//   locked  the marker was still there at the next start (the machine stopped): off for that one run the first time, the second time (or after two
+//           lost contexts) off until the key changes
 // "off" means gpu() answers 0 and the cart draws its CPU version.
 #pragma once
 #include <algorithm>
@@ -114,19 +115,29 @@ class ShaderGuard {
     std::filesystem::create_directories(dir_, ec);
     usable_ = !ec;
     stale_ = read_first_line(booting_path());
-    if (!stale_.empty()) { add_line(quarantine_path(), stale_); remove_file(booting_path()); }
+    once_.clear();
+    if (!stale_.empty()) {
+      // The first time a key's marker is found, the cart is drawn without its graphics for this one run and tried again at the next start (a player who
+      // switched the handheld off while a new cart loaded did nothing wrong, and nothing on the handheld lifts a lock yet). The second time it is locked
+      // until the cart, the console or the driver changes.
+      if (has_line(strikes_path(), stale_)) add_line(quarantine_path(), stale_);
+      else { add_line(strikes_path(), stale_); once_ = stale_; }
+      remove_file(booting_path());
+    }
   }
-  bool locked(const std::string& key) const { return has_line(quarantine_path(), key); }
+  bool locked(const std::string& key) const { return (!once_.empty() && key == once_) || has_line(quarantine_path(), key); }
+  bool armed() const { return !armed_.empty(); }
   bool known_good(const std::string& key) const { return has_line(good_path(), key); }
   void arm(const std::string& key) { if (usable_) { std::ofstream o(booting_path(), std::ios::trunc); o << key << "\n"; } armed_ = key; }
   void disarm() { if (!armed_.empty()) remove_file(booting_path()); armed_.clear(); }
   void record_good(const std::string& key) { if (!has_line(good_path(), key)) add_line(good_path(), key); disarm(); }
   void lock(const std::string& key) { if (!has_line(quarantine_path(), key)) add_line(quarantine_path(), key); disarm(); }
-  void try_again(const std::string& key) { remove_line(quarantine_path(), key); }
+  void try_again(const std::string& key) { remove_line(quarantine_path(), key); remove_line(strikes_path(), key); if (once_ == key) once_.clear(); }
   const std::string& stale_key() const { return stale_; }   // the key the previous run left, empty for none
   std::string booting_path() const { return dir_ + "/shader.booting"; }
   std::string quarantine_path() const { return dir_ + "/shader_quarantine.txt"; }
   std::string good_path() const { return dir_ + "/shader_good.txt"; }
+  std::string strikes_path() const { return dir_ + "/shader_strikes.txt"; }
 
  private:
   static void remove_file(const std::string& p) { std::error_code ec; std::filesystem::remove(p, ec); }
@@ -139,7 +150,7 @@ class ShaderGuard {
     std::ofstream o(p, std::ios::trunc);
     for (const auto& s : keep) o << s << "\n";
   }
-  std::string dir_, stale_, armed_;
+  std::string dir_, stale_, armed_, once_;
   bool usable_ = false;
 };
 

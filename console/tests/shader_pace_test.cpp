@@ -106,6 +106,29 @@ int main() {
       g.arm("C"); g.disarm();
       ok(!g.locked("C"), "a clean disarm leaves nothing");
     }
+    // one stop is forgiven after one run without graphics; a second stop of the same key locks it for good
+    {
+      ShaderGuard g;
+      g.init(dir);
+      g.arm("D");   // the run stops here
+    }
+    {
+      ShaderGuard g;
+      g.init(dir);
+      ok(g.locked("D") && !g.armed(), "D stopped the machine once: this run is drawn without its graphics");
+    }
+    {
+      ShaderGuard g;
+      g.init(dir);
+      ok(!g.locked("D"), "the start after that tries D again");
+      g.arm("D");   // and it stops the machine again
+      ok(g.armed(), "armed is seen");
+    }
+    for (int i = 0; i < 2; ++i) {
+      ShaderGuard g;
+      g.init(dir);
+      ok(g.locked("D"), i ? "and stays locked at the start after" : "a second stop locks D");
+    }
     for (auto& e : std::filesystem::directory_iterator(dir)) std::filesystem::remove(e.path());
     std::filesystem::remove(dir);
   }

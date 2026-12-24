@@ -655,6 +655,9 @@ void ShaderGl::pace_poll() {
   pace_.picture(now - fence_t_, now);
   if (pace_.take_made_good()) guard_.record_good(pace_key_);
   else if (before != pace_.state() && !pace_.needs_marker() && !pace_.off()) guard_.disarm();
+  // a cart with a good record whose picture now takes over a second: the marker is written again, so a machine it stops is known at the next start
+  // (it was written only at the cart's start: a shader that behaved for its first 60 pictures was never caught)
+  if (pace_.state() == ShaderPace::kBad && !guard_.armed()) guard_.arm(pace_key_);
   if (pace_.off() && !pace_key_.empty() && pace_.state() != ShaderPace::kLocked) { /* off for this run: locked at the end (pace_stop) */ }
 }
 
