@@ -1,0 +1,3 @@
+// expect-error: the list operation is remove_swap(xs, i)
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); swap_remove(xs, 0); return 0; }

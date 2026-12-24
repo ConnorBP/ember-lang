@@ -1,0 +1,22 @@
+// expect: 13
+// GA-LANG-14 phase 2: floats, bools, typed enums and bounded lists as elements.
+enum Kind : u8 { Coin, Gem, Key }
+global fs: f64[..];
+global bs: bool[..];
+global ks: Kind[..];
+global rows: i64[..4][..];
+
+fn main() -> i64 {
+    push(fs, 2.5);
+    push(fs, 1.5);
+    push(bs, true);
+    push(bs, false);
+    push(ks, Kind::Key);
+    push(ks, Kind::Gem);
+    let mut row: i64[..4];
+    push(row, 3);
+    push(rows, row);
+    push(rows[0], 4);
+    let k: Kind = ks[0];
+    return (fs[0] + fs[1]) as i64 + (bs[0] ? 1 : 0) + (k as i64) + rows[0][1] + len(rows[0]);
+}

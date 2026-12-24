@@ -9,6 +9,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ember::tc {
 
@@ -53,6 +54,13 @@ inline ExprPtr field(ExprPtr base, const std::string& name, Loc l) {
 inline ExprPtr internal_field(ExprPtr base, const std::string& name, Loc l) {
     auto e = std::make_unique<FieldExpr>(); e->loc = l; e->base = std::move(base); e->field = name;
     e->tc_internal = true; return e;
+}
+inline ExprPtr call(const std::string& name, std::vector<ExprPtr> args, Loc l) {
+    auto e = std::make_unique<CallExpr>(); e->loc = l; e->name = name; e->args = std::move(args); return e;
+}
+// `base[..]` with no bounds.
+inline ExprPtr view(ExprPtr base, Loc l) {
+    auto e = std::make_unique<ViewExpr>(); e->loc = l; e->base = std::move(base); return e;
 }
 inline ExprPtr index(ExprPtr base, ExprPtr idx, Loc l) {
     auto e = std::make_unique<IndexExpr>(); e->loc = l; e->base = std::move(base); e->index = std::move(idx); return e;

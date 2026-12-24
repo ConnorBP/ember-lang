@@ -1,0 +1,21 @@
+// expect: 46
+// GA-LANG-14 phase 2: a growable list global: push, pop, insert, remove, index, view, len, for-each.
+struct Vec2 { x: i64; y: i64; }
+global trail: Vec2[..];
+global nums: i64[..];
+
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 20) {
+        push(nums, i * 3);
+        push(trail, Vec2 { x: i, y: i + 1 });
+        i += 1;
+    }
+    let a = pop(nums);
+    remove(nums, 0);
+    insert(nums, 1, 1000);
+    let s = nums[..];
+    let mut sum: i64 = 0;
+    for (n in nums) { sum += n; }
+    return len(nums) * 1000000 + trail[19].y * 10000 + a + s[1] + sum % 100;
+}

@@ -1,0 +1,4 @@
+// expect-error: the index of a list calls a function, and the list may move while it runs
+global xs: i64[..];
+fn spawn() -> i64 { push(xs, 1); return 0; }
+fn main() -> i64 { push(xs, 1); return xs[spawn()]; }

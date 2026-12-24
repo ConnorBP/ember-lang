@@ -48,7 +48,7 @@ enum ListFault : int {
     LF_None = 0,
     LF_FreeOldBlock = 1,     // growth frees the old block at once
     LF_HalfBlock = 2,        // a new block is made for half its capacity
-    LF_LenTooLarge = 3,      // the length published is one too large
+    LF_LenTooLarge = 3,      // the push that fills a block exactly publishes a length one too large
     LF_InsertExtra = 4,      // insert moves one element too many
     LF_NoPlaceCheck = 5,     // the place check is off
     LF_QuotaReturnsZero = 6, // a failed native returns 0 instead of -1

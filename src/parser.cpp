@@ -1,4 +1,5 @@
 #include "parser.hpp"
+#include "typed_containers.hpp"
 #include <cassert>
 #include <sstream>
 #include <set>
@@ -36,6 +37,19 @@ struct P {
     // (necessarily later): checked once the whole file is parsed (TYPE_SYSTEM 16.9: forward reference).
     struct ShadowRef { std::string key, name; uint32_t line, col; };
     std::shared_ptr<std::vector<ShadowRef>> shadow_refs_ = std::make_shared<std::vector<ShadowRef>>();
+    // GA-LANG-14 phase 2: a growable list global starts empty. `= []` is the same as nothing; anything
+    // else, and `const`, is refused here with what to write instead.
+    void fix_list_global(GlobalDecl& g, bool is_const) {
+        if (!tc::is_growable(g.ty.get())) return;
+        if (is_const)
+            throw ParseError("a const list would stay empty for ever: write `global " + g.name + ": " + g.ty->to_string() +
+                             ";` and fill it in your @entry function", peek().line, peek().col);
+        if (!g.init) return;
+        auto* al = dynamic_cast<ArrayLit*>(g.init.get());
+        if (al && al->elements.empty() && !al->repeat) { g.init.reset(); return; }
+        throw ParseError("a growable list starts empty: fill it in your @entry function (`push(" + g.name + ", v);`)",
+                         g.init->loc.line, g.init->loc.col);
+    }
     void record_const(const GlobalDecl& g, bool is_const) {
         if (!is_const || !g.init) return;
         bool ii = g.ty && g.ty->struct_name.empty() && !g.ty->is_slice && g.ty->array_len == 0 &&
@@ -422,9 +436,30 @@ struct P {
                 // GA-LANG-14: bounded list `T[..N]`.
                 const Token dd = peek();
                 adv();
-                if (at(Tk::RBracket))
-                    throw ParseError("growable lists `T[..]` are planned (typed containers phase 2); use a "
-                                     "bounded list `T[..N]` with a fixed capacity N", dd.line, dd.col);
+                if (at(Tk::RBracket)) {
+                    // GA-LANG-14 phase 2: growable list `T[..]` = struct { s: Core[1] }, Core = struct { v: T[] }.
+                    adv();
+                    auto e = std::make_shared<Type>(*t);
+                    const std::string name = e->to_string() + "[..]";
+                    const std::string core = name + "$c";
+                    *t = Type{};
+                    t->prim = Prim::Void;
+                    t->struct_name = name;
+                    if (tc_names_->insert(name).second) {
+                        StructDecl cd; cd.name = core; cd.synthesized = true; cd.loc = loc(lb);
+                        FieldDecl vf; vf.name = "v"; vf.ty = std::make_shared<Type>(make_slice(e));
+                        cd.fields.push_back(std::move(vf));
+                        StructDecl sd; sd.name = name; sd.synthesized = true; sd.loc = loc(lb);
+                        FieldDecl sf; sf.name = "s"; sf.ty = std::make_shared<Type>();
+                        sf.ty->array_len = 1;
+                        sf.ty->elem = std::make_shared<Type>();
+                        sf.ty->elem->prim = Prim::Void; sf.ty->elem->struct_name = core;
+                        sd.fields.push_back(std::move(sf));
+                        tc_structs_->push_back(std::move(cd));
+                        tc_structs_->push_back(std::move(sd));
+                    }
+                    continue;
+                }
                 const uint32_t cap = parse_size("integer list capacity");
                 expect(Tk::RBracket, "']'");
                 auto e = std::make_shared<Type>(*t);
@@ -669,6 +704,7 @@ struct P {
                 g->ty = parse_type();
                 if (accept(Tk::Assign)) g->init = parse_expr();
                 else if (is_const) throw_const_no_init(g->name);
+                fix_list_global(*g, is_const);
                 g->is_const = is_const;
                 g->loc = {peek().line, peek().col};
                 expect(Tk::Semicolon, "';' after global");
@@ -1909,6 +1945,7 @@ struct P {
                     g->ty = parse_type();
                     if (accept(Tk::Assign)) g->init = parse_expr();
                     else if (is_const) throw_const_no_init(g->name);
+                    fix_list_global(*g, is_const);
                     g->loc = loc(peek());
                     g->is_const = is_const;
                     expect(Tk::Semicolon, "';'");

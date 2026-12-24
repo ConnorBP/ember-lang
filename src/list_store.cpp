@@ -21,7 +21,7 @@ namespace ember {
 
 // ---- faults (tests only) ---------------------------------------------------------------------------
 #if defined(EMBER_LIST_STORE_FAULTS)
-static std::atomic<int> g_fault{0};
+static std::atomic<int> g_fault{[] { const char* e = std::getenv("EMBER_LIST_FAULT"); return e ? std::atoi(e) : 0; }()};
 void list_store_set_fault(int f) { g_fault.store(f); }
 bool list_store_faults_compiled() { return true; }
 #define LIST_FAULT(F) (g_fault.load(std::memory_order_relaxed) == (F))
@@ -264,7 +264,6 @@ struct ListStore::Impl {
     void publish(Place& pl) {
         const uint64_t pp = pl.blk ? uint64_t(uintptr_t(pl.blk)) : 0;
         int64_t pn = pl.blk ? pl.len : 0;
-        if (LIST_FAULT(LF_LenTooLarge) && pl.blk) pn += 1;
         std::memcpy(base + pl.p.off, &pp, 8);
         std::memcpy(base + pl.p.off + 8, &pn, 8);
     }
@@ -369,6 +368,7 @@ int64_t ListStore::push(const uint8_t* place, int64_t plen) {
     if (!impl_->ensure(*pl, pl->len + 1, false)) return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
     const int64_t at = pl->len;
     pl->len += 1;
+    if (LIST_FAULT(LF_LenTooLarge) && pl->len == int64_t(pl->cap)) pl->len += 1;   // the push that fills the block publishes one too many
     impl_->publish(*pl);
     return at;
 }

@@ -1,0 +1,3 @@
+// expect-trap: remove_swap: index 0 is outside the list 'xs' (0 elements)
+global xs: i64[..];
+fn main() -> i64 { remove_swap(xs, 0); return 0; }

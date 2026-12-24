@@ -1,0 +1,11 @@
+// expect: 7
+// GA-LANG-14 phase 2: a view taken before a growth shows the old block as it was; the list itself shows the new one.
+global xs: i64[..];
+
+fn main() -> i64 {
+    push(xs, 7);
+    let v = xs[..];
+    for (let mut i: i64 = 0; i < 100; i += 1) { push(xs, i); }
+    // v still has length 1 and its element
+    return v[0] + len(v) - 1 + (xs[0] - 7);
+}

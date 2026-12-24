@@ -1,0 +1,3 @@
+// expect-trap: insert: index 3 is outside the list 'xs' (2 elements)
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); push(xs, 2); insert(xs, 3, 9); return 0; }

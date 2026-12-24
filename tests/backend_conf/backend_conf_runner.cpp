@@ -17,6 +17,7 @@
 #include "../../src/thin_ir.hpp"
 #include "../../src/wasm_build.hpp"
 #include "../../src/store_context.hpp"
+#include "../../src/list_store.hpp"
 #include "ext_array.hpp"
 #include "ext_audio.hpp"
 #include "ext_map.hpp"
@@ -79,6 +80,7 @@ struct CaseResult {
     TrapReason reason = TrapReason::None;
     uint32_t line = 0, col = 0;
     bool has_ops = false;
+    bool pending = false;     // the reason is a pending trap raised by a native: the work done is what was left when it was raised
     int64_t ops[2] = {0, 0};
     int64_t units = 0;
     uint64_t ghash = 0;
@@ -100,12 +102,14 @@ void print_case(const char* backend, const std::string& fn, CaseResult r) {
 
 void fill_trap(CaseResult& r, const context_t& ectx) {
     r.trapped = true;
-    r.reason = ectx.last_trap;
+    // a trap a native raised (a pending trap: a list refusing, the quota) wins over the bounds check that follows it
+    r.reason = effective_trap(ectx);
+    r.pending = ectx.pending_trap != TrapReason::None;
     if (std::getenv("CONF_DETAIL")) std::fprintf(stderr, "trap detail: %s\n", ectx.last_error.c_str());
     TrapLocation l = effective_trap_loc(ectx);
     if (l.known) {
         r.line = l.site.line; r.col = l.site.col;
-        if (l.operand_count == 2) { r.has_ops = true; r.ops[0] = l.operands[0]; r.ops[1] = l.operands[1]; }
+        if (l.operand_count == 2 && !r.pending) { r.has_ops = true; r.ops[0] = l.operands[0]; r.ops[1] = l.operands[1]; }
     }
 }
 
@@ -200,7 +204,44 @@ void reset_globals(WasmBuildOutput& bo) {
     std::fill(st.store.begin(), st.store.end(), uint8_t(0));
     std::copy(bo.globals_image.begin(), bo.globals_image.end(), st.store.begin());
 }
-uint64_t globals_hash(WasmBuildOutput& bo) { return fnv(bo.state->store.data(), bo.globals_image.size()); }
+// The hash of the globals block. A growable list is hashed by its contents (length, then the element bytes), never by the address
+// of its block, which differs on every back end (a wasm module has its own memory): the 16 bytes of its pair are zeroed first.
+// run_wasm.cjs does the same.
+std::vector<ListPlace> g_list_places;
+uint64_t fnv_add(uint64_t h, const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+uint64_t globals_hash(WasmBuildOutput& bo) {
+    const std::vector<uint8_t>& store = bo.state->store;
+    const size_t n = bo.globals_image.size();
+    if (g_list_places.empty()) return fnv(store.data(), n);
+    std::vector<uint8_t> copy(store.begin(), store.begin() + std::ptrdiff_t(n));
+    uint64_t h = 14695981039346656037ull;
+    std::vector<std::pair<uint64_t, int64_t>> pairs;
+    for (const ListPlace& p : g_list_places) {
+        uint64_t ptr; int64_t len;
+        std::memcpy(&ptr, store.data() + p.off, 8);
+        std::memcpy(&len, store.data() + p.off + 8, 8);
+        if (!ptr || len < 0 || len > 0x7fffffffll) { ptr = 0; len = 0; }
+        pairs.emplace_back(ptr, len);
+        std::memset(copy.data() + p.off, 0, 16);
+    }
+    h = fnv_add(h, copy.data(), n);
+    for (size_t i = 0; i < g_list_places.size(); ++i) {
+        const int64_t len = pairs[i].second;
+        h = fnv_add(h, reinterpret_cast<const uint8_t*>(&len), 8);
+        if (len) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(pairs[i].first)), size_t(len) * g_list_places[i].esz);
+    }
+    return h;
+}
+
+std::unique_ptr<ListStore> make_list_store(WasmBuildOutput& bo) {
+    if (g_list_places.empty()) return nullptr;
+    // EMBER_LIST_GUARD: every block ends at an unreadable page (the memory safety tests)
+    return std::make_unique<ListStore>(bo.state->store.data(), bo.state->store.size(), g_list_places, std::make_shared<StoreQuota>(),
+                                       std::getenv("EMBER_LIST_GUARD") ? &list_guard_allocator() : nullptr);
+}
 
 }  // namespace
 
@@ -247,6 +288,9 @@ static int runner_main(int argc, char** argv) {
     }
     ext_math::register_natives(natives); ext_audio::register_natives(natives);
     register_test_natives(natives);
+    register_list_natives(natives);   // growable lists T[..]: the imported-memory module imports them like the test natives
+    for (const char* n : {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap",
+                          "__ember_list_set_len", "__ember_list_reserve"}) g_test_native_names.push_back(n);
     bi.natives = &natives;
     bi.profile = WasmEmitOptions::Profile::Script;
 
@@ -254,6 +298,7 @@ static int runner_main(int argc, char** argv) {
     build_wasm_module(bi, bo);
     if (!bo.error.empty()) { { std::string e = bo.error; for (auto& ch : e) if (ch == '\n') ch = ';'; std::printf("COMPILE-ERROR %s\n", e.substr(0, 300).c_str()); } return 4; }
     WasmBuildState& st = *bo.state;
+    g_list_places = list_places(st.program, st.gb.offsets, st.layouts);
     if (o.imported) {
         std::vector<const ThinFunction*> ptrs;
         for (auto& t : bo.thfs) ptrs.push_back(&t);
@@ -373,6 +418,13 @@ static int runner_main(int argc, char** argv) {
         } else {
             std::ofstream out(o.wasm_out, std::ios::binary | std::ios::trunc);
             out.write(reinterpret_cast<const char*>(bo.emit.bytes.data()), std::streamsize(bo.emit.bytes.size()));
+            if (!g_list_places.empty()) {   // the places of the growable lists, for the JavaScript twin of the store
+                std::ofstream pj(o.wasm_out + ".lists.json", std::ios::trunc);
+                pj << "[";
+                for (size_t i = 0; i < g_list_places.size(); ++i)
+                    pj << (i ? "," : "") << "{\"off\":" << g_list_places[i].off << ",\"esz\":" << g_list_places[i].esz << ",\"ksz\":" << g_list_places[i].ksz << "}";
+                pj << "]";
+            }
         }
     }
 
@@ -393,9 +445,10 @@ static int runner_main(int argc, char** argv) {
             ctx.debug_trap_locs = true;
             bool trapped = false;
             StoreContextScope store_scope(ectx.get());
+            std::unique_ptr<ListStore> lstore = make_list_store(bo);
             int64_t v = interpret_thin_i64_safe(*dispatch[size_t(slot)], dispatch, ctx, ectx.get(), nullptr, 0, &trapped);
             if (trapped) fill_trap(r, *ectx); else r.value = canon(v, fn_ret(name));
-            r.units = kBudget - ectx->budget_remaining;
+            r.units = kBudget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
             r.ghash = globals_hash(bo);
             print_case("interp", name, r);
         }
@@ -432,6 +485,7 @@ static int runner_main(int argc, char** argv) {
                 ectx->max_call_depth = st.ctx.max_call_depth;
                 ectx->has_checkpoint = true;
                 StoreContextScope store_scope(ectx.get());
+                std::unique_ptr<ListStore> lstore = make_list_store(bo);
                 int64_t v = 0;
                 if (EMBER_SETJMP(ectx->checkpoint)) {
                     ectx->has_checkpoint = false;
@@ -441,7 +495,7 @@ static int runner_main(int argc, char** argv) {
                     ectx->has_checkpoint = false;
                     r.value = canon(v, fn_ret(name));
                 }
-                r.units = kBudget - ectx->budget_remaining;
+                r.units = kBudget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
                 r.ghash = globals_hash(bo);
                 print_case("jit", name, r);
             }

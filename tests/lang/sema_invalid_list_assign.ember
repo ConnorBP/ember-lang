@@ -1,0 +1,4 @@
+// expect-error: assigning to a list copies it
+global xs: i64[..];
+global ys: i64[..];
+fn main() -> i64 { xs = ys; return 0; }

@@ -57,6 +57,149 @@ function runCase(mod, meta, name, imports) {
   return out;
 }
 
+function fnvStep(h, bytes) {
+  const mask = 0xffffffffffffffffn;
+  for (let i = 0; i < bytes.length; ++i) { h ^= BigInt(bytes[i]); h = (h * 0x100000001b3n) & mask; }
+  return h;
+}
+
+// ----- growable lists T[..]: the JavaScript twin of src/list_store.cpp (plan_TYPED_CONTAINERS.md 4.7, 4.10) -----
+// The same growth, the same refusals, the same work charged to the budget (bytes moved / 16), so a script that uses lists gives the
+// same result, trap and units here as on the native back ends. Blocks come from a bump heap above the module's memory; a block is never
+// freed (the real store keeps old blocks for the life of the module too). `places` is what backend_conf_runner wrote next to the module.
+function makeListStore(meta, mem, places, host) {
+  const byOff = new Map();
+  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, cap: 0, len: 0, started: false });
+  let heapTop = mem.buffer.byteLength;
+  const MAXE = 2147483647;
+  const dv = () => new DataView(mem.buffer);
+  const budget = () => dv().getBigInt64(meta.budget_addr, true);
+  const raise = (reason) => {
+    if (host.st.pending === null) { const left = budget(); host.st.pending = { reason, left }; dv().setBigInt64(meta.budget_addr, 0n, true); }
+    return -1n;
+  };
+  const charge = (units) => {
+    if (units <= 0) return true;
+    const b = budget();
+    if (BigInt(units) > b) { raise('budget exceeded'); return false; }
+    dv().setBigInt64(meta.budget_addr, b - BigInt(units), true);
+    return true;
+  };
+  const alloc = (bytes) => {
+    heapTop = (heapTop + 15) & ~15;
+    const at = heapTop;
+    heapTop += bytes;
+    const have = mem.buffer.byteLength;
+    if (heapTop > have) mem.grow(Math.ceil((heapTop - have) / 65536));
+    return at;
+  };
+  const pairOf = (pl) => (pl.blk ? { ptr: BigInt(pl.blk), len: BigInt(pl.len) } : { ptr: 0n, len: 0n });
+  const publish = (pl) => { const d = dv(), q = pairOf(pl); d.setBigUint64(pl.addr, q.ptr, true); d.setBigInt64(pl.addr + 8, q.len, true); };
+  const acquire = (place, plen) => {
+    if (plen !== 1n) { raise('bounds check'); return null; }
+    const pl = byOff.get(place);
+    if (!pl) { raise('bounds check'); return null; }
+    const d = dv(), ptr = d.getBigUint64(place, true), len = d.getBigInt64(place + 8, true), q = pairOf(pl);
+    if (ptr !== q.ptr || len !== q.len) {
+      if (ptr === 0n && len === 0n) pl.len = 0;      // the host reset its globals
+      else { raise('bounds check'); return null; }
+    }
+    return pl;
+  };
+  const ensure = (pl, need, exact) => {
+    if (need < 0 || need > MAXE) { raise('out of memory'); return false; }
+    if (need <= pl.cap) return true;
+    let ncap;
+    if (pl.cap === 0) ncap = exact ? need : Math.max(8, need); else ncap = Math.max(need, pl.cap * 2);
+    if (ncap > MAXE) ncap = MAXE;
+    const esz = pl.p.esz, bytes = ncap * esz;
+    if (!charge(Math.floor(pl.len * esz / 16))) return false;
+    const nb = alloc(bytes);
+    if (pl.blk && pl.len > 0) new Uint8Array(mem.buffer).copyWithin(nb, pl.blk, pl.blk + pl.len * esz);
+    pl.blk = nb; pl.cap = ncap; pl.started = true;
+    return true;
+  };
+  const oob = (pl) => raise('bounds check');
+  const nat = {
+    __ember_list_push: (place, plen) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (!ensure(pl, pl.len + 1, false)) return -1n;
+      const at = pl.len; pl.len += 1; publish(pl); return BigInt(at);
+    },
+    __ember_list_insert: (place, plen, i) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (i < 0n || i > BigInt(pl.len)) return oob(pl);
+      const ix = Number(i), esz = pl.p.esz;
+      if (!charge(Math.floor((pl.len - ix) * esz / 16))) return -1n;
+      if (!ensure(pl, pl.len + 1, false)) return -1n;
+      const m = new Uint8Array(mem.buffer), count = pl.len - ix;
+      if (count) m.copyWithin(pl.blk + (ix + 1) * esz, pl.blk + ix * esz, pl.blk + (ix + count) * esz);
+      m.fill(0, pl.blk + ix * esz, pl.blk + (ix + 1) * esz);
+      pl.len += 1; publish(pl); return i;
+    },
+    __ember_list_pop: (place, plen) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (pl.len === 0) return oob(pl);
+      pl.len -= 1; publish(pl); return BigInt(pl.len);
+    },
+    __ember_list_remove: (place, plen, i) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (i < 0n || i >= BigInt(pl.len)) return oob(pl);
+      const ix = Number(i), esz = pl.p.esz, count = pl.len - ix - 1;
+      if (!charge(Math.floor(count * esz / 16))) return -1n;
+      if (count) new Uint8Array(mem.buffer).copyWithin(pl.blk + ix * esz, pl.blk + (ix + 1) * esz, pl.blk + (ix + 1 + count) * esz);
+      pl.len -= 1; publish(pl); return 0n;
+    },
+    __ember_list_remove_swap: (place, plen, i) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (i < 0n || i >= BigInt(pl.len)) return oob(pl);
+      const ix = Number(i), esz = pl.p.esz;
+      if (ix !== pl.len - 1) new Uint8Array(mem.buffer).copyWithin(pl.blk + ix * esz, pl.blk + (pl.len - 1) * esz, pl.blk + pl.len * esz);
+      pl.len -= 1; publish(pl); return 0n;
+    },
+    __ember_list_set_len: (place, plen, n) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (n < 0n) return oob(pl);
+      if (n > BigInt(pl.len)) {
+        if (n > BigInt(MAXE)) return raise('out of memory');
+        const nn = Number(n), add = nn - pl.len, esz = pl.p.esz;
+        if (!charge(Math.floor(add * esz / 16))) return -1n;
+        if (!ensure(pl, nn, false)) return -1n;
+        new Uint8Array(mem.buffer).fill(0, pl.blk + pl.len * esz, pl.blk + nn * esz);
+        pl.len = nn;
+      } else pl.len = Number(n);
+      publish(pl); return 0n;
+    },
+    __ember_list_reserve: (place, plen, n) => {
+      const pl = acquire(place, plen); if (!pl) return -1n;
+      if (n < 0n) return oob(pl);
+      if (n > BigInt(MAXE)) return raise('out of memory');
+      if (!ensure(pl, Number(n), true)) return -1n;
+      publish(pl); return 0n;
+    },
+  };
+  // the hash of the globals: the block with the 16 bytes of every pair zeroed, then each list's length and element bytes
+  const hash = (gbytes) => {
+    if (places.length === 0) return fnv(gbytes);
+    const d = dv(), copy = Uint8Array.from(gbytes), parts = [];
+    for (const p of places) {
+      let ptr = d.getBigUint64(meta.globals_base + p.off, true), len = d.getBigInt64(meta.globals_base + p.off + 8, true);
+      if (ptr === 0n || len < 0n || len > 0x7fffffffn) { ptr = 0n; len = 0n; }
+      parts.push([Number(ptr), Number(len), p.esz]);
+      copy.fill(0, p.off, p.off + 16);
+    }
+    let h = fnvStep(0xcbf29ce484222325n, copy);
+    const m = new Uint8Array(mem.buffer);
+    for (const [ptr, len, esz] of parts) {
+      const lb = new Uint8Array(8); new DataView(lb.buffer).setBigInt64(0, BigInt(len), true);
+      h = fnvStep(h, lb);
+      if (len) h = fnvStep(h, m.subarray(ptr, ptr + len * esz));
+    }
+    return h.toString(16).padStart(16, '0');
+  };
+  return { nat, hash };
+}
+
 // ----- the imported-memory mode (plan_WASM_BACKEND.md 12.12) -----
 // The host owns the memory, the budget, the call-depth limit and the trap record, and provides the natives the module imports as
 // ember.<name>. The test natives are the JavaScript twins of the ones in backend_conf_runner.cpp: the same functions, so a script
@@ -84,7 +227,7 @@ function makeHost(meta, mem) {
     t_at: (p, n, i) => (i >= 0n && i < n ? BigInt(u8()[p + Number(i)]) : -1n),
     t_fill: (p, n, v) => { const m = u8(); for (let i = 0n; i < n; ++i) m[p + Number(i)] = Number(BigInt.asUintN(8, v)); return n; },
     t_charge: (n) => { const d = dv(); let b = d.getBigInt64(meta.budget_addr, true) - n; const out = b; if (b < 0n) b = 0n; d.setBigInt64(meta.budget_addr, b, true); return out; },
-    t_pend: () => { if (st.pending === null) { st.pending = 'out of memory'; dv().setBigInt64(meta.budget_addr, 0n, true); } },
+    t_pend: () => { if (st.pending === null) { st.pending = { reason: 'out of memory', left: dv().getBigInt64(meta.budget_addr, true) }; dv().setBigInt64(meta.budget_addr, 0n, true); } },
     t_fz: () => 1.5,
     t_f1: (x) => f32(f32(x * 2) + 0.25),
     t_f2: (x, y) => f32(x - f32(y * 0.5)),
@@ -95,12 +238,14 @@ function makeHost(meta, mem) {
   return { st, nat };
 }
 
-function runCaseImported(mod, meta, name, limit) {
+function runCaseImported(mod, meta, name, limit, places) {
   // The call-depth limit is the host's, set at run time. A module without depth checks is correct only from meta.min_call_depth up:
   // below that it must not run (the console runs that call on the interpreter), so a lower limit is a case this back end does not take.
   if (limit && limit < meta.min_call_depth) return `wasm ${name} SKIPPED`;
   const mem = new WebAssembly.Memory({ initial: meta.pages });
   const host = makeHost(meta, mem);
+  const lists = makeListStore(meta, mem, places || [], host);
+  Object.assign(host.nat, lists.nat);
   const imp = { env: { memory: mem }, ember: {} };
   for (const i of WebAssembly.Module.imports(mod)) {
     if (i.module !== 'ember') continue;
@@ -114,11 +259,13 @@ function runCaseImported(mod, meta, name, limit) {
   const ex = inst.exports[name];
   if (typeof ex !== 'function') return `wasm ${name} TRAP illegal instruction LOC 0:0 OPS - UNITS 0 GHASH ${'0'.repeat(16)}`;
   const gslice = () => new Uint8Array(mem.buffer, meta.globals_base, meta.globals_size);
-  const units = () => BUDGET - new DataView(mem.buffer).getBigInt64(meta.budget_addr, true);
+  // the work done: what was left when a native raised a pending trap (the budget is saturated to 0 then), else what is left now
+  const units = () => BUDGET - (host.st.pending !== null && host.st.pending.left !== undefined ? host.st.pending.left : new DataView(mem.buffer).getBigInt64(meta.budget_addr, true));
+  const ghash = () => lists.hash(gslice());
   try {
     const r = ex();
     const bits = r === undefined ? 0n : BigInt.asUintN(64, r);
-    return `wasm ${name} RESULT 0x${bits.toString(16).padStart(16, '0')} UNITS ${units()} GHASH ${fnv(gslice())}`;
+    return `wasm ${name} RESULT 0x${bits.toString(16).padStart(16, '0')} UNITS ${units()} GHASH ${ghash()}`;
   } catch (e) {
     if (!(e instanceof WebAssembly.RuntimeError)) throw e;
     const d = new DataView(mem.buffer);
@@ -128,9 +275,10 @@ function runCaseImported(mod, meta, name, limit) {
       const s = meta.sites[site - 1];
       reason = REASONS[s[0]] || 'unknown'; line = s[3]; col = s[4];
       if (s[5]) ops = `${d.getBigInt64(meta.trap_record + 8, true)},${d.getBigInt64(meta.trap_record + 16, true)}`;
-      if (host.st.pending !== null && reason === 'budget exceeded') reason = host.st.pending;   // a pending trap saturated the budget: its reason wins
+      // a trap a native raised wins over whatever check noticed it (the budget check, or the bounds check after a refusal), and has no operands
+      if (host.st.pending !== null) { reason = host.st.pending.reason; ops = '-'; }
     }
-    return `wasm ${name} TRAP ${reason} LOC ${line}:${col} OPS ${ops} UNITS ${units()} GHASH ${fnv(gslice())}`;
+    return `wasm ${name} TRAP ${reason} LOC ${line}:${col} OPS ${ops} UNITS ${units()} GHASH ${ghash()}`;
   }
 }
 

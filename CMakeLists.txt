@@ -1451,6 +1451,17 @@ if(UNIX)
     target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
 
+    # The same runner with the list store's faults compiled in (tests/list_safety): each fault must kill a program on every back end.
+    # list_store.cpp is compiled again here with EMBER_LIST_STORE_FAULTS, and its objects come first on the link line.
+    add_library(ember_list_store_faults OBJECT src/list_store.cpp)
+    target_compile_definitions(ember_list_store_faults PRIVATE EMBER_LIST_STORE_FAULTS=1)
+    target_include_directories(ember_list_store_faults PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_executable(backend_conf_runner_lf tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_list_store_faults>)
+    target_link_libraries(backend_conf_runner_lf PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+    add_test(NAME list_safety COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_safety/run_list_safety.sh ${CMAKE_BINARY_DIR})
+    set_tests_properties(list_safety PROPERTIES TIMEOUT 600 ENVIRONMENT "LIST_SAFETY_NEED_CONTROLS=1")
+
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
         add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})

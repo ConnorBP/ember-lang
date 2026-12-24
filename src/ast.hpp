@@ -342,6 +342,7 @@ struct IndexExpr: Expr { ExprPtr base, index;
                          // sufficient - codegen still checks bt->is_slice too.
                          bool index_is_const = false;
                          int64_t index_const_value = 0;
+                         bool tc_list = false;   // GA-LANG-14 phase 2: the base was rewritten from a growable list (`xs[i]` -> `xs.s[0].v[i]`)
     EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); } };
 struct FieldExpr: Expr { ExprPtr base; std::string field;

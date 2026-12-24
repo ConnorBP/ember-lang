@@ -1,0 +1,8 @@
+// Hostile: the list is exactly as long as its block; reading and writing at the length must trap, never touch the guard page.
+global xs: i64[..];
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 8; i += 1) { push(xs, i); }
+    let n = len(xs);
+    xs[n] = 5;
+    return xs[n];
+}

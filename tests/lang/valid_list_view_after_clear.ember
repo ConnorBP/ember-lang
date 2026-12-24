@@ -1,0 +1,11 @@
+// expect: 5
+// GA-LANG-14 phase 2: after clear the view keeps its length and shows what still lies there; the list is empty.
+global xs: i64[..];
+
+fn main() -> i64 {
+    push(xs, 4);
+    push(xs, 5);
+    let v = xs[..];
+    clear(xs);
+    return v[1] + len(xs) * 100 + (len(v) - 2);
+}

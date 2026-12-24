@@ -1,0 +1,2 @@
+// expect-error: local 'xs' is a growable list
+fn main() -> i64 { let xs: i64[..] = []; return 0; }

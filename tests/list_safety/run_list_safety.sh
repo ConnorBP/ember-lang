@@ -1,0 +1,45 @@
+#!/bin/sh
+# run_list_safety.sh BUILD_DIR - the memory safety test of growable lists (docs/planning/plan_TYPED_CONTAINERS.md 9.3).
+#
+# Every program of this folder runs with every block of every list ending at an unreadable page and a freed block unreadable for good
+# (EMBER_LIST_GUARD=1), on the ThinIR interpreter and on the native JIT, with the passes off and on, and through ember_cli. A wrong access
+# on any back end kills the process; death by a signal is a failure.
+#
+# Controls, which must fail: the same corpus with the store built with one fault at a time (backend_conf_runner_lf: EMBER_LIST_FAULT=n)
+#   1 growth frees the old block   2 a block is made for half its capacity   3 the push that fills a block publishes one length too many
+#   4 insert moves one element too many
+# Every fault must kill at least one program on the interpreter and on the JIT separately.
+build=$1
+here=$(cd "$(dirname "$0")" && pwd)
+[ -n "$build" ] || { echo "usage: run_list_safety.sh BUILD_DIR"; exit 2; }
+fail=0
+run() { "$@" >/dev/null 2>&1; }   # a command's exit status only
+for f in "$here"/h_*.ember; do
+  for ps in none default; do
+    for be in --no-jit --no-interp; do
+      EMBER_LIST_GUARD=1 "$build/backend_conf_runner" --passes $ps $be "$f" >/dev/null 2>&1
+      rc=$?
+      if [ $rc -ne 0 ]; then echo "FAIL: $(basename "$f") $be --passes $ps exited $rc (a signal is 128 and up)"; fail=1; fi
+    done
+  done
+  # ember_cli's exit status is the program's result (and 70 and up for traps): only the signals SIGABRT, SIGFPE, SIGBUS and SIGSEGV are failures
+  EMBER_LIST_GUARD=1 "$build/ember_cli" run "$f" >/dev/null 2>&1
+  rc=$?
+  case $rc in 134|136|138|139) echo "FAIL: ember_cli on $(basename "$f") was killed (exit $rc)"; fail=1 ;; esac
+done
+[ $fail = 0 ] && echo "ok: $(ls "$here"/h_*.ember | wc -l) hostile programs ran under guard pages on the interpreter and the JIT"
+if [ -x "$build/backend_conf_runner_lf" ]; then
+  for fault in 1 2 3 4; do
+    for be in --no-jit --no-interp; do
+      killed=0
+      for f in "$here"/h_*.ember; do
+        EMBER_LIST_GUARD=1 EMBER_LIST_FAULT=$fault "$build/backend_conf_runner_lf" --passes default $be "$f" >/dev/null 2>&1
+        [ $? -ne 0 ] && killed=$((killed + 1))
+      done
+      if [ $killed -eq 0 ]; then echo "FAIL: fault $fault survived on $be"; fail=1; else echo "ok: fault $fault killed $killed program(s) on $be"; fi
+    done
+  done
+else
+  echo "no backend_conf_runner_lf: the controls were not run"; [ -n "$LIST_SAFETY_NEED_CONTROLS" ] && fail=1
+fi
+exit $fail

@@ -5,6 +5,7 @@
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
 #include "typed_containers.hpp"
+#include "ast_visitor.hpp"
 #include "suggest.hpp"       // did-you-mean (GA-DIAG-06)
 #include <cassert>
 #include <mutex>
@@ -2483,10 +2484,16 @@ struct Checker {
                     " by value: fixed-array call args / returns are not supported; return a "
                     "slice or write through a slice parameter", f.loc.line, f.loc.col);
             if (f.ret) tc_reject_by_value(*f.ret, true, f.is_lambda ? std::string("lambda") : decl_key, f.loc);   // GA-LANG-14 D4
+            if (f.ret && tc_holds_list(f.ret.get()))
+                sema_err("a function cannot return a list: take it as a parameter and fill it (the list is a place of the program, "
+                    "never copied)", f.loc.line, f.loc.col);
             std::unordered_set<std::string> params;
             for (size_t pi = 0; pi < f.params.size(); ++pi) {
                 auto& p = f.params[pi];
                 if (p.ty) tc_reject_by_value(*p.ty, false, p.name, p.loc);   // GA-LANG-14 D4
+                if (p.ty && tc_holds_list(p.ty.get()))
+                    sema_err("parameter '" + p.name + "' has type " + p.ty->to_string() + ", which holds a list: passing a list "
+                        "by reference comes with the next step; for now use a global list", p.loc.line, p.loc.col);
                 if (p.name.compare(0, 2, "__") == 0 && !(pi == 0 && f.env_param_prepended))
                     sema_err("parameter name '" + p.name + "' is reserved (names starting with '__' "
                         "are compiler-generated)", p.loc.line, p.loc.col);
@@ -2759,6 +2766,19 @@ struct Checker {
     bool tc_rewrite_assert(Block& b, size_t si, ExprStmt& es);   // GA-LANG-08
     bool tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe);
     bool tc_try_pop(CallExpr& c);
+    // ---- growable lists T[..] (phase 2) ----
+    bool tc_is_glist(const Type* t) const { return tc::is_growable(t) && structs && structs->count(t->struct_name); }
+    const Type* tc_glist_core(const Type* lt) const;     // the Core struct type of a list
+    const Type* tc_glist_elem(const Type* lt) const;     // the element type
+    ExprPtr tc_glist_core_view(ExprPtr checked_base, const Type* lt, Loc l);   // C.v (a slice), typed
+    ExprPtr tc_glist_place(ExprPtr checked_base, const Type* lt, Loc l);       // P.s[..] (Core[], one element), typed
+    bool tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr& c, ExprPtr& a1, const Type* lt);
+    bool tc_glist_expr_call(CallExpr& c, const Type* lt);
+    void tc_validate_glists();
+    bool tc_holds_list(const Type* t, int depth = 0);
+    void tc_reject_list_holder(const Type* t, const std::string& what, const Loc& loc);
+    bool tc_may_run_code(const Expr& e) const;
+    std::unordered_map<std::string, bool> tc_holds_cache;
     const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
     const Type* tc_items_deref(const Type* t) const {          // ... through one `*T` auto-deref
         return tc_items((t && t->is_gc_ref && t->elem) ? t->elem.get() : t);
@@ -3144,8 +3164,12 @@ struct Checker {
             return is_local_array_view(*cast->operand);
         // A field/element read of a tainted aggregate (or of a slice that
         // points at this frame) may itself be a stack-backed slice.
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e))
+        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+            // GA-LANG-14 phase 2: `xs[..]` of a growable list is the slice `xs.s[0].v`; the list can move when it grows, so the
+            // view stays in the frame (it may go down into calls and locals, never into a return, a global or a field).
+            if (fe->tc_internal && fe->field == "v") return true;
             return type_contains_slice(e.ty) && is_local_array_view(*fe->base);
+        }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e))
             return type_contains_slice(e.ty) && is_local_array_view(*ix->base);
         // A StringLit that resolved to slice<u8> (NOT promoted to a `string`
@@ -5797,7 +5821,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 for (size_t i = 0; i < c->args.size(); ++i) {
                     const Type* want = &(*params)[off + i];
                     const Type* got = check_value(c->args[i], want);
-                    if (!types_compatible(want, got))
+                    // the list natives take the address of a place as `u8[]`; they check it themselves (list_store.cpp)
+                    const bool list_place_arg = i == 0 && got && got->is_slice && c->name.rfind("__ember_list_", 0) == 0;
+                    if (!list_place_arg && !types_compatible(want, got))
                         sema_err("arg " + std::to_string(i+1) + " of '" + c->name + "': expected " +
                             want->to_string() + ", got " + got->to_string() +
                             (c->name == "thread_spawn" && off + i == 0
@@ -6339,6 +6365,15 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     }
     if (auto* a = dynamic_cast<AssignExpr*>(&e)) {
         const Type* lt = check_expr(*a->target);
+        if (!a->tc_init_store && lt && tc_holds_list(lt)) {   // GA-LANG-14 phase 2: copying lists comes with the next step
+            check_expr(*a->value);
+            sema_err(tc::is_growable(lt)
+                         ? std::string("assigning to a list copies it, and that comes with the next step; copy with a loop (`for (x in b) { push(a, x); }`)")
+                         : "cannot copy a " + lt->to_string() + ": it holds a list, and a list is never copied along with a struct; "
+                           "copy the fields you need", a->loc.line, a->loc.col);
+            e.ty = lt;
+            return e.ty;
+        }
         if (auto* lf = dynamic_cast<FieldExpr*>(a->target.get()); lf && lf->is_len) {
             sema_err(std::string("cannot assign to ") + (lf->len_const >= 0 ? "array" : "slice") + " '.len'",
                 a->loc.line, a->loc.col);
@@ -6572,6 +6607,18 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // not exempt (GCV-1).
         if (auto* vb = dynamic_cast<ViewExpr*>(ix->base.get())) vb->indexed = (vb->lo || vb->hi);
         const Type* bt = check_expr(*ix->base);
+        if (tc_is_glist(bt)) {   // GA-LANG-14 phase 2: growable list `xs[i]` is `xs.s[0].v[i]`
+            if (!tc_pristine) {
+                sema_err("a list must be accessed through a variable path (e.g. `trail[i]`, `world.walls[i]`); "
+                    "compute it into a local first", ix->loc.line, ix->loc.col);
+                check_expr(*ix->index);
+                const Type* el = tc_glist_elem(bt);
+                e.ty = el ? intern(*el) : err_type(); return e.ty;
+            }
+            ix->base = tc_glist_core_view(std::move(ix->base), bt, ix->loc);
+            bt = ix->base->ty;
+            ix->tc_list = true;
+        }
         if (const Type* titems = tc_items(bt)) {
             if (!tc_pristine) {
                 sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
@@ -6585,6 +6632,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* it = check_expr(*ix->index);
         if (!is_num_int(it))
             sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
+        if (ix->tc_list && tc_may_run_code(*ix->index))
+            sema_err("the index of a list calls a function, and the list may move while it runs: compute it into a local first "
+                "(`let i = f(); xs[i]`)", ix->index->loc.line, ix->index->loc.col);
         if (bt && (bt->is_slice || bt->array_len > 0) && bt->elem) {
             e.ty = intern(*bt->elem);
             // Bounds checking (efficiency: fold away the check at compile
@@ -6640,6 +6690,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* bt = dynamic_cast<StringLit*>(v->base.get())
             ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
             : check_expr(*v->base);
+        if (tc_is_glist(bt)) {   // GA-LANG-14 phase 2: `xs[..]`, `xs[a..b]` view the list's current block
+            if (!tc_pristine) {
+                sema_err("a list must be accessed through a variable path (e.g. `trail[..]`, `world.walls[..]`)",
+                    v->loc.line, v->loc.col);
+                const Type* el = tc_glist_elem(bt);
+                e.ty = el ? intern(make_slice(std::make_shared<Type>(*el))) : err_type(); return e.ty;
+            }
+            v->base = tc_glist_core_view(std::move(v->base), bt, v->loc);
+            bt = v->base->ty;
+        }
         if (const Type* titems = tc_items(bt)) {   // GA-LANG-14: bounded list view
             if (!v->indexed && tc_gc_storage(*v->base)) {
                 sema_err("cannot take a view of a bounded list inside a GC object; index it (`p.parts[i]`) "
@@ -6720,6 +6780,24 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
             ? &structs->at(sty->struct_name) : nullptr;
+        if (tc_is_glist(sty) && !fl->tc_internal) {   // GA-LANG-14 phase 2
+            if (bt->is_gc_ref) {
+                sema_err("a list cannot live in a GC object (" + bt->to_string() + "): lists are places of the program",
+                    fl->loc.line, fl->loc.col);
+                e.ty = err_type(); return e.ty;
+            }
+            if (fl->field == "len") {   // xs.len, len(xs): the length of the published pair
+                fl->base = tc_glist_core_view(std::move(fl->base), sty, fl->loc);
+                fl->from_len_call = false;
+                fl->is_len = true;
+                e.ty = intern(type_i64());
+                return e.ty;
+            }
+            sema_err("a list has no field '" + fl->field + "' (use len(xs), xs[i], xs[..], push(xs, v), ...)",
+                fl->loc.line, fl->loc.col);
+            e.ty = err_type();
+            return e.ty;
+        }
         if (const Type* titems = tc_items(sty)) {   // GA-LANG-14: bounded list `len` / `items`
             const StructLayout& tl = structs->at(sty->struct_name);
             fl->from_len_call = false;   // len(c) / c.len() are plain reads of the stored length
@@ -7051,6 +7129,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             // let/const, never auto): declare at the stated type, default
             // zero-filled by codegen.
             account_local_frame_bytes(ls->name, ls->ty.get(), ls->loc);
+            if (ls->name.rfind("__tc$", 0) != 0) tc_reject_list_holder(ls->ty.get(), "local '" + ls->name + "'", ls->loc);
             declare(ls->name, intern(*ls->ty), ls->is_const, false, ls->loc, nullptr, false, ls, nullptr);
             return;
         }
@@ -7134,6 +7213,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             }
         }
         account_local_frame_bytes(ls->name, decl_ty, ls->loc);
+        if (ls->name.rfind("__tc$", 0) != 0) tc_reject_list_holder(decl_ty, "local '" + ls->name + "'", ls->loc);
         const std::string let_cv = (decl_ty && decl_ty->is_slice) ? const_view_source(*ls->init) : std::string();
         declare(ls->name, decl_ty, ls->is_const,
                 is_local_view_value(decl_ty, *ls->init) || is_local_array_view(*ls->init), ls->loc,
@@ -10349,6 +10429,7 @@ SemaResult sema(Program& prog,
         for (auto& g : prog.globals) if (g.ty) resolve_type(*g.ty);
     }
     c.tc_validate_synth_decls();   // GA-LANG-14: bounded-list element / size checks, once per spelled type
+    c.tc_validate_glists();        // GA-LANG-14 phase 2: growable lists: natives present, plain-data elements
 
     // #20 precise GC: a `fn(Args)->Ret`-typed global whose initializer is a
     // matching LambdaExpr holds a 16-byte lambda value {slot, env_ptr}. Convert
@@ -10987,14 +11068,25 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 // takes anything else keeps its normal resolution.
 bool Checker::tc_try_builtin_call(CallExpr& c) {
     const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
-                                 c.name == "remove_swap" || c.name == "clear";
-    if ((c.name != "len" && c.name != "cap" && c.name != "pop" && !is_stmt_builtin) || !c.module_alias.empty() ||
-        c.indirect_target || c.lambda_target)
+                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve";
+    if ((c.name != "len" && c.name != "cap" && c.name != "pop" && c.name != "swap_remove" && !is_stmt_builtin) ||
+        !c.module_alias.empty() || c.indirect_target || c.lambda_target)
         return false;
     Expr* arg1 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
     if (!arg1 || !tc::is_pure_path(*arg1)) return false;
-    const Type* items = tc_items(tc_peek(*arg1));
+    const Type* peeked = tc_peek(*arg1);
+    if (tc_is_glist(peeked)) {   // GA-LANG-14 phase 2
+        if (is_stmt_builtin) {
+            sema_err("`" + c.name + "(...)` on a list is a statement (it returns nothing); call it on its own line",
+                c.loc.line, c.loc.col);
+            c.ty = intern(type_i64());
+            return true;
+        }
+        return tc_glist_expr_call(c, peeked);
+    }
+    const Type* items = tc_items(peeked);
     if (!items) return false;
+    if (c.name == "swap_remove") return false;
     if (is_stmt_builtin) {
         sema_err("`" + c.name + "(...)` on a bounded list is a statement (it returns nothing); call it on its own line",
             c.loc.line, c.loc.col);
@@ -11081,9 +11173,11 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     const Type* t = tc_peek(*fe.iter);
     if (!t) return false;
     const Type* items = tc_items(t);
-    const bool fixed = !items && t->array_len > 0 && !t->is_slice && !t->is_gc_ref && t->elem;
-    if (!(items && items->elem) && !fixed) return false;
-    const Type* elem = items ? items->elem.get() : t->elem.get();
+    const bool glist = tc_is_glist(t);   // GA-LANG-14 phase 2: the length is re-read every round, like a bounded list
+    const bool fixed = !items && !glist && t->array_len > 0 && !t->is_slice && !t->is_gc_ref && t->elem;
+    if (!(items && items->elem) && !fixed && !glist) return false;
+    const Type* elem = glist ? tc_glist_elem(t) : items ? items->elem.get() : t->elem.get();
+    if (!elem) return false;
     const Loc l = fe.loc;
     const int K = tc_counter++;
     auto bs = std::make_unique<BlockStmt>();
@@ -11094,7 +11188,7 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     auto i64t = [&]() { return std::make_shared<Type>(type_i64()); };
     const std::string iname = tc::temp_name("i", K);
     auto init = tc::let(iname, i64t(), tc::int_lit(0, l), true, l);
-    ExprPtr limit = items ? tc::field(tc::clone_pure(*path), "len", l)
+    ExprPtr limit = (items || glist) ? tc::field(tc::clone_pure(*path), "len", l)
                           : tc::int_lit(int64_t(t->array_len), l);
     ExprPtr cond = tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), std::move(limit), l);
     ExprPtr step = tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add);
@@ -11161,10 +11255,13 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
     else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
     else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
-    else return;
+    else if (c->name != "reserve") return;
     ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
     if (!a1 || !tc::is_pure_path(**a1)) return;
-    const Type* items = tc_items(tc_peek(**a1));
+    const Type* peeked = tc_peek(**a1);
+    if (tc_is_glist(peeked)) { tc_glist_rewrite_call(b, si, es, *c, *a1, peeked); return; }   // GA-LANG-14 phase 2
+    if (c->name == "reserve") return;   // not a bounded-list operation
+    const Type* items = tc_items(peeked);
     if (!items || !items->elem) return;
     const size_t argbase = c->receiver ? 0 : 1;   // index of the first non-list argument
     const size_t have = c->args.size() - argbase;
@@ -11263,6 +11360,252 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     }
     }
     b.stmts[si] = std::move(bs);
+}
+
+
+// ---- GA-LANG-14 phase 2: growable lists T[..] (docs/planning/plan_TYPED_CONTAINERS.md 4.2) ----
+// A list is the synthesized struct `T[..]` = { s: Core[1] } with Core = { v: T[] }. `xs.s[0].v` is the slice every back end
+// already has; `xs.s[..]` (one Core) is the ADDRESS OF THE PLACE the natives of list_store.cpp take.
+
+const Type* Checker::tc_glist_core(const Type* lt) const {
+    if (!tc_is_glist(lt)) return nullptr;
+    auto sf = structs->at(lt->struct_name).fields.find("s");
+    if (sf == structs->at(lt->struct_name).fields.end() || !sf->second.ty) return nullptr;
+    return sf->second.ty->elem.get();
+}
+const Type* Checker::tc_glist_elem(const Type* lt) const {
+    const Type* core = tc_glist_core(lt);
+    if (!core || !structs->count(core->struct_name)) return nullptr;
+    auto vf = structs->at(core->struct_name).fields.find("v");
+    if (vf == structs->at(core->struct_name).fields.end() || !vf->second.ty) return nullptr;
+    return vf->second.ty->elem.get();
+}
+
+// A checked list path -> the typed slice `base.s[0].v`.
+ExprPtr Checker::tc_glist_core_view(ExprPtr checked_base, const Type* lt, Loc l) {
+    const StructLayout& ll = structs->at(lt->struct_name);
+    const Type* core = ll.fields.at("s").ty->elem.get();
+    auto s_ty = ll.fields.at("s").ty;
+    auto n1 = tc::internal_field(std::move(checked_base), "s", l);
+    n1->ty = s_ty;
+    auto n2 = tc::index(std::move(n1), tc::int_lit(0, l), l);
+    n2->ty = core;
+    static_cast<IndexExpr&>(*n2).index->ty = intern(type_i64());
+    static_cast<IndexExpr&>(*n2).index_is_const = true;
+    static_cast<IndexExpr&>(*n2).index_const_value = 0;
+    auto n3 = tc::internal_field(std::move(n2), "v", l);
+    n3->ty = structs->at(core->struct_name).fields.at("v").ty;
+    return n3;
+}
+
+// A checked list path -> `base.s[..]`: the one-element view of its Core, the address of the place.
+ExprPtr Checker::tc_glist_place(ExprPtr checked_base, const Type* lt, Loc l) {
+    const StructLayout& ll = structs->at(lt->struct_name);
+    const Type* core = ll.fields.at("s").ty->elem.get();
+    auto n1 = tc::internal_field(std::move(checked_base), "s", l);
+    n1->ty = ll.fields.at("s").ty;
+    auto vw = tc::view(std::move(n1), l);
+    vw->ty = intern(make_slice(std::make_shared<Type>(*core)));
+    return vw;
+}
+
+// Does evaluating this (checked) expression run script code, which could grow a list?
+bool Checker::tc_may_run_code(const Expr& e) const {
+    bool found = false;
+    AstVisitor av;
+    av.ef = [&](const Expr& x) {
+        if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
+            if (c->tc_lowered) return;
+            if (!c->is_native) found = true;
+        }
+    };
+    av.expr(e);
+    return found;
+}
+
+// Does a value of this type contain a growable list (a struct with a list field, an array of those)?
+bool Checker::tc_holds_list(const Type* t, int depth) {
+    if (!t || depth > 32 || !structs) return false;
+    if (t->is_slice || t->is_gc_ref || t->is_lambda || t->is_fn_handle) return false;
+    if (t->array_len > 0) return tc_holds_list(t->elem.get(), depth + 1);
+    if (t->struct_name.empty() || t->prim != Prim::Void) return false;
+    if (tc::is_growable(t)) return true;
+    auto m = tc_holds_cache.find(t->struct_name);
+    if (m != tc_holds_cache.end()) return m->second;
+    tc_holds_cache[t->struct_name] = false;
+    auto it = structs->find(t->struct_name);
+    bool r = false;
+    if (it != structs->end())
+        for (const auto& kv : it->second.fields)
+            if (tc_holds_list(kv.second.ty, depth + 1)) { r = true; break; }
+    tc_holds_cache[t->struct_name] = r;
+    return r;
+}
+
+// A struct that holds a list is only ever a global (or an element or field of one): a list is never copied along with a struct.
+void Checker::tc_reject_list_holder(const Type* t, const std::string& what, const Loc& loc) {
+    if (!t || !tc_holds_list(t)) return;
+    std::string sname = t->to_string();
+    if (tc::is_growable(t)) {
+        sema_err(what + " is a growable list " + sname + ": a list is a place of the program, declared as a global or a "
+            "field of a global struct (local lists come with the next step)", loc.line, loc.col);
+        return;
+    }
+    sema_err(what + " has type " + sname + ", which holds a list: a list is never copied along with a struct, so such a "
+        "struct can only be a global; copy the fields you need", loc.line, loc.col);
+}
+
+// Once per spelled list type: the natives must be there, and the element must be plain data.
+void Checker::tc_validate_glists() {
+    if (!prog || !structs) return;
+    for (auto& sd : prog->structs) {
+        if (!sd.synthesized || !tc::is_growable_name(sd.name)) continue;
+        if (!natives || !natives->count("__ember_list_push")) {
+            sema_err("growable lists are not available here (this host does not offer them)", sd.loc.line, sd.loc.col);
+            continue;
+        }
+        auto core = std::find_if(prog->structs.begin(), prog->structs.end(),
+                                 [&](const StructDecl& o) { return o.name == sd.name + "$c"; });
+        if (core == prog->structs.end() || core->fields.empty() || !core->fields[0].ty || !core->fields[0].ty->elem) continue;
+        const Type& elem = *core->fields[0].ty->elem;
+        if (!structs->count(sd.name)) {
+            sema_err("list " + sd.name + " is too large or contains itself", sd.loc.line, sd.loc.col);
+            continue;
+        }
+        if (tc::is_growable(&elem) || (elem.array_len > 0 && tc_holds_list(&elem))) {
+            sema_err("a list cannot hold lists: use an array of lists, `Part[..][16]`, or bounded lists, `Part[..8]`",
+                sd.loc.line, sd.loc.col);
+            continue;
+        }
+        std::unordered_set<std::string> visiting;
+        if (!tc_plain_data(elem, visiting))
+            sema_err("a list cannot hold " + elem.to_string() + ": elements are numbers, bool, enums, and structs, arrays "
+                "or bounded lists of those", sd.loc.line, sd.loc.col);
+    }
+}
+
+// push / insert / remove / remove_swap / clear / reserve on a list, as a statement. `a1` is the list path.
+bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr& c, ExprPtr& a1, const Type* lt) {
+    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Reserve } kind;
+    size_t want;
+    const char* usage;
+    if (c.name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
+    else if (c.name == "insert") { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
+    else if (c.name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
+    else if (c.name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
+    else if (c.name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
+    else if (c.name == "reserve") { kind = Reserve; want = 1; usage = "reserve expects (list, count)"; }
+    else return false;
+    const Type* elem = tc_glist_elem(lt);
+    if (!elem) return false;
+    const size_t argbase = c.receiver ? 0 : 1;
+    const size_t have = c.args.size() - argbase;
+    const Loc l = c.loc;
+    auto bs = std::make_unique<BlockStmt>();
+    bs->loc = es.loc;
+    if (have != want) {
+        sema_err(usage, l.line, l.col);
+        b.stmts[si] = std::move(bs);
+        return true;
+    }
+    const int K = tc_counter++;
+    auto& out = bs->block.stmts;
+    ExprPtr path = std::move(a1);
+    tc_freeze_path(*path, out, tc_counter);
+    auto L = [&]() { return tc::clone_pure(*path); };
+    auto id = [&](const char* tag, Loc at) { return tc::ident(tc::temp_name(tag, K), at); };
+    auto i64t = [&]() { return std::make_shared<Type>(type_i64()); };
+    auto place = [&](Loc at) {   // P.s[..]
+        return tc::view(tc::internal_field(L(), "s", at), at);
+    };
+    auto core0 = [&](Loc at) { return tc::index(tc::internal_field(L(), "s", at), tc::int_lit(0, at), at); };   // P.s[0]
+    auto vslice = [&](Loc at) { return tc::internal_field(core0(at), "v", at); };                              // P.s[0].v
+    auto native = [&](const char* name, ExprPtr arg, Loc at) {
+        std::vector<ExprPtr> av;
+        av.push_back(place(at));
+        if (arg) av.push_back(std::move(arg));
+        return tc::call(name, std::move(av), at);
+    };
+    // a statement that traps when the native refused: P.s[native(...)].v.len reads one Core, -1 is out of range
+    auto checked = [&](ExprPtr call, Loc at) {
+        out.push_back(tc::expr_stmt(tc::internal_field(tc::index(tc::internal_field(L(), "s", at), std::move(call), at), "v", at), at));
+    };
+    ExprPtr arg_i, arg_v;
+    {
+        std::vector<ExprPtr>& av = c.args;
+        if (kind == Push) arg_v = std::move(av[argbase]);
+        else if (kind == Insert) { arg_i = std::move(av[argbase]); arg_v = std::move(av[argbase + 1]); }
+        else if (kind == Remove || kind == RemoveSwap || kind == Reserve) arg_i = std::move(av[argbase]);
+    }
+    const Loc il = arg_i ? arg_i->loc : l, vl = arg_v ? arg_v->loc : l;
+    auto elemt = [&]() { return std::make_shared<Type>(*elem); };
+    switch (kind) {
+    case Push:
+        out.push_back(tc::let(tc::temp_name("v", K), elemt(), std::move(arg_v), false, vl));
+        out.push_back(tc::let(tc::temp_name("n", K), i64t(), native("__ember_list_push", nullptr, l), false, l));
+        out.push_back(tc::expr_stmt(tc::assign(tc::index(vslice(l), id("n", l), l), id("v", vl), l, true), l));
+        break;
+    case Insert:
+        out.push_back(tc::let(tc::temp_name("x", K), i64t(), std::move(arg_i), false, il));
+        out.push_back(tc::let(tc::temp_name("v", K), elemt(), std::move(arg_v), false, vl));
+        out.push_back(tc::let(tc::temp_name("n", K), i64t(), native("__ember_list_insert", id("x", il), l), false, l));
+        out.push_back(tc::expr_stmt(tc::assign(tc::index(vslice(l), id("n", l), l), id("v", vl), l, true), l));
+        break;
+    case Remove:
+    case RemoveSwap:
+    case Reserve:
+        out.push_back(tc::let(tc::temp_name("x", K), i64t(), std::move(arg_i), false, il));
+        checked(native(kind == Remove ? "__ember_list_remove" : kind == RemoveSwap ? "__ember_list_remove_swap" : "__ember_list_reserve",
+                       id("x", il), l), l);
+        break;
+    case Clear:
+        checked(native("__ember_list_set_len", tc::int_lit(0, l), l), l);
+        break;
+    }
+    b.stmts[si] = std::move(bs);
+    return true;
+}
+
+// pop(xs) and len(xs) as expressions.
+bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
+    const Type* elem = tc_glist_elem(lt);
+    Expr* arg1 = c.receiver ? c.receiver.get() : c.args[0].get();
+    const Loc l = c.loc;
+    if (c.name == "len" || c.name == "pop") {
+        const bool ok = c.receiver ? c.args.empty() : c.args.size() == 1;
+        if (!ok) {
+            sema_err(c.name + (c.name == "len" ? " expects one argument" : " expects (list)"), l.line, l.col);
+            c.ty = c.name == "len" ? intern(type_i64()) : (elem ? intern(*elem) : intern(type_i64()));
+            return true;
+        }
+    }
+    ExprPtr lowered;
+    if (c.name == "len") {
+        lowered = tc::field(tc::clone_pure(*arg1), "len", l);
+    } else if (c.name == "pop") {
+        // xs.s[0].v[__ember_list_pop(xs.s[..])]: the pair is read before the length drops, the native returns the new
+        // length (the index of the old last element) or -1 on an empty list, and -1 stops at the element access
+        std::vector<ExprPtr> av;
+        av.push_back(tc::view(tc::internal_field(tc::clone_pure(*arg1), "s", l), l));
+        auto cv = tc::internal_field(tc::index(tc::internal_field(tc::clone_pure(*arg1), "s", l), tc::int_lit(0, l), l), "v", l);
+        lowered = tc::index(std::move(cv), tc::call("__ember_list_pop", std::move(av), l), l);
+    } else if (c.name == "cap") {
+        sema_err("a growable list has no fixed capacity: use len(xs), or reserve(xs, n) to make room at once", l.line, l.col);
+        c.ty = intern(type_i64());
+        return true;
+    } else if (c.name == "swap_remove") {
+        sema_err("the list operation is remove_swap(xs, i)", l.line, l.col);
+        c.ty = intern(type_i64());
+        return true;
+    } else {
+        return false;
+    }
+    check_expr(*lowered);
+    c.tc_lowered = std::move(lowered);
+    c.ty = c.tc_lowered->ty;
+    c.name = "__tc$" + c.name;
+    tc_calls_made = true;
+    return true;
 }
 
 void Checker::tc_swap(ExprPtr& slot) {

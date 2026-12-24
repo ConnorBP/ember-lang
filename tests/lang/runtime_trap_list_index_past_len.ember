@@ -1,0 +1,4 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 2: an index at the length traps (the block is larger than the list).
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); push(xs, 2); push(xs, 3); return xs[3]; }
