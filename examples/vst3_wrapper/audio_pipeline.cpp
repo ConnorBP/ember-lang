@@ -73,6 +73,7 @@ bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std:
         else if (w == "intidx") out.codegen.intidx = true;
         else if (w == "direct") out.codegen.direct = true;
         else if (w == "nodepth") out.codegen.nodepth = true;
+        else if (w == "regs") out.codegen.regs = true;
         else if (!w.empty()) { err = "unknown audio JIT option '" + w + "'"; return false; }
         pos = c + 1;
     }

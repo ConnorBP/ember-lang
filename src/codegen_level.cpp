@@ -33,6 +33,7 @@ constexpr Word kWords[] = {
     {"direct", nullptr, &Audio::direct, kCodegenLevelLean},
     {"cold", nullptr, &Audio::cold, kCodegenLevelLean},
     {"nodepth", nullptr, &Audio::nodepth, kCodegenLevelLean},
+    {"regs", nullptr, &Audio::regs, kCodegenLevelLean},
     {"norm", nullptr, &Audio::norm, kCodegenLevelLean},
 };
 
@@ -80,7 +81,7 @@ bool apply_codegen_spec(CodeGenCtx& ctx, const std::string& spec, int* level, st
         if (known) continue;
         if (w == "samples" || w == "passes" || w == "regalloc" || w == "inline" || w.rfind("p:", 0) == 0 || w == "default")
             return fail("'" + w + "' is an audio filter option, not a code generation level option");
-        return fail("unknown code generation option '" + w + "' (want 0, 1, 2 or a list of: forward, operands, cmpbr, index, layout, framesp, cold, norm, divc, intidx, direct, nodepth)");
+        return fail("unknown code generation option '" + w + "' (want 0, 1, 2 or a list of: forward, operands, cmpbr, index, layout, framesp, cold, norm, divc, intidx, direct, nodepth, regs)");
     }
     // Which level is it? The same switches as a level is that level; anything else is a custom list.
     CodeGenCtx probe;

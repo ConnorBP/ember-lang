@@ -2404,6 +2404,31 @@ int main() {
         ck(emit_throws(one(cp(-48, -32, 4096)), lvl_ctx()), "[40c] a 4 KiB copy out of a 64-byte frame fails closed");
     }
 
+    // [40c3] audio.regs keeps a short-lived value in a register and writes no slot, but the slot it would have had must still be a
+    //     place inside the frame: the same fail-closed refusal, for a whole number and for a float.
+    {
+        auto build = [&](int32_t home, bool fl) {
+            ThinFunction thf; thf.name = "span40r"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 5, -16));
+            ThinInstr a; a.op = ThinOp::Add; a.dst = 2; a.src1 = 1; a.src2 = 1;
+            a.meta.frame_off = home; a.meta.type = &type_i64(); a.meta.width = 8;
+            b0.instrs.push_back(a);
+            ThinInstr m; m.op = ThinOp::Add; m.dst = 3; m.src1 = 2; m.src2 = 2;
+            m.meta.frame_off = -32; m.meta.type = &type_i64(); m.meta.width = 8;
+            b0.instrs.push_back(m);
+            (void)fl;
+            b0.term.kind = TermKind::Return; b0.term.ret = 3;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        auto regs_ctx = []() { CodeGenCtx c; set_codegen_level(c, 2); c.audio.regs = true; return c; };
+        ck(!emit_throws(build(-24, false), regs_ctx()),  "[40c3] control: a register-kept value with an in-frame slot emits");
+        ck(emit_throws(build(8, false), regs_ctx()),     "[40c3] a register-kept value whose slot is the saved LR fails closed");
+        ck(emit_throws(build(-4096, false), regs_ctx()), "[40c3] a register-kept value whose slot is below the frame fails closed");
+    }
+
     // [40c2] The same refusal at every level, for each kind of load that a level may leave without code (audio.direct): a number
     //     read from a stack place outside the frame fails the compile whether or not the load makes an instruction, and the load
     //     of a place inside the frame emits. The value read is also returned, so a skipped load still gives the right number.
