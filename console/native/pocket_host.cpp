@@ -554,6 +554,10 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     if (rc != 0) {
         std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
                      cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
+        // The core already holds this cart's save slots (and, after a failed @entry, its module), while the host still names the cart
+        // before it: drop what would be written under that name. The caller loads another cart (the launcher) next.
+        (void)ec_saves_dirty();
+        ember::linux_save::blob_host().unbind();
         return false;
     }
     ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir));   // after ec_load: loading a cart clears the console's big-save slots
