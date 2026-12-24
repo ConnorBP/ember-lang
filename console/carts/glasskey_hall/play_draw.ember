@@ -12,7 +12,10 @@ fn kd_y(kt: i64) -> i64 {
 
 // kinds: 1 ink, 2 glass, 3 a missed ink key (greyed)
 fn kd_key(lane: i64, y: i64, kind: i64) {
-    let x: i64 = kd_lane_x(lane) + 2;
+    kd_key_at(kd_lane_x(lane) + 2, y, kind);
+}
+
+fn kd_key_at(x: i64, y: i64, kind: i64) {
     let top: i64 = y - 5;
     if (kind == 1) {
         color(VOID);
@@ -102,6 +105,27 @@ fn kd_keys() {
     }
 }
 
+// the bar and beat lines: they scroll like keys, so the speed and the beat show before the first key and in every gap
+fn kd_bars() {
+    let tps: i64 = g_k_tps;
+    let rel: i64 = g_k_rt - g_off;
+    let s_lo: i64 = (rel - (16 * 4) / g_k_sc4) / tps - 1;
+    let s_hi: i64 = (rel + (112 * 4) / g_k_sc4) / tps + 2;
+    let mut s: i64 = max_i64(s_lo, 0);
+    s = s - (s % 4);
+    for (; s <= s_hi && s < g_k_steps; s += 4) {
+        let y: i64 = kd_y(s * tps + g_off);
+        if (y < 14 || y >= HIT_Y) { continue; }
+        if (s % 16 == 0) {
+            color(MIST);
+            rect(LANE_X0 - 1, y, 4 * LANE_PITCH - 1, 1);
+        } else {
+            color(FOG);
+            for (let mut l: i64 = 0; l < 4; l += 1) { rect(kd_lane_x(l) + 8, y, 6, 1); }
+        }
+    }
+}
+
 fn kd_glyph(lane: i64) {
     if (lane == 0) { text("<"); }
     else if (lane == 1) { text("v"); }
@@ -159,62 +183,109 @@ fn kd_magic() {
     }
 }
 
+// a judgement label sits on its lane's socket, under the hit line, where it cannot cover a key that is still to arrive (the socket's flash
+// stays: the label is then dark on the GLOW)
 fn kd_pops() {
     let pk: i64[] = g_k_pop_k[..];
     let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
     for (let mut l: i64 = 0; l < 4; l += 1) {
         if (pt[l] <= 0) { continue; }
         let k: i64 = pk[l];
-        let y: i64 = HIT_Y - 22 - (22 - pt[l]) / 4;
-        let x: i64 = kd_lane_x(l) + 11;
-        if (k == 1) { kd_pop_text("BRIGHT", x, y, GLOW); }
-        else if (k == 2) { kd_pop_text("GOOD", x, y, AMBER); }
-        else if (k == 3) { kd_pop_text("MISS", x, y, FOG); }
-        else if (k == 4) { kd_pop_text("CRACK", x, y, FROST); }
-        else if (k == 5) { kd_pop_text("EARLY", x, y, FOG); }
-        else if (k == 6) { kd_pop_text("OOPS", x, y, STEEL); }
-        else if (k == 7) { kd_pop_text("HELD", x, y, GLOW); }
-        else { kd_pop_text("DROP", x, y, FLAME); }
+        let x: i64 = kd_lane_x(l);
+        let lit: bool = fl[l] > 0;
+        color(lit ? GLOW : VOID);
+        rect(x + 1, 127, LANE_W - 2, 10);
+        if (k == 1) { kd_pop_text("BRIGHT", x + 11, lit ? VOID : GLOW); }
+        else if (k == 2) { kd_pop_text("GOOD", x + 11, lit ? VOID : AMBER); }
+        else if (k == 3) { kd_pop_text("MISS", x + 11, FOG); }
+        else if (k == 4) { kd_pop_text("CRACK", x + 11, FLAME); }
+        else if (k == 5) { kd_pop_text("EARLY", x + 11, FOG); }
+        else if (k == 6) { kd_pop_text("OOPS", x + 11, STEEL); }
+        else if (k == 7) { kd_pop_text("HELD", x + 11, lit ? VOID : GLOW); }
+        else if (k == 8) { kd_pop_text("DROP", x + 11, FLAME); }
+        else { kd_pop_text("LATE", x + 11, FOG); }
     }
 }
 
-fn kd_pop_text(s: u8[], cx: i64, y: i64, col: i64) {
-    let w: i64 = textw(s);
-    color(VOID);
-    rect(cx - w / 2 - 1, y - 1, w + 2, 7);
+fn kd_pop_text(s: u8[], cx: i64, col: i64) {
     color(col);
-    cursor(cx - w / 2, y);
+    cursor(cx - textw(s) / 2, 129);
     text(s);
 }
 
-// the hall: a moonlit arch at the right, a pillar and the column of the harmony meter at the left
+// the window of the hall: its sky and light change with the song (1 moonlit night, 2 dusk, 3 storm, 4 pale dawn)
+fn kd_window(s: i64) {
+    color(s == 1 ? CINDER : (s == 2 ? SLATE : (s == 3 ? MIST : NIGHT)));
+    rect(132, 30, 24, 80);
+    circ(144, 30, 12);
+    if (s == 0) {
+        color(MIST);
+        circ(146, 42, 5);
+        color(NIGHT);
+        circ(148, 40, 4);
+        color(FOG);
+        pset(138, 56, FOG);
+        pset(150, 66, FOG);
+        pset(141, 80, FOG);
+    } else if (s == 1) {
+        // dusk: the sky warms toward the horizon and a low moon sets
+        color(EMBER);
+        rect(132, 70, 24, 40);
+        color(FLAME);
+        rect(132, 90, 24, 20);
+        color(AMBER);
+        circ(148, 88, 5);
+        color(BLAZE);
+        rect(132, 100, 24, 3);
+    } else if (s == 2) {
+        // a storm: cloud banks and, every couple of seconds, lightning that flickers over the whole sky
+        color(FOG);
+        circ(138, 40, 7);
+        circ(148, 36, 8);
+        circ(152, 50, 6);
+        circ(136, 62, 6);
+        circ(148, 72, 7);
+        let f: i64 = g_t % 150;
+        if (f < 3 || (f >= 7 && f < 9)) {
+            color(f < 3 ? FROST : MIST);
+            rect(132, 30, 24, 80);
+            color(SPARK);
+            line(148, 32, 141, 58);
+            line(141, 58, 147, 60);
+            line(147, 60, 139, 90);
+        }
+    } else {
+        // pale dawn: a light sky, a glowing horizon and a sun on it
+        color(FROST);
+        rect(132, 62, 24, 48);
+        color(GLOW);
+        rect(132, 92, 24, 18);
+        color(SPARK);
+        circ(144, 98, 8);
+        color(AMBER);
+        rect(132, 104, 24, 2);
+    }
+    color(SLATE);
+    rect(143, 18, 2, 92);
+}
+
+// the hall: a pillar and the column of the harmony meter at the left, the arch window at the right (its sky by song), the lane floor by song
 fn kd_hall() {
+    let s: i64 = g_song;
     cls(NIGHT);
     color(DUSK);
     rect(0, 12, 160, 132);
-    color(SLATE);
+    color(s == 2 ? DUSK : (s == 3 ? STEEL : SLATE));
     rect(0, 12, 31, 132);
     rect(129, 12, 31, 132);
-    // the arch window, x 130..156
-    color(NIGHT);
-    rect(132, 30, 24, 80);
-    circ(144, 30, 12);
-    color(MIST);
-    circ(146, 42, 5);
-    color(NIGHT);
-    circ(148, 40, 4);
-    color(FOG);
-    pset(138, 56, FOG);
-    pset(150, 66, FOG);
-    pset(141, 80, FOG);
-    color(SLATE);
-    rect(143, 18, 2, 92);
-    // the lane floor: STEEL with a faint SLATE centre stripe, FOG separators
+    kd_window(s);
+    // the lane floor: a faint centre stripe and FOG separators
     for (let mut l: i64 = 0; l < 4; l += 1) {
         let x: i64 = kd_lane_x(l);
-        color(STEEL);
+        color(s == 2 ? SLATE : STEEL);
         rect(x, 12, LANE_W, 114);
-        color(SLATE);
+        color(s == 1 ? CINDER : (s == 2 ? DUSK : SLATE));
         rect(x + 10, 12, 2, 114);
         color(FOG);
         rect(x + LANE_W, 12, 2, 126);
@@ -231,19 +302,28 @@ fn kd_hall() {
     ui_pipe(150, 108, 8, false);
 }
 
-// the harmony meter: 12 pips, bottom up; a tick marks the line under which the hall falls silent
+// the harmony meter: 12 pips, bottom up. FLAME under the line where the hall falls silent (the short mark), AMBER under the line a song needs
+// to be cleared (the long GLOW notch), GLOW above it: a meter that is not yet GLOW will not clear the song if it stays there
 fn kd_harmony() {
     let lit: i64 = kp_harm_pips();
     let kk: i64 = (g_k_K * 12) / HARM_N;
+    let rr: i64 = (g_k_R * 12 + 999) / 1000;
     color(VOID);
     rect(2, 18, 8, 100);
     for (let mut i: i64 = 0; i < 12; i += 1) {
         let y: i64 = 108 - i * 8;
-        color(i < lit ? ui_pip_color(i, kk) : SLATE);
+        color(i < lit ? ((i < kk) ? FLAME : (i < rr ? AMBER : GLOW)) : SLATE);
         rect(4, y, 4, 6);
     }
     color(FLAME);
     rect(2, 108 - kk * 8 + 7, 8, 1);
+    color(GLOW);
+    rect(1, 108 - rr * 8 + 7, 10, 1);
+}
+
+// keys needed to clear, as the result card counts them (strays so far count double)
+fn kd_need() -> i64 {
+    return (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
 }
 
 // the HUD band: score, combo and the three glass panes
@@ -261,6 +341,15 @@ fn kd_hud() {
         text("x");
         num(g_k_combo);
     }
+    // the live count: keys hit against keys needed; FLAME once the keys still to come cannot reach it any more
+    let hits: i64 = g_k_bright + g_k_good;
+    let need: i64 = kd_need();
+    let left: i64 = g_k_ink - hits - g_k_miss;
+    color(hits + left < need ? FLAME : (hits >= need ? GLOW : MIST));
+    cursor(90, 3);
+    num(hits);
+    text("/");
+    num(need);
     for (let mut i: i64 = 0; i < PANES; i += 1) {
         let x: i64 = 120 + i * 13;
         if (i < g_k_crack) {
@@ -310,7 +399,32 @@ fn kd_hint() {
     else if (s == 0 && g_k_hint_glass >= 0 && rt >= g_k_hint_glass * g_k_tps + g_off - lead && rt <= g_k_hint_glass * g_k_tps + g_off + 40) { which = 2; }
     else if (s == 1 && g_k_hint_hold >= 0 && rt >= g_k_hint_hold * g_k_tps + g_off - lead && rt <= g_k_hint_hold * g_k_tps + g_off + 40) { which = 3; }
     else if (s == 2 && g_k_hint_chord >= 0 && rt >= g_k_hint_chord * g_k_tps + g_off - lead && rt <= g_k_hint_chord * g_k_tps + g_off + 40) { which = 4; }
-    if (which == 0) { return; }
+    if (which == 0) {
+        let first: i64 = g_k_first * g_k_tps + g_off;
+        if (g_k_nudge_t == 0 && s == 0 && g_k_hint_ink >= 0 && rt < first - lead - 30) {
+            // the very first seconds of song 1: say what falls and which buttons, before anything falls
+            ui_panel(24, 16, 112, 31, AMBER);
+            ui_text_c("KEYS FALL. PRESS", 19, GLOW);
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                color(FROST);
+                cursor(kd_lane_x(l) + 9, 27);
+                kd_glyph(l);
+            }
+            ui_text_c("WHEN ONE MEETS THE LINE", 36, FROST);
+            return;
+        }
+        if (g_k_nudge_t == 0 && s > 0 && g_k_first < 99999 && rt < first - (107 * 4) / sc4) {
+            ui_panel(56, 16, 48, 11, STEEL);
+            ui_text_c("LISTEN...", 19, FOG);
+            return;
+        }
+        if (g_k_nudge_t != 0) {
+            ui_panel(30, 16, 100, 19, FROST);
+            ui_text_c(g_k_nudge_t > 0 ? "LATE THREE TIMES" : "EARLY THREE TIMES", 19, GLOW);
+            ui_text_c("TRY OPTIONS: OFFSET", 27, FROST);
+        }
+        return;
+    }
     ui_panel(36, 16, 88, 19, which == 2 ? FROST : AMBER);
     if (which == 1) {
         ui_text_c("INK KEY ON THE LINE:", 19, GLOW);
@@ -327,102 +441,6 @@ fn kd_hint() {
     }
 }
 
-// a song's name and its subtitle for the cards (kept in one place)
-fn kd_song_name(s: i64) {
-    if (s == 0) { text("CANDLESTEP"); }
-    else if (s == 1) { text("INK AND GLASS"); }
-    else if (s == 2) { text("TURRET REEL"); }
-    else { text("HUSH NOCTURNE"); }
-}
-
-fn kd_song_name_w(s: i64) -> i64 {
-    if (s == 0) { return textw("CANDLESTEP"); }
-    if (s == 1) { return textw("INK AND GLASS"); }
-    if (s == 2) { return textw("TURRET REEL"); }
-    return textw("HUSH NOCTURNE");
-}
-
-fn kd_song_title_c(s: i64, y: i64, col: i64) {
-    color(col);
-    cursor(ui_cx(kd_song_name_w(s)), y);
-    kd_song_name(s);
-}
-
-fn kd_ready_card() {
-    ui_panel(26, 40, 108, 58, AMBER);
-    ui_text_c("SONG", 46, FOG);
-    kd_song_title_c(g_song, 56, GLOW);
-    ui_text_c("STRIKE THE INK.", 70, FROST);
-    ui_text_c("SPARE THE GLASS.", 78, MIST);
-    if (g_k_ph == KP_LOAD) {
-        ui_text_c("TUNING...", 88, STEEL);
-    } else if ((g_t / 16) % 2 == 0) {
-        ui_text_c("GET READY", 88, GLOW);
-    }
-}
-
-fn kd_pause_card() {
-    ui_panel(40, 44, 80, 50, AMBER);
-    ui_text_c("PAUSED", 49, GLOW);
-    ui_menu_row("RESUME", 62, g_k_row == 0);
-    ui_menu_row("RETRY", 72, g_k_row == 1);
-    ui_menu_row("SONG LIST", 82, g_k_row == 2);
-}
-
-fn kd_num_row(s: u8[], n: i64, x: i64, y: i64, col: i64) {
-    color(FOG);
-    cursor(x, y);
-    text(s);
-    color(col);
-    num(n);
-}
-
-fn kd_result_card() {
-    let clear: bool = g_k_ph == KP_CLEAR;
-    ui_panel(18, 16, 124, 112, clear ? GLOW : FLAME);
-    if (clear) {
-        ui_text_c("SONG CLEARED", 21, GLOW);
-        kd_song_title_c(g_song, 30, FROST);
-        ui_stars_row(ui_cx(25), 41, g_k_stars);
-    } else {
-        ui_text_c(g_k_fail == 2 ? "THE GLASS SHATTERED" : (g_k_fail == 1 ? "THE HALL FELL SILENT" : "NOT QUITE ENOUGH"), 21, FLAME);
-        kd_song_title_c(g_song, 30, FROST);
-        ui_text_c(g_k_fail == 3 ? "TOO FEW KEYS HIT" : "TRY AGAIN", 41, FOG);
-    }
-    color(FROST);
-    cursor(28, 50);
-    text("SCORE ");
-    num(g_k_score);
-    if (clear && g_k_newbest) {
-        color(GLOW);
-        cursor(98, 50);
-        text("NEW BEST");
-    }
-    kd_num_row("BRIGHT ", g_k_bright, 28, 58, GLOW);
-    kd_num_row("GOOD ", g_k_good, 82, 58, AMBER);
-    kd_num_row("MISS ", g_k_miss, 28, 66, FOG);
-    kd_num_row("CRACKS ", g_k_crack, 82, 66, FROST);
-    kd_num_row("COMBO ", g_k_maxc, 28, 74, FROST);
-    kd_num_row("ACC ", g_k_acc, 82, 74, FROST);
-    text("%");
-    // the real clear rule: keys hit against keys needed, strays counting double in the denominator
-    if (clear || g_k_fail == 3) {
-        let hits: i64 = g_k_bright + g_k_good;
-        let need: i64 = (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
-        kd_num_row("KEYS ", hits, 28, 83, hits >= need ? GLOW : FLAME);
-        color(FOG);
-        text("/NEED ");
-        color(FROST);
-        num(need);
-    }
-    kd_num_row("STRAYS ", g_k_stray, 28, 91, g_k_stray > 0 ? AMBER : FOG);
-    color(FOG);
-    text(" COUNT 2X");
-    ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 100, g_k_row == 0);
-    ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 110, g_k_row == 1);
-    ui_text_c("B: SONG LIST", 120, STEEL);
-}
-
 fn kp_draw() {
     backlight(70);
     light(-1);
@@ -430,6 +448,7 @@ fn kp_draw() {
     if (shaking) { camera((g_k_shake_t % 2 == 0) ? 2 : -2, 0); }
     kd_hall();
     light(100);
+    kd_bars();
     kd_keys();
     kd_line_and_sockets();
     kd_magic();

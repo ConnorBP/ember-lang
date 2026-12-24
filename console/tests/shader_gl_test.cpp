@@ -681,14 +681,18 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
   const std::string sd = repo + "/console/tests/shaders/", vd = repo + "/console/tests/shaders_vox/";
   const std::vector<Case> cases = {
       {sd + "plasma.ember", "", "", "", ""}, {sd + "ints.ember", "", "", "", ""}, {sd + "arrays.ember", "", "", "", ""}, {sd + "water.ember", "", "", "", ""}, {sd + "warp.ember", "", "", "", ""},
-      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""}};
+      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""},
+      // one call over a rectangle only (the fused pass takes these, too: outside the rectangle the picture holds plain colours)
+      {sd + "plasma.ember", "shade(plasma);", "shade(20, 30, 100, 80, plasma);", "", ""}, {sd + "plasma.ember", "shade(plasma);", "shade(0, 0, 100, 60, plasma);", "", ""},
+      // sprites with distances that cross the edge of the rectangle (the away planes are used; they never mark a pixel outside the one call)
+      {vd + "sprites.ember", "shade(land);", "shade(30, 20, 100, 90, land);", "", ""}};
   int fused_cases = 0, compared = 0;
   for (const Case& cs : cases) {
     std::string src;
     if (!read_file(cs.file, src)) { ok(false, "fused: read " + cs.file); continue; }
     if (!cs.from.empty()) { bool f = false; src = repl(src, cs.from, cs.to, &f); if (!f) { ok(false, "fused: edit of " + cs.file); continue; } }
     if (!cs.from2.empty()) { bool f = false; src = repl(src, cs.from2, cs.to2, &f); if (!f) { ok(false, "fused: second edit of " + cs.file); continue; } }
-    const std::string tag = cs.file.substr(cs.file.find_last_of('/') + 1) + (cs.from.empty() ? "" : "+hud");
+    const std::string tag = cs.file.substr(cs.file.find_last_of('/') + 1) + (cs.from.empty() ? "" : cs.from.rfind("shade", 0) == 0 ? "+rect " + cs.to.substr(6, 14) : "+hud");
     ec_set_backend(0);
     if (!load_src(src)) { ok(false, "fused: " + tag + " loads"); continue; }
     ec_shade_host(1);

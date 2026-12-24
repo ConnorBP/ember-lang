@@ -84,6 +84,7 @@ const FLY_CD: i64 = 12;
 const BLOOM_T: i64 = 45;
 const BLOOM_MAX: i64 = 5;
 const BLOOM_DMG: i64 = 20;
+const BLOOM_PAY: i64 = 500;      // points per unused bloom at the result (2000 made "never press B" the best score plan)
 const INV_HIT: i64 = 90;         // i-frames after a hit (the heart pulses)
 const LIVES0: i64 = 3;
 const ARM_DIST: i64 = 24;        // a bullet that spawns this close to the heart starts in telegraph
@@ -2021,6 +2022,10 @@ global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests ass
 global g_graze_t: i64 = 0;
 global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
 global g_note: i64 = 0;
+global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
+global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
+global g_gust_seen: bool = false;   // the first gust lane of a stage run names itself once
+global g_pk_a: i64 = 0;            // 1 = the weapon was swapped (the level stays), 2 = the level is at its top
 global g_flash: i64 = 0;
 global g_shake: i64 = 0;
 global g_dew_got: bool = false;    // the stage's one Dew has dropped
@@ -2258,18 +2263,24 @@ fn fl_drop(x: i64, y: i64, kind: i64) {
 fn fl_pickup(kind: i64) {
     if (kind == PK_THISTLE || kind == PK_MOON) {
         let w: i64 = kind - 1;
-        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } } else { g_pwep = w; if (g_plvl < 1) { g_plvl = 1; } }
+        g_pk = 20 + w;
+        g_pk_a = 0;
+        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } else { g_pk_a = 2; } } else { g_pwep = w; g_pk_a = 1; if (g_plvl < 1) { g_plvl = 1; } }
         sfx_power();
     } else if (kind == PK_FIREFLY) {
         if (g_pfly < 2) { g_pfly += 1; }
+        g_pk = 22;
         sfx_power();
     } else if (kind == PK_DEW) {
         if (g_plives < 5) { g_plives += 1; }
+        g_pk = 23;
         sfx_life();
     } else {
         if (g_pbloom < BLOOM_MAX) { g_pbloom += 1; }
+        g_pk = 24;
         sfx_power();
     }
+    g_pk_t = 70;
     g_score += 50;
 }
 
@@ -2306,6 +2317,17 @@ fn fl_hurt_enemy(i: i64, d: i64) {
     g_ehp[i] -= d;
     g_ef[i] = 3;
     if (g_ehp[i] <= 0) { fl_kill(i); } else { sfx_tick(); }
+}
+
+// true in the 16 ticks before a foe fires (t is the enemy's own clock g_et, x its position in FP): the drawing blinks a tell then.
+// The windows mirror the fire ticks and the x windows of fl_enemy_update(); a bellfly shows it while it dives in, before its one volley.
+fn fl_tell(k: i64, t: i64, x: i64) -> bool {
+    if (k == EK_SPOUT) { return x < 150 * FP && x > 10 * FP && t % 90 >= 44 && t % 90 <= 59; }
+    if (k == EK_CHAIN) { return x < 150 * FP && x > 10 * FP && t % 110 >= 54 && t % 110 <= 69; }
+    if (k == EK_LAMP) { return x < 150 * FP && x > 10 * FP && t % 120 >= 64 && t % 120 <= 79; }
+    if (k == EK_THIM) { return x < 150 * FP && x > 20 * FP && t % 80 >= 24 && t % 80 <= 39; }
+    if (k == EK_GILT) { return x < 140 * FP && x > 30 * FP && t % 120 >= 44 && t % 120 <= 59; }
+    return false;
 }
 
 fn fl_enemy_update(i: i64) {
@@ -2421,7 +2443,10 @@ fn fl_hazards_step() {
             if (g_ht[i] > 74) { g_hk[i] = 0; }
         } else {
             if (g_ht[i] > g_hv[i]) { g_hk[i] = 0; }
-            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) { g_wind -= 128; }
+            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) {
+                g_wind -= 128;
+                if (!g_gust_seen) { g_gust_seen = true; g_pk = 26; g_pk_t = 100; }
+            }
         }
     }
 }
@@ -2496,7 +2521,8 @@ fn fl_bolt(x: i64, y: i64, vx: i64, vy: i64, dmg: i64, kind: i64) {
 fn fl_fire() {
     if (g_pbt > 0) { return; }
     if (g_pcd > 0) { g_pcd -= 1; }
-    if (!in_held(BTN_A) || g_pcd > 0) { return; }
+    // raw read: the arm-on-release latch is for menus; an A held since the gift pick or the stage card must fire
+    if ((g_in_now & (1 << BTN_A)) == 0 || g_pcd > 0) { return; }
     let x: i64 = g_px + 7 * FP;
     if (g_pwep == 0) {
         fl_bolt(x, g_py, BOLT_V, 0, 1, 1);
@@ -2545,7 +2571,7 @@ fn fl_hurt(why: i64) {
     g_plives -= 1;
     g_lost_life += 1;
     let floor_l: i64 = g_bo_on ? 2 : 1;
-    if (g_plvl > floor_l) { g_plvl -= 1; }
+    if (g_plvl > floor_l) { g_plvl -= 1; g_pk = 25; g_pk_t = 70; }
     if (g_pfly > 0) { g_pfly -= 1; }
     g_pinv = INV_HIT;
     fl_bullets_clear();
@@ -2736,6 +2762,8 @@ fn fl_begin(stage: i64, cp: i64) {
     g_bo_on = false;
     g_bo_st = 0;
     g_note_t = 0;
+    g_pk_t = 0;
+    g_gust_seen = false;
     g_flash = 0;
     g_shake = 0;
     g_graze_t = 0;
@@ -2785,6 +2813,7 @@ fn fl_tick_play() {
     if (g_pinv > 0) { g_pinv -= 1; }
     if (g_graze_t > 0) { g_graze_t -= 1; }
     if (g_note_t > 0) { g_note_t -= 1; }
+    if (g_pk_t > 0) { g_pk_t -= 1; }
     if (g_flash > 0) { g_flash -= 1; }
     if (g_shake > 0) { g_shake -= 1; }
     g_scroll += 1;
@@ -2874,7 +2903,9 @@ fn fl_clear_tick() {
     g_shake = 0;
     if (g_fs_t == 1) { fl_bullets_clear(); music_stop(); }
     if (g_fs_t == 8) { sfx_clear(); }
-    if (g_fs_t > 170) { mode_enter(M_RESULT, 0); }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_fs_t == 80) { g_flash = 4; sfx_life(); }     // the spire's lantern is lit
+    if (g_fs_t > 200) { mode_enter(M_RESULT, 0); }
 }
 // --- end import: lifecycle.ember ---
 // --- begin import: bosses.ember ---
@@ -2883,9 +2914,9 @@ fn fl_clear_tick() {
 // every bullet is a constant-velocity dot, a telegraphed dot or an orb that splits (flight.ember). No rnd.
 //   0 THE WEATHERCOCK (300)  a spiral of four arms; lead-aimed bursts; the wind turns and slow rings fall
 //   1 THE KITEBINDER  (500)  curtains of bullets with a moving gap; kite orbs that burst into fans
-//   2 THE GREY LAMPLIGHTER (700)  snuffer cones and lamp orbs; the dark with the closing ring; the last stand's double spiral
+//   2 THE GREY LAMPLIGHTER (520)  snuffer cones and lamp orbs; the dark with the closing ring; the last stand's double spiral
 
-const BO_HP: i64[3] = [300, 500, 700];
+const BO_HP: i64[3] = [300, 500, 520];
 const KB_GAPS: i64[8] = [2, 5, 3, 6, 4, 1, 5, 3];
 
 fn fl_boss_begin(stage: i64) {
@@ -2911,7 +2942,7 @@ fn fl_boss_phase() -> i64 {
     let mx: i64 = g_bo_max;
     if (g_bo_id == 0) { return hp > 200 ? 0 : (hp > 100 ? 1 : 2); }
     if (g_bo_id == 1) { return hp > 333 ? 0 : (hp > 166 ? 1 : 2); }
-    return hp > 490 ? 0 : (hp > 210 ? 1 : 2);
+    return hp > 364 ? 0 : (hp > 156 ? 1 : 2);
 }
 
 fn fl_boss_hit(d: i64) {
@@ -3002,6 +3033,7 @@ fn fl_boss_kitebinder(ph: i64, pt: i64) {
             fl_aim(x, y, 320, false);
             let h: i64 = fl_dir_of(g_ax, g_ay);
             fl_bullet_dir(x, y, h - 1, 320, 1);
+            fl_bullet_dir(x, y, h, 320, 1);      // the middle shot: standing in its line is punished
             fl_bullet_dir(x, y, h + 1, 320, 1);
         }
     } else if (ph == 1) {
@@ -3020,6 +3052,7 @@ fn fl_boss_kitebinder(ph: i64, pt: i64) {
             fl_aim(x, y, 352, false);
             let h2: i64 = fl_dir_of(g_ax, g_ay);
             fl_bullet_dir(x, y, h2 - 1, 352, 1);
+            fl_bullet_dir(x, y, h2, 352, 1);
             fl_bullet_dir(x, y, h2 + 1, 352, 1);
         }
     }
@@ -3094,6 +3127,7 @@ fn fl_boss_step() {
         return;
     }
     g_bo_y = 77 * FP + SIN64[(g_bo_t / 3) & 63] * 30;
+    if (g_bo_t == BOSS_TIMEOUT - 1200) { g_note = 13; g_note_t = 150; }     // twenty seconds before it flies off
     if (g_bo_t > BOSS_TIMEOUT) {
         // the boss leaves: a stage fail, retry from its door
         g_fs = FS_LOST;
@@ -3208,13 +3242,14 @@ fn rd_sky(stage: i64) {
         color(GLOW);
         circ(100, 112, 14);
         // lanterns drifting up (cosmetic)
-        for (let mut i: i64 = 0; i < 14; i += 1) {
+        // (few and dark: the bright things on this sky are the shots that hurt)
+        for (let mut i: i64 = 0; i < 6; i += 1) {
             let lx: i64 = ((i * 37 + 11) - sc / 3) % 180;
             let lxx: i64 = lx < 0 ? lx + 180 : lx;
             let ly: i64 = AREA_TOP + 120 - ((i * 53 + sc / 5) % 110);
             color(CINDER);
             rect(lxx - 1, ly - 2, 4, 5);
-            color(GLOW);
+            color(EMBER);
             rect(lxx, ly - 1, 2, 3);
         }
         rd_towers(sc / 2, 22, 144, 36, 40, CINDER, EMBER, 0);
@@ -3223,12 +3258,27 @@ fn rd_sky(stage: i64) {
         backlight(g_bl < 100 ? g_bl : 100);
         cls(g_flash > 2 ? MIST : NIGHT);
         if (g_flash <= 2) {
-            for (let mut i: i64 = 0; i < 5; i += 1) {
-                let cx: i64 = ((i * 67 + 10) - sc / 3) % 260;
-                rd_cloud((cx < -50 ? cx + 260 : cx) - 20, AREA_TOP + 4 + (i * 17) % 30, 54, DUSK);
+            // a few tall thin dark spires far off, a heavy cloud ceiling in two layers at two speeds, and a battlement wall below (no town, no windows)
+            rd_towers(sc / 2, 34, 144, 70, 40, VOID, DUSK, 0);
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                let cx: i64 = ((i * 83 + 10) - sc / 4) % 332;
+                rd_cloud((cx < -70 ? cx + 332 : cx) - 20, 18 + (i * 13) % 18, 78, DUSK);
             }
-            rd_towers(sc / 2, 20, 144, 44, 36, DUSK, SLATE, 0);
-            rd_towers(sc * 3 / 4, 24, 150, 24, 26, SLATE, STEEL, AMBER);
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                let cx: i64 = ((i * 91 + 40) - sc / 2) % 364;
+                rd_cloud((cx < -70 ? cx + 364 : cx) - 20, 12 + (i * 17) % 26, 74, SLATE);
+            }
+            color(SLATE);
+            rect(0, 130, 160, 14);
+            color(STEEL);
+            rect(0, 130, 160, 1);
+            let m0: i64 = (sc * 3 / 4) % 12;
+            for (let mut x: i64 = -m0; x < 160; x += 12) {
+                color(SLATE);
+                rect(x, 124, 7, 6);
+                color(STEEL);
+                rect(x, 124, 7, 1);
+            }
         }
     }
 }
@@ -3299,7 +3349,7 @@ fn rd_hazards() {
             for (let mut s: i64 = 0; s < 7; s += 1) {
                 let sx: i64 = 160 - (g_scroll * 3 + s * 31 + i * 17) % 190;
                 let sy: i64 = y + (s * 13 + i * 7) % h;
-                rect(sx, sy, 8 + (s & 3) * 2, 1);
+                rect(sx, sy, 8 + (s & 3) * 2, 2);
             }
         }
     }
@@ -3330,8 +3380,35 @@ fn rd_enemy(i: i64) {
     if (g_ef[i] > 0) {
         for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); }
     }
+    if (k == EK_CLOUD) {
+        // a pale rim so the grey body does not sink into the grey sky: the sprite in MIST one pixel off on four sides
+        for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, MIST); }
+        spr(id, x - w / 2 - 1, y - h / 2, 0);
+        spr(id, x - w / 2 + 1, y - h / 2, 0);
+        spr(id, x - w / 2, y - h / 2 - 1, 0);
+        spr(id, x - w / 2, y - h / 2 + 1, 0);
+        palreset();
+        if (g_ef[i] > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
+    }
     spr(id, x - w / 2, y - h / 2, 0);
     palreset();
+    // the stone turrets get one hot row so they stand out from the town
+    if (k == EK_SPOUT || k == EK_LAMP) {
+        color(FLAME);
+        rect(x - w / 2 + 1, y + h / 2, w - 2, 1);
+    }
+    // the tell: the foe blinks for 16 ticks before it fires. a blinking frame marks the shooter; an aimed foe adds a spot at its mouth
+    if (fl_tell(k, g_et[i], g_ex[i])) {
+        let on: bool = ((g_et[i] / 2) & 1) == 0;
+        color(on ? SPARK : AMBER);
+        rectb(x - w / 2 - 2, y - h / 2 - 2, w + 4, h + 4);
+        if (k != EK_CHAIN && k != EK_LAMP) {
+            color(on ? SPARK : GLOW);
+            rect(x - w / 2 - 3, y - 1, 3, 3);
+            color(FLAME);
+            rect(x - w / 2 - 2, y, 1, 1);
+        }
+    }
 }
 
 fn rd_enemies() {
@@ -3381,11 +3458,12 @@ fn rd_bullets() {
             color(SPARK);
             rect(x, y, 1, 1);
         } else {
-            color(VOID);
-            rect(x - 2, y - 2, 5, 5);
-            color(FLAME);
-            rect(x - 1, y - 1, 3, 3);
+            // a bright frame round a dark centre and a hot core: it reads on the red sky and on the night sky
             color(SPARK);
+            rectb(x - 2, y - 2, 5, 5);
+            color(VOID);
+            rect(x - 1, y - 1, 3, 3);
+            color(FLAME);
             rect(x, y, 1, 1);
         }
     }
@@ -3456,6 +3534,224 @@ fn rd_romi() {
     color(((g_t / 8) & 1) == 0 ? SPARK : GLOW);
     rect(x - 1, y - 1, 2, 2);
 }
+
+// ---- the HUD ----
+fn rd_text_score(x: i64, y: i64, v: i64) {
+    color(FROST);
+    cursor(x, y);
+    numz(v, 6);
+}
+
+fn rd_hud() {
+    light(100);
+    color(VOID);
+    rect(0, 0, 160, AREA_TOP);
+    color(DUSK);
+    rect(0, AREA_TOP - 1, 160, 1);
+    rd_text_score(2, 2, g_score);
+    // lives: Romi's hearts; blooms: stars
+    for (let mut i: i64 = 0; i < g_plives; i += 1) { spr(14, 34 + i * 8, 1, 0); }
+    for (let mut i: i64 = 0; i < g_pbloom; i += 1) { spr(S_PK + 4, 76 + i * 8, 1, 0); }
+    // the weapon: its pictograph and level pips; fireflies
+    spr(S_PK + g_pwep, 120, 1, 0);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(i < g_plvl ? GLOW : SLATE);
+        rect(130 + i * 3, 3, 2, 4);
+    }
+    for (let mut i: i64 = 0; i < g_pfly; i += 1) { color(GLOW); rect(142 + i * 4, 4, 2, 2); color(AMBER); rect(142 + i * 4, 6, 2, 1); }
+    // the goal bar: the stage's progress to its boss, then the boss's strength
+    if (g_bo_on) {
+        color(SLATE);
+        rect(0, AREA_TOP - 3, 160, 2);
+        color(g_bo_fl > 0 ? SPARK : FLAME);
+        rect(0, AREA_TOP - 3, g_bo_hp * 160 / g_bo_max, 2);
+    } else {
+        color(SLATE);
+        rect(0, AREA_TOP - 2, 160, 1);
+        color(g_cp >= 1 ? AMBER : GLOW);
+        let mut w: i64 = g_st_t * 160 / STAGE_LEN;
+        if (w > 160) { w = 160; }
+        rect(0, AREA_TOP - 2, w, 1);
+        color(FROST);
+        rect(79, AREA_TOP - 3, 1, 3);
+    }
+}
+
+fn rd_banner(s: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s);
+    color(VOID);
+    rect(ui_cx(w) - 3, y - 2, w + 6, 9);
+    ui_text_c(s, y, col);
+}
+
+fn rd_note() {
+    if (g_note_t <= 0 || g_fs != FS_PLAY) { return; }
+    light(100);
+    if (g_note == 1) { rd_banner("CHECKPOINT", 24, GLOW); }
+    else if (g_note == 10) {
+        if (g_bo_id == 0) { rd_banner("THE WEATHERCOCK", 24, FLAME); }
+        else if (g_bo_id == 1) { rd_banner("THE KITEBINDER", 24, FLAME); }
+        else { rd_banner("THE GREY LAMPLIGHTER", 24, FLAME); }
+    } else if (g_note == 11) {
+        if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
+        else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
+        else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
+    } else if (g_note == 13) {
+        rd_banner("THE BOSS FLIES OFF IN 20 S", 24, AMBER);
+    } else if (g_note == 12) {
+        if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
+        else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
+        else { rd_banner("THE LAST STAND", 24, AMBER); }
+    }
+}
+
+// what a pick-up did, at y 34 so the boss banner (y 24) stays readable
+fn rd_pk_note() {
+    if (g_pk_t <= 0 || g_fs != FS_PLAY) { return; }
+    light(100);
+    let lv: i64 = g_plvl;
+    if (g_pk == 20 || g_pk == 21) {
+        if (g_pk == 20) {
+            if (g_pk_a == 1) { rd_banner(lv == 1 ? "THISTLE LV 1 (SWAPPED)" : (lv == 2 ? "THISTLE LV 2 (SWAPPED)" : "THISTLE LV 3 (SWAPPED)"), 34, GLOW); }
+            else if (g_pk_a == 2) { rd_banner("THISTLE LV 3 MAX", 34, GLOW); }
+            else { rd_banner(lv == 2 ? "THISTLE LV 2" : "THISTLE LV 3", 34, GLOW); }
+        } else {
+            if (g_pk_a == 1) { rd_banner(lv == 1 ? "MOONBEAM LV 1 (SWAPPED)" : (lv == 2 ? "MOONBEAM LV 2 (SWAPPED)" : "MOONBEAM LV 3 (SWAPPED)"), 34, GLOW); }
+            else if (g_pk_a == 2) { rd_banner("MOONBEAM LV 3 MAX", 34, GLOW); }
+            else { rd_banner(lv == 2 ? "MOONBEAM LV 2" : "MOONBEAM LV 3", 34, GLOW); }
+        }
+    }
+    else if (g_pk == 22) { rd_banner("FIREFLY", 34, GLOW); }
+    else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
+    else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
+    else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+    else if (g_pk == 26) { rd_banner("GUST: FLY OUT OF THE WIND", 34, FROST); }
+}
+
+fn rd_stage_name(stage: i64, y: i64, col: i64) {
+    if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
+    else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
+    else { ui_text_c("STORM CROWN", y, col); }
+}
+
+fn rd_stage_goal(stage: i64, y: i64) {
+    if (stage == 0) { ui_text_c("GOAL: BREAK THE WEATHERCOCK", y, FROST); ui_text_c("ON THE TALLEST SPIRE", y + 8, FOG); }
+    else if (stage == 1) { ui_text_c("GOAL: CATCH THE KITEBINDER", y, FROST); ui_text_c("BEFORE ITS STRINGS CATCH YOU", y + 8, FOG); }
+    else { ui_text_c("GOAL: SNUFF THE GREY LAMPLIGHTER", y, FROST); ui_text_c("AND LIGHT THE LAST SPIRE", y + 8, FOG); }
+}
+
+fn rd_cp_name(cp: i64, y: i64, col: i64) {
+    if (cp == 0) { ui_text_c("THE START", y, col); }
+    else if (cp == 1) { ui_text_c("THE MIDWAY CHECKPOINT", y, col); }
+    else { ui_text_c("THE BOSS DOOR", y, col); }
+}
+
+// the stage is won: a spire rises from the bottom (same stone as the wall hazard), then its lantern is lit
+fn rd_lit_spire(t: i64) {
+    let x: i64 = 122;       // clear of the centred words
+    let w: i64 = 14;
+    let mut top: i64 = 60;
+    if (t < 60) { top = AREA_BOT - (AREA_BOT - 60) * (t - 20) / 40; }
+    let h: i64 = AREA_BOT - top;
+    color(VOID);
+    rect(x - 1, top - 1, w + 2, h + 1);
+    color(STEEL);
+    rect(x, top, w, h);
+    color(MIST);
+    rect(x, top, 1, h);
+    rect(x, top, w, 2);
+    color(SLATE);
+    rect(x + w - 3, top + 2, 3, h - 2);
+    color(VOID);
+    for (let mut r: i64 = 8; r < h - 4; r += 9) { rect(x + w / 2 - 1, top + r, 2, 4); }
+    if (t >= 80) {
+        let cx: i64 = x + w / 2;
+        let cy: i64 = top - 7;
+        let pulse: i64 = ((t / 6) & 1);
+        color(GLOW);
+        circ(cx, cy, 5);
+        color(AMBER);
+        for (let mut k: i64 = 0; k < 8; k += 1) {
+            let a: i64 = k * 4;
+            line(cx + DIRX[a] * 8 / 256, cy + DIRY[a] * 8 / 256, cx + DIRX[a] * (12 + pulse * 2) / 256, cy + DIRY[a] * (12 + pulse * 2) / 256);
+        }
+        color(SPARK);
+        circ(cx, cy, 2);
+    }
+}
+
+fn rd_overlay() {
+    light(100);
+    if (g_fs == FS_CARD) {
+        ui_panel(10, 40, 140, 62, SLATE);
+        ui_text_shadow_c("STAGE", 46, AMBER, VOID);
+        color(GLOW);
+        cursor(ui_cx(4) + 22, 46);
+        num(g_stage + 1);
+        rd_stage_name(g_stage, 58, GLOW);
+        rd_stage_goal(g_stage, 72);
+        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
+    } else if (g_fs == FS_WARN) {
+        // the box stays; only the word blinks (amber on red was unreadable when the box blinked away)
+        color(VOID);
+        rect(14, 56, 132, 28);
+        color(FLAME);
+        rectb(14, 56, 132, 28);
+        if (((g_fs_t / 10) & 1) == 0) { ui_text_c("WARNING", 60, FLAME); }
+        if (g_stage == 0) { ui_text_c("THE WEATHERCOCK TURNS", 72, GLOW); }
+        else if (g_stage == 1) { ui_text_c("THE KITEBINDER DRAWS NEAR", 72, GLOW); }
+        else { ui_text_c("THE GREY LAMPLIGHTER", 72, GLOW); }
+    } else if (g_fs == FS_PAUSE) {
+        ui_panel(30, 44, 100, 56, SLATE);
+        ui_text_c("PAUSED", 48, GLOW);
+        ui_menu_row("RESUME", 62, g_row == 0);
+        ui_menu_row("RESTART CHECKPOINT", 72, g_row == 1);
+        ui_menu_row("LEAVE THE STAGE", 82, g_row == 2);
+    } else if (g_fs == FS_LOST) {
+        if (g_fs_t > 20) {
+            ui_panel(14, 38, 132, 70, EMBER);
+            ui_text_c(g_over_reason == 1 ? "THE BOSS FLEW OFF" : "OUT OF LIVES", 44, FLAME);
+            ui_text_c("TRY AGAIN FROM", 56, FOG);
+            rd_cp_name(g_cp, 64, GLOW);
+            if (g_fs_t > 50) {
+                ui_text_c("A: CONTINUE", 82, FROST);
+                ui_text_c("B: STAGE SELECT", 92, FOG);
+            }
+        }
+    } else if (g_fs == FS_CLEAR) {
+        if (g_fs_t > 20) {
+            ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
+            rd_lit_spire(g_fs_t);
+        }
+        if (g_fs_t >= 80) {
+            ui_text_c(g_stage == 0 ? "SPIRE 1 OF 3 LIT" : (g_stage == 1 ? "SPIRE 2 OF 3 LIT" : "SPIRE 3 OF 3 LIT"), 74, AMBER);
+        }
+    }
+}
+
+fn rd_frame() {
+    let sx: i64 = 0;
+    let sy: i64 = 0;
+    rd_sky(g_stage);
+    if (g_shake > 0 && sv_field(SAV_OPTIONS, 5, 1) == 0) { camera((g_t & 1) == 0 ? 1 : -1, (g_t & 2) == 0 ? 1 : -1); } else { camera(0, 0); }
+    rd_hazards();
+    rd_pickups();
+    rd_enemies();
+    rd_boss();
+    rd_bolts();
+    rd_romi();
+    rd_bullets();
+    rd_particles();
+    camera(0, 0);
+    if (g_stage == 2) { rd_rain(); }
+    rd_hud();
+    rd_note();
+    rd_pk_note();
+    rd_overlay();
+}
+// --- end import: render.ember ---
+// --- begin import: render_boss.ember ---
+// SPIRE FLIGHT - drawing the three bosses (from primitives; hp bar and flash). Split from render.ember.
 
 // ---- bosses (drawn from primitives; hp bar and flash) ----
 fn rd_boss_flash() {
@@ -3555,158 +3851,7 @@ fn rd_boss() {
     else { rd_lamplighter(x, y); }
 }
 
-// ---- the HUD ----
-fn rd_text_score(x: i64, y: i64, v: i64) {
-    color(FROST);
-    cursor(x, y);
-    numz(v, 6);
-}
-
-fn rd_hud() {
-    light(100);
-    color(VOID);
-    rect(0, 0, 160, AREA_TOP);
-    color(DUSK);
-    rect(0, AREA_TOP - 1, 160, 1);
-    rd_text_score(2, 2, g_score);
-    // lives: Romi's hearts; blooms: stars
-    for (let mut i: i64 = 0; i < g_plives; i += 1) { spr(14, 34 + i * 8, 1, 0); }
-    for (let mut i: i64 = 0; i < g_pbloom; i += 1) { spr(S_PK + 4, 76 + i * 8, 1, 0); }
-    // the weapon: its pictograph and level pips; fireflies
-    spr(S_PK + g_pwep, 120, 1, 0);
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        color(i < g_plvl ? GLOW : SLATE);
-        rect(130 + i * 3, 3, 2, 4);
-    }
-    for (let mut i: i64 = 0; i < g_pfly; i += 1) { color(GLOW); rect(142 + i * 4, 4, 2, 2); color(AMBER); rect(142 + i * 4, 6, 2, 1); }
-    // the goal bar: the stage's progress to its boss, then the boss's strength
-    if (g_bo_on) {
-        color(SLATE);
-        rect(0, AREA_TOP - 3, 160, 2);
-        color(g_bo_fl > 0 ? SPARK : FLAME);
-        rect(0, AREA_TOP - 3, g_bo_hp * 160 / g_bo_max, 2);
-    } else {
-        color(SLATE);
-        rect(0, AREA_TOP - 2, 160, 1);
-        color(g_cp >= 1 ? AMBER : GLOW);
-        let mut w: i64 = g_st_t * 160 / STAGE_LEN;
-        if (w > 160) { w = 160; }
-        rect(0, AREA_TOP - 2, w, 1);
-        color(FROST);
-        rect(79, AREA_TOP - 3, 1, 3);
-    }
-}
-
-fn rd_banner(s: u8[], y: i64, col: i64) {
-    let w: i64 = textw(s);
-    color(VOID);
-    rect(ui_cx(w) - 3, y - 2, w + 6, 9);
-    ui_text_c(s, y, col);
-}
-
-fn rd_note() {
-    if (g_note_t <= 0 || g_fs != FS_PLAY) { return; }
-    light(100);
-    if (g_note == 1) { rd_banner("CHECKPOINT", 24, GLOW); }
-    else if (g_note == 10) {
-        if (g_bo_id == 0) { rd_banner("THE WEATHERCOCK", 24, FLAME); }
-        else if (g_bo_id == 1) { rd_banner("THE KITEBINDER", 24, FLAME); }
-        else { rd_banner("THE GREY LAMPLIGHTER", 24, FLAME); }
-    } else if (g_note == 11) {
-        if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
-        else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
-        else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
-    } else if (g_note == 12) {
-        if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
-        else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
-        else { rd_banner("THE LAST STAND", 24, AMBER); }
-    }
-}
-
-fn rd_stage_name(stage: i64, y: i64, col: i64) {
-    if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
-    else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
-    else { ui_text_c("STORM CROWN", y, col); }
-}
-
-fn rd_stage_goal(stage: i64, y: i64) {
-    if (stage == 0) { ui_text_c("GOAL: BREAK THE WEATHERCOCK", y, FROST); ui_text_c("ON THE TALLEST SPIRE", y + 8, FOG); }
-    else if (stage == 1) { ui_text_c("GOAL: CATCH THE KITEBINDER", y, FROST); ui_text_c("BEFORE ITS STRINGS CATCH YOU", y + 8, FOG); }
-    else { ui_text_c("GOAL: SNUFF THE GREY LAMPLIGHTER", y, FROST); ui_text_c("AND LIGHT THE LAST SPIRE", y + 8, FOG); }
-}
-
-fn rd_cp_name(cp: i64, y: i64, col: i64) {
-    if (cp == 0) { ui_text_c("THE START", y, col); }
-    else if (cp == 1) { ui_text_c("THE MIDWAY CHECKPOINT", y, col); }
-    else { ui_text_c("THE BOSS DOOR", y, col); }
-}
-
-fn rd_overlay() {
-    light(100);
-    if (g_fs == FS_CARD) {
-        ui_panel(10, 40, 140, 62, SLATE);
-        ui_text_shadow_c("STAGE", 46, AMBER, VOID);
-        color(GLOW);
-        cursor(ui_cx(4) + 22, 46);
-        num(g_stage + 1);
-        rd_stage_name(g_stage, 58, GLOW);
-        rd_stage_goal(g_stage, 72);
-        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
-    } else if (g_fs == FS_WARN) {
-        if (((g_fs_t / 10) & 1) == 0) {
-            color(VOID);
-            rect(30, 56, 100, 28);
-            color(FLAME);
-            rectb(30, 56, 100, 28);
-            ui_text_c("WARNING", 60, FLAME);
-        }
-        if (g_stage == 0) { ui_text_c("THE WEATHERCOCK TURNS", 72, AMBER); }
-        else if (g_stage == 1) { ui_text_c("THE KITEBINDER DRAWS NEAR", 72, AMBER); }
-        else { ui_text_c("THE GREY LAMPLIGHTER", 72, AMBER); }
-    } else if (g_fs == FS_PAUSE) {
-        ui_panel(30, 44, 100, 56, SLATE);
-        ui_text_c("PAUSED", 48, GLOW);
-        ui_menu_row("RESUME", 62, g_row == 0);
-        ui_menu_row("RESTART CHECKPOINT", 72, g_row == 1);
-        ui_menu_row("LEAVE THE STAGE", 82, g_row == 2);
-    } else if (g_fs == FS_LOST) {
-        if (g_fs_t > 20) {
-            ui_panel(14, 38, 132, 70, EMBER);
-            ui_text_c(g_over_reason == 1 ? "THE BOSS FLEW OFF" : "OUT OF LIVES", 44, FLAME);
-            ui_text_c("TRY AGAIN FROM", 56, FOG);
-            rd_cp_name(g_cp, 64, GLOW);
-            if (g_fs_t > 50) {
-                ui_text_c("A: CONTINUE", 82, FROST);
-                ui_text_c("B: STAGE SELECT", 92, FOG);
-            }
-        }
-    } else if (g_fs == FS_CLEAR) {
-        if (g_fs_t > 20) {
-            ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
-        }
-    }
-}
-
-fn rd_frame() {
-    let sx: i64 = 0;
-    let sy: i64 = 0;
-    rd_sky(g_stage);
-    if (g_shake > 0 && sv_field(SAV_OPTIONS, 5, 1) == 0) { camera((g_t & 1) == 0 ? 1 : -1, (g_t & 2) == 0 ? 1 : -1); } else { camera(0, 0); }
-    rd_hazards();
-    rd_pickups();
-    rd_enemies();
-    rd_boss();
-    rd_bolts();
-    rd_romi();
-    rd_bullets();
-    rd_particles();
-    camera(0, 0);
-    if (g_stage == 2) { rd_rain(); }
-    rd_hud();
-    rd_note();
-    rd_overlay();
-}
-// --- end import: render.ember ---
+// --- end import: render_boss.ember ---
 // --- begin import: screens.ember ---
 // SPIRE FLIGHT - the screens around the flight: the title, its options and the erase check, the story, the stage select, the gift
 // choice before a stage, the stage result and the ending. Each has a tick (input and state) and a draw.
@@ -3988,7 +4133,7 @@ fn boon_draw() {
 
 // ---- the result of a stage ----
 fn result_begin() {
-    let bonus: i64 = g_pbloom * 2000;
+    let bonus: i64 = g_pbloom * BLOOM_PAY;
     let total: i64 = g_score + bonus;
     g_res_stars = 1;
     if (g_conts == 0) { g_res_stars = 2; }
@@ -4026,13 +4171,13 @@ fn result_draw() {
     text("SCORE");
     color(FROST);
     cursor(100, 38);
-    numz(g_score - g_pbloom * 2000, 6);
+    numz(g_score - g_pbloom * BLOOM_PAY, 6);
     color(FOG);
     cursor(22, 48);
-    text("BLOOMS LEFT x2000");
+    text("BLOOMS LEFT x500");
     color(FROST);
     cursor(100, 48);
-    numz(g_pbloom * 2000, 6);
+    numz(g_pbloom * BLOOM_PAY, 6);
     color(FOG);
     cursor(22, 58);
     text("TOTAL");
@@ -4045,7 +4190,13 @@ fn result_draw() {
         if (st > 12 + s * 14 && s < g_res_stars) { spr(S_PK + 4, 62 + s * 14, 88, 0); }
         else { color(SLATE); rect(65 + s * 14, 91, 3, 3); }
     }
-    if (g_stage + 1 < NSTAGES) { ui_text_c("NEXT: THE NEXT SPIRE", 112, AMBER); }
+    if (g_stage + 1 < NSTAGES) {
+        ui_text_c("NEXT: STAGE ", 106, AMBER);
+        color(AMBER);
+        cursor(ui_cx(textw("NEXT: STAGE 2")) + 48, 106);
+        num(g_stage + 2);
+        rd_stage_name(g_stage + 1, 116, GLOW);
+    }
     else { ui_text_c("THE LAST SPIRE AWAITS ITS LIGHT", 112, AMBER); }
     ui_text_c(g_stage + 1 < NSTAGES ? "A: ON   B: STAGE SELECT" : "A: ON", 134, FOG);
 }

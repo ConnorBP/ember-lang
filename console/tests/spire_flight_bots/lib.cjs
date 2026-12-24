@@ -96,6 +96,19 @@ fn tick() {
     } else if (op == 35) { let bs: i64[] = g_bs[..]; let bx: i64[] = g_bx[..]; let by: i64[] = g_by[..]; let bvx: i64[] = g_bvx[..]; let bvy: i64[] = g_bvy[..]; let bt: i64[] = g_bt[..]; let bk: i64[] = g_bk[..]; tracen(bs[0] + bx[0] + by[0] + bvx[0] + bvy[0] + bt[0] + bk[0]);
     } else if (op == 36) { let bs: i64[] = g_bs[..]; let mut n: i64 = 0; for (let mut i: i64 = 0; i < NB; i += 1) { if (bs[i] == 0) { continue; } n += 1; } tracen(n);
     } else if (op == 40) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NR; i += 1) { if (g_rl[i] != 0) { n += 1; tracen(g_rx[i] / 256); tracen(g_ry[i] / 256); } } tracen(n); tracen(g_pcd); tracen(g_in_arm); tracen(g_in_now); tracen(g_pbt);
+    } else if (op == 41) {
+        tracen(fl_tell(load(55), load(56), load(57) * FP) ? 1 : 0);
+    } else if (op == 42) {
+        let mut n: i64 = 0;
+        for (let mut i: i64 = 0; i < NE; i += 1) { if (g_ek[i] != 0) { n += 1; } }
+        tracen(n);
+        for (let mut i: i64 = 0; i < NE; i += 1) {
+            if (g_ek[i] != 0) { tracen(i); tracen(g_ek[i]); tracen(g_et[i]); tracen(g_ex[i] >> 4); tracen(g_ey[i] >> 4); tracen(fl_tell(g_ek[i], g_et[i], g_ex[i]) ? 1 : 0); }
+        }
+    } else if (op == 43) {
+        fl_pickup(load(55)); tracen(g_pk); tracen(g_pk_a); tracen(g_pk_t); tracen(g_pwep); tracen(g_plvl);
+    } else if (op == 44) {
+        g_plvl = load(55); g_pinv = 0; g_pk_t = 0; fl_hurt(1); tracen(g_pk); tracen(g_pk_t); tracen(g_plvl);
     } else if (op == 7) {
         g_st_t = load(55); g_sp = fl_script_from(g_stage, g_st_t); sf_dump();
     } else {

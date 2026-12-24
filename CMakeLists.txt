@@ -3589,6 +3589,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(pocket_perf_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
             add_test(NAME pocket_perf COMMAND pocket_perf_test)
             set_tests_properties(pocket_perf PROPERTIES TIMEOUT 60)
+            add_executable(pocket_overlap_test console/tests/pocket_overlap_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(pocket_overlap_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            add_test(NAME pocket_overlap COMMAND pocket_overlap_test)
+            set_tests_properties(pocket_overlap PROPERTIES TIMEOUT 60)
             add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
             target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
@@ -3642,6 +3646,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                add_test(NAME pocket_overlap_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_overlap_native.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_overlap_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             endif()
             if(NOT CMAKE_CROSSCOMPILING)
                 # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and

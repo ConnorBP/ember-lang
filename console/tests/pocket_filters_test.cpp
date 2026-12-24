@@ -250,13 +250,41 @@ int main() {
         float tmp[512];
         sp.render(tmp, 512);
         std::vector<int32_t> pads;
-        for (int i = 0; i < 5; ++i) rec(pads, 2 | (1 << 11) | (4 << 5), 130 + i * 40, 130 + i * 40, 600, 6);
-        sp.queue(pads.data(), 5, 0, 2);          // all 5 are pad music voices
+        for (int i = 0; i < 8; ++i) rec(pads, 2 | (1 << 11) | (4 << 5), 130 + i * 40, 130 + i * 40, 600, 6);
+        sp.queue(pads.data(), 8, 0, 2);          // all 8 are pad music voices, the pool holds 6
         sp.render(tmp, 512);
         int active_sfx = 0, active_pad = 0;
         for (int v = 0; v < 8; ++v) if (sp.voice_for_test(v).active && !sp.voice_for_test(v).is_music) ++active_sfx;
-        for (int v = 0; v < 3; ++v) if (sp.pad_voice_for_test(v).active) ++active_pad;
-        CHECK(active_sfx == 8 && active_pad == 3, "pad pool isolation: %d/8 SFX alive, %d/3 pad alive", active_sfx, active_pad);
+        for (int v = 0; v < AudioScheduler::kMaxPadVoices; ++v) if (sp.pad_voice_for_test(v).active) ++active_pad;
+        CHECK(active_sfx == 8 && active_pad == 6, "pad pool isolation: %d/8 SFX alive, %d/6 pad alive", active_sfx, active_pad);
+
+        // A chord right after another (the ordinary case in a tune): the first one plays its release under the second one's attack. The
+        // same two chords are rendered once together and once each alone: together must equal the sum, so nothing was cut.
+        {
+            auto chords = [&](bool first, bool second) {
+                AudioScheduler s(kRate);
+                s.even = false;
+                s.set_master_stage(false);
+                std::vector<float> out;
+                float b[512];
+                const int blocks = int(1.0 * kRate / 512.0), change = int(0.4 * kRate / 512.0);
+                for (int bl = 0; bl < blocks; ++bl) {
+                    std::vector<int32_t> t;
+                    if (bl == 0 && first) for (int f : {131, 165, 196}) rec(t, 2 | (1 << 11) | (4 << 5), f, f, 400, 6);
+                    if (bl == change && second) for (int f : {147, 175, 220}) rec(t, 2 | (1 << 11) | (4 << 5), f, f, 400, 6);
+                    if (!t.empty()) s.queue(t.data(), int(t.size() / 5), 0, bl + 1);
+                    s.render(b, 512);
+                    out.insert(out.end(), b, b + 512);
+                }
+                return out;
+            };
+            const auto ab = chords(true, true), a = chords(true, false), b2 = chords(false, true);
+            double worst = 0.0, tail = 0.0;
+            const size_t change = size_t(int(0.4 * kRate / 512.0)) * 512;
+            for (size_t i = 0; i < ab.size(); ++i) worst = std::max(worst, std::fabs(double(ab[i]) - double(a[i]) - double(b2[i])));
+            for (size_t i = change; i < std::min(ab.size(), change + 4096); ++i) tail = std::max(tail, std::fabs(double(a[i])));
+            CHECK(tail > 0.01 && worst < 1e-4, "a pad chord rings out under the next one (tail %g, together against the sum %g)", tail, worst);
+        }
 
         // Reverb sends: dry vs reverb-enabled music produce a non-silent decaying tail, while kick (mix_lane 5) sends 0.
         int32_t mix_rev[16] = {11, 5, 14, 14, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0};

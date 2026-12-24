@@ -368,6 +368,191 @@ function leadModel(m) {
     check(g.st.mode === mode, 'progress ' + bits + ': continue lands on mode ' + mode + ' (' + g.st.mode + ')');
   }
 
+  // ------------------------------------------------------------ G: the polish (what a player is told, seen in the picture)
+  section('G polish');
+  const FB = () => { const q = M._ec_framebuffer(); return M.HEAPU8.slice(q, q + 160 * 144); };
+  const countIn = (fb, x0, y0, w, h, col) => { let n = 0; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (fb[y * 160 + x] === col) n++; return n; };
+  const C = { VOID: 0, NIGHT: 1, DUSK: 2, SLATE: 3, STEEL: 4, FOG: 5, MIST: 6, FROST: 7, FLAME: 10, AMBER: 12, GLOW: 13, SPARK: 14 };
+  const playTo = (g, sched, rt, opts) => { let n = 0; while ((g.st.ph === 2 || g.st.ph === 3) && g.st.rt < rt && n++ < 12000) { const nrt = g.st.rt + 1; g.tick((sched.press.get(nrt) || 0) | (sched.hold.get(nrt) || 0) | ((opts && opts.extra) ? opts.extra(nrt, g.st) : 0)); } return g.st; };
+  // 1: the meter names the clear line, the HUD counts hits against need, the fail cards give reasons
+  {
+    // a player who drops about a third of the keys keeps the meter above its red zone and is told so before the end
+    let seed = 0, g = null, sched = null;
+    for (seed = 1; seed < 40; seed++) {
+      g = freshAt(0); sched = schedule(models[0], 0, { rng: lcg(seed * 31), miss: 0.37 });
+      playOut(g, sched);
+      if (g.st.ph === 4 && g.st.fail === 3) break;
+    }
+    check(g.st.ph === 4 && g.st.fail === 3, 'G1: a player who drops a third of the keys is failed at the END by the clear rule (seed ' + seed + ')');
+    const need = Math.floor((SONG_R[0] * (g.st.ink + 2 * g.st.stray) + 999) / 1000);
+    check(g.st.need === need && need === 50, 'G1: the cart computes the need the card shows (' + g.st.need + ')');
+    const fbEnd = FB();
+    check(countIn(fbEnd, 88, 2, 30, 8, C.FLAME) > 0, 'G1: the live hits/need in the HUD is FLAME when the keys left cannot reach it');
+    const g2 = freshAt(0);
+    playTo(g2, schedule(models[0], 0, { rng: lcg(1), miss: 0 }), 600);
+    const fb0 = FB();
+    const rr = Math.ceil(SONG_R[0] * 12 / 1000), kk = Math.floor(SONG_K[0] * 12 / 20);
+    const ny = 108 - rr * 8 + 7;
+    check(countIn(fb0, 1, ny, 10, 1, C.GLOW) === 10, 'G1: a GLOW notch on the meter at the clear line (pip ' + rr + ')');
+    check(countIn(fb0, 4, 108 - kk * 8, 4, 6, C.AMBER) === 24 && countIn(fb0, 4, 108 - (rr - 1) * 8, 4, 6, C.AMBER) === 24, 'G1: the pips between the fall line and the clear line are AMBER');
+    check(countIn(fb0, 4, 108 - rr * 8, 4, 6, C.GLOW) === 24, 'G1: the pips above the clear line are GLOW');
+    check(countIn(fb0, 88, 2, 30, 8, C.FLAME) === 0, 'G1: the hits/need is not FLAME while the keys left can still reach it');
+  }
+  const srcOf = (f) => fs.readFileSync(path.join(CART_DIR, f), 'utf8');
+  {
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
+    check(/TOO MANY MISSES IN A ROW/.test(pd) && /WRONG PRESSES /.test(pd) && /EACH COSTS 2/.test(pd) && !/TRY AGAIN/.test(pd), 'G1: the fail card gives the reason and names wrong presses (source)');
+  }
+
+  // 2: a press after the key is LATE, before it EARLY; three of one kind in a row point at OFFSET (once)
+  {
+    const m = models[0];
+    const firstInk = m.tl.keys.filter((k) => k.kind === 'ink').slice(0, 6);
+    for (const [dt, pk, name] of [[9, 9, 'LATE'], [-9, 5, 'EARLY']]) {
+      const g = freshAt(0);
+      const press = new Map();
+      firstInk.forEach((k) => press.set(k.s * m.tps + dt, LANE_MASK[k.lane]));
+      let seen = 0, nudged = 0, starts = 0;
+      const lastRt = firstInk[5].s * m.tps + 40;
+      let guard = 0;
+      while (g.st.ph === 2 && g.st.rt < lastRt && guard++ < 5000) {
+        g.tick(press.get(g.st.rt + 1) || 0);
+        const k = [g.st.pk0, g.st.pk1, g.st.pk2, g.st.pk3];
+        if (k.some((x) => x === pk)) seen++;
+        if (k.some((x) => x === (pk === 9 ? 5 : 9))) check(false, 'G2: a ' + name + ' press popped the other label');
+        if (Math.abs(g.st.nudge) === 239) { starts++; nudged = Math.sign(g.st.nudge); }
+      }
+      check(seen > 0 && g.st.bright + g.st.good === 0, 'G2: presses ' + Math.abs(dt) + ' ticks ' + name.toLowerCase() + ' give no hit and pop ' + name);
+      check(nudged === (dt > 0 ? 1 : -1), 'G2: three ' + name + ' presses in a row show the OFFSET line (' + nudged + ')');
+      check(starts === 1, 'G2: the OFFSET line starts once for six ' + name + ' presses (' + starts + ')');
+    }
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
+    check(/"LATE"/.test(pd) && /k == 8\) \{ kd_pop_text\("DROP"/.test(pd), 'G2: LATE and DROP have their own labels (source)');
+  }
+  // 3: a long key must be held: letting go early is a miss for the meter and costs the third star; the card has a HELD row
+  {
+    for (const song of [1, 2, 3]) {
+      const m = models[song], g = freshAt(song);
+      const tails = m.tl.keys.filter((k) => k.kind === 'ink' && k.tail).length;
+      playOut(g, schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 }), { });
+      const full = { ph: g.st.ph, stars: g.st.stars, drop: g.st.drop, tailn: g.st.tailn };
+      check(full.ph === 5 && full.stars === 3 && full.drop === 0 && full.tailn === tails, 'G3: song ' + (song + 1) + ': holding every long key clears with three stars (' + JSON.stringify(full) + ')');
+      const gt = freshAt(song);
+      const sched = schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 });
+      sched.hold.clear();
+      playOut(gt, sched);
+      check(gt.st.drop === tails && gt.st.tailn === 0, 'G3: song ' + (song + 1) + ': tapping every long key drops all ' + tails + ' (' + gt.st.drop + ' drops)');
+      check(gt.st.ph === 4 || gt.st.stars < 3, 'G3: song ' + (song + 1) + ': tapping the long keys never earns three stars (ph ' + gt.st.ph + ' stars ' + gt.st.stars + ')');
+      // one dropped hold: still a clear, but two stars at best, and the meter took a miss
+      const g1 = freshAt(song);
+      const s1 = schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 });
+      const k0 = m.tl.keys.find((k) => k.kind === 'ink' && k.tail);
+      for (let rt = k0.s * m.tps + 3; rt <= (k0.s + k0.tail) * m.tps + 2; rt++) s1.hold.set(rt, (s1.hold.get(rt) || 0) & ~LANE_MASK[k0.lane]);
+      playOut(g1, s1);
+      check(g1.st.drop === 1 && g1.st.ph === 5 && g1.st.stars === 2, 'G3: song ' + (song + 1) + ': one dropped long key leaves a clear with two stars (drop ' + g1.st.drop + ' ph ' + g1.st.ph + ' stars ' + g1.st.stars + ')');
+    }
+    // a drop is a 0 in the harmony window
+    const g = freshAt(1), m = models[1], s = schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 });
+    const k0 = m.tl.keys.find((k) => k.kind === 'ink' && k.tail);
+    for (let rt = k0.s * m.tps + 3; rt <= (k0.s + k0.tail) * m.tps + 2; rt++) s.hold.set(rt, (s.hold.get(rt) || 0) & ~LANE_MASK[k0.lane]);
+    playTo(g, s, k0.s * m.tps + 1); const w0 = g.st.wn, h0 = g.st.wh;
+    playTo(g, s, k0.s * m.tps + 6);
+    check(w0 === 20 && g.st.wn === 20 && g.st.wh === h0 - 1, 'G3: a drop pushes a 0 into the full all-hit meter window (wn ' + w0 + ' -> ' + g.st.wn + ', wh ' + h0 + ' -> ' + g.st.wh + ')');
+    check(/"HELD "/.test((srcOf('play_draw.ember') + srcOf('play_cards.ember'))), 'G3: the result card has a HELD row (source)');
+  }
+  // 4: the first seconds say what to do and show the speed and the beat before the first key
+  {
+    const m = models[0], g = freshAt(0), none = { press: new Map(), hold: new Map() };
+    playTo(g, none, 20);
+    let fb = FB();
+    check(countIn(fb, 24, 16, 112, 1, C.AMBER) === 112, 'G4: song 1 opens with the panel that says what falls and which buttons (rt ' + g.st.rt + ')');
+    const bar = 48 * m.tps;       // the bar line of step 32, drawn like a key from its tick
+    playTo(g, none, 360);
+    fb = FB();
+    const y = 120 - (((bar - g.st.rt) * SONG_SC4[0]) >> 2);
+    check(y > 14 && y < 120 && countIn(fb, 33 - 1, y, 95, 1, C.MIST) === 95 && countIn(fb, 33 - 1, y + 1, 95, 1, C.MIST) === 0, 'G4: a bar line crosses the lanes at the y of its tick (y ' + y + ')');
+    // song 2: LISTEN until the first key is near the top; the panel is gone once keys fall
+    const g3 = freshAt(1);
+    playTo(g3, none, 30);
+    check(countIn(FB(), 56, 16, 48, 1, C.STEEL) === 48, 'G4: song 2 says LISTEN... before its first key');
+    const m1 = models[1], firstKey = Math.min(...m1.tl.keys.filter((k) => k.kind === 'ink').map((k) => k.s)) * m1.tps;
+    playTo(g3, none, firstKey - Math.floor(428 / SONG_SC4[1]) + 10);
+    check(countIn(FB(), 56, 16, 48, 1, C.STEEL) < 48, 'G4: the LISTEN panel is gone once the first key is on screen');
+    const ts = srcOf('title.ember');
+    check(/PRESS ITS BUTTON WHEN AN INK KEY/.test(ts) && !/PRESS A BUTTON WHEN/.test(ts), 'G4: the intro names the lane button, not the A button (source)');
+  }
+  // 5: the judgement label sits on the lane's socket (under the line) for POP_LIFE ticks, not as a box over the lanes
+  {
+    const m = models[3], g = freshAt(3), sched = schedule(m, 0, { rng: lcg(1), miss: 0 });
+    const k0 = m.tl.keys.find((k) => k.kind === 'ink' && !k.tail);
+    const kt = k0.s * m.tps, lx = 33 + k0.lane * 24;
+    playTo(g, sched, kt);
+    check(g.st.bright === 1 || g.st.bright + g.st.good >= 1, 'G5: the first key was hit at its tick');
+    const during = FB();
+    check(countIn(during, lx + 1, 127, 20, 10, C.GLOW) > 100 && countIn(during, lx + 1, 127, 20, 10, C.VOID) > 10, 'G5: the label (dark) sits on the flashing socket of the struck lane');
+    const popLife = +srcOf('constants.ember').match(/const POP_LIFE: i64 = (\d+)/)[1];
+    check(popLife <= 12, 'G5: a label lives at most 12 ticks (' + popLife + ')');
+    playTo(g, sched, kt + popLife + 1);
+    const after = FB();
+    check(countIn(after, lx + 1, 127, 20, 10, C.GLOW) === 0 && countIn(after, lx + 1, 127, 20, 10, C.FROST) > 0, 'G5: the socket shows its glyph again when the label is gone');
+    // nothing is drawn over the lanes above the line by a judgement: the pop code only draws at the sockets
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
+    const popFn = pd.slice(pd.indexOf('fn kd_pops()'), pd.indexOf('// the window of the hall'));
+    check(!/HIT_Y - /.test(popFn) && /rect\(x \+ 1, 127/.test(popFn), 'G5: kd_pops draws only on the socket row (source)');
+  }
+  // 6: the lines that sat on lit pipes now stand on dark panels (ending, title star count, story-card prompts)
+  {
+    const stars = 3 | (2 << 2) | (1 << 4) | (3 << 6);
+    S.start(inst, { audio: false, saves: lib.validBlock({ 1: 31, 6: stars }) });
+    const g = new Game(S); g.st = S.tick(0);
+    g.ticks(0, 5);
+    const titleFb = FB();
+    check(countIn(titleFb, 48, 125, 64, 1, C.DUSK) === 64 && countIn(titleFb, 49, 126, 62, 11, C.VOID) > 400, 'G6: the title star count stands on a dark panel');
+    g.press(A); g.settle(); g.ticks(0, 3);
+    check(g.st.mode === 4, 'G6: all four cleared and the ending unseen: continue opens the ending');
+    g.ticks(0, 420);
+    const efb = FB();
+    check(countIn(efb, 8, 66, 144, 1, C.DUSK) === 144 && countIn(efb, 9, 67, 142, 60, C.VOID) > 4000, 'G6: the ending text stands on a dark panel');
+    check(countIn(efb, 100, 82, 50, 38, C.SPARK) === 9, 'G6: the ending shows the stars of each song (9 lit stars seen)');
+    check(countIn(efb, 20, 84, 60, 34, C.FROST) > 60 && countIn(efb, 20, 117, 60, 9, C.GLOW) > 10, 'G6: the four song names and the star total are drawn in FROST and GLOW');
+    let seenPress = false;
+    for (let i = 0; i < 48; i++) { g.tick(0); if (countIn(FB(), 60, 129, 40, 1, C.DUSK) > 30) seenPress = true; }
+    check(seenPress, 'G6: PRESS A stands on its own dark label');
+    // a story card: START: SKIP is on a label while the text types
+    S.start(inst, { audio: false });
+    const h = new Game(S); h.st = S.tick(0);
+    h.ticks(0, 5); h.press(A); h.settle(); h.ticks(0, 40);
+    check(h.st.mode === 1 && countIn(FB(), 50, 129, 60, 1, C.DUSK) > 40, 'G6: START: SKIP on a story card stands on a dark label');
+    check(!/ui_text_c\("START: SKIP", 132, STEEL\)/.test(srcOf('title.ember')), 'G6: no STEEL prompt left on the story cards (source)');
+  }
+  // 7: every song has its own card (what is new, with a drawn sample) and its own hall (sky, walls, floor)
+  {
+    const sig = [], want = [{ ink: 1, glass: 1 }, { ink: 1, glass: 0 }, { ink: 2, glass: 0 }, { ink: 2, glass: 1 }];
+    for (let song = 0; song < 4; song++) {
+      const bits = song === 0 ? 1 : (1 | (((1 << song) - 1) << 1));
+      S.start(inst, { audio: false, saves: lib.validBlock({ 1: bits }) });
+      const g = new Game(S); g.st = S.tick(0);
+      g.ticks(0, 5); g.press(A); g.settle(); g.ticks(0, 3);
+      g.press(A); g.settle(); g.ticks(0, 2);
+      let n = 0; while (!(g.st.ph === 1 && g.st.ready > 20) && n++ < 400) g.tick(0);
+      check(g.st.ph === 1 && g.st.song === song, 'G7: song ' + (song + 1) + ': on the ready card');
+      const fb = FB();
+      const amberRow = countIn(fb, 30, 57, 100, 1, C.AMBER);
+      const glassRow = countIn(fb, 30, 58, 100, 1, C.FROST);
+      check(amberRow >= 18 * want[song].ink && (want[song].glass === 0 || glassRow > 0), 'G7: the card of song ' + (song + 1) + ' draws its sample keys (ink rows ' + amberRow + ', glass ' + glassRow + ')');
+      // a tick of play to see the hall without the card
+      n = 0; while (g.st.ph < 2 && n++ < 400) g.tick(g.st.ready > 35 ? A : 0);
+      g.ticks(0, 12);
+      check(g.st.ph === 2, 'G7: song ' + (song + 1) + ' started');
+      const hall = FB();
+      sig[song] = [hall[34 * 160 + 134], hall[50 * 160 + 36], hall[60 * 160 + 5]].join(',');
+    }
+    const uniq = new Set(sig);
+    check(uniq.size === 4, 'G7: the four songs have four different halls (sky, floor, wall pixels ' + sig.join(' | ') + ')');
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
+    check(/FIRST SONG:/.test(pd) && /NEW: LONG KEYS/.test(pd) && /NEW: TWO KEYS AT ONCE/.test(pd) && /LAST SONG: FAST,/.test(pd) && !/STRIKE THE INK\. /.test(pd), 'G7: each ready card names the new thing of its song (source)');
+  }
+
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');
   {

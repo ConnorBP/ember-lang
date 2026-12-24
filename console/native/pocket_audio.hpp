@@ -107,7 +107,7 @@ class AudioScheduler {
 public:
     static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
     static constexpr int kMaxVoices = 8;
-    static constexpr int kMaxPadVoices = 3;         // dedicated triad pad pool (never steals from the 8 main/SFX voices)
+    static constexpr int kMaxPadVoices = 6;         // pad pool of two triads: the one that sounds and the one in its release (never steals from the 8 main/SFX voices)
     // Field 0 of a record (plan_MUSIC_SLIDE 5.1, plan_MUSIC_MIX; same constants as ember::console::kAudio*, asserted in pocket_sdl.cpp)
     static constexpr int kWaveMask = 7, kHold = 8, kSlide = 16, kGlideShift = 12;
     static constexpr int kMixLaneShift = 5, kMixLaneMask = 7, kPad = 1 << 11;
@@ -153,6 +153,7 @@ public:
 
     // The web's master gain (volume 0.7 * 0.6) and the DynamicsCompressor behind it. Off: the master gain only, with
     // no compressor and so no 6 ms pre-delay (tests that locate onsets or measure raw voices).
+    void set_block_voices(bool on) { block_voices_ = on; }   // false: frame by frame (the test compares both)
     void set_master_stage(bool on) { std::lock_guard<std::mutex> lk(mtx_); master_stage_ = on; }
 
     // Until a burst has been measured the lead assumes two buffers back to back (dmix pairs).
@@ -439,7 +440,8 @@ private:
 
     static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
-    // Dedicated 3-slot pad triad pool (plan_MUSIC_MIX S3): never touches voices_[0..7], so SFX are never cut by pads.
+    // Dedicated pad pool (plan_MUSIC_MIX S3): never touches voices_[0..7], so SFX are never cut by pads. Two triads: a chord starts when the
+    // hold of the one before ends, and that one still has its 180 ms release to play; with one triad it was cut at full level, a click at every change.
     void start_pad(const Pending& p) {
         int slot = -1;
         for (int v = 0; v < kMaxPadVoices; ++v) {
@@ -459,8 +461,8 @@ private:
         dst.wave = std::clamp(p.wave, 0, 3);
         double f0 = p.f0, f1 = p.f1;
         if (hook_ && hook_->pad_detune()) {
-            // Optional gentle detune on Quality 1 only: -6 cents slot 0, 0 slot 1, +6 cents slot 2.
-            const double cents = (slot == 0) ? -6.0 : (slot == 2) ? 6.0 : 0.0;
+            // Optional gentle detune on Quality 1 only: -6 cents for the first note of a triad, 0 for the second, +6 for the third.
+            const double cents = (slot % 3 == 0) ? -6.0 : (slot % 3 == 2) ? 6.0 : 0.0;
             if (cents != 0.0) {
                 const double m = std::pow(2.0, cents / 1200.0);
                 f0 = std::clamp(f0 * m, 20.0, 20000.0);
@@ -649,6 +651,52 @@ private:
         return x * env;
     }
 
+    // A tonal voice with no sweep running, `cnt` frames at once: the same arithmetic as voice_sample, in the same order, with the
+    // voice's state (read index, frame, envelope) and the table picks held in locals instead of read and written back every frame.
+    void voice_run(Voice& vc, float* out, int cnt) {
+        const dsp::WaveTables& tb = sh_->tables;
+        const int shape = (vc.wave >= 1 && vc.wave <= 3) ? vc.wave : 0;
+        const float p = std::clamp(vc.pitch, 0.0f, float(tb.ranges - 1));
+        const int r1 = int(p);
+        const int r2 = r1 < tb.ranges - 1 ? r1 + 1 : r1;
+        const float tf = p - float(r1);
+        const float* hi = tb.table(shape, r1);
+        const float* lo = tb.table(shape, r2);
+        const unsigned mask = unsigned(tb.size - 1);
+        const double step = std::fmax(0.0, std::min(vc.f, 0.5 * sr_)) * tb.rate_scale;   // vc.f does not move while fmul is 1
+        dsp::Envelope en = vc.env;
+        double vri = vc.vri, env = vc.level;
+        int64_t n = vc.n;
+        for (int k = 0; k < cnt; ++k) {
+            env = en.next(n);
+            unsigned i0 = unsigned(vri);
+            const double fr = double(float(vri)) - double(i0);
+            const unsigned i1 = (i0 + 1) & mask;
+            i0 &= mask;
+            const double sh = (1 - fr) * hi[i0] + fr * hi[i1];
+            const double sl = (1 - fr) * lo[i0] + fr * lo[i1];
+            const double x = double(float((1 - tf) * sh + tf * sl));
+            vri = dsp::wrap_phase(vri + step, tb.size);
+            ++n;
+            out[k] = float(x * env);
+        }
+        vc.env = en;
+        vc.vri = vri;
+        vc.level = env;
+        vc.n = n;
+    }
+
+    // `cnt` frames of one voice (cnt <= env.stop - n) as floats in out[0, cnt): what cnt calls of voice_sample return. Noise, a running sweep and the
+    // few frames around the end of a sweep go frame by frame through voice_sample; the rest takes voice_run.
+    void voice_block(Voice& vc, float* out, int cnt) {
+        int k = 0;
+        while (k < cnt) {
+            if (!block_voices_ || vc.wave == 4 || vc.fmul != 1.0) { out[k++] = float(voice_sample(vc)); continue; }
+            voice_run(vc, out + k, cnt - k);
+            k = cnt;
+        }
+    }
+
     // Lanes & mix bus (plan_FILTER_LAB 6.1, plan_MUSIC_MIX S3-S5):
     //   - Filtered lanes sum into bus_[0..2] -> lane filter -> music_bus_.
     //   - Unfiltered music voices + pad_voices_[0..2] sum into music_bus_.
@@ -669,43 +717,40 @@ private:
         const float rev_ret = float(mix_[2]) / 15.0f;
         bool lane_voice[3] = {false, false, false};
         bool any_rev_send = false, any_music = false;
-        for (int i = 0; i < n; ++i) {
-            float mb = 0.0f, sb = 0.0f, rs = 0.0f;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                Voice& vc = voices_[v];
-                if (!vc.active) continue;
-                if (vc.n >= vc.env.stop) { vc.active = false; continue; }
-                const float x = float(voice_sample(vc));
-                if (vc.lane > 0 && to_bus) {
-                    bus_[vc.lane - 1][i] += x;
-                    lane_voice[vc.lane - 1] = true;
-                    any_music = true;
-                } else if (vc.is_music) {
-                    mb += x;
-                    any_music = true;
-                    if (rev_active) {
+        // each voice renders its block into vx_, then adds it where its sample goes; the voices go in the old order (main, then pad), so every
+        // bus sum adds the same floats in the same order as the one-frame-at-a-time loop did
+        for (int v = 0; v < kMaxVoices + kMaxPadVoices; ++v) {
+            const bool pad = v >= kMaxVoices;
+            Voice& vc = pad ? pad_voices_[v - kMaxVoices] : voices_[v];
+            if (!vc.active) continue;
+            const int cnt = int(std::min<int64_t>(n, vc.env.stop - vc.n));
+            if (cnt <= 0) { vc.active = false; continue; }
+            voice_block(vc, vx_, cnt);
+            if (cnt < n) vc.active = false;   // the voice ended inside this block (one that ends with the block is dropped by the next, as before)
+            if (!pad && vc.lane > 0 && to_bus) {
+                float* b = bus_[vc.lane - 1];
+                for (int i = 0; i < cnt; ++i) b[i] += vx_[i];
+                lane_voice[vc.lane - 1] = true;
+                any_music = true;
+            } else if (pad || vc.is_music) {
+                for (int i = 0; i < cnt; ++i) music_bus_[i] += vx_[i];
+                any_music = true;
+                if (rev_active) {
+                    float g = 0.0f;
+                    if (pad) g = sg[3];
+                    else {
                         const int ml = vc.mix_lane;
-                        float g = 0.0f;
                         if (ml >= 1 && ml <= 4) g = sg[ml - 1];
                         else if (ml == 6) g = sg[4];   // snare/hat; kick (ml == 5) never sends to reverb
-                        if (g > 0.0f) { rs += x * g; any_rev_send = true; }
                     }
-                } else {
-                    sb += x;
+                    if (g > 0.0f) {
+                        for (int i = 0; i < cnt; ++i) rev_in_[i] += vx_[i] * g;
+                        any_rev_send = true;
+                    }
                 }
+            } else {
+                for (int i = 0; i < cnt; ++i) sfx_[i] += vx_[i];
             }
-            for (int v = 0; v < kMaxPadVoices; ++v) {
-                Voice& vc = pad_voices_[v];
-                if (!vc.active) continue;
-                if (vc.n >= vc.env.stop) { vc.active = false; continue; }
-                const float x = float(voice_sample(vc));
-                mb += x;
-                any_music = true;
-                if (rev_active && sg[3] > 0.0f) { rs += x * sg[3]; any_rev_send = true; }
-            }
-            music_bus_[i] = mb;
-            sfx_[i] = sb;
-            rev_in_[i] = rs;
         }
         const double w_step = 1.0 / double(kFadeFrames);
         const int fade0 = fade_left_;
@@ -811,20 +856,23 @@ private:
             if (master_stage_) comp_.skip(to - from);
             return;   // out[from, to) stays +0.0f, which is what the per-sample path produces
         }
-        for (int i = from; i < to; ++i) {
-            float sum = 0.0f;
+        for (int c = from; c < to; c += kChunk) {
+            const int n = std::min(kChunk, to - c);
+            for (int i = 0; i < n; ++i) sum_[i] = 0.0f;
             for (int v = 0; v < kMaxVoices; ++v) {
                 Voice& vc = voices_[v];
                 if (!vc.active) continue;
-                if (vc.n >= vc.env.stop) {
-                    vc.active = false;
-                    continue;
-                }
-                sum += float(voice_sample(vc));
+                const int cnt = int(std::min<int64_t>(n, vc.env.stop - vc.n));
+                if (cnt <= 0) { vc.active = false; continue; }
+                voice_block(vc, vx_, cnt);
+                if (cnt < n) vc.active = false;
+                for (int i = 0; i < cnt; ++i) sum_[i] += vx_[i];
             }
-            float y = sum * kMaster;
-            if (master_stage_) y = comp_.process(y);
-            out[i] = std::clamp(y, -1.0f, 1.0f);   // a safety net only: the compressor keeps the game under ~0.9
+            for (int i = 0; i < n; ++i) {
+                float y = sum_[i] * kMaster;
+                if (master_stage_) y = comp_.process(y);
+                out[c + i] = std::clamp(y, -1.0f, 1.0f);   // a safety net only: the compressor keeps the game under ~0.9
+            }
         }
     }
 
@@ -847,7 +895,8 @@ private:
     int rev_idle_ = 0, glue_idle_ = 0;
     uint32_t last_kick_trig_ = 0;
     float dry_[kChunk], bus_[3][kChunk], wet_[3][kChunk];
-    float music_bus_[kChunk], sfx_[kChunk], rev_in_[kChunk], rev_out_[kChunk];
+    float music_bus_[kChunk], sfx_[kChunk], rev_in_[kChunk], rev_out_[kChunk], vx_[kChunk], sum_[kChunk];
+    bool block_voices_ = true;   // false: every voice frame by frame (the old way; the test compares the two)
     static int64_t steady_ns() {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
