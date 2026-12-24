@@ -1176,8 +1176,10 @@ untyped integer literal on one end takes the other end's type (`LetStmt::adopt_f
 two literals give i64; `i` is flagged (`LetStmt::range_var`) and any assignment, compound
 assignment, `++` or `--` on it is an error that names the C-style loop as the way out; an
 inclusive range whose literal end is the largest value of the counter type is an error
-(`k in ..=255` on a `u8` would wrap). A non-literal inclusive end equal to the type's
-maximum wraps and never ends (the step budget stops it). `for (x in slice)` is unchanged.
+(`k in ..=255` on a `u8` would wrap). A non-literal inclusive end is hoisted with a hidden
+flag so that an end equal to the type's maximum still ends after that value:
+`{ let m = hi; let mut d = false; for (let mut i = lo; !d && i <= m; (d = (i == m)) ? i : (i += 1)) body }`
+(this costs a few more units per round than the plain loop; a loop with a literal end is unchanged). `for (x in slice)` is unchanged.
 
 
 ### 13.4 `assert(cond[, "text"])` (GA-LANG-08)

@@ -3484,7 +3484,7 @@ Done in the join: both merges (trap reasons `AssertFailed` = 13, `MissingReturn`
 
 Open:
 - The Win64 tree-walker code for `|` / `..=` items, `assert` and the named missing return has never been executed (it cannot be built on the Linux hosts): the Windows CI run of `tests/lang` is its first test and must be read before a merge.
-- `for (i in a..=m)` with a variable `m` equal to the largest value of its type never ends (it stops at the budget). Either end the loop correctly or trap with a message that names the loop.
+- Done (fix round): `for (i in a..=m)` with a variable `m` at the largest value of its type now ends after `m` (hidden done flag in the parser desugar; spec section 13.3; fixtures `valid_for_range_inclusive_max*`). A literal end at the maximum stays an error.
 - "function 'f' not all paths return a value" does not name the missing values when a `|` / `..=` match nearly covers the type (the warning that names them is not shown next to an error).
 - `match` gives no value (`let v = match ..` is refused with a hint); an expression form is a language decision.
 - The CLI trap line repeats the reason after an assert's text ("assertion failed: text (assertion failed)").
