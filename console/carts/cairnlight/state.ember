@@ -64,6 +64,12 @@ global g_logs: i64 = 0;         // wood broken with a hatchet (every third frees
 // ---- mining and placing ----
 global g_mcell: i64 = 0 - 1;
 global g_mprog: i64 = 0;
+global g_mkind: i64 = 0;        // the kind of the block being dug, when the digging began
+global g_mno: i64 = 0 - 1;      // the cell pointed at that cannot be dug (told once)
+global g_mo_c: i64[2];          // the two blocks left behind: cell, progress, kind, ticks since
+global g_mo_p: i64[2];
+global g_mo_k: i64[2];
+global g_mo_t: i64[2];
 global g_mslip: i64 = 0;        // ticks the aim has been off the cracked block
 global g_hit: i64 = 0 - 1;      // this tick's pick
 global g_place_t: i64 = 0;

@@ -81,7 +81,7 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
-    vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
+    vox_mark(mark_cell(), crack_stage(), C_OUTLINE);
     set_sky();
     if (gl_on != 0) { gl_draw(); }
     else {
@@ -121,9 +121,15 @@ fn draw_hotbar() {
     rect(0, 130, 160, 1);
     for (let mut i: i64 = 0; i < HOTBAR; i += 1) {
         let x: i64 = 8 + i * 18;
+        if (i == g_sel) { color(C_DUSK); rect(x + 1, 132, 16, 10); }
         color(i == g_sel ? C_ACCENT : C_SLATE);
         rectb(x, 131, 18, 12);
-        if (i == g_sel) { rectb(x + 1, 132, 16, 10); }
+        if (i == g_sel) {
+            rectb(x + 1, 132, 16, 10);
+            color(C_TEXT);     // not amber: amber glows, and its bloom would haze the label above
+            rect(x + 6, 130, 6, 1);
+            rect(x, 131, 2, 1); rect(x + 16, 131, 2, 1); rect(x, 142, 2, 1); rect(x + 16, 142, 2, 1);
+        }
         if (g_inv_n[i] > 0) {
             vox_icon(g_inv_id[i], x + 2, 133, 0);
             color(C_TEXT);
@@ -262,7 +268,7 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 75, 148, 34);
+    panel(6, 74, 148, 34);
     if (kb()) {
         ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
         ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
@@ -303,22 +309,13 @@ fn draw_title() {
     let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
     view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
-    panel(8, 14, 144, 64);
-    textscale(2);
-    let tw: i64 = textw("CAIRNLIGHT");
-    textscale(1);
-    textscale(2);
-    color(C_TEXT_SHADOW);
-    cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
-    color(C_SAND);
-    cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
-    textscale(1);
-    ctext(38, C_SAND, "SURVIVE THE NIGHT");
-    ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
+    title_logo_draw(3, 2, g_mt);
+    panel(8, 61, 144, 18);
+    ctext(63, C_SAND, "SURVIVE THE NIGHT");
     // the three worlds: left and right choose
-    color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");
-    if (g_world == 0) { ctext(47, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(47, C_TEXT, "WIDE ISLAND"); } else { ctext(47, C_TEXT, "BUILDER"); }
-    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
+    color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
+    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
     if (kb()) {
@@ -343,6 +340,7 @@ fn draw_title() {
     color(C_DIM);
     cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
     if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
 }
 
 

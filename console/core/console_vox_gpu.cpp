@@ -12,7 +12,7 @@
 
 namespace ember::console::vox {
 
-uint32_t g_row_stamp[2048];
+uint32_t g_row_stamp[4096];   // the rows of the cells, then (when a cross is defined) the rows of their light
 uint32_t g_stamp = 1;
 bool g_world_moved = true;
 bool g_heights_dirty = true;
@@ -20,7 +20,7 @@ static uint32_t g_look_ver = 1;
 
 void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
-    for (int64_t r = (i >> 11) & 2047, e = ((i + n - 1) >> 11) & 2047; r <= e; ++r) g_row_stamp[r] = g_stamp;
+    for (int64_t r = (i >> 11) & 4095, e = ((i + n - 1) >> 11) & 4095; r <= e; ++r) g_row_stamp[r] = g_stamp;
     g_world_moved = true;
     g_heights_dirty = true;
 }
@@ -39,6 +39,13 @@ int cell_raw(int64_t x, int64_t y, int64_t z) {
     if (!S.cells || x < 0 || z < 0 || x >= S.sx || z >= S.sz || y < 0) return 0;
     if (y >= S.sy) return 0x87;
     return S.cells[(x * S.sz + z) * S.sy + y];
+}
+// the byte of a cell for the light: a cross block is air to the light and its light is in xl (the GLSL's e_vox_fix)
+int cell_lraw(int64_t x, int64_t y, int64_t z) {
+    const int r = cell_raw(x, y, z);
+    const State& S = state();
+    if (r > 0 && r < 128 && S.xl_on && flags_cross(S.blk[r].flags)) return S.xl[(x * S.sz + z) * S.sy + y] | 0x80;
+    return r;
 }
 int cell_id(int64_t x, int64_t y, int64_t z) {
     const int r = cell_raw(x, y, z);
@@ -169,9 +176,11 @@ inline float fract_f(float v) { return v - std::floor(v); }
 int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
-    return S.blk[id].flags & 255;
+    const int f = S.blk[id].flags;
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
+    if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
     const float l2 = dx * dx + dy * dy + dz * dz;
     const float ax = std::fabs(side == 1 ? dx : (side == 2 ? dz : dy));
     return t * l2 < 9.0f * ax;
@@ -196,6 +205,8 @@ void look_pack(uint8_t* out) {
         std::memcpy(out + size_t(t) * kLookW, S.tex[t], 64);
         out[size_t(160) * kLookW + t] = S.texmain[t];
         out[size_t(165) * kLookW + t] = S.texset[t] ? 1 : 0;
+        out[size_t(164) * kLookW + t] = S.texrows[t];
+        out[size_t(166) * kLookW + t] = S.texcols[t];
     }
     for (int id = 0; id < kBlocks; ++id) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
@@ -238,6 +249,12 @@ struct WalkCtx {
     inline float top(int row, int col) const { return float(texh(row, col)[0]); }
 };
 
+// beyond 9 blocks a cross is its picture's box (the first and last row and column that hold a texel), solid: true when (row, col) is outside it
+inline bool cross_far_clear(int ti, int row, int col) {
+    const int rb = state().texrows[ti], cb = state().texcols[ti];
+    return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
+}
+
 // is the cell a block the ray stops at?
 bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
     if (cy < 0 || cy >= C.vdy || cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz) { ++g_oob_reads; return false; }
@@ -245,6 +262,25 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
     if (id == 0 || id >= 128) return false;
     const int kind = block_flags(id);
     if (wet && (kind & 1) != 0) return false;
+    if ((kind & kKindCross) != 0) {   // two planes, x = z and x + z = 1, from corner to corner of the cell; the nearer first; a clear texel lets the ray through
+        const float ox = fx - float(cx), oy = fy - float(cy), oz = fz - float(cz);
+        const float b1 = dx - dz, b2 = dx + dz;
+        const float t1 = std::fabs(b1) > 1.0e-6f ? (oz - ox) * (1.0f / b1) : 3.0e38f, t2 = std::fabs(b2) > 1.0e-6f ? (1.0f - ox - oz) * (1.0f / b2) : 3.0e38f;
+        const int ti = tex_of(id, 1);
+        for (int k = 0; k < 2; ++k) {
+            const float tp = (k == 0) == (t1 <= t2) ? t1 : t2;
+            if (!(tp >= t && tp <= h.t)) continue;
+            const float px = ox + dx * tp, py = oy + dy * tp;
+            if (!(px >= 0.0f && px < 1.0f && py >= 0.0f && py < 1.0f)) continue;
+            const float u = std::min(std::max(px, 0.0f), 0.999f), v = std::min(std::max(0.999f - py, 0.0f), 0.999f);
+            if (ti < 160) {
+                if (tp < 9.0f ? C.S.tex[ti][int(v * 8.0f) * 8 + int(u * 8.0f)] == 255 : cross_far_clear(ti, int(v * 8.0f), int(u * 8.0f))) continue;
+            }
+            h.cx = cx; h.cy = cy; h.cz = cz; h.side = kSideCross; h.id = id | (kind << 8); h.t = tp; h.u = u; h.v = v;
+            return true;
+        }
+        return false;
+    }
     const float qx = fx + dx * t - float(cx), qy = fy + dy * t - float(cy), qz = fz + dz * t - float(cz);
     h.u = std::min(std::max(side == 1 ? qz : qx, 0.0f), 0.999f);
     h.v = std::min(std::max((side == 1 || side == 2) ? 0.999f - qy : qz, 0.0f), 0.999f);
@@ -347,6 +383,7 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
     int side = -1;
     VH h;
+    h.t = -1.0f;   // a cross block is never in the way of a sun ray: its planes need a hit time in [entry, h.t]
     for (int i = 0; i < 48; i++) {
         ++g_turns;
         const float te = std::min(tgx, tgz);
@@ -455,18 +492,19 @@ inline float chan(int raw, int which) {
 }  // namespace
 
 float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int which) {
-    const int own_raw = cell_raw(ax, ay, az);
+    const int own_raw = cell_lraw(ax, ay, az);
     const float own = chan(own_raw, which);
     // the face's two axes: a runs along u, b along the other
     int64_t sa[3] = {0, 0, 0}, sb[3] = {0, 0, 0};
     float fa = u, fb = v;
-    if (side == 1) { sa[2] = 1; sb[1] = 1; fb = 1.0f - v; }        // faces towards x: u runs along z, v down y
+    if (side == kSideCross) { sa[0] = 1; sb[2] = 1; fa = fb = 0.5f; }   // a cross: the light of its own cell, no blend
+    else if (side == 1) { sa[2] = 1; sb[1] = 1; fb = 1.0f - v; }        // faces towards x: u runs along z, v down y
     else if (side == 2) { sa[0] = 1; sb[1] = 1; fb = 1.0f - v; }   // faces towards z: u along x, v down y
     else { sa[0] = 1; sb[2] = 1; }                                 // top and underside: u along x, v along z
     const int da = fa < 0.5f ? -1 : 1, db = fb < 0.5f ? -1 : 1;
-    const int ra = cell_raw(ax + da * sa[0], ay + da * sa[1], az + da * sa[2]);
-    const int rb = cell_raw(ax + db * sb[0], ay + db * sb[1], az + db * sb[2]);
-    const int rd = cell_raw(ax + da * sa[0] + db * sb[0], ay + da * sa[1] + db * sb[1], az + da * sa[2] + db * sb[2]);
+    const int ra = cell_lraw(ax + da * sa[0], ay + da * sa[1], az + da * sa[2]);
+    const int rb = cell_lraw(ax + db * sb[0], ay + db * sb[1], az + db * sb[2]);
+    const int rd = cell_lraw(ax + da * sa[0] + db * sb[0], ay + da * sa[1] + db * sb[1], az + da * sa[2] + db * sb[2]);
     auto val = [&](int r) { return (r & 0x80) ? chan(r, which) : own * 0.8f; };
     const float la = val(ra), lb = val(rb), ld = (!(ra & 0x80) && !(rb & 0x80)) ? la : val(rd);
     const float wa = fa < 0.5f ? 0.5f - fa : fa - 0.5f, wb = fb < 0.5f ? 0.5f - fb : fb - 0.5f;
@@ -482,12 +520,13 @@ void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
     const int px = (cs & 511) - 1, py = ((cs >> 9) & 511) - 1, pz = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;
     int sa[3] = {1, 0, 0}, sb[3] = {0, 0, 1};
     float fa = u, fb = v;
-    if (side == 1) { sa[0] = 0; sa[1] = 0; sa[2] = 1; sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
+    if (side == kSideCross) { fa = fb = 0.5f; }   // a cross: the light of its own cell, no blend
+    else if (side == 1) { sa[0] = 0; sa[1] = 0; sa[2] = 1; sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
     else if (side == 2) { sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
     if (fa < 0.5f) for (int& c : sa) c = -c;
     if (fb < 0.5f) for (int& c : sb) c = -c;
-    const int r0 = cell_raw(px, py, pz), ra = cell_raw(px + sa[0], py + sa[1], pz + sa[2]), rb = cell_raw(px + sb[0], py + sb[1], pz + sb[2]);
-    const int rd = cell_raw(px + sa[0] + sb[0], py + sa[1] + sb[1], pz + sa[2] + sb[2]);
+    const int r0 = cell_lraw(px, py, pz), ra = cell_lraw(px + sa[0], py + sa[1], pz + sa[2]), rb = cell_lraw(px + sb[0], py + sb[1], pz + sb[2]);
+    const int rd = cell_lraw(px + sa[0] + sb[0], py + sa[1] + sb[1], pz + sa[2] + sb[2]);
     const bool aa = ra >= 128, ab = rb >= 128, ad = rd >= 128;
     const float own0 = r0 >= 128 ? chan(r0, 0) : 0.0f, own1 = r0 >= 128 ? chan(r0, 1) : 0.0f;
     const float dim0 = own0 * 0.8f, dim1 = own1 * 0.8f;
@@ -496,7 +535,7 @@ void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
     const float wa = std::fabs(fa - 0.5f), wb = std::fabs(fb - 0.5f);
     out[0] = own0 * (1.0f - wa) * (1.0f - wb) + la0 * wa * (1.0f - wb) + lb0 * (1.0f - wa) * wb + ld0 * wa * wb;
     out[1] = own1 * (1.0f - wa) * (1.0f - wb) + la1 * wa * (1.0f - wb) + lb1 * (1.0f - wa) * wb + ld1 * wa * wb;
-    auto shades = [&](int r) { return r != 0 && r != soft1 && r != soft2 && (block_flags(r & 127) & 1) == 0; };
+    auto shades = [&](int r) { return r != 0 && r != soft1 && r != soft2 && (block_flags(r & 127) & (1 | kKindCross)) == 0; };
     const bool ba = !aa && shades(ra), bb = !ab && shades(rb);
     const bool bd = (ba && bb) || (!ad && shades(rd));
     out[2] = (ba ? wa * (1.0f - wb) : 0.0f) + (bb ? (1.0f - wa) * wb : 0.0f) + (bd ? wa * wb : 0.0f);
@@ -547,6 +586,12 @@ void latch_frame() {
 }
 
 // ------------------------------------------------------------------ the planner
+int gpu_rows() {
+    const State& S = state();
+    if (!S.cells) return 0;
+    const int rows = int((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow);
+    return S.xl_on ? 2 * rows : rows;
+}
 namespace {
 struct Planner {
     int rows = 0;
@@ -561,7 +606,7 @@ struct Planner {
     std::vector<VoxOp> ops;
     int64_t last_calls = 0, last_bytes = 0, calls = 0, bytes = 0, plans = 0;
     void forget() {
-        for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(2048, 0); need_n[c] = 0; mneed[c].assign(kMapH, 0); mneed_n[c] = 0; }
+        for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(4096, 0); need_n[c] = 0; mneed[c].assign(kMapH, 0); mneed_n[c] = 0; }
         disp = prev = fill = -1;
         ready = false;
     }
@@ -591,8 +636,7 @@ int gpu_plan(int budget) {
     const State& S = state();
     if (!S.cells) { P.forget(); P.rows = 0; return 0; }
     heights_sync();   // the map first: its stamps are below the one this plan takes
-    const int64_t n = int64_t(S.sx) * S.sy * S.sz;
-    const int rows = int((n + kVoxRow - 1) / kVoxRow);
+    const int rows = gpu_rows();
     if (P.need[0].empty()) P.forget();
     if (rows != P.rows) { P.forget(); P.rows = rows; }
     const uint32_t V = g_stamp++;
@@ -697,7 +741,7 @@ EC_API int ec_vox_info(int which) {
     case 2: return S.sy;
     case 3: return S.sz;
     case 4: return vox::world_top();
-    case 5: return S.cells ? int((int64_t(S.sx) * S.sy * S.sz + vox::kVoxRow - 1) / vox::kVoxRow) : 0;
+    case 5: return S.cells ? vox::gpu_rows() : 0;
     case 6: return int(vox::look_version());
     case 7: return vox::gpu_display();
     case 8: return vox::gpu_ready() ? 1 : 0;

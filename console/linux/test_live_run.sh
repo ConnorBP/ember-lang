@@ -137,8 +137,8 @@ echo "== [2/5] Live D-Pad + A/START navigation launching all 26 shipped games fr
 #  14: mosskeep      (3x Down, 2x Right, A)
 #  15: prism_break   (3x Down, 3x Right, A)
 #  16: ridge_run     (4x Down, A)
-#  17: room_404      (4x Down, Right, A)
-#  18: romis_castle  (4x Down, 2x Right, A)
+#  17: romis_castle  (4x Down, Right, A)
+#  18: room_404      (4x Down, 2x Right, A)
 #  19: spire_flight  (4x Down, 3x Right, A)
 #  20: steamworks    (5x Down, A)
 #  21: sunward       (5x Down, Right, A)
@@ -146,7 +146,7 @@ echo "== [2/5] Live D-Pad + A/START navigation launching all 26 shipped games fr
 #  23: updraft       (5x Down, 3x Right, A)
 #  24: warmlings     (6x Down, A)
 #  25: wyrm_grid     (6x Down, Right, A)
-CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run room_404 romis_castle spire_flight steamworks sunward tidewatch updraft warmlings wyrm_grid)
+CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wyrm_grid)
 INPUTS=(
     "10:16,11:0"
     "10:2,11:0,16:16,17:0"

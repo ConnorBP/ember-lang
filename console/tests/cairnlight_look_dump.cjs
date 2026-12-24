@@ -42,8 +42,15 @@ const WORLD = process.env.WORLD === undefined ? null : +process.env.WORLD;
         (sc.put || []).forEach((p) => { const px = Math.floor(at[0]) + p[0], pz = Math.floor(at[2]) + p[1]; s.cmd(8, px, 0, pz); const q = s.tick(0).extra; s.cmd(16, px, q[1] + 1, pz, p[2]); s.tick(0); });
         (sc.give || []).forEach((g) => { s.cmd(4, g[0], g[1], g[2]); s.tick(0); });
         (sc.cmds || []).forEach((c) => { s.cmd(...c); s.tick(0); });
-        for (let i = 0; i < 12; i++) st = s.tick(0);
-        for (let i = 0; i < (sc.hold || 0); i++) st = s.tick(sc.mask || 0);
+        for (let i = 0; i < (sc.settle !== undefined ? sc.settle : 12); i++) st = s.tick(0);
+        const stk = sc.stick || [0, 0, 0, 0];
+        for (let i = 0; i < (sc.hold || 0); i++) {
+          if (sc.aim) s.cmd(9, sc.aim[0], sc.aim[1]);   // keep a fixed aim (yaw16, pitch16) while a button is held
+          st = s.tick(sc.mask || 0, stk[0], stk[1], stk[2], stk[3]);
+          if (sc.seq !== undefined) {   // a picture of every tick from `seq` on (a GIF is made of these)
+            if (i >= sc.seq) { const f = s.M; fs.writeFileSync(path.join(OUT, sc.name + '_' + String(i - sc.seq).padStart(3, '0') + '.frame'), Buffer.concat([f.HEAPU8.slice(f._ec_framebuffer(), f._ec_framebuffer() + 23040), f.HEAPU8.slice(f._ec_light_plane(), f._ec_light_plane() + 23040), f.HEAPU8.slice(f._ec_display(), f._ec_display() + 3), f.HEAPU8.slice(f._ec_palette_rgba(), f._ec_palette_rgba() + 64), f.HEAPU8.slice(f._ec_palette_glow(), f._ec_palette_glow() + 32)].map((a) => Buffer.from(a)))); }
+          }
+        }
         if (sc.ledger) { s.cmd(5, 4); st = s.tick(0); st = s.tick(0); }
         if (sc.bag !== undefined) { s.cmd(43, sc.bag); st = s.tick(0); st = s.tick(0); }
         if (sc.dead) { s.cmd(27, 0); for (let i = 0; i < 30; i++) st = s.tick(0); }

@@ -337,7 +337,7 @@ function randomSection(ticks) {
 
 // ------------------------------------------------------------------------------------------------------------ frames with 16 creatures
 function framesSection() {
-  const limits = [400000, 400000, 400000];
+  const limits = [400000, 400000, 420000];       // the widest view has 20000 more since the hand and the item label (about 16000 a tick) are drawn
   for (let view = 0; view < 3; view++) {
     const { s } = boot();                           // a fresh world for every view, so the three are the same scene
     s.cmd(44); s.tick(0); s.cmd(26, 1); s.tick(0);
