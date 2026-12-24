@@ -709,6 +709,33 @@ int main(int argc, char** argv) {
     ok(ec_framebuffer()[0] == 3, "noise: ... and the picture shows it");
   }
 
+  // ---- bits and low_bit (plan 10.6) ----
+  {
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/bits.ember").c_str(), "rb");
+    ok(f != nullptr, "bits.ember is readable");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "bits: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int diff = 0;
+    auto w32 = [](int64_t v) { return int64_t(int32_t(uint32_t(uint64_t(v)))); };
+    for (int py = 0; py < 144; ++py)
+      for (int px = 0; px < 160; ++px) {
+        const int64_t h = int64_t(ember::console::nz::hh(px, py) >> 16);
+        const int64_t m = w32(w32(h * 65537) + w32(int64_t(px & 1) << 31));
+        const int64_t a = __builtin_popcount(uint32_t(m)) % 8;
+        const int64_t base = py % 5 == 0 ? 0 : 1;
+        const int64_t v = w32(w32(m * base) << (px % 7));
+        const int64_t b = (v == 0 ? -1 : __builtin_ctz(uint32_t(v))) + 1;
+        if (fb[py * 160 + px] != 1 + (a * 2 + b) % 14) ++diff;
+      }
+    ok(diff == 0, "bits: the CPU picture equals the count made by the compiler's own popcount and ctz (" + std::to_string(diff) + " of 23040 differ)");
+    ok(load("@shader\nfn s(x: f32, y: f32) -> i64 { return 1 + bits(0) + low_bit(0) + 1; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "bits: bits(0) and low_bit(0) load");
+    ec_tick(0);
+    ok(ec_framebuffer()[0] == 1 + 0 + (-1) + 1, "bits: bits(0) is 0 and low_bit(0) is -1");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

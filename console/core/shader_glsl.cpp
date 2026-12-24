@@ -62,6 +62,11 @@ std::string noise_layers3_glsl() {
     return r;
 }
 
+// Counting bits (plan 10.6): GLSL ES 3.00 has no bit count, so it is written out. The C++ twin is n_bits / n_low_bit in console_shader.cpp.
+const char kBitsGlsl[] =
+    "int e_bits(int a) { uint v = uint(a); v -= (v >> 1) & 0x55555555u; v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u); return int((((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24); }\n"
+    "int e_low_bit(int a) { uint v = uint(a); return v == 0u ? -1 : (floatBitsToInt(float(v & (~v + 1u))) >> 23) - 127; }\n";
+
 const char kNoiseGlsl[] =
     "uint e_hh(int x, int y) { uint h = uint(x) * 0x9E3779B1u ^ uint(y) * 0x85EBCA77u; h = (h ^ (h >> 15)) * 0x2C1B3C6Du; return h ^ (h >> 13); }\n"
     "uint e_hh3(int x, int y, int z) { uint h = uint(x) * 0x9E3779B1u ^ uint(y) * 0x85EBCA77u ^ uint(z) * 0xC2B2AE3Du; h = (h ^ (h >> 15)) * 0x2C1B3C6Du; return h ^ (h >> 13); }\n"
@@ -432,6 +437,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__hash2", {"e_hash2", 20, 2}},       {"__hash3", {"e_hash3", 25, 3}},
         {"__noise2", {"e_noise2", 110, 2}},    {"__noise3", {"e_noise3", 190, 3}},   {"__perlin2", {"e_perlin2", 190, 2}}, {"__perlin3", {"e_perlin3", 330, 3}},
         {"__layers2n", {"e_layers2n", 110, 3}}, {"__layers2p", {"e_layers2p", 190, 3}},
+        {"__bits", {"e_bits", 19, 1}},         {"__low_bit", {"e_low_bit", 10, 1}},
         {"__hills", {"e_hills", 120, 4}},      {"__hills3", {"e_hills3", 200, 4}},
     };
     return m;
@@ -493,6 +499,7 @@ public:
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
         if (out_.uses_vox) g += kVoxGlsl;
+        if (uses_bits_) g += kBitsGlsl;
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
         if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
         for (const ShaderArray& a : out_.arrays) {
@@ -557,6 +564,7 @@ private:
     int64_t cost_ = 0;                            // tenths of ns of the function being written
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool uses_bits_ = false;                      // bits or low_bit
     bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
     bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
     std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
@@ -1425,6 +1433,7 @@ private:
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
+        if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;
         auto it = native_map_all().find(bn);
         if (it == native_map_all().end()) {

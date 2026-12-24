@@ -148,6 +148,10 @@ if (hash(x as i64, y as i64, frame() / 8) % 200 == 0) { return lit(7, 100); }   
 
 They are made of whole numbers (a 32-bit hash for the corners, the place between them cut to 1/4096 and blended with whole numbers), so the same `x` and `y` give the same bits on a graphics chip, in the browser and on the CPU, and a game can use them in `tick` to make the same land its shader draws (`console/examples/shaders/clouds.ember`). The names exist in a cart that has a `@shader`; a function of your own with the same name keeps its meaning. A screen on the handheld: `noise` 0.26 ms, 3D and `perlin` 0.43, four layers 1.1.
 
+## 5d. Counting bits
+
+`bits(m)` is how many of the low 32 bits of a whole number are set; `low_bit(m)` is the index of the lowest one, or -1 when there is none. GLSL ES 3.00 has neither, so the console writes them out for the chip (about 1.9 and 1.0 ns); the CPU uses its own. The same numbers on both (`console/examples/shaders/bitfield.ember`).
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.

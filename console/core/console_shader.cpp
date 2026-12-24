@@ -185,7 +185,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         {"sin", {"__sin", true}},      {"cos", {"__cos", true}},        {"tan", {"__tan", true}},
         {"atan2", {"__atan2", true}},  {"exp", {"__exp", true}},        {"log", {"__log", true}},
         {"pow", {"__pow", true}},      {"pget", {"__spget", true}},
-        {"hills", {"__hills", false}},
+        {"hills", {"__hills", false}}, {"bits", {"__bits", false}}, {"low_bit", {"__low_bit", false}},
     };
     std::unordered_map<std::string, int> shader_index;
     for (size_t i = 0; i < prep.names.size(); ++i) shader_index[prep.names[i]] = int(i);
@@ -441,6 +441,9 @@ int64_t n_hills3(int64_t sd, int64_t x, int64_t y, int64_t z) {
     const int32_t w = int32_t(uint32_t(uint64_t(sd)));
     return nz::hills3(uint32_t(w >> 5), std::min(std::max(w & 31, 0), 16), int32_t(uint32_t(uint64_t(x))), int32_t(uint32_t(uint64_t(y))), int32_t(uint32_t(uint64_t(z))));
 }
+// how many bits of the low 32 are set, and the lowest set one (-1: none): GLSL ES 3.00 has neither, the prelude writes them out (plan 10.6)
+int64_t n_bits(int64_t a) { return __builtin_popcount(uint32_t(uint64_t(a))); }
+int64_t n_low_bit(int64_t a) { const uint32_t v = uint32_t(uint64_t(a)); return v == 0 ? -1 : __builtin_ctz(v); }
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
 int64_t n_frame() { return g_frame; }
 // ---- the block world in a shader (console_vox_gpu.cpp; the GLSL twin is in shader_glsl.cpp) ----
@@ -876,6 +879,8 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__shade", V, {I, I}, (void*)&n_shade);
     b.add("__turn", I, {I}, (void*)&n_turn);
     b.add("__lit", I, {I, I}, (void*)&n_lit);
+    b.add("__bits", I, {I}, (void*)&n_bits);
+    b.add("__low_bit", I, {I}, (void*)&n_low_bit);
     b.add("__hash2", I, {I, I}, (void*)&n_hash2);
     b.add("__hash3", I, {I, I, I}, (void*)&n_hash3);
     b.add("__noise2", F, {F, F}, (void*)&n_noise2);
