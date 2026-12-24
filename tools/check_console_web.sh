@@ -97,6 +97,7 @@ wave1_music_js() {
   echo "== music_kit_test (wasm2js): $((SECONDS - t_music)) s (time is information only)"
   node "$ROOT/console/tests/music_balance_test.cjs" "$ROOT" > "$LOGDIR/music_balance.log" 2>&1 || { tail -20 "$LOGDIR/music_balance.log"; echo "::error::music_balance_test failed"; sub_rc=1; }
   grep -q '^music_balance_test: PASS$' "$LOGDIR/music_balance.log" || { echo "::error::music_balance_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/music_mix_web_test.cjs" "$ROOT" > "$LOGDIR/music_mix_web.log" 2>&1 || { tail -20 "$LOGDIR/music_mix_web.log"; echo "::error::music_mix_web_test failed"; sub_rc=1; }
   return "$sub_rc"
 }
 

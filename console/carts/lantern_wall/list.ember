@@ -50,7 +50,7 @@ fn list_draw() {
             color(sel ? GLOW : FOG);
             cursor(14, y); text("WALL PERKS");
             color(FOG);
-            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); text(" STARS");
+            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); if (sv_stars_total() - sv_stars_spent() == 1) { text(" STAR"); } else { text(" STARS"); }
             continue;
         }
         let open: bool = i <= sv_cleared();

@@ -30,6 +30,10 @@ global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests ass
 global g_graze_t: i64 = 0;
 global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
 global g_note: i64 = 0;
+global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
+global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
+global g_gust_seen: bool = false;   // the first gust lane of a stage run names itself once
+global g_pk_a: i64 = 0;            // 1 = the weapon was swapped (the level stays), 2 = the level is at its top
 global g_flash: i64 = 0;
 global g_shake: i64 = 0;
 global g_dew_got: bool = false;    // the stage's one Dew has dropped
@@ -267,18 +271,24 @@ fn fl_drop(x: i64, y: i64, kind: i64) {
 fn fl_pickup(kind: i64) {
     if (kind == PK_THISTLE || kind == PK_MOON) {
         let w: i64 = kind - 1;
-        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } } else { g_pwep = w; if (g_plvl < 1) { g_plvl = 1; } }
+        g_pk = 20 + w;
+        g_pk_a = 0;
+        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } else { g_pk_a = 2; } } else { g_pwep = w; g_pk_a = 1; if (g_plvl < 1) { g_plvl = 1; } }
         sfx_power();
     } else if (kind == PK_FIREFLY) {
         if (g_pfly < 2) { g_pfly += 1; }
+        g_pk = 22;
         sfx_power();
     } else if (kind == PK_DEW) {
         if (g_plives < 5) { g_plives += 1; }
+        g_pk = 23;
         sfx_life();
     } else {
         if (g_pbloom < BLOOM_MAX) { g_pbloom += 1; }
+        g_pk = 24;
         sfx_power();
     }
+    g_pk_t = 70;
     g_score += 50;
 }
 
@@ -315,6 +325,17 @@ fn fl_hurt_enemy(i: i64, d: i64) {
     g_ehp[i] -= d;
     g_ef[i] = 3;
     if (g_ehp[i] <= 0) { fl_kill(i); } else { sfx_tick(); }
+}
+
+// true in the 16 ticks before a foe fires (t is the enemy's own clock g_et, x its position in FP): the drawing blinks a tell then.
+// The windows mirror the fire ticks and the x windows of fl_enemy_update(); a bellfly shows it while it dives in, before its one volley.
+fn fl_tell(k: i64, t: i64, x: i64) -> bool {
+    if (k == EK_SPOUT) { return x < 150 * FP && x > 10 * FP && t % 90 >= 44 && t % 90 <= 59; }
+    if (k == EK_CHAIN) { return x < 150 * FP && x > 10 * FP && t % 110 >= 54 && t % 110 <= 69; }
+    if (k == EK_LAMP) { return x < 150 * FP && x > 10 * FP && t % 120 >= 64 && t % 120 <= 79; }
+    if (k == EK_THIM) { return x < 150 * FP && x > 20 * FP && t % 80 >= 24 && t % 80 <= 39; }
+    if (k == EK_GILT) { return x < 140 * FP && x > 30 * FP && t % 120 >= 44 && t % 120 <= 59; }
+    return false;
 }
 
 fn fl_enemy_update(i: i64) {
@@ -430,7 +451,10 @@ fn fl_hazards_step() {
             if (g_ht[i] > 74) { g_hk[i] = 0; }
         } else {
             if (g_ht[i] > g_hv[i]) { g_hk[i] = 0; }
-            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) { g_wind -= 128; }
+            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) {
+                g_wind -= 128;
+                if (!g_gust_seen) { g_gust_seen = true; g_pk = 26; g_pk_t = 100; }
+            }
         }
     }
 }

@@ -107,7 +107,7 @@ class AudioScheduler {
 public:
     static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
     static constexpr int kMaxVoices = 8;
-    static constexpr int kMaxPadVoices = 3;         // dedicated triad pad pool (never steals from the 8 main/SFX voices)
+    static constexpr int kMaxPadVoices = 6;         // pad pool of two triads: the one that sounds and the one in its release (never steals from the 8 main/SFX voices)
     // Field 0 of a record (plan_MUSIC_SLIDE 5.1, plan_MUSIC_MIX; same constants as ember::console::kAudio*, asserted in pocket_sdl.cpp)
     static constexpr int kWaveMask = 7, kHold = 8, kSlide = 16, kGlideShift = 12;
     static constexpr int kMixLaneShift = 5, kMixLaneMask = 7, kPad = 1 << 11;
@@ -439,7 +439,8 @@ private:
 
     static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
-    // Dedicated 3-slot pad triad pool (plan_MUSIC_MIX S3): never touches voices_[0..7], so SFX are never cut by pads.
+    // Dedicated pad pool (plan_MUSIC_MIX S3): never touches voices_[0..7], so SFX are never cut by pads. Two triads: a chord starts when the
+    // hold of the one before ends, and that one still has its 180 ms release to play; with one triad it was cut at full level, a click at every change.
     void start_pad(const Pending& p) {
         int slot = -1;
         for (int v = 0; v < kMaxPadVoices; ++v) {
@@ -459,8 +460,8 @@ private:
         dst.wave = std::clamp(p.wave, 0, 3);
         double f0 = p.f0, f1 = p.f1;
         if (hook_ && hook_->pad_detune()) {
-            // Optional gentle detune on Quality 1 only: -6 cents slot 0, 0 slot 1, +6 cents slot 2.
-            const double cents = (slot == 0) ? -6.0 : (slot == 2) ? 6.0 : 0.0;
+            // Optional gentle detune on Quality 1 only: -6 cents for the first note of a triad, 0 for the second, +6 for the third.
+            const double cents = (slot % 3 == 0) ? -6.0 : (slot % 3 == 2) ? 6.0 : 0.0;
             if (cents != 0.0) {
                 const double m = std::pow(2.0, cents / 1200.0);
                 f0 = std::clamp(f0 * m, 20.0, 20000.0);

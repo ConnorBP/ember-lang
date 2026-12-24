@@ -27,7 +27,7 @@ function runNight(S, n, plan, opts) {
 function playPlan(S, plan) {
   const out = { built: [], refused: [] };
   if (plan.preBuilt) out.built = (plan.dusk || []).map((x) => x.slice());
-  else for (const it of plan.dusk || []) { const r = S.build(it[0], it[1], it[2] || 1, it[3] || 0, true); if (r) out.refused.push([it, r]); else out.built.push(it); }
+  else for (const it of plan.dusk || []) { const r = S.build(it[0], it[1], it[2] || 1, it[3] || 0, true); if (r) out.refused.push([it, r]); else out.built.push(it.slice()); }
   if (!plan.noBegin) S.beginNight();
   const later = (plan.later || []).slice();
   let ph = 1, guard = 0;
@@ -39,7 +39,7 @@ function playPlan(S, plan) {
       const it = later[0];
       const have = out.built.find((b) => b[0] === it[0]);
       const r = have ? S.upgrade(it[0]) : S.build(it[0], it[1], it[2] || 1, it[3] || 0, true);
-      if (r === 0) { if (!have) out.built.push(it); if (have && (have[2] || 1) + 1 < (it[2] || 1)) { have[2] = (have[2] || 1) + 1; } else { later.shift(); } } else if (r === 1) break; else { later.shift(); }
+      if (r === 0) { if (!have) out.built.push(it.slice()); if (have && (have[2] || 1) + 1 < (it[2] || 1)) { have[2] = (have[2] || 1) + 1; } else { later.shift(); } } else if (r === 1) break; else { later.shift(); }
     }
   }
   const s = S.st(0);

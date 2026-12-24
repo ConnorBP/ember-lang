@@ -7,7 +7,7 @@ const enc = new TextEncoder();
 const HEAD = '@on_tick\nfn tick() {';
 const L = 1, R = 2, U = 4, D = 8, A = 16, B = 32, ST = 64, SE = 128;
 const LANE_MASK = [L, D, B, A];
-const FIELDS = ['mode', 'scr', 'scene', 'fade', 'trow', 'ph', 'rt', 'song', 'score', 'combo', 'maxc', 'bright', 'good', 'miss', 'drop', 'tailn', 'stray', 'crack', 'wn', 'wh', 'fail', 'stars', 'acc', 'row', 'svstatus', 'vol', 'swap', 'off', 'scan', 'ink', 'glass', 'tails', 'first', 'nh', 'hold0', 'hold1', 'hold2', 'hold3', 't', 'ld', 'ready', 'sv1', 'sv6'];
+const FIELDS = ['mode', 'scr', 'scene', 'fade', 'trow', 'ph', 'rt', 'song', 'score', 'combo', 'maxc', 'bright', 'good', 'miss', 'drop', 'tailn', 'stray', 'crack', 'wn', 'wh', 'fail', 'stars', 'acc', 'row', 'svstatus', 'vol', 'swap', 'off', 'scan', 'ink', 'glass', 'tails', 'first', 'nh', 'hold0', 'hold1', 'hold2', 'hold3', 't', 'ld', 'ready', 'sv1', 'sv6', 'need', 'pips', 'pk0', 'pk1', 'pk2', 'pk3', 'nudge'];
 const DUMP = `
 fn gk_dump() {
     tracen(g_mode); tracen(g_scr); tracen(g_scene); tracen(g_fade_t); tracen(g_title_row); tracen(g_k_ph); tracen(g_k_rt); tracen(g_song);
@@ -16,6 +16,7 @@ fn gk_dump() {
     tracen(g_k_row); tracen(g_sv_status); tracen(sv_volume()); tracen(g_swap ? 1 : 0); tracen(g_off); tracen(g_k_scan); tracen(g_k_ink);
     tracen(g_k_glass); tracen(g_k_tails); tracen(g_k_first); tracen(g_k_nh); tracen(g_k_hold[0]); tracen(g_k_hold[1]); tracen(g_k_hold[2]);
     tracen(g_k_hold[3]); tracen(g_t); tracen(g_k_ld); tracen(g_k_ready); tracen(g_sv[1]); tracen(g_sv[6]);
+    tracen(kd_need()); tracen(kp_harm_pips()); tracen(g_k_pop_k[0]); tracen(g_k_pop_k[1]); tracen(g_k_pop_k[2]); tracen(g_k_pop_k[3]); tracen(g_k_nudge_t);
 }
 @on_tick
 fn tick() {

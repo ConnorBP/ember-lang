@@ -24,6 +24,7 @@ import "combat.ember";
 import "lifecycle.ember";
 import "bosses.ember";
 import "render.ember";
+import "render_boss.ember";
 import "screens.ember";
 import "title_logo.ember";
 
