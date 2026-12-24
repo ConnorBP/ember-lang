@@ -289,7 +289,7 @@ bool relight(int64_t* units) {
             }
             for (int y = 0; y < sy; ++y) {
                 if (before[y] != c[y]) touch_idx(col * sy + y);
-                if (xc && xbefore[y] != xc[y]) touch_idx(S.xl_off + col * sy + y);
+                if (xc && xbefore[y] != xc[y]) touch_idx(col * sy + y);
             }
             budget -= 2 + (sy >> 4);
         }

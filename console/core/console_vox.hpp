@@ -49,10 +49,11 @@ struct State {
     uint8_t* cells = nullptr;   // (x * sz + z) * sy + y
     uint8_t* top = nullptr;     // per column x * sz + z: 1 + the y of its highest block that is not liquid, 0 for none
     uint8_t* cover = nullptr;   // per column: 1 + the y of its highest block of any kind (what keeps the sky off), 0 for none
-    // The light of a cross block (a plant) lets light through like air, so its cell has a light as an air cell has. The cell byte holds the block, so the light
-    // is beside it: xl[i], a whole air byte (0x80 | lamp << 3 | sky), for the cells that hold a cross. xl follows the cells in the same allocation, at a whole
-    // number of texture rows (xl_off bytes after `cells`), so a GPU host sees it as more rows of the same texture. xl_on: some block is defined as a cross
-    // (the rows of the texture then count twice); a world without one is laid out as it always was.
+    // The light of a cross block (a plant) lets light through like air, so its cell has a light as an air cell has. The cell byte holds the block, so the
+    // light is beside it: xl[i], a whole air byte (0x80 | lamp << 3 | sky), for the cells that hold a cross (a separate array). For the GPU there is a second
+    // plane after the cells, xl_off bytes on (a whole number of texture rows; the same texture): the light plane, the cells as the light sees them (a cross
+    // cell as the air it is, with xl's light), made at the time a row is sent (console_vox_gpu.cpp). xl_on: some block is defined as a cross (the texture has
+    // the second plane then); a world without one is laid out as it always was.
     uint8_t* xl = nullptr;
     int64_t xl_off = 0;
     bool xl_on = false;

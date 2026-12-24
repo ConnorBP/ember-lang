@@ -64,12 +64,15 @@ const char kVoxGlsl[] =
     "vec3 e_vdir = vec3(0.0, 0.0, 1.0), e_vfrom = vec3(0.0);\n"
     "vec2 e_vuv = vec2(0.0);\n"
     "float e_vfar = 0.0;\n"
-    "int e_vox_raw(int x, int y, int z) {\n"
+    "int e_vox_rawo(int x, int y, int z, int lo) {\n"
     "  if (x < 0 || z < 0 || x >= u_vdim.x || z >= u_vdim.z || y < 0) return 0;\n"
     "  if (y >= u_vdim.y) return 135;\n"
-    "  int i = (x * u_vdim.z + z) * u_vdim.y + y;\n"
+    "  int i = (x * u_vdim.z + z) * u_vdim.y + y + lo;\n"
     "  return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);\n"
     "}\n"
+    "int e_vox_raw(int x, int y, int z) { return e_vox_rawo(x, y, z, 0); }\n"
+    // the light plane: after the cells, when a block is defined as a cross (the texture is taller than the cells): the cells as the light sees them (a cross cell as the air it is)
+    "int e_vox_lo() { int rn = (u_vdim.x * u_vdim.y * u_vdim.z + 2047) >> 11; return textureSize(u_vox, 0).y > rn ? rn << 11 : 0; }\n"
     "int e_vox_get(int x, int y, int z) { int r = e_vox_raw(x, y, z); return (r & 128) != 0 ? 0 : r; }\n"
     "int e_vox_dim(int i) { return i == 0 ? u_vdim.x : (i == 1 ? u_vdim.y : (i == 2 ? u_vdim.z : u_vdim.w)); }\n"
     "float e_vox_cam(int i) { return (i >= 0 && i < 24) ? u_vcam[i] : 0.0; }\n"
@@ -78,11 +81,6 @@ const char kVoxGlsl[] =
     "float e_vox_uv(float u, float v) { e_vuv = vec2(u, v); return 0.0; }\n"
     "int e_vlook(int row, int col) { return int(texelFetch(u_vlook, ivec2(col, row), 0).r); }\n"
     "int e_vox_kind(int id) { return e_vlook(163, id & 127); }\n"
-    "int e_vox_fix(int r, int i) {   // a cross block (a plant) is air to the light: its own light is in the rows after the cells (State::xl)\n"
-    "  if (r > 0 && r < 128 && (e_vox_kind(r) & 16) != 0) { int j = ((u_vdim.x * u_vdim.y * u_vdim.z + 2047) & ~2047) + i; return int(texelFetch(u_vox, ivec2(j & 2047, j >> 11), 0).r) | 128; }\n"
-    "  return r;\n"
-    "}\n"
-    "int e_vox_lraw(ivec3 q) { return e_vox_fix(e_vox_raw(q.x, q.y, q.z), (q.x * u_vdim.z + q.z) * u_vdim.y + q.y); }\n"
     "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
     "bool e_vox_near(float t, vec3 d, int side) { return side == 4 ? t < 9.0 : t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
     "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
@@ -265,7 +263,8 @@ float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : (i == 6 ? e_v
     "float e_vox_light(int cs, int which) {\n"
     "  float u = e_vuv.x, v = e_vuv.y;\n"
     "  int ax = (cs & 511) - 1, ay = ((cs >> 9) & 511) - 1, az = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;\n"
-    "  float own = e_vchan(e_vox_lraw(ivec3(ax, ay, az)), which);\n"
+    "  int lo = e_vox_lo();\n"
+    "  float own = e_vchan(e_vox_rawo(ax, ay, az, lo), which);\n"
     "  ivec3 sa = ivec3(1, 0, 0), sb = ivec3(0, 0, 1);\n"
     "  float fa = u, fb = v;\n"
     "  if (side == 4) { fa = 0.5; fb = 0.5; }\n"
@@ -274,7 +273,7 @@ float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : (i == 6 ? e_v
     "  int da = fa < 0.5 ? -1 : 1, db = fb < 0.5 ? -1 : 1;\n"
     "  ivec3 p = ivec3(ax, ay, az);\n"
     "  ivec3 pa = p + da * sa, pb = p + db * sb, pd = p + da * sa + db * sb;\n"
-    "  int ra = e_vox_lraw(pa), rb = e_vox_lraw(pb), rd = e_vox_lraw(pd);\n"
+    "  int ra = e_vox_rawo(pa.x, pa.y, pa.z, lo), rb = e_vox_rawo(pb.x, pb.y, pb.z, lo), rd = e_vox_rawo(pd.x, pd.y, pd.z, lo);\n"
     "  float la = (ra & 128) != 0 ? e_vchan(ra, which) : own * 0.8;\n"
     "  float lb = (rb & 128) != 0 ? e_vchan(rb, which) : own * 0.8;\n"
     "  float ld = ((ra & 128) == 0 && (rb & 128) == 0) ? la : ((rd & 128) != 0 ? e_vchan(rd, which) : own * 0.8);\n"
@@ -293,18 +292,13 @@ vec3 e_vox_light3(int cs, int soft1, int soft2) {
   else if (side == 2) { sb = ivec3(0, 1, 0); fb = 1.0 - v; }
   if (fa < 0.5) sa = -sa;
   if (fb < 0.5) sb = -sb;
-  int r0, ra, rb, rd;
+  int r0, ra, rb, rd, lo = e_vox_lo();
   if (p.x > 0 && p.z > 0 && p.y > 0 && p.x < u_vdx - 1 && p.z < u_vdz - 1 && p.y < u_vdy - 1) {   // away from the world's walls: neighbours by offsets
-    int i = (p.x * u_vdz + p.z) * u_vdy + p.y, oa = (sa.x * u_vdz + sa.z) * u_vdy + sa.y, ob = (sb.x * u_vdz + sb.z) * u_vdy + sb.y;
+    int i = (p.x * u_vdz + p.z) * u_vdy + p.y + lo, oa = (sa.x * u_vdz + sa.z) * u_vdy + sa.y, ob = (sb.x * u_vdz + sb.z) * u_vdy + sb.y;
     r0 = e_vox_cell(i); ra = e_vox_cell(i + oa); rb = e_vox_cell(i + ob); rd = e_vox_cell(i + oa + ob);
   } else {
     ivec3 a = p + sa, b = p + sb, e = a + sb;
-    r0 = e_vox_raw(p.x, p.y, p.z); ra = e_vox_raw(a.x, a.y, a.z); rb = e_vox_raw(b.x, b.y, b.z); rd = e_vox_raw(e.x, e.y, e.z);
-  }
-  if (uint(r0 - 1) < 127u || uint(ra - 1) < 127u || uint(rb - 1) < 127u || uint(rd - 1) < 127u) {   // a cross block (a plant) is air to the light: its own light
-    ivec3 a = p + sa, b = p + sb, e = a + sb;
-    int i0 = (p.x * u_vdz + p.z) * u_vdy + p.y;
-    r0 = e_vox_fix(r0, i0); ra = e_vox_fix(ra, (a.x * u_vdz + a.z) * u_vdy + a.y); rb = e_vox_fix(rb, (b.x * u_vdz + b.z) * u_vdy + b.y); rd = e_vox_fix(rd, (e.x * u_vdz + e.z) * u_vdy + e.y);
+    r0 = e_vox_rawo(p.x, p.y, p.z, lo); ra = e_vox_rawo(a.x, a.y, a.z, lo); rb = e_vox_rawo(b.x, b.y, b.z, lo); rd = e_vox_rawo(e.x, e.y, e.z, lo);
   }
   bool aa = ra >= 128, ab = rb >= 128, ad = rd >= 128;
   vec2 own = r0 >= 128 ? vec2(e_vchan(r0, 0), e_vchan(r0, 1)) : vec2(0.0), dim = own * 0.8;
