@@ -320,7 +320,7 @@ static void usage(FILE* out) {
         "                  [--passes default|none|LIST] [--export NAME]...\n"
         "                  [--print-sites] [--print-imports]\n"
         "  ember bench <input.ember> [--fn NAME] [--iters N] [--warmup N]\n"
-        "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags]\n"
+        "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags] [--shard K/N | EMBER_TEST_SHARD=K/N]\n"
         "                       run every .ember file in <dir> (default tests/lang/);\n"
         "                       each file runs in a forked child for state isolation\n"
         "                       (--in-process runs them in one process for debugging;\n"
@@ -437,6 +437,14 @@ static constexpr int64_t kCliCallBudget = 100000000;
 // --mem-limit SIZE (GA-SAFE-03): the per-context extension-store byte quota
 // (store_context.hpp). Applied to every context the CLI creates; 0 = unlimited.
 static bool g_cli_mem_limit_set = false;
+// `ember test --shard K/N` (1-based): run only the files whose sorted position i has i % N == K-1. CI runs the N shards on N machines.
+static unsigned g_test_shard_k = 1, g_test_shard_n = 1;
+static bool parse_test_shard(const char* text) {
+    unsigned k = 0, n = 0; char junk = 0;
+    if (std::sscanf(text, "%u/%u%c", &k, &n, &junk) != 2 || n < 1 || k < 1 || k > n) return false;
+    g_test_shard_k = k; g_test_shard_n = n;
+    return true;
+}
 static uint64_t g_cli_mem_limit = 0;
 static void cli_apply_mem_limit(ember::context_t& c, bool set, uint64_t v) {
     if (set && c.store_quota) c.store_quota->set_mem_limit(v);
@@ -2312,6 +2320,14 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         std::fprintf(stderr, "ember test: no .ember files in %s\n", dir.c_str());
         return 2;
     }
+    if (g_test_shard_n > 1) {
+        std::vector<fs::path> mine;
+        for (size_t i = 0; i < files.size(); ++i)
+            if (i % g_test_shard_n == g_test_shard_k - 1) mine.push_back(files[i]);
+        std::fprintf(stderr, "ember test: shard %u/%u runs %zu of %zu files\n", g_test_shard_k, g_test_shard_n, mine.size(), files.size());
+        files.swap(mine);
+        if (files.empty()) { std::fprintf(stderr, "ember test: this shard has no files\n"); return 2; }
+    }
 
     int test_num = 0;
     int passed = 0;
@@ -3497,6 +3513,8 @@ static int cli_main(int argc, char** argv) {
             // permission-widening `// flags: --ffi` header is honoured
             // (RV16). Without it such a file fails and is not run.
             trust_test_flags = true;
+        } else if (a == "--shard" && i + 1 < argc) {
+            if (!parse_test_shard(argv[++i])) { std::fprintf(stderr, "ember: --shard wants K/N with 1 <= K <= N\n"); return 2; }
         } else if (a == "--in-process") {
             // `ember test` debug: run every file in ONE process instead of
             // forking a child per file. The default (no flag) forks so each
@@ -3536,6 +3554,12 @@ static int cli_main(int argc, char** argv) {
     if (g_cli_jit_level.empty())
         if (const char* env = std::getenv("EMBER_JIT_LEVEL")) g_cli_jit_level = env;
     if (action == "test") {
+        // EMBER_TEST_SHARD=K/N is the same as --shard K/N (CI sets it for the ctest ember_test_cli, whose command line is fixed in CMakeLists.txt).
+        if (g_test_shard_n == 1) {
+            if (const char* env = std::getenv("EMBER_TEST_SHARD")) {
+                if (*env && !parse_test_shard(env)) { std::fprintf(stderr, "ember: EMBER_TEST_SHARD wants K/N with 1 <= K <= N\n"); return 2; }
+            }
+        }
         return run_test_command(test_dir.empty() ? "tests/lang" : test_dir, in_process,
                                 strict_expect, trust_test_flags, debug);
     }
