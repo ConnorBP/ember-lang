@@ -3559,7 +3559,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
-                console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                console/native/pocket_jit_guard.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp
+                console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts ember_pocket_filters)
             # Sound and screen code of the program: no fused multiply-add (plan_ARM_SPEED.md rule 3, F5); the ARM sound code had some.
             target_compile_options(ember_pocket_native PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
@@ -3609,6 +3610,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_market_live.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_market_live PROPERTIES TIMEOUT 120)
+
+            # The message screens (stop, pause, any other message): text, layout, the pad, with no SDL and no game.
+            add_executable(pocket_message_test console/tests/pocket_message_test.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp)
+            target_include_directories(pocket_message_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME pocket_message COMMAND pocket_message_test)
+            set_tests_properties(pocket_message PROPERTIES TIMEOUT 60)
 
             add_executable(pocket_shell_test console/tests/pocket_shell_test.cpp)
             target_include_directories(pocket_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/shell

@@ -1,0 +1,110 @@
+// console/tests/pocket_message_test.cpp - the message screens without SDL and without a game (console/native/pocket_message.hpp,
+// pocket_stop.hpp): wrapping, the plain words, the pad, the picture (inside the screen, readable, the game's picture dimmed under it).
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "pocket_message.hpp"
+#include "pocket_stop.hpp"
+
+using namespace ember::pocket;
+
+static int g_fail = 0;
+#define CHECK(c, ...) do { if (!(c)) { ++g_fail; std::printf("FAIL %s:%d: %s  ", __FILE__, __LINE__, #c); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+static long lum(const uint8_t* p) { return 3 * p[0] + 6 * p[1] + p[2]; }
+
+int main() {
+    // wrapping
+    {
+        auto w = wrap_message_text("it looked for something that is not there and then stopped", 20);
+        bool fits = true;
+        for (auto& l : w) fits = fits && int(l.size()) <= 20;
+        CHECK(fits && w.size() >= 3 && w[0] == "IT LOOKED FOR", "wrapped to %zu lines, first '%s'", w.size(), w.empty() ? "" : w[0].c_str());
+        auto cut = wrap_message_text("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 10);
+        CHECK(cut.size() == 3 && cut[0].size() == 10, "long word cut: %zu", cut.size());
+        auto odd = wrap_message_text(std::string("caf\xc3\xa9 ok"), 34);
+        CHECK(odd.size() == 1 && odd[0].find('?') != std::string::npos, "non ASCII becomes ?");
+    }
+    // the trap record and the plain words
+    {
+        const std::string diag = "warn\t3\t1\tunused\ntrap\t42\t7\t@on_tick: bounds check: index 12 of 10\n";
+        TrapInfo t = parse_trap(diag.data(), int(diag.size()), 0);
+        CHECK(t.line == 42 && t.phase == "@on_tick" && t.reason == "bounds check: index 12 of 10", "line %d phase '%s' reason '%s'", t.line, t.phase.c_str(), t.reason.c_str());
+        TrapInfo none = parse_trap("", 0, 9);
+        CHECK(none.line == 9 && none.reason.empty(), "no record: stat line used");
+        CHECK(plain_trap_words("budget exceeded").find("stuck") != std::string::npos, "budget words");
+        CHECK(plain_trap_words("divide by zero") != plain_trap_words("budget exceeded"), "different reasons, different words");
+        CHECK(!plain_trap_words("something new").empty(), "unknown reason still has words");
+    }
+    // the stop screen's choices and the loop guard
+    {
+        TrapInfo t{"@on_tick", "budget exceeded", 5};
+        Message a = stop_message(t, StopOptions{true, 1});
+        CHECK(a.choices.size() == 2 && a.choices[0].id == kMsgAgain && a.choices[1].id == kMsgMenu && a.first == 0, "stop choices");
+        Message b = stop_message(t, StopOptions{true, 2});
+        CHECK(b.first == 1, "a game that stops at once again: the cursor is on MENU");
+        Message c = stop_message(t, StopOptions{false, 1});
+        CHECK(c.choices[1].id == kMsgQuit, "the launcher offers QUIT");
+        Message p = pause_message(true);
+        CHECK(p.choices.size() == 3 && p.choices[0].id == kMsgResume && p.cancel_id == kMsgResume, "pause choices");
+    }
+    // the screen: picture, pad, held buttons
+    {
+        uint8_t fb[kMsgW * kMsgH];
+        for (int i = 0; i < kMsgW * kMsgH; ++i) fb[i] = uint8_t((i / 20) % 16);
+        uint8_t pal[64];
+        for (int i = 0; i < 16; ++i) { pal[i * 4] = uint8_t(i * 16); pal[i * 4 + 1] = uint8_t(255 - i * 16); pal[i * 4 + 2] = 100; pal[i * 4 + 3] = 255; }
+        Message m = stop_message(TrapInfo{"@on_tick", "bounds check: index 12 of 10 in the tile map of the game level two", 1234}, StopOptions{true, 1});
+        MessageScreen s;
+        s.open(m, fb, pal, kMsgBtnA);   // A is still held when the screen opens
+        CHECK(s.active() && s.take_changed() && !s.take_changed(), "open marks a change once");
+        CHECK(s.step(kMsgBtnA) == kMsgNone, "a held A does not choose");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnA) == kMsgAgain, "A after release chooses START AGAIN");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnDown) == kMsgNone && s.selected() == 1 && s.take_changed(), "down moves");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnDown) == kMsgNone && s.selected() == 0, "down wraps");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnUp) == kMsgNone && s.selected() == 1, "up wraps");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnStart) == kMsgMenu, "START chooses the selected one");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnB) == kMsgNone, "B does nothing on the stop screen");
+        // colours: the picture is dimmed (no bright colour but the panel's), the panel's text is bright
+        const uint8_t* P = s.palette();
+        long maxpic = 0;
+        for (int i = 0; i < 12; ++i) maxpic = std::max(maxpic, lum(P + i * 4));
+        CHECK(maxpic < lum(P + 14 * 4) / 2, "the picture's brightest %ld against the text %ld", maxpic, lum(P + 14 * 4));
+        // the panel: indices >= 12 only inside a box that lies fully on the screen; text and bar are there
+        int x0 = 999, y0 = 999, x1 = -1, y1 = -1, text = 0, accent = 0;
+        for (int y = 0; y < kMsgH; ++y) for (int x = 0; x < kMsgW; ++x) {
+            const int v = s.indices()[y * kMsgW + x];
+            if (v >= 12) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
+            if (v == 14) ++text;
+            if (v == 15) ++accent;
+        }
+        CHECK(x0 >= 0 && y0 >= 0 && x1 < kMsgW && y1 < kMsgH && x1 - x0 > 100 && y1 - y0 > 60, "panel box %d,%d..%d,%d", x0, y0, x1, y1);
+        CHECK(text > 200 && accent > 40, "text pixels %d, accent pixels %d", text, accent);
+        // the picture outside the panel is the game's picture (mapped): the top-left pixel keeps its place in the order
+        CHECK(s.indices()[0] < 12, "outside the panel the picture shows");
+        uint32_t rgba[kMsgW * kMsgH];
+        s.render_rgba(rgba);
+        CHECK((rgba[0] >> 24) == 0xFF, "flat picture is opaque");
+        // a screen with no game picture and no palette still draws
+        MessageScreen n;
+        n.open(m, nullptr, nullptr);
+        CHECK(n.active() && n.indices()[kMsgW * 70 + 80] <= 15, "no picture, no palette");
+        // a very long message is cut to fit
+        Message big;
+        big.title = "A VERY LONG TITLE THAT DOES NOT FIT";
+        for (int i = 0; i < 30; ++i) big.add("line " + std::to_string(i) + " of a message that is far too long for the screen");
+        big.choices = {{"ONE", kMsgUserBase}, {"TWO", kMsgUserBase + 1}, {"THREE", kMsgUserBase + 2}, {"FOUR", kMsgUserBase + 3}};
+        MessageScreen l;
+        l.open(big, fb, pal);
+        CHECK(l.choice_count() == 3, "at most three choices");
+        int bottom = 0;
+        for (int y = 0; y < kMsgH; ++y) for (int x = 0; x < kMsgW; ++x) if (l.indices()[y * kMsgW + x] == 13) bottom = std::max(bottom, y);
+        CHECK(bottom < kMsgH - 1, "the panel ends inside the screen (%d)", bottom);
+        CHECK(l.step(kMsgBtnA) == kMsgUserBase, "user ids come back");
+    }
+    if (g_fail) { std::printf("pocket_message_test: %d FAILED\n", g_fail); return 1; }
+    std::printf("pocket_message_test: PASS\n");
+    return 0;
+}

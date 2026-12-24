@@ -1,0 +1,83 @@
+// console/native/pocket_stop.cpp - see pocket_stop.hpp.
+#include "pocket_stop.hpp"
+
+#include <cstdlib>
+
+namespace ember::pocket {
+
+TrapInfo parse_trap(const char* diag, int len, int stat_line) {
+    TrapInfo t;
+    t.line = stat_line > 0 ? stat_line : 0;
+    if (!diag || len <= 0) return t;
+    const std::string d(diag, size_t(len));
+    size_t i = 0;
+    std::string msg;
+    int line = 0;
+    while (i < d.size()) {
+        size_t e = d.find('\n', i);
+        if (e == std::string::npos) e = d.size();
+        const std::string rec = d.substr(i, e - i);
+        i = e + 1;
+        if (rec.compare(0, 5, "trap\t") != 0) continue;
+        const size_t a = rec.find('\t', 5);
+        if (a == std::string::npos) continue;
+        const size_t b = rec.find('\t', a + 1);
+        if (b == std::string::npos) continue;
+        line = std::atoi(rec.substr(5, a - 5).c_str());
+        msg = rec.substr(b + 1);
+    }
+    if (line > 0) t.line = line;
+    if (msg.empty()) return t;
+    // "<phase>: <reason>": the phase is one word that starts with '@'
+    if (msg[0] == '@') {
+        const size_t c = msg.find(": ");
+        if (c != std::string::npos) { t.phase = msg.substr(0, c); msg.erase(0, c + 2); }
+    }
+    t.reason = msg;
+    return t;
+}
+
+std::string plain_trap_words(const std::string& reason) {
+    auto has = [&](const char* w) { return reason.compare(0, std::char_traits<char>::length(w), w) == 0; };
+    if (has("budget exceeded")) return "It got stuck and took far too long.";
+    if (has("bounds check") || has("null dereference")) return "It looked for something that is not there.";
+    if (has("divide by zero") || has("division overflow") || has("integer overflow")) return "It tried a sum that cannot work.";
+    if (has("stack overflow")) return "It kept calling itself and ran out of room.";
+    if (has("out of memory")) return "It used up all of its memory.";
+    if (has("assertion failed")) return "It found a mistake in itself and stopped.";
+    return "It hit a mistake and cannot go on.";
+}
+
+Message stop_message(const TrapInfo& t, const StopOptions& o) {
+    Message m;
+    m.title = "GAME STOPPED";
+    m.add(plain_trap_words(t.reason));
+    m.add("Saved progress is kept.", Tone::Dim);
+    m.add("");
+    std::string where = t.line > 0 ? "LINE " + std::to_string(t.line) : "LINE UNKNOWN";
+    if (!t.phase.empty()) where += " IN " + (t.phase[0] == '@' ? t.phase.substr(1) : t.phase);   // the font's @ is hard to read
+    m.add(where, Tone::Accent);
+    m.add(t.reason.empty() ? std::string("No reason was reported.") : t.reason, Tone::Dim);
+    if (o.quick_stops >= 2) {
+        m.add("");
+        m.add("It stopped again right away. Try another game?");
+    }
+    m.choices.push_back({"START AGAIN", kMsgAgain});
+    m.choices.push_back(o.can_menu ? MessageChoice{"MENU", kMsgMenu} : MessageChoice{"QUIT", kMsgQuit});
+    // a game that keeps stopping at once puts the cursor on the way out, so a mashed A cannot loop
+    m.first = o.quick_stops >= 2 ? 1 : 0;
+    return m;
+}
+
+Message pause_message(bool can_menu) {
+    Message m;
+    m.title = "PAUSED";
+    m.add("The game waits. Nothing is lost.");
+    m.choices.push_back({"RESUME", kMsgResume});
+    m.choices.push_back({"START AGAIN", kMsgAgain});
+    if (can_menu) m.choices.push_back({"MENU", kMsgMenu});
+    m.cancel_id = kMsgResume;
+    return m;
+}
+
+}  // namespace ember::pocket

@@ -60,6 +60,7 @@ void install_signal_handlers() {
     sa.sa_flags = 0;
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr);   // a closed terminal or ssh session: the same orderly end (save, silence) as SIGTERM
 #else
     std::signal(SIGINT, handle_termination_signal);
     std::signal(SIGTERM, handle_termination_signal);
@@ -92,6 +93,7 @@ void print_usage(const char* argv0) {
         "  --display LOOK       Screen look: off, crisp, soft or glow (env EMBER_POCKET_DISPLAY; default soft). off = the flat picture; F3 (or L1+R1) cycles it\n"
         "  --status on|off      The handheld status bar above the picture: time, Wi-Fi, battery (env EMBER_POCKET_STATUS; default on).\n"
         "                       Only with --border handheld. off = the plain handheld border (env EMBER_POCKET_CLOCK=12|24 sets the clock)\n"
+        "  --messages on|off    The program's own message screens: a stopped game, the pause screen (default on; with --ticks only when given)\n"
         "  --calm               Calm mode: scale the flash gain and bloom (env EMBER_POCKET_CALM=0|1)\n"
         "  --dump-screen-state PATH  Write the final screen state (46,158 bytes: look, calm, gain, indices, light plane, palette)\n"
         "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"
@@ -1009,6 +1011,17 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                 return 2;
             }
             opt.status_explicit = true;
+        } else if (a == "--messages") {
+            const std::string v = need("--messages");
+            if (v == "on") opt.messages = true;
+            else if (v == "off") opt.messages = false;
+            else {
+                std::fprintf(stderr, "error: --messages must be on or off\n");
+                return 2;
+            }
+            opt.messages_explicit = true;
+        } else if (a == "--lifecycle-script") {
+            opt.lifecycle_script = need("--lifecycle-script");
         } else if (a == "--display") {
             if (!ember::display::parse_look(need("--display"), opt.look)) {
                 std::fprintf(stderr, "error: --display must be off, crisp, soft or glow\n");
