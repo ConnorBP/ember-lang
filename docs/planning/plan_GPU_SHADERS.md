@@ -1298,3 +1298,24 @@ Instanced quads without vertex buffers, and a small rasteriser for the processor
 
 **Left out:** `while`, `f64`, 64-bit sums, fills with three sides, arrays over 1 MiB, compiled variants (two `@shader` functions that call one helper with `true` and `false` do it today).
 **Waits for the research:** a block world that moves with the player, `walk` over a grid of heights.
+
+### 10.9 Built by list A (2026-12-24, branch `feat/shader-complete`), and what B can rely on
+
+| Part | Where | Words and numbers |
+|---|---|---|
+| A0 text pins | `console/tests/shader_pins_test.cpp`, `shader_pins.txt` | `shader_pins_test --repo ROOT` (`--update` after a change on purpose; `--file CART` prints size, cost, pixel size and counted loops of one cart) |
+| A1 size count, picture sum, `@shader(w, h)` | `shader_glsl.cpp`, `console_shader.cpp` | `kShaderSizeLimit` 20,000 steps, `kShaderTextLimit` 64 KB, `kShaderFrameCostLimit` 800 ms by count; the picture sum drawn coarser or left out is decided in `n_shade`, in the order of the calls |
+| A2 turn counter | `shader_glsl.cpp` (`e_left`), `console_shader.cpp` (`__turn`), `console_runtime.cpp` (`compile()` prepares a second time) | budget 32,000 steps a pixel (`kShaderTurnBudget`) |
+| A6 noise | `console_noise.hpp` (C++ twin), `kNoiseGlsl` | `noise`, `perlin` (2D, 3D), `layers(n, noise(..))`, `hash`, `hills(seed, size, x, z)`, `hills3(seed, size, x, y, z)` (the seed's low 27 bits count: the native gets `seed * 32 + size`) |
+| A8 (part) | `kBitsGlsl`, `n_bits`, `n_low_bit` | `bits`, `low_bit` on the low 32 bits |
+| A4 (part) | `kVoxTopGlsl`, `n_vox_top` | `vox_top(x, z)` |
+
+The core's calls a host may use, all new ones read-only:
+
+- `ec_shader_info(k, 5)` the size written out in full (steps), `6` and `7` the pixel width and height of `@shader(w, h)` (1 when none), `8` 1 when loops are counted while they run (turn budget), 0 when not.
+- `ec_shade_info(i, 14)` and `15`: the width and height of the pixel this call is drawn in (the author's, or 2 x 2 when the picture was too heavy by count).
+- `ec_shade_limits()`: since the last call, bit 0 a call was drawn in 2 x 2, bit 1 a call was left out; clears. The log line is `console: `name` is drawn in pixels of 2 x 2, the picture may take N ms`.
+- A shader with `@shader(w, h)` already draws the same picture on a host that draws the whole viewport: its GLSL takes the value at the corner of each block (`e_px = float(int(gl_FragCoord.x) / w * w) + u_view.x`). A host that wants the speed draws a smaller viewport and needs a text with `gl_FragCoord` read as the block's number (a change of the writer: ask list A).
+- The native host binds the world's textures for a shader that reads only the map of heights (`vox_top`): one line in `ShaderGl::set_call_state`, and `u_vcam` is set only when `u_vox` exists.
+
+Not built by A, in the order of the plan: A3 (the CPU version in 8 ms slices), A4 (`sget`, arrays of every number type in one texture, `soft`, `const` tables, `switch`, the texture count), A7 (a shader that fills a grid), A8 (`u64`, division by zero equal on both sides), A9's editor names. A5 (`vox_see`) went to list B by the main session. The JIT passes at most 3 float arguments and 4 whole-number ones to a native, and mixed whole-number and float arguments fail on it: that is why `layers` has one native for each `n` in 3D, why `hills3` takes `seed * 32 + size`, and why `layers` takes its number as an `f32` in 2D (a fix of the JIT would let the natives take what the words say).
