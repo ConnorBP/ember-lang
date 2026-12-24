@@ -4209,6 +4209,23 @@ struct Checker {
         return nullptr;
     }
 
+    // True when control can never run off the end of `s`: return / break / continue, a block
+    // that ends so, or an `if ... else` whose every arm ends so (GA-LANG: a switch case may end
+    // in `if (c) { return 1; } else { return 2; }`).
+    static bool stmt_never_falls_through(const Stmt* s, int depth = 0) {
+        if (!s || depth > 64) return false;
+        if (dynamic_cast<const ReturnStmt*>(s) || dynamic_cast<const BreakStmt*>(s) ||
+            dynamic_cast<const ContinueStmt*>(s)) return true;
+        if (auto* bs = dynamic_cast<const BlockStmt*>(s))
+            return !bs->block.stmts.empty() && stmt_never_falls_through(bs->block.stmts.back().get(), depth + 1);
+        if (auto* is = dynamic_cast<const IfStmt*>(s)) {
+            if (!is->has_else) return false;
+            return !is->then_b.stmts.empty() && stmt_never_falls_through(is->then_b.stmts.back().get(), depth + 1) &&
+                   !is->else_b.stmts.empty() && stmt_never_falls_through(is->else_b.stmts.back().get(), depth + 1);
+        }
+        return false;
+    }
+
     // --- statements ---
     void check_block(Block& b, const Type* ret_ty, bool& returns);
     void check_stmt(Stmt& s, const Type* ret_ty, bool& returns);
@@ -6902,9 +6919,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             sw_arm_empty.push_back(c.body.stmts.empty());
             if (!c.body.stmts.empty()) {
                 const Stmt* last = last_stmt_through_blocks(c.body);
-                if (last && !dynamic_cast<const BreakStmt*>(last) && !dynamic_cast<const ReturnStmt*>(last) &&
-                    !dynamic_cast<const ContinueStmt*>(last))
-                    sema_err("nonempty switch case must end with break, continue, or return; implicit fallthrough is not allowed",
+                if (last && !stmt_never_falls_through(last))
+                    sema_err("nonempty switch case must end with break, continue, or return (or an if/else whose "
+                        "branches all end that way); implicit fallthrough is not allowed",
                         last->loc.line, last->loc.col);
             }
         }
