@@ -1162,6 +1162,9 @@ struct P {
                 Loc rl = remap_loc(expr_line, expr_col, lr.err_line, lr.err_col);
                 throw ParseError(std::string("in f-string interpolation: ") + lr.error, rl.line, rl.col);
             }
+            // the tokens take their place in the whole source, so every node (and every later message:
+            // `f"{nn}"` -> undefined name at the f-string, not at 1:1) carries a real position
+            for (auto& tk : lr.toks) { Loc rl = remap_loc(expr_line, expr_col, tk.line, tk.col); tk.line = rl.line; tk.col = rl.col; }
             P sub_p; sub_p.toks = std::move(lr.toks);
             sub_p.ns_types_ = ns_types_; sub_p.ns_enums_ = ns_enums_;
             sub_p.tc_structs_ = tc_structs_; sub_p.tc_names_ = tc_names_; sub_p.cur_ns_ = cur_ns_;
@@ -1174,14 +1177,13 @@ struct P {
             try {
                 sub_expr = sub_p.parse_expr();
             } catch (ParseError& pe) {
-                Loc rl = remap_loc(expr_line, expr_col, pe.line, pe.col);
-                throw ParseError(pe.what(), rl.line, rl.col);
+                throw ParseError(pe.what(), pe.line, pe.col);
             }
             for (auto& qr : sub_p.prog.qualified_type_refs)
-                prog.qualified_type_refs.push_back({qr.name, remap_loc(expr_line, expr_col, qr.loc.line, qr.loc.col)});
+                prog.qualified_type_refs.push_back({qr.name, qr.loc});
             if (sub_p.i != sub_p.toks.size() - 1) {
                 const Token& trailing = sub_p.peek();
-                Loc rl = remap_loc(expr_line, expr_col, trailing.line, trailing.col);
+                Loc rl{trailing.line, trailing.col};
                 throw ParseError("unexpected trailing content in f-string interpolation", rl.line, rl.col);
             }
 
