@@ -3330,6 +3330,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
+        # Hostile programs (plan_ARM_SPEED.md 4.3): the interpreter and the JIT levels on generated nasty programs, in one process.
+        add_executable(hostile_run tests/hostile/hostile_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(hostile_run PRIVATE ember_console_core ember_console_carts)
+        target_include_directories(hostile_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+
         # The console JIT (docs/planning/plan_CONSOLE_JIT.md): Linux x86-64 and AArch64, Apple AArch64. Elsewhere the core
         # is built without it and ec_stat(16) is always 0.
         set(EMBER_CONSOLE_JIT_HOST OFF)
