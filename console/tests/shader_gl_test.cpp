@@ -986,6 +986,28 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
 }
 
 
+// Cairnlight itself (the real shader, the real world after a few ticks): vox_see against the walk it replaced, chip and processor
+void cairnlight_see_test(ShaderGl& sg) {
+  std::string src;
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    if (std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))) == "cairnlight") src.assign(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i)));
+  if (src.empty()) { std::printf("SHADER_GL cairnlight: not in this build's catalog, skipped\n"); return; }
+  std::string err;
+  bool found = false;
+  const std::string walk_src = repl(src, "let h: Hit = vox_see(x, y, gl_reach);", "let h: Hit = walk(vox, eye, d, gl_reach);", &found);
+  if (!found) { std::printf("SHADER_GL cairnlight: no vox_see line (an older cart), skipped\n"); return; }
+  const int ticks = 90;
+  const std::vector<uint8_t> A = picture(sg, 1, src, ticks, err), B = picture(sg, 1, walk_src, ticks, err), C = picture(sg, 0, src, ticks, err);
+  int sky = 0;
+  for (uint8_t v : A) sky += v == 0;
+  ok(A.size() == 23040 && B.size() == 23040 && C.size() == 23040, "cairnlight vox_see: the pictures were made (" + err + ")");
+  const Diff ab = compare_pics(B, A), ac = compare_pics(C, A);
+  std::printf("CAIRNLIGHT_SEE chip with vox_see vs chip with walk: %d px differ; chip vs processor: %d px differ (%d colours of 16 used)\n", ab.total, ac.total, [&] { int n = 0; for (int c = 0; c < 16; ++c) n += count_of(A, c) > 0; return n; }());
+  ok(ab.total == 0, "cairnlight vox_see: the same picture as the walk it replaced, to the pixel");
+  ok(ac.total * 1000 <= 23040 * 5, "cairnlight vox_see: the chip's picture is the processor's (<= 0.5%)");
+}
+
+
 // --glsl-dump: the text of every bundled cart's shaders (the catalog) and of the example and test shaders, as "GLSL name k fnv64 length", for comparing two builds
 // (a change to the writer must not change the text of a shader that does not use the new thing; plan_GPU_SHADERS 10, the three rules).
 int glsl_dump(const std::string& repo) {
@@ -1185,6 +1207,7 @@ int main(int argc, char** argv) {
   hostile_tests(table, repo);
   vox_tests(sg, repo, outdir);
   see_tests(sg, repo);
+  cairnlight_see_test(sg);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
