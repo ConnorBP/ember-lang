@@ -17,6 +17,75 @@
   // of one type must not share a unit with one of another type (the arrays and the cells are usampler2D). Unit 7 is the scratch for uploads.
   const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12;
   const VH_W = 256, VH_H = 320;
+
+  // ---- the run time limit (plan_GPU_SHADERS 10.1): the same states as console/display/shader_pace.hpp ---------------------------------
+  // EPS.Pace(limits) is the state machine (the host feeds it the milliseconds of each picture); EPS.Guard(storage, prefix) keeps the marker, the
+  // record of good keys and the quarantine in localStorage (any object with getItem / setItem / removeItem will do, a test gives its own).
+  // States: 0 new, 1 good, 2 slow, 3 bad, 4 locked. Coarser pixels are not built: a step goes straight to every other picture (coarse: false).
+  EPS.Pace = function (limits) {
+    const L = Object.assign({ goodPictures: 60, slowMs: 40, slowRun: 6, badMs: 1000, recoverMs: 5000, maxLevel: 3, coarse: false }, limits || {});
+    let state = 0, level = 0, run = 0, goodRun = 0, pictures = 0, lost = 0, since = 0, lastMs = 0, maxMs = 0;
+    let everGood = false, badSeen = false, off = false, madeGood = false, flip = false;
+    const self = {
+      start: function (knownGood, locked) {
+        state = locked ? 4 : (knownGood ? 1 : 0); everGood = !!knownGood;
+        level = run = goodRun = pictures = lost = 0; since = 0; badSeen = off = madeGood = flip = false; maxMs = lastMs = 0;
+      },
+      picture: function (ms, now) {
+        if (state === 4 || off) return;
+        pictures++; lastMs = ms; if (ms > maxMs) maxMs = ms;
+        const slow = ms > L.slowMs, bad = ms > L.badMs;
+        if (ms > L.slowMs * 0.5) since = now;
+        if (bad) {
+          if (badSeen) { off = true; return; }
+          badSeen = true; state = 3; level = Math.max(level, L.coarse ? 2 : L.maxLevel); run = 0;
+          return;
+        }
+        if (slow) {
+          if (++run >= L.slowRun) {
+            run = 0;
+            if (level < L.maxLevel) level = L.coarse ? level + 1 : L.maxLevel;
+            if (state !== 3) state = 2;
+            goodRun = 0;
+          }
+          return;
+        }
+        run = 0;
+        if (state === 0 && level === 0 && ++goodRun >= L.goodPictures) { state = 1; madeGood = true; everGood = true; }
+        if (level > 0 && now - since >= L.recoverMs) {
+          level = L.coarse ? level - 1 : 0; since = now;
+          if (level === 0 && state === 2) state = everGood ? 1 : 0;
+        }
+      },
+      contextLost: function () { if (++lost >= 2) state = 4; },
+      skipPicture: function () { if (level < 3) return false; flip = !flip; return flip; },
+      takeMadeGood: function () { const r = madeGood; madeGood = false; return r; },
+      state: function () { return state; }, off: function () { return off || state === 4; }, level: function () { return level; },
+      needsMarker: function () { return state === 0 || state === 2 || state === 3; },
+      bands: function () { return state === 0 || state === 3; }, pictures: function () { return pictures; },
+      lastMs: function () { return lastMs; }, maxMs: function () { return maxMs; }
+    };
+    return self;
+  };
+  EPS.Guard = function (storage, prefix) {
+    const P = prefix || 'ember.shader.';
+    function get(k) { try { return storage.getItem(P + k); } catch (e) { return null; } }
+    function set(k, v) { try { storage.setItem(P + k, v); } catch (e) { /* a full or forbidden store: the guard is then blind, the pace still works */ } }
+    function del(k) { try { storage.removeItem(P + k); } catch (e) { /* as above */ } }
+    function list(k) { const v = get(k); return v ? v.split('\n').filter(Boolean) : []; }
+    const g = {
+      stale: '',
+      init: function () { g.stale = get('booting') || ''; if (g.stale) { if (list('quarantine').indexOf(g.stale) < 0) set('quarantine', list('quarantine').concat([g.stale]).join('\n')); del('booting'); } },
+      locked: function (k) { return list('quarantine').indexOf(k) >= 0; },
+      knownGood: function (k) { return list('good').indexOf(k) >= 0; },
+      arm: function (k) { set('booting', k); },
+      disarm: function () { del('booting'); },
+      recordGood: function (k) { if (!g.knownGood(k)) set('good', list('good').concat([k]).slice(-64).join('\n')); g.disarm(); },
+      lock: function (k) { if (!g.locked(k)) set('quarantine', list('quarantine').concat([k]).slice(-64).join('\n')); g.disarm(); },
+      tryAgain: function (k) { set('quarantine', list('quarantine').filter(function (x) { return x !== k; }).join('\n')); }
+    };
+    return g;
+  };
   const VS = '#version 300 es\nin vec2 a_pos;\nvoid main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n';
   const RESOLVE_FS = [
     '#version 300 es', 'precision highp float;', 'precision highp int;',
@@ -432,7 +501,50 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { idx: idx, lvl: lvl };
     }
-    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy,
+    // The run time limit: a fence after each picture, never waited for. paceStart(key) per cart on this driver; paceFrameStart() before render;
+    // paceFrameEnd() after the picture is presented (a fused pass draws at present); pacePoll() every animation frame. paceOff() true: draw the CPU
+    // version; paceSkip() true: show the picture before again.
+    let pace = null, guard = null, paceKey = '', fence = null, fenceT = 0, frameT0 = 0, fenceN = 0;
+    const nowMs = function () { return EPS.clock ? EPS.clock() : (typeof performance !== 'undefined' ? performance.now() : Date.now()); };   // EPS.clock: tests give their own
+    function paceStart(key, opts) {
+      paceStop();
+      if (typeof gl.fenceSync !== 'function') return;
+      paceKey = key + '|' + gl.getParameter(gl.VERSION);
+      guard = EPS.Guard((opts && opts.storage) || (typeof localStorage !== 'undefined' ? localStorage : { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} }));
+      guard.init();
+      pace = EPS.Pace(opts && opts.limits);
+      pace.start(guard.knownGood(paceKey), guard.locked(paceKey));
+      if (pace.needsMarker()) guard.arm(paceKey);
+      fenceN = 0;
+    }
+    function paceStop() {
+      if (fence) { gl.deleteSync(fence); fence = null; }
+      if (pace && guard) guard.disarm();   // a clean end: the marker goes (a run that was off is not locked, only a run that stopped the machine)
+      pace = null;
+    }
+    function pacePoll() {
+      if (!pace || !fence) return;
+      const r = EPS.fakeFences ? gl.ALREADY_SIGNALED : gl.clientWaitSync(fence, gl.SYNC_FLUSH_COMMANDS_BIT, 0);   // EPS.fakeFences: headless tests run in virtual time and have no chip to wait for
+      if (r !== gl.ALREADY_SIGNALED && r !== gl.CONDITION_SATISFIED) return;
+      const now = nowMs();
+      gl.deleteSync(fence); fence = null;
+      const before = pace.state();
+      pace.picture(now - fenceT, now);
+      if (pace.takeMadeGood()) guard.recordGood(paceKey);
+      else if (before !== pace.state() && !pace.needsMarker() && !pace.off()) guard.disarm();
+    }
+    function paceFrameStart() { frameT0 = nowMs(); pacePoll(); }
+    function paceFrameEnd() {
+      if (!pace || fence || pace.off()) return;
+      if (pace.state() === 1 && pace.level() === 0 && (++fenceN & 15) !== 0) return;   // a good shader is asked once in 16 pictures
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      fenceT = frameT0;
+    }
+    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render,
+             paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
+             paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
+             paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
+             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy,
              fused: function () { return lastFused; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };

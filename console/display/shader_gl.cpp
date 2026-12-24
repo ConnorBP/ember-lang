@@ -604,9 +604,7 @@ void ShaderGl::pace_start(const std::string& dir, const std::string& key, const 
 void ShaderGl::pace_stop() {
   if (fence_) { g_.DeleteSync(fence_); fence_ = nullptr; }
   if (pace_on_) {
-    guard_.disarm();
-    // a run that ends with the cart off, or locked, keeps its quarantine; a run that was merely slow leaves no record
-    if (pace_.off() && pace_.state() != ShaderPace::kLocked) guard_.lock(pace_key_);
+    guard_.disarm();   // a clean end: the marker goes (a run that was off is not locked; only a run that stopped the machine is)
   }
   pace_on_ = false;
 }
