@@ -3466,3 +3466,21 @@ What the engine has today: four lanes (lead, bass, arp, drums) over eight mono v
 **Rules:** a tune without the new words sounds exactly as before; the page and the native build agree within the limits of the present tests; the whole of the music stays under half a core on the RK3326; sound effects always come first.
 
 **Done when** the basslines are louder and the user likes them, every game's tunes pass the balance check, at least five tunes use a pad and three a reverb, and all of it plays on the page and on the handhelds without a dropout.
+
+
+## Spire Flight: the polish round (2026-12-23, branch `feat/polish-spire-flight`)
+
+A reviewer played the game: the frame is good (title, story, gift, stage card say the goal; three stages with their own foes, hazards and tunes; standing still, camping and sweeping blind all lose). What spoiled it was reading the screen. Done in this round, each with a check in `console/tests/spire_flight_test.cjs` (section 8):
+
+- **Stage 2 shots readable.** The plain enemy bullet is a SPARK frame round a VOID centre and a FLAME core (it reads on red and on night); the decorative lanterns are 6, dark (EMBER on CINDER); the boss warning keeps its box on every tick and only the word WARNING blinks (the box is wider, the old text ran over its edge).
+- **A held A fires** from the stage card on (`fl_fire` reads the button raw; the arm-on-release latch stays for menus).
+- **Foes tell before they fire.** `fl_tell(k, t, x)` is true in the 16 ticks before a fire tick (spout, chain lamp, lantern turret, thimble, gilt beetle); the drawing blinks a frame round the shooter and a spot at the mouth of aimed foes; the spout and the lantern turret got a FLAME row. The Bellfly (one volley when it enters) has no tell yet.
+- **Pick-ups say what they did.** Banners at y 34 in their own slot (`g_pk`, so a boss banner is not overwritten): THISTLE / MOONBEAM LV n, (SWAPPED), MAX, FIREFLY, +1 LIFE, +1 BLOOM, SHOT WEAKER, and once per stage the first gust: GUST: FLY OUT OF THE WIND (the streaks are 2 px thick now).
+- **Stage 3 looks like its own place:** a cloud ceiling at two speeds, a few tall dark spires, a battlement wall at the bottom, no town and no amber windows; the Hush Cloud has a MIST rim.
+- **A won stage lights a spire:** it rises at x 122 (not 112: the words would touch it), the lantern is lit at tick 80 of the clear (flash, `sfx_life`), "SPIRE n OF 3 LIT"; the clear lasts 200 ticks; the result screen names the next stage.
+- **Bosses:** Grey Lamplighter 520 strength (phases at 364 and 156); the Kitebinder's aimed pairs are trios with a shot along the line to Romi, so "hold A at its height" loses from its door. A banner at tick 6000 says the boss flies off in 20 s.
+- **Score:** an unused bloom pays 500 (was 2000, which made "never press B" the best plan). Old bests stay as saved.
+
+Measured (planner that is never hit, boss clock from the door): Lamplighter 2493 ticks (41 s; was 57 s), Kitebinder 33 s. A planner that re-decides every 0.3 s clears stage 3; "track its height and hold A" loses stage 2.
+
+Open (not done): the golden of the level-0 machine code (`jit_level0_golden.txt`) and the QEMU launch pins want taking again on a host build (the cart source changed; the web modules and the pins that move with them are for the joiner); the title still says "GOAL: STOP THE GREY LAMPLIGHTER" after the ending and shows no finished mark; the Hush Cloud bursts into six shots without a hint; the Kitebinder and Lamplighter hit flash is a white block; a tell for the Bellfly; the stage select already plays a deny sound on a locked stage (listen on a handheld, the reviewer heard nothing); a human playtest of the new balance (the Lamplighter fight is still about 40 to 50 s).
