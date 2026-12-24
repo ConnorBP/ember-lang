@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const REL_OUT = 'web/console/ide_docs_data.js';
-const MAX_BYTES = 344064;
+const MAX_BYTES = 352256;
 const GATE3 = /alert\(|confirm\(|prompt\(|window\.open\(|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function/;
 
 // ---- the tables (spec 2.13.8; ASCII only) --------------------------------------------------------------------------
@@ -33,7 +33,6 @@ const APPLIES = [
   {"page": "10-language/20-declarations.md", "id": "doc-type-inference-defaults-for-string-literals", "s": "none", "note": "there is no string type; a string literal with no declared type is u8[]."},
   {"page": "10-language/20-declarations.md", "id": "doc-annotations", "s": "some", "note": "@entry runs once at start, and the cart does not start when it returns 0 or less; @on_tick runs every frame and @on_reload after every hot swap; @event is accepted but never called; @obf_keyed does not compile; the natives in the built-in example do not exist."},
   {"page": "10-language/30-statements.md", "id": null, "s": "some", "note": "every statement here works, and for (x in slice) works too. The examples print with host print natives: use tracen(n) and trace(\"text\")."},
-  {"page": "10-language/30-statements.md", "id": "doc-fallthrough-is-real-and-is-not-checked", "s": "stale", "note": "a non-empty case that does not end in break, continue or return is a compile error, a final default included. Stacked empty labels (case 2: case 3:) are fine."},
   {"page": "10-language/40-expressions-operators.md", "id": null, "s": "some", "note": "most operators apply. Examples that print use a host print native: use tracen(n)."},
   {"page": "10-language/40-expressions-operators.md", "id": null, "s": "stale", "note": "integer suffixes (3u, 0xFFu8) do not compile: write 3 as u32."},
   {"page": "10-language/40-expressions-operators.md", "id": "doc-arithmetic-operators", "s": "some", "note": "i64 and i32 overflow wraps silently instead of trapping; integer division by zero traps."},
@@ -48,7 +47,6 @@ const APPLIES = [
   {"page": "10-language/50-gotchas.md", "id": null, "s": "some", "note": "most of these hold in a cart; there are no handle types and no operator overloads."},
   {"page": "10-language/50-gotchas.md", "id": "doc-indexing-is-bounds-checked-at-runtime", "s": "stale", "note": "buf[10] in the example below does not compile: a literal index past the end of a fixed array is a compile error. An index held in a variable or a named const is checked at run time and traps when it is out of range."},
   {"page": "10-language/50-gotchas.md", "id": "doc-handle-types-are-opaque", "s": "none", "note": "there are no handle types."},
-  {"page": "10-language/50-gotchas.md", "id": "doc-switch-falls-through-just-like-c-with-no-compile-time-check", "s": "stale", "note": "implicit fallthrough is a compile error: end each non-empty case with break, continue or return."},
   {"page": "10-language/50-gotchas.md", "id": "doc-operator-overloads-resolve-statically", "s": "none", "note": "there are no string values and no operator overloads."},
   {"page": "10-language/50-gotchas.md", "id": "doc-no-implicit-int-to-bool", "s": "stale", "note": "there is no explicit as bool cast either: write n != 0."},
   {"page": "20-api/00-overview.md", "id": null, "s": "some", "note": "of this API only the math functions exist, and there are more of them than these pages list (Ember Pocket page, section 3). I/O, assertions, strings, vectors and arrays do not exist."},
@@ -260,7 +258,7 @@ function build(repo) {
     data.pages.map(aj).join(',\n') + '\n]\n}; })();\n';
   if (/[^\n\x20-\x7e]/.test(out)) throw new Error('embed_console_docs: the output holds a character that is not printable ASCII');
   const bytes = Buffer.byteLength(out);
-  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (336 KB, raised from 320 KB when the GPU shader guide page joined the guide)');
+  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (344 KB, raised from 336 KB when the language guide pages grew with the new forms and messages)');
   return { out, data, notes };
 }
 

@@ -1253,8 +1253,8 @@ section('markdown');
       Tool.APPLIES.forEach((r) => { check(!!IDS[r.page] && (r.id === null || IDS[r.page].has(r.id)), 'whole guide: applicability row ' + r.page + '#' + r.id + ' exists'); });
       { const r = rend('20-api/10-io-debug.md'), k = r.f.children, h1i = k.findIndex((n) => n.tag === 'h3');
         check(h1i >= 0 && k[h1i + 1] && k[h1i + 1].attrs.role === 'note' && /^Not in carts:/.test(noteText(k[h1i + 1])), 'whole guide: io debug has a Not in carts note right after its h1'); }
-      { const r = rend('10-language/30-statements.md'), k = r.f.children, hi = k.findIndex((n) => n.id === 'doc-fallthrough-is-real-and-is-not-checked');
-        check(hi >= 0 && k[hi + 1] && k[hi + 1].attrs.role === 'note' && /^Out of date:/.test(noteText(k[hi + 1])), 'whole guide: statements has an Out of date note under the fallthrough heading'); }
+      { const r = rend('10-language/30-statements.md'); let notes = 0; walk(r.f, (n) => { if (n.attrs && n.attrs.role === 'note' && /^Out of date:/.test(noteText(n))) notes++; });
+        eq(notes, 0, 'whole guide: statements has no Out of date note (the fallthrough section now says what the compiler does)'); }
       { const r = rend('40-console/00-ember-pocket.md'); let notes = 0; walk(r.f, (n) => { if (n.attrs && n.attrs.role === 'note') notes++; }); eq(notes, 0, 'whole guide: the console page has no notes'); }
       // 8
       Object.keys(Tool.TOPICS).forEach((w) => { const t = Tool.TOPICS[w], k = t.indexOf('#'); check(IDS[t.slice(0, k)] && IDS[t.slice(0, k)].has(t.slice(k + 1)), 'whole guide: topic ' + w + ' target exists'); });
