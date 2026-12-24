@@ -460,6 +460,27 @@ function leadModel(m) {
     check(w0 === 20 && g.st.wn === 20 && g.st.wh === h0 - 1, 'G3: a drop pushes a 0 into the full all-hit meter window (wn ' + w0 + ' -> ' + g.st.wn + ', wh ' + h0 + ' -> ' + g.st.wh + ')');
     check(/"HELD "/.test(srcOf('play_draw.ember')), 'G3: the result card has a HELD row (source)');
   }
+  // 4: the first seconds say what to do and show the speed and the beat before the first key
+  {
+    const m = models[0], g = freshAt(0), none = { press: new Map(), hold: new Map() };
+    playTo(g, none, 20);
+    let fb = FB();
+    check(countIn(fb, 24, 16, 112, 1, C.AMBER) === 112, 'G4: song 1 opens with the panel that says what falls and which buttons (rt ' + g.st.rt + ')');
+    const bar = 48 * m.tps;       // the bar line of step 32, drawn like a key from its tick
+    playTo(g, none, 360);
+    fb = FB();
+    const y = 120 - (((bar - g.st.rt) * SONG_SC4[0]) >> 2);
+    check(y > 14 && y < 120 && countIn(fb, 33 - 1, y, 95, 1, C.MIST) === 95 && countIn(fb, 33 - 1, y + 1, 95, 1, C.MIST) === 0, 'G4: a bar line crosses the lanes at the y of its tick (y ' + y + ')');
+    // song 2: LISTEN until the first key is near the top; the panel is gone once keys fall
+    const g3 = freshAt(1);
+    playTo(g3, none, 30);
+    check(countIn(FB(), 56, 16, 48, 1, C.STEEL) === 48, 'G4: song 2 says LISTEN... before its first key');
+    const m1 = models[1], firstKey = Math.min(...m1.tl.keys.filter((k) => k.kind === 'ink').map((k) => k.s)) * m1.tps;
+    playTo(g3, none, firstKey - Math.floor(428 / SONG_SC4[1]) + 10);
+    check(countIn(FB(), 56, 16, 48, 1, C.STEEL) < 48, 'G4: the LISTEN panel is gone once the first key is on screen');
+    const ts = srcOf('title.ember');
+    check(/PRESS ITS BUTTON WHEN AN INK KEY/.test(ts) && !/PRESS A BUTTON WHEN/.test(ts), 'G4: the intro names the lane button, not the A button (source)');
+  }
 
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');

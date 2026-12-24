@@ -289,8 +289,9 @@ fn scene_text(sc: i64, n: i64) -> i64 {
         r = ui_typed_line("CAME, IT TURNED THE KEYS TO INK AND", r, 8, 28, FROST);
         r = ui_typed_line("GLASS, AND THE ORGAN FELL SILENT.", r, 8, 37, FROST);
         r = ui_typed_line("ROMI WILL PLAY IT AWAKE: FOUR SONGS.", r, 8, 51, GLOW);
-        r = ui_typed_line("PRESS A BUTTON WHEN AN INK KEY MEETS", r, 8, 65, FROST);
-        r = ui_typed_line("THE LINE. NEVER TOUCH THE GLASS.", r, 8, 74, FROST);
+        r = ui_typed_line("PRESS ITS BUTTON WHEN AN INK KEY", r, 8, 62, FROST);
+        r = ui_typed_line("MEETS THE LINE. NEVER TOUCH THE", r, 8, 70, FROST);
+        r = ui_typed_line("GLASS.", r, 8, 78, FROST);
     } else if (sc == 1) {
         r = ui_typed_line("THE FIRST PIPES SIGH AND GLOW.", r, 8, 10, FROST);
         r = ui_typed_line("BUT THE KEYS AHEAD ARE CLEVERER:", r, 8, 24, FROST);

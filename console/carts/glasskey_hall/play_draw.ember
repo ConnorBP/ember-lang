@@ -102,6 +102,27 @@ fn kd_keys() {
     }
 }
 
+// the bar and beat lines: they scroll like keys, so the speed and the beat show before the first key and in every gap
+fn kd_bars() {
+    let tps: i64 = g_k_tps;
+    let rel: i64 = g_k_rt - g_off;
+    let s_lo: i64 = (rel - (16 * 4) / g_k_sc4) / tps - 1;
+    let s_hi: i64 = (rel + (112 * 4) / g_k_sc4) / tps + 2;
+    let mut s: i64 = max_i64(s_lo, 0);
+    s = s - (s % 4);
+    for (; s <= s_hi && s < g_k_steps; s += 4) {
+        let y: i64 = kd_y(s * tps + g_off);
+        if (y < 14 || y >= HIT_Y) { continue; }
+        if (s % 16 == 0) {
+            color(MIST);
+            rect(LANE_X0 - 1, y, 4 * LANE_PITCH - 1, 1);
+        } else {
+            color(FOG);
+            for (let mut l: i64 = 0; l < 4; l += 1) { rect(kd_lane_x(l) + 8, y, 6, 1); }
+        }
+    }
+}
+
 fn kd_glyph(lane: i64) {
     if (lane == 0) { text("<"); }
     else if (lane == 1) { text("v"); }
@@ -330,6 +351,24 @@ fn kd_hint() {
     else if (s == 1 && g_k_hint_hold >= 0 && rt >= g_k_hint_hold * g_k_tps + g_off - lead && rt <= g_k_hint_hold * g_k_tps + g_off + 40) { which = 3; }
     else if (s == 2 && g_k_hint_chord >= 0 && rt >= g_k_hint_chord * g_k_tps + g_off - lead && rt <= g_k_hint_chord * g_k_tps + g_off + 40) { which = 4; }
     if (which == 0) {
+        let first: i64 = g_k_first * g_k_tps + g_off;
+        if (g_k_nudge_t == 0 && s == 0 && g_k_hint_ink >= 0 && rt < first - lead - 30) {
+            // the very first seconds of song 1: say what falls and which buttons, before anything falls
+            ui_panel(24, 16, 112, 31, AMBER);
+            ui_text_c("KEYS FALL. PRESS", 19, GLOW);
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                color(FROST);
+                cursor(kd_lane_x(l) + 9, 27);
+                kd_glyph(l);
+            }
+            ui_text_c("WHEN ONE MEETS THE LINE", 36, FROST);
+            return;
+        }
+        if (g_k_nudge_t == 0 && s > 0 && g_k_first < 99999 && rt < first - (107 * 4) / sc4) {
+            ui_panel(56, 16, 48, 11, STEEL);
+            ui_text_c("LISTEN...", 19, FOG);
+            return;
+        }
         if (g_k_nudge_t != 0) {
             ui_panel(30, 16, 100, 19, FROST);
             ui_text_c(g_k_nudge_t > 0 ? "LATE THREE TIMES" : "EARLY THREE TIMES", 19, GLOW);
@@ -462,6 +501,7 @@ fn kp_draw() {
     if (shaking) { camera((g_k_shake_t % 2 == 0) ? 2 : -2, 0); }
     kd_hall();
     light(100);
+    kd_bars();
     kd_keys();
     kd_line_and_sockets();
     kd_magic();
