@@ -1053,7 +1053,10 @@ no-fallthrough arms (unlike `switch`). The type rules:
   may fall through (no exhaustiveness guarantee). A function ending in a
   `match` still needs a trailing `return` or an `else`-balanced `if` to satisfy
   §8. (A future refinement could track exhaustiveness and let an all-returning
-  + wildcard match satisfy §8; v1 does not.)
+  + wildcard match satisfy §8; v1 does not.) Since GA-LANG-07 the exceptions are the
+  ones named below and in §8: an all-returning match with an unguarded `_`, one that
+  covers every variant of a typed enum or both `bool` values, and one whose `|` /
+  `..=` items cover the whole integer type.
 
 **Or-patterns and range patterns (GA-LANG-07 stage 2).** An arm (or a `switch`
 case) may list several items separated by `|`; an item is a literal, a typed-enum
@@ -1068,7 +1071,10 @@ unchanged). When no unguarded `_`/`default` arm exists and the arms use `|` or `
 on an integer subject, the union of the unguarded items is compared with the range of
 the subject's type: a gap is a warning naming it (`match on i64 does not handle 10 and
 above; add a '_' arm`), and a full cover (a `u8` with `0..=127` and `128..=255`) makes
-the match exhaustive for the all-returning rule of §8 (a `switch` too). Lowering:
+the match exhaustive for the all-returning rule of §8 (a `switch` too). A literal or
+range end outside the range of the subject's type can never match and is an error for
+`match` as for `switch` ("pattern 300 can never match: the match value is u8 (it holds 0
+to 255)"; "case 300 can never match: the switch value is u8 ..."). Lowering:
 single value = one Cmp; a range = `Cmp Ge lo` then `Cmp Le hi` (unsigned compares on an
 unsigned subject), identical on the ThinIR interpreter, x64, arm64, WebAssembly (all from
 ThinIR) and the x64 tree-walker. Arms with a single value keep their exact old code.

@@ -195,7 +195,7 @@ fn size_word(n: i64) -> i64 {
 }
 ```
 
-One arm can take several values and ranges. Write the values with `|` and a range as `lo..=hi`; both ends are included, so `0..=9` is ten values. A negative end is `-5..=-1`. Ranges need an integer subject; for an enum or a `bool` list the variants with `|`.
+One arm can take several values and ranges. Write the values with `|` and a range as `lo..=hi`; both ends are included, so `0..=9` is ten values. A negative end is `-5..=-1`. Ranges need an integer subject; for an enum or a `bool` list the variants with `|`. A pattern must be a literal (a number, `-number`, `true`/`false`, an enum variant), not a named `const`. A number outside the type of the matched value can never match and is an error (`pattern 300 can never match: the match value is u8 (it holds 0 to 255)`).
 
 ```ember
 fn grade(score: i64) -> i64 {
