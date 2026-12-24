@@ -7,6 +7,7 @@
 // Prints "shader_core_test: PASS" on success.
 #include <cstdint>
 #include <cstdio>
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -877,6 +878,40 @@ int main(int argc, char** argv) {
     ok(fb[(14 * 4 + 1) * 160 + 17 * 4 + 1] == 1 + (3 + 1) % 14, "vox_top: the column beside the tower is 3");
     ok(fb[50 * 160 + 150] == 1, "vox_top: a column outside the world (x 37) is -1 in the shader (colour " + std::to_string(fb[50 * 160 + 150]) + ")");
     ok(fb[0] == 1 + (9 + 1) % 14 && fb[1] == 1 + (3 + 1) % 14 && fb[2] == 1 && fb[3] == 1, "vox_top: the game asks the same (tower 9, floor 3, outside -1, negative -1)");
+  }
+
+  // ---- a pixel that stops on the processor says why (J6): an index outside an array is the cart's line, not a lack of a graphics chip ----
+  {
+    const std::string src =
+        "global cells: u8[16];\n"
+        "@shader\n"
+        "fn s(x: f32, y: f32) -> i64 {\n"
+        "    let i: i64 = x as i64;\n"
+        "    return cells[i] as i64 + 1;\n"
+        "}\n"
+        "@on_tick fn tick() { shade(s); }\n";
+    char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
+    const int fd = mkstemp(tmpl);
+    ok(fd >= 0, "stopped pixel: a file for stderr");
+    std::string said;
+    if (fd >= 0) {
+      std::fflush(stderr);
+      const int keep = dup(2);
+      dup2(fd, 2);
+      ok(load(src) >= 0, "stopped pixel: the cart loads");
+      ec_tick(0);
+      (void)ec_framebuffer();   // (the processor's picture is made when it is asked for)
+      std::fflush(stderr);
+      dup2(keep, 2);
+      close(keep);
+      char b[2048]; ssize_t n;
+      lseek(fd, 0, SEEK_SET);
+      while ((n = read(fd, b, sizeof b)) > 0) said.append(b, size_t(n));
+      close(fd);
+      unlink(tmpl);
+    }
+    ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("index out of range") != std::string::npos,
+       "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

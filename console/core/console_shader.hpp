@@ -68,6 +68,8 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
 using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value);
 // A module with shaders was installed (or none: set == nullptr). Clears the frame list. `globals` is its globals block.
 void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner);
+// The runner says why a pixel stopped (the trap's reason and the cart's line, 0 when unknown); the screen and the log then say the real reason.
+void shade_note_stop(const std::string& reason, int line);
 // A cold start or reset emptied the framebuffer.
 void shade_clear();
 // After a tick: drops the calls no pixel shows any more and renumbers the rest.

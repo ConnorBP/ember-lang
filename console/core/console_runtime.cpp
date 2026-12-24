@@ -809,6 +809,7 @@ bool shader_driver_runner(int drv_slot, int64_t* value) {
     if (!g_rt.mod) return false;
     const CallOutcome o = run_slot(*g_rt.mod, drv_slot, 200000, "shader");
     *value = o.value;
+    if (o.trapped) shade_note_stop(o.message, int(o.loc.line));
     return !o.trapped;
 }
 

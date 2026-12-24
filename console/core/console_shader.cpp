@@ -612,6 +612,7 @@ struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
 bool g_over_logged = false;
 bool g_picture_coarse = false, g_picture_cut = false, g_cost_logged = false;   // the work limit of one picture drew a call coarser / left one out (the host says so on the screen)
+std::string g_stop_reason; int g_stop_line = 0, g_stop_for_label = 0;   // why the first pixel stopped (shade_note_stop)
 bool g_cpu_stopped = false;   // a shader stopped on the CPU (too heavy for it): the picture says so
 
 // the CPU version's results, valid until the next call or compaction
@@ -717,7 +718,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             g_px_y = float(y - y % c.ph + c.cam_y);
             int64_t v = 0;
             bool ok = true;
-            if (new_row && new_col) { g_turn_left = kShaderTurnBudget; g_turn_active = true; ok = g_runner && g_runner(se.drv_slot, &v); g_turn_active = false; last_v = v; }
+            if (new_row && new_col) { g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true; ok = g_runner && g_runner(se.drv_slot, &v); g_turn_active = false; last_v = v; }
             else if (new_row) v = last_v;
             else v = row_v[size_t(x - c.x0)];
             if (new_row) row_v[size_t(x - c.x0)] = v;
@@ -728,7 +729,9 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
                 g_cpu_stopped = true;
                 if (!reported) {
                     reported = true;
-                    std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d: its pixel is colour 0\n", se.name.c_str(), x, y);
+                    std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d%s%s%s: its pixel is colour 0\n", se.name.c_str(), x, y,
+                                 g_stop_line > 0 ? (" (line " + std::to_string(g_stop_line) + ": ").c_str() : "", g_stop_reason.c_str(), g_stop_line > 0 ? ")" : "");
+                    g_stop_for_label = g_stop_reason.find("budget") == std::string::npos && g_stop_line > 0 ? g_stop_line : 0;
                 }
             }
             if (v < 0) {
@@ -759,7 +762,7 @@ void resolve_cpu() {
     if (g_res.valid) return;
     Device& d = device();
     g_eff.assign(g_calls.size(), Effective{});
-    g_cpu_stopped = false;
+    g_cpu_stopped = false; g_stop_for_label = 0;
     std::vector<uint8_t> pic_idx(kFbBytes), pic_lvl(kFbBytes);
     for (size_t j = 0; j < g_calls.size(); ++j) {
         const ShadeCall& c = g_calls[j];
@@ -776,7 +779,8 @@ void resolve_cpu() {
     std::memcpy(g_res.fb, idx.data(), kFbBytes);
     std::memcpy(g_res.lp, lvl.data(), kFbBytes);
     // a shader too heavy for the CPU leaves colour 0 where it should be: say why, on the screen
-    if (g_cpu_stopped) device_label(g_res.fb, g_res.lp, "THIS CART NEEDS A GRAPHICS CHIP", 4, 4);
+    // (a pixel that stopped for a mistake in the shader itself, an index outside an array or a division by zero, is not a chip's work: the line is named)
+    if (g_cpu_stopped) device_label(g_res.fb, g_res.lp, g_stop_for_label > 0 ? ("A SHADER STOPPED AT LINE " + std::to_string(g_stop_for_label)).c_str() : "THIS CART NEEDS A GRAPHICS CHIP", 4, 4);
     g_res.valid = true;
 }
 
@@ -898,6 +902,8 @@ void n_shade(int64_t rect, int64_t idx) {
 }
 
 }  // namespace
+
+void shade_note_stop(const std::string& reason, int line) { g_stop_reason = reason; g_stop_line = line; }
 
 void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner) {
     Device& d = device();
