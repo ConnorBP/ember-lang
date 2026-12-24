@@ -584,7 +584,7 @@ Carts from the Market are strangers' code. **A cart never supplies GLSL**: it is
 
 ### 6.2 The work limit
 
-(First plan. 10.2 replaces the three limits, 6.3 and 6.4.)
+(First plan. 10.1 replaces the three limits, 6.3 and 6.4.)
 
 The compiler adds up the worst case: every branch, every loop at its full number of turns, in nanoseconds of the ANS13's GPU as measured (1.1 a step, 2.2 a sine, 1.9 a read; a grid read counts as far, 20, once a loop).
 
@@ -1141,7 +1141,7 @@ What each step cost: the plants themselves (b), 1 to 3 ms in the day and in the 
 ## 8. What the first version leaves out
 
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.
-- **Vertex shaders, triangles, compute, shaders that write a picture for the next shader.** `pget` and arrays cover the console's needs. (The last one changed: 10.1; quads: 10.7.)
+- **Vertex shaders, triangles, compute, shaders that write a picture for the next shader.** `pget` and arrays cover the console's needs. (The last one changed: 10.5; quads: 10.7.)
 - **Jumping over empty bricks of 4 x 4 x 4 in `walk`.** In round 1 it helped only the slowest frames (p95 at distance 32: 6.3 against 7.4 ms). The way that pays is the map of column heights, 7.3.
 - **Arrays of structs** in a shader, except `vec2` and `vec3`. Use one array for each field.
 - **`while`**, `f64`, 64-bit whole numbers, and extra arguments to `shade` (globals do that).
@@ -1173,47 +1173,32 @@ What each step cost: the plants themselves (b), 1 to 3 ms in the day and in the 
 
 ## 10. The system completed
 
-**Design, 2026-12-24.** The owner: "make sure the shader design uses our ember native shader system, and if it discovers edge cases our system cannot handle it should improve our shader system".
-Sources: the open points of `TODO.md` and what two research jobs on block worlds could not write in Ember. In the order of what the block world and today's games gain.
+**Design, 2026-12-24.** The owner: "if it discovers edge cases our system cannot handle it should improve our shader system". In the order of what the block world and today's games gain; the times are from a bench on the ANS13.
 
-**Three rules.** The 13 shaders in the repository keep their generated text byte for byte (a test pins the hashes). What whole numbers decide is equal to the bit on chip and processor, the rest stays inside 5.4. New names follow 2.8 (only in a cart with a `@shader`; the cart's own function wins).
-**Builders:** A is the language, the writer and the CPU version; B is the hosts and everything measured while running.
+**Three rules.** The 13 shaders in the repository keep their generated text byte for byte (a test pins the hashes), unless a measurement shows new text faster. What whole numbers decide is equal to the bit on chip and processor, the rest stays inside 5.4. New names follow 2.8 (only in a cart with a `@shader`; the cart's own function wins).
+**Builders:** A: language, writer, CPU version. B: the hosts and all that is measured while running.
 
 | | Part | Gain | Size, builder | Test, and the control that must fail |
 |---|---|---|---|---|
-| 10.1 | a shader fills a grid | a ray starts where the air ends (10.2 turns a pixel become 3.6 at view 40); water, spreading light, the last picture | large, A and B | four carts, 60 ticks, GPU against CPU cell by cell: equal. Control: the two copies not swapped |
-| 10.2 | the work limit | ray walks in plain Ember; shader carts in the Market | middle A, large B | carts that hit the cap: CPU equals GPU; a hostile set: no picture over 1 s, buttons still answer. Control: no cap |
-| 10.3 | saved programs, bar, contexts, Calm | 2.7 s of standing still at Cairnlight's start | four times middle, B | the second start builds nothing, a cut file is refused, a forced loss gives the same picture, Calm equals today's within 1 of 255. Control: a key without the driver's version |
-| 10.4 | arrays, sprites, maps | tile maps and height maps without packing by hand | middle A, small B | every type, both ends, outside, a change every tick; `sget` against `spr`. Control: one changed row not sent |
-| 10.5 | noise, hash | clouds, water, sparkle | small, A | 4,096 pinned values, pictures equal on chip, CPU and web. Control: another constant |
+| 10.1 | the work limit | far land by rays in plain Ember (today refused); shader carts in the Market | middle A, large B | carts at the cap: CPU equals GPU; a hostile set: no picture over 1 s. Control: no cap |
+| 10.2 | saved programs, bar, contexts, Calm | Cairnlight stands still for 3 s at its start; a saved program loads in 1.3 ms | four times middle, B | the second start builds nothing, a cut file is refused, a forced loss gives the same picture, Calm as today within 1 of 255. Control: a key without the driver |
+| 10.3 | arrays, sprites, the console's world | tile maps and height maps without packing by hand; shorter walks | middle A, small B | every type, both ends, outside; `sget` against `spr`, `vox_see` against `walk`. Control: one changed row not sent |
+| 10.4 | noise, hash | land, clouds, water, sparkle; in the game about 10 units a point instead of 460 | small, A | 4,096 pinned values, pictures equal on chip, CPU and web. Control: another constant |
+| 10.5 | a shader fills a grid | water, spreading light, sun maps, the last picture | large, A and B | four carts, 60 ticks, GPU against CPU cell by cell: equal. Control: the two copies not swapped |
 | 10.6 | whole numbers | hashes, masks | small, `u64` middle, A | 100,000 random operations equal. Control: a shift count not masked |
 | 10.7 | quads | open | large, nobody yet | |
 
-### 10.1 A shader that fills a grid
+### 10.1 The work limit
 
 ```ember
-@grid(20, 18) @shader fn aim(x: i64, y: i64) -> f32 { return free_way(x * 8, y * 8); }    // one number for each 8 x 8 pixels
-// in tick: fill(aim); shade(land);        in land: let start: f32 = aim[x as i64 / 8, y as i64 / 8];
-```
-
-- `fill(name)` works out every cell; `name[x, y]` reads the result in any shader. A grid not filled again keeps what it holds (a sun map is made when the sun has moved).
-- **Inside its own function `aim[x, y]` is what the grid held before this `fill`.** That one rule gives water, light that spreads and, with `@grid(160, 144)`, all that uses the picture before (keep each pixel's hit, look it up again). `pget` there is the picture at `fill`.
-- **Several values:** the result is a number, `vec2`, `vec3` or a struct of up to four 32-bit numbers.
-- **GPU:** whole-number targets of 1, 2 or 4 words, floats as their bits; ES 3.0 and WebGL2 can draw into those without an extension, into floats not. **CPU:** the same function into the same buffer when a picture is asked for. The game cannot read a grid (5.2); it may call `aim(3, 4)`.
-- **Limits:** two sides up to 1,024, 4 MB together, 8 fills a picture. After a lost context a grid is 0: one that builds on itself must find its way from there.
-- **Price on the G31:** not measured yet; a bench with every piece of this section waits for the handheld. The passes the fused one replaced (7.3 D) cost about 0.4 ms of GPU and 0.5 ms of calls each at 160 x 144; a 20 x 18 grid costs mostly the calls.
-
-### 10.2 The work limit
-
-```ember
-for (let mut i: i64 = 0; i < 120; i += 1) { if (step_on()) { break; } }       // usually 10 turns: allowed now, and counted while it runs
+for (let mut i: i64 = 0; i < 120; i += 1) { if (step_on()) { break; } }       // usually 10 turns: allowed now, counted while it runs
 @shader(2, 2) fn mist(x: f32, y: f32) -> i64 { ... }                          // coarser pixels by the author's choice (2.7)
 ```
 
-**While compiling** (replaces 6.2). A worst case up to 8,000 steps a pixel is fine, as today. Above that, loops with a way out (`break`, `return`) are counted while they run: each turn takes its own steps off a budget of 24,000, the same numbers on chip and processor, and at 0 all loops end, so both stop at the same turn.
-The work outside such loops stays under 8,000. The program written out in full (both sides of every branch, every helper where it is used) stays under 20,000 steps, which bounds the driver's compile time. All calls of one picture stay under 600 ms by count; what goes over is drawn in pixels of 2 x 2, else left out. What the counter costs on the G31 is measured before it is built in.
+**While compiling** (replaces 6.2). A worst case up to 8,000 steps a pixel is fine, as today. Above that, loops with a way out (`break`, `return`) are counted while they run: each turn takes its own steps off a budget of 32,000, the same numbers on chip and processor, and at 0 all loops end, so both stop at the same turn. Price: 0.8 ns a turn, 0.2 ms a screen for a walk of ten turns.
+The work outside such loops stays under 8,000. The program written out in full (both sides of every branch, every helper where it is used) stays under 20,000 steps, which bounds the driver's compile time. All calls of one picture stay under 800 ms by count; what goes over is drawn in pixels of 2 x 2, else left out. (The count is careful: plain arithmetic ran about seven times faster.)
 
-**While running** the host looks once a picture whether the GPU is done (`glFenceSync`; it never waits):
+**While running** the host asks whether the GPU is done (`glFenceSync`, never waiting; 0.14 ms, so a good shader is asked once in 16 pictures):
 
 | State | When | What happens |
 |---|---|---|
@@ -1225,38 +1210,54 @@ The work outside such loops stays under 8,000. The program written out in full (
 
 The CPU version works 8 ms a shown picture and goes on in the next; runs that write a file are complete. With both halves and the hostile set in, the Market takes `@shader` carts.
 
-### 10.3 Saved programs, bar, contexts, Calm
+### 10.2 Saved programs, bar, contexts, Calm
 
 ```ember
-if (gpu() == 2) { cls(1); text("LOADING"); return; }          // still building, or the world is on its way: nothing new to learn
+if (gpu() == 2) { cls(1); text("LOADING"); return; }          // as today; also after a lost context
 if (gpu() > 0) { vox_view(); shade(land); } else { vox_draw(); }
 ```
 
-- **Native.** A file for each program beside the saves, its key made of the shader's text, the driver's vendor, renderer and version, and the console's build; used only if key, length and checksum match and the link is good, else removed and built again. At most 8 MB, oldest first. Carts cannot name or write these files.
-- **First start.** A second thread with a context of its own builds and hands over only the saved program, so a bar can move; the first tick waits for all programs. Without saved formats: the main thread, behind BUILDING THE PICTURE. It works on this PC's AMD graphics; the handheld's driver has to show it still.
-- **Web.** WebGL gives no program bytes, the browser has its own cache. All programs start at load, `KHR_parallel_shader_compile` tells when they are ready; same bar.
-- **A lost context.** Web: as built, plus a fresh canvas when it does not come back in 5 s. Native: the presenter is closed and opened, programs come from their files, the world is sent again.
-- **Calm.** The light is added up on the chip in two tiny whole-number passes (20 x 18, 1 x 1), a third keeps the last mean and gives the gain to the window pass, by today's rule.
+- **Native.** A file for each program beside the saves, its key made of the shader's text, the driver's name and version, and the console's build; used only if key, length and checksum match and the link is good, else built again. At most 8 MB, the oldest go first. Carts cannot name or write these files.
+- **First start.** A second thread with a context of its own builds and hands over only the saved program, so a bar can move; the first tick waits for all programs. On the ANS13 that took 3.65 s, and none of the 221 pictures shown meanwhile took more than 17.1 ms. A driver that cannot: the main thread, behind BUILDING THE PICTURE.
+- **Web.** The browser keeps its own cache. All programs start at load, `KHR_parallel_shader_compile` tells when they are ready; same bar.
+- **A lost context.** Web: as built, plus a fresh canvas after 5 s without it. Native: the presenter is closed and opened, programs come from their files, the world is sent again.
+- **Calm.** Two tiny whole-number passes add up the light on the chip, a third applies today's rule and hands the gain to the window pass. No read-back.
 
-### 10.4 Arrays, sprites, maps
+### 10.3 Arrays, sprites, the console's world
 
 ```ember
-@grid(20, 18) global level: u8[360];   global lamps: vec3[8];   const RAMP: i64[4] = [1, 5, 13, 12];
-let c: i64 = sget(level[x as i64 / 8, y as i64 / 8] as i64, x as i64 & 7, y as i64 & 7);          // this pixel of the tile map
+let c: i64 = sget(level[x as i64 / 8, y as i64 / 8] as i64, x as i64 & 7, y as i64 & 7);     // this pixel of a tile map: @grid(20, 18) global level: u8[360];
+let h: Hit = vox_see(x, y, 40.0);                                                             // the first block this pixel sees, up to 40 blocks away
 ```
 
-- **One texture of 32-bit words for all arrays that are not `u8`:** every number type (`i64` as its low 32 bits), `f32`, `u64`, vectors, structs. The limit of 4 arrays goes: a fifth `u8` array is read from it, too. Short `const` arrays become tables in the text, `switch` an `if` chain.
+- **One texture of 32-bit words for all arrays that are not `u8`:** every number type (`i64` as its low 32 bits), `f32`, `u64`, vectors, structs. The limit of 4 arrays goes: a fifth `u8` array is read from it, too (1.7 ns a read instead of 1.4). Short `const` arrays become tables in the text (0.7 ns), `switch` an `if` chain.
 - `sget(id, x, y)`: 0 to 15, -1 where the sprite is clear; in the game, too. The Map panel writes `@grid(w, h)` before its array.
-- `soft(dark, x, z)` blends four cells (four reads: the chip's own filter differs between chips). `vox_top(x, z)` is the highest block of a column.
+- `soft(dark, x, z)` blends four cells (four reads: the chip's own filter differs between chips).
+- `vox_top(x, z)`: the highest block of a column, in shader and game. `vox_see(x, y, reach)`: the engine finds the block whatever way is quickest (first by working out, for 20 x 18 squares, how far the air reaches: ten turns a pixel become under four at view 40). Cairnlight changes over only if the handheld shows a gain.
 
-### 10.5 Noise that is the same on every chip
+### 10.4 Noise that is the same on every chip
 
 ```ember
 let hills: f32 = layers(4, noise(x * 0.05, y * 0.05));                             // 0 to 1; also noise(x, y, z), perlin(x, y), perlin(x, y, z)
 if (hash(x as i64, y as i64, frame() / 8) % 200 == 0) { return lit(7, 100); }      // sparkle: 0 to 65,535
 ```
 
-`noise` blends random values, `perlin` random slopes; each of the `layers` is twice as fine and half as strong. A 32-bit hash gives the corners, the place between them is cut to 1/4096 and blended in whole numbers: the same x and y give the same bits everywhere. A prototype did so in 2D and 3D at 65,536 places on an AMD chip, on Mesa and on the processor. By count 80 steps in 2D and 170 in 3D, 2 and 4.3 ms for a whole screen of the G31: large, slow noise belongs in an 80 x 72 grid, filled every few ticks and read with `soft`.
+`noise` blends random values, `perlin` random slopes; each of the `layers` is twice as fine and half as strong. A 32-bit hash gives the corners, the place between them is cut to 1/4096 and blended in whole numbers: the same x and y give the same bits everywhere (tried for `noise` at 65,536 places on G31, AMD, Mesa and processor: 0 differ).
+So the game may use them for its land, with the same numbers; `hills(seed, size, x, z)` and `hills3(seed, size, x, y, z)` take whole places as far out as 32 bits go. A whole screen on the G31: `noise` 0.26 ms, in 3D and `perlin` 0.43, four layers 1.1.
+
+### 10.5 A shader that fills a grid
+
+```ember
+@grid(80, 72) @shader fn glow(x: i64, y: i64) -> f32 { return max(lamp_at(x, y), (glow[x - 1, y] + glow[x + 1, y] + glow[x, y - 1] + glow[x, y + 1]) * 0.24); }
+// in tick: fill(glow); shade(cave);           in cave: let b: f32 = glow[x as i64 / 2, y as i64 / 2];
+```
+
+- `fill(name)` works out every cell; `name[x, y]` reads the result in any shader. A grid not filled again keeps what it holds (a sun map is made when the sun has moved).
+- **Inside its own function `glow[x, y]` is what the grid held before this `fill`.** That one rule gives light that spreads, water and, with `@grid(160, 144)`, all that uses the picture before (keep each pixel's hit, look it up again). `pget` there is the picture at `fill`.
+- **Several values:** the result is a number, `vec2`, `vec3` or a struct of up to four 32-bit numbers.
+- **GPU:** whole-number targets of 1, 2 or 4 words, floats as their bits; ES 3.0 and WebGL2 can draw into those without an extension, into floats not. **CPU:** the same function into the same buffer when a picture is asked for. The game cannot read a grid (5.2).
+- **Limits:** two sides up to 1,024, 4 MB together, 8 fills a picture. After a lost context a grid is 0: one that builds on itself must find its way from there.
+- **Price:** 0.5 ms for 20 x 18, 0.7 for 160 x 144, 0.9 with four numbers a cell, nearly all of it calls: worth it for thousands of cells, not for hundreds.
 
 ### 10.6 Whole numbers for real
 
@@ -1265,8 +1266,8 @@ let m: u64 = brick[x / 4, z / 4];                            // 64 cells, one bi
 if (m != 0) { first = low_bit(m); many = bits(m); }          // the lowest set bit (-1: none), and how many are set
 ```
 
-`i64`, `i32` and `u32` stay as they are (32 bits, sums wrap, shift counts from their low 5 bits). A `u64` becomes a `uvec2` with `& | ^ ~ << >> == !=`, `bits` and `low_bit`; the processor uses the plain `u64` (today such a value has 32 bits on the chip and 64 on the processor, silently).
-GLSL ES 3.00 has no bit count: 12 operations, the lowest bit 5. Division by 0 and a read outside an array give 0 on both sides (today the processor's pixel stops). Last in line, because brick masks measured slower than the map of heights (6.8 against 2.8 ms, 7.3).
+`i64`, `i32` and `u32` stay as they are: 32 bits, sums wrap, shift counts from their low 5 bits. A `u64` becomes a `uvec2` with `& | ^ ~ << >> == !=`, `bits` and `low_bit`; the processor uses the plain `u64` (today it has 32 bits on the chip and 64 on the processor, silently).
+GLSL ES 3.00 has no bit count; written out, `bits` takes 1.9 ns, `low_bit` 1.0, a 64-bit shift 2.1. Division by 0 and a read outside an array give 0 on both sides (today the processor's pixel stops). Last in line, because walks through bit masks were slower than the map of heights (7.3).
 
 ### 10.7 Quads (a sketch)
 
@@ -1275,25 +1276,25 @@ GLSL ES 3.00 has no bit count: 12 operations, the lowest bit 5. Division by 0 an
 // in tick: quads(400, place, bark);          bark(q: Quad, u: f32, v: f32) -> i64 colours it, deep() says what is in front
 ```
 
-Instanced quads without vertex buffers, and a small rasteriser in the core for the processor, whose edges cannot match a chip's to the bit. Built only if the research shows that meshes beat rays.
+Instanced quads without vertex buffers, and a small rasteriser for the processor, whose edges cannot match a chip's to the bit. Built only if the research shows that meshes beat rays; a mesh of the console's own world would hide behind `vox_see`.
 
 ### 10.8 What the author reads
 
 | Written | Message |
 |---|---|
-| `aim[3, 4]` in tick | `aim` is worked out on the graphics chip and the game cannot see it. Call `aim(3, 4)` for one cell |
-| `shade(aim)`, `fill(land)` | `aim` fills a grid: `fill(aim)`. / To fill a grid, `land` needs `@grid(w, h)` before `@shader` |
-| `(x: f32, ...)`, three sides, five numbers | a shader that fills a grid takes the cell as `(x: i64, y: i64)` / fills two sides, not three / returns up to four numbers, `Far` has five |
-| too much work | outside its loops this shader may take 9,100 steps for one pixel; the limit is 8,000 / (warning) the loop in line 14 may need 30,842 steps; it ends after 24,000 |
+| too much work | outside its loops this shader may take 9,100 steps for one pixel; the limit is 8,000 / (warning) the loop in line 14 may need 57,040 steps; it ends after 32,000 |
 | too big | written out in full this shader has 31,000 steps; the limit is 20,000. `blur` is used in 96 places |
-| too heavy | log: `mist` is drawn in pixels of 2 x 2, the picture may take 740 ms; screen: THIS PICTURE IS TOO HEAVY HERE: DRAWN COARSER |
+| too heavy | log: `mist` is drawn in pixels of 2 x 2, the picture may take 950 ms; screen: THIS PICTURE IS TOO HEAVY HERE: DRAWN COARSER |
 | locked | screen: THE GRAPHICS OF THIS CART STOPPED THE MACHINE LAST TIME: DRAWN WITHOUT THEM |
 | `rocks[i]` on `T[..N]` | `rocks` grows and shrinks; a shader reads arrays of a fixed length. Copy what it needs in tick |
 | `level[x, y]` with `f32` | a grid takes whole numbers: `level[x as i64 / 8, y as i64 / 8]` |
 | a 17th texture | this shader reads 17 things and a chip has room for 16: ... Put two `u8` arrays into one |
 | `spr(...)`, `rnd(10)` in a shader | `spr` draws; `sget(id, x, y)` gives one pixel of it / `rnd` is the game's dice; use `hash(x as i64, y as i64) % 10` |
 | `noise(x)`, `layers(n, x)` | `noise` takes a place: `noise(x, y)` or `noise(x, y, z)` / `layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)` |
+| `glow[3, 4]` in tick | `glow` is worked out on the graphics chip and the game cannot see it. Call `glow(3, 4)` for one cell |
+| `shade(glow)`, `fill(land)` | `glow` fills a grid: `fill(glow)` / to fill a grid, `land` needs `@grid(w, h)` before `@shader` |
+| `(x: f32, ...)`, three sides, five numbers | a shader that fills a grid takes the cell as `(x: i64, y: i64)` / fills two sides, not three / returns up to four numbers, `Far` has five |
 | `m + 1` on `u64`, `0x9E3779B9` as `i64` | a shader can mask, shift and count a `u64`, not add to it; use `u32` / this number needs `u32` in a shader |
 
-**Left out:** `while`, `f64`, 64-bit sums, fills with three sides, worlds over 1 MiB of a cart's own (`vox` has that), compiled variants (two `@shader` functions that call one helper with `true` and `false` do it today).
-**Waits for the research:** a walk that starts later or aims by itself, `walk` over a grid of heights.
+**Left out:** `while`, `f64`, 64-bit sums, fills with three sides, arrays over 1 MiB, compiled variants (two `@shader` functions that call one helper with `true` and `false` do it today).
+**Waits for the research:** a block world that moves with the player, `walk` over a grid of heights.
