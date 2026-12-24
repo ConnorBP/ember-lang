@@ -102,6 +102,7 @@ class Gen:
         self.boot = []         # statements of @entry
         self.tables = 0
         self.budget = None
+        self.calm = False      # a calm program has no trapping input: it runs all its ticks (state over many ticks)
 
     def name(self, p):
         self.uid += 1
@@ -117,7 +118,7 @@ class Gen:
     def table(self, good, bad, ticks=24, arm=0.4):
         """A global i64[ticks] table: the first ticks come from `good`, from a random tick on a value of `bad` (with probability `arm`)."""
         vals = [self.pick(good) for _ in range(ticks)]
-        if bad and self.chance(arm):
+        if bad and not self.calm and self.chance(arm):
             first = self.r.randint(3, 22)
             for k in range(first, ticks):
                 vals[k] = self.pick(bad) if self.chance(0.5) or k == first else self.pick(good)
@@ -280,7 +281,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         body.append("let i: %s = %s;" % (it, self.q(tbl, it)))
         body.append("let j: %s = %s;" % (it, self.q(tbl2, it)))
         body.append("let mut r: i64 = t;")
-        ix = lambda: self.pick(["i", "j", "(i + %s)" % int_lit(it, self.pick([1, 2, 3, 127])), "(i - %s)" % int_lit(it, self.pick([1, 2])),
+        ix = (lambda: self.pick(["i", "j", "(i / %s)" % int_lit(it, 2)])) if self.calm else lambda: self.pick(["i", "j", "(i + %s)" % int_lit(it, self.pick([1, 2, 3, 127])), "(i - %s)" % int_lit(it, self.pick([1, 2])),
                                  "(i * %s)" % int_lit(it, self.pick([2, 3, 4])), "(i >> %s)" % int_lit("u8", self.pick([1, 2, 3])),
                                  "(i & %s)" % int_lit(it, tmax(it) // 2 if tmax(it) > 4 else 1), "(i ^ j)", "(i + j)"])
         for _ in range(self.r.randint(2, 6)):
@@ -502,6 +503,9 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         seq = sorted(self.r.sample(good, min(len(good), 6)))
         seq += sorted(self.r.sample(bad, min(len(bad), 8)))
         seq = (seq + [0] * 24)[:24] if self.chance(0.8) else sorted([self.r.randint(0, lim + 4) for _ in range(24)])
+        if self.calm:
+            seq = [v for v in seq if v < lim - 3] + [0] * 24
+            seq = seq[:24]
         tb = self.name("Q")
         self.decls.append("global %s: i64[24] = [%s];" % (tb, ", ".join(str(v) for v in seq)))
         fa = ("let mut buf: u8[%d];\n    buf[(n %% %d) as u32] = (n as u8);\n    let bb: i64 = buf[(n %% %d) as u32] as i64;" % (frame_arr, frame_arr, frame_arr)) if frame_arr else "let bb: i64 = n;"
@@ -997,7 +1001,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
             elif m == 5:
                 body.append("if (%s.len > 0) { %s.remove_swap(a %% %s.len); }" % (gl, gl, gl))
             elif m == 6:
-                body.append("r = mix(r, (%s[i].x as i64) + (%s[i].y as i64));" % (gl, gl))   # past len: trap
+                body.append(("if (i < %s.len) { " % gl if self.calm else "") + "r = mix(r, (%s[i].x as i64) + (%s[i].y as i64));" % (gl, gl) + (" }" if self.calm else ""))   # past len: trap
             elif m == 7:
                 body.append("for (p in %s) { r = mix(r, p.x as i64); }" % gl)
             elif m == 8:
@@ -1064,7 +1068,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("namespace %s {\n    const Z: i64 = %d;\n    fn f(a: i64, b: i64 = 4, c: u8 = 3) -> i64 { return a * b + (c as i64) + Z; }\n    fn g(a: %s) -> %s { return a / %s + a %% %s; }\n}" % (
             ns, self.r.randint(-5, 90), t, t, "(%s)" % int_lit(t, 3) if True else "3", "(%s)" % int_lit(t, 7)))
         tb = self.table(edge_ints(t) if t != "i64" else I64_EDGES, [])
-        arm = self.r.randint(3, 22) if self.chance(0.5) else 99
+        arm = self.r.randint(3, 22) if self.chance(0.5) and not self.calm else 99
         body = ["let mut r: i64 = t;", "let x: %s = %s;" % (t, self.q(tb, t)),
                 "r = mix(r, (x / %s) as i64);" % ck, "r = mix(r, (x %% %s) as i64);" % ck,
                 "r = mix(r, ((x << %s) >> %s) as i64);" % (csh, csh),
@@ -1080,16 +1084,16 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
 
 
     def scn_trydeep(self):
-        """try blocks nested through recursion (the catch stack holds 256 entries, the call depth limit may be above that), defer in every
+        """try blocks nested through recursion (the catch stack holds 256 entries, a defer and a try use one each, the call depth limit may be above that), defer in every
         level, a throw from the bottom that some levels rethrow."""
         fname = self.name("std")
         rec = self.name("htd")
         lim = self.depth
-        catch_lim = 256
+        catch_lim = 128   # the catch stack holds 256 entries and a function with a defer and a try uses two
         top = min(lim, 1024)
-        good = [0, 1, 2, 5, 10, 40, 100, 200, min(240, top - 4) if top > 8 else 1, 250]
+        good = [0, 1, 2, 5, 10, 40, 100, 120, 124]
         good = [v for v in good if v < top - 3] or [1]
-        bad = [v for v in (catch_lim - 1, catch_lim, catch_lim + 1, catch_lim + 2, top - 2, top - 1, top, top + 1, top + 5) if v >= 0]
+        bad = [v for v in (catch_lim - 1, catch_lim, catch_lim + 1, catch_lim + 2, 200, 255, 256, top - 2, top - 1, top, top + 1, top + 5) if v >= 0]
         tb = self.table(good, bad, arm=0.6)
         rem = self.pick([2, 3, 5, 7])
         self.decls.append("fn %s(n: i64) -> i64 {\n    defer H3 = mix(H3, n);\n    if (n <= 0) { throw 7; }\n    let mut r: i64 = 0;\n"
@@ -1111,6 +1115,9 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
             self.depth = self.pick([1, 2, 3, 5, 10, 33]) if self.chance(0.2) else self.pick([6, 10, 33, 64, 128])
         if "trydeep" in names and "frame" not in names and self.depth == 256:
             self.depth = self.pick([256, 600, 1000])   # above the catch stack's 256 entries the catch depth traps first
+        self.calm = self.chance(0.25)
+        if self.calm:
+            names = [n for n in names if n not in ("budget", "trapexpr")] or ["rand"]
         names = sorted(names, key=lambda n: (n != "frame", n != "recur"))   # the frame scenario may lower the depth limit the recursion aims at
         for nm in names:
             getattr(self, "scn_" + nm)()
