@@ -73,7 +73,7 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   const M = await require(modulePath)();
   const s = new ABI.Sess(M);
   const { BTN, MODE } = ABI;
-  s.clearSaves(); s.setSlot(47, 1073741824); s.boot(src, true);          // all practice pieces skipped: section 5 tests them
+  s.clearSaves(); s.setSlot(47, 1073741824 + (1023 << 20)); s.boot(src, true);          // all practice pieces skipped: section 5 tests them
   let st = s.ticks(3, 0);
   check(st.mode === MODE.title, 'boots to the title');
   check(st.unlocked === 2, 'fresh game: two chambers open');

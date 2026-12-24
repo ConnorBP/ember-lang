@@ -20,7 +20,7 @@ function plan(P, seq) {
   for (const q of seq || P.solution) {
     if (typeof q === 'number') out.push({ wait: q * 2 });
     else if (q === 'rest') out.push({ wait: 160 });
-    else if (NAMES[q]) out.push({ goto: gateCell(P, q), press: 'A' });
+    else if (NAMES[q]) out.push({ goto: gateCell(P, q), press: 'A', valve: true });
     else { const a = P.act[q]; if (!a) throw new Error(P.id + ': no action ' + q); const x = !P.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; out.push({ goto: [x, a[2]], press: a[0] === 'dig' ? 'A' : 'B' }); }
   }
   return out;
@@ -31,8 +31,10 @@ function play(s, P, o) {
     if (st.wait !== undefined) { for (let i = 0; i < st.wait; i++) t(0); continue; }
     let guard = 0; while ((s.s.cx !== st.goto[0] || s.s.cy !== st.goto[1]) && guard++ < 200) { const m = s.s.cx < st.goto[0] ? BTN.R : s.s.cx > st.goto[0] ? BTN.L : s.s.cy < st.goto[1] ? BTN.D : BTN.U; t(m); t(0); }
     for (let i = 0; i < (o.gap === undefined ? 20 : o.gap); i++) t(0);
-    for (let i = 0; i < (st.press === 'B' ? 3 : 1); i++) t(BTN[st.press]); t(0);   // clay is placed while B is held (on the first tick of a step), a cut or a valve on the press for (let i = 0; i < (o.gap === undefined ? 20 : o.gap); i++) t(0);
+    for (let i = 0; i < (st.press === 'B' || (st.press === 'A' && P.digs < 0 && !st.valve) ? 3 : 1); i++) t(BTN[st.press]); t(0);   // clay is placed while B is held (on the first tick of a step), a cut or a valve on the press for (let i = 0; i < (o.gap === undefined ? 20 : o.gap); i++) t(0);
   }
   return n;
 }
-module.exports = { plan, play, gateCell };
+// a solved piece shows its rule and waits for A: press it as soon as the box asks (a human would read it first)
+function finish(s, k, max, onTick) { let n = 0; while (s.s.pz === k && n < (max || 1200)) { s.tick(s.s.pzEnd >= 80 ? BTN.A : 0); n++; if (onTick) onTick(n); if (s.s.pzEnd >= 80) { s.tick(0); n++; } } return n; }
+module.exports = { plan, play, gateCell, finish };

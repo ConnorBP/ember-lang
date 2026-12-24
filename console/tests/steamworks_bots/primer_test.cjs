@@ -6,7 +6,7 @@ const path = require('path');
 const ABI = require('./abi.cjs');
 const PB = require('./primer_bot.cjs');
 const { BTN, MODE } = ABI;
-const PZ_ALL = 1073741824, SAVE_MAGIC = 1398036276, OLD_MAGIC = 1398036273;
+const PZ_ALL = 1073741824, SEEN_ALL = 1073741824 + (1023 << 20), SAVE_MAGIC = 1398036276, OLD_MAGIC = 1398036273;
 const GLOW = 13, SLATE = 3, NIGHT = 1;
 
 async function primerTests(ctx) {
@@ -26,7 +26,13 @@ async function primerTests(ctx) {
   { const bad = []; for (const P of pieces) for (const t of [P.name, P.line]) { if (!/^[A-Z0-9 .,:!?'+=()-]+$/.test(t)) bad.push(P.id + ': ' + t); }
     check(bad.length === 0, 'primer texts are plain ASCII (' + bad.join('; ') + ')');
     check(pieces.every((P) => P.line.length <= 23 && P.name.length <= 14), 'primer lines are at most 23 letters, names at most 14');
-    check(pieces.every((P) => P.before >= 1 && P.before <= rooms.length) && pieces.every((P, i) => i === 0 || P.before >= pieces[i - 1].before), 'every piece sits before a chamber, in the order of the chambers'); }
+    check(pieces.every((P) => P.before >= 1 && P.before <= rooms.length) && pieces.every((P, i) => i === 0 || P.before >= pieces[i - 1].before), 'every piece sits before a chamber, in the order of the chambers');
+    check(pieces.every((P) => P.rule.length <= 32 && /^[A-Z0-9 .,:!?'+=-]+$/.test(P.rule)), 'primer rules are at most 32 letters of plain ASCII');
+    check(pieces.every((P) => { const r = P.rule; if (r.length <= 26) return true; return [...r].some((c, i) => c === ' ' && i <= 26 && r.length - i - 1 <= 26); }), 'every rule splits into two lines of at most 26 letters (the screen is 26 letters wide)');
+    const per = {}; for (const P of pieces) per[P.before] = (per[P.before] || 0) + 1;
+    check(Math.max(...Object.values(per)) <= 2, 'at most two pieces in a row before one chamber (' + JSON.stringify(per) + ')');
+    check(new Set(pieces.map((P) => P.bit)).size === pieces.length && pieces.every((P) => P.bit >= 0 && P.bit < 20), 'every piece has a save bit of its own below 20 (labels use 20..29)');
+    check(['pz_cut', 'pz_air', 'pz_valve', 'pz_clay', 'pz_push', 'pz_steam', 'pz_burst', 'pz_wheel', 'pz_cold'].every((id, i) => pieces.find((P) => P.id === id).bit === i), 'the first nine pieces keep the save bits of the first build'); }
 
   // ---- a fresh game starts with the first piece, before chamber 1
   boot(); let st = s.press(BTN.A);
@@ -34,9 +40,33 @@ async function primerTests(ctx) {
 
   // ---- every piece by real buttons: done in 15 seconds at the most, comes back to the list, is marked seen
   for (let k = 0; k < pieces.length; k++) {
-    startPiece(k); const P = pieces[k]; const n = PB.play(s, P, {}) + until(() => s.s.pz !== k, 900); st = s.s;
-    check(st.pz === -1 && st.mode === MODE.how && (s.slot(47) & (1 << k)) !== 0 && n <= 900, 'piece ' + (k + 1) + ' ' + P.id + ' (before chamber ' + P.before + '): done by hand in ' + (n / 60).toFixed(1) + ' s, back in the list, marked seen');
+    startPiece(k); const P = pieces[k]; const n = PB.play(s, P, {}) + PB.finish(s, k, 900); st = s.s;
+    check(st.pz === -1 && st.mode === MODE.how && (s.slot(47) & (1 << P.bit)) !== 0 && n <= 900, 'piece ' + (k + 1) + ' ' + P.id + ' (before chamber ' + P.before + '): done by hand in ' + (n / 60).toFixed(1) + ' s, back in the list, marked seen');
   }
+
+  // ---- the end of a piece: a second of quiet, then the rule in a box that stays until A (or 8 s)
+  { startPiece(0); const P = pieces[0]; PB.play(s, P, {}); until(() => s.s.pzEnd > 0, 600); const e0 = s.s.pzEnd;
+    const box = () => { const f = fb(); let ink = 0; for (let x = 8; x < 152; x++) if ((f[112 * 160 + x] & 15) === 12) ink++; return ink; };       // the AMBER frame of the box
+    s.ticks(30, 0); const early = box(); s.ticks(50, 0); const late = box(); const still = s.ticks(100, 0).pz === 0;
+    check(e0 > 0 && early === 0 && late > 100 && still, 'piece 1: quiet for a second (box ' + early + ' pixels), then the rule box shows (' + late + ') and stays');
+    s.press(BTN.A); check(s.s.pz === -1 && s.s.mode === MODE.how, 'A closes the box and leaves the piece'); }
+  { startPiece(0); PB.play(s, pieces[0], {}); const n = until(() => s.s.pz !== 0, 700); check(s.s.pz === -1 && n < 700, 'the box also closes by itself after 8 seconds (' + n + ' ticks)'); }
+
+  // ---- HOW IT WORKS lists all pieces, the cursor goes through all of them and round
+  { boot(); toTitleItem(2); let ok = true; for (let k = 0; k < pieces.length; k++) { if (k) s.press(BTN.D); }
+    s.press(BTN.A); s.ticks(5, 0); ok = s.s.pz === pieces.length - 1; check(ok, 'HOW IT WORKS: the cursor reaches piece ' + pieces.length + ' (the last), the list scrolls (piece ' + (s.s.pz + 1) + ' started)');
+    boot(); toTitleItem(2); s.press(BTN.U); s.press(BTN.A); s.ticks(5, 0); check(s.s.pz === pieces.length - 1, 'HOW IT WORKS: UP from the first goes round to the last'); }
+
+  // ---- a label points at each new sign once: every piece in order from one start, no label twice
+  { boot({ 47: PZ_ALL }); toTitleItem(2); const got = []; let prevT = 0;
+    for (let k = 0; k < pieces.length; k++) {
+      s.press(BTN.A); s.ticks(40, 0);
+      const seeLab = () => { const t = s.s.labT, kk = s.s.labK; if (t > 0 && (prevT === 0 || t > prevT)) got.push(kk); prevT = t; };
+      PB.play(s, pieces[k], { onTick: seeLab }); PB.finish(s, k, 900, seeLab); if (k < pieces.length - 1) s.press(BTN.D);
+    }
+    const dup = got.filter((v, i) => got.indexOf(v) !== i);
+    check(dup.length === 0 && [0, 2, 4, 5, 6, 7, 8, 9].every((v) => got.includes(v)), 'labels: each new sign is labelled once while the pieces are played (labels ' + got.join(',') + '; twice: ' + dup.join(',') + ')');
+    check(((s.slot(47) >> 20) & 1023) === (got.reduce((a, v) => a | (1 << v), 0) | ((s.slot(47) >> 20) & 1023)) && got.every((v) => (s.slot(47) & (1 << (20 + v))) !== 0), 'labels: shown ones are marked in the save (slot 47, bits 20..29)'); }
 
   // ---- skippable, one at a time and all at once; comes once
   boot(); s.press(BTN.A); s.press(BTN.START); s.press(BTN.D); st = s.press(BTN.A);
@@ -48,14 +78,14 @@ async function primerTests(ctx) {
   s.press(BTN.START); for (let i = 0; i < 4; i++) s.press(BTN.D); s.press(BTN.A); s.press(BTN.D); s.press(BTN.A); s.press(BTN.R); st = s.press(BTN.A);
   check(st.mode === MODE.play && st.lv === 1 && st.pz === -1, 'after SKIP ALL chamber 2 starts without its piece');
   // a piece comes once: played to the end, then PLAY goes straight to the chamber
-  startPiece(0); PB.play(s, pieces[0], {}); until(() => s.s.pz !== 0, 900); s.press(BTN.B); s.press(BTN.U); s.press(BTN.U); st = s.press(BTN.A);
+  startPiece(0); PB.play(s, pieces[0], {}); PB.finish(s, 0, 900); s.press(BTN.B); s.press(BTN.U); s.press(BTN.U); st = s.press(BTN.A);
   check(st.mode === MODE.play && st.pz === -1 && st.lv === 0, 'a piece that was played comes once');
   // the title list and the pieces of one chamber in a row (chamber 3 has two)
   boot({ 0: SAVE_MAGIC, 1: 4, 2: 1, 3: 1 }); st = s.press(BTN.A);
   check(st.mode === MODE.play && st.pz === 2 && st.lv === 2, 'chamber 3 starts with its first piece (VALVE)');
-  PB.play(s, pieces[2], {}); until(() => s.s.pz !== 2, 900); st = s.s;
+  PB.play(s, pieces[2], {}); PB.finish(s, 2, 900); st = s.s;
   check(st.mode === MODE.play && st.pz === 3 && st.lv === 2, 'after VALVE comes CLAY, still before chamber 3');
-  PB.play(s, pieces[3], {}); until(() => s.s.pz !== 3, 900); st = s.s;
+  PB.play(s, pieces[3], {}); PB.finish(s, 3, 900); st = s.s;
   check(st.mode === MODE.play && st.pz === -1 && st.lv === 2, 'after the last piece the chamber itself starts');
 
   // ---- old saves: a piece only for a chamber that is not solved
@@ -73,7 +103,7 @@ async function primerTests(ctx) {
     let left = s.s.pz !== k; for (let i = 0; i < 1500 && s.s.pz === k; i++) s.tick(0); left = s.s.pz !== k;
     const ok1 = left || s.s.moves === 0 || s.s.won === 1;
     let ok2 = left;
-    if (!left) { PB.play(s, pieces[k], {}); until(() => s.s.pz !== k, 900); ok2 = s.s.pz !== k; }
+    if (!left) { PB.play(s, pieces[k], {}); PB.finish(s, k, 900); ok2 = s.s.pz !== k; }
     check(ok1 && ok2, 'piece ' + (k + 1) + ' ' + pieces[k].id + ' cannot be lost: after random buttons it is ' + (left ? 'won or left' : 'standing again') + ' and the solution wins');
   }
   // a random player from the title on, buttons of every kind: nothing breaks, some pieces get done
@@ -81,7 +111,7 @@ async function primerTests(ctx) {
     check(modes.size >= 2, 'a random player from the title on does not break anything (modes seen: ' + [...modes].join(',') + ', pieces marked seen ' + (s.slot(47) & 0xfff).toString(2) + ')'); }
 
   // ---- honest cuts (chamber 1 has two cuts)
-  const seen = { 47: PZ_ALL };
+  const seen = { 47: SEEN_ALL };
   const room1 = () => { boot(seen); s.press(BTN.A); return s.ticks(50, 0); };
   st = room1();
   check(st.mode === MODE.play && st.lv === 0 && st.pz === -1 && st.digs === 2 && st.digs0 === 2, 'chamber 1: 2 cuts, the head line knows (digs ' + st.digs + ' of ' + st.digs0 + ')');
@@ -104,7 +134,7 @@ async function primerTests(ctx) {
   const winBy = (seq, ox, oy) => { const P = rooms[seq]; const plan = PB.plan(P).map((q) => (q.goto && q.press === 'A' ? { goto: [q.goto[0] + ox, q.goto[1] + oy], press: 'A' } : q)); return plan; };
   const runPlan = (plan) => { for (const q of plan) { if (q.wait !== undefined) { for (let i = 0; i < q.wait; i++) s.tick(0); continue; } s.goto(q.goto[0], q.goto[1]); s.ticks(20, 0); s.tick(BTN[q.press]); s.tick(0); s.ticks(20, 0); } until(() => s.s.mode === MODE.win, 1200); return s.s.mode === MODE.win; };
   for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1]]) { room1(); check(runPlan(winBy(0, ox, oy)), 'chamber 1: the right plug aimed (' + ox + ',' + oy + ') off still wins'); }
-  for (const [ox, oy] of [[1, 0], [0, 1], [-1, -1], [1, 1]]) { boot({ 0: SAVE_MAGIC, 1: 3, 47: PZ_ALL }); toTitleItem(1); s.press(BTN.R); s.press(BTN.A); s.ticks(50, 0);
+  for (const [ox, oy] of [[1, 0], [0, 1], [-1, -1], [1, 1]]) { boot({ 0: SAVE_MAGIC, 1: 3, 47: SEEN_ALL }); toTitleItem(1); s.press(BTN.R); s.press(BTN.A); s.ticks(50, 0);
     check(s.s.lv === 1 && runPlan(winBy(1, ox, oy)), 'chamber 2: both plugs aimed (' + ox + ',' + oy + ') off still win'); }
   // chamber 9 (one cut): the cut goes to the plug the frame is on, never to nothing
   // the head line of a piece stays inside the screen

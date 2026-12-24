@@ -108,7 +108,7 @@ fn emit_goal_celebration() {
 }
 
 fn complete_current_level() {
-    if (g_pz >= 0) { pz_done(); return; }
+    if (g_pz >= 0) { pz_win(); return; }
     let stars: i64 = calc_stars();
     g_last_stars = stars;
     let mark: i64 = calc_mark();
@@ -144,6 +144,7 @@ fn note_move() {
 
 // ---- Puzzle Gameplay & Sandbox Gameplay ----
 fn tick_play() {
+    if (g_pz >= 0 && g_pz_end > 0) { tick_pz_end(); return; }
     if (!btn(BTN_A)) { g_arm_a = true; }
     if (!btn(BTN_B)) { g_arm_b = true; }
 
@@ -248,6 +249,7 @@ fn tick_play() {
     // the tick a tool acted on does not also run a simulation step (the step is only a tick later, never two heavy ticks in a row)
     if (g_acted && !g_acted_prev) { g_acted_prev = true; } else { sim_tick(); g_acted_prev = false; }
     pz_watch();
+    lab_scan();
     g_acted = false;
     let solved: bool = g_won;
     render_world(g_win_delay == 0, true);

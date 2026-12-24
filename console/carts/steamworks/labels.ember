@@ -1,0 +1,112 @@
+// ============================================================================
+// labels.ember - the first time a sign shows up anywhere (in a piece or in a chamber), a short label points at it, once.
+// Ten labels, the bits 20..29 of slot 47: 0 a negative gauge (suction), 1 a trembling plug, 2 the hold ring filling, 3 PRESSURE and SPACE in the
+// bottom line, 4..7 the goal letters S, O, G, L, 8 the letter of a valve (B or C), 9 the lift line.
+// ============================================================================
+
+const LAB_N: i64 = 10;
+global g_lab_t: i64 = 0;           // ticks left of the label shown now
+global g_lab_k: i64 = -1;
+global g_lab_x: i64 = 0;           // where it points (screen)
+global g_lab_y: i64 = 0;
+global g_info_p: i64 = 0;          // the bottom line shows PRESSURE and SPACE (set by the info bar)
+
+fn lab_seen(k: i64) -> bool {
+    return (g_pz_seen & (1 << (20 + k))) != 0;
+}
+
+fn lab_reset() {
+    g_lab_t = 0;
+    g_lab_k = -1;
+}
+
+fn lab_fire(k: i64, tx: i64, ty: i64) {
+    if (g_lab_t > 0 || lab_seen(k)) { return; }
+    g_pz_seen = g_pz_seen | (1 << (20 + k));
+    pz_save();
+    g_lab_k = k;
+    g_lab_t = 120;
+    g_lab_x = tx;
+    g_lab_y = ty;
+}
+
+fn lab_text(k: i64) {
+    if (k == 0) { text("A MINUS NUMBER IS SUCTION"); }
+    else if (k == 1) { text("TREMBLING: IT MAY BURST"); }
+    else if (k == 2) { text("RING: HOLD IT UNTIL FULL"); }
+    else if (k == 3) { text("P: PUSH   SPACE: CELLS"); }
+    else if (k == 4) { text("S: WORK DONE BY THE WHEEL"); }
+    else if (k == 5) { text("O: OIL TO COLLECT"); }
+    else if (k == 6) { text("G: PRESSURE TO HOLD"); }
+    else if (k == 7) { text("L: LAVA TO LIFT"); }
+    else if (k == 8) { text("THE LETTER NAMES THE VALVE"); }
+    else { text("LINE: HOW HIGH IT LIFTS"); }
+}
+
+// once per tick while playing: look for a sign that has not been labelled yet
+fn lab_scan() {
+    if (g_lab_t > 0) { g_lab_t -= 1; return; }
+    if (g_mode != MODE_PLAY || g_paused || g_win_delay != 0 || g_pz_end > 0) { return; }
+    if (g_toast_t > 0 && g_toast_kind == 0) { return; }      // not over the chamber's name
+    let gkind: i64[] = gl_kind[..];
+    // a negative gauge
+    for (let mut k: i64 = 0; k < gz_n; k += 1) {
+        if (r_p[gz_r[k]] <= -16) { lab_fire(0, PLAY_X + gz_x[k] * CS + 6, PLAY_Y + gz_y[k] * CS + 9); return; }
+    }
+    // the hold ring starts to fill
+    if (g_goal_n > 0 && g_win > 0) { lab_fire(2, 153, 12); return; }
+    // the goal letters: where the box of the goal is in the head line
+    let gw: i64 = g_goal_n <= 1 ? 78 : (g_goal_n == 2 ? 38 : 25);
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let kind: i64 = gkind[i];
+        let bx: i64 = 37 + i * (gw + 2) + 4;
+        if (kind == GOAL_STEAM) { lab_fire(4, bx, 12); }
+        else if (kind == GOAL_OIL) { lab_fire(5, bx, 12); }
+        else if (kind == GOAL_GAUGE) { lab_fire(6, bx, 12); }
+        else if (kind == GOAL_LAVA) { lab_fire(7, bx, 12); }
+        if (g_lab_t > 0) { return; }
+    }
+    // the bottom line with PRESSURE and SPACE
+    if (g_info_p != 0) { lab_fire(3, 20, PLAY_Y + (GH - 3) * CS); return; }
+    // a valve with a letter other than A
+    for (let mut k: i64 = 0; k < g_gate_n; k += 1) {
+        if (gt_mat[k] != M_GATE_A) { lab_fire(8, PLAY_X + gt_x[k] * CS + 3, PLAY_Y + gt_y[k] * CS + 3); return; }
+    }
+    // the lift line
+    if (ll_n > 0) { lab_fire(9, 80, PLAY_Y + ll_y[0] * CS); return; }
+    // a plug that trembles
+    if (g_tremble > 0) {
+        let st: u8[] = g_seen[..];
+        for (let mut i: i64 = GW; i < GN - GW; i += 1) {
+            if ((st[i] as i64) != 0) { lab_fire(1, PLAY_X + (i % GW) * CS, PLAY_Y + (i / GW) * CS + 3); return; }
+        }
+    }
+}
+
+// the box of the label with a short line to the sign it points at
+fn draw_label() {
+    if (g_lab_t <= 0 || g_mode != MODE_PLAY || g_paused || g_pz_end > 0) { return; }
+    light(-1);
+    let len: i64 = g_lab_k == 0 ? 25 : (g_lab_k == 1 ? 23 : (g_lab_k == 2 ? 24 : (g_lab_k == 3 ? 22 : (g_lab_k == 4 ? 25 : (g_lab_k == 5 ? 17 : (g_lab_k == 6 ? 19 : (g_lab_k == 7 ? 15 : (g_lab_k == 8 ? 26 : 23))))))));
+    let w: i64 = len * 6 + 6;
+    let h: i64 = 11;
+    let mut bx: i64 = g_lab_x - w / 2;
+    if (bx < 2) { bx = 2; }
+    if (bx > 158 - w) { bx = 158 - w; }
+    let below: bool = g_lab_y < 70;
+    let by: i64 = below ? g_lab_y + 8 : g_lab_y - 8 - h;
+    let mut ty: i64 = by;
+    if (below && by < 18) { ty = 18; }
+    let b2: i64 = ty;
+    color(VOID);
+    rect(bx, b2, w, h);
+    color(AMBER);
+    rectb(bx, b2, w, h);
+    // the pointer: a short vertical line from the box to the sign, and a dot on it
+    color(((g_tick / 6) & 1) == 0 ? SPARK : AMBER);
+    if (below) { rect(g_lab_x, g_lab_y + 1, 1, b2 - g_lab_y - 1); } else { rect(g_lab_x, b2 + h, 1, g_lab_y - b2 - h); }
+    rect(g_lab_x - 1, g_lab_y, 3, 2);
+    color(GLOW);
+    cursor(bx + 3, b2 + 2);
+    lab_text(g_lab_k);
+}

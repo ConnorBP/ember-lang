@@ -6,12 +6,12 @@ const path = require('path');
 const enc = new TextEncoder();
 const BTN = { L: 1, R: 2, U: 4, D: 8, A: 16, B: 32, START: 64, SELECT: 128 };
 const MODE = { title: 0, select: 1, play: 2, win: 3, sandbox: 4, done: 5, how: 6 };
-const FIELDS = ['mode', 'lv', 'lvT', 'winDelay', 'cx', 'cy', 'hover', 'goalN', 'unlocked', 'paused', 'sel', 'moves', 'tookBack', 'won', 'clay', 'hintN', 'note', 'oldStars', 'lbOpen', 'tick', 'stars', 'mark', 'lostW', 'step', 'pct0', 'hold', 'pz', 'pzSeen', 'digs', 'digs0', 'toast'];
+const FIELDS = ['mode', 'lv', 'lvT', 'winDelay', 'cx', 'cy', 'hover', 'goalN', 'unlocked', 'paused', 'sel', 'moves', 'tookBack', 'won', 'clay', 'hintN', 'note', 'oldStars', 'lbOpen', 'tick', 'stars', 'mark', 'lostW', 'step', 'pct0', 'hold', 'pz', 'pzSeen', 'digs', 'digs0', 'toast', 'pzEnd', 'labK', 'labT'];
 const DUMP = `
 fn sw_dump() {
     tracen(g_mode); tracen(g_lv); tracen(g_lv_t); tracen(g_win_delay); tracen(g_cx); tracen(g_cy); tracen(g_hover_gate); tracen(g_goal_n);
     tracen(g_unlocked); tracen(g_paused ? 1 : 0); tracen(g_sel_lv); tracen(g_moves); tracen(g_took_back ? 1 : 0); tracen(g_won ? 1 : 0); tracen(g_clay);
-    tracen(g_hint_n); tracen(g_note_t); tracen(g_old_stars); tracen(g_lb_open ? 1 : 0); tracen(g_tick); tracen(total_stars()); tracen(g_last_mark); tracen(g_lost_w); tracen(g_step); tracen(gl_pct[0]); tracen(g_win); tracen(g_pz); tracen(g_pz_seen); tracen(g_digs); tracen(g_digs0); tracen(g_toast_kind);
+    tracen(g_hint_n); tracen(g_note_t); tracen(g_old_stars); tracen(g_lb_open ? 1 : 0); tracen(g_tick); tracen(total_stars()); tracen(g_last_mark); tracen(g_lost_w); tracen(g_step); tracen(gl_pct[0]); tracen(g_win); tracen(g_pz); tracen(g_pz_seen); tracen(g_digs); tracen(g_digs0); tracen(g_toast_kind); tracen(g_pz_end); tracen(g_lab_k); tracen(g_lab_t);
 }
 @on_tick
 fn tick() { sw_inner(); sw_dump(); }

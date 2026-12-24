@@ -25,6 +25,16 @@
  "pz_push": 440000,
  "pz_steam": 480000,
  "pz_burst": 580000,
- "pz_wheel": 330000,
- "pz_cold": 320000
+ "pz_wheel": 320000,
+ "pz_cold": 190000,
+ "pz_dry": 380000,
+ "pz_again": 540000,
+ "pz_oil": 450000,
+ "pz_hold": 260000,
+ "pz_stone": 550000,
+ "pz_heavy": 420000,
+ "pz_oilfire": 380000,
+ "pz_still": 430000,
+ "pz_suck": 320000,
+ "pz_fuse": 560000
 }

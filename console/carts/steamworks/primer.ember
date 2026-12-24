@@ -2,7 +2,7 @@
 // primer.ember - the practice pieces (HOW IT WORKS): short rooms on the real simulation, one thing to do, one line, the buttons.
 // A piece comes right before the first room that needs its rule, once; it cannot be lost (it starts again by itself when it stands
 // still without a win), it can be skipped (START, then SKIP THIS PIECE or SKIP ALL), and HOW IT WORKS on the title plays any again.
-// The pieces themselves are generated (primer_gen.ember); their save bits live in slot 47 (bit k = piece k seen, bit 30 = all skipped).
+// The pieces themselves are generated (primer_gen.ember); their save bits live in slot 47 (bit pz_bit(k) = piece k seen, bits 20..29 = the labels seen, bit 30 = all skipped).
 // ============================================================================
 
 const PZ_ALL: i64 = 1073741824;
@@ -12,6 +12,7 @@ global g_pz_menu: i64 = 0;         // 1 = started from HOW IT WORKS (comes back 
 global g_pz_seen: i64 = 0;
 global g_pz_sel: i64 = 0;          // cursor of the HOW IT WORKS list
 global g_pz_act_t: i64 = 0;        // ticks since the last action of the player
+global g_pz_end: i64 = 0;          // ticks since the piece was won: a second of quiet, then its rule stays until A (0 = not won)
 
 fn pz_load_progress() {
     let v: i64 = load(47);
@@ -23,7 +24,7 @@ fn pz_save() {
 }
 
 fn pz_is_seen(k: i64) -> bool {
-    return (g_pz_seen & PZ_ALL) != 0 || (g_pz_seen & (1 << k)) != 0;
+    return (g_pz_seen & PZ_ALL) != 0 || (g_pz_seen & (1 << pz_bit(k))) != 0;
 }
 
 // the first piece to show before chamber lv (0-based): one that has not been seen, and only for a chamber not yet solved
@@ -43,6 +44,7 @@ fn pz_load(k: i64) {
     g_toast_kind = 0;
     g_toast_t = 0;
     g_pz_act_t = 0;
+    g_pz_end = 0;
 }
 
 fn start_piece(k: i64, room: i64, menu: i64) {
@@ -74,15 +76,33 @@ fn pz_leave() {
     start_puzzle(room);
 }
 
+// the piece is solved: the sim runs on in quiet for a second, then its rule shows in a box and stays until A
+fn pz_win() {
+    g_pz_end = 1;
+}
+
+fn tick_pz_end() {
+    g_pz_end += 1;
+    sim_tick();
+    render_world(false, true);
+    if (g_pz_end >= 60) {
+        draw_panel(4, 112, 152, 31, AMBER, GLOW);
+        pz_rule_line(g_pz, 0, 117);
+        pz_rule_line(g_pz, 1, 126);
+        if (g_pz_end >= 80) { center_text("A: GO ON", 135, ((g_tick / 12) & 1) == 0 ? SPARK : AMBER, -1); }
+    }
+    if ((g_pz_end >= 80 && btnp(BTN_A)) || g_pz_end >= 480) { pz_done(); }
+}
+
 fn pz_done() {
-    g_pz_seen = g_pz_seen | (1 << g_pz);
+    g_pz_seen = g_pz_seen | (1 << pz_bit(g_pz));
     pz_save();
     sfx_win();
     pz_leave();
 }
 
 fn pz_skip_one() {
-    g_pz_seen = g_pz_seen | (1 << g_pz);
+    g_pz_seen = g_pz_seen | (1 << pz_bit(g_pz));
     pz_save();
     pz_leave();
 }
@@ -98,7 +118,7 @@ fn pz_watch() {
     if (g_pz < 0 || g_mode != MODE_PLAY || g_win_delay != 0 || g_won) { return; }
     if (g_acted) { g_pz_act_t = 0; return; }
     g_pz_act_t += 1;
-    if (g_moves > 0 && g_pz_act_t >= 120 && (g_idle_t >= 180 || g_pz_act_t >= 1500)) {
+    if (g_moves > 0 && g_pz_act_t >= 120 && (g_idle_t >= 180 || g_pz_act_t >= 1200)) {
         pz_load(g_pz);
         sfx_reset();
         g_toast_kind = 10;
@@ -156,8 +176,14 @@ fn tick_how() {
 
     draw_panel(10, 6, 140, 132, STEEL, AMBER);
     center_text("HOW IT WORKS", 12, GLOW, VOID);
-    for (let mut k: i64 = 0; k < NUM_PRIMER; k += 1) {
-        let ry: i64 = 26 + k * 9;
+    // ten names at a time: the list scrolls with the cursor
+    let rows: i64 = NUM_PRIMER < 10 ? NUM_PRIMER : 10;
+    let mut top: i64 = g_pz_sel - 4;
+    if (top > NUM_PRIMER - rows) { top = NUM_PRIMER - rows; }
+    if (top < 0) { top = 0; }
+    for (let mut r: i64 = 0; r < rows; r += 1) {
+        let k: i64 = top + r;
+        let ry: i64 = 26 + r * 9;
         let sel: bool = g_pz_sel == k;
         if (sel) {
             color(DUSK);
@@ -176,5 +202,13 @@ fn tick_how() {
             rect(132, ry + 1, 4, 4);
         }
     }
+    color(MIST);
+    if (top > 0) { cursor(138, 14); text("^"); }
+    if (top + rows < NUM_PRIMER) { cursor(138, 118); text("v"); }
+    color(FOG);
+    cursor(16, 118);
+    num(g_pz_sel + 1);
+    text("/");
+    num(NUM_PRIMER);
     center_text("A:TRY IT   B:BACK", 126, SPARK, -1);
 }

@@ -36,6 +36,7 @@ fn gauges_reset() {
     g_burst_seen = 0;
     g_boiled = 0;
     g_boil_last = 0;
+    lab_reset();
     g_prog_t = 0;
     g_prog_sum = 0;
 }
@@ -266,6 +267,7 @@ fn stuck_reason() {
 
 fn draw_info_bar() {
     if (g_mode != MODE_PLAY) { return; }
+    g_info_p = 0;
     let i: i64 = g_cy * GW + g_cx;
     let m: i64 = g_grid[i] as i64;
     light(-1);
@@ -305,6 +307,7 @@ fn draw_info_bar() {
             cursor(4, y + 2);
             if (vent) { text("OPEN TO THE OUTSIDE  P 0"); }
             else {
+                g_info_p = 1;
                 if (p < 0) { text("SUCTION -"); num(0 - p); } else { text("PRESSURE "); num(p); }
                 color(FOG);
                 text("  SPACE ");
