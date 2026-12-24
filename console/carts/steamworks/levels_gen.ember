@@ -215,7 +215,7 @@ fn build_lv8() {
 fn build_lv9() {
     lv_reset_base(0);
     lv_limits(0, 1);
-    lv_air(14, 18, 14, 12);
+    lv_air(14, 16, 14, 14);
     lv_fill(14, 19, 14, 5, M_OIL);
     lv_fill(14, 24, 14, 6, M_WATER);
     lv_fill(9, 6, 4, 1, M_GRATE);
@@ -224,10 +224,11 @@ fn build_lv9() {
     lv_gate(9, 13, 4, 2, M_GATE_B, 0);
     lv_fill(13, 25, 1, 5, M_COPPER);
     lv_fill(13, 30, 8, 1, M_COPPER);
-    lv_fill(28, 19, 2, 2, M_DIRT);
-    lv_fill(28, 23, 2, 2, M_DIRT);
+    lv_fill(28, 17, 2, 2, M_DIRT);
+    lv_fill(28, 22, 2, 2, M_DIRT);
     lv_fill(28, 28, 2, 2, M_DIRT);
-    lv_air(30, 10, 2, 20);
+    lv_air(30, 10, 2, 14);
+    lv_air(30, 27, 2, 3);
     lv_air(32, 10, 12, 2);
     lv_air(36, 12, 8, 4);
     lv_fill(36, 9, 8, 1, M_GRATE);

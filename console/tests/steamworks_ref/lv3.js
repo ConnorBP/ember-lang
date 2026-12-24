@@ -12,13 +12,13 @@ module.exports = [
   solution: ['neck1', 'neck2', 'B', 'g1', 'digNeck'], tries: { heat: ['B'], oneLump: ['neck1', 'B'] } },
 { id: 'skim', hint1: 'THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?', hint2: 'DIG FIRST. SHUT A ONCE THE CUP HAS ITS OIL', name: 'SKIM THE OIL', goal: 'GOAL OIL 28, THEN PRESSURE 14', digs: 1, clay: 0, gatesUsed: ['A', 'B'], twice: 2,
   build(m) {
-    m.air(14, 18, 14, 12).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
-    m.fill(28, 19, 2, 2, D).fill(28, 23, 2, 2, D).fill(28, 28, 2, 2, D);                           // three plugs: surface, border, bottom
-    m.air(30, 10, 2, 20).air(32, 10, 12, 2).air(36, 12, 8, 4).fill(36, 9, 8, 1, G).fill(44, 10, 1, 2, G);
+    m.air(14, 16, 14, 14).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
+    m.fill(28, 17, 2, 2, D).fill(28, 22, 2, 2, D).fill(28, 28, 2, 2, D);                           // three plugs: surface, border, bottom
+    m.air(30, 10, 2, 14).air(30, 27, 2, 3).air(32, 10, 12, 2).air(36, 12, 8, 4).fill(36, 9, 8, 1, G).fill(44, 10, 1, 2, G);
     m.gate0(33, 10, 2, 2, GA, 1);                                                                  // spout valve: open, the cup vents the tank
     m.fill(20, 14, 1, 4, X).fill(20, 13, 1, 1, G);                                                 // a brick lid in the roof of the tank: it bears 20, so a tank that is heated shut for long blows it
     m.goal('O', 36, 12, 8, 4, 28).goal('P', 20, 19, 1, 1, 30, 14); },
-  act: { top: ['dig', 29, 20], mid: ['dig', 29, 24], low: ['dig', 29, 29] }, solution: ['mid', 'B', 'g0', 'A'],
+  act: { top: ['dig', 29, 18], mid: ['dig', 29, 23], low: ['dig', 29, 29] }, solution: ['mid', 'B', 'g0', 'A'],
   tries: { top: ['top', 'B', 'g0', 'A'], low: ['low', 'B', 'g0', 'A'], oneValve: ['mid', 'B'], early: ['mid', 'A', 'B'], mash: ['mid', 'B', 'A'] } },
 { id: 'stone_seal', hint1: 'WHAT ELSE CAN CLOSE A HOLE?', hint2: 'ONE SMALL TANK OF LAVA, TWO JOBS: WHICH FIRST?', name: 'STONE SEAL', digs: 0, clay: 4, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
   build(m) {

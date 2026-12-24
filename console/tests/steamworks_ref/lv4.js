@@ -30,15 +30,15 @@ module.exports = [
     m.air(32, 12, 4, 2).air(34, 12, 2, 18).fill(34, 17, 2, 13, W).fill(36, 28, 1, 2, W).air(37, 12, 14, 18).fill(37, 17, 14, 13, W).fill(37, 11, 14, 1, G); // straw and well
     m.goal('W', 20, 12, 12, 7, 40); },
   act: {}, solution: ['B', 230, 'A', 'C'], tries: { closed: ['A', 'B', 230, 'C'], open: ['B', 230, 'C'], coldFirst: ['C', 'B', 230, 'A'] } },
-{ id: 'savery', hint1: 'HOW FAR UP CAN YOU SUCK WATER?', hint2: 'COLD STEAM PULLS, HOT STEAM PUSHES', name: 'PULL, THEN PUSH', open: 'it starts at rest and needs C, but C, A, B (or C, B, A) pressed with real cursor travel (about 1 s apart) still wins: the suction takes only about 20 steps; the quick line reaches 16 cells, the rested one 17', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 2, depth: 4,
+{ id: 'savery', hint1: 'HOW FAR UP CAN YOU SUCK WATER?', hint2: 'COLD STEAM PULLS: WAIT FOR THE GAUGE', name: 'PULL, THEN PUSH', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 2, depth: 4,
   build(m) {
     m.steam(18, 16, 12, 8, 64);                                                                        // the vessel, full of steam
-    m.fill(18, 15, 12, 1, CU).air(16, 13, 14, 2).gate0(16, 15, 1, 1, GA, 0).fill(16, 16, 1, 1, G);      // cold plate; its drain is valve A too
+    m.fill(18, 15, 1, 1, CU).fill(19, 15, 11, 1, S).air(16, 13, 14, 2).gate0(16, 15, 1, 1, GA, 0).fill(16, 16, 1, 1, G);      // cold plate; its drain is valve A too
     m.gate0(30, 13, 2, 2, GC, 0).air(32, 9, 10, 6).fill(32, 10, 10, 5, W).fill(32, 8, 10, 1, G).fill(20, 12, 4, 1, G); // cold tank C: one short shower
     hearth(m, 11, 13, 23, 19, 4, 1, 4, GB, 26); m.fill(16, 19, 2, 5, CU);
     m.fill(28, 24, 2, 4, W).fill(8, 26, 20, 2, W).fill(8, 23, 1, 3, W).gate0(8, 20, 1, 2, GA, 0).air(8, 22, 1, 1).air(8, 9, 1, 11).air(1, 9, 7, 2).air(1, 11, 6, 6).fill(1, 8, 6, 1, G); // riser with valve A
     m.air(30, 22, 2, 2).gate0(32, 22, 2, 2, GA, 1).steam(34, 22, 2, 2).fill(34, 24, 2, 10, W).fill(36, 32, 1, 2, W).fill(37, 24, 14, 10, W).air(37, 20, 14, 4).fill(37, 19, 14, 1, G);       // foot valve (also A, open), pipe and well
     m.fill(27, 24, 1, 1, S).fill(30, 24, 4, 1, S);                                                                           // no water touches copper that touches gas at rest: nothing condenses until the player cools the vessel
-    m.goal('W', 1, 11, 6, 6, 14); },
-  act: {}, solution: ['C', 'rest', 'A', 'B'], tries: { pushOnly: ['B'], noFoot: ['C', 'rest', 'B'], early: ['A', 'C', 'B'], heatFirst: ['B', 60, 'A', 'C'], skipC: ['A', 150, 'B'], skipCslow: [165, 'A', 150, 'B'], skipCwait: [330, 'A', 150, 'B'], mashCAB: ['C', 'A', 'B'], mashCBA: ['C', 'B', 'A'], mashBCA: ['B', 'C', 'A'] } },
+    m.goal('W', 1, 11, 6, 6, 17); },
+  act: {}, solution: ['C', 'rest', 'A', 'B'], tries: { pushOnly: ['B'], noFoot: ['C', 'rest', 'B'], early: ['A', 'C', 'B'], heatFirst: ['B', 60, 'A', 'C'], skipC: ['A', 150, 'B'], skipCslow: [165, 'A', 150, 'B'], skipCwait: [330, 'A', 150, 'B'], quickCAB: ['C', 40, 'A', 40, 'B'], hurriedCAB: ['C', 60, 'A', 60, 'B'], mashCAB: ['C', 'A', 'B'], mashCBA: ['C', 'B', 'A'], mashBCA: ['B', 'C', 'A'] } },
 ];
