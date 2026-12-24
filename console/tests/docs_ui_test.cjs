@@ -392,7 +392,8 @@ section('insert scan');
   ].map((f) => path.join(REPO, 'console', 'carts', f)).filter((f) => fs.existsSync(f));
   const SPANS_R6 = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
   const maskR6 = (code) => code.replace(new RegExp(SPANS_R6, 'g'), (t) => t.replace(/[^\n]/g, ' '));
-  check(shipped.length === 26, 'the twenty-six shipped carts are found');
+  const BUNDLED_GAMES = require('./bundled_games.cjs').games;
+  check(shipped.length === BUNDLED_GAMES, 'the ' + BUNDLED_GAMES + ' shipped carts are found');
   shipped.forEach((f) => { const code = fs.readFileSync(f, 'utf8'); check(P.maskCode(code) === maskR6(code), 'maskCode equals the round 6 mask on ' + path.basename(f)); check(!P.scanCode(code).lexError, path.basename(f) + ' has no lex error'); });
 }
 
