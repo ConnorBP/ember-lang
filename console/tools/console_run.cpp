@@ -220,7 +220,7 @@ void usage() {
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
                  "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n"
-                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE]\n");
+                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE]\n");
 }
 
 // --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global.
@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
-    std::string audio_out, backend_arg, prof_out, jit_level_arg;
+    std::string audio_out, backend_arg, prof_out, jit_level_arg, jit_map_out;
     bool timing = false, private_stack = false, wasm_check = false;
     std::string wasm_out;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
@@ -330,6 +330,7 @@ int main(int argc, char** argv) {
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
         else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
         else if (a == "--jit-level") { const char* v = need("--jit-level"); if (!v) return 2; jit_level_arg = v; }
+        else if (a == "--jit-map") { const char* v = need("--jit-map"); if (!v) return 2; jit_map_out = v; }   // at the end: "address size name" of every JIT function (to read an instruction counter by function)
         else if (a == "--prof") { const char* v = need("--prof"); if (!v) return 2; prof_out = v; }
         else if (a == "--wasm-check") wasm_check = true;   // after the load: print what the WebAssembly emitter makes of the cart, then stop
         else if (a == "--wasm-out") { const char* v = need("--wasm-out"); if (!v) return 2; wasm_out = v; wasm_check = true; }
@@ -562,6 +563,13 @@ int main(int argc, char** argv) {
     if (!watch_names.empty() && last_tick > 0 && last_watch != last_tick) print_watch(last_tick, watch_names);
     write_saves_out(saves_out);
     if (!audio_out.empty()) write_audio();
+    if (!jit_map_out.empty()) {
+        if (FILE* mf = std::fopen(jit_map_out.c_str(), "w")) {
+            const std::string m = ember::console::debug::jit_code_map();
+            std::fwrite(m.data(), 1, m.size(), mf);
+            std::fclose(mf);
+        } else std::fprintf(stderr, "console_run: cannot write --jit-map %s\n", jit_map_out.c_str());
+    }
     if (!prof_out.empty() && !prof::stop_and_write(prof_out, ember::console::debug::jit_code_map()))
         std::fprintf(stderr, "console_run: cannot write --prof %s\n", prof_out.c_str());
     if (timing) {
