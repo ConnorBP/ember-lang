@@ -3520,3 +3520,14 @@ A reviewer played the game: the frame is good (title, story, gift, stage card sa
 Measured (planner that is never hit, boss clock from the door): Lamplighter 2493 ticks (41 s; was 57 s), Kitebinder 33 s. A planner that re-decides every 0.3 s clears stage 3; "track its height and hold A" loses stage 2.
 
 Open (not done): the golden of the level-0 machine code (`jit_level0_golden.txt`) and the QEMU launch pins want taking again on a host build (the cart source changed; the web modules and the pins that move with them are for the joiner); the title still says "GOAL: STOP THE GREY LAMPLIGHTER" after the ending and shows no finished mark; the Hush Cloud bursts into six shots without a hint; the Kitebinder and Lamplighter hit flash is a white block; a tell for the Bellfly; the stage select already plays a deny sound on a locked stage (listen on a handheld, the reviewer heard nothing); a human playtest of the new balance (the Lamplighter fight is still about 40 to 50 s).
+
+## ARM round two: joined and reviewed (2026-12-24)
+
+`feat/arm2-console` is merged into `feat/arm2-generator`. Review: no wrong code found (details and the open list in `TODO.md`, "ARM round two, join and review").
+
+One handheld run, Cairnlight in dense reeds (turns a second / tick in ms): before both branches 54.2 / 2.13; joined, old level 2 words 55.0 and 55.8 / 1.73 and 1.74; joined, new level 2 words 56.0 and 57.0 / 1.49 and 1.46; joined with the automatic overlap 60.0 / 1.57.
+
+- [ ] Rewrite the unpushed history before a push (a compiled Python file with a home path in one commit), then rebuild the web modules and stamps.
+- [ ] Loading at level 2 no slower than level 0 (now 30 to 340 ms slower a game on the handheld): plain arrays instead of hash tables in the planning of `regs` and `consts`.
+- [ ] The overlap switch: measure the two ArkOS handhelds, compare with the panel's own rate instead of a fixed 59.3, and let it switch off again.
+- [ ] Level 2 as the default stays open (plan section 4.3): language suite under QEMU, 1,800 ticks, a night of random programs, a Mac, a week of play, all with the new words.
