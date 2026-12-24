@@ -4290,13 +4290,15 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         }
         if (u->op == UnaryExpr::Op::Neg) {
             if (ot && ot->is_float()) {
-                // 0.0 - operand (value-equivalent; see thin_lower.hpp note on -0.0).
+                // operand * -1.0: exact for every finite value and infinity, and it keeps the sign of zero
+                // (-(+0.0) is -0.0, as on the tree-walker; `0.0 - x` gave +0.0, so 1.0 / -(0.0) was +inf
+                // here and -inf there). A NaN stays a NaN.
                 bool f64 = ot->prim == Prim::F64;
-                VReg zero = new_vreg(ot);
-                ThinInstr& z = emit(ThinOp::ConstFloat, zero, 0, 0, loc);
-                z.imm.f = 0.0; z.meta.type = ot; z.meta.is_f32 = f64 ? 0 : 1; z.meta.width = f64 ? 8 : 4;
+                VReg m1 = new_vreg(ot);
+                ThinInstr& z = emit(ThinOp::ConstFloat, m1, 0, 0, loc);
+                z.imm.f = -1.0; z.meta.type = ot; z.meta.is_f32 = f64 ? 0 : 1; z.meta.width = f64 ? 8 : 4;
                 VReg res = new_vreg(ot);
-                ThinInstr& in = emit(ThinOp::FSub, res, zero, operand.vreg, loc);
+                ThinInstr& in = emit(ThinOp::FMul, res, operand.vreg, m1, loc);
                 in.meta.type = ot; in.meta.is_f32 = f64 ? 0 : 1; in.meta.width = f64 ? 8 : 4;
                 return { LoweredValue::Scalar, res, 0, ot };
             }
