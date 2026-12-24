@@ -2102,7 +2102,7 @@ x86) remain documented above rather than queued here.
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
    See "Global Scoreboards for Every Game".
 
-8. **Status 2026-12-23 (branch feat/steamworks-overhaul).** Built on the pressure simulation: 21 chambers in three acts
+8. **Status 2026-12-23 (branch feat/steamworks-overhaul).** Built on the pressure simulation: 21 chambers in three acts (19 after the finish round below)
    (chamber 6 of the plan was dropped, chambers 1 and 2 are breathers). The plan is `docs/planning/plan_STEAMWORKS_OVERHAUL.md`.
    - Rules changed by the challenge review: a clay placement is one lump that costs 4 whatever its size; a chamber can set its own
      hold time (`hold(n)`); chambers 15 (hold 90), 18 (copper kettle) and 19 were tightened; savery heats harder.
@@ -2114,9 +2114,9 @@ x86) remain documented above rather than queued here.
    - Tests: `console/tests/steamworks_test.cjs` (cart equals reference; every solution wins, every try loses; human-hands runs; dull players:
      open everything, dig everything, plug everything, wait, known exploits, random players; console ABI with real masks and saves),
      `console/tests/steamworks_bots/` (`chamber.cjs`, `dull.cjs`, `sweep.cjs`, `diff.cjs`, `pics.cjs`), pins in `steamworks_pins.json`.
-   - Open design problems, kept as `open` marks in the reference and printed as OPEN by the test: chamber 10 (one_bang)
-     is still solved by too many dull plans; chamber 17 (savery) is marked open for the quick C, A, B line; chambers 9, 11 and 12 were
-     reworked in the fix round below and keep smaller open points (see TODO.md). The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
+   - Open design problems of the first build, kept as `open` marks in the reference and printed as OPEN by the test (all closed or parked by the
+     finish round below): chamber 10 (one_bang) and 11 (water_lock) are parked; chamber 17 (savery) was reworked; chambers 9 and 12 were
+     reworked in the fix round and keep smaller open points (see TODO.md). The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
      near). Missing: the whistle and rumble sounds, the quiet-frame render skip, the handheld run of the final build.
    - Fix round 2026-12-23 (after a blind play-through of all 21 chambers; user wish: steam pressure pushing other fluids, which the
      pressure simulation already does and chambers 4, 8, 9, 13, 16, 17, 19 teach). DONE: the goal meter works in every chamber (`gl_pct`
@@ -2127,8 +2127,18 @@ x86) remain documented above rather than queued here.
      winning line, B first and the dig later than about 2 s loses); chamber 9 has a spout valve A and a pressure goal (28 oil in the cup,
      then shut A so the tank holds pressure 20). The idle test now compares the grid; a take back clears the old sign. Small: oil is drawn
      as a brown body, the lab pause menu says NO HINT IN LAB, chamber 13 is called WHEEL FIRST.
-     NOT DONE: chamber 10 (one_bang): the dose is capped by communicating vessels and by the compression of the closed room, so any wait
-     wins and a timing window is only about 6 steps; two attempts (a high tank with a vent, a lock cup of fixed volume) did not work (see TODO).
+     (Superseded by the finish round below: ONE BANG is out of the game.)
+   - Finish round 2026-12-23 (main session decisions). (1) ONE BANG (any wait wins) and WATER LOCK (a one-in-two guess with free order) are
+     taken out: their level sources are kept in `console/tests/steamworks_ref/parked.js` (not loaded by `levels.js`, no test plays them) and
+     their analysis stays in TODO.md. The game has 19 chambers, numbered without a gap (old 12 to 21 are 10 to 19): hints, stars (57 at most),
+     the board `main` (at most 19,000) and the level-select pages (10 + 9) follow `NUM_LEVELS`. Saves: slot layout unchanged (stars from slot 2,
+     marks from slot 24), new magic; the unreleased 21-chamber build is converted (each chamber keeps its stars and mark, the two parked ones
+     are dropped, the open count shifts); the released 30-chamber save is converted as before (act 3 now opens at chamber 11). (2) Chamber 15
+     (PULL, THEN PUSH, was 17): one copper cell cools the vessel, so the suction needs about 4 s and C, A, B pressed quickly loses; waiting for
+     the gauge to fall wins; C, B, A at half a second still wins (2 of 6 orders). (3) Chamber 9: the layers of the tank tell the three windows
+     apart (gas, oil, water); no text. (4) The order was checked with the dull-player tool (orders that win and random wins per chamber,
+     gap 15 and 30 steps); the opening stays: two breathers, then LEVEL BEST (3 of 6 orders, 0 random wins) and COLD PRESSURE (a real order).
+     No change of order, nothing was clearly better. (5) feat/urgent-fixes was merged (26 games, ROOM 404); the unit pins were measured again.
 
 ## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
 

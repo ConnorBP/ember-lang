@@ -1435,3 +1435,22 @@ The maps in the chamber sections above are the first drafts; the shipped chamber
 - PULL, THEN PUSH starts at rest: no copper that touches gas is cold at the start.
 - ONE BANG is unchanged and still open: any wait wins (see TODO.md, Steamworks Overhaul).
 
+
+## Changes after the finish round (2026-12-23, second)
+
+Decided by the main session: a chamber that is no real decision does not ship. The game has 19 chambers now.
+- **Out of the game:** ONE BANG (the sill doses the oil, so any wait wins) and WATER LOCK (a one-in-two guess with free order). Their level
+  sources are `console/tests/steamworks_ref/parked.js` (parked, not loaded); the analysis is in TODO.md.
+- **Numbers the player sees** (the numbers of the chamber sections above are design numbers, not these): 1 FIRST CUT, 2 STUCK TANK, 3 LEVEL BEST,
+  4 COLD PRESSURE, 5 EASY WAY OUT, 6 THIN CLAY, 7 TOP UP FIRST, 8 WHISTLE STOP, 9 SKIM THE OIL, 10 STONE SEAL, 11 WHEEL FIRST, 12 WHAT GOES UP,
+  13 THE STILL, 14 THE LONG STRAW, 15 PULL, THEN PUSH, 16 ONE FIRE, 17 COLD FORGE, 18 LONG FUSE, 19 THE GREAT ENGINE.
+- **Stars and board:** at most 3 x 19 = 57 stars; the board `main` is the sum of the best marks, at most 19,000. The level select has two pages
+  (10 and 9 chambers).
+- **Saves:** slots keep their meaning (2.. stars, 24.. marks, 46 old stars); the magic is new. A save of the unreleased 21-chamber build is
+  converted chamber by chamber (the stars and marks of the two parked chambers are dropped); a save of the released 30-chamber game keeps its
+  stars as OLD STARS and opens act 2 (chamber 7) or act 3 (chamber 11).
+- **SKIM THE OIL:** the tank has a three-row gas space under its roof; the three windows sit in the gas (the steam leaks out), deep in the oil
+  (the winning one) and in the water (a closed pocket behind it). The layers tell them apart.
+- **PULL, THEN PUSH:** one copper cell cools the vessel, so the suction needs about 4 s; C, A, B pressed quickly loses; the player waits for the
+  gauge to fall. C, B, A at half a second between presses still wins (2 of 6 orders).
+- **Order of the first chambers:** checked with the dull-player tool and kept (two breathers, then LEVEL BEST and COLD PRESSURE).
