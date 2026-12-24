@@ -441,6 +441,12 @@ fn kd_result_card() {
         color(FROST);
         num(need);
     }
+    if (g_k_tails > 0) {
+        kd_num_row("HELD ", g_k_tailn, 100, 83, g_k_drop > 0 ? FLAME : GLOW);
+        color(FOG);
+        text("/");
+        num(g_k_tails);
+    }
     kd_num_row("WRONG PRESSES ", g_k_stray, 21, 91, g_k_stray > 0 ? AMBER : FOG);
     color(FOG);
     text(g_k_stray < 10 ? " (EACH COSTS 2)" : " (X2)");

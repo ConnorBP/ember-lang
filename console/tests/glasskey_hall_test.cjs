@@ -429,6 +429,37 @@ function leadModel(m) {
     const pd = srcOf('play_draw.ember');
     check(/"LATE"/.test(pd) && /k == 8\) \{ kd_pop_text\("DROP"/.test(pd), 'G2: LATE and DROP have their own labels (source)');
   }
+  // 3: a long key must be held: letting go early is a miss for the meter and costs the third star; the card has a HELD row
+  {
+    for (const song of [1, 2, 3]) {
+      const m = models[song], g = freshAt(song);
+      const tails = m.tl.keys.filter((k) => k.kind === 'ink' && k.tail).length;
+      playOut(g, schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 }), { });
+      const full = { ph: g.st.ph, stars: g.st.stars, drop: g.st.drop, tailn: g.st.tailn };
+      check(full.ph === 5 && full.stars === 3 && full.drop === 0 && full.tailn === tails, 'G3: song ' + (song + 1) + ': holding every long key clears with three stars (' + JSON.stringify(full) + ')');
+      const gt = freshAt(song);
+      const sched = schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 });
+      sched.hold.clear();
+      playOut(gt, sched);
+      check(gt.st.drop === tails && gt.st.tailn === 0, 'G3: song ' + (song + 1) + ': tapping every long key drops all ' + tails + ' (' + gt.st.drop + ' drops)');
+      check(gt.st.ph === 4 || gt.st.stars < 3, 'G3: song ' + (song + 1) + ': tapping the long keys never earns three stars (ph ' + gt.st.ph + ' stars ' + gt.st.stars + ')');
+      // one dropped hold: still a clear, but two stars at best, and the meter took a miss
+      const g1 = freshAt(song);
+      const s1 = schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 });
+      const k0 = m.tl.keys.find((k) => k.kind === 'ink' && k.tail);
+      for (let rt = k0.s * m.tps + 3; rt <= (k0.s + k0.tail) * m.tps + 2; rt++) s1.hold.set(rt, (s1.hold.get(rt) || 0) & ~LANE_MASK[k0.lane]);
+      playOut(g1, s1);
+      check(g1.st.drop === 1 && g1.st.ph === 5 && g1.st.stars === 2, 'G3: song ' + (song + 1) + ': one dropped long key leaves a clear with two stars (drop ' + g1.st.drop + ' ph ' + g1.st.ph + ' stars ' + g1.st.stars + ')');
+    }
+    // a drop is a 0 in the harmony window
+    const g = freshAt(1), m = models[1], s = schedule(m, 0, { rng: lcg(3), miss: 0, jit: 0 });
+    const k0 = m.tl.keys.find((k) => k.kind === 'ink' && k.tail);
+    for (let rt = k0.s * m.tps + 3; rt <= (k0.s + k0.tail) * m.tps + 2; rt++) s.hold.set(rt, (s.hold.get(rt) || 0) & ~LANE_MASK[k0.lane]);
+    playTo(g, s, k0.s * m.tps + 1); const w0 = g.st.wn, h0 = g.st.wh;
+    playTo(g, s, k0.s * m.tps + 6);
+    check(w0 === 20 && g.st.wn === 20 && g.st.wh === h0 - 1, 'G3: a drop pushes a 0 into the full all-hit meter window (wn ' + w0 + ' -> ' + g.st.wn + ', wh ' + h0 + ' -> ' + g.st.wh + ')');
+    check(/"HELD "/.test(srcOf('play_draw.ember')), 'G3: the result card has a HELD row (source)');
+  }
 
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');

@@ -333,6 +333,8 @@ fn kp_holds() {
             hold[l] = 0;
             kp_pop(l, 8);
             sfx_drop();
+            kp_harm_push(0);        // letting go early is a miss for the meter, too
+            if (g_k_ph != KP_PLAY) { return; }
         }
     }
 }
@@ -362,7 +364,7 @@ fn kp_finish() {
     g_k_res_t = 0;
     let mut st: i64 = 1;
     if (g_k_acc >= 80) { st = 2; }
-    if (g_k_acc >= 95 && g_k_crack == 0) { st = 3; }
+    if (g_k_acc >= 95 && g_k_crack == 0 && g_k_drop == 0) { st = 3; }
     g_k_stars = st;
     kp_save_result();
     tune_keys_fanfare();
