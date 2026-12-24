@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 using ember::pocket::AudioScheduler;
@@ -468,6 +469,45 @@ static void alsa_hw_tests() {
     }
 }
 
+// F3: the oscillator's wrap (dsp::wrap_phase, with the step clamped as pocket_audio.hpp does) must give the very same double as the expression it
+// replaced, v - floor(v / size) * size, at every sample. First on single positions over the whole domain [0, 2 size) with its edges; then as the synth
+// runs it: a position stepped by min(f, sr / 2) * size / sr for every frequency the console accepts (20 to 20,000 Hz, steps of every size), at the three
+// table sizes, the two sequences compared bit for bit at every sample.
+static void wrap_phase_tests() {
+    auto bits = [](double d) { uint64_t u; std::memcpy(&u, &d, 8); return u; };
+    uint64_t seed = 88172645463325252ull;
+    auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
+    auto unit = [&next]() { return double(next() >> 11) / 9007199254740992.0; };   // [0, 1)
+    long bad = 0, n = 0;
+    for (int size : {2048, 4096, 16384}) {
+        const double s = double(size);
+        std::vector<double> v = {0.0, 1e-300, 0.5, s * 0.5, s, std::nextafter(s, 0.0), std::nextafter(s, 1e9), 1.5 * s, std::nextafter(1.5 * s, 0.0),
+                                 std::nextafter(2 * s, 0.0)};
+        for (int i = 0; i < 400000; ++i) { const double u = unit(); v.push_back(u * 2 * s); v.push_back(s * (1.0 + (u - 0.5) * 1e-12)); }
+        for (double x : v) {
+            const double want = x - std::floor(x / size) * size, got = ember::pocket::dsp::wrap_phase(x, size);
+            ++n;
+            if (bits(want) != bits(got) && ++bad <= 5) std::printf("wrap_phase(%.17g, %d) = %.17g, the old expression gives %.17g\n", x, size, got, want);
+        }
+    }
+    for (int sr : {32000, 44100, 48000, 96000}) {
+        const int size = sr <= 24000 ? 2048 : sr <= 88200 ? 4096 : 16384;
+        const double rate_scale = double(size) / sr;
+        for (int k = 0; k < 400; ++k) {
+            const double f = k < 40 ? 20.0 + k * 500.0 : (k < 80 ? 20000.0 - (k - 40) : 20.0 + unit() * 19980.0);
+            double a = 0, b = 0;
+            for (int i = 0; i < 4000 && bad < 5; ++i) {
+                const double step = std::min(f, 0.5 * sr) * rate_scale;
+                a += step; a -= std::floor(a / size) * size;                                                     // the old code
+                b = ember::pocket::dsp::wrap_phase(b + std::fmax(0.0, step), size);                             // the new code
+                ++n;
+                if (bits(a) != bits(b)) { ++bad; std::printf("wrap differs: sr %d f %.3f sample %d: %.17g vs %.17g\n", sr, f, i, a, b); }
+            }
+        }
+    }
+    CHECK(bad == 0, "F3: dsp::wrap_phase equals v - floor(v / size) * size bit for bit (%ld positions, %ld differ)", n, bad);
+}
+
 int main() {
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
@@ -483,6 +523,7 @@ int main() {
         CHECK(ok, "tick_offset exact at %d", sr);
     }
     alsa_hw_tests();
+    wrap_phase_tests();
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);

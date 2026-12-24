@@ -65,11 +65,22 @@ bool is_community_market_cart(const CartSource& cart, const BackendPolicy& p) {
     return r == MarketRecord::Community || r == MarketRecord::Unreadable;
 }
 
+namespace {
+// A load that runs on the JIT, and the level it is made at.
+BackendChoice jit_choice(const CartSource& cart, const BackendPolicy& p) {
+    BackendChoice c;
+    c.jit = true;
+    c.level_spec = p.jit_level_spec;
+    if (p.guard && !p.jit_retry && p.guard->level0_only(jit_key(cart.id, cart.src))) c.level_spec = "0";
+    return c;
+}
+}  // namespace
+
 BackendChoice choose_backend(const CartSource& cart, const BackendPolicy& p) {
     BackendChoice c;
     if (p.force_interp) { c.reason = p.force_reason.empty() ? "--interp" : p.force_reason; return c; }
-    if (cart.from_embedded) { c.jit = true; return c; }            // our own binary: checked before any record
-    if (cart.from_direct_file) { c.jit = true; return c; }         // a file the user named on the command line
+    if (cart.from_embedded) return jit_choice(cart, p);            // our own binary: checked before any record
+    if (cart.from_direct_file) return jit_choice(cart, p);         // a file the user named on the command line
     const MarketRecord r = effective_record(cart, p);
     if (r == MarketRecord::Community) { c.reason = "community market cart"; return c; }
     if (r == MarketRecord::Unreadable) { c.reason = "market record unreadable"; return c; }
@@ -77,8 +88,12 @@ BackendChoice choose_backend(const CartSource& cart, const BackendPolicy& p) {
         std::string why;
         if (p.guard->quarantined(jit_key(cart.id, cart.src), &why)) { c.reason = why; return c; }
     }
-    c.jit = true;
-    return c;
+    return jit_choice(cart, p);
+}
+
+int jit_level_of_spec(const std::string& spec) {
+    if (spec == "0" || spec == "1" || spec == "2") return spec[0] - '0';
+    return spec.empty() || spec == "none" ? 0 : 3;
 }
 
 BackendChoice choose_backend(const CartSource& cart) { return choose_backend(cart, backend_policy()); }

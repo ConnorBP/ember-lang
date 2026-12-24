@@ -382,7 +382,7 @@ struct EmitCtx {
             else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
             e.mov_reg_reg(Reg::rsi, Reg::rbp);
             if (ops) { e.mov_reg_reg(Reg::rdx, Reg::r10); e.mov_reg_reg(Reg::rcx, Reg::r11); }
-            mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(cap)));
+            mov_imm64(Reg::r11, host_address(ctx, cap, "debug_trap_capture"));
             e.require_win64_call_alignment();
             e.call_reg(Reg::r11);
         } else {
@@ -390,7 +390,7 @@ struct EmitCtx {
             else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
             e.mov_reg_reg(Reg::rdx, Reg::rbp);
             if (ops) { e.mov_reg_reg(Reg::r8, Reg::r10); e.mov_reg_reg(Reg::r9, Reg::r11); }
-            mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(cap)));
+            mov_imm64(Reg::rax, host_address(ctx, cap, "debug_trap_capture"));
             e.require_win64_call_alignment();
             e.call_reg(Reg::rax);
         }
@@ -409,7 +409,7 @@ struct EmitCtx {
                 else                     mov_imm64(Reg::rdi, int64_t(ctx.trap_ctx));
                 if (reason_from_ctx) e.load_reg_mem8_zx(Reg::rsi, Reg::r14, context_offsets::pending_trap_flag());
                 else                 mov_imm64(Reg::rsi, int64_t(reason_ord));
-                mov_imm64(Reg::rdx, int64_t(reinterpret_cast<uintptr_t>(detail)));
+                mov_imm64(Reg::rdx, host_address(ctx, detail, detail));
                 mov_imm64(Reg::r11, int64_t(ctx.trap_stub));
                 e.xor_eax_eax();
                 e.require_win64_call_alignment();
@@ -424,7 +424,7 @@ struct EmitCtx {
                 else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
                 if (reason_from_ctx) e.load_reg_mem8_zx(Reg::rdx, Reg::r14, context_offsets::pending_trap_flag());
                 else                 mov_imm64(Reg::rdx, int64_t(reason_ord));
-                mov_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
+                mov_imm64(Reg::r8,  host_address(ctx, detail, detail));
                 mov_imm64(Reg::rax, int64_t(ctx.trap_stub));
                 e.require_win64_call_alignment();
                 e.call_reg(Reg::rax);
@@ -4075,8 +4075,8 @@ struct EmitCtx {
                 const int32_t call_frame = e.sysv_call_frame_size(0);
                 if (call_frame > 0) e.sub_reg_imm32(Reg::rsp, call_frame);
                 mov_imm64(Reg::r11, f64
-                    ? int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_sysv_f64))
-                    : int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_sysv_f32)));
+                    ? host_address(ctx, reinterpret_cast<const void*>(&ember_thin_fmod_sysv_f64), "fmod_sysv_f64")
+                    : host_address(ctx, reinterpret_cast<const void*>(&ember_thin_fmod_sysv_f32), "fmod_sysv_f32"));
                 e.mov_eax_imm32(2);
                 e.require_win64_call_alignment();
                 e.call_reg(Reg::r11);
@@ -4085,8 +4085,8 @@ struct EmitCtx {
                 const int32_t call_frame = e.win64_call_frame_size(32);
                 e.sub_reg_imm32(Reg::rsp, call_frame);
                 mov_imm64(Reg::rax, f64
-                    ? int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f64))
-                    : int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f32)));
+                    ? host_address(ctx, reinterpret_cast<const void*>(&ember_thin_fmod_f64), "fmod_f64")
+                    : host_address(ctx, reinterpret_cast<const void*>(&ember_thin_fmod_f32), "fmod_f32"));
                 e.require_win64_call_alignment();
                 e.call_reg(Reg::rax);
                 e.add_reg_imm32(Reg::rsp, call_frame);

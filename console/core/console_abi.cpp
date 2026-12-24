@@ -11,7 +11,9 @@
 #include "console_blob.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -97,6 +99,13 @@ EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits)
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::shade_visible_lp(); }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
 EC_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
+EC_NATIVE_API void ec_set_codegen_level(int level) { ember::console::runtime_set_codegen_level(level); }
+EC_NATIVE_API int ec_set_codegen_spec(const char* spec) {
+    std::string err;
+    if (ember::console::runtime_set_codegen_spec(spec, &err)) return 0;
+    std::fprintf(stderr, "console: %s\n", err.c_str());
+    return -1;
+}
 EC_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }
 EC_API int ec_wasm_step(int max_ms) { return ember::console::runtime_wasm_step(max_ms); }
 EC_API int ec_wasm_stat(int which) { return ember::console::runtime_wasm_stat(which); }

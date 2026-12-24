@@ -53,6 +53,7 @@ struct Options {
     bool no_audio = false;
     bool interp = false;        // --interp: every cart on the interpreter
     bool jit_retry = false;     // --jit-retry: ignore the JIT quarantine
+    std::string jit_level;      // --jit-level: the JIT's code generation level (empty: EMBER_JIT_LEVEL, then the build's default)
     bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
     int ticks = 120;
     int seed = int(ember::console::kDefaultSeed);

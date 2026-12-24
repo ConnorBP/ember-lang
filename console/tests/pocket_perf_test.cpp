@@ -48,6 +48,18 @@ int main() {
     check(std::string(perf_backend_name(1)) == "jit-x64" && std::string(perf_backend_name(2)) == "jit-arm64" &&
               std::string(perf_backend_name(0)) == "interp",
           "backend names from ec_stat(16)");
+    check(perf_backend_name(2, 2) == "jit-arm64 level=2" && perf_backend_name(1, 0) == "jit-x64 level=0" &&
+              perf_backend_name(2, 3) == "jit-arm64 level=custom" && perf_backend_name(0, 2) == "interp",
+          "backend names with the code generation level");
+    check(backend_line_name(2, 1) == "jit-arm64 level 1" && backend_line_name(1, 2) == "jit-x64 level 2" && backend_line_name(0, 0) == "interp",
+          "the backend line's wording with the level");
+    {
+        PerfStats s;
+        s.add_tick(1.0, 1);
+        check_eq(s.take_summary(1, perf_backend_name(2, 2).c_str()),
+                 "PERF_SUMMARY t=1 ticks=1 tick_ms_p50=1.00 tick_ms_p99=1.00 tick_ms_p999=1.0 tick_ms_max=1.0 slow=0 backend=jit-arm64 level=2",
+                 "the level follows backend= in the PERF line");
+    }
     {   // the percentile rule: index min(n - 1, size_t(q * n)) of the sorted values (console_run's rule)
         PerfStats s;
         for (int i = 1; i <= 100; ++i) s.add_tick(double(i), 1);

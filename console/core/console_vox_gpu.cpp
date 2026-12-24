@@ -20,7 +20,10 @@ static uint32_t g_look_ver = 1;
 
 void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
-    for (int64_t r = (i >> 11) & 4095, e = ((i + n - 1) >> 11) & 4095; r <= e; ++r) g_row_stamp[r] = g_stamp;
+    for (int64_t r = (i >> 11) & 4095, e = ((i + n - 1) >> 11) & 4095; r <= e; ++r) {
+        g_row_stamp[r] = g_stamp;
+        if (mut().xl_on) g_row_stamp[(r + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the rows of the light plane
+    }
     g_world_moved = true;
     g_heights_dirty = true;
 }
@@ -592,6 +595,25 @@ int gpu_rows() {
     const int rows = int((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow);
     return S.xl_on ? 2 * rows : rows;
 }
+// Row r of the texture, when it is in the light plane (after the cells): the cells as the light sees them, a cross cell as the air it is with its light.
+void fill_light_row(int r) {
+    State& S = mut();
+    const int64_t n = int64_t(S.sx) * S.sy * S.sz, base = S.xl_off, first = int64_t(r) * kVoxRow - base;
+    if (!S.xl_on || first < 0) return;
+    uint8_t* out = S.cells + base + first;
+    const int64_t len = std::min<int64_t>(kVoxRow, std::max<int64_t>(0, n - first));
+    if (len > 0) std::memcpy(out, S.cells + first, size_t(len));
+    if (len < kVoxRow) std::memset(out + len, 0, size_t(kVoxRow - len));
+    bool cr[128];
+    bool any = false;
+    for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && flags_cross(S.blk[v].flags));
+    if (!any) return;
+    const uint8_t* src = S.cells + first;
+    for (int64_t k = 0; k < len; ++k) {   // the plants: the light's own byte for the block
+        const uint8_t v = src[k];
+        if (!(v & 0x80) && cr[v]) out[k] = uint8_t(S.xl[first + k] | 0x80);
+    }
+}
 namespace {
 struct Planner {
     int rows = 0;
@@ -676,6 +698,7 @@ int gpu_plan(int budget) {
             int len = e - r + 1;
             if (int64_t(len) * kVoxRow > room) len = int(std::max<int64_t>(1, room / kVoxRow));
             P.ops.push_back({1, c, r, len});
+            for (int k = r; k < r + len; ++k) fill_light_row(k);   // the rows of the light plane are made as they are sent
             for (int k = r; k < r + len; ++k)
                 if (P.need[c][size_t(k)]) { P.need[c][size_t(k)] = 0; --P.need_n[c]; }
             room -= int64_t(len) * kVoxRow;

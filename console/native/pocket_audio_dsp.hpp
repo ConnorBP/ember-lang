@@ -62,6 +62,17 @@ inline std::vector<float> make_noise_buffer(int sample_rate, uint32_t seed = 0x4
     return n;
 }
 
+// The oscillator's read position wrapped into [0, size): v - floor(v / size) * size, without the division. For v in [0, 2 size), `size` a power of two
+// (the wave tables are 2048, 4096 or 16384 long, so v / size is exact and floor(v / size) is 1 exactly when v >= size), "subtract one turn when it is
+// over" is the same double bit for bit. The caller keeps its position in [0, size) and the step in [0, size / 2] (pocket_audio.hpp clamps every
+// frequency to 20..20,000 Hz on arrival and the step to half a turn), so a position is under 1.5 turns before the wrap. The select is the whole of it:
+// a second compare on the position (a guard against values the synth cannot make) measured as slow as the division on the handheld's in-order core,
+// because the position is the loop-carried value. Outside [0, 2 size) the result is not the original's (and -0 stays -0).
+inline double wrap_phase(double v, int size) {
+    const double s = double(size);
+    return v - (v >= s ? s : 0.0);                           // a select of the constant, not a branch: v - 0.0 is v
+}
+
 // ---- band-limited wavetables, built as Chromium's PeriodicWaveImpl::CreateBandLimitedTables ----
 class WaveTables {
 public:

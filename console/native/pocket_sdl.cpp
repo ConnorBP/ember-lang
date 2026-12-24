@@ -26,6 +26,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -110,6 +111,20 @@ static RatePick pick_audio_rate(bool quiet) {
     return {48000, false, "default"};
 }
 
+// EMBER_POCKET_AUDIO_BUFFER: the callback size in samples (a power of two, 256 to 4096), else 512. On the ANS13 through ALSA's default (dmix) the size changes
+// nothing: the device runs its own period of 1024. With the device opened directly (AUDIODEV=plughw:0,0, which SDL reads) the sound thread takes 1.06
+// instead of 1.25 ms a frame in Ridge Run at 1024 (0.17 instead of 0.31 in the launcher), and the device's own buffer is 2 periods, so the delay is not longer
+// than the dmix default's 4096 samples (plan_ARM_SPEED.md open question 2).
+static int pick_audio_buffer(bool quiet) {
+    const char* e = std::getenv("EMBER_POCKET_AUDIO_BUFFER");
+    if (!e || !*e) return 512;
+    char* end = nullptr;
+    const long v = std::strtol(e, &end, 10);
+    if (end != e && end == e + std::strlen(e) && v >= 256 && v <= 4096 && (v & (v - 1)) == 0) return int(v);
+    if (!quiet) std::fprintf(stderr, "warning: ignoring EMBER_POCKET_AUDIO_BUFFER='%s' (expected a power of two from 256 to 4096)\n", e);
+    return 512;
+}
+
 struct AudioSynth {
     std::unique_ptr<ember::pocket::EmberLaneFilters> filters;   // the music's lane filters (Ember scripts); declared before sched: it outlives it
     int logged_trips = 0;      // the cut trips already reported on stderr
@@ -143,7 +158,7 @@ struct AudioSynth {
         want.freq = pick.rate;
         want.format = AUDIO_F32SYS;
         want.channels = 1;
-        want.samples = 512;
+        want.samples = Uint16(pick_audio_buffer(quiet));
         want.callback = &AudioSynth::sdl_callback;
         want.userdata = this;
         requested = pick.rate;
@@ -949,6 +964,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                                            : "display: screen looks need a restart without --display off\n");
         }
     };
+    // EMBER_HALO_AB=1: F4 or the pad's L2 switches the halo between the processor and the GPU passes while the game runs (to look at the two ways side by
+    // side on the device; the look gate, plan_ARM_SPEED.md step 2). It says nothing on the screen, only DISPLAY halo=... on stdout.
+    static const bool halo_ab = std::getenv("EMBER_HALO_AB") != nullptr;
+    int halo_prev_l2 = 0;
+    auto toggle_halo = [&]() {
+        if (!use_gl) return;
+        glp.dg.set_halo_cpu(!glp.dg.halo_cpu());
+        model.invalidate();
+        if (!opt.quiet) { std::printf("DISPLAY halo=%s\n", glp.dg.halo_cpu() ? "cpu" : "gpu"); std::fflush(stdout); }
+    };
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
     // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
     auto cart_loaded = [&]() {
@@ -1016,6 +1041,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         update_cursor();
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F3) {
                         cycle_look();
+                    } else if (halo_ab && ev.key.keysym.scancode == SDL_SCANCODE_F4) {
+                        toggle_halo();
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
                         if (synth.sched) {
                             synth.sched->muted.store(!synth.sched->muted.load(std::memory_order_relaxed),
@@ -1113,9 +1140,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (t - perf_last_ms < 1000.0) return;
         perf_last_ms = t;
         ++perf_sec;
-        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16))).c_str());
+        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
         backlog_peak_ms = 0.0;
-        if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+        if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     };
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
@@ -1225,6 +1252,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 bool cycle = false;
                 cart_buttons = look_chord.filter(padf.bits, cart_buttons, &cycle);
                 if (cycle) cycle_look();
+            }
+            if (halo_ab) {
+                const int l2 = (padf.bits & kPadL2) != 0;
+                if (l2 && !halo_prev_l2) toggle_halo();
+                halo_prev_l2 = l2;
             }
 
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
@@ -1382,7 +1414,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const double ts1 = draw_trace ? tnow() : 0.0;
             if (!shaded) {
                 const uint8_t* fbp = ec_framebuffer();
-                if (fbp) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+                // F1b: only a tick changes the game's picture, so a turn without one has nothing new to compare (the palette, look, size and the like mark the model)
+                if (fbp && !(steps == 0 && model.idle_ok())) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
             }
             if (draw_trace) {
                 dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;
@@ -1430,7 +1463,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (steps == 0 && !present_now) {
             // Nothing ticked and nothing to show: sleep to the next tick deadline instead of polling.
-            SDL_Delay(Uint32(std::clamp(int((tick_sec - accum) * 1000.0) - 1, 1, 8)));
+            // Sleep to the deadline of the next tick in one go (it was 1 to 8 ms at a time, about 3.5 turns a tick): the turns in between draw nothing and
+            // tick nothing, and events are read at the top of the turn that ticks. 0.1 to 0.2 ms a frame (plan_ARM_SPEED.md open question 3).
+            const double rest = tick_sec - accum;
+            if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
         }
     }
 
@@ -1457,7 +1493,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // From here the dumps and the DONE hash read the core's own (CPU) picture, which is the same picture the GPU drew.
     // EMBER_DUMP_WINDOW_GPU=1 keeps the GPU's shader pictures for --dump-window-ppm (a cart the CPU cannot draw, the block world, is then seen).
     if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
-    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
                 if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {

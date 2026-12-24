@@ -634,7 +634,27 @@ struct EmitCtx {
         return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
                t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
     }
+    // audio.norm: the width and signedness a normalisation works at (0: none; bits, plus 256 when signed)
+    static uint32_t norm_key(const Type* t) {
+        if (is_plain_bool(t)) return 8;
+        if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return 0;
+        const int bits = int_bits(t);
+        return bits >= 64 ? 0u : (uint32_t(bits) | (t->is_uint() ? 0u : 256u));
+    }
+    // x9 holds a value normalised to `key` and nothing was emitted or bound since (a label here may be reached with another x9)
+    size_t norm_pc_ = SIZE_MAX, norm_labels_ = 0; uint32_t norm_key_ = 0;
+    void x9_is_normal(uint32_t key) { norm_pc_ = e.code.size(); norm_labels_ = e.resolved_labels_view().size(); norm_key_ = key; }
+    bool x9_just_normal(uint32_t key) const { return norm_pc_ == e.code.size() && norm_labels_ == e.resolved_labels_view().size() && norm_key_ == key; }
     void normalize_reg(XReg d, const Type* t) {
+        if (ctx.audio.norm) {
+            const uint32_t k = norm_key(t);
+            if (k == 0) return;
+            if (d == XReg::x9 && x9_just_normal(k)) return;
+            // sbfx / ubfx d, d, #0, #bits  (sxtb, sxth, sxtw, or the zero extension): the value the shift pair gives
+            e.insn(((k & 256u) ? 0x93400000u : 0xD3400000u) | (((k & 255u) - 1) << 10) | (uint32_t(d) << 5) | uint32_t(d));
+            if (d == XReg::x9) x9_is_normal(k);
+            return;
+        }
         if (is_plain_bool(t)) {
             e.lsl_imm(d, d, 56);
             e.lsr_imm(d, d, 56);
@@ -649,6 +669,22 @@ struct EmitCtx {
         else              e.asr_imm(d, d, sh);
     }
     void normalize_x9(const Type* t) { normalize_reg(XReg::x9, t); }
+    // A scalar home read and normalised for `t`. With audio.norm and a home within the short-offset range, one load of the
+    // value's own width (it is little endian, so the low bytes of the slot are the value) that extends as it loads; the
+    // rest of the slot is not read. Otherwise the load of the whole slot and the normalisation.
+    void frame_load_norm(XReg d, int32_t off, const Type* t) {
+        const uint32_t k = ctx.audio.norm ? norm_key(t) : 0;
+        if (k != 0 && off >= -256 && off <= 255) {
+            check_frame_span(off, 8, "load");
+            const uint32_t bits = k & 255u, sz = bits == 8 ? 0u : bits == 16 ? 1u : 2u;
+            // ldurb / ldurh / ldur w (zero extend), or ldursb / ldursh / ldursw into x (sign extend)
+            e.insn((sz << 30) | 0x38000000u | (((k & 256u) ? 2u : 1u) << 22) | ((uint32_t(off) & 0x1FFu) << 12) | (29u << 5) | uint32_t(d));
+            if (d == XReg::x9) x9_is_normal(k);
+            return;
+        }
+        frame_load64(d, off);
+        normalize_reg(d, t);
+    }
     // true when normalize_reg would emit nothing for `t`
     static bool normalize_is_noop(const Type* t) {
         if (is_plain_bool(t)) return false;
@@ -716,10 +752,10 @@ struct EmitCtx {
         if (off != 0) {
             if (ra_promoted_frame(off)) {
                 e.mov_reg(XReg::x9, ra_frame_reg(off));
+                normalize_x9(it != vregs.end() ? it->second.type : vreg_type(v));
             } else {
-                frame_load64(XReg::x9, off);
+                frame_load_norm(XReg::x9, off, it != vregs.end() ? it->second.type : vreg_type(v));
             }
-            normalize_x9(it != vregs.end() ? it->second.type : vreg_type(v));
             x9_vreg = v;
         } else if (v != 0 && v == x9_vreg) {
             // already in x9
@@ -743,9 +779,8 @@ struct EmitCtx {
             if (ro != 0) off = ro;
         }
         if (off != 0) {
-            if (ra_promoted_frame(off)) e.mov_reg(dst, ra_frame_reg(off));
-            else                        frame_load64(dst, off);
-            normalize_reg(dst, it != vregs.end() ? it->second.type : vreg_type(v));
+            if (ra_promoted_frame(off)) { e.mov_reg(dst, ra_frame_reg(off)); normalize_reg(dst, it != vregs.end() ? it->second.type : vreg_type(v)); }
+            else                        frame_load_norm(dst, off, it != vregs.end() ? it->second.type : vreg_type(v));
         } else if (v != 0 && v == x9_vreg) {
             e.mov_reg(dst, XReg::x9);
         } else {
@@ -1015,7 +1050,7 @@ struct EmitCtx {
         if (ctx.use_context_reg) e.mov_reg(XReg::x0, XReg::x19);
         else                     e.mov_reg_imm64(XReg::x0, int64_t(ctx.trap_ctx));
         e.mov_reg(XReg::x1, XReg::x29);
-        e.mov_reg_imm64(XReg::x11, int64_t(reinterpret_cast<uintptr_t>(cap)));
+        e.mov_reg_imm64(XReg::x11, host_address(ctx, cap, "debug_trap_capture"));
         e.blr(XReg::x11);
     }
     // reason_from_ctx: the reason is loaded from context_t::pending_trap_flag AFTER the debug-location
@@ -1035,7 +1070,7 @@ struct EmitCtx {
             if (reason_from_ctx) e.ldrb(XReg::x1, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
             else                 e.mov_reg_imm64(XReg::x1, int64_t(reason_ord));
             // x2 = detail string literal address
-            e.mov_reg_imm64(XReg::x2, int64_t(reinterpret_cast<uintptr_t>(detail)));
+            e.mov_reg_imm64(XReg::x2, host_address(ctx, detail, detail));
             // x11 = trap_stub fn ptr (relocatable-by-name not needed; bake the ptr)
             e.mov_reg_imm64(XReg::x11, int64_t(ctx.trap_stub));
             e.blr(XReg::x11);
@@ -1046,11 +1081,42 @@ struct EmitCtx {
         }
     }
 
+    // audio.cold: a trap path is not written where the check is. The check branches to a label; the trap sequence (with the
+    // line and column of the instruction that asked for it) is written after the last block. Registers hold what they held at
+    // the check, so the operands of a bounds trap are still where they were.
+    struct ColdTrap { Label at; int reason; const char* detail; bool has_ops; TrapOpsA64 ops; bool from_ctx; uint32_t line, col; };
+    std::vector<ColdTrap> cold_;
+    uint32_t cur_line_ = 0, cur_col_ = 0, first_line_ = 0, first_col_ = 0;   // first_*: what a trap before the first instruction reports
+    Label cold_trap(int reason, const char* detail, const TrapOpsA64* ops = nullptr, bool from_ctx = false) {
+        Label l = e.alloc_label();
+        cold_.push_back({l, reason, detail, ops != nullptr, ops ? *ops : TrapOpsA64{XReg::x9, true, XReg::x10, 0}, from_ctx, cur_line_, cur_col_});
+        return l;
+    }
+    void flush_cold() {
+        for (size_t i = 0; i < cold_.size(); ++i) {
+            const ColdTrap c = cold_[i];
+            e.bind(c.at);
+            if (dbg) dbg->note(uint32_t(e.code.size()), c.line ? c.line : first_line_, c.line ? c.col : first_col_);
+            emit_trap(c.reason, c.detail, c.has_ops ? &c.ops : nullptr, c.from_ctx);
+        }
+        cold_.clear();
+    }
+
     // CodeGenCtx::native_budget_recheck: right after a CallNative returns, deliver a pending trap, else
     // trap BudgetExceeded when the native left the budget at or below 0. Scratch x9 only: x0, x1, x8
     // and v0-v3 (the native's result) survive.
     void emit_native_budget_recheck(const ThinInstr& in) {
         if (!ctx.native_budget_recheck || !ctx.emit_budget_checks || !ctx.trap_stub || !ctx.use_context_reg) return;
+        if (ctx.audio.cold) {
+            // The pending flag first, then the budget, as below. (A trap carried over from a joined thread does not zero the
+            // budget, so the flag cannot be left out.)
+            e.ldrb(XReg::x9, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
+            e.cbnz32(XReg::x9, cold_trap(int(TrapReason::BudgetExceeded), "pending trap", nullptr, /*from_ctx=*/true));
+            e.ldr64(XReg::x9, XReg::x19, uint32_t(context_offsets::budget() / 8));
+            e.cmp_reg_imm(XReg::x9, 0);
+            e.b_cond(ArmCond::le, cold_trap(int(TrapReason::BudgetExceeded), intern_native_budget_detail(in.meta.native_name)));
+            return;
+        }
         Label pending = e.alloc_label(), budget = e.alloc_label(), cont = e.alloc_label();
         e.ldrb(XReg::x9, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
         e.cbnz32(XReg::x9, pending);
@@ -1076,6 +1142,19 @@ struct EmitCtx {
         if (!ctx.use_context_reg && !ctx.budget_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "instruction-budget storage is process-local";
+        if (ctx.audio.cold && ctx.use_context_reg && context_offsets::budget() % 8 == 0 && context_offsets::budget() >= 0 &&
+            context_offsets::budget() / 8 <= 0xFFF) {
+            const Label bad = cold_trap(int(TrapReason::BudgetExceeded), detail);
+            const uint32_t slot = uint32_t(context_offsets::budget() / 8);
+            e.ldr64(XReg::x9, XReg::x19, slot);
+            // The trap is taken when budget <= cost. cost > 0, so one signed compare of (budget - cost) with 0 also covers a
+            // budget <= 0; the flags of subs are exact when the subtraction wraps (a very negative budget).
+            if (encoded_cost <= 0xFFF) e.insn(0xF1000000u | (uint32_t(encoded_cost) << 10) | (9u << 5) | 9u);                // subs x9, x9, #cost
+            else { e.mov_reg_imm64(XReg::x10, int64_t(encoded_cost)); e.subs_reg(XReg::x9, XReg::x9, XReg::x10); }
+            e.b_cond(ArmCond::le, bad);
+            e.str64(XReg::x9, XReg::x19, slot);
+            return;
+        }
         // x9 = budget_remaining
         if (ctx.use_context_reg) {
             int32_t off = context_offsets::budget();
@@ -1123,6 +1202,26 @@ struct EmitCtx {
         if (!ctx.use_context_reg && !ctx.depth_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "call-depth storage is process-local";
+        if (ctx.audio.cold && ctx.use_context_reg && context_offsets::max_depth() == context_offsets::depth() + 4 &&
+            context_offsets::depth() % 4 == 0 && context_offsets::depth() >= 0 && context_offsets::depth() / 4 <= 0xFFF) {
+            // The same test as below with one load of both counters: w9 = call_depth and w10 = max_call_depth, both zero
+            // extended, then depth >= max - 1 as a signed 64-bit compare. (The test for a negative depth below can never fire
+            // on a zero extended value; it is not needed here.)
+            const Label bad = cold_trap(int(TrapReason::StackOverflow), "stack overflow: call depth exceeded");
+            const uint32_t slot = uint32_t(context_offsets::depth() / 4);
+            if (slot > 63) {
+                e.ldr32(XReg::x9, XReg::x19, slot);
+                e.ldr32(XReg::x10, XReg::x19, slot + 1);
+            } else {
+                e.insn(0x29400000u | (slot << 15) | (10u << 10) | (19u << 5) | 9u);                                           // ldp w9, w10, [x19, #depth]
+            }
+            e.sub_reg_imm(XReg::x10, XReg::x10, 1);
+            e.cmp_reg(XReg::x9, XReg::x10);
+            e.b_cond(ArmCond::ge, bad);
+            e.add_reg_imm(XReg::x9, XReg::x9, 1);
+            e.str32(XReg::x9, XReg::x19, slot);
+            return;
+        }
         // w9 = call_depth; w10 = max_call_depth - 1
         if (ctx.use_context_reg) {
             int32_t doff = context_offsets::depth();
@@ -1264,6 +1363,11 @@ struct EmitCtx {
     // Bounds check (index < len). idx in x9, len in x10 (reg) or imm.
     void emit_bounds_check_reg(XReg idx_reg, XReg len_reg, bool report_ops = true) {
         e.cmp_reg(idx_reg, len_reg);
+        if (ctx.audio.cold) {
+            const TrapOpsA64 cops{idx_reg, false, len_reg, 0};
+            e.b_cond(ArmCond::cs, cold_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &cops : nullptr));
+            return;
+        }
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
         const TrapOpsA64 ops{idx_reg, false, len_reg, 0};
@@ -1277,6 +1381,11 @@ struct EmitCtx {
         } else {
             e.mov_reg_imm64(XReg::x10, len);
             e.cmp_reg(idx_reg, XReg::x10);
+        }
+        if (ctx.audio.cold) {
+            const TrapOpsA64 cops{idx_reg, true, XReg::x10, len};
+            e.b_cond(ArmCond::cs, cold_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &cops : nullptr));
+            return;
         }
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
@@ -2460,6 +2569,7 @@ struct EmitCtx {
                 continue;
             }
             // scalar int/bool arg
+            if (ctx.audio.direct) { load_int_vreg_into(kGpArgRegs[gp_idx], v); continue; }   // straight into its register
             load_int_vreg(v);                // -> x9
             e.mov_reg(kGpArgRegs[gp_idx], XReg::x9);
         }
@@ -2537,7 +2647,8 @@ struct EmitCtx {
             // nothing to emit
             CompiledFn out; out.name = thf.name; return out;
         }
-        if (ctx.audio.cmp_branch || ctx.audio.index) compute_use_counts();
+        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx) compute_use_counts();
+        if (ctx.audio.direct) compute_def_counts();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
         for (size_t i = 0; i < thf.blocks.size(); ++i)
@@ -2611,6 +2722,11 @@ struct EmitCtx {
             bool term_done = false;
             for (size_t ii = 0; ii < n_ins; ++ii) {
                 const ThinInstr& in = blk.instrs[ii];
+                if (is_lazy_load(in)) { apply_lazy_load(in); continue; }
+                if (in.loc.line != 0) {      // as FnDebugLocs::note: line 0 keeps the previous location
+                    cur_line_ = in.loc.line; cur_col_ = in.loc.col;
+                    if (first_line_ == 0) { first_line_ = cur_line_; first_col_ = cur_col_; }
+                }
                 if (dbg) dbg->note(uint32_t(e.code.size()), in.loc.line, in.loc.col);
                 // audio.inline_samples: the DepthCheck of an inlined native has nothing to guard (no call is made)
                 if (in.op == ThinOp::DepthCheck && ii + 1 < n_ins && inlines_native(blk.instrs[ii + 1])) {
@@ -2637,10 +2753,14 @@ struct EmitCtx {
                     break;
                 }
                 // audio.index: IndexAddr + the load/store through it
-                if (ctx.audio.index && ii + 1 < n_ins && in.op == ThinOp::IndexAddr &&
-                    emit_fused_index_access(in, blk.instrs[ii + 1])) {
-                    ++ii;
-                    continue;
+                if ((ctx.audio.index || ctx.audio.intidx) && ii + 1 < n_ins && in.op == ThinOp::IndexAddr) {
+                    // loads that make no code (audio.direct) between the address and its use do not separate them
+                    size_t j = ii + 1;
+                    while (j < n_ins && is_lazy_load(blk.instrs[j])) { apply_lazy_load(blk.instrs[j]); ++j; }
+                    if (j < n_ins && emit_fused_index_access(in, blk.instrs[j])) {
+                        ii = j;
+                        continue;
+                    }
                 }
                 emit_instr(in);
             }
@@ -2648,6 +2768,7 @@ struct EmitCtx {
         }
 
         // resolve label fixups + append literal pool + backpatch + veneers
+        flush_cold();
         e.resolve_fixups();
 
         // fill AbsFixup placeholders (dispatch/globals/registry/rodata bases)
@@ -2695,6 +2816,34 @@ struct EmitCtx {
         // frame_total), so one call holds frame_total + the x29/x30 pair.
         out.stack_bytes = uint32_t(int64_t(frame_total) + 16);
         return out;
+    }
+
+    // audio.direct: an ordinary LoadFrame of a local number (an int, a bool or a float; not a slice or a lambda) whose value is
+    // defined once and whose home is the variable's own slot makes no code. Every reader loads the home (as load_int_vreg and
+    // load_float_vreg do for any VReg with a frame home), at the width and normalisation of the type. The check that the slot lies
+    // inside the frame is made here, as the load would have made it: a function that names a stack place outside its frame is
+    // refused all the same, whether or not the load makes code.
+    std::unordered_map<VReg, int> def_count_;
+    void compute_def_counts() {
+        for (const auto& blk : thf.blocks)
+            for (const auto& in : blk.instrs)
+                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++def_count_[in.dst];
+    }
+    bool is_lazy_load(const ThinInstr& in) const {
+        if (!ctx.audio.direct || in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 || in.meta.frame_off == 0) return false;
+        if (ra && ra->enabled) return false;
+        const Type* ty = in.meta.type;
+        if (!ty || ty->is_slice || ty->is_lambda || ty->array_len != 0 || !ty->struct_name.empty() || ty->is_fn_handle) return false;
+        if (!(ty->is_float() || ty->is_int() || ty->prim == Prim::Bool)) return false;
+        if (private_home_for(in.dst) != 0) return false;
+        auto it = def_count_.find(in.dst);
+        return it != def_count_.end() && it->second == 1;
+    }
+    void apply_lazy_load(const ThinInstr& in) {
+        const Type* ty = in.meta.type;
+        if (ty->is_float()) check_frame_span(in.meta.frame_off, ty->prim == Prim::F32 ? 4 : 8, ty->prim == Prim::F32 ? "f32 load" : "f64 load");
+        else check_frame_span(in.meta.frame_off, 8, "load");
+        vregs[in.dst] = VRegInfo{in.meta.frame_off, ty};
     }
 
     // ─── audio.* helpers ───
@@ -2790,7 +2939,86 @@ struct EmitCtx {
     // audio.index: `IndexAddr` of a global fixed array followed by the one instruction that uses the address: an f64/f32 load
     // or store (ldr/str with a scaled register index). The address VReg has no other reader. Returns false (nothing
     // emitted) when the pair is not of that shape.
+    // audio.intidx: the same fusion for the whole-number and bool elements of a global array, of a slice, or at a computed
+    // address: [base, index, lsl #log2(width)] in one load or store. The bounds check is its own instruction before the
+    // IndexAddr and stays. Only the access is fused; an array in the frame is left to the general path.
+    static void indexed_access(Arm64Emitter& e, bool load, XReg t, XReg base, XReg idx, int width, bool sg) {
+        const uint32_t sz = width == 1 ? 0u : width == 2 ? 1u : width == 4 ? 2u : 3u;
+        const uint32_t opc = !load ? 0u : (sg && width < 8 ? 2u : 1u);
+        e.insn((sz << 30) | 0x38206800u | (opc << 22) | (uint32_t(idx) << 16) | (width > 1 ? 0x1000u : 0u) | (uint32_t(base) << 5) | uint32_t(t));
+    }
+    // one access at [base + off], off a multiple of the width and in the scaled range; false when it does not fit
+    static bool scaled_access(Arm64Emitter& e, bool load, XReg t, XReg base, int64_t off, int width, bool sg) {
+        const uint32_t sz = width == 1 ? 0u : width == 2 ? 1u : width == 4 ? 2u : 3u;
+        if (off < 0 || (off % width) != 0 || off / width > 0xFFF) return false;
+        const uint32_t opc = !load ? 0u : (sg && width < 8 ? 2u : 1u);
+        e.insn((sz << 30) | 0x39000000u | (opc << 22) | (uint32_t(off / width) << 10) | (uint32_t(base) << 5) | uint32_t(t));
+        return true;
+    }
+    bool emit_fused_int_access(const ThinInstr& ia, const ThinInstr& use) {
+        if (ia.dst == 0 || use_count(ia.dst) != 1 || private_home_for(ia.dst) != 0) return false;
+        const bool is_load = use.op == ThinOp::LoadFrame && use.src1 == ia.dst && use.src2 != ia.dst && use.meta.field_off == 0;
+        const bool is_store = use.op == ThinOp::StoreAddr && use.src2 == ia.dst && use.src1 != ia.dst && use.meta.frame_off == 0;
+        if (!is_load && !is_store) return false;
+        const Type* ty = use.meta.type ? use.meta.type : (is_store ? vreg_type(use.src1) : nullptr);
+        if (!ty || ty->is_slice || ty->is_lambda || ty->array_len != 0 || !ty->struct_name.empty() || ty->is_fn_handle ||
+            !(ty->is_int() || ty->prim == Prim::Bool)) return false;
+        const int w = ia.meta.width;
+        if ((w != 1 && w != 2 && w != 4 && w != 8) || use.meta.width != w) return false;
+        const bool global = ia.src1 == 0 && ia.meta.base_kind == AbsFixup::GlobalsBase;
+        const bool slice = ia.src1 != 0 && vreg_is_slice(ia.src1);
+        if (!global && ia.src1 == 0) return false;               // an array in the frame: the general path
+        if (ra && ra->enabled) return false;
+        const bool sg = ty->is_int() && !ty->is_uint();
+        x9_def_this_instr = false;
+        v0_def_this_instr = false;
+        // index into x12 (the first thing read, as in the general path)
+        if (ia.src2 != 0) {
+            if (ctx.audio.forward && ia.src2 == x9_vreg) {
+                normalize_x9(vreg_type(ia.src2));
+                e.mov_reg(XReg::x12, XReg::x9);
+            } else {
+                load_int_vreg_into(XReg::x12, ia.src2);
+            }
+        }
+        if (is_store) { load_int_vreg(use.src1); normalize_x9(ty); }       // x9 = value
+        // base into x11, and a constant index folded into the displacement
+        XReg b = XReg::x11;
+        int64_t off = 0;
+        if (global) {
+            e.ldr_literal_ptr(XReg::x11, AbsFixup::GlobalsBase);
+            off = int64_t(int32_t(ia.meta.addend));
+        } else if (slice) {
+            load_pair_word_into(XReg::x11, ia.src1, "slice base");
+        } else {
+            load_int_vreg_into(XReg::x11, ia.src1);
+        }
+        if (ia.src2 == 0) off += ia.imm.i * w;
+        else if (off != 0) {                                    // a variable index and an addend: fold the addend into the base
+            if (off > 0 && off <= 0xFFF) e.add_reg_imm(XReg::x11, XReg::x11, uint32_t(off));
+            else { e.mov_reg_imm64(XReg::x10, off); e.add_reg(XReg::x11, XReg::x11, XReg::x10); }
+            off = 0;
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        if (ia.src2 != 0) {
+            indexed_access(e, is_load, XReg::x9, b, XReg::x12, w, sg);
+        } else if (!scaled_access(e, is_load, XReg::x9, b, off, w, sg)) {
+            e.mov_reg_imm64(XReg::x12, off);
+            e.add_reg(XReg::x12, b, XReg::x12);
+            scaled_access(e, is_load, XReg::x9, XReg::x12, 0, w, sg);
+        }
+        if (is_load) {
+            if (ctx.audio.norm) if (const uint32_t k = norm_key(ty)) if (int((k & 255u) / 8) == w && ((k & 256u) != 0) == sg) x9_is_normal(k);
+            normalize_x9(ty);
+            record_dst_x9(use.dst, ty);
+            pin_int_dst(use.dst, use.meta, ty);
+        }
+        if (!x9_def_this_instr) x9_vreg = 0;
+        return true;
+    }
     bool emit_fused_index_access(const ThinInstr& ia, const ThinInstr& use) {
+        if (ctx.audio.intidx && emit_fused_int_access(ia, use)) return true;
+        if (!ctx.audio.index) return false;
         if (ia.src1 != 0 || ia.src2 == 0 || ia.meta.base_kind != AbsFixup::GlobalsBase || ia.dst == 0) return false;
         if (use_count(ia.dst) != 1) return false;
         const bool is_load = use.op == ThinOp::LoadFrame && use.src1 == ia.dst && use.src2 != ia.dst &&
@@ -3087,6 +3315,8 @@ struct EmitCtx {
                     // narrow int element load from [base + field_off], width = meta.width
                     bool signed_ = ty && ty->is_int() && !ty->is_uint() && !ty->is_fn_handle;
                     load_elem_x9(XReg::x11, in.meta.field_off, in.meta.width, signed_);
+                    // the load extends at the element's own width: when that is the type's width, x9 is already normal
+                    if (ctx.audio.norm) if (const uint32_t k = norm_key(ty)) if (int((k & 255u) / 8) == in.meta.width && ((k & 256u) != 0) == signed_) x9_is_normal(k);
                     if (ty) normalize_x9(ty);
                     record_dst_x9(in.dst, ty);
                     pin_int_dst(in.dst, in.meta, ty);
@@ -3286,6 +3516,8 @@ struct EmitCtx {
             int32_t add = int32_t(in.meta.addend);
             load_elem_x9(XReg::x11, add, global_int_width(in.meta.width),
                          /*signed_=*/ty && ty->is_int() && !ty->is_uint());
+            if (ctx.audio.norm) if (const uint32_t k = norm_key(ty))
+                if (int((k & 255u) / 8) == global_int_width(in.meta.width) && ((k & 256u) != 0) == (ty->is_int() && !ty->is_uint())) x9_is_normal(k);
             normalize_x9(ty);
             record_dst_x9(in.dst, ty);
             // globals result is not frame-backed by default; if meta.frame_off,
@@ -4036,9 +4268,62 @@ struct EmitCtx {
     // ─── integer div/mod (with guards) ───
     // x9 = dividend (src1), x10 = divisor (src2 or imm). Preserve dividend
     // across the divide for Mod (msub needs it).
+    // audio.divc: x9 = dividend (already loaded and normalised for the type). The divisor is the constant in.imm.i > 0, which
+    // fits the type's positive range. Powers of two by a shift or a mask; other values for a signed type by the multiply of
+    // Hacker's Delight 10-1 (64 bit). An unsigned divisor that is not a power of two is left to the general path (false,
+    // nothing emitted). The result is the one sdiv/udiv and msub give; a constant above 0 cannot divide by zero, and -1 is not it.
+    bool emit_divmod_const(const ThinInstr& in, bool want_mod, bool is_unsigned) {
+        const int64_t d = in.imm.i;
+        const int cb = (in.meta.type && in.meta.type->is_int()) ? int_bits(in.meta.type) : 64;
+        if (!(d > 0) || (cb < 64 && d >= (int64_t(1) << (cb - 1)))) return false;
+        const bool p2 = (d & (d - 1)) == 0;
+        if (is_unsigned && !p2) return false;
+        // D3: a signed value is taken at the operand width, as the general path does
+        if (!is_unsigned && cb < 64) e.insn(0x93400000u | (uint32_t(cb - 1) << 10) | (9u << 5) | 9u);       // sxtb / sxth / sxtw x9
+        const uint32_t k = uint32_t(__builtin_ctzll(uint64_t(d)));
+        if (p2 && k == 0) {
+            if (want_mod) e.mov_reg_imm64(XReg::x9, 0);
+        } else if (p2 && is_unsigned) {
+            if (!want_mod) e.lsr_imm(XReg::x9, XReg::x9, uint8_t(k));
+            else e.insn(0x92400000u | ((k - 1) << 10) | (9u << 5) | 9u);                                  // and x9, x9, #(d - 1)
+        } else if (p2) {
+            // round toward zero: add (d - 1) to a negative dividend before the shift
+            e.asr_imm(XReg::x12, XReg::x9, 63);
+            e.insn(0x8B400000u | (12u << 16) | ((64u - k) << 10) | (9u << 5) | 12u);                      // add x12, x9, x12, lsr #(64 - k)
+            if (!want_mod) e.asr_imm(XReg::x9, XReg::x12, uint8_t(k));
+            else {
+                e.insn(0x92400000u | ((64u - k) << 16) | ((63u - k) << 10) | (12u << 5) | 12u);          // and x12, x12, #~(d - 1)
+                e.sub_reg(XReg::x9, XReg::x9, XReg::x12);
+            }
+        } else {
+            const uint64_t two63 = uint64_t(1) << 63, ad = uint64_t(d), anc = two63 - 1 - two63 % ad;
+            int pp = 63;
+            uint64_t q1 = two63 / anc, r1 = two63 - q1 * anc, q2 = two63 / ad, r2 = two63 - q2 * ad, delta;
+            do {
+                ++pp; q1 *= 2; r1 *= 2; if (r1 >= anc) { ++q1; r1 -= anc; }
+                q2 *= 2; r2 *= 2; if (r2 >= ad) { ++q2; r2 -= ad; }
+                delta = ad - r2;
+            } while (q1 < delta || (q1 == delta && r1 == 0));
+            const int64_t M = int64_t(q2 + 1);
+            const int sft = pp - 64;
+            e.mov_reg_imm64(XReg::x10, M);
+            e.smulh_reg(XReg::x12, XReg::x9, XReg::x10);
+            if (M < 0) e.add_reg(XReg::x12, XReg::x12, XReg::x9);
+            if (sft > 0) e.asr_imm(XReg::x12, XReg::x12, uint8_t(sft));
+            e.insn(0x8B400000u | (12u << 16) | (63u << 10) | (12u << 5) | 12u);                            // add x12, x12, x12, lsr #63
+            if (!want_mod) e.mov_reg(XReg::x9, XReg::x12);
+            else { e.mov_reg_imm64(XReg::x10, d); e.msub_reg(XReg::x9, XReg::x10, XReg::x12, XReg::x9); }
+        }
+        normalize_x9(in.meta.type);
+        record_dst_x9(in.dst, in.meta.type);
+        pin_int_dst(in.dst, in.meta, in.meta.type);
+        return true;
+    }
     void emit_int_divmod_instr(const ThinInstr& in, bool want_mod) {
         bool is_unsigned = in.meta.is_unsigned != 0;
-        load_int_vreg(in.src1);                 // x9 = dividend
+        if (ctx.audio.divc && in.src2 == 0 && in.imm.i > 0) load_int_vreg_first(in.src1, true);
+        else load_int_vreg(in.src1);            // x9 = dividend
+        if (ctx.audio.divc && in.src2 == 0 && in.imm.i > 0 && emit_divmod_const(in, want_mod, is_unsigned)) return;
         if (in.src2 == 0) {
             e.mov_reg_imm64(XReg::x10, in.imm.i);
         } else {
@@ -4060,11 +4345,24 @@ struct EmitCtx {
         e.mov_reg(XReg::x11, XReg::x9);          // x11 = dividend (preserved)
         // div-by-zero guard
         Label nonzero = e.alloc_label();
+        if (ctx.audio.cold) e.cbz64(XReg::x10, cold_trap(int(TrapReason::DivByZero), "integer division by zero"));
+        else {
         e.cmp_reg_imm(XReg::x10, 0);
         e.b_cond(ArmCond::ne, nonzero);
         emit_trap(int(TrapReason::DivByZero), "integer division by zero");
+        }
         e.bind(nonzero);
-        if (!is_unsigned) {
+        if (!is_unsigned && ctx.audio.cold) {
+            // divisor == -1 is rare; only the smallest dividend traps (out of line)
+            e.insn(0xB100041Fu | (10u << 5));                                                  // cmn x10, #1
+            Label safe = e.alloc_label();
+            e.b_cond(ArmCond::ne, safe);
+            e.mov_reg_imm64(XReg::x12, dbits >= 64 ? int64_t(INT64_MIN) : -(int64_t(1) << (dbits - 1)));
+            e.cmp_reg(XReg::x9, XReg::x12);
+            e.b_cond(ArmCond::eq, cold_trap(int(TrapReason::DivOverflow), "signed division overflow"));
+            e.bind(safe);
+            e.sdiv_reg(XReg::x12, XReg::x9, XReg::x10);
+        } else if (!is_unsigned) {
             // signed overflow: dividend == MIN_w && divisor == -1 (D3: DivOverflow)
             e.mov_reg_imm64(XReg::x12, -1);
             Label not_minus1 = e.alloc_label(), safe = e.alloc_label();
@@ -4170,10 +4468,10 @@ struct EmitCtx {
         // (g++ strict rejects it); std::fmod(float,float) is the portable float form.
         if (is_f32) {
             float (*fp)(float, float) = static_cast<float(*)(float, float)>(&std::fmod);
-            e.mov_reg_imm64(XReg::x9, int64_t(reinterpret_cast<uintptr_t>(fp)));
+            e.mov_reg_imm64(XReg::x9, host_address(ctx, reinterpret_cast<const void*>(fp), "fmodf"));
         } else {
             double (*fp)(double, double) = &std::fmod;
-            e.mov_reg_imm64(XReg::x9, int64_t(reinterpret_cast<uintptr_t>(fp)));
+            e.mov_reg_imm64(XReg::x9, host_address(ctx, reinterpret_cast<const void*>(fp), "fmod"));
         }
         e.blr(XReg::x9);
         // result in v0 -> pin_float_dst. (No depth-leave: FMod is not a

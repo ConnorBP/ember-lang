@@ -30,6 +30,9 @@
 #endif
 #include "thin_ir.hpp"
 #include "thin_lower.hpp"
+#if defined(EMBER_CONSOLE_HAS_JIT)
+#include "thin_emit.hpp"   // jit_emit_digest: the emitters of both architectures
+#endif
 
 #include <algorithm>
 #include <climits>
@@ -39,6 +42,7 @@
 #endif
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <string>
@@ -78,6 +82,7 @@ struct Module {
     std::string backend_reason = "interpreter selected";
 #if defined(EMBER_CONSOLE_HAS_JIT)
     std::unique_ptr<JitModule> jit;       // the executable pages live and die with the Module
+    int jit_level = 0;                    // the code generation level it was emitted at (ec_stat(19))
     bool stack_event_logged = false;
 #endif
 #if defined(EMBER_CONSOLE_HAS_WASM)
@@ -177,6 +182,23 @@ bool struct_tree_too_big(const StructLayoutTable& L) {
 // Backend preference for the NEXT load (ec_set_backend): 0 auto (the JIT, whole-module fallback to the
 // interpreter with a logged reason), 1 interpreter. The core's own default is the interpreter.
 int g_backend_pref = 1;
+
+// The code generation level of the NEXT JIT load (ec_set_codegen_level / ec_set_codegen_spec): a spec as codegen.hpp says (0, 1,
+// 2 or a list of option words). Until a host sets one it is resolved on the first load: EMBER_JIT_LEVEL, else the build's default.
+std::string g_codegen_spec;
+bool g_codegen_spec_set = false;
+[[maybe_unused]] const std::string& codegen_spec() {
+    if (!g_codegen_spec_set) {
+        g_codegen_spec = resolve_codegen_spec(nullptr);
+        std::string err;
+        if (!valid_codegen_spec(g_codegen_spec, &err)) {
+            std::fprintf(stderr, "console: EMBER_JIT_LEVEL: %s; using level 0\n", err.c_str());
+            g_codegen_spec = "0";
+        }
+        g_codegen_spec_set = true;
+    }
+    return g_codegen_spec;
+}
 [[maybe_unused]] int current_depth_limit();   // g_rt.depth (the runtime state is defined below)
 
 // Emits the module's already-lowered functions with the JIT, or records why it stays on the interpreter.
@@ -185,9 +207,13 @@ void select_jit_backend(Module& m) {
 #if defined(EMBER_CONSOLE_HAS_JIT)
     if (g_backend_pref != 0) return;   // m.backend_reason keeps "interpreter selected"
     std::string why;
-    std::unique_ptr<JitModule> jm = jit_build(m.dispatch, m.ctx, why);
+    CodeGenCtx cg = m.ctx;   // the level's switches go on a copy: the interpreter and the other emitters read m.ctx
+    int level = 0;
+    apply_codegen_spec(cg, codegen_spec(), &level, nullptr);   // checked when it was set
+    std::unique_ptr<JitModule> jm = jit_build(m.dispatch, cg, why);
     if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why, kJitLoadStackSlackBytes)) jm.reset();
     if (jm) {
+        m.jit_level = level;
         m.jit = std::move(jm);
         m.backend_reason.clear();
         return;
@@ -954,6 +980,21 @@ void runtime_set_backend(int backend) {
     // modules are built without one and every module there is on the interpreter.
     if (backend == 0 || backend == 1) g_backend_pref = backend;
 }
+void runtime_set_codegen_level(int level) {
+    if (level >= kCodegenLevelPlain && level <= kCodegenLevelLean) {
+        g_codegen_spec = std::to_string(level);
+        g_codegen_spec_set = true;
+    }
+}
+bool runtime_set_codegen_spec(const char* spec, std::string* err) {
+    if (!spec || !valid_codegen_spec(spec, err)) {
+        if (!spec && err) *err = "no spec";
+        return false;
+    }
+    g_codegen_spec = spec;
+    g_codegen_spec_set = true;
+    return true;
+}
 const char* runtime_backend_reason() { return g_rt.mod ? g_rt.mod->backend_reason.c_str() : ""; }
 
 #if defined(EMBER_CONSOLE_HAS_WASM)
@@ -1090,6 +1131,12 @@ int runtime_stat(int which) {
             device().draw_us = 0;
             return sat(v);
         }
+        case 19:   // the code generation level the current module's JIT code was made at: 0, 1, 2, or 3 for a list of option words; 0 on the interpreter
+#if defined(EMBER_CONSOLE_HAS_JIT)
+            return R.mod && R.mod->jit ? R.mod->jit_level : 0;
+#else
+            return 0;
+#endif
         case 17: return int(vox::world_hash());   // the block world: FNV-1a over its size and cells, 0 without one
         case 16:   // the backend of the current module: 0 interpreter, 1 JIT x86-64, 2 JIT AArch64
 #if defined(EMBER_CONSOLE_HAS_JIT)
@@ -1119,6 +1166,66 @@ std::string jit_code_map() {
         }
 #endif
     return out;
+}
+std::string jit_emit_digest(int arch, const char* spec) {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    if (!g_rt.mod || (arch != 1 && arch != 2)) return "";
+    const Module& m = *g_rt.mod;
+    CodeGenCtx c = m.ctx;
+    int level = 0;
+    std::string err;
+    if (!apply_codegen_spec(c, spec && *spec ? spec : "0", &level, &err)) return "error: " + err + "\n";
+    // Every address the emitters bake in, made fixed (the fixup cells are zeroed below).
+    c.dispatch_base = 0x00007f1000100000LL;
+    c.globals_base = 0x00007f1000200000LL;
+    c.registry_base = 0x00007f1000300000LL;
+    c.trap_stub = reinterpret_cast<void*>(0x00007f1000400010ULL);
+    c.fn_allowlist_base = 0x00007f1000500000LL;
+    c.module_handle_records_base = 0;
+    c.native_budget_recheck = true;
+    c.debug_trap_locs = true;
+    c.target_arch = TargetArch::X64_SysV;
+    c.stable_host_addresses = true;
+    uint64_t total = 14695981039346656037ULL;
+    size_t bytes = 0, fns = 0;
+    std::string lines;
+    auto mix = [](uint64_t h, const void* p, size_t n) {
+        const uint8_t* b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ULL; }
+        return h;
+    };
+    for (size_t slot = 0; slot < m.dispatch.size(); ++slot) {
+        if (!m.dispatch[slot]) continue;
+        ThinFunction thf = *m.dispatch[slot];
+        thf.ra = RegAllocResult{};
+        try {
+            CompiledFn cf = arch == 2 ? emit_arm64(thf, c) : emit_x64(thf, c);
+            if (cf.bytes.empty()) return "error: no code for " + thf.name + "\n";
+            for (const AbsFixup& f : cf.abs_fixups)
+                if (size_t(f.code_offset) + 8 <= cf.bytes.size()) std::memset(&cf.bytes[f.code_offset], 0, 8);
+            for (const CompiledNativeBinding& f : cf.native_fixups)
+                if (size_t(f.code_offset) + 8 <= cf.bytes.size()) std::memset(&cf.bytes[f.code_offset], 0, 8);
+            uint64_t h = 14695981039346656037ULL;
+            h = mix(h, thf.name.data(), thf.name.size());
+            h = mix(h, cf.bytes.data(), cf.bytes.size());
+            h = mix(h, cf.rodata.data(), cf.rodata.size());
+            total = mix(total, &h, sizeof h);
+            bytes += cf.bytes.size() + cf.rodata.size();
+            ++fns;
+            char line[64];
+            std::snprintf(line, sizeof line, " %zu %016llx\n", cf.bytes.size() + cf.rodata.size(), static_cast<unsigned long long>(h));
+            lines += "fn " + thf.name + line;
+        } catch (const std::exception& e) {
+            return "error: " + thf.name + ": " + e.what() + "\n";
+        }
+    }
+    char head[96];
+    std::snprintf(head, sizeof head, "fns=%zu bytes=%zu hash=%016llx\n", fns, bytes, static_cast<unsigned long long>(total));
+    return head + lines;
+#else
+    (void)arch; (void)spec;
+    return "";
+#endif
 }
 int jit_live_ranges() {
 #if defined(EMBER_CONSOLE_HAS_JIT)

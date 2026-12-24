@@ -19,6 +19,7 @@
 #include "ember_console.hpp"
 
 #include "ast.hpp"
+#include "kern.hpp"
 #include "../../extensions/math/ext_math.hpp"
 
 #include <algorithm>
@@ -571,6 +572,44 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
     const int j_hi = int(std::min<int64_t>(s.h, floor_div(kScreenH - dy + k - 1, k)));
     const int i_lo = int(std::max<int64_t>(0, floor_div(-k - dx, k) + 1));
     const int i_hi = int(std::min<int64_t>(s.w, floor_div(kScreenW - dx + k - 1, k)));
+    if (!zmp && !g_dev.zm && !g_dev.away_used) {
+        // Plain drawing, no depth and no pixel that waits on a shader: whole rows at a time (console/kern/kern.hpp, plan_ARM_SPEED.md P2). The result is the
+        // one the pixel loop below gives, and so is the charge: each pixel that is not clear and lands on the screen counts one, the rows return that number.
+        const bool rev = (flags & 1) != 0;
+        uint8_t* const lpb = g_dev.disp[2] ? g_dev.lp : nullptr;
+        for (int j = j_lo; j < j_hi; ++j) {
+            const uint8_t* const row = s.px + ((flags & 2) ? s.h - 1 - j : j) * kMaxSpriteDim;
+            if (!dbl) {
+                const int n = i_hi - i_lo;
+                if (n <= 0) continue;
+                const size_t at = size_t((dy + j) * kScreenW + dx + i_lo);   // in range: the loops' bounds keep every pixel on the screen
+                g_px += kern::spr_row(g_dev.fb + at, lpb ? lpb + at : nullptr, row + (rev ? s.w - 1 - i_lo : i_lo), n, rev, g_dev.palmap, g_dev.dl);
+                continue;
+            }
+            // doubled: the cells that lie whole on the screen, a..b-1, go by rows; a cell cut by an edge of the screen takes the pixel way, which clips and charges it
+            const int64_t yy = dy + 2 * j;
+            int a = i_lo, b = i_hi;
+            if (yy < 0 || yy + 2 > kScreenH) b = a;
+            else {
+                while (a < b && dx + 2 * a < 0) ++a;
+                while (b > a && dx + 2 * b > kScreenW) --b;
+            }
+            for (int i = i_lo; i < i_hi; ++i) {
+                if (i == a && a < b) {
+                    const size_t at = size_t(yy * kScreenW + dx + 2 * a);
+                    const uint8_t* const src = row + (rev ? s.w - 1 - a : a);
+                    const int cells = kern::spr_row2(g_dev.fb + at, lpb ? lpb + at : nullptr, src, b - a, rev, g_dev.palmap, g_dev.dl);
+                    kern::spr_row2(g_dev.fb + at + kScreenW, lpb ? lpb + at + kScreenW : nullptr, src, b - a, rev, g_dev.palmap, g_dev.dl);
+                    g_px += 4 * int64_t(cells);
+                    i = b - 1;
+                    continue;
+                }
+                const uint8_t v = row[rev ? s.w - 1 - i : i];
+                if (v != 255) fill_cam(x + 2 * i, y + 2 * j, 2, 2, v);
+            }
+        }
+        return;
+    }
     if (!zmp) {   // no depth map: the original loop, unchanged (mode 0 pays nothing for the map)
         for (int j = j_lo; j < j_hi; ++j) {
             const int sj = (flags & 2) ? s.h - 1 - j : j;

@@ -122,6 +122,13 @@ int load_source(const char* src, size_t len, int flags);
 // "ADDR_HEX SIZE NAME" per JIT function of the current module (empty on the interpreter): the symbol map of
 // console_run --prof.
 std::string jit_code_map();
+// Tests only: what the native emitter writes for the loaded module, for another architecture than the host's if asked (arch 1 =
+// x86-64, 2 = AArch64; the same call on any host). The code is made at the level `spec` names (codegen.hpp: 0, 1, 2 or option words;
+// null or empty is today's default, level 0) with every address the module bakes in replaced by a fixed one, and the words that hold
+// an address (the fixup cells) zeroed, so the digest is the same in every run and on every host. First line "fns=N bytes=B
+// hash=H" (FNV-1a 64 over every function's name, code and read-only data), then "fn NAME BYTES HASH" per function. Empty when no
+// module is loaded or on the web; "error: ..." when the emitter refuses a function or the spec is bad.
+std::string jit_emit_digest(int arch, const char* spec);
 // JIT code ranges registered process-wide (the trap-location registry) and JIT functions of the current module:
 // equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
 int jit_live_ranges();
@@ -193,6 +200,7 @@ EC_API int ec_blob_used(void);              // 1 once the cart has called blob_s
 EC_API void ec_set_leaving(int on);         // 1: the host is waiting to close the cart (the cart's leaving() native)
 EC_API void ec_set_pad_caps(int bits);      // what the player's pad has (the cart's pad_caps() native), see plan_BLOCK_GAME_FULL 3
 EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a world), see console_vox.hpp
+// 19: the code generation level of the current module's JIT code (ec_set_codegen_level below)
 // Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8, plan_WASM_BACKEND.md 12). ec_set_backend: 0 = auto (the native
 // JIT, whole module falling back to the interpreter on any refusal; on the web, the cart compiled to WebAssembly in the
 // background once ec_wasm_step has built it), 1 = interpreter (the core's default). Native: picks the backend of the NEXT load.
@@ -200,6 +208,14 @@ EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a worl
 // backend in use for the current module (0 interpreter, 1 JIT x86-64, 2 JIT AArch64, 3 WebAssembly);
 // ec_backend_reason() is why it is not on a compiled backend ("" when it is).
 EC_API void ec_set_backend(int backend);
+// The code generation level of the native JIT (docs/planning/plan_ARM_SPEED.md section 4): 0 plain (today's code, the default), 1 tidy,
+// 2 lean. Like ec_set_backend it applies from the NEXT load on and is sticky; a level outside 0..2 is ignored. Until a host calls it
+// the level is the environment variable EMBER_JIT_LEVEL, else the build's default (CMake EMBER_JIT_LEVEL_DEFAULT).
+// ec_set_codegen_spec takes the same or a comma list of option words to hunt a fault (forward, operands, cmpbr, index, layout,
+// framesp): 0, or -1 with a message on stderr when the spec is bad (the setting is then unchanged). ec_stat(19) is the level of the
+// current module's JIT code (0, 1, 2; 3 for a list of words; 0 on the interpreter). Native only: the web has no JIT.
+EC_NATIVE_API void ec_set_codegen_level(int level);
+EC_NATIVE_API int ec_set_codegen_spec(const char* spec);
 EC_API const char* ec_backend_reason(void);
 // Web only (a no-op returning 0 elsewhere and on the pure-JavaScript build): one slice of the background WebAssembly build of the
 // loaded cart, to be called between ticks. It starts after the cart has run 30 ticks, emits, hands the module to the browser's

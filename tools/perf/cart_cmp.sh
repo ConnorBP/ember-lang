@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # cart_cmp.sh - run every cart on both console backends and compare them (plan_CONSOLE_JIT.md gates 0 and 2).
 #
-#   tools/perf/cart_cmp.sh [-r "RUNNER..."] [-n TICKS] [-a ARCH] [-l ALLOWLIST] [-i INPUTFILE] CONSOLE_RUN [CARTDIR]
+#   tools/perf/cart_cmp.sh [-r "RUNNER..."] [-n TICKS] [-a ARCH] [-l ALLOWLIST] [-i INPUTFILE] [-L LEVEL] CONSOLE_RUN [CARTDIR]
 #
 #   RUNNER     command prefix for the binary, e.g. "qemu-aarch64 -cpu cortex-a35 -L /path/to/sysroot"
 #   TICKS      ticks per run (default 1800)
 #   ARCH       x86_64 or aarch64, for the allowlist (default: uname -m; pass aarch64 when RUNNER is QEMU)
 #   ALLOWLIST  default tools/perf/jit_fallback_allowlist.txt (one "<arch> <cart>" per line, # comments)
 #   INPUTFILE  the scripted input (default tools/perf/input.txt, the plan's 1,800-tick input)
+#   LEVEL      the JIT's code generation level (0, 1, 2 or option words, as --jit-level): the JIT run gets --jit-level LEVEL, and a run whose
+#              "backend:" line does not name that level is an ERROR (a variable or flag that is silently ignored must not pass as "equal")
 #   CARTDIR    default console/carts
 #
 # Per cart: the interpreter run (--backend interp) and the JIT run (--backend jit, exit 3 when the cart fell back
@@ -16,16 +18,16 @@
 # FALLBACK; 1 on any DIFF, any FALLBACK that is not allowlisted or any ERROR.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RUNNER=""; TICKS=1800; ARCH=""; ALLOW="$HERE/jit_fallback_allowlist.txt"; INFILE="$HERE/input.txt"
-while getopts "r:n:a:l:i:" o; do
+RUNNER=""; TICKS=1800; ARCH=""; ALLOW="$HERE/jit_fallback_allowlist.txt"; INFILE="$HERE/input.txt"; LEVEL=""
+while getopts "r:n:a:l:i:L:" o; do
   case "$o" in
-    r) RUNNER="$OPTARG" ;; n) TICKS="$OPTARG" ;; a) ARCH="$OPTARG" ;; l) ALLOW="$OPTARG" ;; i) INFILE="$OPTARG" ;;
-    *) echo "usage: $0 [-r RUNNER] [-n TICKS] [-a ARCH] [-l ALLOWLIST] [-i INPUT] CONSOLE_RUN [CARTDIR]" >&2; exit 2 ;;
+    r) RUNNER="$OPTARG" ;; n) TICKS="$OPTARG" ;; a) ARCH="$OPTARG" ;; l) ALLOW="$OPTARG" ;; i) INFILE="$OPTARG" ;; L) LEVEL="$OPTARG" ;;
+    *) echo "usage: $0 [-r RUNNER] [-n TICKS] [-a ARCH] [-l ALLOWLIST] [-i INPUT] [-L LEVEL] CONSOLE_RUN [CARTDIR]" >&2; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
 BIN="${1:-}"; CARTS="${2:-$HERE/../../console/carts}"
-if [ -z "$BIN" ]; then echo "usage: $0 [-r RUNNER] [-n TICKS] [-a ARCH] [-l ALLOWLIST] [-i INPUT] CONSOLE_RUN [CARTDIR]" >&2; exit 2; fi
+if [ -z "$BIN" ]; then echo "usage: $0 [-r RUNNER] [-n TICKS] [-a ARCH] [-l ALLOWLIST] [-i INPUT] [-L LEVEL] CONSOLE_RUN [CARTDIR]" >&2; exit 2; fi
 [ -n "$ARCH" ] || ARCH="$(uname -m)"
 case "$ARCH" in arm64) ARCH=aarch64 ;; amd64) ARCH=x86_64 ;; esac
 IN="$(cat "$INFILE")"
@@ -42,7 +44,13 @@ for c in "$CARTS"/*.ember; do
   # shellcheck disable=SC2086
   ia="$($RUNNER "$BIN" "$c" --ticks "$TICKS" --input "$IN" --backend interp --timing 2>&1)"; irc=$?
   # shellcheck disable=SC2086
-  ja="$($RUNNER "$BIN" "$c" --ticks "$TICKS" --input "$IN" --backend jit --timing 2>&1)"; jrc=$?
+  LVLARG=(); [ -n "$LEVEL" ] && LVLARG=(--jit-level "$LEVEL")
+  ja="$($RUNNER "$BIN" "$c" --ticks "$TICKS" --input "$IN" --backend jit ${LVLARG[@]+"${LVLARG[@]}"} --timing 2>&1)"; jrc=$?
+  lvl_ok=1
+  if [ -n "$LEVEL" ] && [ "$jrc" != 3 ]; then
+    want="$LEVEL"; case "$LEVEL" in 0|1|2) ;; *) want=custom ;; esac
+    printf '%s\n' "$ja" | grep -qE "^backend: jit-[a-z0-9]+ level $want$" || lvl_ok=0
+  fi
   isum="$(printf '%s\n' "$ia" | grep -E '^(ticks=|TRAP)' | tr '\n' ' ' | sed 's/ *$//')"
   jsum="$(printf '%s\n' "$ja" | grep -E '^(ticks=|TRAP)' | tr '\n' ' ' | sed 's/ *$//')"
   ims="$(printf '%s\n' "$ia" | sed -n 's/^TIMING .*mean_ms=\([0-9.]*\).*/\1/p')"
@@ -56,6 +64,9 @@ for c in "$CARTS"/*.ember; do
   elif { [ "$irc" != 0 ] && [ "$irc" != 70 ]; } || { [ "$jrc" != 0 ] && [ "$jrc" != 70 ]; }; then
     printf "%-14s %-12s %10s %10s %7s | interp rc=%s jit rc=%s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "$irc" "$jrc"
     bad=1
+  elif [ "$lvl_ok" = 0 ]; then
+    printf "%-14s %-12s %10s %10s %7s | the backend line does not name level %s: %s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "$LEVEL" "$(printf '%s\n' "$ja" | grep '^backend:' | head -1)"
+    bad=1
   elif [ "$isum" = "$jsum" ] && [ -n "$isum" ] && [ "$irc" = "$jrc" ]; then
     printf "%-14s %-12s %10s %10s %7s | %s\n" "$n" MATCH "${ims:--}" "${jms:--}" "$sp" "$isum"
   else
@@ -63,5 +74,6 @@ for c in "$CARTS"/*.ember; do
     bad=1
   fi
 done
-if [ "$bad" = 0 ]; then echo "cart_cmp: OK (arch $ARCH, $TICKS ticks)"; else echo "cart_cmp: FAILED (arch $ARCH, $TICKS ticks)" >&2; fi
+LVTXT=""; [ -n "$LEVEL" ] && LVTXT=", level $LEVEL"
+if [ "$bad" = 0 ]; then echo "cart_cmp: OK (arch $ARCH, $TICKS ticks$LVTXT)"; else echo "cart_cmp: FAILED (arch $ARCH, $TICKS ticks$LVTXT)" >&2; fi
 exit "$bad"

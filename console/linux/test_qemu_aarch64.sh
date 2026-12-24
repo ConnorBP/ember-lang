@@ -215,6 +215,22 @@ echo "== [display] Running pocket_display_test (GL-free display core: LUT, blur 
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_test
 $QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
 
+echo "== [kern] Running kern_test (the NEON row routines against their plain twins) under QEMU ($QEMU_CPU), and the no-fused-operation check on our own objects"
+# pocket_audio_test is built here too: a headless-only cross build has no pocket_sdl.cpp, so the sound code (pocket_audio.hpp) is checked through it.
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target kern_test pocket_audio_test
+$QEMU_CMD "$BUILD_DIR/kern_test"
+$QEMU_CMD "$BUILD_DIR/pocket_audio_test"
+bash "$REPO_ROOT/tools/check_no_fma.sh" --selftest
+NOFMA_DIRS=()
+for d in ember_console_core ember_pocket_display ember_pocket_native pocket_audio_test; do
+    [ -d "$BUILD_DIR/CMakeFiles/$d.dir" ] && NOFMA_DIRS+=("$BUILD_DIR/CMakeFiles/$d.dir")
+done
+bash "$REPO_ROOT/tools/check_no_fma.sh" "${NOFMA_DIRS[@]}"
+
+echo "== [halo] Running halo_cpu_test (the halo on the processor: NEON against its plain twin, both against the first version) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target halo_cpu_test
+$QEMU_CMD "$BUILD_DIR/halo_cpu_test" --rounds 40
+
 echo "== [display-gl] Running pocket_display_gl_test (the display shaders on arm64 Mesa llvmpipe, EGL surfaceless) under QEMU ($QEMU_CPU)"
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_gl_test
 # Exit 77 = no GLES2 context here (CI has no arm64 Mesa): reported as SKIP. EMBER_REQUIRE_GL is deliberately not set.

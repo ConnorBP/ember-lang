@@ -4,11 +4,14 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask[:lx:ly:rx:ry],..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
+//               [--audio FILE] [--backend interp|auto|jit] [--jit-level N] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
 //
 // --backend: auto (the default: the native JIT, the whole cart falls back to the interpreter on any refusal and says why
 // on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
-// fell back: the gates use it). EMBER_CONSOLE_BACKEND supplies the default. stdout is the same on every backend. --timing prints a TIMING line with the per-tick wall
+// fell back: the gates use it). EMBER_CONSOLE_BACKEND supplies the default.
+// --jit-level N: the code generation level of the JIT (docs/planning/plan_ARM_SPEED.md section 4): 0 plain, 1 tidy, 2 lean, or a list
+// of option words (forward,operands,cmpbr,index,layout,framesp) to hunt a fault. Beats the variable EMBER_JIT_LEVEL; without both it is
+// the build's default (CMake EMBER_JIT_LEVEL_DEFAULT). stderr's "backend:" line names the level. stdout is the same on every backend. --timing prints a TIMING line with the per-tick wall
 // time of ec_tick (mean, p50, p99, max, ticks over 16.7 ms) and a TIMING2 line (p99.9, ticks over 4 ms).
 // A COST line (and COST-WARN lines) follows: the p99 tick's units as milliseconds on the handheld and in the browser (rates in
 // ember_console.hpp), a warning when either is over a frame.
@@ -217,7 +220,7 @@ void usage() {
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
                  "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n"
-                 "                   [--backend interp|auto|jit] [--timing] [--prof FILE]\n");
+                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE]\n");
 }
 
 // --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global.
@@ -304,7 +307,7 @@ int main(int argc, char** argv) {
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
-    std::string audio_out, backend_arg, prof_out;
+    std::string audio_out, backend_arg, prof_out, jit_level_arg;
     bool timing = false, private_stack = false, wasm_check = false;
     std::string wasm_out;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
@@ -326,6 +329,7 @@ int main(int argc, char** argv) {
         else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
         else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
+        else if (a == "--jit-level") { const char* v = need("--jit-level"); if (!v) return 2; jit_level_arg = v; }
         else if (a == "--prof") { const char* v = need("--prof"); if (!v) return 2; prof_out = v; }
         else if (a == "--wasm-check") wasm_check = true;   // after the load: print what the WebAssembly emitter makes of the cart, then stop
         else if (a == "--wasm-out") { const char* v = need("--wasm-out"); if (!v) return 2; wasm_out = v; wasm_check = true; }
@@ -373,11 +377,15 @@ int main(int argc, char** argv) {
     }
     ec_set_seed(int(uint32_t(seed)));
     ec_set_backend(backend);
+    if (!jit_level_arg.empty() && ec_set_codegen_spec(jit_level_arg.c_str()) != 0) return 2;   // the flag beats EMBER_JIT_LEVEL
     // --backend jit: a module that is not on the JIT is a failure (exit 3, with the reason). With auto the
     // backend is reported on stderr only, so stdout is the same on every backend.
     auto check_backend = [&](const char* what) -> bool {
         if (backend != 0) return true;
-        if (ec_stat(16) != 0) { std::fprintf(stderr, "backend: jit-%s\n", ec_stat(16) == 2 ? "arm64" : "x64"); return true; }
+        if (ec_stat(16) != 0) {
+            std::fprintf(stderr, "backend: jit-%s level %s\n", ec_stat(16) == 2 ? "arm64" : "x64", ec_stat(19) == 3 ? "custom" : std::to_string(ec_stat(19)).c_str());
+            return true;
+        }
         std::fprintf(stderr, "backend: interpreter (%s)\n", ec_backend_reason());
         if (require_jit) {
             std::fprintf(stderr, "console_run: --backend jit: %s fell back to the interpreter\n", what);

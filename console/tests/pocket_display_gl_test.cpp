@@ -407,6 +407,28 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     std::printf("%-34s non-bloom max %d mean %.4f (%ld) | bloom max %d mean %.4f (%ld) | all mean %.4f\n", c.name.c_str(), S.max_plain,
                 S.mean_plain(), S.n_plain / 3, S.max_bloom, S.mean_bloom(), S.n_bloom / 3, S.mean_all());
     all_stats.emplace_back(c.name, S);
+    // the same picture the other way (the processor's halo against the GPU passes), with the limits of the reference
+    {
+      rig.dg.set_halo_cpu(!rig.dg.halo_cpu());
+      std::vector<uint8_t> other;
+      const bool made = render_composite(rig, st, fb.data(), c.plane ? rig.plane : nullptr, other);
+      rig.dg.set_halo_cpu(!rig.dg.halo_cpu());
+      ok(made && other.size() == got.size(), c.name + ": the other halo way renders");
+      if (made && other.size() == got.size()) {
+        Stats T;
+        for (size_t p = 0; p < size_t(img.w) * img.h; ++p) {
+          const bool bloom = img.rgba[p * 4 + 3] == 254;
+          for (int ch = 0; ch < 3; ++ch) {
+            const int d = std::abs(int(got[p * 4 + ch]) - int(other[p * 4 + ch]));
+            if (bloom) { T.sum_bloom += d; ++T.n_bloom; T.max_bloom = std::max(T.max_bloom, d); }
+            else { T.sum_plain += d; ++T.n_plain; T.max_plain = std::max(T.max_plain, d); }
+          }
+        }
+        std::printf("%-34s  cpu halo vs gpu passes: non-bloom max %d mean %.4f | bloom max %d mean %.4f\n", "", T.max_plain, T.mean_plain(), T.max_bloom, T.mean_bloom());
+        ok(T.max_plain <= 2 && T.mean_plain() <= 0.08, c.name + ": the two halo ways, non-bloom pixels");
+        ok(T.max_bloom <= 4 && T.mean_bloom() <= 0.75, c.name + ": the two halo ways, glowing pixels");
+      }
+    }
   }
   ok(all_stats.size() == cases.size() && cases.size() >= 6, "every expected case was compared");
   for (const auto& ns : all_stats) {
@@ -621,7 +643,10 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
         DrawState st;
         st.level = 85; st.s = 4; st.fx = look != kLookOff; st.plane = plane != 0;
         std::vector<uint8_t> want, got, dark;
+        const bool was_cpu = rig.dg.halo_cpu();
+        rig.dg.set_halo_cpu(false);                           // the two ways of the passes only: the processor's halo has its own check in (a)
         rig.dg.draw(st, fb.data(), plane ? lp.data() : nullptr);
+        rig.dg.set_halo_cpu(was_cpu);
         rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
         ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, want), "readback (uploaded)");
         make_picture();                                       // straight before draw_gpu(), as a cart's shader would
@@ -779,6 +804,25 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
   return good ? 0 : 1;
 }
 
+// The processor's halo is opt-in: with EMBER_HALO unset (or "gpu", or anything but "cpu") a new DisplayGl draws the halo in GPU passes. No GL needed.
+static bool check_halo_default() {
+  const char* saved = std::getenv("EMBER_HALO");
+  const std::string keep = saved ? saved : "";
+  const bool had = saved != nullptr;
+  bool good = true;
+  auto expect = [&](const char* val, bool want) {
+    if (val) setenv("EMBER_HALO", val, 1); else unsetenv("EMBER_HALO");
+    ember::display::DisplayGl d;
+    if (d.halo_cpu() != want) {
+      std::fprintf(stderr, "FAIL halo default: EMBER_HALO=%s gives halo_cpu=%d, want %d\n", val ? val : "(unset)", int(d.halo_cpu()), int(want));
+      good = false;
+    }
+  };
+  expect(nullptr, false); expect("", false); expect("gpu", false); expect("CPU1", false); expect("cpu", true);
+  if (had) setenv("EMBER_HALO", keep.c_str(), 1); else unsetenv("EMBER_HALO");
+  return good;
+}
+
 int main(int argc, char** argv) {
   std::string repo, exp_dir, cmp_ppm, cmp_state, cmp_border = "handheld", cmp_outside;
   bool cmp_fit = false;
@@ -807,6 +851,7 @@ int main(int argc, char** argv) {
   }
   setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
   setenv("EGL_PLATFORM", "surfaceless", 0);
+  if (!check_halo_default()) return 1;
   if (list) return list_devices();
   if (!cmp_ppm.empty()) {
     if (cmp_state.empty() || cmp_w <= 0 || cmp_h <= 0) { std::fprintf(stderr, "--compare-window needs --state, --width and --height\n"); return 2; }

@@ -1,5 +1,6 @@
 // DisplayGl: see display_gl.hpp. A call-for-call port of EPD.create / draw in tools/display/display.js over the Gles2 table.
 #include "display_gl.hpp"
+#include <chrono>
 #include <cstdlib>
 
 #include <algorithm>
@@ -201,7 +202,8 @@ void DisplayGl::free_all() {
     t = Target();
   };
   for (Target* t : {&A_, &B_, &C_, &D_, &halo_, &cells_, &comp_t_}) del_target(*t);
-  for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_}) del_tex(*t);
+  for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1]}) del_tex(*t);
+  cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
   for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_}) {
     if (p->id) g_.DeleteProgram(p->id);
@@ -299,6 +301,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   st.plane = st.plane && plane != nullptr;
   st.level = std::max(0, std::min(100, st.level));
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  if (halo_cpu_ && !force_bloom_) { draw_cpu(st, fb, plane); return; }
   bind(kTexUnitIdx, t_idx_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
   if (st.plane) {
@@ -306,6 +309,54 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
   }
   passes(st, t_idx_, t_lvl_, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
+}
+
+// The picture of a frame in memory without a small pass: the cells (160x144) and, when something glows, the halo (80x72) are worked out by HaloCpu and
+// uploaded, and P7 reads them. What P0..P6 would make, to within the limits of pocket_display_gl_test. Two pairs of textures take turns, so an upload does
+// not wait for the frame before it. EMBER_HALO_STAT=1 prints the mean time of the cells and of the halo every 120 pictures.
+void DisplayGl::draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane) {
+  static const bool stat = std::getenv("EMBER_HALO_STAT") != nullptr;
+  if (!hc_) {
+    hc_ = std::make_unique<HaloCpu>();
+    cpu_cells_buf_.resize((size_t)kW * kH);
+    cpu_halo_buf_.resize(80 * 72);
+  }
+  if (!cpu_cells_[0]) {   // also after the context was made again
+    for (int i = 0; i < 2; ++i) {
+      cpu_cells_[i] = make_tex(kW, kH, RGBA, NEAREST, nullptr);
+      cpu_halo_[i] = make_tex(80, 72, RGBA, LINEAR, nullptr);
+    }
+  }
+  PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok);
+  using Clock = std::chrono::steady_clock;
+  const auto t0 = stat ? Clock::now() : Clock::time_point();
+  const bool any = hc_->cells(lut_.data(), fb, st.level, st.plane ? plane : nullptr, cpu_cells_buf_.data(), pl.bloom);
+  const auto t1 = stat ? Clock::now() : Clock::time_point();
+  if (pl.bloom && any) hc_->halo(P_, pl.u_k1, pl.u_k2, reinterpret_cast<uint8_t*>(cpu_halo_buf_.data()));
+  if (stat) {
+    static double tc = 0, th = 0;
+    static int n = 0, nh = 0;
+    tc += std::chrono::duration<double, std::milli>(t1 - t0).count();
+    if (pl.bloom && any) { th += std::chrono::duration<double, std::milli>(Clock::now() - t1).count(); ++nh; }
+    if (++n == 120) {
+      std::fprintf(stderr, "PERF HALO pictures=%d with_halo=%d cells_ms=%.3f halo_ms=%.3f\n", n, nh, tc / n, nh ? th / nh : 0.0);
+      n = nh = 0;
+      tc = th = 0;
+    }
+  }
+  if (pl.bloom && !any) pl = plan_passes(st, P_, floor_, false);   // nothing glows: the plain pass, as the exact test of glows() decides
+  cpu_at_ ^= 1;
+  bind(0, cpu_cells_[cpu_at_]);   // the rows are 4-byte pixels: the alignment of 1 that is set already reads them right
+  g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, RGBA, UNSIGNED_BYTE, cpu_cells_buf_.data());
+  cells_src_ = cpu_cells_[cpu_at_];
+  halo_src_ = 0;
+  if (pl.bloom) {
+    bind(0, cpu_halo_[cpu_at_]);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 80, 72, RGBA, UNSIGNED_BYTE, cpu_halo_buf_.data());
+    halo_src_ = cpu_halo_[cpu_at_];
+  }
+  last_ = pl;
+  drawn_ = true;
 }
 
 void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, bool glows) {
@@ -322,6 +373,7 @@ void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glo
   drawn_ = true;
   const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
   cells_src_ = fused ? fused : cells_.tex;
+  halo_src_ = 0;
   bind_vertices();
   g_.ClearColor(0, 0, 0, 1);
   bind(kTexUnitIdx, idx);
@@ -364,7 +416,7 @@ void DisplayGl::draw_window() {
   bind(0, cells_src_ ? cells_src_ : cells_.tex);
   g_.Uniform1i(p.u_cells, 0);
   if (pl.bloom) {
-    bind(1, halo_.tex);
+    bind(1, halo_src_ ? halo_src_ : halo_.tex);
     g_.Uniform1i(p.u_halo, 1);
   }
   g_.Uniform2f(p.u_v, fx ? (float)pl.u_vig : 0.0f, (float)pl.u_gain);
