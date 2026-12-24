@@ -937,3 +937,14 @@ Open, found on the way:
 - [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
 
 - [x] Labels wait for their piece (round 2 fix): the pressure line and the lift line come in PUSH, the trembling plug in BURST, goal letters in the piece that first shows them; in a chamber a label shows if its piece is done or skipped, or the room is the one that needs it (old saves). Order in a fresh game: AIR minus gauge, PUSH lift line and pressure line, STEAM valve letter, BURST G and trembling, WHEEL S, OIL O, HOLD ring, LAVA L.
+
+## Block worlds: faster rays, then land without an edge (two studies, 2026-12-24)
+Measured on the ANS13 (one tour by day with digging): Cairnlight 52.9 frames a second today, 61.0 with the walk drawn in a pass of its own, at view 40 and at view 112. Rays stay, no meshes. Everything an author writes is Ember.
+- [ ] `vox_see(x, y, reach)`: the engine draws "what does this pixel see" first, the cart's shader only colours it; native and web; Cairnlight's picture at view 40 unchanged; measured by night, at dusk, in dense reeds and in a cave too.
+- [ ] Cairnlight: VIEW DISTANCE 40, 80, 112 (after `vox_see`).
+- [ ] The sun as a map: whole evening shadows at any distance, 0.8 to 1.1 ms cheaper; the user looks at the pictures first.
+- [ ] The walk, the sun walk and the light read wrap in the shader too, so an endless world can be drawn on the graphics chip.
+- [ ] The far map and `@far`: a horizon at 480 blocks. Then the user plays it.
+- [ ] Changes of an endless world in files by region; creatures, crates and crops sleep with their land.
+- [ ] THE LONG LAND, a third world in Cairnlight beside the two islands: cairns in a chain, always one next goal in sight.
+- [ ] Not proven: 60 frames with horizon, creatures and water together; the browser with the far map.

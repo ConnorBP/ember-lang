@@ -3556,3 +3556,5 @@ Open (not done): the golden of the level-0 machine code (`jit_level0_golden.txt`
 - [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
 
 - [x] Labels wait for their piece (round 2 fix): the pressure line and the lift line come in PUSH, the trembling plug in BURST, goal letters in the piece that first shows them; in a chamber a label shows if its piece is done or skipped, or the room is the one that needs it (old saves). Order in a fresh game: AIR minus gauge, PUSH lift line and pressure line, STEAM valve letter, BURST G and trembling, WHEEL S, OIL O, HOLD ring, LAVA L.
+
+- **Block worlds (2026-12-24):** two studies agree on the way: rays without meshes, the walk in a pass of its own (`vox_see`), then a window that moves over land made from a seed, a far map for the horizon, and a third world in Cairnlight. The steps are in the last section of `TODO.md`.
