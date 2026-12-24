@@ -399,6 +399,20 @@ struct Envelope {
         stop = int64_t(std::ceil((hold ? hold_end + rel_n : d) - 1e-9));
         if (stop < 1) stop = 1;
     }
+    void init_pad(double peak_, int ms, int sample_rate) {
+        peak = peak_;
+        ext = true;
+        hold = true;
+        from = 0.0;
+        d = std::max(0.001, ms / 1000.0) * sample_rate;
+        h = d;
+        lin_n = std::min(0.045 * sample_rate, d);   // 45 ms soft pad attack
+        hold_end = d;
+        rel_n = 0.180 * sample_rate;                // 180 ms exponential release
+        in_exp = false;
+        stop = int64_t(std::ceil((hold_end + rel_n) - 1e-9));
+        if (stop < 1) stop = 1;
+    }
     double next_ext(int64_t t) const {
         const double x = double(t);
         if (x < lin_n) return from + (peak - from) * x / lin_n;

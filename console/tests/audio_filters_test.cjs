@@ -197,7 +197,7 @@ const conns = (env) => env.log.filter((l) => /connect\(/.test(l));
       const posted = [];
       const sb = { Float32Array, Math, DataView, BigInt, Error, String, Number, WebAssembly: wasm,
         AudioWorkletProcessor: class { constructor() { this.port = { postMessage: (m) => posted.push(m) }; } },
-        registerProcessor: (n, c) => { Proc = c; } };
+        registerProcessor: (n, c) => { if (n === 'ember-lane') Proc = c; } };
       vm.createContext(sb);
       vm.runInContext(fs.readFileSync(path.join(repo, 'web/console/filter_worklet.js'), 'utf8'), sb);
       return { Proc, posted };

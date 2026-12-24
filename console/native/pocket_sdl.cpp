@@ -248,7 +248,7 @@ struct AudioSynth {
 
     void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
         if (dev == 0 || !sched) return;
-        sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters());
+        sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
         const int trips = sched->filter_trips();
         if (trips != logged_trips) {
             logged_trips = trips;

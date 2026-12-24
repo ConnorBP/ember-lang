@@ -34,6 +34,11 @@ public:
     bool available(int lane, int type) const override;
     void start(int lane, const int32_t* settings, double note_hz, bool retrigger) override;
     void process(int lane, float* buf, int n) override;
+    bool reverb_available() const override;
+    bool glue_available() const override;
+    bool pad_detune() const override { return quality_ != 0; }
+    void reverb_process(const float* in, float* out, int n, int size, int damp) override;
+    void glue_process(float* buf, int n, int preset, int mix, int duck_amt, int duck_rel_ms, uint32_t kick_trig) override;
     // Test and tools: the parameter vector a lane runs with (16 floats).
     const float* params_for_test(int lane) const;
 private:

@@ -323,11 +323,18 @@
     if (n <= 0) return;
     const recs = M.HEAP32.slice(p, p + n * 5);
     // the music's filter settings of this tick (3 lanes of 8), only when a record of the window carries lane bits (bits 22-23)
-    let flt;
+    let flt, mix;
     if (typeof M._ec_audio_filters === 'function') {
       for (let i = 0; i < n; i++) if ((recs[i * 5] >> 22) & 3) { const fp = M._ec_audio_filters() >> 2; flt = M.HEAP32.slice(fp, fp + 24); break; }
     }
-    if (flt) audio.play(recs, frame, mf, flt);
+    if (typeof M._ec_audio_mix === 'function') {
+      const mp = M._ec_audio_mix() >> 2;
+      if ((M.HEAP32[mp] >= 0 && M.HEAP32[mp + 2] > 0) || M.HEAP32[mp + 8] > 0 || M.HEAP32[mp + 11] > 0) {
+        mix = M.HEAP32.slice(mp, mp + 16);
+      }
+    }
+    if (mix) audio.play(recs, frame, mf, flt, mix);
+    else if (flt) audio.play(recs, frame, mf, flt);
     else if (mf !== undefined) audio.play(recs, frame, mf);
     else if (frame !== undefined) audio.play(recs, frame);
     else audio.play(recs);
