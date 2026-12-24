@@ -783,7 +783,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // Tick while the GPU draws (plan_ARM_SPEED round two, item 1). A game that cannot hold 60 frames a second spends its frame as tick + draw + the wait
     // for the GPU in the swap, one after the other. With this on, the frame's draw calls are only flushed (the GPU starts), the next tick runs on this
     // same thread while it works, and the swap comes after it. EMBER_OVERLAP=0 never, =1 always, unset: from the second second in a row in which the game
-    // showed under 58.8 frames a second (it stays on until the next cart). The price: the buttons are read one tick earlier relative to what the picture shows.
+    // showed under 59.3 frames a second (it stays on until the next cart). The price: the buttons are read one tick earlier relative to what the picture shows.
     ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
     bool overlap_pending = false;   // a frame is drawn and flushed, not swapped yet
     void (*gl_flush)() = nullptr;

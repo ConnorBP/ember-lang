@@ -24,7 +24,12 @@ static int run(OverlapSwitch& s, double fps, double tps, int seconds, double sta
 int main() {
     CHECK(OverlapSwitch::mode_from(nullptr) == 2 && OverlapSwitch::mode_from("") == 2 && OverlapSwitch::mode_from("0") == 0 && OverlapSwitch::mode_from("1") == 1, "mode text");
     { OverlapSwitch s(2); CHECK(run(s, 60.0, 60.0, 20) == 0 && !s.on(), "a game at 60 frames never switches it on"); }
-    { OverlapSwitch s(2); CHECK(run(s, 59.5, 60.0, 20) == 0 && !s.on(), "59.5 frames a second is no reason"); }
+    { OverlapSwitch s(2); CHECK(run(s, 59.6, 60.0, 20) == 0 && !s.on(), "59.6 frames a second is no reason"); }
+    { OverlapSwitch s(2); const int at = run(s, 58.7, 60.0, 20); CHECK(at >= 2 && at <= 4, "58.7 frames a second (Cairnlight by day): on after two or three seconds"); }
+    // jitter: a game that averages 58.7 turns with seconds of 57 to 60: on
+    { OverlapSwitch s(2); const double fps[6] = {57.5, 60.0, 58.0, 59.0, 57.8, 59.5}; double t = 0; int at = 0; double owed = 0;
+      for (int sec = 0; sec < 6 && !at; ++sec) for (int i = 0; i < int(fps[sec]); ++i) { t += 1.0 / fps[sec]; owed += 60.0 / fps[sec]; const int st = int(owed); owed -= st; if (s.turn(st, t)) { at = sec + 1; break; } }
+      CHECK(at >= 2 && s.on(), "a jittery 58.7 average switches on within a few seconds"); }
     // Cairnlight's reeds: about 55 frames a second, the ticks still 60 (catch-up ticks): on after the second second
     { OverlapSwitch s(2); const int at = run(s, 55.0, 61.0, 20); CHECK((at == 2 || at == 3) && s.on(), "55 frames and 61 ticks a second: on after two seconds"); }
     { OverlapSwitch s(2); { const int at = run(s, 58.0, 60.0, 20); CHECK(at >= 2 && at <= 4, "58 frames a second: on after two or three seconds"); } }

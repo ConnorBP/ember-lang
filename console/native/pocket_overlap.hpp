@@ -8,7 +8,7 @@ namespace ember::pocket {
 
 class OverlapSwitch {
 public:
-    static constexpr double kMinTurnsPerSecond = 58.8;   // a frame period of 17.0 ms
+    static constexpr double kMinTurnsPerSecond = 59.3;   // a frame period of 16.9 ms (Cairnlight by day showed 59.2 on the handheld)
     static constexpr int kMinTicks = 30;                 // a window with fewer ticks (a menu, a pause) says nothing
     static constexpr int kSecondsInARow = 2;             // one hitch does not switch it on
 
