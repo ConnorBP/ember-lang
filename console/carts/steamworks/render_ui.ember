@@ -406,7 +406,7 @@ fn draw_toast_banner() {
         }
     } else if (g_toast_kind == 1) {
         center_text("VALVE OPEN", y + 3, FROST, -1);
-    } else if (g_toast_kind == 8) {
+    } else if (g_toast_kind == 11) {
         center_text("VALVE SHUT", y + 3, FROST, -1);
     } else if (g_toast_kind == 2) {
         center_text("CHAMBER RESET", y + 3, AMBER, -1);
