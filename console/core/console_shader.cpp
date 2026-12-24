@@ -357,6 +357,16 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             continue;
         }
         for (const ShaderDiag& d : e.g.warns) warns.push_back(d);
+        if (e.g.reads_pict) {   // J5: a shader that reads the picture, in a cart that never clears it: each tick's picture is built on the one before and only 8 can be kept
+            bool clears = false;
+            for (const FuncDecl& f : prog.funcs)
+                shaderkit::visit_block(const_cast<Block&>(f.body), [&](Expr& x) {
+                    if (auto* c = dynamic_cast<CallExpr*>(&x)) if (c->name == "cls" && c->module_alias.empty() && !c->receiver) clears = true;
+                });
+            if (!clears)
+                warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` reads the picture with `pget`, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only 8 of them can be kept, "
+                                 "and after 8 ticks the picture stands still. Call `cls(c)` before `shade` every tick. (A glow that lingers from the tick before cannot be written yet: a shader cannot read the last picture of its own.)"});
+        }
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }
         e.hash = h;
@@ -813,7 +823,7 @@ void n_shade(int64_t rect, int64_t idx) {
         if (g_calls.size() >= size_t(kMaxShadeCalls)) {
             if (!g_over_logged) {
                 g_over_logged = true;
-                std::fprintf(stderr, "console: more than %d shade calls in one picture: the later ones draw nothing\n", kMaxShadeCalls);
+                std::fprintf(stderr, "console: more than %d shade calls in one picture: the later ones draw nothing (a shader that reads the picture and a cart that never clears it with `cls` build each tick on the one before: after 8 ticks nothing more can be kept)\n", kMaxShadeCalls);
             }
             return;
         }

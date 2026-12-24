@@ -872,6 +872,19 @@ int main(int argc, char** argv) {
     ok(fb[0] == 1 + (9 + 1) % 14 && fb[1] == 1 + (3 + 1) % 14 && fb[2] == 1 && fb[3] == 1, "vox_top: the game asks the same (tower 9, floor 3, outside -1, negative -1)");
   }
 
+  // ---- a shader that reads the picture in a cart that never clears it (J5): a warning that says what happens and what to write ----
+  {
+    auto warn_of = [&](const std::string& src) { const int rc = load(src); (void)rc; const std::string d = diag(); return d.find("warn\t") != std::string::npos && d.find("stands still") != std::string::npos; };
+    const std::string base =
+        "@shader\n"
+        "fn glow(x: f32, y: f32) -> i64 {\n"
+        "    let old: i64 = pget(x as i64, y as i64);\n"
+        "    return old > 0 ? old - 1 : 8;\n"
+        "}\n";
+    ok(warn_of(base + "@on_tick fn tick() { shade(glow); }\n"), "lingering glow: a shader that reads the picture, in a cart without cls, is warned about");
+    ok(!warn_of(base + "@on_tick fn tick() { cls(0); shade(glow); }\n"), "lingering glow control: with a cls there is no warning");
+  }
+
   // ---- a pixel that stops on the processor says why (J6): an index outside an array is the cart's line, not a lack of a graphics chip ----
   {
     const std::string src =
