@@ -119,7 +119,11 @@
     ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it'],
     ['gpu', 'gpu() -> i64', '0 the console draws shaders itself (use vox_draw), 1 a graphics chip draws them, 2 it does but the world is still being sent'],
     ['away', 'away(d: i64)', 'what is drawn next stands d away (1/256 block): land a shader drew nearer covers it; away(-1) ends it'],
-    ['vox_view', 'vox_view() -> i64', 'the camera of this tick is known without vox_draw (a shader draws the world), so vox_spr and vox_pick work; 1 when there is a world']
+    ['vox_view', 'vox_view() -> i64', 'the camera of this tick is known without vox_draw (a shader draws the world), so vox_spr and vox_pick work; 1 when there is a world'],
+    ['at', 'at(x, y, z) -> i64', 'a place for vox_box, vox_ball, vox_mark, vox_path: x and z 28 bits each (-134,217,728 to 134,217,727), y 0 to 126; the same numbers as always in a vox_new world inside 0..255'],
+    ['vox_endless', 'vox_endless(seed) -> i64', 'an endless world instead of vox_new: a window of 256 x 256 columns that follows the camera; an @land function makes each 16 x 16 piece'],
+    ['vox_ready', 'vox_ready() -> i64', 'how many blocks around the camera are made and lit (up to about 128); 0 while light is owed and in a world from vox_new'],
+    ['vox_face', 'vox_face() -> i64', 'the face the last vox_pick found: 0 +x, 1 -x, 2 up, 3 down, 4 +z, 5 -z']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

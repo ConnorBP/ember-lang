@@ -339,7 +339,7 @@ int64_t ready_radius(int64_t* units) {
             if (d < best) best = d;
         }
     *units = 1 + 324 / 8;
-    // the cells inside are made and lit with what is there; light within 14 cells of the rim can still gain from the piece that is to come
+    // the cells inside are made, and lit with what is there; only the light of the last 14 blocks of the radius can still gain from a piece to come
     return best;
 }
 

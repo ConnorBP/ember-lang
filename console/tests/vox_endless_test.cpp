@@ -607,6 +607,13 @@ void land_tests() {
     };
     control("step 6 a land rule that depends on the order (the order matters)", differ(world(0), world(5)) > 0);
   }
+  {   // what a piece costs the console itself (the land rule's own units are the cart's: about 192,000 for console/examples/endless.ember)
+    Land L; L.units = 0;
+    new_window(77);
+    int made = 0;
+    const int64_t all = vox::land_pump(int64_t(1) << 50, &land_rule, &L, &made);
+    std::printf("piece cost: the console's part (cells set up, heights, light) %lld units a piece, %d pieces, the window holds %d; memory: cells 4,194,304 bytes + light plane 4,194,304 + columns 131,072\n", (long long)(all / std::max(made, 1)), made, vox::win_pieces());
+  }
   const int64_t ok_min = sprint_min_ready(0);
   ok(ok_min >= 96, "sprinting 12 blocks a second for 40 seconds with 100,000 units a tick (a piece costs 350,000) keeps at least 96 blocks ready (lowest: " + std::to_string(ok_min) + ")");
   const int near_t = ticks_to_ready96(0), far_t = ticks_to_ready96(1);
