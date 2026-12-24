@@ -508,6 +508,57 @@ static void wrap_phase_tests() {
     CHECK(bad == 0, "F3: dsp::wrap_phase equals v - floor(v / size) * size bit for bit (%ld positions, %ld differ)", n, bad);
 }
 
+// The voice blocks (a voice rendered a block at a time) against the same scheduler rendering frame by frame: the samples must be equal bit for bit.
+// Notes of every wave, with sweeps, slides, holds, pads, lane-less music and sound effects, over odd block sizes that cut notes in the middle.
+static void voice_block_tests() {
+    uint64_t seed = 0x2545F4914F6CDD1Dull;
+    auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
+    long diff = 0, total = 0, loud = 0;
+    for (int sr : {44100, 48000, 32000}) {
+        for (int variant = 0; variant < 6; ++variant) {
+            AudioScheduler a(sr), b(sr);
+            b.set_block_voices(false);
+            if (variant & 1) { a.set_master_stage(false); b.set_master_stage(false); }
+            uint64_t s2 = seed + uint64_t(variant) * 977 + uint64_t(sr);
+            auto nx = [&s2]() { s2 ^= s2 << 13; s2 ^= s2 >> 7; s2 ^= s2 << 17; return s2; };
+            std::vector<float> oa, ob;
+            int64_t frame = 1;
+            for (int blk = 0; blk < 260; ++blk) {
+                if (blk % 3 == 0) {
+                    int32_t rec[5 * 4];
+                    const int cnt = 1 + int(nx() % 4);
+                    for (int k = 0; k < cnt; ++k) {
+                        const int wave = int(nx() % 5);
+                        int f0 = 20 + int(nx() % 4000), f1 = (nx() % 3 == 0) ? 20 + int(nx() % 4000) : f0;
+                        int e0 = wave | (int(nx() % 7) << AudioScheduler::kMixLaneShift);
+                        if (nx() % 5 == 0) e0 |= AudioScheduler::kSlide;
+                        if (nx() % 5 == 0) e0 |= AudioScheduler::kHold;
+                        if (variant >= 2 && nx() % 4 == 0 && wave < 4) e0 |= AudioScheduler::kPad;
+                        rec[k * 5 + 0] = e0; rec[k * 5 + 1] = f0; rec[k * 5 + 2] = f1;
+                        rec[k * 5 + 3] = 1 + int(nx() % 400); rec[k * 5 + 4] = 1 + int(nx() % 15);
+                    }
+                    const int mf = int(nx() % 3);
+                    a.queue(rec, cnt, mf, frame); b.queue(rec, cnt, mf, frame);
+                    ++frame;
+                }
+                const int n = 1 + int(nx() % 1500);
+                std::vector<float> xa(static_cast<size_t>(n), 0.0f), xb(static_cast<size_t>(n), 0.0f);
+                a.note_callback(n, int64_t(blk) * 1000000); b.note_callback(n, int64_t(blk) * 1000000);
+                a.render(xa.data(), n); b.render(xb.data(), n);
+                oa.insert(oa.end(), xa.begin(), xa.end()); ob.insert(ob.end(), xb.begin(), xb.end());
+            }
+            total += long(oa.size());
+            for (size_t i = 0; i < oa.size(); ++i) {
+                if (std::memcmp(&oa[i], &ob[i], 4) != 0) ++diff;
+                if (oa[i] != 0.0f) ++loud;
+            }
+        }
+    }
+    (void)seed; (void)next;
+    CHECK(loud > 100000, "voice blocks: the test sound is not silent (%ld loud samples)", loud);
+    CHECK(diff == 0, "voice blocks: a block-wise voice renders the same samples as frame by frame (%ld of %ld differ)", diff, total);
+}
+
 int main() {
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
@@ -524,6 +575,7 @@ int main() {
     }
     alsa_hw_tests();
     wrap_phase_tests();
+    voice_block_tests();
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);
