@@ -74,15 +74,27 @@
     function del(k) { try { storage.removeItem(P + k); } catch (e) { /* as above */ } }
     function list(k) { const v = get(k); return v ? v.split('\n').filter(Boolean) : []; }
     const g = {
-      stale: '',
-      init: function () { g.stale = get('booting') || ''; if (g.stale) { if (list('quarantine').indexOf(g.stale) < 0) set('quarantine', list('quarantine').concat([g.stale]).join('\n')); del('booting'); } },
-      locked: function (k) { return list('quarantine').indexOf(k) >= 0; },
+      stale: '', once: '',
+      // The first time a key's marker is found the cart is drawn without its graphics for this one run and tried again at the next start (a closed tab or
+      // a second tab is not a stopped machine, and nothing lifts a lock yet); the second time it is locked until the cart or the browser's driver changes.
+      init: function () {
+        g.stale = get('booting') || ''; g.once = '';
+        if (!g.stale) return;
+        if (list('strikes').indexOf(g.stale) >= 0) { if (list('quarantine').indexOf(g.stale) < 0) set('quarantine', list('quarantine').concat([g.stale]).slice(-64).join('\n')); }
+        else { set('strikes', list('strikes').concat([g.stale]).slice(-64).join('\n')); g.once = g.stale; }
+        del('booting');
+      },
+      locked: function (k) { return (g.once !== '' && k === g.once) || list('quarantine').indexOf(k) >= 0; },
       knownGood: function (k) { return list('good').indexOf(k) >= 0; },
       arm: function (k) { set('booting', k); },
       disarm: function () { del('booting'); },
       recordGood: function (k) { if (!g.knownGood(k)) set('good', list('good').concat([k]).slice(-64).join('\n')); g.disarm(); },
       lock: function (k) { if (!g.locked(k)) set('quarantine', list('quarantine').concat([k]).slice(-64).join('\n')); g.disarm(); },
-      tryAgain: function (k) { set('quarantine', list('quarantine').filter(function (x) { return x !== k; }).join('\n')); }
+      tryAgain: function (k) {
+        set('quarantine', list('quarantine').filter(function (x) { return x !== k; }).join('\n'));
+        set('strikes', list('strikes').filter(function (x) { return x !== k; }).join('\n'));
+        if (g.once === k) g.once = '';
+      }
     };
     return g;
   };
@@ -554,6 +566,7 @@
     // paceFrameEnd() after the picture is presented (a fused pass draws at present); pacePoll() every animation frame. paceOff() true: draw the CPU
     // version; paceSkip() true: show the picture before again.
     let pace = null, guard = null, paceKey = '', fence = null, fenceT = 0, frameT0 = 0, fenceN = 0;
+    let paceHooked = false;
     const nowMs = function () { return EPS.clock ? EPS.clock() : (typeof performance !== 'undefined' ? performance.now() : Date.now()); };   // EPS.clock: tests give their own
     function paceStart(key, opts) {
       paceStop();
@@ -565,6 +578,12 @@
       pace.start(guard.knownGood(paceKey), guard.locked(paceKey));
       if (pace.needsMarker()) guard.arm(paceKey);
       fenceN = 0;
+      // a page that is closed, reloaded or left has not stopped the machine: the marker goes with it (and comes back when the page is shown again)
+      if (!paceHooked && typeof addEventListener === 'function') {
+        paceHooked = true;
+        addEventListener('pagehide', function () { if (pace && guard) guard.disarm(); });
+        addEventListener('pageshow', function (e) { if (e && e.persisted && pace && guard && pace.needsMarker() && !pace.off()) guard.arm(paceKey); });
+      }
     }
     function paceStop() {
       if (fence) { gl.deleteSync(fence); fence = null; }
@@ -581,6 +600,7 @@
       pace.picture(now - fenceT, now);
       if (pace.takeMadeGood()) guard.recordGood(paceKey);
       else if (before !== pace.state() && !pace.needsMarker() && !pace.off()) guard.disarm();
+      if (pace.state() === 3 && before !== 3 && !pace.off()) guard.arm(paceKey);   // a cart with a good record whose picture now takes over a second: the marker again
     }
     function paceFrameStart() { frameT0 = nowMs(); pacePoll(); }
     function paceFrameEnd() {

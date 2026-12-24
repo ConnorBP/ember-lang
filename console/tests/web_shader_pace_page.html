@@ -37,6 +37,11 @@
     g = EPS.Guard(st); g.init();
     ck(g.stale === 'A' && g.locked('A') && !g.locked('B') && g.knownGood('B') && st.getItem('ember.shader.booting') === null, 'a marker left behind locks that key at the next start');
     g.tryAgain('A'); ck(!g.locked('A'), 'TRY AGAIN lifts it');
+    g = EPS.Guard(st); g.init(); g.arm('D');
+    g = EPS.Guard(st); g.init(); ck(g.locked('D'), 'D stopped the machine once: this run is drawn without its graphics');
+    g = EPS.Guard(st); g.init(); ck(!g.locked('D'), 'the start after that tries D again'); g.arm('D');
+    g = EPS.Guard(st); g.init(); ck(g.locked('D'), 'a second stop locks D');
+    g = EPS.Guard(st); g.init(); ck(g.locked('D'), 'and it stays locked at the start after');
     say('state machine and guard: done');
     // 2. in the browser
     const M = await createEmberConsole();
