@@ -291,7 +291,7 @@ async function main() {
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.1' },
       body: JSON.stringify(kvPayload),
     }),
-    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_OFFICIAL_PUBKEYS: officialKp.pubkeyHex },
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_OFFICIAL_PUBKEYS: officialKp.pubkeyHex, EMBER_ALLOW_ANON_PUBLISH: '1' },
   });
   check(kvPost.status === 201, 'Pages Function POST creates cart in mock KV (status ' + kvPost.status + ')');
   const kvIdx = await (await cfMod.onRequest({
@@ -314,14 +314,14 @@ async function main() {
         source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
       }),
     }),
-    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_ALLOW_ANON_PUBLISH: '1' },
   });
   const kvPlusDoc = await kvPlusPost.json();
   check(kvPlusPost.status === 201 && kvPlusDoc.cart && kvPlusDoc.cart.shell === 'plus',
     'Pages Function accepts and returns explicit shell="plus"');
   const kvPlusGet = await (await cfMod.onRequest({
     request: new Request('https://ember.segfault.site/api/v1/carts/kv_plus.json'),
-    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_ALLOW_ANON_PUBLISH: '1' },
   })).json();
   check(kvPlusGet.ok && kvPlusGet.cart.shell === 'plus',
     'Pages Function /carts/<slug>.json returns shell="plus"');
@@ -335,7 +335,7 @@ async function main() {
         source: plusHdrSrc, sha256: MC.sha256Hex(plusHdrSrc),
       }),
     }),
-    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_ALLOW_ANON_PUBLISH: '1' },
   });
   const kvHdrDoc = await kvHdrPost.json();
   check(kvHdrPost.status === 201 && kvHdrDoc.cart && kvHdrDoc.cart.shell === 'plus',
@@ -350,7 +350,7 @@ async function main() {
         source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
       }),
     }),
-    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_ALLOW_ANON_PUBLISH: '1' },
   });
   check(kvBadShell.status === 400, 'Pages Function rejects invalid shell with 400');
 
@@ -363,6 +363,7 @@ async function main() {
     latestRuntime: { version: '1.3.0', version_code: 10300, url: 'https://ember.segfault.site/' },
     rateLimitMax: 25,
     rateLimitWindowMs: 60000,
+    allowAnonPublish: true,   // this scenario publishes without a session; the default (closed) is checked in market_publish_policy_test
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
@@ -373,7 +374,7 @@ async function main() {
     check(optRes.status === 204 && optRes.headers['access-control-allow-origin'] === '*',
       'OPTIONS preflight returns 204 + CORS');
 
-    // Community cart v1 with X-Publish-Token
+    // Community cart v1
     const comV1Src =
       '// @cart.version: 1.0.0\n// @cart.version_code: 100\n' +
       'global g_v: i64 = 1;\n@entry\nfn boot() -> i64 { save(0, load(0) + 10); return 1; }\n' +
@@ -386,7 +387,6 @@ async function main() {
     });
     const r1 = await httpReq(port, 'POST', '/api/v1/carts', comV1Body, {
       'Content-Type': 'application/json',
-      'X-Publish-Token': 'secret-token-1',
     });
     check(r1.status === 201 && r1.json.cart.official === false && r1.json.cart.has_icon === true,
       'POST community cart succeeds (201, official=false)');
@@ -395,7 +395,6 @@ async function main() {
     // Anti-rollback (409)
     const rRollback = await httpReq(port, 'POST', '/api/v1/carts', comV1Body, {
       'Content-Type': 'application/json',
-      'X-Publish-Token': 'secret-token-1',
     });
     check(rRollback.status === 409, 'anti-rollback rejects same/lower version_code with 409');
 
@@ -407,11 +406,6 @@ async function main() {
       source: comV2Src, sha256: MC.sha256Hex(comV2Src),
       icon_bmp_base64: bmp24.toString('base64'), icon_sha256: MC.sha256Hex(bmp24),
     });
-    const rHijack = await httpReq(port, 'POST', '/api/v1/carts', comV2Body, {
-      'Content-Type': 'application/json',
-      'X-Publish-Token': 'wrong-token',
-    });
-    check(rHijack.status === 403, 'anti-hijack rejects wrong X-Publish-Token with 403');
 
     // Official signed cart
     const offMeta = {
@@ -579,7 +573,6 @@ async function main() {
     // Publish v2 update of save-keeper and update via EP.CartMarket -> verify saves preserved!
     const r2 = await httpReq(port, 'POST', '/api/v1/carts', comV2Body, {
       'Content-Type': 'application/json',
-      'X-Publish-Token': 'secret-token-1',
     });
     check(r2.status === 200, 'server accepts authorized v2 update (200)');
     check(await mkt.refresh(), 'EP.CartMarket refreshes for v2');
@@ -614,7 +607,7 @@ async function main() {
       'watchdog quarantines trapping override and restores built-in launcher version_code');
 
     // Rate limit test (dedicated low-limit server)
-    const rlSrv = createMarketServer({ cartsDir: path.join(scratch, 'rl_carts'), rateLimitMax: 2, rateLimitWindowMs: 60000 });
+    const rlSrv = createMarketServer({ cartsDir: path.join(scratch, 'rl_carts'), allowAnonPublish: true, rateLimitMax: 2, rateLimitWindowMs: 60000 });
     await new Promise((resolve) => rlSrv.listen(0, '127.0.0.1', resolve));
     const rlPort = rlSrv.address().port;
     try {
