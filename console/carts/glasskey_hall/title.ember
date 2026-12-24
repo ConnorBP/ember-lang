@@ -98,9 +98,10 @@ fn title_menu_draw() {
         else { ui_menu_row("OPTIONS", y, sel); }
     }
     if (sv_has_progress()) {
-        ui_star(58, 128, true);
+        ui_panel(48, 125, 64, 13, DUSK);
+        ui_star(53, 128, true);
         color(FROST);
-        cursor(68, 129);
+        cursor(63, 130);
         num(sv_total_stars());
         text("/12 STARS");
     }
@@ -289,8 +290,9 @@ fn scene_text(sc: i64, n: i64) -> i64 {
         r = ui_typed_line("CAME, IT TURNED THE KEYS TO INK AND", r, 8, 28, FROST);
         r = ui_typed_line("GLASS, AND THE ORGAN FELL SILENT.", r, 8, 37, FROST);
         r = ui_typed_line("ROMI WILL PLAY IT AWAKE: FOUR SONGS.", r, 8, 51, GLOW);
-        r = ui_typed_line("PRESS A BUTTON WHEN AN INK KEY MEETS", r, 8, 65, FROST);
-        r = ui_typed_line("THE LINE. NEVER TOUCH THE GLASS.", r, 8, 74, FROST);
+        r = ui_typed_line("PRESS ITS BUTTON WHEN AN INK KEY", r, 8, 62, FROST);
+        r = ui_typed_line("MEETS THE LINE. NEVER TOUCH THE", r, 8, 70, FROST);
+        r = ui_typed_line("GLASS.", r, 8, 78, FROST);
     } else if (sc == 1) {
         r = ui_typed_line("THE FIRST PIPES SIGH AND GLOW.", r, 8, 10, FROST);
         r = ui_typed_line("BUT THE KEYS AHEAD ARE CLEVERER:", r, 8, 24, FROST);
@@ -359,9 +361,9 @@ fn scene_draw() {
     spr(awake ? (g_scene_t / 12) % 2 : 13, 76, 98, 0);
     spr(16, 94, 102, 0);
     if (n >= total) {
-        if ((g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 132, GLOW); }
+        if ((g_t / 24) % 2 == 0) { ui_label_c("PRESS A", 131, GLOW); }
     } else {
-        ui_text_c("START: SKIP", 132, STEEL);
+        ui_label_c("START: SKIP", 131, FROST);
     }
 }
 
@@ -501,15 +503,23 @@ fn ending_draw() {
     r = ui_typed_line("HUSH LIFTS FROM THE GREAT ORGAN.", r, 8, 28, FROST);
     r = ui_typed_line("ROMI BOWS. THE HALL SINGS ON.", r, 8, 42, GLOW);
     if (r >= 0 && g_scene_t > 140) {
+        // what was achieved, on its own dark panel: the lit pipes behind it must not eat the glyphs
+        ui_panel(8, 66, 144, 62, DUSK);
         textscale(2);
-        ui_text_shadow_c("THE END", 70, GLOW, EMBER);
+        ui_text_shadow_c("THE END", 69, GLOW, EMBER);
         textscale(1);
-        ui_star(40, 90, sv_total_stars() >= 4);
-        color(FROST);
-        cursor(52, 91);
+        for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+            let y: i64 = 85 + i * 8;
+            color(FROST);
+            cursor(20, y);
+            kd_song_name(i);
+            ui_stars_row(112, y - 1, sv_stars(i));
+        }
+        color(GLOW);
+        cursor(20, 118);
         num(sv_total_stars());
         text("/12 STARS");
-        if (g_scene_t > 200 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 132, GLOW); }
+        if (g_scene_t > 200 && (g_t / 24) % 2 == 0) { ui_label_c("PRESS A", 131, GLOW); }
     }
     spr((g_scene_t / 12) % 2, 76, 52 + ((g_scene_t / 20) % 2), 0);
 }

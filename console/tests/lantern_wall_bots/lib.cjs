@@ -89,6 +89,13 @@ fn tick() {
     } else if (op == 13) {
         let e: i64[] = g_w_en[..];
         for (let mut i: i64 = 0; i < NEN; i += 1) { if (e[i * ES + EF_K] == load(55)) { tracen(e[i * ES + EF_X] >> 8); tracen(e[i * ES + EF_Y] >> 8); tracen(e[i * ES + EF_HP]); tracen(e[i * ES + EF_SL]); } }
+    } else if (op == 15) {
+        let e: i64[] = g_w_en[..];
+        let cc: i64 = load(56);
+        for (let mut i: i64 = 0; i < load(57); i += 1) { w_spawn(e, load(55), (w_x(cc) * CELL + 8) * 256, (w_y(cc) * CELL + 8) * 256, cc); }
+        tracen(w_alive());
+    } else if (op == 16) {
+        tracen(g_w_end_t); tracen(g_w_msg); tracen(g_w_gate_t);
     } else if (op == 14) {
         w_remember();
         tracen(g_w_lmap);
@@ -190,6 +197,9 @@ class Sess {
   foe(k) { return this.op(13, k); }
   remember() { return this.op(14); }
   setGold(g) { return this.op(8, g); }
+  spawn(kind, cell, n) { return this.op(15, kind, cell, n)[0]; }
+  endInfo() { return this.op(16); }
+  px(x, y) { return this.fb()[y * 160 + x]; }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }
   fbHash() { return this.M._ec_stat(3); }
   png(file, scale) {

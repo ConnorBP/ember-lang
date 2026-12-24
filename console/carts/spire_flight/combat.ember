@@ -48,7 +48,8 @@ fn fl_bolt(x: i64, y: i64, vx: i64, vy: i64, dmg: i64, kind: i64) {
 fn fl_fire() {
     if (g_pbt > 0) { return; }
     if (g_pcd > 0) { g_pcd -= 1; }
-    if (!in_held(BTN_A) || g_pcd > 0) { return; }
+    // raw read: the arm-on-release latch is for menus; an A held since the gift pick or the stage card must fire
+    if ((g_in_now & (1 << BTN_A)) == 0 || g_pcd > 0) { return; }
     let x: i64 = g_px + 7 * FP;
     if (g_pwep == 0) {
         fl_bolt(x, g_py, BOLT_V, 0, 1, 1);
@@ -97,7 +98,7 @@ fn fl_hurt(why: i64) {
     g_plives -= 1;
     g_lost_life += 1;
     let floor_l: i64 = g_bo_on ? 2 : 1;
-    if (g_plvl > floor_l) { g_plvl -= 1; }
+    if (g_plvl > floor_l) { g_plvl -= 1; g_pk = 25; g_pk_t = 70; }
     if (g_pfly > 0) { g_pfly -= 1; }
     g_pinv = INV_HIT;
     fl_bullets_clear();
