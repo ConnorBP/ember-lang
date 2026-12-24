@@ -26,8 +26,9 @@ extern uint32_t g_row_stamp[4096];
 extern uint32_t g_stamp;
 extern bool g_world_moved;   // some cell changed since the last look at the highest block
 extern bool g_heights_dirty;   // some cell changed since heights_sync() (the map of heights, console_vox_gpu.cpp)
-inline void touch_idx(int64_t i) { g_row_stamp[(i >> 11) & 4095] = g_stamp; g_world_moved = true; g_heights_dirty = true; }
-inline void touch_ptr(const uint8_t* p) { touch_idx(p - mut().cells); }
+inline void touch_idx(int64_t i) { g_row_stamp[(i >> 11) & 4095] = g_stamp; if (mut().xl_on) g_row_stamp[((i >> 11) + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the same row of the light plane
+    g_world_moved = true; g_heights_dirty = true; }
+inline void touch_ptr(const uint8_t* p) { const State& S = mut(); touch_idx(S.xl && p >= S.xl && p < S.xl + S.xl_off ? p - S.xl : p - S.cells); }   // a cell, or a cross cell's light (xl)
 void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
 void touch_all();                         // a new world, a load: every row
 void look_changed();                      // a texture or a block look changed

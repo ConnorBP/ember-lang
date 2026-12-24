@@ -62,6 +62,7 @@ void free_world() {
     std::free(g.cells);
     std::free(g.top);
     std::free(g.cover);
+    std::free(g.xl);
     g.cells = g.top = g.cover = g.xl = nullptr;
     g.xl_off = 0;
     light_free();
@@ -248,10 +249,12 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
     const int64_t n = sx * sy * sz;
     const size_t padded = (size_t(n) + 2047) & ~size_t(2047);   // whole rows of 2,048 for a GPU host (console_vox_gpu.cpp)
-    uint8_t* cells = static_cast<uint8_t*>(std::malloc(2 * padded));   // the cells, then xl (the light of the cross blocks) in whole rows
+    uint8_t* cells = static_cast<uint8_t*>(std::malloc(2 * padded));   // the cells, then the light plane for a GPU host (whole rows)
     uint8_t* top = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
     uint8_t* cover = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
-    if (!cells || !top || !cover) {
+    uint8_t* xl = static_cast<uint8_t*>(std::calloc(size_t(n), 1));   // the light of the cross blocks
+    if (!cells || !top || !cover || !xl) {
+        std::free(xl);
         std::free(cells);
         std::free(top);
         std::free(cover);
@@ -261,7 +264,7 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     std::memset(cells + n, 0, 2 * padded - size_t(n));
     free_world();
     g.cells = cells;
-    g.xl = cells + padded;
+    g.xl = xl;
     g.xl_off = int64_t(padded);
     g.top = top;
     g.cover = cover;

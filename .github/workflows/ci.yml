@@ -776,6 +776,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_display_e2e$' --output-on-failure
+      - name: Run the example shaders through the real binary (GPU window against the CPU window; the block world within 4 of 255 in 1% of the pixels); a skip is a failure here
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_shader_e2e$' --output-on-failure
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native
