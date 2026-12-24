@@ -1,0 +1,7 @@
+// GA-DIAG-04: ~0 into a u8 explains why it is -1 and what to write.
+// expect-error: -1 does not fit u8 (u8 holds 0 to 255); `~` flips all 64 bits of a plain number, so ~0 is -1 here: write 255 (or `(~0) as u8`
+// expect-error-count: 1
+fn main() -> i64 {
+    let m: u8 = ~0;
+    return m as i64;
+}

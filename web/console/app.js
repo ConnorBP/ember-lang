@@ -3676,7 +3676,46 @@
     }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
   }
 
+  // A link (?market=) that points the Market at another host: ask once with an in-page question that names the host, before
+  // anything is fetched; the answer is kept for this visit only and never stored. Embedded pages never use such a host.
+  let foreignMarketOk = false;
+  function askForeignMarket(host) { return foreignMarketOk && !!host; }
+  function settleForeignMarket() {
+    const host = (!EMBED && EP.CartMarket && EP.CartMarket.foreignMarketHost) ? EP.CartMarket.foreignMarketHost(location) : '';
+    if (!host) return Promise.resolve();
+    return new Promise(function (resolve) {
+      const box = document.createElement('div');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.75)';
+      const card = document.createElement('div');
+      card.style.cssText = 'max-width:30em;margin:1em;padding:1em;background:#222;color:#eee;border:2px solid #c80;font:inherit';
+      const t1 = document.createElement('p');
+      t1.textContent = 'This link points the Market at ' + host + '.';
+      const t2 = document.createElement('p');
+      t2.textContent = 'Carts there are not from Ember Team and were not checked by us. Use that Market for this visit only?';
+      const no = document.createElement('button'), yes = document.createElement('button');
+      no.type = 'button'; yes.type = 'button';
+      no.textContent = 'No, use the Ember Market'; yes.textContent = 'Yes, use ' + host;
+      const done = function (ok) {
+        foreignMarketOk = ok;
+        if (box.parentNode) box.parentNode.removeChild(box);
+        if (ok) addLog('Market: using ' + host + ' (from the link) for this visit. It is not the Ember Market.', 'warn');
+        resolve();
+      };
+      no.addEventListener('click', function () { done(false); });
+      yes.addEventListener('click', function () { done(true); });
+      card.appendChild(t1); card.appendChild(t2); card.appendChild(no); card.appendChild(document.createTextNode(' ')); card.appendChild(yes);
+      box.appendChild(card);
+      document.body.appendChild(box);
+      no.focus();
+    });
+  }
+
   async function boot() {
+    if (!EMBED && EP.CartMarket && EP.CartMarket.foreignMarketHost && EP.CartMarket.foreignMarketHost(location)) {
+      await settleForeignMarket();                  // a ?market= link to another host is asked about before any request goes out
+    }
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
@@ -3755,8 +3794,11 @@
       authUi = EP.AuthPublishUi.create({
         authBar: $('authBar'),
         publishBtn: $('btnPublish'),
-        apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
+        apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location, askForeignMarket)) || '/api/v1',
         getProject: function () { return currentProject(); },
+        verifyOfficial: function (c) { return !!(cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(c)); },
+        whenMarketReady: function () { return marketBootRefresh; },
+        marketHost: foreignMarketOk && EP.CartMarket && EP.CartMarket.foreignMarketHost ? EP.CartMarket.foreignMarketHost(location) : '',
         getScreenCanvas: function () { return $('screen'); },
         paletteIsConsole: function () { return paletteIsConsole(); },
         getCartMeta: function () {
@@ -3885,6 +3927,7 @@
         M: M,
         store: store,
         ns: NS,
+        confirmForeignMarket: askForeignMarket,
         onInstallCart: upsertMarketCart,
         onInstallBootloader: function () {
           if (cartId === 'launcher') coldLoadCart('launcher');

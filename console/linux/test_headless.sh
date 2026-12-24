@@ -310,6 +310,44 @@ else
         kill -TERM "$pid"
         wait "$pid" || true
     }
+    # A cart that fails at its start (here: its @entry declines) must not leave its saves to be written under the cart that started it:
+    # alpha starts beta; the window host goes back to the launcher, and alpha's save file keeps alpha's own value (slot 0 = 111)
+    # with no big-save file beside it. (Saves lie beside the scripts.)
+    FAILSTART_SCRIPTS="$TMP_DIR/scripts_failstart"
+    mkdir -p "$FAILSTART_SCRIPTS" "$TMP_DIR/saves_failstart"
+    cat > "$FAILSTART_SCRIPTS/alpha.ember" << 'EOF'
+global t: i64 = 0;
+@entry
+fn main() { save(0, 111); }
+@on_tick
+fn tick() { t += 1; if (t == 5) { let n: u8[] = "beta"; cart_launch_name(n); } if (t == 30) { save(1, 1); } }
+EOF
+    cat > "$FAILSTART_SCRIPTS/beta.ember" << 'EOF'
+global b: u8[64];
+@entry
+fn main() -> i64 { save(0, 999); let a: u8[] = b[..]; blob_save(a, 0 + 16 * 64); return 0; }
+@on_tick
+fn tick() { }
+EOF
+    set +e
+    FS_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" --scripts-dir "$FAILSTART_SCRIPTS" \
+        --saves-dir "$TMP_DIR/saves_failstart" --cart alpha --seed 42 --ticks 60 2>&1)"
+    FS_RC=$?
+    set -e
+    echo "$FS_OUT"
+    [ "$FS_RC" -eq 0 ] || { echo "error: the failed start of a launched cart ended the run with rc=$FS_RC" >&2; exit 1; }
+    echo "$FS_OUT" | grep -q "back to the launcher"
+    echo "$FS_OUT" | grep -q "DONE cart=launcher"
+    FS_SLOT0="$(od -An -tu4 -j20 -N4 "$FAILSTART_SCRIPTS/alpha.epsav" | tr -d ' ')"
+    if [ "$FS_SLOT0" != "111" ]; then
+        echo "error: alpha's save slot 0 is '$FS_SLOT0' after beta failed to start (want 111)" >&2
+        exit 1
+    fi
+    if ls "$FAILSTART_SCRIPTS"/alpha.epw* >/dev/null 2>&1 || ls "$TMP_DIR/saves_failstart"/alpha.epw* >/dev/null 2>&1; then
+        echo "error: the failed cart's big save was written under alpha's name" >&2
+        exit 1
+    fi
+
     seed_run "$TMP_DIR/seed_a.txt"
     seed_run "$TMP_DIR/seed_b.txt"
     seed_run "$TMP_DIR/seed_fixed.txt" --seed 42

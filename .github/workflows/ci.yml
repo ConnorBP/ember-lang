@@ -79,7 +79,7 @@ defaults:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ---- Core: build + test on the supported Windows/MinGW path ----
@@ -420,7 +420,7 @@ jobs:
           # abort is a failed test or a dead runner, both fail here.
           # --trust-test-flags: the repo's own corpus may grant itself PERM_FFI
           # through `// flags: --ffi` (RV16: never honoured without it).
-          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { tail -60 lang.log; exit 1; }
+          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { grep -A 12 '^not ok' lang.log | head -120; tail -5 lang.log; exit 1; }
           tail -5 lang.log
           # Floor on the number of tests the runner found and ran, so a broken
           # glob or a wrong cwd cannot turn into an empty, green run.
@@ -765,6 +765,35 @@ jobs:
       - name: Build with branch protection and run under -cpu max
         run: bash console/linux/test_bti_aarch64.sh --build-dir build_bti_aarch64
 
+  # ---- The released Linux x86-64 compiler: the default build (every target, the VST3 plug-ins included) and its whole ctest set ----
+  # Every other job builds a subset (-DEMBER_BUILD_VST3=OFF, or a hand-written ctest -R list), so the x64 JIT and the plug-in
+  # sources that only compile with the default options were not guarded on Linux. The wasm conformance suite (label
+  # backend_conf) has its own job; the long soaks, the timing benchmarks, the display-shader tests (linux-console) and the
+  # live Market run (release) are left out here.
+  linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev zip unzip
+      - name: Configure (default options plus the console) and build everything
+        run: |
+          cmake -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_LINUX_CONSOLE=ON -B build_linux_x64
+          cmake --build build_linux_x64 -j "$(nproc)"
+      # Left out until they are understood (TODO.md): shader_core_vox fails one of its 1,854 checks with GCC 15 (the corner shade of
+      # vox_light against the test's own reference), web_shader's Cairnlight page fails when other tests run beside it.
+      - name: ctest (all but the soak and backend_conf labels)
+        run: |
+          cd build_linux_x64
+          ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
+            -E '^(shader_core_vox|web_shader|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e)$'
+
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
@@ -789,7 +818,7 @@ jobs:
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers)$' --output-on-failure
+          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"

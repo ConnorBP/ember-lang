@@ -1,0 +1,21 @@
+// expect: 42
+// A field of a struct-returning call result: `mk(4).pos`, `mk(4).pos.x`, `mk(4).tag`.
+struct Point { x: i64; y: i64; }
+struct Cell { pos: Point; tag: i64; }
+global g_calls: i64 = 0;
+fn mk(n: i64) -> Cell { g_calls += 1; return Cell { pos: Point { x: n, y: n + 1 }, tag: n * 2 }; }
+fn sum_point(p: Point) -> i64 { return p.x + p.y; }
+fn from_call() -> Point { return mk(6).pos; }
+fn main() -> i64 {
+    if (mk(4).tag != 8) { return 1; }
+    if (mk(4).pos.y != 5) { return 2; }
+    if (sum_point(mk(4).pos) != 9) { return 3; }
+    let p: Point = mk(7).pos;
+    if (p.x != 7 || p.y != 8) { return 4; }
+    let q: Point = from_call();
+    if (q.x != 6) { return 5; }
+    g_calls = 0;
+    let t: i64 = mk(1).pos.x + mk(2).pos.x;
+    if (t != 3 || g_calls != 2) { return 6; }
+    return 42;
+}

@@ -1,0 +1,7 @@
+// expect: 14
+struct Q { a: i64 = 5; b: i64 = 9; }
+fn main() -> i64 {
+    let p: *Q = new Q { b: 1 };
+    let q: *Q = new Q {};
+    return p.a + p.b + q.a + q.b - 6;   // 5 + 1 + 5 + 9 - 6 = 14
+}

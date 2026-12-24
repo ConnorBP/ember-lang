@@ -336,7 +336,15 @@ struct ThinTerm {
     uint8_t trap_reason = 0;  // Trap reason ordinal (TrapReason).
     Loc loc{};                // Trap source location (0 = none: the backends report the last
                               // instruction's). Not serialized.
+    uint32_t trap_text = 0;   // GA-LANG-08: id of the trap's detail text (intern_trap_text; 0 = the plain
+                              // "trap"). Not serialized: a loaded .em keeps the reason, loses the text.
 };
+
+// Process-lifetime table of trap detail strings (an assert's "assertion failed: text"). Ids are
+// never reused and the returned reference stays valid for the whole process, so JIT code may
+// embed the c_str() pointer.
+uint32_t intern_trap_text(const std::string& detail);
+const std::string& trap_text_of(uint32_t id);
 
 struct ThinBlock {
     uint32_t id = 0;

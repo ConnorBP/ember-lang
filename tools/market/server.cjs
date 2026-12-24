@@ -11,7 +11,7 @@ const http = require('http');
 const path = require('path');
 const M = require('./crypto.cjs');
 const { loadCatalogFromDir, buildEnvelope, resolveCartShell } = require('./build_index.cjs');
-const { createAuthAdmin, constantTimeEqual } = require('./auth_admin.cjs');
+const { createAuthAdmin } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
 const aiReviewer = require('./ai_reviewer.cjs');
 
@@ -93,9 +93,10 @@ function createMarketServer(opts) {
   const rateWindowMs = options.rateLimitWindowMs || DEFAULT_RATE_WINDOW_MS;
   const socketTimeoutMs = options.socketTimeoutMs || DEFAULT_SOCKET_TIMEOUT_MS;
   const envCfg = options.env || process.env;
-  const requireAuth = options.requireAuth !== undefined
-    ? !!options.requireAuth
-    : (String(envCfg.EMBER_REQUIRE_AUTH || '') === '1');
+  // Publishing needs a signed-in session or a valid official signature. This opt-in lifts that for a private test host only.
+  const allowAnonPublish = options.allowAnonPublish !== undefined
+    ? !!options.allowAnonPublish
+    : (String(envCfg.EMBER_ALLOW_ANON_PUBLISH || '') === '1');
   const openaiApiKey = options.openaiApiKey !== undefined
     ? String(options.openaiApiKey || '')
     : String(envCfg.EMBER_OPENAI_API_KEY || '');
@@ -422,11 +423,8 @@ function createMarketServer(opts) {
       return sendJson(req, res, 400, { ok: false, error: 'missing cart source string' });
     }
 
-    const pubTokenHeader = typeof req.headers['x-publish-token'] === 'string' ? req.headers['x-publish-token'] : '';
-    const pubTokenHash = pubTokenHeader ? M.sha256Hex(pubTokenHeader) : '';
-
-    if (requireAuth && !auth.authenticated && !pubTokenHeader && !(payload.pubkey && payload.signature)) {
-      return sendJson(req, res, 401, { ok: false, error: 'authentication required to publish' });
+    if (!auth.authenticated && !allowAnonPublish && !(payload.pubkey && payload.signature)) {
+      return sendJson(req, res, 401, { ok: false, error: 'sign in to publish' });
     }
 
     const sourceBuf = Buffer.from(payload.source, 'utf8');
@@ -455,6 +453,9 @@ function createMarketServer(opts) {
 
     const entry = check.entry;
     entry.shell = shellCheck.shell;
+    if (!auth.authenticated && !allowAnonPublish && !entry.official) {
+      return sendJson(req, res, 401, { ok: false, error: 'sign in to publish' });
+    }
     // Enforce admin role for official flag or bootloader releases when submitted via session
     if (payload.official === true) {
       if (!entry.official || (auth.authenticated && auth.user.role !== 'admin')) {
@@ -504,16 +505,9 @@ function createMarketServer(opts) {
         if (!isOwner && !isAdminSession && !entry.official) {
           return sendJson(req, res, 403, { ok: false, error: 'cart slug is owned by another author' });
         }
-      } else if (existing.pubkey) {
-        const sameKey = check.sigVerified && entry.pubkey === existing.pubkey;
-        if (!sameKey && !entry.official && !isAdminSession) {
-          return sendJson(req, res, 403, { ok: false, error: 'cart update must be signed by original author key or official key' });
-        }
-      } else if (existingAuth.publish_token_sha256) {
-        const tokenMatches = pubTokenHash && constantTimeEqual(pubTokenHash, existingAuth.publish_token_sha256);
-        if (!tokenMatches && !entry.official && !isAdminSession) {
-          return sendJson(req, res, 403, { ok: false, error: 'invalid X-Publish-Token for existing cart' });
-        }
+      } else if (!allowAnonPublish && !entry.official && !isAdminSession) {
+        // a cart that has no owner on record is handled by an admin; no other sender may replace it
+        return sendJson(req, res, 403, { ok: false, error: 'cart has no owner on record; ask an admin' });
       }
     }
 
@@ -530,7 +524,6 @@ function createMarketServer(opts) {
     const newAuthMeta = Object.assign({}, existingAuth, { updated_at: nowIso });
     if (!isUpdate) {
       newAuthMeta.published_at = nowIso;
-      if (pubTokenHash) newAuthMeta.publish_token_sha256 = pubTokenHash;
       if (auth.authenticated) {
         newAuthMeta.owner_id = auth.user.id;
         newAuthMeta.owner_handle = auth.user.handle;
@@ -891,7 +884,7 @@ function createMarketServer(opts) {
       if (parts.length !== 2 || !M.isValidSlug(parts[0]) || !/^[a-zA-Z0-9_-]{1,64}$/.test(parts[1])) {
         return sendJson(req, res, 400, { ok: false, error: 'invalid leaderboard target' });
       }
-      const removed = aa.deleteLeaderboardEntry(parts[0], parts[1]);
+      const removed = leaderboards.removeEntry(parts[0], parts[1], (urlObj.searchParams.get('board') || undefined));
       aa.appendAudit(auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1], removed ? 'removed' : 'not_found');
       return sendJson(req, res, 200, { ok: true, slug: parts[0], entry_id: parts[1], removed });
     }

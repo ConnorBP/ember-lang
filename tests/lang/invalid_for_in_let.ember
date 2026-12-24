@@ -1,0 +1,6 @@
+// expect-error: the variable of a `for ... in` loop is written without `let`: write `for (j in ...)`
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    for (let j in 0..3) { s += j; }
+    return s;
+}

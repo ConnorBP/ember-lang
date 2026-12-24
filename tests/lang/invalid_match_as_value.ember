@@ -1,0 +1,6 @@
+// expect-error: `match` is a statement and gives no value: set the variable inside the arms
+fn main() -> i64 {
+    let n: i64 = 2;
+    let v = match (n) { 1 | 2 => 10, _ => 0 };
+    return v;
+}

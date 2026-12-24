@@ -1,0 +1,8 @@
+// GA-LANG-06: a constant division by zero for a narrow type is one clear error.
+// expect-error: division by zero in a constant: this always traps; use a divisor other than 0
+// expect-error-count: 2
+fn main() -> i64 {
+    let a: u8 = 100 / 0;
+    let b: i16 = 7 % (3 - 3);
+    return 0;
+}

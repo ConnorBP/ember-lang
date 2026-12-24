@@ -1,0 +1,11 @@
+// expect: 21
+// GA-LANG-14 phase 1: a struct popped from a list can be passed straight to a call. The
+// popped value is a copy taken before the list changes: the callee pushes into the same
+// (global) list, which reuses the popped slot, and still reads the value it was given.
+struct P { a: i64; b: i64; }
+global gl: P[..4];
+fn g(p: P) -> i64 { push(gl, P { a: 100, b: 200 }); return p.a + p.b * 10; }
+fn main() -> i64 {
+    push(gl, P { a: 1, b: 2 });
+    return g(pop(gl));
+}

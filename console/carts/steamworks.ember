@@ -80,6 +80,7 @@ const MODE_PLAY: i64 = 2;
 const MODE_WIN: i64 = 3;
 const MODE_SANDBOX: i64 = 4;
 const MODE_ALL_DONE: i64 = 5;
+const MODE_HOW: i64 = 6;
 
 // ---- goal types ----
 const GOAL_NONE: i64 = 0;
@@ -338,6 +339,7 @@ global g_acted_prev: bool = false;
 global g_sel_t: i64 = 0;                 // ticks SELECT has been held
 global g_digs: i64 = -1;                 // digs left in the chamber, -1 = no limit
 global g_dig_used: i64 = 0;
+global g_digs0: i64 = 0;                 // the chamber's own number of cuts at the start (0 = this chamber has none to count)
 global g_paused: bool = false;
 global g_pause_sel: i64 = 0;
 global g_title_sel: i64 = 0;
@@ -652,6 +654,8 @@ global g_cr: i64 = -1;
 global g_lost_w: i64 = 0;
 global g_lost_l: i64 = 0;
 global g_lost_o: i64 = 0;
+global g_boiled: i64 = 0;         // water was boiled in this chamber (a fact for the reason line, not part of the simulation)
+global g_boil_last: i64 = 0;      // the step of the last boil
 global g_lost_s: i64 = 0;         // steam units that left through a vent (a fact for the STEAM LOST sign, not part of the simulation)
 global g_kill_n: i64 = 0;
 global g_dbg: i64 = 0;
@@ -797,6 +801,8 @@ fn sim_copper_groups(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]
 // ---- 1. heat ----
 // one hot contact heats water cell c: the steam appears above the column, and the column's top water cell is used up
 fn sim_boil(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], c: i64) {
+    g_boiled = 1;
+    g_boil_last = g_step;
     let w_r_p: i64[] = r_p[..];
     let hb: i64[] = g_hb[..];
     let mut t: i64 = c;
@@ -1346,6 +1352,7 @@ fn sim_p_at(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64)
     if (m == M_GRATE) { return 0; }
     if (sim_is_liq(m)) {
         let b: i64 = W_bd[i];
+        if (b < 0) { return NONE; }          // a liquid cell no body has claimed yet (clay just placed beside flowing water): no strain this step
         return w_b_phi[b] - (m == M_LAVA ? 32 : 16) * (GH - i / GW);
     }
     return NONE;
@@ -2142,12 +2149,14 @@ fn toggle_gate_group(mat: i64) {
         }
     }
     sfx_valve(opened);
-    g_toast_kind = 1;
+    g_toast_kind = opened ? 1 : 11;   // open or shut, in words
     g_toast_t = 45;
 }
 
 // 3x3, takes dirt and clay; the chamber may allow only a number of digs (-1 = no limit)
-fn tool_dig(cx: i64, cy: i64) -> i64 {
+fn tool_dig(cx0: i64, cy0: i64) -> i64 {
+    let mut cx: i64 = cx0;
+    let mut cy: i64 = cy0;
     let W_g: u8[] = g_grid[..];
     let W_a: i64[] = g_a[..];
     let W_s: i64[] = g_s[..];
@@ -2161,6 +2170,13 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
     let g: u8[] = g_grid[..];
     let st: u8[] = g_strain[..];
     let mut n: i64 = 0;
+    if (g_digs > 0) {
+        // honest cut: the position within one cell that takes the most
+        let a: i64 = cut_aim(cx, cy);
+        if (a < 0) { return 0; }
+        cx = a % GW;
+        cy = a / GW;
+    }
     for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
@@ -2316,6 +2332,10 @@ global g_sign_cell: i64 = -1;
 global g_seen_lost: i64 = 0;
 global g_seen_steam: i64 = 0;
 global g_gz_stamp: i64 = -100;
+global g_prog_t: i64 = 0;           // steps without any progress towards a goal (the reason line also comes when a kettle keeps boiling to no end)
+global g_prog_sum: i64 = 0;
+global g_fire_seen: i64 = 0;        // there was fire in this run (oil burns)
+global g_burst_seen: i64 = 0;       // a plug burst in this run (for the reason line when everything stands still)
 global g_info_holds: i64 = 0;
 global g_info_bears: i64 = 0;
 
@@ -2328,6 +2348,13 @@ fn gauges_reset() {
     g_seen_lost = 0;
     g_seen_steam = 0;
     g_gz_stamp = -100;
+    g_burst_seen = 0;
+    g_boiled = 0;
+    g_boil_last = 0;
+    g_fire_seen = 0;
+    lab_reset();
+    g_prog_t = 0;
+    g_prog_sum = 0;
 }
 
 // one pass over the cells every 6 ticks: the first (top, left) cell of every closed space of 12 cells or more gets a gauge, and every
@@ -2398,6 +2425,7 @@ fn gauges_scan() {
 // after every step: the facts that become signs
 fn gauges_events() {
     if (g_ev_burst >= 0) {
+        g_burst_seen = 1;
         g_sign_kind = 1;
         g_sign_cell = g_ev_burst;
         g_sign_t = 80;
@@ -2411,7 +2439,14 @@ fn gauges_events() {
         g_seen_steam = g_lost_s;
         if (g_sign_t < 20) { g_sign_kind = 3; g_sign_t = 70; }
     }
+    if ((g_mask & MB_FIRE) != 0) { g_fire_seen = 1; }
     if (g_dirty != 0) { g_idle_t = 0; } else { g_idle_t += 1; }
+    // progress: the goals' counts, or a move of the player, restart the count
+    let gc: i64[] = gl_cur[..];
+    let mut sum: i64 = 0;
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) { sum += gc[k]; }
+    if (sum > g_prog_sum) { g_prog_t = 0; } else { g_prog_t += 1; }
+    g_prog_sum = sum;
 }
 
 fn gauge_color(p: i64) -> i64 {
@@ -2502,18 +2537,73 @@ fn plug_info(cx: i64, cy: i64) -> bool {
     return true;
 }
 
+// the reason why nothing moves any more, from facts the simulation keeps (at most 26 letters)
+fn stuck_reason() {
+    let rv: i64[] = r_v[..];
+    let rvent: i64[] = r_vent[..];
+    let rp: i64[] = r_p[..];
+    let gk: i64[] = gl_kind[..];
+    let gc: i64[] = gl_cur[..];
+    let gt: i64[] = gl_tgt[..];
+    if (g_burst_seen != 0) { text("PRESSURE BURST A PLUG"); return; }
+    if (g_lost_o >= 3 && g_lost_o >= g_lost_w) { text("THE OIL LEAKED AWAY"); return; }
+    if (lost_cells() >= 3) { text("THE WATER LEAKED AWAY"); return; }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_OIL && gc[k] < gt[k] && g_fire_seen != 0) { text("THE OIL BURNED UP"); return; }
+    }
+    if (g_lost_s >= 1920) { text("THE STEAM LEAKED AWAY"); return; }
+    let mut suction: bool = false;
+    let mut push: bool = false;
+    for (let mut r: i64 = 0; r < g_rn; r += 1) {
+        if (rvent[r] == 0 && rv[r] >= 12) {
+            if (rp[r] <= -32) { suction = true; }
+            if (rp[r] >= 16) { push = true; }
+        }
+    }
+    if (suction) { text("NO AIR GETS IN: FLOW STOPS"); return; }
+    let mut wheel_done: bool = false;
+    let mut other_open: bool = false;
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_STEAM) { if (gc[k] >= gt[k]) { wheel_done = true; } else { other_open = true; } }
+        else if (gc[k] < gt[k]) { other_open = true; }
+    }
+    if (wheel_done && other_open) { text("THE WHEEL TOOK THE STEAM"); return; }
+    if (push && ll_n > 0) { text("NOT ENOUGH PUSH TO LIFT IT"); return; }
+    // a kettle that boiled and does not any more, while something still heats: it ran dry
+    if (g_boiled != 0 && g_step - g_boil_last >= 60) {
+        let hot: u8[] = g_hot[..];
+        for (let mut k: i64 = 0; k < g_cgn; k += 1) { if ((hot[k] as i64) != 0) { text("THE KETTLE BOILED DRY"); return; } }
+    }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_GAUGE && gc[k] < gt[k]) { text("THE PRESSURE STAYS TOO LOW"); return; }
+    }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_WATER && gc[k] > 0 && gc[k] < gt[k]) { text("THE WATER STOPS SHORT"); return; }
+    }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_WATER && gc[k] == 0) { text("NO WATER REACHED THE BASIN"); return; }
+    }
+    text("THE GOAL IS NOT REACHED");
+}
+
 fn draw_info_bar() {
     if (g_mode != MODE_PLAY) { return; }
+    g_info_p = 0;
     let i: i64 = g_cy * GW + g_cx;
     let m: i64 = g_grid[i] as i64;
     light(-1);
     let mut shown: bool = false;
     let y: i64 = PLAY_Y + (GH - 3) * CS;
-    if (g_idle_t >= 120 && !g_won && g_moves > 0 && g_win_delay == 0) {
-        color(VOID); rect(0, y, 160, 9);
+    if ((g_idle_t >= 120 || (g_burst_seen != 0 && g_prog_t >= 120) || g_prog_t >= 600) && !g_won && g_moves > 0 && g_win_delay == 0 && g_pz < 0) {
+        // everything stands still and the goal is not met: say what the facts are (a reason, never the solution), and how to go back
+        color(VOID); rect(0, y - 9, 160, 18);
+        color(STEEL); rect(0, y - 9, 160, 1);
         color(((g_tick / 10) & 1) == 0 ? FLAME : AMBER);
-        cursor(4, y + 2);
-        text("STUCK  SELECT: BACK  HOLD: AGAIN");
+        cursor(3, y - 6);
+        stuck_reason();
+        color(FOG);
+        cursor(3, y + 3);
+        text("SELECT: BACK  HOLD: AGAIN");
         return;
     }
     if ((m == M_CLAY || m == M_BRICK) && plug_info(g_cx, g_cy)) {
@@ -2538,6 +2628,7 @@ fn draw_info_bar() {
             cursor(4, y + 2);
             if (vent) { text("OPEN TO THE OUTSIDE  P 0"); }
             else {
+                g_info_p = 1;
                 if (p < 0) { text("SUCTION -"); num(0 - p); } else { text("PRESSURE "); num(p); }
                 color(FOG);
                 text("  SPACE ");
@@ -2630,18 +2721,43 @@ fn undo_clear() {
     u_head = 0;
 }
 
-// would a dig at (cx, cy) take anything? (cheap: nine cells)
-fn tool_would_dig(cx: i64, cy: i64) -> bool {
-    if (g_digs == 0) { return false; }
+// how many dirt or clay cells the 3x3 cut centred on (cx, cy) takes
+fn cut_count(cx: i64, cy: i64) -> i64 {
     let g: u8[] = g_grid[..];
+    let mut n: i64 = 0;
     for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
             let m: i64 = g[y * GW + x] as i64;
-            if (m == M_DIRT || m == M_CLAY) { return true; }
+            if (m == M_DIRT || m == M_CLAY) { n += 1; }
         }
     }
-    return false;
+    return n;
+}
+
+// honest cut (only in a chamber with a limited number of cuts left): when the frame at (cx, cy) touches something, the cut goes to the
+// position within one cell of it that takes the most; the nearest wins a tie, then the first in scan order (up before down, left before right).
+// Returns the cell index of the chosen centre, -1 when the frame touches nothing. Same as aimCut() in the reference.
+fn cut_aim(cx: i64, cy: i64) -> i64 {
+    if (cut_count(cx, cy) == 0) { return -1; }
+    let mut best: i64 = -1;
+    let mut bn: i64 = 0;
+    let mut bd: i64 = 99;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let n: i64 = cut_count(cx + dx, cy + dy);
+            let d: i64 = dx * dx + dy * dy;
+            if (n > bn || (n == bn && d < bd)) { best = (cy + dy) * GW + cx + dx; bn = n; bd = d; }
+        }
+    }
+    return best;
+}
+
+// would a dig at (cx, cy) take anything? (cheap: nine cells)
+fn tool_would_dig(cx: i64, cy: i64) -> bool {
+    if (g_digs == 0) { return false; }
+    if (g_digs > 0) { return cut_aim(cx, cy) >= 0; }
+    return cut_count(cx, cy) > 0;
 }
 
 // would a clay lump at (cx, cy) take anything?
@@ -2821,6 +2937,7 @@ fn lv_reset_base(clay_budget: i64) {
     g_clay_max = clay_budget + 16;
     g_clay_used = 0;
     g_digs = -1;
+    g_digs0 = 0;
     g_dig_used = 0;
     g_lv_t = 0;
     g_win_delay = 0;
@@ -2845,6 +2962,7 @@ fn lv_limits(clay: i64, digs: i64) {
     g_clay = clay;
     g_clay_max = clay + 16;
     g_digs = digs;
+    g_digs0 = digs > 0 ? digs : 0;
 }
 
 fn lv_fill(x0: i64, y0: i64, w: i64, h: i64, mat: i64) {
@@ -2998,11 +3116,11 @@ fn build_lv1() {
     lv_fill(4, 1, 44, 1, M_GRATE);
     lv_air(4, 2, 14, 12);
     lv_fill(4, 6, 14, 8, M_WATER);
-    lv_fill(5, 14, 2, 3, M_DIRT);
-    lv_air(5, 17, 2, 14);
+    lv_fill(5, 14, 2, 2, M_DIRT);
+    lv_air(5, 16, 2, 15);
     lv_fill(5, 31, 2, 1, M_GRATE);
-    lv_fill(15, 14, 2, 3, M_DIRT);
-    lv_air(15, 17, 2, 8);
+    lv_fill(15, 14, 2, 2, M_DIRT);
+    lv_air(15, 16, 2, 9);
     lv_air(15, 25, 16, 2);
     lv_air(29, 27, 2, 6);
     lv_air(26, 28, 14, 10);
@@ -3017,10 +3135,10 @@ fn build_lv2() {
     lv_limits(0, 2);
     lv_air(12, 17, 26, 6);
     lv_fill(12, 18, 26, 5, M_WATER);
-    lv_fill(17, 14, 2, 3, M_DIRT);
-    lv_air(11, 9, 12, 5);
-    lv_fill(32, 14, 2, 3, M_DIRT);
-    lv_air(32, 12, 10, 2);
+    lv_fill(17, 15, 2, 2, M_DIRT);
+    lv_air(11, 9, 12, 6);
+    lv_fill(32, 15, 2, 2, M_DIRT);
+    lv_air(32, 12, 10, 3);
     lv_air(40, 3, 2, 9);
     lv_fill(40, 2, 2, 1, M_GRATE);
     lv_fill(24, 23, 2, 2, M_DIRT);
@@ -3808,6 +3926,991 @@ fn level_is_breather(lv: i64) -> bool {
     return lv == 0 || lv == 1 || lv == 17;
 }
 // --- end import: levels_tab.ember ---
+// --- begin import: primer_gen.ember ---
+// primer_gen.ember - GENERATED by tools/steamworks_levels_gen.cjs from console/tests/steamworks_ref/primer.js (do not edit)
+// the practice pieces: short rooms on the real simulation, each right before the first room that needs its rule
+
+const NUM_PRIMER: i64 = 19;
+
+// ---- piece 1: CUT (before room 1) ----
+fn build_pz1() {
+    lv_reset_base(0);
+    lv_limits(0, 3);
+    lv_hold(20);
+    lv_fill(18, 5, 16, 1, M_GRATE);
+    lv_air(18, 6, 16, 9);
+    lv_fill(18, 10, 16, 5, M_WATER);
+    lv_fill(24, 15, 2, 3, M_DIRT);
+    lv_air(24, 18, 2, 6);
+    lv_air(14, 24, 22, 8);
+    lv_goal(GOAL_WATER, 14, 24, 22, 8, 30, 0);
+    lv_done();
+    g_cx = 12;
+    g_cy = 24;
+}
+
+// ---- piece 2: AIR (before room 2) ----
+fn build_pz2() {
+    lv_reset_base(0);
+    lv_limits(0, 3);
+    lv_hold(20);
+    lv_air(14, 6, 20, 2);
+    lv_fill(14, 8, 20, 5, M_WATER);
+    lv_air(8, 6, 6, 2);
+    lv_air(22, 13, 2, 2);
+    lv_air(12, 15, 24, 10);
+    lv_fill(36, 19, 1, 2, M_GRATE);
+    lv_fill(22, 3, 2, 3, M_DIRT);
+    lv_air(22, 2, 2, 1);
+    lv_fill(22, 1, 2, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 12, 15, 24, 10, 70, 0);
+    lv_done();
+    g_cx = 12;
+    g_cy = 28;
+}
+
+// ---- piece 3: VALVE (before room 3) ----
+fn build_pz3() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_fill(18, 5, 16, 1, M_GRATE);
+    lv_air(18, 6, 16, 9);
+    lv_fill(18, 10, 16, 5, M_WATER);
+    lv_gate(24, 15, 2, 2, M_GATE_A, 0);
+    lv_air(24, 17, 2, 7);
+    lv_air(14, 24, 22, 8);
+    lv_goal(GOAL_WATER, 14, 24, 22, 8, 30, 0);
+    lv_done();
+    g_cx = 12;
+    g_cy = 24;
+}
+
+// ---- piece 4: CLAY (before room 3) ----
+fn build_pz4() {
+    lv_reset_base(8);
+    lv_limits(8, 0);
+    lv_hold(20);
+    lv_fill(8, 7, 14, 1, M_GRATE);
+    lv_air(8, 8, 14, 10);
+    lv_fill(8, 10, 14, 8, M_WATER);
+    lv_gate(14, 18, 2, 2, M_GATE_A, 0);
+    lv_air(14, 20, 2, 2);
+    lv_air(14, 22, 26, 2);
+    lv_air(24, 24, 2, 4);
+    lv_fill(24, 28, 2, 1, M_GRATE);
+    lv_air(38, 10, 2, 12);
+    lv_fill(38, 9, 2, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 38, 10, 2, 14, 14, 0);
+    lv_done();
+    g_cx = 30;
+    g_cy = 18;
+}
+
+// ---- piece 5: PUSH (before room 4) ----
+fn build_pz5() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_fill(36, 3, 14, 1, M_GRATE);
+    lv_air(36, 4, 14, 9);
+    lv_fill(36, 8, 14, 5, M_WATER);
+    lv_gate(42, 13, 2, 2, M_GATE_A, 0);
+    lv_air(42, 15, 2, 6);
+    lv_air(34, 21, 14, 5);
+    lv_air(23, 23, 11, 2);
+    lv_air(23, 11, 2, 12);
+    lv_air(20, 11, 3, 2);
+    lv_air(12, 11, 9, 9);
+    lv_fill(12, 13, 9, 7, M_WATER);
+    lv_fill(10, 18, 2, 2, M_WATER);
+    lv_air(8, 8, 2, 12);
+    lv_fill(8, 12, 2, 8, M_WATER);
+    lv_air(2, 8, 6, 6);
+    lv_fill(2, 7, 6, 1, M_GRATE);
+    lv_fill(7, 10, 1, 4, M_STONE);
+    lv_goal(GOAL_WATER, 2, 10, 5, 4, 12, 0);
+    lv_done();
+    g_cx = 20;
+    g_cy = 20;
+}
+
+// ---- piece 6: STEAM (before room 5) ----
+fn build_pz6() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_air(26, 20, 14, 10);
+    lv_fill(26, 23, 14, 7, M_WATER);
+    lv_fill(26, 30, 2, 2, M_WATER);
+    lv_fill(20, 30, 6, 2, M_WATER);
+    lv_air(18, 11, 2, 21);
+    lv_fill(18, 23, 2, 9, M_WATER);
+    lv_fill(41, 7, 4, 1, M_GRATE);
+    lv_air(41, 8, 4, 22);
+    lv_fill(41, 9, 4, 5, M_LAVA);
+    lv_gate(41, 14, 4, 2, M_GATE_B, 0);
+    lv_fill(40, 24, 1, 6, M_COPPER);
+    lv_fill(27, 30, 14, 1, M_COPPER);
+    lv_air(6, 11, 12, 2);
+    lv_air(6, 13, 8, 5);
+    lv_fill(6, 10, 8, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 6, 13, 8, 5, 16, 0);
+    lv_done();
+    g_cx = 22;
+    g_cy = 18;
+}
+
+// ---- piece 7: BURST (before room 6) ----
+fn build_pz7() {
+    lv_reset_base(8);
+    lv_limits(8, 0);
+    lv_hold(10);
+    lv_air(14, 22, 12, 8);
+    lv_fill(14, 24, 12, 6, M_WATER);
+    lv_fill(24, 30, 2, 2, M_WATER);
+    lv_fill(26, 30, 6, 2, M_WATER);
+    lv_air(32, 10, 2, 22);
+    lv_fill(32, 24, 2, 8, M_WATER);
+    lv_fill(9, 9, 4, 1, M_GRATE);
+    lv_air(9, 10, 4, 20);
+    lv_fill(9, 11, 4, 5, M_LAVA);
+    lv_gate(9, 16, 4, 2, M_GATE_B, 0);
+    lv_fill(13, 25, 1, 5, M_COPPER);
+    lv_fill(13, 30, 8, 1, M_COPPER);
+    lv_air(19, 16, 2, 6);
+    lv_fill(19, 15, 2, 1, M_GRATE);
+    lv_goal(GOAL_GAUGE, 16, 23, 1, 1, 10, 12);
+    lv_done();
+    g_cx = 24;
+    g_cy = 12;
+}
+
+// ---- piece 8: DRY KETTLE (before room 7) ----
+fn build_pz8() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_air(16, 24, 10, 5);
+    lv_fill(16, 26, 10, 3, M_WATER);
+    lv_fill(24, 29, 2, 2, M_WATER);
+    lv_fill(26, 29, 8, 2, M_WATER);
+    lv_air(34, 10, 2, 21);
+    lv_fill(34, 26, 2, 5, M_WATER);
+    lv_fill(11, 8, 4, 1, M_GRATE);
+    lv_air(11, 9, 4, 20);
+    lv_fill(11, 10, 4, 5, M_LAVA);
+    lv_gate(11, 15, 4, 2, M_GATE_B, 0);
+    lv_fill(15, 25, 1, 4, M_COPPER);
+    lv_fill(15, 29, 8, 1, M_COPPER);
+    lv_fill(18, 14, 8, 1, M_GRATE);
+    lv_fill(18, 15, 8, 6, M_WATER);
+    lv_air(20, 21, 2, 3);
+    lv_gate(20, 21, 2, 2, M_GATE_A, 0);
+    lv_air(36, 10, 10, 2);
+    lv_air(38, 12, 8, 4);
+    lv_fill(38, 9, 8, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 38, 12, 8, 4, 12, 0);
+    lv_done();
+    g_cx = 30;
+    g_cy = 24;
+}
+
+// ---- piece 9: WHEEL (before room 8) ----
+fn build_pz9() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_air(26, 22, 12, 8);
+    lv_fill(26, 24, 12, 6, M_WATER);
+    lv_fill(26, 30, 2, 2, M_WATER);
+    lv_fill(20, 30, 6, 2, M_WATER);
+    lv_air(18, 17, 2, 15);
+    lv_fill(18, 24, 2, 8, M_WATER);
+    lv_fill(39, 9, 4, 1, M_GRATE);
+    lv_air(39, 10, 4, 20);
+    lv_fill(39, 11, 4, 5, M_LAVA);
+    lv_gate(39, 16, 4, 2, M_GATE_B, 0);
+    lv_fill(38, 25, 1, 5, M_COPPER);
+    lv_fill(31, 30, 8, 1, M_COPPER);
+    lv_fill(18, 16, 2, 1, M_GRATE);
+    lv_air(30, 17, 2, 5);
+    lv_air(26, 12, 10, 5);
+    lv_goal(GOAL_STEAM, 27, 10, 8, 2, 20, 8);
+    lv_goal(GOAL_WATER, 18, 19, 2, 3, 6, 0);
+    lv_done();
+    g_cx = 30;
+    g_cy = 20;
+}
+
+// ---- piece 10: CUT CLAY (before room 8) ----
+fn build_pz10() {
+    lv_reset_base(0);
+    lv_limits(0, -1);
+    lv_hold(20);
+    lv_fill(18, 5, 16, 1, M_GRATE);
+    lv_air(18, 6, 16, 9);
+    lv_fill(18, 10, 16, 5, M_WATER);
+    lv_fill(26, 15, 2, 4, M_CLAY);
+    lv_air(26, 19, 2, 5);
+    lv_air(16, 24, 22, 8);
+    lv_goal(GOAL_WATER, 16, 24, 22, 8, 30, 0);
+    lv_done();
+    g_cx = 14;
+    g_cy = 24;
+}
+
+// ---- piece 11: OIL (before room 9) ----
+fn build_pz11() {
+    lv_reset_base(0);
+    lv_limits(0, 2);
+    lv_hold(20);
+    lv_fill(6, 3, 16, 1, M_GRATE);
+    lv_air(6, 4, 16, 20);
+    lv_fill(6, 14, 16, 10, M_WATER);
+    lv_fill(6, 9, 16, 5, M_OIL);
+    lv_fill(22, 10, 2, 2, M_DIRT);
+    lv_air(24, 10, 6, 2);
+    lv_air(30, 8, 12, 8);
+    lv_fill(22, 20, 2, 2, M_DIRT);
+    lv_air(24, 20, 8, 2);
+    lv_fill(32, 20, 1, 2, M_GRATE);
+    lv_goal(GOAL_OIL, 30, 8, 12, 8, 24, 0);
+    lv_done();
+    g_cx = 26;
+    g_cy = 18;
+}
+
+// --- end import: primer_gen.ember ---
+// --- begin import: primer_gen2.ember ---
+// primer_gen2.ember - GENERATED by tools/steamworks_levels_gen.cjs (do not edit): the later practice pieces and the tables
+
+// ---- piece 12: HOLD (before room 9) ----
+fn build_pz12() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_air(12, 20, 14, 10);
+    lv_fill(12, 24, 14, 6, M_WATER);
+    lv_fill(7, 7, 4, 1, M_GRATE);
+    lv_air(7, 8, 4, 22);
+    lv_fill(7, 9, 4, 5, M_LAVA);
+    lv_gate(7, 14, 4, 2, M_GATE_B, 0);
+    lv_fill(11, 24, 1, 6, M_COPPER);
+    lv_fill(11, 30, 14, 1, M_COPPER);
+    lv_air(18, 12, 2, 8);
+    lv_gate(18, 12, 2, 2, M_GATE_A, 1);
+    lv_fill(18, 11, 2, 1, M_GRATE);
+    lv_goal(GOAL_GAUGE, 14, 21, 1, 1, 30, 12);
+    lv_done();
+    g_cx = 30;
+    g_cy = 18;
+}
+
+// ---- piece 13: STONE (before room 10) ----
+fn build_pz13() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_fill(12, 2, 24, 1, M_GRATE);
+    lv_air(12, 3, 24, 9);
+    lv_fill(12, 4, 24, 8, M_WATER);
+    lv_gate(19, 12, 2, 2, M_GATE_A, 0);
+    lv_air(19, 14, 2, 6);
+    lv_air(21, 20, 8, 2);
+    lv_air(29, 20, 20, 8);
+    lv_air(19, 20, 2, 8);
+    lv_fill(19, 28, 2, 1, M_GRATE);
+    lv_fill(2, 18, 15, 1, M_GRATE);
+    lv_air(2, 19, 15, 9);
+    lv_fill(2, 19, 15, 9, M_LAVA);
+    lv_gate(17, 21, 2, 2, M_GATE_A, 0);
+    lv_goal(GOAL_WATER, 29, 20, 20, 8, 50, 0);
+    lv_done();
+    g_cx = 30;
+    g_cy = 30;
+}
+
+// ---- piece 14: LAVA (before room 11) ----
+fn build_pz14() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_steam(20, 8, 12, 6, 320);
+    lv_gate(20, 14, 2, 2, M_GATE_A, 0);
+    lv_gate(30, 14, 2, 2, M_GATE_B, 0);
+    lv_fill(8, 12, 2, 14, M_STONE);
+    lv_air(10, 16, 14, 10);
+    lv_fill(10, 20, 14, 6, M_WATER);
+    lv_air(8, 24, 2, 2);
+    lv_air(6, 10, 2, 16);
+    lv_fill(6, 20, 2, 6, M_WATER);
+    lv_fill(8, 24, 2, 2, M_WATER);
+    lv_air(6, 6, 10, 4);
+    lv_fill(6, 5, 10, 1, M_GRATE);
+    lv_fill(42, 12, 2, 14, M_STONE);
+    lv_air(28, 16, 14, 10);
+    lv_fill(28, 20, 14, 6, M_LAVA);
+    lv_air(42, 24, 2, 2);
+    lv_air(44, 10, 2, 16);
+    lv_fill(44, 20, 2, 6, M_LAVA);
+    lv_fill(42, 24, 2, 2, M_LAVA);
+    lv_air(36, 6, 10, 4);
+    lv_fill(36, 5, 10, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 6, 10, 2, 3, 6, 0);
+    lv_goal(GOAL_LAVA, 44, 16, 2, 3, 6, 0);
+    lv_done();
+    g_cx = 26;
+    g_cy = 28;
+}
+
+// ---- piece 15: COLD (before room 12) ----
+fn build_pz15() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_steam(18, 14, 12, 8, 64);
+    lv_fill(17, 16, 1, 4, M_COPPER);
+    lv_air(13, 16, 4, 4);
+    lv_air(13, 8, 4, 6);
+    lv_fill(13, 10, 4, 4, M_WATER);
+    lv_fill(13, 7, 4, 1, M_GRATE);
+    lv_gate(13, 14, 2, 2, M_GATE_A, 0);
+    lv_goal(GOAL_WATER, 18, 14, 12, 8, 6, 0);
+    lv_done();
+    g_cx = 30;
+    g_cy = 20;
+}
+
+// ---- piece 16: OIL FIRE (before room 12) ----
+fn build_pz16() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_air(24, 20, 14, 8);
+    lv_fill(24, 22, 14, 6, M_WATER);
+    lv_fill(18, 26, 6, 2, M_WATER);
+    lv_air(16, 10, 2, 18);
+    lv_fill(16, 22, 2, 6, M_WATER);
+    lv_fill(25, 28, 13, 1, M_COPPER);
+    lv_air(25, 29, 17, 1);
+    lv_fill(25, 29, 17, 1, M_OIL);
+    lv_fill(38, 2, 6, 1, M_GRATE);
+    lv_air(38, 3, 6, 5);
+    lv_fill(38, 6, 6, 2, M_LAVA);
+    lv_gate(40, 8, 2, 2, M_GATE_B, 0);
+    lv_air(40, 10, 2, 19);
+    lv_air(6, 10, 10, 2);
+    lv_air(6, 12, 8, 4);
+    lv_fill(6, 9, 8, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 6, 12, 8, 4, 12, 0);
+    lv_done();
+    g_cx = 26;
+    g_cy = 32;
+}
+
+// ---- piece 17: STILL (before room 13) ----
+fn build_pz17() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_air(26, 20, 14, 10);
+    lv_fill(26, 24, 14, 6, M_WATER);
+    lv_fill(41, 7, 4, 1, M_GRATE);
+    lv_air(41, 8, 4, 22);
+    lv_fill(41, 9, 4, 5, M_LAVA);
+    lv_gate(41, 14, 4, 2, M_GATE_B, 0);
+    lv_fill(40, 24, 1, 6, M_COPPER);
+    lv_fill(27, 30, 14, 1, M_COPPER);
+    lv_air(2, 20, 24, 2);
+    lv_air(14, 22, 8, 8);
+    lv_fill(14, 30, 8, 1, M_GRATE);
+    lv_air(2, 20, 10, 10);
+    lv_fill(2, 19, 10, 1, M_COPPER);
+    lv_fill(2, 11, 10, 1, M_GRATE);
+    lv_air(2, 12, 10, 2);
+    lv_fill(2, 14, 10, 5, M_WATER);
+    lv_goal(GOAL_WATER, 2, 20, 10, 10, 12, 0);
+    lv_done();
+    g_cx = 26;
+    g_cy = 32;
+}
+
+// ---- piece 18: SUCTION (before room 14) ----
+fn build_pz18() {
+    lv_reset_base(0);
+    lv_limits(0, 0);
+    lv_hold(20);
+    lv_steam(18, 14, 12, 8, 64);
+    lv_fill(17, 16, 1, 4, M_COPPER);
+    lv_air(13, 16, 4, 4);
+    lv_air(13, 8, 4, 6);
+    lv_fill(13, 10, 4, 4, M_WATER);
+    lv_fill(13, 7, 4, 1, M_GRATE);
+    lv_gate(13, 14, 2, 2, M_GATE_A, 0);
+    lv_air(18, 26, 12, 2);
+    lv_fill(18, 28, 12, 4, M_WATER);
+    lv_fill(17, 26, 1, 2, M_GRATE);
+    lv_fill(30, 26, 1, 2, M_GRATE);
+    lv_air(23, 22, 2, 6);
+    lv_fill(22, 26, 1, 2, M_STONE);
+    lv_fill(25, 26, 1, 2, M_STONE);
+    lv_goal(GOAL_WATER, 18, 14, 12, 8, 8, 0);
+    lv_done();
+    g_cx = 30;
+    g_cy = 20;
+}
+
+// ---- piece 19: FUSE (before room 18) ----
+fn build_pz19() {
+    lv_reset_base(4);
+    lv_limits(4, 0);
+    lv_hold(20);
+    lv_fill(47, 16, 3, 1, M_GRATE);
+    lv_air(47, 17, 3, 11);
+    lv_fill(49, 18, 1, 1, M_LAVA);
+    lv_gate(47, 19, 3, 2, M_GATE_B, 0);
+    lv_fill(46, 27, 4, 1, M_OIL);
+    lv_fill(16, 26, 31, 1, M_OIL);
+    lv_air(32, 17, 12, 8);
+    lv_fill(32, 25, 12, 1, M_COPPER);
+    lv_fill(32, 22, 12, 3, M_WATER);
+    lv_fill(6, 18, 10, 1, M_GRATE);
+    lv_air(6, 19, 10, 8);
+    lv_fill(6, 22, 10, 5, M_OIL);
+    lv_goal(GOAL_GAUGE, 37, 18, 1, 1, 20, 8);
+    lv_goal(GOAL_OIL, 6, 19, 10, 8, 45, 0);
+    lv_done();
+    g_cx = 26;
+    g_cy = 22;
+}
+
+fn pz_build(k: i64) {
+    if (k == 0) { build_pz1(); }
+    else if (k == 1) { build_pz2(); }
+    else if (k == 2) { build_pz3(); }
+    else if (k == 3) { build_pz4(); }
+    else if (k == 4) { build_pz5(); }
+    else if (k == 5) { build_pz6(); }
+    else if (k == 6) { build_pz7(); }
+    else if (k == 7) { build_pz8(); }
+    else if (k == 8) { build_pz9(); }
+    else if (k == 9) { build_pz10(); }
+    else if (k == 10) { build_pz11(); }
+    else if (k == 11) { build_pz12(); }
+    else if (k == 12) { build_pz13(); }
+    else if (k == 13) { build_pz14(); }
+    else if (k == 14) { build_pz15(); }
+    else if (k == 15) { build_pz16(); }
+    else if (k == 16) { build_pz17(); }
+    else if (k == 17) { build_pz18(); }
+    else if (k == 18) { build_pz19(); }
+}
+
+// the room (1-based) a piece comes right before
+fn pz_before(k: i64) -> i64 {
+    if (k == 0) { return 1; }
+    else if (k == 1) { return 2; }
+    else if (k == 2) { return 3; }
+    else if (k == 3) { return 3; }
+    else if (k == 4) { return 4; }
+    else if (k == 5) { return 5; }
+    else if (k == 6) { return 6; }
+    else if (k == 7) { return 7; }
+    else if (k == 8) { return 8; }
+    else if (k == 9) { return 8; }
+    else if (k == 10) { return 9; }
+    else if (k == 11) { return 9; }
+    else if (k == 12) { return 10; }
+    else if (k == 13) { return 11; }
+    else if (k == 14) { return 12; }
+    else if (k == 15) { return 12; }
+    else if (k == 16) { return 13; }
+    else if (k == 17) { return 14; }
+    else if (k == 18) { return 18; }
+    return 0;
+}
+
+// the buttons to draw: 1 = D-PAD, 2 = A, 4 = B
+fn pz_btns(k: i64) -> i64 {
+    if (k == 0) { return 3; }
+    else if (k == 1) { return 3; }
+    else if (k == 2) { return 2; }
+    else if (k == 3) { return 4; }
+    else if (k == 4) { return 2; }
+    else if (k == 5) { return 2; }
+    else if (k == 6) { return 4; }
+    else if (k == 7) { return 2; }
+    else if (k == 8) { return 2; }
+    else if (k == 9) { return 3; }
+    else if (k == 10) { return 3; }
+    else if (k == 11) { return 2; }
+    else if (k == 12) { return 2; }
+    else if (k == 13) { return 2; }
+    else if (k == 14) { return 2; }
+    else if (k == 15) { return 2; }
+    else if (k == 16) { return 2; }
+    else if (k == 17) { return 2; }
+    else if (k == 18) { return 7; }
+    return 0;
+}
+
+fn pz_name(k: i64) {
+    if (k == 0) { text("CUT"); }
+    else if (k == 1) { text("AIR"); }
+    else if (k == 2) { text("VALVE"); }
+    else if (k == 3) { text("CLAY"); }
+    else if (k == 4) { text("PUSH"); }
+    else if (k == 5) { text("STEAM"); }
+    else if (k == 6) { text("BURST"); }
+    else if (k == 7) { text("DRY KETTLE"); }
+    else if (k == 8) { text("WHEEL"); }
+    else if (k == 9) { text("CUT CLAY"); }
+    else if (k == 10) { text("OIL"); }
+    else if (k == 11) { text("HOLD"); }
+    else if (k == 12) { text("STONE"); }
+    else if (k == 13) { text("LAVA"); }
+    else if (k == 14) { text("COLD"); }
+    else if (k == 15) { text("OIL FIRE"); }
+    else if (k == 16) { text("STILL"); }
+    else if (k == 17) { text("SUCTION"); }
+    else if (k == 18) { text("FUSE"); }
+}
+
+fn pz_line(k: i64) {
+    if (k == 0) { text("CUT THE PLUG WITH A"); }
+    else if (k == 1) { text("NO AIR IN, NO WATER OUT"); }
+    else if (k == 2) { text("PRESS A ON THE VALVE"); }
+    else if (k == 3) { text("PLUG THE HOLE WITH B"); }
+    else if (k == 4) { text("THE NUMBER IS THE LIFT"); }
+    else if (k == 5) { text("FIRE MAKES STEAM"); }
+    else if (k == 6) { text("THICKER CLAY HOLDS MORE"); }
+    else if (k == 7) { text("FILL IT BEFORE YOU HEAT"); }
+    else if (k == 8) { text("STEAM TURNS THE WHEEL"); }
+    else if (k == 9) { text("CUT THE CLAY PLUG"); }
+    else if (k == 10) { text("CUT AT THE OIL"); }
+    else if (k == 11) { text("KEEP THE GAUGE UP"); }
+    else if (k == 12) { text("STOP THE LEAK"); }
+    else if (k == 13) { text("ONE BOTTLE, TWO LIFTS"); }
+    else if (k == 14) { text("COLD COPPER EATS STEAM"); }
+    else if (k == 15) { text("LIGHT THE OIL"); }
+    else if (k == 16) { text("STEAM TO THE BASIN"); }
+    else if (k == 17) { text("COOL THE VESSEL"); }
+    else if (k == 18) { text("SAVE THE OIL"); }
+}
+
+fn pz_rule_line(k: i64, row: i64, y: i64) {
+    if (k == 0) { if (row == 0) { center_text("CUTTING DIRT", y, GLOW, VOID); } else { center_text("LETS WATER RUN", y, GLOW, VOID); } }
+    else if (k == 1) { if (row == 0) { center_text("NO AIR GETS IN: FLOW STOPS", y, GLOW, VOID); } else { center_text("", y, GLOW, VOID); } }
+    else if (k == 2) { if (row == 0) { center_text("A VALVE OPENS AND SHUTS", y, GLOW, VOID); } else { center_text("", y, GLOW, VOID); } }
+    else if (k == 3) { if (row == 0) { center_text("CLAY PLUGS A", y, GLOW, VOID); } else { center_text("LEAK: SEAL FIRST", y, GLOW, VOID); } }
+    else if (k == 4) { if (row == 0) { center_text("PRESSURE N LIFTS", y, GLOW, VOID); } else { center_text("WATER N CELLS", y, GLOW, VOID); } }
+    else if (k == 5) { if (row == 0) { center_text("FIRE MAKES STEAM,", y, GLOW, VOID); } else { center_text("STEAM PUSHES", y, GLOW, VOID); } }
+    else if (k == 6) { if (row == 0) { center_text("THICK CLAY HOLDS", y, GLOW, VOID); } else { center_text("MORE PRESSURE", y, GLOW, VOID); } }
+    else if (k == 7) { if (row == 0) { center_text("NO WATER LEFT, NO STEAM", y, GLOW, VOID); } else { center_text("", y, GLOW, VOID); } }
+    else if (k == 8) { if (row == 0) { center_text("THE WHEEL TAKES", y, GLOW, VOID); } else { center_text("STEAM ABOVE 8", y, GLOW, VOID); } }
+    else if (k == 9) { if (row == 0) { center_text("A CUTS CLAY AS", y, GLOW, VOID); } else { center_text("WELL AS DIRT", y, GLOW, VOID); } }
+    else if (k == 10) { if (row == 0) { center_text("OIL FLOATS: THE", y, GLOW, VOID); } else { center_text("MOUTH TAKES IT", y, GLOW, VOID); } }
+    else if (k == 11) { if (row == 0) { center_text("HOLD IT UNTIL", y, GLOW, VOID); } else { center_text("THE RING FILLS", y, GLOW, VOID); } }
+    else if (k == 12) { if (row == 0) { center_text("LAVA ON WATER", y, GLOW, VOID); } else { center_text("TURNS TO STONE", y, GLOW, VOID); } }
+    else if (k == 13) { if (row == 0) { center_text("LAVA RISES ONLY", y, GLOW, VOID); } else { center_text("HALF AS HIGH", y, GLOW, VOID); } }
+    else if (k == 14) { if (row == 0) { center_text("COLD COPPER EATS STEAM", y, GLOW, VOID); } else { center_text("", y, GLOW, VOID); } }
+    else if (k == 15) { if (row == 0) { center_text("LAVA LIGHTS", y, GLOW, VOID); } else { center_text("OIL, FIRE BOILS", y, GLOW, VOID); } }
+    else if (k == 16) { if (row == 0) { center_text("STEAM CROSSES", y, GLOW, VOID); } else { center_text("WHERE WATER CANNOT", y, GLOW, VOID); } }
+    else if (k == 17) { if (row == 0) { center_text("COOLING STEAM", y, GLOW, VOID); } else { center_text("SUCKS WATER UP", y, GLOW, VOID); } }
+    else if (k == 18) { if (row == 0) { center_text("FIRE RUNS ON OIL,", y, GLOW, VOID); } else { center_text("CLAY STOPS IT", y, GLOW, VOID); } }
+}
+
+// the save bit of a piece (slot 47): the first nine pieces keep the bits of the first build
+fn pz_bit(k: i64) -> i64 {
+    if (k == 0) { return 0; }
+    else if (k == 1) { return 1; }
+    else if (k == 2) { return 2; }
+    else if (k == 3) { return 3; }
+    else if (k == 4) { return 4; }
+    else if (k == 5) { return 5; }
+    else if (k == 6) { return 6; }
+    else if (k == 7) { return 9; }
+    else if (k == 8) { return 7; }
+    else if (k == 9) { return 10; }
+    else if (k == 10) { return 11; }
+    else if (k == 11) { return 12; }
+    else if (k == 12) { return 13; }
+    else if (k == 13) { return 14; }
+    else if (k == 14) { return 8; }
+    else if (k == 15) { return 15; }
+    else if (k == 16) { return 16; }
+    else if (k == 17) { return 17; }
+    else if (k == 18) { return 18; }
+    return 0;
+}
+// --- end import: primer_gen2.ember ---
+// --- begin import: primer.ember ---
+// ============================================================================
+// primer.ember - the practice pieces (HOW IT WORKS): short rooms on the real simulation, one thing to do, one line, the buttons.
+// A piece comes right before the first room that needs its rule, once; it cannot be lost (it starts again by itself when it stands
+// still without a win), it can be skipped (START, then SKIP THIS PIECE or SKIP ALL), and HOW IT WORKS on the title plays any again.
+// The pieces themselves are generated (primer_gen.ember); their save bits live in slot 47 (bit pz_bit(k) = piece k seen, bits 20..29 = the labels seen, bit 30 = all skipped).
+// ============================================================================
+
+const PZ_ALL: i64 = 1073741824;
+global g_pz: i64 = -1;             // the piece being played, -1 = a chamber
+global g_pz_room: i64 = 0;         // the chamber that follows the piece (0-based)
+global g_pz_menu: i64 = 0;         // 1 = started from HOW IT WORKS (comes back there)
+global g_pz_seen: i64 = 0;
+global g_pz_sel: i64 = 0;          // cursor of the HOW IT WORKS list
+global g_pz_act_t: i64 = 0;        // ticks since the last action of the player
+global g_pz_end: i64 = 0;          // ticks since the piece was won: a second of quiet, then its rule stays until A (0 = not won)
+
+fn pz_load_progress() {
+    let v: i64 = load(47);
+    g_pz_seen = v < 0 ? 0 : v;
+}
+
+fn pz_save() {
+    save(47, g_pz_seen);
+}
+
+fn pz_is_seen(k: i64) -> bool {
+    return (g_pz_seen & PZ_ALL) != 0 || (g_pz_seen & (1 << pz_bit(k))) != 0;
+}
+
+// the first piece to show before chamber lv (0-based): one that has not been seen, and only for a chamber not yet solved
+fn pz_pending(lv: i64) -> i64 {
+    let st: i64[] = g_stars[..];
+    if (lv < 0 || lv >= NUM_LEVELS || st[lv] > 0) { return -1; }
+    for (let mut k: i64 = 0; k < NUM_PRIMER; k += 1) {
+        if (pz_before(k) == lv + 1 && !pz_is_seen(k)) { return k; }
+    }
+    return -1;
+}
+
+fn pz_load(k: i64) {
+    g_pz = k;
+    pz_build(k);
+    g_lv = iclamp(g_pz_room, 0, NUM_LEVELS - 1);
+    g_toast_kind = 0;
+    g_toast_t = 0;
+    g_pz_act_t = 0;
+    g_pz_end = 0;
+}
+
+fn start_piece(k: i64, room: i64, menu: i64) {
+    lb_ui_run_begin();
+    g_pz_room = room;
+    g_pz_menu = menu;
+    pz_load(k);
+    g_mode = MODE_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    disarm_inputs();
+    sync_music();
+    sfx_confirm();
+    render_world(true, true);
+}
+
+// the piece is over (done or skipped): back to the menu it came from, or on to the next piece or the chamber
+fn pz_leave() {
+    let room: i64 = g_pz_room;
+    let menu: i64 = g_pz_menu;
+    g_pz = -1;
+    g_paused = false;
+    if (menu != 0) {
+        g_mode = MODE_HOW;
+        g_mode_t = 0;
+        sync_music();
+        return;
+    }
+    start_puzzle(room);
+}
+
+// the piece is solved: the sim runs on in quiet for a second, then its rule shows in a box and stays until A
+fn pz_win() {
+    g_pz_end = 1;
+}
+
+fn tick_pz_end() {
+    g_pz_end += 1;
+    sim_tick();
+    render_world(false, true);
+    if (g_pz_end >= 60) {
+        draw_panel(4, 112, 152, 31, AMBER, GLOW);
+        pz_rule_line(g_pz, 0, 117);
+        pz_rule_line(g_pz, 1, 126);
+        if (g_pz_end >= 80) { center_text("A: GO ON", 135, ((g_tick / 12) & 1) == 0 ? SPARK : AMBER, -1); }
+    }
+    if ((g_pz_end >= 80 && btnp(BTN_A)) || g_pz_end >= 480) { pz_done(); }
+}
+
+fn pz_done() {
+    g_pz_seen = g_pz_seen | (1 << pz_bit(g_pz));
+    pz_save();
+    sfx_win();
+    pz_leave();
+}
+
+fn pz_skip_one() {
+    g_pz_seen = g_pz_seen | (1 << pz_bit(g_pz));
+    pz_save();
+    pz_leave();
+}
+
+fn pz_skip_all() {
+    g_pz_seen = g_pz_seen | PZ_ALL;
+    pz_save();
+    pz_leave();
+}
+
+// a piece that stands still without a win starts again by itself
+fn pz_watch() {
+    if (g_pz < 0 || g_mode != MODE_PLAY || g_win_delay != 0 || g_won) { return; }
+    if (g_acted) { g_pz_act_t = 0; return; }
+    g_pz_act_t += 1;
+    if (g_moves > 0 && g_pz_act_t >= 120 && (g_idle_t >= 180 || g_pz_act_t >= 1200)) {
+        pz_load(g_pz);
+        sfx_reset();
+        g_toast_kind = 10;
+        g_toast_t = 60;
+        render_world(true, true);
+    }
+}
+
+// ---- buttons as pictures ----
+fn draw_btn_pic(x: i64, y: i64, kind: i64) {
+    let pulse: bool = ((g_tick / 14) & 1) == 0;
+    if (kind == 1) {
+        color(pulse ? MIST : FOG);
+        rect(x + 3, y, 5, 11);
+        rect(x, y + 3, 11, 5);
+        color(STEEL);
+        rect(x + 4, y + 4, 3, 3);
+    } else {
+        color(kind == 2 ? (pulse ? GLOW : AMBER) : (pulse ? SPARK : TIDE));
+        circ(x + 5, y + 5, 5);
+        color(VOID);
+        cursor(x + 3, y + 3);
+        if (kind == 2) { text("A"); } else { text("B"); }
+    }
+}
+
+// the head line of a piece: the buttons, the one line, and the way out
+fn draw_pz_head() {
+    let b: i64 = pz_btns(g_pz);
+    let mut x: i64 = 3;
+    if ((b & 1) != 0) { draw_btn_pic(x, 3, 1); x += 14; }
+    if ((b & 2) != 0) { draw_btn_pic(x, 3, 2); x += 14; }
+    if ((b & 4) != 0) { draw_btn_pic(x, 3, 4); x += 14; }
+    color(GLOW);
+    cursor(x + 3, 2);
+    pz_line(g_pz);
+    color(FOG);
+    cursor(x + 3, 9);
+    text("START: SKIP  ");
+    num(g_pz + 1);
+    text("/");
+    num(NUM_PRIMER);
+}
+
+// ---- HOW IT WORKS: the list of pieces ----
+fn tick_how() {
+    if (btnp(UP)) { g_pz_sel = (g_pz_sel + NUM_PRIMER - 1) % NUM_PRIMER; sfx_cursor(); }
+    else if (btnp(DOWN)) { g_pz_sel = (g_pz_sel + 1) % NUM_PRIMER; sfx_cursor(); }
+    else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
+    else if (btnp(BTN_A) || btnp(START)) { start_piece(g_pz_sel, -1, 1); return; }
+
+    maintain_title_diorama();
+    sim_tick();
+    render_world(false, false);
+
+    draw_panel(10, 6, 140, 132, STEEL, AMBER);
+    center_text("HOW IT WORKS", 12, GLOW, VOID);
+    // ten names at a time: the list scrolls with the cursor
+    let rows: i64 = NUM_PRIMER < 10 ? NUM_PRIMER : 10;
+    let mut top: i64 = g_pz_sel - 4;
+    if (top > NUM_PRIMER - rows) { top = NUM_PRIMER - rows; }
+    if (top < 0) { top = 0; }
+    for (let mut r: i64 = 0; r < rows; r += 1) {
+        let k: i64 = top + r;
+        let ry: i64 = 26 + r * 9;
+        let sel: bool = g_pz_sel == k;
+        if (sel) {
+            color(DUSK);
+            rect(16, ry - 2, 128, 9);
+            color(AMBER);
+            cursor(19, ry);
+            text(">");
+        }
+        color(sel ? SPARK : FROST);
+        cursor(28, ry);
+        num(k + 1);
+        cursor(44, ry);
+        pz_name(k);
+        if (pz_is_seen(k)) {
+            color(AMBER);
+            rect(132, ry + 1, 4, 4);
+        }
+    }
+    color(MIST);
+    if (top > 0) { cursor(138, 14); text("^"); }
+    if (top + rows < NUM_PRIMER) { cursor(138, 118); text("v"); }
+    color(FOG);
+    cursor(16, 118);
+    num(g_pz_sel + 1);
+    text("/");
+    num(NUM_PRIMER);
+    center_text("A:TRY IT   B:BACK", 126, SPARK, -1);
+}
+// --- end import: primer.ember ---
+// --- begin import: labels.ember ---
+// ============================================================================
+// labels.ember - the first time a sign shows up anywhere (in a piece or in a chamber), a short label points at it, once.
+// Ten labels, the bits 20..29 of slot 47: 0 a negative gauge (suction), 1 a trembling plug, 2 the hold ring filling, 3 PRESSURE and SPACE in the
+// bottom line, 4..7 the goal letters S, O, G, L, 8 the letter of a valve (B or C), 9 the lift line.
+// ============================================================================
+
+const LAB_N: i64 = 10;
+global g_lab_t: i64 = 0;           // ticks left of the label shown now
+global g_lab_k: i64 = -1;
+global g_lab_x: i64 = 0;           // where it points (screen)
+global g_lab_y: i64 = 0;
+global g_info_p: i64 = 0;          // the bottom line shows PRESSURE and SPACE (set by the info bar)
+
+fn lab_seen(k: i64) -> bool {
+    return (g_pz_seen & (1 << (20 + k))) != 0;
+}
+
+fn lab_reset() {
+    g_lab_t = 0;
+    g_lab_k = -1;
+}
+
+// the piece that teaches the thing a label points at (its place in the list), and the chamber from which an old save has met it anyway
+fn lab_teacher(k: i64) -> i64 {
+    if (k == 0) { return 1; }          // AIR
+    if (k == 1) { return 6; }          // BURST
+    if (k == 2) { return 11; }         // HOLD
+    if (k == 3) { return 4; }          // PUSH
+    if (k == 4) { return 8; }          // WHEEL
+    if (k == 5) { return 10; }         // OIL
+    if (k == 6) { return 6; }          // BURST (the first pressure goal)
+    if (k == 7) { return 13; }         // LAVA
+    if (k == 8) { return 5; }          // STEAM (the first valve that is not A)
+    return 4;                          // the lift line: PUSH
+}
+
+fn lab_room(k: i64) -> i64 {
+    if (k == 0) { return 2; }
+    if (k == 1) { return 6; }
+    if (k == 2) { return 9; }
+    if (k == 3) { return 4; }
+    if (k == 4) { return 8; }
+    if (k == 5) { return 9; }
+    if (k == 6) { return 6; }
+    if (k == 7) { return 11; }
+    if (k == 8) { return 5; }
+    return 4;
+}
+
+// a label waits until its piece is being played or is behind the player (done, skipped), or the chamber is one that needs it
+fn lab_ready(k: i64) -> bool {
+    let t: i64 = lab_teacher(k);
+    if (g_pz >= 0) { return g_pz >= t; }
+    return pz_is_seen(t) || g_lv + 1 >= lab_room(k);
+}
+
+fn lab_fire(k: i64, tx: i64, ty: i64) -> bool {
+    if (g_lab_t > 0) { return true; }
+    if (lab_seen(k) || !lab_ready(k)) { return false; }
+    g_pz_seen = g_pz_seen | (1 << (20 + k));
+    pz_save();
+    g_lab_k = k;
+    g_lab_t = 120;
+    g_lab_x = tx;
+    g_lab_y = ty;
+    return true;
+}
+
+fn lab_text(k: i64) {
+    if (k == 0) { text("A MINUS NUMBER IS SUCTION"); }
+    else if (k == 1) { text("TREMBLING: IT MAY BURST"); }
+    else if (k == 2) { text("RING: HOLD IT UNTIL FULL"); }
+    else if (k == 3) { text("P: PUSH   SPACE: CELLS"); }
+    else if (k == 4) { text("S: WORK DONE BY THE WHEEL"); }
+    else if (k == 5) { text("O: OIL TO COLLECT"); }
+    else if (k == 6) { text("G: PRESSURE TO HOLD"); }
+    else if (k == 7) { text("L: LAVA TO LIFT"); }
+    else if (k == 8) { text("A LETTER NAMES ITS VALVE"); }
+    else { text("LINE: HOW HIGH IT LIFTS"); }
+}
+
+// once per tick while playing: look for a sign that has not been labelled yet
+fn lab_scan() {
+    if (g_lab_t > 0) { g_lab_t -= 1; return; }
+    if (g_mode != MODE_PLAY || g_paused || g_win_delay != 0 || g_pz_end > 0) { return; }
+    if (g_toast_t > 0 && g_toast_kind == 0) { return; }      // not over the chamber's name
+    let gkind: i64[] = gl_kind[..];
+    // a negative gauge
+    for (let mut k: i64 = 0; k < gz_n; k += 1) {
+        if (r_p[gz_r[k]] <= -16) { if (lab_fire(0, PLAY_X + gz_x[k] * CS + 6, PLAY_Y + gz_y[k] * CS + 9)) { return; } }
+    }
+    // the hold ring starts to fill
+    if (g_goal_n > 0 && g_win > 0) { if (lab_fire(2, 153, 12)) { return; } }
+    // the goal letters: where the box of the goal is in the head line
+    let gw: i64 = g_goal_n <= 1 ? 78 : (g_goal_n == 2 ? 38 : 25);
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let kind: i64 = gkind[i];
+        let bx: i64 = 37 + i * (gw + 2) + 4;
+        if (kind == GOAL_STEAM) { lab_fire(4, bx, 12); }
+        else if (kind == GOAL_OIL) { lab_fire(5, bx, 12); }
+        else if (kind == GOAL_GAUGE) { lab_fire(6, bx, 12); }
+        else if (kind == GOAL_LAVA) { lab_fire(7, bx, 12); }
+        if (g_lab_t > 0) { return; }
+    }
+    // the bottom line with PRESSURE and SPACE
+    if (g_info_p != 0) { if (lab_fire(3, 20, PLAY_Y + (GH - 3) * CS)) { return; } }
+    // a valve with a letter other than A
+    for (let mut k: i64 = 0; k < g_gate_n; k += 1) {
+        if (gt_mat[k] != M_GATE_A) { if (lab_fire(8, PLAY_X + gt_x[k] * CS + 3, PLAY_Y + gt_y[k] * CS + 3)) { return; } }
+    }
+    // the lift line
+    if (ll_n > 0) { if (lab_fire(9, 80, PLAY_Y + ll_y[0] * CS)) { return; } }
+    // a plug that trembles
+    if (g_tremble > 0) {
+        let st: u8[] = g_seen[..];
+        for (let mut i: i64 = GW; i < GN - GW; i += 1) {
+            if ((st[i] as i64) != 0) { if (lab_fire(1, PLAY_X + (i % GW) * CS, PLAY_Y + (i / GW) * CS + 3)) { return; } }
+        }
+    }
+}
+
+// the box of the label with a short line to the sign it points at
+fn draw_label() {
+    if (g_lab_t <= 0 || g_mode != MODE_PLAY || g_paused || g_pz_end > 0) { return; }
+    light(-1);
+    let len: i64 = g_lab_k == 0 ? 25 : (g_lab_k == 1 ? 23 : (g_lab_k == 2 ? 24 : (g_lab_k == 3 ? 22 : (g_lab_k == 4 ? 25 : (g_lab_k == 5 ? 17 : (g_lab_k == 6 ? 19 : (g_lab_k == 7 ? 15 : (g_lab_k == 8 ? 24 : 23))))))));
+    let w: i64 = len * 6 + 6;
+    let h: i64 = 11;
+    let mut bx: i64 = g_lab_x - w / 2;
+    if (bx < 2) { bx = 2; }
+    if (bx > 158 - w) { bx = 158 - w; }
+    let below: bool = g_lab_y < 70;
+    let by: i64 = below ? g_lab_y + 8 : g_lab_y - 8 - h;
+    let mut ty: i64 = by;
+    if (below && by < 18) { ty = 18; }
+    let b2: i64 = ty;
+    color(VOID);
+    rect(bx, b2, w, h);
+    color(AMBER);
+    rectb(bx, b2, w, h);
+    // the pointer: a short vertical line from the box to the sign, and a dot on it
+    color(((g_tick / 6) & 1) == 0 ? SPARK : AMBER);
+    if (below) { rect(g_lab_x, g_lab_y + 1, 1, b2 - g_lab_y - 1); } else { rect(g_lab_x, b2 + h, 1, g_lab_y - b2 - h); }
+    rect(g_lab_x - 1, g_lab_y, 3, 2);
+    color(GLOW);
+    cursor(bx + 3, b2 + 2);
+    lab_text(g_lab_k);
+}
+// --- end import: labels.ember ---
 // --- begin import: levels_meta.ember ---
 // ============================================================================
 // levels_meta.ember - stars and marks (par values are generated in levels_gen.ember from each chamber's solution)
@@ -4255,6 +5358,24 @@ fn draw_cursor() {
         return;
     }
 
+    // a chamber with limited cuts: the cells that will go are marked (the cut may sit one cell off the frame, on what the frame means)
+    if (g_mode == MODE_PLAY && g_digs > 0) {
+        let a: i64 = cut_aim(g_cx, g_cy);
+        if (a >= 0) {
+            let g2: u8[] = g_grid[..];
+            let ax: i64 = a % GW;
+            let ay: i64 = a / GW;
+            color(pulse ? SPARK : AMBER);
+            for (let mut y: i64 = ay - 1; y <= ay + 1; y += 1) {
+                for (let mut x: i64 = ax - 1; x <= ax + 1; x += 1) {
+                    if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
+                    let m2: i64 = (g2[y * GW + x] as i64) & 15;
+                    if (m2 == M_DIRT || m2 == M_CLAY) { rect(PLAY_X + x * CS, PLAY_Y + y * CS, CS, CS); }
+                }
+            }
+        }
+    }
+
     // Exact 3x3 Dig / Sandbox Paint footprint reticle
     let px: i64 = PLAY_X + (g_cx - 1) * CS;
     let py: i64 = PLAY_Y + (g_cy - 1) * CS;
@@ -4293,6 +5414,17 @@ fn draw_cursor() {
 global ring_dx: i64[24] = [0, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 0, -1, -2, -3, -3, -4, -4, -4, -3, -3, -2, -1];
 global ring_dy: i64[24] = [-4, -4, -3, -3, -2, -1, 0, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 0, -1, -2, -3, -3, -4];
 
+// a small pick mark (5 x 7)
+fn draw_pick(x: i64, y: i64, c: i64) {
+    color(c);
+    pset(x + 1, y, c);
+    pset(x + 2, y, c);
+    pset(x + 3, y, c);
+    pset(x, y + 1, c);
+    pset(x + 4, y + 1, c);
+    rect(x + 2, y + 1, 1, 6);
+}
+
 fn draw_hud() {
     light(-1);
     color(VOID);
@@ -4304,6 +5436,7 @@ fn draw_hud() {
     color(SLATE);
     rect(0, HUD_H - 1, 160, 1);
 
+    if (g_pz >= 0) { draw_pz_head(); return; }
     if (g_mode == MODE_SANDBOX) {
         color(AMBER);
         cursor(3, 5);
@@ -4402,6 +5535,13 @@ fn draw_hud() {
         color(SPARK);
         cursor(119, 5);
         text("A:VALVE");
+    } else if (g_digs0 > 0 && g_clay_max <= 16) {
+        // the cuts of this chamber: A and one small pick for each cut, dim when used
+        color(FROST);
+        cursor(121, 5);
+        text("A");
+        let nk: i64 = g_digs0 > 4 ? 4 : g_digs0;
+        for (let mut k: i64 = 0; k < nk; k += 1) { draw_pick(130 + k * 7, 4, k < g_digs ? GLOW : SLATE); }
     } else if (g_clay_max > 16) {
         color(AMBER);
         rect(119, 4, 5, 7);
@@ -4411,10 +5551,14 @@ fn draw_hud() {
         cursor(126, 5);
         text("B:");
         num(g_clay);
-    } else {
+    } else if (g_digs < 0) {
         color(FROST);
         cursor(124, 5);
         text("A:DIG");
+    } else if (g_gate_n > 0) {
+        color(FROST);
+        cursor(118, 5);
+        text("A:VALVE");
     }
 }
 
@@ -4441,7 +5585,9 @@ fn draw_toast_banner() {
             draw_level_goal(g_lv);
         }
     } else if (g_toast_kind == 1) {
-        center_text("SLUICE VALVE TOGGLED", y + 3, FROST, -1);
+        center_text("VALVE OPEN", y + 3, FROST, -1);
+    } else if (g_toast_kind == 11) {
+        center_text("VALVE SHUT", y + 3, FROST, -1);
     } else if (g_toast_kind == 2) {
         center_text("CHAMBER RESET", y + 3, AMBER, -1);
     } else if (g_toast_kind == 3) {
@@ -4450,6 +5596,17 @@ fn draw_toast_banner() {
         center_text("ONE ACTION BACK", y + 3, AMBER, -1);
     } else if (g_toast_kind == 5) {
         center_text("NOTHING TO TAKE BACK", y + 3, FLAME, -1);
+    } else if (g_toast_kind == 8) {
+        color(VOID);
+        rect(10, y, 140, 20);
+        color(STEEL);
+        rectb(10, y, 140, 20);
+        center_text("NO CUTS LEFT", y + 3, FLAME, -1);
+        center_text("SELECT TAKES ONE BACK", y + 11, FROST, -1);
+    } else if (g_toast_kind == 10) {
+        center_text("TRY AGAIN", y + 3, AMBER, -1);
+    } else if (g_toast_kind == 9) {
+        center_text("NOTHING TO CUT THERE", y + 3, FLAME, -1);
     } else if (g_toast_kind == 6) {
         color(SPARK);
         cursor(12, y + 3);
@@ -4987,7 +6144,7 @@ fn render_world(show_cursor: bool, show_hud: bool) {
     if (show_hud) {
         draw_hud();
         draw_toast_banner();
-        if (g_mode == MODE_PLAY) { draw_signs(); draw_info_bar(); }
+        if (g_mode == MODE_PLAY) { draw_signs(); draw_info_bar(); draw_label(); }
     }
 }
 // --- end import: render.ember ---
@@ -5382,6 +6539,12 @@ fn tick_pause_menu() {
             sfx_cursor();
             render_world(true, true);
             return;
+        } else if (g_pause_sel == 1 && g_pz >= 0) {
+            pz_skip_one();
+            return;
+        } else if (g_pause_sel == 3 && g_pz >= 0) {
+            pz_skip_all();
+            return;
         } else if (g_pause_sel == 1) {
             // HINT: the first line is a question, the second one the principle
             if (g_mode != MODE_SANDBOX) {
@@ -5395,6 +6558,7 @@ fn tick_pause_menu() {
             return;
         } else if (g_pause_sel == 2) {
             if (g_mode == MODE_SANDBOX) { build_sandbox(); }
+            else if (g_pz >= 0) { pz_load(g_pz); }
             else { level_load(g_lv); }
             disarm_inputs();
             sfx_reset();
@@ -5411,6 +6575,7 @@ fn tick_pause_menu() {
             }
             return;
         } else {
+            g_pz = -1;
             enter_title();
             return;
         }
@@ -5433,10 +6598,11 @@ fn tick_pause_menu() {
         color(sel ? SPARK : FROST);
         cursor(49, ry);
         if (i == 0) { text("RESUME"); }
-        else if (i == 1) { text(g_mode == MODE_SANDBOX ? "NO HINT IN LAB" : "HINT"); }
-        else if (i == 2) { text("RESET LEVEL"); }
+        else if (i == 1) { text(g_pz >= 0 ? "SKIP THIS PIECE" : (g_mode == MODE_SANDBOX ? "NO HINT IN LAB" : "HINT")); }
+        else if (i == 2) { text(g_pz >= 0 ? "START AGAIN" : "RESET LEVEL"); }
         else if (i == 3) {
-            if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
+            if (g_pz >= 0) { text("SKIP ALL PIECES"); }
+            else if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
             else { text("SANDBOX LAB"); }
         }
         else { text("TITLE SCREEN"); }
@@ -5458,6 +6624,7 @@ fn emit_goal_celebration() {
 }
 
 fn complete_current_level() {
+    if (g_pz >= 0) { pz_win(); return; }
     let stars: i64 = calc_stars();
     g_last_stars = stars;
     let mark: i64 = calc_mark();
@@ -5487,11 +6654,13 @@ fn complete_current_level() {
 
 fn note_move() {
     g_moves += 1;
+    g_prog_t = 0;
     if (g_t0 < 0) { g_t0 = g_lv_t; }
 }
 
 // ---- Puzzle Gameplay & Sandbox Gameplay ----
 fn tick_play() {
+    if (g_pz >= 0 && g_pz_end > 0) { tick_pz_end(); return; }
     if (!btn(BTN_A)) { g_arm_a = true; }
     if (!btn(BTN_B)) { g_arm_b = true; }
 
@@ -5509,6 +6678,8 @@ fn tick_play() {
         if (g_sel_t == 24) {
             if (g_mode == MODE_SANDBOX) {
                 build_sandbox();
+            } else if (g_pz >= 0) {
+                pz_load(g_pz);
             } else {
                 level_load(g_lv);
             }
@@ -5557,7 +6728,18 @@ fn tick_play() {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 undo_push(); g_acted = true; note_move();
                 toggle_gate_group(gt_mat[g_hover_gate]);
-            } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
+            } else if (g_arm_a && g_digs0 > 0 && g_pend_a && g_hover_gate < 0) {
+                // a chamber with a limited number of cuts: one press is one cut, and a press that cuts nothing says why
+                if (tool_would_dig(g_cx, g_cy)) {
+                    if (g_toast_kind == 0) { g_toast_t = 0; }
+                    undo_push(); g_acted = true; note_move();
+                    tool_dig(g_cx, g_cy);
+                } else {
+                    sfx_no_clay();
+                    g_toast_kind = g_digs == 0 ? 8 : 9;
+                    g_toast_t = 70;
+                }
+            } else if (g_arm_a && g_digs0 <= 0 && btn(BTN_A) && g_hover_gate < 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 if (tool_would_dig(g_cx, g_cy)) { undo_push(); g_acted = true; note_move(); }
                 tool_dig(g_cx, g_cy);
@@ -5582,6 +6764,8 @@ fn tick_play() {
 
     // the tick a tool acted on does not also run a simulation step (the step is only a tick later, never two heavy ticks in a row)
     if (g_acted && !g_acted_prev) { g_acted_prev = true; } else { sim_tick(); g_acted_prev = false; }
+    pz_watch();
+    lab_scan();
     g_acted = false;
     let solved: bool = g_won;
     render_world(g_win_delay == 0, true);
@@ -5677,6 +6861,7 @@ fn boot() -> i64 {
     load_palette();
     load_sprites();
     load_progress();
+    pz_load_progress();
     enter_title();
     return 1;
 }
@@ -5708,6 +6893,8 @@ fn tick() {
     } else if (g_mode == MODE_PLAY || g_mode == MODE_SANDBOX) {
         if (g_paused) { tick_pause_menu(); }
         else { tick_play(); }
+    } else if (g_mode == MODE_HOW) {
+        tick_how();
     } else if (g_mode == MODE_WIN) {
         tick_win(false);
     } else {
@@ -5773,6 +6960,7 @@ fn load_progress() {
             if (st[i] > 0 && g_unlocked < i + 3) { g_unlocked = iclamp(i + 3, 1, NUM_LEVELS); }
         }
         for (let mut j: i64 = NUM_LEVELS; j < 21; j += 1) { save(2 + j, 0); save(24 + j, 0); }
+        save(47, 0);
         save_progress();
     } else if (magic == SAVE_MAGIC) {
         g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
@@ -5793,6 +6981,7 @@ fn load_progress() {
             let mut sum: i64 = 0;
             for (let mut i: i64 = 2; i < 32; i += 1) { sum += iclamp(load(i), 0, 3); }
             g_old_stars = sum;
+            save(47, 0);
             let old_open: i64 = iclamp(load(1), 1, 30);
             if (old_open >= 11) { g_unlocked = 7; }
             if (old_open >= 21) { g_unlocked = 11; }
@@ -5840,8 +7029,10 @@ fn disarm_inputs() {
     g_arm_b = false;
 }
 
-fn start_puzzle(lv: i64) {
+// a chamber, right now
+fn start_room(lv: i64) {
     lb_ui_run_begin();
+    g_pz = -1;
     level_load(lv);
     g_mode = MODE_PLAY;
     g_mode_t = 0;
@@ -5850,6 +7041,12 @@ fn start_puzzle(lv: i64) {
     sync_music();
     sfx_confirm();
     render_world(true, true);
+}
+
+// a chamber, after the practice piece it still needs (a piece that was not seen, for a chamber that is not solved)
+fn start_puzzle(lv: i64) {
+    let k: i64 = pz_pending(lv);
+    if (k >= 0) { start_piece(k, lv, 0); } else { start_room(lv); }
 }
 
 fn start_sandbox() {
@@ -5908,10 +7105,10 @@ fn tick_title() {
         return;
     }
     if (btnp(UP)) {
-        g_title_sel = (g_title_sel + 2) % 3;
+        g_title_sel = (g_title_sel + 3) % 4;
         sfx_cursor();
     } else if (btnp(DOWN)) {
-        g_title_sel = (g_title_sel + 1) % 3;
+        g_title_sel = (g_title_sel + 1) % 4;
         sfx_cursor();
     } else if (btnp(BTN_A) || btnp(START)) {
         if (g_note_t > 0) {
@@ -5924,6 +7121,12 @@ fn tick_title() {
         } else if (g_title_sel == 1) {
             g_sel_lv = first_unsolved();
             g_mode = MODE_SELECT;
+            g_mode_t = 0;
+            sfx_confirm();
+            return;
+        } else if (g_title_sel == 2) {
+            g_pz_sel = 0;
+            g_mode = MODE_HOW;
             g_mode_t = 0;
             sfx_confirm();
             return;
@@ -5948,10 +7151,10 @@ fn tick_title() {
     spr(S_HUD_DROP, 131, 24, 0);
 
     // Compact menu card floating cleanly in upper-middle over rising steam
-    draw_panel(30, 46, 100, 50, SLATE, STEEL);
+    draw_panel(30, 44, 100, 54, SLATE, STEEL);
 
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        let ry: i64 = 53 + i * 11;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let ry: i64 = 50 + i * 10;
         let sel: bool = g_title_sel == i;
         if (sel) {
             color(DUSK);
@@ -5967,6 +7170,8 @@ fn tick_title() {
             num(first_unsolved() + 1);
         } else if (i == 1) {
             text("LEVEL SELECT");
+        } else if (i == 2) {
+            text("HOW IT WORKS");
         } else {
             text("SANDBOX LAB");
         }
@@ -5975,14 +7180,14 @@ fn tick_title() {
     let st: i64 = total_stars();
     if (st > 0) {
         color(GLOW);
-        cursor(50, 87);
+        cursor(50, 102);
         text("STARS ");
         num(st);
         text("/");
         num(NUM_LEVELS * 3);
     } else {
         color(FOG);
-        cursor(40, 87);
+        cursor(40, 102);
         num(NUM_LEVELS);
         text(" PUZZLES + SANDBOX");
     }

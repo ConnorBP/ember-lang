@@ -995,6 +995,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         accum = 0.0;
         overlap.reset();   // each cart starts at today's timing
     };
+    // A cart would not start. The core already holds its saves (load_cart_into_core dropped what was waiting), so going on with
+    // `current` would write them under the wrong name: start the launcher afresh instead, and end the program when that fails too.
+    auto back_to_launcher = [&](const std::string& failed) {
+        std::fprintf(stderr, "error: cart '%s' did not start; back to the launcher\n", failed.c_str());
+        CartSource boot;
+        synth.clear_voices();
+        if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), boot, opt.quiet) && boot.is_bootloader &&
+            load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
+            current = std::move(boot);
+            cart_loaded();
+        } else {
+            exit_code = 2;
+            running = false;
+        }
+    };
     // One handler serves the poll loop and --pointer-script (which feeds it synthetic mouse events).
     auto handle_event = [&](const SDL_Event& ev) {
         // Window pixels -> renderer output pixels (HiDPI-safe).
@@ -1253,6 +1268,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     if (load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                         current = std::move(boot);
                         cart_loaded();
+                    } else {
+                        exit_code = 2;
+                        running = false;
                     }
                 } else {
                     running = false;
@@ -1327,6 +1345,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     if (load_cart_with_watchdog(next_boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                         current = std::move(next_boot);
                         cart_loaded();
+                    } else {
+                        back_to_launcher(next_boot.id);
                     }
                 }
             }
@@ -1351,6 +1371,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         if (load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
                             current = std::move(next);
                             cart_loaded();
+                        } else {
+                            back_to_launcher(next.id);
                         }
                     }
                 }

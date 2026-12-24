@@ -443,7 +443,11 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             m->entry_returns_value = fd->ret && !fd->ret->is_void();
         }
     }
-    if (m->tick_slot < 0) d.add("warn", 0, 0, "no @on_tick function: nothing runs each frame");
+    if (m->tick_slot < 0)
+        d.add("warn", 0, 0, m->entry_slot < 0
+            ? "no @on_tick function: nothing runs each frame, and there is no @entry function either, so this cart "
+              "does nothing; write `@on_tick fn tick() { ... }` (runs 60 times a second)"
+            : "no @on_tick function: nothing runs each frame");
     return m;
 }
 

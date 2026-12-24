@@ -1,0 +1,12 @@
+// A conditional over arrays that fit the per-frame budget is a value copy on every back end, and indexing it works (sema refuses one over
+// 32768 bytes: tests/lang/sema_invalid_ternary_big_array_base.ember); the element form is the way for big arrays.
+// conf-case: small_array_base
+// conf-case: element_form_big
+global ga: i64[1024];
+global gb: i64[1024];
+global ba: u8[131072];
+global bb: u8[131072];
+fn pick(c: bool, i: i64) -> i64 { return (c ? ga : gb)[i]; }
+fn pick_big(c: bool, i: i64) -> i64 { return (c ? ba[i] : bb[i]) as i64; }
+fn small_array_base() -> i64 { ga[3] = 11; gb[3] = 22; return pick(true, 3) * 100 + pick(false, 3); }
+fn element_form_big() -> i64 { ba[5] = 33; bb[5] = 44; return pick_big(true, 5) * 1000 + pick_big(false, 5); }

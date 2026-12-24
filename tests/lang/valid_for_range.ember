@@ -1,0 +1,29 @@
+// expect: 189
+// GA-LANG-16: `for (i in lo..hi)` (hi excluded) and `for (i in lo..=hi)` (hi included) over integers.
+// The end is evaluated once; an empty range runs zero turns; break / continue work as in a for loop;
+// a literal end takes its type from the other end (`0..n` with an i32 n gives an i32 i).
+global calls: i64 = 0;
+fn bound() -> i64 { calls += 1; return 6; }
+fn sum_to(n: i32) -> i64 {
+    let mut t: i64 = 0;
+    for (i in 0..n) { t += (i as i64); }
+    return t;
+}
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    for (i in 0..10) { t += i; }                    // 45
+    for (i in 1..=4) { t += i * 10; }               // 100
+    t += sum_to(5);                                 // 10
+    for (i in 3..3) { t += 1000; }                  // none
+    for (i in 5..2) { t += 1000; }                  // none
+    for (i in 0..bound()) {                         // bound() runs once, not once per turn
+        if (i == 1) { continue; }
+        if (i == 4) { break; }
+        t += i;                                     // 0 + 2 + 3 = 5
+    }
+    let b: u8 = 250;
+    for (k in b..255) { t += 1; }                   // 5 turns (k is a u8)
+    for (i in -2..=2) { t += i * i; }               // 4+1+0+1+4 = 10
+    t += calls;                                     // 1
+    return t + 13;                                  // 45+100+10+5+5+10+1 = 176, +13 = 189
+}

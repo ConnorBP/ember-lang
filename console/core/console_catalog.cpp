@@ -218,6 +218,27 @@ int read_meta_version_code_from_json(const std::string& json, const std::string&
     return val;
 }
 
+// The record of `slug` in .market_meta.json: whether there is one, and whether it says official (same plain text walk as above).
+void read_meta_record(const std::string& json, const std::string& slug, bool* has, bool* official) {
+    *has = false;
+    *official = false;
+    const std::string needle = "\"" + slug + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return;
+    const size_t open = json.find('{', pos + needle.size());
+    const size_t close = json.find('}', pos + needle.size());
+    if (open == std::string::npos || (close != std::string::npos && open > close)) return;
+    *has = true;
+    const size_t end = close == std::string::npos ? json.size() : close;
+    const size_t o = json.find("\"official\"", open);
+    if (o == std::string::npos || o > end) return;
+    const size_t colon = json.find(':', o + 10);
+    if (colon == std::string::npos || colon > end) return;
+    size_t p = colon + 1;
+    while (p < end && (json[p] == ' ' || json[p] == '\t' || json[p] == '\n' || json[p] == '\r')) ++p;
+    *official = json.compare(p, 4, "true") == 0;
+}
+
 void populate_host_version(const fs::path& src_canon, const std::string& market_meta_json, CatalogEntry& e) {
     e.version = "1.0.0";
     int builtin_vc = 0;
@@ -245,6 +266,7 @@ void populate_host_version(const fs::path& src_canon, const std::string& market_
     if (!market_meta_json.empty()) {
         const int mv = read_meta_version_code_from_json(market_meta_json, e.name);
         if (mv > e.version_code) e.version_code = mv;
+        read_meta_record(market_meta_json, e.name, &e.market_record, &e.market_official);
     }
 }
 #endif
@@ -472,8 +494,10 @@ int catalog_set_scripts_dir(const char* path) {
     }
 
     std::unordered_map<std::string, CatalogEntry> found;
-    for (const fs::directory_entry& de : fs::directory_iterator(root, ec)) {
-        if (ec) break;
+    // Step with increment(ec): a read error part-way through the folder (a failing card) ends the walk
+    // and keeps what was found, where the range-for form would throw out of the program.
+    for (fs::directory_iterator dit(root, ec), dend; !ec && dit != dend; dit.increment(ec)) {
+        const fs::directory_entry& de = *dit;
         const std::string fname = de.path().filename().string();
         if (fname.empty() || fname[0] == '.') continue;
 

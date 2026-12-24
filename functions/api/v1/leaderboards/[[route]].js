@@ -134,6 +134,13 @@ function upsertLeaderboardEntry(existingEntries, submission) {
 async function marketGameSlugExists(env, requestUrl, slug) {
   const kv = env && env.EMBER_MARKET_KV;
   if (kv && typeof kv.get === 'function') {
+    // a cart that was delisted or deleted by a moderator has no scoreboard any more (same rule as the catalog)
+    const st = await kv.get('stats:v1', 'json');
+    if (st && typeof st === 'object') {
+      if (Array.isArray(st.deleted_slugs) && st.deleted_slugs.includes(slug)) return false;
+      const ovr = st.cart_overrides && typeof st.cart_overrides === 'object' ? st.cart_overrides[slug] : null;
+      if (ovr && ovr.status && ovr.status !== 'active') return false;
+    }
     const meta = await kv.get('meta:' + slug, 'json');
     if (meta && typeof meta === 'object' && meta.slug === slug && meta.kind !== 'bootloader') {
       return true;
@@ -288,10 +295,12 @@ export async function onRequest(context) {
     }
 
     const kvKey = 'lb:' + slug + ':' + board;
-    const existing = (await kv.get(kvKey, 'json')) || { higher_is_better: true, entries: [] };
-    const higherIsBetter = payload.higher_is_better === undefined
-      ? (existing.higher_is_better !== false)
-      : payload.higher_is_better;
+    const stored = await kv.get(kvKey, 'json');
+    const existing = stored || { higher_is_better: true, entries: [] };
+    // The direction of a board is fixed by the first score that creates it; later senders cannot turn it round.
+    const higherIsBetter = (!stored && payload.higher_is_better !== undefined)
+      ? payload.higher_is_better
+      : (existing.higher_is_better !== false);
     const up = upsertLeaderboardEntry(existing.entries, {
       tag,
       score,

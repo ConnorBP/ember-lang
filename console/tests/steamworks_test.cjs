@@ -43,8 +43,9 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   console.log('2. every chamber');
   const h = await CH.open({});
   console.log('   back end ' + (h.backend === 3 ? 'compiled' : 'interpreter'));
-  for (const n of sel) {
-    const L = CH.levels[n - 1]; const tag = 'L' + n + ' ' + L.id;
+  const NR = CH.levels.length;                                                  // the practice pieces come after the chambers: n = NR + 1, ...
+  for (const n of sel.concat(opt('--levels') ? [] : CH.pieces.map((p, i) => NR + i + 1))) {
+    const L = CH.all[n - 1]; const tag = (n > NR ? 'P' + (n - NR) : 'L' + n) + ' ' + L.id;
     const sol = CH.playChamber(h, n, L.solution, false, 6);
     check(sol.won, tag + ': solution wins in ' + sol.steps + ' steps');
     if (L.noSign) check(sol.lost < 3, tag + ': no SPILLED sign on the winning line (' + sol.lost + ' cells lost, the sign needs 3)');
@@ -72,7 +73,7 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   const M = await require(modulePath)();
   const s = new ABI.Sess(M);
   const { BTN, MODE } = ABI;
-  s.boot(src);
+  s.clearSaves(); s.setSlot(47, 1073741824 + (1023 << 20)); s.boot(src, true);          // all practice pieces skipped: section 5 tests them
   let st = s.ticks(3, 0);
   check(st.mode === MODE.title, 'boots to the title');
   check(st.unlocked === 2, 'fresh game: two chambers open');
@@ -127,6 +128,8 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   s.boot(src, true); st = s.ticks(3, 0);
   check(s.slot(0) === 1398036276 && s.slot(2 + 8) === 1 && s.slot(2 + 9) === 3 && s.slot(2 + 10) === 1 && s.slot(2 + 17) === 0 && s.slot(2 + 19) === 0 && s.slot(2 + 20) === 0, 'v21 save: stars follow their chambers (9:1 stone seal -> 10:3 -> wheel first 11:1 ...), no star left behind the end');
   check(s.slot(24 + 9) === 111 && s.slot(24 + 17) === 119 && s.slot(24 + 19) === 0 && s.slot(24 + 20) === 0 && s.slot(46) === 7 && st.unlocked === 14, 'v21 save: marks follow too, old stars kept, open count shifted by the two parked chambers (unlocked ' + st.unlocked + ')');
+  // ---- 5. the practice pieces and the honest cuts
+  await require(path.join(bots, 'primer_test.cjs')).primerTests({ check, M, src, root });
   console.log('steamworks_test: ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   if (failures.length) { console.log('steamworks_test: FAIL (' + failures.length + ')'); process.exit(1); }
   console.log('steamworks_test: PASS');

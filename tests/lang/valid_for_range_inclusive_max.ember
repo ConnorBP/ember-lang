@@ -1,0 +1,21 @@
+// expect: 1273
+// `for (i in lo..=m)` where the variable end m is the largest value of its type ends after m
+// (the counter used to wrap and the loop spun until the budget ran out). break / continue and
+// an empty range behave as before.
+fn big_i64() -> i64 { return 9223372036854775807; }
+fn main() -> i64 {
+    let m: u8 = 255;
+    let mut t: i64 = 0;
+    for (i in 250..=m) { if (i == 252) { continue; } t += i as i64; }   // 250+251+253+254+255 = 1263
+    let e: u8 = 3;
+    for (i in 5..=e) { t += 1000; }                                     // empty
+    let k: i8 = 127;
+    for (i in 126..=k) { t += 1; }                                      // 2
+    let b: i64 = big_i64();
+    let mut n: i64 = 0;
+    for (i in b - 2..=b) { n += 1; if (n > 5) { break; } }              // 3
+    let u: u64 = 18446744073709551615;
+    let mut c: i64 = 0;
+    for (i in u - 1..=u) { c += 1; if (c > 5) { break; } }              // 2
+    return t + n + c + 3;                                               // 1263+2+3+2+3
+}

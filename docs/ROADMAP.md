@@ -1237,7 +1237,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 
 - **Import-aware positions everywhere** (GA-DIAG-01, P1) — After `import`, diagnostics report shifted lines and no file name, because `import.cpp` inlines text without a line map. Port the web IDE's segment map and print `path:line:col` in every native tool. **Dependency:** none. **Status:** Implemented on branch feat/lang-ergonomics-batch-3 (awaiting merge).
 - **Unified diagnostics** (GA-DIAG-02, P1) — One renderer printing `path:line:col: error[E0301]: msg` with a caret excerpt, plus `--diagnostics=human|json|tsv` and stable codes for `// expect-error:`. Today there are four or more formats and no columns. **Dependency:** GA-DIAG-01. **Status:** TODO.
-- **Fewer cascades, better hints** (GA-DIAG-03, P1) — A poison type to stop errors cascading from `void`. Did-you-mean for names, functions, fields and natives. Fix-its for `let mut`, PERM hints, C-style declarations and `if (x = 5)`. Clearer wording: "immutable binding" instead of "const variable", "literal 300 does not fit u8", and the full top-level keyword list. Acceptance: one unknown identifier produces exactly one diagnostic. **Dependency:** none. **Status:** TODO.
+- **Fewer cascades, better hints** (GA-DIAG-03, P1) — A poison type to stop errors cascading from `void`. Did-you-mean for names, functions, fields and natives. Fix-its for `let mut`, PERM hints, C-style declarations and `if (x = 5)`. Clearer wording: "immutable binding" instead of "const variable", "literal 300 does not fit u8", and the full top-level keyword list. Acceptance: one unknown identifier produces exactly one diagnostic. **Dependency:** none. **Status:** PARTIAL (2026-12-24, `feat/lang-front`): poison type, one report per unknown name per function, did-you-mean for names / functions / natives / fields / structs, `as` / literal / `!= 0` hints, "N does not fit T (range; what to write)", `let mut` hint done; keyword list and `if (x = 5)` fix-its still open.
 - **Runtime trap locations** (GA-DIAG-04, P1) — A per-function pc→(line, col) table from both emitters. Trap output should read `file:line:col in fn` and include operands (index/len, thrown value) plus a short frame-pointer backtrace. The interpreter already records the location. Expose it as `context_t::last_trap_loc`. **Dependency:** none. **Status:** Done on branch feat/debug-trap-locations (awaiting merge after PR #39); follow-ups in TODO.md: .em debug section, --debug crash handler, pipe/live/bundle, inlined frames, more operands.
 - **CLI budget control** (GA-TOOL-01, P1) — Add `--budget N|unlimited` and `--max-depth N` to run, bench, test, live and pipe, plus a `// flags:` header. The trap message should say "raise with --budget". `ember bundle` records the budget so `run` and `bundle` agree; today a 30M-iteration loop traps after 13 ms under `run` but runs as a bundle. **Dependency:** none. **Status:** TODO.
 - **`@test` discovery** (GA-TOOL-02, P1) — The false-green fix is GA-TOOL-12 (P0). Add `@test fn` discovery with named TAP output, and keep the filename conventions behind `--lang-suite`. **Dependency:** GA-LANG-08. **Status:** TODO.
@@ -1253,7 +1253,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **Obfuscation growth-ceiling floor (B-P9)** (GA-COMP-05, P1) — `--profile balanced` fails small valid programs, depending on the seed, at "21 > 20". Set a per-function floor of `max(initial*10, 256)`, keep pre-obfuscation IR for any function that hits the cap, and add a CI sweep of 3 seeds × 3 profiles. **Dependency:** none. **Status:** TODO.
 - **Execution-differential fuzzing** (GA-COMP-06, P1) — A type-directed program generator, with the interpreter as the oracle, run against x64 and ARM64 (QEMU) across no passes, `--passes`, and the profiles × seeds, with automatic reduction. Add an independent verifier for every BoundsCheck that bounds-elim removes, in place of trust-by-pass-name (`ember_pass.cpp:360-367`). **Dependency:** GA-IOS-02. **Status:** TODO.
 - **Warning tier** (GA-DIAG-05, P2) — `-W<name>`, `-Wno-<name>` and `-Werror`, with stable codes and `@allow(W…)`. Warnings: unused locals, params and imports; discarded non-void results; shadowing; read-before-assign; lossy constant `as`. Also make unreachable code after `return`/`throw` a warning; today it is a hard error. **Dependency:** GA-DIAG-02. **Status:** TODO.
-- **Unknown annotations** (GA-DIAG-06, P2) — `@realtme` silently drops the `@realtime` contract. Add a registry of known annotations plus host-registered tags or a namespaced `@host.x` form, and report did-you-mean. **Compat:** warning first, error after a grace period. **Dependency:** none. **Status:** TODO.
+- **Unknown annotations** (GA-DIAG-06, P2) — `@realtme` silently drops the `@realtime` contract. Add a registry of known annotations plus host-registered tags or a namespaced `@host.x` form, and report did-you-mean. **Compat:** warning first, error after a grace period. **Dependency:** none. **Status:** PARTIAL (2026-12-24, `feat/lang-front`): a name within a typo of a known annotation is an error with the nearest name and its line; a far-off name is a warning; the host-registered tag list and the `@host.x` form are still open.
 - **Pass-author tooling** (GA-COMP-07, P2) — `ember passes`, showing name, kind, description and profile membership. Accept both `-` and `_` spellings. Move the branch's `--dump-ir` into `ember run`, and add `--print-after`, `--print-changed`, `--time-passes` and `--verify-each`. **Dependency:** the in-flight `--dump-ir`. **Status:** TODO.
 - **CLI ergonomics** (GA-TOOL-06, P2) — `--version`, `ember help <cmd>`, did-you-mean for unknown commands, `ember check` (parse and sema only), strict numeric flag parsing, `run --print-result`, and installing as `ember` with an `ember_cli` alias. **Dependency:** GA-DIAG-02. **Status:** TODO.
 - **`ember fmt`** (GA-TOOL-07, P2) — A trivia-preserving formatter with one fixed style and `--check`. It must be idempotent and keep the parse equivalent over `tests/lang` and all carts. **Dependency:** none. **Status:** TODO.
@@ -3471,6 +3471,36 @@ What the engine has today: four lanes (lead, bass, arp, drums) over eight mono v
 
 **Done when** the basslines are louder and the user likes them, every game's tunes pass the balance check, at least five tunes use a pad and three a reverb, and all of it plays on the page and on the handhelds without a dropout.
 
+## Steamworks: primer, honest cuts, reason line (2026-12-24)
+
+- [x] Limited-cut rooms: one press is one cut, the cut takes the best position within one cell, the frame marks the cells that go, pick marks show the cuts left (`docs/planning/plan_STEAMWORKS_OVERHAUL.md`, last section).
+- [x] Nine practice pieces before the rooms that need them, skippable, once, findable under HOW IT WORKS; reason line when nothing moves.
+- [ ] Pieces for LAVA and OIL are not built; a partial cut in room 9 between two plugs needs a blind player's view.
+
+## 2026-12 section L: language front, messages and silent traps (`feat/lang-front`, 2026-12-24)
+
+Done on the branch (GA-DIAG-03 / -04 / -05 / -06 and four GA-LANG polish items): one report per unknown name per function and quiet expressions after a failed one; mismatch messages with the conversion to write; "N does not fit T (range; what to write)" for constants in lets, comparisons, ternary arms and `~0`; infinite `f32` literals, case labels outside the switch type and constant shift counts of the width or more are errors; `case -1:` works; `/` and `%` fold for the narrow types; a misspelled annotation is an error with the nearest name; a case may end in an if/else whose branches all end; `f()` and `&f` inside `namespace M` mean `M::f` first (warning when a top-level `f` exists too); did-you-mean for names, functions, natives, fields and structs.
+
+Open:
+- Host-registered annotation tags and the `@host.x` form (GA-DIAG-06 rest); the unknown-annotation check still has a fixed list of the language's own names.
+- Fix-its for `if (x = 5)`, C-style declarations and the full top-level keyword list (GA-DIAG-03 rest).
+- A way to name the top-level function from inside a namespace that has the same name (`::f()`): not needed until a program asks.
+- `case` labels from `const` names or small expressions.
+- The web modules and the docs embed (`ide_docs_data.js`) must be rebuilt by the main session for the editor to show the new messages and guide text.
+
+## 2026-12 section M: join and review of the three language branches (`feat/lang-front` after merging `feat/lang-patterns` and `feat/lang-back`, 2026-12-24)
+
+Done in the join: both merges (trap reasons `AssertFailed` = 13, `MissingReturn` = 14, both appended); case and match items share one check, so the out-of-range rule and the literal hint hold for `|` and `..=` items and for `match`; one message per slip in the new forms (float end of a for range, wrong f-string spec, refused cast); names inside an f-string carry their real position; plain-words parse messages for `for i in ..`, `for (let i in ..)`, `for (i: T in ..)`, `0...3`, `match n {`, `let v = match ..`, `let r = 0..5`, a comma after a struct field; no message per leftover token after a first parse error; a field default that does not fit is reported once, at the field. 46 break cases agree on the interpreter, the x64 JIT, WebAssembly and the arm64 interpreter and JIT under qemu; all bundled and Market carts give the same picture, units and sound on x64 (interpreter and JIT) and on the arm64 JIT.
+
+Open:
+- Done (fix round): the tree-walker is not Win64-only code: `math_matrix_runner --backend tw` runs it natively on x86-64 Linux. The new forms (`|` / `..=` items, assert, named missing return, for ranges incl. the type maximum) and the 44 break cases agree with the interpreter there; ctest `tw_new_forms` (tests/run_tw_new_forms.sh) keeps it so. Only the Win64 calling convention (ms_abi) is left to the Windows CI job.
+- Done (fix round): `for (i in a..=m)` with a variable `m` at the largest value of its type now ends after `m` (hidden done flag in the parser desugar; spec section 13.3; fixtures `valid_for_range_inclusive_max*`). A literal end at the maximum stays an error.
+- "function 'f' not all paths return a value" does not name the missing values when a `|` / `..=` match nearly covers the type (the warning that names them is not shown next to an error).
+- `match` gives no value (`let v = match ..` is refused with a hint); an expression form is a language decision.
+- The CLI trap line repeats the reason after an assert's text ("assertion failed: text (assertion failed)").
+- `{n:>}` (an alignment with no width) is accepted and does nothing; an integer to enum cast is refused without saying what to write instead.
+- A parse error deep inside nested braces can still be followed by one more real-looking message (block-level recovery stops at the next `;`).
+
 ## GLASSKEY HALL: the polish pass of a played review (2026-12-23, branch `feat/polish-glasskey`)
 
 A reviewer played the game: the base was sound (clear in a minute, fair timing, no lazy plan wins) but feedback misled and the songs felt alike. Seven fixes, each with a check in `console/tests/glasskey_hall_test.cjs` (section G reads the framebuffer, so what the player is shown is proven, not only the state). Charts, tunes and filters are untouched.
@@ -3531,3 +3561,15 @@ One handheld run, Cairnlight in dense reeds (turns a second / tick in ms): befor
 - [ ] Loading at level 2 no slower than level 0 (now 30 to 340 ms slower a game on the handheld): find which new word costs it first (a guess: the hash tables in the planning of `regs` and `consts`).
 - [ ] The overlap switch: measure the two ArkOS handhelds, compare with the panel's own rate instead of a fixed 59.3, and let it switch off again.
 - [ ] Level 2 as the default stays open (plan section 4.3): language suite under QEMU, 1,800 ticks, a night of random programs, a Mac, a week of play, all with the new words.
+
+## Steamworks: a piece before every new rule (2026-12-24, second round)
+
+- [x] 19 practice pieces (HOW IT WORKS, scrolling list, all named in order): CUT, AIR, VALVE, CLAY, PUSH, STEAM, BURST, DRY KETTLE (before 7), WHEEL and CUT CLAY (before 8), OIL and HOLD (before 9), STONE (10), LAVA (11), COLD and OIL FIRE (12), STILL (13), SUCTION (14), FUSE (18). At most two in a row before a room. Each ends with a second of quiet and its rule (at most 32 letters) in a box that stays until A.
+- [x] Ten one-time labels point at a sign the first time it shows in a room (minus gauge, trembling plug, hold ring, P and SPACE line, S, O, G, L, valve letter, lift line); slot 47 bits 20..29. Pieces keep bits 0..18, bit 30 = all skipped.
+- [x] Reason line: oil lost or burned up ("THE OIL LEAKED AWAY", "THE OIL BURNED UP").
+- [x] Room 9: the frame over a plug cuts that plug, between two plugs it cuts nothing and says so (tested).
+- [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
+
+- [x] Labels wait for their piece (round 2 fix): the pressure line and the lift line come in PUSH, the trembling plug in BURST, goal letters in the piece that first shows them; in a chamber a label shows if its piece is done or skipped, or the room is the one that needs it (old saves). Order in a fresh game: AIR minus gauge, PUSH lift line and pressure line, STEAM valve letter, BURST G and trembling, WHEEL S, OIL O, HOLD ring, LAVA L.
+
+- **Block worlds (2026-12-24):** two studies agree on the way: rays without meshes, the walk in a pass of its own (`vox_see`), then a window that moves over land made from a seed, a far map for the horizon, and a third world in Cairnlight. The steps are in the last section of `TODO.md`.

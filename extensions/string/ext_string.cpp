@@ -254,6 +254,32 @@ extern "C" {
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
+    // GA-LANG-16: `{e:?}` in an f-string prints a typed enum value as its variant name. `table` is built by
+    // sema: "0=North;1=East;5=South". A value that is no variant prints as its number.
+    static int64_t n_string_from_enum(int64_t v, uint8_t* tp, int64_t tlen) {
+        auto L = g_strings.lock();
+        try {
+            if (tlen > 0 && tp) {
+                const std::string t(reinterpret_cast<const char*>(tp), size_t(tlen));
+                size_t i = 0;
+                while (i < t.size()) {
+                    size_t semi = t.find(';', i);
+                    if (semi == std::string::npos) semi = t.size();
+                    const size_t eq = t.find('=', i);
+                    if (eq != std::string::npos && eq < semi) {
+                        char* endp = nullptr;
+                        const long long key = std::strtoll(t.c_str() + i, &endp, 10);
+                        if (endp == t.c_str() + eq && key == (long long)v)
+                            return str_new(L, t.substr(eq + 1, semi - eq - 1));
+                    }
+                    i = semi + 1;
+                }
+            }
+            return str_new(L, std::to_string(v));
+        }
+        catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
+        catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
+    }
     // interpolating an already-`string`-typed segment needs no conversion -
     // just pass the handle through, so every __fstring_to_string sentinel
     // always resolves to SOME native call (uniform, no codegen special case).
@@ -559,6 +585,7 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("string_from_f32",   bind_handle("string"), {type_f32()},        (void*)&n_string_from_f32);
     b.add("string_from_f64",   bind_handle("string"), {type_f64()},        (void*)&n_string_from_f64);
     b.add("string_from_bool",  bind_handle("string"), {type_bool()},       (void*)&n_string_from_bool);
+    b.add("string_from_enum",  bind_handle("string"), {type_i64(), U8S()}, (void*)&n_string_from_enum);
     b.add("string_identity",   bind_handle("string"), {bind_handle("string")}, (void*)&n_string_identity);
     b.add("string_find",      type_i64(), {bind_handle("string"),bind_handle("string")}, (void*)&n_string_find);
     b.add("string_substr",    bind_handle("string"), {bind_handle("string"),type_i64(),type_i64()}, (void*)&n_string_substr);

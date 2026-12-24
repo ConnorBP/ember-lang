@@ -12,7 +12,8 @@ fn tick() {
     let h: i64 = (-7) % 2;
     let s: i64 = (-8) >> 1;
     let u: i64 = 1 << 63;
-    let w: i64 = n << 70;
+    let k: i64 = 70;            // a run-time count: the count is taken mod 64 (a constant 70 is a compile error)
+    let w: i64 = n << k;
     tracen(d); tracen(e); tracen(g); tracen(h); tracen(s); tracen(u); tracen(w);
     let m: i64 = -9223372036854775807 - 1;
     tracen(m / (n - n - 1));

@@ -1,0 +1,25 @@
+// expect: 91
+// GA-LANG-07 stage 2: `case 1 | 2:` and `case 10..=20 | 30:` in a switch, signed and unsigned subjects.
+fn sw(n: i64) -> i64 {
+    switch (n) {
+        case 1 | 2: return 7;
+        case 10..=20 | 30: return 8;
+        case -9..=-1: return 4;
+        default: return 9;
+    }
+}
+fn ub(b: u8) -> i64 {
+    switch (b) {
+        case 0..=99: return 1;
+        case 100..=255: return 2;
+    }
+    return 0;
+}
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    t += sw(2) + sw(15) + sw(30) + sw(31);   // 7 + 8 + 8 + 9 = 32
+    t += sw(-3) + sw(0) + sw(1);             // 4 + 9 + 7 = 20
+    t += ub(7) + ub(100) + ub(255);          // 5
+    t += sw(20) + sw(21) + sw(10) + sw(9);   // 8 + 9 + 8 + 9 = 34
+    return t;                                // 32 + 20 + 5 + 34 = 91
+}

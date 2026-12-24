@@ -1,0 +1,10 @@
+// GA-DIAG-03: an unknown function is one error per function (4 calls, 1 error); its result is not "void" afterwards.
+// expect-error: unknown function 'frobnicate'
+// expect-error-count: 1
+fn takes(x: i64) -> i64 { return x; }
+fn main() -> i64 {
+    let a: i64 = frobnicate(1, 2) + 3;
+    let b: i64 = takes(frobnicate(4));
+    if (frobnicate(5)) { return 1; }
+    return -frobnicate(6);
+}

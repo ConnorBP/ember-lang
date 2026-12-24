@@ -1,0 +1,7 @@
+// The broken match leaves tokens behind; they give no message of their own (the parse tool prints no count, so the single message is not pinned here).
+// expect-error: the value after `match` goes in parentheses: write `match (value) { 1 | 2 => { ... }, _ => { ... } }`
+fn main() -> i64 {
+    let n: i64 = 2;
+    match n { 1 | 2 => { return 10; }, _ => { return 0; } }
+}
+fn after() -> i64 { return 1; }

@@ -118,6 +118,7 @@ bool Type::same(const Type& o) const {
     return true;
 }
 std::string Type::to_string() const {
+    if (is_error) return "<error>";   // an expression that already failed (never printed when the cascade is quiet)
     if (is_void()) return "void";
     if (is_lambda) {
         // A lambda value ({slot, env_ptr}, 16 bytes) and a fn handle (an

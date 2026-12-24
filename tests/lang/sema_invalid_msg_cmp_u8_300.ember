@@ -1,0 +1,9 @@
+// GA-DIAG-04: comparing a u8 with 300 names the constant, the type and its range.
+// expect-error: 300 does not fit u8 (u8 holds 0 to 255)
+// expect-error-count: 2
+fn main() -> i64 {
+    let u: u8 = 3;
+    if (u == 300) { return 1; }
+    if (300 != u) { return 2; }
+    return 0;
+}

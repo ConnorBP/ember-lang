@@ -1,0 +1,28 @@
+// GA-DIAG-03: an unknown name suggests the nearest one in scope (locals, globals, functions, natives, fields, structs).
+// expect-error: undefined name 'spead'; did you mean 'speed'?
+// expect-error: undefined name 'SCORE_MX'; did you mean 'SCORE_MAX'?
+// expect-error: unknown function 'compute_totl'; did you mean 'compute_total'?
+// expect-error: struct 'Player' has no field 'heatlh'; did you mean 'health'?
+// expect-error: struct 'Player' has no field 'helth'; did you mean 'health'?
+// expect-error: unknown function 'absx'; did you mean 'abs'?
+// expect-error: unknown struct type 'Plaeyr'; did you mean 'Player'?
+// expect-error: undefined name 'compute_total'; 'compute_total' is a function: call it as compute_total(...), or write &compute_total
+// expect-error: unknown function 'speed'; 'speed' is a variable of type i64, not a function
+// expect-error-count: 9
+struct Player { x: i64; y: i64; health: i64; }
+global SCORE_MAX: i64 = 10;
+fn compute_total(a: i64) -> i64 { return a; }
+fn main() -> i64 {
+    let speed: i64 = 3;
+    let p = Player { x: 1, y: 2, helth: 3 };
+    let q = Player { x: 1, y: 2, health: 3 };
+    let a = spead + 1;
+    let b = SCORE_MX;
+    let c = compute_totl(3);
+    let d = q.heatlh;
+    let e = compute_total;
+    let f = absx(2.0);
+    let g = speed(3);
+    let h = Plaeyr { x: 1, y: 2, health: 3 };
+    return a;
+}

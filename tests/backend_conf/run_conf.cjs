@@ -91,7 +91,7 @@ async function runFile(o, file, wasmPath) {
   if (p.skip) { res.status = 'native-skip'; res.reason = p.skip; res.constructs = [...new Set(p.refused)].sort(); return res; }
   if (o.a64) {
     const parts = o.a64.split(' ');
-    const ra = await sh(parts[0], [...parts.slice(1), '--passes', o.passes, '--cases', cases.join(','), '--mutant', '0', file], o.timeout * 3);
+    const ra = await sh(parts[0], [...parts.slice(1), '--passes', o.passes, '--cases', cases.join(','), '--mutant', '0', ...(o.imported ? ['--imported'] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), file], o.timeout * 3);
     if (ra.killed) { res.status = 'runner-failed'; res.reason = 'aarch64 runner timed out'; return res; }
     if (ra.code !== 0) { res.status = 'runner-failed'; res.reason = `aarch64 runner exit ${ra.code}: ` + (ra.stderr || ra.stdout).slice(-300); return res; }
     const pa = parseLines(ra.stdout);

@@ -1,0 +1,8 @@
+// expect-error: let type mismatch (u8 = u8[]); a text in double quotes is not a character: write it in single quotes, like 'A'
+// expect-error: let type mismatch (u8[] = u8); a character in single quotes is not a text: write it in double quotes, like "A"
+// expect-error-count: 2
+fn main() -> i64 {
+    let c: u8 = "A";
+    let s: u8[] = 'A';
+    return 0;
+}

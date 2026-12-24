@@ -1,0 +1,7 @@
+// expect: TRAP
+// expect-trap: assertion failed
+fn main() -> i64 {
+    let a: i64 = 2;
+    assert(a + a == 5);
+    return 0;
+}

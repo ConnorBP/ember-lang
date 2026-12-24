@@ -42,3 +42,8 @@ tests/hostile/__pycache__/
 # the GPU shader proof (tools/gpu_proof)
 build_gpu_proof/
 build_gpu_proof_ans13/
+
+# Local Market server state (sessions, mail addresses, per-cart owner records, scoreboards)
+market/carts/.market_state.json
+.publish_auth.json
+market/carts/.leaderboards/

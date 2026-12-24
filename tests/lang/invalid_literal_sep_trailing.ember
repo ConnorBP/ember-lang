@@ -1,0 +1,2 @@
+// expect-error: a digit separator `_` must sit between two digits
+fn main() -> i64 { return 1_; }

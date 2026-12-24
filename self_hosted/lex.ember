@@ -419,6 +419,7 @@ fn decode_float(start: i64, len: i64) -> f64 {
     let mut k: i64 = start;
     while (k < end) {
         let ch: i64 = string_char_at(g_src, k);
+        if (ch == 95) { k = k + 1; continue; }                      // '_' digit separator
         if (ch == 46) { seen_dot = 1; k = k + 1; continue; }       // '.'
         if (ch == 102 || ch == 70) { k = k + 1; continue; }         // 'f'/'F' suffix
         if (ch == 101 || ch == 69) {                                 // 'e'/'E'
@@ -445,28 +446,54 @@ fn decode_float(start: i64, len: i64) -> f64 {
     return mant * pow10(eexp - fdigits);
 }
 
+// GA-LANG-05: consume a digit run that may hold single `_` separators (1_000_000, 0xFF_FF).
+// kind 0 = decimal, 1 = hex, 2 = binary. Returns 0, or -1 when a `_` is not between two digits.
+fn is_run_digit(kind: i64, ch: i64) -> i64 {
+    if (kind == 0) { return is_digit(ch); }
+    if (kind == 1) { return is_xdigit(ch); }
+    if (ch == 48 || ch == 49) { return 1; }
+    return 0;
+}
+fn scan_run(kind: i64) -> i64 {
+    let b: i64 = g_pos;
+    while (is_run_digit(kind, peek(0)) == 1 || peek(0) == 95) { adv(1); }
+    if (g_pos == b) { return 0; }
+    if (string_char_at(g_src, b) == 95 || string_char_at(g_src, g_pos - 1) == 95) { return -1; }
+    let mut j: i64 = b;
+    while (j + 1 < g_pos) {
+        if (string_char_at(g_src, j) == 95 && string_char_at(g_src, j + 1) == 95) { return -1; }
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn lex_number() -> i64 {
     let start: i64 = g_pos;
     let sl: i64 = g_tok_line;
     let sc: i64 = g_tok_col;
     let c0: i64 = peek(0);
 
-    // --- hex: 0x / 0X ---
-    if (c0 == 48 && (peek(1) == 120 || peek(1) == 88)) {   // '0' 'x'/'X'
+    // --- hex 0x / 0X and binary 0b / 0B (digits may hold `_` separators) ---
+    if (c0 == 48 && (peek(1) == 120 || peek(1) == 88 || peek(1) == 98 || peek(1) == 66)) {
+        let mut hex: i64 = 0;
+        if (peek(1) == 120 || peek(1) == 88) { hex = 1; }
         adv(2);
         let digits_start: i64 = g_pos;
-        while (is_xdigit(peek(0)) == 1) { adv(1); }
-        if (g_pos == digits_start) { return lex_error(sl, sc); } // "hex literal requires at least one digit"
+        let mut kind: i64 = 2;
+        if (hex == 1) { kind = 1; }
+        if (scan_run(kind) != 0) { return lex_error(sl, sc); }   // misplaced `_`
+        if (g_pos == digits_start) { return lex_error(sl, sc); } // "literal requires at least one digit"
         // trailing alnum/_ is a malformed suffix
         let after: i64 = peek(0);
         if (is_alnum(after) == 1 || after == 95) { return lex_error(sl, sc); }
-        // decode hex digits -> ivalue
+        // decode the digits -> ivalue
         let mut value: i64 = 0;
         let mut j: i64 = digits_start;
         while (j < g_pos) {
-            let d: i64 = hexval(string_char_at(g_src, j));
-            value = value * 16 + d;
+            let ch: i64 = string_char_at(g_src, j);
             j = j + 1;
+            if (ch == 95) { continue; }
+            if (hex == 1) { value = value * 16 + hexval(ch); } else { value = value * 2 + (ch - 48); }
         }
         let len: i64 = g_pos - start;
         push_tok(Tok::IntLit as i64, start, len, value);
@@ -475,7 +502,7 @@ fn lex_number() -> i64 {
 
     // --- decimal integer part ---
     let mut isfloat: i64 = 0;
-    while (is_digit(peek(0)) == 1) { adv(1); }
+    if (scan_run(0) != 0) { return lex_error(sl, sc); }
 
     // fractional part: '.' unless it is '..' (slice view — belongs to next token)
     if (peek(0) == 46) {   // '.'
@@ -484,7 +511,7 @@ fn lex_number() -> i64 {
         } else {
             isfloat = 1;
             adv(1);
-            while (is_digit(peek(0)) == 1) { adv(1); }
+            if (scan_run(0) != 0) { return lex_error(sl, sc); }
         }
     }
 
@@ -532,16 +559,57 @@ fn lex_number() -> i64 {
     let mut value: i64 = 0;
     let mut j: i64 = start;
     while (j < start + len) {
-        let d: i64 = string_char_at(g_src, j) - 48;
-        value = value * 10 + d;
+        let ch: i64 = string_char_at(g_src, j);
         j = j + 1;
+        if (ch == 95) { continue; }
+        value = value * 10 + (ch - 48);
     }
     push_tok(Tok::IntLit as i64, start, len, value);
     return 0;
 }
 
 // -----------------------------------------------------------------------------
-// string literal: "..." with escapes \n \t \r \\ \" \0 and '\' line
+// GA-LANG-05: character literal 'A' (one ASCII character, or one escape \n \t \r \\ \' \" \0 \xNN).
+// Recorded as an IntLit whose ivalue is the byte value (the span keeps the quotes).
+// Returns 0 / -1.
+// -----------------------------------------------------------------------------
+fn lex_char() -> i64 {
+    let start: i64 = g_pos;
+    let sl: i64 = g_tok_line;
+    let sc: i64 = g_tok_col;
+    adv(1);                     // opening '
+    let ch: i64 = peek(0);
+    if (g_pos >= g_len || ch == 10 || ch == 39) { return lex_error(sl, sc); }   // unterminated / empty
+    let mut v: i64 = ch;
+    if (ch == 92) {   // backslash escape
+        adv(1);
+        let e: i64 = peek(0);
+        if (e == 110) { v = 10; adv(1); }
+        else if (e == 116) { v = 9; adv(1); }
+        else if (e == 114) { v = 13; adv(1); }
+        else if (e == 92) { v = 92; adv(1); }
+        else if (e == 39) { v = 39; adv(1); }
+        else if (e == 34) { v = 34; adv(1); }
+        else if (e == 48) { v = 0; adv(1); }
+        else if (e == 120) {
+            if (is_xdigit(peek(1)) == 1 && is_xdigit(peek(2)) == 1) {
+                v = hexval(peek(1)) * 16 + hexval(peek(2));
+                adv(3);
+            } else { return lex_error(g_line, g_col); }
+        }
+        else { return lex_error(g_line, g_col); }   // unknown escape
+    } else {
+        if (ch >= 128) { return lex_error(g_line, g_col); }   // not ASCII
+        adv(1);
+    }
+    if (peek(0) != 39) { return lex_error(sl, sc); }   // more than one character
+    adv(1);
+    push_tok(Tok::IntLit as i64, start, g_pos - start, v);
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// string literal: "..." with escapes \n \t \r \\ \" \0 \xNN and '\' line
 // continuation. Scans past escapes so the real closing quote is found; rejects
 // an unescaped newline and unknown escapes. The recorded text is the raw source
 // span (quotes + escapes); decoded content is not materialized at lex time.
@@ -567,6 +635,11 @@ fn lex_string() -> i64 {
             if (e == 110 || e == 116 || e == 114 || e == 92 || e == 34 || e == 48) {
                 adv(1);
                 continue;
+            }
+            // \xNN: exactly two hex digits
+            if (e == 120) {
+                if (is_xdigit(peek(1)) == 1 && is_xdigit(peek(2)) == 1) { adv(3); continue; }
+                return lex_error(g_line, g_col);
             }
             return lex_error(g_line, g_col);   // unknown escape
         }
@@ -747,6 +820,12 @@ fn lex(source: string) -> i64 {
         // number
         if (is_digit(c) == 1) {
             if (lex_number() != 0) { go = 0; break; }
+            continue;
+        }
+
+        // character literal 'A'
+        if (c == 39) {   // '\''
+            if (lex_char() != 0) { go = 0; break; }
             continue;
         }
 

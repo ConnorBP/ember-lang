@@ -1,0 +1,2 @@
+// expect-error: f-string format `{value:zz}` is not understood: write `[<|>][0][width][.digits][x|X|b|o|d|?]`, like `{x:.2}`, `{n:x}`, `{name:>8}` or `{dir:?}`
+fn main() -> i64 { let n: i64 = 1; let s = f"{n:zz}"; return string_length(s); }

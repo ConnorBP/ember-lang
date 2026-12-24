@@ -1,0 +1,2 @@
+// expect-error: assert takes a condition and an optional text
+fn main() -> i64 { assert(); return 0; }
