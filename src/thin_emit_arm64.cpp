@@ -1196,26 +1196,27 @@ struct EmitCtx {
         e.bind(cont);
     }
 
+    // GA-SAFE-06: sp below context_t::stack_limit (an address; 0 = no limit) branches to `bad`, the depth check's own trap. Scratch x9, x10.
+    void emit_stack_limit_check(const Label& bad) {
+        if (!ctx.use_context_reg || !ctx.emit_stack_limit_check) return;
+        e.add_reg_imm(XReg::x9, XReg::sp, 0);   // mov x9, sp
+        e.ldr64(XReg::x10, XReg::x19, uint32_t(context_offsets::stack_limit() / 8));
+        e.cmp_reg(XReg::x9, XReg::x10);
+        e.b_cond(ArmCond::cc, bad);
+    }
     // Depth check (mirrors emit_x64's emit_depth_check). 32-bit counter.
     void emit_depth_check() {
         if (!ctx.emit_depth_checks) return;
         if (!ctx.use_context_reg && !ctx.depth_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "call-depth storage is process-local";
-        if (ctx.use_context_reg && ctx.emit_stack_limit_check) {
-            // GA-SAFE-06: sp below context_t::stack_limit traps (limit 0 never traps)
-            const Label low = cold_trap(int(TrapReason::StackOverflow), "stack overflow: call depth exceeded");
-            e.add_reg_imm(XReg::x9, XReg::sp, 0);                                           // mov x9, sp
-            e.ldr64(XReg::x10, XReg::x19, uint32_t(context_offsets::stack_limit() / 8));
-            e.cmp_reg(XReg::x9, XReg::x10);
-            e.b_cond(ArmCond::cc, low);
-        }
         if (ctx.audio.cold && ctx.use_context_reg && context_offsets::max_depth() == context_offsets::depth() + 4 &&
             context_offsets::depth() % 4 == 0 && context_offsets::depth() >= 0 && context_offsets::depth() / 4 <= 0xFFF) {
             // The same test as below with one load of both counters: w9 = call_depth and w10 = max_call_depth, both zero
             // extended, then depth >= max - 1 as a signed 64-bit compare. (The test for a negative depth below can never fire
             // on a zero extended value; it is not needed here.)
             const Label bad = cold_trap(int(TrapReason::StackOverflow), "stack overflow: call depth exceeded");
+            emit_stack_limit_check(bad);
             const uint32_t slot = uint32_t(context_offsets::depth() / 4);
             if (slot > 63) {
                 e.ldr32(XReg::x9, XReg::x19, slot);
@@ -1230,6 +1231,8 @@ struct EmitCtx {
             e.str32(XReg::x9, XReg::x19, slot);
             return;
         }
+        Label ok = e.alloc_label(), trap = e.alloc_label(), after = e.alloc_label();
+        emit_stack_limit_check(trap);   // shares the trap below (no stub of its own)
         // w9 = call_depth; w10 = max_call_depth - 1
         if (ctx.use_context_reg) {
             int32_t doff = context_offsets::depth();
@@ -1246,7 +1249,6 @@ struct EmitCtx {
         e.sub_reg_imm(XReg::x10, XReg::x10, 1);
         // if (depth < 0) trap (corruption)
         e.cmp_reg_imm(XReg::x9, 0);
-        Label ok = e.alloc_label(), trap = e.alloc_label(), after = e.alloc_label();
         e.b_cond(ArmCond::lt, trap);
         // if (depth >= max-1) trap
         e.cmp_reg(XReg::x9, XReg::x10);

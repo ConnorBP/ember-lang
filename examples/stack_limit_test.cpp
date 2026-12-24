@@ -13,6 +13,7 @@
 #include "dispatch_table.hpp"
 #include "jit_memory.hpp"
 
+#include <chrono>
 #include <pthread.h>
 #include <cstdio>
 #include <cstdint>
@@ -90,7 +91,26 @@ static Job run_on_stack(Mod& m, size_t stack_bytes, int32_t max_depth) {
     return j;
 }
 
+// `stack_limit_test bench`: the cost of the check on a call-heavy script (fib), with and without it, in ms per run
+static int bench() {
+    const std::string fib = "fn fib(n: i64) -> i64 { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }\nfn main() -> i64 { return fib(34) & 255; }\n";
+    for (int round = 0; round < 3; ++round)
+        for (bool on : {false, true}) {
+            Mod m;
+            if (!compile(fib, on, m)) return 1;
+            Job j{&m, 512, 0, false, TrapReason::None};
+            const auto t0 = std::chrono::steady_clock::now();
+            run_on_stack(m, size_t(64) << 20, 512);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::printf("fib(34) %s: %.1f ms\n", on ? "with the stack check   " : "without the stack check", ms);
+            (void)j;
+            for (auto& cf : m.fns) if (cf.exec) free_executable(cf.exec);
+        }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "bench") return bench();
     const bool control = argc > 1;   // `stack_limit_test control`: the check compiled out, a small stack must then crash (proves the test bites)
     setvbuf(stdout, NULL, _IONBF, 0);
     // a 31 KiB frame per call: 100 calls need ~3 MiB of stack
