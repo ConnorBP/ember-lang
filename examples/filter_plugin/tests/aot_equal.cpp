@@ -66,7 +66,8 @@ int main(int argc, char** argv) {
     std::uint64_t all_hash = 1469598103934665603ULL;
     for (std::size_t fi = 0; fi < nf; ++fi) {
         const FilterInfo& info = *all[fi];
-        const std::string path = dir + "/" + info.name + "_vst.ember";
+        std::string path = dir + "/" + info.name + "_vst.ember";
+        { std::ifstream chk(path, std::ios::binary); if (!chk) path = dir + "/" + info.name + ".ember"; }
         std::string err; EmberModule jit0;
         if (!jit0.compileFile(path, err)) { std::printf("FAIL %s: JIT compile: %s\n", info.name, err.c_str()); ++failures; continue; }
         std::vector<float> pv;

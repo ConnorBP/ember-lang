@@ -6,6 +6,7 @@ set(FP_FILTER_DIR ${CMAKE_SOURCE_DIR}/examples/filters)
 set(FP_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen)
 file(MAKE_DIRECTORY ${FP_GEN_DIR})
 set(FP_FILTERS howl cascade prism squelch)
+set(FP_MIX_EFFECTS reverb_room bus_glue)
 
 # EMBER_GLIBC_COMPAT_SRC: the old-glibc shim of the cross build (empty elsewhere); the generator runs on the old system's glibc under qemu
 add_executable(ember_aot ember_aot.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -36,6 +37,15 @@ foreach(_f ${FP_FILTERS})
         COMMAND ember_aot ${FP_FILTER_DIR}/${_f}_vst.ember ${_f} ${_out}
         DEPENDS ember_aot ${FP_FILTER_DIR}/${_f}_vst.ember
         COMMENT "ember_aot ${_f}_vst.ember"
+        VERBATIM)
+    list(APPEND FP_GEN_SOURCES ${_out})
+endforeach()
+foreach(_f ${FP_MIX_EFFECTS})
+    set(_out ${FP_GEN_DIR}/${_f}.gen.cpp)
+    add_custom_command(OUTPUT ${_out}
+        COMMAND ember_aot ${FP_FILTER_DIR}/${_f}.ember ${_f} ${_out}
+        DEPENDS ember_aot ${FP_FILTER_DIR}/${_f}.ember
+        COMMENT "ember_aot ${_f}.ember"
         VERBATIM)
     list(APPEND FP_GEN_SOURCES ${_out})
 endforeach()

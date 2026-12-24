@@ -237,6 +237,83 @@ int main() {
         for (int v = 0; v < 8; ++v) if (s2.voice_for_test(v).active && s2.voice_for_test(v).wave == 2) ++dry_triangle;
         CHECK(dry_triangle == 1, "a filtered-bass record whose filter is off in the table plays the fallback triangle (%d triangle voices)", dry_triangle);
     }
+    // 9. S3-S5 mix engine: pad voice pool isolation, shared reverb tail, glue ceiling + kick ducking, and dry SFX bypass
+    {
+        CHECK(hook.reverb_available() && hook.glue_available(), "reverb_room and bus_glue initialized");
+        // Pad pool isolation: 3+ pad voices never steal any of the 8 active SFX voices.
+        AudioScheduler sp(kRate);
+        sp.even = false;
+        sp.set_master_stage(false);
+        std::vector<int32_t> sfx_and_pad;
+        for (int i = 0; i < 8; ++i) rec(sfx_and_pad, 0, 440 + i * 30, 440 + i * 30, 500, 10);
+        sp.queue(sfx_and_pad.data(), 8, 8, 1);   // all 8 are SFX (music_from == 8)
+        float tmp[512];
+        sp.render(tmp, 512);
+        std::vector<int32_t> pads;
+        for (int i = 0; i < 5; ++i) rec(pads, 2 | (1 << 11) | (4 << 5), 130 + i * 40, 130 + i * 40, 600, 6);
+        sp.queue(pads.data(), 5, 0, 2);          // all 5 are pad music voices
+        sp.render(tmp, 512);
+        int active_sfx = 0, active_pad = 0;
+        for (int v = 0; v < 8; ++v) if (sp.voice_for_test(v).active && !sp.voice_for_test(v).is_music) ++active_sfx;
+        for (int v = 0; v < 3; ++v) if (sp.pad_voice_for_test(v).active) ++active_pad;
+        CHECK(active_sfx == 8 && active_pad == 3, "pad pool isolation: %d/8 SFX alive, %d/3 pad alive", active_sfx, active_pad);
+
+        // Reverb sends: dry vs reverb-enabled music produce a non-silent decaying tail, while kick (mix_lane 5) sends 0.
+        int32_t mix_rev[16] = {11, 5, 14, 14, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        std::vector<std::vector<int32_t>> lead_hit(96), kick_hit(96);
+        rec(lead_hit[0], 3 | (1 << 5), 440, 440, 120, 10);
+        rec(kick_hit[0], 2 | (5 << 5), 140, 45, 80, 12);
+        auto run_mix_sched = [&](const std::vector<std::vector<int32_t>>& tks, const int32_t* mx, int mfrom, double secs, EmberLaneFilters* hk) {
+            AudioScheduler s(kRate);
+            s.set_master_stage(false);
+            if (hk) s.set_lane_hook(hk, 3);
+            std::vector<float> out;
+            const int blocks = int(secs * kRate / 512.0);
+            size_t ti = 0;
+            float b[512];
+            for (int bl = 0; bl < blocks; ++bl) {
+                const double wall = double(bl) * 512.0 / kRate;
+                while (ti < tks.size() && double(ti) / 60.0 <= wall) {
+                    if (!tks[ti].empty()) s.queue(tks[ti].data(), int(tks[ti].size() / 5), mfrom, int64_t(ti), 0, nullptr, mx);
+                    ++ti;
+                }
+                s.render(b, 512);
+                out.insert(out.end(), b, b + 512);
+            }
+            return out;
+        };
+        EmberLaneFilters hrev; hrev.init(kRate, quality, err);
+        const auto m_dry = run_mix_sched(lead_hit, nullptr, 0, 1.0, nullptr);
+        const auto m_rev = run_mix_sched(lead_hit, mix_rev, 0, 1.0, &hrev);
+        const double tail_dry = rms(m_dry, 12000, 30000), tail_rev = rms(m_rev, 12000, 30000);
+        CHECK(tail_rev > tail_dry + 5e-4, "reverb tail audible after note ends (dry=%g rev=%g)", tail_dry, tail_rev);
+
+        // Kick ducking + SFX dry bypass: SFX signal is identical with or without heavy ducking + reverb!
+        int32_t mix_duck[16] = {9, 6, 12, 10, 0, 0, 10, 6, 3, 15, 0, 15, 180, 1, 0, 0};
+        EmberLaneFilters hduck; hduck.init(kRate, quality, err);
+        std::vector<std::vector<int32_t>> sfx_only(60);
+        rec(sfx_only[0], 0, 660, 660, 200, 12);
+        const auto sfx_plain = run_mix_sched(sfx_only, nullptr, 1, 0.5, nullptr);
+        const auto sfx_mixed = run_mix_sched(sfx_only, mix_duck, 1, 0.5, &hduck);   // music_from=1 => SFX bypasses reverb & glue!
+        CHECK(ndiff(sfx_plain, sfx_mixed) == 0, "SFX bypasses reverb and glue completely (%zu samples differ)", ndiff(sfx_plain, sfx_mixed));
+
+        // Direct kick trigger ducking check on EmberLaneFilters::glue_process
+        EmberLaneFilters hg; hg.init(kRate, 0, err);
+        std::vector<float> sine(4096);
+        for (int i = 0; i < 4096; ++i) sine[i] = 0.25f * std::sin(2.0f * 3.14159265f * 220.0f * i / float(kRate));
+        auto s_pre = sine, s_duck = sine;
+        hg.glue_process(s_pre.data(), 2048, 0, 15, 14, 140, 0);
+        hg.glue_process(s_duck.data(), 2048, 0, 15, 14, 140, 1);
+        const double pre_r = rms(s_pre, 512, 1536), duck_r = rms(s_duck, 512, 1536);
+        CHECK(duck_r < pre_r * 0.65, "kick trigger ducks bus_glue (pre=%g duck=%g)", pre_r, duck_r);
+
+        // Kick (mix_lane 5) must NOT feed reverb even when drums send is 15.
+        int32_t mix_krev[16] = {10, 4, 15, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0};
+        EmberLaneFilters hk; hk.init(kRate, quality, err);
+        const auto k_dry = run_mix_sched(kick_hit, nullptr, 0, 0.5, nullptr);
+        const auto k_rev = run_mix_sched(kick_hit, mix_krev, 0, 0.5, &hk);
+        CHECK(ndiff(k_dry, k_rev) == 0, "kick drum (mix_lane 5) bypasses reverb send (%zu samples differ)", ndiff(k_dry, k_rev));
+    }
     std::printf("  filtered render: load %.3f of the audio time (one bass lane, quality %d)\n", f1.load, quality);
     if (g_fail) { std::printf("pocket_filters_test: %d FAILED\n", g_fail); return 1; }
     std::printf("pocket_filters_test: ok\n");

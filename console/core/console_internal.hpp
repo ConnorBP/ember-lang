@@ -40,6 +40,24 @@ struct FilterSpec {
         return type == o.type && cut == o.cut && res == o.res && env == o.env && drive == o.drive && key == o.key && dec == o.dec;
     }
 };
+// Shared music-bus mix settings (plan_MUSIC_MIX S4/S5). All defaults are off.
+struct MixSpec {
+    bool has_reverb = false;
+    uint8_t rev_size = 7, rev_damp = 7, rev_mix = 0;       // 0..15 (mix 0 = off)
+    uint8_t send[5] = {0, 0, 0, 0, 0};                     // lead, bass, arp, pad, drums (0..15)
+    uint8_t glue_preset = 0;                               // 0 off, 1 gentle, 2 warm, 3 punch
+    uint8_t glue_mix = 15;                                 // 0..15
+    uint8_t duck_amt = 0;                                  // 0..15 (0 = off)
+    uint16_t duck_rel = 140;                               // 20..500 ms
+    bool active() const { return (has_reverb && rev_mix > 0) || glue_preset > 0 || duck_amt > 0; }
+    bool operator==(const MixSpec& o) const {
+        return has_reverb == o.has_reverb && rev_size == o.rev_size && rev_damp == o.rev_damp &&
+               rev_mix == o.rev_mix && send[0] == o.send[0] && send[1] == o.send[1] &&
+               send[2] == o.send[2] && send[3] == o.send[3] && send[4] == o.send[4] &&
+               glue_preset == o.glue_preset && glue_mix == o.glue_mix &&
+               duck_amt == o.duck_amt && duck_rel == o.duck_rel;
+    }
+};
 struct TuneSection {
     char name[16] = {};
     int name_len = 0;
@@ -47,9 +65,11 @@ struct TuneSection {
     int glide = 60;   // ms a "~" slide takes (plan_MUSIC_SLIDE 3.2)
     int bw = 2, bv = 10;   // the bass wave (0..3) and volume: triangle 10 unless the text says `bass <wave> [vol]`
     int dw = 2, dv = 10;   // the bass while its filter is not running (`fallback <wave> [vol]`): triangle 10, what the bass was before filters
+    int pw = 2, pv = 6;    // the pad wave (0..3) and volume: triangle 6 unless `pad <wave> [vol]`
     FilterSpec flt[3];
-    uint8_t row[4][kTuneRow] = {};
-    int len[4] = {0, 0, 0, 0};
+    MixSpec mix;
+    uint8_t row[5][kTuneRow] = {};
+    int len[5] = {0, 0, 0, 0, 0};
     uint8_t chords[kMaxTuneBars] = {};
     VaryRule vary[4];
     bool has_vary = false;
@@ -65,9 +85,11 @@ struct Tune {
     int glide = 60;
     int bw = 2, bv = 10;
     int dw = 2, dv = 10;
+    int pw = 2, pv = 6;
     FilterSpec flt[3];
-    uint8_t row[4][kTuneRow];   // lead, bass, arp, drums (the raw row bytes)
-    int len[4] = {0, 0, 0, 0};  // 0 = the lane is absent and plays as '-'
+    MixSpec mix;
+    uint8_t row[5][kTuneRow] = {};   // lead, bass, arp, drums, pad (the raw row bytes)
+    int len[5] = {0, 0, 0, 0, 0};    // 0 = the lane is absent and plays as '-'
     uint8_t chords[kMaxTuneBars];
     VaryRule vary[4];           // optional per-lane variation rules (lead, bass, arp, drums)
     bool has_vary = false;
@@ -88,10 +110,13 @@ struct Music {
     int vary_b = -1;                      // bar-in-loop index (0..7) for which vary_buf was generated
     uint8_t vary_buf[4][16] = {};         // active 16-step variation buffer for the current bar
     bool vary_active[4] = {false, false, false, false};
-    int lane_vol[4] = {15, 15, 15, 15};   // per-lane gain 0..15 (15 = full)
+    int lane_vol[5] = {15, 15, 15, 15, 15};   // per-lane gain 0..15 (lead, bass, arp, drums, pad; 15 = full)
     bool fo_set[3] = {false, false, false};   // music_filter(lane, cut, res) is in force on the lane
     FilterSpec fo[3];                         // ... and what it set: type 0 = off, else only cut and res count (mu_refresh_filters)
     FilterSpec cur[3];                        // the filter each lane has now (the sequenced line or the override)
+    MixSpec cur_mix;                          // active section's mix settings (reverb, sends, glue, duck)
+    bool mix_active = false;                  // true when cur_mix has reverb/glue/duck active
+    uint32_t kick_trig = 0;                   // monotonic 1..8388608 counter incremented on drum kicks when ducking is active
     int tps_ovr = 0;                      // 0 = section default; 2..30 = live tempo override
     int key_shift = 0;                    // -24..+24 semitone transpose
     int mode_ovr = -1;                    // -1 = section default; 0..7 = live mode remap
@@ -141,6 +166,7 @@ struct Device {
     int8_t axes[4] = {0, 0, 0, 0};   // lx, ly, rx, ry, -127..127, latched per tick (ec_tick_ex)
     int32_t aq[(kMaxAudioEvents + kMusicEvents) * kAudioFields];
     int32_t fltab[kFilterLanes * kFilterFields] = {};   // ec_audio_filters()
+    int32_t mixtab[kMixFields] = {};                    // ec_audio_mix()
     int aq_n = 0;
     int aq_music = kMaxAudioEvents + kMusicEvents;   // index of the first sequencer record in this window (past the end: none)
     Music mu;

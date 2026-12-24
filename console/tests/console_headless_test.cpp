@@ -6194,6 +6194,100 @@ static void sec_music_streams(const std::vector<std::string>& names) {
 
 // The music's filters (docs/planning/plan_FILTER_LAB.md 6.1): the `filter` line, the `bass` wave, lane bits in field 0,
 // ec_audio_filters(), music_filter(), and that a tune without them is byte for byte what it was.
+// Music Mix S3-S5 (plan_MUSIC_MIX.md): pad lane, reverb/send, glue compressor, kick ducking, ec_audio_mix().
+static void sec_music_mix() {
+    section(49, "music mix S3-S5: pad lane, reverb, send, glue, duck, ec_audio_mix");
+    using ember::console::kAudioMixLaneMask;
+    using ember::console::kAudioMixLaneShift;
+    using ember::console::kAudioPad;
+    using ember::console::kMixFields;
+    auto run_mix = [&](const std::string& text, int ticks, const std::vector<std::pair<int, std::string>>& at = {},
+                       std::vector<std::array<int32_t, kMixFields>>* mix_out = nullptr) {
+        const std::string src = mu_cart("    " + mu_call(text.c_str()) + "\n", "", at);
+        if (!mix_out) return mu_run(src, ticks);
+        load(src, 1);
+        MuTape tp;
+        tp.music.push_back({});
+        mix_out->assign(size_t(ticks + 1), {});
+        for (int t = 1; t <= ticks; ++t) {
+            ec_tick(0);
+            const int n = ec_audio_count(), mf = ec_audio_music();
+            const int32_t* q = ec_audio_ptr();
+            std::vector<MuRec> mr;
+            for (int r = mf; r < n; ++r) mr.push_back({q[r * 5], q[r * 5 + 1], q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]});
+            tp.music.push_back(std::move(mr));
+            const int32_t* mx = ec_audio_mix();
+            for (int k = 0; k < kMixFields; ++k) (*mix_out)[size_t(t)][size_t(k)] = mx[k];
+        }
+        return tp;
+    };
+    const std::string rows =
+        "lead   0.2.4.2.0.2.4.7.\nbass   r.r.t.r.r.f.r.o.\narp    2...............\ndrums  1.4.2.4.1.4.2.4.\nchords 0\n";
+    const std::string plain = "tune mx0 tps 5 key C mode major lead saw 7\n" + rows;
+    std::vector<std::array<int32_t, kMixFields>> mix_plain;
+    const MuTape tp_plain = run_mix(plain, 48, {}, &mix_plain);
+    bool all_zero = true, no_mix_bits = true;
+    for (size_t t = 1; t < mix_plain.size(); ++t)
+        for (int v : mix_plain[t]) if (v != 0) all_zero = false;
+    for (size_t t = 1; t < tp_plain.music.size(); ++t)
+        for (const MuRec& r : tp_plain.music[t]) if (r[0] & (kAudioPad | kAudioMixLaneMask)) no_mix_bits = false;
+    check(all_zero, "dry tune without pad/reverb/glue/duck: ec_audio_mix() is all zero on every tick");
+    check(no_mix_bits, "dry tune without pad/reverb/glue/duck: zero pad and mix-lane bits emitted");
+
+    // S3: pad lane (default triangle 6, chord 'c' emits 3 triad notes in octave 3-4 with kAudioPad)
+    const std::string with_pad = "tune mx1 tps 5 key C mode major lead saw 7 pad triangle 6\npad    c...............\n" + rows;
+    const MuTape tp_pad = run_mix(with_pad, 24);
+    int pad_cnt = 0;
+    bool pad_ok = true;
+    for (const MuRec& r : tp_pad.music[1]) {
+        if (r[0] & kAudioPad) {
+            ++pad_cnt;
+            if ((r[0] & 7) != 2 || r[4] != 6 || r[1] < 120 || r[1] > 420) pad_ok = false;
+        }
+    }
+    check(pad_cnt == 3 && pad_ok, "pad c: emits 3 triad triangle@6 notes in octave 3-4 with kAudioPad (got " + std::to_string(pad_cnt) + ")");
+    const MuTape tp_pad_mute = run_mix(with_pad, 24, {{1, "music_lane(4, 0);"}});
+    int muted_pads = 0;
+    for (size_t t = 2; t < tp_pad_mute.music.size(); ++t)
+        for (const MuRec& r : tp_pad_mute.music[t]) if (r[0] & kAudioPad) ++muted_pads;
+    check(muted_pads == 0, "music_lane(4, 0) mutes pad lane cleanly");
+
+    // S4 + S5: reverb, default sends, explicit send override, glue preset, duck + kick trigger counter
+    const std::string full =
+        "tune mx2 tps 5 key C mode major lead saw 7 pad triangle 6\n"
+        "reverb 9 6 7\n"
+        "send arp 8\n"
+        "glue warm 12\n"
+        "duck 10 160\n"
+        "pad    c...............\n" + rows;
+    std::vector<std::array<int32_t, kMixFields>> mix_full;
+    const MuTape tp_full = run_mix(full, 48, {}, &mix_full);
+    const auto& m1 = mix_full[1];
+    check(m1[0] == 9 && m1[1] == 6 && m1[2] == 7, "reverb 9 6 7 reflected in ec_audio_mix()[0..2]");
+    check(m1[3] == 5 && m1[4] == 0 && m1[5] == 8 && m1[6] == 10 && m1[7] == 2,
+          "default sends lead=5 bass=0 pad=10 drums=2 and explicit arp=8 override");
+    check(m1[8] == 2 && m1[9] == 12 && m1[11] == 10 && m1[12] == 160, "glue warm 12 and duck 10 160 in ec_audio_mix()");
+    check(m1[13] >= 1 && mix_full[48][13] > m1[13], "kick trigger counter increments on kick hits");
+    int seen_ml = 0;
+    for (const MuRec& r : tp_full.music[1]) seen_ml |= (1 << ((r[0] & kAudioMixLaneMask) >> kAudioMixLaneShift));
+    check((seen_ml & (1 << 4)) && (seen_ml & (1 << 5)), "pad (4) and kick (5) mix-lane bits tagged when mix active");
+
+    // Validation rejects bad pad/reverb/send/glue/duck lines
+    auto reject = [&](const std::string& body, const char* what) {
+        const std::string src = mu_cart("    " + mu_call(body.c_str()) + "\n", "", {});
+        ec_log_clear();
+        const int rc = load(src, 1);
+        const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+        check(rc == 0 && lg.find("music:") != std::string::npos, std::string("reject ") + what + " (got: " + lg + ")");
+        ec_log_clear();
+    };
+    reject("tune b1 pad bogus\nchords 0\n", "bad pad wave");
+    reject("tune b2\nreverb 20 5 5\nchords 0\n", "reverb out of range");
+    reject("tune b3\nsend kick 5\nchords 0\n", "bad send lane");
+    reject("tune b4\nglue mega\nchords 0\n", "bad glue preset");
+    reject("tune b5\nduck 10 5\nchords 0\n", "duck release < 20");
+}
+
 static void sec_music_filters() {
     section(48, "music filters: filter lines, lane bits, ec_audio_filters, music_filter, the bass wave");
     using ember::console::kAudioLaneMask;
@@ -7883,6 +7977,7 @@ int main(int argc, char** argv) {
         sec_music(e0, e2, e3);
         sec_music_streams(names);
         sec_music_filters();
+        sec_music_mix();
         sec_music_slides();
         std::printf("%d checks, %d failed\nconsole_headless_test (music only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
         return g_fail ? 1 : 0;
@@ -7930,6 +8025,7 @@ int main(int argc, char** argv) {
     sec_music(live_ember, live_home, live_warm);
     sec_music_streams(names);
     sec_music_filters();
+    sec_music_mix();
     sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();

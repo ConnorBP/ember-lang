@@ -25,7 +25,17 @@ constexpr TypeMap kTypes[9] = {{0, 0, 0.0f},                                    
                                {2, 0, 0.0f}, {2, 1, 0.0f},                       // prism, prism_bp
                                {3, 0, -1.0f}};                                   // squelch (keeps its default Comp)
 constexpr int kScripts = 4, kLanes = 3, kParams = 16;
+constexpr int kReverbIdx = 4, kGlueIdx = 5;
 constexpr std::int64_t kBudget = 1LL << 44;   // our own scripts are trusted: the budget only stops a bug
+
+// bus_glue.ember presets (plan_MUSIC_MIX S5): Threshold, Ratio, Attack, Release, Knee, Makeup
+struct GluePreset { float thresh, ratio, attack, release, knee, makeup; };
+constexpr GluePreset kGluePresets[4] = {
+    {0.0f,   1.0f, 12.0f, 120.0f, 6.0f, 0.0f},   // 0: off (unity compression so kick ducking can run alone)
+    {-14.0f, 2.5f, 12.0f, 120.0f, 6.0f, 1.5f},   // 1: gentle
+    {-18.0f, 3.0f, 15.0f, 160.0f, 8.0f, 2.5f},   // 2: warm
+    {-16.0f, 4.0f, 25.0f,  90.0f, 4.0f, 2.0f},   // 3: punch
+};
 
 }  // namespace
 
@@ -37,6 +47,10 @@ struct EmberLaneFilters::Impl {
         float defaults[kParams] = {};
     };
     Inst inst[kLanes][kScripts];
+    Inst reverb;
+    Inst glue;
+    float reverb_params[kParams] = {};
+    float glue_params[kParams] = {};
     struct Lane {
         int script = 0;
         float params[kParams] = {};
@@ -84,6 +98,25 @@ bool EmberLaneFilters::init(int sample_rate, int quality, std::string& err) {
             in.ready.store(true, std::memory_order_release);
         }
     }
+    auto init_mix = [&](Impl::Inst& in, float* params, int idx) {
+        if (std::size_t(idx) >= n) { I.failed.fetch_add(1); in.dead.store(true); return; }
+        in.run.reset(new fp::aot::Instance(*all[idx]));
+        if (!in.run->ok()) {
+            in.run.reset();
+            in.dead.store(true);
+            I.failed.fetch_add(1);
+            I.errs += std::string("mix ") + all[idx]->name + ": the generated code does not fit this build; ";
+            return;
+        }
+        for (std::size_t k = 0; k < all[idx]->param_count; ++k) {
+            const fp::aot::Param& p = all[idx]->params[k];
+            if (p.id < unsigned(kParams)) in.defaults[p.id] = p.def;
+        }
+        std::memcpy(params, in.defaults, kParams * sizeof(float));
+        in.ready.store(true, std::memory_order_release);
+    };
+    init_mix(I.reverb, I.reverb_params, kReverbIdx);
+    init_mix(I.glue, I.glue_params, kGlueIdx);
     init_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     err = I.errs;
     return I.failed.load() == 0;
@@ -155,6 +188,98 @@ void EmberLaneFilters::process(int lane, float* buf, int n) {
     if (!ok) {
         std::memcpy(buf, impl_->scratch, size_t(n) * sizeof(float));
         in.dead.store(true, std::memory_order_relaxed);
+        dead_.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+bool EmberLaneFilters::reverb_available() const {
+    return impl_->reverb.ready.load(std::memory_order_acquire) && !impl_->reverb.dead.load(std::memory_order_relaxed);
+}
+
+bool EmberLaneFilters::glue_available() const {
+    return impl_->glue.ready.load(std::memory_order_acquire) && !impl_->glue.dead.load(std::memory_order_relaxed);
+}
+
+void EmberLaneFilters::reverb_process(const float* in, float* out, int n, int size, int damp) {
+    if (!in || !out || n <= 0) return;
+    Impl& I = *impl_;
+    if (!I.reverb.ready.load(std::memory_order_acquire) || I.reverb.dead.load(std::memory_order_relaxed)) {
+        std::memset(out, 0, size_t(n) * sizeof(float));
+        return;
+    }
+    if (n > Impl::PocketBlock) n = Impl::PocketBlock;
+    float* p = I.reverb_params;
+    p[0] = float(std::clamp(size, 0, 15)) / 15.0f;   // Size
+    p[1] = float(std::clamp(damp, 0, 15)) / 15.0f;   // Damp
+    p[2] = 1.0f;                                     // Mix: 100% wet on the parallel send bus
+    p[5] = float(I.quality);                         // Quality: 0 Eco mono (handheld), 1 Good (desktop)
+    p[8] = 0.0f;                                     // Bypass
+    const float* inp[1] = {in};
+    float* outp[1] = {out};
+    ember::ext_audio::AudioContext ctx;
+    ctx.sample_rate = I.rate;
+    ctx.block_size = n;
+    ctx.num_input_channels = 1;
+    ctx.num_output_channels = 1;
+    ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
+    ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
+    ctx.sample_precision = 32;
+    ctx.parameter_count = 9;
+    ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(p);
+    bool ok;
+    {
+        EmberVst3::ScopedDenormalDisabler ftz;
+        ok = I.reverb.run->process32(ctx, n, kBudget);
+    }
+    if (!ok) {
+        std::memset(out, 0, size_t(n) * sizeof(float));
+        I.reverb.dead.store(true, std::memory_order_relaxed);
+        dead_.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+void EmberLaneFilters::glue_process(float* buf, int n, int preset, int mix, int duck_amt, int duck_rel_ms, uint32_t kick_trig) {
+    if (!buf || n <= 0) return;
+    Impl& I = *impl_;
+    if (!I.glue.ready.load(std::memory_order_acquire) || I.glue.dead.load(std::memory_order_relaxed)) return;
+    if (n > Impl::PocketBlock) n = Impl::PocketBlock;
+    const GluePreset& gp = kGluePresets[std::clamp(preset, 0, 3)];
+    float* p = I.glue_params;
+    p[0] = gp.thresh;
+    p[1] = gp.ratio;
+    p[2] = gp.attack;
+    p[3] = gp.release;
+    p[4] = gp.knee;
+    p[5] = gp.makeup;
+    p[6] = float(std::clamp(duck_amt, 0, 15)) / 15.0f;
+    p[7] = float(std::clamp(duck_rel_ms, 20, 500));
+    p[8] = 0.0f;
+    p[9] = float(kick_trig > 8388608u ? (kick_trig % 8388608u) : kick_trig);
+    // When glue is off and ducking runs alone, keep Mix at 1.0 so the duck envelope acts at full depth.
+    p[10] = (preset <= 0) ? 1.0f : (float(std::clamp(mix, 0, 15)) / 15.0f);
+    p[11] = 0.0f;
+    p[12] = float(I.quality);
+    std::memcpy(I.scratch, buf, size_t(n) * sizeof(float));
+    float* inp[1] = {I.scratch};
+    float* outp[1] = {buf};
+    ember::ext_audio::AudioContext ctx;
+    ctx.sample_rate = I.rate;
+    ctx.block_size = n;
+    ctx.num_input_channels = 1;
+    ctx.num_output_channels = 1;
+    ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
+    ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
+    ctx.sample_precision = 32;
+    ctx.parameter_count = 13;
+    ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(p);
+    bool ok;
+    {
+        EmberVst3::ScopedDenormalDisabler ftz;
+        ok = I.glue.run->process32(ctx, n, kBudget);
+    }
+    if (!ok) {
+        std::memcpy(buf, I.scratch, size_t(n) * sizeof(float));
+        I.glue.dead.store(true, std::memory_order_relaxed);
         dead_.fetch_add(1, std::memory_order_relaxed);
     }
 }

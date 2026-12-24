@@ -18,7 +18,7 @@ vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(repo, 'web/console/filter_modules.js'), 'utf8'), sandbox, { filename: 'filter_modules.js' });
 const FM = sandbox.window.EP.FilterModules;
 let ProcClass = null;
-const wsb = { AudioWorkletProcessor: class { constructor() { this.port = { postMessage(m) { wsb.msgs.push(m); } }; } }, registerProcessor(n, c) { ProcClass = c; },
+const wsb = { AudioWorkletProcessor: class { constructor() { this.port = { postMessage(m) { wsb.msgs.push(m); } }; } }, registerProcessor(n, c) { if (n === 'ember-lane') ProcClass = c; },
   WebAssembly, Math, Float32Array, BigInt, DataView, Number, Error, Object, msgs: [] };
 vm.createContext(wsb);
 vm.runInContext(FM.worklet, wsb, { filename: 'filter_worklet.js (from filter_modules.js)' });

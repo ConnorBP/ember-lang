@@ -37,13 +37,18 @@ constexpr int kPaletteSize = 16;
 constexpr int kMaxSprites = 64;
 constexpr int kMaxSpriteDim = 32;
 constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call window
-constexpr int kMusicEvents = 8;       // slots after them for the music sequencer (it queues at most 6 per tick)
+constexpr int kMusicEvents = 12;      // slots after them for the music sequencer (up to 9 per tick with a pad triad)
 constexpr int kAudioFields = 5;
-// Audio record field 0 (plan_MUSIC_SLIDE 5.1): bits 0-2 the wave (0..4); the music sequencer's lead records may add
+// Audio record field 0 (plan_MUSIC_SLIDE 5.1, plan_MUSIC_MIX): bits 0-2 the wave (0..4); the music sequencer's lead records may add
 // slide flags above it. Cart tone/beep records never carry flags. Every reader masks the wave with kAudioWaveMask.
 constexpr int kAudioWaveMask = 7;
 constexpr int kAudioHold = 8;                       // slurred onward: hold the peak past ms until continued, else release at ms + 60 ms
 constexpr int kAudioSlide = 16;                     // continue the held lead voice (legato), gliding f0 -> f1 over the glide time
+// Mix lane bits (plan_MUSIC_MIX S4/S5): bits 5-7 identify the music lane (1 lead, 2 bass, 3 arp, 4 pad, 5 kick, 6 snare/hat)
+// ONLY when a tune has reverb/glue/duck active; dry/legacy tunes keep them 0 (byte-for-byte identical streams).
+constexpr int kAudioMixLaneShift = 5;
+constexpr int kAudioMixLaneMask = 7 << kAudioMixLaneShift;
+constexpr int kAudioPad = 1 << 11;                  // sustained triad pad voice (dedicated 3-slot pool, never cuts SFX)
 constexpr int kAudioGlideShift = 12;                // bits 12-21: the glide in ms (0..1000), on SLIDE records only
 constexpr int kAudioFlagMask = ~kAudioWaveMask & ((1 << 22) - 1);
 // Lane bits (plan_FILTER_LAB 6.1): bits 22-23 of a MUSIC record's field 0 hold lane + 1 (1 lead, 2 bass, 3 arpeggio) when that
@@ -61,6 +66,7 @@ constexpr int kAudioDryMask = 0x7F << kAudioDryShift;
 constexpr int kFilterLanes = 3;                     // lead, bass, arpeggio (drums take no filter)
 constexpr int kFilterFields = 8;                    // type (0 off, 1..8), cut Hz, res, env, dec ms, drive, key, 0
 constexpr int kFilterTypes = 8;                     // howl howl_hp howl_late cascade cascade12 prism prism_bp squelch
+constexpr int kMixFields = 16;                      // ec_audio_mix(): reverb[0..2], sends[3..7], glue[8..10], duck[11..12], kick_trig[13], reserved[14..15]
 constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
@@ -181,6 +187,7 @@ EC_API void ec_log_clear(void);
 EC_API const int32_t* ec_audio_ptr(void);
 EC_API int ec_audio_count(void);
 EC_API const int32_t* ec_audio_filters(void);   // kFilterLanes rows of kFilterFields int32: the music's filter settings this tick (all 0 when none)
+EC_API const int32_t* ec_audio_mix(void);       // kMixFields (16) int32: shared reverb, lane sends, glue compressor, kick ducking (all 0 when none)
 EC_API int ec_audio_music(void);   // cart records at the front of the current window; [ec_audio_music(), ec_audio_count()) are the music's
 EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);
