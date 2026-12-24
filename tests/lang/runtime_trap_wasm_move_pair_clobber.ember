@@ -1,0 +1,16 @@
+// expect-trap: bounds check
+// Found by the differential fuzzer (tools/fuzz). The wasm emitter treated a `Move` of the first half of a slice's (pointer, length)
+// pair as a copy of the whole pair, also when the Move was a plain i64 copy: instcombine turns the sub-slice pointer `ptr + 0` into
+// such a Move, and the copy then wrote the vreg after its destination, the new length, with the old length (2). When licm hoisted
+// the constant definition of that length out of the loop nothing repaired it, and the store below to an EMPTY slice did not trap
+// (the module returned 7 where every other back end traps with a bounds check).
+fn main() -> i64 {
+    let mut w: i64 = 0;
+    while (w < 1) {
+        w += 1;
+        let mut a: i8[2] = [(1 as i8), (2 as i8)];
+        let s: i8[] = a[0..0];
+        s[1] = (0 as i8);
+    }
+    return 7;
+}
