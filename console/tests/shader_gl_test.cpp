@@ -986,7 +986,7 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
 }
 
 
-// Cairnlight itself (the real shader, the real world after a few ticks): vox_see against the walk the cart has, chip and processor
+// Cairnlight itself (the real shader, the real world after a few ticks): vox_see against the walk, chip and processor
 void cairnlight_see_test(ShaderGl& sg) {
   std::string src;
   for (int i = 0; i < ec_catalog_count(); ++i)
@@ -994,11 +994,13 @@ void cairnlight_see_test(ShaderGl& sg) {
   if (src.empty()) { std::printf("SHADER_GL cairnlight: not in this build's catalog, skipped\n"); return; }
   std::string err;
   bool found = false;
-  // The cart itself keeps `walk(vox, ...)`: on the handheld vox_see was measured no faster for it, and its generated text is pinned. The test puts
-  // vox_see into a copy, so the pass is still proven on the real shader and the real world.
-  const std::string walk_src = src;
-  const std::string see_src = repl(src, "let h: Hit = walk(vox, eye, d, gl_reach);", "let h: Hit = vox_see(x, y, gl_reach);", &found);
-  ok(found, "cairnlight vox_see: the cart's walk line is there to be changed");
+  // Whichever of the two the cart has (it is chosen by measurements on the handheld), the test makes the other from a copy: the walk pass is proven on
+  // the real shader and the real world either way.
+  const std::string see_line = "let h: Hit = vox_see(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, eye, d, gl_reach);";
+  const bool has_see = src.find(see_line) != std::string::npos;
+  const std::string see_src = has_see ? src : repl(src, walk_line, see_line, &found);
+  const std::string walk_src = has_see ? repl(src, see_line, walk_line, &found) : src;
+  ok(found, "cairnlight vox_see: the cart's walk or vox_see line is there to be changed");
   if (!found) return;
   const int ticks = 90;
   const std::vector<uint8_t> A = picture(sg, 1, see_src, ticks, err), B = picture(sg, 1, walk_src, ticks, err), C = picture(sg, 0, see_src, ticks, err);
@@ -1007,7 +1009,7 @@ void cairnlight_see_test(ShaderGl& sg) {
   ok(A.size() == 23040 && B.size() == 23040 && C.size() == 23040, "cairnlight vox_see: the pictures were made (" + err + ")");
   const Diff ab = compare_pics(B, A), ac = compare_pics(C, A);
   std::printf("CAIRNLIGHT_SEE chip with vox_see vs chip with walk: %d px differ; chip vs processor: %d px differ (%d colours of 16 used)\n", ab.total, ac.total, [&] { int n = 0; for (int c = 0; c < 16; ++c) n += count_of(A, c) > 0; return n; }());
-  ok(ab.total == 0, "cairnlight vox_see: the same picture as the cart's walk, to the pixel");
+  ok(ab.total == 0, "cairnlight vox_see: the same picture as the walk, to the pixel");
   ok(ac.total * 1000 <= 23040 * 5, "cairnlight vox_see: the chip's picture is the processor's (<= 0.5%)");
 }
 
