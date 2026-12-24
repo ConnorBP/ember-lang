@@ -4,11 +4,11 @@
    n's) and leaves two textures, colour index and light in the red channel, that EPD.create(...).setOverride gives the display
    pipeline. Nothing is read back unless asked (Calm, tests).
    The block world (plan_GPU_SHADERS 7.3): three copies of the cells beside three copies of the map of heights (u_vh, RGBA8UI 256 x 320).
-   The fused pass (7.3 D): a frame with one full-screen shade call that neither reads the picture nor may leave a pixel is drawn in place of the
+   The fused pass (7.3 D): a frame with one shade call (the whole screen or a rectangle) that neither reads the picture nor may leave a pixel is drawn in place of the
    display's first pass, with three attachments: the display's cells, the colour index and the light. The caller asks for it with
    frame.defer = pipe.fuseTargets() of the display; render then only prepares and returns { idx, lvl, fuse(level) }, and the display calls
    fuse(level) where it would draw P0. Without WebGL2 (EPS.create gives null), without three colour attachments, with a program that has no
-   u_fuse (an older module), with Calm, a second call, a rectangle or a picture under the call, everything runs as before. */
+   u_fuse (an older module), with Calm, a second call or a picture under the call, everything runs as before. */
 (function () {
   'use strict';
   const EPS = (window.EPS = window.EPS || {});
@@ -375,7 +375,7 @@
       const pl = !!(frame.plane && frame.lp);
       if (frame.defer && n === 1 && calls.length === 1) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
-        if (ft && c.fusable && !c.snapFb && c.x0 === 0 && c.y0 === 0 && c.x1 === W && c.y1 === H && frame.defer.lut) {
+        if (ft && c.fusable && !c.snapFb && frame.defer.lut) {
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
           lastFused = true;

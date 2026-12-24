@@ -533,7 +533,8 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
 
   pend_valid_ = false;
   if (n_calls == 1 && draw_buffers_ && calls[0].fuse_ok && !calls[0].snap_fb && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
-      progs_[size_t(calls[0].prog)].u_fuse >= 0 && calls[0].x0 == 0 && calls[0].y0 == 0 && calls[0].x1 == kW && calls[0].y1 == kH && make_fused_target()) {
+      progs_[size_t(calls[0].prog)].u_fuse >= 0 && make_fused_target()) {
+    // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
     const Prog& pr = progs_[size_t(c.prog)];
