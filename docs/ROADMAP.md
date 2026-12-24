@@ -3477,3 +3477,16 @@ Open:
 - A way to name the top-level function from inside a namespace that has the same name (`::f()`): not needed until a program asks.
 - `case` labels from `const` names or small expressions.
 - The web modules and the docs embed (`ide_docs_data.js`) must be rebuilt by the main session for the editor to show the new messages and guide text.
+
+## 2026-12 section M: join and review of the three language branches (`feat/lang-front` after merging `feat/lang-patterns` and `feat/lang-back`, 2026-12-24)
+
+Done in the join: both merges (trap reasons `AssertFailed` = 13, `MissingReturn` = 14, both appended); case and match items share one check, so the out-of-range rule and the literal hint hold for `|` and `..=` items and for `match`; one message per slip in the new forms (float end of a for range, wrong f-string spec, refused cast); names inside an f-string carry their real position; plain-words parse messages for `for i in ..`, `for (let i in ..)`, `for (i: T in ..)`, `0...3`, `match n {`, `let v = match ..`, `let r = 0..5`, a comma after a struct field; no message per leftover token after a first parse error; a field default that does not fit is reported once, at the field. 46 break cases agree on the interpreter, the x64 JIT, WebAssembly and the arm64 interpreter and JIT under qemu; all bundled and Market carts give the same picture, units and sound on x64 (interpreter and JIT) and on the arm64 JIT.
+
+Open:
+- The Win64 tree-walker code for `|` / `..=` items, `assert` and the named missing return has never been executed (it cannot be built on the Linux hosts): the Windows CI run of `tests/lang` is its first test and must be read before a merge.
+- `for (i in a..=m)` with a variable `m` equal to the largest value of its type never ends (it stops at the budget). Either end the loop correctly or trap with a message that names the loop.
+- "function 'f' not all paths return a value" does not name the missing values when a `|` / `..=` match nearly covers the type (the warning that names them is not shown next to an error).
+- `match` gives no value (`let v = match ..` is refused with a hint); an expression form is a language decision.
+- The CLI trap line repeats the reason after an assert's text ("assertion failed: text (assertion failed)").
+- `{n:>}` (an alignment with no width) is accepted and does nothing; an integer to enum cast is refused without saying what to write instead.
+- A parse error deep inside nested braces can still be followed by one more real-looking message (block-level recovery stops at the next `;`).
