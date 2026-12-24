@@ -584,6 +584,40 @@ fn rd_cp_name(cp: i64, y: i64, col: i64) {
     else { ui_text_c("THE BOSS DOOR", y, col); }
 }
 
+// the stage is won: a spire rises from the bottom (same stone as the wall hazard), then its lantern is lit
+fn rd_lit_spire(t: i64) {
+    let x: i64 = 122;       // clear of the centred words
+    let w: i64 = 14;
+    let mut top: i64 = 60;
+    if (t < 60) { top = AREA_BOT - (AREA_BOT - 60) * (t - 20) / 40; }
+    let h: i64 = AREA_BOT - top;
+    color(VOID);
+    rect(x - 1, top - 1, w + 2, h + 1);
+    color(STEEL);
+    rect(x, top, w, h);
+    color(MIST);
+    rect(x, top, 1, h);
+    rect(x, top, w, 2);
+    color(SLATE);
+    rect(x + w - 3, top + 2, 3, h - 2);
+    color(VOID);
+    for (let mut r: i64 = 8; r < h - 4; r += 9) { rect(x + w / 2 - 1, top + r, 2, 4); }
+    if (t >= 80) {
+        let cx: i64 = x + w / 2;
+        let cy: i64 = top - 7;
+        let pulse: i64 = ((t / 6) & 1);
+        color(GLOW);
+        circ(cx, cy, 5);
+        color(AMBER);
+        for (let mut k: i64 = 0; k < 8; k += 1) {
+            let a: i64 = k * 4;
+            line(cx + DIRX[a] * 8 / 256, cy + DIRY[a] * 8 / 256, cx + DIRX[a] * (12 + pulse * 2) / 256, cy + DIRY[a] * (12 + pulse * 2) / 256);
+        }
+        color(SPARK);
+        circ(cx, cy, 2);
+    }
+}
+
 fn rd_overlay() {
     light(100);
     if (g_fs == FS_CARD) {
@@ -625,6 +659,10 @@ fn rd_overlay() {
     } else if (g_fs == FS_CLEAR) {
         if (g_fs_t > 20) {
             ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
+            rd_lit_spire(g_fs_t);
+        }
+        if (g_fs_t >= 80) {
+            ui_text_c(g_stage == 0 ? "SPIRE 1 OF 3 LIT" : (g_stage == 1 ? "SPIRE 2 OF 3 LIT" : "SPIRE 3 OF 3 LIT"), 74, AMBER);
         }
     }
 }

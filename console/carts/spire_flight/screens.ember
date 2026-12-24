@@ -278,7 +278,7 @@ fn boon_draw() {
 
 // ---- the result of a stage ----
 fn result_begin() {
-    let bonus: i64 = g_pbloom * 2000;
+    let bonus: i64 = g_pbloom * BLOOM_PAY;
     let total: i64 = g_score + bonus;
     g_res_stars = 1;
     if (g_conts == 0) { g_res_stars = 2; }
@@ -316,13 +316,13 @@ fn result_draw() {
     text("SCORE");
     color(FROST);
     cursor(100, 38);
-    numz(g_score - g_pbloom * 2000, 6);
+    numz(g_score - g_pbloom * BLOOM_PAY, 6);
     color(FOG);
     cursor(22, 48);
-    text("BLOOMS LEFT x2000");
+    text("BLOOMS LEFT x500");
     color(FROST);
     cursor(100, 48);
-    numz(g_pbloom * 2000, 6);
+    numz(g_pbloom * BLOOM_PAY, 6);
     color(FOG);
     cursor(22, 58);
     text("TOTAL");
@@ -335,7 +335,13 @@ fn result_draw() {
         if (st > 12 + s * 14 && s < g_res_stars) { spr(S_PK + 4, 62 + s * 14, 88, 0); }
         else { color(SLATE); rect(65 + s * 14, 91, 3, 3); }
     }
-    if (g_stage + 1 < NSTAGES) { ui_text_c("NEXT: THE NEXT SPIRE", 112, AMBER); }
+    if (g_stage + 1 < NSTAGES) {
+        ui_text_c("NEXT: STAGE ", 106, AMBER);
+        color(AMBER);
+        cursor(ui_cx(textw("NEXT: STAGE 2")) + 48, 106);
+        num(g_stage + 2);
+        rd_stage_name(g_stage + 1, 116, GLOW);
+    }
     else { ui_text_c("THE LAST SPIRE AWAITS ITS LIGHT", 112, AMBER); }
     ui_text_c(g_stage + 1 < NSTAGES ? "A: ON   B: STAGE SELECT" : "A: ON", 134, FOG);
 }

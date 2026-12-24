@@ -84,6 +84,7 @@ const FLY_CD: i64 = 12;
 const BLOOM_T: i64 = 45;
 const BLOOM_MAX: i64 = 5;
 const BLOOM_DMG: i64 = 20;
+const BLOOM_PAY: i64 = 500;      // points per unused bloom at the result (2000 made "never press B" the best score plan)
 const INV_HIT: i64 = 90;         // i-frames after a hit (the heart pulses)
 const LIVES0: i64 = 3;
 const ARM_DIST: i64 = 24;        // a bullet that spawns this close to the heart starts in telegraph
@@ -2897,7 +2898,9 @@ fn fl_clear_tick() {
     g_shake = 0;
     if (g_fs_t == 1) { fl_bullets_clear(); music_stop(); }
     if (g_fs_t == 8) { sfx_clear(); }
-    if (g_fs_t > 170) { mode_enter(M_RESULT, 0); }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_fs_t == 80) { g_flash = 4; sfx_life(); }     // the spire's lantern is lit
+    if (g_fs_t > 200) { mode_enter(M_RESULT, 0); }
 }
 // --- end import: lifecycle.ember ---
 // --- begin import: bosses.ember ---
@@ -3731,6 +3734,40 @@ fn rd_cp_name(cp: i64, y: i64, col: i64) {
     else { ui_text_c("THE BOSS DOOR", y, col); }
 }
 
+// the stage is won: a spire rises from the bottom (same stone as the wall hazard), then its lantern is lit
+fn rd_lit_spire(t: i64) {
+    let x: i64 = 122;       // clear of the centred words
+    let w: i64 = 14;
+    let mut top: i64 = 60;
+    if (t < 60) { top = AREA_BOT - (AREA_BOT - 60) * (t - 20) / 40; }
+    let h: i64 = AREA_BOT - top;
+    color(VOID);
+    rect(x - 1, top - 1, w + 2, h + 1);
+    color(STEEL);
+    rect(x, top, w, h);
+    color(MIST);
+    rect(x, top, 1, h);
+    rect(x, top, w, 2);
+    color(SLATE);
+    rect(x + w - 3, top + 2, 3, h - 2);
+    color(VOID);
+    for (let mut r: i64 = 8; r < h - 4; r += 9) { rect(x + w / 2 - 1, top + r, 2, 4); }
+    if (t >= 80) {
+        let cx: i64 = x + w / 2;
+        let cy: i64 = top - 7;
+        let pulse: i64 = ((t / 6) & 1);
+        color(GLOW);
+        circ(cx, cy, 5);
+        color(AMBER);
+        for (let mut k: i64 = 0; k < 8; k += 1) {
+            let a: i64 = k * 4;
+            line(cx + DIRX[a] * 8 / 256, cy + DIRY[a] * 8 / 256, cx + DIRX[a] * (12 + pulse * 2) / 256, cy + DIRY[a] * (12 + pulse * 2) / 256);
+        }
+        color(SPARK);
+        circ(cx, cy, 2);
+    }
+}
+
 fn rd_overlay() {
     light(100);
     if (g_fs == FS_CARD) {
@@ -3772,6 +3809,10 @@ fn rd_overlay() {
     } else if (g_fs == FS_CLEAR) {
         if (g_fs_t > 20) {
             ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
+            rd_lit_spire(g_fs_t);
+        }
+        if (g_fs_t >= 80) {
+            ui_text_c(g_stage == 0 ? "SPIRE 1 OF 3 LIT" : (g_stage == 1 ? "SPIRE 2 OF 3 LIT" : "SPIRE 3 OF 3 LIT"), 74, AMBER);
         }
     }
 }
@@ -4078,7 +4119,7 @@ fn boon_draw() {
 
 // ---- the result of a stage ----
 fn result_begin() {
-    let bonus: i64 = g_pbloom * 2000;
+    let bonus: i64 = g_pbloom * BLOOM_PAY;
     let total: i64 = g_score + bonus;
     g_res_stars = 1;
     if (g_conts == 0) { g_res_stars = 2; }
@@ -4116,13 +4157,13 @@ fn result_draw() {
     text("SCORE");
     color(FROST);
     cursor(100, 38);
-    numz(g_score - g_pbloom * 2000, 6);
+    numz(g_score - g_pbloom * BLOOM_PAY, 6);
     color(FOG);
     cursor(22, 48);
-    text("BLOOMS LEFT x2000");
+    text("BLOOMS LEFT x500");
     color(FROST);
     cursor(100, 48);
-    numz(g_pbloom * 2000, 6);
+    numz(g_pbloom * BLOOM_PAY, 6);
     color(FOG);
     cursor(22, 58);
     text("TOTAL");
@@ -4135,7 +4176,13 @@ fn result_draw() {
         if (st > 12 + s * 14 && s < g_res_stars) { spr(S_PK + 4, 62 + s * 14, 88, 0); }
         else { color(SLATE); rect(65 + s * 14, 91, 3, 3); }
     }
-    if (g_stage + 1 < NSTAGES) { ui_text_c("NEXT: THE NEXT SPIRE", 112, AMBER); }
+    if (g_stage + 1 < NSTAGES) {
+        ui_text_c("NEXT: STAGE ", 106, AMBER);
+        color(AMBER);
+        cursor(ui_cx(textw("NEXT: STAGE 2")) + 48, 106);
+        num(g_stage + 2);
+        rd_stage_name(g_stage + 1, 116, GLOW);
+    }
     else { ui_text_c("THE LAST SPIRE AWAITS ITS LIGHT", 112, AMBER); }
     ui_text_c(g_stage + 1 < NSTAGES ? "A: ON   B: STAGE SELECT" : "A: ON", 134, FOG);
 }
