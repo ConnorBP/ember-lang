@@ -400,7 +400,7 @@ function leadModel(m) {
   }
   const srcOf = (f) => fs.readFileSync(path.join(CART_DIR, f), 'utf8');
   {
-    const pd = srcOf('play_draw.ember');
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
     check(/TOO MANY MISSES IN A ROW/.test(pd) && /WRONG PRESSES /.test(pd) && /EACH COSTS 2/.test(pd) && !/TRY AGAIN/.test(pd), 'G1: the fail card gives the reason and names wrong presses (source)');
   }
 
@@ -426,7 +426,7 @@ function leadModel(m) {
       check(nudged === (dt > 0 ? 1 : -1), 'G2: three ' + name + ' presses in a row show the OFFSET line (' + nudged + ')');
       check(starts === 1, 'G2: the OFFSET line starts once for six ' + name + ' presses (' + starts + ')');
     }
-    const pd = srcOf('play_draw.ember');
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
     check(/"LATE"/.test(pd) && /k == 8\) \{ kd_pop_text\("DROP"/.test(pd), 'G2: LATE and DROP have their own labels (source)');
   }
   // 3: a long key must be held: letting go early is a miss for the meter and costs the third star; the card has a HELD row
@@ -458,7 +458,7 @@ function leadModel(m) {
     playTo(g, s, k0.s * m.tps + 1); const w0 = g.st.wn, h0 = g.st.wh;
     playTo(g, s, k0.s * m.tps + 6);
     check(w0 === 20 && g.st.wn === 20 && g.st.wh === h0 - 1, 'G3: a drop pushes a 0 into the full all-hit meter window (wn ' + w0 + ' -> ' + g.st.wn + ', wh ' + h0 + ' -> ' + g.st.wh + ')');
-    check(/"HELD "/.test(srcOf('play_draw.ember')), 'G3: the result card has a HELD row (source)');
+    check(/"HELD "/.test((srcOf('play_draw.ember') + srcOf('play_cards.ember'))), 'G3: the result card has a HELD row (source)');
   }
   // 4: the first seconds say what to do and show the speed and the beat before the first key
   {
@@ -496,7 +496,7 @@ function leadModel(m) {
     const after = FB();
     check(countIn(after, lx + 1, 127, 20, 10, C.GLOW) === 0 && countIn(after, lx + 1, 127, 20, 10, C.FROST) > 0, 'G5: the socket shows its glyph again when the label is gone');
     // nothing is drawn over the lanes above the line by a judgement: the pop code only draws at the sockets
-    const pd = srcOf('play_draw.ember');
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
     const popFn = pd.slice(pd.indexOf('fn kd_pops()'), pd.indexOf('// the window of the hall'));
     check(!/HIT_Y - /.test(popFn) && /rect\(x \+ 1, 127/.test(popFn), 'G5: kd_pops draws only on the socket row (source)');
   }
@@ -549,7 +549,7 @@ function leadModel(m) {
     }
     const uniq = new Set(sig);
     check(uniq.size === 4, 'G7: the four songs have four different halls (sky, floor, wall pixels ' + sig.join(' | ') + ')');
-    const pd = srcOf('play_draw.ember');
+    const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
     check(/FIRST SONG:/.test(pd) && /NEW: LONG KEYS/.test(pd) && /NEW: TWO KEYS AT ONCE/.test(pd) && /LAST SONG: FAST,/.test(pd) && !/STRIKE THE INK\. /.test(pd), 'G7: each ready card names the new thing of its song (source)');
   }
 

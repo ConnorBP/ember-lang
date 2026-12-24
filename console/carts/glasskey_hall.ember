@@ -2296,6 +2296,34 @@ fn kd_hint() {
     }
 }
 
+fn kp_draw() {
+    backlight(70);
+    light(-1);
+    let shaking: bool = g_k_shake_t > 0;
+    if (shaking) { camera((g_k_shake_t % 2 == 0) ? 2 : -2, 0); }
+    kd_hall();
+    light(100);
+    kd_bars();
+    kd_keys();
+    kd_line_and_sockets();
+    kd_magic();
+    kd_romi();
+    camera(0, 0);
+    kd_harmony();
+    kd_pops();
+    kd_hud();
+    if (g_k_ph == KP_PLAY) { kd_hint(); }
+    if (g_k_ph == KP_LOAD || g_k_ph == KP_READY) { kd_ready_card(); }
+    else if (g_k_ph == KP_PAUSE) { kd_pause_card(); }
+    else if (g_k_ph == KP_FAIL || g_k_ph == KP_CLEAR) {
+        backlight(100);
+        kd_result_card();
+    }
+}
+// --- end import: play_draw.ember ---
+// --- begin import: play_cards.ember ---
+// GLASSKEY HALL - the cards of a song (plan 3.1): a song's name, the ready card, the pause card and the result card. Split from play_draw.ember.
+
 // a song's name and its subtitle for the cards (kept in one place)
 fn kd_song_name(s: i64) {
     if (s == 0) { text("CANDLESTEP"); }
@@ -2431,31 +2459,7 @@ fn kd_result_card() {
     ui_text_c("B: SONG LIST", 120, STEEL);
 }
 
-fn kp_draw() {
-    backlight(70);
-    light(-1);
-    let shaking: bool = g_k_shake_t > 0;
-    if (shaking) { camera((g_k_shake_t % 2 == 0) ? 2 : -2, 0); }
-    kd_hall();
-    light(100);
-    kd_bars();
-    kd_keys();
-    kd_line_and_sockets();
-    kd_magic();
-    kd_romi();
-    camera(0, 0);
-    kd_harmony();
-    kd_pops();
-    kd_hud();
-    if (g_k_ph == KP_PLAY) { kd_hint(); }
-    if (g_k_ph == KP_LOAD || g_k_ph == KP_READY) { kd_ready_card(); }
-    else if (g_k_ph == KP_PAUSE) { kd_pause_card(); }
-    else if (g_k_ph == KP_FAIL || g_k_ph == KP_CLEAR) {
-        backlight(100);
-        kd_result_card();
-    }
-}
-// --- end import: play_draw.ember ---
+// --- end import: play_cards.ember ---
 // the title, options, story cards, song list and ending, and the title logo (generated)
 // --- begin import: title.ember ---
 // GLASSKEY HALL - the title (NEW GAME / CONTINUE / OPTIONS), the options with the OFFSET metronome, the typed story cards, the song list
