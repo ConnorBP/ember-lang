@@ -84,6 +84,12 @@ global g_logs: i64 = 0;         // wood broken with a hatchet (every third frees
 // ---- mining and placing ----
 global g_mcell: i64 = 0 - 1;
 global g_mprog: i64 = 0;
+global g_mkind: i64 = 0;        // the kind of the block being dug, when the digging began
+global g_mno: i64 = 0 - 1;      // the cell pointed at that cannot be dug (told once)
+global g_mo_c: i64[2];          // the two blocks left behind: cell, progress, kind, ticks since
+global g_mo_p: i64[2];
+global g_mo_k: i64[2];
+global g_mo_t: i64[2];
 global g_mslip: i64 = 0;        // ticks the aim has been off the cracked block
 global g_hit: i64 = 0 - 1;      // this tick's pick
 global g_place_t: i64 = 0;
@@ -280,6 +286,8 @@ const C_AMBER: i64 = 12;    // *5 the light: lamps, fire, emberstone, the dusk h
 const C_SAND: i64 = 13;     // pale yellow: the beach, the light of wood, text that matters
 const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leaves, reeds
 const C_TIDE: i64 = 15;
+// block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
+const BF_CROSS: i64 = 256;
 // jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
 const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;
@@ -2089,14 +2097,14 @@ fn load_textures_c() {
         88888888
     """, B_CRATE);
     tx(r"""
-        .4..e.4.
-        .4.e4.4.
-        4e.e4.4e
-        4e.e4.4e
-        4e.e4.4e
-        .e.e4.4.
-        .e.4e.4.
-        .e.4e.4.
+        ...b....
+        ...b.b..
+        .e.4.b.e
+        .4.4.4.4
+        .4e4.4e4
+        .4.4e4.4
+        e4.4.44.
+        44.4.4e4
     """, B_REEDS);
     tx(r"""
         4.e.4.e.
@@ -2132,24 +2140,24 @@ fn load_textures_c() {
 
 fn load_textures_d() {
     tx(r"""
-        ..b.b...
-        .b.b.b..
-        ..bbb.b.
-        .b.b.b..
+        ..e.e...
+        .e4e4e..
+        ..4e4...
+        ...4....
         ..bbb...
-        ...b....
-        ...b....
-        ..8b8...
+        .bdddb..
+        .bddbb..
+        ..bbb...
     """, B_ASHROOT);
     tx(r"""
-        ..6666..
-        .667666.
-        66666766
-        .666666.
+        ........
+        ...666..
+        ..66766.
+        .6666666
         ...55...
-        ...55...
-        ...55...
-        ..5555..
+        .66.55..
+        6666.5..
+        .55.555.
     """, B_CELLARCAP);
     tx(r"""
         55355355
@@ -2333,7 +2341,7 @@ fn load_textures_d() {
     """, B_SIGN);
 }
 
-// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives
+// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives, 256 a cross (two flat planes from corner to corner: the plants)
 fn blk(id: i64, top: bool, flags: i64) {
     vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
 }
@@ -2345,11 +2353,11 @@ fn load_blocks_b() {
     blk(B_RUSH, true, 2 + 10 * 16);
     blk(B_RUSH_OUT, true, 0);
     blk(B_CRATE, true, 0);
-    blk(B_REEDS, false, 4);
+    blk(B_REEDS, false, BF_CROSS);
     blk(B_CURTAIN, false, 4);
     blk(B_BEDROLL, true, 0);
-    blk(B_ASHROOT, false, 4);
-    blk(B_CELLARCAP, false, 4);
+    blk(B_ASHROOT, false, BF_CROSS);
+    blk(B_CELLARCAP, false, BF_CROSS);
     blk(B_KILN, true, 0);
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);
@@ -2597,22 +2605,22 @@ fn load_textures_f() {
     tx(r"""
         ........
         ........
-        ...e....
-        ..e.e...
-        ...e....
+        .ee..ee.
+        .e4ee4e.
+        ..4ee4..
+        ...44...
         ...4....
-        ...4....
-        ..141...
+        ..bbbb..
     """, B_SPROUT);
     tx(r"""
         ..7.7...
-        .7.7.7..
-        ..777.e.
-        .e.7.e..
+        .7e7e7..
+        .e7e7e..
         ..e7e...
-        ...e....
-        ...e....
-        ..4e4...
+        ...4....
+        ...4....
+        ..444...
+        .4.4.4..
     """, B_RIMEKALE);
     tx(r"""
         55655555
@@ -2692,8 +2700,8 @@ fn load_blocks_c() {
     blk(B_SNOW, true, 0);
     blk(B_ICE, false, 0);
     blk(B_SKYIRON, false, 0);
-    blk(B_SPROUT, false, 4);
-    blk(B_RIMEKALE, false, 4);
+    blk(B_SPROUT, false, BF_CROSS);
+    blk(B_RIMEKALE, false, BF_CROSS);
     blk(B_WAYSTONE, false, 0);
     blk(B_SLUICE, false, 0);
 }
@@ -5974,19 +5982,79 @@ fn break_block(c: i64) {
     fall_check(x, y + 1, z);
 }
 
+// ---- digging: the block being dug (g_mcell, its progress g_mprog, the kind it had when digging began g_mkind) and two left behind
+// (g_mo_*: cell, progress, kind, ticks since you left). Leaving one never waits: with the button held, the block under the crosshair is
+// dug at once, and its own cracks come back if you return within two seconds. A block that changed its kind (sand landed, water came in)
+// starts again from zero, because the old progress belongs to the old block.
+fn mine_cell_id(c: i64) -> i64 { return c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255); }
+fn mine_forget() {
+    g_mprog = 0; g_mslip = 0; g_mkind = 0;
+    for (let mut i: i64 = 0; i < 2; i += 1) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+}
+// the dug block goes to the front of the left-behind ones (the older one is lost)
+fn mine_leave() {
+    if (g_mprog <= 0 || g_mcell < 0) { return; }
+    g_mo_c[1] = g_mo_c[0]; g_mo_p[1] = g_mo_p[0]; g_mo_k[1] = g_mo_k[0]; g_mo_t[1] = g_mo_t[0];
+    g_mo_c[0] = g_mcell; g_mo_p[0] = g_mprog; g_mo_k[0] = g_mkind; g_mo_t[0] = g_mslip;
+    g_mprog = 0;
+}
+// the progress left on this cell for this kind (and it is taken out of the list), else 0
+fn mine_recall(c: i64, id: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0 && g_mo_c[i] == c) {
+            let p: i64 = g_mo_k[i] == id ? g_mo_p[i] : 0;
+            g_mo_p[i] = 0; g_mo_c[i] = 0 - 1;
+            return p;
+        }
+    }
+    return 0;
+}
+// the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
+fn mark_cell() -> i64 {
+    if (g_hit >= 0) { return g_hit & 0xffffff; }
+    return (g_mprog > 0 && g_mcell >= 0) ? g_mcell : 0 - 1;
+}
+// the digging done on a cell: the block being dug, or one of the two left behind (zero when its kind changed since)
+fn mine_done_on(c: i64, id: i64) -> i64 {
+    if (c < 0) { return 0; }
+    if (c == g_mcell && g_mprog > 0) { return g_mkind == id ? g_mprog : 0; }
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0 && g_mo_c[i] == c) { return g_mo_k[i] == id ? g_mo_p[i] : 0; }
+    }
+    return 0;
+}
+fn sfx_nope() { voice(4, 3); tone(110, 60, 40); }
+
 // one tick of mining: hit is this tick's pick, held is the mine button
 fn mine_tick(held: bool) {
     let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
-    let id: i64 = c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
+    // the left-behind blocks fade after two seconds, or when their cell is no longer what it was
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0) {
+            g_mo_t[i] += 1;
+            if (g_mo_t[i] >= 120 || mine_cell_id(g_mo_c[i]) != g_mo_k[i]) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+        }
+    }
+    // the dug block turned into another (sand landed, water came in) or went: the old progress is gone
+    if (g_mprog > 0 && mine_cell_id(g_mcell) != g_mkind) { g_mprog = 0; g_mslip = 0; }
     if (!held || c < 0 || need == 0) {
-        // the cracks stay for two seconds when your aim slips off
-        if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; g_mcell = c; }
+        if (held && c >= 0 && need == 0 && c != g_mno) { sfx_nope(); }
+        g_mno = (held && c >= 0 && need == 0) ? c : 0 - 1;
+        // the aim is off (or the button up): the cracks stay for two seconds, then they heal
+        if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; }
         return;
     }
+    g_mno = 0 - 1;
     if (c != g_mcell) {
-        if (g_mcell >= 0 && g_mslip < 120 && g_mprog > 0) { g_mslip += 1; return; }
-        g_mprog = 0; g_mcell = c;
+        mine_leave();
+        g_mcell = c;
+        g_mkind = id;
+        g_mprog = mine_recall(c, id);
+    } else if (g_mprog == 0) {
+        g_mkind = id;
+        g_mprog = mine_recall(c, id);
     }
     g_mslip = 0;
     g_mprog += 1;
@@ -5997,13 +6065,14 @@ fn mine_tick(held: bool) {
     }
 }
 
-// the crack stage for the outline, 0..8
+// the crack stage of the marked cell, 0..8
 fn crack_stage() -> i64 {
-    if (g_mcell < 0 || g_mprog == 0) { return 0; }
-    let id: i64 = vox_get(g_mcell & 255, (g_mcell >> 8) & 255, (g_mcell >> 16) & 255);
+    let c: i64 = mark_cell();
+    if (c < 0) { return 0; }
+    let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
     if (need == 0) { return 0; }
-    return min_i64(8, (g_mprog * 9) / need);
+    return min_i64(8, (mine_done_on(c, id) * 9) / need);
 }
 
 // ---- placing a block ----
@@ -6401,10 +6470,11 @@ fn load_settings() {
     g_set_view = view_from_save(load(7));
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
+    g_set_hand = load(10) == 1 ? 0 : 1;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -6418,13 +6488,14 @@ fn set_value_text(row: i64) -> i64 {
         if (gl_on != 0) { return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "FAR" : "FARTHEST")); }
         return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
     }
-    return text(g_set_light == 0 ? "FULL" : "PLAIN");
+    if (row == 7) { return text(g_set_light == 0 ? "FULL" : "PLAIN"); }
+    return text(g_set_hand != 0 ? "ON" : "OFF");
 }
 fn draw_settings() {
     panel(6, 14, 148, 116);
     ctext(19, C_SAND, "SETTINGS");
-    for (let mut r: i64 = 0; r < 8; r += 1) {
-        let y: i64 = 31 + r * 10;
+    for (let mut r: i64 = 0; r < 9; r += 1) {
+        let y: i64 = 29 + r * 9;
         color(r == g_set_row ? C_ACCENT : C_TEXT);
         cursor(14, y);
         if (r == 0) { text("LOOK SPEED"); }
@@ -6434,7 +6505,8 @@ fn draw_settings() {
         else if (r == 4) { text("HINTS"); }
         else if (r == 5) { text("NEW WORLDS ARE"); }
         else if (r == 6) { text("VIEW DISTANCE"); }
-        else { text("LIGHT"); }
+        else if (r == 7) { text("LIGHT"); }
+        else { text("HAND"); }
         cursor(104, y);
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }
@@ -6443,8 +6515,8 @@ fn draw_settings() {
     ctext(120, C_DIM, "A OR START  BACK");
 }
 fn settings_tick() {
-    if (btnp(2)) { g_set_row = (g_set_row + 7) % 8; }
-    if (btnp(3)) { g_set_row = (g_set_row + 1) % 8; }
+    if (btnp(2)) { g_set_row = (g_set_row + 8) % 9; }
+    if (btnp(3)) { g_set_row = (g_set_row + 1) % 9; }
     let d: i64 = btnp(1) ? 1 : (btnp(0) ? 0 - 1 : 0);
     if (d != 0) {
         if (g_set_row == 0) { g_set_look = clamp_i64(g_set_look + d, 1, 5); }
@@ -6454,7 +6526,8 @@ fn settings_tick() {
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
         else if (g_set_row == 6) { g_set_view = (g_set_view + d + 3) % 3; }
-        else { g_set_light = 1 - g_set_light; }
+        else if (g_set_row == 7) { g_set_light = 1 - g_set_light; }
+        else { g_set_hand = 1 - g_set_hand; }
         store_settings();
         sfx_tick();
     }
@@ -6643,7 +6716,7 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
-    vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
+    vox_mark(mark_cell(), crack_stage(), C_OUTLINE);
     set_sky();
     if (gl_on != 0) { gl_draw(); }
     else {
@@ -6683,9 +6756,15 @@ fn draw_hotbar() {
     rect(0, 130, 160, 1);
     for (let mut i: i64 = 0; i < HOTBAR; i += 1) {
         let x: i64 = 8 + i * 18;
+        if (i == g_sel) { color(C_DUSK); rect(x + 1, 132, 16, 10); }
         color(i == g_sel ? C_ACCENT : C_SLATE);
         rectb(x, 131, 18, 12);
-        if (i == g_sel) { rectb(x + 1, 132, 16, 10); }
+        if (i == g_sel) {
+            rectb(x + 1, 132, 16, 10);
+            color(C_TEXT);     // not amber: amber glows, and its bloom would haze the label above
+            rect(x + 6, 130, 6, 1);
+            rect(x, 131, 2, 1); rect(x + 16, 131, 2, 1); rect(x, 142, 2, 1); rect(x + 16, 142, 2, 1);
+        }
         if (g_inv_n[i] > 0) {
             vox_icon(g_inv_id[i], x + 2, 133, 0);
             color(C_TEXT);
@@ -6824,7 +6903,7 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 75, 148, 34);
+    panel(6, 74, 148, 34);
     if (kb()) {
         ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
         ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
@@ -6865,22 +6944,13 @@ fn draw_title() {
     let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
     view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
-    panel(8, 14, 144, 64);
-    textscale(2);
-    let tw: i64 = textw("CAIRNLIGHT");
-    textscale(1);
-    textscale(2);
-    color(C_TEXT_SHADOW);
-    cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
-    color(C_SAND);
-    cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
-    textscale(1);
-    ctext(38, C_SAND, "SURVIVE THE NIGHT");
-    ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
+    title_logo_draw(3, 2, g_mt);
+    panel(8, 61, 144, 18);
+    ctext(63, C_SAND, "SURVIVE THE NIGHT");
     // the three worlds: left and right choose
-    color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");
-    if (g_world == 0) { ctext(47, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(47, C_TEXT, "WIDE ISLAND"); } else { ctext(47, C_TEXT, "BUILDER"); }
-    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
+    color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
+    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
     if (kb()) {
@@ -6905,6 +6975,7 @@ fn draw_title() {
     color(C_DIM);
     cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
     if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
 }
 
 
@@ -7029,19 +7100,19 @@ fn draw_warmth() {
     // what the cold is doing to it right now
     if (g_rate != 0) {
         color(g_rate > 0 ? C_GOOD : C_FLAME);
-        cursor(76, 122);
+        cursor(74, 122);
         if (g_rate > 0) { text("+"); num(g_rate); } else { text("-"); num(0 - g_rate); }
     }
     // breath
     if (g_breath < 600) {
         // on a dark backing: the view under water and the rings are both blue
         color(C_NIGHT);
-        rect(2, 108, ((g_breath + 59) / 60) * 8 + 1, 9);
+        rect(2, 100, ((g_breath + 59) / 60) * 8 + 1, 9);
         color(C_TIDE);
-        for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 112, 2); }
+        for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 104, 2); }
     }
 }
-// the day: day, dusk, night, dawn on a bar, with the hour marked
+// the day: day, dusk, night, dawn on a bar, with the hour marked; the words above the bar (rows 121..126), so the row above is the label's
 fn draw_clock() {
     let t: i64 = g_time % DAY_TICKS;
     let x0: i64 = 90;
@@ -7049,15 +7120,15 @@ fn draw_clock() {
     let day_w: i64 = (w * 25200) / DAY_TICKS;
     let dusk_w: i64 = (w * 3600) / DAY_TICKS;
     let night_w: i64 = (w * 10800) / DAY_TICKS;
-    color(C_FOG); rect(x0, 123, day_w, 4);
-    color(C_SAND); rect(x0 + day_w, 123, dusk_w, 4);
-    color(C_DUSK); rect(x0 + day_w + dusk_w, 123, night_w, 4);
-    color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
-    color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
-    color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
-    color(C_NIGHT); rect(x0 - 2, 112, w + 4, 9);   // a backing: the label reads on the sky and on snow
+    color(C_NIGHT); rect(88, 120, 72, 10);   // the plate reaches the screen's edge: the hand is cut here, and no scrap of arm shows beside it
+    color(C_FOG); rect(x0, 127, day_w, 3);
+    color(C_SAND); rect(x0 + day_w, 127, dusk_w, 3);
+    color(C_DUSK); rect(x0 + day_w + dusk_w, 127, night_w, 3);
+    color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 127, w - day_w - dusk_w - night_w, 3);
+    color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 125, 4, 5);
+    color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 125, 2, 5);
     color(C_DIM);
-    cursor(x0, 114);
+    cursor(x0, 121);
     text("DAY "); num(day_index() + 1);
     if (g_world == 1) { color(C_DIM); text(" "); season_name(season()); }
     if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
@@ -7085,6 +7156,7 @@ fn draw_frost() {
 }
 
 fn draw_play_hud() {
+    draw_hand();
     draw_crosshair();
     draw_goal();
     draw_marker();
@@ -7096,6 +7168,7 @@ fn draw_play_hud() {
     draw_warmth();
     draw_clock();
     draw_hotbar();
+    draw_label();
     draw_msg();
     if (g_banner_t > 0) { draw_finale(); }
     if (g_won != 0 && g_won_t < 700 && g_won_t > 0) { draw_ending(); }
@@ -7253,6 +7326,957 @@ fn draw_ledger_year() {
     otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
 }
 // --- end import: hud2.ember ---
+// --- begin import: hand.ember ---
+// CAIRNLIGHT - what you hold: the name of the selected thing above the bar, and the hand at the lower right of the view.
+//
+// The label (row 112, centred over the selected slot, kept inside the screen) is quiet and dim all the time; for 1.5 seconds after the
+// selection changes it is bright, and then it also says what the button does. Priorities on that row: a message (row 112) hides the label
+// while it shows; the label is never drawn in menus, asleep or on the title; the warmth, the day clock and the breath have their own rows
+// (121..129, and 100..108), the prompt is at the crosshair (80..96), the hints are at the top.
+//
+// The hand is drawn after the land (both renderers) and before the HUD, so every HUD part stays on top of it. It holds the selected block
+// as a small cube made of that block's own top and side colours, an item as its own picture, a tool (while you dig with one) as a tool,
+// or nothing (the mitten alone). It rocks with your steps, swings in time with the chip of the dig, pushes forward when a block is
+// placed, dips when the selection changes, drifts when you swim, and is lit by where you stand. HAND OFF in the settings hides it.
+
+global g_set_hand: i64 = 1;      // 1 = the hand is shown (the settings screen, saved in slot 10)
+global g_lab_key: i64 = 0 - 1;   // slot * 256 + thing of the last tick; a change starts the bright label and the dip
+global g_lab_t: i64 = 0;         // ticks the label stays bright
+global g_hd_dip: i64 = 0;
+global g_hd_show: i64 = 0;       // the thing in the hand (changes in the middle of a dip)
+global g_hd_push: i64 = 0;
+global g_hd_pa: i64 = 0 - 1;
+global g_hd_ph: i64 = 0;         // the rock of the steps (4096 to a turn)
+global g_hd_amp: i64 = 0;        // how much of it, in eighths of a pixel
+global g_hd_k: i64 = 0;          // the swing's phase, 0 is the blow (the chip of the dig)
+global g_hd_sw: i64 = 0;         // how much of the swing, 0..8
+global g_hd_pm: i64 = 0;
+global g_hd_nm: i64 = 0;
+global g_hd_lv: i64 = 15;        // the light the hand stands in, 0..15, eased
+global g_hd_ox: i64 = 0;         // where the hand is, from its place at rest
+global g_hd_oy: i64 = 0;
+global g_hd_ax: i64 = 0;         // and the arm (it may lag the hand by a pixel in the blow)
+global g_hd_ay: i64 = 0;
+global g_hd_tn: i64 = 0;         // 1 in the frames of the blow where the fist is turned (knuckles up)
+global g_hd_cube: i64 = 0;       // 1 while the held block is drawn: its colours never fall to the void (a dark block would be a black shape)
+global g_hd_lp: i64 = 0;         // 1 when a lamp's light is stronger than the sky's where you stand
+global g_hd_st: i64 = 0;         // darker steps this frame
+global g_hd_tool: i64 = 0 - 1;   // the tool in the hand this tick (0 pick, 1 spade, 2 hatchet, 3 blade), or -1
+global g_hd_cid: i64 = 0 - 1;    // the block whose colours are sampled
+global g_hd_cc: i64[8];
+
+// one step darker, for each of the game's 16 colours (the greys down to the void, the fires through the cinder, the greens through the moss)
+const HD_UP: i64[16] = [8, 2, 3, 5, 14, 6, 7, 7, 11, 10, 12, 13, 13, 13, 14, 15];
+const HD_STEP: i64[16] = [0, 0, 1, 2, 1, 3, 5, 6, 0, 8, 9, 8, 11, 11, 4, 3];
+// the blow, 16 ticks: entry 0 is the blow and falls on every second chip of the dig, 5 is the hand at rest. T = fist turned (see hand_art.ember)
+const HD_SWT: i64[16] = [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+const HD_SHX: i64[16] = [3, 3, 4, 4, 0 - 1, 0, 0, 1, 2, 2, 2, 2, 1, 0 - 1, 0 - 3, 3];
+const HD_SHY: i64[16] = [6, 6, 5, 3, 2, 0, 0 - 2, 0 - 3, 0 - 4, 0 - 5, 0 - 5, 0 - 5, 0 - 4, 0 - 1, 2, 3];
+const HD_SAX: i64[16] = [2, 2, 2, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0 - 2, 2];
+const HD_SAY: i64[16] = [5, 5, 4, 2, 2, 0, 0 - 1, 0 - 2, 0 - 3, 0 - 4, 0 - 4, 0 - 4, 0 - 3, 0 - 1, 1, 3];
+// the change of what you hold: the hand goes down along the arm and comes up with the new thing (the thing changes at the 7th entry)
+const HD_DIP: i64[14] = [3, 8, 15, 24, 33, 40, 46, 46, 40, 33, 24, 15, 8, 3];
+// the colours of the hand in each light, for the game's 16 colours (the sleeve keeps its reds at night; the outline stays void)
+const HD_T_DUSK: i64[16] = [0, 0, 1, 2, 1, 3, 5, 6, 0, 8, 9, 8, 11, 11, 4, 3];
+const HD_T_NIGHT: i64[16] = [0, 0, 0, 1, 0, 2, 3, 5, 0, 8, 9, 0, 8, 8, 1, 2];
+const HD_T_LAMP: i64[16] = [0, 1, 2, 3, 4, 11, 13, 7, 8, 9, 10, 11, 12, 12, 14, 15];
+const HD_T_WATER: i64[16] = [0, 2, 1, 2, 1, 3, 5, 6, 2, 2, 9, 2, 11, 11, 4, 3];
+fn hd_dim(c: i64, k: i64) -> i64 {
+    let mut r: i64 = c & 15;
+    for (let mut i: i64 = 0; i < k; i += 1) { r = HD_STEP[r]; }
+    return r;
+}
+// the colour a part of the hand shows now: darker with the light, bluer under water
+fn hd_c(c: i64) -> i64 {
+    let mut r: i64 = hd_dim(c, g_hd_st);
+    if (g_hd_cube != 0 && r == 0 && (c & 15) != 0) { r = (c & 15) == 8 ? 8 : 2; }
+    if (g_wet >= 2) {
+        if (r == 7 || r == 13) { return 6; }
+        if (r == 12) { return C_TIDE; }
+        if (r == 8 || r == 0) { return 2; }
+    }
+    return r;
+}
+fn hd_col(c: i64) { color(hd_c(c)); }
+
+fn hand_held() -> i64 { return g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; }
+fn hand_glows(id: i64) -> bool { return id == B_RUSH || id == B_LAMP || id == B_GLAZED || id == B_STONE || id == B_HEARTH_LIT; }
+
+// where the player stands: the sky's share (less at night), a lamp or fire near, and the lantern carried (never quite dark)
+fn hand_light_target() -> i64 {
+    let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+    let n: i64 = night_level();
+    let mut sky: i64 = 0;
+    let mut lamp: i64 = 0;
+    if (l >= 0) { sky = (((l >> 4) & 7) * (15 - n)) / 7; lamp = l & 15; }
+    let mut t: i64 = max_i64(max_i64(sky, lamp), 4);
+    if (hand_glows(g_hd_show)) { t = max_i64(t, 11); }
+    if (g_wet >= 2) { t = max_i64(min_i64(t, 11), 8); }
+    return min_i64(15, t);
+}
+
+// the tool the dig uses, if one is in the belt
+fn hand_tool_now() -> i64 {
+    if (g_swing_t > 12 && g_tool[3] > 0) { return 3; }
+    if (g_hd_sw > 0 && g_mcell >= 0) {
+        let k: i64 = tool_for(g_mcell < 0 ? 0 : mine_cell_id(g_mcell));
+        if (k < 4 && g_tool[k] > 0) { return k; }
+        let k2: i64 = tool_for(g_mkind);
+        if (k2 < 4 && g_tool[k2] > 0) { return k2; }
+    }
+    return 0 - 1;
+}
+
+// once a tick, before the drawing
+fn hand_tick() {
+    let id: i64 = hand_held();
+    let key: i64 = g_sel * 256 + id;
+    if (key != g_lab_key) {
+        if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; g_hd_lv = hand_light_target(); }
+        g_lab_key = key;
+        g_lab_t = 90;
+    }
+    if (g_lab_t > 0) { g_lab_t -= 1; }
+    if (g_hd_dip > 0) { g_hd_dip -= 1; if (g_hd_dip <= 7) { g_hd_show = id; } } else { g_hd_show = id; }
+    // placing: a short push forward
+    if (g_hd_pa < 0) { g_hd_pa = g_place_acts; }
+    if (g_place_acts > g_hd_pa) { g_hd_push = 8; }
+    g_hd_pa = g_place_acts;
+    if (g_hd_push > 0) { g_hd_push -= 1; }
+    // digging: the blow follows the dig's own count (the chip is at mprog 1, 9, 17 ...; every second chip is a blow); a strike at a creature
+    // swings from its start; when the dig stops the blow is finished and the hand comes to rest (entry 5)
+    let dug: bool = g_mprog != g_hd_pm || g_n_mined != g_hd_nm;
+    g_hd_pm = g_mprog; g_hd_nm = g_n_mined;
+    if (g_swing_t >= 13) { g_hd_k = (20 - g_swing_t) * 2; }
+    else if (dug && g_mslip == 0) { g_hd_k = (g_mprog + 15) & 15; }
+    else if (g_hd_k == 15) { g_hd_k = 4; }
+    else if (g_hd_k != 5) { g_hd_k += 1; }
+    g_hd_sw = g_hd_k != 5 ? 1 : 0;
+    g_hd_tool = hand_tool_now();
+    // the steps: rock with the stride, more at a sprint, none when still
+    let spd: i64 = abs_i64(g_vx) + abs_i64(g_vz);
+    let moving: bool = (g_ground != 0 || g_wet > 0) && spd > 24;
+    let want: i64 = moving ? (g_run != 0 ? 22 : 12) : 0;
+    g_hd_amp += clamp_i64(want - g_hd_amp, 0 - 1, 1);
+    if (moving) { g_hd_ph = (g_hd_ph + (g_run != 0 ? 292 : 146)) & 4095; }
+    let mut ox: i64 = (isin(g_hd_ph) * g_hd_amp) / (16384 * 4);
+    let mut oy: i64 = (abs_i64(isin(g_hd_ph)) * g_hd_amp) / (16384 * 8);
+    oy += (isin((g_play_t * 40) & 4095) + 16384) / 20000;     // breathing: one pixel, slowly
+    if (g_wet >= 2) { ox = (isin((g_play_t * 28) & 4095) * 3) / 16384; oy = 3 + (isin((g_play_t * 20) & 4095) * 2) / 16384; }
+    let mut ax: i64 = ox; let mut ay: i64 = oy;
+    g_hd_tn = 0;
+    if (g_hd_sw > 0) {
+        // the blow has its own hand and arm places (no sway while it lasts)
+        ox = HD_SHX[g_hd_k & 15]; oy = HD_SHY[g_hd_k & 15]; ax = HD_SAX[g_hd_k & 15]; ay = HD_SAY[g_hd_k & 15];
+        g_hd_tn = HD_SWT[g_hd_k & 15];
+    }
+    if (g_hd_push > 0) { let v: i64 = min_i64(g_hd_push, 9 - g_hd_push); ox -= v; oy -= v; ax -= v; ay -= v; }
+    if (g_hd_dip > 0) { let v: i64 = HD_DIP[14 - g_hd_dip]; ox += v; oy += v; ax += v; ay += v; }
+    g_hd_ox = ox; g_hd_oy = oy; g_hd_ax = ax; g_hd_ay = ay;
+    // the light eases one step in six ticks (a sudden change would flash)
+    if ((g_play_t % 6) == 0) {
+        let t: i64 = hand_light_target(); if (g_hd_lv < t) { g_hd_lv += 1; } else if (g_hd_lv > t) { g_hd_lv -= 1; }
+        let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+        g_hd_lp = (l >= 0 && (l & 15) > ((l >> 4) & 7) * (15 - night_level()) / 7 + 1 && (l & 15) >= 6) ? 1 : 0;
+    }
+}
+
+// ---- the parts ----
+// colours the block has on its top and its side: the block's own icon is drawn under the bar (the bar covers it) and read back
+fn hd_sample(id: i64) {
+    if (g_hd_cid == id) { return; }
+    vox_icon(id, 0, 130, 1);
+    g_hd_cc[0] = pget(2, 131); g_hd_cc[1] = pget(9, 133); g_hd_cc[2] = pget(5, 134);
+    g_hd_cc[3] = pget(2, 139); g_hd_cc[4] = pget(9, 141); g_hd_cc[5] = pget(13, 138);
+    g_hd_cid = id;
+}
+// a block seen from the corner, 16 x 16 at x, y: its top, and its two sides (the right one in shade)
+fn hd_cube(id: i64, x: i64, y: i64) {
+    hd_sample(id);
+    let cxp: i64 = x + 8;
+    let mut top: i64 = g_hd_cc[0];
+    if (g_hd_st >= 1 && g_hd_cube != 0) { top = HD_UP[top & 15]; }     // in the dusk the top catches what light there is: a dark block is not a black shape
+    let side: i64 = g_hd_cc[3];
+    let shade: i64 = HD_STEP[side & 15];
+    // sides: the left one in the light (a step brighter than the icon's shaded side), the right one as the icon shows it
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        hd_col(HD_UP[side & 15]); rect(x + 2 * i, y + 4 + i, 2, 9);
+        hd_col(side); rect(cxp + 2 * i, y + 7 - i, 2, 9);
+    }
+    // the top
+    hd_col(top);
+    rect(cxp - 2, y, 4, 1);
+    rect(cxp - 4, y + 1, 8, 1);
+    rect(cxp - 6, y + 2, 12, 1);
+    rect(cxp - 8, y + 3, 16, 1);
+    rect(cxp - 8, y + 4, 16, 1);
+    rect(cxp - 6, y + 5, 12, 1);
+    rect(cxp - 4, y + 6, 8, 1);
+    rect(cxp - 2, y + 7, 4, 1);
+    // the texture: a few of the block's own other colours
+    pset(cxp - 3, y + 3, hd_c(g_hd_cc[1])); pset(cxp + 2, y + 4, hd_c(g_hd_cc[2])); pset(cxp, y + 2, hd_c(g_hd_cc[2]));
+    pset(x + 1, y + 9, hd_c(HD_UP[g_hd_cc[4] & 15])); pset(x + 4, y + 12, hd_c(g_hd_cc[5])); pset(x + 5, y + 8, hd_c(g_hd_cc[4]));
+    pset(cxp + 2, y + 10, hd_c(HD_STEP[shade & 15])); pset(cxp + 5, y + 8, hd_c(HD_STEP[shade & 15])); pset(cxp + 6, y + 13, hd_c(HD_STEP[shade & 15]));
+    // the outline: the top's stair edges, the two outer sides, the lower edges
+    color(C_VOID);
+    rect(cxp - 2, y - 1, 4, 1);
+    for (let mut r: i64 = 0; r < 4; r += 1) { pset(cxp - 2 * r - 3, y + r, C_VOID); pset(cxp + 2 * r + 2, y + r, C_VOID); }
+    rect(x - 1, y + 4, 1, 9);
+    rect(x + 16, y + 4, 1, 9);
+    for (let mut i: i64 = 0; i < 4; i += 1) { rect(x + 2 * i, y + 13 + i, 2, 1); rect(cxp + 2 * i, y + 16 - i, 2, 1); }
+    pset(x - 1, y + 3, C_VOID); pset(x + 16, y + 3, C_VOID);
+}
+// an item or a plain thing as its own flat picture, darkened with the light by the colour map
+fn hd_flat(id: i64, x: i64, y: i64) {
+    if (g_hd_st > 0 || g_wet >= 2) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, hd_c(c)); } }
+    vox_icon(id, x, y, 1);
+    palreset();
+}
+
+// the colour of one of the 16 for the sprites: the light's table, with the metal of the tier first for a tool (0 = the hand itself)
+fn hd_tab(c: i64, glow: bool) -> i64 {
+    if (g_wet >= 2) { return HD_T_WATER[c]; }
+    if (g_hd_lp != 0 || glow) { return HD_T_LAMP[c]; }
+    if (g_hd_st >= 2) { return HD_T_NIGHT[c]; }
+    if (g_hd_st == 1) { return HD_T_DUSK[c]; }
+    return c;
+}
+fn hd_pal(tier: i64, glow: bool) {
+    for (let mut c: i64 = 0; c < 16; c += 1) {
+        let mut m: i64 = c;
+        if (tier == 1) { if (c == 7) { m = 6; } else if (c == 6) { m = 5; } else if (c == 5) { m = 3; } }
+        else if (tier == 2) { if (c == 7) { m = 13; } else if (c == 6) { m = 12; } else if (c == 5) { m = 11; } }
+        pal(c, hd_tab(m, glow));
+    }
+}
+fn draw_hand() {
+    if (g_set_hand == 0 || g_mode != M_PLAY || g_blind) { return; }
+    // the light this frame: from the eased level, in steps of the dark ramp
+    g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
+    let hx: i64 = g_hd_ox; let hy: i64 = g_hd_oy;
+    let ax: i64 = g_hd_ax; let ay: i64 = g_hd_ay;
+    let id: i64 = g_hd_show;
+    let glow: bool = id != 0 && hand_glows(id);
+    let tool: i64 = g_hd_tool;
+    let tn: bool = g_hd_tn != 0;
+    hd_pal(0, glow);
+    spr(20, 129 + ax + 10, 92 + ay + 10, 0);                    // the arm again, 10 right and down: it carries the sleeve past the panel
+    if (tool >= 0) {
+        if (tn) { spr(26 + 1, 137 + hx, 83 + hy, 0); } else { spr(26, 119 + hx, 101 + hy, 0); }
+        hd_pal(g_tool[tool], glow);
+        if (tool == 0) { if (tn) { spr(29, 92 + hx, 62 + hy, 0); } else { spr(28, 98 + hx, 56 + hy, 0); } }
+        else if (tool == 1) { if (tn) { spr(31, 90 + hx, 70 + hy, 0); } else { spr(30, 106 + hx, 54 + hy, 0); } }
+        else if (tool == 2) { if (tn) { spr(35, 91 + hx, 79 + hy, 2); } else { spr(34, 98 + hx, 55 + hy, 0); } }
+        else { if (tn) { spr(33, 91 + hx, 71 + hy, 0); } else { spr(32, 107 + hx, 55 + hy, 0); } }
+        hd_pal(0, glow);
+        spr(tn ? 25 : 24, 110 + hx, 74 + hy, 0);
+    } else if (id == 0) {
+        spr(23, 108 + hx, 70 + hy, 0);
+        spr(21, 110 + hx, 78 + hy, 0);
+    } else {
+        spr(22, 111 + hx, 65 + hy, 0);
+        palreset();
+        // the held thing: a block one step lighter than the place (never darker than the hand), a lamp or other light undarkened
+        let keep: i64 = g_hd_st;
+        g_hd_st = (glow || g_hd_lp != 0) ? 0 : max_i64(g_hd_st - 1, 0);
+        let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
+        if (id < I_FIRST) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
+        else {
+            color(C_VOID); rect(ix - 1, iy, 18, 16); rect(ix, iy - 1, 16, 18);
+            hd_flat(id, ix, iy);
+        }
+        g_hd_st = keep;
+        hd_pal(0, glow);
+        spr(21, 110 + hx, 78 + hy, 0);
+    }
+    spr(20, 129 + ax, 92 + ay, 0);
+    palreset();
+    // a light you hold: warm motes round it
+    if (glow && tool < 0) {
+        let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
+        pset(ix - 2, iy + 5, C_AMBER); pset(ix + 17, iy + 2, C_AMBER); pset(ix + 7, iy - 3, C_AMBER); pset(ix + 1, iy - 1, C_AMBER); pset(ix + 15, iy - 2, C_AMBER);
+        pset(ix - 3, iy + 9, C_SAND); pset(ix + 18, iy + 6, C_SAND); pset(ix + 11, iy - 4, C_SAND);
+    }
+}
+
+// ---- the label ----
+// what the button does with this thing, drawn at the cursor in the colour set; returns the x after it, or -1 when nothing is to be said
+fn lab_use(id: i64) -> i64 {
+    if (placeable(id)) { hint_place(); return text(" PLACE"); }
+    if (g_world == 1 && (id == I_SEED_A || id == I_SEED_C || id == I_SEED_K)) { hint_place(); return text(" SOW"); }
+    if (is_food(id) || id == I_KALE) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" EAT"); }
+    if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" USE"); }
+    return 0 - 5000;
+}
+fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
+    cursor(x, y);
+    color(c1);
+    let e: i64 = id == 0 ? text("HAND") : item_name(id);
+    if (bright && id != 0) {
+        cursor(e + 6, y);
+        color(c2);
+        lab_use(id);
+    }
+}
+fn draw_label() {
+    if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }
+    let id: i64 = hand_held();
+    let bright: bool = g_lab_t > 0;
+    if (id == 0 && !bright) { return; }
+    let y: i64 = 112;
+    // the width: the name, and while bright what the button does
+    cursor(0 - 100, y);
+    let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
+    if (bright && id != 0) { cursor(e + 6, y); let u: i64 = lab_use(id); if (u > 0 - 1000) { e = u; } }
+    let w: i64 = e + 100;
+    let mid: i64 = 8 + g_sel * 18 + 9;
+    let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
+    // always on a dark plate: the name must read on sand, snow, water and beside a lamp (the plate is small and flat, rows 110 to 119)
+    // a plate that meets the arm (its end past x 126) is carried to the screen's edge, so no scrap of sleeve is left beside it
+    color(C_NIGHT); rect(x - 1, y - 2, (x + w > 126) ? 161 - x : w + 2, 10);
+    let c1: i64 = bright ? (g_lab_t > 24 ? C_TEXT : C_MIST) : C_MIST;
+    color(C_TEXT_SHADOW);
+    lab_draw(x + 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x - 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x, y + 1, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x, y - 1, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x, y, id, bright, c1, C_ACCENT);
+}
+// --- end import: hand.ember ---
+// --- begin import: hand_art.ember ---
+// CAIRNLIGHT - the pictures of the first person hand (sprites 20..35): the arm in its red sleeve with the sheepskin cuff, the grey knitted mitt,
+// the grip and the four tools. One digit a pixel (the game's 16 colours), "." clear. The artwork is the project's own. The sprites of the
+// blow (a turned fist, tool and handle) are not stored: they are made at load from the same text by exchanging rows and columns, which
+// fits the same arm (the arm lies on the line y = x - 36).
+
+global hd_pix: u8[1024];
+global hd_out: u8[1100];
+fn turned(src: u8[], id: i64) -> i64 {
+    let mut n: i64 = 0; let mut w: i64 = 0;
+    for (let mut i: i64 = 0; i < src.len; i += 1) {
+        let c: i64 = src[i] as i64;
+        if (c > 32) { hd_pix[n] = src[i]; n += 1; } else if (c == 10 && n > 0 && w == 0) { w = n; }
+    }
+    let h: i64 = n / w; let mut k: i64 = 0;
+    for (let mut x: i64 = 0; x < w; x += 1) {
+        for (let mut y: i64 = 0; y < h; y += 1) { hd_out[k] = hd_pix[y * w + x]; k += 1; }
+        hd_out[k] = 10 as u8; k += 1;
+    }
+    let o: u8[] = hd_out[..];
+    return sprite(o[..k], id);
+}
+// one text, two sprites (a function may not return a literal as a slice, so pass it in)
+fn art(src: u8[], id: i64, tid: i64) { sprite(src, id); if (tid > 0) { turned(src, tid); } }
+
+fn load_hand_art() {
+    art(r"""
+        .............0.................
+        ............0d00...............
+        ...........0dddd0..............
+        ..........0dddddd0.............
+        .........0dddddddb0............
+        ........0dddddddbb00...........
+        .......0dddddddbb08990.........
+        ......0dddddddbb08999900.......
+        .....0dddddddbb0889999990......
+        ....0dddddddbb089999aa99900....
+        ...0dddddddbb08999aaaaaa9990...
+        ..0bbdddddbb089999aaaaaaa9990..
+        .0bbbbddbbb0899999aaaaaaaa9999.
+        0bbbbbbbbb088999999aaaaaaaaa999
+        0bbbbbbbb08899999999aaaaaaaaaa9
+        0bbbbbbb0888999999999aaaaaaaaaa
+        .0bbbbb088889999999999aaaaaaaaa
+        ..00bb08888899999889999aaaaaaaa
+        ....00888888999888999999aaaaaaa
+        .....08888888888899999999aaaaaa
+        .....088888888999999999999aaaaa
+        ......088888899999999999999aaaa
+        ......0888888899999999999999aaa
+        .......0888888899999999999999aa
+        .......08888888899999988999999a
+        ........08888888899988899999999
+        ........08888888888888999999999
+        .........0888888888999999999999
+        .........0888888889999999999999
+        ..........088888888999999999999
+        ..........088888888899999999999
+        ...........08888888889999999999
+    """, 20, 0);
+    art(r"""
+        ......................0.........
+        .....................050........
+        ....................05560.......
+        ...................0556660......
+        ..................055666660.....
+        .................05566666660....
+        ................0556666666660...
+        ...............055666666666660..
+        ..000.........05566666666666660.
+        .0ddd0.......0556666666666666660
+        0ddddd0.....05566666666666666660
+        0dddddd0....05666666666666666660
+        0bbddddd0...05666666666666665660
+        .0bdddddd0..06666666666666666560
+        .0bbdddddd0006666666666666666656
+        ..0bbddddd5566666666666665666666
+        ...0bbddd55666666666666666566666
+        ....0bbd55666666666666666665666.
+        .....0b55666666666666656666666..
+        ......05566666666666666566666...
+        .......055566666666666665666....
+        ........0555566666666666666.....
+        .........05555556666666666......
+        ..........00555555566666........
+        ............000555555555........
+        ...............000055555........
+        ...................0000.........
+    """, 21, 0);
+    art(r"""
+        .........0000.............
+        ...0000.0dddd0............
+        .00dddd00dddddd0.000......
+        0ddddddd0dddddd00ddd0.....
+        0dddddddd0dddddb0dddd0....
+        0bdddddddd0dddddb0dddd0...
+        0bbddddddddb0dddb0ddddb0..
+        .00bbdddddddb0dddb0dddb0..
+        ...00bdddddddb0dddb0dddb0.
+        .....0ddddddddb0ddb0dddb0.
+        ......0dddddddb0dddb0dddb0
+        .......0dddddbb0dddb0dddb0
+        ........0ddddbb0dddb0dddb0
+        ........0ddddbb0dddb0.ddb0
+        ........0ddddbb0dddb...db0
+        ........0ddddbb0ddd.....b0
+        ........0ddddbb0dd........
+        ........0ddddbb0d.........
+        ........0ddddbb0..........
+        ........0ddddbb...........
+        ........0dddbb............
+        ........0ddbb.............
+        ........0bbb..............
+        ........0bb...............
+        ........0bb...............
+        ........0bb...............
+        .........00...............
+    """, 22, 0);
+    art(r"""
+        ...............000........
+        ........0000..0ddd0.......
+        .......0dddd00ddddd0......
+        ......0dddddd00ddddd00....
+        ....000bddddddd0dddddd0...
+        ..00d000bbdddddd0dddddd0..
+        .0dddddd00bdddddd0ddddd0..
+        .0dddddddd00dddddd0ddddd0.
+        .0bbdddddddd0dddddd0dddd.0
+        ..0bbbddddddd0ddddd0ddd...
+        ..000bbddddddd0ddddd0d....
+        .0ddd00bbddddd0bddddd.....
+        0dddddd00bddddd0bddd......
+        0dddddddd0bddddd0dd.......
+        0bbddddddd0bddddd0........
+        .0bbbdddddd0ddddd.........
+        ..00...ddddd0ddd..........
+        ........ddddd0d...........
+        .........ddddd............
+        ..........dddd............
+        ...........ddd............
+        ............dd............
+    """, 23, 0);
+    art(r"""
+        .......0000000..................
+        .....00ddddddd00................
+        ...00ddddddddddd00..............
+        ..0dddddddddddddddd00...........
+        .0dddddddddddddddddd500.........
+        .0bdddddddddddddddddd550........
+        .0bbbdddddddddddddddd5560.......
+        ..0bbbbbdddddddddddd556660......
+        ...00000bbbdddddddd55666660.....
+        ...0ddd000bbbddddd5566666660....
+        ..0ddddddd00bbbdd556666666660...
+        .0dddddddddd00bb55666666666660..
+        .0dddddddddddd00556666666666660.
+        .0bbdddddddddbb05666666666666660
+        .00bbbbbbb0000006666666666666660
+        0dd0000000ddddd06666666666666660
+        0ddddddddddddbb06666666666665660
+        0bbddddddbbbbb006666666666666560
+        .0bbbbbbbb0000006666666666666656
+        .0d0000000ddddd06666666665666666
+        .0dddddddddddbb06666666666566666
+        .0bbdddddbbbbb00666666666665666.
+        ..0bbbbbbb00000066666656666666..
+        ..0d000000dddd006666666566666...
+        ...0ddddddddbb05666666665666....
+        ...0bbddddbbbb0556666666666.....
+        ....0bbbbbb000055556666666......
+        .....000000....055555555666.....
+        ................00555555555.....
+        ..................00055555......
+        .....................0000.......
+    """, 24, 25);
+    art(r"""
+        ..b80.
+        0bb80.
+        0bb80.
+        .0b880
+        ..000.
+    """, 26, 27);
+    art(r"""
+        .............000..............
+        ............0bb00.............
+        ...........000077000..........
+        ..........077777777700........
+        ........007777777777770.......
+        .......077777776666777700.....
+        ......07776666666666667770....
+        .....0776666666555566667770...
+        ....077666555555500555566770..
+        ...0776655000000080000055670..
+        ...0765500....0bb80....005670.
+        ..076500......0bb80......06670
+        .07650........0bb80.......0660
+        07660.........0bb80........060
+        0660...........0bb80........0.
+        060............0bb80..........
+        .0.............0bb80..........
+        ...............0bb80..........
+        ...............0bb8...........
+        ................0.............
+    """, 28, 29);
+    art(r"""
+        .....00.......
+        ...007700.....
+        .0077766600...
+        077776666660..
+        0777766666650.
+        0777765666650.
+        0777765666650.
+        0777765666650.
+        .0777765666650
+        .0777765666650
+        .0777765666650
+        .0777665666550
+        .0666665555550
+        .0000006650000
+        ......06650...
+        ......06550...
+        .......0bb80..
+        .......0bb80..
+        .......0bb80..
+        .......0bb80..
+        .......0bb8...
+        ........0.....
+    """, 30, 31);
+    art(r"""
+        ...00..........
+        ..0770.........
+        ..07760........
+        ..077660.......
+        ..0776650......
+        ...0776650.....
+        ...0776650.....
+        ...0776650.....
+        ...0776650.....
+        ...0776650.....
+        ....0776650....
+        ....0776650....
+        ....0776650....
+        ....0776650000.
+        ....0700000ccb0
+        .00000cccccbb0.
+        0cccccbbbbb000.
+        0bbbbb00000....
+        .000000bb80....
+        ......0bb8.....
+        .......0.......
+    """, 32, 33);
+    art(r"""
+        .............000....
+        ..00........0bb80...
+        .0770.......0bb80...
+        .077600...00000000..
+        0776666000666666650.
+        0776666666666666650.
+        0776666666666666650.
+        0776666666666666550.
+        0776666655555555550.
+        0776655500000000000.
+        .07765000.....0bb80.
+        .077650.......0bb80.
+        ..07750.......0bb80.
+        ...000........0bb80.
+        ..............0bb80.
+        ...............0bb80
+        ...............0bb80
+        ...............0bb80
+        ...............0bb80
+        ...............0bb8.
+        ................0...
+    """, 34, 35);
+}
+// --- end import: hand_art.ember ---
+// --- begin import: title_logo.ember ---
+// title_logo.ember - GENERATED by tools/make_title_logos.cjs from assets/logos/cairnlight/*.png. Do not edit; run the tool.
+// The title logo, 154 x 59: the still part is 13 sprites (slots 36..48); what moves is drawn
+// from 0 piece slots (49..48) that are redefined when the frame changes.
+// title_logo_load() defines the still sprites; title_logo_draw(x, y, t) draws the logo with its top-left at (x, y), t = ticks since the title opened.
+
+const TL_W: i64 = 154;
+const TL_H: i64 = 59;
+global tl_frame: i64 = -1;
+
+fn title_logo_load() {
+    sprite(r"""......0000000000000000.........
+....000eeeeeee777777700.......0
+..000eeeee44666666666c00.....00
+..0eeeee44666666666666c0.....0d
+.004e4e455555555555556c0....006
+00ff444555333333333335c0....066
+0ff3333333333333333333c0....013
+033133333300003333333330...0051
+0ff511111100000000000000...0555
+0ff55555550..00000000000..00655
+0ff55555550...............06655
+0ff55555550...............06555
+0ff33333330...............06555
+0ff31111110...000000000...05555
+033155555500000777777700..05555
+0ff5555555777776666666c00.05355""", 36);
+    sprite(r""".000000000000.......
+00dddddddddd000.....
+dd666666666dcc00....
+666666666666dcc0....
+666635555333dcc00...
+3333333333333dcc0...
+3333133331333dcc00..
+11115000051111bbb0..
+55555000055555dcc0..
+555550..055555dcc0..
+55555000055555dcc0..
+55555dddd53333dcc0..
+55555666633311bbb0..
+555556666311555cc000
+5555533331555555dcc0
+5555333333555555dcc0""", 37);
+    sprite(r""".......0
+.....00a
+.0a000ac
+.0ac0acc
+.0acaacc
+00accccc
+0acccccd
+0accccdd
+0acccdd7
+0acccd77
+.0accd77
+.0accdd7
+.00aaccd
+..000aaa
+...00000
+...0dddd
+...03ccc
+...03333
+...00111
+..00dddd
+..0dcccc
+..0dcccc
+..033333
+..001333
+000dd111""", 38);
+    sprite(r"""...0......
+..a0......
+.0a0......
+0ccca.....
+accca.00..
+cccaa00a0.
+cccca0aa0.
+cccca0aca.
+ddcccaaca0
+dddccccca0
+dddccccca0
+7dddcccca0
+77ddcccca0
+777dccca00
+777dccca0.
+77ddcca00.
+ddccaa00..
+aaaa000...
+00000.....
+dddd0.....
+ccc30.....
+33310.....
+111d000...
+dddcdd0...
+cccccc0...
+cccccc0...
+3333330...
+3333330...
+1111000...""", 39);
+    sprite(r"""..00000000000000000
+.00ddddddddddddddd0
+00ccd6666666666666d
+0ccd666666666666666
+0ccd555555555553666
+0ccd333333333333333
+0ccd333333333331333
+0bbb111111000005111
+0ccd555555000005555
+0ccd5555550...05555
+0ccd555555000003555
+0ccd555555ddddd3333
+0ccd555555666511111
+0ccd555555666155555
+0ccd555555333555555
+0ccd555553333555555""", 40);
+    sprite(r"""..........0000000........000000
+00.......007777700......0077777
+d00.....0076666670......0766666
+6d0.....07766666600.....0666666
+6600....003335556700....0655555
+36d00...0001335556700...0555555
+331d00.006651335566700..0555555
+1156d0.0c66551333566700.0555555
+555660.0c6655513355667000555555
+555560.0c5555551335566700355555
+553550.0c5555555333556670335555
+333330.0c5555555033355667133555
+111330.0c5555555003335566513355
+555100.0c5555555000333556551335
+55555000c5555555000033355555133
+55555500c35555550.0003335555513""", 41);
+    sprite(r"""0..
+000
+7f0
+6f0
+6f0
+5f0
+5f0
+5f0
+5f0
+5f0
+5f0
+5f0
+5f0
+5f0
+5f0
+3f0""", 42);
+    sprite(r"""00ff5555556666666666666c0
+00ff5555556666655555556c0
+.003333333555553333333330
+.000333333333333333333300
+..00003333333333333330000
+...000000000000000000000.
+.....00000000000000000...""", 43);
+    sprite(r"""03333
+03333
+03333
+03333
+00033
+00000
+..000
+.0007
+.0776
+.0666
+.0665
+.0333
+.0313
+.0051
+.0055
+..055
+..055
+..033
+..031
+..015
+.0055
+.0555
+.0555
+.0355
+.0333
+.0033
+.0003
+..000
+...00""", 44);
+    sprite(r"""3333300000555555dcc0...0ddccddd
+3333300000355555dcc0...0dcccccc
+333330...03333333330...03cccccc
+333330...00333333300...03333333
+333300...00033333000...00333333
+000000....000000000....00011111
+000000.....0000000.....00dddddd
+7777700................0dcccccc
+6666cc00...............0dcccccc
+66666cc0...............03335555
+55555cc0...............03333333
+33333cc0...............00113333
+33333cc0..............000dd1111
+1111bb00.............00ddccdddd
+5555cc00.............0dcc55cccc
+5555cc0..............0555555555
+5555cc0..............0355555555
+3333cc0..............0333333333
+1111bb0..............0033333333
+5555550000000000000..0000111111
+55555577777777777700.00dddddddd
+5555556666666666667000dcccccccc
+555555666666666666500dc55555555
+5555555555555555553005555555555
+3333333333333333333003333333333
+3333333333333333330000333333333
+3333333333333333300000003333333
+0000000000000000000..0000000000
+000000000000000000.....00000000""", 45);
+    sprite(r"""ddddd00.....0ccd333333000555555
+cccccd0.....0ccd333333000555555
+cccccd0.....03333333330.0333333
+3333330.....00333333330.0333333
+33331000....00033333300.0033333
+1111ddd00....0000000000.0000000
+ddddcccd00....00000000000000000
+ccccccccd0.......00077777777777
+cccc555c50.....000cc66666666666
+5555553530.....0cc6666666666666
+3333333330....00cc6655555555555
+3333333300....0cc63333333333333
+1111110000....0cc33333333333333
+ddddddd000...00bb11111100000000
+cccccccdd0...0cc555555500000000
+5555555c50...0cc55555550...0000
+5555553530...0cc55555550.000777
+3333333330...0cc33333330.077666
+3333331100...0cc33333330.066666
+111111dd00...0bb11111110.066555
+ddddddccd00..0cc555555500033333
+cccccc55cd00.0cc555555577713333
+555555555cd0.00cc55555566651111
+555555555550.00cc55555566655555
+333333333330..00333333355555555
+333333333300..00033333333333333
+333333330000...0000333333333333
+00000000000.....000000000000000
+000000000.........0000000000000""", 46);
+    sprite(r"""55555500c33333330..000333555551
+55555300c33333330...00033355555
+33333300333333330....0003333555
+33333000033333330.....003333333
+33330000003333300......00333330
+000000..000000000......00000000
+00000....000000000......0000000
+777000...0007777700......007777
+6667700..0c766666700.....076666
+6666670..0c666666670.....066666
+5556650..0c655555660.....065555
+3335530..0c333333360.....033333
+3333330..0c333333330.....033333
+3333300..0b11111111000000011111
+0000000..0c55555555777777755555
+000000..00c55555555666666655555
+777770000c555555555666666655555
+666667700c333333333555555533333
+6666666000c13333333333333333333
+5555566000b51111111333333311111
+33333330.0c55555555000000055555
+33333130.0c55555555000000055555
+11111500.0c555555550.....055555
+55555300.0c355555550.....055555
+5555300..03333333330.....033333
+3333000..00333333330.....033333
+333000...00033333300.....003333
+00000.....0000000000.....000000
+0000.......00000000.......00000""", 47);
+    sprite(r"""330...........................
+130...........................
+300...........................
+000...........................
+00............................
+0.............................
+00.....0000000000000000000....
+7000.0007777777eeeeeeeeee000..
+67f00077666666664eeeee466ff00.
+66f007666666666664eee46666ff00
+56f005665555555555444555566ff0
+33f003555555555555555555555ff0
+33f003333333333333333333333ff0
+11300033333333333333333333ff00
+55f000033333111111111133ff0000
+555f0000000055555555ff0000000.
+555f0.00000055555555ff00000...
+333f0......055555555ff0.......
+31130......033333333ff0.......
+155f0......031111111330.......
+555f0.....0015555555ff00......
+555f0....006555555555ff00.....
+555f0....0665555555555ff0.....
+553f0....0665555555555ff0.....
+33330....0335333333333330.....
+33300....0333333333333330.....
+33000....0003333333333000.....
+0000.....0000000000000000.....
+000........000000000000.......""", 48);
+    tl_frame = -1;
+}
+
+fn tl_load_frame(f: i64) {
+}
+
+// scattered pixels: three characters each, (y * 154 + x) * 16 + colour in base 64 (the digit 0 is the character 0)
+fn tl_dots(d: u8[], x: i64, y: i64) {
+    for (let mut i: i64 = 0; i + 2 < d.len; i += 3) {
+        let v: i64 = ((d[i] as i64) - 48) * 4096 + ((d[i + 1] as i64) - 48) * 64 + ((d[i + 2] as i64) - 48);
+        let p: i64 = v / 16;
+        pset(x + p % 154, y + p / 154, v % 16);
+    }
+}
+
+fn tl_draw_frame(f: i64, x: i64, y: i64) {
+    if (f == 0 || f == 4) {
+        tl_dots(r"""0@00@@0@P0f@0fP0fj0g01L`1MJ1MP1M`23023l24:24@2Y@2Yj2Z`3?P3A@3B03d`3e03e@4Mj4N04O@52J53]55`7NL9?09?J9?\9eP""", x, y);
+    }
+    if (f == 1 || f == 7) {
+        tl_dots(r"""0?`0@00@@0f00f@0fZ1L@1LP1Lj22`23:23L2402Y02Y@2YZ2ZJ2ZP3?P3?j3@<3@j3A03A@3gP3h:3h@4KP52@53m54j55<55J55P5X05Xj5YL5[L5[\5[j5\06>j6?<6A<6g\8[=9?0""", x, y);
+    }
+    if (f == 2 || f == 6) {
+        tl_dots(r"""0f@0fP1LP1L`22`23023J2W`2X02X@2Y@2YZ2Z:2Z@2ZP3>@3>Z3>`3?P3@j3A03B03d`3e:3e@3eP3gP3h`4Kj4NP4O:4O@52Z52`53:53m55`5X06>j6?<7Mg8X`8Y:8\L8\Z9C@9bV9bm:IF:I]:oF:oV:of;0=;VS;Vm<=3<=M<ca=JE=J]>0e>1=>WE>W]?=c?>=?dA@K5@KEA1eA2=AXEAX]B>eB?=BeEBe]9kM9kV:Q]:Qf;8=;8E;^];^c<E=<EC<ka=R==RE>8]>8e>_=>_E?E]?Ee?l=?lE@R]@ReA9=A9EA_]A_eBF=BFCBl]BlcFomGV]H==Hc]IJ=JVmK=MKcmLJMG;=G;MGaMHGmHn=IT]JaMKGmKnMLTmM;MNHMNnmOU]P<=""", x, y);
+    }
+    if (f == 3 || f == 5) {
+        tl_dots(r"""0g00g@1M01MZ1M`23P23j24:24@2W`2X02X@2Y`2Z:2Z`3>@3>Z3>`3?03@03@J3A@3B03d`3e:3eJ3eP3f@3fZ3gL3h`4Kl4L:4LP4Lj4NP4O:4O@52Z53:54\54j55`5Y<5YL5Z<5[L5[\6A<7Mg9?09bV9bm:IF:I]:oF:oV:of;0=;VS;Vm<=3<=M<ca=JE=J]>0e>1=>WE>W]?=c?>=?dA@K5@KEA1eA2=AXEAX]B>eB?=BeEBe]9kM9kV:Q]:Qf;8=;8E;^];^c<E=<EC<ka=R==RE>8]>8e>_=>_E?E]?Ee?l=?lE@R]@ReA9=A9EA_]A_eBF=BFCBl]BlcFomGV]H==Hc]IJ=JVmK=MKcmLJMG;=G;MGaMHGmHn=IT]JaMKGmKnMLTmM;MNHMNnmOU]P<=""", x, y);
+    }
+}
+
+fn title_logo_draw(x: i64, y: i64, t: i64) {
+    spr(36, x + 0, y + 14, 0);
+    spr(37, x + 31, y + 14, 0);
+    spr(38, x + 54, y + 5, 0);
+    spr(39, x + 62, y + 1, 0);
+    spr(40, x + 74, y + 14, 0);
+    spr(41, x + 93, y + 14, 0);
+    spr(42, x + 124, y + 14, 0);
+    spr(43, x + 0, y + 30, 0);
+    spr(44, x + 26, y + 30, 0);
+    spr(45, x + 31, y + 30, 0);
+    spr(46, x + 62, y + 30, 0);
+    spr(47, x + 93, y + 30, 0);
+    spr(48, x + 124, y + 30, 0);
+    let u: i64 = t % 64;
+    let mut f: i64 = 0;
+    if (u < 8) { f = 0; }
+    else if (u < 16) { f = 1; }
+    else if (u < 24) { f = 2; }
+    else if (u < 32) { f = 3; }
+    else if (u < 40) { f = 4; }
+    else if (u < 48) { f = 5; }
+    else if (u < 56) { f = 6; }
+    else { f = 7; }
+    if (f != tl_frame) {
+        tl_load_frame(f);
+        tl_frame = f;
+    }
+    tl_draw_frame(f, x, y);
+}
+// --- end import: title_logo.ember ---
 // --- begin import: gpu.ember ---
 // CAIRNLIGHT - the world drawn by two Ember shaders (plan_GPU_SHADERS stage 5): `sky` (the sky by the hour: its colours, the sun, the moon, stars, clouds, the glow of dusk
 // and dawn) and `land` (the blocks: smooth light and corner shade, the sun with shadows that move through the day, warm light from lamps and fires with a very slight flicker,
@@ -7339,7 +8363,8 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
     gl_reach = gl_reach_now();
     gl_wet = g_wet >= 2 ? 1 : 0;
-    if (g_hit >= 0) { gl_mx = g_hit & 255; gl_my = (g_hit >> 8) & 255; gl_mz = (g_hit >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
+    let mc: i64 = mark_cell();
+    if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
     gl_light = g_set_light;
     // the great flame: the bowl's fire (the small isle), or the Great Cairn's (the wide island)
@@ -7492,10 +8517,12 @@ fn warmed(c: i64) -> i64 {
     return c;
 }
 
-// 1 where a block is in the way of light and air, 0 where it is not (water and air are not)
+// a plant standing free: drawn as a cross of two flat planes (flag BF_CROSS), no shadow, no corner shade
+fn gl_plant(id: i64) -> bool { return id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
+// 1 where a block is in the way of light and air, 0 where it is not (water, air and the plants are not)
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
-    if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
+    if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
 // the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block
@@ -7535,7 +8562,7 @@ fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     if (gl_floor(i4)) { return 256 + i4; }
     return 320;
 }
-fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT; }
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && !gl_plant(id); }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
@@ -7558,12 +8585,13 @@ fn land(x: f32, y: f32) -> i64 {
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
     let wet: bool = (kind & 1) != 0;
-    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
+    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);   // a plant (side 4, a cross) is lit by its cell alone: the corner shade of its neighbours does not reach it
     let sk: f32 = lt.x;
     let lp: f32 = lt.y;
     let dth: f32 = dither(x, y);   // the ordered dither of this pixel, once
     let n: vec3 = h.out;
     let side: i64 = h.side;
+    let cross: bool = side == 4;   // a plant: two flat planes, the light of its cell, no side shade, no corner shade, no shadow walk (the sun is taken as unshaded where the sky is open)
     let t: f32 = frame() as f32 * 0.0167;
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
@@ -7575,9 +8603,9 @@ fn land(x: f32, y: f32) -> i64 {
         b = 1.0;
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else {
-        let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
+        let face: f32 = side == 0 || cross ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
-        let corner: f32 = plain ? 0.0 : lt.z;
+        let corner: f32 = plain || cross ? 0.0 : lt.z;
         let ao: f32 = 1.0 - 0.5 * corner;
         let amb: f32 = sk * (0.29 + 0.27 * gl_day) * face * ao;
         let mut lamp: f32 = 0.0;
@@ -7593,7 +8621,7 @@ fn land(x: f32, y: f32) -> i64 {
         let facing: f32 = max(dot(n, gl_sun), 0.0);
         if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
             let mut seen: f32 = 0.0;
-            if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            if (plain || cross) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) {
                 // by 8 sample points along the sun's ray (the default). GL_SUN_EXACT 1 uses the exact vox_clear instead: whole shadows, no speckle, but on the handheld
                 // the day tour held 57.5 frames a second on average (29 of 48 seconds under 59) against 60.4 (1 under 59); the cause was not found
@@ -7707,7 +8735,10 @@ fn land(x: f32, y: f32) -> i64 {
     }
     // the block you point at: an outline, and the cracks as you dig
     if (h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
-        if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
+        if (cross) {
+            // a plant is aimed at by the middle of its cell (0.2 to 0.8 across): the outline is the thin box round it, drawn where the planes cut its sides
+            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return deep(C_OUTLINE, 100, dep); }
+        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
         if (gl_crack > 0) {
             let tx: i64 = min((h.u * 8.0) as i64, 7);
             let ty: i64 = min((h.v * 8.0) as i64, 7);
@@ -7759,6 +8790,7 @@ fn reset_run() {
     for (let mut i: i64 = 0; i < 8; i += 1) { g_fl_id[i] = 0; }
     g_fl_n = 0;
     g_sel = 0;
+    g_lab_key = 0 - 1; g_hd_pa = 0 - 1; g_hd_dip = 0; g_hd_push = 0; g_hd_sw = 0; g_hd_lv = 15;
     g_mcell = 0 - 1;
     g_mprog = 0;
     g_hit = 0 - 1;
@@ -7804,13 +8836,15 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
     g_cr_next = 0; g_cr_next2 = 0; g_rim_day = 0 - 1; g_rim_used = 0; g_field_t = 0; g_field_n = 0;
     g_stat_made = 0; g_stat_found = 0; g_stat_used = 0;
     g_bag = 0; g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;
-    g_mslip = 0;
+    mine_forget();
     creatures_clear(false);
 }
 
 @entry
 fn boot() -> i64 {
     load_looks();
+    load_hand_art();
+    title_logo_load();
     gen_init_noise();
     load_settings();
     g_new = 0;
@@ -7826,6 +8860,8 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     load_looks();
+    load_hand_art();
+    title_logo_load();
 }
 
 fn start_play() {
@@ -7915,6 +8951,7 @@ fn world_tick(control: bool) {
     if ((g_play_t % 30) == 3) { hint_watch(); }
     sow_tick();
     regrow_tick();
+    hand_tick();
     view_draw();
     draw_play_hud();
     music_sync();

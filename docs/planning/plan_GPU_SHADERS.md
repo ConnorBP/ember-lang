@@ -1109,6 +1109,22 @@ The final build (with the shallow water of `feat/cf-game` d024764d) was measured
 
 ---
 
+### 7.4 Plants as a cross of two planes (ANS13, 2026-12-23)
+
+Flag 256 of `vox_block` (shape 1: a cross) draws a block as two upright planes from corner to corner of its cell, the block's side picture on each, a clear texel letting the ray through, no corner shade, no hard shadow, the light of the cell above. The walk tests the two planes inside `e_vox_try` (twin `try_cell`); the height and gap maps count the cell as filled, as before. A cross is air to the light: the relight and every repair let sky and lamp light through it, and its cell holds its own light in `State::xl` (a parallel array after the cells, in the same texture: the planner counts its rows when a block is defined as a cross, a world with none is laid out as before), so the plant and the faces beside, above and under it read their own cell; the shader reads it only when a cell it reads for light holds a cross (`e_vox_fix`), the walk is unchanged. Within 9 blocks both planes show their picture; beyond that a plane is the box round the picture's pixels, solid, in the picture's main colour (14 blocks was tried: 0.6 ms dearer in a field one stands in, nothing gained). Proved on 154,000 random rays against an exact reference in double (0 differ, a control that fails), on 23,040 rays GPU against the twin (0 differ in block, side, colour; distance and picture position within 1/4096 on 1 ray), and by the 20 look scenes of the game with its old cart on the old and the new module (0 of 20 differ, both renderers).
+
+Measured on the ANS13 (cooled, menu stopped, the real console, mean of the seconds after the field is there; present time of the GPU, show_ms in brackets), old text and cart against new text and cart, within one run:
+
+| View | old | new | difference |
+|---|---|---|---|
+| a day and a night meadow, no plant set by hand (40 views a tour) | 14.0 | 14.1 to 14.3 | +0.1 to +0.3 |
+| the same tour through the island's own reeds | 14.1 | 15.0 | +0.9 |
+| a field seen from outside, 26 to 56 blocks away | 13.8 | 13.8 | 0.0 |
+| half the cells of 30 x 30 blocks planted, standing in it, reeds / five kinds / at night | 14.1 / 14.4 / 13.8 | 17.2 / 18.1 / 15.9 | +3.1 / +3.7 / +2.1 |
+| 12 of 100 cells planted, standing in it (four runs) | 14.2 to 14.3 | 14.6 to 17.2 | +0.4 to +2.9 |
+
+The cost is the rays that now go on through a hole (solid planes without a texel test cost the same as the cubes did, plants that let every ray through cost nearly all of it): the old cubes stopped each ray at the first plant. The runs differ by about 1 ms from one session to another for the same binary, so only the same run compares. The 0.6 ms budget for a field is kept only for a field seen from a distance.
+
 ## 8. What the first version leaves out
 
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.

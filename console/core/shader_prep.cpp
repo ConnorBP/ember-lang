@@ -843,7 +843,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
         t += "fn vox_depth(h: Hit) -> f32 { return h.far * (__vox_dirc(0) * __vox_cam(3) + __vox_dirc(1) * __vox_cam(4) + __vox_dirc(2) * __vox_cam(5)); }\n";   // view depth: along the look axis, of the last walk
     if (has_out) {
         t += "fn ember_voxcs(h: Hit) -> i64 {\n"
-             "    return (h.x as i64 + h.out.x as i64 + 1) | ((h.y as i64 + h.out.y as i64 + 1) << 9) | ((h.z as i64 + h.out.z as i64 + 1) << 18) | ((h.side as i64) << 27);\n"
+             "    let k: i64 = h.side == 4 ? 0 : 1;\n"   // a cross (side 4): the light of its own cell, not of the one in front
+             "    return (h.x as i64 + h.out.x as i64 * k + 1) | ((h.y as i64 + h.out.y as i64 * k + 1) << 9) | ((h.z as i64 + h.out.z as i64 * k + 1) << 18) | ((h.side as i64) << 27);\n"
              "}\n";
         if (!have("vox_glow_sky")) t += "fn vox_glow_sky(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_sky(ember_voxcs(h)); }\n";
         if (!have("vox_glow_lamp")) t += "fn vox_glow_lamp(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_lamp(ember_voxcs(h)); }\n";

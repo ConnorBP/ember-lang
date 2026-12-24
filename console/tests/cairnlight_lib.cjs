@@ -115,6 +115,23 @@ fn tick() {
     if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 46) { g_set_hints = load(51); }
     if (op == 47) { g_set_view = load(51); }
+    if (op == 72) {
+        // one tick of mining with a forced pick (cell or -1) and the button; reports: broken?, mcell, mprog, mkind, crack stage, left-behind progress x2, need of the pick, no-dig cell
+        let pc: i64 = load(51);
+        g_hit = pc < 0 ? 0 - 1 : (pc | (3 << 24));
+        let m0: i64 = g_n_mined;
+        mine_tick(load(52) != 0);
+        tracen(g_n_mined - m0); tracen(g_mcell); tracen(g_mprog); tracen(g_mkind); tracen(crack_stage()); tracen(g_mo_p[0]); tracen(g_mo_p[1]); tracen(mine_need(mine_cell_id(pc))); tracen(g_mno); tracen(mark_cell());
+        cl_dump(); return;
+    }
+    if (op == 74) { g_set_hand = load(51); }
+    if (op == 75) { tracen(g_hd_ox); tracen(g_hd_oy); tracen(g_lab_t); tracen(g_hd_show); tracen(g_hd_dip); tracen(g_hd_sw); tracen(g_hd_k); tracen(g_hd_st); tracen(g_hd_lv); tracen(g_hd_tool); tracen(g_hd_push); tracen(g_hd_amp); tracen(g_mprog); }
+    if (op == 76) { say(load(51)); }
+    if (op == 77) { g_set_row = load(51); }
+    if (op == 78) { load_settings(); tracen(g_set_hand); }
+    if (op == 80) { g_lab_t = load(51); }
+    if (op == 79) { g_msg_t = 0; }
+    if (op == 73) { g_mcell = 0 - 1; mine_forget(); g_hit = 0 - 1; }
     if (op == 69) { gl_force = load(51); }
     if (op == 70) { g_set_light = load(51); }
     if (op == 62) { tracen(g_cairns); tracen(g_last); tracen(g_flame); tracen(g_won); tracen(g_drain); tracen(g_world); tracen(g_msg); tracen(g_last_hit); tracen(g_last_fails); tracen(g_banner_t); tracen(g_wet); tracen(g_wet_until); tracen(g_warm); tracen(g_sp_bad); tracen(g_light_viol); }

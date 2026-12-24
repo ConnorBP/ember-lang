@@ -20,8 +20,12 @@ constexpr int kTextures = 160;
 constexpr int kBlocks = 128;
 constexpr int kNoTex = 255;
 constexpr int kFlagLiquid = 1, kFlagGlow = 2, kFlagHoles = 4, kFlagNoTarget = 8;
-// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*), bit 14 climbable.
+// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*: 0 a cube, 1 a cross, see below), bit 14 climbable.
 constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF;
+// The shape 1, a cross (flags | 256): in its cell stand two upright flat planes from corner to corner, each with the block's side picture (a clear texel lets the ray
+// through, both sides show it); nothing on the top and the bottom. The block casts no hard shadow and no corner shade, and its picture is lit by its own cell. It is air to the light: sky light and lamp light go through it, and its cell holds the light that is there (State::xl).
+constexpr int kShapeCross = 1;
+inline bool flags_cross(int flags) { return ((flags >> kFlagShapeShift) & 63) == kShapeCross; }
 constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
 constexpr int64_t kSky = 65535;             // depth16 of a pixel that shows sky or the far layer
 constexpr int kFocal = 228;                 // focal length in half pixels: a 70 degree field of view across 160 (the default)
@@ -45,9 +49,18 @@ struct State {
     uint8_t* cells = nullptr;   // (x * sz + z) * sy + y
     uint8_t* top = nullptr;     // per column x * sz + z: 1 + the y of its highest block that is not liquid, 0 for none
     uint8_t* cover = nullptr;   // per column: 1 + the y of its highest block of any kind (what keeps the sky off), 0 for none
+    // The light of a cross block (a plant) lets light through like air, so its cell has a light as an air cell has. The cell byte holds the block, so the light
+    // is beside it: xl[i], a whole air byte (0x80 | lamp << 3 | sky), for the cells that hold a cross. xl follows the cells in the same allocation, at a whole
+    // number of texture rows (xl_off bytes after `cells`), so a GPU host sees it as more rows of the same texture. xl_on: some block is defined as a cross
+    // (the rows of the texture then count twice); a world without one is laid out as it always was.
+    uint8_t* xl = nullptr;
+    int64_t xl_off = 0;
+    bool xl_on = false;
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
+    uint8_t texrows[kTextures];  // the box of the texture's texels that are not clear, rows: bit 7 set when there is any, bits 0..2 the first row, bits 3..5 the last (what a cross shows beyond 9 blocks)
+    uint8_t texcols[kTextures];  // the same box, columns: bits 0..2 the first, bits 3..5 the last
     bool texset[kTextures];
     Block blk[kBlocks];
     // camera, sky, mark
