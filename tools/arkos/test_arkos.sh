@@ -109,6 +109,14 @@ check "package_arkos --zip works" bash "$PKG" --bin "$BIN" --zip "$Z"
 check "the zip tests clean" unzip -tq "$Z"
 check "the zip holds the launcher, the program and the gamelist but no save" bash -c "unzip -Z1 '$Z' > '$T/zip.lst'; grep -qx 'Ember Pocket.sh' '$T/zip.lst' && grep -qx emberpocket/ember_pocket_native '$T/zip.lst' && grep -qx gamelist.xml '$T/zip.lst' && ! grep -E '\\.(sav|epsav)\$|^emberpocket/saves/.' '$T/zip.lst'"
 
+# ---- 5. the sysroot recipe and the program build refuse what they must (no network: the files are there already) ----
+DEBS="$T/debs"; mkdir -p "$DEBS"; echo "not a package" > "$DEBS/libc6_2.28-10+deb10u1_arm64.deb"
+refuse "the sysroot recipe refuses a package that does not match its pinned SHA-256" bash "$ROOT/tools/make_oldglibc_sysroot.sh" "$T/sysroot_never" --debs-dir "$DEBS"
+check "and unpacks nothing" bash -c "! find '$T/sysroot_never' -type f | grep -q ."
+mkdir -p "$T/notempty"; echo x > "$T/notempty/f"
+refuse "the sysroot recipe refuses a folder that is not empty" bash "$ROOT/tools/make_oldglibc_sysroot.sh" "$T/notempty" --debs-dir "$DEBS"
+refuse "the program build refuses an x86-64 program" bash "$ROOT/tools/build_handheld_runtime.sh" --bin /bin/sh --out "$T/rt_never"
+
 echo "test_arkos: $n checks, $fails failed (scratch $T)"
 [ "$fails" = 0 ] && echo "test_arkos: PASS"
 exit "$fails"
