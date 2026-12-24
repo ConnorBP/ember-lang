@@ -220,10 +220,6 @@ class Gen:
             return "(%s %s %s)" % (x, op, int_lit(t, self.pick(ds)))
         y = self.expr(t, env, d - 1)
         if form == 1:   # guarded by a ternary (a speculated division would trap)
-            if SIGNED[t]:
-                bad = "(%s == %s || (%s == %s && %s == %s))" % ("DY", int_lit(t, 0), "DY", int_lit(t, -1), "DX", int_lit(t, tmin(t)))
-            else:
-                bad = "(%s == %s)" % ("DY", int_lit(t, 0))
             return "sel_div_%s_%s(%s, %s)" % (t, "d" if op == "/" else "r", x, y)
         if form == 2:   # masked nonzero
             if SIGNED[t]:
@@ -257,7 +253,6 @@ fn sel_div_%(t)s_d(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? x : x / y; }
 fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }""" % {
                 "t": t,
                 "bad": ("(y == %s || (y == %s && x == %s))" % (int_lit(t, 0), int_lit(t, -1), int_lit(t, mn))) if SIGNED[t] else "(y == %s)" % int_lit(t, 0)})
-        out.append("fn fin(h: i64, t: %s) -> i64 { return mix(h, t as i64); }" % "i64")
         return "\n".join(out)
 
     # ------------------------------------------------------------------------------------------------ scenarios
@@ -419,8 +414,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         parts = []
         for v, vt in env:
             parts.append("fk(%s)" % v if vt == "f64" else "fk32(%s)" % v if vt == "f32" else "(%s as i64)" % v)
-        body.append("return r + %s;" % " + ".join(parts[:len(parts) // 2]) + " + (%s);" % " ^ ".join(parts[len(parts) // 2:]) if False else
-                    "return r + %s + (%s);" % (" + ".join(parts[:len(parts) // 2]), " ^ ".join(parts[len(parts) // 2:])))
+        body.append("return r + %s + (%s);" % (" + ".join(parts[:len(parts) // 2]), " ^ ".join(parts[len(parts) // 2:])))
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H0 = mix(H0, %s(TK));" % fname)
 
@@ -516,7 +510,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
                 fname, fname, fa, fname,
                 "return %s_r(n - 1, acc + bb);" % fname if kind == "linear" else "let x: i64 = %s_r(n - 1, acc ^ bb); return x + n;" % fname))
         elif kind == "mutual":
-            self.decls.append("global G%s: i64 = 0;\nfn %s_b(n: i64, acc: i64) -> i64;" % (fname, fname) if False else "global G%s: i64 = 0;" % fname)
+            self.decls.append("global G%s: i64 = 0;" % fname)
             self.decls.append("fn %s_r(n: i64, acc: i64) -> i64 {\n    %s\n    G%s += 1;\n    if (n <= 0) { return acc; }\n    return %s_b(n - 1, acc + bb) + 1;\n}" % (fname, fa, fname, fname))
             self.decls.append("fn %s_b(n: i64, acc: i64) -> i64 {\n    G%s += 2;\n    if (n <= 0) { return acc; }\n    return %s_r(n - 1, acc ^ n);\n}" % (fname, fname, fname))
         else:
@@ -689,11 +683,9 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
             elif kind == 2:
                 b = "H1 = mix(H1, x * 3);\n    return x %% (x - %s);" % self.pick(["1", "2", "7"])
             elif kind == 3:
-                b = "H1 = mix(H1, x - 1);\n    if (x > 5) { return %s(x - 1, %d) + 1; }\n    return x;" % (f if False else "tailx", k)
+                b = "H1 = mix(H1, x - 1);\n    return x * 2;"
             else:
                 b = "H1 = mix(H1, 5);\n    return x ^ 9;"
-            if kind == 3:
-                b = "H1 = mix(H1, x - 1);\n    return x * 2;"
             self.decls.append("fn %s(x: i64) -> i64 {\n    %s\n}" % (f, b))
         ex = "%s(%s)" % (fns[0], self.q(tbs[0]))
         for k in range(1, n):
@@ -868,14 +860,11 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         inn, st = self.name("IN"), self.name("CS")
         self.decls.append("struct %s { p: i16; q: u8; }" % inn)
         ft = [("a", self.pick(["i8", "u8", "i16"])), ("b", self.pick(["i64", "u64", "i32"])), ("d", self.pick(FLOATS))]
-        self.decls.append("struct %s { %s c: %s[3]; n: %s; }" % (st, " ".join("%s: %s;" % f for f in ft), self.pick(["u16", "i32", "u8"]), inn))
-        et = [t for (nm, t) in [("c", None)]]
+        ct = self.pick(["u16", "i32", "u8"])
+        self.decls.append("struct %s { %s c: %s[3]; n: %s; }" % (st, " ".join("%s: %s;" % f for f in ft), ct, inn))
         fn_mod = self.name("hmod")
         self.decls.append("fn %s(s: %s, k: i64) -> %s {\n    s.a += (k as %s);\n    s.c[1] = (k as %s);\n    s.n.q += (k as u8);\n    s.d = s.d * s.d;\n    return s;\n}" % (
-            fn_mod, st, st, ft[0][1], "u16" if False else "XX"))
-        # element type of c is written in the struct line; keep the generator simple: remember it
-        ct = self.decls[-2].split("c: ")[1].split("[")[0]
-        self.decls[-1] = self.decls[-1].replace("XX", ct)
+            fn_mod, st, st, ft[0][1], ct))
         tb = self.table(I64_EDGES, [])
         body = ["let mut r: i64 = t;", "let k: i64 = %s;" % self.q(tb),
                 "let mut s: %s;" % st,
@@ -931,7 +920,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
             elif m == 5:
                 body.append("%s = (x as %s);" % (tg, tt))
             elif m == 6:   # divide-assign by a safe divisor (never 0, never -1)
-                body.append("%s /= ((%s as %s) %s);" % (tg, self.q(tz), tt, "| 1" if False else ""))
+                body.append("%s /= (%s as %s);" % (tg, self.q(tz), tt))
             else:
                 body.append("%s %%= ((x & 7) as %s) + (3 as %s);" % (tg, tt, tt))
             body.append("r = mix(r, %s as i64);" % tg)
@@ -1041,7 +1030,7 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
             mm, lits[0], lits[1], lits[2]))
         body = ["let mut r: i64 = t;", "let mut e: %s = %s[%s %% 4];" % (en, ev, self.q(tb)), "let c: i64 = %s;" % self.q(tc),
                 "if (c == 1) { e = ~e; } else if (c == 2) { e = e + %s::D; }" % en,
-                "r = mix(r, %s(%s[(t %% 4)], r));" % (mm, ev) if False else "r = mix(r, %s(%s, r));" % (mm, self.pick(["t", "t * 7", "r", str(lits[0]), str(lits[3])])),
+                "r = mix(r, %s(%s, r));" % (mm, self.pick(["t", "t * 7", "r", str(lits[0]), str(lits[3])])),
                 "r = mix(r, %s(t - t + %s, r));" % (mm, lits[1]),
                 "let b: bool = (r & 1) == 0;",
                 "match (b) { true => { r = mix(r, 1); }, false => { r = mix(r, 2); } }",
@@ -1144,8 +1133,6 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
 def program_text(seed, index, only=None):
     rng = random.Random(seed * 1000003 + index)
     g = Gen(rng)
-    if only is None and rng.random() < 0.0:
-        pass
     return g.program(only)
 
 
