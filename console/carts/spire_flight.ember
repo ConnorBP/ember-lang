@@ -2021,6 +2021,9 @@ global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests ass
 global g_graze_t: i64 = 0;
 global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
 global g_note: i64 = 0;
+global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
+global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
+global g_pk_a: i64 = 0;            // 1 = the weapon was swapped (the level stays), 2 = the level is at its top
 global g_flash: i64 = 0;
 global g_shake: i64 = 0;
 global g_dew_got: bool = false;    // the stage's one Dew has dropped
@@ -2258,18 +2261,24 @@ fn fl_drop(x: i64, y: i64, kind: i64) {
 fn fl_pickup(kind: i64) {
     if (kind == PK_THISTLE || kind == PK_MOON) {
         let w: i64 = kind - 1;
-        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } } else { g_pwep = w; if (g_plvl < 1) { g_plvl = 1; } }
+        g_pk = 20 + w;
+        g_pk_a = 0;
+        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } else { g_pk_a = 2; } } else { g_pwep = w; g_pk_a = 1; if (g_plvl < 1) { g_plvl = 1; } }
         sfx_power();
     } else if (kind == PK_FIREFLY) {
         if (g_pfly < 2) { g_pfly += 1; }
+        g_pk = 22;
         sfx_power();
     } else if (kind == PK_DEW) {
         if (g_plives < 5) { g_plives += 1; }
+        g_pk = 23;
         sfx_life();
     } else {
         if (g_pbloom < BLOOM_MAX) { g_pbloom += 1; }
+        g_pk = 24;
         sfx_power();
     }
+    g_pk_t = 70;
     g_score += 50;
 }
 
@@ -2557,7 +2566,7 @@ fn fl_hurt(why: i64) {
     g_plives -= 1;
     g_lost_life += 1;
     let floor_l: i64 = g_bo_on ? 2 : 1;
-    if (g_plvl > floor_l) { g_plvl -= 1; }
+    if (g_plvl > floor_l) { g_plvl -= 1; g_pk = 25; g_pk_t = 70; }
     if (g_pfly > 0) { g_pfly -= 1; }
     g_pinv = INV_HIT;
     fl_bullets_clear();
@@ -2748,6 +2757,7 @@ fn fl_begin(stage: i64, cp: i64) {
     g_bo_on = false;
     g_bo_st = 0;
     g_note_t = 0;
+    g_pk_t = 0;
     g_flash = 0;
     g_shake = 0;
     g_graze_t = 0;
@@ -2797,6 +2807,7 @@ fn fl_tick_play() {
     if (g_pinv > 0) { g_pinv -= 1; }
     if (g_graze_t > 0) { g_graze_t -= 1; }
     if (g_note_t > 0) { g_note_t -= 1; }
+    if (g_pk_t > 0) { g_pk_t -= 1; }
     if (g_flash > 0) { g_flash -= 1; }
     if (g_shake > 0) { g_shake -= 1; }
     g_scroll += 1;
@@ -3655,6 +3666,28 @@ fn rd_note() {
     }
 }
 
+// what a pick-up did, at y 34 so the boss banner (y 24) stays readable
+fn rd_pk_note() {
+    if (g_pk_t <= 0 || g_fs != FS_PLAY) { return; }
+    light(100);
+    let lv: i64 = g_plvl;
+    if (g_pk == 20 || g_pk == 21) {
+        if (g_pk == 20) {
+            if (g_pk_a == 1) { rd_banner(lv == 1 ? "THISTLE LV 1 (SWAPPED)" : (lv == 2 ? "THISTLE LV 2 (SWAPPED)" : "THISTLE LV 3 (SWAPPED)"), 34, GLOW); }
+            else if (g_pk_a == 2) { rd_banner("THISTLE LV 3 MAX", 34, GLOW); }
+            else { rd_banner(lv == 2 ? "THISTLE LV 2" : "THISTLE LV 3", 34, GLOW); }
+        } else {
+            if (g_pk_a == 1) { rd_banner(lv == 1 ? "MOONBEAM LV 1 (SWAPPED)" : (lv == 2 ? "MOONBEAM LV 2 (SWAPPED)" : "MOONBEAM LV 3 (SWAPPED)"), 34, GLOW); }
+            else if (g_pk_a == 2) { rd_banner("MOONBEAM LV 3 MAX", 34, GLOW); }
+            else { rd_banner(lv == 2 ? "MOONBEAM LV 2" : "MOONBEAM LV 3", 34, GLOW); }
+        }
+    }
+    else if (g_pk == 22) { rd_banner("FIREFLY", 34, GLOW); }
+    else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
+    else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
+    else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+}
+
 fn rd_stage_name(stage: i64, y: i64, col: i64) {
     if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
     else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
@@ -3735,6 +3768,7 @@ fn rd_frame() {
     if (g_stage == 2) { rd_rain(); }
     rd_hud();
     rd_note();
+    rd_pk_note();
     rd_overlay();
 }
 // --- end import: render.ember ---

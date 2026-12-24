@@ -30,6 +30,9 @@ global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests ass
 global g_graze_t: i64 = 0;
 global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
 global g_note: i64 = 0;
+global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
+global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
+global g_pk_a: i64 = 0;            // 1 = the weapon was swapped (the level stays), 2 = the level is at its top
 global g_flash: i64 = 0;
 global g_shake: i64 = 0;
 global g_dew_got: bool = false;    // the stage's one Dew has dropped
@@ -267,18 +270,24 @@ fn fl_drop(x: i64, y: i64, kind: i64) {
 fn fl_pickup(kind: i64) {
     if (kind == PK_THISTLE || kind == PK_MOON) {
         let w: i64 = kind - 1;
-        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } } else { g_pwep = w; if (g_plvl < 1) { g_plvl = 1; } }
+        g_pk = 20 + w;
+        g_pk_a = 0;
+        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } else { g_pk_a = 2; } } else { g_pwep = w; g_pk_a = 1; if (g_plvl < 1) { g_plvl = 1; } }
         sfx_power();
     } else if (kind == PK_FIREFLY) {
         if (g_pfly < 2) { g_pfly += 1; }
+        g_pk = 22;
         sfx_power();
     } else if (kind == PK_DEW) {
         if (g_plives < 5) { g_plives += 1; }
+        g_pk = 23;
         sfx_life();
     } else {
         if (g_pbloom < BLOOM_MAX) { g_pbloom += 1; }
+        g_pk = 24;
         sfx_power();
     }
+    g_pk_t = 70;
     g_score += 50;
 }
 

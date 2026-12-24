@@ -519,6 +519,28 @@ fn rd_note() {
     }
 }
 
+// what a pick-up did, at y 34 so the boss banner (y 24) stays readable
+fn rd_pk_note() {
+    if (g_pk_t <= 0 || g_fs != FS_PLAY) { return; }
+    light(100);
+    let lv: i64 = g_plvl;
+    if (g_pk == 20 || g_pk == 21) {
+        if (g_pk == 20) {
+            if (g_pk_a == 1) { rd_banner(lv == 1 ? "THISTLE LV 1 (SWAPPED)" : (lv == 2 ? "THISTLE LV 2 (SWAPPED)" : "THISTLE LV 3 (SWAPPED)"), 34, GLOW); }
+            else if (g_pk_a == 2) { rd_banner("THISTLE LV 3 MAX", 34, GLOW); }
+            else { rd_banner(lv == 2 ? "THISTLE LV 2" : "THISTLE LV 3", 34, GLOW); }
+        } else {
+            if (g_pk_a == 1) { rd_banner(lv == 1 ? "MOONBEAM LV 1 (SWAPPED)" : (lv == 2 ? "MOONBEAM LV 2 (SWAPPED)" : "MOONBEAM LV 3 (SWAPPED)"), 34, GLOW); }
+            else if (g_pk_a == 2) { rd_banner("MOONBEAM LV 3 MAX", 34, GLOW); }
+            else { rd_banner(lv == 2 ? "MOONBEAM LV 2" : "MOONBEAM LV 3", 34, GLOW); }
+        }
+    }
+    else if (g_pk == 22) { rd_banner("FIREFLY", 34, GLOW); }
+    else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
+    else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
+    else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+}
+
 fn rd_stage_name(stage: i64, y: i64, col: i64) {
     if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
     else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
@@ -599,5 +621,6 @@ fn rd_frame() {
     if (g_stage == 2) { rd_rain(); }
     rd_hud();
     rd_note();
+    rd_pk_note();
     rd_overlay();
 }

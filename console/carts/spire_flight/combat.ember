@@ -98,7 +98,7 @@ fn fl_hurt(why: i64) {
     g_plives -= 1;
     g_lost_life += 1;
     let floor_l: i64 = g_bo_on ? 2 : 1;
-    if (g_plvl > floor_l) { g_plvl -= 1; }
+    if (g_plvl > floor_l) { g_plvl -= 1; g_pk = 25; g_pk_t = 70; }
     if (g_pfly > 0) { g_pfly -= 1; }
     g_pinv = INV_HIT;
     fl_bullets_clear();
