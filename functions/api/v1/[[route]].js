@@ -1773,6 +1773,8 @@ async function handlePostCart(request, env) {
   return jsonResp(existing ? 200 : 201, { ok: true, cart: enriched }, request, env);
 }
 
+const LB_ADMIN_MAX_KEYS = 15;
+
 async function handleAdminRoute(request, env, url) {
   const kv = env && env.EMBER_MARKET_KV;
   if (!kv || typeof kv.get !== 'function') {
@@ -2081,6 +2083,10 @@ async function handleAdminRoute(request, env, url) {
     if (boardParam !== null && !/^[a-z0-9_-]{1,16}$/.test(boardParam)) {
       return jsonResp(400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' }, request, env);
     }
+    const afterParam = url.searchParams.get('after');     // continue a truncated call: only boards after this name
+    if (afterParam !== null && (boardParam !== null || !/^[a-z0-9_-]{1,16}$/.test(afterParam))) {
+      return jsonResp(400, { ok: false, error: 'invalid after (a board name, not combined with board)' }, request, env);
+    }
     const slug = parts[0];
     const keys = [];
     if (boardParam !== null) {
@@ -2091,19 +2097,26 @@ async function handleAdminRoute(request, env, url) {
       }
       const prefix = 'lb:' + slug + ':';
       let cursor;
-      for (let page = 0; page < 50; page++) {      // bounded: a board key is created only by a post, 1000 keys a page
+      if (afterParam === null) keys.push('lb:' + slug);   // the old single-list key first
+      for (let page = 0; page < 50 && keys.length <= LB_ADMIN_MAX_KEYS; page++) {   // only the first keys are handled anyway
         const res = await kv.list(cursor ? { prefix, cursor } : { prefix });
         for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
           const name = k && typeof k.name === 'string' ? k.name : '';
-          if (name.startsWith(prefix) && /^[a-z0-9_-]{1,16}$/.test(name.slice(prefix.length))) keys.push(name);
+          if (name.startsWith(prefix) && /^[a-z0-9_-]{1,16}$/.test(name.slice(prefix.length)) &&
+              (afterParam === null || name.slice(prefix.length) > afterParam)) keys.push(name);
         }
         if (!res || res.list_complete !== false || !res.cursor) break;
         cursor = res.cursor;
       }
-      keys.push('lb:' + slug);                       // the old single-list key
     }
+    // A Worker may make only so many KV calls per request (50 on the free plan): at most 15 keys (a get and maybe a put each)
+    // are handled per call, the rest is reported as `truncated` with `next_after`; the admin repeats the call with ?after=<next_after>.
+    const truncated = keys.length > LB_ADMIN_MAX_KEYS;
+    keys.length = Math.min(keys.length, LB_ADMIN_MAX_KEYS);
+    const nextAfter = truncated ? keys[keys.length - 1].slice(('lb:' + slug + ':').length) : null;
     const tagUp = parts[1].toUpperCase();
-    const hit = (e) => e && (String(e.id) === parts[1] || String(e.tag).toUpperCase() === tagUp);
+    const hit = (e) => !!e && ((typeof e.id === 'string' || typeof e.id === 'number') && String(e.id) === parts[1] ||
+      typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp);
     const boards = [];
     let removedCount = 0;
     for (const key of keys) {
@@ -2121,7 +2134,7 @@ async function handleAdminRoute(request, env, url) {
     const stats = await loadStats(kv);
     await appendAuditKv(kv, stats, auth.user, 'admin.leaderboard.delete', slug + '/' + parts[1],
       removed ? ('removed ' + removedCount + ' from ' + boards.join(',')) : 'not_found');
-    return jsonResp(200, { ok: true, slug, entry_id: parts[1], board: boardParam, removed, removed_count: removedCount, boards }, request, env);
+    return jsonResp(200, { ok: true, slug, entry_id: parts[1], board: boardParam, removed, removed_count: removedCount, boards, truncated, next_after: nextAfter }, request, env);
   }
 
   return jsonResp(404, { ok: false, error: 'unknown admin endpoint' }, request, env);

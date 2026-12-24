@@ -484,6 +484,8 @@ async function runNodeServerTests(scratch) {
       'the honest player stays on every board');
     const again = await httpReq(port, 'DELETE', lbTarget, '', admH);
     check(again.status === 200 && again.json.removed === false && again.json.removed_count === 0, 'removing a second time reports not_found');
+    check((await httpReq(port, 'DELETE', '/api/v1/admin/leaderboards/alpha_game/undefined', '', admH)).json.removed === false &&
+      (await lbTags('main')) === 'LEGIT', 'a target named "undefined" does not match rows without that field');
     const audit = await httpReq(port, 'GET', '/api/v1/admin/stats', null, { Cookie: admin.cookieHdr });
     check(audit.json.stats.recent_audit.some((a) => a.action === 'admin.leaderboard.delete' && /removed 2 from extra,table2/.test(a.detail || '')),
       'the audit log names the boards a removal reached');
@@ -711,8 +713,14 @@ async function runCfPagesParityTests() {
     'CF Functions removes the cheater from every remaining board across KV list pages');
   check(cfTags('lb:cf_game:table2') === 'LEGIT' && cfTags('lb:cf_game:extra') === '' && cfTags('lb:cf_game:main') === 'LEGIT',
     'CF Functions: the honest player stays on every board');
+  for (let i = 0; i < 20; i++) kvMap.set('lb:cf_many:b' + i, lbRec('b' + i, [{ tag: 'CHEATER', score: 1, updated_at: 'x' }]));
+  const cfMany = await (await call('DELETE', '/api/v1/admin/leaderboards/cf_many/CHEATER', undefined, admHdr)).json();
+  check(cfMany.removed_count === 14 && cfMany.truncated === true && typeof cfMany.next_after === 'string', 'CF Functions: a cart with many boards is handled 15 keys per call (KV call limit)');
+  check((await (await call('DELETE', '/api/v1/admin/leaderboards/cf_many/CHEATER?after=' + cfMany.next_after, undefined, admHdr)).json()).removed_count === 6, 'CF Functions: the second call (?after=) finishes the rest');
   check(cfTags('lb:cf_game2:main') === 'CHEATER', 'CF Functions: another cart whose slug starts the same is untouched');
   check((await (await call('DELETE', cfT, undefined, admHdr)).json()).removed === false, 'CF Functions: a second removal reports not_found');
+  check((await (await call('DELETE', '/api/v1/admin/leaderboards/cf_game/undefined', undefined, admHdr)).json()).removed === false &&
+    cfTags('lb:cf_game:main') === 'LEGIT', 'CF Functions: a target named "undefined" does not match rows without that field');
 
   check((await call('POST', '/api/v1/auth/logout', undefined, {
     cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,

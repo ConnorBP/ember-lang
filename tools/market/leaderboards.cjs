@@ -379,7 +379,7 @@ function createLeaderboardStore(opts) {
     else return out;
     for (const b of targets) {
       const rec = loadBoard(slug, b);
-      const kept = rec.entries.filter((e) => !(e && String(e.tag).toUpperCase() === tagUp));
+      const kept = rec.entries.filter((e) => !(e && typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp));
       if (kept.length === rec.entries.length) continue;
       out.removed += rec.entries.length - kept.length;
       out.boards.push(b);

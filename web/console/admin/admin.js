@@ -838,9 +838,15 @@
       var bd = inBoard.value.trim();
       var yes = await askConfirm('Remove Leaderboard Entry?', 'Delete ' + eid + ' from ' + (bd ? ('board ' + bd + ' of ') : 'every board of ') + s + '?', 'Remove', true);
       if (!yes) return;
-      var r = await apiRequest('DELETE', '/admin/leaderboards/' + encodeURIComponent(s) + '/' + encodeURIComponent(eid) + (bd ? '?board=' + encodeURIComponent(bd) : ''));
+      var base = '/admin/leaderboards/' + encodeURIComponent(s) + '/' + encodeURIComponent(eid);
+      var r = await apiRequest('DELETE', base + (bd ? '?board=' + encodeURIComponent(bd) : ''));
+      var gone = r.ok && r.data && r.data.boards ? r.data.boards.slice() : [];
+      for (var guard = 0; r.ok && r.data && r.data.truncated && r.data.next_after && guard < 100; guard++) {   // a cart with many boards: one call handles 15 keys
+        r = await apiRequest('DELETE', base + '?after=' + encodeURIComponent(r.data.next_after));
+        if (r.ok && r.data && r.data.boards) gone = gone.concat(r.data.boards);
+      }
       if (!r.ok) { showToast((r.data && r.data.error) || 'Delete failed', 'err'); return; }
-      showToast(r.data && r.data.removed ? ('Removed ' + eid + ' from ' + r.data.boards.join(', ')) : ('Entry ' + eid + ' not found (logged)'), 'ok');
+      showToast(gone.length ? ('Removed ' + eid + ' from ' + gone.join(', ')) : ('Entry ' + eid + ' not found (logged)'), 'ok');
       inEntry.value = '';
       await loadAllData();
     });
