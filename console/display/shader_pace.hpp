@@ -29,6 +29,7 @@ class ShaderPace {
     double bad_ms = 1000.0;         // one picture over this is bad
     double recover_ms = 5000.0;     // time at a step, with room (every picture under half of slow_ms), before one step up
     int max_level = 3;              // 0 full, 1 pixels 1 x 2, 2 pixels 2 x 2, 3 pixels 2 x 2 and every other picture
+    bool coarse = true;             // false: the host cannot draw coarser pixels (levels 1 and 2 do not exist): a step goes 0 to 3 and 3 to 0
   };
   ShaderPace() = default;
   explicit ShaderPace(const Limits& l) : lim_(l) {}
@@ -43,6 +44,8 @@ class ShaderPace {
   void picture(double ms, double now_ms) {
     if (state_ == kLocked || off_) return;
     ++pictures_;
+    last_ms_ = ms;
+    max_ms_ = std::max(max_ms_, ms);
     const bool slow = ms > lim_.slow_ms, bad = ms > lim_.bad_ms;
     // `since_` is the last moment that was not roomy: a step down, or a picture over half the limit. A step up needs recover_ms after it.
     if (ms > lim_.slow_ms * 0.5) since_ = now_ms;
@@ -50,14 +53,14 @@ class ShaderPace {
       if (bad_seen_) { off_ = true; return; }
       bad_seen_ = true;
       state_ = kBad;
-      level_ = std::max(level_, 2);
+      level_ = std::max(level_, lim_.coarse ? 2 : lim_.max_level);
       run_ = 0;
       return;
     }
     if (slow) {
       if (++run_ >= lim_.slow_run) {
         run_ = 0;
-        if (level_ < lim_.max_level) ++level_;
+        if (level_ < lim_.max_level) level_ = lim_.coarse ? level_ + 1 : lim_.max_level;
         if (state_ != kBad) state_ = kSlow;
         good_run_ = 0;
       }
@@ -68,7 +71,7 @@ class ShaderPace {
       if (++good_run_ >= lim_.good_pictures) { state_ = kGood; made_good_ = true; ever_good_ = true; }
     }
     if (level_ > 0 && now_ms - since_ >= lim_.recover_ms) {
-      --level_;
+      level_ = lim_.coarse ? level_ - 1 : 0;
       since_ = now_ms;
       if (level_ == 0 && state_ == kSlow) state_ = ever_good_ ? kGood : kNew;
     }
@@ -88,13 +91,15 @@ class ShaderPace {
   // True once (and cleared) when this start's 60 good pictures were just reached: the host stores the record and takes the marker away.
   bool take_made_good() { const bool r = made_good_; made_good_ = false; return r; }
   int pictures() const { return pictures_; }
+  double last_ms() const { return last_ms_; }
+  double max_ms() const { return max_ms_; }
   const Limits& limits() const { return lim_; }
 
  private:
   Limits lim_;
   State state_ = kNew;
   int level_ = 0, run_ = 0, good_run_ = 0, pictures_ = 0, lost_ = 0;
-  double since_ = 0;
+  double since_ = 0, last_ms_ = 0, max_ms_ = 0;
   bool ever_good_ = false, bad_seen_ = false, off_ = false, made_good_ = false, skip_flip_ = false;
 };
 

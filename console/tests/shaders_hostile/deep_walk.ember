@@ -1,0 +1,19 @@
+// hostile: helpers calling helpers, 12 levels, each used twice
+fn h0(x: f32) -> f32 { return sin(x) + 0.5; }
+fn h1(x: f32) -> f32 { return h0(x) + h0(x + 0.1); }
+fn h2(x: f32) -> f32 { return h1(x) + h1(x + 0.1); }
+fn h3(x: f32) -> f32 { return h2(x) + h2(x + 0.1); }
+fn h4(x: f32) -> f32 { return h3(x) + h3(x + 0.1); }
+fn h5(x: f32) -> f32 { return h4(x) + h4(x + 0.1); }
+fn h6(x: f32) -> f32 { return h5(x) + h5(x + 0.1); }
+fn h7(x: f32) -> f32 { return h6(x) + h6(x + 0.1); }
+fn h8(x: f32) -> f32 { return h7(x) + h7(x + 0.1); }
+fn h9(x: f32) -> f32 { return h8(x) + h8(x + 0.1); }
+fn h10(x: f32) -> f32 { return h9(x) + h9(x + 0.1); }
+fn h11(x: f32) -> f32 { return h10(x) + h10(x + 0.1); }
+
+@shader
+fn deep(x: f32, y: f32) -> i64 { return 1 + (h11(x * 0.1 + y * 0.1) * 0.01) as i64 % 15; }
+
+@on_tick
+fn tick() { shade(deep); }

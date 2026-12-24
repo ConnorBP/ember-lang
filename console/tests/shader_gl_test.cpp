@@ -19,6 +19,7 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ember_console.hpp"
@@ -757,7 +758,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
 // ------------------------------------------------------------------------------------------------------------------------------
 // Saved programs (plan_GPU_SHADERS 10.2, B1): a second start builds nothing, a cut or flipped file is refused, another driver/build key
 // does not find the file, and the picture is the same each way.
-void program_cache_tests(gl::Gles2& table, const std::vector<std::string>& carts) {
+void program_cache_tests(gl::Gles2& table, const std::string& repo) {
   namespace fs = std::filesystem;
   char tmpl[] = "/tmp/ember_spcache_XXXXXX";
   if (!mkdtemp(tmpl)) { ok(false, "saved programs: a scratch folder"); return; }
@@ -785,10 +786,7 @@ void program_cache_tests(gl::Gles2& table, const std::vector<std::string>& carts
     g.destroy();
     return r;
   };
-  std::string cart;
-  for (const std::string& c : carts) if (c.find("ints.ember") != std::string::npos) cart = c;
-  if (cart.empty() && !carts.empty()) cart = carts[0];
-  if (cart.empty()) { ok(false, "saved programs: a cart"); return; }
+  const std::string cart = repo + "/console/tests/shaders/ints.ember";
   const Run none = run_cart(cart, "b1", "");
   const Run first = run_cart(cart, "b1", dir);
   ok(none.good && first.good, "saved programs: the cart draws");
@@ -837,7 +835,104 @@ void program_cache_tests(gl::Gles2& table, const std::vector<std::string>& carts
 }
 
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// The run time limit (plan_GPU_SHADERS 10.1, B3): hostile shaders of our own. The compile side refuses what cannot be drawn in time (with the
+// line, at once); the run side lets nothing hold the machine: fences tell, the steps are taken, the marker is written and read.
+void hostile_tests(gl::Gles2& table, const std::string& repo) {
+  namespace fs = std::filesystem;
+  const std::string hd = repo + "/console/tests/shaders_hostile/";
+  // 1. refused at load, in plain words with the line, fast
+  for (const char* n : {"endless", "huge_loop", "deep_walk"}) {
+    std::string src;
+    if (!read_file(hd + n + std::string(".ember"), src)) { ok(false, std::string("hostile: read ") + n); continue; }
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    const double t0 = now_ms();
+    const int rc = ec_load(int(src.size()), 1);
+    const double ms = now_ms() - t0;
+    const std::string diag = rc < 0 ? ec_diag_ptr() : "";
+    ok(rc < 0 && diag.find("the limit is") != std::string::npos, std::string("hostile: ") + n + " is refused with the limit named");
+    ok(ms < 1000.0, std::string("hostile: ") + n + " is refused in under a second");
+    std::printf("SHADER_GL hostile %s: refused in %.0f ms: %s", n, ms, diag.substr(0, diag.find('\n') == std::string::npos ? diag.size() : diag.find('\n') + 1).c_str());
+    if (diag.find('\n') == std::string::npos) std::printf("\n");
+  }
+  char tmpl[] = "/tmp/ember_pace_gl_XXXXXX";
+  if (!mkdtemp(tmpl)) { ok(false, "hostile: a scratch folder"); return; }
+  const std::string dir = tmpl;
+  struct Res { double max_ms = 0; int pictures = 0; bool loaded = false; int skipped = 0, level = 0, off = 0, drawn = 0; double max_call_ms = 0; ShaderPace::State st = ShaderPace::kNew; };
+  auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits()) {
+    Res r;
+    ShaderGl g;
+    std::string err;
+    if (!g.init(table, err)) return r;
+    std::string src;
+    if (!read_file(cart, src)) return r;
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) return r;
+    r.loaded = true;
+    if (pace) g.pace_start(dir, key, lim);
+    ec_shade_host(1);
+    std::vector<int> prog_of;
+    const int old_mode = g_fuse_mode;
+    g_fuse_mode = 1;   // no read-back: the host never waits for the chip
+    for (int f = 0; f < frames; ++f) {
+      ec_tick(0);
+      Compared c;
+      std::string e;
+      const double t0 = now_ms();
+      const bool good = draw_gpu(g, prog_of, c, e, nullptr);
+      if (pace) g.pace_frame_end();
+      r.max_call_ms = std::max(r.max_call_ms, now_ms() - t0);
+      if (good) ++r.drawn; else ++r.off;
+      // like the host after the swap: look every millisecond until the chip is done, at most one frame of 17 ms
+      for (int w = 0; w < 17; ++w) { if (pace) g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    }
+    g_fuse_mode = old_mode;
+    if (pace) { r.skipped = g.pace_skipped(); r.level = g.pace().level(); r.st = g.pace().state(); r.max_ms = g.pace().max_ms(); r.pictures = g.pace().pictures(); }
+    g.pace_stop();
+    g.destroy();
+    return r;
+  };
+  // 2. an honest cart is never slowed: 60 pictures make it good, the marker goes, the record stays
+  const std::string honest = repo + "/console/tests/shaders/plasma.ember";
+  const Res h = run(honest, true, "honest", 90);
+  std::printf("SHADER_GL pace honest plasma: state %d level %d skipped %d drawn %d max call %.1f ms\n", int(h.st), h.level, h.skipped, h.drawn, h.max_call_ms);
+  ok(h.loaded && h.skipped == 0 && h.level == 0 && h.off == 0, "pace: an honest shader keeps every picture and every pixel");
+  ok(h.st == ShaderPace::kGood && !fs::exists(dir + "/shader.booting"), "pace: 60 good pictures, the marker is away");
+  { ShaderGuard g; g.init(dir); ok(g.known_good("x") == false, "pace: the record is per key"); }
+  // 3. a heavy cart (eight passes): the pace steps down, no call takes long, the CPU is never waiting for the chip
+  const std::string heavy = hd + "many_passes.ember";
+  const Res base = run(heavy, false, "", 12);
+  // (Mesa's rasteriser on one thread draws this in 25 ms, not in 40: the limits are scaled so that it stands in for a slow chip)
+  ShaderPace::Limits scaled;
+  scaled.slow_ms = 15.0;
+  const Res hv = run(heavy, true, "heavy", 60, scaled);
+  ShaderPace::Limits worse;
+  worse.slow_ms = 10.0; worse.bad_ms = 20.0;
+  const Res bd = run(heavy, true, "bad", 30, worse);
+  std::printf("SHADER_GL pace hostile one picture over the bad limit: %d pictures drawn of 30, then off (%d calls refused), state %d\n", bd.drawn, bd.off, int(bd.st));
+  ok(bd.off > 0 && bd.drawn <= 4, "pace: a picture over the bad limit twice: off for this run, after at most a few pictures");
+  std::printf("SHADER_GL pace hostile many_passes: %d pictures timed, slowest %.0f ms, state %d level %d skipped %d of %d, max call %.1f ms (no pace: skipped %d, max call %.1f ms)\n", hv.pictures, hv.max_ms, int(hv.st), hv.level, hv.skipped, 60, hv.max_call_ms, base.skipped, base.max_call_ms);
+  ok(hv.loaded && hv.skipped > 0 && hv.level >= 1, "pace: a heavy cart is slowed (steps taken, pictures skipped)");
+  ok(base.skipped == 0, "pace control: without the pace nothing is skipped");
+  ok(hv.max_call_ms < 1000.0, "pace: no call of the host took over a second");
+  // 4. the machine stopped in a run with the marker: the next start has the cart locked (the graphics off), TRY AGAIN lifts it
+  { ShaderGuard g; g.init(dir); g.arm("stopped"); }
+  {
+    ShaderGuard g;
+    g.init(dir);
+    ok(g.locked("stopped") && g.stale_key() == "stopped", "pace: a marker left behind locks that key at the next start");
+    g.try_again("stopped");
+    ok(!g.locked("stopped"), "pace: TRY AGAIN lifts it");
+  }
+  for (const auto& e : fs::directory_iterator(dir)) fs::remove(e.path());
+  fs::remove(dir);
+}
+
+
 int main(int argc, char** argv) {
+  setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
   int ticks = 6, bench = 0;
@@ -999,7 +1094,8 @@ int main(int argc, char** argv) {
       }
     }
   }
-  program_cache_tests(table, carts);
+  program_cache_tests(table, repo);
+  hostile_tests(table, repo);
   vox_tests(sg, repo, outdir);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();

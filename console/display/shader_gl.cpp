@@ -579,9 +579,67 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
   }
 }
 
+static double pace_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+void ShaderGl::pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim) {
+  pace_stop();
+  if (!ready_ || !g_.can_fence()) return;
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  const ProgramCache::Key k = ProgramCache::KeyBuilder().add(key).add(str(VERSION)).add(str(RENDERER)).add(cache_build_).done();
+  char b[40];
+  std::snprintf(b, sizeof b, "%016llx%016llx", (unsigned long long)k.a, (unsigned long long)k.b);
+  pace_key_ = b;
+  guard_.init(dir);
+  const bool locked = guard_.locked(pace_key_);
+  pace_ = ShaderPace(lim);
+  pace_.start(guard_.known_good(pace_key_), locked);
+  if (pace_.needs_marker()) guard_.arm(pace_key_);
+  pace_on_ = true;
+  fence_n_ = 0;
+  pace_skipped_ = 0;
+}
+
+void ShaderGl::pace_stop() {
+  if (fence_) { g_.DeleteSync(fence_); fence_ = nullptr; }
+  if (pace_on_) {
+    guard_.disarm();
+    // a run that ends with the cart off, or locked, keeps its quarantine; a run that was merely slow leaves no record
+    if (pace_.off() && pace_.state() != ShaderPace::kLocked) guard_.lock(pace_key_);
+  }
+  pace_on_ = false;
+}
+
+void ShaderGl::pace_frame_end() {
+  if (!pace_on_ || fence_ || !g_.can_fence() || pace_.off()) return;
+  // a good shader is asked once in 16 pictures (0.14 ms a fence); an unproven or slowed one every time
+  if (pace_.state() == ShaderPace::kGood && pace_.level() == 0 && (++fence_n_ & 15) != 0) return;
+  fence_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  fence_t_ = render_t0_;   // from the start of render(): a driver that blocks in the draw (Mesa's rasteriser) counts, too
+}
+
+void ShaderGl::pace_poll() {
+  if (!pace_on_ || !fence_) return;
+  const unsigned r = g_.ClientWaitSync(fence_, 0, 0);
+  if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) return;
+  const double now = pace_now_ms();
+  g_.DeleteSync(fence_);
+  fence_ = nullptr;
+  const ShaderPace::State before = pace_.state();
+  pace_.picture(now - fence_t_, now);
+  if (pace_.take_made_good()) guard_.record_good(pace_key_);
+  else if (before != pace_.state() && !pace_.needs_marker() && !pace_.off()) guard_.disarm();
+  if (pace_.off() && !pace_key_.empty() && pace_.state() != ShaderPace::kLocked) { /* off for this run: locked at the end (pace_stop) */ }
+}
+
 bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err) {
   ++frame_no_;
   if (!ready_ || !fb) { err = "ShaderGl is not ready"; return false; }
+  if (pace_on_) {
+    render_t0_ = pace_now_ms();
+    pace_poll();
+    if (pace_.off()) { err = pace_.state() == ShaderPace::kLocked ? "locked: the graphics of this cart stopped the machine last time" : "off: the pictures take too long on this machine"; return false; }
+    if (pace_.skip_picture()) { pend_valid_ = false; ++pace_skipped_; return true; }   // the last picture stays (o_idx_, o_lvl_)
+  }
   if (n_calls > kMaxCalls) n_calls = kMaxCalls;
   g_.GetError();
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);

@@ -25,6 +25,8 @@ typedef uint8_t GLboolean;
 typedef uint8_t GLubyte;
 typedef char GLchar;
 typedef std::ptrdiff_t GLsizeiptr;
+typedef void* GLsync;
+typedef uint64_t GLuint64;
 
 enum : GLenum {
   NO_ERROR_ = 0,
@@ -71,6 +73,9 @@ enum : GLenum {
   PROGRAM_BINARY_LENGTH = 0x8741,
   NUM_PROGRAM_BINARY_FORMATS = 0x87FE,
   VENDOR = 0x1F00,
+  SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
+  ALREADY_SIGNALED = 0x911A,
+  CONDITION_SATISFIED = 0x911C,
 };
 
 // Every entry point is listed once, here: the struct members, load() and Gles2::complete() are all generated from this list.
@@ -128,7 +133,10 @@ enum : GLenum {
 #define EMBER_GLES2_OPT_FUNCS(X)                                                                                                \
   X(GetProgramBinary, void, (GLuint, GLsizei, GLsizei*, GLenum*, void*))                                                        \
   X(ProgramBinary, void, (GLuint, GLenum, const void*, GLsizei))                                                                \
-  X(ProgramParameteri, void, (GLuint, GLenum, GLint))
+  X(ProgramParameteri, void, (GLuint, GLenum, GLint))                                                                           \
+  X(FenceSync, GLsync, (GLenum, GLbitfield))                                                                                    \
+  X(ClientWaitSync, GLenum, (GLsync, GLbitfield, GLuint64))                                                                     \
+  X(DeleteSync, void, (GLsync))
 
 struct Gles2 {
 #define EMBER_GLES2_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
@@ -137,6 +145,7 @@ struct Gles2 {
 #define EMBER_GLES2_OPT_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_MEMBER)
 #undef EMBER_GLES2_OPT_MEMBER
+  bool can_fence() const { return FenceSync && ClientWaitSync && DeleteSync; }
   bool can_save_programs() const { return GetProgramBinary && ProgramBinary && ProgramParameteri; }
 
   // get(name, user) resolves a C symbol ("glDrawArrays"); load() fills the table and returns true when every entry resolved.

@@ -12,6 +12,7 @@
 
 #include "gles2_lite.hpp"
 #include "program_cache.hpp"
+#include "shader_pace.hpp"
 
 namespace ember::display {
 
@@ -85,6 +86,18 @@ class ShaderGl {
   void set_program_cache(const std::string& dir, const std::string& build_id);
   struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
   const CacheStats& cache_stats() const { return cstats_; }
+  // The run time limit (plan_GPU_SHADERS 10.1): off until pace_start. A fence after each picture (never waited for) tells how long the chip
+  // took; ShaderPace turns that into a step (coarser, every other picture, off). `dir` holds the marker, the record and the quarantine, `key`
+  // names this cart on this driver and build. render() then answers false with err "locked" / "off" and the caller draws the CPU version.
+  // coarse pixels (B6) are not built yet: a step goes straight to every other picture.
+  void pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim = ShaderPace::Limits());
+  void pace_stop();                  // a clean end of the cart: the marker goes
+  void pace_frame_end();             // after render() (before the swap): the fence
+  void pace_poll();                  // after the swap, and at the start of render(): reads a fence that is done
+  bool pace_active() const { return pace_on_; }
+  const ShaderPace& pace() const { return pace_; }
+  ShaderGuard& guard() { return guard_; }
+  int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
   void clear_programs();
 
@@ -148,6 +161,14 @@ class ShaderGl {
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;
+  ShaderPace pace_;
+  ShaderGuard guard_;
+  bool pace_on_ = false;
+  std::string pace_key_;
+  void* fence_ = nullptr;
+  double fence_t_ = 0, render_t0_ = 0;
+  unsigned long long fence_n_ = 0;
+  int pace_skipped_ = 0;
   ProgramCache cache_;
   std::string cache_build_;
   CacheStats cstats_;
