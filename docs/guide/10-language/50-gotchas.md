@@ -70,21 +70,20 @@ fn risky(divisor: i64) -> i64 {
 
 Two details to know: a `defer` that itself throws replaces the value in flight, and the other pending defers still run; and a defer outside the `try` body of the function that catches stays pending until its own block exits.
 
-## Switch Falls Through Just Like C, With No Compile-Time Check
+## A Non-Empty Switch Case Must End
 
-Case bodies in a `switch` are emitted back to back with no jump inserted between them, so execution falls through from one case into the next exactly like C, unless the case ends in `break`, `return`, or `continue`. Unlike C, there is no `[[fallthrough]]`-style annotation needed to opt in, fallthrough is just the default. There is also no sema check that flags a case missing one of those three terminators: an accidentally-omitted `break` compiles cleanly and silently falls through at runtime.
-
-> **WARNING:** A `case` that just runs its statements and reaches the closing brace falls through into the next case's statements at runtime. This is not caught at compile time. Always add an explicit `break`, `return`, or `continue` at the end of every case that should not fall through, including `default` if it is not last.
+A `case` with statements in it must end in `break`, `return` or `continue`, or in an `if`/`else` whose branches all end that way. A case that just reaches the closing brace is the compile error `nonempty switch case must end with break, continue, or return ... implicit fallthrough is not allowed`, so a forgotten `break` is caught for you. Only an empty label shares the next case's body.
 
 ```ember
 switch (code) {
     case 1: print_string("one"); break;
-    case 2: print_string("two"); break;
+    case 2:
+    case 3: print_string("two or three"); break;
+    case 4:
+        if (ready) { return 1; } else { return 2; }
     default: print_string("other"); break;
 }
 ```
-
-If you are used to C's fallthrough-by-default, Ember behaves the same way, minus any keyword or attribute to make the intent explicit. Omitting `break` is legal and silent, so double-check every case when writing or reviewing a `switch`.
 
 ## A Switch Ends the Function Only With a default
 

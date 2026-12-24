@@ -105,7 +105,7 @@ An empty case shares the body of the next label (`case 2:` above falls into `cas
 ```ember
 switch (x) {
     case 0:
-        print_string("zero"); // no break: falls through and also prints "one" at runtime
+        print_string("zero"); // no break: a compile error (implicit fallthrough is not allowed)
     case 1:
         print_string("one");
         break;
