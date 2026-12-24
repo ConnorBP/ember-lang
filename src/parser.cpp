@@ -1553,13 +1553,43 @@ struct P {
         auto step = std::make_unique<AssignExpr>();
         step->loc = init->loc; step->target = idv(); step->value = std::move(one);
         step->compound = BinExpr::Op::Add; step->tc_init_store = true;
+        // `a..=m` with a variable end: m may be the largest value of the type, where `i += 1` would
+        // wrap and the loop would never end. So the step records "last round" instead of counting past m:
+        //   { let m = hi; let mut d = false;
+        //     for (let mut i = lo; !d && i <= m; (d = (i == m)) ? i : (i += 1)) body }
+        // (a literal end keeps the plain loop; sema refuses it at the type maximum).
+        StmtPtr done_decl;
+        ExprPtr cond_e = std::move(cond);
+        ExprPtr step_e = std::move(step);
+        if (incl && hoist) {
+            const std::string dname = std::string("__tc$f") + std::to_string(n) + "d";
+            auto dl = std::make_unique<LetStmt>();
+            dl->loc = hoist->loc; dl->name = dname; dl->is_auto = true; dl->is_const = false;
+            auto fl0 = std::make_unique<BoolLit>(); fl0->loc = hoist->loc; fl0->v = false;
+            dl->init = std::move(fl0);
+            done_decl = std::move(dl);
+            auto ref = [&](const std::string& nm) { auto e = std::make_unique<Ident>(); e->loc = init->loc; e->name = nm; return e; };
+            auto eq = std::make_unique<BinExpr>();
+            eq->loc = init->loc; eq->op = BinExpr::Op::Eq; eq->lhs = idv(); eq->rhs = ref(hname);
+            auto setd = std::make_unique<AssignExpr>();
+            setd->loc = init->loc; setd->target = ref(dname); setd->value = std::move(eq);
+            auto tern = std::make_unique<TernaryExpr>();
+            tern->loc = init->loc; tern->cond = std::move(setd); tern->then_e = idv(); tern->else_e = std::move(step_e);
+            step_e = std::move(tern);
+            auto nd = std::make_unique<UnaryExpr>();
+            nd->loc = init->loc; nd->op = UnaryExpr::Op::Not; nd->operand = ref(dname);
+            auto both = std::make_unique<BinExpr>();
+            both->loc = init->loc; both->op = BinExpr::Op::LAnd; both->lhs = std::move(nd); both->rhs = std::move(cond_e);
+            cond_e = std::move(both);
+        }
         auto fs = std::make_unique<ForStmt>();
-        fs->loc = fl; fs->init = std::move(init); fs->cond = std::move(cond); fs->step = std::move(step);
+        fs->loc = fl; fs->init = std::move(init); fs->cond = std::move(cond_e); fs->step = std::move(step_e);
         fs->body = std::move(body);
         if (!hoist) return fs;
         auto bs = std::make_unique<BlockStmt>();
         bs->loc = fl;
         bs->block.stmts.push_back(std::move(hoist));
+        if (done_decl) bs->block.stmts.push_back(std::move(done_decl));
         bs->block.stmts.push_back(std::move(fs));
         return bs;
     }
