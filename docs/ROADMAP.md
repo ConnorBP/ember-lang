@@ -3473,7 +3473,8 @@ Calm limited fast changes of brightness, but a cart that alternated a red and a 
 
 - Design, the WCAG 2.1 and 2.2 numbers it follows, how the area (1/8 of the screen) was chosen and where it is weak, the paths it covers and does not: `docs/planning/plan_CALM_COLOUR.md`.
 - Built: the guard in `render.js` and `display_core.cpp`, the clock of cart frames from both loops, vectors, tests, the guide text, `tools/calm/flash_scan.cjs`.
-- Open: the device cost (PERF run), palette swings faster than the fade, small patches, a longer scan of each cart.
+- Fix round (2026-12-24): the native flat presenter (no GL, `--display off`) paints the model's last allowed picture (`ScreenModel::shown_fb`), tested through the real binary in `console/linux/test_display_gl.sh`.
+- Open: colour cycles of more than two colours pass (the guard counts reversals only; 12 changes a second for 3 colours, 23 for 6, 33 for 16), the device cost (PERF run), palette swings faster than the fade, small patches, a longer scan of each cart.
 
 ## Leaderboard Moderation Reaches Every Board (found 2026-12-22, fixed 2026-12-24)
 
