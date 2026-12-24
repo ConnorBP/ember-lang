@@ -21,6 +21,8 @@ fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 - Return a negative number to leave the pixel as it was.
 - `shade(name)` fills the screen. `shade(x, y, w, h, name)` fills a rectangle. Draw with `rect`, `text` and the rest **before** it, and the shader can read what you drew with `pget(x, y)`; draw **after** it for a HUD (`light(100)` keeps it bright).
 - The shader reads your **globals** (`t` above) as they were when you called `shade`. A shader never changes anything: it only returns a colour.
+- `frame()` in a shader is the tick of its `shade` call, so a pattern can move without a global of its own (`hash(x as i64, y as i64, frame() / 8)`).
+- Draw the picture a shader reads with `pget` again every tick (`cls`, then your drawing, then `shade`). A shader cannot read its own picture of the tick before: without the `cls` each tick's call would need the one before it, and after 8 ticks the newest calls draw nothing (the log says `more than 8 shade calls in one picture`). A glow that lingers has to be kept by the game, in a `@grid` it fades in `@on_tick`.
 
 ## 2. What a shader may use
 
@@ -28,13 +30,13 @@ fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 
 Numbers in a shader are `f32`: write `-1.0`, `x * 0.5`, `2.0 * 3.0` or `c ? 1.0 : 0.0` as they are (`-1.0f` means the same). Whole numbers are 32 bits, as on the graphics chip: a sum, product, shift or negation that passes 2,147,483,647 wraps round (a hash does what you expect), a shift count is taken from its low 5 bits, and a float too big for an int becomes the biggest int. The CPU does the same, so both pictures agree.
 
-Where the CPU and the chip can differ: `sin`, `cos` and `tan` are exact enough up to about 500,000 (past that the CPU gives 0), `pow` of a negative number, `log` of a negative or zero, `atan2(y, 0)` and `tan` near its poles are undefined in GLSL and may give another answer on another chip, and dividing a whole number by zero gives 0 on the chip and a stopped pixel on the CPU.
+A number that is not a number (`0.0 / 0.0`, `sqrt` of a negative) has no whole number: `as i64` of it is 0 on the CPU and may be anything on a chip, so test before you cast. Where the CPU and the chip can differ: `sin`, `cos` and `tan` are exact enough up to about 500,000 (past that the CPU gives 0), `pow` of a negative number, `log` of a negative or zero, `atan2(y, 0)` and `tan` near its poles are undefined in GLSL and may give another answer on another chip, and dividing a whole number by zero gives 0 on the chip and a stopped pixel on the CPU.
 
 Each pixel may cost about 8,000 steps outside its loops that can end early. The console tells you when a shader is over that, with the lines whose loops multiply. Write fewer loop turns, or give the loop a way out (section 5b).
 
 ## 3. Reading a world: `@grid`
 
-Mark a global array `@grid(w, h, d)` and read it as `world[x, y, z]`. The GPU gets the array as a texture, and uploads only the rows that changed. Reads outside the grid give 0 (on the GPU and on the CPU alike). Change the array in `@on_tick` as you always do.
+Mark a global array `@grid(w, h, d)` and read it as `world[x, y, z]`. The GPU gets the array as a texture, and uploads only the rows that changed. Reads outside the grid give 0 (on the GPU and on the CPU alike). A cell is a `u8`: write `let tile: i64 = world[x, y, z] as i64;`. Change the array in `@on_tick` as you always do. (A plain `cells[i]` on a global `u8` array works too, but keep `i` inside the array: outside it the chip reads 0 and the CPU version stops the pixel.)
 
 ```shader
 @grid(128, 48, 128) global world: u8[786432];
@@ -87,6 +89,7 @@ What a shader may use:
 |---|---|
 | `vox[x, y, z]` | the block id there, 0 for air and for outside the world |
 | `walk(vox, from, dir, reach)` | the first block along `dir` (one long), as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 x faces, 2 z faces, 3 underside), `u v`, `at`, `out`. At most 192 cells, and it stops at the world's edge and above its highest block. Water is passed from inside water; a block with holes lets the ray through its clear texels |
+| `vox_see(x, y, reach)` | the first block this pixel sees, as the same `Hit`: `walk(vox, vox_pos(), vox_ray(x, y), reach)` with the walk drawn by the console in a pass of its own before your colours (a smaller program for the chip; the same picture). The pass is drawn for the whole screen once for each `shade` call that uses it, and is counted so: keep it to one or two calls a picture. Whether it is quicker than `walk` depends on the shader: measure. CAIRNLIGHT keeps `walk` |
 | `vox_paint(h)` | the colour of the block's own picture at the hit (0 to 15), the same textures as `vox_draw`. Far away, or looking along a face, it is the texture's main colour, as in `vox_draw`. Call it before the next `walk` |
 | `vox_glow(h)` | the light there, 0 to 1. `vox_glow_sky(h)` and `vox_glow_lamp(h)` give sky light and lamp light apart |
 | `vox_clear(p, d, reach)` | 1.0 when nothing stands between `p` and `reach` blocks away along the climbing ray `d` (the sun), 0.0 when a block does or `d` does not climb. It is exact: a pillar throws its whole shadow. From inside liquid, liquid does not block. Call it after the pixel's `walk` has been read (it costs about as much as a second walk; its declared cost is 12,000) |
