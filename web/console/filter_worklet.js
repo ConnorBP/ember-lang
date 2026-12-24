@@ -148,4 +148,179 @@
     }
   }
   registerProcessor('ember-lane', EmberLane);
+
+  // Shared helper for single-instance mix-bus effects (reverb_room, bus_glue) using the exact same WASM import table.
+  function instantiateMixModule(buf, defaults, rate, nparam) {
+    var mod = new WebAssembly.Module(buf);
+    var imports = { ember: {} };
+    WebAssembly.Module.imports(mod).forEach(function (i) {
+      var f = { tan_f64: Math.tan, exp_f64: Math.exp, log_f64: Math.log }[i.name];
+      if (!f) throw new Error('unexpected import ' + i.name);
+      imports.ember[i.name] = f;
+    });
+    var ex = new WebAssembly.Instance(mod, imports).exports;
+    var ctx = ex.ember_ctx.value;
+    var dv = new DataView(ex.memory.buffer);
+    var set64 = function (off, v) { dv.setBigInt64(ctx + off, BigInt(v), true); };
+    set64(0, rate); set64(16, 1); set64(24, 1); set64(48, 32); set64(80, nparam); set64(96, 0); set64(112, 0);
+    dv.setBigInt64(Number(dv.getBigInt64(ctx + 32, true)), BigInt(ex.ember_in.value), true);
+    dv.setBigInt64(Number(dv.getBigInt64(ctx + 40, true)), BigInt(ex.ember_out.value), true);
+    var p = new Float32Array(nparam);
+    if (defaults) p.set(defaults.slice ? defaults.slice(0, nparam) : defaults);
+    return { ex: ex, p: p };
+  }
+
+  // Shared room reverb (examples/filters/reverb_room.ember) running 100% wet on the parallel send bus.
+  class EmberReverb extends AudioWorkletProcessor {
+    static get parameterDescriptors() {
+      return [
+        { name: 'size', defaultValue: 7, automationRate: 'a-rate' },
+        { name: 'damp', defaultValue: 7, automationRate: 'a-rate' },
+        { name: 'active', defaultValue: 0, automationRate: 'a-rate' }
+      ];
+    }
+    constructor(options) {
+      super();
+      var o = options.processorOptions;
+      this.rate = o.rate;
+      this.quality = o.quality ? 1 : 0;
+      this.inst = null;
+      this.dead = false;
+      this.trapped = false;
+      this.silent = this.rate;
+      try {
+        this.inst = instantiateMixModule(o.module, o.defaults, this.rate, 9);
+      } catch (e) {
+        this.dead = true;
+        this.fail(e);
+      }
+    }
+    fail(e) {
+      if (this.trapped) return;
+      this.trapped = true;
+      try { this.port.postMessage({ trap: String(e) }); } catch (e2) { /* ignore */ }
+    }
+    process(inputs, outputs, parameters) {
+      var out = outputs[0][0];
+      if (!out) return true;
+      var n = out.length;
+      if (this.dead || !this.inst) { out.fill(0); return true; }
+      var inp = inputs[0] && inputs[0][0];
+      var zero = true;
+      if (inp) for (var q = 0; q < n; q++) if (inp[q] !== 0) { zero = false; break; }
+      var act = parameters.active[parameters.active.length - 1] > 0.5;
+      if (!act && zero && this.silent >= this.rate / 10) { out.fill(0); return true; }
+      if (zero && this.silent >= this.rate / 10) { out.fill(0); return true; }
+      var p = this.inst.p;
+      p[0] = Math.fround(Math.max(0, Math.min(15, Math.round(parameters.size[0]))) / 15);
+      p[1] = Math.fround(Math.max(0, Math.min(15, Math.round(parameters.damp[0]))) / 15);
+      p[2] = 1.0;          // 100% wet on the parallel send bus
+      p[5] = this.quality; // 0 Eco mono, 1 Good stereo
+      p[8] = 0.0;
+      var ex = this.inst.ex, mem = ex.memory.buffer;
+      new Float32Array(mem, ex.ember_params.value, 9).set(p);
+      var ib = new Float32Array(mem, ex.ember_in.value, n);
+      if (inp) ib.set(inp.subarray(0, n)); else ib.fill(0);
+      try {
+        ex.ember_block(n);
+        out.set(new Float32Array(ex.memory.buffer, ex.ember_out.value, n));
+      } catch (e) {
+        this.dead = true;
+        out.fill(0);
+        this.fail(e);
+        return true;
+      }
+      var peak = 0;
+      for (var m = 0; m < n; m++) { var y = Math.abs(out[m]); if (y > peak) peak = y; }
+      if (zero && peak < IDLE_PEAK) this.silent += n; else this.silent = 0;
+      return true;
+    }
+  }
+  registerProcessor('ember-reverb', EmberReverb);
+
+  // Music-bus glue compressor + kick sidechain ducker (examples/filters/bus_glue.ember).
+  var GLUE_PRESETS = [
+    [0.0, 1.0, 12.0, 120.0, 6.0, 0.0],    // 0: off (unity compression so kick ducking runs alone)
+    [-14.0, 2.5, 12.0, 120.0, 6.0, 1.5],  // 1: gentle
+    [-18.0, 3.0, 15.0, 160.0, 8.0, 2.5],  // 2: warm
+    [-16.0, 4.0, 25.0, 90.0, 4.0, 2.0]    // 3: punch
+  ];
+  class EmberGlue extends AudioWorkletProcessor {
+    static get parameterDescriptors() {
+      return [
+        { name: 'preset', defaultValue: 0, automationRate: 'a-rate' },
+        { name: 'mix', defaultValue: 15, automationRate: 'a-rate' },
+        { name: 'duckAmt', defaultValue: 0, automationRate: 'a-rate' },
+        { name: 'duckRel', defaultValue: 140, automationRate: 'a-rate' },
+        { name: 'kickTrig', defaultValue: 0, automationRate: 'a-rate' }
+      ];
+    }
+    constructor(options) {
+      super();
+      var o = options.processorOptions;
+      this.rate = o.rate;
+      this.quality = o.quality ? 1 : 0;
+      this.inst = null;
+      this.dead = false;
+      this.trapped = false;
+      this.silent = this.rate;
+      this.lastKick = 0;
+      try {
+        this.inst = instantiateMixModule(o.module, o.defaults, this.rate, 13);
+      } catch (e) {
+        this.dead = true;
+        this.fail(e);
+      }
+    }
+    fail(e) {
+      if (this.trapped) return;
+      this.trapped = true;
+      try { this.port.postMessage({ trap: String(e) }); } catch (e2) { /* ignore */ }
+    }
+    process(inputs, outputs, parameters) {
+      var out = outputs[0][0];
+      if (!out) return true;
+      var n = out.length;
+      var inp = inputs[0] && inputs[0][0];
+      var preset = Math.max(0, Math.min(3, Math.round(parameters.preset[0])));
+      var duckAmt = Math.max(0, Math.min(15, Math.round(parameters.duckAmt[0])));
+      var kt = parameters.kickTrig[parameters.kickTrig.length - 1];
+      if (this.dead || !this.inst || (preset <= 0 && duckAmt <= 0)) {
+        if (inp) out.set(inp.subarray(0, n)); else out.fill(0);
+        return true;
+      }
+      var zero = true;
+      if (inp) for (var q = 0; q < n; q++) if (inp[q] !== 0) { zero = false; break; }
+      if (zero && this.silent >= this.rate / 10 && kt === this.lastKick) { out.fill(0); return true; }
+      var gp = GLUE_PRESETS[preset];
+      var p = this.inst.p;
+      p[0] = gp[0]; p[1] = gp[1]; p[2] = gp[2]; p[3] = gp[3]; p[4] = gp[4]; p[5] = gp[5];
+      p[6] = Math.fround(duckAmt / 15);
+      p[7] = Math.max(20, Math.min(500, Math.round(parameters.duckRel[0])));
+      p[8] = 0.0;
+      p[9] = kt > 8388608 ? (kt % 8388608) : kt;
+      p[10] = preset <= 0 ? 1.0 : Math.fround(Math.max(0, Math.min(15, Math.round(parameters.mix[0]))) / 15);
+      p[11] = 0.0;
+      p[12] = this.quality;
+      this.lastKick = kt;
+      var ex = this.inst.ex, mem = ex.memory.buffer;
+      new Float32Array(mem, ex.ember_params.value, 13).set(p);
+      var ib = new Float32Array(mem, ex.ember_in.value, n);
+      if (inp) ib.set(inp.subarray(0, n)); else ib.fill(0);
+      try {
+        ex.ember_block(n);
+        out.set(new Float32Array(ex.memory.buffer, ex.ember_out.value, n));
+      } catch (e) {
+        this.dead = true;
+        if (inp) out.set(inp.subarray(0, n)); else out.fill(0);
+        this.fail(e);
+        return true;
+      }
+      var peak = 0;
+      for (var m = 0; m < n; m++) { var y = Math.abs(out[m]); if (y > peak) peak = y; }
+      if (zero && peak < IDLE_PEAK) this.silent += n; else this.silent = 0;
+      return true;
+    }
+  }
+  registerProcessor('ember-glue', EmberGlue);
 })();

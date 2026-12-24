@@ -69,10 +69,20 @@ struct LaneHook {
     virtual void start(int lane, const int32_t* settings, double note_hz, bool retrigger) = 0;
     // Filter n samples in place (mono). A lane whose script trapped leaves the samples as they are.
     virtual void process(int lane, float* buf, int n) = 0;
+    // Shared music-bus effects (plan_MUSIC_MIX S4/S5). Optional: default no-op so lane-only test hooks keep working.
+    virtual bool reverb_available() const { return false; }
+    virtual bool glue_available() const { return false; }
+    virtual bool pad_detune() const { return false; }
+    virtual void reverb_process(const float* /*in*/, float* out, int n, int /*size*/, int /*damp*/) {
+        if (out && n > 0) std::memset(out, 0, size_t(n) * sizeof(float));
+    }
+    virtual void glue_process(float* /*buf*/, int /*n*/, int /*preset*/, int /*mix*/,
+                              int /*duck_amt*/, int /*duck_rel_ms*/, uint32_t /*kick_trig*/) {}
 };
 
 struct Voice {
     int lane = 0;           // 0 = dry, 1..3 = the lead, bass or arpeggio bus of a filter
+    int mix_lane = 0;       // 0 = untagged, 1..4 = lead/bass/arp/pad, 5 = drums-kick, 6 = drums-snare/hat
     bool active = false;
     bool is_music = false;
     int wave = 0;           // 0=square, 1=pulse(25%), 2=triangle, 3=saw, 4=noise
@@ -97,12 +107,15 @@ class AudioScheduler {
 public:
     static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
     static constexpr int kMaxVoices = 8;
-    // Field 0 of a record (plan_MUSIC_SLIDE 5.1; the same constants as ember::console::kAudio*, asserted in pocket_sdl.cpp)
+    static constexpr int kMaxPadVoices = 3;         // dedicated triad pad pool (never steals from the 8 main/SFX voices)
+    // Field 0 of a record (plan_MUSIC_SLIDE 5.1, plan_MUSIC_MIX; same constants as ember::console::kAudio*, asserted in pocket_sdl.cpp)
     static constexpr int kWaveMask = 7, kHold = 8, kSlide = 16, kGlideShift = 12;
+    static constexpr int kMixLaneShift = 5, kMixLaneMask = 7, kPad = 1 << 11;
     static constexpr int kFields = 5;               // int32 per record: wave, f0, f1, ms, vol (= console kAudioFields)
     static constexpr int kLaneShift = 22, kLaneMask = 3;   // field 0 bits 22-23: lane + 1 (the same as ember::console::kAudioLane*)
     static constexpr int kDryShift = 24, kDryVolShift = 27;   // field 0 bits 24-26 dry wave + 1, 27-30 dry volume (ember::console::kAudioDry*)
     static constexpr int kFilterFields = 8;         // int32 per row of ec_audio_filters()
+    static constexpr int kMixFields = 16;           // int32 in ec_audio_mix()
     static constexpr int kChunk = 512;              // samples a lane bus is filtered at once
     static constexpr int kFadeFrames = 256;         // the crossfade when the safety cut drops the filters
     static constexpr int kMaxPending = 256;         // pending starts; a tick queues at most 40
@@ -177,6 +190,8 @@ public:
     }
     // test hook (plan_MUSIC_SLIDE T8g): a voice slot as the audio thread left it; not for use while render() runs elsewhere
     const Voice& voice_for_test(int i) const { return voices_[i]; }
+    const Voice& pad_voice_for_test(int i) const { return pad_voices_[i]; }
+    bool reverb_ringing_for_test() const { return rev_ringing_; }
     // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
     // parity tools (slide_compare), which align every record at its own start. Written under the lock in queue(), read by a test.
     int64_t last_target_for_test() const { return last_target_; }
@@ -186,10 +201,16 @@ public:
     void clear_voices() {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
+        for (int i = 0; i < kMaxPadVoices; ++i) pad_voices_[i].active = false;
         tie_ = -1;
         pend_n_ = 0;
         cut_ = false; over_run_ = 0; fade_left_ = 0; overrun_score_ = 0.0; retried_ = false;
         for (int l = 0; l < 3; ++l) { ringing_[l] = false; idle_[l] = 0; }
+        std::memset(mix_, 0, sizeof mix_);
+        rev_on_ = false; glue_on_ = false; duck_on_ = false;
+        rev_ringing_ = false; rev_idle_ = 0;
+        glue_ringing_ = false; glue_idle_ = 0;
+        last_kick_trig_ = 0;
         anchored_ = false;
         anchor_first_ = false;
         unstable_ = false;
@@ -204,10 +225,20 @@ public:
     // anchor starts at the next callback and drops the anchor; the first tick without backlog
     // anchors afresh (and a deferred anchor never counts towards the over-budget detection).
     // filters: ec_audio_filters() (3 rows of 8 int32) or null; a record that carries lane bits takes its lane's row.
-    void queue(const int32_t* aq, int count, int music_from, int64_t frame, int backlog = 0, const int32_t* filters = nullptr) {
-        if (!aq || count <= 0 || muted.load(std::memory_order_relaxed)) return;
+    // mix: ec_audio_mix() (16 int32) or null; configures shared reverb, sends, glue compressor, and kick ducking.
+    void queue(const int32_t* aq, int count, int music_from, int64_t frame, int backlog = 0,
+               const int32_t* filters = nullptr, const int32_t* mix = nullptr) {
+        if (!aq || count <= 0) {
+            if (mix) {
+                std::lock_guard<std::mutex> lk(mtx_);
+                apply_mix_locked(mix);
+            }
+            return;
+        }
+        if (muted.load(std::memory_order_relaxed)) return;
         if (filters && hook_) hook_->prepare(filters);
         std::lock_guard<std::mutex> lk(mtx_);
+        if (mix) apply_mix_locked(mix);
         int64_t t = 0;
         if (even) {
             const int64_t now = pos_;
@@ -253,6 +284,8 @@ public:
             p.wave = e[0] & kWaveMask;
             p.hold = (e[0] & kHold) != 0;
             p.slide = (e[0] & kSlide) != 0;
+            p.pad = (e[0] & kPad) != 0;
+            p.mix_lane = (e[0] >> kMixLaneShift) & kMixLaneMask;
             p.glide_ms = (e[0] >> kGlideShift) & 1023;
             p.f0 = double(std::clamp(int(e[1]), 20, 20000));
             p.f1 = double(std::clamp(int(e[2]), 20, 20000));
@@ -357,13 +390,30 @@ private:
         double f0 = 440.0, f1 = 440.0, peak = 0.25;
         int ms = 100;
         bool music = false;
-        bool hold = false, slide = false;   // the lead's flags; honoured on tonal waves only
+        bool hold = false, slide = false, pad = false;   // lead / pad flags; honoured on tonal waves only
+        int mix_lane = 0;                   // 0 untagged, 1..4 lead/bass/arp/pad, 5 kick, 6 snare/hat
         int glide_ms = 0;
         int lane = 0;                       // 0 dry, 1..3: through that lane's filter, with the settings in fset
         int dry_wave = -1;                  // the sound of a filtered note that does not join its lane (-1: the record's own wave)
         double dry_peak = 0.0;
         int32_t fset[kFilterFields] = {};
     };
+
+    // Wait: if glue/duck were disabled mid-session, clear glue_ringing_ so no stale tail stays active.
+    void apply_mix_locked(const int32_t* mix) {
+        std::memcpy(mix_, mix, sizeof mix_);
+        const int any_send = (mix_[3] | mix_[4] | mix_[5] | mix_[6] | mix_[7]);
+        rev_on_ = (mix_[0] >= 0 && mix_[2] > 0 && any_send > 0);
+        glue_on_ = (mix_[8] > 0 && mix_[9] > 0);
+        duck_on_ = (mix_[11] > 0);
+        if (!glue_on_ && !duck_on_) { glue_ringing_ = false; glue_idle_ = 0; }
+        const uint32_t kt = uint32_t(mix_[13]);
+        if (duck_on_ && kt > 0 && kt != last_kick_trig_) {
+            last_kick_trig_ = kt;
+            glue_ringing_ = true;
+            glue_idle_ = 0;
+        }
+    }
 
     // A filtered note starts: the lane is taken unless the safety cut is on, the filter is not available, or the
     // lane limit is reached. Returns the lane the voice joins (0 = dry) and triggers the lane's envelope.
@@ -389,8 +439,50 @@ private:
 
     static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
+    // Dedicated 3-slot pad triad pool (plan_MUSIC_MIX S3): never touches voices_[0..7], so SFX are never cut by pads.
+    void start_pad(const Pending& p) {
+        int slot = -1;
+        for (int v = 0; v < kMaxPadVoices; ++v) {
+            if (!pad_voices_[v].active || pad_voices_[v].n >= pad_voices_[v].env.stop) { slot = v; break; }
+        }
+        if (slot < 0) {
+            slot = 0;
+            for (int v = 1; v < kMaxPadVoices; ++v)
+                if (pad_voices_[v].born < pad_voices_[slot].born) slot = v;
+        }
+        Voice& dst = pad_voices_[slot];
+        dst = Voice();
+        dst.lane = 0;
+        dst.mix_lane = p.mix_lane > 0 ? p.mix_lane : 4;
+        dst.active = true;
+        dst.is_music = true;
+        dst.wave = std::clamp(p.wave, 0, 3);
+        double f0 = p.f0, f1 = p.f1;
+        if (hook_ && hook_->pad_detune()) {
+            // Optional gentle detune on Quality 1 only: -6 cents slot 0, 0 slot 1, +6 cents slot 2.
+            const double cents = (slot == 0) ? -6.0 : (slot == 2) ? 6.0 : 0.0;
+            if (cents != 0.0) {
+                const double m = std::pow(2.0, cents / 1200.0);
+                f0 = std::clamp(f0 * m, 20.0, 20000.0);
+                f1 = std::clamp(f1 * m, 20.0, 20000.0);
+            }
+        }
+        dst.f0 = f0;
+        dst.f1 = f1;
+        dst.env.init_pad(p.peak, p.ms, sr_);
+        dst.d = dst.env.d;
+        dst.born = ++seq_;
+        dst.sweep_end = dst.d;
+        const auto& tb = sh_->tables;
+        dst.fmul = (f1 == f0) ? 1.0 : std::pow(f1 / f0, 1.0 / dst.d);
+        dst.f = f0;
+        dst.pitch = tb.pitch(float(dst.f));
+        dst.pstep = (f1 == f0) ? 0.0f : float(3.0 * std::log2(dst.fmul));
+    }
+
     // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).
     void start_voice(const Pending& p) {
+        if (p.pad && p.wave >= 0 && p.wave <= 3) { start_pad(p); return; }
         if ((p.hold || p.slide) && p.wave >= 0 && p.wave <= 3) { start_lead(p); return; }
         int slot = -1;
         for (int v = 0; v < kMaxVoices; ++v) {   // a voice whose note has ended is free too
@@ -414,6 +506,7 @@ private:
         Voice& dst = voices_[slot];
         dst = Voice();
         dst.lane = jl;
+        dst.mix_lane = p.mix_lane;
         dst.active = true;
         dst.is_music = p.music;
         dst.wave = wave;
@@ -479,6 +572,7 @@ private:
         }
         Voice& v = voices_[slot];
         const auto& tb = sh_->tables;
+        v.mix_lane = p.mix_lane;
         v.born = ++seq_;
         v.f0 = p.f0;
         v.f1 = p.f1;
@@ -555,23 +649,63 @@ private:
         return x * env;
     }
 
-    // Lanes: the voices of a filtered lane sum into that lane's bus, the bus goes through the lane's filter, and the
-    // filtered buses join the dry voices before the master gain and the compressor.
+    // Lanes & mix bus (plan_FILTER_LAB 6.1, plan_MUSIC_MIX S3-S5):
+    //   - Filtered lanes sum into bus_[0..2] -> lane filter -> music_bus_.
+    //   - Unfiltered music voices + pad_voices_[0..2] sum into music_bus_.
+    //   - Per-lane sends (excluding kick, mix_lane 5) feed the single shared reverb_room -> music_bus_.
+    //   - music_bus_ runs through the single shared bus_glue (glue + kick ducking).
+    //   - SFX voices sum into sfx_ and bypass BOTH reverb_room and bus_glue completely.
     void mix_lanes(float* out, int from, int n) {
-        for (int i = 0; i < n; ++i) { bus_[0][i] = 0.0f; bus_[1][i] = 0.0f; bus_[2][i] = 0.0f; }
-        const bool to_bus = !(cut_ && fade_left_ == 0);   // after the cut has faded, lane voices are plain dry voices
-        bool lane_voice[3] = {false, false, false};
         for (int i = 0; i < n; ++i) {
-            float dry = 0.0f;
+            bus_[0][i] = 0.0f; bus_[1][i] = 0.0f; bus_[2][i] = 0.0f;
+            music_bus_[i] = 0.0f; sfx_[i] = 0.0f; rev_in_[i] = 0.0f;
+        }
+        const bool to_bus = !(cut_ && fade_left_ == 0);   // after the cut has faded, lane voices are plain dry voices
+        const bool rev_active = rev_on_ && hook_ && hook_->reverb_available() && to_bus;
+        const float sg[5] = {
+            float(mix_[3]) / 15.0f, float(mix_[4]) / 15.0f, float(mix_[5]) / 15.0f,
+            float(mix_[6]) / 15.0f, float(mix_[7]) / 15.0f
+        };
+        const float rev_ret = float(mix_[2]) / 15.0f;
+        bool lane_voice[3] = {false, false, false};
+        bool any_rev_send = false, any_music = false;
+        for (int i = 0; i < n; ++i) {
+            float mb = 0.0f, sb = 0.0f, rs = 0.0f;
             for (int v = 0; v < kMaxVoices; ++v) {
                 Voice& vc = voices_[v];
                 if (!vc.active) continue;
                 if (vc.n >= vc.env.stop) { vc.active = false; continue; }
                 const float x = float(voice_sample(vc));
-                if (vc.lane > 0 && to_bus) { bus_[vc.lane - 1][i] += x; lane_voice[vc.lane - 1] = true; }
-                else dry += x;
+                if (vc.lane > 0 && to_bus) {
+                    bus_[vc.lane - 1][i] += x;
+                    lane_voice[vc.lane - 1] = true;
+                    any_music = true;
+                } else if (vc.is_music) {
+                    mb += x;
+                    any_music = true;
+                    if (rev_active) {
+                        const int ml = vc.mix_lane;
+                        float g = 0.0f;
+                        if (ml >= 1 && ml <= 4) g = sg[ml - 1];
+                        else if (ml == 6) g = sg[4];   // snare/hat; kick (ml == 5) never sends to reverb
+                        if (g > 0.0f) { rs += x * g; any_rev_send = true; }
+                    }
+                } else {
+                    sb += x;
+                }
             }
-            dry_[i] = dry;
+            for (int v = 0; v < kMaxPadVoices; ++v) {
+                Voice& vc = pad_voices_[v];
+                if (!vc.active) continue;
+                if (vc.n >= vc.env.stop) { vc.active = false; continue; }
+                const float x = float(voice_sample(vc));
+                mb += x;
+                any_music = true;
+                if (rev_active && sg[3] > 0.0f) { rs += x * sg[3]; any_rev_send = true; }
+            }
+            music_bus_[i] = mb;
+            sfx_[i] = sb;
+            rev_in_[i] = rs;
         }
         const double w_step = 1.0 / double(kFadeFrames);
         const int fade0 = fade_left_;
@@ -591,28 +725,84 @@ private:
                 if (pk < 1e-5f) { idle_[l] += n; if (idle_[l] >= sr_ / 10) ringing_[l] = false; }
                 else idle_[l] = 0;
             }
+            if (rev_active && sg[l] > 0.0f) {
+                for (int i = 0; i < n; ++i) {
+                    const float s = wet_[l][i] * sg[l];
+                    rev_in_[i] += s;
+                    if (s != 0.0f) any_rev_send = true;
+                }
+            }
         }
+        // Merge filtered lane outputs (or crossfade during safety cut) into music_bus_.
         int fl = fade0;
         for (int i = 0; i < n; ++i) {
-            float sum = dry_[i];
+            float mb = music_bus_[i];
             const double w = cut_ ? double(fl) * w_step : 1.0;
             for (int l = 0; l < 3; ++l) {
                 if (!ringing_[l] && !lane_voice[l]) continue;
-                if (!cut_) sum += wet_[l][i];
-                else if (fl > 0) sum += float(double(wet_[l][i]) * w + double(bus_[l][i]) * (1.0 - w));
+                if (!cut_) mb += wet_[l][i];
+                else if (fl > 0) mb += float(double(wet_[l][i]) * w + double(bus_[l][i]) * (1.0 - w));
             }
             if (cut_ && fl > 0) --fl;
+            music_bus_[i] = mb;
+        }
+        fade_left_ = fl;
+        // Shared reverb tank (runs only when sending or tail ringing, and not safety-cut).
+        if (any_rev_send) { rev_ringing_ = true; rev_idle_ = 0; }
+        if (rev_ringing_ && hook_ && hook_->reverb_available() && to_bus) {
+            const int64_t t0 = now_ns();
+            hook_->reverb_process(rev_in_, rev_out_, n, mix_[0], mix_[1]);
+            const int64_t dt = now_ns() - t0;
+            call_ns_ += dt;
+            filter_ns_ += dt;
+            float pk = 0.0f;
+            for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(rev_out_[i]));
+            if (!any_rev_send && pk < 1e-5f) {
+                rev_idle_ += n;
+                if (rev_idle_ >= sr_ / 10) rev_ringing_ = false;
+            } else if (any_rev_send) {
+                rev_idle_ = 0;
+            }
+            if (!cut_) {
+                for (int i = 0; i < n; ++i) music_bus_[i] += rev_out_[i] * rev_ret;
+            }
+        } else if (!to_bus) {
+            rev_ringing_ = false;
+        }
+        // Shared music-bus glue compressor + kick ducking (never touches sfx_!).
+        const bool want_glue = (glue_on_ || duck_on_) && hook_ && hook_->glue_available() && to_bus;
+        if (any_music && want_glue) { glue_ringing_ = true; glue_idle_ = 0; }
+        if (want_glue && glue_ringing_) {
+            const int64_t t0 = now_ns();
+            hook_->glue_process(music_bus_, n, mix_[8], mix_[9], mix_[11], mix_[12], last_kick_trig_);
+            const int64_t dt = now_ns() - t0;
+            call_ns_ += dt;
+            filter_ns_ += dt;
+            if (!any_music) {
+                float pk = 0.0f;
+                for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(music_bus_[i]));
+                if (pk < 1e-5f) {
+                    glue_idle_ += n;
+                    if (glue_idle_ >= sr_ / 10) glue_ringing_ = false;
+                } else {
+                    glue_idle_ = 0;
+                }
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            const float sum = music_bus_[i] + sfx_[i];
             float y = sum * kMaster;
             if (master_stage_) y = comp_.process(y);
             out[from + i] = std::clamp(y, -1.0f, 1.0f);
         }
-        fade_left_ = fl;
     }
 
     void mix(float* out, int from, int to) {
-        bool any = false, lane_voice = false;
+        bool any = false, lane_voice = false, pad_any = false;
         for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active) { any = true; if (voices_[v].lane > 0) lane_voice = true; }
-        const bool lanes_on = hook_ && (lane_voice || ringing_[0] || ringing_[1] || ringing_[2] || fade_left_ > 0);
+        for (int v = 0; v < kMaxPadVoices; ++v) if (pad_voices_[v].active) { any = true; pad_any = true; }
+        const bool mix_on = hook_ && (rev_on_ || rev_ringing_ || ((glue_on_ || duck_on_) && (any || glue_ringing_)));
+        const bool lanes_on = pad_any || mix_on || (hook_ && (lane_voice || ringing_[0] || ringing_[1] || ringing_[2] || fade_left_ > 0));
         if (lanes_on) {
             for (int c = from; c < to; c += kChunk) mix_lanes(out, c, std::min(kChunk, to - c));
             return;
@@ -651,7 +841,13 @@ private:
     int64_t call_ns_ = 0;         // filter time inside the current render() call
     bool ringing_[3] = {false, false, false};   // the lane's filter may still sound (a voice, or a tail above 1e-5)
     int idle_[3] = {0, 0, 0};                    // samples of silence since the last voice ended
+    int32_t mix_[kMixFields] = {};
+    bool rev_on_ = false, glue_on_ = false, duck_on_ = false;
+    bool rev_ringing_ = false, glue_ringing_ = false;
+    int rev_idle_ = 0, glue_idle_ = 0;
+    uint32_t last_kick_trig_ = 0;
     float dry_[kChunk], bus_[3][kChunk], wet_[3][kChunk];
+    float music_bus_[kChunk], sfx_[kChunk], rev_in_[kChunk], rev_out_[kChunk];
     static int64_t steady_ns() {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
@@ -664,6 +860,7 @@ private:
     bool idle_skip_ = true;
     dsp::Compressor comp_;
     Voice voices_[kMaxVoices];
+    Voice pad_voices_[kMaxPadVoices];
     Pending pend_[kMaxPending];
     int64_t last_target_ = -1;
     int pend_n_ = 0;
