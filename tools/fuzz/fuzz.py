@@ -515,7 +515,7 @@ def cmd_run(a):
             small = shrink(tools2, src, lambda rr: bool({sg for sg, _ in rr["diffs"]} & want), deadline=time.time() + a.shrink_seconds,
                            log=lambda m: print(m, flush=True))
             tools2.close()
-        name = hashlib.sha1(small.encode()).hexdigest()[:8]
+        name = hashlib.sha256(small.encode()).hexdigest()[:8]
         fn = os.path.join(outdir, f"diff_{seed}_{name}.ember")
         with open(fn, "w") as f:
             f.write(small)
