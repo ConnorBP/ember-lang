@@ -688,6 +688,34 @@ jobs:
           ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
             ../corpus_compile 2>&1 | tail -20
 
+  # ---- Hostile programs (docs/planning/plan_ARM_SPEED.md 4.3, point 4) ----
+  # tests/hostile/gen_hostile.py makes nasty but valid programs (recursion at the depth limit, the budget running out everywhere, indexes at the
+  # edges of every width, division and shifts at their limits, floats, many live values, more than eight arguments, ...). Each runs on the
+  # interpreter and on JIT levels 0 and 2 in one process and must give the same result, the same trap (message, line, column), the same units.
+  # A fixed set: 1,500 programs on this machine's JIT and 150 on the AArch64 JIT under qemu-user (the same 150 natively: the interpreter's
+  # transcripts must also agree between the two architectures). The run itself takes about a minute; the build is the rest.
+  hostile-programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (GCC, Ninja, aarch64 cross-compiler, QEMU)
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ g++-aarch64-linux-gnu qemu-user
+      - name: Build hostile_run (native and AArch64)
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON -B build_hostile
+          cmake -G Ninja -S . -B build_hostile_arm64 \
+            -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON \
+            "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
+          cmake --build build_hostile --target hostile_run -j "$(nproc)"
+          cmake --build build_hostile_arm64 --target hostile_run -j "$(nproc)"
+      - name: Run the fixed set
+        run: |
+          bash tests/hostile/run_hostile.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
+
   # ---- Linux AArch64 (glibc) native JIT under qemu-user (ADVISORY) ----
   # TODO: drop continue-on-error (or make required) once green for a few runs.
   linux-arm64-qemu:

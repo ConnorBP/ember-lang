@@ -1,3 +1,4 @@
+// A program may start with comment lines "//@budget N", "//@setup N", "//@depth N" to set the tick budget, the @entry budget and the call depth limit.
 // hostile_run - run many small Ember programs on the interpreter and on the native JIT at several levels in ONE process and compare
 // everything a program can show (docs/planning/plan_ARM_SPEED.md section 4.3, the random-program comparison of plan_CONSOLE_JIT.md stage 4).
 //
@@ -10,8 +11,9 @@
 // must give the SAME transcript. Modes: i = the ThinIR interpreter; 0, 1, 2 = JIT at that level; or option words (forward,operands,...).
 // A JIT mode that falls back to the interpreter is counted as "nojit" and not compared.
 //
+// --strict: a program that does not compile is a failure too. --min-jit P: at least P percent of the JIT runs must really run on the JIT.
 // Exit 0 when no program differed, 1 on a difference (the first differing line of each is printed, and the transcripts with --verbose),
-// 2 on bad usage. --digests prints "DIGEST NAME HASH" for every program (the hash of the interpreter's transcript) so two builds (x64 and
+// 2 on bad usage. --stats prints one line per program (ticks run, trap record). --digests prints "DIGEST NAME HASH" for every program (the hash of the interpreter's transcript) so two builds (x64 and
 // arm64) can be compared by diff.
 #include "ember_console.hpp"
 
@@ -102,6 +104,7 @@ struct Run {
     std::string transcript;
     bool nojit = false;   // a JIT mode that ended up on the interpreter
     bool trapped = false;
+    std::string trap;   // the trap record, "" when the program ran to the end
     bool loaded = false;
     int ticks = 0;
     std::string why;
@@ -111,6 +114,15 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
     Run r;
     const bool interp = mode == "i";
     ec_set_seed(1234);
+    // "//@budget N", "//@setup N" and "//@depth N" lines in the program set the limits of this program (the console's own defaults otherwise)
+    long long budget = ember::console::kDefaultTickBudget, setup = ember::console::kDefaultSetupBudget, depth = ember::console::kDefaultMaxDepth;
+    for (size_t at = 0; (at = p.src.find("//@", at)) != std::string::npos; at += 3) {
+        long long v = 0;
+        if (std::sscanf(p.src.c_str() + at, "//@budget %lld", &v) == 1) budget = v;
+        else if (std::sscanf(p.src.c_str() + at, "//@setup %lld", &v) == 1) setup = v;
+        else if (std::sscanf(p.src.c_str() + at, "//@depth %lld", &v) == 1) depth = v;
+    }
+    ec_set_limits(int(budget), int(setup), int(depth));
     ec_set_backend(interp ? 1 : 0);
     if (!interp && ec_set_codegen_spec(mode.c_str()) != 0) { r.transcript = "BAD MODE\n"; return r; }
     dbg::reset_jit_call_fallbacks();
@@ -155,7 +167,8 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
         drain_log(&r.transcript);
         r.transcript += "\n";
         if (trc == 1) {
-            r.transcript += "TRAP t" + std::to_string(t) + " " + last_trap_record() + "\n";
+            r.trap = last_trap_record();
+            r.transcript += "TRAP t" + std::to_string(t) + " " + r.trap + "\n";
             r.trapped = true;
             break;
         }
@@ -201,7 +214,8 @@ int main(int argc, char** argv) {
     std::vector<std::string> modes = {"i", "0", "2"};
     std::vector<std::string> files;
     int ticks = 24;
-    bool digests = false, verbose = false, quiet = false;
+    bool digests = false, verbose = false, quiet = false, stats = false, transcripts = false, strict = false;
+    int min_jit = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--modes" && i + 1 < argc) {
@@ -219,12 +233,16 @@ int main(int argc, char** argv) {
         } else if (a == "--ticks" && i + 1 < argc) ticks = std::atoi(argv[++i]);
         else if (a == "--digests") digests = true;
         else if (a == "--verbose") verbose = true;
+        else if (a == "--stats") stats = true;
+        else if (a == "--strict") strict = true;
+        else if (a == "--min-jit" && i + 1 < argc) min_jit = std::atoi(argv[++i]);
+        else if (a == "--transcripts") transcripts = true;
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "hostile_run: unknown option %s\n", a.c_str()); return 2; }
         else files.push_back(a);
     }
     if (files.empty() || modes.size() < 1) {
-        std::fprintf(stderr, "usage: hostile_run [--modes i,0,2 | i/0/forward,index] [--ticks N] [--digests] [--verbose] [--quiet] FILE...\n");
+        std::fprintf(stderr, "usage: hostile_run [--modes i,0,2 | i/0/forward,index] [--ticks N] [--digests] [--stats] [--transcripts] [--verbose] [--quiet] FILE...\n");
         return 2;
     }
     std::vector<Program> progs;
@@ -236,7 +254,7 @@ int main(int argc, char** argv) {
 #if !defined(_WIN32)
     std::signal(SIGALRM, on_alarm);
 #endif
-    int diffs = 0, nojit = 0, traps = 0, bad = 0, ran = 0;
+    int diffs = 0, nojit = 0, traps = 0, bad = 0, ran = 0, jit_runs = 0;
     for (const Program& p : progs) {
 #if !defined(_WIN32)
         g_current = p.name.c_str();
@@ -249,11 +267,17 @@ int main(int argc, char** argv) {
 #endif
         ++ran;
         const Run& base = runs[0];
-        if (!base.loaded) ++bad;
+        if (!base.loaded) {
+            ++bad;
+            if (verbose) std::printf("INVALID %s: %s", p.name.c_str(), base.transcript.substr(base.transcript.find('\n') + 1).c_str());
+        }
         if (base.trapped) ++traps;
+        if (stats) std::printf("STAT %s ticks=%d trap=%s\n", p.name.c_str(), base.ticks, base.trap.empty() ? "none" : esc(base.trap).c_str());
+        if (transcripts) std::printf("--- %s\n%s", p.name.c_str(), base.transcript.c_str());
         if (digests) std::printf("DIGEST %s %016llx\n", p.name.c_str(), (unsigned long long)fnv64(base.transcript));
         bool any = false;
         for (size_t k = 1; k < runs.size(); ++k) {
+            if (modes[k] != "i") ++jit_runs;
             if (runs[k].nojit) { ++nojit; if (verbose) std::printf("NOJIT %s mode %s: %s\n", p.name.c_str(), modes[k].c_str(), runs[k].why.c_str()); continue; }
             if (runs[k].transcript != base.transcript) {
                 any = true;
@@ -266,5 +290,11 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
     }
     if (!quiet || diffs) std::printf("SUMMARY programs=%d diffs=%d traps=%d invalid=%d nojit_runs=%d modes=%zu\n", ran, diffs, traps, bad, nojit, modes.size());
-    return diffs ? 1 : 0;
+    if (diffs) return 1;
+    if (strict && bad) { std::printf("FAIL: %d programs did not compile (a generator bug)\n", bad); return 1; }
+    if (min_jit > 0 && nojit * 100 > jit_runs * (100 - min_jit)) {
+        std::printf("FAIL: %d of %d JIT runs fell back to the interpreter (at most %d%% allowed)\n", nojit, jit_runs, 100 - min_jit);
+        return 1;
+    }
+    return 0;
 }

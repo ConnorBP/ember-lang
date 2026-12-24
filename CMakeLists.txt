@@ -3359,6 +3359,24 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 COMMAND ${EMBER_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
         endif()
+        if(EMBER_PYTHON3)
+            # A fixed set of generated hostile programs (seed 1), interpreter against JIT levels 0 and 2 (native) or the same under the
+            # emulator (a smaller set: qemu runs about two programs a second).
+            if(CMAKE_CROSSCOMPILING)
+                set(EMBER_HOSTILE_COUNT 60)
+            else()
+                set(EMBER_HOSTILE_COUNT 400)
+            endif()
+            add_test(NAME hostile_programs_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 1 --count ${EMBER_HOSTILE_COUNT} --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs_gen PROPERTIES FIXTURES_SETUP hostile_fixed)
+            set(EMBER_HOSTILE_ARGS --strict --quiet)
+            if(EMBER_CONSOLE_JIT_HOST)
+                list(APPEND EMBER_HOSTILE_ARGS --min-jit 80)
+            endif()
+            add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+        endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)
             # cart_cmp.sh against a fake runner (a DIFF or an unlisted fallback must exit non-zero; the allowlist is empty).
