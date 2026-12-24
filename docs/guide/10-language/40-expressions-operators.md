@@ -79,7 +79,7 @@ fn is_positive_and_even(v: i32) -> bool {
 
 `&`, `|`, `^`, `~`, `<<`, `>>`
 
-Bitwise operators only accept integer operands. The two operands of a binary bitwise operator (`&`, `|`, `^`) must be the same type, following the same-type rule. `~` is unary bitwise-not. For the shift operators `<<` and `>>`, the value being shifted and the shift amount do not need to match types: the shift amount can be any unsigned integer type. The shift count is taken modulo 64 whatever the width of the shifted value (not masked to the width as in C), and the result is truncated back to that width (an `i32` `1 << 33` is `0`); `>>` is arithmetic (sign-filling) for signed values and logical for unsigned ones. Shifts never trap, in either mode.
+Bitwise operators only accept integer operands. The two operands of a binary bitwise operator (`&`, `|`, `^`) must be the same type, following the same-type rule. `~` is unary bitwise-not. For the shift operators `<<` and `>>`, the value being shifted and the shift amount do not need to match types: the shift amount can be any unsigned integer type. The shift count is taken modulo 64 whatever the width of the shifted value (not masked to the width as in C), and the result is truncated back to that width (an `i32` `1 << n` with `n` equal to 33 at run time is `0`; a constant count like that is a compile error); `>>` is arithmetic (sign-filling) for signed values and logical for unsigned ones. Shifts never trap, in either mode. A constant count of the value's width or more (`x << 64` for an `i64`, `b << 32` for an `i32`) is a compile error that names the width.
 
 ```ember
 fn set_flag(flags: u32, bit: u32) -> u32 {
@@ -367,6 +367,21 @@ fn report_position(p_x: f32, p_y: f32) -> string {
     return f"position: ({p_x}, {p_y})";
 }
 ```
+
+### Format specs: `{value:spec}`
+
+A placeholder can carry a format after a colon: `[<|>][0][width][.digits][type]`.
+
+```ember
+let x: f64 = 3.14159;  let n: i64 = 255;  let d: Dir = Dir::East;
+f"{x:.2}"      // 3.14        decimals for a float (0 to 12)
+f"{n:x}"       // ff          x lower hex, X upper hex, b binary, o octal
+f"[{n:>6}]"    // [   255]    width 6; numbers align right, text left, or choose < or >
+f"[{n:08}]"    // [00000255]  0 pads an integer with zeros
+f"{d:?}"       // East        the variant name of a typed enum (`{d}` still prints the number)
+```
+
+The spec turns into calls of the `string` extension's existing formatters, so an f-string without a spec costs exactly what it did. A spec the compiler does not understand, or one that does not fit the value (`{n:.2}` on an integer, `{n:?}` on a non-enum), is an error that says what to write instead. A ternary's `:` inside the braces is not taken for a spec. Like every f-string, specs need the `string` extension and are not available in console carts.
 
 ## See Also
 

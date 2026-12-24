@@ -1,0 +1,13 @@
+// flags: --debug
+// expect: TRAP
+// expect-trap: runtime_trap_assert_debugloc.ember:10:5 in run: assertion failed: bad input
+// In a debug build the trap names the file, line, column and function of the assert.
+fn check(n: i64) -> i64 {
+    return n;
+}
+fn run(n: i64) -> i64 {
+    let k = check(n);
+    assert(k < 10, "bad input");
+    return k;
+}
+fn main() -> i64 { return run(50); }

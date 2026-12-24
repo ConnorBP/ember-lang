@@ -1,0 +1,2 @@
+// expect-error: a binary literal holds only the digits 0 and 1
+fn main() -> i64 { return 0b102; }

@@ -4788,6 +4788,17 @@ EmberPreserved SCCPPass::run(ThinFunction& f, EmberAnalysisManager&) {
         vreg_const[v] = {true, val};
     };
 
+    // GA-COMP-02: the handle of an indirect call is the operand of a CallTargetGuard and of the CallIndirect it
+    // guards, and the checked pipeline (ember_pass.cpp, guard_mismatch / unguarded_calls) pairs the two by their
+    // single-definition Move root. A `Move vC = vH` that is the handle of such a pair stays a Move: rewriting it to a
+    // ConstInt gives vC a root of its own and the guard (renamed to vH by copyprop) no longer names the handle that is
+    // called. The constant itself is still known (set_const below), only the rewrite is skipped.
+    std::unordered_set<VReg> handle_operands;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs)
+            if ((in.op == ThinOp::CallIndirect || in.op == ThinOp::CallTargetGuard) && in.src1 != 0)
+                handle_operands.insert(in.src1);
+
     // Fixpoint: iterate until no new constants are discovered. ever_changed
     // tracks IR mutations across ALL iterations; the final converged iteration
     // must not erase the preservation result from an earlier rewrite.
@@ -4808,7 +4819,9 @@ EmberPreserved SCCPPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     // ConstInt cannot express that, so never rewrite it.
                     ConstVal v = defines_pair(in) ? ConstVal{false, 0}
                                                   : get_const(in.src1);
-                    if (v.valid) {
+                    if (v.valid && handle_operands.count(in.dst)) {
+                        set_const(in.dst, v.i);   // a call-target handle: keep the Move (GA-COMP-02 above)
+                    } else if (v.valid) {
                         set_const(in.dst, v.i);
                         // Rewrite: replace Move with ConstInt
                         in.op = ThinOp::ConstInt;

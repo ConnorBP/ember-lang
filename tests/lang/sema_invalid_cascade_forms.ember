@@ -1,0 +1,27 @@
+// GA-DIAG-03: an unknown name stays ONE error in every form that uses it: compound assignment, ++, field, index, slice,
+// deref, for-each, switch, call argument, conditions, casts, struct literal, ternary and the unary operators.
+// expect-error: undefined name 'scroe'
+// expect-error-count: 16
+struct P { x: i64; y: i64; }
+global lst: i64[4] = [1, 2, 3, 4];
+fn takes(a: i64) -> i64 { return a; }
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    scroe += 1;
+    scroe++;
+    playr.x = 3;
+    let a = enemis[2].hp;
+    let b = enemis[..];
+    let c = *pp;
+    for (e in enemis) { s += e; }
+    switch (kindd) { case 1: { break; } default: { break; } }
+    let d: i64 = takes(nope);
+    while (nope2) { s += 1; }
+    if (nope3 == 1 && s > 0) { s += 1; }
+    let e2 = nope4.len;
+    let f = nope5 as i64;
+    let g: P = P { x: nope6, y: 2 };
+    lst[nope7] = 3;
+    s = nope8 ? 1 : 2;
+    return -nope9 + ~nope10 + !nope11;
+}

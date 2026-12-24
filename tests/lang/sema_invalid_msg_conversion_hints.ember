@@ -1,0 +1,27 @@
+// GA-DIAG-04: every type mismatch names both types AND what to write.
+// expect-error: let type mismatch (u8 = i64); write `x as u8` to convert
+// expect-error: let type mismatch (i32 = f32); write `f as i32` (a float is cut toward zero
+// expect-error: let type mismatch (f32 = i64); an integer literal is not a float: write it with a decimal point (e.g. 1.0)
+// expect-error: let type mismatch (bool = i64); an integer is not a bool: write `x != 0`
+// expect-error: return type mismatch (got f64, fn returns f32); write `d as f32` to convert
+// expect-error: assignment type mismatch (u8 = i64); write `x as u8` to convert
+// expect-error: operator requires same-type operands (got u8 and i64); write `x as u8` to convert
+// expect-error: comparison requires same-type operands (got u8 and i64); write `x as u8` to convert
+// expect-error: arg 1 of 'narrow': expected u8, got i64; write `x as u8` to convert
+// expect-error-count: 9
+fn narrow(a: u8) -> u8 { return a; }
+fn back(d: f64) -> f32 { return d; }
+fn main() -> i64 {
+    let x: i64 = 4;
+    let f: f32 = 2.5f;
+    let mut u: u8 = 1;
+    let a: u8 = x;
+    let b: i32 = f;
+    let c: f32 = 1;
+    let d: bool = x;
+    u = x;
+    let e: u8 = u + x;
+    if (u < x) { return 1; }
+    narrow(x);
+    return 0;
+}

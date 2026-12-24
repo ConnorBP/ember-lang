@@ -57,6 +57,12 @@
 #include <unordered_map>
 #include <vector>
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#  include <signal.h>
+#  include <unistd.h>
+#  include "../src/safety.hpp"           // stack_headroom_bytes (the stack-overflow guard below)
+#  define EMBER_STUB_STACK_GUARD 1
+#endif
 #if defined(_WIN32)
 #  include <windows.h>
 #endif
@@ -67,6 +73,34 @@
 // plain stub with no .em" and from a coincidental byte pattern.
 constexpr uint32_t EM_BUNDLE_MAGIC      = 0x454D4244u;
 constexpr uint32_t EM_BUNDLE_FOOTER_SIZE = 12u;  // u32 magic + u64 em_length
+
+#ifdef EMBER_STUB_STACK_GUARD
+// A bundle is raw native code with no depth or stack checks (F118), so a runaway or very deep recursion would run into the
+// guard page and kill the process with SIGSEGV. The stub turns that one fault into the clean trap the other hosts give
+// (GA-SAFE-06): a handler on its own stack tells "the fault lies at the stack's lower edge" from any other fault, prints the
+// trap and exits 70, as ember_stub_trap does. Any other fault keeps its default action.
+static uintptr_t g_stub_stack_low = 0;
+static void stub_stack_fault(int sig, siginfo_t* si, void*) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(si->si_addr);
+    if (g_stub_stack_low && a + (uintptr_t(8) << 20) >= g_stub_stack_low && a < g_stub_stack_low + (uintptr_t(64) << 10)) {
+        static const char msg[] = "ember_stub: RUNTIME TRAP: stack overflow: call depth exceeded (stack overflow)\n";
+        if (write(2, msg, sizeof msg - 1) < 0) {}
+        _exit(70);
+    }
+    signal(sig, SIG_DFL);   // not ours: run the faulting instruction again under the default action
+}
+static void stub_install_stack_guard() {
+    const size_t head = ember::safety::stack_headroom_bytes();
+    if (head == SIZE_MAX) return;
+    g_stub_stack_low = reinterpret_cast<uintptr_t>(__builtin_frame_address(0)) - head;
+    static char alt[64 * 1024];
+    stack_t ss{}; ss.ss_sp = alt; ss.ss_size = sizeof alt;
+    if (sigaltstack(&ss, nullptr) != 0) return;
+    struct sigaction sa{}; sa.sa_sigaction = stub_stack_fault; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr);
+}
+#endif
 
 // Trap stub for guards in re-emitted .em IR (F124): record the trap and
 // longjmp to the entry checkpoint; never return into JIT code.
@@ -320,6 +354,9 @@ int main(int argc, char** argv) {
                      ember::effective_trap(ectx) == ember::TrapReason::OutOfMemory ? " (out of memory)" : "");
         return 70;
     }
+#ifdef EMBER_STUB_STACK_GUARD
+    stub_install_stack_guard();
+#endif
     int64_t result = ember::ember_call_void(entry, &ectx);
     ectx.has_checkpoint = false;
     if (ectx.pending_trap != ember::TrapReason::None) {

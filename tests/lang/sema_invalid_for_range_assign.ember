@@ -1,0 +1,6 @@
+// expect-error: cannot assign to 'i': it is the loop variable of a `for (i in a..b)` and the loop sets it
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    for (i in 0..10) { i += 2; t += i; }
+    return t;
+}

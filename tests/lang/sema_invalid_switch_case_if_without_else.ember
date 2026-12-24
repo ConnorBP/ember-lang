@@ -1,0 +1,14 @@
+// A case that ends in an if WITHOUT an else, or an if/else where one branch can fall off, still falls through.
+// expect-error: nonempty switch case must end with break, continue, or return (or an if/else whose branches all end that way)
+// expect-error-count: 2
+fn f(k: i64, n: i64) -> i64 {
+    switch (k) {
+        case 1:
+            if (n > 0) { return 10; }
+        case 2:
+            if (n > 0) { return 10; } else { n = 3; }
+        default: { return 70; }
+    }
+    return 1;
+}
+fn main() -> i64 { return f(1, 1); }

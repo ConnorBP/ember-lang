@@ -83,13 +83,17 @@ section('lexer: classes, golden fixture');
   check(html('line(1, 2, 3, 4);').indexOf('<span class="nat">line</span>(') === 0, 'a native followed by ( is nat');
   check(html('frame ()').indexOf('<span class="nat">frame</span>') === 0, 'nat allows spaces before (');
   check(html('x = load;').indexOf('nat') < 0, 'a native name not followed by ( is plain');
-  for (const w of ['as', 'try', 'catch', 'throw', 'yield', 'sizeof', 'offsetof', 'static_assert', 'link', 'true', 'false']) check(html(w + ' x').indexOf('<span class="kw">' + w + '</span>') === 0, 'kw ' + w);
+  for (const w of ['as', 'try', 'catch', 'throw', 'yield', 'sizeof', 'offsetof', 'static_assert', 'assert', 'link', 'true', 'false']) check(html(w + ' x').indexOf('<span class="kw">' + w + '</span>') === 0, 'kw ' + w);
   for (const w of ['auto', 'constexpr', 'namespace', 'priv', 'let', 'mut', 'defer']) check(html(w + ' x').indexOf('<span class="decl">' + w + '</span>') === 0, 'decl ' + w);
   check(html('@entry').indexOf('class="ann"') > 0 && html('@on_tick').indexOf('class="ann"') > 0 && html('@on_reload').indexOf('class="ann"') > 0 && html('@event').indexOf('class="ann"') > 0 && html('@other').indexOf('<span') < 0, 'annotations');
   check(html('const MAX_X: i64 = 0x1F;').indexOf('<span class="const">MAX_X</span>') > 0 && html('0x1F').indexOf('class="num"') > 0 && html('1_000').indexOf('class="num"') > 0, 'const and num');
   check(html('i64 u8 bool void').split('class="type"').length === 5, 'types');
   check(html('"a\\"b" x').indexOf('<span class="str">"a\\"b"</span>') === 0, 'string with an escaped quote');
   check(html('// c').indexOf('<span class="com">// c</span>') === 0 && html('a /* c */ b').indexOf('<span class="com">/* c */</span>') > 0, 'comments');
+  check(html('0b1010').indexOf('<span class="num">0b1010</span>') >= 0 && html('1_000_000').indexOf('<span class="num">1_000_000</span>') >= 0 &&
+    html("let c = 'A';").indexOf('<span class="num">&#39;A&#39;</span>') < 0 && html("x = 'A';").indexOf("<span class=\"num\">'A'</span>") >= 0 &&
+    html("x = '\\x41';").indexOf("<span class=\"num\">'\\x41'</span>") >= 0 && html('x = 1.0e-310;').indexOf('<span class="num">1.0e-310</span>') >= 0,
+    'binary, separator, character and subnormal literals draw as numbers');
   eq(Lex.lexLine('x /* open', 0, null).st, 1, 'an opener without look carries state 1');
   check(Lex.lexLine('x /* open', 0, null).html.indexOf('err') < 0, 'lexLine without look marks nothing err');
   check(lk('x /* open').html.indexOf('<span class="err">/* open</span>') > 0 && lk('x /* open').st === 0 && lk('x /* open').ut === '*/', 'an unterminated /* is err on its own line only');
@@ -1249,8 +1253,8 @@ section('markdown');
       Tool.APPLIES.forEach((r) => { check(!!IDS[r.page] && (r.id === null || IDS[r.page].has(r.id)), 'whole guide: applicability row ' + r.page + '#' + r.id + ' exists'); });
       { const r = rend('20-api/10-io-debug.md'), k = r.f.children, h1i = k.findIndex((n) => n.tag === 'h3');
         check(h1i >= 0 && k[h1i + 1] && k[h1i + 1].attrs.role === 'note' && /^Not in carts:/.test(noteText(k[h1i + 1])), 'whole guide: io debug has a Not in carts note right after its h1'); }
-      { const r = rend('10-language/30-statements.md'), k = r.f.children, hi = k.findIndex((n) => n.id === 'doc-fallthrough-is-real-and-is-not-checked');
-        check(hi >= 0 && k[hi + 1] && k[hi + 1].attrs.role === 'note' && /^Out of date:/.test(noteText(k[hi + 1])), 'whole guide: statements has an Out of date note under the fallthrough heading'); }
+      { const r = rend('10-language/30-statements.md'); let notes = 0; walk(r.f, (n) => { if (n.attrs && n.attrs.role === 'note' && /^Out of date:/.test(noteText(n))) notes++; });
+        eq(notes, 0, 'whole guide: statements has no Out of date note (the fallthrough section now says what the compiler does)'); }
       { const r = rend('40-console/00-ember-pocket.md'); let notes = 0; walk(r.f, (n) => { if (n.attrs && n.attrs.role === 'note') notes++; }); eq(notes, 0, 'whole guide: the console page has no notes'); }
       // 8
       Object.keys(Tool.TOPICS).forEach((w) => { const t = Tool.TOPICS[w], k = t.indexOf('#'); check(IDS[t.slice(0, k)] && IDS[t.slice(0, k)].has(t.slice(k + 1)), 'whole guide: topic ' + w + ' target exists'); });

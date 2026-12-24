@@ -922,7 +922,7 @@ operation. None of the 27 that were run has a recursive call (`voxel.ember` was 
   `FieldAddr`, `StructLitInit`, `ArrayLitInit`, slices inside aggregates and behind pointers, slice globals (the stored
   pointer is relative to the globals block), slice results (two results), `FMod` (an import of the C `fmod`, so the bits
   are the interpreter's).
-- **Still refused, by name and line:** `CallIndirect`, `CallCrossModule`, `CallTargetGuard`, lambdas, try/catch, GC
+- **Still refused, by name and line:** `CallCrossModule`, lambdas, try/catch, GC (and `CallIndirect`/`CallTargetGuard` in the self-contained module; the imported-memory module takes calls through `&f` handles, see 12.x below)
   operations, `IntOverflowCheck`, encrypted literals. Such a cart stays on the interpreter and says why.
 
 ### 12.4 Frames, strings and globals
@@ -1175,7 +1175,7 @@ Hopper) and the 6 drafts in `ANS13_tools/drafts` (Ember Pinball, Glasskey Hall, 
 functions, 16 to 48 imports; every one without depth checks (minimum limit 5 to 21).
 
 **What is refused, and why** (each a named refusal that leaves the cart on the interpreter and says so):
-`CallIndirect`, `CallCrossModule`, `CallTargetGuard`, lambdas, `TryCatch`, `CatchCleanup`, `CatchEntry`, `Throw`, `GcDerefCheck`,
+`CallCrossModule`, lambdas, `TryCatch`, `CatchCleanup`, `CatchEntry`, `Throw`, `GcDerefCheck`,
 `IntOverflowCheck` (`--debug` arithmetic), an encrypted literal (`str_key`), `FieldAddr` with a frame home (`field_addr_home`; the lowering
 only makes it for lambdas), a struct parameter of array type, overlapping or mixed-class slots, a call path that needs more shadow stack than
 the host gave. No bundled cart, market cart or draft meets any of them. Not run here: Cairnlight (`spec/block-game-full`) and
@@ -1471,3 +1471,12 @@ all. Frame hashes and units do not depend on load.
   executions.
 - **Browsers:** a page served from localhost that posts its results back, with and without a policy header.
 - **Not measured:** Safari, any phone, the ANS13's browser, a quiet machine.
+
+### 12.x Calls through function handles (`&f`), imported-memory module
+
+A `CallIndirect` is compiled as a range check on the handle and a `br_table` with one arm per function of the module that has the call
+site's shape (the same parameter words, the same result shape, not a lambda body: the interpreter's `call_words_match` rule); each arm is
+an ordinary call. A handle that picks no arm traps `BadCallTarget`. `CallTargetGuard` emits nothing (the arms are the allowlist). The call
+graph used for the depth rule and the recursion refusal gets an edge to every arm, so a cart that calls through handles stays on the
+compiled back end unless the arms form a cycle. The self-contained module still refuses `CallIndirect` (and every struct by value; its
+corpus entries are in `allowlist_{none,default}.txt`). Fixture: `tests/backend_conf/imported/handles.ember`.

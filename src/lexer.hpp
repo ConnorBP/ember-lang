@@ -52,6 +52,7 @@ struct Token {
     bool     bvalue = false;
     bool     wide = false;        // decimal int literal above INT64_MAX (legal only as u64)
     bool     f32_suffix = false;  // float literal had `f`/`F` suffix -> f32
+    bool     is_char = false;     // IntLit written as a character literal 'A' (typed u8 unless the context asks otherwise)
     // Integer width suffixes are intentionally unsupported in v1; the lexer
     // rejects them rather than consuming syntax without semantic metadata.
 };

@@ -1,0 +1,8 @@
+// A wrong name inside an f-string is reported where it stands, not at line 1 column 1.
+// expect-error: 6:21: undefined name 'nn'
+// expect-error-count: 1
+fn main() -> i64 {
+    let n: i64 = 5;
+    let k = f"n is {nn}";
+    return n;
+}

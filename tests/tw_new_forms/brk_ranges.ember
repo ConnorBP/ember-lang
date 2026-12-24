@@ -1,0 +1,106 @@
+// matrix-case: bounds_once
+// matrix-case: prec_bounds
+// matrix-case: empty_ranges
+// matrix-case: narrow_counters
+// matrix-case: end_var_changed
+// matrix-case: break_continue
+// matrix-case: nested_shadow
+// matrix-case: index_trap
+// matrix-case: neg_ranges
+// matrix-case: typed_from_var
+// matrix-case: big_ends
+// matrix-case: in_ns_const
+global calls: i64 = 0;
+const LIM: i64 = 5;
+fn lo() -> i64 { calls += 1; return 2; }
+fn hi() -> i64 { calls += 100; return 6; }
+fn bounds_once() -> i64 {
+    calls = 0; let mut s: i64 = 0;
+    for (i in lo()..hi()) { s += i; }
+    for (i in lo()..=hi()) { s += i; }
+    return s * 1000 + calls;
+}
+fn prec_bounds() -> i64 {
+    let a: i64 = 1; let b: i64 = 3; let c: bool = true; let mut s: i64 = 0;
+    for (i in a + 1..b * 2) { s += i; }            // 2..6
+    for (i in a << 1..b << 2 | 1) { s += i * 10; } // 2..13
+    for (i in 0..c ? 3 : 5) { s += 1000; }         // 0..3
+    for (i in -a..-a + 3) { s += 10000; }          // -1..2
+    for (i in a & 1..=b ^ 1) { s += 100000; }      // 1..=2
+    for (i in (a)..(b)) { s += 1000000; }
+    for (i in 0..b - a == 2 ? 2 : 9) { s += 10000000; }
+    return s;
+}
+fn empty_ranges() -> i64 {
+    let mut s: i64 = 0; let n: i64 = 0;
+    for (i in 5..2) { s += 1; }
+    for (i in 3..3) { s += 10; }
+    for (i in 3..=3) { s += 100; }
+    for (i in 4..=3) { s += 1000; }
+    for (i in n..n) { s += 10000; }
+    for (i in n..=n - 1) { s += 100000; }
+    return s;
+}
+fn narrow_counters() -> i64 {
+    let mut s: i64 = 0;
+    let a: u8 = 250; let b: u8 = 255;
+    for (i in a..b) { s += i as i64; }
+    for (i in a..=254) { s += 1; }
+    let c: i8 = -128; let d: i8 = 127;
+    for (i in c..d) { s += i as i64; }
+    let e: u16 = 65530; let f: u16 = 65535;
+    for (i in e..f) { s += 7; }
+    let g: i32 = 2147483640;
+    for (i in g..2147483647) { s += 11; }
+    let h: u32 = 4294967290; let k: u32 = 4294967295;
+    for (i in h..k) { s += 13; }
+    return s;
+}
+fn end_var_changed() -> i64 {
+    let mut n: i64 = 4; let mut s: i64 = 0;
+    for (i in 0..n) { n += 10; s += 1; }
+    let mut m: i64 = 0;
+    for (i in m..=3) { m = 100; s += 10; }
+    return s * 1000 + n + m;
+}
+fn break_continue() -> i64 {
+    let mut s: i64 = 0;
+    for (i in 0..100) { if (i % 2 == 0) { continue; } if (i > 9) { break; } s += i; }
+    for (i in 0..=9) { for (j in i..=9) { if (j == 5) { continue; } if (j == 8) { break; } s += 100; } }
+    return s;
+}
+fn nested_shadow() -> i64 {
+    let i: i64 = 77; let mut s: i64 = 0;
+    for (i in 0..3) { for (i in 10..12) { s += i; } s += i * 1000; }
+    return s + i;
+}
+fn index_trap() -> i64 {
+    let mut a: i64[4] = [1, 2, 3, 4]; let mut s: i64 = 0;
+    for (i in 0..=4) { s += a[i]; }
+    return s;
+}
+fn neg_ranges() -> i64 { let mut s: i64 = 0; for (i in -5..-1) { s += i; } for (i in -3..=-3) { s += i * 100; } for (i in -1..1) { s += 1000; } return s; }
+fn typed_from_var() -> i64 {
+    let n: i32 = 5; let mut s: i32 = 0;
+    for (i in 0..n) { s += i; }
+    let m: u8 = 3; let mut t: u8 = 0;
+    for (i in 1..=m) { t += i; }
+    let q: u64 = 3; let mut w: u64 = 0;
+    for (i in 0..q) { w += i; }
+    return s as i64 * 10000 + t as i64 * 100 + w as i64;
+}
+fn big_ends() -> i64 {
+    let mut s: i64 = 0;
+    for (i in 9223372036854775800..9223372036854775807) { s += 1; }
+    let lo2: i64 = -9223372036854775807 - 1;
+    for (i in lo2..lo2 + 3) { s += 10; }
+    for (i in 1_000_000..=1_000_002) { s += 100; }
+    for (i in 0b100..0x8) { s += 1000; }
+    for (i in 'a'..='e') { s += 10000; }
+    return s;
+}
+namespace R {
+    const N: i64 = 4;
+    fn tri() -> i64 { let mut s: i64 = 0; for (i in 0..=N) { for (j in 0..i) { s += 1; } } return s; }
+}
+fn in_ns_const() -> i64 { let mut s: i64 = 0; for (i in 0..LIM) { s += R::tri(); } return s; }

@@ -17,6 +17,8 @@
 // reaches this dump() symbol directly.
 
 #include "thin_ir.hpp"
+#include <deque>
+#include <mutex>
 
 #include <string>
 
@@ -310,6 +312,22 @@ std::string dump(const ThinFunction& f) {
         out += "\n";
     }
     return out;
+}
+
+// GA-LANG-08: trap detail strings that outlive every compile (JIT code embeds the pointer).
+static std::mutex g_trap_text_mu;
+static std::deque<std::string>& trap_text_store() { static std::deque<std::string> d(1); return d; }   // id 0 = ""
+uint32_t intern_trap_text(const std::string& detail) {
+    std::lock_guard<std::mutex> g(g_trap_text_mu);
+    auto& d = trap_text_store();
+    for (size_t i = 1; i < d.size(); ++i) if (d[i] == detail) return uint32_t(i);
+    d.push_back(detail);
+    return uint32_t(d.size() - 1);
+}
+const std::string& trap_text_of(uint32_t id) {
+    std::lock_guard<std::mutex> g(g_trap_text_mu);
+    auto& d = trap_text_store();
+    return id < d.size() ? d[id] : d[0];
 }
 
 } // namespace ember

@@ -1,0 +1,60 @@
+// matrix-case: defaults_all
+// matrix-case: defaults_nested
+// matrix-case: defaults_handle
+// matrix-case: assert_pass
+// matrix-case: assert_after_effect
+// matrix-case: assert_third_turn
+// matrix-case: assert_cond_once
+// matrix-case: assert_in_ns
+// matrix-case: literals
+// matrix-case: char_arith
+// matrix-case: missing_ret
+// matrix-case: handle_ns
+// matrix-case: default_trap_index
+global eff: i64 = 0;
+struct P { x: i64 = 3; y: i64 = -4; on: bool = true; c: u8 = 'A'; f: f32 = 1.5f; d: f64 = -2.25; s: i16 = -300; u: u32 = 4_000_000_000; b: u8 = 0b1010_1010; }
+struct Q { p: P; n: i32 = 7; z: i64; }
+struct I { i: i64 = 9; }
+fn defaults_all() -> i64 {
+    let a = P {};
+    let mut r: i64 = a.x * 1000 + a.y * 100 + a.c as i64 + a.s as i64 + a.b as i64 + (a.f * 2.0f) as i64 + (a.d * 4.0) as i64;
+    if (a.on) { r += 1; }
+    if (a.u == 4000000000) { r += 2; }
+    return r;
+}
+fn defaults_nested() -> i64 {
+    let q = Q { p: P { x: 10, on: false }, z: 3 };
+    let v: P[3] = [P {}, P { y: 1 }, P { c: 'z' }];
+    let mut r: i64 = q.p.x + q.p.y + q.n as i64 + q.z + v[0].x + v[1].y + v[2].c as i64;
+    if (!q.p.on) { r += 1000; }
+    return r;
+}
+fn sum_p(p: P) -> i64 { return p.x * 10 + p.y; }
+fn mk() -> P { return P { y: 9 }; }
+fn defaults_handle() -> i64 { let f: fn(P) -> i64 = &sum_p; let g: fn() -> P = &mk; return f(P {}) * 10000 + f(g()) * 100 + f(P { x: 1 }); }
+fn assert_pass() -> i64 { let n: i64 = 3; assert(n == 3); assert(n > 0, "n positive"); assert(true); return n; }
+fn bump() -> i64 { eff += 1; return eff; }
+fn assert_after_effect() -> i64 { eff = 0; bump(); assert(eff == 2, "eff must be two"); bump(); return eff; }
+fn assert_third_turn() -> i64 { let mut s: i64 = 0; for (i in 0..10) { assert(i != 3, "third turn"); s += i; } return s; }
+fn assert_cond_once() -> i64 { eff = 0; assert(bump() == 1); assert(bump() == 2, "twice"); return eff; }
+namespace A { fn chk(n: i64) -> i64 { assert(n < 5, "small"); return n; } }
+fn assert_in_ns() -> i64 { return A::chk(4) + A::chk(5); }
+fn literals() -> i64 {
+    let a: i64 = 0b1010 + 1_000_000 + 0xFF_FF + 0b1111_0000;
+    let f: f64 = 1_000.5 + 1.0e-310 * 0.0;
+    let u: u8 = 0b1111_1111;
+    return a + f as i64 + u as i64;
+}
+fn char_arith() -> i64 {
+    let c: u8 = 'A'; let d: u8 = 'z' - 'a'; let e: i64 = 'A' as i64 + '\x41' as i64 + '\n' as i64 + '\0' as i64 + '\'' as i64 + '\\' as i64 + '"' as i64;
+    let w: u8 = c + 200;   // wraps
+    let i: i32 = 'B';
+    return e * 1000 + d as i64 + w as i64 + i as i64;
+}
+enum K : i64 { A, B }
+fn kk(k: K) -> i64 { match (k) { K::A => { return 1; }, K::B => { return 2; } } }
+fn missing_ret() -> i64 { let mut k: K = K::B; k = ~k; eff = 5; return kk(k); }
+namespace H { fn two(n: i64) -> i64 { return n * 2; } fn get() -> fn(i64) -> i64 { return &two; } }
+fn two(n: i64) -> i64 { return n * 200; }
+fn handle_ns() -> i64 { let f = H::get(); let g: fn(i64) -> i64 = &two; return f(4) + g(1); }
+fn default_trap_index() -> i64 { let a: i64[4] = [1, 2, 3, 4]; let i = I {}; return a[i.i]; }

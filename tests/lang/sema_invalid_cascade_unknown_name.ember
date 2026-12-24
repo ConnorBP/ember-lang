@@ -1,0 +1,12 @@
+// GA-DIAG-03: an unknown name is ONE error per function, however often it is used, and nothing else follows from it:
+// (no "got void", no "operator requires same-type operands", no "let type mismatch").
+// expect-error: undefined name 'speedd'
+// expect-error-count: 2
+fn main() -> i64 {
+    let a: i64 = speedd + 1;
+    let b: u8 = speedd;
+    let c: bool = speedd < 3 && speedd != 0;
+    let d = (speedd > 1) ? 4 : 5;
+    return speedd * 2 - (speedd as i64);
+}
+fn other() -> i64 { return speedd; }   // another function: reported again

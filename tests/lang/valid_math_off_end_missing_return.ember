@@ -1,6 +1,6 @@
 // expect: 42
 // matrix-case: empty_label => 20
-// matrix-case: enum_off_end => trap none
+// matrix-case: enum_off_end => trap missing return
 // matrix-case: enum_off_end_in_range => 30
 // Running off the end of a non-void function: an empty case label falls into the next arm, and an enum value outside its
 // variants (arithmetic keeps the enum type) that reaches the end of an exhaustive match traps on every backend (the

@@ -356,8 +356,27 @@ source as `checked_arith` (`ember_cli --debug`).
      recursion deeper than that traps (R3-1).
   The worst-case bound is pessimistic (typical frames are tiny), so option 2
   on a small thread (a DAW's audio thread, 512 KiB-1 MiB) cuts the depth to
-  a handful of calls; a byte-based prologue stack check (TC43, a
-  `context_t::stack_limit` field) is the planned general fix. Coroutine and
+  a handful of calls. **Byte-based stack limit (TC43, GA-SAFE-06, shipped):**
+  `context_t::stack_limit` holds an address on the stack the script runs on,
+  the lowest one a script frame may start at (the thread's stack floor, the
+  reserve the frontend's guards keep, and room for one more worst-case frame
+  plus the natives; on a stack smaller than about 1 MiB that room shrinks to
+  a third of the stack). Every `ember_call_*` entry arms it for the calling
+  thread (`safety::script_stack_floor`), coroutine and thread switches save
+  and restore it with the call depth, and the x64 and ARM64 emitters compare
+  the stack pointer with it at every depth check (`CodeGenCtx::emit_stack_limit_check`,
+  on by default with `use_context_reg`; one compare and one branch, no
+  store): below it the call traps `StackOverflow`, the same trap and message as
+  the depth count. 0 means unchecked (a coroutine or private stack, whose
+  bounds are unknown: the depth clamp above still applies there). The count
+  limit stays, so a recursion that fits the stack stops at `max_call_depth`
+  on every backend; the byte limit only decides when the stack is smaller than
+  that depth needs, and so, unlike the count, the depth it stops at depends on
+  the backend's real frame sizes. A bundle's raw code has no checks: its stub
+  (`ember_stub_main`) catches the fault at the stack's lower edge and exits
+  70 with the same message. Fixtures: `examples/stack_limit_test.cpp`
+  (`stack_limit`, with a `stack_limit_control` that must crash without the
+  check) and `tests/bundle_stack_overflow.cmake`. Coroutine and
   `thread_spawn` bodies run on a fixed 64 MiB lazily committed stack
   reservation (`ext_coroutine` / `ext_thread`), not one sized from
   `max_call_depth`; their depth is clamped to what that reservation holds at
@@ -566,6 +585,12 @@ quota restarts every tick and the RSS failsafe is its bound.
   to call something it's not allowed to call").
 
 ## 7. Runtime error / exception model (non-bounds/budget/depth cases)
+
+A function with a result that runs off the end of its body without returning
+traps with its own reason, `MissingReturn` ("missing return"), on every back
+end; the message names the function (`missing return in function 'f'`). Sema
+rejects the paths it can see; this is the case it cannot, e.g. an enum value
+built by arithmetic that is none of the variants of an exhaustive `match`.
 
 Native-triggerable runtime errors (a native binding decides mid-call
 that something is wrong - e.g. an engine API rejecting invalid game
