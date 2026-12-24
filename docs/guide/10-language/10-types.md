@@ -199,10 +199,57 @@ Elements are plain data (numbers, `bool`, enums, structs, fixed arrays, other li
 `len`, `len(c)`, `c.len()` give the length, `cap(c)` the capacity (a compile-time constant), `c[i]` reads
 and writes an element (checked against `len`), `c[..]` and `c[a..b]` give a `T[]` slice view, and
 `for (p in parts)` iterates the live elements. See [Arrays](../20-api/50-arrays.md) for the full
-builtin list. `T[..]` (growable) and `map[K]V` are planned and give an error for now.
+builtin list. `T[..]` (growable, next section) is the list that has no fixed capacity; `map[K]V` is planned and gives an error for now.
 
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.
+
+## Growable Lists `T[..]`
+
+A bounded list needs a size you pick up front. When you do not know it (a trail that gets longer the longer
+you play, a level that loads any number of walls), write `T[..]` with nothing between the dots. It starts
+empty and grows when you `push`, as far as the memory allowance of the program allows. Growth is cheap: it
+doubles, and once the list has grown to the size it needs it never asks for memory again, so a game that
+fills and empties a list every frame allocates nothing after the first few frames.
+
+```ember
+struct Vec2 { x: f32; y: f32; }
+global trail: Vec2[..];                       // starts empty, no `= [...]` needed
+
+@on_tick
+fn tick() {
+    push(trail, Vec2 { x: 3.0, y: 4.0 });     // grows when it must
+    if (len(trail) > 100) { remove(trail, 0); }
+    for (p in trail) { /* draw p */ }
+}
+```
+
+The same builtins as for a bounded list work on it (`len`, `push`, `pop`, `insert`, `remove`, `remove_swap`,
+`clear`, `l[i]`, `l[..]`, `for (x in l)`), plus `reserve(l, n)` to make room for `n` elements at once.
+There is no `cap`: a growable list has no fixed capacity to ask for.
+
+A few things work differently from a bounded list, and each has a message that tells you what to write instead:
+
+- **Where it lives.** A growable list is declared as a global, as a field of a global struct, or as a local
+  of a function. It cannot be returned from a function, and a list cannot hold another list. Its elements are
+  plain data (numbers, `bool`, enums, structs, fixed arrays, bounded lists; not strings).
+- **A function takes the list itself.** `fn add(l: Vec2[..], x: f32)` receives *your* list, not a copy:
+  `add(trail, 1.0)` pushes onto `trail`. A function cannot keep the list it was given, return it, or pass
+  it through a function handle. A struct that holds a list cannot be passed by value either; pass the list.
+- **`=` copies.** `ys = xs;` makes `ys` the same length and contents as `xs`, and later changes to one do not
+  show in the other. `xs = [a, b];` replaces the contents.
+- **A view of it** (`l[..]`) shows the list as it is right now. After a `push` that makes the list grow, the
+  view you took earlier still shows the old elements (it is safe to read, and it does not follow the list).
+  A view lives for the call or block it was taken in: you cannot return it or store it in a global.
+- **A local list** is emptied every time its `let` runs. A function that can run again before it ends
+  (it calls itself, directly or through a function handle) or that yields cannot declare one: declare the
+  list in the caller and pass it in.
+- **No runaway memory.** All lists of a program share one allowance: 16 MiB on the console, 256 MiB with
+  `ember run` (change it with `--mem-limit`). A `push` that would go over it stops the program with a
+  message that names the list. An index outside `0..len`, a `pop` of an empty list and the like stop it
+  the same way, with the list's name and the numbers.
+- **Not everywhere.** A growable list needs a host that provides the list memory: the console, `ember run`
+  and the web editor do; a `.em` file, `bundle` and `link` do not, and refuse with a message.
 
 ## Slices
 
@@ -388,6 +435,7 @@ Exact constructor and accessor names are listed in [Arrays](../20-api/50-arrays.
 | Struct | script-declared `struct Name { ... }` | value | none (tight-packed; passable by value — ≤8B in a register, >8B via hidden pointer) |
 | Fixed array | `T[N]` | value | none (contiguous inline storage) |
 | Bounded list | `T[..N]` | value (`len` + `N` inline slots) | none (inline, never grows past `N`) |
+| Growable list | `T[..]` | a fixed place (`ptr` + `len`) in the globals block | module-owned, freed with the module, 16 MiB on the console |
 | Slice | `T[]` | value (pointer + length) | one level, the only indirection in Ember |
 | String literal | `"..."`, `f"...{}..."` | converts to slice or handle by context | n/a |
 | String handle | `string` | opaque handle | host-owned |

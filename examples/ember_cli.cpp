@@ -54,6 +54,7 @@
 #include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
+#include "../src/typed_containers.hpp"
 #include "../src/list_store.hpp"   // growable lists T[..]: the module-owned store and its natives
 #include "../src/globals.hpp"      // v1.0 eval_global_initializers (seed const globals at load)
 #include "../src/context.hpp"     // context_t, TrapStub, TrapReason (v0.4 safe execution)
@@ -1383,6 +1384,14 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 
     // ---- v0.5 --emit-em: pre-compile the parsed module to a .em bundle ----
     if (!opts.emit_em_path.empty()) {
+        // A growable list lives in memory its module's host owns (a ListStore); a .em file holds no such memory, and a
+        // loader offers no list natives. Refuse here, with the way round, instead of writing a file nobody can load.
+        for (const StructDecl& sd : pr.program.structs)
+            if (sd.synthesized && ember::tc::is_growable_name(sd.name)) {
+                std::fprintf(stderr, "ember: a growable list `%s` cannot be written to a .em file: a .em module has no memory "
+                                     "for lists. Use a bounded list `T[..N]`, or run the script from source.\n", sd.name.c_str());
+                do_cleanup(); return {2};
+            }
         EmModule mod;
         mod.checked_arith = opts.debug;   // header flag EM_FLAG_CHECKED_ARITH
         mod.functions.reserve(fns.size());

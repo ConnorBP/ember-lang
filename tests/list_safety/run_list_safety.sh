@@ -42,4 +42,12 @@ if [ -x "$build/backend_conf_runner_lf" ]; then
 else
   echo "no backend_conf_runner_lf: the controls were not run"; [ -n "$LIST_SAFETY_NEED_CONTROLS" ] && fail=1
 fi
+
+# a list program is never written to a .em file (a .em module owns no list memory, a loader offers no list natives)
+em_tmp="$(mktemp -d)"
+if "$build/ember_cli" emit-em "$here/h_grow_view.ember" "$em_tmp/x.em" >/dev/null 2>&1; then
+    echo "FAIL: emit-em wrote a .em file for a program with a growable list"; fail=1
+fi
+[ -e "$em_tmp/x.em" ] && { echo "FAIL: a .em file was left behind"; fail=1; }
+[ $fail -eq 0 ] && echo "ok: emit-em refuses a growable list"
 exit $fail

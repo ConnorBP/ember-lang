@@ -869,3 +869,20 @@ contract; they do not remove the one-context-per-thread rule.
   `coroutine_next` / `coroutine_done` return 0 without touching the store,
   so a worker thread cannot unmap a running coroutine stack or block on the
   owner's mutex.
+
+## 8b. Growable lists `T[..]` (2026-12)
+
+Design and rules: TYPE_SYSTEM.md §17. What a script can and cannot do with a list, as safety properties:
+
+- A list operation names a **place** of the module's globals block; the store refuses (trap, nothing changes) a place that is not
+  one of the module's list places, a pair that is not the one it last published, an index outside `0..len` (the check after the
+  native is the same one a bounded list has), and any growth past the quota.
+- Memory a list gave up (growth) is **kept** until the module is freed: a view is valid for as long as the module is, and no
+  script can free memory. `clear` keeps the memory too.
+- A view of a list can go down into calls and locals; it cannot be returned, stored in a global or a field (the same rule as a
+  view of a stack local).
+- All back ends behave the same, including units (a refusal raises a pending trap that the very next check of the program turns
+  into the trap; budget used is the same on interpreter, JIT and WebAssembly).
+- Tests: `tests/list_safety` runs hostile programs under guard pages (every block ends at an unreadable page, a freed block is never
+  reused) on the interpreter and the JIT, and four fault controls (an old block freed, a half block, a length published one
+  too large, an insert that moves one element too many) must each kill a program on both back ends.

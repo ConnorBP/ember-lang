@@ -20,6 +20,9 @@
 #include "codegen.hpp"
 #include "context.hpp"
 #include "globals.hpp"
+#include "list_store.hpp"
+#include "typed_containers.hpp"
+#include "store_context.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 #include "parser.hpp"
@@ -62,6 +65,10 @@ struct Module {
     GlobalsBlock gb;
     std::vector<uint8_t> gb_store;
     std::vector<uint8_t> initial_image;   // the store right after eval_global_initializers (for ec_reset)
+    // Growable lists `T[..]`: the memory of every list global, freed with the module. 16 MiB for all of them (the console's
+    // own limit, GA-LANG-14 4.9); null when the cart declares no list. Declared after gb_store so it goes first.
+    std::shared_ptr<StoreQuota> list_quota;
+    std::unique_ptr<ListStore> lists;
     StructLayoutTable layouts;
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
@@ -266,6 +273,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
     if (sprep.active) register_shader_natives(m->natives);
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
     // own: without this the native wins, and the cart either stops compiling or never has its function called.
@@ -360,6 +368,14 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         eval_global_initializers(m->prog, gic);
     }
     m->initial_image = m->gb_store;
+    {
+        auto places = list_places(m->prog, m->gb.offsets, m->layouts);
+        if (!places.empty()) {
+            m->list_quota = std::make_shared<StoreQuota>();
+            m->list_quota->set_mem_limit(uint64_t(16) << 20);   // the console: 16 MiB of list memory in all
+            m->lists = std::make_unique<ListStore>(m->gb_store.data(), m->gb_store.size(), std::move(places), m->list_quota);
+        }
+    }
 
     m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
@@ -599,6 +615,15 @@ MigrateStats migrate(const Module& old_m, Module& new_m, std::string& diag) {
         const auto ot_it = old_m.gb.types.find(key);
         const auto ns_it = new_m.gb.sizes.find(key);
         const auto os_it = old_m.gb.sizes.find(key);
+        // A growable list global of the same type keeps its elements: the new module takes over the old blocks (GA-LANG-14 4.8).
+        // A global struct that holds a list is not plain data, so it starts over like any other changed global.
+        if (nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() && nt_it->second && ot_it->second &&
+            tc::is_growable(nt_it->second) && nt_it->second->to_string() == ot_it->second->to_string() &&
+            new_m.lists && old_m.lists &&
+            new_m.lists->adopt(const_cast<ListStore&>(*old_m.lists), oo->second, no->second)) {
+            ++st.kept;
+            continue;
+        }
         bool ok = nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() &&
                   ns_it != new_m.gb.sizes.end() && os_it != old_m.gb.sizes.end();
         if (ok) {

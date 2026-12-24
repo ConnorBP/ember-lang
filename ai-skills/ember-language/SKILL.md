@@ -33,7 +33,8 @@ Ember has its own type names. C++ types are a compile error.
 | `string` | — | Owned string via the string extension (opaque host handle) |
 | `slice[T]` | — | Bounded view {ptr, len} — the no-raw-pointer rule |
 | `T[N]` | `T a[N]` | Fixed array (value type); `[v; N]` repeat literal fills it; `for (x in arr)` iterates it |
-| `T[..N]` | — | Bounded list: fixed capacity `N`, variable `len`, inline, no allocation. Builtins `push pop insert remove remove_swap clear len cap` (`c.push(v)` or `push(c, v)`); `c[i]` checked against `len`; `c[..]` is a `T[]` view; global with no initializer starts empty. `T[..]` and `map[K]V` are planned (error) |
+| `T[..N]` | — | Bounded list: fixed capacity `N`, variable `len`, inline, no allocation. Builtins `push pop insert remove remove_swap clear len cap` (`c.push(v)` or `push(c, v)`); `c[i]` checked against `len`; `c[..]` is a `T[]` view; global with no initializer starts empty. |
+| `T[..]` | — | Growable list (global, struct field of a global, or local): starts empty, grows by doubling, memory kept for the module's life (16 MiB console). Same builtins as `T[..N]` plus `reserve(l, n)`, no `cap`. `l: T[..]` parameter = the caller's list (pass it by name; cannot be stored/returned); `ys = xs` copies; no returning lists, no lists in lists; a local list is refused in a function that can re-enter or yield. `map[K]V` is planned (error) |
 
 **Common mistakes:**
 - ❌ `int x = 5;` → ✅ `let x : i32 = 5;`

@@ -48,6 +48,16 @@ result. Pass a list to a function as a view: `f(c[..])`. Each element access cos
 checks (`len <= N`, then `i < len`); a fixed array costs one. See
 [Types](../10-language/10-types.md#bounded-lists-tn) for the type itself.
 
+
+## Growable Lists `T[..]` (language-level, no handle)
+
+`global xs: T[..];` is the list without a fixed capacity. It has the bounded-list builtins (`push pop insert
+remove remove_swap clear len`, `xs[i]`, `xs[..]`, `for (x in xs)`) and `reserve(xs, n)`, which makes room for
+`n` elements at once (no `cap`). A function that takes `l: T[..]` works on the caller's list. `ys = xs;`
+copies. Memory is shared by all lists of the program (16 MiB console, 256 MiB elsewhere) and every refusal
+(full, empty, out of range) stops the program with a message naming the list. See
+[Types](../10-language/10-types.md#growable-lists-t).
+
 ## Why a Separate Handle Type
 
 A fixed array `T[N]` is a value type: its size is baked in at compile time, and it lives inline wherever it is declared (a local, a struct field). A slice `T[]` is a two-word view (pointer plus length) over some existing memory, it cannot grow, and it cannot exist without something backing it.
