@@ -5873,7 +5873,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             if (const Var* v = lookup_local_var(tid->name)) {
-                if (v->is_const)
+                if (v->decl_let && v->decl_let->range_var && !a->tc_init_store)
+                    sema_err("cannot assign to '" + tid->name + "': it is the loop variable of a "
+                        "`for (" + tid->name + " in a..b)` and the loop sets it; copy it first "
+                        "(`let mut j = " + tid->name + ";`) or use a C-style `for (let mut " + tid->name +
+                        " = ...; ...; ...)` loop", a->loc.line, a->loc.col);
+                else if (v->is_const)
                     sema_err("cannot assign to const variable '" + tid->name + "'",
                         a->loc.line, a->loc.col);
             } else {
@@ -6556,8 +6561,19 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // void / undefined initializer is reported once, at the user's argument.
         const bool tc_tmp = ls->name.rfind("__tc$", 0) == 0;
         const size_t tc_errs_before = errs.size();
+        const Type* adopt_ty = nullptr;   // GA-LANG-16: `for (i in 0..n)`: the literal end takes n's type
+        if (!ls->adopt_from.empty() && ls->is_auto && dynamic_cast<IntLit*>(ls->init.get()))
+            adopt_ty = lookup_var(ls->adopt_from);
         const Type* init_ty = expected_ty ? check_value(ls->init, expected_ty, true)
-                                          : check_expr(*ls->init, nullptr, true);
+                                          : check_expr(*ls->init, adopt_ty, true);
+        if (ls->range_bound && init_ty && !(is_num_int(init_ty) && !init_ty->is_bool()))
+            sema_err("the end of a for range must be an integer (got " + init_ty->to_string() +
+                     "); use `for (let mut x = ...; x < end; x += 1)` for other types",
+                     ls->init->loc.line, ls->init->loc.col);
+        if (ls->range_var && init_ty && !(is_num_int(init_ty) && !init_ty->is_bool()))
+            sema_err("the start of a for range must be an integer (got " + init_ty->to_string() +
+                     "); use `for (let mut x = ...; x < end; x += 1)` for other types",
+                     ls->init->loc.line, ls->init->loc.col);
         if (ls->is_auto) tc_swap(ls->init);   // GA-LANG-14: a handled len / cap builtin call
         aggregate_cast_init = saved_aggregate_cast_init;
         if (tc_tmp && ls->is_auto && contains_void(init_ty)) {
@@ -6700,6 +6716,23 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         ++loop_depth;
         push_scope();
         if (fs->init) check_stmt(*fs->init, ret_ty, returns);
+        if (fs->init && fs->init->range_var == 2) {   // `a..=MAX` would wrap and never end
+            const Var* rv = lookup_local_var(fs->init->name);
+            auto* rc = dynamic_cast<BinExpr*>(fs->cond.get());
+            auto* rl = rc ? dynamic_cast<IntLit*>(rc->rhs.get()) : nullptr;
+            if (rv && rv->ty && rl) {
+                int64_t mx = INT64_MAX;
+                switch (rv->ty->prim) {
+                case Prim::I8: mx = 127; break; case Prim::I16: mx = 32767; break; case Prim::I32: mx = INT32_MAX; break;
+                case Prim::U8: mx = 255; break; case Prim::U16: mx = 65535; break; case Prim::U32: mx = int64_t(UINT32_MAX); break;
+                default: break;
+                }
+                if (rl->v >= mx && rv->ty->prim != Prim::U64)
+                    sema_err("`" + fs->init->name + " in ..=" + std::to_string(rl->v) + "` never ends: " + rv->ty->to_string() +
+                             " cannot go past " + std::to_string(mx) + ", so the counter wraps around; write `..` with a bigger type, "
+                             "or end the range one lower", rl->loc.line, rl->loc.col);
+            }
+        }
         if (fs->cond) { const Type* ct = check_expr(*fs->cond); if(!ct->is_bool()) sema_err("for cond must be bool", fs->loc.line, fs->loc.col); }
         if (fs->step) check_expr(*fs->step);
         bool r=false; check_block(fs->body, ret_ty, r);

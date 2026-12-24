@@ -76,6 +76,18 @@ for (;;) {
 }
 ```
 
+### Counting loops: `for (i in a..b)`
+
+To count over integers, write the two ends instead of the three clauses. `a..b` runs `i` from `a` up to but not including `b`; `a..=b` includes `b`:
+
+```ember
+for (i in 0..10) { total += i; }       // i = 0, 1, ... 9
+for (i in 1..=4) { total += i * 10; }  // i = 1, 2, 3, 4
+for (i in 0..count) { values[i] = 0; } // count is read once, before the loop starts
+```
+
+It is the same loop as `for (let mut i = a; i < b; i += 1)` and costs the same per turn; `break` and `continue` work as usual. An empty range (`5..2`, `3..3`) runs no turns. `b` is read once, so changing a variable inside the loop does not move the end. The loop variable is read-only (assigning to `i` is an error with the fix in the message). When one end is a plain number and the other is a typed variable, the number takes that type (`0..n` with an `i32` `n` gives an `i32` `i`); with two plain numbers `i` is `i64`. The ends must be integers: for floats use the C-style loop. `a..=b` never ends if `b` is the largest value of its type (a `u8` counter cannot pass 255): the compiler refuses a literal `255` there; with a variable end, use `a..b` with a wider type instead.
+
 ## switch
 
 ```ember

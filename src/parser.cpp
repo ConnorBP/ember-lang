@@ -1455,6 +1455,60 @@ struct P {
             alts.push_back(std::move(a));
         }
     }
+    // GA-LANG-16: `for (i in lo..hi) body` / `lo..=hi`, desugared here to a plain for loop
+    //   { let __tc$fNh = hi; for (let mut i = lo; i < __tc$fNh; i += 1) body }
+    // (the upper bound is evaluated once; a literal bound is used in place, so the loop costs exactly
+    // what the C-style loop costs). Sema marks `i` read-only (LetStmt::range_var) and types an untyped
+    // literal end from the other end.
+    StmtPtr finish_for_range(const Token& for_tok, std::string var, ExprPtr lo) {
+        const Token dd = peek();
+        adv();   // '..'
+        bool incl = false;
+        if (at(Tk::Assign) && peek().line == dd.line && peek().col == dd.col + 2) { adv(); incl = true; }
+        ExprPtr hi = parse_expr();
+        if (at(Tk::DotDot))
+            throw ParseError("a for range has two ends: write `for (i in lo..hi)`", peek().line, peek().col);
+        expect(Tk::RParen, "')'");
+        Block body = parse_block();
+        const Loc fl = loc(for_tok);
+        const int n = for_range_counter++;
+        const std::string hname = std::string("__tc$f") + std::to_string(n) + "h";
+        const bool lit_hi = dynamic_cast<IntLit*>(hi.get()) != nullptr;
+        const bool lit_lo = dynamic_cast<IntLit*>(lo.get()) != nullptr;
+        std::unique_ptr<LetStmt> hoist;
+        ExprPtr bound;
+        if (lit_hi) {
+            bound = std::move(hi);
+        } else {
+            hoist = std::make_unique<LetStmt>();
+            hoist->loc = hi->loc; hoist->name = hname; hoist->init = std::move(hi);
+            hoist->is_auto = true; hoist->is_const = true; hoist->range_bound = true;
+            bound = std::make_unique<Ident>(); bound->loc = hoist->loc;
+            static_cast<Ident*>(bound.get())->name = hname;
+        }
+        auto init = std::make_unique<LetStmt>();
+        init->loc = lo->loc; init->name = var; init->init = std::move(lo);
+        init->is_auto = true; init->is_const = false; init->range_var = incl ? 2 : 1;
+        if (lit_lo && hoist) init->adopt_from = hname;
+        auto idv = [&]() { auto e = std::make_unique<Ident>(); e->loc = init->loc; e->name = var; return e; };
+        auto cond = std::make_unique<BinExpr>();
+        cond->loc = init->loc; cond->op = incl ? BinExpr::Op::Le : BinExpr::Op::Lt;
+        cond->lhs = idv(); cond->rhs = std::move(bound);
+        auto one = std::make_unique<IntLit>(); one->loc = init->loc; one->v = 1;
+        auto step = std::make_unique<AssignExpr>();
+        step->loc = init->loc; step->target = idv(); step->value = std::move(one);
+        step->compound = BinExpr::Op::Add; step->tc_init_store = true;
+        auto fs = std::make_unique<ForStmt>();
+        fs->loc = fl; fs->init = std::move(init); fs->cond = std::move(cond); fs->step = std::move(step);
+        fs->body = std::move(body);
+        if (!hoist) return fs;
+        auto bs = std::make_unique<BlockStmt>();
+        bs->loc = fl;
+        bs->block.stmts.push_back(std::move(hoist));
+        bs->block.stmts.push_back(std::move(fs));
+        return bs;
+    }
+    int for_range_counter = 0;
     StmtPtr parse_stmt() {
         DepthGuard dg(expr_depth, MAX_EXPR_DEPTH, peek());
         const Token& t = peek();
@@ -1521,6 +1575,7 @@ struct P {
                 adv();  // IDENT
                 adv();  // 'in'
                 s->iter = parse_expr();
+                if (at(Tk::DotDot)) return finish_for_range(t, std::move(s->var), std::move(s->iter));
                 expect(Tk::RParen, "')'");
                 s->body = parse_block();
                 return s;

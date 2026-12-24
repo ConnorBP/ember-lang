@@ -429,7 +429,12 @@ struct ExprStmt : Stmt { ExprPtr expr; };
 struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false;
     // declared with the `const` keyword (is_const is also true for a non-mut `let`). Only a
     // `const` binding is deeply immutable (GA-SAFE-01a); a non-mut `let` aggregate stays writable.
-    bool const_kw = false; };
+    bool const_kw = false;
+    // GA-LANG-16 `for (i in a..b)` / `a..=b`, desugared by the parser to a plain `for`:
+    //  range_var   1 = the loop variable of a..b, 2 = of a..=b (assigning to it is an error);
+    //  range_bound this is the hoisted upper bound (an integer is required);
+    //  adopt_from  an untyped integer literal initializer takes the type of this variable.
+    uint8_t range_var = 0; bool range_bound = false; std::string adopt_from; };
 struct DeleteStmt : Stmt { ExprPtr expr; };
 struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
     // An `else if` chain is stored as nested IfStmts (each else_b holds the

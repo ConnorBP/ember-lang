@@ -1155,6 +1155,21 @@ missing key).
 ember has two enum forms. Both are C-style named-constant declarations; they
 differ in whether the enum name is a real type.
 
+### 13.3 `for (i in a..b)` / `a..=b` (GA-LANG-16)
+
+`for (i in lo..hi) body` is desugared by the parser, before sema, to
+`{ let __tc$fNh = hi; for (let mut i = lo; i < __tc$fNh; i += 1) body }`
+(`..=` uses `<=`). A literal `hi` is used in place (no hoisted let). The loop is a plain
+`ForStmt`, so every back end emits exactly the code of the C-style loop (the hoist is
+outside the loop). Sema rules: both ends must be integers (a typed enum counts); an
+untyped integer literal on one end takes the other end's type (`LetStmt::adopt_from`);
+two literals give i64; `i` is flagged (`LetStmt::range_var`) and any assignment, compound
+assignment, `++` or `--` on it is an error that names the C-style loop as the way out; an
+inclusive range whose literal end is the largest value of the counter type is an error
+(`k in ..=255` on a `u8` would wrap). A non-literal inclusive end equal to the type's
+maximum wraps and never ends (the step budget stops it). `for (x in slice)` is unchanged.
+
+
 ### 15.1 Untyped enums (shipped v1.0)
 
 `enum E { A, B, C }` declares named constants. Variants are **i32 values**,
