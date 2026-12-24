@@ -174,7 +174,8 @@ fn kd_pops() {
         else if (k == 5) { kd_pop_text("EARLY", x, y, FOG); }
         else if (k == 6) { kd_pop_text("OOPS", x, y, STEEL); }
         else if (k == 7) { kd_pop_text("HELD", x, y, GLOW); }
-        else { kd_pop_text("DROP", x, y, FLAME); }
+        else if (k == 8) { kd_pop_text("DROP", x, y, FLAME); }
+        else { kd_pop_text("LATE", x, y, FOG); }
     }
 }
 
@@ -328,7 +329,14 @@ fn kd_hint() {
     else if (s == 0 && g_k_hint_glass >= 0 && rt >= g_k_hint_glass * g_k_tps + g_off - lead && rt <= g_k_hint_glass * g_k_tps + g_off + 40) { which = 2; }
     else if (s == 1 && g_k_hint_hold >= 0 && rt >= g_k_hint_hold * g_k_tps + g_off - lead && rt <= g_k_hint_hold * g_k_tps + g_off + 40) { which = 3; }
     else if (s == 2 && g_k_hint_chord >= 0 && rt >= g_k_hint_chord * g_k_tps + g_off - lead && rt <= g_k_hint_chord * g_k_tps + g_off + 40) { which = 4; }
-    if (which == 0) { return; }
+    if (which == 0) {
+        if (g_k_nudge_t != 0) {
+            ui_panel(30, 16, 100, 19, FROST);
+            ui_text_c(g_k_nudge_t > 0 ? "LATE THREE TIMES" : "EARLY THREE TIMES", 19, GLOW);
+            ui_text_c("TRY OPTIONS: OFFSET", 27, FROST);
+        }
+        return;
+    }
     ui_panel(36, 16, 88, 19, which == 2 ? FROST : AMBER);
     if (which == 1) {
         ui_text_c("INK KEY ON THE LINE:", 19, GLOW);

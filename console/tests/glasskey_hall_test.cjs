@@ -404,6 +404,32 @@ function leadModel(m) {
     check(/TOO MANY MISSES IN A ROW/.test(pd) && /WRONG PRESSES /.test(pd) && /EACH COSTS 2/.test(pd) && !/TRY AGAIN/.test(pd), 'G1: the fail card gives the reason and names wrong presses (source)');
   }
 
+  // 2: a press after the key is LATE, before it EARLY; three of one kind in a row point at OFFSET (once)
+  {
+    const m = models[0];
+    const firstInk = m.tl.keys.filter((k) => k.kind === 'ink').slice(0, 6);
+    for (const [dt, pk, name] of [[9, 9, 'LATE'], [-9, 5, 'EARLY']]) {
+      const g = freshAt(0);
+      const press = new Map();
+      firstInk.forEach((k) => press.set(k.s * m.tps + dt, LANE_MASK[k.lane]));
+      let seen = 0, nudged = 0, starts = 0;
+      const lastRt = firstInk[5].s * m.tps + 40;
+      let guard = 0;
+      while (g.st.ph === 2 && g.st.rt < lastRt && guard++ < 5000) {
+        g.tick(press.get(g.st.rt + 1) || 0);
+        const k = [g.st.pk0, g.st.pk1, g.st.pk2, g.st.pk3];
+        if (k.some((x) => x === pk)) seen++;
+        if (k.some((x) => x === (pk === 9 ? 5 : 9))) check(false, 'G2: a ' + name + ' press popped the other label');
+        if (Math.abs(g.st.nudge) === 239) { starts++; nudged = Math.sign(g.st.nudge); }
+      }
+      check(seen > 0 && g.st.bright + g.st.good === 0, 'G2: presses ' + Math.abs(dt) + ' ticks ' + name.toLowerCase() + ' give no hit and pop ' + name);
+      check(nudged === (dt > 0 ? 1 : -1), 'G2: three ' + name + ' presses in a row show the OFFSET line (' + nudged + ')');
+      check(starts === 1, 'G2: the OFFSET line starts once for six ' + name + ' presses (' + starts + ')');
+    }
+    const pd = srcOf('play_draw.ember');
+    check(/"LATE"/.test(pd) && /k == 8\) \{ kd_pop_text\("DROP"/.test(pd), 'G2: LATE and DROP have their own labels (source)');
+  }
+
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');
   {
