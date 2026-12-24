@@ -23,6 +23,7 @@ global g_w_ry: i64 = 56;
 global g_w_spd: i64 = 1;
 global g_w_msg: i64 = 0;
 global g_w_msgt: i64 = 0;
+global g_w_end_t: i64 = 0; // the night is won and nothing is left: ticks before the dawn card
 global g_w_wn: i64 = 0;          // slots in the wheel
 global g_w_spark_cd: i64 = 0;
 global g_w_spark_x: i64 = -1;

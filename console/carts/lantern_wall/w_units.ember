@@ -68,6 +68,16 @@ fn w_kill(e: i64[], i: i64) {
     w_fx_add(2, x, y, 0, 0, 14);
     w_fx_add(4, x, y - 6, EN_GOLD[k], 0, 28);
     sfx_kill(k);
+    if (k == E_SIEGE) {
+        // the great ram comes apart: five bursts round it, a shake and a line (the dawn card waits, see w_check_end)
+        w_fx_add(2, x - 8, y - 4, 0, 0, 14);
+        w_fx_add(2, x + 8, y + 3, 0, 0, 13);
+        w_fx_add(2, x, y - 8, 0, 0, 12);
+        w_fx_add(2, x - 4, y + 6, 0, 0, 11);
+        w_fx_add(2, x + 5, y - 5, 0, 0, 10);
+        g_w_leak_t = 30;
+        w_say(MSG_CRUMBLE);
+    }
 }
 
 // damage through armour unless it pierces; a blocked hit makes a visible tink
