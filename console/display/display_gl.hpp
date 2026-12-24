@@ -86,6 +86,14 @@ class DisplayGl : public Sink {
   // only exists on the GPU (draw_gpu, a cart with a shader: set_force_bloom) always takes the passes. The two ways make the same picture to within the limits
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }
+  // The halo of a shader picture on the processor (only with the processor's halo on, EMBER_HALO=cpu; an ES 3 context): after the joined pass, the index and
+  // light textures are read into pixel buffers (no waiting), the buffer of the frame before is mapped, and HaloCpu works the halo out from that picture, with
+  // the pixels the game drew itself taken from this frame. So the halo of what the shader draws trails by one frame (a still scene: at most 2 of 255 off;
+  // a moving shader light: more, in few values). Without the joined pass (several calls, a picture under the call, Calm) the passes draw as before.
+  // map(target, offset, length, access) and unmap(target) are glMapBufferRange and glUnmapBuffer of the context; null (the default) leaves it off.
+  // The pixels a sprite waits on (ec_away_hu, null when unused): the shader may still show through them, so the processor's halo takes them from the frame before.
+  void set_shader_away(const uint8_t* hu) { away_hu_ = hu; }
+  void set_async_halo(void* (*map)(unsigned, long, long, unsigned), unsigned char (*unmap)(unsigned)) { map_range_ = map; unmap_buffer_ = unmap; }
   bool halo_cpu() const { return halo_cpu_; }
   // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
   // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
@@ -142,6 +150,7 @@ class DisplayGl : public Sink {
   void blit(unsigned tex, const float xf[4]);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
+  bool draw_shader_cpu_halo(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
   void draw_border(int W, int H, int x, int y, int w, int h);
   void free_all();
@@ -161,6 +170,13 @@ class DisplayGl : public Sink {
   std::unique_ptr<HaloCpu> hc_;   // made at the first picture of the processor's halo (about 200 KB)
   unsigned cpu_cells_[2] = {}, cpu_halo_[2] = {};   // the uploads, one pair for each of two frames
   int cpu_at_ = 0;
+  void* (*map_range_)(unsigned, long, long, unsigned) = nullptr;
+  unsigned char (*unmap_buffer_)(unsigned) = nullptr;
+  unsigned rb_pbo_[2] = {}, rb_fbo_[2] = {}, rb_tex_[2] = {};   // the read-back of the shader's picture: two buffers take turns
+  const uint8_t* away_hu_ = nullptr;
+  int rb_at_ = 0;
+  bool rb_have_ = false;                          // the buffer of the frame before holds a picture of this shader
+  std::vector<uint8_t> rb_idx_, rb_lvl_, mix_idx_, mix_lvl_;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
   int comp_s_ = 0;

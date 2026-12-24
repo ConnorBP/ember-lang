@@ -673,6 +673,9 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
   DisplayGl dg;
   if (!dg.init(table, err)) { ok(false, "fused: the display starts (" + err + ")"); return; }
   if (void* f = egl.get_proc("glDrawBuffers")) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));
+  void* map_fn = egl.get_proc("glMapBufferRange");
+  void* unmap_fn = egl.get_proc("glUnmapBuffer");
+  if (map_fn && unmap_fn) dg.set_async_halo(reinterpret_cast<void* (*)(unsigned, long, long, unsigned)>(map_fn), reinterpret_cast<unsigned char (*)(unsigned)>(unmap_fn));
   dg.set_p0_hook([&sg](unsigned lut, double level) { return sg.draw_fused(lut, level); });
   dg.set_force_bloom(true);
   WinRt win;
@@ -684,7 +687,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""},
       // one call over a rectangle only (the fused pass takes these, too: outside the rectangle the picture holds plain colours)
       {sd + "plasma.ember", "shade(plasma);", "shade(20, 30, 100, 80, plasma);", "", ""}, {sd + "plasma.ember", "shade(plasma);", "shade(0, 0, 100, 60, plasma);", "", ""}};
-  int fused_cases = 0, compared = 0;
+  int fused_cases = 0, compared = 0, async_cases = 0;
   for (const Case& cs : cases) {
     std::string src;
     if (!read_file(cs.file, src)) { ok(false, "fused: read " + cs.file); continue; }
@@ -714,6 +717,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       dg.set_override(sg.idx_tex(), sg.lvl_tex());
       DrawState st;
       st.level = level; st.plane = true; st.s = 3; st.fx = true;
+      dg.set_shader_away(ec_away_hu());
       dg.draw(st, ec_framebuffer(), ec_light_plane());
       dg.clear_border();
       dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
@@ -736,6 +740,23 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       ok(eq_ob, "fused: " + tag + ": the fused pass draws the window of the separate passes, byte for byte");
       if (fb > 0) { ++fused_cases; ok(fo == 0 && fa == 0, "fused: " + tag + ": the other ways did not fuse"); }
       ++compared;
+      if (variant == 1 && fb > 0 && map_fn && unmap_fn) {   // the halo of the shader picture on the processor, from the frame before: a still scene is close to the passes
+        dg.set_halo_cpu(true);
+        std::vector<uint8_t> W0, W1;
+        const bool made = window(2, level, false, W0, nullptr) && window(2, level, false, W1, nullptr);   // two frames of the same state
+        dg.set_halo_cpu(false);
+        if (!made) ok(false, "async halo: " + tag + ": a window was not made");
+        else {
+          std::vector<uint8_t> P;
+          dg.set_halo_cpu(false);
+          window(2, level, false, P, nullptr);
+          int worst = 0, nd = 0;
+          for (size_t i = 0; i < P.size() && i < W1.size(); ++i) { const int d = std::abs(int(P[i]) - int(W1[i])); worst = std::max(worst, d); nd += d != 0; }
+          std::printf("ASYNC_HALO %s level=%d: second frame vs the passes: %d values differ, at most %d of 255\n", tag.c_str(), level, nd, worst);
+          ok(worst <= 3, "async halo: " + tag + ": a still scene's halo on the processor is within 3 of 255 of the passes' (" + std::to_string(worst) + ")");
+          ++async_cases;
+        }
+      }
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
         std::vector<uint8_t> D;
         if (window(2, level, true, D, nullptr)) ok(D != O, "fused control: " + tag + ": a palette taken over in the frame is seen by the comparison");
@@ -744,6 +765,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
     ec_shade_host(0);
   }
   g_fuse_mode = 0;
+  ok(async_cases > 0 || !map_fn || !unmap_fn, "async halo: at least one cart was compared (" + std::to_string(async_cases) + ")");
   ok(compared > 0 && fused_cases > 0, "fused: at least one cart drew through the fused pass (" + std::to_string(fused_cases) + " of " + std::to_string(compared) + " cart-variants)");
   win.destroy();
   dg.destroy();

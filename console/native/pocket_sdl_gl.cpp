@@ -85,6 +85,10 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
     else if (!std::getenv("EMBER_NO_FUSE")) {   // the fused pass: draws the shader, merges the picture and does the display's first pass in one (plan_GPU_SHADERS 7.3 D)
       if (void* f = get_proc("glDrawBuffers", nullptr)) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));
       dg.set_p0_hook([this](unsigned lut, double level) { return sg.draw_fused(lut, level); });
+      // the halo of a shader picture on the processor, from the frame before: used only while the processor's halo is on (EMBER_HALO=cpu; display_gl.hpp)
+      void* mp = get_proc("glMapBufferRange", nullptr);
+      void* up = get_proc("glUnmapBuffer", nullptr);
+      if (mp && up) dg.set_async_halo(reinterpret_cast<void* (*)(unsigned, long, long, unsigned)>(mp), reinterpret_cast<unsigned char (*)(unsigned)>(up));
     }
   } else {
     sg_note = "the context is OpenGL ES 2.0";

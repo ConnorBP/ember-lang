@@ -202,6 +202,8 @@ void DisplayGl::free_all() {
     t = Target();
   };
   for (Target* t : {&A_, &B_, &C_, &D_, &halo_, &cells_, &comp_t_}) del_target(*t);
+  if (rb_pbo_[0]) { g_.DeleteBuffers(2, rb_pbo_); g_.DeleteFramebuffers(2, rb_fbo_); for (int i = 0; i < 2; ++i) rb_pbo_[i] = rb_fbo_[i] = rb_tex_[i] = 0; }
+  rb_have_ = false;
   for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
@@ -293,9 +295,11 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P1..P6) is not known without reading the picture back, and the
     // look must not change: the halo is drawn. EMBER_SHADER_NOHALO=1 leaves it out, to measure what it costs (that changes the look).
     static const bool no_halo = std::getenv("EMBER_SHADER_NOHALO") != nullptr;
+    if (!no_halo && halo_cpu_ && map_range_ && unmap_buffer_ && ready_ && fb && st_in.s >= 1 && draw_shader_cpu_halo(st_in, fb, plane)) return;
     draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo && lut_glow_);
     return;
   }
+  rb_have_ = false;   // a frame without the shader's picture: the next one has no picture before it
   if (!ready_ || !fb || st_in.s < 1) return;
   DrawState st = st_in;
   st.plane = st.plane && plane != nullptr;
@@ -357,6 +361,100 @@ void DisplayGl::draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* 
   }
   last_ = pl;
   drawn_ = true;
+}
+
+// The halo of a shader picture on the processor, from the picture of the frame before (see set_async_halo). true: the frame is drawn. false: nothing was
+// done that the passes do not repeat (the caller draws it with them): no halo needed, or the joined pass did not take the frame.
+bool DisplayGl::draw_shader_cpu_halo(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
+  if (!p0_hook_ || !lut_glow_ || !ov_lvl_) return false;
+  DrawState st = st_in;
+  st.plane = true;
+  st.level = std::max(0, std::min(100, st.level));
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok);
+  if (!pl.bloom) return false;
+  const unsigned fused = p0_hook_(t_lut_, pl.u_level);   // the cells, the colour index and the light, in one pass
+  if (!fused) return false;                                // (the passes then draw P0 from the textures; nothing was consumed twice)
+  constexpr unsigned kPackBuffer = 0x88EB, kStreamRead = 0x88E1, kReadOnly = 1;   // PIXEL_PACK_BUFFER, STREAM_READ, MAP_READ_BIT
+  const size_t n = (size_t)kW * kH;
+  if (!rb_pbo_[0]) {
+    g_.GenBuffers(2, rb_pbo_);
+    g_.GenFramebuffers(2, rb_fbo_);
+    for (int i = 0; i < 2; ++i) {
+      g_.BindBuffer(kPackBuffer, rb_pbo_[i]);
+      g_.BufferData(kPackBuffer, (long)(n * 8), nullptr, kStreamRead);
+    }
+    g_.BindBuffer(kPackBuffer, 0);
+    rb_idx_.assign(n, 0);
+    rb_lvl_.assign(n, 255);
+    mix_idx_.assign(n, 0);
+    mix_lvl_.assign(n, 255);
+  }
+  if (!cpu_cells_[0]) {
+    for (int i = 0; i < 2; ++i) {
+      cpu_cells_[i] = make_tex(kW, kH, RGBA, NEAREST, nullptr);
+      cpu_halo_[i] = make_tex(80, 72, RGBA, LINEAR, nullptr);
+    }
+  }
+  if (!hc_) {
+    hc_ = std::make_unique<HaloCpu>();
+    cpu_cells_buf_.resize(n);
+    cpu_halo_buf_.resize(80 * 72);
+  }
+  // this frame's picture goes into one buffer without waiting; the buffer of the frame before is read now
+  const unsigned tex[2] = {ov_idx_, ov_lvl_};
+  g_.PixelStorei(PACK_ALIGNMENT, 1);
+  g_.BindBuffer(kPackBuffer, rb_pbo_[rb_at_]);
+  for (int k = 0; k < 2; ++k) {
+    g_.BindFramebuffer(FRAMEBUFFER, rb_fbo_[k]);
+    if (rb_tex_[k] != tex[k]) {
+      g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex[k], 0);
+      rb_tex_[k] = tex[k];
+    }
+    g_.ReadPixels(0, 0, kW, kH, RGBA, UNSIGNED_BYTE, reinterpret_cast<void*>((size_t)k * n * 4));
+  }
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  const int prev = rb_at_ ^ 1;
+  bool got = false;
+  if (rb_have_) {
+    g_.BindBuffer(kPackBuffer, rb_pbo_[prev]);
+    const uint8_t* m = static_cast<const uint8_t*>(map_range_(kPackBuffer, 0, (long)(n * 8), kReadOnly));
+    if (m) {
+      for (size_t i = 0; i < n; ++i) rb_idx_[i] = m[i * 4];
+      m += n * 4;
+      for (size_t i = 0; i < n; ++i) rb_lvl_[i] = m[i * 4];
+      unmap_buffer_(kPackBuffer);
+      got = true;
+    }
+  }
+  g_.BindBuffer(kPackBuffer, 0);
+  rb_at_ = prev;
+  rb_have_ = true;
+  cells_src_ = fused;
+  halo_src_ = 0;
+  drawn_ = true;
+  last_ = pl;
+  if (!got) {   // the first frame of this shader (or a lost mapping): the halo from the GPU passes (the joined pass is spent: P0 runs from the textures it drew)
+    passes(st, ov_idx_, ov_lvl_, true, true);
+    return true;
+  }
+  // what the game drew itself is known now (a pixel below 16 in its picture); only the shader's own pixels are the frame before
+  for (size_t i = 0; i < n; ++i) {
+    const bool own = fb[i] < 16 && !(away_hu_ && away_hu_[i] >= 16);
+    mix_idx_[i] = own ? fb[i] : rb_idx_[i];
+    mix_lvl_[i] = own ? (plane ? plane[i] : 255) : rb_lvl_[i];
+  }
+  const bool any = hc_->cells(lut_.data(), mix_idx_.data(), st.level, mix_lvl_.data(), cpu_cells_buf_.data(), true);
+  if (!any) {
+    last_ = plan_passes(st, P_, floor_, false);
+    return true;
+  }
+  hc_->halo(P_, pl.u_k1, pl.u_k2, reinterpret_cast<uint8_t*>(cpu_halo_buf_.data()));
+  cpu_at_ ^= 1;
+  bind(0, cpu_halo_[cpu_at_]);
+  g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 80, 72, RGBA, UNSIGNED_BYTE, cpu_halo_buf_.data());
+  halo_src_ = cpu_halo_[cpu_at_];
+  return true;
 }
 
 void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, bool glows) {
