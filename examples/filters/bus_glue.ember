@@ -1,0 +1,361 @@
+// bus_glue.ember -- "Bus Glue": a @realtime-safe gentle music-bus glue compressor + kick sidechain ducker
+// written in Ember for Ember Pocket's music mix (docs/planning/plan_MUSIC_MIX.md, PR #108 S5).
+//
+// Placed on the MUSIC bus ONLY (never on SFX, so game hits stay punchy and untouched).
+// Conventions match examples/filters/*.ember:
+//   - f64 arithmetic, only abs_f64 / exp_f64 / log_f64 (zero extra WASM imports, zero sqrt_f64!)
+//   - Zero heap allocations, zero rodata (ember_aot-safe)
+//   - NaN/Inf sanitization, per-sample denormal flush (bg_flush)
+//   - 5 ms one-pole smoothing on all continuous parameters (zero zipper noise)
+//   - Two kick ducking trigger modes:
+//       (a) External sidechain buffer (audio_get_num_sidechain_channels > 0)
+//       (b) Sequencer trigger counter on param 9 (KickTrig): fires a smooth 2.5 ms fade-down + DuckRel recovery
+//           with zero extra audio buffer copy when run inside the console scheduler!
+//   - Gentle soft-clip output guard (transparent below 0.90, smoothly bounded to [-0.99, +0.99]) -> zero clipping
+//
+// Parameters (fixed IDs):
+//   0  Threshold   -36..0 dB      Glue threshold (default -14.0 dB)
+//   1  Ratio       1.0..8.0 :1    Compression ratio (default 2.5)
+//   2  Attack      1..100 ms      Compressor attack (default 12.0 ms)
+//   3  Release     20..600 ms     Compressor release (default 120.0 ms)
+//   4  Knee        0..12 dB       Soft knee width (default 6.0 dB)
+//   5  Makeup      0..12 dB       Makeup gain (default 1.5 dB)
+//   6  DuckAmt     0.0..1.0       Kick duck depth: 0=off, 1=-12 dB max duck (default 0.35 ≈ -4.2 dB)
+//   7  DuckRel     20..500 ms     Kick duck recovery time constant (default 140.0 ms)
+//   8  Bypass      0/1            Bypass processing (passes input straight through)
+//   9  KickTrig    0..8388608     Incremented by host/sequencer on each kick hit (trigger counter)
+//   10 Mix         0.0..1.0       Parallel dry/wet blend (default 1.0)
+//   11 Output      -12..6 dB      Final output trim (default 0.0 dB)
+//   12 Quality     0..1           0 = Eco (peak detector only), 1 = Good (hybrid RMS+peak detector)
+
+// Smoothed parameter state (0..12) and targets
+global bg_sm: f64[13] = [0.0; 13];
+global bg_tgt: f64[13] = [0.0; 13];
+// Detector & envelope states:
+//   0: ms_env (mean-square power detector for RMS, avoids sqrt_f64)
+//   1: pk_env (fast peak follower)
+//   2: gr_db  (smoothed glue gain reduction in dB, >= 0)
+//   3: duck_env (target-to-current duck envelope 0..1, 1 = full duck)
+//   4: duck_trig_prev (last observed KickTrig counter)
+//   5: duck_atk_left (remaining samples of smooth fade-down ramp when KickTrig fires)
+//   6: duck_sc_env (sidechain kick envelope 0..1)
+//   7: duck_gain_sm (smoothed duck linear gain 0.25..1.0 to eliminate any onset click)
+global bg_st: f64[8] = [0.0; 8];
+global bg_init: f64 = 0.0;
+
+@realtime
+fn bg_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+@realtime
+fn bg_flush(x: f64) -> f64 {
+    if (abs_f64(x) < 1e-24) { return 0.0; }
+    return x;
+}
+
+@realtime
+fn bg_tanh(x: f64) -> f64 {
+    let ax: f64 = abs_f64(x);
+    if (ax >= 3.0) {
+        if (x > 0.0) { return 1.0; }
+        return -1.0;
+    }
+    let x2: f64 = x * x;
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+}
+
+// Gentle final ceiling: completely linear up to |x| = 0.90, softly saturates to +/-0.99.
+@realtime
+fn bg_ceil(x: f64) -> f64 {
+    if (!(abs_f64(x) < 1.0e18)) { return 0.0; }
+    let ax: f64 = abs_f64(x);
+    if (ax <= 0.90) { return x; }
+    let excess: f64 = (ax - 0.90) / 0.09;
+    let shaped: f64 = 0.90 + 0.09 * bg_tanh(excess);
+    if (x < 0.0) { return -shaped; }
+    return shaped;
+}
+
+@realtime
+fn bg_reset_state() -> void {
+    let mut i: i64 = 0;
+    while (i < 8) { bg_st[i] = 0.0; i = i + 1; }
+    bg_st[7] = 1.0;   // unity duck gain at rest
+}
+
+// Soft-knee gain reduction curve (returns dB of gain reduction >= 0).
+@realtime
+fn bg_soft_knee_gr(in_db: f64, thresh: f64, ratio: f64, knee: f64) -> f64 {
+    let slope: f64 = 1.0 - 1.0 / ratio;
+    let diff: f64 = in_db - thresh;
+    if (knee <= 0.01) {
+        if (diff <= 0.0) { return 0.0; }
+        return diff * slope;
+    }
+    let half_k: f64 = 0.5 * knee;
+    if (diff <= -half_k) { return 0.0; }
+    if (diff >= half_k) { return diff * slope; }
+    let u: f64 = diff + half_k;
+    return slope * (u * u) / (2.0 * knee);
+}
+
+@realtime
+fn bg_run(ctx: i64, frames: i64, wide: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let sc_channels: i64 = audio_get_num_sidechain_channels(ctx);
+    let mut fs: f64 = audio_get_sample_rate(ctx) as f64;
+    if (fs < 8000.0) { fs = 48000.0; }
+    if (fs > 192000.0) { fs = 192000.0; }
+
+    let np: i64 = 13;
+    let mut k: i64 = 0;
+    while (k < np) {
+        bg_tgt[k] = audio_get_parameter(ctx, k) as f64;
+        k = k + 1;
+    }
+    if (bg_init == 0.0) {
+        k = 0;
+        while (k < np) { bg_sm[k] = bg_tgt[k]; k = k + 1; }
+        bg_reset_state();
+        bg_st[4] = bg_tgt[9];
+        bg_init = 1.0;
+    }
+
+    // Event-based KickTrig counter check (works with zero audio sidechain bus)
+    let trig_now: f64 = bg_tgt[9];
+    if (trig_now != bg_st[4]) {
+        bg_st[4] = trig_now;
+        if (bg_tgt[6] > 0.001) {
+            bg_st[3] = 1.0;
+        }
+    }
+
+    let sm_a: f64 = 1.0 - exp_f64(-1.0 / (0.005 * fs));
+    let rms_a: f64 = 1.0 - exp_f64(-1.0 / (0.010 * fs));
+    let sc_atk_a: f64 = 1.0 - exp_f64(-1.0 / (0.0025 * fs));
+    let duck_atk_a: f64 = 1.0 - exp_f64(-1.0 / (0.003 * fs));
+
+    // Control-rate coefficients refreshed every 32 samples (and on param change)
+    let mut out_g: f64 = 1.0;
+    let mut duck_rel_c: f64 = 0.9998;
+    let mut atk_c: f64 = 0.002;
+    let mut rel_c: f64 = 0.0002;
+    let mut comp_g: f64 = 1.0;
+    let mut target_duck_g: f64 = 1.0;
+    let mut ctrl_left: i64 = 0;
+
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut ci: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut need_ctrl: i64 = 0;
+        while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, ci);
+            if (pid >= 0 && pid < np) {
+                bg_tgt[pid] = audio_get_param_change_value(ctx, ci) as f64;
+                if (pid == 9 && bg_tgt[9] != bg_st[4]) {
+                    bg_st[4] = bg_tgt[9];
+                    if (bg_tgt[6] > 0.001) { bg_st[3] = 1.0; }
+                }
+                need_ctrl = 1;
+            }
+            ci = ci + 1;
+        }
+
+        // Smooth continuous parameters per sample (zero zippering)
+        bg_sm[0] = bg_sm[0] + (bg_clamp(bg_tgt[0], -36.0, 0.0) - bg_sm[0]) * sm_a;
+        bg_sm[1] = bg_sm[1] + (bg_clamp(bg_tgt[1], 1.0, 8.0) - bg_sm[1]) * sm_a;
+        bg_sm[2] = bg_sm[2] + (bg_clamp(bg_tgt[2], 1.0, 100.0) - bg_sm[2]) * sm_a;
+        bg_sm[3] = bg_sm[3] + (bg_clamp(bg_tgt[3], 20.0, 600.0) - bg_sm[3]) * sm_a;
+        bg_sm[4] = bg_sm[4] + (bg_clamp(bg_tgt[4], 0.0, 12.0) - bg_sm[4]) * sm_a;
+        bg_sm[5] = bg_sm[5] + (bg_clamp(bg_tgt[5], 0.0, 12.0) - bg_sm[5]) * sm_a;
+        bg_sm[6] = bg_flush(bg_sm[6] + (bg_clamp(bg_tgt[6], 0.0, 1.0) - bg_sm[6]) * sm_a);
+        bg_sm[7] = bg_sm[7] + (bg_clamp(bg_tgt[7], 20.0, 500.0) - bg_sm[7]) * sm_a;
+        bg_sm[10] = bg_flush(bg_sm[10] + (bg_clamp(bg_tgt[10], 0.0, 1.0) - bg_sm[10]) * sm_a);
+        bg_sm[11] = bg_sm[11] + (bg_clamp(bg_tgt[11], -12.0, 6.0) - bg_sm[11]) * sm_a;
+
+        let thresh: f64 = bg_sm[0];
+        let ratio: f64 = bg_sm[1];
+        let knee: f64 = bg_sm[4];
+        let makeup_db: f64 = bg_sm[5];
+        let duck_amt: f64 = bg_sm[6];
+        let bypass: i64 = (bg_clamp(bg_tgt[8], 0.0, 1.0) + 0.5) as i64;
+        let mix: f64 = bg_sm[10];
+        let qual: i64 = (bg_clamp(bg_tgt[12], 0.0, 1.0) + 0.5) as i64;
+
+        let mut do_ctrl: i64 = 0;
+        if (ctrl_left <= 0 || need_ctrl == 1) { do_ctrl = 1; }
+        if (do_ctrl == 1) {
+            ctrl_left = 32;
+            out_g = exp_f64(bg_sm[11] * 0.11512925464970229);
+            duck_rel_c = exp_f64(-1.0 / (0.001 * bg_sm[7] * fs));
+            atk_c = 1.0 - exp_f64(-1.0 / (0.001 * bg_sm[2] * fs));
+            rel_c = 1.0 - exp_f64(-1.0 / (0.001 * bg_sm[3] * fs));
+        }
+        ctrl_left = ctrl_left - 1;
+
+        // Gather linked peak + power from input channels
+        let mut pk: f64 = 0.0;
+        let mut pwr: f64 = 0.0;
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let mut x: f64 = 0.0;
+            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            if (!(abs_f64(x) < 1.0e18)) { x = 0.0; }
+            let ax: f64 = abs_f64(x);
+            if (ax > pk) { pk = ax; }
+            pwr = pwr + x * x;
+            ch = ch + 1;
+        }
+        if (channels > 0) { pwr = pwr / (channels as f64); }
+
+        if (bypass == 1) {
+            ch = 0;
+            while (ch < channels && ch < 8) {
+                let mut xb: f64 = 0.0;
+                if (wide == 1) { xb = audio_load_sample_f64(ctx, ch, i); } else { xb = audio_load_sample(ctx, ch, i) as f64; }
+                if (!(abs_f64(xb) < 1.0e18)) { xb = 0.0; }
+                let yb: f64 = bg_ceil(bg_flush(xb) * out_g);
+                if (wide == 1) { audio_store_sample_f64(ctx, ch, i, yb); } else { audio_store_sample(ctx, ch, i, yb as f32); }
+                ch = ch + 1;
+            }
+            i = i + 1;
+            continue;
+        }
+
+        // ---- Stage 1: Kick sidechain ducker (external audio sidechain OR KickTrig counter) ----
+        if (sc_channels > 0) {
+            let mut sc_pk: f64 = 0.0;
+            let mut sc_ch: i64 = 0;
+            while (sc_ch < sc_channels && sc_ch < 4) {
+                let mut sx: f64 = 0.0;
+                if (wide == 1) { sx = audio_load_sidechain_f64(ctx, sc_ch, i); } else { sx = audio_load_sidechain(ctx, sc_ch, i) as f64; }
+                if (!(abs_f64(sx) < 1.0e18)) { sx = 0.0; }
+                let asx: f64 = abs_f64(sx);
+                if (asx > sc_pk) { sc_pk = asx; }
+                sc_ch = sc_ch + 1;
+            }
+            // Threshold ~0.10 (-20 dB) normalized kick detector with fast attack, smooth release
+            let sc_lvl: f64 = bg_clamp((sc_pk - 0.05) * 2.5, 0.0, 1.0);
+            if (sc_lvl > bg_st[6]) {
+                bg_st[6] = bg_st[6] + (sc_lvl - bg_st[6]) * sc_atk_a;
+            } else {
+                bg_st[6] = bg_flush(bg_st[6] * duck_rel_c);
+            }
+        } else {
+            bg_st[6] = bg_flush(bg_st[6] * duck_rel_c);
+        }
+
+        // Track peak & mean-square power every sample (avoiding sqrt_f64!)
+        bg_st[0] = bg_flush(bg_st[0] + (pwr - bg_st[0]) * rms_a);
+        if (pk > bg_st[1]) {
+            bg_st[1] = pk;
+        } else {
+            bg_st[1] = bg_flush(bg_st[1] + (pk - bg_st[1]) * rel_c);
+        }
+
+        // Event trigger envelope decays cleanly at duck_rel_ms
+        bg_st[3] = bg_flush(bg_st[3] * duck_rel_c);
+        let mut duck_env: f64 = bg_st[3];
+        if (bg_st[6] > duck_env) { duck_env = bg_st[6]; }
+
+        // Control-rate dB/gain curve evaluation (every 32 samples; smoothed per sample below)
+        // Eliminates per-sample exp_f64/log_f64 calls while staying completely click/zipper-free.
+        if (do_ctrl == 1) {
+            let target_duck_db: f64 = -12.0 * duck_amt * duck_env;
+            target_duck_g = exp_f64(target_duck_db * 0.11512925464970229);
+
+            let pk_safe: f64 = bg_st[1] + 1.0e-9;
+            let pk_db: f64 = 8.685889638065035 * log_f64(pk_safe);
+            let mut det_db: f64 = pk_db;
+            if (qual == 1) {
+                let ms_safe: f64 = bg_st[0] + 1.0e-18;
+                let rms_db: f64 = 4.342944819032518 * log_f64(ms_safe);
+                // Hybrid: 65% RMS (smooth glue) + 35% peak (transient catch)
+                det_db = 0.65 * rms_db + 0.35 * pk_db;
+            }
+            let target_gr: f64 = bg_soft_knee_gr(det_db, thresh, ratio, knee);
+            let mut gr_step_a: f64 = 0.0;
+            if (target_gr > bg_st[2]) {
+                gr_step_a = 1.0 - exp_f64(-32.0 / (0.001 * bg_sm[2] * fs));
+            } else {
+                gr_step_a = 1.0 - exp_f64(-32.0 / (0.001 * bg_sm[3] * fs));
+            }
+            bg_st[2] = bg_flush(bg_st[2] + (target_gr - bg_st[2]) * gr_step_a);
+            comp_g = exp_f64((makeup_db - bg_st[2]) * 0.11512925464970229);
+        }
+
+        // Smooth linear duck gain (3 ms attack down / follow release up) -> zero clicks even on sharp KickTrig!
+        let mut dg_a: f64 = duck_atk_a;
+        if (target_duck_g > bg_st[7]) { dg_a = 1.0 - duck_rel_c; if (dg_a < 0.0005) { dg_a = 0.0005; } }
+        bg_st[7] = bg_st[7] + (target_duck_g - bg_st[7]) * dg_a;
+        let duck_g: f64 = bg_clamp(bg_st[7], 0.20, 1.0);
+        let total_wet_g: f64 = comp_g * duck_g;
+        let dry_w: f64 = 1.0 - mix;
+
+        ch = 0;
+        while (ch < channels && ch < 8) {
+            let mut xd: f64 = 0.0;
+            if (wide == 1) { xd = audio_load_sample_f64(ctx, ch, i); } else { xd = audio_load_sample(ctx, ch, i) as f64; }
+            if (!(abs_f64(xd) < 1.0e18)) { xd = 0.0; }
+            let y: f64 = bg_ceil(bg_flush(xd * (dry_w + mix * total_wet_g)) * out_g);
+            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }
+            ch = ch + 1;
+        }
+
+        i = i + 1;
+    }
+}
+
+@plugin("Bus Glue", "Ember", "1.0.0", "Fx|Dynamics")
+@sidechain
+@param(0, "Threshold", -36.0, 0.0, -14.0, "dB")
+@param(1, "Ratio", 1.0, 8.0, 2.5, ":1")
+@param(2, "Attack", 1.0, 100.0, 12.0, "ms")
+@param(3, "Release", 20.0, 600.0, 120.0, "ms")
+@param(4, "Knee", 0.0, 12.0, 6.0, "dB")
+@param(5, "Makeup", 0.0, 12.0, 1.5, "dB")
+@param(6, "DuckAmt", 0.0, 1.0, 0.35, "")
+@param(7, "DuckRel", 20.0, 500.0, 140.0, "ms")
+@param(8, "Bypass", 0.0, 1.0, 0.0, "")
+@param(9, "KickTrig", 0.0, 8388608.0, 0.0, "")
+@param(10, "Mix", 0.0, 1.0, 1.0, "")
+@param(11, "Output", -12.0, 6.0, 0.0, "dB")
+@param(12, "Quality", 0.0, 1.0, 1.0, "")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void { bg_run(ctx, frames, 0); }
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void { bg_run(ctx, frames, 1); }
+
+fn get_latency() -> i64 { return 0; }
+fn get_tail() -> i64 { return 0; }
+
+// Compact state blob: header + smoothers + detector/envelope states (24 f64 = 192 bytes)
+fn save_state() -> i64 {
+    let n: i64 = 24;
+    let buf: i64 = audio_state_buffer(n * 8);
+    if (buf == 0) { return 0; }
+    store_f64(buf, 0, 1111967564.0);   // "BGGL" magic
+    store_f64(buf, 1, 1.0);            // layout version
+    store_f64(buf, 2, bg_init);
+    let mut i: i64 = 0;
+    while (i < 13) { store_f64(buf, 3 + i, bg_sm[i]); i = i + 1; }
+    i = 0;
+    while (i < 8) { store_f64(buf, 16 + i, bg_st[i]); i = i + 1; }
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len != 192) { return; }
+    if (load_f64(ptr, 0) != 1111967564.0 || load_f64(ptr, 1) != 1.0) { return; }
+    bg_init = load_f64(ptr, 2);
+    let mut i: i64 = 0;
+    while (i < 13) { bg_sm[i] = load_f64(ptr, 3 + i); i = i + 1; }
+    i = 0;
+    while (i < 8) { bg_st[i] = load_f64(ptr, 16 + i); i = i + 1; }
+}

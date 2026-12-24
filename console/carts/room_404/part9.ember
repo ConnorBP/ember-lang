@@ -1,0 +1,425 @@
+fn draw_prop_item(item: Room404::DrawItem) {
+    let pt: Room404::ScreenPt = project_pt(item.wx, item.z);
+    let sx: i64 = pt.sx;
+    let sy: i64 = pt.sy;
+    let k: i64 = item.kind as i64;
+
+    match (k) {
+        0 => { // Protagonist (3-beat breathing halo + flowing 2-segment copper scarf + walk bob!)
+            if (g_grounding) {
+                let bp: i64 = g_ground_t % 90;
+                let mut ring_r: i64 = 12;
+                if (bp < 30) { ring_r = 8 + (bp * 8) / 30; }
+                else if (bp < 60) { ring_r = 16; }
+                else { ring_r = 16 - ((bp - 60) * 8) / 30; }
+                light(96);
+                color(C_OXBLOOD);
+                circb(sx, sy - 4, ring_r + 2);
+                color(C_AMBER);
+                circb(sx, sy - 4, ring_r);
+                color(C_MOTH);
+                circb(sx, sy - 4, max_i64(4, ring_r - 5));
+                light(-1);
+            }
+            let sh_r: i64 = 4 + (item.z / 25);
+            draw_actor_shadow(sx, sy, sh_r);
+            let mut spr_id: i64 = SPR_HERO_IDLE;
+            let mut bob: i64 = 0;
+            if (g_grounding) { spr_id = SPR_HERO_GROUND; }
+            else if (g_moving) {
+                let step_f: i64 = (g_walk_t / 8) & 1;
+                spr_id = (step_f == 0) ? SPR_HERO_WALK_A : SPR_HERO_WALK_B;
+                bob = (step_f == 0) ? -1 : 0;
+            }
+            let flip: i64 = (g_facing == 0) ? 1 : 0;
+            let step_in: i64 = (g_fade_phase == 1) ? 2 : 0;
+            // Flowing 3-segment curling copper scarf tail reacting to movement & 404 storm wind!
+            let dir: i64 = (g_facing == 0) ? 1 : -1;
+            let wave: i64 = (g_calm ? 0 : (((g_ticks / 7) & 1) == 0 ? 0 : 1));
+            let wind: i64 = (g_room == 5) ? -2 : 0;
+            let s1x: i64 = sx + dir * (g_moving ? 4 : 3) + wind;
+            let s1y: i64 = sy - 11 + bob + wave;
+            let s2x: i64 = s1x + dir * (g_moving ? 3 : 2) + wind;
+            let s2y: i64 = s1y + (g_moving ? 1 : 2);
+            let s3x: i64 = s2x + dir * (g_moving ? 2 : 1) + wind;
+            let s3y: i64 = s2y + 1 - wave;
+            light(96);
+            color(C_INK);
+            rect(s1x - 2, s1y - 1, 5, 4);
+            color(C_SCARF);
+            rect(s1x - 1, s1y, 3, 2);
+            color(C_RUST);
+            pset(s1x, s1y + 2, C_RUST);
+            color(C_EMBER);
+            rect(s2x - 1, s2y, 3, 2);
+            color(C_SCARF);
+            rect(s3x - 1, s3y, 2, 2);
+            light(-1);
+            // Draw Nora grounded onto shadow
+            spr(spr_id, sx - 6, sy - 19 + bob - step_in, flip);
+            g_nora_spr[0] = spr_id; g_nora_spr[1] = sx - 6; g_nora_spr[2] = sy - 19 + bob - step_in; g_nora_spr[3] = flip;
+            // Crisp scarf knot glint
+            light(95);
+            pset(sx + (g_facing == 0 ? 1 : -1), sy - 11 + bob - step_in, C_EMBER);
+            light(-1);
+        },
+        1 => { // Alter Ego Shadow trailing behind (whisper bubble drawn AFTER shade!)
+            if (g_room == 0) { return; }
+            draw_actor_shadow(sx, sy, 4);
+            let flip: i64 = (g_ego_facing == 0) ? 1 : 0;
+            spr(SPR_EGO, sx - 6, sy - 18, flip);
+        },
+        2 => { // 401 Moth Jar Table (splayed legs + concentric stippled warm glow!)
+            draw_actor_shadow(sx, sy, 15);
+            // Splayed curved table silhouette
+            draw_skew_quad(sx - 13, sy - 13, sx + 13, sy - 13, sx + 15, sy - 10, sx - 15, sy - 10, C_SLATE, C_INK);
+            color(C_OXBLOOD);
+            line(sx - 11, sy - 10, sx - 13, sy); line(sx - 10, sy - 10, sx - 12, sy);
+            line(sx + 11, sy - 10, sx + 13, sy); line(sx + 10, sy - 10, sx + 12, sy);
+            // Draped amber runner cloth over shelf edge
+            draw_skew_quad(sx - 7, sy - 13, sx + 7, sy - 13, sx + 8, sy - 6, sx - 8, sy - 6, C_OXBLOOD, C_INK);
+            color(C_RUST);
+            line(sx - 5, sy - 6, sx + 5, sy - 6);
+            // Concentric stippled warm lantern glow rings (organic circular halo!)
+            light(100);
+            draw_stipple_disc(sx, sy - 22, 17, C_OXBLOOD);
+            color(C_OXBLOOD);
+            circ(sx, sy - 22, 13);
+            color(C_RUST);
+            circ(sx, sy - 22, 9);
+            color(C_EMBER);
+            circb(sx, sy - 22, 8);
+            spr(SPR_JAR, sx - 6, sy - 29, 0);
+            // Animated fluttering moths!
+            for (m in g_moths) {
+                let mx: i64 = m.x / 16;
+                let my: i64 = m.y / 16;
+                let mspr: i64 = ((m.phase / 4) & 1) == 0 ? SPR_MOTH_A : SPR_MOTH_B;
+                spr(mspr, mx - 3, my - 2, 0);
+            }
+            light(-1);
+        },
+        3 => { // 401 Desk + crooked books + pinned Note
+            draw_actor_shadow(sx, sy, 17);
+            draw_skew_quad(sx - 15, sy - 13, sx + 15, sy - 13, sx + 17, sy - 10, sx - 17, sy - 10, C_SLATE, C_INK);
+            color(C_DUSK);
+            line(sx - 13, sy - 10, sx - 15, sy); line(sx - 12, sy - 10, sx - 14, sy);
+            line(sx + 13, sy - 10, sx + 15, sy); line(sx + 12, sy - 10, sx + 14, sy);
+            draw_ink_box(sx - 10, sy - 10, 20, 5, C_NIGHT, C_STEEL, C_INK);
+            pset(sx, sy - 8, C_AMBER);
+            draw_book_stack(sx + 4, sy - 13, 3, 1);
+            spr(SPR_NOTE, sx - 7, sy - 19, 0);
+        },
+        4 => { // 401 Cozy curved armchair w/ draped throw blanket
+            draw_actor_shadow(sx, sy, 13);
+            draw_ink_box(sx - 11, sy - 19, 22, 13, C_SLATE, C_MIST, C_INK);
+            draw_ink_box(sx - 13, sy - 11, 5, 11, C_DUSK, C_STEEL, C_INK);
+            draw_ink_box(sx + 8, sy - 11, 5, 11, C_DUSK, C_STEEL, C_INK);
+            draw_ink_box(sx - 8, sy - 9, 16, 6, C_STEEL, C_MIST, C_INK);
+            // Cozy copper throw draped crooked over armrest
+            draw_skew_quad(sx + 5, sy - 15, sx + 12, sy - 13, sx + 11, sy - 4, sx + 4, sy - 6, C_OXBLOOD, C_INK);
+            color(C_SCARF);
+            line(sx + 5, sy - 12, sx + 10, sy - 10);
+            line(sx + 5, sy - 8, sx + 10, sy - 7);
+        },
+        5 => { // 4F Hallway Bench (curved inked slats + splayed legs)
+            draw_actor_shadow(sx, sy, 21);
+            color(C_INK);
+            line(sx - 17, sy - 4, sx - 19, sy + 1); line(sx - 16, sy - 4, sx - 18, sy + 1);
+            line(sx + 16, sy - 4, sx + 18, sy + 1); line(sx + 17, sy - 4, sx + 19, sy + 1);
+            draw_ink_box(sx - 20, sy - 8, 40, 5, C_SLATE, C_MIST, C_INK);
+            draw_ink_box(sx - 19, sy - 15, 38, 5, C_DUSK, C_STEEL, C_INK);
+            color(C_INK);
+            rect(sx - 19, sy - 12, 2, 5);
+            rect(sx + 17, sy - 12, 2, 5);
+            // Stray folded flyer sitting on bench edge
+            color(C_PAPER); rect(sx + 9, sy - 9, 5, 2);
+        },
+        6 => { // Hallway Ornate Iron Rail Post w/ curved finial
+            draw_actor_shadow(sx, sy, 8);
+            color(C_INK); rect(sx - 3, sy - 21, 6, 21);
+            color(C_STEEL); rect(sx - 2, sy - 20, 4, 20);
+            circ(sx, sy - 21, 3);
+            color(C_MIST); pset(sx - 1, sy - 22, C_PAPER);
+            draw_ink_box(sx - 13, sy - 17, 26, 4, C_STEEL, C_MIST, C_INK);
+            draw_cord_curve(sx - 12, sy - 13, sx + 12, sy - 13, 3, C_INK);
+        },
+        7 => { // Potted Hallway Fern
+            draw_actor_shadow(sx, sy, 6);
+            spr(SPR_FERN, sx - 5, sy - 14, 0);
+        },
+        8 => { // 402 Shortwave Radio Desk (scalloped tablecloth + braided antenna cable!)
+            draw_actor_shadow(sx, sy, 18);
+            draw_skew_quad(sx - 16, sy - 13, sx + 16, sy - 13, sx + 18, sy - 10, sx - 18, sy - 10, C_SLATE, C_INK);
+            color(C_DUSK);
+            line(sx - 14, sy - 10, sx - 16, sy); line(sx + 14, sy - 10, sx + 16, sy);
+            // Scalloped draped lace tablecloth
+            draw_skew_quad(sx - 14, sy - 12, sx + 14, sy - 12, sx + 15, sy - 6, sx - 15, sy - 6, C_OXBLOOD, C_INK);
+            color(C_AMBER);
+            for (let mut tx: i64 = sx - 12; tx <= sx + 12; tx += 6) {
+                pset(tx, sy - 6, C_RUST);
+            }
+            // Snaking antenna wire up left wall
+            draw_cord_curve(sx - 6, sy - 21, sx - 14, sy - 42, -3, C_STEEL);
+            draw_book_stack(sx + 9, sy - 13, 2, 3);
+            light(92);
+            spr(SPR_RADIO, sx - 7, sy - 22, 0);
+            light(-1);
+        },
+        9 => { // 402 Ms. Halvorsen (blank until revealed!)
+            draw_actor_shadow(sx, sy, 6);
+            let hspr: i64 = g_halv_revealed ? SPR_HALV_WARM : SPR_HALV_BLANK;
+            spr(hspr, sx - 6, sy - 20, 1);
+            if (g_halv_revealed) {
+                light(100);
+                pset(sx - 1, sy - 14, C_AMBER);
+                light(-1);
+            }
+        },
+        10 => { // 402 Tea Table w/ mended teacup & kettle
+            draw_actor_shadow(sx, sy, 12);
+            draw_ink_box(sx - 11, sy - 12, 22, 4, C_SLATE, C_MIST, C_INK);
+            color(C_DUSK);
+            line(sx - 2, sy - 8, sx - 5, sy);
+            line(sx + 2, sy - 8, sx + 5, sy);
+            color(C_PAPER); rect(sx - 6, sy - 16, 6, 4);
+            color(C_STEEL); pset(sx - 7, sy - 15, C_STEEL);
+            color(C_PAPER); rect(sx + 2, sy - 14, 4, 2);
+            pset(sx + 3, sy - 14, C_AMBER);
+        },
+        11 => { // 403 Host Guest (jagged stylized tilted chatter bubble!)
+            draw_actor_shadow(sx, sy, 6);
+            spr(SPR_NEIGHBOR_A, sx - 6, sy - 20, 0);
+            if (g_party_softened) {
+                light(92);
+                pset(sx - 1, sy - 17, C_PAPER);
+                pset(sx + 1, sy - 17, C_PAPER);
+                light(-1);
+            } else if (g_scene == 1) {
+                light(95);
+                let bob: i64 = g_calm ? 0 : ((g_ticks / 18) & 1);
+                draw_skew_quad(sx - 14, sy - 32 - bob, sx + 14, sy - 30 - bob, sx + 12, sy - 22 - bob, sx - 12, sy - 23 - bob, C_PAPER, C_INK);
+                color(C_PAPER); line(sx - 1, sy - 23 - bob, sx - 2, sy - 20 - bob);
+                color(C_INK);
+                cursor(sx - 10, sy - 30 - bob);
+                text("blah!");
+                light(-1);
+            }
+        },
+        12 => { // 403 Guest L
+            draw_actor_shadow(sx, sy, 5);
+            spr(SPR_NEIGHBOR_B, sx - 6, sy - 20, 0);
+        },
+        13 => { // 403 Guest R
+            draw_actor_shadow(sx, sy, 5);
+            spr(SPR_NEIGHBOR_A, sx - 6, sy - 20, 1);
+        },
+        14 => { // 403 Heavy scalloped dining tablecloth + bottles + dripping candle!
+            draw_actor_shadow(sx, sy, 39);
+            // Splayed table legs peeking beneath cloth
+            color(C_INK);
+            line(sx - 34, sy - 3, sx - 36, sy + 2);
+            line(sx + 34, sy - 3, sx + 36, sy + 2);
+            draw_skew_quad(sx - 37, sy - 14, sx + 37, sy - 14, sx + 39, sy - 9, sx - 39, sy - 9, C_PAPER, C_INK);
+            draw_skew_quad(sx - 38, sy - 9, sx + 38, sy - 9, sx + 36, sy - 3, sx - 36, sy - 3, C_MIST, C_INK);
+            // Scalloped tablecloth hem shadow
+            color(C_STEEL);
+            for (let mut hx: i64 = sx - 34; hx <= sx + 34; hx += 8) {
+                rect(hx, sy - 4, 4, 2);
+            }
+            // Chunky plates, bottle & dripping candle
+            color(C_STEEL);
+            rect(sx - 26, sy - 16, 9, 2);
+            rect(sx + 16, sy - 16, 9, 2);
+            draw_ink_box(sx - 13, sy - 22, 4, 8, C_OXBLOOD, C_RUST, C_INK);
+            color(C_PAPER); rect(sx + 2, sy - 20, 3, 6);
+            light(100);
+            pset(sx + 3, sy - 21 - ((g_ticks / 12) & 1) * (g_calm ? 0 : 1), C_MOTH);
+            pset(sx + 3, sy - 22, C_AMBER);
+            light(-1);
+        },
+        15 => { // 405 Overflowing woven laundry basket w/ peeking copper sock!
+            draw_actor_shadow(sx, sy, 13);
+            draw_skew_quad(sx - 12, sy - 13, sx + 12, sy - 13, sx + 10, sy - 2, sx - 10, sy - 2, C_STEEL, C_INK);
+            color(C_MIST);
+            draw_ink_box(sx - 13, sy - 15, 26, 3, C_MIST, C_PAPER, C_INK);
+            // Overflowing laundry mounds
+            circ(sx - 4, sy - 16, 4);
+            color(C_PAPER); circ(sx + 3, sy - 16, 3);
+            color(C_SCARF); rect(sx - 1, sy - 18, 3, 4);
+            color(C_DUSK);
+            rect(sx - 7, sy - 10, 2, 6);
+            rect(sx - 1, sy - 10, 2, 6);
+            rect(sx + 5, sy - 10, 2, 6);
+            color(C_INK);
+            circ(sx - 8, sy - 1, 2);
+            circ(sx + 8, sy - 1, 2);
+        },
+        16 => { // 405 Folding Table w/ crooked towel stacks & soap jug
+            draw_actor_shadow(sx, sy, 17);
+            draw_skew_quad(sx - 15, sy - 12, sx + 15, sy - 12, sx + 17, sy - 9, sx - 17, sy - 9, C_MIST, C_INK);
+            color(C_SLATE);
+            line(sx - 13, sy - 9, sx - 15, sy);
+            line(sx + 13, sy - 9, sx + 15, sy);
+            draw_ink_box(sx - 10, sy - 16, 12, 4, C_PAPER, C_PAPER, C_INK);
+            draw_ink_box(sx - 9, sy - 19, 10, 3, C_FOG, C_MIST, C_INK);
+            draw_ink_box(sx + 6, sy - 17, 6, 5, C_GLASS, C_DRIFT, C_INK);
+        },
+        17 => { // 404 Finale Alter Ego mirror figure at z=22
+            light(100);
+            color(g_clues.len >= 3 && g_halv_revealed ? C_OXBLOOD : C_GLASS);
+            circ(sx, sy - 12, 15);
+            color(g_clues.len >= 3 && g_halv_revealed ? C_AMBER : C_DRIFT);
+            circb(sx, sy - 12, 15);
+            circb(sx, sy - 12, 12);
+            spr(SPR_EGO, sx - 6, sy - 20, 0);
+            if (g_clues.len >= 3 && g_halv_revealed) {
+                color(C_MOTH);
+                pset(sx - 2, sy - 16, C_MOTH);
+                pset(sx + 2, sy - 16, C_MOTH);
+            }
+            light(-1);
+        },
+        18 => { // 403 Coat-Rack Guest (Double Empathy confidant!)
+            draw_actor_shadow(sx, sy, 5);
+            spr(SPR_NEIGHBOR_B, sx - 6, sy - 20, 0);
+            if (g_guest_befriended) {
+                light(100);
+                pset(sx - 1, sy - 17, C_PAPER);
+                pset(sx + 1, sy - 17, C_PAPER);
+                pset(sx, sy - 13, C_AMBER);
+                light(-1);
+            }
+        },
+        19 => { // 403 Exaggerated leaning coat tree overflowing w/ lumpy coats & floppy hat!
+            draw_actor_shadow(sx, sy, 9);
+            color(C_INK);
+            line(sx, sy, sx + 2, sy - 27);
+            line(sx + 1, sy, sx + 3, sy - 27);
+            line(sx - 7, sy, sx, sy - 4);
+            line(sx + 7, sy, sx + 1, sy - 4);
+            // Hooks
+            color(C_STEEL);
+            line(sx + 2, sy - 24, sx - 5, sy - 22);
+            line(sx + 2, sy - 23, sx + 8, sy - 21);
+            // Lumpy overlapping coats
+            draw_skew_quad(sx - 6, sy - 21, sx + 1, sy - 22, sx + 2, sy - 7, sx - 8, sy - 8, C_OXBLOOD, C_INK);
+            draw_skew_quad(sx, sy - 20, sx + 7, sy - 19, sx + 8, sy - 6, sx - 1, sy - 7, C_SLATE, C_INK);
+            // Floppy hat perched crooked on top
+            color(C_DUSK);
+            rect(sx - 3, sy - 29, 10, 3);
+            rect(sx - 1, sy - 32, 6, 3);
+            color(C_INK); rectb(sx - 3, sy - 29, 10, 3);
+            if (g_guest_befriended && (g_stamps & 1) == 0) {
+                light(100);
+                if (((g_ticks / 12) & 1) == 0 || g_calm) {
+                    pset(sx - 3, sy - 11, C_MOTH);
+                    pset(sx - 2, sy - 11, C_AMBER);
+                }
+                light(-1);
+            }
+        },
+        21 => { // 4F Lumpy wall payphone w/ coiled sagging cord!
+            draw_ink_box(sx - 5, sy - 21, 11, 16, C_SLATE, C_MIST, C_INK);
+            color(C_DUSK); rect(sx - 3, sy - 19, 7, 6);
+            color(C_MIST); pset(sx - 1, sy - 17, C_PAPER); pset(sx + 1, sy - 17, C_PAPER);
+            // Chunky red receiver + coiled sagging wire
+            draw_ink_box(sx - 6, sy - 13, 3, 7, C_SCARF, C_EMBER, C_INK);
+            draw_cord_curve(sx - 5, sy - 6, sx - 2, sy - 3, 3, C_INK);
+            if (get_hall_stage() == 2 && !g_payphone_answered) {
+                if (g_calm || ((g_ticks / 16) & 1) == 0) {
+                    light(100);
+                    color(C_AMBER);
+                    circb(sx, sy - 16, 8);
+                    light(-1);
+                }
+            } else if (get_hall_stage() >= 3) {
+                light(95);
+                pset(sx, sy - 16, C_AMBER);
+                light(-1);
+            }
+        },
+        22 => { // 405 Overflowing Lost-and-Found crate (STAMP_BOOKMARK!)
+            draw_actor_shadow(sx, sy, 11);
+            draw_skew_quad(sx - 10, sy - 14, sx + 10, sy - 14, sx + 9, sy - 1, sx - 9, sy - 1, C_OXBLOOD, C_INK);
+            color(C_RUST); line(sx - 9, sy - 8, sx + 9, sy - 8);
+            // Stray mitten, scarf tuft & peeking paper moth bookmark!
+            draw_ink_box(sx - 7, sy - 17, 5, 4, C_MIST, C_PAPER, C_INK);
+            color(C_SCARF); rect(sx - 2, sy - 16, 3, 3);
+            draw_ink_box(sx + 1, sy - 19, 6, 5, C_PAPER, C_PAPER, C_INK);
+            if ((g_stamps & 2) == 0) {
+                light(100);
+                pset(sx + 3, sy - 17, C_AMBER);
+                light(-1);
+            }
+        },
+        23 => { // 404 Memory Echo 1 (APT_402)
+            let lit: bool = g_halv_revealed;
+            light(100);
+            color(lit ? C_OXBLOOD : C_GLASS);
+            circ(sx, sy - 3, 6);
+            color(lit ? C_AMBER : C_DRIFT);
+            circb(sx, sy - 3, 5 + (((g_ticks / 16) & 1) * (g_calm ? 0 : 1)));
+            if ((g_echo_seen_mask & 1) == 0) { pset(sx, sy - 3, C_MOTH); }
+            light(-1);
+        },
+        24 => { // 404 Memory Echo 2 (APT_403)
+            let lit: bool = g_guest_befriended || g_party_softened;
+            light(100);
+            color(lit ? C_OXBLOOD : C_GLASS);
+            circ(sx, sy - 3, 6);
+            color(lit ? C_EMBER : C_DRIFT);
+            circb(sx, sy - 3, 5 + (((g_ticks / 18) & 1) * (g_calm ? 0 : 1)));
+            if ((g_echo_seen_mask & 2) == 0) { pset(sx, sy - 3, C_MOTH); }
+            light(-1);
+        },
+        25 => { // 404 Memory Echo 3 (LAUNDRY_405)
+            let lit: bool = g_pipe_seen;
+            light(100);
+            color(lit ? C_RUST : C_GLASS);
+            circ(sx, sy - 3, 6);
+            color(lit ? C_MOTH : C_DRIFT);
+            circb(sx, sy - 3, 5 + (((g_ticks / 14) & 1) * (g_calm ? 0 : 1)));
+            if ((g_echo_seen_mask & 4) == 0) { pset(sx, sy - 3, C_AMBER); }
+            light(-1);
+        },
+        26 => { // 404 Return Exit Arch threshold (back to HALL_4F!)
+            color(C_STEEL);
+            rect(sx - 16, sy - 2, 32, 4);
+            color(C_AMBER);
+            rect(sx - 10, sy - 1, 20, 2);
+        },
+        _ => {}
+    }
+}
+
+fn render_sorted_props(items: Room404::DrawItem[], count: i64) {
+    // Simple insertion sort by Z depth (painter order, tiny array <= 8 items!)
+    let mut i: i64 = 1;
+    while (i < count) {
+        let key: Room404::DrawItem = items[i];
+        let mut j: i64 = i - 1;
+        while (j >= 0 && (items[j].z > key.z || (items[j].z == key.z && items[j].kind == 0))) {   // at the same depth Nora stands in front
+            items[j + 1] = items[j];
+            j -= 1;
+        }
+        items[j + 1] = key;
+        i += 1;
+    }
+    // Furniture is as tall as Nora: when it covers her face or her scarf, she shines through it, so that one always sees where she is
+    let mut face: i64 = 0;
+    let mut scarf: i64 = 0;
+    for (let mut k: i64 = 0; k < count; k += 1) {
+        draw_prop_item(items[k]);
+        if (items[k].kind == 0) {
+            face = pget(g_nora_spr[1] + 6, g_nora_spr[2] + 6);
+            scarf = pget(g_nora_spr[1] + 6, g_nora_spr[2] + 9);
+        }
+    }
+    if (g_scene == 1 && (pget(g_nora_spr[1] + 6, g_nora_spr[2] + 6) != face || pget(g_nora_spr[1] + 6, g_nora_spr[2] + 9) != scarf)) {
+        light(60);
+        spr(g_nora_spr[0], g_nora_spr[1], g_nora_spr[2], g_nora_spr[3]);
+        light(-1);
+    }
+}
+

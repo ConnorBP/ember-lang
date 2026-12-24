@@ -1,0 +1,47 @@
+// @cart.title: Room 404
+// @cart.author: Ember Team
+// @cart.tag: ADVENTURE
+// @cart.version: 1.0.0
+// @cart.version_code: 100
+// @cart.min_runtime_version: 10300
+// @cart.shell: pocket
+// ============================================================================
+// ROOM 404 — A 2.5D Psychological / Sensory Mystery Adventure for Ember Pocket
+// ============================================================================
+// Set during one late-evening storm on Floor 4 of a stark monochrome apartment
+// building. Everyone blurs into smooth blank-faced conformity until you drop
+// the polite script and connect honestly.
+//
+// Core Features:
+//   - True 2.5D side-view rooms (LEFT/RIGHT = X, UP/DOWN = Z-depth) with
+//     perspective trapezoidal floor, converging seams, and painter Z-sorting
+//     so you & your trailing Alter Ego walk behind and in front of furniture.
+//   - 6 interconnected rooms: 401 Quiet Apt, 4F Hallway, 402 Ms. Halvorsen,
+//     403 Dinner Party, 405 Laundry Room, 404 Repeat Room / Roof Landing.
+//   - Social Skills Notebook (SELECT): SKILLS / CLUES tabs, 1-2 word tags.
+//   - Energy ("Spoons"), Sensory Load, Mask Strain w/ Delayed Masking Debt,
+//     Stimming / Grounding (hold B), and respectful Shutdown / Drift recovery.
+//   - Built-in Calm / Sensory-Safe toggle (Title & Pause), persisted via save().
+//   - 4 respectful endings saved as a discovery bitmask:
+//       UNHEARD / BEHIND GLASS / HEARD / CLEAR SIGNAL
+//
+// Controls:
+//   D-pad or Left Stick : Move in X (left/right) and Z-depth (up/down)
+//   A                   : Interact / Door / Advance dialogue / Confirm
+//   B (hold)            : Stim / Grounding (or Back / Cancel in menus)
+//   SELECT              : Social Skills Notebook (or Calm toggle on Title)
+//   START               : Pause menu (or Start on Title)
+// ============================================================================
+
+import "part1.ember";
+import "part2.ember";
+import "part3.ember";
+import "part4.ember";
+import "part5.ember";
+import "part6.ember";
+import "part7.ember";
+import "part8.ember";
+import "part9.ember";
+import "part10.ember";
+import "part11.ember";
+import "part12.ember";

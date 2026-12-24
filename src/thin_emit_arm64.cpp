@@ -2858,6 +2858,7 @@ struct EmitCtx {
             emit_return(term);
             break;
         case TermKind::Trap:
+            if (dbg && term.loc.line != 0) dbg->note(uint32_t(e.code.size()), term.loc.line, term.loc.col);
             emit_trap(int(term.trap_reason), "trap");
             break;
         case TermKind::None:

@@ -1,0 +1,437 @@
+const SCREEN_W: i64 = 160;
+const SCREEN_H: i64 = 144;
+
+// Buttons
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// Palette indices (Ink & Paper monochrome + Copper Scarf + Amber Moth Glow)
+const C_INK: i64 = 0;      // #0b0d12 outlines, deep shadow, void
+const C_NIGHT: i64 = 1;    // #141822 back walls, card background
+const C_DUSK: i64 = 2;     // #1f2533 mid-dark wall, far floor
+const C_SLATE: i64 = 3;    // #30394b floor, doors, furniture shadow
+const C_STEEL: i64 = 4;    // #49556c railings, mullions, trim
+const C_FOG: i64 = 5;      // #6d7a92 secondary text, blank faces
+const C_MIST: i64 = 6;     // #9ea8b8 lit plaster, bright edge
+const C_PAPER: i64 = 7;    // #e8ebf0 primary UI text, highlights
+const C_OXBLOOD: i64 = 8;  // #2a171c scarf deep shadow
+const C_RUST: i64 = 9;     // #6e2329 scarf shade
+const C_SCARF: i64 = 10;   // #c84437*1 vivid copper-red scarf
+const C_EMBER: i64 = 11;   // #e87a4a*2 warm copper glow, 404 accent
+const C_AMBER: i64 = 12;   // #f4b24e*4 Moth Jar glow, Clear Signal
+const C_MOTH: i64 = 13;    // #ffe399*5 bright moth wings, lamp core
+const C_GLASS: i64 = 14;   // #3b5169 cool rain / Shutdown glass tint
+const C_DRIFT: i64 = 15;   // #789bb8 Alter Ego highlight / cool edge
+
+// Sprite IDs
+const SPR_HERO_IDLE: i64 = 0;
+const SPR_HERO_WALK_A: i64 = 1;
+const SPR_HERO_WALK_B: i64 = 2;
+const SPR_HERO_GROUND: i64 = 3;
+const SPR_EGO: i64 = 4;
+const SPR_NEIGHBOR_A: i64 = 5;
+const SPR_HALV_BLANK: i64 = 6;
+const SPR_HALV_WARM: i64 = 7;
+const SPR_MOTH_A: i64 = 8;
+const SPR_MOTH_B: i64 = 9;
+const SPR_JAR: i64 = 10;
+const SPR_NEIGHBOR_B: i64 = 11;
+const SPR_CLOCK: i64 = 12;
+const SPR_RADIO: i64 = 13;
+const SPR_FERN: i64 = 14;
+const SPR_NOTE: i64 = 15;
+
+// Expressive 24x24 portrait IDs (loaded in load_portraits())
+const SPR_PORT_NORA_CALM: i64 = 16;
+const SPR_PORT_NORA_GROUND: i64 = 17;
+const SPR_PORT_NORA_TIRED: i64 = 18;
+const SPR_PORT_HALV_BLANK: i64 = 19;
+const SPR_PORT_HALV_WARM: i64 = 20;
+const SPR_PORT_HOST_BLANK: i64 = 21;
+const SPR_PORT_HOST_SOFT: i64 = 22;
+const SPR_PORT_GUEST_SHY: i64 = 23;
+const SPR_PORT_GUEST_WARM: i64 = 24;
+const SPR_PORT_EGO_VEIL: i64 = 25;
+const SPR_PORT_EGO_OPEN: i64 = 26;
+const SPR_PORT_NOTE_ICON: i64 = 27;
+
+// 10x10 Moth Stamp badge icons
+const SPR_STAMP_MOTH: i64 = 28;
+const SPR_STAMP_BOOK: i64 = 29;
+
+// Save slots (backward-compatible 0..3 + additive 4..5)
+const SAVE_ENDINGS: i64 = 0;    // 4-bit mask: bit0 UNHEARD, bit1 BEHIND GLASS, bit2 HEARD, bit3 CLEAR SIGNAL
+const SAVE_CALM: i64 = 1;       // 0 or 1 Calm / Sensory-Safe preference
+const SAVE_COUNT: i64 = 2;      // completed runs count
+const SAVE_LAST_END: i64 = 3;   // 1..4 last ending id
+const SAVE_STAMPS: i64 = 4;     // 2-bit mask: bit0 STAMP_COAT_MOTH, bit1 STAMP_BOOKMARK
+const SAVE_BEST_CLUES: i64 = 5; // 0..3 best unique clues in a single run
+
+// 2.5D Room Floor Geometry
+const HUD_H: i64 = 14;
+const WALL_TOP: i64 = 24;
+const FLOOR_BACK_Y: i64 = 78;
+const FLOOR_FRONT_Y: i64 = 124;
+const FLOOR_BACK_HALF_W: i64 = 62;
+const FLOOR_FRONT_HALF_W: i64 = 80;
+const Z_MIN: i64 = 4;
+const Z_MAX: i64 = 96;
+const WX_MIN: i64 = 12;
+const WX_MAX: i64 = 148;
+
+// ----------------------------------------------------------------------------
+// Compile-time geometry helpers & static assertions
+// ----------------------------------------------------------------------------
+constexpr fn calc_floor_y_raw(z: i64, back_y: i64, front_y: i64) -> i64 {
+    return back_y + (z * (front_y - back_y)) / 100;
+}
+
+constexpr fn calc_floor_half_w_raw(z: i64, back_hw: i64, front_hw: i64) -> i64 {
+    return back_hw + (z * (front_hw - back_hw)) / 100;
+}
+
+constexpr fn calc_screen_x_raw(wx: i64, z: i64, back_hw: i64, front_hw: i64) -> i64 {
+    return 80 + ((wx - 80) * calc_floor_half_w_raw(z, back_hw, front_hw)) / 80;
+}
+
+fn calc_floor_y(z: i64) -> i64 {
+    return calc_floor_y_raw(z, FLOOR_BACK_Y, FLOOR_FRONT_Y);
+}
+
+fn calc_floor_half_w(z: i64) -> i64 {
+    return calc_floor_half_w_raw(z, FLOOR_BACK_HALF_W, FLOOR_FRONT_HALF_W);
+}
+
+fn calc_screen_x(wx: i64, z: i64) -> i64 {
+    return calc_screen_x_raw(wx, z, FLOOR_BACK_HALF_W, FLOOR_FRONT_HALF_W);
+}
+
+static_assert(calc_floor_y_raw(0, 78, 124) == 78, "back wall horizon must sit at y=78");
+static_assert(calc_floor_y_raw(100, 78, 124) == 124, "front floor edge must sit at y=124");
+static_assert(calc_floor_half_w_raw(0, 62, 80) == 62, "back edge width must be 124px");
+static_assert(calc_floor_half_w_raw(100, 62, 80) == 80, "front edge width must span 160px");
+static_assert(calc_screen_x_raw(80, 50, 62, 80) == 80, "center x must stay centered at all depths");
+static_assert(calc_screen_x_raw(0, 0, 62, 80) == 18, "left back corner must be inset 18px");
+static_assert(calc_screen_x_raw(160, 0, 62, 80) == 142, "right back corner must be inset 18px");
+
+// ----------------------------------------------------------------------------
+// Core types & enums
+// ----------------------------------------------------------------------------
+namespace Room404 {
+    enum RoomId : i32 {
+        R401 = 0,
+        Hall = 1,
+        R402 = 2,
+        R403 = 3,
+        R405 = 4,
+        R404 = 5
+    }
+
+    enum Scene : i32 {
+        Title = 0,
+        Play = 1,
+        Dialog = 2,
+        Choice = 3,
+        Notebook = 4,
+        Pause = 5,
+        Ending = 6,
+        PipeRhythm = 7,
+        Radio = 8
+    }
+
+    enum SkillId : i32 {
+        SmallTalk = 0,
+        PoliteSmile = 1,
+        DirectAsk = 2,
+        StepBack = 3,
+        Silence = 4,
+        ShowNote = 5
+    }
+
+    enum ClueId : i32 {
+        LiteralNote = 0,
+        FrozenClock = 1,
+        PipeRhythm = 2
+    }
+
+    enum EndingId : i32 {
+        Unheard = 0,
+        BehindGlass = 1,
+        Heard = 2,
+        ClearSignal = 3
+    }
+
+    enum PropKind : i32 {
+        Hero = 0,
+        Ego = 1,
+        JarTable = 2,
+        Desk401 = 3,
+        Armchair = 4,
+        Bench = 5,
+        RailPost = 6,
+        Fern = 7,
+        RadioDesk = 8,
+        Halvorsen = 9,
+        TeaTable = 10,
+        GuestHost = 11,
+        GuestL = 12,
+        GuestR = 13,
+        DiningTable = 14,
+        Basket = 15,
+        FoldTable = 16,
+        EgoFinale = 17,
+        CoatGuest = 18,
+        CoatRack = 19,
+        PunchBowl = 20,
+        Payphone = 21,
+        LostFound = 22,
+        Echo1 = 23,
+        Echo2 = 24,
+        Echo3 = 25,
+        ExitArch404 = 26
+    }
+
+    struct ScreenPt {
+        sx: i64;
+        sy: i64;
+    }
+
+    struct DrawItem {
+        z: i64;
+        kind: i32;
+        wx: i64;
+    }
+
+    struct TrailPt {
+        x: i64;
+        z: i64;
+        facing: i32;
+    }
+
+    struct Moth {
+        x: i64;   // fixed 1/16 px
+        y: i64;
+        vx: i64;
+        vy: i64;
+        phase: i32;
+    }
+
+    struct RainDrop {
+        x: i64;
+        y: i64;
+        spd: i64;
+    }
+
+    struct Popup {
+        x: i64;
+        y: i64;
+        life: i32;
+        kind: i32; // 0 SPOON+1, 1 CALM, 2 DEBT+1, 3 CLUE, 4 SKILL, 5 MASK+, 6 RESET
+    }
+
+    constexpr fn max_spoons() -> i64 { return 6; }
+    constexpr fn ending_bit(id: i32) -> i64 { return 1 << (id as i64); }
+}
+
+static_assert(1 << 3 == 8, "clear signal is bit 3");
+
+// ----------------------------------------------------------------------------
+// Shader globals & loop-free @shader room_mood (masked behind UI!)
+// ----------------------------------------------------------------------------
+global sh_time: f32 = 0.0;
+global sh_load: f32 = 0.0;      // 0..1 sensory load
+global sh_strain: f32 = 0.0;    // 0..1 mask strain
+global sh_shutdown: f32 = 0.0;  // 0..1 shutdown drift
+global sh_calm: f32 = 0.0;      // 1.0 when calm mode is active
+global sh_room: i64 = 0;        // current RoomId
+global sh_grounding: f32 = 0.0; // 0..1 stim halo strength
+global sh_px: f32 = 80.0;
+global sh_py: f32 = 84.0;
+global sh_clear: f32 = 0.0;     // 1.0 during Clear Signal dawn
+
+@shader
+fn room_mood(x: f32, y: f32) -> i64 {
+    // Only affect room interior (keep top HUD slot sharp; UI drawn after shade!)
+    if (y < 14.0) {
+        return -1;
+    }
+    let c: i64 = pget(x as i64, y as i64);
+    // Preserve protagonist scarf, warm amber/moth lights, and crisp indicator pixels
+    if (c == 10 || c == 11 || c == 12 || c == 13) {
+        return -1;
+    }
+
+    let ix: i64 = x as i64;
+    let iy: i64 = y as i64;
+    // 2x2 Bayer ordered dither value in 0..3
+    let bx: i64 = ix & 1;
+    let by: i64 = iy & 1;
+    let bayer: f32 = ((bx * 2 + by * 3) & 3) as f32 * 0.25;
+
+    let dx: f32 = (x - 80.0) * 0.0125;
+    let dy: f32 = (y - 72.0) * 0.0165;
+    let dist2: f32 = dx * dx + dy * dy;
+
+    // Grounding halo gently warms edges near player
+    let gdx: f32 = (x - sh_px) * 0.025;
+    let gdy: f32 = (y - sh_py) * 0.025;
+    let gdist: f32 = gdx * gdx + gdy * gdy;
+    if (sh_grounding > 0.05 && gdist < 1.2 * sh_grounding && c <= 2) {
+        return (bayer < (1.0 - gdist) * 0.55) ? 8 : c;
+    }
+
+    // Gentle fluorescent banding in loud rooms (gated OFF in Calm mode!)
+    let mut flicker: f32 = 0.0;
+    if (sh_calm < 0.5 && sh_load > 0.25) {
+        let wave: f32 = sin(y * 0.55 + sh_time * 3.1) * 0.5 + 0.5;
+        let pulse: f32 = sin(sh_time * 1.9) * 0.3 + 0.7;
+        flicker = wave * pulse * sh_load * 0.36;
+    }
+
+    // Creeping vignette driven by mask strain + hallway mood
+    let mut vig_str: f32 = 0.20 + sh_strain * 0.58 + (sh_room == 1 ? 0.16 : 0.0);
+    if (sh_clear > 0.5) {
+        vig_str = 0.06;
+    }
+    let dark_amt: f32 = dist2 * vig_str + flicker - 0.18;
+
+    // Cool glass wash in Shutdown (soft, never harsh strobe)
+    if (sh_shutdown > 0.35 && c >= 2 && c <= 6 && dist2 > 0.45 && bayer < sh_shutdown * 0.45) {
+        return 14;
+    }
+
+    if (dark_amt > 0.55 + bayer * 0.35 && c > 0) {
+        return c >= 6 ? c - 2 : (c > 1 ? c - 1 : 0);
+    }
+    if (dark_amt > 0.32 + bayer * 0.28 && c > 1 && c <= 7) {
+        return c - 1;
+    }
+    return -1;
+}
+
+// ----------------------------------------------------------------------------
+// Game State Globals
+// ----------------------------------------------------------------------------
+global g_scene: i64 = 0;        // Room404::Scene
+global g_room: i64 = 0;         // Room404::RoomId
+global g_prev_scene: i64 = 1;
+global g_ticks: i64 = 0;
+global g_rng: i64 = 10404;
+
+// Player 2.5D coordinates (world x: 12..148, z: 4..96)
+global g_px: i64 = 58 * 16;     // fixed 1/16
+global g_pz: i64 = 56 * 16;     // fixed 1/16
+global g_facing: i64 = 1;       // 0 left, 1 right
+global g_moving: bool = false;
+global g_walk_t: i64 = 0;
+global g_grounding: bool = false;
+global g_ground_t: i64 = 0;
+
+// Alter Ego trailing path
+global g_trail: Room404::TrailPt[..24] = [];
+global g_ego_x: i64 = 44 * 16;
+global g_ego_z: i64 = 50 * 16;
+global g_ego_facing: i64 = 1;
+global g_ego_msg_t: i64 = 0;
+global g_ego_msg_id: i64 = 0;
+global g_ego_cd: i64 = 240;
+
+// Mental & sensory state (respectful, never game-over punishment)
+global g_spoons: i64 = 6;       // 0..6 energy budget
+global g_spoon_cd: i64 = 0;     // passive refill cooldown in 401
+global g_load: i64 = 10;        // 0..100 Sensory Load
+global g_strain: i64 = 8;       // 0..100 Mask Strain
+global g_shutdown: bool = false;
+global g_shutdown_t: i64 = 0;   // 0..256 palette_fade mix
+global g_clear_t: i64 = 0;      // 0..256 warm dawn palette_fade mix
+global g_backlight: i64 = 100;
+global g_shake: i64 = 0;
+
+// Mystery progression
+global g_halv_revealed: bool = false;
+global g_halv_talked: bool = false;
+global g_party_masked_wins: i64 = 0;
+global g_party_visited: bool = false;
+global g_party_softened: bool = false;
+global g_clock_seen: bool = false;
+global g_pipe_seen: bool = false;
+global g_nora_spr: i64[4];        // how she was drawn this frame: sprite, x, y, flip
+global g_debt_total: i64 = 0;
+global g_door404_open: bool = false;
+global g_ending: i64 = 0;
+global g_endings_mask: i64 = 0;
+global g_stamps: i64 = 0;         // 2-bit mask (bit0 coat moth, bit1 bookmark)
+global g_rested_count: i64 = 0;   // times grounded with B or rested at Moth Jar
+global g_calm: bool = false;
+global g_muted: bool = false;
+global g_music_state: i64 = -1; // track active music mood
+global g_music_stopped: bool = false; // true after music_stop() in 404
+
+// Expanded narrative & onboarding flags
+global g_visited_402: bool = false;
+global g_visited_403: bool = false;
+global g_visited_405: bool = false;
+global g_guest_befriended: bool = false;
+global g_lost_inspected: i64 = 0;
+global g_payphone_answered: bool = false;
+global g_radio_station: i64 = 0;     // 0=88.4, 1=91.4, 2=104.0
+global g_radio_heard_mask: i64 = 0;  // 3-bit mask
+global g_echo_seen_mask: i64 = 0;    // 3-bit mask in 404 landing
+global g_debt_whisper_t: i64 = 0;    // non-blocking echo strip in 4F
+global g_debt_whisper_id: i64 = 0;
+
+// Diegetic onboarding (retiring hints, zero lecturing modals)
+global g_onboard_idle_t: i64 = 0;
+global g_onboard_moved_x: bool = false;
+global g_onboard_moved_z: bool = false;
+global g_sel_hint_seen: bool = false;
+global g_ground_hint_retired: bool = false;
+global g_ground_cycles_done: i64 = 0;
+global g_b_consumed: bool = false; // prevents closing menus with B from starting grounding
+
+// 4-0-4 pipe tap rhythm mini-puzzle state
+global g_pipe_stage: i64 = 0;     // 0..3 beats matched
+global g_pipe_fb: i64 = 0;        // 0 none, 1 hit, 2 miss
+global g_pipe_fb_t: i64 = 0;
+global g_pipe_grace: i64 = 0;
+
+// Room transition fade
+global g_fade_phase: i64 = 0;   // 0 none, 1 out, 2 in
+global g_fade_t: i64 = 0;
+global g_pending_room: i64 = 0;
+global g_pending_wx: i64 = 80;
+global g_pending_wz: i64 = 24;
+
+// UI / Dialog / Choice / Notebook / Pause state
+global g_dlg_id: i64 = 0;
+global g_dlg_page: i64 = 0;
+global g_dlg_pages: i64 = 1;
+global g_dlg_after: i64 = 0;    // 0 none, 1 halv_choice, 2 party_choice, 3 door404_choice, 4 jar_shutdown_choice, 5 guest_choice, 6 radio_open, 7 pipe_open, 8 rest_armchair_choice
+global g_dlg_t: i64 = 0;        // page reveal timer for voice blips
+global g_dlg_speaker: i64 = 0;  // 0 room, 1 nora, 2 halv, 3 host, 4 ego, 5 note, 6 guest
+global g_choice_ctx: i64 = 0;   // 0 halv, 1 party, 2 finale, 3 jar_shutdown, 4 guest, 5 armchair_shutdown
+global g_choice_sel: i64 = 0;
+global g_choice_count: i64 = 0;
+
+global g_nb_tab: i64 = 0;       // 0 SKILLS, 1 CLUES
+global g_nb_sel: i64 = 0;
+global g_active_skill: i64 = 2; // highlighted badge
+
+global g_title_sel: i64 = 0;    // 0 ENTER, 1 CALM
+global g_pause_sel: i64 = 0;    // 0 RESUME, 1 CALM, 2 AUDIO, 3 RESTART, 4 TITLE
+global g_end_timer: i64 = 0;
+
+// Bounded collections
+global g_skills: i32[..8] = [];
+global g_clues: i32[..4] = [];
+global g_debt: i32[..6] = [];
+global g_moths: Room404::Moth[..6] = [];
+global g_rain: Room404::RainDrop[..18] = [];
+global g_popups: Room404::Popup[..6] = [];
+

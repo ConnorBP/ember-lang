@@ -67,6 +67,7 @@
 //           validated cross branch of the keyed indirect resolve; without the
 //           records tables, or for a non-keyed caller, no skip is emitted.
 
+#include "../src/engine.hpp"
 #include "../src/thin_emit.hpp"
 #include "../src/thin_lower.hpp"
 #include "../src/thin_ir.hpp"
@@ -733,6 +734,31 @@ int main() {
             ck(contains(cf.bytes, {0x49, 0x8B, 0xB1, 0x40, 0x00, 0x00, 0x00}) &&
                    contains(cf.bytes, {0x49, 0x8B, 0xB9, 0x48, 0x00, 0x00, 0x00}),
                "[D7] emit_x64 Throw restores rsi ([r9+64]) and rdi ([r9+72])");
+        }
+    }
+    // ── [FZ] finalize refuses a native call whose target cell is 0 (an unbound native would call address 0) ──
+    {
+        for (int bound = 0; bound < 2; ++bound) {
+            ThinFunction f = one_block(32, &type_i64());
+            ThinInstr c = ins(ThinOp::CallNative, 1, 0, 0, -16, &type_i64());
+            c.meta.native_name = "no_such_native_xyz";
+            c.ret_type = &type_i64();
+            c.native_fn = bound ? reinterpret_cast<void*>(&ck) : nullptr;   // any non-null address
+            f.blocks[0].instrs.push_back(c);
+            f.blocks[0].term.kind = TermKind::Return;
+            f.blocks[0].term.ret = 1;
+            CodeGenCtx ctx;   // ctx.natives is empty: the name is not registered
+            CompiledFn cf = emit_x64(f, ctx);
+            ck(!cf.bytes.empty() && cf.native_fixups.size() == 1, "[FZ] a CallNative records one native fixup");
+            if (cf.bytes.empty() || cf.native_fixups.size() != 1) continue;
+            const bool ok = finalize(cf);
+            if (bound) {
+                ck(ok && cf.exec != nullptr, "[FZ] finalize maps a function whose native target is bound");
+                if (cf.exec) free_executable(cf.exec);
+            } else {
+                ck(!ok && cf.exec == nullptr && cf.entry == nullptr,
+                   "[FZ] finalize refuses a native fixup holding target 0 and maps nothing");
+            }
         }
     }
     std::printf("%s: %d failure(s)\n", g_fail ? "FAIL" : "PASS", g_fail);

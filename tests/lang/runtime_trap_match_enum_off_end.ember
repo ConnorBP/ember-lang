@@ -1,0 +1,17 @@
+// expect: TRAP
+// expect-trap: none
+// An enum value can be outside its variants (arithmetic keeps the enum type), so a match that covers
+// every variant can run off the end of a non-void function. That traps; it must not return an unset value.
+enum Dir : i32 { North = 0, East = 1, South = 2 }
+fn a(d: Dir) -> i64 {
+    match (d) {
+        Dir::North => { return 10; },
+        Dir::East => { return 20; },
+        Dir::South => { return 30; }
+    }
+}
+fn main() -> i64 {
+    let mut d: Dir = Dir::South;
+    d = ~d;
+    return a(Dir::East) + a(d);
+}

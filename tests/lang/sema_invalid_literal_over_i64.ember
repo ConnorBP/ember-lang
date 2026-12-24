@@ -1,0 +1,7 @@
+// A decimal literal above 9223372036854775807 is an error unless it becomes u64.
+// expect-error: 9999999999999999999 does not fit i64
+fn main() -> i64 {
+    let a: i64 = 5;
+    if (a < 9999999999999999999) { return 1; }
+    return 42;
+}

@@ -1,0 +1,21 @@
+// flags: --debug
+// expect: 42
+// Metering (GA-PERF-07): indexing a big global array is charged for the
+// access, not for the whole 128 KB array. 40,000 reads used to cost 16,384
+// units each and trapped BudgetExceeded; now they cost a few units each.
+global big: u8[131072];
+global bs: u8[131072];
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 40000) {
+        big[i & 1023] = 1;
+        s = s + (big[i & 1023] as i64);
+        s = s + (bs[(i * 7) & 4095] as i64);
+        i = i + 1;
+    }
+    let v = big[..];
+    s = s + (v[3] as i64);
+    if (s != 40001) { return 1; }
+    return 42;
+}

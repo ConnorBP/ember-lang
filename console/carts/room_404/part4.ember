@@ -1,0 +1,445 @@
+// ----------------------------------------------------------------------------
+// Audio: Multi-section dynamic music + gentle SFX
+// ----------------------------------------------------------------------------
+fn tune_room404() {
+    music(r"""tune room404 tps 10 key A mode minor lead triangle 7
+lead   0...4...2...----|3...2...0...----|0...4...6...4...|2...----0...----
+bass   r.......f.......|r.......t.......|r.......f.......|t.......r...----
+arp    ----------------|3...----3...----|----------------|2...------------
+drums  ................|................|1.......1.......|................
+chords 0354
+section crowd tps 8 key A mode phrygian lead pulse 6
+lead   0.1.0.3.4.3.1.0.|3.1.0.1.4.3.1.--|0.3.4.6.4.3.1.0.|1...0...1...----
+bass   r...r...f...f...|r...t...f...r...|r...r...o...f...|f...t...r...----
+arp    2...2...2...2...|3...3...2...2...|2...2...2...2...|3...3...--------
+drums  1...4...2...4...|1...4.1.2...4...|1...4...2...4...|1...4.4.2...4...
+chords 0103
+section safe tps 12 key A mode major lead triangle 6
+lead   0...2...4...----|2...4...0...----|4...6...4...----|2...----0...----
+bass   r.......f.......|r.......t.......|r.......f.......|t.......r...----
+arp    4...------------|4...------------|4...------------|4...------------
+drums  ................|................|................|................
+chords 0340
+    """);
+}
+
+fn cue_clear_signal() {
+    if (g_muted) { return; }
+    music_cue(r"""tune clearsig tps 9 key A mode major lead triangle 9
+lead   0...2...4...7...|9...7...4...----
+bass   r.......f.......|o...----r...----
+arp    3...3...3...3...|4...------------
+chords 04
+    """, 0);
+}
+
+fn update_music() {
+    if (g_muted) {
+        music_volume(0);
+        return;
+    }
+    music_volume(g_calm ? 9 : 13);
+
+    // Determine mood state id to avoid calling music natives every tick
+    let mut want: i64 = 0;
+    if (g_scene == 0) {
+        want = 0; // title sparse
+    } else if (g_scene == 6) {
+        want = (g_ending == 3 || g_ending == 2) ? 5 : 4;
+    } else if (g_room == 5) {
+        want = 6; // 404 hard silence cut!
+    } else if (g_room == 0) {
+        want = 1; // 401 warm safe
+    } else if (g_room == 3 || g_room == 4) {
+        want = 2; // 403 / 405 crowd pulse
+    } else {
+        want = 3; // hallway / 402
+    }
+
+    if (g_grounding) {
+        music_tempo(g_calm ? 12 : 11);
+        music_lane(0, 7);
+        music_lane(1, 13);
+        music_lane(2, 0);
+        music_lane(3, 0);
+        return;
+    }
+
+    if (want != g_music_state) {
+        g_music_state = want;
+        // CRITICAL: Reload tune_room404() whenever returning from ROOM_404's music_stop()!
+        if (want != 6 && g_music_stopped) {
+            tune_room404();
+            g_music_stopped = false;
+        }
+        match (want) {
+            0 => {
+                tune_room404();
+                g_music_stopped = false;
+                music_section("main", 0);
+                music_tempo(11);
+                music_transpose(0, 5);
+                music_lane(0, 10); music_lane(1, 8); music_lane(2, 0); music_lane(3, 0);
+            },
+            1 => {
+                music_section("safe", 1);
+                music_tempo(12);
+                music_transpose(0, 0);
+                music_lane(0, 10); music_lane(1, 9); music_lane(2, 5); music_lane(3, 0);
+            },
+            2 => {
+                music_section("crowd", 1);
+                music_tempo(g_calm ? 10 : 8);
+                music_transpose(0, 2);
+                music_lane(0, g_calm ? 5 : 8);
+                music_lane(1, 10);
+                music_lane(2, g_calm ? 2 : 7);
+                music_lane(3, g_calm ? 3 : 8);
+            },
+            3 => {
+                music_section("main", 1);
+                music_tempo(10);
+                music_transpose(0, g_strain > 45 ? 2 : 5);
+                music_lane(0, 9); music_lane(1, 10); music_lane(2, 4); music_lane(3, 3);
+            },
+            4 => {
+                music_section("main", 0);
+                music_tempo(14);
+                music_transpose(0, 5);
+                music_lane(0, 6); music_lane(1, 9); music_lane(2, 0); music_lane(3, 0);
+            },
+            5 => {
+                music_section("safe", 0);
+                music_tempo(12);
+                music_transpose(2, 0);
+                music_lane(0, 11); music_lane(1, 11); music_lane(2, 6); music_lane(3, 0);
+            },
+            _ => {
+                // Hard silence cut for Room 404 reveal!
+                music_stop();
+                g_music_stopped = true;
+            }
+        }
+    }
+
+    // Continuous subtle muffling in Shutdown (never harsh)
+    if (g_room != 5 && g_scene != 6) {
+        if (g_shutdown) {
+            music_tempo(14);
+            music_lane(0, 3);
+            music_lane(1, 10);
+            music_lane(2, 0);
+            music_lane(3, 0);
+        } else if (want == 2 && !g_calm) {
+            music_tempo(g_load > 60 ? 7 : 8);
+        } else if (want == 3 && g_strain > 55) {
+            music_transpose(0, 2);
+        }
+    }
+}
+
+fn sfx_step() {
+    if (g_muted) { return; }
+    voice(4, g_calm ? 1 : 2);
+    tone(180, 110, 22);
+}
+
+fn sfx_ui() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 3 : 5);
+    tone(420, 520, 35);
+}
+
+fn sfx_confirm() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 4 : 6);
+    tone(330, 495, 65);
+}
+
+fn sfx_door() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 3 : 5);
+    tone(220, 140, 110);
+}
+
+fn sfx_ground() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 3 : 5);
+    tone(165, 196, 90);
+}
+
+fn sfx_clue() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 5 : 7);
+    tone(440, 660, 140);
+}
+
+fn sfx_debt() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 3 : 5);
+    tone(207, 155, 180);
+}
+
+fn sfx_tap() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 2 : 4);
+    beep(294, 30);
+}
+
+fn sfx_soft_thud() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 2 : 3);
+    tone(125, 92, 55);
+}
+
+fn sfx_radio_pip(station: i64) {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 2 : 3);
+    if (station == 0) {
+        tone(140, 115, 40);
+    } else if (station == 1) {
+        tone(520, 520, 26);
+    } else {
+        beep(294, 28);
+    }
+}
+
+fn sfx_phone_ring() {
+    if (g_muted) { return; }
+    voice(2, g_calm ? 2 : 3);
+    tone(360, 440, 48);
+}
+
+fn play_voice_blip(speaker: i64) {
+    if (g_muted) { return; }
+    let vol: i64 = g_calm ? 1 : 3;
+    match (speaker) {
+        0 => { voice(2, vol); tone(220, 205, 18); },
+        1 => { voice(2, vol); tone(310, 335, 20); },
+        2 => {
+            voice(2, vol);
+            if (g_halv_revealed) { tone(290, 320, 24); }
+            else { tone(265, 250, 20); }
+        },
+        3 => {
+            if (g_calm) { voice(2, 1); tone(340, 325, 16); }
+            else { voice(1, 2); tone(380, 355, 16); }
+        },
+        4 => { voice(2, vol); tone(175, 160, 26); },
+        5 => { voice(2, vol); tone(440, 495, 24); },
+        _ => { voice(2, vol); tone(240, 260, 22); }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Save / Load & Helpers
+// ----------------------------------------------------------------------------
+fn load_save() {
+    g_endings_mask = load(SAVE_ENDINGS) & 15;
+    g_calm = load(SAVE_CALM) != 0;
+    g_stamps = load(SAVE_STAMPS) & 3;
+}
+
+fn write_save() {
+    save(SAVE_ENDINGS, g_endings_mask & 15);
+    save(SAVE_CALM, g_calm ? 1 : 0);
+    save(SAVE_STAMPS, g_stamps & 3);
+}
+
+fn record_ending_save(id: i64) {
+    let prev_count: i64 = load(SAVE_COUNT);
+    save(SAVE_COUNT, prev_count + 1);
+    save(SAVE_LAST_END, id + 1);
+    let prev_best: i64 = load(SAVE_BEST_CLUES);
+    if (g_clues.len > prev_best) {
+        save(SAVE_BEST_CLUES, g_clues.len);
+    }
+    write_save();
+}
+
+fn count_endings() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (((g_endings_mask >> i) & 1) != 0) { n += 1; }
+    }
+    return n;
+}
+
+fn count_stamps() -> i64 {
+    let mut n: i64 = 0;
+    if ((g_stamps & 1) != 0) { n += 1; }
+    if ((g_stamps & 2) != 0) { n += 1; }
+    return n;
+}
+
+fn award_stamp(bit: i64) {
+    if ((g_stamps & bit) == 0) {
+        g_stamps = g_stamps | bit;
+        write_save();
+    }
+}
+
+fn get_hall_stage() -> i64 {
+    if (g_pipe_seen || g_door404_open) { return 3; }
+    if (g_clock_seen || g_debt_total > 0) { return 2; }
+    if (g_visited_402 || g_visited_403) { return 1; }
+    return 0;
+}
+
+fn next_rng() -> i64 {
+    g_rng = (g_rng * 1103515245 + 12345) & 0x7fffffff;
+    return g_rng;
+}
+
+fn has_skill(id: i32) -> bool {
+    for (s in g_skills) {
+        if (s == id) { return true; }
+    }
+    return false;
+}
+
+fn add_skill(id: i32) {
+    if (!has_skill(id) && g_skills.len < cap(g_skills)) {
+        g_skills.push(id);
+    }
+}
+
+fn has_clue(id: i32) -> bool {
+    for (c in g_clues) {
+        if (c == id) { return true; }
+    }
+    return false;
+}
+
+fn add_clue(id: i32) {
+    if (!has_clue(id) && g_clues.len < cap(g_clues)) {
+        g_clues.push(id);
+    }
+}
+
+fn spawn_popup(wx: i64, wy: i64, kind: i32) {
+    if (g_popups.len < cap(g_popups)) {
+        g_popups.push(Room404::Popup { x: wx, y: wy, life: 70, kind: kind });
+    }
+}
+
+fn project_pt(wx: i64, wz: i64) -> Room404::ScreenPt {
+    let sy: i64 = calc_floor_y(wz);
+    let sx: i64 = calc_screen_x(wx, wz);
+    return Room404::ScreenPt { sx: sx, sy: sy };
+}
+
+// 404 can be entered: its latch is up, or a polite smile or a shutdown leads there
+fn door404_ready() -> bool { return g_door404_open || g_pipe_seen || g_party_masked_wins >= 1 || g_shutdown; }
+
+fn check_door404_unlock() {
+    if (g_pipe_seen || g_clues.len >= 3 || (g_halv_revealed && g_clues.len >= 2)) {   // the answered pipe lifts the latch on its own, as its text says
+        g_door404_open = true;
+    }
+}
+
+fn init_ambient() {
+    g_moths.clear();
+    g_moths.push(Room404::Moth { x: 34 * 16, y: 54 * 16, vx: 4, vy: -3, phase: 0 });
+    g_moths.push(Room404::Moth { x: 40 * 16, y: 50 * 16, vx: -3, vy: 2, phase: 7 });
+    g_moths.push(Room404::Moth { x: 31 * 16, y: 60 * 16, vx: 2, vy: -2, phase: 14 });
+    g_moths.push(Room404::Moth { x: 37 * 16, y: 56 * 16, vx: -2, vy: -3, phase: 21 });
+
+    g_rain.clear();
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let rx: i64 = (i * 19 + 7) % 160;
+        let ry: i64 = (i * 13 + 5) % 80;
+        g_rain.push(Room404::RainDrop { x: rx, y: ry, spd: 2 + (i & 1) });
+    }
+}
+
+fn reset_run() {
+    g_room = 0; // Room 401 Quiet Apt
+    g_scene = 1; // Play
+    g_px = 58 * 16;
+    g_pz = 56 * 16;
+    g_facing = 1;
+    g_moving = false;
+    g_grounding = false;
+    g_ground_t = 0;
+    g_trail.clear();
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        g_trail.push(Room404::TrailPt { x: g_px - 10 * 16, z: g_pz - 4 * 16, facing: 1 });
+    }
+    g_ego_x = g_px - 12 * 16;
+    g_ego_z = g_pz - 4 * 16;
+    g_ego_msg_t = 0;
+    g_ego_cd = 260;
+
+    g_spoons = 6;
+    g_spoon_cd = 0;
+    g_load = 8;
+    g_strain = 6;
+    g_shutdown = false;
+    g_shutdown_t = 0;
+    g_clear_t = 0;
+    g_backlight = 100;
+    g_shake = 0;
+
+    g_halv_revealed = false;
+    g_halv_talked = false;
+    g_party_masked_wins = 0;
+    g_party_visited = false;
+    g_party_softened = false;
+    g_clock_seen = false;
+    g_pipe_seen = false;
+    g_debt_total = 0;
+    g_door404_open = false;
+    g_ending = 0;
+    g_rested_count = 0;
+    g_visited_402 = false;
+    g_visited_403 = false;
+    g_visited_405 = false;
+    g_guest_befriended = false;
+    g_lost_inspected = 0;
+    g_payphone_answered = false;
+    g_radio_station = 0;
+    g_radio_heard_mask = 0;
+    g_echo_seen_mask = 0;
+    g_debt_whisper_t = 0;
+    g_debt_whisper_id = 0;
+    g_onboard_idle_t = 0;
+    g_onboard_moved_x = false;
+    g_onboard_moved_z = false;
+    g_sel_hint_seen = false;
+    g_ground_hint_retired = false;
+    g_ground_cycles_done = 0;
+    g_pipe_stage = 0;
+    g_pipe_fb = 0;
+    g_pipe_fb_t = 0;
+    g_pipe_grace = 0;
+
+    g_fade_phase = 2;
+    g_fade_t = 16;
+    g_dlg_id = 0;
+    g_dlg_after = 0;
+    g_dlg_page = 0;
+    g_dlg_pages = 1;
+    g_dlg_t = 0;
+    g_nb_tab = 0;
+    g_nb_sel = 0;
+    g_active_skill = 2;
+
+    g_skills.clear();
+    g_skills.push(0); // Small Talk
+    g_skills.push(1); // Polite Smile
+    g_skills.push(2); // Direct Ask
+    g_skills.push(3); // Step Back
+    g_skills.push(4); // Silence
+
+    g_clues.clear();
+    g_debt.clear();
+    g_popups.clear();
+
+    g_music_state = -1;
+    g_music_stopped = false;
+    init_ambient();
+    load_palette();
+    update_music();
+}
+

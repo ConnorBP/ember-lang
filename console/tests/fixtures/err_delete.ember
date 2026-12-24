@@ -1,0 +1,8 @@
+struct Node { x: i64; next: *Node; }
+global head: *Node = null;
+
+@on_tick
+fn tick() -> void {
+    cls(0);
+    delete head;
+}

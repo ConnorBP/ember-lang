@@ -162,8 +162,8 @@ function compareRuns(label, ra, rb, quiet) {
   return ok;
 }
 
-// the five showcase games shade the whole screen on the CPU every tick (23,040 pixels): 150 ticks at the default limit, 40 at the others
-const SHADER_HEAVY = new Set(['wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break']);
+// the five showcase games and room_404 shade the whole screen on the CPU every tick (23,040 pixels): 150 ticks at the default limit, 40 at the others
+const SHADER_HEAVY = new Set(['wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'room_404']);
 const LIMITS = {
   default: { tick: 2000000, setup: 10000000, depth: 256 },   // ember_console.hpp: kDefaultTickBudget, kDefaultSetupBudget, kDefaultMaxDepth
   b60k: { tick: 60000, setup: 10000000, depth: 256 },

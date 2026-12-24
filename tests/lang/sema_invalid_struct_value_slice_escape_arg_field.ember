@@ -1,0 +1,13 @@
+// A struct holding a slice of a local, taken from a FIELD of another local and
+// expect-error: cannot pass a slice derived from a stack local
+// passed to a function that stores it in a global, is refused like a bare local.
+struct S { s: i64[]; }
+struct H { inner: S; k: i64; }
+global g: i64[] = [0];
+fn keep(st: S) -> i64 { g = st.s; return 0; }
+fn main() -> i64 {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let h: H = H { inner: S { s: a[..] }, k: 1 };
+    keep(h.inner);
+    return 0;
+}

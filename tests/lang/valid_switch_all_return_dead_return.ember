@@ -1,0 +1,21 @@
+// expect: 42
+// Existing code writes `return 0;` after a switch whose arms all return: it stays legal.
+fn classify(n: i64) -> i64 {
+    switch (n) {
+        case 0: return 10;
+        default: return 40;
+    }
+    return 0;
+}
+fn m(n: i64) -> i64 {
+    match (n) {
+        1 => { return 1; },
+        _ => { return 2; }
+    }
+    return 0;
+}
+fn main() -> i64 {
+    if (classify(0) != 10 || classify(5) != 40) { return 1; }
+    if (m(1) != 1 || m(7) != 2) { return 2; }
+    return 42;
+}

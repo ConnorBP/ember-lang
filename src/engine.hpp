@@ -119,6 +119,10 @@ CompiledFn compile_native_passthrough_2arg(void* native_fn);
 // Allocate exec memory for a CompiledFn's bytes and set its entry pointer.
 // Returns false on alloc failure.
 bool finalize(CompiledFn& fn);
+// True when every native fixup of `fn` holds a non-zero target (finalize() refuses a function for which this is false:
+// a call through such a cell would jump to address 0). A host that only serializes the bytes (ember_bundle: the stub
+// binds the natives by name at load) may keep an unbound function without mapping it.
+bool native_fixups_bound(const CompiledFn& fn);
 
 // Call a finalized i64(i64,i64) function pointer.
 int64_t call_i64_i64_i64(void* entry, int64_t a, int64_t b);

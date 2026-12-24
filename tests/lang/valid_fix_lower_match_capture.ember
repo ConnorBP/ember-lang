@@ -2,9 +2,9 @@
 // NON-local subject (a global, an element) was refused on the IR backends
 // (arm64 / WASM); it is now evaluated once into a frame temp and matched
 // there, like the x86 tree-walker does. Narrow captures (i8 / u16) read back
-// their exact value. (The capture slot zero-fill for `bool` / guard reads is
-// asserted in tests/fix_lower_failclosed_test.cpp: the x86 tree-walker has its
-// own copy of that capture path.)
+// their exact value. (That a `bool` capture is a typed load stored as a whole word, with no
+// stale byte left in its slot, is asserted in tests/fix_lower_failclosed_test.cpp:
+// the x86 tree-walker has its own copy of that capture path.)
 // expect: 42
 struct M { f: bool; g: i8; h: u16; pad: i64; }
 struct P { a: i64; b: u8; }

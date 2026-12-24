@@ -6,6 +6,7 @@
 #include "ext_math.hpp"
 #include "ast.hpp"
 #include "binding_builder.hpp"  // BindingBuilder: deduped I/H/add registration
+#include "ember_musl_libm.h"   // the transcendental natives: the same bits on every platform (GA-POCKET-08)
 #include <cmath>
 
 using namespace ember;  // bind_handle, BindingBuilder, type_* singletons
@@ -14,18 +15,18 @@ namespace ember::ext_math {
 
 extern "C" {
     static float n_sqrt(float v) { return std::sqrt(v); }
-    static float n_sin(float v) { return std::sin(v); }
-    static float n_cos(float v) { return std::cos(v); }
-    static float n_tan(float v) { return std::tan(v); }
+    static float n_sin(float v) { return ember_musl_sinf(v); }
+    static float n_cos(float v) { return ember_musl_cosf(v); }
+    static float n_tan(float v) { return ember_musl_tanf(v); }
     // f64 variants (deferred Tier 0 — broader f32/f64 math).
     static double n_sqrt_f64(double v) { return std::sqrt(v); }
-    static double n_sin_f64(double v) { return std::sin(v); }
-    static double n_cos_f64(double v) { return std::cos(v); }
-    static double n_tan_f64(double v) { return std::tan(v); }
+    static double n_sin_f64(double v) { return ember_musl_sin(v); }
+    static double n_cos_f64(double v) { return ember_musl_cos(v); }
+    static double n_tan_f64(double v) { return ember_musl_tan(v); }
     static double n_floor_f64(double v) { return std::floor(v); }
     static double n_ceil_f64(double v) { return std::ceil(v); }
     static double n_abs_f64(double v) { return std::fabs(v); }
-    static double n_pow_f64(double b, double e) { return std::pow(b, e); }
+    static double n_pow_f64(double b, double e) { return ember_musl_pow(b, e); }
     // F137: negate in unsigned arithmetic — `-v` on INT64_MIN is signed-
     // overflow UB in host C++ (a UBSan host aborts). The result wraps exactly
     // like the script's own integer arithmetic: abs_i64(INT64_MIN) == INT64_MIN.
@@ -34,12 +35,12 @@ extern "C" {
     }
 
     // Broader math natives (2026-07-11)
-    static double n_atan_f64(double v) { return std::atan(v); }
-    static double n_atan2_f64(double y, double x) { return std::atan2(y, x); }
-    static double n_exp_f64(double v) { return std::exp(v); }
-    static double n_log_f64(double v) { return std::log(v); }
-    static double n_log2_f64(double v) { return std::log2(v); }
-    static double n_log10_f64(double v) { return std::log10(v); }
+    static double n_atan_f64(double v) { return ember_musl_atan(v); }
+    static double n_atan2_f64(double y, double x) { return ember_musl_atan2(y, x); }
+    static double n_exp_f64(double v) { return ember_musl_exp(v); }
+    static double n_log_f64(double v) { return ember_musl_log(v); }
+    static double n_log2_f64(double v) { return ember_musl_log2(v); }
+    static double n_log10_f64(double v) { return ember_musl_log10(v); }
     static double n_fmod_f64(double a, double b) { return std::fmod(a, b); }
     static double n_round_f64(double v) { return std::round(v); }
     static double n_trunc_f64(double v) { return std::trunc(v); }
@@ -49,22 +50,22 @@ extern "C" {
     static int64_t n_min_i64(int64_t a, int64_t b) { return a < b ? a : b; }
     static int64_t n_max_i64(int64_t a, int64_t b) { return a > b ? a : b; }
     static int64_t n_clamp_i64(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
-    static float n_atan(float v) { return std::atan(v); }
-    static float n_atan2(float y, float x) { return std::atan2(y, x); }
-    static float n_exp(float v) { return std::exp(v); }
-    static float n_log(float v) { return std::log(v); }
+    static float n_atan(float v) { return ember_musl_atanf(v); }
+    static float n_atan2(float y, float x) { return ember_musl_atan2f(y, x); }
+    static float n_exp(float v) { return ember_musl_expf(v); }
+    static float n_log(float v) { return ember_musl_logf(v); }
     static float n_floor(float v) { return std::floor(v); }
     static float n_ceil(float v) { return std::ceil(v); }
     static float n_abs(float v) { return std::fabs(v); }
     static float n_round(float v) { return std::roundf(v); }
 
     // Tier 0 expansion: remaining f64 / f32 / i64 helpers.
-    static double n_asin_f64(double v) { return std::asin(v); }
-    static double n_acos_f64(double v) { return std::acos(v); }
-    static double n_hypot_f64(double a, double b) { return std::hypot(a, b); }
+    static double n_asin_f64(double v) { return ember_musl_asin(v); }
+    static double n_acos_f64(double v) { return ember_musl_acos(v); }
+    static double n_hypot_f64(double a, double b) { return ember_musl_hypot(a, b); }
     static double n_lerp_f64(double a, double b, double t) { return a + (b - a) * t; }
     static int64_t n_sign_i64(int64_t v) { return v > 0 ? 1 : (v < 0 ? -1 : 0); }
-    static float n_pow(float b, float e) { return std::pow(b, e); }
+    static float n_pow(float b, float e) { return ember_musl_powf(b, e); }
     static float n_fmod(float a, float b) { return std::fmod(a, b); }
     static float n_min_f32(float a, float b) { return a < b ? a : b; }
     static float n_max_f32(float a, float b) { return a > b ? a : b; }

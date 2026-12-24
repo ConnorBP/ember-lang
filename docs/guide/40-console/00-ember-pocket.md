@@ -1024,13 +1024,13 @@ compiles hot-swaps it in and clears the trap.
 - **Booleans are not numbers.** Write `b ? 1 : 0` instead of `b as i64`.
 - **Enums:** a plain `enum E { A, B }` makes `E::A` an integer constant, handy for modes. `enum E : i64 { ... }`
   makes a distinct type: its values can be stored in or passed as an `i64`, but arithmetic needs a cast
-  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) do not
-  work yet, as globals, locals or struct fields: store `i64[4]` and cast each element (`k as i64` in,
-  `match` on the integer out).
-- **Negative global initializers of a narrow type:** `global b: i32 = -1;` is rejected; declare it `i64`, or
-  set it in `@entry`.
+  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) work as
+  globals, locals and struct fields, on the interpreter, the native JIT and in the browser (the WebAssembly
+  compiler takes them): `global modes: Mode[4];` and `modes[i] = Mode::Run;` are fine.
 - **No f-strings and no string building.** Draw pieces: `text("SCORE "); num(score);`.
 - **No `yield` or coroutines** in carts.
+- **A cart has no heap:** `new` and `delete` are refused when the cart loads; use a fixed array of structs
+  as a pool (below).
 - **Slices cannot be mutable globals.** A `u8[]` global must be a fixed array literal; for text just pass the
   raw string straight to a native (`sprite(r"""...""", 0)` or `text("HI")`).
 - **Pools are fixed arrays of structs:** `struct Bullet { x: i64; y: i64; on: i64; }` and
@@ -1040,9 +1040,17 @@ compiles hot-swaps it in and clears the trap.
   (`Out { x: A + 1 }`).
 - **Performance rules.** The work budget is a metering rule, not real time, and it is charged in particular
   ways:
-  - A fixed array is charged its whole size on every index, so keep arrays small and typed (`u8`, `i16`)
-    and avoid struct arrays (each `pool[i].field` costs several times a plain `i64[]` access; fine for 8 or
-    16 items, and a ring cursor beats scanning for a free slot).
+  - An index, a field access or a view (`a[i]`, `pool[i].x`, `a[..]`) is charged for the access, not for the
+    array behind it: reading one byte of a 128 KB `u8` array costs a few units, the same as in a 16-byte
+    array. (Older builds charged the array's whole size on every index; a view then saved a lot, and now it
+    saves nothing: `v[i]` through `let v = big[..];` and `big[i]` cost the same, about 21 units a turn of a
+    loop that adds one byte.) A struct array costs about the same as a flat `i64[]` for the same fields:
+    scanning 16 items of `pool[i].x` and of `flat[i * 3]` came to 361 and 378 units a tick.
+  - What is still charged is a real copy: 1 unit per 8 bytes whenever a whole array or struct is read into
+    a variable, assigned, passed by value or returned, and for each element of a `for` over an array of
+    structs. So keep a big table in a global and index it where it lives; do not hand it around by value
+    (pass a view, or nothing), and do not copy a struct out of a pool just to read one field (`pool[i].x`,
+    not `let b = pool[i]; b.x`).
   - Code in untaken branches and in called functions is charged anyway, so dispatch to small functions and
     keep loop bodies small.
   - A function may hold at most 32 KB of string literals: split big sprite definitions across several

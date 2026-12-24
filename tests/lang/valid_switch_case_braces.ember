@@ -1,0 +1,23 @@
+// expect: 42
+// Braces round a case body are accepted: the body still ends with break / return.
+fn pick(n: i64) -> i64 {
+    let mut r: i64 = 0;
+    switch (n) {
+        case 1: { r = 11; break; }
+        case 2: {
+            let t: i64 = 5;
+            r = t + 17;
+            break;
+        }
+        case 3: { return 33; }
+        default: { r = 99; break; }
+    }
+    return r;
+}
+fn main() -> i64 {
+    if (pick(1) != 11) { return 1; }
+    if (pick(2) != 22) { return 2; }
+    if (pick(3) != 33) { return 3; }
+    if (pick(4) != 99) { return 4; }
+    return 42;
+}
