@@ -152,24 +152,23 @@ SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
 declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=4df2524b [homefire]=8450cd5a [sunward]=11b8348c [tidewatch]=ddb88c6c [updraft]=242642da
                     [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=a1c8c739 [ember_pinball]=342d3305 [spire_flight]=cbd822a6 [steamworks]=858c5bee)
-specs=(
- "cairnlight|10:2,11:0,16:16,17:0"
- "glasskey_hall|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
- "homefire|10:8,11:0,14:8,15:0,20:16,21:0"
- "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,32:16,33:0"
- "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,36:16,37:0"
- "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,40:16,41:0"
- "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,38:2,39:0,44:16,45:0"
- "cinder_run|10:2,11:0,14:2,15:0,20:16,21:0"
- "lantern_wall|10:8,11:0,14:8,15:0,18:8,19:0,24:16,25:0"
- "ember_pinball|10:8,11:0,16:16,17:0"
- "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
- "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,34:2,35:0,38:2,39:0,44:16,45:0")
-for sp in "${specs[@]}"; do
-    cart="${sp%%|*}"; inp="${sp#*|}"
+# The launcher shows the carts in the order of their file names, four to a row. The buttons that reach one are computed from that order, so
+# a new cart does not shift them (ROOM 404 did, unseen: the wrong games were pinned), and every run must end in the cart it names.
+ORDER="$(cd "$SCRIPTS" && ls -- *.ember | sed 's/\.ember$//' | grep -v -x launcher | LC_ALL=C sort)"
+launch_input() {  # launch_input CART: Down once a row, Right once a column, then A
+    local n t=10 out="" i; n="$(echo "$ORDER" | grep -n -x -- "$1" | cut -d: -f1)"; [ -n "$n" ] || { echo "FAIL: no cart $1" >&2; return 1; }
+    n=$((n - 1))
+    for ((i = 0; i < n / 4; i++)); do out+="$t:8,$((t + 1)):0,"; t=$((t + 4)); done
+    for ((i = 0; i < n % 4; i++)); do out+="$t:2,$((t + 1)):0,"; t=$((t + 4)); done
+    [ "$n" = 0 ] || t=$((t + 2))
+    echo "$out$t:16,$((t + 1)):0"
+}
+for cart in cairnlight glasskey_hall homefire sunward tidewatch updraft warmlings cinder_run lantern_wall ember_pinball spire_flight steamworks; do
+    inp="$(launch_input "$cart")"
     arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
     arm_fnv="$(echo "$arm" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     [ -n "$arm_fnv" ] || { echo "FAIL: no fb_fnv for $cart" >&2; echo "$arm" >&2; exit 1; }
+    echo "$arm" | grep -q "DONE cart=$cart " || { echo "FAIL: the launcher did not start $cart" >&2; echo "$arm" >&2; exit 1; }
     [ "$arm_fnv" = "${PIN_FNV[$cart]}" ] || { echo "FAIL: $cart aarch64 fb_fnv=$arm_fnv, pinned ${PIN_FNV[$cart]}" >&2; exit 1; }
     if [ -n "$HOST_BIN" ]; then
         host="$("$HOST_BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/host_$cart" --seed 42 --ticks 55 --input "$inp")"
