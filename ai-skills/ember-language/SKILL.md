@@ -98,6 +98,9 @@ match (type) {
 // several values and inclusive ranges in one arm (ints; enums/bools list values with |)
 match (n) { 0 | 1 => { ... }, 2..=9 => { ... }, -5..=-1 => { ... }, _ => { ... } }
 switch (n) { case 1 | 2: ...; break;  case 10..=20: ...; break; }
+// not Rust: `match` is a statement (no `let v = match ...`), its value and the head of `for` go in
+// parentheses, a pattern range is `a..=b` only, patterns are literals (no named const), the loop
+// variable of `for (i in a..b)` has no `let` and no type, and `a..b` is not a value (`let r = 0..5` fails)
 ```
 
 ### Enums (untyped + typed)
