@@ -17,11 +17,13 @@
 #include <string>
 #include <vector>
 
+#include "console_body.hpp"
 #include "console_vox.hpp"
 #include "console_vox_internal.hpp"
 #include "ember_console.hpp"
 
 namespace vox = ember::console::vox;
+namespace body = ember::console::body;
 
 namespace {
 int g_checks = 0, g_fails = 0;
@@ -207,13 +209,16 @@ void places_tests() {
 }
 
 // blocks at 100 million and at negative places can be set and read; the same through a place cut to the old 8 bit fields is wrong
-bool far_blocks_ok(bool broken) {
+bool far_blocks_ok(int mode) {   // mode 0 the wide place; 1 cut to the 8 bit fields of the old form; 2 cut to 32 bits (int32); 3 cut to the low 32 bits
   Land L;
   const int64_t X = 100000000, Z = -50000000;
   new_window(11, X, Z);
   pump(L);
   int64_t u; bool bad = false;
-  auto place = [&](int64_t x, int64_t y, int64_t z) { return broken ? (x & 255) | (y << 8) | ((z & 255) << 16) : vox::wide_place(x, y, z); };
+  auto place = [&](int64_t x, int64_t y, int64_t z) {
+    const int64_t w = vox::wide_place(x, y, z);
+    return mode == 0 ? w : mode == 1 ? ((x & 255) | (y << 8) | ((z & 255) << 16)) : mode == 2 ? int64_t(int32_t(w)) : int64_t(uint64_t(w) & 0xFFFFFFFFull);
+  };
   // build a lamp tower and a stone slab, 100 million blocks from home
   vox::box(place(X + 3, 40, Z + 2), place(X + 6, 42, Z + 5), B_STONE, 0, &u, &bad);
   const int64_t n = vox::box(place(X + 3, 40, Z + 2), place(X + 6, 42, Z + 5), B_STONE, -1, &u, &bad);
@@ -244,7 +249,7 @@ void hostile_tests() {
     else { new_window(3, 100000000, -100000000); pump(L); }
     int64_t u; bool bad;
     for (int i = 0; i < 40000; ++i) {
-      auto pick = [&]() { return rnd(4) == 0 ? int64_t(rnd64()) : (rnd(3) == 0 ? vox::wide_place(int64_t(rnd64()), int64_t(rnd64() & 127), int64_t(rnd64())) : nums[rnd(nn)] + (rnd(2) ? 0 : rnd(5) - 2)); };
+      auto pick = [&]() { return rnd(4) == 0 ? int64_t(rnd64()) : (rnd(3) == 0 ? vox::wide_place(int64_t(rnd64()), int64_t(rnd64() & 127), int64_t(rnd64())) : int64_t(uint64_t(nums[rnd(nn)]) + uint64_t(int64_t(rnd(2) ? 0 : rnd(5) - 2)))); };
       const int64_t a = pick(), b = pick(), c = pick(), d = pick();
       switch (rnd(14)) {
         case 0: vox::box(a, b, rnd(130) - 1, rnd(130) - 2, &u, &bad); break;
@@ -437,9 +442,77 @@ void draw_from(int64_t bx, int64_t by, int64_t bz, int64_t yaw, int64_t pitch, u
   vox::draw(cb, lv, &r);
 }
 
+// everything a cart can see around one eye block (ex, ez), read from an endless window (wide places) or from a bounded world (the old form),
+// in numbers relative to that block: the pictures with and without a mark, what the crosshair hits and which face, how far a creature can walk,
+// where it steps, and what a body does
+struct Probe {
+  uint64_t pics[4] = {0, 0, 0, 0}, marked = 0;
+  int64_t pk[4][4] = {{0}};
+  int64_t path_n = 0, tw[3] = {0, 0, 0}, body[6] = {0, 0, 0, 0, 0, 0};
+  bool face_agrees = true, busy = true;
+  bool operator==(const Probe& o) const { return std::memcmp(pics, o.pics, sizeof pics) == 0 && marked == o.marked && std::memcmp(pk, o.pk, sizeof pk) == 0 && path_n == o.path_n && std::memcmp(tw, o.tw, sizeof tw) == 0 && std::memcmp(body, o.body, sizeof body) == 0 && face_agrees && o.face_agrees; }
+};
+Probe probe(bool wide, int64_t ex, int64_t ez, int64_t aim) {
+  Probe P;
+  const int64_t yaws[4] = {0, 1024, 2048, 3072};
+  uint8_t cb[vox::kRays], lv[vox::kRays];
+  auto rel = [&](int64_t v, int64_t* o) {   // a place the crosshair or a path gave, relative to the eye block
+    int64_t x, y, z, f = 0;
+    if (v == -1 || (!wide && v < 0)) { o[0] = o[1] = o[2] = o[3] = -999; return; }
+    if (wide) { vox::wide_decode(v, &x, &y, &z); f = vox::pick_face(); }
+    else { x = v & 255; y = (v >> 8) & 255; z = (v >> 16) & 255; f = (v >> 24) & 7; }
+    o[0] = x - ex; o[1] = y; o[2] = z - ez; o[3] = f;
+  };
+  for (int k = 0; k < 4; ++k) {
+    draw_from(ex, 30, ez, yaws[k] + aim + 37 * k, -150 - 200 * k, cb, lv);
+    P.pics[k] = pic_hash(cb, lv);
+    int seen[256] = {0}, kinds = 0;
+    for (int i = 0; i < vox::kRays; ++i) kinds += seen[cb[i]]++ == 0;
+    P.busy = P.busy && kinds >= 2;
+    int64_t u;
+    const int64_t pk = vox::pick(24 * 256, &u);
+    rel(pk, P.pk[k]);
+    if (pk >= 0 && !wide) P.face_agrees = P.face_agrees && ((pk >> 24) & 7) == vox::pick_face();   // vox_face says what the number says
+  }
+  // a mark, drawn
+  {
+    int64_t y = 0;
+    for (int64_t t = 63; t >= 0; --t) if (vox::get(ex + 2, t, ez) > 0) { y = t; break; }
+    vox::set_mark(wide ? vox::wide_place(ex + 2, y, ez) : (ex + 2) | (y << 8) | (ez << 16), 3, 9);
+    draw_from(ex, 30, ez, 300 + aim, -300, cb, lv);
+    P.marked = pic_hash(cb, lv);
+    vox::set_mark(-1, 0, 0);
+  }
+  // a creature: the standing cell above the ground beside the eye, the reach of its walk and its first step toward the eye
+  {
+    int64_t gy = 0, u;
+    for (int64_t t = 63; t >= 0; --t) { const int64_t v = vox::get(ex + 1, t, ez); if (v > 0 && !(vox::state().blk[v].flags & vox::kFlagLiquid)) { gy = t + 1; break; } }
+    const int64_t cell = wide ? vox::wide_place(ex + 1, gy, ez) : (ex + 1) | (gy << 8) | (ez << 16);
+    P.path_n = vox::path(cell, 12, &u);
+    int64_t o[4];
+    rel(vox::toward(ex + 6, gy, ez + 5, &u), o);
+    P.tw[0] = o[0]; P.tw[1] = o[1]; P.tw[2] = o[2];
+  }
+  // a body dropped from above and walked toward +x for 40 ticks
+  {
+    body::reset();
+    body::size(1, 200, 400, 0);
+    body::set(1, (ex + 1) * 256 + 128, 50 * 256, (ez + 1) * 256 + 128);
+    body::vel(1, 800, 0, 300);
+    for (int t = 0; t < 40; ++t) body::step(1);
+    P.body[0] = body::get(1, 0) - ex * 256;
+    P.body[1] = body::get(1, 1);
+    P.body[2] = body::get(1, 2) - ez * 256;
+    P.body[3] = body::get(1, 6);
+    P.body[4] = body::get(1, 7);
+  }
+  return P;
+}
+
 void picture_tests() {
   // 1. an endless window against a bounded world made of the same cells (rotated so the camera is in the middle: the physical seam of the window
-  //    is inside the picture, the bounded world has no seam there). Cells and light bytes are copied as they are.
+  //    is inside the picture, the bounded world has no seam there). Cells and light bytes are copied as they are. Pictures, with a mark, what the
+  //    crosshair hits and the face, a creature's walk and a body's fall must be the same in both.
   Land L;
   L.period256 = true;
   int seams = 0, same = 0, total = 0, busy = 0;
@@ -448,14 +521,11 @@ void picture_tests() {
     new_window(9, bx, bz);
     cam_at(bx, 30, bz);
     pump(L);
-    // build a lamp and a plant near the camera so light and crosses cross the seam
     int64_t u; bool bad;
-    vox::set(bx + 3, 33, bz + 2, B_LAMP, &u, &bad);
+    vox::set(bx + 3, 33, bz + 2, B_LAMP, &u, &bad);   // a lamp and a plant near the camera so light and crosses cross the seam
     vox::set(bx + 5, 31, bz - 3, B_PLANT, &u, &bad);
-    uint8_t cb[vox::kRays], lv[vox::kRays];
-    uint64_t hw[4];
-    const int64_t yaws[4] = {0, 1024, 2048, 3072};
-    for (int k = 0; k < 4; ++k) { draw_from(bx, 30, bz, yaws[k] + rnd(300), -100 * k, cb, lv); hw[k] = pic_hash(cb, lv); }
+    const int64_t aim = 11 * scene;
+    const Probe pe = probe(true, bx, bz, aim);
     // the rotated copy
     const int64_t X0 = bx - 128, Z0 = bz - 128;
     std::vector<uint8_t> cells(size_t(256) * 64 * 256), xl(size_t(256) * 64 * 256);
@@ -474,61 +544,37 @@ void picture_tests() {
     vox::light_mark_fresh();
     int64_t uu = 0;
     vox::rebuild_columns(&uu);
-    // the same eye, in the middle of the bounded world
-    uint64_t hb[4];
-    for (int k = 0; k < 4; ++k) {
-      vox::set_cam(128 * 256 + 77, 30 * 256 + 100, 128 * 256 + 133);
-      vox::set_look(yaws[k], 0, 28, 0);
-      (void)k;
-    }
-    // draw each view with the same yaw and pitch as above (the yaw jitter is replayed)
-    g_rng ^= 0;   // (the jitter above came from rnd(300); replay by drawing the endless view again below)
-    (void)hb;
-    // re-draw the endless views with fixed angles for a fair comparison
-    new_window(9, bx, bz);
-    cam_at(bx, 30, bz);
-    pump(L);
-    vox::set(bx + 3, 33, bz + 2, B_LAMP, &u, &bad);
-    vox::set(bx + 5, 31, bz - 3, B_PLANT, &u, &bad);
-    uint64_t he[4];
-    for (int k = 0; k < 4; ++k) { draw_from(bx, 30, bz, yaws[k] + 37 * k, -100 * k, cb, lv); he[k] = pic_hash(cb, lv); }
-    vox::new_world(256, 64, 256, &u);
-    std::memcpy(vox::mut_cells_for_test(), cells.data(), cells.size());
-    std::memcpy(vox::mut().xl, xl.data(), xl.size());
-    vox::light_mark_fresh();
-    int64_t u2 = 0;
-    vox::rebuild_columns(&u2);
-    for (int k = 0; k < 4; ++k) {
-      draw_from(128, 30, 128, yaws[k] + 37 * k, -100 * k, cb, lv);
-      hb[k] = pic_hash(cb, lv);
-      ++total;
-      same += he[k] == hb[k];
-      int seen[256] = {0}, kinds = 0;
-      for (int i = 0; i < vox::kRays; ++i) kinds += seen[cb[i]]++ == 0;
-      busy += kinds >= 2;   // land (a block with no texture shows its main colour) and sky
-    }
+    const Probe pb = probe(false, 128, 128, aim);
+    ++total;
+    same += pe == pb;
+    busy += pe.busy;
+    int hit = 0;
+    for (int k = 0; k < 4; ++k) hit += pe.pk[k][0] != -999;
+    if (hit == 0 || pe.path_n < 5) { same -= 1; std::fprintf(stderr, "scene %d: nothing hit (%d) or no walk (%lld)\n", scene, hit, (long long)pe.path_n); }
+    if (!(pe == pb)) std::fprintf(stderr, "scene %d differs: pics %d marked %d pick %d path %lld/%lld toward %d [%lld %lld %lld | %lld %lld %lld] body %d\n", scene, int(!std::memcmp(pe.pics, pb.pics, sizeof pe.pics)), int(pe.marked == pb.marked), int(!std::memcmp(pe.pk, pb.pk, sizeof pe.pk)), (long long)pe.path_n, (long long)pb.path_n, int(!std::memcmp(pe.tw, pb.tw, sizeof pe.tw)), (long long)pe.tw[0], (long long)pe.tw[1], (long long)pe.tw[2], (long long)pb.tw[0], (long long)pb.tw[1], (long long)pb.tw[2], int(!std::memcmp(pe.body, pb.body, sizeof pe.body)));
     if (((bx & 255) > 200 || (bx & 255) < 56) || ((bz & 255) > 200 || (bz & 255) < 56)) ++seams;
-    (void)hw;
   }
-  ok(same == total && seams > 0 && busy == total, "the picture of the window is the picture of a bounded world made of the same cells, with the window's seam in view (" + std::to_string(same) + " of " + std::to_string(total) + " pictures equal, " + std::to_string(busy) + " showing land)");
-
-  // 2. the same land at home and 100 million blocks away (and negative): the same picture to the bit
-  auto scene_hash = [&](int64_t bx, int64_t bz) {
-    new_window(9, bx, bz);
-    cam_at(bx, 30, bz);
-    pump(L);
-    int64_t u; bool bad;
-    vox::set(bx + 3, 33, bz + 2, B_LAMP, &u, &bad);
-    uint8_t cb[vox::kRays], lv[vox::kRays];
-    uint64_t h = 0;
-    for (int k = 0; k < 4; ++k) { draw_from(bx, 30, bz, k * 1024 + 111, -200 + 150 * k, cb, lv); h = h * 31 + pic_hash(cb, lv); }
-    return h;
-  };
-  const uint64_t home = scene_hash(40, 60);
-  ok(scene_hash(40 + 256 * 390625, 60 - 256 * 195312) == home, "the same land gives the same picture at (40, 60) and at (100 million, -50 million) (the land repeats every 256)");
-  ok(scene_hash(40 - 256 * 12345, 60 + 256 * 777) == home, "and at a negative place too");
-  // control: a picture where one eye coordinate is cut to 32 bits... the land is shifted, so the picture is another
-  ok(scene_hash(41, 60) != home, "control sanity: one block to the side is another picture");
+  ok(same == total && seams > 0 && busy == total, "the window is the bounded world made of the same cells, with its seam in view: the pictures, a mark, what the crosshair hits and its face, a creature's walk and step, a body's fall (" + std::to_string(same) + " of " + std::to_string(total) + " scenes equal, " + std::to_string(busy) + " showing land)");
+  // the same probe 100 million blocks away and at negative places, against home (the land repeats every 256)
+  {
+    Land L2; L2.period256 = true;
+    const int64_t pos[3][2] = {{40, 60}, {40 + 256 * 390625, 60 - 256 * 195312}, {40 - 256 * 12345, 60 + 256 * 777}};
+    Probe ps[3];
+    for (int i = 0; i < 3; ++i) {
+      new_window(9, pos[i][0], pos[i][1]);
+      cam_at(pos[i][0], 30, pos[i][1]);
+      pump(L2);
+      ps[i] = probe(true, pos[i][0], pos[i][1], 5);
+    }
+    ok(ps[0] == ps[1] && ps[0] == ps[2] && ps[0].path_n >= 5, "a probe (pictures, mark, pick, walk, body) at (40, 60), at (100 million, -50 million) and at a negative place is the same");
+  }
+  {   // a control for the probe itself: one block to the side is another place, so the probe must differ
+    Land L2; L2.period256 = true;
+    new_window(9, 41, 60); cam_at(41, 30, 60); pump(L2);
+    const Probe side = probe(true, 41, 60, 5);
+    new_window(9, 40, 60); cam_at(40, 30, 60); pump(L2);
+    control("the probe of one block to the side differs (the probe sees the land)", !(side == probe(true, 40, 60, 5)));
+  }
 }
 
 // ------------------------------------------------------------------ step 6
@@ -547,7 +593,7 @@ bool same_world_any_order(int knob_a, int knob_b, int64_t seed) {
 }
 
 // the nearest first: sprinting at 12 blocks a second (diagonally) keeps 96 blocks ready, with a budget of 100,000 units a tick and a rule that costs 350,000 a piece
-int64_t sprint_min_ready(int knob) {
+int64_t sprint_min_ready(int knob, bool one_axis = false) {
   Land L; L.units = 350000;
   vox::test_knob(3, 0);
   new_window(33);
@@ -555,7 +601,7 @@ int64_t sprint_min_ready(int knob) {
   vox::test_knob(3, knob);
   int64_t bx_q = 0, bz_q = 0, lo = 1 << 20;   // blocks * 256
   for (int tick = 0; tick < 60 * 40; ++tick) {   // 40 seconds
-    bx_q += 36; bz_q += 36;   // 12 blocks a second diagonally: 8.5 on each axis, 0.14 block a tick
+    bx_q += one_axis ? 51 : 36; bz_q += one_axis ? 0 : 36;   // 12 blocks a second diagonally: 8.5 on each axis, 0.14 block a tick
     vox::set_cam(bx_q + 128, 30 * 256, bz_q + 128);
     int made = 0;
     vox::land_pump(100000, &land_rule, &L, &made);
@@ -614,7 +660,9 @@ void land_tests() {
     const int64_t all = vox::land_pump(int64_t(1) << 50, &land_rule, &L, &made);
     std::printf("piece cost: the console's part (cells set up, heights, light) %lld units a piece, %d pieces, the window holds %d; memory: cells 4,194,304 bytes + light plane 4,194,304 + columns 131,072\n", (long long)(all / std::max(made, 1)), made, vox::win_pieces());
   }
-  const int64_t ok_min = sprint_min_ready(0);
+  const int64_t ok_min = sprint_min_ready(0), axis_min = sprint_min_ready(0, true), far_walk_min = sprint_min_ready(1);
+  std::printf("vox_ready while walking 12 blocks a second for 40 seconds, a piece a tick: nearest first %lld diagonal and %lld along one axis; farthest first %lld (the order does not hold the radius at walking speed, the budget does; the cold start below does tell the orders apart). vox_ready counts blocks whose cells are made; the light of the last 14 of them (a lamp's reach) can still gain from a piece that is to come: %lld without that margin\n", (long long)ok_min, (long long)axis_min, (long long)far_walk_min, (long long)(ok_min - 14));
+  ok(axis_min >= 96, "the same along one axis: at least 96 blocks stay ready (lowest: " + std::to_string(axis_min) + ")");
   ok(ok_min >= 96, "sprinting 12 blocks a second for 40 seconds with 100,000 units a tick (a piece costs 350,000) keeps at least 96 blocks ready (lowest: " + std::to_string(ok_min) + ")");
   const int near_t = ticks_to_ready96(0), far_t = ticks_to_ready96(1);
   ok(near_t <= 200, "from a cold start 96 blocks are ready after at most 200 pieces made nearest first (" + std::to_string(near_t) + ")");
@@ -669,12 +717,70 @@ void land_tests() {
     ok(good && R.read_other == -1, "a land rule that writes outside its piece changes nothing there, and reads -1 there");
   }
 
-  // a land rule that fails (budget) leaves an empty piece
-  {
-    vox::reset(); define_blocks(); int64_t u; vox::endless_new(1, &u); cam_at(0, 30, 0);
-    auto rule = [](void*, int64_t x0, int64_t z0, int64_t* units) { *units = 1; return x0 == 0 && z0 == 0 ? false : (vox::set(x0, 3, z0, B_STONE, units, new bool(false)), true); };
-    (void)rule;
+}
+
+
+// the changes kept for pieces that left: a cap on the pieces, so a cart that teleports and builds cannot grow the memory without end
+int64_t kept_after_jumps(int cap) {
+  Land L; L.units = 1;
+  vox::test_knob(5, cap);
+  new_window(60, 0, 0);
+  int64_t u; bool bad;
+  for (int j = 0; j < 100; ++j) {
+    cam_at(int64_t(j) * 1000, 30, 0);
+    pump(L);
+    vox::set(int64_t(j) * 1000 + 3, 40, 3, B_STONE, &u, &bad);
   }
+  cam_at(-5000000, 30, 0);
+  pump(L);
+  const int64_t n = vox::win_edit_count();
+  vox::test_knob(5, 0);
+  return n;
+}
+
+// a land rule that does everything a stranger's rule could: the world, the camera, the blocks, the light, big and extreme numbers
+bool hostile_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
+  int64_t u; bool bad;
+  const int64_t nums[] = {std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max(), -1, 0, 1 << 24, 100000000, -100000000, int64_t(1) << 40};
+  vox::new_world(64, 32, 64, &u);                    // refused while a piece is made
+  vox::endless_new(5, &u);                           // refused too
+  vox::set_block(B_LAMP, 0, 0, (13 << 4) | (rnd(2) ? 1 : 0), &u);   // a flag change of a block (a relight is owed after)
+  vox::set_cam(nums[rnd(8)], nums[rnd(8)], nums[rnd(8)]);
+  uint8_t cb[vox::kRays], lv[vox::kRays]; vox::DrawResult dr;
+  if (rnd(8) == 0) vox::draw(cb, lv, &dr);
+  vox::relight(&u);
+  for (int i = 0; i < 40; ++i) {
+    vox::box(nums[rnd(8)], nums[rnd(8)], rnd(130), -1, &u, &bad);
+    vox::ball(vox::wide_place(x0 + rnd(40) - 12, rnd(70), z0 + rnd(40) - 12), rnd(30), rnd(130), rnd(2) ? -1 : 0, &u, &bad);
+    vox::set(x0 + rnd(40) - 12, rnd(70) - 3, z0 + rnd(40) - 12, rnd(130) - 1, &u, &bad);
+    vox::get(nums[rnd(8)], nums[rnd(8)], nums[rnd(8)]);
+    vox::path(nums[rnd(8)], rnd(40), &u);
+    vox::toward(nums[rnd(8)], nums[rnd(8)], nums[rnd(8)], &u);
+  }
+  (void)ctx;
+  *units = 1000;
+  return rnd(5) != 0;   // and some of its pieces fail
+}
+
+void hostile_land_tests() {
+  Land L;
+  vox::reset(); define_blocks(); int64_t u;
+  vox::endless_new(8, &u);
+  cam_at(1000000, 30, -1000000);
+  int made = 0;
+  vox::land_pump(int64_t(1) << 50, &hostile_rule, &L, &made);
+  vox::set_block(B_LAMP, 0, 0, 13 << 4, &u);
+  cam_at(1000000, 30, -1000000);
+  int made2 = 0;
+  vox::land_pump(int64_t(1) << 50, &land_rule, &L, &made2);
+  for (int k = 0; k < 400 && !vox::lit(); ++k) { int64_t uu; vox::relight(&uu); }
+  bool top_ok, cover_ok;
+  heights_ok(&top_ok, &cover_ok);
+  ok(made >= 1 && vox::state().endless && vox::win_pieces() == 256 && top_ok && cover_ok, "a land rule that calls new_world, endless_new, set_block, draw, relight, set_cam and every write with extreme numbers leaves the endless window whole (" + std::to_string(made) + " pieces made by it, heights right)");
+  ok(vox::light_check(), "and the light of the window is what a relight from nothing gives");
+  const int64_t full = kept_after_jumps(0), capped = kept_after_jumps(30), loose = kept_after_jumps(1000000);
+  ok(capped == 30 && loose > 30 && full > 0, "the pieces that keep changes are capped (a cap of 30 pieces keeps " + std::to_string(capped) + " changes, none capped " + std::to_string(loose) + ")");
+  control("step 6 no cap on the pieces that keep changes (the store grows past the cap)", loose > 30);
 }
 
 // ------------------------------------------------------------------ Ember carts: @land, natives, the log
@@ -737,7 +843,6 @@ void cart_tests() {
     for (int t = 0; t < 1000; ++t) ec_tick(0);
     hash[be] = ec_stat(17);
     ok(log_text().find("land:") == std::string::npos, "a cheap land rule says nothing in the log");
-    ok(be == 1 || true, "");
   }
   ok(hash[0] != 0 && hash[0] == hash[1], "the endless world is the same world on the interpreter and the default (JIT) back end");
   {
@@ -795,6 +900,84 @@ fn make(x0: i64, z0: i64) { rule_body(x0, z0); vox_set(x0 + 40, 5, z0, 1); }
   ok(load_cart(std::string(kCartCommon), 1), "a cart with vox_endless and no @land loads");
   for (int t = 0; t < 20; ++t) ec_tick(0);
   ok(log_text().find("land:") == std::string::npos, "no land rule: nothing to say");
+
+  // end to end, through the natives on both back ends: a cart builds 100 million blocks from home and at a negative place, and the core reads it back
+  const std::string far_cart = R"EMB(
+fn at_far(x: i64, z: i64) {
+    vox_box(at(x + 3, 40, z + 2), at(x + 6, 42, z + 5), 1, -1);
+    vox_set(x + 4, 43, z + 3, 2);
+    vox_ball(at(x + 20, 50, z - 1), 12, 1, -1);
+}
+@on_tick
+fn tick() {
+    vox_cam(100000000 * 256, 40 * 256, 0 - 50000000 * 256);
+    vox_look(0, 0, 16, 0);
+    if (frame() >= 4) { at_far(100000000, 0 - 50000000); }
+    vox_draw();
+}
+@entry
+fn boot() {
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 13 * 16);
+    vox_sky(6, 7, 0, 0);
+    vox_endless(9);
+}
+)EMB";
+  for (int be = 0; be < 2; ++be) {
+    ok(load_cart(far_cart, be == 0 ? 1 : 0), "the far cart loads");
+    for (int t = 0; t < 12; ++t) ec_tick(0);
+    const int64_t X = 100000000, Z = -50000000;
+    ok(vox::get(X + 3, 40, Z + 2) == 1 && vox::get(X + 6, 42, Z + 5) == 1 && vox::get(X + 7, 42, Z + 5) == 0 && vox::get(X + 4, 43, Z + 3) == 2 && vox::get(X + 20, 50, Z - 1) == 1 && vox::get(X + 22, 50, Z - 1) == 1 && vox::get(X + 24, 50, Z - 1) == 0,
+       std::string("a cart writes with at() at (100 million, -50 million) and the core reads the same blocks back, on the ") + (be == 0 ? "interpreter" : "default back end"));
+    ok(vox::get(3, 40, 2) == -1 && vox::get(X + 4 - 256, 43, Z + 3) == -1, "and nothing of it appears at the place of the same bits near home");
+  }
+  // a hostile cart: every native with extreme numbers, in @entry, in @on_tick and in @land
+  const std::string hostile_cart = R"EMB(
+global s: i64 = 88172645463325252;
+fn nxt() -> i64 { s = s ^ (s << 13); s = s ^ (s >> 7); s = s ^ (s << 17); return s; }
+fn big() -> i64 {
+    let k: i64 = nxt() & 15;
+    if (k == 0) { return 0 - 9223372036854775807 - 1; }
+    if (k == 1) { return 9223372036854775807; }
+    if (k == 2) { return 0 - 1; }
+    if (k == 3) { return 100000000; }
+    if (k == 4) { return 0 - 100000000; }
+    if (k == 5) { return 1 << 40; }
+    if (k == 6) { return at(nxt(), nxt(), nxt()); }
+    return nxt();
+}
+fn noise_calls() {
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        vox_box(big(), big(), nxt() & 255, big());
+        vox_ball(big(), big(), nxt() & 255, big());
+        vox_set(big(), big(), big(), nxt());
+        vox_get(big(), big(), big());
+        vox_mark(big(), big(), big());
+        vox_path(big(), big());
+        vox_toward(big(), big(), big());
+        vox_at(big(), big(), big());
+        vox_pick(big());
+        vox_face();
+        vox_cam(big(), big(), big());
+        vox_look(big(), big(), big(), big());
+    }
+}
+@land
+fn make(x0: i64, z0: i64) { vox_box(at(x0, 0, z0), at(x0 + 15, 10, z0 + 15), 1, -1); noise_calls(); vox_new(64, 32, 64); vox_endless(1); }
+@on_tick
+fn tick() { noise_calls(); vox_cam(at(0, 0, 0), 20 * 256, 5000); vox_look(0, 0, 16, 0); vox_draw(); vox_spr(1, 8, 8, 0); vox_ready(); }
+@entry
+fn boot() { vox_block(1, 0, 0, 0); vox_block(2, 0, 0, 13 * 16); vox_endless(nxt()); noise_calls(); }
+)EMB";
+  for (int be = 0; be < 2; ++be) {
+    const bool loaded = load_cart(hostile_cart, be == 0 ? 1 : 0);
+    if (!loaded) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+    int rc = 0;
+    for (int t = 0; t < 150; ++t) rc = ec_tick(0);
+    bool top_ok = true, cover_ok = true;
+    if (vox::state().endless) heights_ok(&top_ok, &cover_ok);
+    ok(loaded && rc == 0 && top_ok && cover_ok, std::string("a cart that calls every block native with extreme numbers, in @entry, @on_tick and @land, runs 150 ticks and leaves the world whole, on the ") + (be == 0 ? "interpreter" : "default back end"));
+  }
   // old carts: at() in a vox_new world is the old number, through the natives
   const std::string old_cart = R"EMB(
 global ok1: i64 = 0;
@@ -819,14 +1002,17 @@ fn tick() { vox_cam(16 * 256, 10 * 256, 16 * 256); vox_draw(); }
 
 int main(int, char**) {
   places_tests();
-  ok(far_blocks_ok(false), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
-  control("step 4 places cut to the 8 bit fields of the old form", !far_blocks_ok(true));
+  ok(far_blocks_ok(0), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
+  control("step 4 places cut to the 8 bit fields of the old form", !far_blocks_ok(1));
+  control("step 4 places cut to 32 bits (int32_t)", !far_blocks_ok(2));
+  control("step 4 places cut to the low 32 bits", !far_blocks_ok(3));
   hostile_tests();
   window_walk_tests();
   ok(one_rect_ok(false), "a piece that comes into the window stamps exactly the rows of its 16 stripes (one rectangle) and no other row");
   control("step 5 a sender that marks the whole world for one piece", !one_rect_ok(true));
   picture_tests();
   land_tests();
+  hostile_land_tests();
   cart_tests();
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);

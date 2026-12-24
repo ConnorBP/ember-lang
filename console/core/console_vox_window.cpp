@@ -20,11 +20,12 @@ namespace ember::console::vox {
 
 uint8_t g_win_nbr[256];
 static uint64_t g_order_rng = 0;   // the shuffled order of the control
-int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten
+int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten, 5 the most pieces with kept changes
 
 namespace {
 
-constexpr int64_t kMaxEdits = 262144;   // the changes kept for pieces that are not in the window, at most (about 2 MB)
+constexpr int64_t kMaxEdits = 262144;   // the changes kept for pieces that are not in the window, at most (4 bytes each: 1 MB)
+constexpr size_t kMaxStoredPieces = 4096; // and for at most this many pieces (about 100 bytes of map and vector each: under 0.5 MB more)
 constexpr int kLocalBits = 14;          // 16 x 16 columns of 64 cells
 
 struct Win {
@@ -106,7 +107,7 @@ void evict(int s) {
             const int c = S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)];
             v.emplace_back(uint16_t(local), uint8_t(is_air(c) ? 0 : c));
         }
-        if (W.nstore + int64_t(v.size()) > kMaxEdits) {
+        if (W.nstore + int64_t(v.size()) > kMaxEdits || (!v.empty() && W.store.size() >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxStoredPieces))) {
             W.full = true;   // beyond the cap the changes are lost; the piece comes back as the land rule makes it
         } else if (!v.empty()) {
             W.nstore += int64_t(v.size());

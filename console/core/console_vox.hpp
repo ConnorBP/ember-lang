@@ -168,7 +168,7 @@ bool land_active(int64_t* x0, int64_t* z0);   // a land rule is running: the pie
 int64_t land_strays();                        // cells the last rule tried to write outside its piece (they are dropped)
 // How many blocks round the camera are complete: every piece within it is in the window (and lit). 0 when the piece of the eye is missing.
 int64_t ready_radius(int64_t* units);
-int64_t pick_face();                              // the face (0 +x, 1 -x, 2 up, 3 down, 4 +z, 5 -z) of the last vox_pick
+int64_t pick_face();                              // the face of the last vox_pick, numbered as in the bounded world's pick (0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z)
 // For the tests and the graphics side: the pieces in the window now, which piece is in a slot, and the slots changed since a stamp.
 int win_pieces();
 bool win_piece_at(int slot, int64_t* cx, int64_t* cz);   // slot = (x >> 4 & 15) << 4 | (z >> 4 & 15) of the physical column
