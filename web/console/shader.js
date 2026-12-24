@@ -15,7 +15,7 @@
   const W = 160, H = 144, MAXCALLS = 8;
   // Texture units of a shader draw. The merge pass keeps u_fb, u_lp, u_hu, u_dz on 0, 1, 10, 11; a shader has at most 16 samplers, and a sampler
   // of one type must not share a unit with one of another type (the arrays and the cells are usampler2D). Unit 7 is the scratch for uploads.
-  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12;
+  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_HIT = 4, U_AIM = 5, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12;
   const VH_W = 256, VH_H = 320;
 
   // ---- the run time limit (plan_GPU_SHADERS 10.1): the same states as console/display/shader_pace.hpp ---------------------------------
@@ -139,6 +139,23 @@
     '}'].join('\n') + '\n';
 
   // create(gl) -> pipeline, or null when gl is not a WebGL2 context or a fixed program fails
+  // vox_see (RAYS.md): the engine's walk in a pass of its own into an RG32UI target of 160 x 144. WebGL2 renders into it without an extension; a context that does not
+  // says so here and the cart's carts then load with the shader walking itself (the core's ec_shader_see(0), asked before a cart loads).
+  EPS.seeProbe = function (gl) {
+    if (!gl || typeof gl.clearBufferuiv !== 'function') return false;
+    const t = gl.createTexture(), f = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, W, H, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE && gl.getError() === 0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); gl.deleteTexture(t); gl.getError();
+    return ok;
+  };
+  // Before the first cart loads (the module is told: _ec_shader_see(EPS.probeSee() ? 1 : 0)): a scratch context of the same browser.
+  EPS.probeSee = function () {
+    try { const c = document.createElement('canvas'); c.width = c.height = 4; return EPS.seeProbe(c.getContext('webgl2')); } catch (e) { return false; }
+  };
   EPS.create = function (gl) {
     if (!gl || typeof WebGL2RenderingContext === 'undefined' || !(gl instanceof WebGL2RenderingContext)) return null;
     function sh(type, src) {
@@ -334,7 +351,7 @@
                   locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
                   vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
-                  vh: loc(p, 'u_vh'),
+                  vh: loc(p, 'u_vh'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
       if (o.vox) for (let i = 0; i < 24; i++) o.vcam.push(loc(p, 'u_vcam[' + i + ']'));
@@ -342,7 +359,7 @@
       byHash[hash] = progs.length - 1;
       return progs.length - 1;
     }
-    function clearPrograms() { progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
+    function clearPrograms() { seeProg = -1; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
     function resolve(plane, chan, dst, away) {
       gl.useProgram(pResolve);
       bind(0, tFb); gl.uniform1i(uR.fb, 0);
@@ -385,6 +402,11 @@
         bind(U_LOOK, lookTex); if (pr.vlook) gl.uniform1i(pr.vlook, U_LOOK);
         for (let i = 0; i < 4; i++) if (pr.vd[i]) gl.uniform1i(pr.vd[i], voxDims[i]);
         if (c.vcam) for (let i = 0; i < 24; i++) if (pr.vcam[i]) gl.uniform1f(pr.vcam[i], c.vcam[i]);
+      }
+      if (pr.hit && seeTex[seeAt]) { bind(U_HIT, seeTex[seeAt]); gl.uniform1i(pr.hit, U_HIT); }
+      if (pr.aim && c.aim) {                                // the aim table: four copies in turn, 20 x 18 floats
+        if (!aimTex[0]) for (let i = 0; i < 4; i++) { aimTex[i] = newTex(); bind(U_AIM, aimTex[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 20, 18, 0, gl.RED, gl.FLOAT, null); }
+        aimAt = (aimAt + 1) & 3; bind(U_AIM, aimTex[aimAt]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 20, 18, gl.RED, gl.FLOAT, c.aim); gl.uniform1i(pr.aim, U_AIM);
       }
       if (pr.vh) { bind(U_VH, voxDisplay >= 0 ? vhTex[voxDisplay] : blankVh); gl.uniform1i(pr.vh, U_VH); }
       for (let a = 0; a < arrTex.length; a++) if (arrTex[a]) { bind(U_ARR + a, arrTex[a].t); gl.uniform1i(arrTex[a].loc, U_ARR + a); }
@@ -429,6 +451,31 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.clearColor(0, 0, 0, 1);
     }
+    // vox_see: the walk pass, one RG32UI target for each of three frames in turn
+    const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
+    let seeAt = 0, aimAt = 0, seeProg = -1;
+    function seePass(c) {
+      if (!seeOk || !c.see) return false;
+      if (seeProg < 0) { seeProg = addProgram('see', c.see, [], [], []); if (seeProg < 0) return false; }
+      seeAt = (seeAt + 1) % 3;
+      if (!seeTex[seeAt]) {
+        const t = seeTex[seeAt] = newTex();
+        bind(U_HIT, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, W, H, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
+        const f = seeFbo[seeAt] = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+      }
+      const pr = progs[seeProg];
+      bind(U_HIT, null);
+      drawState();
+      setupCall(pr, Object.assign({}, c, { uniforms: [] }), [], null);
+      if (pr.reach) gl.uniform1f(pr.reach, c.seeReach);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, seeFbo[seeAt]); gl.viewport(0, 0, W, H);
+      gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0xffffffff, 0, 0, 0]));   // a ray that finds nothing writes 0xffffffff
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return true;
+    }
     let lastFused = false;
     // frame = { fb, lp, plane, calls: [{ prog, x0, y0, x1, y1, camX, camY, frame, dl, pal0, pal1, uniforms, snapFb, snapLp, plane, fusable }], vox, away,
     //           defer: the display's fuseTargets() or absent }
@@ -445,6 +492,7 @@
       if (frame.defer && n === 1 && calls.length === 1) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
         if (ft && c.fusable && !c.snapFb && frame.defer.lut) {
+          if (c.see) seePass(c);
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
           lastFused = true;
@@ -468,6 +516,7 @@
           if (c.plane && c.snapLp) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapLp); }
           resolve(c.plane && !!c.snapLp, 2, sT);
         }
+        if (c.see) seePass(c);
         const arrTex = uploadArrays(pr, c);
         setupCall(pr, c, arrTex, null);
         if (pr.pic) { bind(0, sT.t); gl.uniform1i(pr.pic, 0); }
@@ -540,7 +589,7 @@
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       fenceT = frameT0;
     }
-    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render,
+    return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render,
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
@@ -579,6 +628,12 @@
         const ap = M._ec_shader_array_data(k, a), al = M._ec_shader_array_len(k, a);
         if (ap) arrays.push({ id: M._ec_shader_array_id(k, a), len: al, data: M.HEAPU8.subarray(ap, ap + al) });
       }
+      const sr = M._ec_shader_see_info ? M._ec_shader_see_info(k) : 0;   // vox_see: 0 no, 1 yes (the reach is no global), else 2 + the uniform that holds the reach
+      if (sr && !pipe.seeOk) state.error = 'vox_see: this browser cannot draw the walk pass into a whole number target';
+      let seeReach = 176;
+      if (sr > 1 && nu > sr - 2) seeReach = new Float32Array(M.HEAPU8.buffer.slice(up + 4 * (sr - 2), up + 4 * (sr - 1)))[0];
+      if (sr && !state.seeGlsl) state.seeGlsl = M.UTF8ToString(M._ec_see_glsl());
+      const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(i) : 0;
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(i) : 0;
       if ((M._ec_shader_info(k, 1) & 16) && !state.vox && M._ec_vox_info(0)) {   // the block world, once a frame
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
@@ -590,6 +645,7 @@
                       dims: [M._ec_vox_info(1), M._ec_vox_info(2), M._ec_vox_info(3), M._ec_vox_info(4)] };
       }
       calls.push({
+        see: sr ? state.seeGlsl : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
         vcam: vc ? new Float32Array(M.HEAPU8.buffer.slice(vc, vc + 96)) : null,
         arrays: arrays,
         prog: state.prog[k], x0: M._ec_shade_info(i, 1), y0: M._ec_shade_info(i, 2), x1: M._ec_shade_info(i, 3), y1: M._ec_shade_info(i, 4),
