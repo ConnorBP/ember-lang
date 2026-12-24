@@ -1,0 +1,14 @@
+# Tests that no pull-request CI job runs, each with its reason. See check_ci_coverage.py.
+# `name reason` for a ctest name or a script path; `re:PATTERN reason` for a regular expression over ctest names.
+bench_ember_vs_as timing benchmark of the Windows build (AngelScript comparison); a timing is not a pass or fail
+bench_codegen_paths timing benchmark; its correctness part is the ctest bench_codegen_paths_selftest, which runs
+in_context_threads excluded in every job since a runner SEGFAULT (ba88e276); TODO.md follows it
+vst3_soak 30 s real-time soak of the VST3 wrapper (label soak); needs a quiet machine, run by hand before a release
+linux_market_live asks the live Market site; no CI job may call the live site (run by hand with console/linux/test_market_live.sh)
+re:^(fp|hb)_ the filter and music plugin tests live in .github/workflows/filter-plugin.yml, which runs on pushes to the two plugin branches and by hand, not on pull requests (80 minute Windows job)
+.agents/hooks/check_todos_on_stop.py an agent hook of the developer machine, not part of the product
+console/linux/test_qemu_oldglibc.sh needs a Debian buster arm64 sysroot (debootstrap from archive.debian.org, a 400 MB tree, 10+ minutes) and the old-glibc build; a weekly job is queued in TODO.md
+# Left out of linux-arm64-qemu on purpose (checked on a build configured with -DEMBER_TEST_SHARDS=8):
+qemu:re:^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$ see the three entries above
+qemu:re:^filter_lab_(howl|cascade|prism|squelch|controls)$ macos-arm64 runs the same suites on a real ARM64 core in 1 to 4 minutes; emulated 17 to 45
+qemu:re:^backend_conf_ label backend_conf: the backend-conf job runs the whole suite (wasm and x64 JIT, node)
