@@ -417,6 +417,7 @@
       }
       if (pr.hit && seeTex[seeAt]) { bind(U_HIT, seeTex[seeAt]); gl.uniform1i(pr.hit, U_HIT); }
       if (pr.aim && c.aim) {                                // the aim table: four copies in turn, 20 x 18 floats
+        gl.activeTexture(gl.TEXTURE0 + U_AIM);              // newTex binds on the active unit: not on the look table's, which the walk pass reads
         if (!aimTex[0]) for (let i = 0; i < 4; i++) { aimTex[i] = newTex(); bind(U_AIM, aimTex[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 20, 18, 0, gl.RED, gl.FLOAT, null); }
         aimAt = (aimAt + 1) & 3; bind(U_AIM, aimTex[aimAt]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 20, 18, gl.RED, gl.FLOAT, c.aim); gl.uniform1i(pr.aim, U_AIM);
       }
@@ -471,6 +472,7 @@
       if (seeProg < 0) { seeProg = addProgram('see', c.see, [], [], []); if (seeProg < 0) return false; }
       seeAt = (seeAt + 1) % 3;
       if (!seeTex[seeAt]) {
+        gl.activeTexture(gl.TEXTURE0 + U_HIT);              // newTex binds on the active unit: this one is cleared again below
         const t = seeTex[seeAt] = newTex();
         bind(U_HIT, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, W, H, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
         const f = seeFbo[seeAt] = gl.createFramebuffer();
