@@ -15,6 +15,7 @@
 #include <chrono>
 #include <set>
 #include "ember_console.hpp"
+#include "console_shader_scan.hpp"
 
 namespace {
 
@@ -440,6 +441,38 @@ int main() {
       "@shader fn f(x: f32, y: f32) -> i64 { return noise(2); }\n"
       "@on_tick fn tick() { cls(1); shade(f); }\n";
   ok(load(own_names2) >= 0, "a cart with a shader keeps its own function `noise`");
+
+  // ---- the eight-bytes-at-a-time scans of shade_compact against the plain loops ----
+  {
+    using namespace ember::console;
+    uint64_t rng = 0x9e3779b97f4a7c15ull;
+    auto next = [&] { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; };
+    bool same = true;
+    for (int round = 0; round < 400 && same; ++round) {
+      std::vector<uint8_t> px(kFbBytes);
+      const int mode = round % 4;   // 0 all plain, 1 sparse holes, 2 big uniform runs, 3 noise with every value
+      for (int i = 0; i < kFbBytes; ++i) {
+        const uint64_t r = next();
+        if (mode == 0) px[size_t(i)] = uint8_t(r & 15);
+        else if (mode == 1) px[size_t(i)] = (r % 97 == 0) ? uint8_t(16 + (r >> 8) % 9) : uint8_t((r >> 16) & 15);
+        else if (mode == 2) px[size_t(i)] = uint8_t(((i / 24 + round) % 3 == 0) ? 16 + (i / 480) % 9 : (i / 7) & 15);
+        else px[size_t(i)] = uint8_t(r);
+      }
+      const size_t n = 1 + size_t(next() % 9), lim = 1 + size_t(next() % n);
+      std::vector<char> a(n, 0), b(n, 0);
+      for (int i = 0; i < kFbBytes; ++i)
+        if (px[size_t(i)] >= kHoleBase && size_t(px[size_t(i)] - kHoleBase) < lim) a[size_t(px[size_t(i)] - kHoleBase)] = 1;
+      scan::mark_live(px.data(), lim, b.data());
+      if (a != b) same = false;
+      int remap[256];
+      for (int& r : remap) r = int(next() % 40);
+      std::vector<uint8_t> q = px;
+      for (int i = 0; i < kFbBytes; ++i) if (q[size_t(i)] >= kHoleBase) q[size_t(i)] = uint8_t(remap[q[size_t(i)]]);
+      scan::remap_px(px.data(), remap);
+      if (q != px) same = false;
+    }
+    ok(same, "shade_compact's word scans mark and renumber exactly like the plain loops");
+  }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
