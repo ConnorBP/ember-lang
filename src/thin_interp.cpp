@@ -2199,11 +2199,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             return result;
         case TermKind::Trap:
             if (term.loc.line != 0) {
-                InterpTrap tt(TrapReason(term.trap_reason), "trap terminator");
+                InterpTrap tt(TrapReason(term.trap_reason), term.trap_reason == uint8_t(TrapReason::MissingReturn) ? trap_term_detail(term.trap_reason, thf.name).c_str() : "trap terminator");
                 tt.loc = term.loc; tt.fn = &thf;
                 throw tt;
             }
-            EMBER_INTERP_TRAP_THROW(TrapReason(term.trap_reason), "trap terminator");
+            EMBER_INTERP_TRAP_THROW(TrapReason(term.trap_reason), term.trap_reason == uint8_t(TrapReason::MissingReturn) ? trap_term_detail(term.trap_reason, thf.name).c_str() : "trap terminator");
             break;
         }
         // loop back: if have_catch_target, the next iteration resets cur_block.

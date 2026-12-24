@@ -2418,8 +2418,7 @@ struct ThinLowerer {
                 // trusts an enum value to be one of its variants, which arithmetic can
                 // break) has no value to return: trap instead of returning an unset one. The
                 // trap carries the function's location so every backend reports the same site.
-                // TODO: a dedicated missing-return TrapReason.
-                set_term_trap(uint8_t(TrapReason::None), f.loc);
+                set_term_trap(uint8_t(TrapReason::MissingReturn), f.loc);
             } else {
             // run remaining cleanups through depth 0, unwind any active try
             // handlers, then return void

@@ -6879,7 +6879,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // the end of an exhaustive match) has no value to return: trap, as ThinIR does.
     // Only where the end can be reached: a body that always returns gets no dead trap
     // (it would add code, and host pointers that keep the function out of an .em file).
-    if (f.ret && !f.ret->is_void() && !never_reaches_end(f.body)) cg.emit_trap(int(TrapReason::None), "missing return");
+    if (f.ret && !f.ret->is_void() && !never_reaches_end(f.body)) cg.emit_trap(int(TrapReason::MissingReturn), intern_trap_detail(trap_term_detail(uint8_t(TrapReason::MissingReturn), f.name)));
     else cg.emit_epilogue();
     if (gc_zero && cg.gc_map->offs.empty()) {
         cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call

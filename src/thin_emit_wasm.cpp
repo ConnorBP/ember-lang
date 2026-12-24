@@ -1022,7 +1022,7 @@ struct FnEmit {
         switch (t.kind) {
         case TermKind::Return: emit_return_value(t); break;
         case TermKind::Trap: {
-            uint32_t site = M.add_site(t.trap_reason, "trap terminator", name, t.loc.line != 0 ? t.loc : Loc{cur_line_prev, cur_col_prev}, false);
+            uint32_t site = M.add_site(t.trap_reason, t.trap_reason == uint8_t(TrapReason::MissingReturn) ? trap_term_detail(t.trap_reason, name) : std::string("trap terminator"), name, t.loc.line != 0 ? t.loc : Loc{cur_line_prev, cur_col_prev}, false);
             trap_plain(site); code.op(op::unreachable);
             break;
         }

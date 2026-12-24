@@ -52,6 +52,7 @@
 #include <csetjmp>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include "store_context.hpp"  // StoreQuota (per-context extension-store quota)
@@ -141,10 +142,15 @@ enum class TrapReason : uint8_t {
                           // failed. Raised as a PENDING trap (see
                           // context_t::pending_trap): the interpreter traps at
                           // the native call, JIT code at the next budget check.
+    MissingReturn,        // a function with a result ran off the end of its body
+                          // without returning (an enum value outside its
+                          // variants slipped past an exhaustive match, ...).
+                          // The detail names the function. Appended last so
+                          // every serialised ordinal keeps its meaning.
 };
 
 // Highest valid TrapReason ordinal (deserializers reject anything above it).
-constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::OutOfMemory);
+constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::MissingReturn);
 
 // ---- GA-DIAG-04: where a runtime trap happened (debug builds only) ----
 // One source position: file (mapped through the SourceMap, "<script>" with
@@ -402,8 +408,21 @@ inline const char* trap_reason_str(TrapReason r) {
     case TrapReason::IntegerOverflow:    return "integer overflow";
     case TrapReason::DivOverflow:        return "division overflow";
     case TrapReason::OutOfMemory:        return "out of memory";
+    case TrapReason::MissingReturn:      return "missing return";
     }
     return "unknown";
+}
+
+// The text of a trap terminator's detail: a MissingReturn names the function (the others keep the plain word "trap"). The
+// JIT backends bake the pointer into code, so the text is interned for the life of the process (one entry per function name).
+inline std::string trap_term_detail(uint8_t reason, const std::string& fn) {
+    return reason == uint8_t(TrapReason::MissingReturn) ? "missing return in function '" + fn + "'" : std::string("trap");
+}
+inline const char* intern_trap_detail(const std::string& text) {
+    static std::mutex m;
+    static std::set<std::string> pool;
+    std::lock_guard<std::mutex> g(m);
+    return pool.insert(text).first->c_str();
 }
 
 // Raise a trap from a native that cannot longjmp: record it (first one wins),

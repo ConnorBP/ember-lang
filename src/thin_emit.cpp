@@ -2944,7 +2944,7 @@ struct EmitCtx {
             break;
         case TermKind::Trap:
             if (dbg && term.loc.line != 0) dbg->note(uint32_t(e.code.size()), term.loc.line, term.loc.col);
-            emit_trap(int(term.trap_reason), "trap");
+            emit_trap(int(term.trap_reason), intern_trap_detail(trap_term_detail(term.trap_reason, thf.name)));
             break;
         case TermKind::None:
             // no terminator (shouldn't happen for a well-formed function)

@@ -251,6 +251,7 @@
     if (/division overflow/.test(msg)) return 'MIN / -1 does not fit the type.';
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
+    if (/missing return/.test(msg)) return 'A function with a result reached its end without `return`: end every path with `return value;` (the name in the message is the function).';
     return null;
   }
 
