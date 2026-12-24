@@ -1,5 +1,4 @@
 // expect: 1
-// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 struct Point { x: i64; y: i64; }
 
 fn make_point(x: i64, y: i64) -> Point {

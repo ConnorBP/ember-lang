@@ -1,5 +1,4 @@
 // expect: 42
-// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 // A nested struct field of a struct literal may be any expression of that struct type.
 struct Point { x: i64; y: i64; }
 struct Pair { a: Point; b: Point; }

@@ -1,5 +1,4 @@
 // expect: 42
-// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 // `return` of a struct may be a field, an element, a ternary, a global.
 struct Point { x: i64; y: i64; }
 struct Pair { a: Point; b: Point; }

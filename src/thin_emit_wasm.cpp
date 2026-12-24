@@ -67,6 +67,52 @@ int norm_key(const Type* t) {
     return 2 + bits * 2 + (t->is_uint() ? 1 : 0);
 }
 
+// A call through a function handle (&f) may reach any function of the module whose parameter and result shapes match the call
+// site's: the same words in the same order (a struct by value of the same name, a slice of the same element, a scalar of the
+// same value class), the same result shape, and not a lambda body. This is the interpreter's signature rule (thin_interp.cpp,
+// call_words_match / call_rets_match); a handle whose target is outside the set traps BadCallTarget.
+bool is_struct_value_type(const Type* t) { return t && !t->is_slice && !t->is_lambda && t->array_len == 0 && t->prim == Prim::Void && !t->struct_name.empty(); }
+bool indirect_matches(const ThinInstr& in, const ThinFunction& callee) {
+    const Type* rt = in.ret_type;
+    const bool ret_struct = is_struct_value_type(rt);
+    if (ret_struct != callee.frame.returns_struct_by_ptr) return false;
+    // a lambda body takes its environment first: only a lambda value reaches it
+    for (const auto& p : callee.frame.params) { if (!p.ty) continue; if (p.name == "__env") return false; break; }
+    if (ret_struct) { if (!is_struct_value_type(callee.ret_type) || callee.ret_type->struct_name != rt->struct_name) return false; }
+    else if (rt && rt->is_slice) { if (!callee.ret_type || !callee.ret_type->is_slice || !rt->same(*callee.ret_type)) return false; }
+    else {
+        const Type* ct = callee.ret_type;
+        const bool av = !rt || rt->is_void(), bv = !ct || ct->is_void();
+        if (av != bv) return false;
+        if (!av && (is_aggregate(ct) || class_of_type(rt) != class_of_type(ct))) return false;
+    }
+    size_t a = ret_struct ? 1 : 0;
+    for (const auto& p : callee.frame.params) {
+        if (!p.ty) continue;
+        if (a >= in.args.size()) return false;
+        const int32_t afo = a < in.arg_frame_offs.size() ? in.arg_frame_offs[a] : -1;
+        const Type* at = a < in.arg_types.size() ? in.arg_types[a] : nullptr;
+        if (p.ty->is_lambda) return false;
+        if (p.ty->is_slice) {
+            if (!at || !at->is_slice || !at->same(*p.ty)) return false;
+            a += 2; continue;
+        }
+        if (is_aggregate(p.ty)) {
+            if (!(in.args[a] == 0 && afo != -1) || !is_struct_value_type(p.ty) || !at || at->struct_name != p.ty->struct_name) return false;
+            ++a; continue;
+        }
+        if ((in.args[a] == 0 && afo != -1) || (at && is_aggregate(at))) return false;
+        if (class_of_type(at) != class_of_type(p.ty)) return false;
+        ++a;
+    }
+    return a == in.args.size();
+}
+std::vector<uint32_t> indirect_candidates(const std::vector<const ThinFunction*>& fns, const ThinInstr& in) {
+    std::vector<uint32_t> out;
+    for (uint32_t i = 0; i < fns.size(); ++i) if (fns[i]->slot >= 0 && indirect_matches(in, *fns[i])) out.push_back(i);
+    return out;
+}
+
 std::string json_escape(const std::string& s) {
     std::string o;
     for (unsigned char c : s) {
@@ -1002,6 +1048,8 @@ struct FnEmit {
     void emit_cmp(const ThinInstr& in);
     void emit_cast(const ThinInstr& in);
     void emit_call_script(const ThinInstr& in);
+    void emit_call_imp(const ThinInstr& in, uint32_t callee_idx);
+    void emit_call_indirect(const ThinInstr& in);
     void emit_call_native(const ThinInstr& in);
     void emit_mem_load(const ThinInstr& in);
     void emit_mem_store(const ThinInstr& in, bool store_addr);
@@ -1168,7 +1216,7 @@ bool FnEmit::analyse_imp() {
         case ThinOp::FieldAddr: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: touch(in.meta.frame_off + in.meta.field_off); break;
         case ThinOp::StringDecrypt: case ThinOp::ConstStringRef: if (M.lit_copy[fn_pos] && in.meta.len > 0) touch(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off); break;
         case ThinOp::CopyBytes: touch(in.meta.frame_off); touch(in.meta.field_off); break;
-        case ThinOp::CallScript: for (int32_t o : in.arg_frame_offs) if (o != -1) touch(o); break;
+        case ThinOp::CallScript: case ThinOp::CallIndirect: for (int32_t o : in.arg_frame_offs) if (o != -1) touch(o); break;
         default: break;
         }
     }
@@ -1596,12 +1644,9 @@ void FnEmit::emit_mem_store(const ThinInstr& in, bool store_addr) {
     (void)store_addr;
 }
 
-void FnEmit::emit_call_script(const ThinInstr& in) {
+void FnEmit::emit_call_imp(const ThinInstr& in, uint32_t callee_idx) {
     const uint32_t line = in.loc.line;
-    auto it = M.slot_to_fn.find(in.meta.slot);
-    if (it == M.slot_to_fn.end()) { refuse(line, "call_target", "call to a function outside the module (slot " + std::to_string(in.meta.slot) + ")"); return; }
-    const ThinFunction& callee = *M.fns[it->second];
-    if (M.imp) {
+    const ThinFunction& callee = *M.fns[callee_idx];
         size_t a = 0, pi = 0;
         if (callee.frame.returns_struct_by_ptr) {   // the hidden result pointer comes first
             const int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
@@ -1624,13 +1669,53 @@ void FnEmit::emit_call_script(const ThinInstr& in) {
             const VC pc = class_of_type(pt);
             if (pc == C_I64) get_i(in.args[a], line); else get_f(in.args[a], pc, line);
         }
-        code.call(M.script_index(it->second));
+        code.call(M.script_index(callee_idx));
         depth_leave();
         if (!callee.ret_type || callee.ret_type->is_void() || callee.frame.returns_struct_by_ptr) return;
         if (callee.ret_type->is_slice) { if (in.dst != 0) pair_dst(in); else { code.op(op::drop); code.op(op::drop); } return; }
         if (in.dst != 0) { if (vcls[in.dst] == C_I64) norm_from(callee.ret_type, in.ret_type, true); set_dst(in); } else code.op(op::drop);
-        return;
+}
+
+// A call through a function handle: the handle is range checked, then a br_table picks one arm per possible target (the functions of
+// the module with the call site's shape); an arm is an ordinary call. A handle that selects no arm traps BadCallTarget, as the
+// interpreter does. The CallTargetGuard before the call has nothing to add (the table is the allowlist).
+void FnEmit::emit_call_indirect(const ThinInstr& in) {
+    const uint32_t line = in.loc.line;
+    if (!M.imp) { refuse(line, "CallIndirect", "an indirect call needs the imported-memory module"); return; }
+    if (in.src1 == 0 || in.src1 >= nv || vcls[in.src1] != C_I64 || pairv[in.src1]) { refuse(line, "CallIndirect", "the call target is not a plain handle"); return; }
+    const std::vector<uint32_t> cands = indirect_candidates(M.fns, in);
+    if (cands.size() > 256) { refuse(line, "indirect_targets", "more than 256 functions can be reached through this handle call"); return; }
+    const uint32_t k = uint32_t(cands.size());
+    const uint32_t site = site_for(in, TrapReason::BadCallTarget, "call-target provenance: handle not a registered function", false);
+    if (k == 0) { trap_plain(site); return; }
+    int32_t max_slot = 0;
+    for (uint32_t c : cands) max_slot = std::max(max_slot, M.fns[c]->slot);
+    std::vector<uint32_t> arm_of(size_t(max_slot) + 1, k);   // k = the bad arm
+    for (uint32_t j = 0; j < k; ++j) arm_of[size_t(M.fns[cands[j]]->slot)] = j;
+    code.block_void();   // done
+    code.block_void();   // bad
+    for (uint32_t j = 0; j < k; ++j) code.block_void();   // the arms, the last one outermost
+    get_i(in.src1, line); code.i64c(int64_t(max_slot) + 1); code.op(op::i64_ge_u); code.br_if(k);
+    get_i(in.src1, line); code.op(op::i32_wrap_i64);
+    code.op(0x0E); code.idx(uint32_t(arm_of.size()));
+    for (uint32_t t : arm_of) code.idx(t);
+    code.idx(k);
+    code.end();   // the first arm starts here
+    for (uint32_t j = 0; j < k; ++j) {
+        emit_call_imp(in, cands[j]);
+        code.br(k - j);   // done
+        code.end();
     }
+    trap_plain(site);
+    code.end();   // done
+}
+
+void FnEmit::emit_call_script(const ThinInstr& in) {
+    const uint32_t line = in.loc.line;
+    auto it = M.slot_to_fn.find(in.meta.slot);
+    if (it == M.slot_to_fn.end()) { refuse(line, "call_target", "call to a function outside the module (slot " + std::to_string(in.meta.slot) + ")"); return; }
+    const ThinFunction& callee = *M.fns[it->second];
+    if (M.imp) { emit_call_imp(in, it->second); return; }
     // arguments in order, converted to the callee's parameter classes
     size_t pi = 0;
     for (size_t i = 0; i < in.args.size(); ++i) {
@@ -1852,6 +1937,8 @@ void FnEmit::emit_instr(const ThinInstr& in) {
     case ThinOp::Cast: emit_cast(in); break;
     case ThinOp::CallNative: emit_call_native(in); break;
     case ThinOp::CallScript: emit_call_script(in); break;
+    case ThinOp::CallIndirect: emit_call_indirect(in); break;
+    case ThinOp::CallTargetGuard: if (!M.imp) refuse(line, "CallTargetGuard", "operation CallTargetGuard is not supported"); break;
     case ThinOp::IndexAddr: {
         const int32_t width = in.meta.width;
         if (in.src1 != 0) {
@@ -1929,6 +2016,9 @@ int32_t call_graph_depth(const Module& M) {
                 if (it == M.slot_to_fn.end()) return -1;
                 edges[i].push_back(it->second);
             } else if (in.op == ThinOp::CallNative) has_native[i] = 1;
+            else if (in.op == ThinOp::CallIndirect && M.imp) {   // every function the handle may reach
+                for (uint32_t c : indirect_candidates(M.fns, in)) edges[i].push_back(c);
+            }
             else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return -1;
         }
     }
@@ -1997,6 +2087,12 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
             ch = false;
             for (size_t fi = 0; fi < fns.size(); ++fi) if (!M.lit_copy[fi])
                 for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
+                    if (in.op == ThinOp::CallIndirect) {   // any target that copies its literals
+                        bool hit = false;
+                        for (uint32_t c : indirect_candidates(M.fns, in)) hit = hit || M.lit_copy[c];
+                        if (hit) for (const Type* at : in.arg_types) if (at && at->is_slice && at->elem && at->elem->byte_size() == 1) { M.lit_copy[fi] = 1; ch = true; break; }
+                        continue;
+                    }
                     if (in.op != ThinOp::CallScript) continue;
                     auto q = M.slot_to_fn.find(in.meta.slot);
                     if (q == M.slot_to_fn.end() || !M.lit_copy[q->second]) continue;
