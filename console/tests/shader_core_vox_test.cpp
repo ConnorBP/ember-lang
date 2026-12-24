@@ -805,6 +805,185 @@ void map_tests() {
     ok(map_is_live(), "control: stamped, the map follows");
   }
 }
+
+// ---- crosses (vox_block shape 1): two planes from corner to corner, against a slow exact reference in double ----
+// The reference walks the ray cell by cell in double and works the planes out from the equations; a ray that comes within 5e-4 of anything the answer depends on (a cell edge,
+// the border of a plane, a texel border, the 9 block limit, the end of reach, two walls reached together, a plane nearly parallel) is "delicate" and is not compared.
+struct XRef { int id = 0, x = 0, y = 0, z = 0, side = 0; double far = 0, u = 0, v = 0; bool delicate = false; };
+bool g_wrong_plane = false;   // control: the second plane is x + z = 0.9
+void ref_cross(const Ray& r, XRef* o) {
+  const vox::State& S = vox::state();
+  *o = XRef();
+  o->far = r.reach;
+  const double f[3] = {r.f[0], r.f[1], r.f[2]}, d[3] = {r.d[0], r.d[1], r.d[2]}, reach = r.reach, eps = 5e-4;
+  int c[3] = {int(std::floor(f[0])), int(std::floor(f[1])), int(std::floor(f[2]))};
+  double tmax[3], dt[3];
+  int st[3];
+  for (int a = 0; a < 3; ++a) {
+    st[a] = d[a] >= 0 ? 1 : -1;
+    dt[a] = d[a] == 0 ? 1e30 : std::fabs(1.0 / d[a]);
+    tmax[a] = d[a] == 0 ? 1e30 : ((d[a] > 0 ? c[a] + 1 - f[a] : f[a] - c[a]) / std::fabs(d[a]));
+  }
+  const int dims[3] = {S.sx, S.sy, S.sz};
+  double tcur = 0;
+  for (int it = 0; it < 600; ++it) {
+    int ax = 0;
+    for (int a = 1; a < 3; ++a) if (tmax[a] < tmax[ax]) ax = a;
+    for (int a = 0; a < 3; ++a) if (a != ax && std::fabs(tmax[a] - tmax[ax]) < eps) o->delicate = true;
+    tcur = tmax[ax];
+    if (tcur > reach) break;
+    c[ax] += st[ax];
+    tmax[ax] += dt[ax];
+    if (c[0] < 0 || c[1] < 0 || c[2] < 0 || c[0] >= dims[0] || c[1] >= dims[1] || c[2] >= dims[2]) continue;   // outside the world: air (a ray from above comes in)
+    const int id = vox::cell_id(c[0], c[1], c[2]);
+    if (id == 0) continue;
+    const int kind = vox::block_flags(id);
+    if (!(kind & vox::kKindCross)) {   // a plain cube: its face at the entry
+      o->id = id; o->x = c[0]; o->y = c[1]; o->z = c[2]; o->far = tcur;
+      o->side = ax == 0 ? 1 : (ax == 2 ? 2 : (d[1] >= 0 ? 3 : 0));
+      if (std::fabs(tcur - reach) < eps) o->delicate = true;
+      return;
+    }
+    const double ox = f[0] - c[0], oy = f[1] - c[1], oz = f[2] - c[2];
+    const double b1 = d[0] - d[2], b2 = d[0] + d[2];
+    double tq[2] = {1e30, 1e30};
+    if (std::fabs(b1) > 1e-9) tq[0] = (oz - ox) / b1;
+    if (std::fabs(b2) > 1e-9) tq[1] = ((g_wrong_plane ? 0.9 : 1.0) - ox - oz) / b2;
+    if ((std::fabs(b1) < 2e-3 && std::fabs(b1) > 0) || (std::fabs(b2) < 2e-3 && std::fabs(b2) > 0)) o->delicate = true;
+    int ord[2] = {0, 1};
+    if (tq[1] < tq[0]) { ord[0] = 1; ord[1] = 0; }
+    const int ti = ref_tex_of(id, 1);
+    for (int k = 0; k < 2; ++k) {
+      const double tp = tq[ord[k]];
+      if (tp > 1e29 || tp < tcur - 2 * eps || tp > reach + 2 * eps) continue;
+      const double px = ox + d[0] * tp, py = oy + d[1] * tp;
+      const double mg = std::min(std::min(px, 1.0 - px), std::min(py, 1.0 - py));
+      if (std::fabs(mg) < eps || std::fabs(tp - tcur) < eps || std::fabs(tp - reach) < eps) { o->delicate = true; continue; }
+      if (mg < 0) continue;
+      if (tp >= tcur - 2 * eps && tp <= tcur + 2 * eps) o->delicate = true;
+      const double u = std::min(std::max(px, 0.0), 0.999), v = std::min(std::max(0.999 - py, 0.0), 0.999);
+      if (ti < vox::kTextures) {
+        if (std::fabs(tp - 9.0) < eps) o->delicate = true;
+        const double fu = u * 8 - std::floor(u * 8), fv = v * 8 - std::floor(v * 8);
+        if ((fu < eps * 8 || fu > 1 - eps * 8 || fv < eps * 8 || fv > 1 - eps * 8)) o->delicate = true;
+        bool clear;
+        if (tp < 9.0) clear = S.tex[ti][int(v * 8) * 8 + int(u * 8)] == 255;
+        else { const int rb = S.texrows[ti], cb = S.texcols[ti], vr = int(v * 8), uc = int(u * 8); clear = (rb & 128) == 0 || vr < (rb & 7) || vr > ((rb >> 3) & 7) || uc < (cb & 7) || uc > ((cb >> 3) & 7); }
+        if (clear) continue;
+      }
+      o->id = id; o->x = c[0]; o->y = c[1]; o->z = c[2]; o->side = vox::kSideCross; o->far = tp; o->u = u; o->v = v;
+      return;
+    }
+  }
+}
+
+void cross_world(int density_pct, bool cubes) {
+  ok(vox::new_world(40, 24, 40, &U) > 0, "a world of crosses");
+  uint8_t full[64], reedy[64], seed[64];
+  for (int i = 0; i < 64; ++i) {
+    full[i] = uint8_t(1 + i % 7);
+    reedy[i] = ((i % 8) == 3 || (i % 8) == 4 || (i / 8) > 4 || (i * 5 % 9) == 0) ? uint8_t(2 + i % 5) : 255;
+    seed[i] = ((i % 8) == 3 && (i / 8) > 2) || ((i / 8) == 4 && (i % 8) > 1 && (i % 8) < 6) ? 7 : 255;
+  }
+  vox::set_texture(0, full); vox::set_texture(1, reedy); vox::set_texture(2, seed);
+  vox::set_block(1, 0, 0, 0, &U);
+  vox::set_block(12, 1, 1, vox::kShapeCross << vox::kFlagShapeShift, &U);
+  vox::set_block(13, 2, 2, vox::kShapeCross << vox::kFlagShapeShift, &U);
+  vox::box(0, 39 | (6 << 8) | (39 << 16), 1, -1, &U, &B);
+  for (int x = 0; x < 40; ++x) for (int z = 0; z < 40; ++z) for (int y = 7; y < 12; ++y) {
+    const int r = rnd(100);
+    if (r < density_pct) vox::set(x, y, z, rnd(2) ? 12 : 13, &U, &B);
+    else if (cubes && r < density_pct + 4) vox::set(x, y, z, 1, &U, &B);
+  }
+  relight_all();
+}
+
+void cross_tests() {
+  std::printf("crosses\n");
+  long total = 0, delicate = 0, differ = 0, hits = 0, cross_hits = 0, far_hits = 0, shown = 0;
+  for (int pass = 0; pass < 4; ++pass) {
+    const int dens[4] = {60, 25, 8, 40};
+    cross_world(dens[pass], pass != 1);
+    vox::WalkHit h;
+    for (int i = 0; i < 40000; ++i) {
+      Ray r = make_ray(40, 24, 40, true);
+      if (rnd(3) == 0) r.f[1] = rf(7.0f, 13.0f);
+      if (r.f[1] < 0.0f) continue;
+      vox::walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &h);
+      XRef o;
+      ref_cross(r, &o);
+      ++total;
+      if (o.delicate) { ++delicate; continue; }
+      if (o.id) { ++hits; if (o.side == vox::kSideCross) { ++cross_hits; if (o.far >= 9.0) ++far_hits; } }
+      const bool same = o.id == h.id && (o.id == 0 || (o.x == h.x && o.y == h.y && o.z == h.z && o.side == h.side && std::fabs(o.far - h.far) < 2e-3 && (o.side != vox::kSideCross || (std::fabs(o.u - h.u) < 2e-3 && std::fabs(o.v - h.v) < 2e-3))));
+      if (!same) {
+        ++differ;
+        if (shown++ < 5) std::fprintf(stderr, "cross: ray (%g %g %g) dir (%g %g %g) reach %g: reference id %d at %d %d %d side %d far %.6g u %.4g v %.4g, walk id %d at %d %d %d side %d far %.6g u %.4g v %.4g\n", r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, o.id, o.x, o.y, o.z, o.side, o.far, o.u, o.v, h.id, h.x, h.y, h.z, h.side, h.far, h.u, h.v);
+      }
+      // a cross is no shadow: a climbing ray's clear is walk(...) without crosses; here only checked on the world's crosses-only variant below
+    }
+  }
+  std::printf("  %ld rays, %ld delicate (not compared), %ld hits (%ld on a cross, %ld of them beyond 9 blocks, shown as the picture's box), %ld differ from the exact reference\n", total, delicate, hits, cross_hits, far_hits, differ);
+  ok(differ == 0, "crosses: the walk equals the exact reference (" + std::to_string(differ) + " differ)");
+  ok(cross_hits > 5000 && far_hits > 500 && delicate * 10 < total, "crosses: the test sees enough cross hits and few delicate rays");
+  // control: a reference with another second plane must be caught
+  {
+    g_wrong_plane = true;
+    long bad = 0;
+    cross_world(40, false);
+    for (int i = 0; i < 4000; ++i) {
+      Ray r = make_ray(40, 24, 40, true);
+      if (r.f[1] < 0.0f) continue;
+      vox::WalkHit h; vox::walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &h);
+      XRef o; ref_cross(r, &o);
+      if (!o.delicate && !(o.id == h.id && (o.id == 0 || std::fabs(o.far - h.far) < 2e-3))) ++bad;
+    }
+    g_wrong_plane = false;
+    ok(bad > 200, "crosses control: a reference with the second plane moved is seen (" + std::to_string(bad) + " of 4000 differ)");
+  }
+  // sun rays go through plants: only crosses above the ground, every climbing ray from the ground is clear
+  {
+    cross_world(70, false);
+    long climbing = 0, blocked = 0, hit_cross = 0;
+    for (int i = 0; i < 20000; ++i) {
+      Ray r = make_ray(40, 24, 40, true);
+      if (r.d[1] <= 0.05f || r.f[1] < 7.0f || r.f[1] > 11.0f) continue;
+      ++climbing;
+      vox::WalkHit h; vox::walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &h);
+      if (h.id && h.side == vox::kSideCross) ++hit_cross;
+      if (vox::clear(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach) != 1.0f) ++blocked;
+    }
+    ok(climbing > 800 && hit_cross > 300 && blocked == 0, "crosses: a climbing ray hits plants with walk and is clear with vox_clear (" + std::to_string(climbing) + " rays, " + std::to_string(hit_cross) + " hit a plant, " + std::to_string(blocked) + " blocked)");
+  }
+  // one cell in the open: both sides show it, the top and the bottom do not, from straight above one sees nothing but the ground
+  {
+    ok(vox::new_world(16, 16, 16, &U) > 0, "a small world for one plant");
+    uint8_t full[64];
+    for (int i = 0; i < 64; ++i) full[i] = uint8_t(3);
+    vox::set_texture(0, full);
+    vox::set_block(12, 0, 0, vox::kShapeCross << vox::kFlagShapeShift, &U);
+    vox::set_block(1, 0, 0, 0, &U);
+    vox::box(0, 15 | (0 << 8) | (15 << 16), 1, -1, &U, &B);
+    vox::set(4, 1, 4, 12, &U, &B);
+    vox::WalkHit h;
+    vox::walk(2.5f, 1.5f, 4.3f, 1.0f, 0.0f, 0.0f, 20.0f, &h);
+    ok(h.id == 12 && h.x == 4 && h.y == 1 && h.z == 4 && h.side == vox::kSideCross, "crosses: a ray along x meets the plant from one side");
+    vox::walk(7.5f, 1.5f, 4.3f, -1.0f, 0.0f, 0.0f, 20.0f, &h);
+    ok(h.id == 12 && h.x == 4 && h.side == vox::kSideCross, "crosses: a ray along -x meets it from the other side");
+    vox::walk(4.5f, 6.5f, 4.5f, 0.0f, -1.0f, 0.0f, 20.0f, &h);
+    ok(h.id == 1 && h.y == 0 && h.side == 0, "crosses: a ray straight down through the plant's axis finds the ground, not the plant");
+    vox::walk(4.3f, 6.5f, 4.45f, 0.0f, -1.0f, 0.0f, 20.0f, &h);
+    ok(h.id == 1 && h.y == 0, "crosses: nothing on the top face: a ray straight down beside the axis finds the ground");
+    vox::walk(4.5f, 3.0f, 4.1f, 0.0f, -0.98f, 0.2f, 20.0f, &h);
+    ok(h.id == 12 && h.side == vox::kSideCross, "crosses: a slightly slanted ray from above sees the thin cross");
+    vox::walk(4.5f, 1.5f, 1.5f, 0.0f, 0.0f, 1.0f, 20.0f, &h);
+    ok(h.id == 12 && h.side == vox::kSideCross, "crosses: a ray along z through the cell's middle hits the planes' crossing");
+    vox::walk(4.5f, 1.5f, 1.5f, 0.0f, 0.0f, -1.0f, 20.0f, &h);
+    ok(h.id == 0, "crosses: a ray away from it finds nothing");
+    vox::walk(4.02f, 1.5f, 0.5f, 0.0f, 0.0f, 1.0f, 20.0f, &h);
+    ok(h.id == 12 && h.side == vox::kSideCross && h.z == 4, "crosses: a ray through the corner region meets a plane before the cell's far side");
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -818,6 +997,7 @@ int main(int argc, char** argv) {
   island_tests(repo);
   light_tests();
   map_tests();
+  cross_tests();
   if (g_fails) { std::fprintf(stderr, "shader_core_vox_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("shader_core_vox_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

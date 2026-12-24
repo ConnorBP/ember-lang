@@ -1,304 +1,250 @@
 // ============================================================================
-// sim_tools.ember - Spouts, goals, sluice gates, and player tools
+// sim_tools.ember - valves, digging, clay, the lab brush and chamber state (ports of the reference's tools)
 // ============================================================================
 
-fn spouts_update(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[]) {
-    if (g_spout_n <= 0) { return; }
-    let sx_a: i64[] = sp_x[..];
-    let sy_a: i64[] = sp_y[..];
-    let sm_a: i64[] = sp_mat[..];
-    let sr_a: i64[] = sp_rate[..];
-    let srem: i64[] = sp_rem[..];
-    for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
-        let rem: i64 = srem[i];
-        if (rem < 0) { continue; }
-        let rate: i64 = sr_a[i];
-        if ((g_tick + i * 3) % rate != 0) { continue; }
-        let sx: i64 = sx_a[i];
-        let sy: i64 = sy_a[i];
-        let idx: i64 = sy * GW + sx;
-        if ((g[idx] as i64) == 0) {
-            g[idx] = sm_a[i] as u8;
-            wake_nbrs(g, idx);
-            wake_rows(rl, rg, sy);
-            mark_fluid(fx0, fx1, sx, sy);
-            if (rem > 0) {
-                srem[i] = rem - 1 == 0 ? -1 : (rem - 1);
-            }
-        }
-    }
-}
-
-fn goals_update(g: u8[], rl: u8[], rg: u8[]) -> bool {
-    if (g_goal_n <= 0) { return false; }
-    let gkind: i64[] = gl_kind[..];
-    let gx_a: i64[] = gl_x[..];
-    let gy_a: i64[] = gl_y[..];
-    let gw_a: i64[] = gl_w[..];
-    let gh_a: i64[] = gl_h[..];
-    let gcur: i64[] = gl_cur[..];
-    let gtgt: i64[] = gl_tgt[..];
-    let gpct: i64[] = gl_pct[..];
-    let gmile: i64[] = gl_mile[..];
-    let gspin: i64[] = gl_spin[..];
-    let gvel: i64[] = gl_vel[..];
-
-    let mut all_ok: bool = true;
-    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
-        let kind: i64 = gkind[i];
-        let x0: i64 = gx_a[i];
-        let y0: i64 = gy_a[i];
-        let w: i64 = gw_a[i];
-        let h: i64 = gh_a[i];
-        let tgt: i64 = gtgt[i];
-
-        if (kind == GOAL_STEAM) {
-            let mut absorbed: i64 = 0;
-            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
-                let row: i64 = y * GW;
-                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
-                    if (((g[row + x] as i64) & 15) == M_STEAM) {
-                        g[row + x] = 0;
-                        absorbed += 1;
-                    }
-                }
-            }
-            if (absorbed > 0) {
-                wake_rows(rl, rg, y0 + h);
-                gcur[i] = iclamp(gcur[i] + absorbed, 0, tgt + 12);
-                gvel[i] = iclamp(gvel[i] + absorbed * 3, 4, 24);
-                sfx_turbine(gvel[i]);
-            } else if (gvel[i] > 0 && (g_tick & 3) == 0) {
-                gvel[i] -= 1;
-            }
-            if (g_win_delay > 0) { gvel[i] = 24; }
-            gspin[i] = (gspin[i] + gvel[i]) % 360;
-        } else if ((g_tick & 3) == (i & 3)) {
-            let want: i64 = kind == GOAL_WATER ? M_WATER : M_LAVA;
-            let mut cnt: i64 = 0;
-            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
-                let row: i64 = y * GW;
-                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
-                    if (((g[row + x] as i64) & 15) == want) { cnt += 1; }
-                }
-            }
-            gcur[i] = cnt;
-        }
-
-        let pct: i64 = iclamp((gcur[i] * 100) / tgt, 0, 100);
-        gpct[i] = pct;
-        let mile: i64 = pct / 25;
-        if (mile > gmile[i]) {
-            gmile[i] = mile;
-            if (g_mode == MODE_PLAY && g_win_delay == 0) { sfx_meter(mile); }
-        }
-        if (pct < 100) { all_ok = false; }
-    }
-    return all_ok;
-}
-
-
-// ---- interactive player tools: Gates, Digging, Clay Plugs, Sandbox Brush ----
 fn gate_at(gx: i64, gy: i64) -> i64 {
     if (g_gate_n <= 0) { return -1; }
-    let x_a: i64[] = gt_x[..];
-    let y_a: i64[] = gt_y[..];
-    let w_a: i64[] = gt_w[..];
-    let h_a: i64[] = gt_h[..];
     for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
-        if (gx >= x_a[i] - 1 && gx <= x_a[i] + w_a[i] &&
-            gy >= y_a[i] - 1 && gy <= y_a[i] + h_a[i]) {
+        if (gx >= gt_x[i] - 1 && gx <= gt_x[i] + gt_w[i] && gy >= gt_y[i] - 1 && gy <= gt_y[i] + gt_h[i]) {
             return i;
         }
     }
     return -1;
 }
 
-fn apply_gate_cells(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], i: i64) {
+// a liquid cell under a closing gate or fresh clay moves to the nearest gas cell above its own body, else it is lost
+fn sim_squeeze(i: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    let w_g_s: i64[] = g_s[..];
+    let g: u8[] = g_grid[..];
+    let st: i64[] = g_stk[..];
+    let vis: i64[] = g_vis[..];
+    let m: i64 = g[i] as i64;
+    g_vis_stamp += 1;
+    let stamp: i64 = g_vis_stamp;
+    let mut h: i64 = 0;
+    let mut n: i64 = 0;
+    st[n] = i;
+    n += 1;
+    vis[i] = stamp;
+    while (h < n) {
+        let c: i64 = st[h];
+        h += 1;
+        for (let mut q: i64 = 0; q < 4; q += 1) {
+            let j: i64 = q == 0 ? c - GW : (q == 1 ? c - 1 : (q == 2 ? c + 1 : c + GW));
+            if (vis[j] == stamp) { continue; }
+            vis[j] = stamp;
+            if ((g[j] as i64) == 0) {
+                sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, j);
+                g[j] = m as u8;
+                w_g_s[j] = w_g_s[i];
+                return;
+            }
+            if (sim_is_liq(g[j] as i64)) { st[n] = j; n += 1; }
+        }
+    }
+    sim_lose(m);
+}
+
+fn gate_flip(i: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    g_dirty = 1;
+    g_rdirty = 1;
+    let w_g_a: i64[] = g_a[..];
+    let w_g_s: i64[] = g_s[..];
+    let g: u8[] = g_grid[..];
     let x0: i64 = gt_x[i];
     let y0: i64 = gt_y[i];
-    let w: i64 = gt_w[i];
-    let h: i64 = gt_h[i];
+    let mat: i64 = gt_mat[i];
+    gt_open[i] = gt_open[i] ^ 1;
     let open: bool = gt_open[i] != 0;
-    let fill: u8 = (open ? 0 : gt_mat[i]) as u8;
-    for (let mut y: i64 = y0; y < y0 + h; y += 1) {
-        let row: i64 = y * GW;
-        for (let mut x: i64 = x0; x < x0 + w; x += 1) {
-            let cur: i64 = (g[row + x] as i64) & 15;
+    for (let mut y: i64 = y0; y < y0 + gt_h[i]; y += 1) {
+        for (let mut x: i64 = x0; x < x0 + gt_w[i]; x += 1) {
+            let c: i64 = y * GW + x;
             if (open) {
-                if (cur == M_GATE_A || cur == M_GATE_B) {
-                    g[row + x] = 0;
-                    wake_nbrs(g, row + x);
-                }
+                if ((g[c] as i64) == mat) { g[c] = 0; w_g_a[c] = ATM; w_g_s[c] = 0; }
             } else {
-                if (cur >= 10 && y + 1 < GH - 1 && (g[(y + 1) * GW + x] as i64) == 0) {
-                    g[(y + 1) * GW + x] = ((g[row + x] as i64) & 63) as u8;
-                    mark_fluid(fx0, fx1, x, y + 1);
-                }
-                g[row + x] = fill;
-                wake_nbrs(g, row + x);
+                let cm: i64 = g[c] as i64;
+                if (cm == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, c); }
+                else if (sim_is_liq(cm)) { sim_squeeze(c); }
+                g[c] = mat as u8;
+                w_g_a[c] = 0;
+                w_g_s[c] = 0;
             }
         }
-        wake_rows(rl, rg, y);
-        mark_fluid_span(fx0, fx1, x0, x0 + w - 1, y);
     }
     g_terrain_dirty = 1;
 }
 
+// every gate of the group flips its own state (so one valve can open a feed and shut a vent)
 fn toggle_gate_group(mat: i64) {
-    let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let fx0: u8[] = g_fx0[..];
-    let fx1: u8[] = g_fx1[..];
-    let gm: i64[] = gt_mat[..];
-    let go: i64[] = gt_open[..];
-    let mut new_open: i64 = 1;
+    g_dirty = 1;
+    g_rdirty = 1;
+    let mut opened: bool = false;
     for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
-        if (gm[i] == mat) {
-            new_open = go[i] == 0 ? 1 : 0;
-            break;
+        if (gt_mat[i] == mat) {
+            gate_flip(i);
+            if (gt_open[i] != 0) { opened = true; }
         }
     }
-    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
-        if (gm[i] == mat) {
-            go[i] = new_open;
-            apply_gate_cells(g, rl, rg, fx0, fx1, i);
-        }
-    }
-    sfx_valve(new_open != 0);
+    sfx_valve(opened);
     g_toast_kind = 1;
     g_toast_t = 45;
 }
 
-fn tool_dig(cx: i64, cy: i64) {
+// 3x3, takes dirt and clay; the chamber may allow only a number of digs (-1 = no limit)
+fn tool_dig(cx: i64, cy: i64) -> i64 {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    g_dirty = 1;
+    g_rdirty = 1;
+    let w_g_a: i64[] = g_a[..];
+    let w_g_s: i64[] = g_s[..];
+    if (g_digs == 0) { return 0; }
     let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let mut dug: i64 = 0;
-    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
-        let y: i64 = cy + dy;
-        if (y <= 0 || y >= GH - 1) { continue; }
-        let mut row_dug: i64 = 0;
-        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
-            let x: i64 = cx + dx;
-            if (x <= 0 || x >= GW - 1) { continue; }
-            let idx: i64 = y * GW + x;
-            let m: i64 = (g[idx] as i64) & 15;
-            if (m == M_DIRT) {
-                g[idx] = 0;
-                wake_nbrs(g, idx);
-                dug += 1;
-                row_dug = 1;
-            } else if (m == M_CLAY) {
-                g[idx] = 0;
-                wake_nbrs(g, idx);
-                g_clay = iclamp(g_clay + 1, 0, g_clay_max);
-                dug += 1;
-                row_dug = 1;
+    let st: u8[] = g_strain[..];
+    let mut n: i64 = 0;
+    for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
+        for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
+            if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
+            let i: i64 = y * GW + x;
+            let m: i64 = g[i] as i64;
+            if (m == M_DIRT || m == M_CLAY) {
+                if (m == M_CLAY) { g_clay += 1; st[i] = 0; }
+                g[i] = 0;
+                w_g_a[i] = ATM;
+                w_g_s[i] = 0;
+                n += 1;
             }
         }
-        if (row_dug != 0) { wake_rows(rl, rg, y); }
     }
-    if (dug > 0) {
+    if (n > 0) {
+        g_dig_used += 1;
+        if (g_digs > 0) { g_digs -= 1; }
         g_terrain_dirty = 1;
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_dig();
         spawn_cell_sparks(cy * GW + cx, AMBER, CINDER);
     }
+    return n;
 }
 
-fn tool_clay(cx: i64, cy: i64) {
-    if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return; }
+// 2x2 clay
+fn tool_clay(cx: i64, cy: i64) -> i64 {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    g_dirty = 1;
+    g_rdirty = 1;
+    let w_g_a: i64[] = g_a[..];
+    let w_g_s: i64[] = g_s[..];
+    if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return 0; }
     let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let mut placed: i64 = 0;
-    for (let mut dy: i64 = 0; dy <= 1; dy += 1) {
-        let y: i64 = cy + dy;
-        if (y <= 0 || y >= GH - 1) { continue; }
-        let mut row_p: i64 = 0;
-        for (let mut dx: i64 = 0; dx <= 1; dx += 1) {
-            if (g_clay <= 0) { break; }
-            let x: i64 = cx + dx;
-            if (x <= 0 || x >= GW - 1 || gate_at(x, y) >= 0) { continue; }
-            let idx: i64 = y * GW + x;
-            let m: i64 = (g[idx] as i64) & 15;
-            if (m == M_EMPTY || m >= M_WATER) {
-                g[idx] = M_CLAY as u8;
-                wake_nbrs(g, idx);
-                g_clay -= 1;
-                g_clay_used += 1;
-                placed += 1;
-                row_p = 1;
+    let mut n: i64 = 0;
+    for (let mut y: i64 = cy; y <= cy + 1; y += 1) {
+        for (let mut x: i64 = cx; x <= cx + 1; x += 1) {
+            if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2 || gate_at(x, y) >= 0) { continue; }
+            let i: i64 = y * GW + x;
+            let m: i64 = g[i] as i64;
+            if (m == 0 || sim_is_liq(m)) {
+                if (m == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); } else { sim_squeeze(i); }
+                g[i] = M_CLAY as u8;
+                w_g_a[i] = 0;
+                w_g_s[i] = 0;
+                n += 1;
             }
         }
-        if (row_p != 0) { wake_rows(rl, rg, y); }
     }
-    if (placed > 0) {
+    if (n > 0) {
+        // a placement is one lump: it costs 4 whatever number of cells it fills (or what is left)
+        let cost: i64 = g_clay < 4 ? g_clay : 4;
+        g_clay -= cost;
+        g_clay_used += cost;
         g_terrain_dirty = 1;
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_clay();
         spawn_cell_sparks(cy * GW + cx, GLOW, AMBER);
     }
+    return n;
 }
 
+// ---- the lab brush: water, lava, oil, steam, dirt, stone, clay, copper, grate, brick, erase ----
 fn tool_sandbox_paint(cx: i64, cy: i64) {
-    let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let fx0: u8[] = g_fx0[..];
-    let fx1: u8[] = g_fx1[..];
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    g_dirty = 1;
+    g_rdirty = 1;
+    let w_g_a: i64[] = W_a;
+    let w_g_s: i64[] = W_s;
+    let g: u8[] = W_g;
+    let stn: u8[] = g_strain[..];
+    let b: i64 = g_sb_brush;
     let mut mat: i64 = M_WATER;
-    if (g_sb_brush == 1) { mat = M_LAVA; }
-    else if (g_sb_brush == 2) { mat = M_OIL; }
-    else if (g_sb_brush == 3) { mat = M_STEAM; }
-    else if (g_sb_brush == 4) { mat = M_DIRT; }
-    else if (g_sb_brush == 5) { mat = M_STONE; }
-    else if (g_sb_brush == 6) { mat = M_EMPTY; }
-
+    if (b == 1) { mat = M_LAVA; }
+    else if (b == 2) { mat = M_OIL; }
+    else if (b == 3) { mat = 99; }          // steam: gas added to the empty cell
+    else if (b == 4) { mat = M_DIRT; }
+    else if (b == 5) { mat = M_STONE; }
+    else if (b == 6) { mat = M_CLAY; }
+    else if (b == 7) { mat = M_COPPER; }
+    else if (b == 8) { mat = M_GRATE; }
+    else if (b == 9) { mat = M_BRICK; }
+    else if (b == 10) { mat = M_EMPTY; }
     let mut changed: i64 = 0;
-    let mut static_chg: i64 = 0;
+    let mut copper: bool = false;
+    let mut stat: bool = false;
     for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
         let y: i64 = cy + dy;
         if (y <= 0 || y >= GH - 1) { continue; }
-        let mut row_chg: i64 = 0;
         for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
             let x: i64 = cx + dx;
             if (x <= 0 || x >= GW - 1) { continue; }
-            let idx: i64 = y * GW + x;
-            let cur: i64 = (g[idx] as i64) & 15;
-            if (mat == M_EMPTY) {
-                if (cur != M_EMPTY) {
-                    if (cur < M_WATER) { static_chg = 1; }
-                    g[idx] = 0;
-                    wake_nbrs(g, idx);
-                    changed += 1;
-                    row_chg = 1;
+            let i: i64 = y * GW + x;
+            let cur: i64 = g[i] as i64;
+            if (mat == 99) {
+                if (cur == 0) { w_g_s[i] += 64; changed += 1; }
+            } else if (mat == M_EMPTY) {
+                if (cur != 0) {
+                    if (cur == M_COPPER || cur == M_GRATE || cur == M_TURB) { copper = true; }
+                    if (cur < 10 || cur == M_TURB) { stat = true; }
+                    g[i] = 0; w_g_a[i] = ATM; w_g_s[i] = 0; stn[i] = 0; changed += 1;
                 }
-            } else if (mat < M_WATER) {
-                if (cur != mat) {
-                    g[idx] = mat as u8;
-                    wake_nbrs(g, idx);
-                    changed += 1;
-                    row_chg = 1;
-                    static_chg = 1;
+            } else if (mat >= M_WATER) {
+                if (cur == 0 && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
+                    sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i);
+                    g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; changed += 1;
                 }
             } else {
-                if (cur == M_EMPTY && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
-                    g[idx] = mat as u8;
-                    wake_nbrs(g, idx);
-                    changed += 1;
-                    row_chg = 1;
+                if (cur != mat && cur != M_TURB) {
+                    if (cur == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); }
+                    else if (sim_is_liq(cur)) { sim_squeeze(i); }
+                    if (cur == M_COPPER || cur == M_GRATE || cur == M_TURB) { copper = true; }
+                    g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; stn[i] = 0; changed += 1; stat = true;
+                    if (mat == M_COPPER || mat == M_GRATE || mat == M_TURB) { copper = true; }
                 }
             }
         }
-        if (row_chg != 0) {
-            wake_rows(rl, rg, y);
-            if (mat >= M_WATER) { mark_fluid_span(fx0, fx1, cx - 1, cx + 1, y); }
-        }
     }
-    if (static_chg != 0) { g_terrain_dirty = 1; }
+    if (copper) { sim_copper_groups(W_g, W_a, W_s, W_rg, W_bd); }
+    if (stat) { g_terrain_dirty = 1; sim_scan_static(W_g, W_a, W_s, W_rg, W_bd); }
     if (changed > 0) {
         if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
-        else if (mat == M_STONE) { sfx_clay(); }
+        else if (mat == M_STONE || mat == M_CLAY || mat == M_BRICK || mat == M_COPPER) { sfx_clay(); }
     }
 }

@@ -236,7 +236,7 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/mosskeep_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/mosskeep.log" 2>&1 || { tail -40 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test failed"; sub_rc=1; }
   grep -q '^mosskeep_test: PASS$' "$LOGDIR/mosskeep.log" || { tail -20 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test printed no PASS line"; sub_rc=1; }
   echo "mosskeep_test: $((SECONDS - t0)) s"
-  # steamworks_test: STEAMWORKS driven through the console ABI with real button masks: every chamber's idle seal, a scripted win through the level select, saves and the win screen, the level-select pager, and the legacy-save migration; about two minutes, from the committed module (--full adds the 17-run robustness sweep and is run by hand)
+  # steamworks_test: STEAMWORKS (19 chambers): the cart equals the reference step by step, every solution wins and every obvious try loses, the dull players (open everything, dig everything, wait, random) lose, the solution with human hands wins, and the console ABI with real button masks (level select, hints, undo, restart, saves, old-save migration); about a minute from the committed module (--full adds more random players and the spot sweep and is run by hand)
   t0=$SECONDS
   node "$ROOT/console/tests/steamworks_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/steamworks.log" 2>&1 || { tail -40 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test failed"; sub_rc=1; }
   grep -q '^steamworks_test: PASS$' "$LOGDIR/steamworks.log" || { tail -20 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test printed no PASS line"; sub_rc=1; }
@@ -415,6 +415,9 @@ wave2_cairnlight_survive() {
   # cairnlight_gpu_fix_test: the shader renderer's reach (steep rays too), creatures out to that reach, the air meter readable under water
   node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { tail -30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
   grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { tail -20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
+  node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { tail -30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { tail -20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
   grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { tail -20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_survive_test: $((SECONDS - t_cl)) s (time is information only)"

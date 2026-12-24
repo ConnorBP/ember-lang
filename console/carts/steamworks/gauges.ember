@@ -1,0 +1,309 @@
+// ============================================================================
+// gauges.ember - what the player must be able to read: pressure gauges in the closed spaces, the lift line in the open pipes,
+// the signs of trouble (BURST, SPILLED, STEAM LOST), the info bar (what a plug holds and bears, the pressure under the cursor)
+// None of it changes the simulation; it only reads the tables the simulation keeps.
+// ============================================================================
+
+global gz_n: i64 = 0;
+global gz_x: i64[8] = [0; 8];
+global gz_y: i64[8] = [0; 8];
+global gz_r: i64[8] = [0; 8];
+global gz_first: i64[128] = [-1; 128];
+global ll_n: i64 = 0;
+global ll_r: i64[6] = [0; 6];
+global ll_y: i64[6] = [0; 6];
+global g_sign_t: i64 = 0;
+global g_sign_kind: i64 = 0;        // 1 BURST (at a cell), 2 SPILLED, 3 STEAM LOST
+global g_sign_cell: i64 = -1;
+global g_seen_lost: i64 = 0;
+global g_seen_steam: i64 = 0;
+global g_gz_stamp: i64 = -100;
+global g_info_holds: i64 = 0;
+global g_info_bears: i64 = 0;
+
+fn gauges_reset() {
+    gz_n = 0;
+    ll_n = 0;
+    g_sign_t = 0;
+    g_sign_kind = 0;
+    g_sign_cell = -1;
+    g_seen_lost = 0;
+    g_seen_steam = 0;
+    g_gz_stamp = -100;
+}
+
+// one pass over the cells every 6 ticks: the first (top, left) cell of every closed space of 12 cells or more gets a gauge, and every
+// free liquid surface under a pressure that would lift or sink it gets its line
+fn gauges_scan() {
+    let g: u8[] = g_grid[..];
+    let rg: i64[] = g_rg[..];
+    let bd: i64[] = g_bd[..];
+    let first: i64[] = gz_first[..];
+    let rv: i64[] = r_v[..];
+    let rvent: i64[] = r_vent[..];
+    let rp: i64[] = r_p[..];
+    let phi: i64[] = b_phi[..];
+    let gx: i64[] = gz_x[..];
+    let gy: i64[] = gz_y[..];
+    let gr: i64[] = gz_r[..];
+    let lr: i64[] = ll_r[..];
+    let ly: i64[] = ll_y[..];
+    let os: i64[] = or_s[..];
+    let oe: i64[] = or_e[..];
+    let reg: i64[] = or_reg[..];
+    for (let mut r: i64 = 0; r < g_rn; r += 1) { first[r] = -1; }
+    let mut n: i64 = 0;
+    let mut ln: i64 = 0;
+    // the runs of empty cells are in scan order: the first run of a region holds its top-left cell
+    for (let mut k: i64 = 0; k < g_orn; k += 1) {
+        let r: i64 = reg[k];
+        let st: i64 = os[k];
+        if (r >= 0 && first[r] < 0) {
+            first[r] = st;
+            if (rv[r] >= 12 && rvent[r] == 0 && n < 8) {
+                gx[n] = st % GW;
+                gy[n] = st / GW;
+                gr[n] = r;
+                n += 1;
+            }
+        }
+        // a free liquid surface under the ends of the run: where the present pressure would lift (or sink) it
+        let en: i64 = oe[k];
+        if (r >= 0 && ln < 6) {
+            for (let mut q: i64 = 0; q < 2; q += 1) {
+                let i: i64 = (q == 0 ? st : en) + GW;
+                let m: i64 = g[i] as i64;
+                if (m == 10 || m == 11 || m == 12) {
+                    let b: i64 = bd[i];
+                    if (b >= 0 && ln < 6) {
+                        let w: i64 = m == 11 ? 32 : 16;
+                        let yl: i64 = GH - (phi[b] - rp[r]) / w;
+                        let ys: i64 = i / GW;
+                        if (ys - yl >= 2 && yl > 1) {
+                            let mut dup: bool = false;
+                            for (let mut j: i64 = 0; j < ln; j += 1) { if (lr[j] == r && ly[j] == yl) { dup = true; } }
+                            if (!dup) {
+                                lr[ln] = r;
+                                ly[ln] = yl;
+                                ln += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    gz_n = n;
+    ll_n = ln;
+}
+
+// after every step: the facts that become signs
+fn gauges_events() {
+    if (g_ev_burst >= 0) {
+        g_sign_kind = 1;
+        g_sign_cell = g_ev_burst;
+        g_sign_t = 80;
+    }
+    let lost: i64 = g_lost_w + g_lost_l + g_lost_o;
+    if (lost - g_seen_lost >= 3) {
+        g_seen_lost = lost;
+        if (g_sign_t < 20 || g_sign_kind != 1) { g_sign_kind = 2; g_sign_t = 70; }
+    }
+    if (g_lost_s - g_seen_steam >= 1920) {
+        g_seen_steam = g_lost_s;
+        if (g_sign_t < 20) { g_sign_kind = 3; g_sign_t = 70; }
+    }
+    if (g_dirty != 0) { g_idle_t = 0; } else { g_idle_t += 1; }
+}
+
+fn gauge_color(p: i64) -> i64 {
+    if (p < 0) { return TIDE; }
+    if (p <= 10) { return FROST; }
+    if (p <= 20) { return GLOW; }
+    return FLAME;
+}
+
+// the gauges and the lift lines (drawn over the gas, under the plugs' trembling and the cursor)
+fn draw_gauges() {
+    if (g_tick - g_gz_stamp >= 6) {
+        g_gz_stamp = g_tick;
+        gauges_scan();
+    }
+    light(-1);
+    let g: u8[] = g_grid[..];
+    let rg: i64[] = g_rg[..];
+    // lift lines: a thin line across the open pipe, at the height the present pressure would lift the liquid to (one rect per run)
+    for (let mut k: i64 = 0; k < ll_n; k += 1) {
+        let y: i64 = ll_y[k];
+        let r: i64 = ll_r[k];
+        let py: i64 = PLAY_Y + y * CS + 1;
+        color(((g_tick / 4) & 1) == 0 ? SPARK : FROST);
+        let mut x0: i64 = -1;
+        for (let mut x: i64 = 1; x < GW; x += 1) {
+            let i: i64 = y * GW + x;
+            let inside: bool = x < GW - 1 && (g[i] as i64) == 0 && rg[i] == r;
+            if (inside && x0 < 0) { x0 = x; }
+            if (!inside && x0 >= 0) {
+                if (x - x0 <= 6) { rect(PLAY_X + x0 * CS, py, (x - x0) * CS, 1); }
+                x0 = -1;
+            }
+        }
+    }
+    for (let mut k: i64 = 0; k < gz_n; k += 1) {
+        let r: i64 = gz_r[k];
+        let p: i64 = r_p[r] / 16;
+        if (p == 0) { continue; }
+        let a: i64 = p < 0 ? 0 - p : p;
+        let len: i64 = (a >= 100 ? 3 : (a >= 10 ? 2 : 1)) + (p < 0 ? 1 : 0);
+        let w: i64 = len * 4 + 3;
+        let px: i64 = PLAY_X + gz_x[k] * CS;
+        let py: i64 = PLAY_Y + gz_y[k] * CS;
+        color(VOID);
+        rect(px, py, w, 9);
+        color(AMBER);
+        rectb(px, py, w, 9);
+        color(gauge_color(p));
+        cursor(px + 2, py + 2);
+        if (p < 0) { text("-"); }
+        num(a);
+    }
+}
+
+// what the cell under the cursor holds and bears: the straight run of clay or brick through it, in the direction with the most
+// difference of pressure; sets g_info_holds and g_info_bears (cells of water) and returns true when the cell is a plug
+fn plug_info(cx: i64, cy: i64) -> bool {
+    let g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    let i: i64 = cy * GW + cx;
+    let m0: i64 = g[i] as i64;
+    if (m0 != M_CLAY && m0 != M_BRICK) { return false; }
+    let mut bestdp: i64 = -1;
+    let mut besth: i64 = 0;
+    for (let mut q: i64 = 0; q < 2; q += 1) {
+        let d: i64 = q == 0 ? 1 : GW;
+        let mut s: i64 = i;
+        while (s - d > GW && ((g[s - d] as i64) == M_CLAY || (g[s - d] as i64) == M_BRICK)) { s -= d; }
+        let mut e: i64 = i;
+        while (e + d < GN - GW && ((g[e] as i64) == M_CLAY || (g[e] as i64) == M_BRICK)) { e += d; }
+        let n: i64 = (e - s) / d;
+        let p1: i64 = sim_p_at(g, W_a, W_s, W_rg, W_bd, s - d);
+        let p2: i64 = sim_p_at(g, W_a, W_s, W_rg, W_bd, e);
+        if (p1 == NONE || p2 == NONE) {
+            if (bestdp < 0) { besth = (STR * n) / 16; }
+            continue;
+        }
+        let mut dp: i64 = p1 - p2;
+        if (dp < 0) { dp = 0 - dp; }
+        if (dp > bestdp) { bestdp = dp; besth = (STR * n) / 16; }
+    }
+    g_info_holds = besth;
+    g_info_bears = bestdp < 0 ? 0 : bestdp / 16;
+    return true;
+}
+
+fn draw_info_bar() {
+    if (g_mode != MODE_PLAY) { return; }
+    let i: i64 = g_cy * GW + g_cx;
+    let m: i64 = g_grid[i] as i64;
+    light(-1);
+    let mut shown: bool = false;
+    let y: i64 = PLAY_Y + (GH - 3) * CS;
+    if (g_idle_t >= 120 && !g_won && g_moves > 0 && g_win_delay == 0) {
+        color(VOID); rect(0, y, 160, 9);
+        color(((g_tick / 10) & 1) == 0 ? FLAME : AMBER);
+        cursor(4, y + 2);
+        text("STUCK  SELECT: BACK  HOLD: AGAIN");
+        return;
+    }
+    if ((m == M_CLAY || m == M_BRICK) && plug_info(g_cx, g_cy)) {
+        color(VOID); rect(0, y, 160, 9);
+        color(m == M_BRICK ? AMBER : GLOW);
+        cursor(4, y + 2);
+        if (m == M_BRICK) { text("BRICK"); } else { text("CLAY"); }
+        color(FROST);
+        text(" HOLDS ");
+        num(g_info_holds);
+        color(g_info_bears * 10 >= g_info_holds * 7 ? FLAME : FROST);
+        text("  BEARS ");
+        num(g_info_bears);
+        shown = true;
+    } else if (m == 0 && g_rg[i] >= 0) {
+        let r: i64 = g_rg[i];
+        let p: i64 = r_p[r] / 16;
+        let vent: bool = r_vent[r] != 0;
+        if (r_v[r] >= 3) {
+            color(VOID); rect(0, y, 160, 9);
+            color(gauge_color(p));
+            cursor(4, y + 2);
+            if (vent) { text("OPEN TO THE OUTSIDE  P 0"); }
+            else {
+                if (p < 0) { text("SUCTION -"); num(0 - p); } else { text("PRESSURE "); num(p); }
+                color(FOG);
+                text("  SPACE ");
+                num(r_v[r]);
+            }
+            shown = true;
+        }
+    }
+    if (!shown && g_goal_n > 0) {
+        // on a turbine cell: what the wheel needs
+        let gk: i64[] = gl_kind[..];
+        let gxa: i64[] = gl_x[..];
+        let gya: i64[] = gl_y[..];
+        let gwa: i64[] = gl_w[..];
+        let gha: i64[] = gl_h[..];
+        let gth: i64[] = gl_thr[..];
+        for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+            if (gk[k] == GOAL_STEAM && g_cx >= gxa[k] && g_cx < gxa[k] + gwa[k] && g_cy >= gya[k] && g_cy < gya[k] + gha[k]) {
+                color(VOID); rect(0, y, 160, 9);
+                color(MIST);
+                cursor(4, y + 2);
+                text("WHEEL TAKES ALL ABOVE ");
+                num(gth[k]);
+                shown = true;
+            }
+        }
+    }
+    if (!shown && g_moves > 0 && g_hover_gate < 0) {
+        color(VOID); rect(0, y, 160, 9);
+        color(FOG);
+        cursor(4, y + 2);
+        text("MOVES ");
+        num(g_moves);
+        text(" / PAR ");
+        num(lv_par_moves(g_lv));
+    }
+}
+
+fn draw_signs() {
+    if (g_sign_t <= 0) { return; }
+    g_sign_t -= 1;
+    light(-1);
+    let on: bool = ((g_tick / 3) & 1) == 0;
+    if (g_sign_kind == 1 && g_sign_cell >= 0) {
+        let x: i64 = g_sign_cell % GW;
+        let y: i64 = g_sign_cell / GW;
+        let mut px: i64 = PLAY_X + x * CS - 12;
+        let mut py: i64 = PLAY_Y + y * CS - 12;
+        if (px < 2) { px = 2; }
+        if (px > 124) { px = 124; }
+        if (py < 18) { py = 18; }
+        color(VOID); rect(px, py, 30, 9);
+        color(on ? SPARK : FLAME); rectb(px, py, 30, 9);
+        cursor(px + 3, py + 2);
+        text("BURST");
+    } else if (g_sign_kind == 2) {
+        color(VOID); rect(50, 19, 60, 9);
+        color(on ? SPARK : TIDE); rectb(50, 19, 60, 9);
+        cursor(65, 21);
+        text("SPILLED");
+    } else if (g_sign_kind == 3) {
+        color(VOID); rect(46, 19, 68, 9);
+        color(on ? SPARK : MIST); rectb(46, 19, 68, 9);
+        cursor(58, 21);
+        text("STEAM LOST");
+    }
+}

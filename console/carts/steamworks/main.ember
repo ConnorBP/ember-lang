@@ -8,50 +8,124 @@
 //   D-PAD   Move Alchemist Cursor
 //   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
 //   B       Place Clay Plug (Sandbox: Cycle Fluid/Material Brush)
-//   SELECT  Instant Chamber Reset (on Level Select: flip to the next page)
+//   SELECT  Tap: one action back (the last 8). Hold: instant chamber reset (on Level Select: flip to the next page)
 //   START   Pause / Level Select / Sandbox Menu
 // ============================================================================
 
 import "constants.ember";
 import "audio.ember";
 import "sim.ember";
+import "sim_b.ember";
+import "sim_c.ember";
 import "sim_tools.ember";
+import "gauges.ember";
+import "undo.ember";
 import "levels_a.ember";
-import "levels_b.ember";
-import "levels_c.ember";
-import "levels_d.ember";
+import "levels_gen.ember";
+import "levels_gen2.ember";
+import "levels_tab.ember";
 import "levels_meta.ember";
 import "sprites.ember";
 import "render_ui.ember";
 import "render.ember";
+import "scoreboard.ember";
+import "main_b.ember";
 
-// ---- Save persistence (highest unlocked level + stars per level) ----
+// ---- Global Scoreboard (the overlay is scoreboard.ember, v3: it follows the cart's own palette). Board "main": the sum of the
+// best marks of all chambers (at most 1000 each); it is sent only when a chamber's best mark rises, never from play state. ----
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// ---- the cart's own palette: the console's blue-grey ramp and fire ramp, but only lava, fire and hot copper are lights ----
+fn load_palette() {
+    palette(r"""
+        0b0e14:VOID    151b27:NIGHT   212a3a:DUSK    323e53:SLATE
+        4b5a70:STEEL   71819a:FOG     a5b2c4:MIST    dde5ee:FROST
+        3e1316:CINDER  8e1d19*1:EMBER d4401c*3:FLAME f47b1b*4:BLAZE
+        ffb53d:AMBER   ffe38b:GLOW    fff8e7:SPARK   3fa6e8:TIDE
+    """);
+}
+
+fn board_chamber_done() {
+    if (lb_available() == 0) { return; }
+    lb_ui_run_begin();
+    lb_ui_run_end(total_mark(), 0);
+}
+
+fn first_unsolved() -> i64 {
+    let st: i64[] = g_stars[..];
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        if (st[i] == 0 && i < g_unlocked) { return i; }
+    }
+    return NUM_LEVELS - 1;
+}
+
+// ---- Save persistence ----
+// 0 magic, 1 highest open chamber, 2..(1+NUM_LEVELS) stars, 24..(23+NUM_LEVELS) best marks, 46 stars of the old 30-chamber game, 47 flags, 58..63 board tag.
+// Layouts: SAVE_MAGIC = this game (19 chambers); V21_MAGIC = the unreleased 21-chamber build (converted: chambers ONE BANG and WATER LOCK left the game);
+// OLD_MAGIC = the released 30-chamber game (its stars are only added up).
 fn load_progress() {
     let st: i64[] = g_stars[..];
-    if (load(0) == SAVE_MAGIC) {
+    let mk: i64[] = g_marks[..];
+    for (let mut i: i64 = 0; i < 24; i += 1) { mk[i] = 0; }
+    g_old_stars = 0;
+    let magic: i64 = load(0);
+    if (magic == V21_MAGIC) {
+        // the 21-chamber build: old chamber j sits at j for j < 9 and at j - 2 after the two parked chambers (10 and 11); their stars go away
+        let mut u: i64 = iclamp(load(1), 1, 21);
+        if (u > 11) { u -= 2; } else if (u > 9) { u = 9; }
+        g_unlocked = iclamp(u, 1, NUM_LEVELS);
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            let j: i64 = i < 9 ? i : i + 2;
+            st[i] = iclamp(load(2 + j), 0, 3);
+            mk[i] = iclamp(load(24 + j), 0, 1000);
+        }
+        g_old_stars = iclamp(load(46), 0, 90);
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            if (st[i] > 0 && g_unlocked < i + 3) { g_unlocked = iclamp(i + 3, 1, NUM_LEVELS); }
+        }
+        for (let mut j: i64 = NUM_LEVELS; j < 21; j += 1) { save(2 + j, 0); save(24 + j, 0); }
+        save_progress();
+    } else if (magic == SAVE_MAGIC) {
         g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
         for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
             st[i] = iclamp(load(2 + i), 0, 3);
+            mk[i] = iclamp(load(24 + i), 0, 1000);
         }
-        // chambers added after a save was written: a cleared chamber always unlocks the next one
-        for (let mut i: i64 = 0; i < NUM_LEVELS - 1; i += 1) {
-            if (st[i] > 0 && g_unlocked < i + 2) { g_unlocked = i + 2; }
+        g_old_stars = iclamp(load(46), 0, 90);
+        // two unsolved chambers are always open
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            if (st[i] > 0 && g_unlocked < i + 3) { g_unlocked = iclamp(i + 3, 1, NUM_LEVELS); }
         }
     } else {
-        g_unlocked = 1;
-        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
-            st[i] = 0;
+        g_unlocked = 2;
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) { st[i] = 0; }
+        if (magic == OLD_MAGIC) {
+            // the old game: its stars are added up and kept on the title; whoever had opened chamber 11 or 21 starts with act 2 or 3 open
+            let mut sum: i64 = 0;
+            for (let mut i: i64 = 2; i < 32; i += 1) { sum += iclamp(load(i), 0, 3); }
+            g_old_stars = sum;
+            let old_open: i64 = iclamp(load(1), 1, 30);
+            if (old_open >= 11) { g_unlocked = 7; }
+            if (old_open >= 21) { g_unlocked = 11; }
+            g_note_t = 1;
+            save_progress();
         }
     }
 }
 
 fn save_progress() {
     let st: i64[] = g_stars[..];
+    let mk: i64[] = g_marks[..];
     save(0, SAVE_MAGIC);
     save(1, g_unlocked);
     for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
         save(2 + i, st[i]);
+        save(24 + i, mk[i]);
     }
+    save(46, g_old_stars);
 }
 
 fn total_stars() -> i64 {
@@ -81,6 +155,7 @@ fn disarm_inputs() {
 }
 
 fn start_puzzle(lv: i64) {
+    lb_ui_run_begin();
     level_load(lv);
     g_mode = MODE_PLAY;
     g_mode_t = 0;
@@ -142,6 +217,10 @@ fn update_cursor_input() {
 
 // ---- Title Screen with Live Fluid-Reaction Diorama ----
 fn tick_title() {
+    if (btnp(SELECT) && lb_available() != 0 && g_note_t == 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
     if (btnp(UP)) {
         g_title_sel = (g_title_sel + 2) % 3;
         sfx_cursor();
@@ -149,11 +228,15 @@ fn tick_title() {
         g_title_sel = (g_title_sel + 1) % 3;
         sfx_cursor();
     } else if (btnp(BTN_A) || btnp(START)) {
+        if (g_note_t > 0) {
+            g_note_t = 0;
+            return;
+        }
         if (g_title_sel == 0) {
-            start_puzzle(g_unlocked - 1);
+            start_puzzle(first_unsolved());
             return;
         } else if (g_title_sel == 1) {
-            g_sel_lv = g_unlocked - 1;
+            g_sel_lv = first_unsolved();
             g_mode = MODE_SELECT;
             g_mode_t = 0;
             sfx_confirm();
@@ -165,8 +248,7 @@ fn tick_title() {
     }
 
     maintain_title_diorama();
-    sim_step();
-    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    sim_tick();
     render_world(false, false);
 
     // Ornate top header banner so the live cauldron reaction stays visible!
@@ -196,7 +278,7 @@ fn tick_title() {
         cursor(46, ry);
         if (i == 0) {
             text("PLAY LV ");
-            num(g_unlocked);
+            num(first_unsolved() + 1);
         } else if (i == 1) {
             text("LEVEL SELECT");
         } else {
@@ -217,6 +299,29 @@ fn tick_title() {
         cursor(40, 87);
         num(NUM_LEVELS);
         text(" PUZZLES + SANDBOX");
+    }
+    if (g_old_stars > 0) {
+        // the old brass plate: stars of the 30-chamber game, kept
+        color(STEEL);
+        rect(4, 130, 60, 10);
+        color(AMBER);
+        rectb(4, 130, 60, 10);
+        color(FROST);
+        cursor(8, 132);
+        text("OLD STARS ");
+        num(g_old_stars);
+    }
+    lb_ui_draw_hint(112);
+    if (g_note_t > 0) {
+        draw_panel(10, 36, 140, 66, AMBER, STEEL);
+        center_text("THE WORKS WERE REBUILT", 42, GLOW, VOID);
+        center_text("19 NEW CHAMBERS", 56, FROST, -1);
+        color(FROST);
+        cursor(22, 68);
+        text("YOUR ");
+        num(g_old_stars);
+        text(" OLD STARS ARE KEPT");
+        center_text("PRESS A", 88, SPARK, -1);
     }
 }
 
@@ -248,7 +353,7 @@ fn tick_select() {
     }
 
     maintain_title_diorama();
-    sim_step();
+    sim_tick();
     render_world(false, false);
 
     draw_panel(10, 8, 140, 128, STEEL, AMBER);
@@ -308,289 +413,5 @@ fn tick_select() {
         center_text("A:GO  SEL:PAGE  B:BACK", 116, SPARK, -1);
     } else {
         center_text("LOCKED - SOLVE PRIOR", 116, FLAME, -1);
-    }
-}
-
-// ---- Pause Menu Overlay ----
-fn tick_pause_menu() {
-    if (btnp(START) || btnp(BTN_B)) {
-        g_paused = false;
-        disarm_inputs();
-        music_pause(0);
-        sfx_cursor();
-        render_world(true, true);
-        return;
-    } else if (btnp(UP)) {
-        g_pause_sel = (g_pause_sel + 3) % 4;
-        sfx_cursor();
-    } else if (btnp(DOWN)) {
-        g_pause_sel = (g_pause_sel + 1) % 4;
-        sfx_cursor();
-    } else if (btnp(BTN_A)) {
-        g_paused = false;
-        music_pause(0);
-        if (g_pause_sel == 0) {
-            disarm_inputs();
-            sfx_cursor();
-            render_world(true, true);
-            return;
-        } else if (g_pause_sel == 1) {
-            if (g_mode == MODE_SANDBOX) { build_sandbox(); }
-            else { level_load(g_lv); }
-            disarm_inputs();
-            sfx_reset();
-            render_world(true, true);
-            return;
-        } else if (g_pause_sel == 2) {
-            if (g_mode == MODE_SANDBOX) {
-                g_sel_lv = g_unlocked - 1;
-                g_mode = MODE_SELECT;
-                sync_music();
-                sfx_confirm();
-            } else {
-                start_sandbox();
-            }
-            return;
-        } else {
-            enter_title();
-            return;
-        }
-    }
-
-    render_world(false, true);
-    draw_panel(34, 38, 92, 74, STEEL, AMBER);
-    center_text("PAUSED", 44, GLOW, VOID);
-
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        let ry: i64 = 57 + i * 11;
-        let sel: bool = g_pause_sel == i;
-        if (sel) {
-            color(DUSK);
-            rect(38, ry - 2, 84, 9);
-            color(AMBER);
-            cursor(41, ry);
-            text(">");
-        }
-        color(sel ? SPARK : FROST);
-        cursor(49, ry);
-        if (i == 0) { text("RESUME"); }
-        else if (i == 1) { text("RESET LEVEL"); }
-        else if (i == 2) {
-            if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
-            else { text("SANDBOX LAB"); }
-        }
-        else { text("TITLE SCREEN"); }
-    }
-}
-
-// ---- Victory Celebration & Puzzle Completion ----
-fn emit_goal_celebration() {
-    let gx_a: i64[] = gl_x[..];
-    let gy_a: i64[] = gl_y[..];
-    let gw_a: i64[] = gl_w[..];
-    let gh_a: i64[] = gl_h[..];
-    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
-        let px: i64 = PLAY_X + (gx_a[i] + gw_a[i] / 2) * CS;
-        let py: i64 = PLAY_Y + (gy_a[i] + gh_a[i] / 2) * CS;
-        emit_pt(px, py, rnd(33) - 16, -14 - rnd(16), 14 + rnd(8), GLOW);
-        emit_pt(px, py, rnd(33) - 16, -10 - rnd(14), 12 + rnd(8), SPARK);
-    }
-}
-
-fn complete_current_level() {
-    let stars: i64 = calc_stars();
-    g_last_stars = stars;
-    if (stars > g_stars[g_lv]) {
-        g_stars[g_lv] = stars;
-    }
-    if (g_lv + 2 > g_unlocked && g_lv + 1 < NUM_LEVELS) {
-        g_unlocked = g_lv + 2;
-    }
-    save_progress();
-
-    if (g_lv == NUM_LEVELS - 1) {
-        g_mode = MODE_ALL_DONE;
-        g_mode_t = 0;
-        sfx_all_done();
-    } else {
-        g_mode = MODE_WIN;
-        g_mode_t = 0;
-        sfx_win();
-    }
-}
-
-// ---- Puzzle Gameplay & Sandbox Gameplay ----
-fn tick_play() {
-    if (!btn(BTN_A)) { g_arm_a = true; }
-    if (!btn(BTN_B)) { g_arm_b = true; }
-
-    if (btnp(START) && g_win_delay == 0) {
-        g_paused = true;
-        g_pause_sel = 0;
-        music_pause(1);
-        sfx_cursor();
-        render_world(false, true);
-        return;
-    }
-    if (btnp(SELECT) && g_win_delay == 0) {
-        if (g_mode == MODE_SANDBOX) {
-            build_sandbox();
-        } else {
-            level_load(g_lv);
-        }
-        disarm_inputs();
-        g_toast_kind = 2;
-        g_toast_t = 45;
-        sfx_reset();
-        render_world(true, true);
-        return;
-    }
-
-    if (g_toast_t > 0) { g_toast_t -= 1; }
-
-    if (g_win_delay == 0) {
-        g_lv_t += 1;
-        update_cursor_input();
-
-        if (g_mode == MODE_SANDBOX) {
-            if (g_arm_b && btnp(BTN_B)) {
-                g_sb_brush = (g_sb_brush + 1) % 7;
-                sfx_cursor();
-            }
-            if (g_arm_a && btn(BTN_A)) {
-                tool_sandbox_paint(g_cx, g_cy);
-            }
-        } else {
-            // Smart Context A: Toggle Sluice Gate on press, or Dig Dirt/Clay while held!
-            if (g_arm_a && btnp(BTN_A) && g_hover_gate >= 0) {
-                if (g_toast_kind == 0) { g_toast_t = 0; }
-                toggle_gate_group(gt_mat[g_hover_gate]);
-            } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
-                if (g_toast_kind == 0) { g_toast_t = 0; }
-                tool_dig(g_cx, g_cy);
-            }
-            // B: Place Clay Plugs (or toggle gate if pressed on gate with 0 clay)
-            if (g_arm_b && btnp(BTN_B) && g_hover_gate >= 0 && g_clay <= 0) {
-                if (g_toast_kind == 0) { g_toast_t = 0; }
-                toggle_gate_group(gt_mat[g_hover_gate]);
-            } else if (g_arm_b && btn(BTN_B)) {
-                if (g_toast_kind == 0) { g_toast_t = 0; }
-                tool_clay(g_cx, g_cy);
-            }
-        }
-    } else {
-        g_win_delay -= 1;
-        if ((g_win_delay % 5) == 0) { emit_goal_celebration(); }
-    }
-
-    sim_step();
-    let solved: bool = goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
-    render_world(g_win_delay == 0, true);
-
-    if (g_mode == MODE_PLAY) {
-        if (g_win_delay == 0 && solved) {
-            g_win_delay = 35;
-            emit_goal_celebration();
-            sfx_meter(4);
-        } else if (g_win_delay == 1) {
-            g_win_delay = 0;
-            complete_current_level();
-        }
-    }
-}
-
-fn tick_win(grand_finale: bool) {
-    if (g_mode_t > 20) {
-        if (btnp(BTN_A) || btnp(START)) {
-            if (grand_finale) { start_sandbox(); }
-            else { start_puzzle(g_lv + 1); }
-            return;
-        } else if (btnp(BTN_B)) {
-            enter_title();
-            return;
-        } else if (btnp(SELECT)) {
-            start_puzzle(g_lv);
-            return;
-        }
-    }
-
-    sim_step();
-    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
-    render_world(false, true);
-
-    draw_panel(20, 30, 120, 88, AMBER, GLOW);
-    textscale(2);
-    if (grand_finale) {
-        center_text("MASTER!", 37, GLOW, CINDER);
-    } else {
-        center_text("SOLVED!", 37, GLOW, CINDER);
-    }
-    textscale(1);
-
-    color(TIDE);
-    cursor(32, 55);
-    draw_level_title(g_lv);
-
-    for (let mut s: i64 = 0; s < 3; s += 1) {
-        let sx: i64 = 59 + s * 16;
-        spr(s < g_last_stars ? S_STAR_ON : S_STAR_OFF, sx, 66, 0);
-    }
-
-    // Time & Clay mastery summary line
-    let secs: i64 = g_lv_t / 60;
-    color(FROST);
-    cursor(34, 81);
-    text("TIME:");
-    num(secs);
-    text("S");
-    if (g_clay_max > 16) {
-        color(AMBER);
-        cursor(82, 81);
-        text("CLAY:");
-        num(g_clay_used);
-    }
-
-    if (g_mode_t > 20 && ((g_mode_t / 18) & 1) == 0) {
-        if (grand_finale) {
-            center_text("A:SANDBOX   B:TITLE", 99, SPARK, -1);
-        } else {
-            center_text("PRESS A NEXT LEVEL", 99, SPARK, -1);
-        }
-    }
-}
-
-// ---- Ember Pocket Lifecycle Entrypoints ----
-@entry
-fn boot() -> i64 {
-    load_sprites();
-    load_progress();
-    enter_title();
-    return 1;
-}
-
-@on_reload
-fn reloaded() {
-    load_sprites();
-    g_terrain_dirty = 1;
-    sync_music();
-}
-
-@on_tick
-fn tick() {
-    g_tick += 1;
-    g_mode_t += 1;
-    sfx_tick();
-
-    if (g_mode == MODE_TITLE) {
-        tick_title();
-    } else if (g_mode == MODE_SELECT) {
-        tick_select();
-    } else if (g_mode == MODE_PLAY || g_mode == MODE_SANDBOX) {
-        if (g_paused) { tick_pause_menu(); }
-        else { tick_play(); }
-    } else if (g_mode == MODE_WIN) {
-        tick_win(false);
-    } else {
-        tick_win(true);
     }
 }

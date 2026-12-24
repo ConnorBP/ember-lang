@@ -69,9 +69,9 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     const f = fb(a.M);
     const px = (x, y) => f[y * 160 + x];
     const st = a.s.tick(0);
-    let ring = 0; for (let x = 0; x < 40; x++) for (let y = 110; y <= 114; y++) if (px(x, y) === C_TIDE) ring++;
+    let ring = 0; for (let x = 0; x < 40; x++) for (let y = 102; y <= 106; y++) if (px(x, y) === C_TIDE) ring++;
     check(ring > 10, 'water: the breath rings are drawn (' + ring + ' ring pixels)');
-    check(px(6, 112) !== C_TIDE && px(6, 112) === C_NIGHT, 'water: the inside of the first ring is the dark backing, not the same blue (index ' + px(6, 112) + ')');
+    check(px(6, 104) !== C_TIDE && px(6, 104) === C_NIGHT, 'water: the inside of the first ring is the dark backing, not the same blue (index ' + px(6, 104) + ')');
     let tide = 0; for (let x = 0; x < 160; x++) for (let y = 0; y < 60; y++) if (px(x, y) === C_TIDE) tide++;
     check(tide < 100, 'water: the view under water is not the open blue sky (' + tide + ' TIDE pixels in the top rows)');
   }

@@ -2102,6 +2102,44 @@ x86) remain documented above rather than queued here.
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
    See "Global Scoreboards for Every Game".
 
+8. **Status 2026-12-23 (branch feat/steamworks-overhaul).** Built on the pressure simulation: 21 chambers in three acts (19 after the finish round below)
+   (chamber 6 of the plan was dropped, chambers 1 and 2 are breathers). The plan is `docs/planning/plan_STEAMWORKS_OVERHAUL.md`.
+   - Rules changed by the challenge review: a clay placement is one lump that costs 4 whatever its size; a chamber can set its own
+     hold time (`hold(n)`); chambers 15 (hold 90), 18 (copper kettle) and 19 were tightened; savery heats harder.
+   - The player sees the physics: brass pressure gauges on closed spaces, a lift line where the pressure would stand the water, signs for
+     BURST, SPILLED and STEAM LOST, a info bar with HOLDS or BEARS for the plug under the cursor, a HINT in the pause menu, par moves and
+     time, marks up to 1000, stars 1 to 3, undo (SELECT tap) and instant restart (SELECT hold), and a blinking STUCK note after 2 s idle.
+   - The Steamworks board is `main` = the sum of the best marks of all chambers (tag in save slots 58..63, shared overlay v3, the cart's
+     own palette). Old 30-chamber saves are converted in place (their stars shown as OLD STARS, act 2 or 3 opened, one note).
+   - Tests: `console/tests/steamworks_test.cjs` (cart equals reference; every solution wins, every try loses; human-hands runs; dull players:
+     open everything, dig everything, plug everything, wait, known exploits, random players; console ABI with real masks and saves),
+     `console/tests/steamworks_bots/` (`chamber.cjs`, `dull.cjs`, `sweep.cjs`, `diff.cjs`, `pics.cjs`), pins in `steamworks_pins.json`.
+   - Open design problems of the first build, kept as `open` marks in the reference and printed as OPEN by the test (all closed or parked by the
+     finish round below): chamber 10 (one_bang) and 11 (water_lock) are parked; chamber 17 (savery) was reworked; chambers 9 and 12 were
+     reworked in the fix round and keep smaller open points (see TODO.md). The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
+     near). Missing: the whistle and rumble sounds, the quiet-frame render skip, the handheld run of the final build.
+   - Fix round 2026-12-23 (after a blind play-through of all 21 chambers; user wish: steam pressure pushing other fluids, which the
+     pressure simulation already does and chambers 4, 8, 9, 13, 16, 17, 19 teach). DONE: the goal meter works in every chamber (`gl_pct`
+     is set by `sim_goals_update`; percent bar with a letter for every goal, label under the basin, gold at 100, the wheel says `done` and
+     shows the pressure it needs, a ring at the right end of the bar fills over the 60-step hold; a test reads it through the console ABI).
+     Chamber 17 starts at rest (no copper that touches gas is cold at the start) and C is needed; chamber 12 has one small tank of lava, so
+     the fire must get its lava before the seal (B, then A); chamber 11 starts with a dry bend and a standpipe at its end (no SPILLED on the
+     winning line, B first and the dig later than about 2 s loses); chamber 9 has a spout valve A and a pressure goal (28 oil in the cup,
+     then shut A so the tank holds pressure 20). The idle test now compares the grid; a take back clears the old sign. Small: oil is drawn
+     as a brown body, the lab pause menu says NO HINT IN LAB, chamber 13 is called WHEEL FIRST.
+     (Superseded by the finish round below: ONE BANG is out of the game.)
+   - Finish round 2026-12-23 (main session decisions). (1) ONE BANG (any wait wins) and WATER LOCK (a one-in-two guess with free order) are
+     taken out: their level sources are kept in `console/tests/steamworks_ref/parked.js` (not loaded by `levels.js`, no test plays them) and
+     their analysis stays in TODO.md. The game has 19 chambers, numbered without a gap (old 12 to 21 are 10 to 19): hints, stars (57 at most),
+     the board `main` (at most 19,000) and the level-select pages (10 + 9) follow `NUM_LEVELS`. Saves: slot layout unchanged (stars from slot 2,
+     marks from slot 24), new magic; the unreleased 21-chamber build is converted (each chamber keeps its stars and mark, the two parked ones
+     are dropped, the open count shifts); the released 30-chamber save is converted as before (act 3 now opens at chamber 11). (2) Chamber 15
+     (PULL, THEN PUSH, was 17): one copper cell cools the vessel, so the suction needs about 4 s and C, A, B pressed quickly loses; waiting for
+     the gauge to fall wins; C, B, A at half a second still wins (2 of 6 orders). (3) Chamber 9: the layers of the tank tell the three windows
+     apart (gas, oil, water); no text. (4) The order was checked with the dull-player tool (orders that win and random wins per chamber,
+     gap 15 and 30 steps); the opening stays: two breathers, then LEVEL BEST (3 of 6 orders, 0 random wins) and COLD PRESSURE (a real order).
+     No change of order, nothing was clearly better. (5) feat/urgent-fixes was merged (26 games, ROOM 404); the unit pins were measured again.
+
 ## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
 
 The user asked for a new game called "Romi's Castle" and, when asked which styles the library lacks, chose
@@ -3395,6 +3433,22 @@ Plan: `docs/planning/plan_ARM_SPEED.md`. The user asked for "custom assembly mag
 - **Clear, painted water.** From the technique described by the makers of a well-known farming game in a public post (depth decides the colour, two waves that bend each other, foam in flat steps, light on shallow ground, the ground seen bent through the waves, glints on crests only), in our own look: the shader demo LAGOON runs at 60 on the RK3326. It becomes an example with a guide section that builds it up step by step. Cairnlight's water uses the same ideas; the moat of Romi's Castle and the river of Lantern Cross are next. Two lessons: decide a shoreline from exact positions, never from the last step of a search (it jumps as soon as the camera moves), and break a glint up with a crosshatch when it comes close.
 
 **Done when** every one of the ten title screens shows its logo with a readable menu on the page and on a 640x480 and a 720x720 handheld; LAGOON is in `console/examples/shaders` with its guide section; and the water of Cairnlight, the moat and the river show depth and foam at 60 frames a second on the RK3326.
+
+## Ember Pocket: Cairnlight Feel, Digging, the Item Label and the First Person Hand (2026-12-23, branch `feat/cairnlight-feel`)
+
+The first play of the shader renderer gave three complaints: digging stops and sticks when sand falls into the dug cell or the crosshair moves; there is no label for the selected thing in the bar; there is no first person hand. All three are in the cart (`console/carts/cairnlight/`), tested by `console/tests/cairnlight_feel_test.cjs` (in the web gate).
+
+**Digging** (`interact.ember`, `mine_tick`). The old rule counted a slip of the aim for up to 120 ticks and dug nothing meanwhile. Now, with the button held, the block under the crosshair is dug at once. The block being dug (`g_mcell`, `g_mprog`, `g_mkind`) and two blocks left behind (`g_mo_*`: cell, progress, kind, ticks since) are remembered; returning to a left block within two seconds continues its progress. A cell that changed its kind (sand landed, water came in) starts again from zero, so progress never carries over to a harder block. A block that cannot be dug says so once with a low tone and never holds up the next. Falling sand is a body drawn as a sprite, so it never stops the pick. The numbers of ticks needed are unchanged (loam 24, sand 18, slate 110, emberstone 420 with no tool). The outline and the cracks follow the crosshair (`mark_cell`, `crack_stage`, also used by `gpu.ember` for `gl_mx`, `gl_my`, `gl_mz`, `gl_crack`): the cracks of a left block show when you point at it again, a fresh block shows none, and with nothing pointed at the cracks of the block being dug stay. The console marks one cell, so only one block shows cracks at a time.
+
+**The item label** (`hand.ember`, `draw_label`). The name of the selected thing is on row 112, centred over the selected slot and kept inside the screen: light grey on a dark plate always (never dark on the light ground), bright for 1.5 seconds after the selection changes, and then it also says what the button does (PLACE, SOW, EAT, USE, with the button of the pad in hand). An empty slot says HAND while bright and nothing after. A message (row 112) hides it. To make the row free, the day clock's words moved to rows 121 to 126 and its bar to rows 127 to 129, the breath rings moved up to rows 100 to 108, and the first-minute move hint moved up a row. The selected slot of the bar has a clearer frame (filled, a double line, amber corner marks and a notch above).
+
+**The hand** (`hand.ember`, `hand_art.ember`). Our own drawn hand (artwork kept in the project's art folder, text in `hand_art.ember`): a right hand in a grey knitted mitt without fingertips, bare fingers, a sheepskin cuff at a right angle to the arm and a red sleeve that widens toward the viewer. Ten sprites (ids 20 to 35; the turned frames of the blow are made at load from the same text by exchanging rows and columns), 52 x 55 pixels at rest (a tool 62 x 66). It is drawn after the land on both renderers and before the HUD, cut at row 120 (the day plate now reaches the screen's edge, so no scrap of arm shows beside it; a label plate that meets the arm is carried to the edge). It holds the selected block as a small corner-view cube of the block's own colours (read back from the console's block icon), an item as its picture on a dark outline plate, a tool (the belt's tool for the block, or the blade at a creature) while you dig, or nothing. Motion: it rocks with steps (more at a sprint, one pixel of breathing when still), swings one blow every 16 ticks (every second chip of the dig, the fist turned over in the blow), pushes forward when a block is placed, dips along the arm and comes up with the new thing on a selection change, drifts and tints blue under water. Light: the colour tables of the artist (dusk, night with the sleeve keeping its reds, lamp, water), a lamp or a light in the hand warms it; the held block is one step lighter than the place and never a black shape. It is hidden on the title, in the pause, ledger, settings, satchel, dead and asleep. HAND ON or OFF is the ninth row of the settings screen, saved in slot 10 (1 off, 2 on; an old save reads ON).
+
+**The title** now carries the hand-lettered logo (`assets/logos/cairnlight`, `title_logo.ember`, round 3 of the logo work) with the tag line and the world choice under it.
+
+**Cost.** Label and hand together cost about 10,000 units a tick on the handheld (+0.11 to +0.17 ms a tick at p50; the game keeps 60 frames a second), 16,500 in the headless test (budget 60,000 and 0.4 ms).
+
+**Left.** Calm (the host's reduced-motion colour slewing) is not known to the cart: the hand's light is eased, nothing flashes, and HAND OFF is the fallback. Tools show in the hand only while digging (there are no tools in the bar). The cube's colours come from reading back the block icon; proven on the web modules, to be looked at on the handheld. The label does not use `item_use` (those lines are long); a short button hint is shown instead.
 
 ## A Fuller Mix: Louder Bass, Balance, Pads, Reverb and Compression (user-requested 2026-12-23)
 

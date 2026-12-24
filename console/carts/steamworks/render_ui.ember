@@ -3,22 +3,6 @@
 // ============================================================================
 
 fn draw_fixtures() {
-    // 1) Riveted brass/iron pipe nozzle spouts
-    if (g_spout_n > 0) {
-        let sx_a: i64[] = sp_x[..];
-        let sy_a: i64[] = sp_y[..];
-        let sm_a: i64[] = sp_mat[..];
-        for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
-            let px: i64 = PLAY_X + sx_a[i] * CS - 3;
-            let py: i64 = PLAY_Y + sy_a[i] * CS - 5;
-            let mat: i64 = sm_a[i];
-            let sid: i64 = mat == M_WATER ? S_SPOUT_W : (mat == M_LAVA ? S_SPOUT_L : S_SPOUT_O);
-            if (mat == M_LAVA) { light(100); }
-            spr(sid, px, py, 0);
-            if (mat == M_LAVA) { light(-1); }
-        }
-    }
-
     // 2) Mechanical Sluice Gates + valve wheel sprites
     if (g_gate_n > 0) {
         let gx_a: i64[] = gt_x[..];
@@ -82,9 +66,26 @@ fn draw_fixtures() {
 
                 if (g_mode == MODE_PLAY) {
                     color(done ? GLOW : FROST);
-                    cursor(cx - 6, py + ph + 2);
-                    num(pct);
-                    text("%");
+                    if (done) {
+                        cursor(cx - 8, py + ph + 2);
+                        text("done");
+                    } else {
+                        // the pressure it needs, then how far it has turned
+                        cursor(cx - 14, py + ph + 2);
+                        text("P");
+                        num(gl_thr[i]);
+                        text(" ");
+                        num(pct);
+                        text("%");
+                    }
+                }
+            } else if (kind == GOAL_GAUGE) {
+                // a pressure goal: a ring on the gauge cell, gold when met, and the number it needs under the ring
+                color(done || celeb ? GLOW : MIST);
+                circb(px + CS / 2, py + CS / 2, 3);
+                if (g_mode == MODE_PLAY) {
+                    cursor(px - 2, py + CS + 3);
+                    num(gl_thr[i]);
                 }
             } else {
                 let is_w: bool = kind == GOAL_WATER;
@@ -212,6 +213,9 @@ fn draw_cursor() {
     light(-1);
 }
 
+global ring_dx: i64[24] = [0, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 0, -1, -2, -3, -3, -4, -4, -4, -3, -3, -2, -1];
+global ring_dy: i64[24] = [-4, -4, -3, -3, -2, -1, 0, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 0, -1, -2, -3, -3, -4];
+
 fn draw_hud() {
     light(-1);
     color(VOID);
@@ -280,7 +284,7 @@ fn draw_hud() {
         let gx: i64 = 37 + i * (gw + 2);
         let kind: i64 = gkind[i];
         let pct: i64 = gpct[i];
-        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM ? MIST : FLAME);
+        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM || kind == GOAL_GAUGE ? MIST : (kind == GOAL_OIL ? AMBER : FLAME));
         let tcol: i64 = pct >= 100 ? GLOW : FROST;
 
         color(VOID);
@@ -295,13 +299,25 @@ fn draw_hud() {
 
         color(tcol);
         cursor(gx + 2, 5);
-        if (g_goal_n <= 2) {
-            if (kind == GOAL_WATER) { text("W:"); }
-            else if (kind == GOAL_STEAM) { text("S:"); }
-            else { text("L:"); }
-        }
+        if (kind == GOAL_WATER) { text("W"); }
+        else if (kind == GOAL_STEAM) { text("S"); }
+        else if (kind == GOAL_OIL) { text("O"); }
+        else if (kind == GOAL_GAUGE) { text("G"); }
+        else { text("L"); }
+        if (g_goal_n <= 2) { text(":"); }
         num(pct);
         if (g_goal_n == 1) { text("%"); }
+
+    }
+
+    // the hold ring: once every goal is met the ring at the right end of the bar fills over g_hold steps (it is gold at 60 of 60)
+    if (g_goal_n > 0 && g_hold > 0) {
+        let hd: i64 = g_win < g_hold ? g_win : g_hold;
+        let nn: i64 = (hd * 24) / g_hold;
+        color(hd >= g_hold ? AMBER : SLATE);
+        circb(153, 7, 4);
+        color(hd >= g_hold ? SPARK : GLOW);
+        for (let mut q: i64 = 0; q < nn; q += 1) { pset(153 + ring_dx[q], 7 + ring_dy[q], hd >= g_hold ? SPARK : GLOW); }
     }
 
     // Right side context prompt
@@ -345,7 +361,7 @@ fn draw_toast_banner() {
         } else {
             color(FROST);
             cursor(16, y + 3);
-            draw_level_hint(g_lv);
+            draw_level_goal(g_lv);
         }
     } else if (g_toast_kind == 1) {
         center_text("SLUICE VALVE TOGGLED", y + 3, FROST, -1);
@@ -353,6 +369,18 @@ fn draw_toast_banner() {
         center_text("CHAMBER RESET", y + 3, AMBER, -1);
     } else if (g_toast_kind == 3) {
         center_text("NO CLAY PLUGS LEFT!", y + 3, FLAME, -1);
+    } else if (g_toast_kind == 4) {
+        center_text("ONE ACTION BACK", y + 3, AMBER, -1);
+    } else if (g_toast_kind == 5) {
+        center_text("NOTHING TO TAKE BACK", y + 3, FLAME, -1);
+    } else if (g_toast_kind == 6) {
+        color(SPARK);
+        cursor(12, y + 3);
+        draw_level_hint1(g_lv);
+    } else if (g_toast_kind == 7) {
+        color(GLOW);
+        cursor(12, y + 3);
+        draw_level_hint2(g_lv);
     }
 }
 

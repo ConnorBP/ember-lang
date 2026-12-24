@@ -30,6 +30,13 @@ struct Light {
 Light L;
 
 inline int64_t idx(int x, int y, int z) { return (int64_t(x) * mut().sz + z) * mut().sy + y; }
+// A cross block (a plant) is open to light like air; its cell holds the block, so its light is in xl (console_vox.hpp). slot(i) is the byte the light lives in.
+inline bool open_byte(uint8_t v) { return (v & 0x80) || (v != 0 && cross_id(v) && mut().xl_on); }
+inline uint8_t& slot(int64_t i) {
+    State& S = mut();
+    uint8_t& v = S.cells[i];
+    return (S.xl_on && !(v & 0x80) && v != 0 && flags_cross(S.blk[v].flags)) ? S.xl[i] : v;
+}
 inline int get(uint8_t v, int ch) { return !(v & 0x80) ? 0 : (ch ? (v >> 3) & 15 : v & 7); }
 inline void put(uint8_t& v, int ch, int l) {
     const uint8_t o = v;
@@ -61,7 +68,7 @@ void build_levels() {
 }
 
 void raise(int ch, int x, int y, int z, int l) {
-    uint8_t& v = mut().cells[idx(x, y, z)];
+    uint8_t& v = slot(idx(x, y, z));
     if (!(v & 0x80) || get(v, ch) >= l) return;
     put(v, ch, l);
     L.add.push_back(pack(x, y, z, 0));
@@ -75,7 +82,7 @@ bool spread(int ch, int64_t* budget) {
         const uint32_t e = L.add[L.head++];
         ++L.visited;
         if (budget) --*budget;
-        const int l = get(S.cells[idx(int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255))], ch);
+        const int l = get(slot(idx(int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255))), ch);
         if (l <= 1) continue;
         around(e, [&](int x, int y, int z, bool down) { raise(ch, x, y, z, ch == 0 && down && l == 7 ? 7 : l - 1); });
     }
@@ -94,7 +101,7 @@ void darken(int ch, int x, int y, int z, int l) {
         ++L.visited;
         const int el = int(e >> 24);
         around(e, [&](int nx, int ny, int nz, bool down) {
-            uint8_t& v = S.cells[idx(nx, ny, nz)];
+            uint8_t& v = slot(idx(nx, ny, nz));
             if (!(v & 0x80)) {
                 if (ch == 1 && emit_of(v & 127)) lamps.push_back(pack(nx, ny, nz, emit_of(v & 127)));
                 return;
@@ -119,7 +126,7 @@ void recover_col(int64_t col) {
     State& S = mut();
     const uint8_t* c = S.cells + col * S.sy;
     int h = S.sy - 1;
-    while (h >= 0 && (c[h] & 0x80)) --h;
+    while (h >= 0 && open_byte(c[h])) --h;
     S.cover[col] = uint8_t(h + 1);
 }
 
@@ -176,7 +183,9 @@ uint8_t level_of(int darkness) {
     return L.level[darkness < 0 ? 0 : (darkness > 255 ? 255 : darkness)];
 }
 
-int64_t light_change(int x, int y, int z, int id) {
+namespace {
+// light_change for the cell as an air cell or a block: the plant cases are turned into these (see light_change)
+int64_t change_plain(int x, int y, int z, int id) {
     State& S = mut();
     uint8_t& v = S.cells[idx(x, y, z)];
     touch_ptr(&v);
@@ -197,7 +206,7 @@ int64_t light_change(int x, int y, int z, int id) {
         if (id == 0) {
             int s = y + 1 >= S.sy ? 7 : 0, t = 0;
             around(pack(x, y, z, 0), [&](int nx, int ny, int nz, bool) {
-                const uint8_t n = S.cells[idx(nx, ny, nz)];
+                const uint8_t n = slot(idx(nx, ny, nz));
                 const int ns = get(n, 0), nt = (n & 0x80) ? get(n, 1) : emit_of(n & 127);
                 s = (ny > y && ns == 7) ? 7 : (s > ns - 1 ? s : ns - 1);
                 t = t > nt - 1 ? t : nt - 1;
@@ -220,6 +229,31 @@ int64_t light_change(int x, int y, int z, int id) {
     recover_col(int64_t(x) * S.sz + z);
     return L.visited;
 }
+}  // namespace
+
+// A plant (a cross block) is air to the light: when the cell holds one it is first made a plain air cell with its own light (the light does not change), the
+// change is made as for an air cell or a block, and when the new block is a plant too, the air byte that is left moves into xl.
+int64_t light_change(int x, int y, int z, int id) {
+    State& S = mut();
+    if (!S.xl_on) return change_plain(x, y, z, id);
+    const int64_t i = idx(x, y, z);
+    uint8_t& v = S.cells[i];
+    if (!(v & 0x80) && v != 0 && flags_cross(S.blk[v].flags)) {   // a plant here: back to air with its light
+        v = uint8_t(S.xl[i] | 0x80);
+        S.xl[i] = 0;
+        touch_ptr(&v);
+        touch_ptr(&S.xl[i]);
+    }
+    const bool plant = id != 0 && cross_id(id);
+    const int64_t r = change_plain(x, y, z, plant ? 0 : id);
+    if (plant) {
+        S.xl[i] = uint8_t(v | 0x80);
+        v = uint8_t(id);
+        touch_ptr(&v);
+        touch_ptr(&S.xl[i]);
+    }
+    return r;
+}
 
 bool lit() { return L.fresh; }
 
@@ -236,19 +270,27 @@ bool relight(int64_t* units) {
         while (L.cursor < ncol && budget > 0) {
             const int64_t col = L.cursor++;
             uint8_t* c = S.cells + col * sy;
-            uint8_t before[256];   // sy <= 255: the column as it was, to stamp only the cells that change
+            uint8_t before[256], xbefore[256];   // sy <= 255: the column as it was, to stamp only the cells that change
             std::memcpy(before, c, size_t(sy));
+            uint8_t* xc = S.xl_on ? S.xl + col * sy : nullptr;   // the light of the plants of the column
+            if (xc) std::memcpy(xbefore, xc, size_t(sy));
             const int x = int(col / sz), z = int(col % sz);
             int h = sy - 1;
-            while (h >= 0 && (c[h] & 0x80)) { c[h] = uint8_t(0x80 | 7); --h; }
+            while (h >= 0 && open_byte(c[h])) {
+                if (c[h] & 0x80) c[h] = uint8_t(0x80 | 7); else xc[h] = uint8_t(0x80 | 7);   // a plant lets the sky down too
+                --h;
+            }
             S.cover[col] = uint8_t(h + 1);
             for (int y = 0; y <= h; ++y) {
                 const int v = c[y];
                 if (v & 0x80) c[y] = 0x80;
+                else if (xc && v != 0 && cross_id(v)) xc[y] = 0x80;
                 else if (emit_of(v)) L.lamps.push_back(pack(x, y, z, 0));
             }
-            for (int y = 0; y < sy; ++y)
+            for (int y = 0; y < sy; ++y) {
                 if (before[y] != c[y]) touch_idx(col * sy + y);
+                if (xc && xbefore[y] != xc[y]) touch_idx(S.xl_off + col * sy + y);
+            }
             budget -= 2 + (sy >> 4);
         }
         if (L.cursor < ncol) { *units = kSliceUnits - budget; return false; }
@@ -303,7 +345,7 @@ int64_t light_at(int64_t x, int64_t y, int64_t z) {
     const State& S = mut();
     if (!S.cells || x < 0 || x >= S.sx || z < 0 || z >= S.sz || y < 0) return -1;
     if (y >= S.sy) return 7 << 4;
-    const uint8_t v = S.cells[idx(int(x), int(y), int(z))];
+    const int v = cell_lb(idx(int(x), int(y), int(z)));
     if (!(v & 0x80)) return 0;
     return ((v >> 3) & 15) | ((v & 7) << 4);
 }
@@ -313,7 +355,10 @@ int64_t light_hash() {
     if (!S.cells) return 0;
     uint32_t h = 2166136261u;
     const int64_t n = int64_t(S.sx) * S.sy * S.sz;
-    for (int64_t i = 0; i < n; ++i) { h ^= S.cells[i]; h *= 16777619u; }
+    for (int64_t i = 0; i < n; ++i) {
+        h ^= S.cells[i]; h *= 16777619u;
+        if (S.xl_on && S.cells[i] != 0 && !(S.cells[i] & 0x80) && cross_id(S.cells[i])) { h ^= S.xl[i]; h *= 16777619u; }   // a plant's own light counts
+    }
     return int64_t(h & 0x7fffffffu);
 }
 

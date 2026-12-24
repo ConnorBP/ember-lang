@@ -137,14 +137,14 @@ fn load_textures_c() {
         88888888
     """, B_CRATE);
     tx(r"""
-        .4..e.4.
-        .4.e4.4.
-        4e.e4.4e
-        4e.e4.4e
-        4e.e4.4e
-        .e.e4.4.
-        .e.4e.4.
-        .e.4e.4.
+        ...b....
+        ...b.b..
+        .e.4.b.e
+        .4.4.4.4
+        .4e4.4e4
+        .4.4e4.4
+        e4.4.44.
+        44.4.4e4
     """, B_REEDS);
     tx(r"""
         4.e.4.e.
@@ -180,24 +180,24 @@ fn load_textures_c() {
 
 fn load_textures_d() {
     tx(r"""
-        ..b.b...
-        .b.b.b..
-        ..bbb.b.
-        .b.b.b..
+        ..e.e...
+        .e4e4e..
+        ..4e4...
+        ...4....
         ..bbb...
-        ...b....
-        ...b....
-        ..8b8...
+        .bdddb..
+        .bddbb..
+        ..bbb...
     """, B_ASHROOT);
     tx(r"""
-        ..6666..
-        .667666.
-        66666766
-        .666666.
+        ........
+        ...666..
+        ..66766.
+        .6666666
         ...55...
-        ...55...
-        ...55...
-        ..5555..
+        .66.55..
+        6666.5..
+        .55.555.
     """, B_CELLARCAP);
     tx(r"""
         55355355
@@ -381,7 +381,7 @@ fn load_textures_d() {
     """, B_SIGN);
 }
 
-// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives
+// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives, 256 a cross (two flat planes from corner to corner: the plants)
 fn blk(id: i64, top: bool, flags: i64) {
     vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
 }
@@ -393,11 +393,11 @@ fn load_blocks_b() {
     blk(B_RUSH, true, 2 + 10 * 16);
     blk(B_RUSH_OUT, true, 0);
     blk(B_CRATE, true, 0);
-    blk(B_REEDS, false, 4);
+    blk(B_REEDS, false, BF_CROSS);
     blk(B_CURTAIN, false, 4);
     blk(B_BEDROLL, true, 0);
-    blk(B_ASHROOT, false, 4);
-    blk(B_CELLARCAP, false, 4);
+    blk(B_ASHROOT, false, BF_CROSS);
+    blk(B_CELLARCAP, false, BF_CROSS);
     blk(B_KILN, true, 0);
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);

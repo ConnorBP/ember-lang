@@ -1,356 +1,133 @@
 'use strict';
-// steamworks_test.cjs <repo root> <module.js> [--full] [--levels 1-17 | 3,5,9] [--proto FILE] [--cart FILE] [--solutions FILE] [--dump]
-// STEAMWORKS played through the console ABI from node, driving the real bundled cart with real button masks.
-// The instrumented copy renames '@on_tick fn tick()', calls it, then prints a state dump with tracen (see
-// steamworks_bots/lib.cjs); the cart source is read from console/carts, so the module need not be rebuilt.
-//
-// Default (gate) mode, about two minutes. For every chamber:
-//   idle seal      900 idle ticks from entry: no win, no goal progress, no new obsidian/steam/fire, nothing outside its home
-//   counts         spouts / gates / goals in the running chamber equal the lv_spout / lv_gate / lv_basin+lv_turbine calls in
-//                  that chamber's build_lvN() body (a silently dropped extra object is a bug)
-//   menu path      title -> LEVEL SELECT -> chamber through real masks, entry tick under 600k units
-//   A latch        A held on entry digs nothing
-//   scripted win   seed 7 solution from the menu entry; stars saved in slot 2+N-1, the next chamber unlocked, other slots untouched
-//   win N -> N+1   A on the win screen enters the next chamber (the last one: MASTER screen, then A starts the sandbox)
-// plus the level-select pager (wraps, pages, row swap, locked chambers) and a legacy save (unlocked 10, stars[9] set) that
-// must open chamber 11.
-//
-// --full adds the robustness sweep (8 seeds x 2 entry parities, waits jittered +-20 frames, 0-15 idle frames before every
-// dig / clay / valve press and a 6-24 frame reaction after every until() that had to wait, plus a late start after 900 idle
-// ticks: every run must win at the real 2,000,000-unit tick budget) and the stress case (every dirt cell dug and every gate
-// opened at once, 1500 ticks), checks the unit ceilings (play 720k, stress 850k), and prints the star thresholds each chamber
-// should carry in g_par3/g_par2/g_cpar3/g_cpar2: T3 = ceil60(1.5 W + 600), T2 = ceil60(3 W + 1200), C3 = max clay, C2 = C3 + 4
-// (W = worst winning run in frames); for chambers 11-30 the row must equal the g_par tables in constants.ember (the test fails on a
-// mismatch). Negative controls (solutions.bad) run with the sweep's lag and react, print their final goals and fail when they win or
-// leave a starved goal at 90% or more of its target (see badRuns). Chamber 6's late-start run used to lose (spout ran dry while
-// idle); the stall fixes made it win, so no late-start loss is tolerated any more (KNOWN_LATE_LOSS is empty).
+// steamworks_test.cjs <repo root> <module.js> [--full] [--levels 1,5,13]
+// STEAMWORKS (19 chambers). Prints "steamworks_test: PASS" when everything held.
+//   1. the same simulation: the cart and the reference (console/tests/steamworks_ref) agree step by step (diff.cjs, 13 scenes and every
+//      solution and every obvious try)
+//   2. every chamber, on the cart: the solution wins; every obvious try of the chamber loses; nothing moves before the first action
+//      (900 idle steps, no win); the solution with human hands (6..50 steps between two moves, the waits of the solution jittered) wins
+//      every time (8 runs, 40 with --full); a tick with the game's drawing stays under the pinned unit ceiling
+//   3. the dull players (dull.cjs): open everything, dig everything, plug everything, do nothing, the known exploits of the review and
+//      200 random players; a chamber marked `open` in the reference is a known design problem and is printed as OPEN
+//   4. through the console ABI with real button masks and real saves: title, level select, a chamber won by hand (stars and mark
+//      saved, the next two chambers open), take back (SELECT tap) and instant restart (SELECT hold), the hint menu, the old 30-chamber
+//      save (stars kept, act open, the one-time note), the level-select pager
+//   --full also runs the spot sweep (sweep.cjs: every other spot for every clay and dig of every solution).
 const fs = require('fs');
 const path = require('path');
-const L = require('./steamworks_bots/lib.cjs');
-
+const { spawnSync } = require('child_process');
 const argv = process.argv.slice(2);
-const flag = (n) => argv.indexOf(n) >= 0;
+const flag = (n) => argv.includes(n);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
-const pos = argv.filter((a, i) => !a.startsWith('--') && !['--levels', '--proto', '--cart', '--solutions'].includes(argv[i - 1]));
+const pos = argv.filter((a, i) => !a.startsWith('--') && !['--levels'].includes(argv[i - 1]));
 const root = path.resolve(pos[0] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(pos[1] || path.join(root, 'web/console/ember_console.js'));
 const FULL = flag('--full');
-const DUMP = flag('--dump');
-const CTL = flag('--ctl');   // controls only: skip the menu run and the sweep (for iterating on solutions.bad)
-const cartPath = opt('--cart') ? path.resolve(opt('--cart')) : path.join(root, 'console/carts/steamworks.ember');
-const protoSrc = opt('--proto') ? fs.readFileSync(path.resolve(opt('--proto')), 'utf8') : null;
-const SOL = Object.assign({}, require('./steamworks_bots/solutions.cjs'), opt('--solutions') ? require(path.resolve(opt('--solutions'))) : {});
-
-const PLAY_CEIL = 720000, STRESS_CEIL = 850000, ENTRY_CEIL = 600000;
-const SAVE_MAGIC = 1398036273;
-const KNOWN_LATE_LOSS = {};   // chamber 6's late-start loss is gone (the stall fixes); a late-start loss now fails the sweep
-const FLUID = (m) => m >= 10;
-const BTN = L.BTN;
-
-const parts = path.join(root, 'console/carts/steamworks');
-const partText = fs.readdirSync(parts).filter((f) => f.endsWith('.ember')).map((f) => fs.readFileSync(path.join(parts, f), 'utf8')).join('\n');
-const PAR = {};
-for (const n of ['g_par3', 'g_par2', 'g_cpar3', 'g_cpar2']) PAR[n] = new RegExp('global ' + n + ': i64\\[\\d+\\] = \\[([^\\]]*)\\]').exec(partText)[1].split(',').map((x) => +x);
-const NUM_LEVELS = +/const NUM_LEVELS: i64 = (\d+);/.exec(partText)[1];
-
-function levelList() {
-  const a = opt('--levels');
-  if (!a) return Array.from({ length: NUM_LEVELS }, (_, i) => i + 1);
-  const out = [];
-  for (const t of a.split(',')) {
-    const m = /^(\d+)-(\d+)$/.exec(t);
-    if (m) for (let i = +m[1]; i <= +m[2]; i++) out.push(i); else out.push(t[0] === 'p' ? t : +t);
-  }
-  return out;
-}
-
-// number of lv_spout / lv_gate / goal calls inside build_lvN()
-function expectedCounts(n) {
-  const i = partText.indexOf('fn build_lv' + n + '() {');
-  if (i < 0) return null;
-  const j = partText.indexOf('\n}\n', i);
-  const body = partText.slice(i, j);
-  const cnt = (re) => (body.match(re) || []).length;
-  return { spouts: cnt(/\blv_spout\(/g), gates: cnt(/\blv_gate\(/g), goals: cnt(/\blv_basin\(/g) + cnt(/\blv_turbine\(/g) };
-}
-
+const bots = path.join(__dirname, 'steamworks_bots');
+const CH = require(path.join(bots, 'chamber.cjs'));
+const ABI = require(path.join(bots, 'abi.cjs'));
+const pins = JSON.parse(fs.readFileSync(path.join(__dirname, 'steamworks_pins.json'), 'utf8'));
+// the wasm2js fallback module is about ten times slower than the wasm one: its sub-runs get two hours, the wasm module fifteen minutes
+const SUB_TIMEOUT = /_js\.js$/.test(modulePath) ? 7200000 : 900000;
 const failures = [];
-const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } return ok; };
-
-function homeMask(g) {
-  const home = new Uint8Array(g.length), seen = new Uint8Array(g.length);
-  for (let i = 0; i < g.length; i++) {
-    if (!FLUID(g[i]) || seen[i]) continue;
-    let x0 = 99, x1 = -1, y1 = -1; const st = [i]; seen[i] = 1;
-    while (st.length) {
-      const j = st.pop(); const x = j % L.GW, y = (j / L.GW) | 0;
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-      for (const d of [-1, 1, -L.GW, L.GW, -L.GW - 1, -L.GW + 1, L.GW - 1, L.GW + 1]) { const k = j + d; if (k >= 0 && k < g.length && !seen[k] && FLUID(g[k])) { seen[k] = 1; st.push(k); } }
-    }
-    for (let y = 0; y <= Math.min(L.GH - 1, y1 + 1); y++) for (let x = Math.max(0, x0 - 3); x <= Math.min(L.GW - 1, x1 + 3); x++) home[y * L.GW + x] = 1;
-  }
-  return home;
-}
-function enterAny(S, lv) { if (String(lv)[0] === 'p') return S.enterProto(parseInt(String(lv).slice(1), 10)); return S.enter(lv - 1); }
-
-function idleCheck(S, src, lv, res) {
-  S.boot(src, 7); S.tick(0); enterAny(S, lv);
-  const g0 = S.grid(), c0 = L.counts(g0), home = homeMask(g0);
-  res.counts = { spouts: S.s.spoutN, gates: S.s.gateN, goals: S.s.goalN, clay: S.s.clay, spans: S.s.spans };
-  for (let i = 0; i < 900; i++) { const s = S.tick(0); if (s.mode !== 2 || s.winDelay > 0) { res.ok = false; res.notes.push('idle: mode ' + s.mode + ' winDelay ' + s.winDelay + ' at tick ' + i); break; } }
-  const g1 = S.grid(), c1 = L.counts(g1);
-  for (const gl of S.s.goals) if (gl.pct > 0 || gl.cur > 0) { res.ok = false; res.notes.push('idle: goal progress ' + JSON.stringify(gl)); }
-  for (const m of [4, 13, 14]) if ((c1[m] || 0) !== (c0[m] || 0)) { res.ok = false; res.notes.push('idle: material ' + m + ' ' + (c0[m] || 0) + ' -> ' + (c1[m] || 0)); }
-  const esc = [];
-  for (let i = 0; i < g1.length; i++) if (FLUID(g1[i]) && !home[i]) esc.push((i % L.GW) + ',' + ((i / L.GW) | 0));
-  if (esc.length) { res.ok = false; res.notes.push('idle: ' + esc.length + ' fluid cells left home, e.g. ' + esc.slice(0, 6).join(' ')); }
-  // as-built vs idle grid: the home box is generous (3 columns), so also count every cell that changed at all.
-  // Chambers 11+ must be perfectly still (a finite spout may add or move one cell).
-  let changed = 0; for (let i = 0; i < g0.length; i++) if (g0[i] !== g1[i]) changed++;
-  res.idleDiff = changed;
-  if (typeof lv === 'number' && lv >= 11 && changed > 4) { res.ok = false; res.notes.push('idle: ' + changed + ' cells differ from the as-built grid (a slump or a free spout filling its vat)'); }
-  res.idleUnits = S.maxUnits;
-  let fl = 0; for (let i = 0; i < g0.length; i++) if (FLUID(g0[i])) fl++;
-  res.fluid = fl;
-}
-
-function runSolution(S, src, lv, seed, parity, jitter, lateIdle) {
-  S.boot(src, seed); S.tick(0);
-  for (let i = 0; i < parity; i++) S.tick(0);
-  enterAny(S, lv);
-  for (let i = 0; i < lateIdle; i++) S.tick(0);
-  const p = new L.Player(S, { jitter, jitterSeed: seed * 7 + parity, lag: jitter ? 15 : 0, react: jitter ? [6, 24] : null });
-  SOL[lv](p, S);
-  if (!p.won) p.untilWin(6000);
-  const r = { won: p.won, t: p.wonAt, clay: S.s.clayUsed, units: S.maxUnits, goals: S.s.goals, seed, parity, lateIdle };
-  if (!p.won && DUMP) { console.log('lost seed ' + seed + ' parity ' + parity + ' late ' + lateIdle); console.log(L.ascii(S.grid(), S.s.cx, S.s.cy)); }
-  if (p.won) { let k = 0; while (S.s.mode === 2 && k++ < 120) S.tick(0); r.mode = S.s.mode; }
-  return r;
-}
-
-// negative controls: each wrong play in solutions.bad[lv] must fail to win on every seed and entry parity
-// (a control that wins on one timeline is a second, flaky solution, not a wrong play). They run like the sweep: input lag 0-15,
-// a 6-24 frame reaction after every until() that had to wait, waits jittered +-20 and the same jitterSeed (seed*7+parity).
-// An entry is a function, or {play, starve: [goal indices]}. Near-miss rule: besides not winning, the goals a control is meant to
-// starve must end below 90% of their target (starve defaults to every goal of a one-goal chamber, and for a multi-goal chamber to
-// "not every goal at 90%"; {max: 75} sets a different bar for one control, {known: 'why'} waives a queued near-miss but never a win). Each control prints its worst final goals, e.g. 'ctl 3 [28/48 0/12] t=1500'.
-const NEAR = 90;
-const CTL_PAR = { 30: [0, 1, 2, 3] };  // chamber 30's timing-sensitive controls (late, earlyB) run on 4 entry parities
-function badRuns(S, src, lv, res) {
-  const list = (SOL.bad && SOL.bad[lv]) || [];
-  const pars = CTL_PAR[lv] || [0, 1];
-  list.forEach((entry, k) => {
-    const fn = typeof entry === 'function' ? entry : entry.play;
-    const starve = (typeof entry === 'function' ? null : entry.starve) || (SOL.starve && SOL.starve[lv] && SOL.starve[lv][k]) || null;   // per-chamber table in solutions.cjs, or the entry's own list
-    const bar = (typeof entry === 'function' ? 0 : entry.max) || NEAR;   // {max: pct} tightens the bar for one control
-    const worst = [];   // per goal: highest pct seen across runs
-    const known = typeof entry === 'function' ? null : entry.known;   // {known: 'why'}: a queued near-miss (TODO.md) is reported, not failed; a win still fails
-    let tEnd = 0, fail = null, tgts = [], won = false;
-    const wide = typeof entry !== 'function' && entry.wide;   // {wide: true}: 8 seeds x 4 entry parities for a control whose margin is thin
-    for (const seed of (wide ? [7, 1, 3, 5, 2, 4, 6, 8] : [7, 1, 3, 5])) for (const par of (wide ? [0, 1, 2, 3] : pars)) {
-      S.boot(src, seed); S.tick(0);
-      for (let i = 0; i < par; i++) S.tick(0);
-      enterAny(S, lv);
-      const p = new L.Player(S, { jitter: 20, jitterSeed: seed * 7 + par, lag: 15, react: [6, 24] });
-      fn(p, S);
-      const gs = S.s.goals;
-      tEnd = Math.max(tEnd, S.s.t);
-      gs.forEach((g, i) => { worst[i] = Math.max(worst[i] || 0, g.cur); tgts[i] = g.tgt; });
-      if (p.won) won = true;
-      if (p.won && !fail) { fail = 'won on seed ' + seed + ' parity ' + par + ' (t ' + p.wonAt + '): the wrong play clears the chamber'; continue; }
-      if (fail) continue;
-      const near = (i) => gs[i].tgt > 0 && gs[i].cur * 100 >= bar * gs[i].tgt;
-      const idx = starve || (gs.length > 1 ? null : [0]);
-      const bad = idx ? idx.filter(near) : (gs.every((g, i) => near(i)) ? [0] : []);
-      if (bad.length) fail = 'goal ' + bad.join(',') + ' reached ' + bad.map((i) => gs[i].cur + '/' + gs[i].tgt).join(' ') + ' (>= ' + bar + '%) on seed ' + seed + ' parity ' + par;
-    }
-    console.log('  ctl ' + (k + 1) + ' [' + worst.map((w, i) => w + '/' + tgts[i]).join(' ') + '] t=' + tEnd + (fail ? ' NEAR/WON' : ''));
-    if (fail && known && !won) { res.notes.push('known near-miss, control ' + (k + 1) + ': ' + known); }
-    else if (fail) { res.ok = false; res.notes.push('negative control ' + (k + 1) + ' ' + fail); }
-  });
-  res.bad = list.length;
-}
-
-function sweep(S, src, lv, res) {
-  const runs = [];
-  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) for (const par of [0, 1]) runs.push(runSolution(S, src, lv, seed, par, 20, 0));
-  const late = runSolution(S, src, lv, 9, 0, 0, 900);
-  const all = runs.concat([late]);
-  const lost = all.filter((r) => !r.won);
-  const known = KNOWN_LATE_LOSS[lv];
-  const unexpected = lost.filter((r) => !(known && r.lateIdle > 0));
-  if (unexpected.length) { res.ok = false; res.notes.push(unexpected.length + '/' + all.length + ' runs lost, e.g. seed ' + unexpected[0].seed + ' late ' + unexpected[0].lateIdle + ' goals ' + JSON.stringify(unexpected[0].goals)); }
-  if (lost.length && !unexpected.length) res.notes.push('known: late-start run lost (' + known + ')');
-  const won = runs.filter((r) => r.won);
-  res.wins = all.length - lost.length; res.total = all.length;
-  if (won.length) {
-    res.best = Math.min(...won.map((r) => r.t)); res.worst = Math.max(...won.map((r) => r.t));
-    res.clay = Math.max(...all.filter((r) => r.won).map((r) => r.clay));
-  }
-  res.units = Math.max(...all.map((r) => r.units));
-  S.boot(src, 3); S.tick(0); enterAny(S, lv); S.stressAll();
-  S.maxUnits = 0;
-  for (let i = 0; i < 1500; i++) S.tick(0);
-  res.stress = S.maxUnits;
-  if (res.units > PLAY_CEIL) { res.ok = false; res.notes.push('play units over ' + PLAY_CEIL); }
-  if (res.stress > STRESS_CEIL) { res.ok = false; res.notes.push('stress units over ' + STRESS_CEIL); }
-  const c60 = (v) => Math.ceil(v / 60) * 60;
-  res.pars = { T3: c60(1.5 * res.worst + 600), T2: c60(3 * res.worst + 1200), C3: res.clay, C2: res.clay + 4 };
-  if (typeof lv === 'number' && lv >= 11) {
-    const want = [PAR.g_par3[lv - 1], PAR.g_par2[lv - 1], PAR.g_cpar3[lv - 1], PAR.g_cpar2[lv - 1]], got = [res.pars.T3, res.pars.T2, res.pars.C3, res.pars.C2];
-    if (want.join() !== got.join()) { res.ok = false; res.notes.push('par table row ' + want.join('/') + ' differs from the sweep thresholds ' + got.join('/') + ' (T3/T2/C3/C2)'); }
-  }
-}
-
-// ---- real-menu helpers ----
-function bootSaved(S, src, unlocked, stars) {
-  S.clearSaves();
-  S.setSlot(0, SAVE_MAGIC); S.setSlot(1, unlocked);
-  for (const [i, v] of Object.entries(stars || {})) S.setSlot(2 + +i, v);
-  S.boot(src, 1, true);
-  S.tick(0); S.tick(0);
-}
-const press = (S, m) => { S.tick(m); return S.tick(0); };
-function toSelect(S) { press(S, BTN.D); press(S, BTN.A); return S.s; }
-function pagerTo(S, target) {
-  let guard = 0;
-  while (S.s.sel !== target && guard++ < 80) press(S, BTN.R);
-  return S.s.sel === target;
-}
-// title -> LEVEL SELECT -> chamber (0-based) -> A; returns the units of the entry tick
-function menuEnter(S, src, lv0, unlocked, stars) {
-  bootSaved(S, src, unlocked, stars);
-  toSelect(S);
-  if (S.s.mode !== 1) throw new Error('did not reach LEVEL SELECT, mode ' + S.s.mode);
-  pagerTo(S, lv0);
-  S.tick(BTN.A);
-  const u = S.M._ec_stat(1);
-  S.maxUnits = 0;
-  return u;
-}
-
-function menuChecks(S, src) {
-  console.log('-- level select pager');
-  bootSaved(S, src, NUM_LEVELS);
-  check(S.s.mode === 0 && S.s.unlocked === NUM_LEVELS, 'fresh boot is the title with ' + NUM_LEVELS + ' unlocked');
-  toSelect(S);
-  check(S.s.mode === 1 && S.s.sel === NUM_LEVELS - 1, 'LEVEL SELECT opens on the newest chamber (sel ' + S.s.sel + ')');
-  press(S, BTN.R); check(S.s.sel === 0, 'RIGHT past the last chamber wraps to the first');
-  press(S, BTN.L); check(S.s.sel === NUM_LEVELS - 1, 'LEFT before the first chamber wraps to the last');
-  pagerTo(S, 0);
-  for (let i = 0; i < 9; i++) press(S, BTN.R);
-  check(S.s.sel === 9, 'RIGHT x9 reaches chamber 10');
-  press(S, BTN.R); check(S.s.sel === 10, 'RIGHT crosses to page 2 (chamber 11)');
-  press(S, BTN.U); check(S.s.sel === Math.min(15, NUM_LEVELS - 1), 'UP swaps rows on page 2 (sel ' + S.s.sel + ')');
-  press(S, BTN.D); check(S.s.sel === 10, 'DOWN swaps back');
-  press(S, BTN.L); press(S, BTN.L); check(S.s.sel === 8, 'LEFT crosses back to page 1');
-  press(S, BTN.SELECT); check(S.s.sel === 18, 'SELECT flips to the next page, same slot (sel ' + S.s.sel + ')');
-  if (NUM_LEVELS >= 30) { press(S, BTN.SELECT); check(S.s.sel === 28, 'SELECT flips to page 3'); press(S, BTN.SELECT); check(S.s.sel === 8, 'SELECT wraps from the last page to the first'); }
-  pagerTo(S, 8);
-  if (NUM_LEVELS > 20) { pagerTo(S, 19); press(S, BTN.R); check(S.s.sel === 20, 'RIGHT crosses to page 3 (chamber 21)'); }
-  if (NUM_LEVELS >= 30) {
-    check(pagerTo(S, 29) && S.s.sel === 29, 'chamber 30 is reachable on page 3');
-    press(S, BTN.R); check(S.s.sel === 0, 'RIGHT from chamber 30 wraps to chamber 1');
-    press(S, BTN.L); check(S.s.sel === 29, 'LEFT from chamber 1 wraps to chamber 30');
-    press(S, BTN.U); check(S.s.sel === 24, 'UP from chamber 30 swaps rows inside page 3 (sel ' + S.s.sel + ')');
-    press(S, BTN.D); check(S.s.sel === 29, 'DOWN swaps back to chamber 30');
-  }
-  if (NUM_LEVELS > 10) {
-    const last = NUM_LEVELS - 1, alt = Math.floor(last / 10) * 10 + ((last % 10) + 5) % 10;
-    pagerTo(S, last); press(S, BTN.U);
-    check(S.s.sel === (alt < NUM_LEVELS ? alt : last), 'UP from the last chamber stays inside the list (sel ' + S.s.sel + ')');
-  }
-  // a locked chamber does not start
-  bootSaved(S, src, 1); toSelect(S); press(S, BTN.R); S.tick(BTN.A); S.tick(0);
-  check(S.s.mode === 1 && S.s.sel === 1, 'a locked chamber does not start');
-  // B returns to the title
-  press(S, BTN.B); check(S.s.mode === 0, 'B on LEVEL SELECT returns to the title');
-  console.log('-- legacy save');
-  const st = {}; for (let i = 0; i < 9; i++) st[i] = 3; st[9] = 2;
-  bootSaved(S, src, 10, st);
-  check(S.s.unlocked === 11, 'a save with chambers 1-10 cleared (unlocked 10, stars[10] > 0) opens chamber 11 (unlocked ' + S.s.unlocked + ')');
-  let same = S.slot(1) === 10 && S.slot(0) === SAVE_MAGIC;
-  for (let i = 0; i < 10; i++) same = same && S.slot(2 + i) === st[i];
-  for (let i = 12; i < 58; i++) same = same && S.slot(i) === 0;
-  check(same, 'loading a legacy save rewrites nothing');
-  bootSaved(S, src, 3, { 0: 3, 1: 1 });
-  check(S.s.unlocked === 3, 'a partly cleared save keeps its unlocked count');
-  // a fully cleared save: every chamber at three stars (title shows STARS 90/90; total_stars is traced from the cart)
-  const full = {}; for (let i = 0; i < NUM_LEVELS; i++) full[i] = 3;
-  bootSaved(S, src, NUM_LEVELS, full);
-  check(S.s.stars === NUM_LEVELS * 3, 'a save with every chamber at 3 stars totals ' + NUM_LEVELS * 3 + ' (got ' + S.s.stars + ')');
-  check(S.s.unlocked === NUM_LEVELS, 'a fully cleared save keeps all ' + NUM_LEVELS + ' chambers unlocked');
-}
-
-// the real-menu play-through of one chamber: entry cost, A latch, scripted win, saves, then the win screen
-function menuPlay(S, src, lv, res) {
-  const stars = {}; for (let i = 0; i < lv - 1; i++) stars[i] = 1;
-  const u = menuEnter(S, src, lv - 1, lv, stars);
-  res.entry = u;
-  if (u > ENTRY_CEIL) { res.ok = false; res.notes.push('entry tick ' + u + ' over ' + ENTRY_CEIL); }
-  if (S.s.mode !== 2 || S.s.lv !== lv - 1) { res.ok = false; res.notes.push('menu entry landed in mode ' + S.s.mode + ' lv ' + S.s.lv); return; }
-  // A still held from the menu press must not dig or place anything (the release latch)
-  const d0 = L.counts(S.tick(BTN.A, true).grid);
-  for (let i = 0; i < 8; i++) S.tick(BTN.A);
-  const d1 = L.counts(S.tick(BTN.A, true).grid);
-  if ((d0[2] || 0) !== (d1[2] || 0) || S.s.clayUsed !== 0) { res.ok = false; res.notes.push('A held on entry dug or placed something'); }
-  S.tick(0);
-  const p = new L.Player(S, { jitter: 0, jitterSeed: 7 });
-  SOL[lv](p, S);
-  if (!p.won) p.untilWin(6000);
-  if (!p.won) { res.ok = false; res.notes.push('menu run did not win'); return; }
-  let k = 0; while (S.s.mode === 2 && k++ < 120) S.tick(0);
-  const last = lv === NUM_LEVELS;
-  if (S.s.mode !== (last ? 5 : 3)) { res.ok = false; res.notes.push('win screen mode ' + S.s.mode + ' (want ' + (last ? 5 : 3) + ')'); return; }
-  // chambers 11-30 carry par tables derived from the sweep's worst run, so the seed-7 scripted solution must earn all 3 stars
-  const wantStars = lv >= 11 ? [3, 3] : [1, 3];
-  if (S.slot(2 + lv - 1) < wantStars[0] || S.slot(2 + lv - 1) > wantStars[1]) { res.ok = false; res.notes.push('stars slot ' + (2 + lv - 1) + ' = ' + S.slot(2 + lv - 1) + ', want ' + wantStars.join('..')); }
-  res.stars = S.slot(2 + lv - 1);
-  const wantUnlock = last ? NUM_LEVELS : lv + 1;
-  if (S.slot(1) !== wantUnlock) { res.ok = false; res.notes.push('unlocked slot ' + S.slot(1) + ' (want ' + wantUnlock + ')'); }
-  let others = S.slot(0) === SAVE_MAGIC;
-  for (let i = 0; i < lv - 1; i++) others = others && S.slot(2 + i) === 1;
-  for (let i = lv; i < 58; i++) others = others && S.slot(2 + i) === 0;
-  if (!others) { res.ok = false; res.notes.push('another save slot was touched'); }
-  // win screen: wait out the lockout, A moves on
-  for (let i = 0; i < 25; i++) S.tick(0);
-  press(S, BTN.A);
-  if (last) { if (S.s.mode !== 4) { res.ok = false; res.notes.push('A on the MASTER screen did not start the sandbox (mode ' + S.s.mode + ')'); } }
-  else if (S.s.mode !== 2 || S.s.lv !== lv || S.s.clayUsed !== 0) { res.ok = false; res.notes.push('A on the win screen did not enter chamber ' + (lv + 1) + ' (mode ' + S.s.mode + ' lv ' + S.s.lv + ')'); }
-}
+const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } else console.log('  ok   ' + what); };
+const sub = (script, args) => { const r = spawnSync(process.execPath, [path.join(bots, script), root, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: SUB_TIMEOUT }); return { rc: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return Math.floor((seed / 0x80000000) * n); };
 
 (async () => {
-  const cart = fs.readFileSync(cartPath, 'utf8');
-  const src = L.instrument(cart, protoSrc);
-  const S = await L.open(modulePath);
-  const levels = levelList();
-  let bad = 0;
-  const rows = [];
-  for (const lv of levels) {
-    const res = { lv, ok: true, notes: [] };
-    try {
-      idleCheck(S, src, lv, res);
-      if (!SOL[lv]) { res.ok = false; res.notes.push('no solution'); }
-      else {
-        if (typeof lv === 'number') {
-          const exp = expectedCounts(lv);
-          if (exp && (exp.spouts !== res.counts.spouts || exp.gates !== res.counts.gates || exp.goals !== res.counts.goals)) {
-            res.ok = false; res.notes.push('object counts ' + JSON.stringify(res.counts) + ' differ from the build function ' + JSON.stringify(exp));
-          }
-          if (res.fluid > 380) { res.ok = false; res.notes.push('initial fluid ' + res.fluid + ' over 380'); }
-          if (!CTL) menuPlay(S, src, lv, res);
-        }
-        if (CTL) badRuns(S, src, lv, res);
-        else if (FULL) { sweep(S, src, lv, res); badRuns(S, src, lv, res); }
-      }
-    } catch (e) { res.ok = false; res.notes.push('exception ' + e.message); }
-    if (!res.ok) { bad++; failures.push('L' + lv + ': ' + res.notes.join(' | ')); }
-    const f = FULL && res.pars ? ' wins ' + res.wins + '/' + res.total + ' frames ' + res.best + '..' + res.worst + ' clay ' + res.clay + ' play ' + res.units + ' stress ' + res.stress + ' bad ' + res.bad : '';
-    console.log((res.ok ? 'OK  ' : 'BAD ') + 'L' + lv + ' ' + JSON.stringify(res.counts) + ' fluid ' + res.fluid + ' stars ' + res.stars + ' entry ' + res.entry + ' idle ' + res.idleUnits + f + (res.notes.length ? ' :: ' + res.notes.join(' | ') : ''));
-    if (FULL && res.pars) rows.push('L' + lv + ' T3 ' + res.pars.T3 + ' T2 ' + res.pars.T2 + ' C3 ' + res.pars.C3 + ' C2 ' + res.pars.C2);
+  const t0 = Date.now();
+  const sel = opt('--levels') ? opt('--levels').split(',').map(Number) : CH.levels.map((l, i) => i + 1);
+  // ---- 1. same simulation
+  console.log('1. the cart equals the reference');
+  { const r = sub('diff.cjs', [modulePath, '--levels', 'all']); const m = r.out.match(/(\d+) cases/); check(r.rc === 0 && /steamworks_diff: PASS/.test(r.out), 'diff.cjs: ' + (m ? m[1] : '?') + ' cases identical step by step'); if (r.rc !== 0) console.log(r.out.split('\n').filter((l) => /FAIL|DIFF|first difference/.test(l)).slice(0, 6).join('\n')); }
+  // ---- 2. every chamber on the cart
+  console.log('2. every chamber');
+  const h = await CH.open({});
+  console.log('   back end ' + (h.backend === 3 ? 'compiled' : 'interpreter'));
+  for (const n of sel) {
+    const L = CH.levels[n - 1]; const tag = 'L' + n + ' ' + L.id;
+    const sol = CH.playChamber(h, n, L.solution, false, 6);
+    check(sol.won, tag + ': solution wins in ' + sol.steps + ' steps');
+    if (L.noSign) check(sol.lost < 3, tag + ': no SPILLED sign on the winning line (' + sol.lost + ' cells lost, the sign needs 3)');
+    for (const t in L.tries || {}) { const r = CH.playChamber(h, n, L.tries[t], false, 6); check(!r.won, tag + ': try "' + t + '" loses (' + r.goals.map((g) => g[0] + '/' + g[1]).join(' ') + ')'); }
+    const idle = CH.playChamber(h, n, [900], false, 6); check(!idle.won && idle.hash0 === idle.hash1, tag + ': nothing moves and nothing wins before the first action (the grid after 20 steps equals the grid after ' + idle.steps + ')');
+    let hands = 0; const runs = FULL ? 40 : 8;
+    for (let k = 0; k < runs; k++) {
+      const seq = []; L.solution.forEach((q) => { if (typeof q === 'number') seq.push(q + rnd(1 + (q >> 1)) - (q >> 3)); else if (q === 'rest' || /^g\d/.test(q)) seq.push(q); else { seq.push(rnd(45)); seq.push(q); } });
+      if (CH.playChamber(h, n, seq, false, 6).won) hands++;
+    }
+    check(hands === runs, tag + ': solution with human hands wins ' + hands + '/' + runs);
+    const d = CH.playChamber(h, n, L.solution, true, 6);
+    const pin = pins[L.id];
+    check(pin !== undefined && d.units.max <= pin, tag + ': whole tick with drawing, max ' + d.units.max + ' units' + (pin !== undefined ? ' (pin ' + pin + ', budget 2000000)' : ' (no pin)'));
   }
-  if (rows.length) { console.log('-- star thresholds (g_par3 g_par2 g_cpar3 g_cpar2)'); for (const r of rows) console.log(r); }
-  if (!opt('--levels') || levels.length === NUM_LEVELS) menuChecks(S, src);
+  // ---- 3. the dull players
+  console.log('3. the dull players');
+  { const r = sub('dull.cjs', [...(opt('--levels') && sel.length === 1 ? ['--level', String(sel[0])] : []), '--random', FULL ? '200' : '60', '--module', modulePath]); const open = r.out.split('\n').filter((l) => /^OPEN /.test(l)).map((l) => l.slice(5, 30).trim());
+    console.log(r.out.split('\n').filter((l) => /^(FAIL|OPEN|ok)/.test(l)).map((l) => '   ' + l).join('\n'));
+    check(r.rc === 0 && /dull: PASS/.test(r.out), 'dull players lose' + (open.length ? ' (known open design problems: ' + open.join(', ') + ')' : '')); }
+  if (FULL) { const r = sub('sweep.cjs', ['--stride', '2']); console.log(r.out.split('\n').filter((l) => /^(FAIL|ok)/.test(l)).map((l) => '   ' + l).join('\n')); check(r.rc === 0, 'spot sweep'); }
+  // ---- 4. the console ABI with real masks
+  console.log('4. the console ABI');
+  const src = ABI.instrument(fs.readFileSync(path.join(root, 'console/carts/steamworks.ember'), 'utf8'));
+  const M = await require(modulePath)();
+  const s = new ABI.Sess(M);
+  const { BTN, MODE } = ABI;
+  s.boot(src);
+  let st = s.ticks(3, 0);
+  check(st.mode === MODE.title, 'boots to the title');
+  check(st.unlocked === 2, 'fresh game: two chambers open');
+  // title -> LEVEL SELECT -> chamber 1
+  s.press(BTN.D); st = s.press(BTN.A);
+  check(st.mode === MODE.select && st.sel === 0, 'title -> level select, cursor on the first unsolved chamber');
+  s.press(BTN.R); st = s.press(BTN.R);
+  check(st.sel === 2, 'the pager walks right (chamber 3 is locked)');
+  s.press(BTN.A); st = s.tick(0);
+  check(st.mode === MODE.select, 'a locked chamber does not start');
+  s.press(BTN.L); s.press(BTN.L); st = s.press(BTN.A);
+  check(st.mode === MODE.play && st.lv === 0, 'chamber 1 starts from the menu, entry tick ' + s.units[s.units.length - 2] + ' units');
+  check(s.units[s.units.length - 2] < 900000, 'the entry tick is under 900,000 units (measured 765,000 after the cheaper array indexing; the console budget is 2,000,000)');
+  // hint menu: START, DOWN, A shows the first hint, again the second
+  s.ticks(20, 0); s.press(BTN.START); s.press(BTN.D); st = s.press(BTN.A);
+  check(st.hintN === 1 && st.paused === 0, 'HINT shows the first line and returns to the chamber');
+  s.press(BTN.START); s.press(BTN.D); st = s.press(BTN.A);
+  check(st.hintN === 2, 'a second HINT shows the principle');
+  // take back and restart
+  const L1 = CH.levels[0]; const [kind, ax, ay] = L1.act.right;
+  s.ticks(60, 0); s.goto(ax, ay);
+  st = s.ticks(4, BTN.A); check(st.moves === 1, 'a dig is one move');
+  st = s.press(BTN.SELECT); check(st.moves === 0 && st.tookBack === 1, 'SELECT tap takes the move back (and costs the third star)');
+  st = s.ticks(30, BTN.SELECT); s.tick(0); st = s.s; check(st.moves === 0 && st.tookBack === 0 && st.lvT < 10, 'SELECT hold restarts the chamber at once');
+  // win it by hand
+  s.ticks(30, 0); s.goto(ax, ay); s.ticks(4, BTN.A); s.tick(0);
+  let guard = 0; const pcts = []; let hold = 0;
+  while (s.s.mode === MODE.play && guard++ < 1500) { s.tick(0); pcts.push(s.s.pct0); if (s.s.hold > hold) hold = s.s.hold; }
+  st = s.s;
+  // the goal meter (the bar at the top and the label under the basin read gl_pct): it climbs through the percents, sits at 100 when the basin is full, the 60-step hold counts
+  check(pcts.some((p) => p > 0 && p < 100) && Math.max(...pcts) === 100 && pcts.every((p, i) => i === 0 || p >= pcts[i - 1] - 1), 'goal meter: climbs from 0 to 100 percent while the basin fills (' + pcts.filter((p, i) => i % 40 === 0).join(' ') + ')');
+  check(hold >= 55, 'goal meter: the hold ring reaches ' + hold + ' of 60 before the chamber is won');
+  check(st.mode === MODE.win, 'chamber 1 is won by hand (real masks) after ' + guard + ' ticks');
+  check(s.slot(0) !== 0 && s.slot(2) >= 1 && s.slot(24) >= 100 && s.slot(1) >= 3, 'saved: magic, stars (' + s.slot(2) + '), mark (' + s.slot(24) + '), two unsolved chambers open (' + s.slot(1) + ')');
+  check(s.slot(58) === 0 && s.slot(50) === 0, 'the scoreboard tag slots and the free slots were not touched');
+  st = s.ticks(30, 0); s.press(BTN.A); st = s.tick(0);
+  check(st.mode === MODE.play && st.lv === 1, 'A on the win screen enters chamber 2');
+  // new save with a solved chamber far on: two unsolved chambers stay open
+  s.setSlot(2 + 4, 3); s.boot(src, true); st = s.ticks(3, 0);
+  check(st.unlocked >= 7, 'a solved chamber 5 opens up to chamber 7 (two unsolved are always open), unlocked ' + st.unlocked);
+  // the old 30-chamber save
+  s.clearSaves(); s.setSlot(0, 1398036273); s.setSlot(1, 12); for (let i = 2; i < 32; i++) s.setSlot(i, i < 22 ? 2 : 0);
+  s.boot(src, true); st = s.ticks(3, 0);
+  check(st.oldStars === 40 && st.unlocked === 7 && st.note === 1, 'old save: ' + st.oldStars + ' old stars kept, act 2 open (unlocked ' + st.unlocked + '), one-time note shown');
+  check(s.slot(0) === 1398036276 && s.slot(46) === 40 && s.slot(2) === 0, 'old save: converted in place (new magic, old stars in slot 46, new stars start at 0)');
+  s.press(BTN.A); st = s.tick(0); check(st.note === 0, 'the note goes away with A');
+  s.clearSaves(); s.setSlot(0, 1398036273); s.setSlot(1, 25); for (let i = 2; i < 32; i++) s.setSlot(i, 1);
+  s.boot(src, true); st = s.ticks(3, 0); check(st.unlocked === 11, 'old save with chamber 25 open: act 3 open too (unlocked ' + st.unlocked + ')');
+  // the unreleased 21-chamber build: its stars follow their chambers (ONE BANG 10 and WATER LOCK 11 are parked, STONE SEAL 12 is 10 now)
+  s.clearSaves(); s.setSlot(0, 1398036275); s.setSlot(1, 16); s.setSlot(46, 7);
+  for (let j = 0; j < 21; j++) { s.setSlot(2 + j, j === 8 ? 1 : j === 9 ? 3 : j === 10 ? 2 : j === 11 ? 3 : j === 12 ? 1 : 0); s.setSlot(24 + j, 100 + j); }
+  s.boot(src, true); st = s.ticks(3, 0);
+  check(s.slot(0) === 1398036276 && s.slot(2 + 8) === 1 && s.slot(2 + 9) === 3 && s.slot(2 + 10) === 1 && s.slot(2 + 17) === 0 && s.slot(2 + 19) === 0 && s.slot(2 + 20) === 0, 'v21 save: stars follow their chambers (9:1 stone seal -> 10:3 -> wheel first 11:1 ...), no star left behind the end');
+  check(s.slot(24 + 9) === 111 && s.slot(24 + 17) === 119 && s.slot(24 + 19) === 0 && s.slot(24 + 20) === 0 && s.slot(46) === 7 && st.unlocked === 14, 'v21 save: marks follow too, old stars kept, open count shifted by the two parked chambers (unlocked ' + st.unlocked + ')');
+  console.log('steamworks_test: ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   if (failures.length) { console.log('steamworks_test: FAIL (' + failures.length + ')'); process.exit(1); }
   console.log('steamworks_test: PASS');
-})().catch((e) => { console.error(e); process.exit(2); });
+})().catch((e) => { console.error(e.stack || e); console.log('steamworks_test: FAIL (exception)'); process.exit(1); });

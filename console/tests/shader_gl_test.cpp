@@ -532,6 +532,65 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     ok(g_off == 0 && g_fill == 2 && g_ready == 1 && g_after == 0, "vox gpu(): 0 with the host off, 2 while the world is sent, 1 when it is there, 0 with the host off again");
     ok(frames_to_ready > 2, "vox gpu() control: the fill took more than a couple of frames at a budget of 6000 (" + std::to_string(frames_to_ready) + ")");
   }
+  // ---- 3b. crosses: random rays through a world full of plants, the GPU against the CPU shader (the walk's block, side, distance, u, v, paint, light) ----
+  // The block, the side and the paint must be equal on every ray. The distance, u and v are read back as numbers (five and three nibbles of 1/4096): the GPU may fuse a
+  // multiply and an add, so they may differ by a few 1/4096. The light of a plant's picture (one cell, no blend) is equal too.
+  {
+    const std::string src = rd("plants.ember");
+    const char* what[16] = {"block", "side", "far 0", "far 1", "far 2", "far 3", "far 4", "u 0", "u 1", "u 2", "v 0", "v 1", "v 2", "paint", "lamp light", "sky light"};
+    std::vector<uint8_t> G[16], C[16];
+    int nonblank = 0;
+    for (int mode = 0; mode < 16; ++mode) {
+      const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";");
+      ec_vox_gpu_reset();
+      G[mode] = picture(sg, 1, m, 46, err);
+      C[mode] = picture(sg, 0, m, 46, err);
+      ok(G[mode].size() == 23040 && C[mode].size() == 23040, std::string("plants: drawn both ways, ") + what[mode] + " (" + err + ")");
+      if (G[mode].size() != 23040 || C[mode].size() != 23040) { G[mode].assign(23040, 0); C[mode].assign(23040, 0); continue; }
+      std::set<int> seen(G[mode].begin(), G[mode].end());
+      if (seen.size() > 2) ++nonblank;
+    }
+    write_ppm(outdir, "plants_block.gpu", G[0]);
+    long exact_block = 0, exact_side = 0, exact_paint = 0, cross_hits = 0, cross_light_diff = 0, light_diff = 0;
+    long far_exact = 0, far_big = 0, u_big = 0, v_big = 0, uv_exact = 0;
+    int maxd_far = 0, maxd_u = 0, maxd_v = 0;
+    for (size_t i = 0; i < 23040; ++i) {
+      exact_block += G[0][i] == C[0][i]; exact_side += G[1][i] == C[1][i]; exact_paint += G[13][i] == C[13][i];
+      auto num = [&](const std::vector<uint8_t> P[16], int base, int n) { int v = 0; for (int k = 0; k < n; ++k) v |= (P[base + k][i] & 15) << (4 * k); return v; };
+      const int fg = num(G, 2, 5), fc = num(C, 2, 5), ug = num(G, 7, 3), uc = num(C, 7, 3), vg = num(G, 10, 3), vc = num(C, 10, 3);
+      far_exact += fg == fc; uv_exact += ug == uc && vg == vc;
+      if (G[0][i] != 0 && G[0][i] == C[0][i]) {   // a hit on both
+        maxd_far = std::max(maxd_far, std::abs(fg - fc));
+        if (G[1][i] == 4) { maxd_u = std::max(maxd_u, std::abs(ug - uc)); maxd_v = std::max(maxd_v, std::abs(vg - vc)); }
+      }
+      far_big += G[0][i] == C[0][i] && std::abs(fg - fc) > 2;
+      u_big += G[0][i] == C[0][i] && G[1][i] == 4 && std::abs(ug - uc) > 2;
+      v_big += G[0][i] == C[0][i] && G[1][i] == 4 && std::abs(vg - vc) > 2;
+      const bool cross = G[0][i] == 12 || G[0][i] == 13;
+      cross_hits += cross;
+      for (int m = 14; m < 16; ++m) {
+        if (cross) cross_light_diff += G[m][i] != C[m][i];
+        else light_diff += std::abs(int(G[m][i]) - int(C[m][i])) > 1;
+      }
+    }
+    std::printf("PLANTS 23040 random rays (%ld on a plant): block equal on %ld, side on %ld, paint on %ld; distance exactly equal on %ld (largest difference %d of 1/4096), u and v exactly equal on %ld (largest %d, %d of 1/4096); the light of a plant differs on %ld, elsewhere by more than one step on %ld\n",
+                cross_hits, exact_block, exact_side, exact_paint, far_exact, maxd_far, uv_exact, maxd_u, maxd_v, cross_light_diff, light_diff);
+    ok(exact_block == 23040 && exact_side == 23040 && exact_paint == 23040, "plants: the GPU walk finds the same block, side and paint as the CPU twin on 23,040 random rays");
+    ok(far_big == 0 && u_big == 0 && v_big == 0, "plants: the distance, u and v agree within 2/4096 on every ray");
+    ok(cross_light_diff == 0 && light_diff == 0, "plants: the light on a plant is equal on the GPU and the CPU");
+    ok(cross_hits > 3000, "plants: the rays hit plants often (" + std::to_string(cross_hits) + ")");
+    ok(nonblank >= 14, "plants: the outputs are not blank (" + std::to_string(nonblank) + " of 16 modes show more than two values)");
+    // control: the same cart with one block's picture changed is seen by the comparison
+    {
+      const std::string m0 = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 13;");
+      const std::string m1 = repl(m0, "...C....\n            ...C....\n            ..CCC...", "...C....\n            ...C....\n            ..EEE...");
+      ec_vox_gpu_reset();
+      const std::vector<uint8_t> A = picture(sg, 1, m1, 46, err), Bc = picture(sg, 0, m0, 46, err);
+      int diff = 0;
+      for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
+      ok(diff > 200, "plants control: a changed texel is seen by the comparison (" + std::to_string(diff) + " differ)");
+    }
+  }
   // ---- 4. both world sizes: the 128 x 48 x 128 and the 256 x 64 x 256 (4 MB) ----
   for (int big = 0; big < 2; ++big) {
     const int SX = big ? 256 : 128, SY = big ? 64 : 48;
