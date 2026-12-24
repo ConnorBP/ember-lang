@@ -2399,6 +2399,7 @@
     let drew = false;
     if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
       safe(syncPalette);                             // the cart's own 16 colours: marks the frame, the draw below shows them
+      renderer.clock(steps);                         // the cart frames run: the clock of Calm's colour guard
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
       const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }, M); });
       if (d0 !== ABORT) updateBlChip(d, now);

@@ -1407,6 +1407,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
         // ---- GL: draw the model's frame when something changed, present when anything did ----
         sync_palette();
+        model.clock(steps);                     // the cart frames run: the clock of Calm's colour guard
         {
             const uint8_t* d = ec_display();
             const double ts0 = draw_trace ? tnow() : 0.0;

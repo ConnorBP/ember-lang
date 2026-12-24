@@ -1,0 +1,113 @@
+# Calm: limiting colour flicker (the colour guard)
+
+Status: built 2026-12-24 on `feat/calm-and-moderation`. Web: `web/console/render.js` (`createColourGuard`). Native:
+`ColourGuard` in `console/display/display_core.{hpp,cpp}`. The two are twins; the vectors in
+`console/tests/display_native_vectors.json` make them agree.
+
+## 1. The problem
+
+Calm's brightness limiter looks at the mean light of the whole picture. A cart that alternates `cls(red slot)` and
+`cls(green slot)` every frame, with a red and a green of the same light (255,0,0 and 0,139,0 are both 0.21 in the
+limiter's gamma-2 light), flips the whole screen every frame and the limiter sees no rise at all.
+
+## 2. What the standards say
+
+Read on 2026-12-24 (W3C pages, fetched, quoted exactly where in quotation marks):
+
+- WCAG 2.1 and 2.2, SC 2.3.1 "Three Flashes or Below Threshold": "Web pages do not contain anything that flashes more
+  than three times in any one second period", or the flash is below the general flash and red flash thresholds.
+- The thresholds (WCAG 2.1 glossary): content passes if "there are no more than three general flashes and / or no more
+  than three red flashes within any one-second period", or if the flashing "occupies no more than a total of .006
+  steradians within any 10 degree visual field" ("25% of any 10 degree visual field on the screen").
+- General flash (Understanding 2.3.1, 2.2): "a pair of opposing changes in relative luminance of 10% or more" where "the
+  relative luminance of the darker image is below 0.80".
+- Red flash: "any pair of opposing transitions involving a saturated red". WCAG 2.2 defines saturated red as a state
+  with R/(R+G+B) greater than or equal to 0.8, and the two states of a pair differ by more than 0.2 in the CIE 1976 UCS
+  chromaticity diagram (sqrt of du'^2 + dv'^2).
+- Pixel equivalent: a 341 x 256 pixel rectangle on a 1024 x 768 screen "is a good estimate of a 10 degree visual field".
+- Not verified here: the broadcast guidance (Ofcom, Harding test) is said to use about a quarter of the screen and the
+  same three flashes a second; the Ofcom text itself was not reached by the search, so no figure from it is used.
+- WCAG 2.0 / Harding's older red formula with `(R - G - B) x 320` was not found in the 2.1 or 2.2 pages and is not used.
+
+A flash is a PAIR of opposing transitions, so "more than three flashes a second" means more than six transitions, that
+is more than six reversals (a reversal = a transition that goes back against the one before it).
+
+## 3. The design
+
+The picture is cut into 20 x 18 cells of 8 x 8 pixels. For each cell the guard keeps the sum of 64 pixels of the three
+colour channels, each pixel as a 7 bit gamma value (0..127), so a cell sum is 0..8128 per channel. Integers only (the
+same code runs on both hosts; no floating point).
+
+- A cell has MOVED when a channel of its sum is at least 1536 (24/127, about 19% of the range) away from its anchor.
+  The anchor is the cell's sum when it last moved. The step is above Calm's own palette slew (16/255 a frame, 512 in
+  these units), so a fade or a slew is a stream of small steps that add up to one transition in one direction, never to a
+  reversal. A move whose direction has a negative dot product with the cell's last move is a REVERSAL.
+- Saturated red: with light = value squared, a state is a saturated red when 5R >= 4(R+G+B) (R/(R+G+B) >= 0.8, no
+  division). A move counts as a red move, at half the step (768), when one state is a saturated red and the other is
+  clearly not red (5R < 3(R+G+B)); this is the integer stand-in for WCAG's "more than 0.2 in u'v'" (a red and a green or
+  blue are far apart in u'v', a red and a darker red are not). Black has no chromaticity: red to black is caught by the
+  general step.
+- LARGE: at least 1/8 of the cells (45 of 360) reverse in the same picture.
+- BUDGET: at most 6 allowed reversal pictures in any 60 cart frames (three flashes a second), and at most 4 of the pictures
+  where at least 1/8 of the cells reverse through a saturated red (two flashes a second: red is the worst case, so Calm is
+  stricter there than the standard's equal limit; this is a choice, see 6).
+- HOLD: a LARGE picture that would be one too many is NOT adopted. The screen keeps the last allowed picture (the model
+  returns "not drawn"). Anchors and directions follow only pictures that are shown, so the picture is compared with what
+  the player sees. A picture that is not large is always shown, also while others are held, if it is not a hold.
+- CLOCK: 60 cart frames, not display refreshes. The loops tell the guard how many cart ticks ran (`renderer.clock(steps)`
+  in `app.js`, `model.clock(steps)` in `pocket_sdl.cpp`), also on turns that draw nothing, so a cart that changes colour
+  once a second is never seen as changing every frame, on a 60 or 120 Hz display.
+- RESET: a launch, Reset, reboot (`sync_palette` with snap), a cart switch (`forgive`) and Calm on or off forget the
+  history; the next picture is the reference.
+- Calm off costs nothing and changes no byte: the guard is not called and the clock only adds a number.
+
+### 3.1 How 1/8 of the screen was chosen, and where it is weak
+
+The standard's area is 25% of a 10 degree field. A 10 degree field is about 341 x 256 pixels of a 1024 x 768 screen
+(21,824 of 786,432 pixels, 2.8% of that screen), but the cart screen is shown at 4 to 5 times (640 to 800 px wide) and on
+the handheld at 640 x 480 from about 30 cm, where 10 degrees is most of the width. A 10 degree field is therefore
+between about half of the cart screen and nearly all of it, and 25% of that is 12% to 25% of the cart screen. 1/8 (12.5%)
+is the cautious end. It is weaker on a very large monitor viewed from a short distance, where 10 degrees is a small
+part of the cart screen and a smaller patch would already pass the standard's area; a patch of 1/16 of the screen that
+strobes red and green is not limited. It is also not a 10 degree window searched anywhere: it counts cells anywhere on
+the screen, which makes it stricter for spread-out changes and the same for one block.
+
+### 3.2 Paths
+
+| Path | Covered |
+|---|---|
+| Web GL, CPU framebuffer | yes (`draw()` gate before the picture is adopted) |
+| Web 2D fallback (`draw2d`) | yes (same gate) |
+| Light plane | yes (each pixel at its own level, a 101 x 16 table) |
+| Web `@shader` frames | yes when Calm is on (the picture is read back for the limiter already; the gate holds it, the GPU textures are drawn again by the next presented picture) |
+| Native GL, CPU picture | yes (`ScreenModel::draw`) |
+| Native `@shader` frames | yes with `--calm` (`pocket_sdl` reads the picture back and calls `model.draw`); without Calm they are not looked at, as before |
+| Native `draw_gpu` without Calm | not applicable (no limiter) |
+| A palette swung back and forth faster than the 16-frame fade | NOT covered: the palette slew limits the step, the guard only looks at pictures that change. Open in TODO.md |
+| Flashing of a small area, fine detail | not covered (by design) |
+
+## 4. Cost
+
+One pass over the 23,040 index bytes (a table lookup and add per pixel, eight at a time into one 32 bit word of three
+10 bit fields), then 360 cells compared. It runs only when the picture changed and Calm is on. Measured on the host
+(x86-64, -O2): see section 6. The handheld (RK3326, A35) cannot be reached from here: the figure for the device is
+UNMEASURED; the work is about 25k simple operations, which on that core should be well under the 0.2 ms limit, but only a
+`PERF` run on the device settles it.
+
+## 5. Tests
+
+- `console/tests/display_lut_test.cjs` (web gate, `check_console_web.sh`): the meaning of the guard (flip every frame
+  held, red budget 4 and general budget 6, slow flips not held, area under and over 1/8, dither, fade, light plane,
+  reset, clock, `EP.Render` with Calm on and off).
+- `tools/display/gen_native_display.cjs` makes ten `colour_flip_*` sessions from `render.js`; `pocket_display_test`
+  (ctest `pocket_display`, run in the Linux job of `ci.yml`) replays them on `ScreenModel` and must agree on every draw
+  result and every call to the sink. `display_native_gen` (also in CI) fails when the vectors are stale.
+- Each of the two checks was seen to fail with one constant changed on one side only.
+- `tools/calm/flash_scan.cjs`: the scan of the bundled carts (section 6).
+
+## 6. The bundled carts (first look)
+
+See the table at the end of this file (filled by the scan; `node tools/calm/flash_scan.cjs . web/console/ember_console.js 900`).
+
+Decisions made here (small, noted): 6 and 4 reversals per 60 frames; step 24/127 and 12/127; 1/8 area; hold the whole
+picture (not part of it) because a partial hold would show a picture that no cart drew.
