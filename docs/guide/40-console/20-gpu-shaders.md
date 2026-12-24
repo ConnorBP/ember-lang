@@ -122,7 +122,7 @@ A shader that returns `-1` leaves the pixel as it was, so a second full-screen s
 
 ## 5a. Coarser pixels: `@shader(w, h)`
 
-`@shader(2, 2)` works out one value for every 2 x 2 block of the screen (taken at the block's top left corner), a quarter of the work for a soft look. Each number is 1 to 4. The chip and the CPU version agree exactly (`console/examples/shaders/mist.ember`). A picture whose shaders together are too heavy (more than 800 ms by the console's count) is drawn in 2 x 2 blocks by itself, from the last call that fits, and a call that still does not fit is left out; the log says which (`mist is drawn in pixels of 2 x 2, the picture may take 950 ms`).
+`@shader(2, 2)` works out one value for every 2 x 2 block of the screen (taken at the block's top left corner), a quarter of the work for a soft look. Each number is 1 to 4. The chip and the CPU version agree exactly (`console/examples/shaders/mist.ember`). A picture whose shaders together are too heavy (more than 800 ms by the console's count) is drawn in 2 x 2 blocks by itself on the CPU version, from the last call that fits, and a call that still does not fit is left out; the log says which (how a chip draws such a call is the host's part, see plan_GPU_SHADERS 10.9) (`mist is drawn in pixels of 2 x 2, the picture may take 950 ms`).
 
 ## 5b. Loops with a way out
 
