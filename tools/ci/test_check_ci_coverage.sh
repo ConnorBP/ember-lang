@@ -23,10 +23,10 @@ expect_red "a test script that no job reaches" 'script not run.*zz_fake_test.cjs
 expect_red "an exception for a test that a job runs" 'stale exception.*pocket_pad' --inject-exception 'pocket_pad no reason'
 
 # changed copies of ci.yml
-W="$TMP/ci_no_blob_store.yml"
-sed 's/|blob_store|cart_seed|/|cart_seed|/' "$ROOT/.github/workflows/ci.yml" > "$W"
-cmp -s "$W" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (blob_store)"; fails=$((fails + 1)); }
-expect_red "blob_store taken out of the linux-console ctest list" 'ctest not run.*blob_store' --workflow "$W"
+W="$TMP/ci_no_shader_core_vox.yml"
+sed 's/|shader_core|shader_core_vox|/|shader_core|/' "$ROOT/.github/workflows/ci.yml" > "$W"
+cmp -s "$W" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (shader_core_vox)"; fails=$((fails + 1)); }
+expect_red "shader_core_vox taken out of the linux-console ctest list (linux-x64 leaves it out on purpose)" 'ctest not run.*shader_core_vox' --workflow "$W"
 W2="$TMP/ci_one_stride.yml"
 sed 's/shard: \[1, 2\]/shard: [1]/' "$ROOT/.github/workflows/ci.yml" > "$W2"
 cmp -s "$W2" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (stride)"; fails=$((fails + 1)); }
