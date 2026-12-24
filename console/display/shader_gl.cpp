@@ -675,7 +675,7 @@ void ShaderGl::pace_poll() {
 }
 
 // vox_see. The engine's own walk, once a call, before the cart's shader: where the ray of each pixel ends (RG32UI)
-bool ShaderGl::see_pass(const CallDesc& c, bool single, std::string& err) {
+bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   if (!see_ok_ || !c.see || !*c.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
   if (see_prog_ < 0) { see_prog_ = add_program(0x5EE5EE5EE5EE5EEull, c.see, {}, {}, err, {}); if (see_prog_ < 0) return false; }   // the same text for every cart: a saved program keeps it
   SeeKey k;
@@ -683,9 +683,11 @@ bool ShaderGl::see_pass(const CallDesc& c, bool single, std::string& err) {
   std::memcpy(k.dims, vox_dims_, sizeof k.dims);
   if (c.vcam) std::memcpy(k.vcam, c.vcam, sizeof k.vcam);
   if (c.aim) std::memcpy(k.aim, c.aim, sizeof k.aim);
-  if (single && see_skip_on_ && see_key_valid_ && hit_[hit_at_].tex && k.same(see_key_)) { ++see_skips_; return true; }   // the target of the last pass is still right
-  if (single) { see_key_ = k; }
-  see_key_valid_ = single;
+  // The pass is the engine's walk of the whole screen (the colour pass reads the pixel it asks for, wherever the call's rectangle is), so it is the same for
+  // every call that has this key: a second call, or the next picture, reads the target of the pass drawn last (`see_key_` always describes `hit_[hit_at_]`).
+  if (see_skip_on_ && see_key_valid_ && hit_[hit_at_].tex && k.same(see_key_)) { ++see_skips_; return true; }
+  see_key_ = k;
+  see_key_valid_ = true;
   ++see_draws_;
   hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
   if (!h.tex) {
@@ -732,7 +734,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
-    if (c.see && !see_pass(c, true, err)) return false;
+    if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
       if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
@@ -757,12 +759,10 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     return true;
   }
 
-  int n_see = 0;
-  for (int j = 0; j < n_calls; ++j) n_see += calls[j].see && calls[j].prog >= 0 && size_t(calls[j].prog) < progs_.size();
   for (int j = 0; j < n_calls; ++j) {
     const CallDesc& c = calls[j];
     if (c.prog < 0 || size_t(c.prog) >= progs_.size()) continue;
-    if (c.see && !see_pass(c, n_see == 1, err)) return false;
+    if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     const bool leaves = c.snap_fb != nullptr;
     if (leaves) {

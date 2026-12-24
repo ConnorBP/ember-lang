@@ -183,7 +183,7 @@ class ShaderGl {
   bool see_key_valid_ = false, see_skip_on_ = true;
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
-  bool see_pass(const CallDesc& c, bool single, std::string& err);
+  bool see_pass(const CallDesc& c, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

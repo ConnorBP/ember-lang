@@ -477,15 +477,15 @@
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
     let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
-    // single: this is the only vox_see call of the picture. The pass is drawn again only when its input changed: the camera, the aim, the reach, the
-    // origin of the rectangle, the program and the world (seeGen); the target of the last pass is then still right.
-    function seePass(c, single) {
+    // The pass is drawn again only when its input changed: the camera, the aim, the reach, the origin of the rectangle, the program and the world
+    // (seeGen); the target of the last pass (what seeKey describes) is then still right, for the next call as for the next picture.
+    function seePass(c) {
       if (!seeOk || !c.see) return false;
       if (seeProg < 0) { seeProg = addProgram('see', c.see, [], [], []); if (seeProg < 0) return false; }
       const k = { camX: c.camX, camY: c.camY, reach: c.seeReach, prog: seeProg, gen: seeGen, display: voxDisplay, dims: voxDims.slice(0, 4), vcam: c.vcam, aim: c.aim };
-      if (single && seeSkipOn && seeKey && seeTex[seeAt] && seeKey.camX === k.camX && seeKey.camY === k.camY && seeKey.reach === k.reach && seeKey.prog === k.prog &&
+      if (seeSkipOn && seeKey && seeTex[seeAt] && seeKey.camX === k.camX && seeKey.camY === k.camY && seeKey.reach === k.reach && seeKey.prog === k.prog &&
           seeKey.gen === k.gen && seeKey.display === k.display && sameFloats(seeKey.dims, k.dims) && sameFloats(seeKey.vcam, k.vcam) && sameFloats(seeKey.aim, k.aim)) { seeSkips++; return true; }
-      seeKey = single ? k : null;
+      seeKey = k;
       seeDraws++;
       seeAt = (seeAt + 1) % 3;
       if (!seeTex[seeAt]) {
@@ -523,7 +523,7 @@
       if (frame.defer && n === 1 && calls.length === 1) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
         if (ft && c.fusable && !c.snapFb && frame.defer.lut) {
-          if (c.see) seePass(c, true);
+          if (c.see) seePass(c);
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
           lastFused = true;
@@ -537,8 +537,6 @@
           } };
         }
       }
-      let nSee = 0;
-      for (let j = 0; j < n; j++) nSee += (calls[j].see && calls[j].prog >= 0 && calls[j].prog < progs.length) ? 1 : 0;
       drawState();
       for (let j = 0; j < n; j++) {
         const c = calls[j];
@@ -549,7 +547,7 @@
           if (c.plane && c.snapLp) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapLp); }
           resolve(c.plane && !!c.snapLp, 2, sT);
         }
-        if (c.see) seePass(c, nSee === 1);
+        if (c.see) seePass(c);
         const arrTex = uploadArrays(pr, c);
         setupCall(pr, c, arrTex, null);
         if (pr.pic) { bind(0, sT.t); gl.uniform1i(pr.pic, 0); }

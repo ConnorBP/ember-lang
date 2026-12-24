@@ -967,6 +967,37 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
     const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
     ok(T.size() == 23040 && O.size() == 23040 && compare_pics(O, T).total == 0, "vox_see: two calls in a frame give the picture of one");
   }
+  // two calls of different shaders with the same camera share one walk pass (the pass is the whole screen's walk, whatever the call's rectangle)
+  {
+    const size_t at = see_src.find("@shader\nfn land(");
+    bool f = at != std::string::npos;
+    std::string two = f ? see_src.substr(0, at) : see_src;
+    if (f) {
+      const size_t end = see_src.find("\n}\n", at);
+      const std::string body = see_src.substr(at, end - at + 3);
+      std::string copy = body; copy.replace(copy.find("fn land("), 8, "fn land2(");
+      two += copy + see_src.substr(at);
+      two = repl(two, "shade(land);", "shade(land); shade(0, 0, 80, 144, land2);");
+    }
+    sg.set_see_skip(true);
+    const long long dr0 = sg.see_draws(), sk0 = sg.see_skips();
+    const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
+    ok(f && ec_shade_count() >= 1, "vox_see sharing: the two-shader cart was made");
+    (void)dr0; (void)sk0;
+    // (picture() draws once: the counters tell how that one picture's two calls went)
+    sg.clear_programs();
+    ec_shade_host(1);
+    if (f && load_src(two, 3)) {
+      std::vector<int> prog_of; Compared c;
+      const long long d1 = sg.see_draws(), s1 = sg.see_skips();
+      const bool drew = draw_gpu(sg, prog_of, c, err, nullptr);
+      ok(drew && ec_shade_count() == 2, "vox_see sharing: the picture has two calls (" + std::to_string(ec_shade_count()) + ")");
+      ok(sg.see_draws() - d1 == 1 && sg.see_skips() - s1 == 1, "vox_see sharing: two calls with the same camera draw the walk pass once (drawn " + std::to_string(sg.see_draws() - d1) + ", shared " + std::to_string(sg.see_skips() - s1) + ")");
+      ok(c.gpu_idx.size() == 23040 && compare_pics(O, c.gpu_idx).total == 0, "vox_see sharing: the picture is the one of a single call");
+    }
+    ec_shade_host(0);
+    (void)T;
+  }
   // the fallback: where the context cannot draw into RG32UI, the shader walks itself (ec_shader_see(0) before the cart loads): the same picture
   {
     const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err);
