@@ -83,12 +83,32 @@ struct PlaceWalk {
     const StructLayoutTable& structs;
     std::vector<ListPlace>& out;
     int budget = 100000;   // places are few; this only stops a cyclic table
+    std::unordered_map<std::string, bool> holds;   // struct name -> holds a growable list somewhere inside
+
+    bool holds_list(const Type* t, int depth = 0) {
+        if (!t || depth > 32) return false;
+        if (t->is_slice || t->is_gc_ref || t->is_lambda || t->is_fn_handle) return false;
+        if (t->array_len > 0) return holds_list(t->elem.get(), depth + 1);
+        if (t->struct_name.empty() || t->prim != Prim::Void) return false;
+        if (tc::is_growable(t)) return true;
+        auto m = holds.find(t->struct_name);
+        if (m != holds.end()) return m->second;
+        holds[t->struct_name] = false;   // a cycle answers false while it is being asked
+        auto it = structs.find(t->struct_name);
+        bool r = false;
+        if (it != structs.end())
+            for (const auto& kv : it->second.fields)
+                if (holds_list(kv.second.ty, depth + 1)) { r = true; break; }
+        holds[t->struct_name] = r;
+        return r;
+    }
 
     bool is_growable(const Type* t) const { return tc::is_growable(t); }
 
     void walk(const Type* t, uint32_t off, const std::string& name, int depth) {
         if (!t || depth > 32 || budget <= 0) return;
         if (t->is_slice || t->is_gc_ref || t->is_lambda || t->is_fn_handle) return;
+        if (!holds_list(t)) return;   // no list below: do not visit a single element of a big array
         if (t->array_len > 0) {
             const size_t es = global_value_bytes(t->elem.get(), &structs);
             if (es == 0) return;
@@ -194,6 +214,7 @@ struct ListStore::Impl {
         if (!charged_to) charged_to = quota_cfg ? quota_cfg : store_current_quota();
         return *charged_to;
     }
+    StoreQuota* quota_for_charge_peek() const { return charged_to ? charged_to.get() : (quota_cfg ? quota_cfg.get() : nullptr); }
     bool charge_bytes(Place* pl, uint64_t bytes, bool* oom_text = nullptr) {
         (void)oom_text;
         StoreQuota& q = quota_for_charge();
@@ -262,7 +283,7 @@ struct ListStore::Impl {
         const uint64_t esz = pl.p.esz;
         const uint64_t bytes = ncap * esz;   // ncap <= 2^31, esz < 2^32: fits
         const int64_t moved = int64_t(uint64_t(pl.len) * esz / 16);
-        if (!charge_work(&pl, moved + int64_t(bytes / 16))) return false;
+        if (!charge_work(&pl, moved)) return false;   // docs: growth charges the bytes moved, bytes / 16
         uint64_t extra = bytes + (pl.started ? 0 : kPlaceBytes);
         if (!charge_bytes(&pl, extra)) return false;
         const uint64_t real = LIST_FAULT(LF_HalfBlock) ? bytes / 2 : bytes;
@@ -467,9 +488,16 @@ bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
     // quota: the blocks are charged to the old store's quota; the new store takes over the charge
     uint64_t bytes = from.cap * from.p.esz;
     for (auto& o : from.old) bytes += o.second;
+    const bool same_quota = old.impl_->charged_to && impl_->quota_for_charge_peek() == old.impl_->charged_to.get();
     if (bytes) {
-        if (!impl_->charge_bytes(&to, bytes + (from.started ? Impl::kPlaceBytes : 0))) return false;
-        if (old.impl_->charged_to) {
+        if (same_quota) {
+            // one quota for both modules: the charge just changes hands
+            const uint64_t give = bytes + (from.started ? Impl::kPlaceBytes : 0);
+            old.impl_->charged -= std::min(old.impl_->charged, give);
+            impl_->charged_to = old.impl_->charged_to;
+            impl_->charged += give;
+        } else if (!impl_->charge_bytes(&to, bytes + (from.started ? Impl::kPlaceBytes : 0))) return false;
+        if (!same_quota && old.impl_->charged_to) {
             const uint64_t give = bytes + (from.started ? Impl::kPlaceBytes : 0);
             store_credit(*old.impl_->charged_to, give, 0);
             old.impl_->charged -= std::min(old.impl_->charged, give);

@@ -1026,6 +1026,7 @@ add_executable(list_store_test tests/list_store_test.cpp)
 target_link_libraries(list_store_test PRIVATE ember ember_frontend Threads::Threads)
 add_test(NAME list_store COMMAND list_store_test)
 add_test(NAME list_store_guard COMMAND list_store_test guard)
+set_tests_properties(list_store list_store_guard PROPERTIES TIMEOUT 60)
 set_tests_properties(store_quota PROPERTIES TIMEOUT 120)
 
 # store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
@@ -3817,6 +3818,7 @@ add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.c
 target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
 target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
 foreach(_lf 1 2 3 4 5 6 10)
-    add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -E env LIST_FAULT=${_lf} $<TARGET_FILE:list_store_faults_test> guard)
-    set_tests_properties(list_store_fault_${_lf} PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:list_store_faults_test> -DARGS=guard
+        -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+    set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)
 endforeach()
