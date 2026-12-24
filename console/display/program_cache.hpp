@@ -107,8 +107,12 @@ class ProgramCache {
     std::error_code ec;
     for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
       const std::string n = it->path().filename().string();
-      if (n.compare(0, 3, "sp_") != 0 || it->is_directory(ec)) continue;
-      E e{n, (uint64_t)it->file_size(ec), it->last_write_time(ec)};
+      std::error_code e1, e2, e3;   // (one for each question: a file that cannot be measured, a link to nothing, is left alone; its error must not stop the walk or count as -1 bytes)
+      if (n.compare(0, 3, "sp_") != 0 || it->is_directory(e1)) continue;
+      const uint64_t sz = (uint64_t)it->file_size(e2);
+      const auto tm = it->last_write_time(e3);
+      if (e2 || e3) continue;
+      E e{n, sz, tm};
       total += e.size;
       v.push_back(e);
     }
