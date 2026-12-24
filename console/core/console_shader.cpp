@@ -129,6 +129,46 @@ void insert_turns(Block& b, int& next) {
 void shader_force_turns(bool on) { g_force_turns = on; }
 bool shader_take_retry() { const bool r = g_retry_turns; g_retry_turns = false; return r; }
 
+std::string shader_plain_message(const std::string& msg) {
+    auto numeric = [](const std::string& t) {
+        static const char* const k[] = {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "int", "float"};
+        for (const char* n : k) if (t == n) return true;
+        return false;
+    };
+    // "let type mismatch (i64 = u8)", "return type mismatch (got f32, fn returns i64)", "operator requires same-type operands (got f32 and i64)"
+    auto between = [&](const std::string& open, const std::string& sep, const std::string& close, std::string& a, std::string& b) {
+        const size_t o = msg.find(open);
+        if (o == std::string::npos) return false;
+        const size_t s = msg.find(sep, o + open.size()), c = msg.find(close, s == std::string::npos ? o : s);
+        if (s == std::string::npos || c == std::string::npos) return false;
+        a = msg.substr(o + open.size(), s - o - open.size());
+        b = msg.substr(s + sep.size(), c - s - sep.size());
+        return true;
+    };
+    std::string a, b;
+    if (msg.rfind("let type mismatch (", 0) == 0 && between("(", " = ", ")", a, b)) {
+        if (numeric(a) && numeric(b))
+            return msg + ": the value is a " + b + " and the name is a " + a + ". Write `as " + a + "` after the value" +
+                   (b == "u8" ? " (a cell of an array is a u8)" : "");
+        if (b.size() > 2 && b.back() == ']' && a.find('[') == std::string::npos)
+            return msg + ": that is a whole array. A shader reads one cell at a time: `name[i]`, or `name[x, y]` for a grid";
+        return msg;
+    }
+    if (msg.rfind("return type mismatch (got ", 0) == 0 && between("(got ", ", fn returns ", ")", a, b) && numeric(a) && numeric(b))
+        return msg + ": write `as " + b + "` after the value";
+    if (msg.rfind("operator requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
+        return msg + ": a number of one kind does not mix with another. Write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
+    if (msg.rfind("comparison requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
+        return msg + ": write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
+    if (msg == "unknown function 'smoothstep'")
+        return msg + ": a shader has no smoothstep. Write it as a helper: `fn smoothstep(a: f32, b: f32, x: f32) -> f32 { let t: f32 = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }`";
+    if (msg == "unknown function 'sget'")
+        return msg + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
+    if (msg == "unknown function 'walk'")
+        return msg + ": `walk` takes four things, `walk(vox, from, direction, reach)`. To see what a pixel hits, write `let h: Hit = vox_see(x, y, reach);`";
+    return msg;
+}
+
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src) {
     prep = ShadePrep{};
     std::unordered_set<std::string> user;

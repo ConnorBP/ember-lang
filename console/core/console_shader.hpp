@@ -50,6 +50,9 @@ struct ShadePrep {
 void shader_force_turns(bool on);
 bool shader_take_retry();
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src);
+// The language's own message for a mistake in a cart with a shader, in the words an author needs (J10): the same text, or the text with what to write.
+// Only the common ones: a number of one kind where another is wanted, a cell of an array used as a whole number, a word the shader system does not have.
+std::string shader_plain_message(const std::string& msg);
 // The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);
 // Before sema, for the functions a shader reaches: whole numbers wrap to 32 bits as on a graphics chip (see shader_prep.cpp).

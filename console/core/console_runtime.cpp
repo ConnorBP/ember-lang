@@ -282,7 +282,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {
-        for (const auto& e : sr.errors) d.add("sema", e.line, e.col, e.msg);
+        for (const auto& e : sr.errors) d.add("sema", e.line, e.col, sprep.active ? shader_plain_message(e.msg) : e.msg);
         if (!d.failed()) d.add("sema", 0, 0, "semantic error");
         return nullptr;
     }

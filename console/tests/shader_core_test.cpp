@@ -137,6 +137,63 @@ const Bad kBad[] = {
      "fn s(x: f32, y: f32) -> i64 { return 1; }\n"
      "@on_tick fn tick() { shade(s); }\n",
      2, "`shade` needs the name of a function marked `@shader`, and this cart has none: write `@shader` in the line above `fn s`"},
+    {"a cell used as a whole number",
+     "global cells: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let t: i64 = cells[3];\n"
+     "    return t;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "Write `as i64` after the value (a cell of an array is a u8)"},
+    {"two kinds of number in one sum",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let k: i64 = 3;\n"
+     "    let z: f32 = x * k;\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "Write `as f32` after the i64, or `as i64` after the f32"},
+    {"a number of the wrong kind returned",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    return x * 2.0;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "write `as i64` after the value"},
+    {"a whole array as a value",
+     "global cells: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let t: i64 = cells;\n"
+     "    return t;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "A shader reads one cell at a time"},
+    {"smoothstep is not there",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let t: f32 = smoothstep(0.0, 1.0, x);\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "a shader has no smoothstep. Write it as a helper"},
+    {"sget in a shader",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    return sget(0, 1, 1);\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "a shader cannot read sprites yet"},
+    {"walk with five things",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0, 3.0);\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`walk` takes four things"},
     {"too much work",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
