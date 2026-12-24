@@ -133,7 +133,8 @@ function sanitizeDisplayName(raw, fallback) {
 function sanitizeRuntimeHeader(raw) {
   if (typeof raw !== 'string') return '';
   const s = raw.trim().slice(0, 32);
-  return /^[a-zA-Z0-9._-]+$/.test(s) ? s : '';
+  // a platform word and a dotted version only, e.g. web-1.2.0 or 1.2.0
+  return /^([a-z]{2,10}-)?[0-9]{1,3}(\.[0-9]{1,3}){1,3}$/.test(s) ? s : '';
 }
 
 function parseCsvSet(val, lower) {
@@ -297,11 +298,19 @@ function createAuthAdmin(opts) {
     return entry;
   }
 
+  // A small fixed-size table: a new name is taken only while there is room (same rule as the Pages Function).
+  function bumpRuntime(ver) {
+    const rvs = state.stats.runtime_versions;
+    const known = Object.prototype.hasOwnProperty.call(rvs, ver);
+    if (!known && Object.keys(rvs).length >= 32) return;
+    rvs[ver] = (known ? rvs[ver] : 0) + 1;
+  }
+
   function recordRuntime(req) {
     if (!req || !req.headers) return;
     const ver = sanitizeRuntimeHeader(req.headers['x-ember-runtime']);
     if (!ver) return;
-    state.stats.runtime_versions[ver] = (state.stats.runtime_versions[ver] || 0) + 1;
+    bumpRuntime(ver);
     saveState();
   }
 
@@ -310,9 +319,7 @@ function createAuthAdmin(opts) {
     state.stats.total_installs = (state.stats.total_installs || 0) + 1;
     state.stats.cart_installs[slug] = (state.stats.cart_installs[slug] || 0) + 1;
     const rv = sanitizeRuntimeHeader(runtimeVer);
-    if (rv) {
-      state.stats.runtime_versions[rv] = (state.stats.runtime_versions[rv] || 0) + 1;
-    }
+    if (rv) bumpRuntime(rv);
     saveState();
   }
 

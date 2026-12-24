@@ -1,0 +1,12 @@
+// A pattern outside the range of the match value's type can never match (the same rule as `case`).
+// expect-error: pattern 300 can never match: the match value is u8 (it holds 0 to 255); remove this pattern or match on a wider type
+// expect-error: pattern -1 can never match: the match value is u8 (it holds 0 to 255)
+// expect-error: case 300 can never match: the switch value is u8 (it holds 0 to 255)
+// expect-error-count: 4
+fn f(u: u8) -> i64 {
+    match (u) { 300 => { return 1; }, 0..=300 => { return 2; }, -1 => { return 3; }, _ => { return 0; } }
+}
+fn g(u: u8) -> i64 {
+    switch (u) { case 250..=300: return 4; default: return 0; }
+}
+fn main() -> i64 { return f(3) + g(3); }

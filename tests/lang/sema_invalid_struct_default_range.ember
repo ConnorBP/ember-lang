@@ -1,0 +1,7 @@
+// A default that does not fit its field is reported once, at the field, and not again at every
+// struct literal that takes it.
+// expect-error: 6:12: default for field 'big' of 'P': 300 does not fit u8 (u8 holds 0 to 255)
+// expect-error: default for field 'neg' of 'P': -1 does not fit u8 (u8 holds 0 to 255); u8 has no negative numbers
+// expect-error-count: 2
+struct P { big: u8 = 300; neg: u8 = -1; ok: i8 = -128; }
+fn main() -> i64 { let a = P {}; let b = P {}; return a.big as i64 + b.ok as i64; }

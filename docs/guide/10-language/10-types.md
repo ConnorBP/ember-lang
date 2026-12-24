@@ -40,19 +40,34 @@ let ratio: f64 = 3.14159;
 ```
 
 **Constants take the type they are used with.** An integer expression made only of literals, with unary `-` and `~`
-and the operators `+ - * & | ^ << >>`, is folded first and then checked against the type it is used with: `let c: i32 =
+and the operators `+ - * / % & | ^ << >>`, is folded first and then checked against the type it is used with: `let c: i32 =
 -1`, `f(-1)` for an `i32` parameter, `a > -1`, `let n: i32 = 6 * 7`, `const K: i32 = -7`, `global g: i8[3] = [-1, 2, -3]`
-and `-2147483648` as an `i32` all compile. A value that does not fit is an error that names it (`300 does not fit u8`).
+and `-2147483648` as an `i32` all compile. A value that does not fit is an error that names it, the range and what to write (`300 does not fit u8 (u8 holds 0 to 255);
+use a value from 0 to 255, or write (300) as u8 to wrap it on purpose`). It is the same in a comparison (`u8var == 300` can
+never be true), and `~0` into a `u8` explains that `~` flips all 64 bits (write `255` or `(~0) as u8`). `let d: i8 = 6 / 2`
+folds to 3; a division by zero in such a constant is an error, and a constant shift count of 64 or more is not folded (it is reported as a shift error).
 In a ternary the wanted type reaches both arms. A float literal expression takes `f32` where `f32` is wanted
 (`let f: f32 = -0.25`). An integer literal still does not become a float, and a named `const K: i64` does not become an `i32`.
+
+A float literal that would become infinity in an `f32` (`let f: f32 = 1e39`) is an error.
 
 A decimal literal above 9223372036854775807 is an error (`9999999999999999999 does not fit i64`) unless it becomes a `u64`
 (`let u: u64 = 18446744073709551615;`). Hex patterns such as `0xFFFFFFFFFFFFFFFD` stay legal in any 64-bit integer.
 
+**Number and character literals.** An integer can be written in decimal (`255`), hex (`0xFF`) or binary (`0b1010`). In
+any of them a single `_` may sit between two digits to make a long number readable: `1_000_000`, `0xFF_FF`,
+`0b1111_0000`, `3.141_592`. A misplaced separator (`1_`, `1__0`, `_1` is a name) is a lex error that says so. A character
+literal is one ASCII character in single quotes, `'A'`, and is the number 65 as a `u8`: `let c = 'A';` gives a `u8`,
+`if (b == 'A')` compares with a `u8`, and where another integer type is wanted it takes that type (`let n: i64 =
+'A';`). The escapes are `'\n'`, `'\t'`, `'\r'`, `'\\'`, `'\''`, `'\"'`, `'\0'` and `'\x41'` (a byte as two hex digits). A
+literal that holds no character (`''`), more than one (`'ab'`) or a non-ASCII character is an error; use a string for
+text. A plain string takes `\xNN` too: `"A\x42\xff"`. A float literal can be as small as `1.0e-310` (a subnormal).
+
 ### Widening and Narrowing
 
 Safe widening conversions happen implicitly: `i8` to `i16` to `i32` to `i64`, `u8` to `u16` to `u32` to `u64`, and
-`f32` to `f64`. Signed and unsigned families do not implicitly widen into each other.
+`f32` to `f64`. Signed and unsigned families do not implicitly widen into each other. A mismatch message names both
+types and what to write (`let type mismatch (u8 = i64); write `x as u8` to convert`).
 
 ```ember
 let a: i16 = 10;

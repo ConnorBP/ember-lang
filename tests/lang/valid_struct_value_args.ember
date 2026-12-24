@@ -1,5 +1,4 @@
 // expect: 42
-// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 // A struct value as an argument may come from any expression of that type: a
 // field, a global field, an element, a ternary, a call. The callee gets a copy.
 struct Point { x: i64; y: i64; }

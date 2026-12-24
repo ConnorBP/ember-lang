@@ -92,7 +92,10 @@ bool set(int64_t i, int64_t x, int64_t y, int64_t z) {
     const vx::State& S = vx::state();
     Body& b = g_b[i];
     b.used = true;
-    int64_t X = x * 16, Y = y * 16, Z = z * 16;
+    // keep the scaled positions inside int64 (the world clamps them far tighter below)
+    constexpr int64_t kLim = int64_t(1) << 56;
+    auto cl = [](int64_t v) { return v < -kLim ? -kLim : (v > kLim ? kLim : v); };
+    int64_t X = cl(x) * 16, Y = cl(y) * 16, Z = cl(z) * 16;
     if (S.cells) {
         const int64_t lox = b.hw + 1, hix = int64_t(S.sx) * 4096 - b.hw - 2;
         const int64_t loz = b.hw + 1, hiz = int64_t(S.sz) * 4096 - b.hw - 2;

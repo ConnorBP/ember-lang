@@ -1,0 +1,7 @@
+// expect: TRAP
+// expect-trap: assertion failed: stays a trap
+// An assert is a trap, not a throw: try/catch does not catch it.
+fn main() -> i64 {
+    try { assert(1 == 2, "stays a trap"); } catch (e) { return 7; }
+    return 0;
+}

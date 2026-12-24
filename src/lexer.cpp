@@ -1,4 +1,5 @@
 #include "lexer.hpp"
+#include <cmath>
 #include <cctype>
 #include <cstring>
 #include <stdexcept>
@@ -31,7 +32,11 @@ static bool parse_float_literal(const std::string& text, double& out) {
     iss.imbue(std::locale::classic());
     double v = 0.0;
     iss >> v;
-    if (iss.fail()) return false;
+    if (iss.fail()) {
+        // libc++ calls a subnormal value (1.0e-310) out of range although it has stored the right number; from_chars takes it.
+        if (std::fpclassify(v) != FP_SUBNORMAL) return false;
+        iss.clear();
+    }
     if (iss.peek() != std::char_traits<char>::eof()) return false;  // trailing junk
     out = v;
     return true;
@@ -258,25 +263,48 @@ LexResult tokenize(std::string_view src, const char*) {
         }
         // number (int or float, with optional type suffix; hex with 0x prefix)
         if (std::isdigit((unsigned char)c)) {
-            uint32_t sl = line, sc = col; size_t s = i;
+            uint32_t sl = line, sc = col;
             bool isfloat = false;
-            // hex prefix 0x / 0X
-            if (c == '0' && i + 1 < src.size() && (src[i+1] == 'x' || src[i+1] == 'X')) {
+            // GA-LANG-05: a digit run may hold single `_` separators between digits (1_000_000, 0xFF_FF).
+            // Consumes the run and reports a misplaced `_`; `text` gets the digits without the separators.
+            auto scan_run = [&](bool (*is_dig)(unsigned char), std::string& text) -> bool {
+                const size_t b = i;
+                while (i < src.size() && (is_dig((unsigned char)src[i]) || src[i] == '_')) adv(1);
+                const std::string_view run = src.substr(b, i - b);
+                if (!run.empty() && (run.front() == '_' || run.back() == '_' || run.find("__") != std::string_view::npos)) {
+                    r.ok = false; r.error = "a digit separator `_` must sit between two digits (like 1_000_000)";
+                    r.err_line = sl; r.err_col = sc; return false;
+                }
+                for (char ch : run) if (ch != '_') text.push_back(ch);
+                return true;
+            };
+            auto is_dec = [](unsigned char ch) { return std::isdigit(ch) != 0; };
+            auto is_hex = [](unsigned char ch) { return std::isxdigit(ch) != 0; };
+            auto is_bin = [](unsigned char ch) { return ch == '0' || ch == '1'; };
+            // hex prefix 0x / 0X, binary prefix 0b / 0B
+            if (c == '0' && i + 1 < src.size() && (src[i+1] == 'x' || src[i+1] == 'X' || src[i+1] == 'b' || src[i+1] == 'B')) {
+                const bool hex = (src[i+1] == 'x' || src[i+1] == 'X');
                 adv(2);
-                size_t digits = i;
-                while (i < src.size() && std::isxdigit((unsigned char)src[i])) adv(1);
-                if (i == digits) {
-                    r.ok = false; r.error = "hex literal requires at least one digit"; r.err_line = sl; r.err_col = sc; return r;
+                std::string digs;
+                if (!scan_run(hex ? +is_hex : +is_bin, digs)) return r;
+                if (digs.empty()) {
+                    r.ok = false; r.error = hex ? "hex literal requires at least one digit"
+                                                : "binary literal requires at least one digit (0 or 1)";
+                    r.err_line = sl; r.err_col = sc; return r;
                 }
                 if (i < src.size() && (std::isalnum((unsigned char)src[i]) || src[i] == '_')) {
-                    r.ok = false; r.error = "unsupported or malformed hex literal suffix"; r.err_line = sl; r.err_col = sc; return r;
+                    r.ok = false;
+                    r.error = hex ? "unsupported or malformed hex literal suffix"
+                                  : (std::isdigit((unsigned char)src[i]) ? "a binary literal holds only the digits 0 and 1"
+                                                                         : "unsupported or malformed binary literal suffix");
+                    r.err_line = sl; r.err_col = sc; return r;
                 }
-                std::string num(src.substr(s, i - s));
+                std::string num = std::string(hex ? "0x" : "0b") + digs;
                 Token t{Tk::IntLit, num, sl, sc};
                 try {
                     size_t used = 0;
-                    unsigned long long value = std::stoull(num.substr(2), &used, 16);
-                    if (used != num.size() - 2) throw std::invalid_argument("trailing hex input");
+                    unsigned long long value = std::stoull(digs, &used, hex ? 16 : 2);
+                    if (used != digs.size()) throw std::invalid_argument("trailing input");
                     t.ivalue = int64_t(value);
                 } catch (const std::exception&) {
                     r.ok = false; r.error = "integer literal out of range or malformed: " + num; r.err_line = sl; r.err_col = sc; return r;
@@ -284,14 +312,15 @@ LexResult tokenize(std::string_view src, const char*) {
                 r.toks.push_back(std::move(t));
                 continue;
             }
-            while (i < src.size() && std::isdigit((unsigned char)src[i])) adv(1);
+            std::string numtxt;
+            if (!scan_run(+is_dec, numtxt)) return r;
             if (i < src.size() && src[i] == '.') {
                 // distinguish '.' (float) from '..' (slice view) - only consume if not '..'
                 if (i + 1 < src.size() && src[i+1] == '.') {
                     // '..' belongs to the next token (slice view); do not consume here
                 } else {
-                    isfloat = true; adv(1);
-                    while (i < src.size() && std::isdigit((unsigned char)src[i])) adv(1);
+                    isfloat = true; adv(1); numtxt.push_back('.');
+                    if (!scan_run(+is_dec, numtxt)) return r;
                 }
             }
             // exponent e[+-]?digits (after an integer or a fraction: 1e3, 1.5e3);
@@ -300,11 +329,11 @@ LexResult tokenize(std::string_view src, const char*) {
                 size_t j = i + 1;
                 if (j < src.size() && (src[j] == '+' || src[j] == '-')) ++j;
                 if (j < src.size() && std::isdigit((unsigned char)src[j])) {
-                    isfloat = true; col += uint32_t(j - i); i = j;
-                    while (i < src.size() && std::isdigit((unsigned char)src[i])) adv(1);
+                    isfloat = true; numtxt.append(src.substr(i, j - i)); col += uint32_t(j - i); i = j;
+                    while (i < src.size() && std::isdigit((unsigned char)src[i])) { numtxt.push_back(src[i]); adv(1); }
                 }
             }
-            std::string num(src.substr(s, i - s));
+            std::string num = numtxt;   // the digits without any `_` separators
             // Integer-width suffixes are not represented in the AST/type
             // system yet. Reject them consistently for decimal and hex rather
             // than silently consuming and discarding their meaning.
@@ -339,6 +368,50 @@ LexResult tokenize(std::string_view src, const char*) {
                     r.ok = false; r.error = "integer literal out of range or malformed: " + num; r.err_line = sl; r.err_col = sc; return r;
                 }
             }
+            r.toks.push_back(std::move(t));
+            continue;
+        }
+        // GA-LANG-05: character literal 'A': one ASCII character (or one escape: \n \t \r \\ \' \" \0 \xNN),
+        // the byte value as an integer literal that is typed u8 unless the context asks for another
+        // integer type. The token text is the decimal value.
+        if (c == '\'') {
+            uint32_t sl = line, sc = col; adv(1);
+            auto cerr = [&](const std::string& m, uint32_t el, uint32_t ec) { r.ok = false; r.error = m; r.err_line = el; r.err_col = ec; return r; };
+            if (i >= src.size() || src[i] == '\n') return cerr("unterminated character literal: close it with a second ' (like 'A')", sl, sc);
+            int v = 0;
+            if (src[i] == '\\') {
+                uint32_t ec = col; adv(1);
+                if (i >= src.size()) return cerr("unterminated character literal", sl, sc);
+                const char e = src[i];
+                switch (e) {
+                case 'n': v = '\n'; adv(1); break;
+                case 't': v = '\t'; adv(1); break;
+                case 'r': v = '\r'; adv(1); break;
+                case '\\': v = '\\'; adv(1); break;
+                case '\'': v = '\''; adv(1); break;
+                case '"': v = '"'; adv(1); break;
+                case '0': v = 0; adv(1); break;
+                case 'x':
+                    adv(1);
+                    if (i + 1 < src.size() && std::isxdigit((unsigned char)src[i]) && std::isxdigit((unsigned char)src[i+1])) {
+                        v = std::stoi(std::string(src.substr(i, 2)), nullptr, 16); adv(2); break;
+                    }
+                    return cerr("\\x in a character literal needs exactly two hex digits (like '\\x41')", line, ec);
+                default:
+                    return cerr(std::string("unknown escape sequence '\\") + e + "' in character literal (valid: \\n \\t \\r \\\\ \\' \\\" \\0 \\xNN)", line, ec);
+                }
+            } else if (src[i] == '\'') {
+                return cerr("empty character literal: put one character between the quotes (like 'A')", sl, sc);
+            } else if ((unsigned char)src[i] >= 0x80) {
+                return cerr("a character literal holds one ASCII character (a byte from 0 to 127); write a number or \\xNN for other bytes", line, col);
+            } else {
+                v = (unsigned char)src[i]; adv(1);
+            }
+            if (i >= src.size() || src[i] != '\'')
+                return cerr("a character literal holds exactly one character; use a string (\"...\") for more", sl, sc);
+            adv(1);
+            Token t{Tk::IntLit, std::to_string(v), sl, sc};
+            t.ivalue = v; t.is_char = true;
             r.toks.push_back(std::move(t));
             continue;
         }
@@ -391,9 +464,20 @@ LexResult tokenize(std::string_view src, const char*) {
                     case '\\': s.push_back('\\'); break;
                     case '"': s.push_back('"'); break;
                     case '0': s.push_back('\0'); break;
+                    case 'x': {   // GA-LANG-05: \xNN, one byte written as two hex digits
+                        if (i + 1 < src.size() && std::isxdigit((unsigned char)src[i]) && std::isxdigit((unsigned char)src[i+1])) {
+                            s.push_back(char(std::stoi(std::string(src.substr(i, 2)), nullptr, 16)));
+                            adv(2);
+                            break;
+                        }
+                        r.ok = false;
+                        r.error = "\\x in a string needs exactly two hex digits (like \\x41 or \\xFF)";
+                        r.err_line = line; r.err_col = esc_col;
+                        return r;
+                    }
                     default:
                         r.ok = false;
-                        r.error = std::string("unknown escape sequence '\\") + e + "' in string literal (valid: \\n \\t \\r \\\\ \\\" \\0; use a raw string for a literal backslash)";
+                        r.error = std::string("unknown escape sequence '\\") + e + "' in string literal (valid: \\n \\t \\r \\\\ \\\" \\0 \\xNN; use a raw string for a literal backslash)";
                         r.err_line = line; r.err_col = esc_col;
                         return r;
                     }

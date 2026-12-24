@@ -100,6 +100,20 @@ struct Pair {
 }
 ```
 
+### Field defaults
+
+A field can have a default, written like a parameter default: a literal after the type. A struct literal that leaves that field out gets the default; a field you write wins, and `P {}` takes every default:
+
+```ember
+struct Ship { x: i64 = 0; y: i64 = 0; hp: i64 = 100; speed: f32 = 1.5f; alive: bool = true; }
+fn launch() {
+    let a = Ship {};                 // hp 100, speed 1.5, alive true, everything else 0
+    let b = Ship { hp: 40, x: 8 };   // y, speed and alive from the defaults
+}
+```
+
+The default is a bare literal of the field's type (a number, a negative number, `true`/`false`, or a string for a slice field), not an expression. A field with no default must still be written in every literal (`struct literal for 'Ship' is missing field 'hp' ...`). A variable declared without an initializer (`let s: Ship;`, a `global` with no `=`) stays all zero: defaults only apply to struct literals (and `new Ship { ... }`).
+
 Structs do not carry methods in the declaration itself; methods only come from host-registered
 `TypeBuilder` operator overloads on handle types. Annotations are not supported on structs.
 
@@ -303,10 +317,12 @@ fn main() -> i64 {
 - Inside `namespace M`, a bare `P` or `E::B` names `M::P` / `M::E::B` first and falls back to a top-level type of
   that name. There is no syntax to reach a top-level type that a same-named type in the current namespace
   shadows: rename one of them.
-- Inside `namespace M`, a bare call `helper(x)` resolves a native first, then a top-level function, then `M::helper`.
+- Inside `namespace M`, a bare call `helper(x)` resolves a native first, then `M::helper`, then a top-level function.
   A lambda written inside `M` follows the same rule, so it can call its sibling functions by their bare names.
-  `&f` inside `M` is the handle of `M::f` (a top-level `f` has priority, as for calls), and `&M::f` from outside is
-  the same handle, unless a linked module is named `M`, which keeps priority.
+  `&f` inside `M` is the handle of `M::f` first and then of a top-level `f`, and `&M::f` from outside is
+  the same handle, unless a linked module is named `M`, which keeps priority. When both `M::f` and a top-level `f`
+  exist, the compiler warns at each bare use inside `M` that it means `M::f` (older versions called the top-level one);
+  there is no syntax to reach the top-level `f` from inside `M` then: rename one of them.
 - A namespace may be reopened later in the file or by an `import`, and two namespaces may each declare a type
   with the same name.
 - Namespaces do not nest: `A::B::P` is an error.
@@ -350,6 +366,10 @@ fn add_obf(a: i64, b: i64) -> i64 {
 
 Annotations attach to functions only; they are not accepted on `struct` or `global` declarations.
 
+A misspelled annotation is an error that names the nearest known one and its line, for example
+`unknown annotation '@on_tik' on fn 'tick': did you mean '@on_tick'?`. A name that is far from every known one
+(a tag only your host reads) is a warning that lists the known names.
+
 ### Built-in annotations
 
 | Annotation | Meaning |
@@ -360,6 +380,13 @@ Annotations attach to functions only; they are not accepted on `struct` or `glob
 | `@on_reload` | Marks a function that runs when the script is reloaded. |
 | `@obf(...)` | Requests an obfuscation pass on the function body. |
 | `@obf_keyed` | Emits a CPUID-keyed gate at function entry. |
+| `@realtime` | Promises no allocation, locks or unbounded loops (audio and filter code). |
+| `@noinline` / `@inline` | Asks the optimizer not to inline / to inline the function. |
+| `@shader`, `@grid(w, h)` | Console shader functions and shader grids. |
+| `@param`, `@plugin`, `@preset`, `@sidechain`, `@export` | Read by the plugin hosts. |
+
+A console cart with neither `@entry` nor `@on_tick` gets the warning "no @on_tick function ... this cart does nothing";
+the command line says `entry function 'main' not found` and names the nearest function or what to write.
 
 `@entry` and `@on_tick` are the two you will use in nearly every script:
 

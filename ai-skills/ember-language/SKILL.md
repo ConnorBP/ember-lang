@@ -78,9 +78,11 @@ while (i < 10) { i += 1; }
 
 for (let i : i32 = 0; i < 10; i += 1) { ... }
 
+for (i in 0..n) { ... }   // i = 0 .. n-1 (a..=b includes b); i is read-only; n is read once
 for (hp in slice) { total += hp; }    // for-each over a slice, array handle, fixed array or bounded list
 
 do { i += 1; } while (i < 10);
+assert(n > 0, "n must be positive");   // statement; a false condition traps ("assertion failed: text"), not catchable
 
 switch (x) {
     case 1: { ... break; }
@@ -93,6 +95,12 @@ match (type) {
     Damage::Physical => { return base; },
     _                => { return base; },   // _ = wildcard/default
 }
+// several values and inclusive ranges in one arm (ints; enums/bools list values with |)
+match (n) { 0 | 1 => { ... }, 2..=9 => { ... }, -5..=-1 => { ... }, _ => { ... } }
+switch (n) { case 1 | 2: ...; break;  case 10..=20: ...; break; }
+// not Rust: `match` is a statement (no `let v = match ...`), its value and the head of `for` go in
+// parentheses, a pattern range is `a..=b` only, patterns are literals (no named const), the loop
+// variable of `for (i in a..b)` has no `let` and no type, and `a..b` is not a value (`let r = 0..5` fails)
 ```
 
 ### Enums (untyped + typed)
@@ -110,6 +118,8 @@ enum Color : i32 { Red, Green, Blue }  // typed: Color is a real type backed by 
 struct Pair { a: i64; b: i64; }
 fn sum(p: Pair) -> i64 { return p.a + p.b; }
 let x : Pair = Pair { a: 10, b: 20 };
+struct Ship { hp: i64 = 100; alive: bool = true; }   // field defaults: a literal; Ship {} / Ship { hp: 5 } use them
+// f-string format specs: f"{x:.2}" f"{n:x}" f"{n:>8}" f"{n:08}" f"{dir:?}" (enum variant name)
 
 // struct destructure:
 let Pair { a, b } = x;    // binds a = 10, b = 20
@@ -203,9 +213,11 @@ must be the same type. Use `as` to convert one.
 42            // i64 (default integer type)
 42 as u64     // u64 (integer width suffixes like 42u / 1u8 are a compile error)
 0xFF          // hex (i64)
+0b1010        // binary (i64); 1_000_000 / 0xFF_FF: `_` between digits is allowed
+'A'           // character literal: u8 65 (u8 unless the context wants another int type); '\n' '\x41' escapes
 3.14f         // f32 (f suffix forces float)
 3.14          // f64 (default float type)
-"hello"       // slice<u8> (string literal)
+"hello"       // slice<u8> (string literal; escapes \n \t \r \\ \" \0 \xNN)
 true false    // bool
 ```
 
@@ -229,6 +241,9 @@ fn render() { ... }
 fn sensitive() { ... }
 
 @realtime         // real-time safety validation (rejects GC/alloc/IO/threads)
+// A misspelled annotation (@on_tik, @realtme) is a compile error naming the nearest known one.
+// Switch: case labels are literals (`case -1:` ok); a case outside the switch type's range is an error;
+// a non-empty case must end in break/continue/return or an if/else whose branches all end that way.
 fn dsp_process() { ... }   // for VST3 audio plugins
 ```
 

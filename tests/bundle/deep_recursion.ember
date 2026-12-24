@@ -1,0 +1,9 @@
+// A bundle has no depth or stack checks of its own: 480 frames of 31 KiB (15 MiB) would run off an 8 MiB stack.
+// The stub turns the fault into the trap the other hosts give: "stack overflow", exit code 70.
+fn fat(n: i64) -> i64 {
+    let mut a: i64[3900];
+    a[n & 2047] = n;
+    if (n <= 0) { return a[0]; }
+    return fat(n - 1) + a[n & 2047];
+}
+fn main() -> i64 { return fat(480); }

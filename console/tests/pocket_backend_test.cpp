@@ -255,6 +255,30 @@ int main() {
               "community bytes on disk never sit under an official record");
     }
 
+    // ---- an official install is replaced only by an official, newer entry (the default install folder, which the catalog does not scan) ----
+    {
+        namespace lm = ember::linux_market;
+        namespace ec = ember::console;
+        Tmp t;
+        const std::string dir = t.mkdir("market_guard");
+        const std::vector<uint8_t> src = {'x', '\n'}, icon;
+        t.files.push_back(dir + "/offi.ember");
+        t.files.push_back(dir + "/comm.ember");
+        t.files.push_back(dir + "/.market_meta.json");
+        check(lm::install_over_record_error(dir, "offi", false, 900) == 0, "no record file: a first install may go on");
+        (void)lm::install_cart_files(dir, "offi", src, icon, "1.0.0", 5, true);
+        (void)lm::install_cart_files(dir, "comm", src, icon, "1.0.0", 5, false);
+        check(lm::install_over_record_error(dir, "offi", false, 900) == ec::kMarketErrBadSig,
+              "an unsigned entry may not replace an official install, whatever its version");
+        check(lm::install_over_record_error(dir, "offi", true, 5) == ec::kMarketErrAntiRollback &&
+              lm::install_over_record_error(dir, "offi", true, 4) == ec::kMarketErrAntiRollback,
+              "an official entry that is not newer may not replace an official install");
+        check(lm::install_over_record_error(dir, "offi", true, 6) == 0, "a newer official entry may replace an official install");
+        check(lm::install_over_record_error(dir, "comm", false, 6) == 0 && lm::install_over_record_error(dir, "comm", true, 1) == 0,
+              "a community install can be updated by a community or an official entry");
+        check(lm::install_over_record_error(dir, "other", false, 1) == 0, "a cart with no record may be installed");
+    }
+
     // ---- the record file cannot be forged or erased through a catalog string or a damaged file ----
     {
         namespace lm = ember::linux_market;

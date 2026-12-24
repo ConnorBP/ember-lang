@@ -73,6 +73,9 @@ struct Type {
     // GcFrameMap / GcGlobalRoots). `elem == nullptr` represents an untyped
     // `null` literal before adopting a concrete `*T`.
     bool is_gc_ref = false;
+    // Sema-internal: the type of an expression that already failed (its error was
+    // reported). Compatible with everything so no second error follows from it.
+    bool is_error = false;
 
     bool is_int() const;            // any i*/u*
     bool is_uint() const;          // any u*
@@ -159,6 +162,8 @@ struct IntLit   : Expr { int64_t v;
     // call or enum variant) rather than the parser reading a source token. The
     // --debug Neg exemption (`-128` as an i8 literal) applies to source tokens only.
     bool computed = false;
+    // written as a character literal 'A': typed u8 unless the context expects another integer type
+    bool is_char = false;
     // decimal source literal above INT64_MAX: legal only where it becomes u64
     // (or as the operand of a minus that yields INT64_MIN); sema checks it.
     bool wide = false; };
@@ -429,9 +434,15 @@ struct ExprStmt : Stmt { ExprPtr expr; };
 struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false;
     // declared with the `const` keyword (is_const is also true for a non-mut `let`). Only a
     // `const` binding is deeply immutable (GA-SAFE-01a); a non-mut `let` aggregate stays writable.
-    bool const_kw = false; };
+    bool const_kw = false;
+    // GA-LANG-16 `for (i in a..b)` / `a..=b`, desugared by the parser to a plain `for`:
+    //  range_var   1 = the loop variable of a..b, 2 = of a..=b (assigning to it is an error);
+    //  range_bound this is the hoisted upper bound (an integer is required);
+    //  adopt_from  an untyped integer literal initializer takes the type of this variable.
+    uint8_t range_var = 0; bool range_bound = false; std::string adopt_from; };
 struct DeleteStmt : Stmt { ExprPtr expr; };
 struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
+    bool assert_if = false;   // GA-LANG-08: made by sema from `assert(cond[, text])` (cond errors say so)
     // An `else if` chain is stored as nested IfStmts (each else_b holds the
     // next arm), and the parser builds it iteratively, so the chain length is
     // not bounded by parser recursion. Unlink the chain iteratively here so
@@ -505,7 +516,11 @@ struct BlockStmt: Stmt { Block block; };
 // one `case EXPR: stmts...` or `default: stmts...` clause. `value` is null
 // iff is_default. Sema requires each nonempty body to end in `break` or
 // `return`, so implicit fallthrough never reaches codegen.
-struct SwitchCase { ExprPtr value; bool is_default = false; Block body; };
+// GA-LANG-07 stage 2: a case/arm may list several values (`case 1 | 2:`) and inclusive
+// ranges (`case 0..=9:`). `value` / `value_hi` is the first item (`value_hi` set = range
+// value..=value_hi); `alts` holds the further items in source order.
+struct PatAlt { ExprPtr lo; ExprPtr hi; };   // hi null = a single value
+struct SwitchCase { ExprPtr value; bool is_default = false; Block body; ExprPtr value_hi; std::vector<PatAlt> alts; };
 struct SwitchStmt: Stmt { ExprPtr subject; std::vector<SwitchCase> cases; };
 
 // Tier 1: match — pattern matching. Like switch but without break (each arm
@@ -519,6 +534,8 @@ struct StructPatternField { std::string name; ExprPtr literal; };  // literal = 
 struct StructPattern { std::string struct_name; std::vector<StructPatternField> fields; };
 struct MatchArm {
     ExprPtr pattern;          // IntLit/BoolLit for literal patterns (existing)
+    ExprPtr pattern_hi;       // GA-LANG-07: set = the first item is the range pattern..=pattern_hi
+    std::vector<PatAlt> alts; // GA-LANG-07: further `| item` alternatives, in source order
     bool is_wildcard = false;
     StructPattern struct_pat;  // used when pattern is a struct destructure (struct_name non-empty)
     bool has_struct_pat = false;
@@ -547,7 +564,10 @@ struct MatchStmt : Stmt { ExprPtr subject; std::vector<MatchArm> arms; };
 // error — the script may legitimately throw from a function with no try, expecting a
 // host-level caller to handle it, exactly like a runtime_error).
 struct TryCatchStmt : Stmt { Block try_body; std::string catch_name; Block catch_body; };
-struct ThrowStmt    : Stmt { ExprPtr value; };
+struct ThrowStmt    : Stmt { ExprPtr value;
+    // GA-LANG-08: sema's rewrite of `assert(cond[, "text"])` is `if (!(cond)) { <this> }`: a ThrowStmt with no
+    // value that traps (TrapReason::AssertFailed, never caught by try/catch) with `assert_detail`.
+    bool assert_trap = false; std::string assert_detail; };
 // Coroutines / yield (#21): `yield expr;` suspends the coroutine and emits
 // `expr` as the next() value. Sema marks a fn containing yield as a coroutine
 // (FuncDecl::is_coroutine). The yield value's type must match the coroutine's
@@ -582,8 +602,11 @@ struct DefaultValue {
     std::string s;                // Kind::String
 };
 struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; bool is_byref_cell = false; };
-struct Annotation { std::string name; std::vector<std::string> args; };
-struct FieldDecl { std::string name; std::shared_ptr<Type> ty; };
+struct Annotation { std::string name; std::vector<std::string> args; uint32_t line = 0, col = 0; };
+// GA-LANG-16: `x: i64 = 3;` in a struct declaration gives the field a default (a bare literal, like a
+// parameter default): a struct literal that leaves the field out gets it. Zero-initialised
+// variables (`let p: P;`, globals without an initializer) stay all-zero.
+struct FieldDecl { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc{}; };
 
 // Lambda expression `fn(params) -> ret { body }` (#20, by-value capture).
 // The parser creates a synthetic FuncDecl `__lambda_N` for the body (added to

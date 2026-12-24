@@ -1,0 +1,32 @@
+// expect: 0
+// GA-LANG-16: f-string format specs `{value:spec}`: .N decimals, x X b o, 0 and width, < > alignment,
+// `?` for an enum variant name. An f-string without a spec is unchanged.
+enum Dir : i64 { North, East, South = 5 }
+fn main() -> i64 {
+    let x: f64 = 3.14159;
+    let f: f32 = 2.5f;
+    let n: i64 = 255;
+    let neg: i64 = -5;
+    let d: Dir = Dir::South;
+    let name: string = "ab";
+    if (f"{x:.2}" != "3.14") { return 1; }
+    if (f"{f:.1}" != "2.5") { return 2; }
+    if (f"{n:x}" != "ff") { return 3; }
+    if (f"{n:X}" != "FF") { return 4; }
+    if (f"{n:b}" != "11111111") { return 5; }
+    if (f"{n:o}" != "377") { return 6; }
+    if (f"[{n:>6}]" != "[   255]") { return 7; }
+    if (f"[{n:6}]" != "[   255]") { return 8; }
+    if (f"[{n:<6}]" != "[255   ]") { return 9; }
+    if (f"[{n:08}]" != "[00000255]") { return 10; }
+    if (f"[{neg:04}]" != "[-005]") { return 11; }
+    if (f"[{name:>5}]" != "[   ab]") { return 12; }
+    if (f"[{name:<5}]" != "[ab   ]") { return 13; }
+    if (f"[{x:8.2}]" != "[    3.14]") { return 14; }
+    if (f"{d:?}" != "South") { return 15; }
+    if (f"{Dir::North:?}" != "North") { return 16; }
+    if (f"{d}" != "5") { return 17; }
+    if (f"{n}:{x:.0}" != "255:3") { return 18; }
+    if (f"{n > 3 ? 1 : 2}" != "1") { return 19; }
+    return 0;
+}

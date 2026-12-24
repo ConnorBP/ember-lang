@@ -169,10 +169,7 @@ async function runNodeServerTests(scratch) {
   const port = srv.address().port;
 
   // Seed a leaderboard entry for moderation testing
-  srv._authAdmin.state.leaderboards['alpha_game'] = [
-    { id: 'entry_1', score: 999999, player: 'cheater' },
-    { id: 'entry_2', score: 1200, player: 'legit' },
-  ];
+  // (real scoreboards: scores are posted to the public route once the cart exists; see the moderation check below)
 
   async function ssoLoginAs(codeKey, returnTo) {
     const q = '/api/v1/auth/login?provider=github' + (returnTo ? ('&return_to=' + encodeURIComponent(returnTo)) : '');
@@ -455,10 +452,15 @@ async function runNodeServerTests(scratch) {
     check(bobPostAfter.status === 401 || bobPostAfter.status === 403, 'banned user rejected on publish');
 
     // Leaderboard entry moderation
-    const lbDel = await httpReq(port, 'DELETE', '/api/v1/admin/leaderboards/alpha_game/entry_1', '', {
+    await httpReq(port, 'POST', '/api/v1/leaderboards/alpha_game', JSON.stringify({ tag: 'CHEAT', score: 999999 }), { 'Content-Type': 'application/json' });
+    await httpReq(port, 'POST', '/api/v1/leaderboards/alpha_game', JSON.stringify({ tag: 'LEGIT', score: 1200 }), { 'Content-Type': 'application/json' });
+    const lbDel = await httpReq(port, 'DELETE', '/api/v1/admin/leaderboards/alpha_game/cheat', '', {
       Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf,
     });
     check(lbDel.status === 200 && lbDel.json.removed === true, 'admin deletes leaderboard entry');
+    const lbAfter = await httpReq(port, 'GET', '/api/v1/leaderboards/alpha_game', null);
+    check(lbAfter.status === 200 && lbAfter.json.entries.length === 1 && lbAfter.json.entries[0].tag === 'LEGIT',
+      'the removed player is gone from the public board and the other stays');
 
     // Admin cart delete
     const delCart = await httpReq(port, 'DELETE', '/api/v1/admin/carts/alpha_game', '', {
@@ -495,7 +497,7 @@ async function runCfPagesParityTests() {
     delete: async (k) => { kvMap.delete(k); },
   };
 
-  kvMap.set('lb:cf_game', JSON.stringify([{ id: 'score_99', score: 999 }]));
+  kvMap.set('lb:cf_game:main', JSON.stringify({ higher_is_better: true, entries: [{ tag: 'SCORE99', score: 999, updated_at: '2026-01-01T00:00:00.000Z' }] }));
 
   const profiles = {
     'gh_u1': { sub: 'u1', handle: 'cf_alice', name: 'CF Alice', email: 'cf_alice@example.com' },
@@ -639,7 +641,7 @@ async function runCfPagesParityTests() {
   const u2Me = await (await call('GET', '/api/v1/auth/me', undefined, { cookie: u2.cookieHdr })).json();
   check(u2Me.authenticated === false, 'CF Functions revokes banned user sessions');
 
-  const lbRes = await (await call('DELETE', '/api/v1/admin/leaderboards/cf_game/score_99', undefined, {
+  const lbRes = await (await call('DELETE', '/api/v1/admin/leaderboards/cf_game/score99', undefined, {
     cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
   })).json();
   check(lbRes.ok && lbRes.removed === true, 'CF Functions admin deletes leaderboard entry');

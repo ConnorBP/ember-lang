@@ -210,6 +210,8 @@
   function hintFor(msg, cartFnNames) {
     msg = String(msg || '');
     let m;
+    // the compiler now says what to write (did you mean ..., write `x as T`): do not say it twice, or differently
+    if (/; did you mean '/.test(msg) || /; write `/.test(msg) || /; an? (integer|bool|float)/.test(msg)) return null;
     if (/missing native 'string_/.test(msg)) {
       return 'There are no strings or f-strings on this console: draw numbers with `cursor(x, y); num(v)` or `numz(v, digits)`.';
     }
@@ -251,6 +253,8 @@
     if (/division overflow/.test(msg)) return 'MIN / -1 does not fit the type.';
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
+    if (/assertion failed/.test(msg)) return 'An assert(...) in the cart saw a false condition: the text after the colon (if any) says what must hold.';
+    if (/missing return/.test(msg)) return 'A function with a result reached its end without `return`: end every path with `return value;` (the name in the message is the function).';
     return null;
   }
 

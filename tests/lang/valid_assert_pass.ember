@@ -1,0 +1,16 @@
+// expect: 21
+// GA-LANG-08: assert(cond) and assert(cond, "text") do nothing while the condition holds.
+// A program that defines its own function named assert keeps calling it (see valid_assert_user_fn).
+struct P { x: i64; y: i64; }
+fn half(n: i64) -> i64 {
+    assert(n % 2 == 0, "half needs an even number");
+    return n / 2;
+}
+fn main() -> i64 {
+    let p = P { x: 4, y: 6 };
+    assert(p.x < p.y);
+    assert(half(p.x + p.y) == 5, "half of ten");
+    let mut t: i64 = 0;
+    for (i in 0..4) { assert(i >= 0); t += i; }   // 6
+    return t + half(30);                           // 6 + 15
+}

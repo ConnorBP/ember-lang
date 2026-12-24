@@ -163,6 +163,7 @@ struct SavedState {
     int64_t   budget_remaining;
     int32_t   call_depth;
     int32_t   max_call_depth;
+    uintptr_t stack_limit;   // GA-SAFE-06
     TrapReason last_trap;
     int32_t   catch_depth;
     int32_t   catch_pad;
@@ -175,6 +176,7 @@ static void save_state(context_t* ctx, SavedState& s) {
     s.budget_remaining = ctx->budget_remaining;
     s.call_depth       = ctx->call_depth;
     s.max_call_depth   = ctx->max_call_depth;
+    s.stack_limit      = ctx->stack_limit;
     s.last_trap        = ctx->last_trap;
     s.catch_depth      = ctx->catch_depth;
     s.catch_pad        = ctx->_catch_pad;
@@ -190,6 +192,7 @@ static void restore_state(context_t* ctx, const SavedState& s) {
     // starting/finishing coroutines.
     ctx->call_depth       = s.call_depth;
     ctx->max_call_depth   = s.max_call_depth;
+    ctx->stack_limit      = s.stack_limit;
     ctx->last_trap        = s.last_trap;
     ctx->catch_depth      = s.catch_depth;
     ctx->_catch_pad       = s.catch_pad;

@@ -1,0 +1,7 @@
+// expect-error: a range in a pattern is inclusive on both ends: write `lo..=hi`
+fn f(n: i64) -> i64 {
+    match (n) {
+        0..9 => { return 1; },
+        _ => { return 2; }
+    }
+}

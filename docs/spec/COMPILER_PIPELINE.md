@@ -55,8 +55,15 @@ Annotation: @ (starts an annotation, followed by IDENT and optional
 - Comments: `//` line and `/* */` block, stripped by the lexer,
   never reach the parser (no doc-comment/attribute-comment special
   handling in v1).
-- String literals: `"..."` supports the minimal escape set `\n \t \\ \"`
-  (no unicode escapes). Raw strings `r"""..."""` (triple-quoted, no escape
+- Number literals: decimal, hex `0xFF` and binary `0b1010`; a single `_` may sit between two
+  digits of any run (`1_000_000`, `0xFF_FF`, `1_0.5_0`), anywhere else it is a lex error. Float
+  literals accept any magnitude `from_chars` reads, including subnormals (`1.0e-310`).
+  A character literal `'A'` (one ASCII character or an escape `\n \t \r \\ \' \" \0 \xNN`)
+  is an `IntLit` token flagged `is_char`; sema types it `u8` unless the expected type is
+  another integer type (GA-LANG-05). `self_hosted/lex.ember` and `web/console/ide_lex.js`
+  (highlighter) follow the same forms.
+- String literals: `"..."` supports the escape set `\n \t \r \\ \" \0 \xNN`
+  (`\xNN` = one byte as two hex digits; no unicode escapes). Raw strings `r"""..."""` (triple-quoted, no escape
   processing, may span lines) are also supported — the lexer produces a
   `RawStringLit` token whose `.text` is the raw bytes between the delimiters; a
   raw string is the way to embed literal newlines/quotes/backslashes without
@@ -108,7 +115,7 @@ param        := IDENT ':' type ('=' literal)?      // optional trailing default 
 // has no keyword. This is a BUNDLING/linking concern (what the loader/linker
 // honors), distinct from in-module name scoping (namespaces, ROADMAP Tier 6).
 
-type         := prim_type | IDENT | IDENT '::' IDENT   // IDENT = struct/enum name; M::P is a type declared in `namespace M`. Inside M a bare P resolves to M::P first, then to the top level. A link alias (`link "x" as m`) cannot name a type.
+type         := prim_type | IDENT | IDENT '::' IDENT   // IDENT = struct/enum name; M::P is a type declared in `namespace M`. Inside M a bare P resolves to M::P first, then to the top level (a bare call `f()` and a handle `&f` follow the same order: M::f first, then the top-level f, with a native still first; a warning is given when both M::f and a top-level f exist). A link alias (`link "x" as m`) cannot name a type.
                | type '[' INT_LIT ']'          // fixed array
                | type '[' ']'                  // slice
                | 'fn'                          // Tier 2: bare function-handle type (i64 with is_fn_handle=true)
@@ -125,6 +132,7 @@ stmt         := 'let' IDENT (':' type)? '=' expr ';'      // local decl
                | 'while' '(' expr ')' block
                | 'do' block 'while' '(' expr ')' ';'
                | 'for' '(' for_init? ';' expr? ';' for_step? ')' block   // C-style for
+               | 'for' '(' IDENT 'in' expr ('..' | '..=') expr ')' block   // counting loop; desugared by the parser to a C-style for (TYPE_SYSTEM.md 13.3)
                | 'for' '(' IDENT 'in' expr ')' block                    // for-each over a slice (Tier 1, Section 2a + CODEGEN_SPEC.md Section 17)
                | 'switch' '(' expr ')' '{' case_clause* '}'    // CODEGEN_SPEC.md Section 12
                | 'match' '(' expr ')' '{' match_arm* '}'       // Tier 1 pattern match (Section 2a + CODEGEN_SPEC.md Section 18)
@@ -132,10 +140,10 @@ stmt         := 'let' IDENT (':' type)? '=' expr ';'      // local decl
                | 'return' expr? ';'
                | expr ';'                                   // expr-statement (calls, assignments)
                | block                                      // nested scope
-case_clause  := 'case' literal ':' stmt* ('break' ';')?       // break required, no fallthrough (Section 2)
+case_clause  := 'case' item ('|' item)* ':' stmt* ('break' ';')?   // break required, no fallthrough (Section 2); item := literal | literal '..=' literal (TYPE_SYSTEM.md 13.1)
                | 'default' ':' stmt* ('break' ';')?
-match_arm    := (pattern | '_') '=>' (block | stmt) (',')?     // no fallthrough, no break; trailing comma optional (Tier 1)
-pattern      := INT_LIT | BOOL_LIT                            // literal constant; struct destructure + guards are a later refinement
+match_arm    := (pattern ('|' pattern)* | '_') ('if' expr)? '=>' (block | stmt) (',')?     // no fallthrough, no break; trailing comma optional (Tier 1)
+pattern      := lit | lit '..=' lit                           // lit = INT_LIT | BOOL_LIT | enum variant (a negative integer is one literal); a range is inclusive and needs an integer subject; struct destructure patterns are separate arms
 
 for_init     := 'let' IDENT (':' type)? '=' expr
 for_step     := expr

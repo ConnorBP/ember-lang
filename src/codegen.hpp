@@ -180,6 +180,12 @@ struct CodeGenCtx {
     int32_t* depth_ptr = nullptr;
     int32_t max_call_depth = 512;
     bool emit_depth_checks = false;
+    // GA-SAFE-06 (TC43): at every depth check, also compare the stack pointer with
+    // context_t::stack_limit (an address; 0 = no limit) and trap StackOverflow below it, so
+    // deep recursion with big frames ends in a trap before the thread's stack runs out. Needs
+    // use_context_reg (the limit lives in the context); hosts arm the limit through the ember_call_*
+    // entries. Costs one compare and one branch per checked call, no store.
+    bool emit_stack_limit_check = true;
 
     // Secure opt-in as one operation, avoiding the historically unsafe pattern
     // where a host remembered only one of the independent guard flags. Pointer
