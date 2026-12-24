@@ -153,7 +153,7 @@ if (count != 0) {
 }
 ```
 
-The same applies to loop conditions and the ternary operator's condition. There is an explicit `as bool` cast available for int-to-bool when you really do need that conversion, but it is never inferred for you.
+The same applies to loop conditions and the ternary operator's condition. There is no `as bool` cast: write the comparison (`x != 0`).
 
 ## No Implicit Int-Float Conversion
 

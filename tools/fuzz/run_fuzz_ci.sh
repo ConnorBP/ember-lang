@@ -44,7 +44,7 @@ fixed|quick)
   # every back end must really have run on most programs (a silent skip must not read as a pass); wasm is refused for the
   # one program in five that has a lambda
   floors="--floor interp=$minc --floor jit=$minc --floor wasm=$((minc * 6 / 10))"
-  [ -x "$build/math_matrix_runner" ] && floors="$floors --floor tw=$minc"
+  [ -x "$build/math_matrix_runner" ] && floors="$floors --floor tw=$((minc * 4 / 10))"
   "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count "$count" --jobs "$JOBS" --out "$tmp/out" \
         --min-compared "$minc" --max-reject-pct 3 --no-shrink $floors
   rc=$?

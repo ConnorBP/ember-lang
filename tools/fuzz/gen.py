@@ -12,7 +12,7 @@ trap (divide by zero, bounds, MIN / -1 ...) on purpose; the trap is part of what
 the back ends must agree on.
 
 Features (all on by default): ints floats structs arrays slices enums match lambdas
-loops calls ns globals subslice
+loops calls ns globals subslice natives
 """
 import argparse
 import os
@@ -20,7 +20,7 @@ import random
 import sys
 
 ALL_FEATURES = ["ints", "floats", "structs", "arrays", "slices", "enums", "match",
-                "lambdas", "loops", "calls", "ns", "globals", "subslice"]
+                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives"]
 DEFAULT_FEATURES = list(ALL_FEATURES)
 
 INT_T = {"i8": (8, True), "i16": (16, True), "i32": (32, True), "i64": (64, True),
@@ -42,6 +42,9 @@ class Gen:
             # most programs avoid lambdas: the WebAssembly emitter refuses them, so those programs
             # would be compared on the native back ends only
             self.f.discard("lambdas")
+        if features is None and self.r.random() > 0.5:
+            # the tree-walker's runner has no math natives: those programs are not run on it
+            self.f.discard("natives")
         self.itypes = list(INT_T) if "ints" in self.f else ["i64", "i32"]
         self.ftypes = FLT_T if "floats" in self.f else []
         self.scalars = ["bool"] + self.itypes + self.ftypes
@@ -100,11 +103,11 @@ class Gen:
             return f"({v} as {t})"
         if t == "f64":
             return self.pick(["0.0", "1.0", "0.5", "-0.5", "2.25", "1e10", "-1e10", "3.14159", "1e300", "-1e300", "1e-300",
-                              f"{r.uniform(-100, 100):.3f}", f"{r.uniform(-5, 5):.6f}", "255.9", "-128.9", "65536.5"]) \
+                              f"{r.uniform(-100, 100):.3f}", f"{r.uniform(-5, 5):.6f}", "255.9", "-128.9", "65536.5", "(0.0 / 0.0)", "(1e300 * 1e300)", "(-1e300 * 1e300)"]) \
                 .replace("-", "-", 1)
         if t == "f32":
             return self.pick(["0.0f", "1.0f", "0.5f", "-0.5f", "2.25f", "1e10f", "-1e10f", "3.5f", "1e30f", "1e-30f",
-                              f"{r.uniform(-100, 100):.3f}f", f"{r.uniform(-5, 5):.4f}f"])
+                              f"{r.uniform(-100, 100):.3f}f", f"{r.uniform(-5, 5):.4f}f", "(0.0f / 0.0f)", "(1e30f * 1e30f)", "(-1e30f * 1e30f)"])
         raise ValueError(t)
 
     # ---- environments: list of dicts name -> (type, mutable)
@@ -163,6 +166,8 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.94 and self.has("arrays"):
                 return self.index_read(t, env, d)
+            if t == "i64" and self.has("natives") and self.chance(0.4):
+                return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
         if t in FLT_T:
             if k < 0.45:
@@ -176,7 +181,25 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.93 and self.has("arrays"):
                 return self.index_read(t, env, d)
+            if self.has("natives") and self.chance(0.5):
+                return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
+        return self.leaf(t, env)
+
+    def native(self, t, env, d):
+        """A call of a math native whose answer is the same on every back end (no libm transcendentals)."""
+        a = lambda ty: self.expr(ty, env, d - 1)
+        if t == "f64":
+            k = self.pick(["min_f64", "max_f64", "abs_f64", "floor_f64", "ceil_f64", "round_f64", "trunc_f64", "sqrt_f64", "clamp_f64"])
+            n = 3 if k == "clamp_f64" else 2 if k.startswith(("min", "max")) else 1
+            return f"{k}({', '.join(a('f64') for _ in range(n))})"
+        if t == "f32":
+            k = self.pick(["min_f32", "max_f32", "clamp_f32"])
+            return f"{k}({', '.join(a('f32') for _ in range(3 if k.startswith('clamp') else 2))})"
+        if t == "i64":
+            k = self.pick(["min_i64", "max_i64", "abs_i64", "clamp_i64", "sign_i64"])
+            n = 3 if k == "clamp_i64" else 2 if k.startswith(("min", "max")) else 1
+            return f"{k}({', '.join(a('i64') for _ in range(n))})"
         return self.leaf(t, env)
 
     def structs_by_name(self):
@@ -248,6 +271,8 @@ class Gen:
     def index_expr(self, n, env, d):
         # n = known length or None (a slice). Mostly in range, sometimes not.
         r = self.r
+        if n == 0:
+            n = None      # an empty slice: every index traps
         k = r.random()
         if n is not None and k < 0.5:
             return str(r.randrange(n))
@@ -474,6 +499,12 @@ class Gen:
         a, n = self.pick(arrs)
         if n is None:
             n = 4
+        if t in INT_T and self.chance(0.3):
+            self.emit(f"{a}[{self.index_expr(n, env, 1)}] {self.pick(['+=', '-=', '*=', '^=' if False else '+='])} {self.expr(t, env, 2)};")
+            return
+        if t in INT_T and self.chance(0.1):
+            self.emit(self.pick([f"{a}[{self.index_expr(n, env, 1)}]++;", f"--{a}[{self.index_expr(n, env, 1)}];"]))
+            return
         self.emit(f"{a}[{self.index_expr(n, env, 1)}] = {self.expr(t, env, 2)};")
 
     def is_mut_arr(self, env, name):
@@ -542,6 +573,9 @@ class Gen:
         if isinstance(ft, tuple):
             return
         if ft in sf:
+            return
+        if ft in INT_T and self.chance(0.35):
+            self.emit(f"{n}.{fn} {self.pick(['+=', '-=', '*='])} {self.expr(ft, env, 2)};")
             return
         self.emit(f"{n}.{fn} = {self.expr(ft, env, 3)};")
 
@@ -619,6 +653,8 @@ class Gen:
         self.emit("};")
         for _ in range(self.r.randint(1, 2)):
             self.emit(self.fold(t, f"{f}({self.expr(pt, env, 2)})"))
+        if t == "i64" and pt == "i64" and self.has("calls") and self.chance(0.5):
+            self.emit(self.fold("i64", f"apply_fn({f}, {self.expr('i64', env, 2)})"))
 
     # ---- program structure
     def gen_type(self):
@@ -731,6 +767,21 @@ class Gen:
                 else:
                     self.emit(f"global g{i}: {t} = {self.lit(t)};")
                     self.globals.append((f"g{i}", t, True))
+        if self.has("lambdas"):
+            self.emit("fn apply_fn(g: fn(i64) -> i64, v: i64) -> i64 { return g(v) + g(v + 1); }")
+        # bounded recursion: r<k>(n) calls itself with n - 1 and, now and then, an earlier function
+        self.rec_funcs = []
+        for k in range(r.randint(0, 2) if self.has("calls") else 0):
+            nm = f"rec{k}"
+            self.emit(f"fn {nm}(n: i64, acc: {self.pick(['i64', 'i32', 'u8'])}) -> i64 {{")
+            self.ind += 1
+            at = self.lines[-1].split("acc: ")[1].split(")")[0]
+            self.emit(f"if (n <= 0) {{ return {self.expr('i64', [{'acc': (at, False)}], 2)}; }}")
+            self.emit(f"let nx: {at} = {self.expr(at, [{'acc': (at, False)}], 2)};")
+            self.emit(f"return {nm}(n - 1, nx) * 3 + n + ({self.expr(at, [{'acc': (at, False)}], 1)} as i64);")
+            self.ind -= 1
+            self.emit("}")
+            self.rec_funcs.append((nm, at))
         main_start = len(self.lines)
         nfun = r.randint(2, 3 + self.size)
         ns_names = []
@@ -769,6 +820,8 @@ class Gen:
                         self.emit(s)
                 else:
                     self.emit(self.fold(f["ret"], call))
+        for nm, at in self.rec_funcs:
+            self.emit(self.fold("i64", f"{nm}({self.pick([0, 1, 5, 12, 40])}, {self.expr(at, env, 1)})"))
         for (q, ty, mu) in self.globals:
             if isinstance(ty, tuple):
                 for i in range(ty[2]):

@@ -56,7 +56,7 @@ class Tools:
         self.tw = os.path.join(build, "math_matrix_runner")
         self.a64 = a64.split() if a64 else None
         self.node = node or find_node()
-        self.use_tw = use_tw and os.path.exists(self.tw)
+        self.use_tw = use_tw and os.path.exists(self.tw) and not mutant
         self.use_wasm = use_wasm and self.node is not None
         self.local = threading.local()
         self.workers = []
@@ -166,6 +166,8 @@ def run_tw(tools, path):
             return f"{m.group(1)} {m.group(2)}"
     if rc == 124:
         return "TIMEOUT"
+    if "unknown function" in (err or ""):
+        return "NO-OUTPUT unknown function"
     return f"NO-OUTPUT rc={rc} " + (err or "")[-100:].replace("\n", " ")
 
 
@@ -253,8 +255,15 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     # (3) tree-walker
     if want_tw and tools.use_tw and base is not None:
         tw = run_tw(tools, path)
-        if not tw.startswith(("NO-OUTPUT", "TIMEOUT")):
+        if tw.startswith("NO-OUTPUT") and "unknown function" in tw:
+            tw = None                  # a math native: math_matrix_runner does not register them, so not run on the tree-walker
+        elif not tw.startswith(("NO-OUTPUT", "TIMEOUT")):
             res["ran"].add("tw")
+        if tw is None:
+            res["lines"]["tw"] = "not run (math native)"
+            if res["diffs"]:
+                res["status"] = "diff"
+            return res
         if os.environ.get("FUZZ_PERTURB") == "tw":
             tw = perturb(tw)
         res["lines"]["tw"] = tw
@@ -406,6 +415,7 @@ def cmd_run(a):
     os.makedirs(outdir, exist_ok=True)
     stats = {"ok": 0, "frontend": 0, "timeout": 0, "diff": 0, "wasm_refused": 0, "trap": 0}
     ran = {}
+    harness_errors = []
     difflog = open(os.path.join(outdir, "diffs.log"), "a")
     sigs = {}
     t0 = time.time()
@@ -418,7 +428,7 @@ def cmd_run(a):
     def worker():
         while True:
             with lock:
-                if next_seed[0] >= end_seed or (a.seconds and time.time() - t0 > a.seconds):
+                if next_seed[0] >= end_seed or (a.seconds and time.time() - t0 > a.seconds) or (a.stop_after and len(found) >= a.stop_after):
                     return
                 s = next_seed[0]
                 next_seed[0] += 1
@@ -426,6 +436,7 @@ def cmd_run(a):
                 seed, src, r = one_seed(tools, s, a.size, feats, outdir)
             except Exception as e:  # a harness bug: report and go on
                 with lock:
+                    harness_errors.append(s)
                     print(f"HARNESS-ERROR seed {s}: {e}", flush=True)
                 continue
             with lock:
@@ -486,6 +497,9 @@ def cmd_run(a):
           f"differences {stats['diff']} in {len(sigs)} kinds", flush=True)
     for sg, seeds in sorted(sigs.items()):
         print(f"  kind {sg}: {len(seeds)} programs, first seeds {seeds[:5]}", flush=True)
+    if harness_errors:
+        print(f"fuzz: FAIL the harness itself failed on {len(harness_errors)} seeds, first {harness_errors[:5]}", flush=True)
+        return 2
     print("fuzz: compared per back end: " + ", ".join(f"{k}={v}" for k, v in sorted(ran.items())), flush=True)
     difflog.close()
     for fl in a.floor:
@@ -545,6 +559,7 @@ def main():
     r.add_argument("--a64", default="")
     r.add_argument("--seconds", type=int, default=0)
     r.add_argument("--no-shrink", action="store_true")
+    r.add_argument("--stop-after", type=int, default=0, help="stop after this many programs with a difference (the mutant campaign)")
     r.add_argument("--shrink-seconds", type=int, default=240)
     r.add_argument("--min-compared", type=int, default=0)
     r.add_argument("--mutant", type=int, default=0, help="run against backend_conf_runner_mut with fault N of the wasm emitter (1..22): it must be found")
