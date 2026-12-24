@@ -191,7 +191,7 @@ fn rd_hazards() {
             for (let mut s: i64 = 0; s < 7; s += 1) {
                 let sx: i64 = 160 - (g_scroll * 3 + s * 31 + i * 17) % 190;
                 let sy: i64 = y + (s * 13 + i * 7) % h;
-                rect(sx, sy, 8 + (s & 3) * 2, 1);
+                rect(sx, sy, 8 + (s & 3) * 2, 2);
             }
         }
     }
@@ -537,6 +537,8 @@ fn rd_note() {
         if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
         else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
         else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
+    } else if (g_note == 13) {
+        rd_banner("THE BOSS FLIES OFF IN 20 S", 24, AMBER);
     } else if (g_note == 12) {
         if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
         else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
@@ -564,6 +566,7 @@ fn rd_pk_note() {
     else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
     else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
     else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+    else if (g_pk == 26) { rd_banner("GUST: FLY OUT OF THE WIND", 34, FROST); }
 }
 
 fn rd_stage_name(stage: i64, y: i64, col: i64) {

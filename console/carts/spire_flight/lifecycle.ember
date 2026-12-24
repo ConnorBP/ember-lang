@@ -35,6 +35,7 @@ fn fl_begin(stage: i64, cp: i64) {
     g_bo_st = 0;
     g_note_t = 0;
     g_pk_t = 0;
+    g_gust_seen = false;
     g_flash = 0;
     g_shake = 0;
     g_graze_t = 0;

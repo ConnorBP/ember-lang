@@ -2024,6 +2024,7 @@ global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) sho
 global g_note: i64 = 0;
 global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
 global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
+global g_gust_seen: bool = false;   // the first gust lane of a stage run names itself once
 global g_pk_a: i64 = 0;            // 1 = the weapon was swapped (the level stays), 2 = the level is at its top
 global g_flash: i64 = 0;
 global g_shake: i64 = 0;
@@ -2442,7 +2443,10 @@ fn fl_hazards_step() {
             if (g_ht[i] > 74) { g_hk[i] = 0; }
         } else {
             if (g_ht[i] > g_hv[i]) { g_hk[i] = 0; }
-            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) { g_wind -= 128; }
+            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) {
+                g_wind -= 128;
+                if (!g_gust_seen) { g_gust_seen = true; g_pk = 26; g_pk_t = 100; }
+            }
         }
     }
 }
@@ -2759,6 +2763,7 @@ fn fl_begin(stage: i64, cp: i64) {
     g_bo_st = 0;
     g_note_t = 0;
     g_pk_t = 0;
+    g_gust_seen = false;
     g_flash = 0;
     g_shake = 0;
     g_graze_t = 0;
@@ -3122,6 +3127,7 @@ fn fl_boss_step() {
         return;
     }
     g_bo_y = 77 * FP + SIN64[(g_bo_t / 3) & 63] * 30;
+    if (g_bo_t == BOSS_TIMEOUT - 1200) { g_note = 13; g_note_t = 150; }     // twenty seconds before it flies off
     if (g_bo_t > BOSS_TIMEOUT) {
         // the boss leaves: a stage fail, retry from its door
         g_fs = FS_LOST;
@@ -3343,7 +3349,7 @@ fn rd_hazards() {
             for (let mut s: i64 = 0; s < 7; s += 1) {
                 let sx: i64 = 160 - (g_scroll * 3 + s * 31 + i * 17) % 190;
                 let sy: i64 = y + (s * 13 + i * 7) % h;
-                rect(sx, sy, 8 + (s & 3) * 2, 1);
+                rect(sx, sy, 8 + (s & 3) * 2, 2);
             }
         }
     }
@@ -3689,6 +3695,8 @@ fn rd_note() {
         if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
         else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
         else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
+    } else if (g_note == 13) {
+        rd_banner("THE BOSS FLIES OFF IN 20 S", 24, AMBER);
     } else if (g_note == 12) {
         if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
         else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
@@ -3716,6 +3724,7 @@ fn rd_pk_note() {
     else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
     else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
     else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+    else if (g_pk == 26) { rd_banner("GUST: FLY OUT OF THE WIND", 34, FROST); }
 }
 
 fn rd_stage_name(stage: i64, y: i64, col: i64) {

@@ -328,6 +328,29 @@ const INSTR = lib.instrument(SRC);
     }
     check(!cleared, 'stage 2: "hold A at the boss\'s height" does not win from the boss door in three continues');
   }
+  // 8f2. a boss that is about to fly off says so 20 s before; the first gust lane names itself
+  S.start(INSTR, { saves: [] });
+  {
+    let s = S.into(0, 2, 0);
+    for (let i = 0; i < 700 && !(s.bo_on && s.bo_st === 1); i++) s = S.st(0);
+    const ink = (col, y0, y1) => { const f = S.fb(); let n = 0; for (let y = y0; y < y1; y++) for (let x = 0; x < 160; x++) if (f[y * 160 + x] === col) n++; return n; };
+    let before = -1, after = -1;
+    for (let i = 0; i < 7000 && s.bo_on && s.fs === 1; i++) {
+      s = S.st(0); if (i % 40 === 0) S.op(3);
+      if (s.bo_t === 5990) { S.op(20); before = ink(12, 24, 31); }
+      if (s.bo_t === 6010) { S.op(20); after = ink(12, 24, 31); break; }
+    }
+    check(before === 0 && after > 0, 'the boss warns at tick 6000 that it will fly off (amber banner pixels ' + before + ' then ' + after + ')');
+    let gust = -1;
+    for (let st = 0; st < 3 && gust < 0; st++) {
+      s = S.into(st, 0, 0);
+      for (let i = 0; i < 3600 && gust < 0; i++) {
+        s = S.st(A | (i % 60 < 30 ? U : D)); if (i % 80 === 0) S.op(3);
+        if (s.wind !== 0 && s.fs === 1) { S.op(20); gust = ink(7, 34, 43); }
+      }
+    }
+    check(gust > 10, 'the first gust lane shows its banner (' + gust + ' FROST pixels in the banner row)');
+  }
   // 8g. the look: the stage 2 warning box stays while the word blinks; stage 3 has a wall and no amber town windows; stage 2's sky has no bright lanterns
   S.start(INSTR, { saves: [] });
   {

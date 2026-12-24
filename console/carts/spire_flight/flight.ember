@@ -32,6 +32,7 @@ global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) sho
 global g_note: i64 = 0;
 global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
 global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
+global g_gust_seen: bool = false;   // the first gust lane of a stage run names itself once
 global g_pk_a: i64 = 0;            // 1 = the weapon was swapped (the level stays), 2 = the level is at its top
 global g_flash: i64 = 0;
 global g_shake: i64 = 0;
@@ -450,7 +451,10 @@ fn fl_hazards_step() {
             if (g_ht[i] > 74) { g_hk[i] = 0; }
         } else {
             if (g_ht[i] > g_hv[i]) { g_hk[i] = 0; }
-            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) { g_wind -= 128; }
+            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) {
+                g_wind -= 128;
+                if (!g_gust_seen) { g_gust_seen = true; g_pk = 26; g_pk_t = 100; }
+            }
         }
     }
 }
