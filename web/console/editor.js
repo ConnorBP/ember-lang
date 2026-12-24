@@ -210,6 +210,8 @@
   function hintFor(msg, cartFnNames) {
     msg = String(msg || '');
     let m;
+    // the compiler now says what to write (did you mean ..., write `x as T`): do not say it twice, or differently
+    if (/; did you mean '/.test(msg) || /; write `/.test(msg) || /; an? (integer|bool|float)/.test(msg)) return null;
     if (/missing native 'string_/.test(msg)) {
       return 'There are no strings or f-strings on this console: draw numbers with `cursor(x, y); num(v)` or `numz(v, digits)`.';
     }

@@ -908,6 +908,10 @@ struct Checker {
     }
 
     void sema_err(const std::string& m, uint32_t l, uint32_t c) {
+        // GA-DIAG-03: a message that names the poisoned type (`<error>`) is only the echo of an expression that
+        // already failed and was reported: drop it. (The checks that look at the operator or the type of a failed
+        // operand land here; the guards in the operator paths catch the common ones before they get this far.)
+        if (m.find("<error>") != std::string::npos) return;
         errs.push_back({m, l, c});
     }
     // GA-DIAG-03: the type of an expression whose error was just reported. It is
@@ -4544,7 +4548,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     if (!types_compatible(want, got))
                         sema_err("field '" + kv.first + "' type mismatch in 'new " + aty->struct_name +
                             "' (expected " + want->to_string() + ", got " + got->to_string() + ")" +
-                            fn_mismatch_hint(want, got),
+                            mismatch_hint(want, got, nullptr),
                             kv.second->loc.line, kv.second->loc.col);
                     if (got && got->is_lambda)
                         report_lambda_env_escape(*kv.second, "stored in heap object '" + aty->struct_name + "." + kv.first + "'");
@@ -4584,7 +4588,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         if (!types_compatible(want, got))
                             sema_err("argument " + std::to_string(idx) + " ('" + fname + "') of 'new " +
                                 aty->struct_name + "' type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 ne->args[idx]->loc.line, ne->args[idx]->loc.col);
                         if (got && got->is_lambda)
                             report_lambda_env_escape(*ne->args[idx], "stored in heap object '" + aty->struct_name + "." + fname + "'");
@@ -4604,7 +4608,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     if (!types_compatible(aty, got))
                         sema_err("'new " + aty->to_string() + "(...)' initializer mismatch (expected " +
                             aty->to_string() + ", got " + got->to_string() + ")" +
-                            fn_mismatch_hint(aty, got), ne->args[0]->loc.line, ne->args[0]->loc.col);
+                            mismatch_hint(aty, got, nullptr), ne->args[0]->loc.line, ne->args[0]->loc.col);
                     if (got && got->is_lambda)
                         report_lambda_env_escape(*ne->args[0], "stored in heap box");
                     if (got && is_local_view_value(got, *ne->args[0]))
@@ -4908,7 +4912,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
                     reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
@@ -4939,7 +4943,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         sema_err("function handle receiver type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             c->receiver->loc.line, c->receiver->loc.col);
                     reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
@@ -4952,7 +4956,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("function handle argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
                     reject_fixed_array_call_arg(want, *a);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
@@ -5094,7 +5098,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 if (!types_compatible(&exp.params[i], got))
                                     sema_err("cross-module arg " + std::to_string(i) + " type mismatch (expected " +
                                         exp.params[i].to_string() + ", got " + got->to_string() + ")" +
-                                        fn_mismatch_hint(&exp.params[i], got),
+                                        mismatch_hint(&exp.params[i], got, nullptr),
                                         c->loc.line, c->loc.col);
                                 reject_fixed_array_call_arg(&exp.params[i], *c->args[i]);   // TS3
                                 // C5 (cross-module, JIT export): callee body not visible
@@ -5242,7 +5246,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda receiver type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             c->receiver->loc.line, c->receiver->loc.col);
                     reject_fixed_array_call_arg(want, *c->receiver);
                     reject_local_view_slice_arg_unseen_body(*c, *c->receiver, "a lambda call", 0);
@@ -5253,7 +5257,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
                     reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
@@ -5287,7 +5291,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         const Type* got = check_value(c->receiver, want);
                         if (!types_compatible(want, got))
                             sema_err("function handle receiver type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 c->receiver->loc.line, c->receiver->loc.col);
                         reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
@@ -5300,7 +5304,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         const Type* got = check_value(a, want);
                         if (!types_compatible(want, got))
                             sema_err("function handle argument type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 a->loc.line, a->loc.col);
                         reject_fixed_array_call_arg(want, *a);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
@@ -5356,7 +5360,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 const Type* got = check_value(c->args[i], want);
                                 if (!types_compatible(want, got))
                                     sema_err("lambda argument type mismatch (expected " + want->to_string() +
-                                        ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                        ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                         c->args[i]->loc.line, c->args[i]->loc.col);
                                 reject_fixed_array_call_arg(want, *c->args[i]);
                                 reject_local_view_slice_arg_unseen_body(*c, *c->args[i], "a lambda call", i + 1);
@@ -5380,7 +5384,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                     const Type* got = check_value(c->args[i], want);
                                     if (!types_compatible(want, got))
                                         sema_err("function handle argument type mismatch (expected " + want->to_string() +
-                                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                            ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                             c->args[i]->loc.line, c->args[i]->loc.col);
                                     reject_fixed_array_call_arg(want, *c->args[i]);
                                     reject_local_view_slice_arg_opaque_callee(*c, *c->args[i], "a function handle call", i + 1);
@@ -10336,9 +10340,9 @@ SemaResult sema(Program& prog,
             for (const auto& a : f.annotations) {
                 if (std::find(known.begin(), known.end(), a.name) != known.end()) continue;
                 const uint32_t ln = a.line ? a.line : f.loc.line, cl = a.line ? a.col : f.loc.col;
-                const std::string near = ember::suggest_nearest(a.name, known);
-                if (!near.empty())
-                    c.sema_err("unknown annotation '@" + a.name + "' on fn '" + f.name + "': did you mean '@" + near + "'?",
+                const std::string nearest = ember::suggest_nearest(a.name, known);
+                if (!nearest.empty())
+                    c.sema_err("unknown annotation '@" + a.name + "' on fn '" + f.name + "': did you mean '@" + nearest + "'?",
                         ln, cl);
                 else {
                     std::string list;

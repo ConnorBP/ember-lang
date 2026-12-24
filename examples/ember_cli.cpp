@@ -41,7 +41,7 @@
 //        against src/sema.cpp (c->native_fn = nit->second.fn_ptr) and
 //        src/codegen.cpp (e.mov_reg_imm64(rax, c->native_fn); call rax).
 
-#include "suggest.hpp"
+#include "../src/suggest.hpp"
 #include "../src/engine.hpp"      // CompiledFn, finalize, free_executable
 #include "../src/trap_locs.hpp"   // GA-DIAG-04: format_trap_message / format_trap_callers
 #include "../src/source_map.hpp"
@@ -1556,9 +1556,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             std::vector<std::string> names;
             for (const auto& kv : slots) names.push_back(kv.first);
             std::sort(names.begin(), names.end());
-            const std::string near = ember::suggest_nearest(opts.fn_name, names);
-            if (!near.empty())
-                std::fprintf(stderr, "ember: did you mean '%s'? (or pass --fn NAME to run another function)\n", near.c_str());
+            const std::string nearest = ember::suggest_nearest(opts.fn_name, names);
+            if (!nearest.empty())
+                std::fprintf(stderr, "ember: did you mean '%s'? (or pass --fn NAME to run another function)\n", nearest.c_str());
             else
                 std::fprintf(stderr, "ember: write `fn %s() -> i64 { ... }`, or pass --fn NAME to run another function\n",
                              opts.fn_name.c_str());

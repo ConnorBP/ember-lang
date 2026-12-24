@@ -363,7 +363,7 @@ memory-indirection concept in the whole language.
   width/signedness), same-type-required rule for binary forms.
   Shift semantics (unchanged by the overflow work, and not checked in
   `--debug`): the count is taken modulo 64 for every operand width
-  (so an `i32` `1 << 33` shifts by 33 and normalizes to 0, it is not masked to 5 bits as in C) and the result is
+  (so an `i32` `1 << n` with a run-time `n` of 33 shifts by 33 and normalizes to 0, it is not masked to 5 bits as in C; a CONSTANT count of the operand's width or more is a compile error) and the result is
   normalized back to the operand's width; `>>` is arithmetic for signed
   and logical for unsigned operands.
   `<<`/`>>` right-hand operand may be any unsigned integer type
