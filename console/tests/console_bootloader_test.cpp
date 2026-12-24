@@ -948,7 +948,7 @@ void test_market_install_guards() {
     ec_set_bootloader_mode(1);
     check(ec_set_scripts_dir(dir.string().c_str()) == 1, "install guards: games folder opens");
 
-    const std::string src = "// @cart.version: 9.0.0\n// @cart.version_code: 900\n@on_tick\nfn tick() { cls(2) }\n";
+    const std::string src = "// @cart.version: 9.0.0\n// @cart.version_code: 900\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(2); }\n";
     const std::string sha = sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size());
     // an entry for `slug` at `vc`, signed by the (test) official key or not
     auto add = [&](const char* slug, int vc, bool sign) {
