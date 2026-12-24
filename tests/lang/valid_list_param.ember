@@ -1,0 +1,25 @@
+// expect: 203
+// GA-LANG-14 phase 2: a parameter `l: T[..]` is a reference to the caller's list: pushes, inserts, pops, len and for-each through it
+// reach the caller's list, also through a second call and for a list that is a struct field.
+struct Vec2 { x: i64; y: i64; }
+global trail: Vec2[..];
+global nums: i64[..];
+struct Level { walls: i64[..]; }
+global lv: Level;
+
+fn add(l: Vec2[..], x: i64) { push(l, Vec2 { x: x, y: x * 2 }); }
+fn fill(l: i64[..], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { push(l, i); } }
+fn fill2(l: i64[..], n: i64) { fill(l, n); insert(l, 0, 99); }
+fn total(l: i64[..]) -> i64 { let mut s: i64 = 0; for (x in l) { s += x; } return s + len(l) * 1000 + l.len; }
+fn tail(l: i64[..]) -> i64 { return pop(l) + l[0]; }
+
+fn main() -> i64 {
+    add(trail, 5); add(trail, 6);
+    fill2(nums, 10);
+    fill(lv.walls, 3);
+    let t = total(nums) + total(lv.walls);
+    let p = tail(nums);
+    let v = nums[..];
+    return t + p + trail[1].y + len(trail) + v[1] - clear_check();
+}
+fn clear_check() -> i64 { clear(nums); return len(nums); }

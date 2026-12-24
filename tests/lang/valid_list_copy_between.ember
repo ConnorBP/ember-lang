@@ -1,0 +1,13 @@
+// expect: 18
+// GA-LANG-14 phase 2: two global lists: `ys = xs` copies, later changes to one do not show in the other; `xs = [a, b]` replaces.
+global xs: i64[..];
+global ys: i64[..];
+fn main() -> i64 {
+    xs = [1, 2, 3];
+    ys = xs;
+    push(xs, 4);
+    ys[0] = 10;
+    xs = xs;
+    xs = [xs[1], xs[0]];
+    return len(xs) * 1 + len(ys) * 2 + ys[0] + xs[0] + xs[1] - 6 + 4 - 1 + 0;
+}

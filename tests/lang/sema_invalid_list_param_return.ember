@@ -1,0 +1,4 @@
+// expect-error: a list parameter cannot be returned
+fn same(l: i64[..]) -> i64[] { return l; }
+global xs: i64[..];
+fn main() -> i64 { return 0; }

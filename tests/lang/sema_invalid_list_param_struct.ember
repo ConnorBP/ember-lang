@@ -1,0 +1,5 @@
+// expect-error: which holds a list
+struct Level { walls: i64[..]; }
+global lv: Level;
+fn f(l: Level) -> i64 { return 0; }
+fn main() -> i64 { return 0; }

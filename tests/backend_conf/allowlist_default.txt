@@ -387,3 +387,11 @@ valid_list_struct_field.ember	refused:aggregate_slot
 valid_list_user_fn_collision.ember	refused:aggregate_slot
 valid_list_view_after_clear.ember	refused:aggregate_slot
 valid_list_view_after_grow.ember	refused:aggregate_slot
+valid_list_both_args.ember	refused:aggregate_param,aggregate_slot
+valid_list_param.ember	refused:aggregate_param,aggregate_slot
+valid_list_param_recursive.ember	refused:aggregate_param,aggregate_slot
+valid_list_param_struct_elem.ember	refused:aggregate_param,aggregate_slot
+valid_list_copy_between.ember	refused:aggregate_slot
+valid_list_local_copy.ember	refused:aggregate_param,aggregate_slot
+valid_list_local_empty.ember	refused:aggregate_slot
+valid_list_local_hot_loop.ember	refused:aggregate_slot

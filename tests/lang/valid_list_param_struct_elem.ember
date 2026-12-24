@@ -1,0 +1,11 @@
+// expect: 23
+// GA-LANG-14 phase 2: a list of structs through a reference: element fields are read and written through it.
+struct P { hp: i64; pos: i64; }
+global ps: P[..];
+fn spawn(l: P[..], hp: i64) { push(l, P { hp: hp, pos: len(l) }); }
+fn hit(l: P[..], i: i64) { l[i].hp -= 5; l[i].pos += 1; }
+fn main() -> i64 {
+    spawn(ps, 10); spawn(ps, 20);
+    hit(ps, 1);
+    return ps[0].hp + ps[1].hp - 4 + ps[1].pos;
+}

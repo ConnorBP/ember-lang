@@ -521,6 +521,14 @@ struct P {
         p.name = expect(Tk::Ident, "parameter name").text;
         expect(Tk::Colon, "':'");
         p.ty = parse_type();
+        if (tc::is_growable(p.ty.get())) {
+            // GA-LANG-14 phase 2: `l: T[..]` is a reference to the caller's list: the one-element slice of its core struct
+            auto core = std::make_shared<Type>();
+            core->prim = Prim::Void; core->struct_name = p.ty->struct_name + "$c";
+            auto ref = std::make_shared<Type>(make_slice(core));
+            ref->list_ref = true;
+            p.ty = ref;
+        }
         if (accept(Tk::Assign)) {
             const Token& lt = peek();
             switch (lt.kind) {

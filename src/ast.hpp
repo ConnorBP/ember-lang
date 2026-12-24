@@ -76,6 +76,9 @@ struct Type {
     // Sema-internal: the type of an expression that already failed (its error was
     // reported). Compatible with everything so no second error follows from it.
     bool is_error = false;
+    // GA-LANG-14 phase 2: a PARAMETER `l: T[..]` is a reference to the caller's list place. Its internal type is the one-element
+    // slice `Core[]` of the list's core struct, with this mark; to_string() spells it `T[..]`.
+    bool list_ref = false;
 
     bool is_int() const;            // any i*/u*
     bool is_uint() const;          // any u*
@@ -433,6 +436,7 @@ struct Block { std::vector<StmtPtr> stmts; };
 
 struct ExprStmt : Stmt { ExprPtr expr; };
 struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false;
+    bool tc_list_local = false;   // GA-LANG-14 phase 2: generated from `let xs: T[..]`: a reference to the hidden global place of the list
     // declared with the `const` keyword (is_const is also true for a non-mut `let`). Only a
     // `const` binding is deeply immutable (GA-SAFE-01a); a non-mut `let` aggregate stays writable.
     bool const_kw = false;
