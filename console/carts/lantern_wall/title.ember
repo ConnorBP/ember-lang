@@ -156,10 +156,10 @@ fn how_draw() {
         cursor(9, 60); text("SELECT   NIGHT: 2X SPEED");
         cursor(9, 70); text("         DUSK: REBUILD LAST BOARD");
         color(AMBER);
-        cursor(9, 86); text("THE WHEEL OPENS ON CANCEL: PICK WITH");
-        cursor(9, 94); text("LEFT AND RIGHT, THEN A. NO ONE KIND");
-        cursor(9, 102); text("OF TOWER WINS EVERY NIGHT: CHECK");
-        cursor(9, 110); text("THE NIGHT'S CARD FOR WHO IS COMING.");
+        cursor(9, 86); text("THE WHEEL OPENS ON YOUR LAST KIND:");
+        cursor(9, 94); text("A BUILDS IT AGAIN, LEFT AND RIGHT");
+        cursor(9, 102); text("PICK ANOTHER, B CANCELS. NO ONE");
+        cursor(9, 110); text("TOWER WINS ALL: READ EACH NIGHT.");
     }
     ui_text_c("LEFT RIGHT: PAGE   B: BACK", 128, FOG);
 }
