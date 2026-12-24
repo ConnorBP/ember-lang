@@ -497,6 +497,14 @@ void sync_cart_market_link(CartSource& cart, const ember::linux_market::MarketHo
     if (!cart.from_embedded) {
         cart.market_slug.clear();
         cart.market_version_code = 0;
+        // A cart that is the same text as the built-in game of its name, byte for byte, is that game and keeps its scoreboard: the handheld
+        // packages carry the bundled games as files beside the program, and the catalog hands a built-in one over without the from_embedded
+        // mark. A changed file, or another cart under the same name, gets none.
+        CartSource built_in;
+        if (find_embedded_cart(cart.id, built_in) && !built_in.is_bootloader && built_in.src == cart.src) {
+            cart.market_slug = built_in.market_slug;
+            cart.market_version_code = built_in.market_version_code;
+        }
     }
 }
 
