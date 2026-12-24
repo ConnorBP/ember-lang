@@ -497,7 +497,7 @@ function leadModel(m) {
     check(countIn(after, lx + 1, 127, 20, 10, C.GLOW) === 0 && countIn(after, lx + 1, 127, 20, 10, C.FROST) > 0, 'G5: the socket shows its glyph again when the label is gone');
     // nothing is drawn over the lanes above the line by a judgement: the pop code only draws at the sockets
     const pd = srcOf('play_draw.ember');
-    const popFn = pd.slice(pd.indexOf('fn kd_pops()'), pd.indexOf('// the hall: a moonlit arch'));
+    const popFn = pd.slice(pd.indexOf('fn kd_pops()'), pd.indexOf('// the window of the hall'));
     check(!/HIT_Y - /.test(popFn) && /rect\(x \+ 1, 127/.test(popFn), 'G5: kd_pops draws only on the socket row (source)');
   }
   // 6: the lines that sat on lit pipes now stand on dark panels (ending, title star count, story-card prompts)
@@ -524,6 +524,33 @@ function leadModel(m) {
     h.ticks(0, 5); h.press(A); h.settle(); h.ticks(0, 40);
     check(h.st.mode === 1 && countIn(FB(), 50, 129, 60, 1, C.DUSK) > 40, 'G6: START: SKIP on a story card stands on a dark label');
     check(!/ui_text_c\("START: SKIP", 132, STEEL\)/.test(srcOf('title.ember')), 'G6: no STEEL prompt left on the story cards (source)');
+  }
+  // 7: every song has its own card (what is new, with a drawn sample) and its own hall (sky, walls, floor)
+  {
+    const sig = [], want = [{ ink: 1, glass: 1 }, { ink: 1, glass: 0 }, { ink: 2, glass: 0 }, { ink: 2, glass: 1 }];
+    for (let song = 0; song < 4; song++) {
+      const bits = song === 0 ? 1 : (1 | (((1 << song) - 1) << 1));
+      S.start(inst, { audio: false, saves: lib.validBlock({ 1: bits }) });
+      const g = new Game(S); g.st = S.tick(0);
+      g.ticks(0, 5); g.press(A); g.settle(); g.ticks(0, 3);
+      g.press(A); g.settle(); g.ticks(0, 2);
+      let n = 0; while (!(g.st.ph === 1 && g.st.ready > 20) && n++ < 400) g.tick(0);
+      check(g.st.ph === 1 && g.st.song === song, 'G7: song ' + (song + 1) + ': on the ready card');
+      const fb = FB();
+      const amberRow = countIn(fb, 30, 57, 100, 1, C.AMBER);
+      const glassRow = countIn(fb, 30, 58, 100, 1, C.FROST);
+      check(amberRow >= 18 * want[song].ink && (want[song].glass === 0 || glassRow > 0), 'G7: the card of song ' + (song + 1) + ' draws its sample keys (ink rows ' + amberRow + ', glass ' + glassRow + ')');
+      // a tick of play to see the hall without the card
+      n = 0; while (g.st.ph < 2 && n++ < 400) g.tick(g.st.ready > 35 ? A : 0);
+      g.ticks(0, 12);
+      check(g.st.ph === 2, 'G7: song ' + (song + 1) + ' started');
+      const hall = FB();
+      sig[song] = [hall[34 * 160 + 134], hall[50 * 160 + 36], hall[60 * 160 + 5]].join(',');
+    }
+    const uniq = new Set(sig);
+    check(uniq.size === 4, 'G7: the four songs have four different halls (sky, floor, wall pixels ' + sig.join(' | ') + ')');
+    const pd = srcOf('play_draw.ember');
+    check(/FIRST SONG:/.test(pd) && /NEW: LONG KEYS/.test(pd) && /NEW: TWO KEYS AT ONCE/.test(pd) && /LAST SONG: FAST,/.test(pd) && !/STRIKE THE INK\. /.test(pd), 'G7: each ready card names the new thing of its song (source)');
   }
 
   // ------------------------------------------------------------ E: random input, save, restart

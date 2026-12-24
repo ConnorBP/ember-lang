@@ -12,7 +12,10 @@ fn kd_y(kt: i64) -> i64 {
 
 // kinds: 1 ink, 2 glass, 3 a missed ink key (greyed)
 fn kd_key(lane: i64, y: i64, kind: i64) {
-    let x: i64 = kd_lane_x(lane) + 2;
+    kd_key_at(kd_lane_x(lane) + 2, y, kind);
+}
+
+fn kd_key_at(x: i64, y: i64, kind: i64) {
     let top: i64 = y - 5;
     if (kind == 1) {
         color(VOID);
@@ -211,34 +214,78 @@ fn kd_pop_text(s: u8[], cx: i64, col: i64) {
     text(s);
 }
 
-// the hall: a moonlit arch at the right, a pillar and the column of the harmony meter at the left
+// the window of the hall: its sky and light change with the song (1 moonlit night, 2 dusk, 3 storm, 4 pale dawn)
+fn kd_window(s: i64) {
+    color(s == 1 ? CINDER : (s == 2 ? SLATE : (s == 3 ? MIST : NIGHT)));
+    rect(132, 30, 24, 80);
+    circ(144, 30, 12);
+    if (s == 0) {
+        color(MIST);
+        circ(146, 42, 5);
+        color(NIGHT);
+        circ(148, 40, 4);
+        color(FOG);
+        pset(138, 56, FOG);
+        pset(150, 66, FOG);
+        pset(141, 80, FOG);
+    } else if (s == 1) {
+        // dusk: the sky warms toward the horizon and a low moon sets
+        color(EMBER);
+        rect(132, 70, 24, 40);
+        color(FLAME);
+        rect(132, 90, 24, 20);
+        color(AMBER);
+        circ(148, 88, 5);
+        color(BLAZE);
+        rect(132, 100, 24, 3);
+    } else if (s == 2) {
+        // a storm: cloud banks and, every couple of seconds, lightning that flickers over the whole sky
+        color(FOG);
+        circ(138, 40, 7);
+        circ(148, 36, 8);
+        circ(152, 50, 6);
+        circ(136, 62, 6);
+        circ(148, 72, 7);
+        let f: i64 = g_t % 150;
+        if (f < 3 || (f >= 7 && f < 9)) {
+            color(f < 3 ? FROST : MIST);
+            rect(132, 30, 24, 80);
+            color(SPARK);
+            line(148, 32, 141, 58);
+            line(141, 58, 147, 60);
+            line(147, 60, 139, 90);
+        }
+    } else {
+        // pale dawn: a light sky, a glowing horizon and a sun on it
+        color(FROST);
+        rect(132, 62, 24, 48);
+        color(GLOW);
+        rect(132, 92, 24, 18);
+        color(SPARK);
+        circ(144, 98, 8);
+        color(AMBER);
+        rect(132, 104, 24, 2);
+    }
+    color(SLATE);
+    rect(143, 18, 2, 92);
+}
+
+// the hall: a pillar and the column of the harmony meter at the left, the arch window at the right (its sky by song), the lane floor by song
 fn kd_hall() {
+    let s: i64 = g_song;
     cls(NIGHT);
     color(DUSK);
     rect(0, 12, 160, 132);
-    color(SLATE);
+    color(s == 2 ? DUSK : (s == 3 ? STEEL : SLATE));
     rect(0, 12, 31, 132);
     rect(129, 12, 31, 132);
-    // the arch window, x 130..156
-    color(NIGHT);
-    rect(132, 30, 24, 80);
-    circ(144, 30, 12);
-    color(MIST);
-    circ(146, 42, 5);
-    color(NIGHT);
-    circ(148, 40, 4);
-    color(FOG);
-    pset(138, 56, FOG);
-    pset(150, 66, FOG);
-    pset(141, 80, FOG);
-    color(SLATE);
-    rect(143, 18, 2, 92);
-    // the lane floor: STEEL with a faint SLATE centre stripe, FOG separators
+    kd_window(s);
+    // the lane floor: a faint centre stripe and FOG separators
     for (let mut l: i64 = 0; l < 4; l += 1) {
         let x: i64 = kd_lane_x(l);
-        color(STEEL);
+        color(s == 2 ? SLATE : STEEL);
         rect(x, 12, LANE_W, 114);
-        color(SLATE);
+        color(s == 1 ? CINDER : (s == 2 ? DUSK : SLATE));
         rect(x + 10, 12, 2, 114);
         color(FOG);
         rect(x + LANE_W, 12, 2, 126);
@@ -415,17 +462,50 @@ fn kd_song_title_c(s: i64, y: i64, col: i64) {
     kd_song_name(s);
 }
 
+// the ready card: what is new in this song, with a drawn sample of it (kd_key_at draws the same keys as the hall)
 fn kd_ready_card() {
-    ui_panel(26, 40, 108, 58, AMBER);
-    ui_text_c("SONG", 46, FOG);
-    kd_song_title_c(g_song, 56, GLOW);
-    ui_text_c("STRIKE THE INK.", 70, FROST);
-    ui_text_c("SPARE THE GLASS.", 78, MIST);
-    if (g_k_ph == KP_LOAD) {
-        ui_text_c("TUNING...", 88, STEEL);
-    } else if ((g_t / 16) % 2 == 0) {
-        ui_text_c("GET READY", 88, GLOW);
+    ui_panel(22, 26, 116, 82, AMBER);
+    ui_text_c("SONG", 31, FOG);
+    kd_song_title_c(g_song, 41, GLOW);
+    let sy: i64 = 62;
+    color(STEEL);
+    rect(28, 50, 104, 21);
+    if (g_song == 0) {
+        kd_key_at(52, sy, 1);
+        kd_key_at(90, sy, 2);
+        ui_text_c("FIRST SONG:", 72, FROST);
+        ui_text_c("INK AND A LITTLE GLASS", 80, MIST);
+    } else if (g_song == 1) {
+        color(VOID);
+        rect(75, sy - 12, 10, 12);
+        color(AMBER);
+        rect(75, sy - 12, 1, 12);
+        rect(84, sy - 12, 1, 12);
+        color(GLOW);
+        rect(79, sy - 12, 2, 12);
+        kd_key_at(71, sy, 1);
+        ui_text_c("NEW: LONG KEYS -", 72, GLOW);
+        ui_text_c("HOLD THEM TO THE END", 80, FROST);
+    } else if (g_song == 2) {
+        kd_key_at(52, sy, 1);
+        kd_key_at(90, sy, 1);
+        color(GLOW);
+        rect(70, sy - 1, 20, 1);
+        ui_text_c("NEW: TWO KEYS AT ONCE", 72, GLOW);
+        ui_text_c("PRESS BOTH TOGETHER", 80, FROST);
+    } else {
+        kd_key_at(40, sy, 1);
+        kd_key_at(71, sy, 2);
+        kd_key_at(102, sy, 1);
+        ui_text_c("LAST SONG: FAST,", 72, GLOW);
+        ui_text_c("FULL OF GLASS", 80, FROST);
     }
+    if (g_k_ph == KP_LOAD) {
+        ui_text_c("TUNING...", 91, STEEL);
+    } else if ((g_t / 16) % 2 == 0) {
+        ui_text_c("GET READY", 91, GLOW);
+    }
+    ui_text_c("START PAUSES", 99, FOG);
 }
 
 fn kd_pause_card() {
