@@ -323,6 +323,7 @@ global g_acted_prev: bool = false;
 global g_sel_t: i64 = 0;                 // ticks SELECT has been held
 global g_digs: i64 = -1;                 // digs left in the chamber, -1 = no limit
 global g_dig_used: i64 = 0;
+global g_digs0: i64 = 0;                 // the chamber's own number of cuts at the start (0 = this chamber has none to count)
 global g_paused: bool = false;
 global g_pause_sel: i64 = 0;
 global g_title_sel: i64 = 0;

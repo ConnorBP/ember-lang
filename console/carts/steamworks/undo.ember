@@ -21,18 +21,43 @@ fn undo_clear() {
     u_head = 0;
 }
 
-// would a dig at (cx, cy) take anything? (cheap: nine cells)
-fn tool_would_dig(cx: i64, cy: i64) -> bool {
-    if (g_digs == 0) { return false; }
+// how many dirt or clay cells the 3x3 cut centred on (cx, cy) takes
+fn cut_count(cx: i64, cy: i64) -> i64 {
     let g: u8[] = g_grid[..];
+    let mut n: i64 = 0;
     for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
             let m: i64 = g[y * GW + x] as i64;
-            if (m == M_DIRT || m == M_CLAY) { return true; }
+            if (m == M_DIRT || m == M_CLAY) { n += 1; }
         }
     }
-    return false;
+    return n;
+}
+
+// honest cut (only in a chamber with a limited number of cuts left): when the frame at (cx, cy) touches something, the cut goes to the
+// position within one cell of it that takes the most; the nearest wins a tie, then the first in scan order (up before down, left before right).
+// Returns the cell index of the chosen centre, -1 when the frame touches nothing. Same as aimCut() in the reference.
+fn cut_aim(cx: i64, cy: i64) -> i64 {
+    if (cut_count(cx, cy) == 0) { return -1; }
+    let mut best: i64 = -1;
+    let mut bn: i64 = 0;
+    let mut bd: i64 = 99;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let n: i64 = cut_count(cx + dx, cy + dy);
+            let d: i64 = dx * dx + dy * dy;
+            if (n > bn || (n == bn && d < bd)) { best = (cy + dy) * GW + cx + dx; bn = n; bd = d; }
+        }
+    }
+    return best;
+}
+
+// would a dig at (cx, cy) take anything? (cheap: nine cells)
+fn tool_would_dig(cx: i64, cy: i64) -> bool {
+    if (g_digs == 0) { return false; }
+    if (g_digs > 0) { return cut_aim(cx, cy) >= 0; }
+    return cut_count(cx, cy) > 0;
 }
 
 // would a clay lump at (cx, cy) take anything?

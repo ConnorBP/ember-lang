@@ -101,7 +101,9 @@ fn toggle_gate_group(mat: i64) {
 }
 
 // 3x3, takes dirt and clay; the chamber may allow only a number of digs (-1 = no limit)
-fn tool_dig(cx: i64, cy: i64) -> i64 {
+fn tool_dig(cx0: i64, cy0: i64) -> i64 {
+    let mut cx: i64 = cx0;
+    let mut cy: i64 = cy0;
     let W_g: u8[] = g_grid[..];
     let W_a: i64[] = g_a[..];
     let W_s: i64[] = g_s[..];
@@ -115,6 +117,13 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
     let g: u8[] = g_grid[..];
     let st: u8[] = g_strain[..];
     let mut n: i64 = 0;
+    if (g_digs > 0) {
+        // honest cut: the position within one cell that takes the most
+        let a: i64 = cut_aim(cx, cy);
+        if (a < 0) { return 0; }
+        cx = a % GW;
+        cy = a / GW;
+    }
     for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }

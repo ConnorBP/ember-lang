@@ -338,6 +338,7 @@ global g_acted_prev: bool = false;
 global g_sel_t: i64 = 0;                 // ticks SELECT has been held
 global g_digs: i64 = -1;                 // digs left in the chamber, -1 = no limit
 global g_dig_used: i64 = 0;
+global g_digs0: i64 = 0;                 // the chamber's own number of cuts at the start (0 = this chamber has none to count)
 global g_paused: bool = false;
 global g_pause_sel: i64 = 0;
 global g_title_sel: i64 = 0;
@@ -2147,7 +2148,9 @@ fn toggle_gate_group(mat: i64) {
 }
 
 // 3x3, takes dirt and clay; the chamber may allow only a number of digs (-1 = no limit)
-fn tool_dig(cx: i64, cy: i64) -> i64 {
+fn tool_dig(cx0: i64, cy0: i64) -> i64 {
+    let mut cx: i64 = cx0;
+    let mut cy: i64 = cy0;
     let W_g: u8[] = g_grid[..];
     let W_a: i64[] = g_a[..];
     let W_s: i64[] = g_s[..];
@@ -2161,6 +2164,13 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
     let g: u8[] = g_grid[..];
     let st: u8[] = g_strain[..];
     let mut n: i64 = 0;
+    if (g_digs > 0) {
+        // honest cut: the position within one cell that takes the most
+        let a: i64 = cut_aim(cx, cy);
+        if (a < 0) { return 0; }
+        cx = a % GW;
+        cy = a / GW;
+    }
     for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
@@ -2630,18 +2640,43 @@ fn undo_clear() {
     u_head = 0;
 }
 
-// would a dig at (cx, cy) take anything? (cheap: nine cells)
-fn tool_would_dig(cx: i64, cy: i64) -> bool {
-    if (g_digs == 0) { return false; }
+// how many dirt or clay cells the 3x3 cut centred on (cx, cy) takes
+fn cut_count(cx: i64, cy: i64) -> i64 {
     let g: u8[] = g_grid[..];
+    let mut n: i64 = 0;
     for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
             let m: i64 = g[y * GW + x] as i64;
-            if (m == M_DIRT || m == M_CLAY) { return true; }
+            if (m == M_DIRT || m == M_CLAY) { n += 1; }
         }
     }
-    return false;
+    return n;
+}
+
+// honest cut (only in a chamber with a limited number of cuts left): when the frame at (cx, cy) touches something, the cut goes to the
+// position within one cell of it that takes the most; the nearest wins a tie, then the first in scan order (up before down, left before right).
+// Returns the cell index of the chosen centre, -1 when the frame touches nothing. Same as aimCut() in the reference.
+fn cut_aim(cx: i64, cy: i64) -> i64 {
+    if (cut_count(cx, cy) == 0) { return -1; }
+    let mut best: i64 = -1;
+    let mut bn: i64 = 0;
+    let mut bd: i64 = 99;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let n: i64 = cut_count(cx + dx, cy + dy);
+            let d: i64 = dx * dx + dy * dy;
+            if (n > bn || (n == bn && d < bd)) { best = (cy + dy) * GW + cx + dx; bn = n; bd = d; }
+        }
+    }
+    return best;
+}
+
+// would a dig at (cx, cy) take anything? (cheap: nine cells)
+fn tool_would_dig(cx: i64, cy: i64) -> bool {
+    if (g_digs == 0) { return false; }
+    if (g_digs > 0) { return cut_aim(cx, cy) >= 0; }
+    return cut_count(cx, cy) > 0;
 }
 
 // would a clay lump at (cx, cy) take anything?
@@ -2821,6 +2856,7 @@ fn lv_reset_base(clay_budget: i64) {
     g_clay_max = clay_budget + 16;
     g_clay_used = 0;
     g_digs = -1;
+    g_digs0 = 0;
     g_dig_used = 0;
     g_lv_t = 0;
     g_win_delay = 0;
@@ -2845,6 +2881,7 @@ fn lv_limits(clay: i64, digs: i64) {
     g_clay = clay;
     g_clay_max = clay + 16;
     g_digs = digs;
+    g_digs0 = digs > 0 ? digs : 0;
 }
 
 fn lv_fill(x0: i64, y0: i64, w: i64, h: i64, mat: i64) {

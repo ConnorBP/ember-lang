@@ -107,6 +107,15 @@ function cartSource(items) {
   items.forEach((it, k) => {
     if (it.kind === 'level') { cases.push({ item: it, k, name: 'L' + it.n + ' ' + it.id + ' solution', seq: it.solution }); for (const t in it.tries || {}) cases.push({ item: it, k, name: 'L' + it.n + ' ' + it.id + ' try ' + t, seq: it.tries[t] }); }
     else cases.push({ item: it, k, name: it.name, seq: it.seq || [] });
+    // honest cut: the same solution with every dig aimed one or two cells off (the cart and the reference must aim the same way)
+    if (it.kind === 'level' && it.digs > 0) {
+      for (const a of Object.keys(it.act || {}).filter((q) => it.act[q][0] === 'dig' && it.solution.includes(q))) {
+        for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1], [-2, 0], [2, 0], [0, -2], [0, 2], [2, 2], [-2, -2]]) {
+          const nm = a + '@' + dx + ',' + dy; const it2 = Object.assign({}, it, { act: Object.assign({}, it.act, { [nm]: ['dig', it.act[a][1] + dx, it.act[a][2] + dy] }) });
+          cases.push({ item: it2, k, name: 'L' + it.n + ' ' + it.id + ' aim ' + nm, seq: it.solution.map((q) => (q === a ? nm : q)) });
+        }
+      }
+    }
   });
   const src = cartSource(items);
   const b = enc.encode(src);
