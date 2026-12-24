@@ -83,7 +83,7 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
     const names = out.files;
     for (const want of ['ports/Ember Pocket.sh', 'ports_scripts/Ember Pocket.sh', 'ports/emberpocket/ember_pocket_native', 'ports/emberpocket/README.txt', 'ports/emberpocket/scripts/moon_walk.ember', 'ports/emberpocket/scripts/moon_walk.bmp', 'ports/emberpocket/es_restore.sh'])
       assert(names.indexOf(want) >= 0, 'missing ' + want + ' in ' + names.join(', '));
-    for (const n of names) assert(!/gamelist\.xml|\.sav$|\.epsav$|\/saves\/|ember\.conf/.test(n), 'forbidden entry ' + n);
+    for (const n of names) assert(!/gamelist\.xml|\.sav$|\.epsav$|\/saves\/.|ember\.conf/.test(n), 'forbidden entry ' + n);
     // the file modes: the scripts and the program are executable
     const py = run('python3', ['-I', '-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(" ".join("%s:%o" % (i.filename, i.external_attr >> 16) for i in z.infolist() if i.filename.endswith(".sh") or i.filename.endswith("native")))', z]).stdout;
     assert(/ports\/Ember Pocket\.sh:100755/.test(py) && /ember_pocket_native:100755/.test(py), 'modes ' + py);

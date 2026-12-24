@@ -43,7 +43,7 @@
     return Promise.all(prepared).then(function (list) {
       var parts = [], central = [], offset = 0;
       list.forEach(function (p) {
-        var name = utf8(p.e.name), mode = p.e.mode || 0o100644;
+        var name = utf8(p.e.name), isDir = /\/$/.test(p.e.name), mode = p.e.mode || (isDir ? 0o40755 : 0o100644);
         if (name.length > 65535 || p.e.data.length > 0xfffffffe) throw new Error('too big for a zip');
         var lh = new Uint8Array(30 + name.length);
         u32(lh, 0, 0x04034b50); u16(lh, 4, 20); u16(lh, 6, 0x0800); u16(lh, 8, p.method); u16(lh, 10, 0); u16(lh, 12, 0x21);
@@ -52,7 +52,7 @@
         var ch = new Uint8Array(46 + name.length);
         u32(ch, 0, 0x02014b50); u16(ch, 4, (3 << 8) | 20); u16(ch, 6, 20); u16(ch, 8, 0x0800); u16(ch, 10, p.method); u16(ch, 12, 0); u16(ch, 14, 0x21);
         u32(ch, 16, p.crc); u32(ch, 20, p.packed.length); u32(ch, 24, p.e.data.length); u16(ch, 28, name.length);
-        u32(ch, 38, (mode << 16) >>> 0); u32(ch, 42, offset);
+        u32(ch, 38, ((mode << 16) | (isDir ? 0x10 : 0)) >>> 0); u32(ch, 42, offset);
         ch.set(name, 46);
         parts.push(lh, p.packed); central.push(ch);
         offset += lh.length + p.packed.length;
@@ -214,6 +214,7 @@
       if (!spec.kit || !spec.runtime) return Promise.reject(new Error('the program or the launcher files are missing'));
       spec.kit.files.forEach(function (f) { entries.push(f); });
       entries.push({ name: DIR + 'ember_pocket_native', data: spec.runtime, mode: 0o100755 });
+      entries.push({ name: DIR + 'saves/', data: new Uint8Array(0) });          // the folder only: unpacking over a card never touches what is in it
     }
     return zip(entries, spec.deflate).then(function (bytes) { return { bytes: bytes, names: names, files: entries.map(function (e) { return e.name; }) }; });
   }
