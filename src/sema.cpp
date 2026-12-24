@@ -1071,7 +1071,7 @@ struct Checker {
     // extension's existing natives, so a program without a spec pays nothing and every back end
     // sees ordinary native calls.
     const Type* check_fstring_spec(CallExpr& c, Expr& e, const Type* it) {
-        auto fail = [&](const std::string& m) { sema_err(m, c.loc.line, c.loc.col); e.ty = intern(type_void()); return e.ty; };
+        auto fail = [&](const std::string& m) { sema_err(m, c.loc.line, c.loc.col); e.ty = err_type(); return e.ty; };
         auto* spec_lit = dynamic_cast<StringLit*>(c.args[1].get());
         const std::string spec = spec_lit ? spec_lit->s : std::string();
         char align = 0, type = 0; bool zero = false; int64_t width = 0, prec = -1;
@@ -6283,6 +6283,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!same && !int_to_int && !enum_to_int && !float_to_float && !int_float) {
             sema_err("invalid cast from '" + (from ? from->to_string() : std::string("?")) +
                 "' to '" + to->to_string() + "'", c->loc.line, c->loc.col);
+            e.ty = err_type(); return e.ty;   // the failed cast stays quiet at its use
         } else if (same && is_by_value_aggregate(from) &&
                    (aggregate_cast_init != &e || !dynamic_cast<const Ident*>(c->operand.get()))) {
             sema_err("same-type aggregate casts are only supported as direct local initializers from a local variable",
@@ -7069,11 +7070,11 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         if (ls->range_bound && init_ty && !(is_num_int(init_ty) && !init_ty->is_bool()))
             sema_err("the end of a for range must be an integer (got " + init_ty->to_string() +
                      "); use `for (let mut x = ...; x < end; x += 1)` for other types",
-                     ls->init->loc.line, ls->init->loc.col);
+                     ls->init->loc.line, ls->init->loc.col), init_ty = err_type();   // no second message from the generated `i < end`
         if (ls->range_var && init_ty && !(is_num_int(init_ty) && !init_ty->is_bool()))
             sema_err("the start of a for range must be an integer (got " + init_ty->to_string() +
                      "); use `for (let mut x = ...; x < end; x += 1)` for other types",
-                     ls->init->loc.line, ls->init->loc.col);
+                     ls->init->loc.line, ls->init->loc.col), init_ty = err_type();
         if (ls->is_auto) tc_swap(ls->init);   // GA-LANG-14: a handled len / cap builtin call
         aggregate_cast_init = saved_aggregate_cast_init;
         if (tc_tmp && ls->is_auto && contains_void(init_ty)) {
