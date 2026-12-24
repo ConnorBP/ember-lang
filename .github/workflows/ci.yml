@@ -77,9 +77,10 @@ defaults:
   run:
     shell: bash
 
+# A new push to a pull request cancels the run it replaces; a push to master never cancels the run of the one before (each merge keeps its own result and cache).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ---- Core: build + test on the supported Windows/MinGW path ----
