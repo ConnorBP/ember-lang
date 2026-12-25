@@ -638,7 +638,8 @@
       if (!M || typeof M._ec_shade_host !== 'function') return;
       const ok = mode === 'gl' && pipe && pipe.gl2 && !pipe.gl.isContextLost() && window.EPS && typeof M._ec_shade_count === 'function';
       if (ok && !eps && !epsTried) { epsTried = true; try { eps = EPS.create(pipe.gl); } catch (e) { eps = null; } epsState = EPS.newState(); }
-      if (ok && eps && !shadeErr && typeof M._ec_shader_count === 'function' && M._ec_shader_count() > 0) setHost(M, true);
+      // (not for a cart the run time limit has turned off: its ticks must end on the processor's side, which then makes the fills and keeps the picture before)
+      if (ok && eps && !shadeErr && !(pacedKey && eps.paceOff()) && typeof M._ec_shader_count === 'function' && M._ec_shader_count() > 0) setHost(M, true);
     }
     function shadeTick(M, disp) {
       if (typeof M._ec_shade_each_tick !== 'function' || !M._ec_shade_each_tick() || !eps || !hostOn) return false;
