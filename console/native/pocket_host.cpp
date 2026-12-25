@@ -15,6 +15,7 @@
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_status.hpp"
+#include "safety.hpp"    // stack_headroom_bytes: the size of the loader thread's stack
 #include "codegen.hpp"   // resolve_codegen_spec: --jit-level, EMBER_JIT_LEVEL
 #include "save_format.hpp"
 #include "blob_store.hpp"
@@ -33,6 +34,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#if defined(__unix__) || defined(__APPLE__)
+#include <pthread.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -1272,26 +1276,60 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     bool watchdog_armed = false;
     // A windowed start loads the first cart on a thread of its own while the window, the GL context and the display's programs come up: the two
     // do not touch each other (the frontend waits for the load before its first use of the console core). EMBER_LOAD_OVERLAP=0 loads first.
+    // The thread's stack gives the load the room the main thread has here (plus a little for the thread's own data): the core decides at
+    // load time, from the stack of the thread that loads, whether the cart's machine code fits, and the cart's start-up code runs there.
+    // A thread of the default size (2 MiB with glibc when the stack limit is "unlimited", 512 KiB on macOS) put a large game on the
+    // interpreter for the whole run. Where the main thread's room is unknown the thread gets 8 MiB. A thread that cannot be made loads
+    // on this one, as with EMBER_LOAD_OVERLAP=0.
     struct Preload {
-        std::thread th;
+        std::function<void()> body;
+        bool started = false;
         bool ok = false;
         bool joined = false;
-        bool wait() { if (!joined) { joined = true; if (th.joinable()) th.join(); } return ok; }
+#if defined(__unix__) || defined(__APPLE__)
+        pthread_t th{};
+        static void* run(void* self) { static_cast<Preload*>(self)->body(); return nullptr; }
+        bool start(size_t stack_bytes) {
+            pthread_attr_t at;
+            if (pthread_attr_init(&at) != 0) return false;
+            started = pthread_attr_setstacksize(&at, stack_bytes) == 0 && pthread_create(&th, &at, &Preload::run, this) == 0;
+            pthread_attr_destroy(&at);
+            return started;
+        }
+        void join() { pthread_join(th, nullptr); }
+#else
+        std::thread th;
+        bool start(size_t) { th = std::thread([this]() { body(); }); started = true; return true; }
+        void join() { th.join(); }
+#endif
+        bool wait() { if (!joined) { joined = true; if (started) join(); } return ok; }
         ~Preload() { wait(); }
     } pre;
     const char* ov = std::getenv("EMBER_LOAD_OVERLAP");
-    if (!opt.headless && defaults.run_windowed && !(ov && std::strcmp(ov, "0") == 0)) {
-        pre.th = std::thread([&]() {
+    bool overlap = !opt.headless && defaults.run_windowed && !(ov && std::strcmp(ov, "0") == 0);
+    if (overlap) {
+        pre.body = [&]() {
             install_thread_altstack();
             pre.ok = load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market);
             lt_event("cart_loaded");
-        });
-        opt.wait_load = [&pre]() { return pre.wait(); };
-    } else if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
+        };
+        constexpr size_t kKiB = size_t(1) << 10, kMiB = size_t(1) << 20;
+        size_t room = ember::safety::stack_headroom_bytes();
+        if (room == SIZE_MAX) room = 8 * kMiB;   // unknown
+        if (room > 64 * kMiB) room = 64 * kMiB;
+        if (room < kMiB) room = kMiB;
+        // The thread's own data (its alternate signal stack among it) lies at the top of its stack: 192 KiB more, so the load sees at
+        // least the main thread's room. In the narrow band where it sees a little more and says "fits", each call from the main thread
+        // checks again and runs on the interpreter (console_runtime.cpp, run_slot).
+        room = (room + 192 * kKiB + 64 * kKiB - 1) / (64 * kKiB) * (64 * kKiB);
+        if (pre.start(room)) opt.wait_load = [&pre]() { return pre.wait(); };
+        else overlap = false;
+    }
+    if (!overlap && !load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
         return 2;
     }
 
-    if (!pre.th.joinable()) lt_event("cart_loaded");
+    if (!overlap) lt_event("cart_loaded");
     if (!opt.headless) {
         if (defaults.run_windowed) {
             const int rc = defaults.run_windowed(opt, initial, market, watchdog_armed);

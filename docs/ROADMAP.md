@@ -3847,3 +3847,14 @@ Plan_ARM_SPEED 4.3 lists what must hold before level 2 becomes the default. The 
    `nice -n 19 tests/hostile/run_night.sh BUILD/hostile_run ARMBUILD/hostile_run`
 
    (`-s SECONDS` default 28800, `-b COUNT`, `-S SEED`; the work folder is printed first.) `tests/hostile/test_night.sh` checks the script in a minute and is in the `hostile-programs` CI job.
+
+## Review of the fast start (2026-12-25, branch `review/fast-start`)
+
+A second pair of eyes on "What the player waits for". What was run: the windowed program under ThreadSanitizer and AddressSanitizer through SDL's offscreen driver and a software GL device, every bundled game once and one game 300 times with random waits put on either side of the loader thread; broken first carts, an empty folder, a cart file, the launcher, a window that cannot be made, SIGTERM and SIGINT during the load; a crash (bad address, stack overflow, abort) on the loader thread at level 2 and level 0; the saved GPU programs damaged, cut, foreign, on a full card, behind a link, read-only, four starts at once, and window dumps with and without them; the launcher script's 58 checks and 27 more; the build that compares `ast_as` with `dynamic_cast` over the whole test suite and all carts.
+
+**Found and repaired.**
+1. The loader thread's stack. The core decides at load time, from the stack of the thread that loads, whether a cart's machine code fits. A thread of the default size has 2 MiB with glibc when the stack limit is "unlimited": Cairnlight needs 3 MiB and ran on the interpreter for the whole session (`backend: interpreter (stack: need 2980 KiB, headroom 1958 KiB)`, PC and ANS13). The ANS13's menu gives games 8 MiB, so it did not bite there. The thread now gets the main thread's room.
+2. The locale. SDL's X11 start calls `setlocale(LC_ALL, "")` and sets it back; a first cart with shaders that writes its GLSL in that moment under a locale with a decimal comma gets `0,5`. The writer no longer follows the locale.
+3. `ast_as` rested on "nothing derives from these classes". They are `final` now and the build checks it.
+
+**Open.** The alternate signal stack of the ended loader thread (AddressSanitizer builds); `getenv` against `setenv`; the wording "tap to first picture" (it is the process start; from the tap, with the script and its `sleep 1`, about 1.8 to 2.0 times as fast on the ANS13); status 1 instead of 2 when both the cart and the window fail; Windows, Mac, ArkOS and the handheld's GPU driver were not run.

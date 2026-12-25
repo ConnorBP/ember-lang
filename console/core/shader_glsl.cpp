@@ -498,6 +498,19 @@ const char kVoxHomeBoundedGlsl[] = "int e_vhome(int i) { return 0; }\n";
 std::string fmt_float(double v) {
     std::string s(64, '\0');
     s.resize(size_t(std::snprintf(&s[0], s.size(), "%.9g", double(float(v)))));   // at most 16 characters
+    // GLSL wants a point whatever the C locale is: a windowed host loads the first cart while its window library may switch the locale
+    // for a moment (SDL's X11 start does), and "0,5" would be two arguments. Everything that is not a digit, a sign or the exponent's e
+    // is the locale's decimal mark (one or more bytes); "inf" and "nan" stay as they are.
+    if (s.find("inf") == std::string::npos && s.find("nan") == std::string::npos) {
+        std::string t;
+        bool mark = false;
+        for (char c : s) {
+            const bool plain = (c >= '0' && c <= '9') || c == '+' || c == '-' || c == 'e';
+            if (plain) { t += c; mark = false; }
+            else if (!mark) { t += '.'; mark = true; }
+        }
+        s.swap(t);
+    }
     if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find("inf") == std::string::npos &&
         s.find("nan") == std::string::npos)
         s += ".0";

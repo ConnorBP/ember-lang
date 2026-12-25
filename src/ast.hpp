@@ -161,7 +161,7 @@ inline void teardown(Expr& self) noexcept {
     T& operator=(const T&) = delete; \
     ~T() override { ast_detail::teardown(*this); }
 
-struct IntLit   : Expr { int64_t v;
+struct IntLit final   : Expr { int64_t v;
     // true when sema produced this literal (a substituted const, a folded constexpr
     // call or enum variant) rather than the parser reading a source token. The
     // --debug Neg exemption (`-128` as an i8 literal) applies to source tokens only.
@@ -171,10 +171,10 @@ struct IntLit   : Expr { int64_t v;
     // decimal source literal above INT64_MAX: legal only where it becomes u64
     // (or as the operand of a minus that yields INT64_MIN); sema checks it.
     bool wide = false; };
-struct FloatLit : Expr { double v; bool is_f32 = false; };
-struct BoolLit  : Expr { bool v; };
-struct NullLit  : Expr {};  // typed null GC reference (`null`, adopts `*T`)
-struct StringLit: Expr { std::string s;            // slice<u8> to host rodata
+struct FloatLit final : Expr { double v; bool is_f32 = false; };
+struct BoolLit final  : Expr { bool v; };
+struct NullLit final  : Expr {};  // typed null GC reference (`null`, adopts `*T`)
+struct StringLit final: Expr { std::string s;            // slice<u8> to host rodata
     // baked by sema: stable storage address + length (Program::rodata_store
     // owns the bytes so the pointer stays valid as long as the JIT'd code is
     // callable, same lifetime contract as globals/dispatch table).
@@ -198,8 +198,8 @@ struct StringLit: Expr { std::string s;            // slice<u8> to host rodata
     void* to_string_native_fn = nullptr;
     std::string to_string_native_name;
 };
-struct Ident    : Expr { std::string name; };
-struct BinExpr  : Expr { enum class Op {
+struct Ident final    : Expr { std::string name; };
+struct BinExpr final  : Expr { enum class Op {
         Add,Sub,Mul,Div,Mod, And,Or,Xor,Shl,Shr,
         Eq,Neq,Lt,Le,Gt,Ge, LAnd,LOr } op;
     ExprPtr lhs, rhs;
@@ -217,10 +217,10 @@ struct BinExpr  : Expr { enum class Op {
     EMBER_AST_ITERATIVE_TEARDOWN(BinExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, lhs); ast_detail::take(o, rhs); }
 };
-struct UnaryExpr: Expr { enum class Op { Neg,Not,BitNot } op; ExprPtr operand;
+struct UnaryExpr final: Expr { enum class Op { Neg,Not,BitNot } op; ExprPtr operand;
     EMBER_AST_ITERATIVE_TEARDOWN(UnaryExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
-struct CastExpr : Expr { ExprPtr operand; std::shared_ptr<Type> to;
+struct CastExpr final : Expr { ExprPtr operand; std::shared_ptr<Type> to;
     EMBER_AST_ITERATIVE_TEARDOWN(CastExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
 // v1.0 Tier 2 first-class function refs (docs/planning/plan_FUNCTION_REFS.md §3.1): `&fn_name`
@@ -239,7 +239,7 @@ struct CastExpr : Expr { ExprPtr operand; std::shared_ptr<Type> to;
 // set -> look up the per-module handle-records table for the target module's
 // dispatch table + allowlist + slot_count, validate, and dispatch via that
 // table (a handle from module A is meaningless against module B's table).
-struct FnHandleExpr : Expr {
+struct FnHandleExpr final : Expr {
     ExprPtr operand;          // &fn: an Ident naming a script fn. &mod::fn: null.
     int slot = -1;            // intra-module slot (set by sema for &fn)
     // &mod::fn cross-module form (set by the parser, resolved by sema):
@@ -260,7 +260,7 @@ struct FnHandleExpr : Expr {
     EMBER_AST_ITERATIVE_TEARDOWN(FnHandleExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); }
 };
-struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
+struct CallExpr final : Expr { std::string name; std::vector<ExprPtr> args;
                          // sema-resolved target (native fn ptr or script slot)
                          bool is_native = false; void* native_fn = nullptr;
                          // Exact native-table key selected by sema. This is the
@@ -329,7 +329,7 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
         ast_detail::take(o, receiver); ast_detail::take(o, indirect_target); ast_detail::take(o, lambda_target);
         ast_detail::take(o, tc_lowered);
     } };
-struct IndexExpr: Expr { ExprPtr base, index;
+struct IndexExpr final: Expr { ExprPtr base, index;
                          // `grid[x, y, z]` (console @grid): the indexes after the first. The console's pre-pass turns the whole expression into
                          // a plain call before sema; elsewhere sema refuses it.
                          std::vector<ExprPtr> more;
@@ -349,7 +349,7 @@ struct IndexExpr: Expr { ExprPtr base, index;
                          bool tc_list = false;   // GA-LANG-14 phase 2: the base was rewritten from a growable list (`xs[i]` -> `xs.s[0].v[i]`)
     EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); } };
-struct FieldExpr: Expr { ExprPtr base; std::string field;
+struct FieldExpr final: Expr { ExprPtr base; std::string field;
     // `len(x)` / `x.len()` / `x.len` on a slice, fixed array or string literal
     // (GA-LANG-04). Sema's len rewrite turns the calls into a FieldExpr with
     // from_len_call set; check_expr sets is_len when the base is a slice (the
@@ -361,7 +361,7 @@ struct FieldExpr: Expr { ExprPtr base; std::string field;
     int64_t len_const = -1;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
-struct ViewExpr : Expr { ExprPtr base;              // arr[..]
+struct ViewExpr final : Expr { ExprPtr base;              // arr[..]
     // GA-LANG-04 sub-slice: base[lo..hi], base[lo..], base[..hi]. Plain base[..]
     // has lo == hi == null. bounds_proven: base is a fixed array and every
     // written bound folded in range (lo_const/hi_const hold the folded values,
@@ -374,18 +374,18 @@ struct ViewExpr : Expr { ExprPtr base;              // arr[..]
     EMBER_AST_ITERATIVE_TEARDOWN(ViewExpr)
     void release_children(std::vector<ExprPtr>& o) override {
         ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };
-struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
+struct AssignExpr final: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
     // compiler-generated initializer store (typed-containers desugar); a deep-const rule exempts it.
     bool tc_init_store = false;
     EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
-struct TernaryExpr: Expr { ExprPtr cond, then_e, else_e;
+struct TernaryExpr final: Expr { ExprPtr cond, then_e, else_e;
     EMBER_AST_ITERATIVE_TEARDOWN(TernaryExpr)
     void release_children(std::vector<ExprPtr>& o) override {
         ast_detail::take(o, cond); ast_detail::take(o, then_e); ast_detail::take(o, else_e); } };
-struct SizeofExpr: Expr { std::shared_ptr<Type> ty; uint64_t resolved = 0; };
-struct OffsetofExpr: Expr { std::shared_ptr<Type> ty; std::string field; uint64_t resolved = 0; };
-struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::string,ExprPtr>> fields;
+struct SizeofExpr final: Expr { std::shared_ptr<Type> ty; uint64_t resolved = 0; };
+struct OffsetofExpr final: Expr { std::shared_ptr<Type> ty; std::string field; uint64_t resolved = 0; };
+struct StructLit final : Expr { std::string type_name; std::vector<std::pair<std::string,ExprPtr>> fields;
     EMBER_AST_ITERATIVE_TEARDOWN(StructLit)
     void release_children(std::vector<ExprPtr>& o) override { for (auto& f : fields) ast_detail::take(o, f.second); } };
 // Array literal `[ expr, expr, ... ]` as a first-class expression (chunk c2).
@@ -397,7 +397,7 @@ struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::stri
 // a declared target type at the let-init / arg site (v1 does not infer array
 // types from elements), so an ArrayLit never reaches codegen without `->ty`
 // already baked to the full array/slice Type.
-struct ArrayLit : Expr { std::vector<ExprPtr> elements;
+struct ArrayLit final : Expr { std::vector<ExprPtr> elements;
     // 0 = ordinary list; >0 = repeat literal `[elements[0]; repeat]` (elements.size() == 1).
     uint32_t repeat = 0;
     EMBER_AST_ITERATIVE_TEARDOWN(ArrayLit)
@@ -407,10 +407,10 @@ struct ArrayLit : Expr { std::vector<ExprPtr> elements;
 // value (see docs/planning/plan_ENUMS.md Section 5 - the switch case-value literal-check
 // at sema.cpp's SwitchStmt requires an IntLit by the time check_expr
 // returns, so the rewrite happens in sema, not as a codegen pre-pass).
-struct EnumAccessExpr : Expr { std::string enum_name; std::string variant; };
+struct EnumAccessExpr final : Expr { std::string enum_name; std::string variant; };
 // Tier 3 script-visible GC heap allocation: `new T { f: e, ... }` or `new T(a0, ...)`.
 // Returns `*T` (is_gc_ref=true, elem=T). Managed by GcHeap with precise RefMap.
-struct NewExpr : Expr {
+struct NewExpr final : Expr {
     std::shared_ptr<Type> alloc_ty;
     bool is_braced = false;
     std::vector<std::pair<std::string, ExprPtr>> fields;
@@ -422,7 +422,7 @@ struct NewExpr : Expr {
     }
 };
 // Dereference of a GC heap reference (`*expr`), usable as both rvalue and lvalue.
-struct DerefExpr : Expr {
+struct DerefExpr final : Expr {
     ExprPtr operand;
     EMBER_AST_ITERATIVE_TEARDOWN(DerefExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); }
@@ -435,8 +435,8 @@ using StmtPtr = std::unique_ptr<Stmt>;
 
 struct Block { std::vector<StmtPtr> stmts; };
 
-struct ExprStmt : Stmt { ExprPtr expr; };
-struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false;
+struct ExprStmt final : Stmt { ExprPtr expr; };
+struct LetStmt final  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool is_byref_cell = false;
     bool tc_list_local = false;   // GA-LANG-14 phase 2: generated from `let xs: T[..]`: a reference to the hidden global place of the list
     // declared with the `const` keyword (is_const is also true for a non-mut `let`). Only a
     // `const` binding is deeply immutable (GA-SAFE-01a); a non-mut `let` aggregate stays writable.
@@ -446,8 +446,8 @@ struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr ini
     //  range_bound this is the hoisted upper bound (an integer is required);
     //  adopt_from  an untyped integer literal initializer takes the type of this variable.
     uint8_t range_var = 0; bool range_bound = false; std::string adopt_from; };
-struct DeleteStmt : Stmt { ExprPtr expr; };
-struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
+struct DeleteStmt final : Stmt { ExprPtr expr; };
+struct IfStmt final   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
     bool assert_if = false;   // GA-LANG-08: made by sema from `assert(cond[, text])` (cond errors say so)
     // An `else if` chain is stored as nested IfStmts (each else_b holds the
     // next arm), and the parser builds it iteratively, so the chain length is
@@ -470,9 +470,9 @@ struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block 
         // whose else_b is not an else-if), so destroying them is O(1) deep.
     }
 };
-struct WhileStmt: Stmt { ExprPtr cond; Block body; };
-struct ForStmt  : Stmt { std::unique_ptr<LetStmt> init; ExprPtr cond; ExprPtr step; Block body; };
-struct DoWhileStmt:Stmt { Block body; ExprPtr cond; };
+struct WhileStmt final: Stmt { ExprPtr cond; Block body; };
+struct ForStmt final  : Stmt { std::unique_ptr<LetStmt> init; ExprPtr cond; ExprPtr step; Block body; };
+struct DoWhileStmt final:Stmt { Block body; ExprPtr cond; };
 // Tier 1: for-each over a slice T[]. `iter` must be a slice; `var` gets the
 // element type. Desugared by codegen to a while loop with indexing.
 //
@@ -510,15 +510,15 @@ struct HostIterable {
 bool register_host_iterable(const HostIterable& d);
 // Lookup by constructor native name; nullptr if none.
 const HostIterable* find_host_iterable_by_ctor(const std::string& ctor_native);
-struct ForEachStmt: Stmt { std::string var; ExprPtr iter; Block body; const Type* array_elem_ty = nullptr;
+struct ForEachStmt final: Stmt { std::string var; ExprPtr iter; Block body; const Type* array_elem_ty = nullptr;
     IterableKind kind = IterableKind::Slice;
     // len_native/get_native: set for Map/Host kinds (empty otherwise)
     std::string len_native, get_native; };
-struct ReturnStmt:Stmt { ExprPtr value; };          // nullptr = void return
-struct BreakStmt: Stmt {};
-struct ContinueStmt:Stmt {};
-struct DeferStmt : Stmt { ExprPtr expr; };
-struct BlockStmt: Stmt { Block block; };
+struct ReturnStmt final:Stmt { ExprPtr value; };          // nullptr = void return
+struct BreakStmt final: Stmt {};
+struct ContinueStmt final:Stmt {};
+struct DeferStmt final : Stmt { ExprPtr expr; };
+struct BlockStmt final: Stmt { Block block; };
 // one `case EXPR: stmts...` or `default: stmts...` clause. `value` is null
 // iff is_default. Sema requires each nonempty body to end in `break` or
 // `return`, so implicit fallthrough never reaches codegen.
@@ -527,7 +527,7 @@ struct BlockStmt: Stmt { Block block; };
 // value..=value_hi); `alts` holds the further items in source order.
 struct PatAlt { ExprPtr lo; ExprPtr hi; };   // hi null = a single value
 struct SwitchCase { ExprPtr value; bool is_default = false; Block body; ExprPtr value_hi; std::vector<PatAlt> alts; };
-struct SwitchStmt: Stmt { ExprPtr subject; std::vector<SwitchCase> cases; };
+struct SwitchStmt final: Stmt { ExprPtr subject; std::vector<SwitchCase> cases; };
 
 // Tier 1: match — pattern matching. Like switch but without break (each arm
 // is a separate branch) and with => syntax. Patterns: integer literals,
@@ -548,7 +548,7 @@ struct MatchArm {
     ExprPtr guard;             // optional guard expr (null = no guard)
     Block body;
 };
-struct MatchStmt : Stmt { ExprPtr subject; std::vector<MatchArm> arms; };
+struct MatchStmt final : Stmt { ExprPtr subject; std::vector<MatchArm> arms; };
 // Tier 1: static_assert(cond, "msg") — a compile-time assertion. Sema folds
 // `cond` (constexpr calls + enum variants are already IntLits by the time the
 // statement check runs, so the same try_eval_const_bool that powers assert_eq
@@ -569,8 +569,8 @@ struct MatchStmt : Stmt { ExprPtr subject; std::vector<MatchArm> arms; };
 // checkpoint as a TrapReason::UnhandledThrow (a recoverable runtime trap, not a sema
 // error — the script may legitimately throw from a function with no try, expecting a
 // host-level caller to handle it, exactly like a runtime_error).
-struct TryCatchStmt : Stmt { Block try_body; std::string catch_name; Block catch_body; };
-struct ThrowStmt    : Stmt { ExprPtr value;
+struct TryCatchStmt final : Stmt { Block try_body; std::string catch_name; Block catch_body; };
+struct ThrowStmt final    : Stmt { ExprPtr value;
     // GA-LANG-08: sema's rewrite of `assert(cond[, "text"])` is `if (!(cond)) { <this> }`: a ThrowStmt with no
     // value that traps (TrapReason::AssertFailed, never caught by try/catch) with `assert_detail`.
     bool assert_trap = false; std::string assert_detail; };
@@ -578,8 +578,8 @@ struct ThrowStmt    : Stmt { ExprPtr value;
 // `expr` as the next() value. Sema marks a fn containing yield as a coroutine
 // (FuncDecl::is_coroutine). The yield value's type must match the coroutine's
 // yield type (FuncDecl::coroutine_yield_type). value is null for a void yield.
-struct YieldStmt : Stmt { ExprPtr value; };
-struct StaticAssertStmt : Stmt { ExprPtr cond; std::string msg; };
+struct YieldStmt final : Stmt { ExprPtr value; };
+struct StaticAssertStmt final : Stmt { ExprPtr cond; std::string msg; };
 
 // Tier 1 namespace: `namespace Name { fn... global... struct... enum... }`.
 // A namespace is a naming prefix — its members are qualified as `Name::member`.
@@ -624,7 +624,7 @@ struct FieldDecl { std::string name; std::shared_ptr<Type> ty; DefaultValue defa
 // emits the 16-byte value {slot, env_ptr}. captures/capture_types/
 // capture_offsets/env_size are filled by sema; codegen of the synthetic fn
 // reads them to load captures from [env_ptr + offset].
-struct LambdaExpr : Expr {
+struct LambdaExpr final : Expr {
     std::vector<Param> params;          // declared params (NOT the hidden env param)
     std::shared_ptr<Type> ret;          // declared return type
     std::string synthetic_fn_name;      // the `__lambda_N` fn in prog.funcs (owns the body)

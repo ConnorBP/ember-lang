@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <unistd.h>
 #include <cstdlib>
+#include <clocale>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -1042,6 +1043,29 @@ int main(int argc, char** argv) {
       ok(load("@shader fn s(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) + 1; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: a reader loads after another cart");
       ec_tick(0);
       ok(ec_framebuffer()[100] == 1, "before hostile: a cart does not see the picture of the cart before (first tick sees 0, so the colour is 1)");
+    }
+  }
+  // ---- the GLSL's numbers have a point in every locale (the first cart of a windowed start loads while the window library may switch the locale) ----
+  {
+    const char* names[] = {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "nl_NL.UTF-8", "es_ES.UTF-8", "it_IT.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8", "de_DE", "fr_FR"};
+    const char* got = nullptr;
+    for (const char* n : names) {
+      if (!std::setlocale(LC_NUMERIC, n)) continue;
+      char probe[16];
+      std::snprintf(probe, sizeof probe, "%.1f", 0.5);
+      if (probe[1] != '.') { got = n; break; }
+    }
+    if (!got) {
+      std::setlocale(LC_NUMERIC, "C");
+      std::printf("shader_core_test: SKIP the comma locale check (no locale with a decimal comma is installed)\n");
+    } else {
+      const std::string src = "global t: f32 = 0.0;\n@shader\nfn p(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.25 + t) + y * 1.5) as i64; }\n@on_tick\nfn tick() { shade(p); }\n";
+      const int rc = load(src);
+      const std::string glsl = ec_shader_count() > 0 ? ec_shader_glsl(0) : "";
+      std::setlocale(LC_NUMERIC, "C");
+      ok(rc >= 0 && !glsl.empty(), std::string("comma locale (") + got + "): a shader cart loads");
+      ok(glsl.find("0.25") != std::string::npos && glsl.find("1.5") != std::string::npos, "comma locale: the GLSL's numbers have a point");
+      ok(glsl.find("0,25") == std::string::npos && glsl.find("1,5") == std::string::npos, "comma locale: no number with a comma in the GLSL");
     }
   }
 

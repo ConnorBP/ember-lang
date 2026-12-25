@@ -5,8 +5,9 @@
 // when its type_info is the very one of the class: one load of the vtable's type_info pointer and one compare.
 //
 // Safe by default: only the classes listed below take the fast path; every other target (a new node class, a base such as Expr) goes through
-// dynamic_cast as before. A class on the list must have no derived class (ast_cast_test.cpp and the EMBER_AST_CAST_CHECK build compare the
-// two answers). With EMBER_AST_CAST_CHECK defined every call aborts if it disagrees with dynamic_cast.
+// dynamic_cast as before. A class on the list must have no derived class: each is declared `final` in ast.hpp and the static_assert below
+// refuses to build a listed class that is not, so the exact test and dynamic_cast cannot differ. With EMBER_AST_CAST_CHECK defined every
+// call also aborts if it disagrees with dynamic_cast.
 #pragma once
 #include "ast.hpp"
 
@@ -34,6 +35,8 @@ template <class P, class S>
 inline P ast_as(S* p) {
     using T = std::remove_cv_t<std::remove_pointer_t<P>>;
     if constexpr (ast_leaf_v<T>) {
+        static_assert(std::is_final_v<T>, "ast_as: a class on the leaf list must be final (a derived class would get another answer than dynamic_cast)");
+        static_assert(std::is_base_of_v<std::remove_cv_t<S>, T>, "ast_as: the argument must point to a base of the target class");
         P r = (p && &typeid(*p) == &typeid(T)) ? static_cast<P>(p) : nullptr;
 #ifdef EMBER_AST_CAST_CHECK
         if (r != dynamic_cast<P>(p)) std::abort();

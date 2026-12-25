@@ -3684,6 +3684,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME pocket_pad_window COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_pocket_pad_window.sh
                          $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_pad_window PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+                # A windowed start loads its first cart on a thread of its own: the cart must get the backend the main thread gives it,
+                # also when the stack limit is "unlimited" (a default-size thread stack is too small for a large game's machine code).
+                add_test(NAME pocket_start_thread COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_start_thread.sh
+                         $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_start_thread PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
             endif()
 
             # The GL-free display core (looks, the integer LUT, blur weights, cell gap, ladder levels, pass plan). The shader
