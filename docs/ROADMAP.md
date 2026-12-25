@@ -3696,3 +3696,25 @@ Open (queued, also in TODO.md):
 - The dip of 3 to 4 pictures in one second of a sprint (56 to 58 instead of 60): found to depend on the place, not on an event (open water in view costs about 1.3 ms more a frame; no ladder change, no pace change, no save); to be reduced only by a cheaper far water look.
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
 - A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.
+
+## More Scoreboards: Ember Pong Live, Glasskey Hall, and the Three Left Out (2026-12-25, `feat/more-scoreboards`)
+
+Plan and reasons: `docs/planning/plan_MORE_SCOREBOARDS.md`. This section supersedes what "Global Scoreboards for Every Game" says about
+Ember Pong shipping dark.
+
+- **Ember Pong is live** (`EP_PAR_MEASURED` 1). A won 1P match scores 1000 / 2000 / 3000 for SPARK / FLAME / INFERNO + 150 per point the AI
+  did not score + 5 per second under the tier's par, with the speed term capped at `EP_SPEED_CAP` 995 in `lb_match_points`
+  (so the bonus alone never lifts a win over the next tier's base, for any real player). Best possible: 3000 + 1050 + 995 = 5045. The
+  pars are the plain P75 of the practiced simulated wins (rule C in `pars.json`; `PONG_WINS=72 node console/tests/scoreboards/pars/calibrate.cjs
+  <root> <module.js> ember_pong`): 72 wins per tier from 72, 139 and 262 seeds. SPARK P50 79, P75 97, fastest 36; FLAME P50 415, P75 538,
+  fastest 191; INFERNO P50 423, P75 529, fastest 218; pars `LB_TIME_PAR_SECS = [100, 540, 530]` (P75 rounded up to 5 s). 57, 54 and 54 of the 72
+  wins earn a speed bonus; 0, 19 and 18 are held to the cap. The median practiced win scores 2050, 3060 and 3760. FLAME's par is above INFERNO's
+  because the model wins both in about the same time; whether people do is not known (the check on real players is still open). The
+  spec has a control for the cap, one for each pin (par and cap off by a step) and the gate-off case.
+- **Glasskey Hall** has four boards, one per song (`main` = song 1, `song2`, `song3`, `song4`); the number is the song's score at its clear
+  (the perfect-timing bot scores 13,950 / 29,900 / 36,550 / 46,900); a fall posts nothing. Title SELECT opens the board in browse mode, SELECT on a
+  cleared song's card opens the initials entry. Overlay: the shared one with each colour 15 turned into 14 (Romi keeps 15).
+- **ROOM 404 and Cairnlight: no board**, with reasons in the plan.
+- **Tidewatch and Mosskeep stay dark**: there are no campaign bots, so no honest par.
+- The web modules were not rebuilt on this branch; both carts changed, so the rebuild is due. No Market cart changed (no signing due).
+
