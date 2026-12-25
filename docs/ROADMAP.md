@@ -3696,3 +3696,7 @@ Open (queued, also in TODO.md):
 - The dip of 3 to 4 pictures in one second of a sprint (56 to 58 instead of 60): found to depend on the place, not on an event (open water in view costs about 1.3 ms more a frame; no ladder change, no pace change, no save); to be reduced only by a cheaper far water look.
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
 - A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.
+
+## The Picture Of The Tick Before (2026-12-25, `feat/shader-last-picture`)
+
+A shader reads the picture shown at the end of the tick before with `before(x, y)` (colour) and `before_light(x, y)` (light), so a glow that lingers, ripples and fire need no `cls`, no 8-call trick and no grid. Built in the core, the native and web chips and the processor; the first tick reads nothing (0 at light 0); the game cannot read it. See `docs/planning/plan_GPU_SHADERS.md` 10.11 and the guide, GPU Shaders 5g. Still to do: rebuild the web modules, handheld numbers, the filled grid (10.5), native lost-context recovery, J6, J7.
