@@ -17,7 +17,7 @@ run() {
     SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy EMBER_LOAD_OVERLAP="$2" timeout -k 5 120 ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" \
       --scripts-dir "$REPO/console/carts" --saves-dir "$TMP/saves" --cart "$3" --no-audio --ticks 3 --seed 42 2>&1 )
 }
-backend() { printf '%s\n' "$1" | grep -m1 '^backend: '; }
+backend() { printf '%s\n' "$1" | grep -m1 '^backend: ' | sed 's/ (stack: .*//'; }   # (the numbers of a "does not fit" differ by a few KiB)
 
 out="$(run - 0 cairnlight)"; rc=$?
 case "$out" in *"built without SDL2"*|*"SDL2 not available"*|*"requires SDL2"*) echo "SKIP: $out"; exit 77 ;; esac
@@ -36,6 +36,16 @@ want_u="$(backend "$out")"
 out="$(run unlimited 1 cairnlight)"; rc=$?
 [ $rc -eq 0 ] || fail "unlimited stack, start with the loader thread exited $rc: $out"
 [ "$(backend "$out")" = "$want_u" ] || fail "unlimited stack limit: the loader thread gives '$(backend "$out")', the main thread '$want_u'"
+
+# a small stack (2 MiB, less than a large game's machine code needs): the interpreter either way, not the JIT from a roomier thread
+if ( ulimit -s 2048 ) 2>/dev/null; then
+  out="$(run 2048 0 cairnlight)"; rc=$?
+  [ $rc -eq 0 ] || fail "2 MiB stack, plain start exited $rc: $out"
+  want_s="$(backend "$out")"
+  out="$(run 2048 1 cairnlight)"; rc=$?
+  [ $rc -eq 0 ] || fail "2 MiB stack, start with the loader thread exited $rc: $out"
+  [ "$(backend "$out")" = "$want_s" ] || fail "2 MiB stack limit: the loader thread gives '$(backend "$out")', the main thread '$want_s'"
+fi
 
 # a first cart that does not compile: status 2 either way, and the error names the cart
 printf 'fn broken( {\n' > "$TMP/bad/bad.ember"

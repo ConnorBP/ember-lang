@@ -1276,10 +1276,11 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     bool watchdog_armed = false;
     // A windowed start loads the first cart on a thread of its own while the window, the GL context and the display's programs come up: the two
     // do not touch each other (the frontend waits for the load before its first use of the console core). EMBER_LOAD_OVERLAP=0 loads first.
-    // The thread's stack is as large as the room the main thread has here (at least 8 MiB): the core decides at load time, from the stack
-    // of the thread that loads, whether the cart's machine code fits, and the cart's start-up code runs there. A thread of the default
-    // size (2 MiB with glibc when the stack limit is "unlimited", 512 KiB on macOS) put a large game on the interpreter for the whole run.
-    // A thread that cannot be made loads on this one, as with EMBER_LOAD_OVERLAP=0.
+    // The thread's stack gives the load the room the main thread has here (plus a little for the thread's own data): the core decides at
+    // load time, from the stack of the thread that loads, whether the cart's machine code fits, and the cart's start-up code runs there.
+    // A thread of the default size (2 MiB with glibc when the stack limit is "unlimited", 512 KiB on macOS) put a large game on the
+    // interpreter for the whole run. Where the main thread's room is unknown the thread gets 8 MiB. A thread that cannot be made loads
+    // on this one, as with EMBER_LOAD_OVERLAP=0.
     struct Preload {
         std::function<void()> body;
         bool started = false;
@@ -1312,11 +1313,15 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             pre.ok = load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market);
             lt_event("cart_loaded");
         };
-        constexpr size_t kMiB = size_t(1) << 20;
+        constexpr size_t kKiB = size_t(1) << 10, kMiB = size_t(1) << 20;
         size_t room = ember::safety::stack_headroom_bytes();
-        if (room == SIZE_MAX || room < 8 * kMiB) room = 8 * kMiB;
+        if (room == SIZE_MAX) room = 8 * kMiB;   // unknown
         if (room > 64 * kMiB) room = 64 * kMiB;
-        room = (room + kMiB - 1) / kMiB * kMiB + kMiB;   // whole MiB, and one more for the thread's own data at the top of its stack
+        if (room < kMiB) room = kMiB;
+        // The thread's own data (its alternate signal stack among it) lies at the top of its stack: 192 KiB more, so the load sees at
+        // least the main thread's room. In the narrow band where it sees a little more and says "fits", each call from the main thread
+        // checks again and runs on the interpreter (console_runtime.cpp, run_slot).
+        room = (room + 192 * kKiB + 64 * kKiB - 1) / (64 * kKiB) * (64 * kKiB);
         if (pre.start(room)) opt.wait_load = [&pre]() { return pre.wait(); };
         else overlap = false;
     }
