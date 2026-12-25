@@ -204,6 +204,20 @@ EC_API int ec_blob_counter(int slot);
 EC_API void ec_blob_taken(int slot);
 EC_API void ec_blob_done(int slot, int counter, int ok);
 EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
+// The regions of an endless block world (console_vox_region.hpp): the host calls ec_reg_attach(1) after loading a cart, then after each tick takes the core's requests with
+// ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
+// ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused),
+// ec_reg_erased. ec_reg_flush() asks for all changes to be written at once (the game stops, pauses, goes to the background); ec_reg_busy() is 1 until they are safe.
+EC_API void ec_reg_attach(int on);
+EC_API int ec_reg_next(int* out);
+EC_API const uint8_t* ec_reg_data(void);
+EC_API uint8_t* ec_reg_buffer(void);
+EC_API void ec_reg_loaded(int wlo, int whi, int rx, int rz, int status, int len);
+EC_API void ec_reg_written(int wlo, int whi, int rx, int rz, int counter, int status);
+EC_API void ec_reg_erased(int wlo, int whi, int ok);
+EC_API void ec_reg_flush(void);
+EC_API int ec_reg_busy(void);
+EC_API int ec_reg_saved(void);
 EC_API void ec_set_leaving(int on);         // 1: the host is waiting to close the cart (the cart's leaving() native)
 EC_API void ec_set_pad_caps(int bits);      // what the player's pad has (the cart's pad_caps() native), see plan_BLOCK_GAME_FULL 3
 EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a world), see console_vox.hpp

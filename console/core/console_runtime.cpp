@@ -10,6 +10,7 @@
 #include "console_jit.hpp"
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
+#include "console_vox_region.hpp"
 #include "console_wasm.hpp"
 #include "console_shader.hpp"
 #include "console_land.hpp"
@@ -1064,6 +1065,8 @@ bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
 
 void land_tick(Module& m) {
     if (!vox::state().endless) return;
+    vox::reg_tick();   // the regions: loads, saves
+    if (const char* msg = vox::reg_take_message()) device_log_text(msg);
     int made = 0;
     vox::land_step(vox::kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
 }

@@ -189,7 +189,7 @@ int64_t pick_face();                              // the face of the last vox_pi
 int win_pieces();
 bool win_piece_at(int slot, int64_t* cx, int64_t* cz);   // slot = (x >> 4 & 15) << 4 | (z >> 4 & 15) of the physical column
 uint32_t win_piece_stamp(int slot);                      // g_stamp when the piece's cells last changed as a whole (a piece made or forgotten, or a changed row)
-int64_t win_edit_count();
+int64_t win_edit_count();                                // the changed cells kept for pieces that are not in the window (console_vox_region.cpp)
 void test_knob(int which, int value);                    // TESTS ONLY: breaks one rule on purpose so a test can show that it notices (see console_vox_window.cpp)                                // the player's changes kept for pieces that are not in the window
 int64_t world_cell(int64_t x, int64_t y, int64_t z);     // the raw cell byte at a world place, -1 outside the world (or outside the pieces in the window)
 
