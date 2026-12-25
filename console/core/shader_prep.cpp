@@ -770,7 +770,11 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     }
     const StructDecl* hit = find_struct("Hit");
     const StructDecl* view = find_struct("View");
-    if (!hit) t += "struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; }\n";
+    // a cart with a far map (an `@far` function): its Hit has `land`, 1 for a hit on the far map (the default Hit gets it; a cart's own Hit may ask for it)
+    bool has_far = false;
+    for (const FuncDecl& f : prog.funcs) for (const Annotation& a : f.annotations) if (a.name == "far") has_far = true;
+    if (!hit) t += has_far ? "struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; }\n"
+                           : "struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; }\n";
     const bool own_view = view != nullptr;
     if (!view) {
         t += "struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; mid_x: f32; mid_y: f32; }\n";
@@ -787,23 +791,30 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     }
     // the cart's Hit: which fields it has decides what a hit carries
     std::vector<FieldDecl> hf;
-    bool has_out = false;
+    bool has_out = false, land_field = false;
     if (hit) {
-        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out"};
+        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land"};
         for (const FieldDecl& f : hit->fields) {
             if (!known.count(f.name)) {
-                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at and out"});
+                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out and land"});
                 return t;
             }
             hf.push_back(f);
             if (f.name == "out") has_out = true;
+            if (f.name == "land") land_field = true;
         }
     } else {
         for (const char* n : {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out"}) {
             FieldDecl f; f.name = n; hf.push_back(f);
         }
+        if (has_far) { FieldDecl f; f.name = "land"; hf.push_back(f); }   // (the default Hit)
         has_out = true;
     }
+    if (has_far && hit && !land_field) {
+        errs.push_back({hit->loc.line, hit->loc.col, "a cart with an @far function needs the field `land: i64` in its `Hit` (1 for a hit on the far map)"});
+        return t;
+    }
+    const bool land = land_field || (!hit && has_far);   // the walk gives `land`: lit by the open sky when it is 1
     auto fty = [&](const FieldDecl& f) -> std::string {
         if (!f.ty) return "i64";
         if (!f.ty->struct_name.empty()) return f.ty->struct_name;
@@ -822,6 +833,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             else if (f.name == "x") v = hitcase ? asint("__vox_hi(0)") : "0 as " + ty;
             else if (f.name == "y") v = hitcase ? asint("__vox_hi(1)") : "0 as " + ty;
             else if (f.name == "z") v = hitcase ? asint("__vox_hi(2)") : "0 as " + ty;
+            else if (f.name == "land") v = hitcase ? asint("__vox_hi(6)") : "0 as " + ty;
             else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";
@@ -860,7 +872,29 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "vox_see") see_called = true;
         });
     if (see_called && !have("vox_see") && !have("vox_walk")) {
-        if (g_shader_see_gpu)
+        if (g_shader_see_gpu && has_far)   // a world with a far map: the engine's walk finishes on the far map (the chip's pass, the processor's see_far); the hit says which: `land`
+            t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
+                 "    let from: vec3 = vox_pos();\n"
+                 "    let dir: vec3 = vox_ray(x, y);\n"
+                 "    __vox_dir(dir.x, dir.y, dir.z);\n"
+                 "    __vox_from(from.x, from.y, from.z);\n"
+                 "    let z: f32 = 0.0;\n"
+                 "    let o: f32 = 1.0;\n"
+                 "    let m: f32 = -1.0;\n"
+                 "    let up: vec3 = vec3(z, o, z);\n"
+                 "    let id: i64 = __vox_seefar(x, y, reach);\n"
+                 "    if (id == 0) { return " + lit(false) + "; }\n"
+                 "    let side: i64 = __vox_hi(3);\n"
+                 "    let tf: f32 = __vox_h(3);\n"
+                 "    let mut nrm: vec3 = up;\n"
+                 "    if (side == 3) { nrm = vec3(z, m, z); }\n"
+                 "    else if (side == 1) { nrm = vec3(dir.x >= z ? m : o, z, z); }\n"
+                 "    else if (side == 2) { nrm = vec3(z, z, dir.z >= z ? m : o); }\n"
+                 "    let eps: f32 = 0.002;\n"
+                 "    let at: vec3 = from + dir * tf + nrm * eps;\n"
+                 "    return " + lit(true) + ";\n"
+                 "}\n";
+        else if (g_shader_see_gpu)
             t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
                  "    let s: f32 = __vox_start(x, y);\n"
                  "    let z: f32 = 0.0;\n"
@@ -886,9 +920,12 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    let k: i64 = h.side == 4 ? 0 : 1;\n"   // a cross (side 4): the light of its own cell, not of the one in front
              "    return (h.x as i64 + h.out.x as i64 * k + 1) | ((h.y as i64 + h.out.y as i64 * k + 1) << 9) | ((h.z as i64 + h.out.z as i64 * k + 1) << 18) | ((h.side as i64) << 27);\n"
              "}\n";
-        if (!have("vox_glow_sky")) t += "fn vox_glow_sky(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_sky(ember_voxcs(h)); }\n";
-        if (!have("vox_glow_lamp")) t += "fn vox_glow_lamp(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_lamp(ember_voxcs(h)); }\n";
-        if (!have("vox_glow")) t += "fn vox_glow(h: Hit) -> f32 { __vox_uv(h.u, h.v); return max(__vox_sky(ember_voxcs(h)), __vox_lamp(ember_voxcs(h))); }\n";
+        // a hit on the far map (land == 1) has no cells to read: it is lit by the open sky, no lamp, no corner shade
+        // (the text of a cart without a far map stays byte for byte: the guard has no line of its own)
+        const std::string lg = land ? "if (h.land == 1) { return 1.0; } " : "", lz = land ? "if (h.land == 1) { return 0.0; } " : "";
+        if (!have("vox_glow_sky")) t += "fn vox_glow_sky(h: Hit) -> f32 { " + lg + "__vox_uv(h.u, h.v); return __vox_sky(ember_voxcs(h)); }\n";
+        if (!have("vox_glow_lamp")) t += "fn vox_glow_lamp(h: Hit) -> f32 { " + lz + "__vox_uv(h.u, h.v); return __vox_lamp(ember_voxcs(h)); }\n";
+        if (!have("vox_glow")) t += "fn vox_glow(h: Hit) -> f32 { " + lg + "__vox_uv(h.u, h.v); return max(__vox_sky(ember_voxcs(h)), __vox_lamp(ember_voxcs(h))); }\n";
     }
     if (!have("vox_clear"))
         t += "fn vox_clear(p: vec3, d: vec3, reach: f32) -> f32 {\n"
@@ -898,6 +935,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "}\n";
     if (has_out && !have("vox_light3"))
         t += "fn vox_light3(h: Hit, soft1: i64, soft2: i64) -> vec3 {\n"
+             + std::string(land ? "    if (h.land == 1) { return vec3(1.0, 0.0, 0.0); }\n" : "") +
              "    __vox_uv(h.u, h.v);\n"
              "    __vox_l3(ember_voxcs(h), soft1, soft2);\n"
              "    return vec3(__vox_l(0), __vox_l(1), __vox_l(2));\n"

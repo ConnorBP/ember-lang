@@ -17,6 +17,7 @@ constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4;   // the map of hei
 // The first block hit by a walk (id 0: none, far = reach).
 struct WalkHit {
     int id = 0, x = 0, y = 0, z = 0, side = 0, kind = 0;   // kind: the block's flags & 255
+    int land = 0;   // vox_see in a world with a far map: 1 when the hit is a cell of the far map (x, z the cell's first block, y its top block; u, v and side as for a face of that cell)
     float far = 0, u = 0, v = 0;
 };
 // Cell value as a block id: 0 for air, for a column outside the world and for the world's floor and sides.
@@ -28,6 +29,10 @@ int world_top();
 // Walks from `from` along `dir` (one long) for at most `reach` blocks through the world; liquid is passed from inside liquid and a cut-out
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
 void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f);   // start: the ray is known to be free up to here
+// vox_see of a world with a far map: the near blocks as far as they are ready (and to the near view, cut short by `dth` (0..1) times kFarBand: the seam is sprinkled), then the far map to `reach`.
+extern int g_far_near;
+void far_set_near(int blocks);   // the near view of vox_see with a far map, 8 to 127 blocks (default kFarNear)
+void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float reach, float dth, WalkHit* h);
 // The aim (vox_see): for each 8 x 8 pixels of the screen the view depth up to which every ray of the square is surely free, -1 where all of them see only sky (kAimFar blocks).
 // Worked out from the map of heights, once a shade call; the GPU gets it as a 20 x 18 texture, the CPU reads the same numbers.
 constexpr int kAimW = 20, kAimH = 18;
@@ -64,7 +69,7 @@ void light3(int cs, int soft1, int soft2, float u, float v, float* out);
 // hit and the marked cell are all relative to home. The column of the place (x, z) is (x + home_x) & 255, (z + home_z) & 255 in the cells.
 constexpr int kEndInts = 8;   // the ints a shader of an endless world is given with its camera (end_frame): 0 and 1 home x and z modulo 256, 2 and 3 home x and z (the low 32 bits,
                               // the number vox_home gives), 4 how many blocks round the eye are ready (a square: the cells from eye - ready + 1 to eye + ready - 1), 5 and 6 the eye's block
-                              // (x and z, counted from home), 7 spare
+                              // (x and z, counted from home), 7 with a far map (else 0): its ok cells + 1 in the low 8 bits, the near view in blocks above them
 void end_frame(int* out);                // the ints of the live camera and window (the ready count is the core's, vox_ready)
 void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen);   // the ready count of `out` (as end_frame made it for the eye at cam_x, cam_z in 1/256 block) cut to the pieces a copy made at stamp `gen` holds (the chip draws from a copy that may be behind)
 void shade_limit_ready(uint32_t gen);   // (console_shader.cpp) every call of an endless world waiting to be drawn gets its ready count cut by end_limit

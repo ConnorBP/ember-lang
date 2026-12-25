@@ -14,11 +14,14 @@ namespace ember::console {
 struct LandPrep {
     bool active = false;   // the cart has a @land function
     std::string name;
+    bool far_active = false;   // the cart has a @far function: `@far fn(x: i64, z: i64) -> i64` returns far(height, block) for the block (x, z) in the middle of a cell of the far map
+    std::string far_name;
 };
 // Finds the @land function. Returns false and fills `err` (and the place) when it is more than one, or has the wrong shape.
 bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* line, uint32_t* col);
 // The two hidden natives the driver reads the piece from: __land_x(), __land_z().
 void register_land_natives(std::unordered_map<std::string, NativeSig>& m);
 extern const char* const kLandDriverName;
+extern const char* const kFarDriverName;
 
 }  // namespace ember::console

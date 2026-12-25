@@ -137,6 +137,13 @@ std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text
 int g_last_vend4 = -1;       // the ready cells of the first call of an endless world in the last draw_gpu (after the plan cut it to the chip's copy)
 int g_fuse_mode = 0;          // 0 as the host draws today; 1 drawn unfused (u_fuse 0), window from the display; 2 fused when the frame allows
 
+// the far map of an endless world with an @far function goes up with the world's rows (what the host does with ec_far_*)
+void far_fill(ShaderGl& sg, ShaderGl::VoxFrame& vf) {
+  if (!ec_far_info(0)) return;
+  vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1));
+  vf.far_first = ec_far_rows(int(sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(sg.far_seen()), 1);
+}
+
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
   r.shades = n;
@@ -153,6 +160,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
     for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
     vf.dims[3] = ec_vox_info(4);
+    far_fill(sg, vf);
     sg.vox_frame(vf);
   }
   for (int i = 0; i < n; ++i) {
@@ -181,7 +189,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
-    c.vcam = ec_shade_vcam(i); c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { c.see_endless = ec_shader_info(k, 9) == 1; c.see = c.see_endless ? ec_see_glsl_endless() : ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    c.vcam = ec_shade_vcam(i); c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
@@ -1185,6 +1193,7 @@ int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the
   vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
   for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
   vf.dims[3] = ec_vox_info(4);
+  far_fill(sg, vf);
   sg.vox_frame(vf);
   return nops;
 }

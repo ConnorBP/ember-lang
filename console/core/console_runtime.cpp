@@ -9,6 +9,7 @@
 #include "console_internal.hpp"
 #include "console_jit.hpp"
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "console_wasm.hpp"
 #include "console_shader.hpp"
 #include "console_land.hpp"
@@ -74,6 +75,7 @@ struct Module {
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
     int land_slot = -1;       // the generated driver of the @land function (console_land.hpp)
+    int far_slot = -1;        // the generated driver of the @far function
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
     ShaderSet shaders;          // the @shader functions, written as GLSL (empty for nearly every cart)
@@ -294,7 +296,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     if (sprep.active) register_shader_natives(m->natives);
-    if (lprep.active) register_land_natives(m->natives);
+    if (lprep.active || lprep.far_active) register_land_natives(m->natives);
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
     // own: without this the native wins, and the cart either stops compiling or never has its function called.
     // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
@@ -330,6 +332,10 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     if (lprep.active) {
         const auto li = m->slots.find(kLandDriverName);
         if (li != m->slots.end()) m->land_slot = li->second;
+    }
+    if (lprep.far_active) {
+        const auto li = m->slots.find(kFarDriverName);
+        if (li != m->slots.end()) m->far_slot = li->second;
     }
     // Lifecycle annotations (2.13).
     struct Ann { const char* name; int* slot; };
@@ -707,6 +713,7 @@ struct Runtime {
     bool entry_failed = false;
 };
 Runtime g_rt;
+bool g_far_warned = false;   // the log has said that an @far call failed
 int64_t g_land_worst = 0;   // the most a land rule has cost since the cart started (so only a worse piece is named again)
 int current_depth_limit() { return g_rt.depth; }
 
@@ -869,6 +876,7 @@ int start_module(bool cold) {
     R.last_tick_units = 0;
     R.last_setup_units = 0;
     g_land_worst = 0;
+    g_far_warned = false;
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;
@@ -1002,6 +1010,29 @@ void land_tick(Module& m) {
     int made = 0;
     vox::land_step(vox::kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
 }
+
+// the far map (console_vox_far.hpp): one cell of the author's @far function; its answer is far(height, block)
+constexpr int64_t kFarCellBudget = 200000;   // one cell at most: a rule that needs more is stopped and the cell stays empty (the log says so once)
+bool far_rule(void* ctx, int64_t x, int64_t z, int64_t* units, int64_t* out) {
+    Module& m = *static_cast<Module*>(ctx);
+    const CallOutcome o = run_slot(m, m.far_slot, kFarCellBudget, "@far");
+    *units = o.used;
+    if (o.trapped) {
+        if (!g_far_warned) {
+            g_far_warned = true;
+            device_log_text("far: the rule failed for the block (" + std::to_string(x) + ", " + std::to_string(z) + ") after " + std::to_string(o.used) + " units, the cell stays empty: " + o.message);
+        }
+        return false;
+    }
+    *out = o.value;
+    return true;
+}
+void far_tick(Module& m) {
+    if (m.far_slot < 0 || !vox::state().endless) return;
+    vox::far_set_active(true);
+    const bool hurry = vox::far_ok_cells() < 24;   // the first rings: the horizon is wanted whole at once
+    vox::far_step(hurry ? vox::kFarTickBudget * 4 : vox::kFarTickBudget, &far_rule, &m);
+}
 }  // namespace
 
 int runtime_tick(int buttons, const int axes[4]) {
@@ -1024,6 +1055,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     device_music_tick();
     shade_compact();   // calls whose pixels no longer show are dropped
     land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
+    far_tick(*R.mod);    // the far map of an endless block world (the horizon)
     return 0;
 }
 

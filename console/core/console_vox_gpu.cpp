@@ -2,6 +2,7 @@
 #include "console_vox_gpu.hpp"
 
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
 #include "ember_console.hpp"
 
@@ -50,6 +51,7 @@ int g_end[kEndInts];
 bool g_end_set = false;
 }  // namespace
 int g_test_ready_cap = 0;
+int g_far_near = kFarNear;   // the near view of a world with a far map, in blocks (far_set_near)
 void window_home(int64_t* hx, int64_t* hz) {
     const State& S = state();
     *hx = (fl_shr(S.cx, 12) - 8) * 16;   // 4,096 to a piece in 1/256 block
@@ -67,6 +69,7 @@ void end_frame(int* out) {
     out[4] = int(std::min<int64_t>(ready_radius(&u), 128));
     if (g_test_ready_cap != 0) out[4] = std::min(out[4], std::max(g_test_ready_cap, 0));   // (-1: none ready)
     out[5] = int(fl_shr(S.cx, 8) - hx); out[6] = int(fl_shr(S.cz, 8) - hz);
+    if (far_active()) out[7] = (std::min(std::max(far_ok_cells() + 1, 0), 255)) | (g_far_near << 8);
 }
 void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen) {
     const State& S = state();
@@ -976,3 +979,68 @@ EC_API int ec_vox_op(int i, int which) {
 EC_API void ec_vox_gpu_reset(void) { vox::gpu_reset(); }
 // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows of the world
 EC_API int ec_vox_stat(int which) { return int(std::min<int64_t>(vox::gpu_stat(which), 2147483647)); }
+
+// ------------------------------------------------------------------ vox_see in a world with a far map
+namespace ember::console::vox {
+void far_set_near(int blocks) { g_far_near = std::min(std::max(blocks, 8), 127); }
+void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float reach, float dth, WalkHit* h) {
+    *h = WalkHit();
+    h->far = reach;
+    const State& S = state();
+    WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (!walk_ctx(C, S)) return;
+    reach = std::min(reach, 1.0e5f);
+    if (!numbers_ok(fx, fy, fz, dx, dy, dz, reach) || fy < 0.0f) return;
+    const int* E = end_now();
+    const int ncap = (E[7] >> 8) & 255;
+    const bool far_on = S.endless && (E[7] & 255) != 0;
+    const float rn = far_on ? std::min(reach, float(ncap) - float(kFarBand) * dth) : reach;
+    VH v;
+    go(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, v);
+    if (v.id != 0) {
+        h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+        return;
+    }
+    if (!far_on) return;
+    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const float t0 = std::max(std::min(rn, C.square_exit(fx, fz, qx, qz, ix, iz)), 0.0f);
+    FarHit fh;
+    if (!far_walk(fx, fy, fz, dx, dy, dz, t0, reach, E, &fh)) return;
+    if (fh.dcx < 0 || fh.dcz < 0 || fh.dcx > 255 || fh.dcz > 255) return;   // (the pass packs the cell beside the eye's in 8 bits)
+    const float px = fx + dx * fh.t, py = fy + dy * fh.t, pz = fz + dz * fh.t;
+    const float rx = (px - float(fh.cx * 4)) * 0.25f, rz = (pz - float(fh.cz * 4)) * 0.25f, ry = py - float(fh.y);
+    h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1;
+    h->u = std::min(std::max(fh.side == 1 ? rz : rx, 0.0f), 0.999f);
+    h->v = std::min(std::max((fh.side == 1 || fh.side == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
+}
+}  // namespace ember::console::vox
+
+// ------------------------------------------------------------------ the far map for a host (console_vox_far.hpp)
+// 0 a far map is kept (an endless world whose cart has an @far function), 1 its stamp (raised when a texel changes), 2 the cells all valid round the eye (-1 none),
+// 3 of them not coarse, 4 the bytes of ec_far_data (256 x 288 RG8UI texels), 5 the near view in blocks, 6 the most a tick spent on the map in microseconds since the last look
+EC_API int ec_far_info(int which) {
+    switch (which) {
+    case 0: return vox::far_active() && vox::state().endless ? 1 : 0;
+    case 1: return int(vox::far_stamp());
+    case 2: return vox::far_ok_cells();
+    case 3: return vox::far_ok_exact();
+    case 4: return vox::kFarBytes;
+    case 5: return vox::g_far_near;
+    case 6: return int(vox::far_worst_ns_take() / 1000);
+    default: return 0;
+    }
+}
+EC_API const uint8_t* ec_far_data(void) { return vox::far_data(); }
+// the rows of the texture that changed since the stamp `seen`: which 0 the first, 1 how many (0: none)
+EC_API int ec_far_rows(int seen, int which) {
+    int first = 0;
+    const int n = vox::far_dirty_rows(uint32_t(seen), &first);
+    return which == 0 ? first : n;
+}
+// 0 the near view in blocks (8 to 127), 1 tests only: the far map's controls (console_vox_far.hpp far_test_knob)
+EC_API void ec_far_set(int which, int value) {
+    if (which == 0) vox::far_set_near(value);
+    else if (which == 1) vox::far_test_knob(value);
+}

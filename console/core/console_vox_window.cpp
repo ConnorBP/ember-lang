@@ -201,6 +201,7 @@ bool win_locate(int64_t x, int64_t z, int* px, int* pz) {
     return true;
 }
 bool win_resident_slot(int slot) { return slot >= 0 && slot < 256 && W.res[slot]; }
+bool win_slot_whole(int slot) { return slot >= 0 && slot < 256 && W.res[slot] && !W.busy[slot]; }   // the piece is here with its cells and its light made
 bool win_piece_at(int slot, int64_t* cx, int64_t* cz) {
     if (slot < 0 || slot > 255 || !W.res[slot]) return false;
     *cx = W.rcx[slot];

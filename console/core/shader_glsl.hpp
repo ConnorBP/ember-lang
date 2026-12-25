@@ -54,6 +54,7 @@ struct GlslOut {
     int64_t cost = 0;                      // worst case for one pixel, in ns of the ANS13's GPU (plan 6.2)
     int64_t size = 0;                      // the program written out in full, in steps (plan 10.1): both sides of every branch, a helper at each call
     int pw = 1, ph = 1;                    // `@shader(w, h)`: the size of one drawn pixel, in screen pixels (input of the writer)
+    bool far = false;                      // input: the cart has an @far function and this is the text for its endless world: vox_see may return a hit on the far map (`land`)
     bool endless = false;                  // input: the prelude of an endless world (places counted from home, console_vox_gpu.hpp end_frame; see endless_vox_glsl)
     bool turns_pass = false;               // input: the cart was prepared with a `__turn` in each loop that has an exit (plan 10.1)
     bool needs_turns = false;              // output: refused for its work, but loops with an exit exist: prepare the cart again with the turn counter
@@ -77,6 +78,8 @@ extern bool g_shader_see_gpu;
 std::string see_glsl();
 // The same pass for an endless world (no aim; the hit's cell is its place counted from home).
 std::string see_glsl_endless();
+// And for a cart with a far map: the walk of the endless pass, then the walk over the far map (u_far, console_vox_far.hpp), the seam sprinkled by the pixel's dither.
+std::string see_glsl_far();
 // True and `out.glsl` filled when the shader is inside the subset; otherwise false and out.errs says why.
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out);
 

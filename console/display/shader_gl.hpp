@@ -44,7 +44,8 @@ class ShaderGl {
     const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
     const int* vend = nullptr;              // ec_shade_vend: the 8 ints of an endless world's call (null: a bounded world)
-    bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9))
+    bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9) is 1 or 2)
+    bool see_far = false;                   // the one for an endless world with a far map (ec_see_glsl_far; ec_shader_info(k, 9) is 2): it reads u_far
     bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
   };
 
@@ -63,7 +64,13 @@ class ShaderGl {
     const uint8_t* look = nullptr;    // ec_vox_look (256 x 176)
     int look_ver = 0;
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
+    // the far map of an endless world (ec_far_*): its texels (256 x 288 RG8UI, ec_far_data), the stamp (ec_far_info(1)) and the rows that changed since far_seen() (ec_far_rows); null: none
+    const uint8_t* far_data = nullptr;
+    uint32_t far_stamp = 0;
+    int far_first = 0, far_rows = 0;
   };
+  uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rows with it)
+  bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 2 bytes
   void vox_frame(const VoxFrame& f);
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
@@ -145,7 +152,7 @@ class ShaderGl {
     std::vector<int> aloc;   // the samplers of the u8 arrays
     int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
-    int u_aim = -1, u_hit = -1, u_reach = -1;
+    int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
@@ -177,7 +184,9 @@ class ShaderGl {
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
-  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1;
+  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
+  unsigned far_tex_ = 0;
+  uint32_t far_seen_ = 0;
   bool see_ok_ = false;
   // The walk pass is drawn again only when its input changed (J14): the same camera, aim, reach, rectangle origin, program and world as the pass drawn last
   // (one see call in the picture; with more the passes share the ring and are always drawn). `see_gen_` counts everything that changes what the walk reads.

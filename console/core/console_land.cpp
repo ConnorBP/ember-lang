@@ -3,6 +3,7 @@
 
 #include "binding_builder.hpp"
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 #include "parser.hpp"
@@ -10,6 +11,7 @@
 namespace ember::console {
 
 const char* const kLandDriverName = "ember_land_driver";
+const char* const kFarDriverName = "ember_far_driver";
 
 namespace {
 int64_t n_land_x() {
@@ -19,6 +21,14 @@ int64_t n_land_x() {
 int64_t n_land_z() {
     int64_t x = 0, z = 0;
     return vox::land_active(&x, &z) ? z : 0;
+}
+int64_t n_far_x() {
+    int64_t x = 0, z = 0;
+    return vox::far_active_xz(&x, &z) ? x : 0;
+}
+int64_t n_far_z() {
+    int64_t x = 0, z = 0;
+    return vox::far_active_xz(&x, &z) ? z : 0;
 }
 }  // namespace
 
@@ -36,6 +46,43 @@ bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* lin
                 }
                 found = &f;
             }
+    // @far: the same for the far map (one at most; takes the block's x and z, gives an integer)
+    const FuncDecl* far_found = nullptr;
+    for (const FuncDecl& f : prog.funcs)
+        for (const Annotation& a : f.annotations)
+            if (a.name == "far") {
+                if (far_found) {
+                    *err = "more than one @far function";
+                    *line = f.loc.line;
+                    *col = f.loc.col;
+                    return false;
+                }
+                far_found = &f;
+            }
+    if (far_found) {
+        std::string why;
+        if (!host_signature_ok(*far_found, HostThunk::I64I64, &why) || !far_found->ret || !far_found->ret->is_int()) {
+            *err = "@far function '" + far_found->name + "' takes the block in the middle of a cell as (x: i64, z: i64) and returns far(height, block), an i64" + (why.empty() ? std::string() : ": " + why);
+            *line = far_found->loc.line;
+            *col = far_found->loc.col;
+            return false;
+        }
+        for (const FuncDecl& f : prog.funcs)
+            if (f.name == kFarDriverName) {
+                *err = std::string("the name ") + kFarDriverName + " is the console's";
+                *line = f.loc.line;
+                *col = f.loc.col;
+                return false;
+            }
+        prep.far_active = true;
+        prep.far_name = far_found->name;
+        const std::string drv = std::string("fn ") + kFarDriverName + "() -> i64 { return " + far_found->name + "(__far_x(), __far_z()); }\n";
+        LexResult lr = tokenize(drv, "<far-driver>");
+        if (!lr.ok) { *err = "internal: the far driver did not lex"; *line = *col = 0; return false; }
+        ParseResult pr = parse(std::move(lr.toks));
+        if (!pr.ok) { *err = "internal: the far driver did not parse"; *line = *col = 0; return false; }
+        for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+    }
     if (!found) return true;
     std::string why;
     if (!host_signature_ok(*found, HostThunk::I64I64, &why)) {
@@ -67,6 +114,8 @@ void register_land_natives(std::unordered_map<std::string, NativeSig>& m) {
     const Type I = type_i64();
     b.add("__land_x", I, {}, (void*)&n_land_x);
     b.add("__land_z", I, {}, (void*)&n_land_z);
+    b.add("__far_x", I, {}, (void*)&n_far_x);
+    b.add("__far_z", I, {}, (void*)&n_far_z);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
 }

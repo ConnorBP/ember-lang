@@ -7,6 +7,7 @@
 #include "binding_builder.hpp"
 #include "console_internal.hpp"
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_gpu.hpp"
 #include "ember_console.hpp"
@@ -389,6 +390,8 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         shaderkit::visit_block(const_cast<Block&>(f.body), [&](Expr& x) {
             if (auto* c = dynamic_cast<CallExpr*>(&x)) if (c->name == "vox_endless" && c->module_alias.empty() && !c->receiver) endless_cart = true;
         });
+    bool far_cart = false;   // an @far function: the endless text's vox_see may return a hit on the far map
+    for (const FuncDecl& f : prog.funcs) for (const Annotation& a : f.annotations) if (a.name == "far") far_cart = true;
     if (endless_cart && errs.empty()) {
         const size_t n = out.list.size();
         for (size_t i = 0; i < n; ++i) {
@@ -401,6 +404,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             t.g = GlslOut();
             t.g.pw = t.pw; t.g.ph = t.ph; t.g.turns_pass = prep.turns;
             t.g.endless = true;
+            t.g.far = far_cart;
             t.for_endless = true;
             t.twin = -1;
             if (!shader_to_glsl(prog, *fd, gb, layouts, t.g)) {
@@ -586,10 +590,16 @@ int64_t n_vox_walk(float reach) {
     g_vt0 = 0.0f;
     return g_vhit.id;
 }
-// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255
+// vox_see of a world with a far map: the near blocks and then the far map (console_vox_gpu.cpp see_far), the seam sprinkled by the pixel's dither
+int64_t n_vox_seefar(float x, float y, float reach) {
+    vox::see_far(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, n_dither(x, y), &g_vhit);
+    g_vt0 = 0.0f;
+    return g_vhit.id;
+}
+// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map)
 int64_t n_vox_hi(int64_t i) {
     const vox::WalkHit& h = g_vhit;
-    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : h.kind))));
+    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : h.kind)))));
 }
 float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
 float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit
@@ -1066,6 +1076,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_far", F, {F}, (void*)&n_vox_far);
     b.add("__vox_dirc", F, {I}, (void*)&n_vox_dirc);
     b.add("__vox_walk", I, {F}, (void*)&n_vox_walk);
+    b.add("__vox_seefar", I, {F, F, F}, (void*)&n_vox_seefar);
     b.add("__vox_start", F, {F, F}, (void*)&n_vox_start);
     b.add("__vox_h", F, {I}, (void*)&n_vox_h);
     b.add("__vox_hi", I, {I}, (void*)&n_vox_hi);
@@ -1136,7 +1147,7 @@ EC_API int ec_shader_info(int k, int which) {
     case 6: return s->pw;                                          // `@shader(w, h)`: the pixel's width and height in screen pixels
     case 7: return s->ph;
     case 8: return s->g.turn_cost.empty() ? 0 : 1;                 // 1: loops with an exit are counted while they run (the turn budget)
-    case 9: return s->for_endless ? 1 : 0;                         // 1: the text for an endless world (its walk pass is ec_see_glsl_endless, its calls have ec_shade_vend)
+    case 9: return s->for_endless ? (s->g.far ? 2 : 1) : 0;                         // 1: the text for an endless world (its walk pass is ec_see_glsl_endless, its calls have ec_shade_vend)
     default: return 0;
     }
 }
@@ -1151,6 +1162,7 @@ EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a 
 EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)
 EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); return t.c_str(); }
 EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
+EC_API const char* ec_see_glsl_far(void) { static const std::string t = see_glsl_far(); return t.c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {
     const ShaderEntry* s = shader_at(k);
     return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].glsl_name.c_str() : "";

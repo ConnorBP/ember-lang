@@ -2,6 +2,7 @@
 // console_vox_pack.cpp, console_vox_path.cpp, console_body.cpp). Not for the natives or the tests.
 #pragma once
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 
 namespace ember::console::vox {
 
@@ -47,6 +48,7 @@ inline int win_slot(int px, int pz) { return ((px >> 4) << 4) | (pz >> 4); }
 // the world column (x, z) -> its physical column, false when its piece is not in the window
 bool win_locate(int64_t x, int64_t z, int* px, int* pz);
 bool win_resident_slot(int slot);
+bool win_slot_whole(int slot);   // resident and not in the middle of its making (ready)
 // A cart's write while a land rule runs: only the piece being made may be written, raw (the light is made when the piece is whole).
 bool land_mode();
 int64_t land_set(int64_t x, int64_t y, int64_t z, int64_t id, bool* bad);

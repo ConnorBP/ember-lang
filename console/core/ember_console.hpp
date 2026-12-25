@@ -282,6 +282,11 @@ EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the cal
 EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
 EC_API const char* ec_see_glsl(void);                    // the walk pass of vox_see (the same text for every cart); empty when the writer's text changed under it
 EC_API const char* ec_see_glsl_endless(void);            // the same for a shader whose text is the one for an endless world (ec_shader_info(k, 9) is 1): no aim, places counted from home
+EC_API const char* ec_see_glsl_far(void);               // the same for a cart with an @far function (ec_shader_info(k, 9) is 2): after the near walk the walk over the far map (u_far), the seam sprinkled
+EC_API int ec_far_info(int which);                      // the far map (console_vox_far.hpp): 0 kept, 1 stamp, 2 ok cells round the eye (-1 none), 3 of them exact, 4 bytes of ec_far_data, 5 near view in blocks, 6 the worst tick's work in microseconds
+EC_API const uint8_t* ec_far_data(void);                // 256 x 288 RG8UI texels (r height, g block; rows 256.. the largest height of each 8 x 8 cells): the texture u_far, after a plan
+EC_API int ec_far_rows(int seen, int which);            // the rows that changed since the stamp `seen`: which 0 the first, 1 how many (0: none); upload them, then remember ec_far_info(1)
+EC_API void ec_far_set(int which, int value);           // 0 the near view in blocks (8 to 127), 1 tests only: a control that breaks the walk on purpose
 EC_API int ec_shader_see_info(int k);                   // vox_see of shader k: 0 not used, 1 used (the walk goes as far as the aim), else 2 + the uniform that holds its reach
 EC_API void ec_shader_see(int on);                      // before a cart loads: 0 = the host cannot draw the walk pass into an RG32UI target; vox_see then walks inside the shader (1 is the default)
 EC_API void ec_vox_aim(int on);                         // vox_see's aim table (how far each 8 x 8 squares's rays are free), worked out by the processor at each shade call: default off

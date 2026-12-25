@@ -63,6 +63,7 @@ void build_tables(int fi) {
 }
 
 void free_world() {
+    far_free();
     win_free();
     std::free(g.cells);
     std::free(g.top);
