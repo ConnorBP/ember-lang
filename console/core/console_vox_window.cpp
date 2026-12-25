@@ -41,6 +41,8 @@ struct Win {
     int64_t lcx = 0, lcz = 0;
     int lslot = 0;
     int64_t stray = 0;                                                    // cells the rule tried to write outside its piece
+    int64_t est[4] = {110000, 60000, 13000, 140000};                      // land_step: what the next stage of each kind will cost, a running mean of the last ones
+    int64_t carry = 0;                                                    // land_step: what a tick left unspent (or went over), carried to the next
     bool busy[256] = {};                                                  // land_step: the piece has its cells but its light is not made yet (it is not ready)
     struct Job { LightSeeds* seeds = nullptr; bool on = false, lit_started = false; int s = 0, stage = 0; int64_t cx = 0, cz = 0; } job;   // land_step: the piece being made, and the stage it is at
 };
@@ -360,9 +362,8 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
 // What a piece costs, in the units of a land rule (about 7 ns each on the handheld; measured with tools vox_walk_bench): the console's own parts count as much as they take.
 namespace {
 constexpr int64_t kCostEvict = 20000, kCostEvictVisit = 60, kCostCells = 13000, kCostLight = 30000, kCostLightVisit = 75;
-double g_est[4] = {110000, 60000, 13000, 140000};   // what the next stage of each kind will cost: a running mean of the last ones (a stage is not begun when it would pass the budget)
-int64_t g_carry = 0;
-inline void learn(int st, int64_t u) { g_est[st] += (double(u) - g_est[st]) * 0.2; }
+int64_t g_step_worst_ns = 0;
+inline void learn(int st, int64_t u) { W.est[st] += (u - W.est[st]) / 5; }   // (a stage is not begun when it would pass the budget)
 }
 // land_pump, a stage at a time: a piece is made in four (it leaves its slot, the land rule runs, the cells and heights, the light), and a call stops
 // after the stage that spends the budget, the next call goes on. A piece that is not whole is not ready (ready_radius_at), and what is made is the same as
@@ -374,21 +375,31 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
     const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
     const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
     // what a tick did not use (or went over) is carried to the next one, so that a stage that does not fit does not waste the tick: the mean is the budget, the most a tick spends is the budget and the carry
-    const int64_t total = budget + g_carry;
+    const int64_t ts0 = now_ns();
+    const int64_t total = budget + W.carry;
     int64_t spent = 0;
     int stages = 0;
     budget = total;
     while (spent < budget || stages == 0) {
         Win::Job& J = W.job;
         if (!J.on) {
-            int64_t bc = 0, bd2 = 0;
+            int64_t bc = 0, bd2 = 0, nmiss = 0;
             bool have = false;
+            uint64_t& rng = g_order_rng;
+            if (g_vox_knob[3] >= 2 && rng == 0) rng = 0x9E3779B97F4A7C15ull * uint64_t(g_vox_knob[3]);
             for (int64_t cx = pcx - 8; cx <= pcx + 7; ++cx)
                 for (int64_t cz = pcz - 8; cz <= pcz + 7; ++cz) {
                     const int s = slot_of_piece(cx, cz);
                     if (W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz && !W.busy[s]) continue;
                     const int64_t dx = gap(bx, cx * 16, cx * 16 + 15), dz = gap(bz, cz * 16, cz * 16 + 15);
-                    const int64_t d = std::max(dx, dz), d2 = dx * dx + dz * dz;
+                    int64_t d = std::max(dx, dz), d2 = dx * dx + dz * dz;
+                    if (g_vox_knob[3] == 1) { d = -d; d2 = -d2; }   // the controls of the order (tests): the farthest first, any piece
+                    ++nmiss;
+                    if (g_vox_knob[3] >= 2) {
+                        rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+                        if (!have || (rng >> 20) % uint64_t(nmiss) == 0) { have = true; J.cx = cx; J.cz = cz; }
+                        continue;
+                    }
                     if (!have || d < bc || (d == bc && d2 < bd2)) { have = true; bc = d; bd2 = d2; J.cx = cx; J.cz = cz; }
                 }
             if (!have) break;
@@ -396,7 +407,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
         }
         // the piece the camera has left behind while this one was being made: start again with the nearest
         if (J.stage == 0 && !(J.cx >= pcx - 8 && J.cx <= pcx + 7 && J.cz >= pcz - 8 && J.cz <= pcz + 7)) { J.on = false; continue; }
-        if (stages > 0 && (J.stage == 3 || J.stage == 5 ? budget - spent < 20000 : double(spent) + g_est[J.stage] * 1.4 > double(budget))) break;   // it would pass the budget: the next call
+        if (stages > 0 && (J.stage == 3 || J.stage == 5 ? budget - spent < 20000 : double(spent) + double(W.est[J.stage]) * 1.4 > double(budget))) break;   // it would pass the budget: the next call
         const int s = J.s;
         ++stages;
         switch (J.stage) {
@@ -459,7 +470,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
                 W.busy[s] = false;
                 J.on = false;
                 ++*made; ++g_prof.pieces;
-                learn(3, std::max<int64_t>(u, g_est[3] * 0.5) );
+                learn(3, std::max<int64_t>(u, W.est[3] / 2) );
             }
             const int64_t t2 = now_ns();
             g_prof.ns[2] += t2 - t1; g_prof.worst_ns[2] = std::max(g_prof.worst_ns[2], t2 - t1);
@@ -467,12 +478,14 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
         }
         }
     }
-    g_carry = std::max<int64_t>(-25000, std::min<int64_t>(25000, total - spent));
+    W.carry = std::max<int64_t>(-25000, std::min<int64_t>(25000, total - spent));
     g_prof.spent += spent;
+    g_step_worst_ns = std::max(g_step_worst_ns, now_ns() - ts0);
     return spent;
 }
+int64_t land_step_worst_ns_take() { const int64_t v = g_step_worst_ns; g_step_worst_ns = 0; return v; }
 bool land_busy() { return W.job.on; }
-const Prof& prof() { for (int i = 0; i < 4; ++i) g_prof.est[i] = g_est[i]; return g_prof; }
+const Prof& prof() { for (int i = 0; i < 4; ++i) g_prof.est[i] = double(W.est[i]); return g_prof; }
 void prof_reset() { g_prof = Prof(); }
 
 int64_t ready_radius_at(int64_t cam_x, int64_t cam_z, uint32_t gen) {

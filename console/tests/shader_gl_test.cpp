@@ -1471,7 +1471,17 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), light differs in %d px, %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, lb, distinct_colours(g.idx), distinct_colours(v.idx));
     ok(m && distinct_colours(g.idx) >= 4, "endless example: the chip draws what the processor's shader draws");
     ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
-    write_ppm_lit(outdir, "endless_example_chip", g.idx, g.lvl); write_ppm_lit(outdir, "endless_example_cpu", c.idx, c.lvl); write_ppm(outdir, "endless_example_voxdraw", v.idx);
+    write_ppm_lit(outdir, "endless_example_chip", g.idx, g.lvl); write_ppm_lit(outdir, "endless_example_cpu", c.idx, c.lvl); write_ppm_lit(outdir, "endless_example_voxdraw", v.idx, v.lvl);
+    if (!outdir.empty()) {   // vox_draw (no chip) at four places of the land: the start, a snow top, a shore, a forest
+      const int64_t PZ[][3] = {{300, 75, 0}, {188, 150, 0}, {196, 0, 1024}, {172, -10, 0}};
+      for (int k = 0; k < 4; ++k) {
+        std::string t = repl(ex, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(100000000 + PZ[k][0]) + " * 256;");
+        t = repl(t, "(0 - 50000000 + 75) * 256", "(0 - 50000000 + " + std::to_string(PZ[k][1]) + ") * 256");
+        t = repl(t, "global yaw: i64 = 0;", "global yaw: i64 = " + std::to_string(PZ[k][2]) + ";");
+        const EPic vv = epicture(sg, 0, t, 1 << 30, err);
+        write_ppm_lit(outdir, "vd_" + std::to_string(k), vv.idx, vv.lvl);
+      }
+    }
   }
   // ---- 5b. pictures of a walk with the example (only with --out): the eye walks on, turning a little, the chip draws a picture every 6 ticks ----
   if (!outdir.empty()) {

@@ -165,6 +165,8 @@ typedef bool (*LandRule)(void* ctx, int64_t x0, int64_t z0, int64_t* units);
 constexpr int64_t kLandSlow = 1000000;
 int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made);
 int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made);
+constexpr int64_t kLandTickBudget = 150000;   // units a tick for making pieces: about 1 ms on the handheld (a sprint of 0.7 blocks a tick needs 0.7 pieces a tick at about 147,000 units for the example); one stage always runs when a piece is missing
+int64_t land_step_worst_ns_take();   // the longest land_step call since the last call of this, in ns
 bool land_busy();   // land_step is in the middle of a piece   // the same in stages (see console_vox_window.cpp): what the tick runs
 // Where the time of making pieces goes (nanoseconds, summed since prof_reset; the worst piece's too): 0 the land rule, 1 the stored changes and the heights, 2 light, 3 evictions,
 // 4 pieces made, 5 the worst piece in all (rule + heights + light)

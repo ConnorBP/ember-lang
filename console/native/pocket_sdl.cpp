@@ -1206,6 +1206,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         perf_last_ms = t;
         ++perf_sec;
         std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+        std::fprintf(stderr, "LAND t=%d worst_step_ms=%.2f\n", perf_sec, ec_vox_info(10) / 1000.0);   // the land work of the worst tick of this second (making pieces, apart from the cart and the upload)
         backlog_peak_ms = 0.0;
         if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     };

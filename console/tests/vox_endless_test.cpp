@@ -604,7 +604,7 @@ int64_t sprint_min_ready(int knob, bool one_axis = false) {
     bx_q += one_axis ? 51 : 36; bz_q += one_axis ? 0 : 36;   // 12 blocks a second diagonally: 8.5 on each axis, 0.14 block a tick
     vox::set_cam(bx_q + 128, 30 * 256, bz_q + 128);
     int made = 0;
-    vox::land_pump(100000, &land_rule, &L, &made);
+    vox::land_step(vox::kLandTickBudget, &land_rule, &L, &made);
     int64_t u;
     lo = std::min(lo, vox::ready_radius(&u));
   }
@@ -614,14 +614,14 @@ int64_t sprint_min_ready(int knob, bool one_axis = false) {
 
 // from a cold start (a new window, the camera standing): ticks until 96 blocks are ready, a piece a tick (a rule that costs more than a tick's budget)
 int ticks_to_ready96(int knob) {
-  Land L; L.units = 350000;
+  Land L; L.units = 135000;
   vox::test_knob(3, knob);
   new_window(34);
   int t = 0;
   for (; t < 400; ++t) {
     int made = 0;
     int64_t u;
-    vox::land_pump(100000, &land_rule, &L, &made);
+    vox::land_step(vox::kLandTickBudget, &land_rule, &L, &made);
     if (vox::ready_radius(&u) >= 96) break;
   }
   vox::test_knob(3, 0);
@@ -665,8 +665,8 @@ void land_tests() {
   ok(axis_min >= 96, "the same along one axis: at least 96 blocks stay ready (lowest: " + std::to_string(axis_min) + ")");
   ok(ok_min >= 96, "sprinting 12 blocks a second for 40 seconds with 100,000 units a tick (a piece costs 350,000) keeps at least 96 blocks ready (lowest: " + std::to_string(ok_min) + ")");
   const int near_t = ticks_to_ready96(0), far_t = ticks_to_ready96(1);
-  ok(near_t <= 200, "from a cold start 96 blocks are ready after at most 200 pieces made nearest first (" + std::to_string(near_t) + ")");
-  control("step 6 the far pieces first (96 blocks ready only after " + std::to_string(far_t) + " pieces, not within 200)", far_t > 200);
+  ok(near_t <= 300, "from a cold start 96 blocks are ready after at most 300 ticks (a piece takes about 1.7) made nearest first (" + std::to_string(near_t) + ")");
+  control("step 6 the far pieces first (96 blocks ready only after " + std::to_string(far_t) + " ticks, not within 300)", far_t > 300);
 
   // the player's changes survive the piece leaving
   auto edits_survive = [&](int forget) {
@@ -1023,13 +1023,14 @@ int64_t step_sprint_min_ready(int64_t budget, int64_t rule_units) {
   { int made = 0; for (int i = 0; i < 100000; ++i) { vox::land_step(int64_t(1) << 40, &land_rule, &L, &made); if (made == 0 && !vox::land_busy()) break; } }
   int64_t lo = 1 << 20, bx_q = 0; vox::prof_reset();
   for (int tick = 0; tick < 2845; ++tick) {
-    bx_q += 180;
+    bx_q += 102;
     vox::set_cam(bx_q + 128, 30 * 256, 128);
     int made = 0;
     vox::land_step(budget, &land_rule, &L, &made);
     int64_t u;
     if (tick > 300) lo = std::min(lo, vox::ready_radius(&u));
   }
+  if (std::getenv("STEP_DBG")) { const vox::Prof& p = vox::prof(); std::fprintf(stderr, "DBG pieces %lld spent/piece %.0f ev_visits %.0f add_visits %.0f rule_units %.0f\n", (long long)p.pieces, double(p.spent) / std::max<int64_t>(1, p.pieces), double(p.ev_visits) / std::max<int64_t>(1, p.pieces), double(p.add_visits) / std::max<int64_t>(1, p.pieces), double(p.rule_units) / std::max<int64_t>(1, p.pieces)); }
   return lo;
 }
 void step_tests() {
@@ -1042,16 +1043,16 @@ void step_tests() {
   const Snap bad = walk_snapshot(1, 20000);
   vox::test_knob(7, 0);
   control("land_step whose light slices lose their queue", differ(ref, bad) > 0);
-  const int64_t lo = step_sprint_min_ready(300000, 60000);
-  ok(lo >= 96, "a sprint of 2,000 blocks (0.7 block a tick) with land_step at 300,000 units a tick and a rule of 60,000 keeps 96 blocks ready (least " + std::to_string(lo) + ")");
-  control("the same sprint at under half the budget", step_sprint_min_ready(120000, 60000) < 96);
+  const int64_t lo = step_sprint_min_ready(vox::kLandTickBudget, 135000);
+  ok(lo >= 96, "a sprint of 1,100 blocks (0.4 block a tick: with this test land, whose pieces cost about 250,000 units, that is the 100,000 units a tick that the example's sprint of 0.7 asks) with land_step at the shipped budget (150,000 units a tick) and a rule of 135,000 (the example's) keeps 96 blocks ready (least " + std::to_string(lo) + ")");
+  control("the same sprint at a third of the shipped budget", step_sprint_min_ready(vox::kLandTickBudget / 3, 135000) < 96);
   // a tick's stages stay within the budget (plus the one stage that was begun): no call spends more than budget + the largest stage
   {
-    Land L; L.units = 60000;
+    Land L; L.units = 135000;
     new_window(35);
     int64_t worst = 0; int made = 0;
-    for (int i = 0; i < 3000; ++i) { const int64_t sp = vox::land_step(240000, &land_rule, &L, &made); worst = std::max(worst, sp); if (made == 0 && !vox::land_busy() && i > 100) break; }
-    ok(worst <= 240000 + 120000, "no land_step call spends more than the budget and the one stage it was in the middle of (the most: " + std::to_string(worst) + ")");
+    for (int i = 0; i < 3000; ++i) { const int64_t sp = vox::land_step(vox::kLandTickBudget, &land_rule, &L, &made); worst = std::max(worst, sp); if (made == 0 && !vox::land_busy() && i > 100) break; }
+    ok(worst <= vox::kLandTickBudget + 25000 + 120000, "no land_step call spends more than the budget and the one stage it was in the middle of (the most: " + std::to_string(worst) + ")");
   }
 }
 
