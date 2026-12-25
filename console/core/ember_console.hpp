@@ -286,6 +286,7 @@ EC_API int ec_shade_grid_info(int k, int which);         // grid k: 0 width, 1 h
 EC_API const uint32_t* ec_shade_grid_cells(int k);       // the processor's copy of the cells (tests)
 EC_API int ec_shade_fill_count(void);                    // the fills of the tick(s) not yet drawn; per-call functions (ec_shade_info, ec_shade_uniforms) take 1048576 + i for fill i
 EC_API void ec_shade_fills_done(void);                   // the host drew them (in order, before the picture's calls)
+EC_API int ec_shade_reads_before(void);                  // 1 when a shader of the cart reads before(): the host then keeps the picture before (ec_shade_each_tick is also 1 for a cart with grids)
 EC_API int ec_shade_epoch(void);                        // goes up whenever the picture before is forgotten: a load, a hot swap, a reset
 EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count, 14 15 pixel size, 16 the call's own number (never used twice in a run)
 EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader

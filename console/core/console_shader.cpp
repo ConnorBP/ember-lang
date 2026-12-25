@@ -1514,6 +1514,7 @@ EC_API int ec_shade_count(void) { return int(g_calls.size()); }
 // picture after every tick, and call ec_shade_epoch to know when to forget it. The epoch goes up when the picture before is forgotten (a load, a hot swap, a reset).
 EC_API int ec_shade_each_tick(void) { return (g_any_last || g_any_grid) ? 1 : 0; }
 EC_API int ec_shade_epoch(void) { return g_last_epoch; }
+EC_API int ec_shade_reads_before(void) { return g_any_last ? 1 : 0; }   // 1 when a shader of the cart reads before(): only then a host keeps the picture before (ec_shade_each_tick is also 1 for a cart with grids)
 EC_API int ec_shade_has_last(void) { return g_last_ticks > 0 ? 1 : 0; }   // a tick has ended since the picture before was forgotten: what the cart shows is "the picture before", even with no shade call in it
 EC_API void ec_shade_forget(void) { shade_forget_last(); }
 // Shader-filled grids (plan_GPU_SHADERS 10.12). A host that draws: after each tick, the fills of that tick (ec_shade_fill_count; per-call functions take

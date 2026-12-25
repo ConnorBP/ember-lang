@@ -560,6 +560,8 @@ void ShaderGl::free_all() {
   look_ver_ = -1; vox_display_ = -1; see_key_valid_ = false;
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_); del_t(last_);
+  for (GridT& gt : grids_) grid_free(gt);
+  grid_epoch_ = -1;
   if (f_fbo_) { g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0; }
   if (f_cells_.tex) { g_.DeleteTextures(1, &f_cells_.tex); f_cells_.tex = 0; }
   fuse_failed_ = false; pend_valid_ = false;
@@ -598,6 +600,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
   p.u_last = U("u_last");
+  p.u_grid[0] = U("u_grid0"); p.u_grid[1] = U("u_grid1"); p.u_grid[2] = U("u_grid2"); p.u_grid[3] = U("u_grid3");
   p.u_ve = U("u_ve[0]");
   p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
@@ -672,6 +675,8 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
       g_.Uniform1i(pr.u_aim, 7);
     }
   }
+  for (int k = 0; k < kMaxGrids; ++k)   // the grids (units 1 to 4: no pass of a call binds anything else there)
+    if (pr.u_grid[k] >= 0 && grids_[k].tex[grids_[k].cur]) { bind(1 + k, grids_[k].tex[grids_[k].cur]); g_.Uniform1i(pr.u_grid[k], 1 + k); }
   if (pr.u_last >= 0 && last_.tex) { bind(10, last_.tex); g_.Uniform1i(pr.u_last, 10); }   // the picture of the tick before (before / before_light)
   const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
   for (int i = 0; i < n; ++i) {
@@ -911,6 +916,88 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     return false;
   }
   return true;
+}
+
+// ---- grids a shader fills (plan 10.12) ----
+namespace { constexpr unsigned kR32UI = 0x8236; }
+void ShaderGl::grid_free(GridT& gt) {
+  for (int i = 0; i < 2; ++i) {
+    if (gt.fbo[i]) g_.DeleteFramebuffers(1, &gt.fbo[i]);
+    if (gt.tex[i]) g_.DeleteTextures(1, &gt.tex[i]);
+  }
+  gt = GridT();
+}
+
+void ShaderGl::draw_setup() {
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  for (unsigned cap : {DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST, CULL_FACE}) g_.Disable(cap);
+  g_.BindBuffer(ARRAY_BUFFER, quad_);
+  g_.EnableVertexAttribArray(0);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
+}
+
+bool ShaderGl::grid_frame(int epoch, int n, const int* w, const int* h, std::string& err) {
+  if (!ready_) { err = "ShaderGl is not ready"; return false; }
+  if (n > kMaxGrids) n = kMaxGrids;
+  const bool fresh = epoch != grid_epoch_;
+  grid_epoch_ = epoch;
+  for (int k = 0; k < kMaxGrids; ++k) {
+    GridT& gt = grids_[k];
+    if (k >= n) { if (gt.tex[0]) grid_free(gt); continue; }
+    if (gt.tex[0] && !fresh && gt.w == w[k] && gt.h == h[k]) continue;
+    grid_free(gt);
+    gt.w = w[k]; gt.h = h[k];
+    const std::vector<uint32_t> zero(size_t(gt.w) * size_t(gt.h), 0u);
+    g_.GetError();
+    for (int i = 0; i < 2; ++i) {
+      g_.ActiveTexture(TEXTURE0);
+      g_.GenTextures(1, &gt.tex[i]);
+      g_.BindTexture(TEXTURE_2D, gt.tex[i]);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+      g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR32UI, gt.w, gt.h, 0, kRedInteger, kUnsignedInt, zero.data());
+      g_.GenFramebuffers(1, &gt.fbo[i]);
+      g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[i]);
+      g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, gt.tex[i], 0);
+      if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { g_.BindFramebuffer(FRAMEBUFFER, 0); err = "this context cannot draw into a whole number target (grids)"; return false; }
+    }
+    g_.BindFramebuffer(FRAMEBUFFER, 0);
+    if (g_.GetError() != NO_ERROR_) { err = "GL error while making a grid"; return false; }
+  }
+  return true;
+}
+
+bool ShaderGl::fill_grid(int k, const CallDesc& c, std::string& err) {
+  if (!ready_ || k < 0 || k >= kMaxGrids || !grids_[k].tex[0]) { err = "a fill without a grid"; return false; }
+  if (c.prog < 0 || size_t(c.prog) >= progs_.size()) { err = "a fill without a program"; return false; }
+  GridT& gt = grids_[k];
+  g_.GetError();
+  draw_setup();
+  set_call_state(progs_[size_t(c.prog)], c);   // binds every grid (this one too: its current cells, which are what the shader reads of its own) and the globals
+  g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[1 - gt.cur]);
+  g_.Viewport(0, 0, gt.w, gt.h);
+  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  if (grid_swap_) gt.cur = 1 - gt.cur;
+  const unsigned e = g_.GetError();
+  if (e != NO_ERROR_) { char b[64]; std::snprintf(b, sizeof b, "GL error 0x%x while filling a grid", e); err = b; return false; }
+  return true;
+}
+
+bool ShaderGl::read_grid(int k, std::vector<uint32_t>& out) {
+  if (!ready_ || k < 0 || k >= kMaxGrids || !grids_[k].tex[0]) return false;
+  const GridT& gt = grids_[k];
+  std::vector<uint32_t> px(size_t(gt.w) * size_t(gt.h) * 4, 0u);   // (ES 3.0 always reads an unsigned integer target as RGBA_INTEGER)
+  g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[gt.cur]);
+  g_.PixelStorei(PACK_ALIGNMENT, 1);
+  g_.ReadPixels(0, 0, gt.w, gt.h, kRGBAInteger, kUnsignedInt, px.data());
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  out.resize(size_t(gt.w) * size_t(gt.h));
+  for (size_t i = 0; i < out.size(); ++i) out[i] = px[i * 4];
+  return g_.GetError() == NO_ERROR_;
 }
 
 // ---- the picture of the tick before (plan 10.11) ----

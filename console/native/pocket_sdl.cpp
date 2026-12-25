@@ -935,9 +935,49 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
-        glp.sg.last_frame(ec_shade_each_tick() != 0, ec_shade_epoch());   // before(): the picture of the tick before is kept while a shader of the cart reads it
+        glp.sg.last_frame(ec_shade_reads_before() != 0, ec_shade_epoch());   // before(): the picture of the tick before is kept while a shader of the cart reads it
+        {   // plan 10.12: the grids shaders fill. The fills of the tick(s) since the last frame are drawn in order before the picture's calls (the core hands them over once)
+            const int ng = ec_shade_grid_count();
+            if (ng > 0) {
+                std::string gerr;
+                int gw[ember::display::ShaderGl::kMaxGrids] = {}, gh[ember::display::ShaderGl::kMaxGrids] = {};
+                for (int g = 0; g < ng && g < ember::display::ShaderGl::kMaxGrids; ++g) { gw[g] = ec_shade_grid_info(g, 0); gh[g] = ec_shade_grid_info(g, 1); }
+                bool gok = glp.sg.grid_frame(ec_shade_epoch(), ng, gw, gh, gerr);
+                const int nf = ec_shade_fill_count();
+                const int ns0 = ec_shader_count();
+                if (int(shade_prog.size()) != ns0) { shade_prog.assign(size_t(ns0), -1); shade_hash.assign(size_t(ns0), 0); }
+                for (int f = 0; f < nf && gok; ++f) {
+                    const int fi = (1 << 20) + f, k = ec_shade_info(fi, 0);
+                    if (k < 0 || k >= ns0 || ec_shader_info(k, 10) < 0) { gerr = "bad fill"; gok = false; break; }
+                    if (shade_prog[size_t(k)] < 0) {
+                        std::vector<std::string> names;
+                        std::vector<int> kinds;
+                        const int nu = ec_shader_info(k, 0);
+                        for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
+                        const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+                        shade_hash[size_t(k)] = h;
+                        shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, gerr, {});
+                        if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; gok = false; break; }
+                    }
+                    ember::display::ShaderGl::CallDesc fc;
+                    fc.prog = shade_prog[size_t(k)];
+                    fc.frame = ec_shade_info(fi, 7);
+                    fc.uniforms = ec_shade_uniforms(fi); fc.n_uniforms = ec_shade_info(fi, 13);
+                    gok = glp.sg.fill_grid(ec_shader_info(k, 10), fc, gerr);
+                }
+                if (gok) ec_shade_fills_done();
+                else {   // the chip cannot make or fill a grid: the core works the grids out itself (from zero) for the rest of the run
+                    std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", gerr.c_str());
+                    shade_off = true;
+                    ec_shade_host(0);
+                    if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); }
+                    model.invalidate();
+                    return false;
+                }
+            }
+        }
         if (n <= 0) {
-            if (ec_shade_each_tick() && ec_shade_has_last()) glp.sg.keep_plain(ec_framebuffer(), ec_light_plane(), d && d[2]);   // nothing shaded: the cart's own picture is the one shown
+            if (ec_shade_reads_before() && ec_shade_has_last()) glp.sg.keep_plain(ec_framebuffer(), ec_light_plane(), d && d[2]);   // nothing shaded: the cart's own picture is the one shown
             if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); model.invalidate(); }
             return false;
         }
