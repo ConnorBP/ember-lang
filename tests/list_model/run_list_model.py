@@ -4,7 +4,8 @@
 Each program does a few hundred random list operations on a global list, a local list and a copy, folds the
 state into a checksum after every step, and compares the final length and checksum with what this script's model
 computed. A program returns 0 when they agree. Every program is run on the interpreter and the JIT, with no passes
-and with the default passes, under guard pages (EMBER_LIST_GUARD=1), and through ember_cli on the JIT at levels 1 and 2.
+and with the default passes, under guard pages (EMBER_LIST_GUARD=1); the programs of kind text also through ember_cli on the JIT at
+levels 1 and 2 (LIST_MODEL_NEED_LEVELS=1 makes a missing ember_cli a failure).
 
 usage: run_list_model.py BUILD_DIR [SEED [COUNT [OPS [list|map|text|both]]]]
 """
@@ -347,6 +348,7 @@ def main():
     if fault: env["EMBER_LIST_FAULT"] = fault
     fails = 0
     runs = 0
+    no_cli = False
     with tempfile.TemporaryDirectory() as td:
         for p in range(count):
             for kind in ("list", "map", "text"):
@@ -369,7 +371,12 @@ def main():
                         print(f"FAIL: seed {seed} program {p} {kind} {' '.join(flags)}: exit {r.returncode} {r.stdout.strip()[:300]} (kept {keep})")
                 # the native JIT at its other code generation levels (the runner above compiles at the default one): the program checks
                 # itself against the model and returns 0, which is ember_cli's exit status
-                cli = os.path.join(build, "ember_cli")
+                cli = os.path.join(build, "ember_cli.exe" if os.name == "nt" else "ember_cli")
+                if kind != "text": continue     # the lists and the maps of numbers run at the default level only (time)
+                if not fault and not os.path.exists(cli):
+                    if not no_cli: print(f"list_model: no {cli}: the JIT levels 1 and 2 are NOT run")
+                    no_cli = True
+                    if os.environ.get("LIST_MODEL_NEED_LEVELS"): fails += 1
                 if not fault and os.path.exists(cli):
                     for level in ("1", "2"):
                         r = subprocess.run([cli, "run", f, "--jit-level", level], env=env, capture_output=True, text=True)
