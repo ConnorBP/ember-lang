@@ -413,3 +413,4 @@ valid_map_user_fn_collision.ember	refused:aggregate_slot
 valid_map_values.ember	refused:aggregate_slot
 valid_map_param.ember	refused:aggregate_param,aggregate_slot
 valid_map_compound_call_twin.ember	refused:aggregate_slot
+valid_map_methods.ember	refused:aggregate_slot
