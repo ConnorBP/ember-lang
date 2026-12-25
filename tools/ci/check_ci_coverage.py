@@ -40,7 +40,7 @@ CLAIMS = [
     (r'^(win64_abi|bundler_test|binding_abi|ember_cli_pipe_live|keyed_dispatch_(codegen|extensions|hot_reload|modules|outer_thunk)|polymorphic_(cli|pass)|v0_4_hardening|bench_ember_vs_as)$', ['build-test']),
     (r'^(aapcs64_classify|emit_arm64|x18_avoidance|keyed_dispatch_arm64_reject|coroutine_darwin|jit_memory_darwin)$', ['macos-arm64', 'linux-arm64-qemu']),
     (r'^(coroutine_linux_arm64|jit_memory_linux_arm64)$', ['linux-arm64-qemu']),
-    (r'^(console_abi|console_cart_wasm|console_warmlings|wasm_interp_acceptance)$', ['wasm']),
+    (r'^(console_abi|console_cart_wasm|console_region_store|console_warmlings|wasm_interp_acceptance)$', ['wasm']),
     (r'^vst3_', ['vst3-windows']),
     (r'^(fp|hb)_', []),
 ]

@@ -124,7 +124,10 @@
     ['vox_endless', 'vox_endless(seed: i64) -> i64', 'an endless world instead of vox_new: a window of 256 x 256 columns that follows the camera; an @land function makes each 16 x 16 piece'],
     ['vox_ready', 'vox_ready() -> i64', 'how many blocks around the camera have their cells made (up to about 128); 0 while light is owed and in a world from vox_new'],
     ['vox_face', 'vox_face() -> i64', 'the face the last vox_pick found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z'],
-    ['far', 'far(h: i64, block: i64) -> i64', 'what an @far function returns for a cell of 4 x 4 blocks: h is 1 plus the y of its highest block, block its id']
+    ['far', 'far(h: i64, block: i64) -> i64', 'what an @far function returns for a cell of 4 x 4 blocks: h is 1 plus the y of its highest block, block its id'],
+    ['vox_saved', 'vox_saved() -> i64', 'in an endless world: 0 when everything the player changed is safely stored, else bits: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory and are tried again), 4 a stored region is damaged and not overwritten, 8 some changes could not be kept'],
+    ['vox_world', 'vox_world(id: i64) -> i64', 'the number the next vox_endless world is stored under (default: its seed); call it before vox_endless. Returns 1'],
+    ['vox_world_erase', 'vox_world_erase(id: i64) -> i64', 'forgets everything stored for world id (the world in play starts again from the land rule); returns 1']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],
