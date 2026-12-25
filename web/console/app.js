@@ -503,13 +503,13 @@
   // ---- the regions of an endless block world (console/core/console_vox_region.hpp; region_store.js has the records and the conversation with the core) -----------------
   // The same IndexedDB as the big saves, keys "reg:<world>:<rx>:<rz>:a|b" under the cart's own prefix. A region is loaded before the window needs it (the core waits), written when
   // it changed (at most every 30 seconds) and when the page is hidden or closing. A module built before the regions (no _ec_reg_pull) simply has no store: the changes stay in memory.
-  let regionDriver = null;
+  let regionDriver = null, regionNoDb = false, regionToldNoDb = false;
   function regionBackend() {
     return {
-      get: async function (key) { const db = await blobOpen(); if (!db) return { ok: true, v: undefined }; return blobGet(db, key); },
+      get: async function (key) { const db = await blobOpen(); if (!db) { regionNoDb = true; return { ok: true, v: undefined }; } return blobGet(db, key); },
       put: async function (key, value) {
         const db = await blobOpen();
-        if (!db) return 1;
+        if (!db) { regionNoDb = true; return 1; }
         return new Promise(function (resolve) {
           try {
             const tx = db.transaction('b', 'readwrite');
@@ -545,9 +545,17 @@
     };
   }
   function regionBind(id) {
-    if (!M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }
+    if (EMBED || !M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }   // (a framed copy keeps nothing in browser storage)
     const RS = window.EmberRegionStore;
-    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id)));
+    regionNoDb = false; regionToldNoDb = false;
+    if (regionDriver) regionDriver.release();
+    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), (function () { try { return window.localStorage; } catch (e) { return null; } })()), {
+      locks: (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks : null,
+      lockPrefix: blobKeyBase(id) + 'lock:',
+      unavailable: function () { return regionNoDb; },
+      onNoStore: function () { if (!regionToldNoDb) { regionToldNoDb = true; say2('This browser keeps no data for this page (a private window?): what you build in the world will not be stored.', 'warn'); } }
+    });
+    blobOpen().then(function (db) { if (!db) regionNoDb = true; });
     regionDriver.bind();
   }
   function regionPoll() { if (regionDriver) regionDriver.poll(); }

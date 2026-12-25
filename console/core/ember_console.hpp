@@ -206,7 +206,7 @@ EC_API void ec_blob_done(int slot, int counter, int ok);
 EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
 // The regions of an endless block world (console_vox_region.hpp): the host calls ec_reg_attach(1) after loading a cart, then after each tick takes the core's requests with
 // ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
-// ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused),
+// ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused: damaged, 4 another window writes this world, 5 no store in this browser),
 // ec_reg_erased. ec_reg_flush() asks for all changes to be written at once (the game stops, pauses, goes to the background); ec_reg_busy() is 1 until they are safe.
 EC_API void ec_reg_attach(int on);
 EC_API int ec_reg_next(int* out);

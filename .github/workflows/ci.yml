@@ -249,6 +249,18 @@ jobs:
           # Advisory only (never fails the job): a byte difference is expected across emsdk versions.
           cd ..
           cmp -s build_wasm_console/ember_console.js web/console/ember_console.js || echo "::warning::web/console/ember_console.js differs from a fresh build; rebuild with tools/build_console_web.sh if core or carts changed"
+      # The regions of an endless block world in the real page (tools/page_check/regions_check.mjs): index.html and app.js with the module built above, in a real
+      # Chromium, in real time: reload, closing the tab, the background, the back button, two tabs with one world, a browser without IndexedDB, and their controls.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: The real page in a browser (regions of an endless world)
+        env:
+          EMBER_REQUIRE_REGIONS: "1"
+        run: |
+          HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          echo "browser: $HS"
+          OUT="$RUNNER_TEMP/regions_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/regions_check.mjs .
 
   # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
   # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md

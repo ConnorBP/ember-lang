@@ -19,7 +19,41 @@
   function worldString(lo, hi) { return BigInt.asIntN(64, (BigInt(hi >>> 0) << 32n) | BigInt(lo >>> 0)).toString(); }
 
   class RegionStore {
-    constructor(backend, ns) { this.b = backend; this.ns = (ns || '') + 'reg:'; this.chain = Promise.resolve(); }
+    // journal (optional): a synchronous key-value store (localStorage). A browser may drop an IndexedDB transaction that is started while the page is being reloaded or closed,
+    // so every write is put into the journal first, in the same task as the call, and taken out when the store has it. A region read finds an entry that is newer than
+    // the records (the transaction was dropped), takes it and writes it into the records. Best effort: a journal that is full or refuses costs nothing but this safety.
+    constructor(backend, ns, journal) { this.b = backend; this.ns = (ns || '') + 'reg:'; this.jns = (ns || '') + 'regj:'; this.chain = Promise.resolve(); this.known = new Map(); this.j = journal || null; }
+    jkey(world, rx, rz) { return this.jns + world + ':' + rx + ':' + rz; }
+    jput(world, rx, rz, counter, crc, bytes) {
+      if (!this.j) return;
+      try {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        this.j.setItem(this.jkey(world, rx, rz), JSON.stringify({ w: world, x: rx, z: rz, c: counter, k: crc, b: btoa(bin) }));
+      } catch (e) { /* full or refused */ }
+    }
+    jdrop(world, rx, rz, counter) {
+      if (!this.j) return;
+      try {
+        const v = this.j.getItem(this.jkey(world, rx, rz));
+        if (v === null) return;
+        let o = null; try { o = JSON.parse(v); } catch (e) { /* damaged: dropped */ }
+        if (!o || o.c === counter) this.j.removeItem(this.jkey(world, rx, rz));
+      } catch (e) { /* ignore */ }
+    }
+    jget(world, rx, rz) {
+      if (!this.j) return null;
+      try {
+        const v = this.j.getItem(this.jkey(world, rx, rz));
+        if (v === null) return null;
+        const o = JSON.parse(v);
+        if (!o || o.w !== world || o.x !== rx || o.z !== rz || (o.c >>> 0) !== o.c || typeof o.b !== 'string') return null;
+        const bin = atob(o.b), u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        if (u.length === 0 || u.length > MAX_BYTES || crc32(u) !== o.k) return null;
+        return { counter: o.c, bytes: u };
+      } catch (e) { return null; }
+    }
     key(world, rx, rz, c) { return this.ns + world + ':' + rx + ':' + rz + ':' + c; }
     // one job at a time, in the order they were asked (as the native thread does)
     run(fn) { const p = this.chain.then(fn, fn); this.chain = p.then(function () {}, function () {}); return p; }
@@ -34,27 +68,46 @@
       const a = ra.ok ? this.good(ra.v, world, rx, rz) : null, b = rb.ok ? this.good(rb.v, world, rx, rz) : null;
       const any = (ra.ok && ra.v != null) || (rb.ok && rb.v != null);
       const failed = !ra.ok || !rb.ok;
-      const best = a && (!b || a.counter >= b.counter) ? a : b;
+      let best = a && (!b || a.counter >= b.counter) ? a : b;
+      const kk = this.key(world, rx, rz, '');
+      const jr = this.jget(world, rx, rz);
+      let rescued = null;
+      if (jr && (!best || jr.counter > best.counter)) { best = rescued = jr; }   // a write that the browser dropped: the journal has the newer bytes
+      else if (jr) this.jdrop(world, rx, rz, jr.counter);                         // the store has it: the entry is old
+      if (best || (!any && !failed)) this.known.set(kk, { a: a ? a.counter : 0, b: b ? b.counter : 0, top: rescued ? rescued.counter : 0 }); else this.known.delete(kk);
+      if (rescued) this.putKnown(world, rx, rz, rescued.bytes, this.known.get(kk), true).then(function () {}, function () {});   // (into the records, then out of the journal)
       // status for the core: 0 none stored, 1 stored, 2 damaged, 3 could not be read
-      return { best: best, a: a, b: b, status: best ? 1 : (any ? 2 : (failed ? 3 : 0)) };
+      return { best: best, a: a, b: b, status: best ? 1 : (any ? 2 : (failed ? 3 : 0)), rescued: !!rescued };
     }
     read(world, rx, rz) { return this.run(() => this.readNow(world, rx, rz)); }
     // status for the core: 1 safe, 0 failed, 2 the store is full, 3 refused (damaged)
+    // A region this store has read or written is written without reading it again: the put is then started in the same task as the call, which matters when the page is
+    // being closed (a promise chain of microtasks runs to its end before the page goes, a read of the store does not).
     write(world, rx, rz, bytes) {
+      const k = this.known.get(this.key(world, rx, rz, ''));
+      if (k) return this.putKnown(world, rx, rz, bytes, k);
       return this.run(async () => {
         const r = await this.readNow(world, rx, rz);
         if (r.status === 2 || r.status === 3) return r.status === 2 ? 3 : 0;
-        const target = !r.a ? 'a' : (!r.b ? 'b' : (r.a.counter < r.b.counter ? 'a' : 'b'));
-        const counter = r.best ? r.best.counter + 1 : 1;
-        const copy = Uint8Array.from(bytes);
-        const res = await this.b.put(this.key(world, rx, rz, target), { world: world, rx: rx, rz: rz, counter: counter, crc: crc32(copy), bytes: copy });
-        return res === 0 ? 1 : (res === 2 ? 2 : 0);
+        return this.putKnown(world, rx, rz, bytes, this.known.get(this.key(world, rx, rz, '')) || { a: 0, b: 0, top: 0 });
       });
+    }
+    async putKnown(world, rx, rz, bytes, k, fromJournal) {
+      const target = !k.a ? 'a' : (!k.b ? 'b' : (k.a < k.b ? 'a' : 'b'));
+      const counter = Math.max(k.a, k.b, k.top || 0) + 1;
+      const copy = Uint8Array.from(bytes);
+      const crc = crc32(copy);
+      if (!fromJournal) this.jput(world, rx, rz, counter, crc, copy);
+      const res = await this.b.put(this.key(world, rx, rz, target), { world: world, rx: rx, rz: rz, counter: counter, crc: crc, bytes: copy });
+      if (res === 0) { k[target] = counter; this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
+      return res === 0 ? 1 : (res === 2 ? 2 : 0);
     }
     // every record of one world, by the exact shape of its keys
     erase(world) {
       return this.run(async () => {
         const prefix = this.ns + world + ':';
+        for (const kk of [...this.known.keys()]) if (kk.startsWith(prefix)) this.known.delete(kk);
+        if (this.j) { try { const jp = this.jns + world + ':'; const del = []; for (let i = 0; i < this.j.length; i++) { const kj = this.j.key(i); if (kj && kj.startsWith(jp) && /^-?\d+:-?\d+$/.test(kj.slice(jp.length))) del.push(kj); } for (const kj of del) this.j.removeItem(kj); } catch (e) { /* ignore */ } }
         const ks = await this.b.keys(prefix);
         let ok = true;
         for (const k of ks) {
@@ -67,13 +120,50 @@
     }
   }
 
-  // The conversation with the core (ec_reg_*): `M` is the module. Answers come back through promises, on the page's thread.
+  // Two windows with the same world: the one that gets the lock of the world (navigator.locks, held until the window goes) is the only one that writes it. The other still
+  // reads, plays and keeps its changes in memory, and is told so (status 4): its view of a region is not the newest one, so it must never write it over the other's.
+  const releasing = new Map();   // lock name -> the promise that is done when this page has let the lock go (a cart that is loaded again asks for it again)
   class RegionDriver {
-    constructor(M, store) { this.M = M; this.store = store; this.open = 0; this.gen = 0; }
+    // opts: { locks: navigator.locks or null, lockPrefix: string, unavailable: () => bool (this browser keeps nothing) }
+    constructor(M, store, opts) { this.M = M; this.store = store; this.open = 0; this.gen = 0; this.o = opts || {}; this.held = new Map(); }
     ok() { return this.M && typeof this.M._ec_reg_pull === 'function'; }
     bind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(1); }
-    unbind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(0); }
+    unbind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(0); this.release(); }
+    release() { for (const h of this.held.values()) { h.gone = true; h.release(); } this.held.clear(); }
     idle() { return this.open === 0; }
+    // true when this window writes the world
+    haveLock(world) {
+      if (!this.o.locks) return Promise.resolve(true);
+      let h = this.held.get(world);
+      if (h) return h.got;
+      const name = (this.o.lockPrefix || '') + world;
+      h = { release: function () {}, got: null, gone: false };
+      const locks = this.o.locks;
+      const before = releasing.get(name) || Promise.resolve();
+      let finished;
+      const done = new Promise(function (r) { finished = r; });
+      releasing.set(name, done);
+      h.got = before.then(function () {
+        return new Promise(function (resolve) {
+          // asked for 2 seconds: a window that was closed or reloaded a moment ago may not have let go yet
+          const ac = typeof AbortController === 'function' ? new AbortController() : null;
+          const timer = ac ? setTimeout(function () { ac.abort(); }, 2000) : null;
+          let req;
+          try {
+            req = locks.request(name, ac ? { signal: ac.signal } : { ifAvailable: true }, function (lock) {
+              if (timer) clearTimeout(timer);
+              if (!lock) { resolve(false); return undefined; }
+              resolve(!h.gone);
+              if (h.gone) return undefined;   // the cart was unloaded while the lock was being asked for: not held
+              return new Promise(function (rel) { h.release = rel; });
+            });
+          } catch (e) { if (timer) clearTimeout(timer); resolve(true); finished(); return; }   // a browser that cannot lock: no guard
+          req.then(finished, function (e) { if (timer) clearTimeout(timer); resolve(!(e && e.name === 'AbortError')); finished(); });
+        });
+      });
+      this.held.set(world, h);
+      return h.got;
+    }
     poll() {
       if (!this.ok()) return;
       const M = this.M, gen = this.gen;
@@ -83,29 +173,32 @@
         const o = M._ec_reg_req() >> 2, I = M.HEAP32;
         const lo = I[o], hi = I[o + 1], rx = I[o + 2], rz = I[o + 3], counter = I[o + 4], len = I[o + 5];
         const world = worldString(lo, hi);
+        const self = this;
         let job;
         if (kind === 1) {
+          this.haveLock(world);   // (asked at the first sight of a world, so that the first window to read it is the one that writes it)
           job = this.store.read(world, rx, rz).then(function (r) {
-            if (gen !== this.gen) return;
+            if (gen !== self.gen) return;
             let n = 0;
             if (r.status === 1) {
               if (r.best.bytes.length > 0 && r.best.bytes.length <= MAX_BYTES) { M.HEAPU8.set(r.best.bytes, M._ec_reg_buffer()); n = r.best.bytes.length; }
               else r.status = 2;
             }
             M._ec_reg_loaded(lo, hi, rx, rz, r.status, n);
-          }.bind(this));
+          });
         } else if (kind === 2) {
           const p = M._ec_reg_data(), bytes = len > 0 ? M.HEAPU8.slice(p, p + len) : new Uint8Array(0);
-          job = this.store.write(world, rx, rz, bytes).then(function (st) {
-            if (gen === this.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st);
-          }.bind(this));
+          job = this.haveLock(world).then(function (mine) {
+            if (self.o.unavailable && self.o.unavailable()) { if (self.o.onNoStore) self.o.onNoStore(); return 5; }
+            if (!mine) return 4;
+            return self.store.write(world, rx, rz, bytes);
+          }).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
         } else {
-          job = this.store.erase(world).then(function (okk) {
-            if (gen === this.gen) M._ec_reg_erased(lo, hi, okk ? 1 : 0);
-          }.bind(this));
+          job = this.haveLock(world).then(function (mine) { return mine ? self.store.erase(world) : false; })
+            .then(function (okk) { if (gen === self.gen) M._ec_reg_erased(lo, hi, okk ? 1 : 0); });
         }
         this.open++;
-        job.then(function () { this.open--; }.bind(this), function () { this.open--; }.bind(this));
+        job.then(function () { self.open--; }, function () { self.open--; });
       }
     }
     // the page is hidden, paused or closing: every region that changed is handed to the store now (the transactions are started; the browser finishes them if it can)

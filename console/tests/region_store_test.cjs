@@ -30,6 +30,7 @@ class MemBackend {
   async get(key) { if (!this.step()) return this.hang(); await tick(); return { ok: true, v: this.m.has(key) ? this.m.get(key) : undefined }; }
   async put(key, value) {
     if (this.full) return 2;
+    if (this.drop) return 1;   // the browser dropped the transaction (the page was being reloaded): nothing stored, nothing answered in time
     const was = this.dead;
     if (!this.step()) {
       if (!was && this.applyCut) this.m.set(key, this.partial ? Object.assign({}, value, { bytes: value.bytes.slice(0, value.bytes.length >> 1) }) : value);   // the put went through, its answer did not
@@ -80,6 +81,35 @@ async function recordsTests() {
   be3.full = false;
   r = await rs3.read('5', 0, 0);
   check(r.status === 1 && r.best.bytes[0] === 9, 'nothing saved is lost when the store is full');
+  // a write that the browser drops (a reload): the journal has it, the next read takes it into the records
+  {
+    const mk = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, key: (i) => [...m.keys()][i] || null, get length() { return m.size; } }; };
+    const be5 = new MemBackend(), j5 = mk();
+    const s5 = new RegionStore(be5, 'x:', j5);
+    await s5.write('9', 1, 2, A);                // stored
+    be5.drop = true;
+    check((await s5.write('9', 1, 2, B)) === 0, 'a dropped transaction is told as a failure');
+    check(j5.m.size === 1, 'the dropped write is in the journal');
+    be5.drop = false;
+    const s6 = new RegionStore(be5, 'x:', j5);   // the page again
+    let r6 = await s6.read('9', 1, 2);
+    check(r6.status === 1 && r6.rescued && r6.best.bytes.length === 3 && r6.best.bytes[0] === 9, 'the next read takes the newer bytes from the journal');
+    for (let q = 0; q < 6; q++) await tick();
+    check(j5.m.size === 0, 'and they are in the records now: the journal is empty');
+    const s7 = new RegionStore(be5, 'x:');
+    r6 = await s7.read('9', 1, 2);
+    check(r6.status === 1 && r6.best.bytes[0] === 9, 'a store without the journal reads the same bytes from the records');
+    // a damaged journal entry is not taken
+    j5.setItem('x:regj:9:1:2', '{"w":"9","x":1,"z":2,"c":99,"k":1,"b":"AAAA"}');
+    const s8 = new RegionStore(be5, 'x:', j5);
+    r6 = await s8.read('9', 1, 2);
+    check(!r6.rescued && r6.best.bytes[0] === 9, 'a journal entry whose check sum is wrong is not taken');
+    // control: no journal, the same dropped write is lost
+    const be9 = new MemBackend(), s9 = new RegionStore(be9, 'x:');
+    await s9.write('9', 1, 2, A); be9.drop = true; await s9.write('9', 1, 2, B); be9.drop = false;
+    const r9 = await new RegionStore(be9, 'x:').read('9', 1, 2);
+    control(r9.status === 1 && r9.best.bytes.length === 5, 'without the journal a write dropped by a reload is lost (the older bytes are read)');
+  }
   // erase takes one world's exact keys only
   const be4 = new MemBackend(); const rs4 = new RegionStore(be4, 'x:');
   await rs4.write('1', 0, 0, A); await rs4.write('12', 0, 0, A); await rs4.write('1', 5, -5, A);

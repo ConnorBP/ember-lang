@@ -63,6 +63,7 @@ struct Job {
     std::vector<uint8_t> bytes;
 };
 
+bool g_lock_said = false;
 bool g_att = false;
 int64_t g_world = 0, g_world_over = 0;
 bool g_world_set = false;
@@ -417,7 +418,7 @@ void reg_attach(bool on) {
         g_cur = Job();
         g_regs.clear();
         g_nedits = g_bytes = 0;
-        g_lost = g_full_said = g_dmg_said = false;
+        g_lost = g_full_said = g_dmg_said = g_lock_said = false;
         const State& S = state();
         if (S.cells && S.endless) {   // a window that was made before the host came: start it again, it has no regions
             int64_t u = 0;
@@ -436,7 +437,7 @@ void reg_open_world(int64_t seed) {
     g_world_set = false;
     g_regs.clear();
     g_nedits = g_bytes = 0;
-    g_lost = g_full_said = g_dmg_said = false;
+    g_lost = g_full_said = g_dmg_said = g_lock_said = false;
 }
 void reg_close_world() {
     if (g_att) {
@@ -695,6 +696,10 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
         r.sent.clear();
         if (status == 2 && !g_full_said) { g_full_said = true; say("saving: the store is full; the changes stay in memory and are tried again"); }
         if (status == 3) { r.damaged = true; r.retry_at = g_tick + (int64_t(1) << 40); }
+        if (status == 4 || status == 5) {   // 4: another window has this world open and is the one that writes it (this one's view of a region is not the newest, so it never writes it); 5: this browser keeps nothing for the page
+            r.retry_at = g_tick + (int64_t(1) << 40);
+            if (!g_lock_said) { g_lock_said = true; say(status == 4 ? "saving: this world is open in another window, which stores it; what is built here is not stored" : "saving: this browser keeps no data for this page (a private window?); what is built here is not stored"); }
+        }
     }
 }
 void reg_erased(int64_t world, int ok) {
@@ -713,7 +718,7 @@ void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
         g_regs.clear(); g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
-        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = false; g_world_set = false; g_msg_ready = false;
+        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
     if (which > 0 && which < 8) g_knob[which] = value;
