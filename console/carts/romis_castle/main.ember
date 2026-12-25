@@ -57,6 +57,7 @@ import "hub_entities.ember";
 import "hub_enemies.ember";
 import "hub_core.ember";
 import "hub_render.ember";
+import "hub_moat.ember";
 
 import "hub_keys.ember";
 import "hub_polish.ember";

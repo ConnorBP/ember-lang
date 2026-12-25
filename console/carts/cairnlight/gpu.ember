@@ -12,6 +12,8 @@ global gl_force: i64 = 0;           // tests: draw by the shaders even where the
 global gl_warm: i64 = 0;            // loading: the shaders draw one pixel of the loading picture's own colour, so the host builds them behind it
 global gl_light: i64 = 0;           // 0 FULL, 1 PLAIN (the setting LIGHT)
 global gl_reach: f32 = 40.0;        // how far you see, in blocks
+global gl_fog0: f32 = 24.8;         // where the fog begins, in blocks, and how far from there to the end of the view (gl_fog_setup)
+global gl_fogw: f32 = 15.2;
 global gl_sun: vec3;                // the direction to the sun, one long
 global gl_moon: vec3;
 global gl_day: f32 = 1.0;           // how much daylight there is: 1 noon, 0 night
@@ -72,16 +74,25 @@ fn gl_sky_setup() {
     gl_lantern = 6.0f + 5.0f * n;
 }
 
-// how far you see by the setting VIEW DISTANCE: the shaders 24, 40 or 56 blocks; the CPU renderer 16, 20 or 24
-fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 24.0f : (v == 1 ? 40.0f : 56.0f); }
+// how far you see by the setting VIEW DISTANCE: the shaders 40, 80 or 112 blocks (the CPU renderer always 20, hud.ember view_dist)
+fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 40.0f : (v == 1 ? 80.0f : 112.0f); }
 
 // how far you see this tick: shorter under water
 fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view); }
+
+// the fog's three whole steps (a lighter land, a paler colour, the solid silhouette) lie between gl_fog0 and the end of the view. Up to 40 blocks (and under water) it begins
+// at 62 of 100 of the view, as it always did; in a longer view it begins where the 40 blocks' fog does, so the near land (about 25 blocks) is clear, the middle is lightened
+// and paled in two steps, and only the last third of the view is a silhouette: near, middle and far read as three depths at 80 and 112 as they do at 40.
+fn gl_fog_setup() {
+    if (gl_reach <= 40.0f) { gl_fog0 = gl_reach * 0.62f; gl_fogw = gl_reach * 0.38f; }
+    else { gl_fog0 = 24.8f; gl_fogw = gl_reach - 24.8f; }
+}
 
 // the camera, the pointed-at block and the great flame, for this tick
 fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
     gl_reach = gl_reach_now();
+    gl_fog_setup();
     gl_wet = g_wet >= 2 ? 1 : 0;
     let mc: i64 = mark_cell();
     if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
@@ -317,7 +328,7 @@ fn land(x: f32, y: f32) -> i64 {
     let mut col: i64 = col0;
     let mut b: f32 = 0.6;
     // the fog, which begins late: whole steps toward the horizon's colour, the last a solid pale silhouette
-    let mut fogf: f32 = clamp((h.far - gl_reach * 0.62) / (gl_reach * 0.38), 0.0, 1.0);
+    let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
     if ((kind & 2) != 0) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = 1.0;

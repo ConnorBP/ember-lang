@@ -3,16 +3,10 @@
 fn draw_river_background() {
     // River shader draws strictly over rows 1..4 (y = 24..71) - ultra fast!
     shade(0, RIVER_Y, SCREEN_W, RIVER_H, river_water);
-    // Crisp dark shoreline edges & foam shimmer
+    // Crisp dark shoreline edges (the foam is in the shader)
     color(0);
     rect(0, RIVER_Y, SCREEN_W, 1);
     rect(0, RIVER_Y + RIVER_H - 1, SCREEN_W, 1);
-    color(4);
-    let foam_off: i64 = (g_tick_count / 12) % 8;
-    for (let mut x: i64 = 0; x < SCREEN_W; x += 8) {
-        pset(x + foam_off, RIVER_Y + 1, 4);
-        pset((x + 8 - foam_off) % SCREEN_W, RIVER_Y + RIVER_H - 2, 4);
-    }
 }
 
 fn draw_banks_and_road() {
@@ -177,6 +171,30 @@ fn draw_beam_left(x: i64, y: i64) {
     light(-1);
 }
 
+// what a thing on the water throws on it: a dark shadow a little down and to the right (it floats), and where it is going a small bright
+// bow wave. A turtle that has dived is only its shadow under the surface (st 2) with a ring, never a bright shape.
+fn draw_float_shadow(px: i64, py: i64, w: i64, vx: i64) {
+    color(1);
+    rect(px + 2, py + 2, w - 1, 9);
+    rect(px + 1, py + 3, w + 1, 7);
+    color(4);
+    let fx: i64 = vx > 0 ? px + w + 1 : px - 2;
+    let wob: i64 = (g_tick_count / 9) % 2;
+    pset(fx, py + 2 + wob, 4); pset(fx + (vx > 0 ? 1 : -1), py + 4 + wob, 4); pset(fx, py + 6 + wob, 4); pset(fx + (vx > 0 ? 1 : -1), py + 8, 4);
+}
+
+fn draw_dived_shadow(px: i64, py: i64) {
+    color(1);
+    rect(px + 3, py + 1, 18, 8);
+    rect(px + 1, py + 3, 22, 4);
+    color(0);
+    rect(px + 4, py + 2, 16, 6);      // the shell under the water: the darkest colour of the picture, darker than any water
+    rect(px + 2, py + 4, 20, 2);
+    color(4);
+    let r: i64 = (g_tick_count / 6) % 4;
+    pset(px + 1 - r, py + 4, 4); pset(px + 22 + r, py + 4, 4); pset(px + 1 - r, py + 5, 4); pset(px + 22 + r, py + 5, 4);
+}
+
 fn draw_log(px: i64, py: i64, w: i64) {
     let segs: i64 = w / 12;
     for (let mut s: i64 = 0; s < segs; s += 1) {
@@ -208,9 +226,11 @@ fn draw_entities() {
         if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
 
         if (e.kind == K_LOG) {
+            draw_float_shadow(px, e.y, e.w, e.vx);
             draw_log(px, e.y, e.w);
         } else if (e.kind == K_TURTLE) {
             let st: i64 = turtle_state(e.phase);
+            if (st == 2) { draw_dived_shadow(px, e.y); } else { draw_float_shadow(px, e.y, e.w, e.vx); }
             if (st == 0) {
                 spr(S_TURTLE_UP, px, e.y, 0);
                 spr(S_TURTLE_UP, px + 12, e.y, 0);

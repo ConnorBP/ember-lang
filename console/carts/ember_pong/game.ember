@@ -385,15 +385,16 @@ fn apply_paddle_hit(bi: i64, side: i64, silent: bool) {
 
 // The Global Scoreboard points of a won 1P match: the tier (1000, 2000, 3000), a margin bonus (150 for each point
 // the AI did not score: a shutout adds 1050) and a speed bonus (5 for each second under the tier's LB_TIME_PAR_SECS,
-// measured for each tier from simulated play: console/tests/scoreboards/pars.json; the fastest SIMULATED win of a tier
-// earns under 1000, so in that sample the speed bonus never lifts a tier over the next one. A real win faster than the
-// sample can: the bound is not enforced here).
+// at most EP_SPEED_CAP). The pars are the plain P75 of the practiced simulated wins of each tier
+// (console/tests/scoreboards/pars.json); the cap, which is below the 1000 between two tiers, makes sure that however
+// fast a real player wins, the speed bonus alone never lifts a win over the next tier's base.
 // Only a 1P win is ever scored; a loss and a 2P match end with no points, so nothing is submitted.
 fn lb_match_points() -> i64 {
     if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }
     let secs: i64 = g_match_ticks / 60;
     let par: i64 = LB_TIME_PAR_SECS[g_opt];
-    let speed: i64 = (secs < par) ? (par - secs) * 5 : 0;
+    let mut speed: i64 = (secs < par) ? (par - secs) * 5 : 0;
+    if (speed > EP_SPEED_CAP) { speed = EP_SPEED_CAP; }
     return (g_opt + 1) * 1000 + (WIN_SCORE - g_score1) * 150 + speed;
 }
 

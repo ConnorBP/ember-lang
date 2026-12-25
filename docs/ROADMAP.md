@@ -3700,3 +3700,68 @@ Open (queued, also in TODO.md):
 ## The Picture Of The Tick Before (2026-12-25, `feat/shader-last-picture`)
 
 A shader reads the picture shown at the end of the tick before with `before(x, y)` (colour) and `before_light(x, y)` (light), so a glow that lingers, ripples and fire need no `cls`, no 8-call trick and no grid. Built in the core, the native and web chips and the processor; the first tick reads nothing (0 at light 0); the game cannot read it. See `docs/planning/plan_GPU_SHADERS.md` 10.11 and the guide, GPU Shaders 5g. Still to do: rebuild the web modules, handheld numbers, the filled grid (10.5), native lost-context recovery, J6, J7.
+## Regions For Endless Block Worlds (2026-12-25, `feat/region-files`, not pushed)
+
+Step 12 (first half) of the block-world plan: an endless world remembers what the player built, across sessions and at any distance.
+
+**What an author writes.** Nothing. A cart that calls `vox_endless(seed)` is remembered. `vox_saved()` is 0 when everything is stored (bit 1 changes are waiting or being written, 2 the store is full or refuses, 4 a stored region is damaged and left alone, 8 changes could not be kept). `vox_world(id)` before `vox_endless` names the world (default: the seed); `vox_world_erase(id)` forgets one. Listing the worlds is the cart's job.
+
+**The file.** One region (32 x 32 pieces) is one record under (world, rx, rz), in two copies "a" and "b" with a counter and a check sum: the core writes the payload `"ER" 1, world, rx, rz, then for each piece with changes: piece number delta, runs of (gap, block, length) over the 14 bit cell number, a far mask`; the host stores the opaque bytes (native: `<stem>.epr<world>_<rx>_<rz><a|b>` files via tmp, fsync, rename, header "EPR1" 40 bytes; web: IndexedDB records). The older copy is overwritten; a region whose copies exist but none is valid is never overwritten. The core validates a file in one pass (key, ranges, ascending order, exact end, 2 MiB) before it keeps anything.
+
+**Proofs (each with a control that must fail).** `vox_region` (34 checks): hostile files (30,000 fuzzed), tower and pit at home and 100 million blocks out after 5,000 blocks of walking and a restart, a walk of ten minutes writes nothing, at most one write in 30 s, a damaged copy falls back, a region damaged in both copies is never overwritten, a full store loses nothing and says so, a memory cap, worlds side by side with erase, the native bytes pinned as `console/tests/fixtures/region_tower.bin`. `vox_region_kill`: 200 kills of a saving child (SIGKILL by the clock and inside the store's write: before the temp file, half, whole, after rename), about half while a save was under way; the single-copy control is caught. `console_region_store` (node, web module): records, the module writes byte for byte what the native core wrote, loading the native file gives the native world hash, 200 cuts of the store between its steps, a half written single record is caught.
+
+**Open.**
+- The web modules in the repository and `console/web_module_inputs.txt` are not rebuilt (rule: not in this branch); `web/console/app.js` feature-detects `_ec_reg_pull`.
+- Creatures, crates and crops: design only (`docs/planning/design_SLEEPING_THINGS.md`).
+- `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack` still refuse in an endless world (they are for worlds from `vox_new`).
+
+Round 2 (2026-12-25) of the regions: the real page is tested in Chromium (`tools/page_check/regions_check.mjs`; the controls are the leave events removed, and two tabs without the lock). Findings that changed the design: a browser drops an IndexedDB transaction started in `pagehide` at a reload (the records stayed as they were), so each region write goes into a localStorage journal first and is taken from it by the next read; two tabs with one world would overwrite each other (the second tab's region is not the newest), so a Web Lock per world makes one window the writer and the other is told (core status 4); a browser without IndexedDB is told (status 5). The periodic save is read in slices; the far map's hurry budget is twice, not four times, the normal one.
+
+## Cairnlight View Distance (2026-12-25, `feat/cairnlight-view`)
+
+What the player sees: the options screen has the row VIEW DISTANCE with 40, 80 and 112 BLOCKS (default 80, remembered in the save; slot 7 holds 100 + blocks, old saves read as before: the old NEAR becomes 40, NORMAL and the unknown 80, FARTHEST 80). Without a graphics chip the row stays and the hint line says "NO GRAPHICS CHIP: SEES 20 HERE". The shader's reach is a global read at run time, so switching builds no new program and nothing is saved or compiled at the switch.
+
+What follows the view: the haze (a fixed start at 24.8 blocks and three whole steps up to the reach at 80 and 112; at 40 the old formula, picture byte for byte as before), creatures and sprites (the core's sprite reach goes from 64 to 128 blocks: `vox_look` dist), lamps, the marked block and the title picture (they draw inside the same pass). Underwater the reach stays 14 at every setting.
+
+Measured on the ANS13 (dig tour, 3 jobs per folder, two orders, by day, dusk and night, `EMBER_JIT_LEVEL=2`): after the load second every second is 60 pictures; the draw cost is 5.8 to 6.4 ms at all three distances. The one second of 45 to 49 pictures per run is the island loading (the bench cart starts in the small isle and picks the island).
+
+Slow ticks: the island generator's last passes and the relight change nearly every world row; the chip's three world copies (8 MB each) go up at 512 KB a picture; `gpu()` now answers 2 until each copy has been complete once (`ec_vox_info(11)`). Not spread out.
+
+Open (also in TODO.md): rebuild and re-stamp the web modules; a far sprite end to end test; the first start's shader compile (2.4 s on the handheld, once per game or console update).
+
+## More Scoreboards: Ember Pong Live, Glasskey Hall, and the Three Left Out (2026-12-25, `feat/more-scoreboards`)
+
+Plan and reasons: `docs/planning/plan_MORE_SCOREBOARDS.md`. This section supersedes what "Global Scoreboards for Every Game" says about
+Ember Pong shipping dark.
+
+- **Ember Pong is live** (`EP_PAR_MEASURED` 1). A won 1P match scores 1000 / 2000 / 3000 for SPARK / FLAME / INFERNO + 150 per point the AI
+  did not score + 5 per second under the tier's par, with the speed term capped at `EP_SPEED_CAP` 995 in `lb_match_points`
+  (so the bonus alone never lifts a win over the next tier's base, for any real player). Best possible: 3000 + 1050 + 995 = 5045. The
+  pars are the plain P75 of the practiced simulated wins (rule C in `pars.json`; `PONG_WINS=72 node console/tests/scoreboards/pars/calibrate.cjs
+  <root> <module.js> ember_pong`): 72 wins per tier from 72, 139 and 262 seeds. SPARK P50 79, P75 97, fastest 36; FLAME P50 415, P75 538,
+  fastest 191; INFERNO P50 423, P75 529, fastest 218; pars `LB_TIME_PAR_SECS = [100, 540, 530]` (P75 rounded up to 5 s). 57, 54 and 54 of the 72
+  wins earn a speed bonus; 0, 19 and 18 are held to the cap. The median practiced win scores 2050, 3060 and 3760. FLAME's par is above INFERNO's
+  because the model wins both in about the same time; whether people do is not known (the check on real players is still open). The
+  spec has a control for the cap, one for each pin (par and cap off by a step) and the gate-off case.
+- **Glasskey Hall** has four boards, one per song (`main` = song 1, `song2`, `song3`, `song4`); the number is the song's score at its clear
+  (the perfect-timing bot scores 13,950 / 29,900 / 36,550 / 46,900); a fall posts nothing. Title SELECT opens the board in browse mode, SELECT on a
+  cleared song's card opens the initials entry. Overlay: the shared one with each colour 15 turned into 14 (Romi keeps 15).
+- **ROOM 404 and Cairnlight: no board**, with reasons in the plan.
+- **Tidewatch and Mosskeep stay dark**: there are no campaign bots, so no honest par.
+- The web modules were not rebuilt on this branch; both carts changed, so the rebuild is due. No Market cart changed (no signing due).
+- **The server refuses a score above the best possible run of a board** (`BOARD_MAX_SCORE`, both server implementations; before this it refused only scores outside the 2,000,000,000 range). Ember Pong `main` 5045; Glasskey Hall 13,950, 29,900, 36,550, 46,900. Other boards have no row yet. Not deployed by this branch.
+
+## Clear Water in Ember Pocket: LAGOON, the River and the Moat (2026-12-25, branch `feat/clear-water`)
+
+Done: the wish of 2026-12-23 (see "Game Art and Water") is built. LAGOON is an example (`console/examples/shaders/lagoon.ember`, written with `noise`, `layers`, `smoothstep` and a loop with a way out) with a guide section (GPU Shaders, section 6) that builds it in six steps, each a program of its own in `console/examples/shaders/lagoon/` with a picture: depth decides the colour, two waves that bend each other, foam in flat steps, light on the shallow ground, the ground seen bent through the waves, glints on the crests. The river of LANTERN CROSS and the moat of ROMI'S CASTLE use the same ideas in their own palettes (the Castle had no shader; the moat is a 112 x 24 shader drawn in room G0 only, behind every tile, thorn, mote and Romi, never returning colour 15).
+
+Calls made: the river keeps the cart's palette (no palette change); floating logs and turtles throw a shadow and a bow wave, a dived turtle is a dark shape with a ring under the surface, so what floats, what sinks and where the bank is read at least as clearly as before. The guide's web copy budget went from 368 KB to 376 KB for the six steps. The Castle bundle bound went from 360,000 to 364,000 bytes. `shader_gl_test` plays both games (A and START every 16th tick, 600 ticks) and compares chip and processor; `shader_pins.txt` pins the Castle's shader too.
+
+Numbers (ANS13, JIT level 2): LAGOON 61 pictures a second, 3.4 ms of drawing, 0.21 ms of game tick. The river: 61 a second before and after, drawing 4.0 and 3.9 ms. The moat (it returns a colour for every pixel; a first version that left pixels as they were cost 6 ms a frame): ticks 60 a second before and after; display frames 121 a second before (no shader in the frame) and 61 after, drawing 1.3 and 4.1 ms (room G0 only); 8 copies of it still hold 61. In Calm mode (the readback path) the river and the moat hold 60, LAGOON shows 56 (draw 14.5 ms). Processor, on the test PC: LAGOON 36 ms, river 5.7 ms, moat 1.3 ms a picture. A shader costs about 0.8 s of one-off compiling at start.
+
+Open (also in TODO.md): LAGOON in Calm mode; the processor's picture timed on the handheld; rebuild the web modules and re-stamp `console/web_module_inputs.txt`; a look by the owner; water in G2's well and the Undercroft.
+
+
+### Update 2026-12-25 (later): the moat is shallow
+
+The coordinator's rule, "a picture must tell the truth about the rules": the first moat stood up to the rim, so a player would ask whether they drown. It is now one tile deep (screen y 128 to the floor at 136): Romi wades, Romi's feet and shins are behind the surface line (a second shader, the veil, reads the picture with `pget` and hands it back a little bent and darker; a line of foam crosses everything), the thorns and the star stand in the water as visible as before, rings show at each step and at a landing (a few pixels, from the state the game already has, no new global), and the wall above stays dry with a tide line high on it (y 116) for the moat that was once full. No change to how Romi moves; the dash and the wings read fine over the veil, so the fallback (a dry pit with a stream) was not needed. The Castle's bundle bound is 366,000 bytes. origin/master was merged (Cairnlight's view distance, the scoreboards); the guide's budget is 400 KB, as the region-files branch asks. Handheld: with Romi wading the display holds 60 or 61 a second, ticks 0.63 ms, drawing 6.7 ms (max 13.7). Not measured: this version in Calm mode on the handheld.

@@ -1,0 +1,746 @@
+// console_vox_region.cpp - the changes of an endless block world, kept by region (console_vox_region.hpp has the format and the conversation with a host).
+//
+// Inside the core a region is a map of pieces, each piece its changes as packed runs (never decoded until its piece is made: a hostile file cannot inflate
+// memory) and, for the far map, what the 4 x 4 columns of each far cell that holds a change look like (so a dug hole counts as much as a built block there).
+// A piece that is in the window keeps its changes in the cells and the "touched" bits (console_vox_window.cpp); they are packed when the piece leaves or
+// when a save is made. Only the player's writes (win_note) make a region dirty: a piece that comes and goes, or a region that is loaded, never does.
+#include "console_vox_region.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <string>
+
+#include "console_vox_internal.hpp"
+
+namespace ember::console::vox {
+
+namespace {
+
+constexpr int kLocalCells = 16384;                  // cells of a piece: 16 x 16 columns of 64
+constexpr int64_t kMaxCellsLoose = 262144;          // without a host: the changes kept for pieces that are not here, at most (as always)
+constexpr size_t kMaxPiecesLoose = 4096;
+constexpr int64_t kMaxPackedBytes = 24 * 1024 * 1024;   // with a host: the packed changes of all loaded regions, at most
+constexpr int kRetryTicks = 300;                    // a write that failed is tried again after this many ticks
+constexpr int kLoadMargin = 576;                    // regions this many blocks round the camera are loaded (the far map reaches 512)
+constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
+constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save
+constexpr int kMaxLoads = 2;
+
+struct PieceRec {
+    std::vector<uint8_t> runs;
+    uint32_t ncells = 0;
+    uint16_t farmask = 0;
+    uint8_t far[32] = {};   // per set bit of farmask: h, block
+};
+// a periodic save in slices: the pieces of the window are read in a few ticks (a region full of changes took 24 ms in one tick on the handheld)
+struct Slice {
+    bool on = false;
+    uint64_t gen = 0;
+    size_t next = 0;
+    std::map<int, PieceRec> all;
+    std::vector<std::pair<int, std::pair<int64_t, int64_t>>> todo;   // (window slot, piece) as they were when the save began
+};
+struct Reg {
+    Slice sl;
+    int state = 0;   // 0 not asked, 1 asked, 2 here
+    bool dirty = false, damaged = false, on_disk = false, wr_busy = false, ld_busy = false, too_big = false;
+    uint64_t gen = 0, sent_gen = 0;
+    int64_t counter = 0, retry_at = 0;
+    int fail = 0;   // the last failed write's status (0 none, else the host's)
+    std::map<int, PieceRec> pieces;
+    std::vector<uint8_t> last, sent, raw;
+};
+struct Key {
+    int64_t rx, rz;
+    bool operator<(const Key& o) const { return rx != o.rx ? rx < o.rx : rz < o.rz; }
+};
+struct Job {
+    int kind = 0;
+    int64_t world = 0, rx = 0, rz = 0, counter = 0;
+    std::vector<uint8_t> bytes;
+};
+
+bool g_lock_said = false;
+bool g_att = false;
+int64_t g_world = 0, g_world_over = 0;
+bool g_world_set = false;
+std::map<Key, Reg> g_regs;
+std::deque<Job> g_out;
+Job g_cur;
+std::vector<uint8_t> g_buf;
+int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
+int64_t g_nedits = 0, g_bytes = 0;
+int64_t g_orphans_open = 0, g_erases_open = 0;
+bool g_lost = false, g_full_said = false, g_dmg_said = false;
+int g_knob[8] = {};
+RegStats g_stats;
+std::string g_msg;
+bool g_msg_ready = false;
+
+inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void say(const std::string& s) { if (!g_msg_ready) { g_msg = s; g_msg_ready = true; } }
+
+inline Key key_of_piece(int64_t cx, int64_t cz) { return Key{fl_shr(cx, 5), fl_shr(cz, 5)}; }
+inline int idx_of_piece(int64_t cx, int64_t cz) { return int((cz & 31) * 32 + (cx & 31)); }
+
+// ---- numbers
+void put_var(std::vector<uint8_t>& o, uint64_t v) {
+    while (v >= 128) { o.push_back(uint8_t(v | 128)); v >>= 7; }
+    o.push_back(uint8_t(v));
+}
+bool get_var(const uint8_t* p, size_t end, size_t* at, uint64_t* out) {
+    uint64_t v = 0;
+    for (int sh = 0; sh < 56; sh += 7) {
+        if (*at >= end) return false;
+        const uint8_t b = p[(*at)++];
+        v |= uint64_t(b & 127) << sh;
+        if (!(b & 128)) { *out = v; return true; }
+    }
+    return false;
+}
+void put_u32(std::vector<uint8_t>& o, uint32_t v) { for (int i = 0; i < 4; ++i) o.push_back(uint8_t(v >> (8 * i))); }
+void put_u64(std::vector<uint8_t>& o, uint64_t v) { for (int i = 0; i < 8; ++i) o.push_back(uint8_t(v >> (8 * i))); }
+uint64_t rd_u64(const uint8_t* p) { uint64_t v = 0; for (int i = 0; i < 8; ++i) v |= uint64_t(p[i]) << (8 * i); return v; }
+uint32_t rd_u32(const uint8_t* p) { uint32_t v = 0; for (int i = 0; i < 4; ++i) v |= uint32_t(p[i]) << (8 * i); return v; }
+
+// ---- the runs of a piece
+void pack_runs(const Edits& e, std::vector<uint8_t>& out) {
+    out.clear();
+    int64_t last_end = 0, rs = -1, rl = 0;
+    int rb = -1;
+    auto flush = [&]() {
+        if (rl == 0) return;
+        put_var(out, uint64_t(rs - last_end));
+        put_var(out, uint64_t(rb));
+        put_var(out, uint64_t(rl));
+        last_end = rs + rl;
+        rl = 0;
+    };
+    for (const auto& c : e) {
+        if (rl > 0 && c.second == rb && rs + rl == c.first) { ++rl; continue; }
+        flush();
+        rs = c.first; rl = 1; rb = c.second;
+    }
+    flush();
+}
+// Checks the runs: ascending, inside the piece, blocks 0..127. Counts the cells.
+bool check_runs(const uint8_t* p, size_t n, uint32_t* ncells) {
+    size_t at = 0;
+    int64_t cur = 0, cnt = 0;
+    while (at < n) {
+        uint64_t gap = 0, blk = 0, run = 0;
+        if (!get_var(p, n, &at, &gap) || !get_var(p, n, &at, &blk) || !get_var(p, n, &at, &run)) return false;
+        if (g_knob[2]) { cur += int64_t(gap); cnt += int64_t(run); continue; }   // (the control: no checks)
+        if (blk >= uint64_t(kBlocks) || run == 0 || gap > uint64_t(kLocalCells) || run > uint64_t(kLocalCells)) return false;
+        cur += int64_t(gap);
+        if (cur + int64_t(run) > kLocalCells) return false;
+        cur += int64_t(run);
+        cnt += int64_t(run);
+    }
+    *ncells = uint32_t(std::min<int64_t>(cnt, 0x7fffffff));
+    return true;
+}
+void unpack_runs(const std::vector<uint8_t>& r, Edits* out) {
+    size_t at = 0;
+    int64_t cur = 0;
+    out->clear();
+    while (at < r.size()) {
+        uint64_t gap = 0, blk = 0, run = 0;
+        if (!get_var(r.data(), r.size(), &at, &gap) || !get_var(r.data(), r.size(), &at, &blk) || !get_var(r.data(), r.size(), &at, &run)) break;
+        cur += int64_t(gap);
+        for (uint64_t k = 0; k < run && cur < kLocalCells; ++k, ++cur) out->emplace_back(uint16_t(cur), uint8_t(blk & 127));
+    }
+}
+
+// ---- the far cells of a piece in the window: the highest block of each 4 x 4 columns (a plant is not the horizon), for the cells that hold a change
+void far_summary(int slot, const Edits& e, PieceRec* r) {
+    const State& S = state();
+    const int px0 = (slot >> 4) * 16, pz0 = (slot & 15) * 16;
+    uint16_t mask = 0;
+    for (const auto& c : e) {
+        const int lx = c.first >> 10, lz = (c.first >> 6) & 15;
+        mask = uint16_t(mask | (1u << ((lx >> 2) * 4 + (lz >> 2))));
+    }
+    r->farmask = mask;
+    std::memset(r->far, 0, sizeof r->far);
+    int n = 0;
+    for (int f = 0; f < 16; ++f) {
+        if (!(mask & (1u << f))) continue;
+        const int i0 = (f >> 2) * 4, k0 = (f & 3) * 4;
+        int bh = 0, bid = 0;
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 4; ++k) {
+                const uint8_t* c = S.cells + (int64_t(px0 + i0 + i) * 256 + (pz0 + k0 + k)) * 64;
+                for (int y = S.sy - 1; y >= bh; --y) {
+                    const int v = c[y];
+                    if (v == 0 || (v & 0x80)) continue;
+                    if (flags_cross(S.blk[v].flags)) continue;
+                    if (y + 1 > bh) { bh = y + 1; bid = v; }
+                    break;
+                }
+            }
+        r->far[n * 2] = uint8_t(bh);
+        r->far[n * 2 + 1] = uint8_t(bid);
+        ++n;
+    }
+}
+
+// ---- the payload
+void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out) {
+    out->clear();
+    out->push_back('E'); out->push_back('R'); out->push_back(1);
+    put_u64(*out, uint64_t(world));
+    put_u32(*out, uint32_t(int32_t(rx)));
+    put_u32(*out, uint32_t(int32_t(rz)));
+    uint64_t n = 0;
+    for (const auto& p : pieces) n += p.second.ncells > 0 ? 1 : 0;
+    put_var(*out, n);
+    int last = -1;
+    for (const auto& p : pieces) {
+        if (p.second.ncells == 0) continue;
+        put_var(*out, uint64_t(p.first - last - 1));
+        last = p.first;
+        put_var(*out, p.second.runs.size());
+        out->insert(out->end(), p.second.runs.begin(), p.second.runs.end());
+        put_var(*out, p.second.farmask);
+        int k = 0;
+        for (int f = 0; f < 16; ++f)
+            if (p.second.farmask & (1u << f)) { out->push_back(p.second.far[k * 2]); out->push_back(p.second.far[k * 2 + 1]); ++k; }
+    }
+}
+// Checks everything before anything is kept; with `out` the pieces are returned.
+bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out) {
+    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || p[2] != 1) return false;
+    if (int64_t(rd_u64(p + 3)) != world || int64_t(int32_t(rd_u32(p + 11))) != rx || int64_t(int32_t(rd_u32(p + 15))) != rz) return false;
+    size_t at = 19;
+    uint64_t np = 0;
+    if (!get_var(p, n, &at, &np) || np > 1024) return false;
+    int last = -1;
+    for (uint64_t k = 0; k < np; ++k) {
+        uint64_t d = 0, len = 0, mask = 0;
+        if (!get_var(p, n, &at, &d) || d > 1023) return false;
+        const int64_t idx = int64_t(last) + 1 + int64_t(d);
+        if (idx > 1023) return false;
+        last = int(idx);
+        if (!get_var(p, n, &at, &len) || len == 0 || len > n - at) return false;
+        PieceRec rec;
+        if (!check_runs(p + at, size_t(len), &rec.ncells) || rec.ncells == 0) return false;
+        if (out) rec.runs.assign(p + at, p + at + len);
+        at += size_t(len);
+        if (!get_var(p, n, &at, &mask) || mask > 0xFFFF) return false;
+        rec.farmask = uint16_t(mask);
+        int cnt = 0;
+        for (int f = 0; f < 16; ++f) cnt += (mask >> f) & 1;
+        if (size_t(cnt) * 2 > n - at) return false;
+        for (int j = 0; j < cnt; ++j) {
+            const uint8_t h = p[at], id = p[at + 1];
+            at += 2;
+            if (!g_knob[2] && (h > 64 || id >= kBlocks)) return false;
+            rec.far[j * 2] = h; rec.far[j * 2 + 1] = id;
+        }
+        if (out) out->emplace(int(idx), std::move(rec));
+    }
+    return at == n;
+}
+
+// ---- the regions in memory
+Reg& region(const Key& k) { return g_regs[k]; }
+void count_in(const PieceRec& r) { g_nedits += r.ncells; g_bytes += int64_t(r.runs.size()) + 40; }
+void count_out(const PieceRec& r) { g_nedits -= r.ncells; g_bytes -= int64_t(r.runs.size()) + 40; }
+void drop_region_pieces(Reg& r) { for (auto& p : r.pieces) count_out(p.second); r.pieces.clear(); }
+
+// the bytes of a region as they are now: the pieces that are not here, and the pieces in the window from their cells
+void gather(const Key& k, Reg& r, std::map<int, PieceRec>* all) {
+    *all = r.pieces;
+    for (int s = 0; s < 256; ++s) {
+        int64_t cx, cz;
+        if (!win_piece_at(s, &cx, &cz)) continue;
+        const Key pk = key_of_piece(cx, cz);
+        if (pk.rx != k.rx || pk.rz != k.rz) continue;
+        Edits e;
+        if (!win_collect_edits(s, &e) || e.empty()) { all->erase(idx_of_piece(cx, cz)); continue; }
+        PieceRec rec;
+        pack_runs(e, rec.runs);
+        rec.ncells = uint32_t(e.size());
+        far_summary(s, e, &rec);
+        (*all)[idx_of_piece(cx, cz)] = std::move(rec);
+    }
+}
+
+void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan) {
+    Job j;
+    j.kind = kRegWrite;
+    j.world = g_world;
+    j.rx = k.rx;
+    j.rz = k.rz;
+    j.counter = ++g_counter;
+    j.bytes = std::move(bytes);
+    if (orphan) ++g_orphans_open;
+    else { r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
+    g_out.push_back(std::move(j));
+    ++g_stats.writes;
+}
+
+// The end of a save: the bytes of `all` as they were at generation `gen` are queued, unless they are what the store holds.
+// `orphan`: the world is going away, nothing will report back to the region.
+void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, uint64_t gen, bool orphan) {
+    std::vector<uint8_t> bytes;
+    encode(g_world, k.rx, k.rz, all, &bytes);
+    bool empty = true;
+    for (const auto& p : all) empty = empty && p.second.ncells == 0;
+    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; return; }   // nothing differs from the store
+    if (bytes.size() > size_t(kRegMaxBytes)) {
+        r.too_big = true;
+        g_lost = true;
+        say("saving: a region of the world has more changes than can be kept (" + std::to_string(bytes.size()) + " bytes); its newest changes are not saved");
+        if (r.gen == gen) r.dirty = false;
+        r.sent_gen = gen;
+        return;
+    }
+    r.too_big = false;
+    queue_write(r, k, std::move(bytes), orphan);
+    if (!orphan) r.sent_gen = gen;
+}
+
+// Saves one changed region at once (unless it is already as it is on the store).
+void save_region(const Key& k, Reg& r, bool orphan) {
+    r.sl = Slice();   // a save in slices that was under way is replaced by this one
+    std::map<int, PieceRec> all;
+    const uint64_t gen = r.gen;
+    gather(k, r, &all);
+    finish_save(k, r, all, gen, orphan);
+}
+
+void begin_slice(const Key& k, Reg& r) {
+    Slice& sl = r.sl;
+    sl = Slice();
+    sl.on = true;
+    sl.gen = r.gen;
+    sl.all = r.pieces;
+    for (int s = 0; s < 256; ++s) {
+        int64_t cx, cz;
+        if (!win_piece_at(s, &cx, &cz)) continue;
+        const Key pk = key_of_piece(cx, cz);
+        if (pk.rx == k.rx && pk.rz == k.rz) sl.todo.emplace_back(s, std::make_pair(cx, cz));
+    }
+}
+
+// Reads pieces of the window until about kSliceEdits changes are collected; at the end the bytes are made and queued. A piece that left the window meanwhile is in the
+// region's own pieces by then (reg_put); a change made after the save began keeps the region dirty (the generation), so it is written by the next save.
+void step_slice(const Key& k, Reg& r) {
+    Slice& sl = r.sl;
+    int64_t work = 0;
+    while (sl.next < sl.todo.size() && work < kSliceEdits) {
+        const int s = sl.todo[sl.next].first;
+        const int64_t cx = sl.todo[sl.next].second.first, cz = sl.todo[sl.next].second.second;
+        ++sl.next;
+        int64_t ax, az;
+        const int idx = idx_of_piece(cx, cz);
+        if (win_piece_at(s, &ax, &az) && ax == cx && az == cz) {
+            Edits e;
+            if (!win_collect_edits(s, &e) || e.empty()) { sl.all.erase(idx); continue; }
+            PieceRec rec;
+            pack_runs(e, rec.runs);
+            rec.ncells = uint32_t(e.size());
+            far_summary(s, e, &rec);
+            work += int64_t(e.size());
+            sl.all[idx] = std::move(rec);
+        } else {
+            const auto q = r.pieces.find(idx);
+            if (q != r.pieces.end()) { work += int64_t(q->second.ncells); sl.all[idx] = q->second; }
+            else sl.all.erase(idx);
+        }
+    }
+    if (sl.next < sl.todo.size()) return;
+    std::map<int, PieceRec> all = std::move(sl.all);
+    const uint64_t gen = sl.gen;
+    sl = Slice();
+    finish_save(k, r, all, gen, false);
+}
+
+void save_dirty(bool all) {
+    const int64_t t0 = now_ns();
+    struct Timer { int64_t t0; ~Timer() { g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t0); } } timer{t0};
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        const bool want = r.dirty || (g_knob[4] && r.state == 2);
+        if (!want || r.wr_busy || r.state != 2) continue;
+        if (!all && r.retry_at > g_tick) continue;
+        if (all) save_region(e.first, r, false);
+        else if (!r.sl.on) begin_slice(e.first, r);   // the periodic save: read in slices, one region at a time (step_slice)
+    }
+    g_last_save = g_tick;
+}
+
+bool any_dirty() {
+    for (const auto& e : g_regs) if (e.second.dirty || e.second.wr_busy) return true;
+    return false;
+}
+
+void decode_one() {
+    const int64_t t0 = now_ns();
+    struct Timer { int64_t t0; ~Timer() { g_stats.worst_decode_ns = std::max(g_stats.worst_decode_ns, now_ns() - t0); } } timer{t0};
+    for (auto& e : g_regs) {
+        Reg& r = e.second;
+        if (r.raw.empty() || r.state != 1) continue;
+        std::map<int, PieceRec> pieces;
+        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces);
+        if (!ok) {
+            ++g_stats.rejected;
+            r.damaged = true;
+            say("saving: a region of the world could not be read (it is damaged); the land there is made new and the region is not overwritten");
+            r.raw.clear();
+        } else {
+            for (auto& p : pieces)
+                if (!r.pieces.count(p.first)) { count_in(p.second); r.pieces.emplace(p.first, std::move(p.second)); }
+            r.on_disk = true;
+            r.last.swap(r.raw);
+            r.raw.clear();
+            ++g_stats.decoded;
+        }
+        r.state = 2;
+        r.ld_busy = false;
+        return;   // one a tick
+    }
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ the core's side
+void reg_attach(bool on) {
+    if (on) {
+        // anything left from before is not this cart's
+        g_out.clear();
+        g_orphans_open = g_erases_open = 0;
+        g_cur = Job();
+        g_regs.clear();
+        g_nedits = g_bytes = 0;
+        g_lost = g_full_said = g_dmg_said = g_lock_said = false;
+        const State& S = state();
+        if (S.cells && S.endless) {   // a window that was made before the host came: start it again, it has no regions
+            int64_t u = 0;
+            const int64_t seed = S.seed;
+            g_world_set = true;
+            g_world_over = g_world;
+            endless_new(seed, &u);
+        }
+    }
+    g_att = on;
+}
+bool reg_attached() { return g_att; }
+void reg_set_world(int64_t id) { g_world_over = id; g_world_set = true; }
+void reg_open_world(int64_t seed) {
+    g_world = g_world_set ? g_world_over : seed;
+    g_world_set = false;
+    g_regs.clear();
+    g_nedits = g_bytes = 0;
+    g_lost = g_full_said = g_dmg_said = g_lock_said = false;
+}
+void reg_close_world() {
+    if (g_att) {
+        for (auto& e : g_regs)
+            if (e.second.state == 2 && e.second.dirty && !e.second.damaged) { save_region(e.first, e.second, true); }
+    }
+    g_regs.clear();
+    g_nedits = g_bytes = 0;
+}
+int64_t reg_erase_world(int64_t id) {
+    if (!g_att) {
+        if (state().endless && id == g_world) { g_regs.clear(); g_nedits = g_bytes = 0; }
+        return 1;
+    }
+    // writes still waiting for this world are dropped; the ones the host has begun are overtaken by the erase (the host does its jobs in order)
+    for (auto it = g_out.begin(); it != g_out.end();) {
+        if (it->kind == kRegWrite && it->world == id) { if (g_orphans_open > 0) --g_orphans_open; it = g_out.erase(it); }
+        else ++it;
+    }
+    Job j;
+    j.kind = kRegErase;
+    j.world = id;
+    j.counter = ++g_counter;
+    g_out.push_back(std::move(j));
+    ++g_erases_open;
+    if (state().endless && id == g_world) {
+        g_regs.clear();
+        g_nedits = g_bytes = 0;
+        int64_t u = 0;
+        const int64_t seed = state().seed;
+        const bool keep = g_world_set;
+        const int64_t over = g_world_over;
+        g_world_set = true;
+        g_world_over = id;   // (the window is made again for the same world)
+        endless_new(seed, &u);
+        g_world_set = keep;
+        g_world_over = over;
+    }
+    return 1;
+}
+int64_t reg_saved() {
+    int64_t v = 0;
+    if (g_att) {
+        if (g_orphans_open > 0 || g_erases_open > 0) v |= kSavedOpen;
+        for (const Job& j : g_out) if (j.kind != kRegLoad) v |= kSavedOpen;
+        for (const auto& e : g_regs) {
+            const Reg& r = e.second;
+            if (r.dirty || r.wr_busy) v |= kSavedOpen;
+            if (r.fail != 0 && r.fail != 3 && (r.dirty || r.wr_busy)) v |= kSavedFull;
+            if (r.damaged) v |= kSavedDamaged;
+        }
+    }
+    if (g_lost) v |= kSavedLost;
+    return v;
+}
+bool reg_piece_ok(int64_t cx, int64_t cz) {
+    if (!g_att) return true;
+    const auto it = g_regs.find(key_of_piece(cx, cz));
+    return it != g_regs.end() && it->second.state == 2;
+}
+bool reg_cell_ok(int64_t fx, int64_t fz) { return reg_piece_ok(fx >> 2, fz >> 2); }
+void reg_note(int64_t cx, int64_t cz) {
+    if (!g_att) return;
+    const auto it = g_regs.find(key_of_piece(cx, cz));
+    if (it == g_regs.end()) return;
+    it->second.dirty = true;
+    ++it->second.gen;
+}
+bool reg_take(int64_t cx, int64_t cz, Edits* out) {
+    const auto it = g_regs.find(key_of_piece(cx, cz));
+    if (it == g_regs.end()) return false;
+    const auto p = it->second.pieces.find(idx_of_piece(cx, cz));
+    if (p == it->second.pieces.end()) return false;
+    unpack_runs(p->second.runs, out);
+    count_out(p->second);
+    it->second.pieces.erase(p);
+    if (!g_att && it->second.pieces.empty()) g_regs.erase(it);
+    return true;
+}
+bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
+    const Key k = key_of_piece(cx, cz);
+    const auto found = g_regs.find(k);
+    if (found != g_regs.end()) {
+        const auto old = found->second.pieces.find(idx_of_piece(cx, cz));
+        if (old != found->second.pieces.end()) { count_out(old->second); found->second.pieces.erase(old); }
+    }
+    if (e.empty()) return true;
+    if (!g_att) {
+        size_t npieces = 0;
+        for (const auto& r : g_regs) npieces += r.second.pieces.size();
+        if (g_nedits + int64_t(e.size()) > kMaxCellsLoose || npieces >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxPiecesLoose)) return false;   // beyond the cap the changes are lost
+    } else if (g_bytes > (g_knob[5] ? int64_t(g_knob[5]) : kMaxPackedBytes)) {
+        g_lost = true;
+        say("saving: too many changes are held in memory; some changes of the world cannot be kept");
+        return false;
+    }
+    Reg& r = region(k);
+    if (!g_att) r.state = 2;
+    PieceRec rec;
+    pack_runs(e, rec.runs);
+    rec.ncells = uint32_t(e.size());
+    if (slot >= 0) far_summary(slot, e, &rec);
+    count_in(rec);
+    r.pieces[idx_of_piece(cx, cz)] = std::move(rec);
+    return true;
+}
+bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id) {
+    const int64_t cx = fx >> 2, cz = fz >> 2;
+    const auto it = g_regs.find(key_of_piece(cx, cz));
+    if (it == g_regs.end()) return false;
+    const auto p = it->second.pieces.find(idx_of_piece(cx, cz));
+    if (p == it->second.pieces.end()) return false;
+    const int f = int(fx & 3) * 4 + int(fz & 3);
+    if (!(p->second.farmask & (1u << f))) return false;
+    int n = 0;
+    for (int j = 0; j < f; ++j) n += (p->second.farmask >> j) & 1;
+    *h = p->second.far[n * 2];
+    *id = p->second.far[n * 2 + 1];
+    return true;
+}
+int64_t reg_edit_count() { return g_nedits; }
+const char* reg_take_message() {
+    if (!g_msg_ready) return nullptr;
+    g_msg_ready = false;
+    return g_msg.c_str();
+}
+void reg_flush() {
+    if (!g_att) return;
+    const State& S = state();
+    if (!S.cells || !S.endless) return;
+    save_dirty(true);
+}
+bool reg_busy() {
+    if (!g_att) return false;
+    if (g_orphans_open > 0 || g_erases_open > 0) return true;
+    for (const Job& j : g_out) if (j.kind != kRegLoad) return true;
+    for (const auto& e : g_regs)
+        if (e.second.dirty || e.second.wr_busy) return true;
+    return false;
+}
+
+void reg_tick() {
+    if (!g_att) return;
+    const State& S = state();
+    if (!S.cells || !S.endless) return;
+    const int64_t tick_t0 = now_ns();
+    struct Timer { int64_t t0; ~Timer() { g_stats.worst_tick_ns = std::max(g_stats.worst_tick_ns, now_ns() - t0); } } tick_timer{tick_t0};
+    ++g_tick;
+    decode_one();
+    // the regions round the camera
+    const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
+    int loads = 0;
+    for (const auto& e : g_regs) loads += e.second.ld_busy ? 1 : 0;
+    if (loads < kMaxLoads) {
+        const int64_t rx0 = fl_shr(bx - kLoadMargin, 9), rx1 = fl_shr(bx + kLoadMargin, 9);
+        const int64_t rz0 = fl_shr(bz - kLoadMargin, 9), rz1 = fl_shr(bz + kLoadMargin, 9);
+        for (int n = loads; n < kMaxLoads; ++n) {
+            bool have = false;
+            Key best{0, 0};
+            int64_t bd = 0;
+            for (int64_t rx = rx0; rx <= rx1; ++rx)
+                for (int64_t rz = rz0; rz <= rz1; ++rz) {
+                    const auto it = g_regs.find(Key{rx, rz});
+                    if (it != g_regs.end() && (it->second.state != 0 || it->second.retry_at > g_tick)) continue;
+                    const int64_t dx = bx < rx * 512 ? rx * 512 - bx : (bx > rx * 512 + 511 ? bx - (rx * 512 + 511) : 0);
+                    const int64_t dz = bz < rz * 512 ? rz * 512 - bz : (bz > rz * 512 + 511 ? bz - (rz * 512 + 511) : 0);
+                    const int64_t d = std::max(dx, dz) * 4096 + std::min(dx, dz);
+                    if (!have || d < bd) { have = true; bd = d; best = Key{rx, rz}; }
+                }
+            if (!have) break;
+            Reg& r = region(best);
+            r.state = 1;
+            r.ld_busy = true;
+            Job j;
+            j.kind = kRegLoad;
+            j.world = g_world;
+            j.rx = best.rx;
+            j.rz = best.rz;
+            g_out.push_back(std::move(j));
+            ++g_stats.loads;
+        }
+    }
+    // the saves
+    for (auto& e : g_regs)
+        if (e.second.sl.on) {
+            const int64_t t1 = now_ns();
+            step_slice(e.first, e.second);
+            g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
+            break;
+        }
+    if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
+    // regions that are far away and have nothing to save are let go
+    for (auto it = g_regs.begin(); it != g_regs.end();) {
+        const Reg& r = it->second;
+        const int64_t dx = bx < it->first.rx * 512 ? it->first.rx * 512 - bx : (bx > it->first.rx * 512 + 511 ? bx - (it->first.rx * 512 + 511) : 0);
+        const int64_t dz = bz < it->first.rz * 512 ? it->first.rz * 512 - bz : (bz > it->first.rz * 512 + 511 ? bz - (it->first.rz * 512 + 511) : 0);
+        if (r.state == 2 && !r.dirty && !r.wr_busy && !r.damaged && std::max(dx, dz) > kUnloadMargin) {
+            drop_region_pieces(it->second);
+            it = g_regs.erase(it);
+        } else ++it;
+    }
+}
+
+// ------------------------------------------------------------------ the host's side
+int reg_next(int64_t out[6]) {
+    if (g_out.empty()) return kRegNone;
+    g_cur = std::move(g_out.front());
+    g_out.pop_front();
+    out[0] = g_cur.world; out[1] = g_cur.rx; out[2] = g_cur.rz; out[3] = g_cur.counter; out[4] = int64_t(g_cur.bytes.size()); out[5] = 0;
+    return g_cur.kind;
+}
+const uint8_t* reg_req_data() { return g_cur.bytes.empty() ? nullptr : g_cur.bytes.data(); }
+uint8_t* reg_buffer() {
+    if (g_buf.empty()) g_buf.resize(size_t(kRegMaxBytes));
+    return g_buf.data();
+}
+void reg_loaded(int64_t world, int64_t rx, int64_t rz, int status, int len) {
+    if (world != g_world) return;
+    const auto it = g_regs.find(Key{rx, rz});
+    if (it == g_regs.end() || it->second.state != 1) return;
+    Reg& r = it->second;
+    if (status == 1 && len > 0 && len <= kRegMaxBytes && !g_buf.empty()) {
+        r.raw.assign(g_buf.begin(), g_buf.begin() + len);   // decoded in a tick of the core, not here
+        return;
+    }
+    r.ld_busy = false;
+    if (status == 3) { r.state = 0; r.retry_at = g_tick + kRetryTicks; return; }
+    if (status == 2 || (status == 1)) {   // damaged (or a stored region of no length)
+        r.damaged = true;
+        ++g_stats.rejected;
+        say("saving: a region of the world could not be read (both copies are damaged); the land there is made new and the region is not overwritten");
+    }
+    r.state = 2;
+}
+void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status) {
+    const auto fr = g_regs.find(Key{rx, rz});
+    if (world != g_world || fr == g_regs.end() || fr->second.counter != counter) {
+        // a write of a world that has gone (or an older one): the orphans are counted down by their number
+        if (g_orphans_open > 0) --g_orphans_open;
+        if (status != 1) { g_lost = true; say("saving: the last changes could not be stored"); }
+        return;
+    }
+    Reg& r = fr->second;
+    if (!r.wr_busy) return;
+    r.wr_busy = false;
+    if (status == 1) {
+        r.fail = 0;
+        r.last.swap(r.sent);
+        r.sent.clear();
+        r.on_disk = true;
+        if (r.gen == r.sent_gen) r.dirty = false;
+        g_stats.bytes_written += int64_t(r.last.size());
+    } else {
+        r.fail = status == 0 ? 1 : status;
+        r.retry_at = g_tick + kRetryTicks;
+        r.sent.clear();
+        if (status == 2 && !g_full_said) { g_full_said = true; say("saving: the store is full; the changes stay in memory and are tried again"); }
+        if (status == 3) { r.damaged = true; r.retry_at = g_tick + (int64_t(1) << 40); }
+        if (status == 4 || status == 5) {   // 4: another window has this world open and is the one that writes it (this one's view of a region is not the newest, so it never writes it); 5: this browser keeps nothing for the page
+            r.retry_at = g_tick + (int64_t(1) << 40);
+            if (!g_lock_said) { g_lock_said = true; say(status == 4 ? "saving: this world is open in another window, which stores it; what is built here is not stored" : "saving: this browser keeps no data for this page (a private window?); what is built here is not stored"); }
+        }
+    }
+}
+void reg_erased(int64_t world, int ok) {
+    (void)world;
+    (void)ok;
+    if (g_erases_open > 0) --g_erases_open;
+}
+
+RegStats reg_stats() {
+    RegStats s = g_stats;
+    s.regions = int64_t(g_regs.size());
+    for (const auto& e : g_regs) s.dirty += e.second.dirty ? 1 : 0;
+    return s;
+}
+void reg_test_knob(int which, int value) {
+    if (which == 0) {   // forget everything (a new test)
+        std::memset(g_knob, 0, sizeof g_knob);
+        g_regs.clear(); g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
+        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = false; g_world_set = false; g_msg_ready = false;
+        return;
+    }
+    if (which > 0 && which < 8) g_knob[which] = value;
+}
+bool reg_test_has(int64_t rx, int64_t rz) { return g_regs.count(Key{rx, rz}) != 0; }
+bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out) {
+    std::map<int, PieceRec> m;
+    if (!parse(p, n, world, rx, rz, &m)) return false;
+    out->clear();
+    for (const auto& e : m) { Edits ed; unpack_runs(e.second.runs, &ed); out->emplace_back(e.first, std::move(ed)); }
+    return true;
+}
+bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz) { return parse(p, n, world, rx, rz, nullptr); }
+void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out) {
+    std::map<int, PieceRec> m;
+    for (const auto& p : pieces) {
+        PieceRec rec;
+        pack_runs(p.second, rec.runs);
+        rec.ncells = uint32_t(p.second.size());
+        m[p.first] = std::move(rec);
+    }
+    encode(world, rx, rz, m, out);
+}
+
+}  // namespace ember::console::vox

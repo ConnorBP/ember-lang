@@ -11,6 +11,7 @@
 // thread of their own; the main thread copies bytes out of the core at poll() and reports done() when the thread has finished.
 #pragma once
 
+#include "region_store.hpp"
 #include "save_format.hpp"
 #include "../core/ember_console.hpp"
 
@@ -114,8 +115,11 @@ public:
     void bind(const SaveTarget& target) {
         wait_idle(8000);
         drain_done();
+        regions.wait_idle(8000);
+        regions.drain_done();
         std::lock_guard<std::mutex> lk(m_);
         base_ = resolve_save_paths(target).primary;
+        regions.bind(base_);   // the regions of an endless block world are stored beside the save
         for (int s = 0; s < kBlobSlots; ++s) {
             BlobRead r;
             if (!base_.empty()) r = blob_read_best(base_, s);
@@ -133,10 +137,12 @@ public:
         drain_done();
         std::lock_guard<std::mutex> lk(m_);
         base_.clear();
+        regions.unbind();
     }
 
     // After each tick: take what the cart saved, report what the thread has finished.
     void poll() {
+        regions.poll();
         for (int s = 0; s < kBlobSlots; ++s) {
             if (!ec_blob_pending(s)) continue;
             Job j;
@@ -155,6 +161,13 @@ public:
         }
         drain_done();
     }
+
+    // The program pauses or goes to the background: the changes of an endless block world are written now (the screen waits, the game does not end).
+    void save_now() {
+        poll();
+        regions.flush();
+    }
+    RegionHost regions;
 
     bool idle() {
         std::lock_guard<std::mutex> lk(m_);
@@ -178,6 +191,7 @@ public:
     // saves, and says so), then waits for the thread. `tick` runs one cart tick.
     template <class Tick>
     void leave(Tick tick) {
+        regions.flush();   // the changes of an endless block world, whatever the cart did with blobs
         if (!ec_blob_used()) return;
         ec_set_leaving(1);
         for (int i = 0; i < 30; ++i) {

@@ -9,7 +9,8 @@ constexpr int kFarRows = 288;         // texture rows: 256 of cells (x), then 32
 constexpr int kFarTurns = 160;        // turns of the walk over the far map (the GLSL has the same)
 constexpr int kFarNear = 96;          // blocks of real blocks before the far map takes over (the seam lies in the last kFarBand of them)
 constexpr int kFarBand = 12;
-constexpr int64_t kFarTickBudget = 50000;   // units a tick for the far map (about 0.25 ms on the handheld); four times that while the first rings are made
+constexpr int kFarStepCells = 64;   // cells (or coarse calls) a tick at most, besides the budget: a cheap rule bought thousands of cells in a tick (51 ms on the handheld at a start or after a long jump)
+constexpr int64_t kFarTickBudget = 50000;   // units a tick for the far map (about 0.25 ms on the handheld); twice that while the first rings are made
 constexpr int kFarBytes = kFarW * kFarRows * 2;
 
 // What the author's `@far fn(x, z) -> i64` is asked: the block (x, z) in the middle of a cell. *out = far(h, block); false when it failed.

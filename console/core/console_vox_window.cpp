@@ -9,6 +9,7 @@
 // player's kept changes are put back, the heights are made, and the light is made, both ways over the borders (console_vox_light.cpp). All whole
 // numbers: the same window on every platform.
 #include "console_vox_internal.hpp"
+#include "console_vox_region.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -25,8 +26,6 @@ int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a 
 
 namespace {
 
-constexpr int64_t kMaxEdits = 262144;   // the changes kept for pieces that are not in the window, at most (4 bytes each: 1 MB)
-constexpr size_t kMaxStoredPieces = 4096; // and for at most this many pieces (about 100 bytes of map and vector each: under 0.5 MB more)
 constexpr int kLocalBits = 14;          // 16 x 16 columns of 64 cells
 
 struct Win {
@@ -34,9 +33,6 @@ struct Win {
     int64_t rcx[256] = {}, rcz[256] = {};
     uint32_t stamp[256] = {};
     std::vector<uint8_t> touched[256];                                    // a bit for each cell of the piece that the cart wrote while the piece was here
-    std::unordered_map<uint64_t, std::vector<std::pair<uint16_t, uint8_t>>> store;   // the changes of the pieces that are not here: local cell, block (0 air)
-    int64_t nstore = 0;
-    bool full = false;                                                    // the store has been full (the changes beyond it are lost)
     bool active = false;                                                  // a land rule runs
     int64_t lcx = 0, lcz = 0;
     int lslot = 0;
@@ -48,7 +44,6 @@ struct Win {
 };
 Win W;
 
-inline uint64_t key_of(int64_t cx, int64_t cz) { return (uint64_t(cx) & 0xFFFFFFFFull) << 32 | (uint64_t(cz) & 0xFFFFFFFFull); }
 inline int slot_of_piece(int64_t cx, int64_t cz) { return int(((cx & 15) << 4) | (cz & 15)); }
 inline int64_t cell_at_phys(int px, int y, int pz) { return (int64_t(px) * 256 + pz) * 64 + y; }
 
@@ -95,52 +90,34 @@ void clear_cells(int s) {
 }
 
 inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-}  // namespace (the next function is the far map's: it reads what the player built in pieces that are not here)
-// The highest block the player kept in the 4 x 4 columns of far cell (cx, cz) of a piece that is not in the window (a plant is not the horizon): 1 + its y and its block.
-bool win_store_top(int64_t cx, int64_t cz, int* h, int* id) {
-    const auto it = W.store.find(key_of(cx >> 2, cz >> 2));
-    if (it == W.store.end()) return false;
-    const State& S = mut();
-    const int lx0 = int(cx & 3) * 4, lz0 = int(cz & 3) * 4;
-    int bh = 0, bid = 0;
-    for (const auto& e : it->second) {
-        const int local = e.first, v = e.second;
-        const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
-        if (v == 0 || lx < lx0 || lx >= lx0 + 4 || lz < lz0 || lz >= lz0 + 4 || cross_id(v)) continue;
-        if (y + 1 > bh) { bh = y + 1; bid = v; }
-    }
-    (void)S;
-    if (bh == 0) return false;
-    *h = bh;
-    *id = bid;
-    return true;
-}
+}  // namespace
 namespace {
+// the cells the cart wrote while the piece was here, with what they hold now: local cell, block (0 air)
+bool collect_edits(int s, Edits* v) {
+    const std::vector<uint8_t>& tb = W.touched[s];
+    v->clear();
+    if (tb.empty()) return false;
+    State& S = mut();
+    const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
+    for (int local = 0; local < (1 << kLocalBits); ++local) {
+        if (!(tb[size_t(local >> 3)] & (1 << (local & 7)))) continue;
+        const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
+        const int c = S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)];
+        v->emplace_back(uint16_t(local), uint8_t(is_air(c) ? 0 : c));
+    }
+    return !v->empty();
+}
 // defer: the light's removal is left to the caller (light_piece_remove_run) and the seeds are returned in *deferred
 int64_t evict(int s, LightSeeds** deferred = nullptr) {
     State& S = mut();
     if (!W.res[s]) return 0;
-    // the player's changes: what is in the touched cells now is kept for the day the piece comes back
+    // the player's changes: what is in the touched cells now is kept for the day the piece comes back (in the region of the piece, console_vox_region.cpp)
     std::vector<uint8_t>& tb = W.touched[s];
-    const uint64_t key = key_of(W.rcx[s], W.rcz[s]);
     if (g_vox_knob[4]) { std::vector<uint8_t>().swap(W.touched[s]); }
-    auto it = W.store.find(key);
-    if (it != W.store.end()) { W.nstore -= int64_t(it->second.size()); W.store.erase(it); }
-    if (!tb.empty()) {
-        std::vector<std::pair<uint16_t, uint8_t>> v;
-        const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
-        for (int local = 0; local < (1 << kLocalBits); ++local) {
-            if (!(tb[size_t(local >> 3)] & (1 << (local & 7)))) continue;
-            const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
-            const int c = S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)];
-            v.emplace_back(uint16_t(local), uint8_t(is_air(c) ? 0 : c));
-        }
-        if (W.nstore + int64_t(v.size()) > kMaxEdits || (!v.empty() && W.store.size() >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxStoredPieces))) {
-            W.full = true;   // beyond the cap the changes are lost; the piece comes back as the land rule makes it
-        } else if (!v.empty()) {
-            W.nstore += int64_t(v.size());
-            W.store[key] = std::move(v);
-        }
+    {
+        Edits v;
+        collect_edits(s, &v);
+        if (!v.empty() && !reg_put(W.rcx[s], W.rcz[s], v, s)) { /* beyond the cap the changes are lost; the piece comes back as the land rule makes it */ }
         tb.clear();
         tb.shrink_to_fit();
     }
@@ -169,18 +146,18 @@ int64_t finish_cells(int s, int64_t cx, int64_t cz) {
     const int64_t t0 = now_ns();
     const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
     int64_t units = 1500;   // 256 columns
-    auto it = W.store.find(key_of(cx, cz));
-    if (it != W.store.end()) {
-        std::vector<uint8_t>& tb = W.touched[s];
-        tb.assign(size_t(1) << (kLocalBits - 3), 0);
-        for (const auto& e : it->second) {
-            const int local = e.first, lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
-            S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)] = e.second == 0 ? uint8_t(0x80) : e.second;
-            tb[size_t(local >> 3)] |= uint8_t(1 << (local & 7));
+    {
+        Edits kept;
+        if (reg_take(cx, cz, &kept)) {
+            std::vector<uint8_t>& tb = W.touched[s];
+            tb.assign(size_t(1) << (kLocalBits - 3), 0);
+            for (const auto& e : kept) {
+                const int local = e.first, lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
+                S.cells[cell_at_phys(px0 + lx, y, pz0 + lz)] = e.second == 0 ? uint8_t(0x80) : e.second;
+                tb[size_t(local >> 3)] |= uint8_t(1 << (local & 7));
+            }
+            units += int64_t(kept.size()) >> 2;
         }
-        units += int64_t(it->second.size()) >> 2;
-        W.nstore -= int64_t(it->second.size());
-        W.store.erase(it);
     }
     W.res[s] = true;
     W.rcx[s] = cx;
@@ -239,7 +216,8 @@ int win_pieces() {
     return n;
 }
 uint32_t win_piece_stamp(int slot) { return slot >= 0 && slot < 256 ? W.stamp[slot] : 0; }
-int64_t win_edit_count() { return W.nstore; }
+int64_t win_edit_count() { return reg_edit_count(); }
+bool win_collect_edits(int slot, Edits* v) { return slot >= 0 && slot < 256 && W.res[slot] && collect_edits(slot, v); }
 
 void win_free() {
     if (W.job.seeds) light_piece_drop(W.job.seeds);
@@ -251,6 +229,7 @@ void win_note(int px, int y, int pz) {
     if (W.active) return;   // the land rule's own writes are the piece, not a change
     const int s = win_slot(px, pz);
     if (!W.res[s]) return;
+    reg_note(W.rcx[s], W.rcz[s]);
     std::vector<uint8_t>& tb = W.touched[s];
     if (tb.empty()) tb.assign(size_t(1) << (kLocalBits - 3), 0);
     const int local = (((px & 15) * 16 + (pz & 15)) << 6) | y;
@@ -344,6 +323,7 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
             for (int64_t cz = pcz - 8; cz <= pcz + 7; ++cz) {
                 const int s = slot_of_piece(cx, cz);
                 if (W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz) continue;
+                if (!reg_piece_ok(cx, cz)) continue;   // its region has not come yet: the land there is not made (and not shown) before
                 const int64_t dx = gap(bx, cx * 16, cx * 16 + 15), dz = gap(bz, cz * 16, cz * 16 + 15);
                 int64_t d = std::max(dx, dz), d2 = dx * dx + dz * dz;
                 if (g_vox_knob[3] == 1) { d = -d; d2 = -d2; }   // the control: the farthest first
@@ -413,6 +393,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
                 for (int64_t cz = pcz - 8; cz <= pcz + 7; ++cz) {
                     const int s = slot_of_piece(cx, cz);
                     if (W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz && !W.busy[s]) continue;
+                    if (!reg_piece_ok(cx, cz)) continue;
                     const int64_t dx = gap(bx, cx * 16, cx * 16 + 15), dz = gap(bz, cz * 16, cz * 16 + 15);
                     int64_t d = std::max(dx, dz), d2 = dx * dx + dz * dz;
                     if (g_vox_knob[3] == 1) { d = -d; d2 = -d2; }   // the controls of the order (tests): the farthest first, any piece

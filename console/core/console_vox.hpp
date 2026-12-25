@@ -81,7 +81,7 @@ struct State {
     // camera, sky, mark
     int64_t cx = 0, cy = 0, cz = 0;
     int64_t yaw = 0, pitch = 0, dist = 16, look_flags = 0;
-    int64_t sprite_dist = 16;           // what vox_look asked, 4 to 64: how far a sprite of a shader frame shows (dist, 4 to 32, is for the CPU renderer)
+    int64_t sprite_dist = 16;           // what vox_look asked, 4 to 128: how far a sprite of a shader frame shows (dist, 4 to 32, is for the CPU renderer)
     int sky_high = 6, sky_low = 7, night = 0;   // night 0 (day) .. 15 (darkest)
     int focal = kFocal;
     int64_t lamp = 0;
@@ -189,7 +189,7 @@ int64_t pick_face();                              // the face of the last vox_pi
 int win_pieces();
 bool win_piece_at(int slot, int64_t* cx, int64_t* cz);   // slot = (x >> 4 & 15) << 4 | (z >> 4 & 15) of the physical column
 uint32_t win_piece_stamp(int slot);                      // g_stamp when the piece's cells last changed as a whole (a piece made or forgotten, or a changed row)
-int64_t win_edit_count();
+int64_t win_edit_count();                                // the changed cells kept for pieces that are not in the window (console_vox_region.cpp)
 void test_knob(int which, int value);                    // TESTS ONLY: breaks one rule on purpose so a test can show that it notices (see console_vox_window.cpp)                                // the player's changes kept for pieces that are not in the window
 int64_t world_cell(int64_t x, int64_t y, int64_t z);     // the raw cell byte at a world place, -1 outside the world (or outside the pieces in the window)
 

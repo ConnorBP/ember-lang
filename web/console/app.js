@@ -220,10 +220,11 @@
     M.HEAPU8.set(bytes, p);
     markCompiling(cartId, bytes);
     applyBackend();
+    if (flags & 1) regionFlush();   // a cold load ends the cart that ran: what it built is handed to the store first
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
       const rc = M._ec_load(bytes.length, flags);
-      if (rc === 0 && (flags & 1)) blobBind(cartId);   // a cold load clears the console's big-save slots: hand them over again
+      if (rc === 0 && (flags & 1)) { blobBind(cartId); regionBind(cartId); }   // a cold load clears the console's big-save slots: hand them over again
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
   }
@@ -352,7 +353,7 @@
     const r = safe(function () {
       drainAudio(tick);
       drainLog();
-      if (tick) blobPoll();
+      if (tick) { blobPoll(); regionPoll(); }
       if (M._ec_saves_dirty()) { if (savesFresh()) { persistSaves(); savesTouched = true; } else queueAdopt(); }
     });
     if (savesTouched) { savesTouched = false; refreshSavesUi(); }
@@ -499,9 +500,70 @@
       } catch (e) { resolve(false); }
     });
   }
+  // ---- the regions of an endless block world (console/core/console_vox_region.hpp; region_store.js has the records and the conversation with the core) -----------------
+  // The same IndexedDB as the big saves, keys "reg:<world>:<rx>:<rz>:a|b" under the cart's own prefix. A region is loaded before the window needs it (the core waits), written when
+  // it changed (at most every 30 seconds) and when the page is hidden or closing. A module built before the regions (no _ec_reg_pull) simply has no store: the changes stay in memory.
+  let regionDriver = null, regionNoDb = false, regionToldNoDb = false;
+  function regionBackend() {
+    return {
+      get: async function (key) { const db = await blobOpen(); if (!db) { regionNoDb = true; return { ok: true, v: undefined }; } return blobGet(db, key); },
+      put: async function (key, value) {
+        const db = await blobOpen();
+        if (!db) { regionNoDb = true; return 1; }
+        return new Promise(function (resolve) {
+          try {
+            const tx = db.transaction('b', 'readwrite');
+            tx.objectStore('b').put(value, key);
+            tx.oncomplete = function () { resolve(0); };
+            tx.onerror = tx.onabort = function () { const n = tx.error && tx.error.name; resolve(n === 'QuotaExceededError' ? 2 : 1); };
+          } catch (e) { resolve(e && e.name === 'QuotaExceededError' ? 2 : 1); }
+        });
+      },
+      keys: async function (prefix) {
+        const db = await blobOpen();
+        if (!db) return [];
+        return new Promise(function (resolve) {
+          try {
+            const r = db.transaction('b', 'readonly').objectStore('b').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+            r.onsuccess = function () { resolve(r.result || []); };
+            r.onerror = function () { resolve([]); };
+          } catch (e) { resolve([]); }
+        });
+      },
+      del: async function (key) {
+        const db = await blobOpen();
+        if (!db) return false;
+        return new Promise(function (resolve) {
+          try {
+            const tx = db.transaction('b', 'readwrite');
+            tx.objectStore('b').delete(key);
+            tx.oncomplete = function () { resolve(true); };
+            tx.onerror = tx.onabort = function () { resolve(false); };
+          } catch (e) { resolve(false); }
+        });
+      }
+    };
+  }
+  function regionBind(id) {
+    if (EMBED || !M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }   // (a framed copy keeps nothing in browser storage)
+    const RS = window.EmberRegionStore;
+    regionNoDb = false; regionToldNoDb = false;
+    if (regionDriver) regionDriver.release();
+    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), (function () { try { return window.localStorage; } catch (e) { return null; } })()), {
+      locks: (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks : null,
+      lockPrefix: blobKeyBase(id) + 'lock:',
+      unavailable: function () { return regionNoDb; },
+      onNoStore: function () { if (!regionToldNoDb) { regionToldNoDb = true; say2('This browser keeps no data for this page (a private window?): what you build in the world will not be stored.', 'warn'); } }
+    });
+    blobOpen().then(function (db) { if (!db) regionNoDb = true; });
+    regionDriver.bind();
+  }
+  function regionPoll() { if (regionDriver) regionDriver.poll(); }
+  function regionFlush() { if (regionDriver && M && !crashed) safe(function () { regionDriver.flush(); }); }
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
+    regionFlush();   // the changes of an endless block world, whatever the cart did with blobs
     if (!M || crashed || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
     safe(function () {
       M._ec_set_leaving(1);
@@ -2373,6 +2435,7 @@
         // a cart that reads before() needs the picture of EVERY tick on the chip: a tick that another follows before the frame is drawn is drawn now
         if (rc === 0 && steps < 3 && acc >= 2 * TICK_MS && renderer.shadeTick && !crashed) safe(function () { renderer.shadeTick(M, display()); });
         safe(blobPoll);
+        safe(regionPoll);
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;

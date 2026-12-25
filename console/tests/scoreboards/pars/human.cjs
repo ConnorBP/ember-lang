@@ -52,7 +52,8 @@ function floorTo(x, step) { return Math.floor(x / step) * step; }
 // The par rules, pure functions of the committed rows (so a rule can be switched without measuring again).
 //   pong rows: [tier, seed, lat, win, ticks, s0, s1]           (practiced rows only; wins have win = 1)
 //   mosskeep and tidewatch rows: [seed, done, secs, ticks, penalty, deaths, splits]   (first-time rows)
-// pong: A = plain P75 of the practiced wins, B = A clamped so the fastest win earns under 1000 points
+// pong: A = plain P75 of the practiced wins, B = A clamped so the fastest win earns under 1000 points, C = A with the speed
+// term capped in the cart (lb_match_points: EP_SPEED_CAP 995, owner's choice 2026-12-21; the shipped rule)
 function pongTierStats(rows, tier) {
   const wins = rows.filter((x) => x[0] === tier && x[3] === 1).map((x) => Math.floor(x[4] / 60)).sort((a, b) => a - b);
   return { wins, n: wins.length, p75: wins.length ? nearestRank(wins, 0.75) : null, fastest: wins.length ? wins[0] : null };
@@ -60,7 +61,7 @@ function pongTierStats(rows, tier) {
 function pongPar(rows, tier, rule) {
   const st = pongTierStats(rows, tier);
   const a = ceilTo(st.p75, 5);
-  if (rule === 'A') return a;
+  if (rule === 'A' || rule === 'C') return a;   // C: plain P75; the speed term is capped in the cart, not by the par
   return Math.min(a, floorTo(st.fastest + 199, 5));
 }
 // completion boards: P90 of all seeds, a failed run ranked slowest; null when P90 lands on a failure
@@ -70,7 +71,7 @@ function completionPar(rows) {
   return p90 === Infinity ? null : ceilTo(p90, 60);
 }
 function parOf(cart, rows, rule) {
-  if (cart === 'ember_pong') return [0, 1, 2].map((t) => pongPar(rows, t, rule || 'B'));
+  if (cart === 'ember_pong') return [0, 1, 2].map((t) => pongPar(rows, t, rule || 'C'));
   return completionPar(rows);
 }
 

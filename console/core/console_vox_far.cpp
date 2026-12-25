@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "console_vox_internal.hpp"
+#include "console_vox_region.hpp"
 
 namespace ember::console::vox {
 
@@ -132,12 +133,15 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id) {
     return true;
 }
 
-// what the player built in a piece that is not in the window stands on the horizon too: where it is higher than the land rule says, the cell takes it
-// (a block taken away is not remembered here: a hole is not a landmark)
+// what the player changed in a piece that is not in the window is on the horizon too: the cell of a piece with changes is what the real land was when the piece
+// left (the highest block of its 4 x 4 columns), a block taken away as much as a block built (console_vox_region.cpp keeps it with the piece's changes)
 void keep_built(int64_t cx, int64_t cz, int* h, int* id) {
-    if (g_far_knob & 4) return;   // (tests only: the control that leaves the player's tower out)
+    if (g_far_knob & 4) return;   // (tests only: the control that leaves the player's changes out)
     int bh = 0, bid = 0;
-    if (win_store_top(cx, cz, &bh, &bid) && bh > *h) { *h = bh; *id = bid; }
+    if (reg_far_override(cx, cz, &bh, &bid)) {
+        if (g_far_knob & 8) { if (bh > *h) { *h = bh; *id = bid; } return; }   // (tests only: the old rule, a higher block only)
+        *h = bh; *id = bid;
+    }
 }
 
 // the pieces that are whole now take their cells from the real land (those whose stamp moved since), at most `cap` of them
@@ -229,6 +233,7 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
     spent += cost;
     // the rings: the pass 0 makes every cell at least coarse, then the pass 1 exact, each nearest first
     int64_t calls = 0;
+    int visits = 0;
     for (int guard = 0; guard < 400000 && spent < budget; ++guard) {
         const int pass = f.ok_c < kMaxRing ? 0 : 1;
         int& ok = pass == 0 ? f.ok_c : f.ok_e;
@@ -244,6 +249,9 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
         ++i;
         const int64_t cx = f.ccx + dx, cz = f.ccz + dz;
         if (cell_valid(f, cx, cz, pass == 0 ? 1 : 2)) continue;   // (looking is not charged: a cell already made costs a few nanoseconds, and the ring is walked again from the first open one after every step of the camera)
+        if (!reg_cell_ok(cx, cz)) { --i; break; }   // the region of this cell has not come: the ring waits (the cells are made once the changes are known)
+        if (visits >= kFarStepCells) { --i; break; }   // no more cells in one tick, whatever the rule costs: the rings go on in the next tick
+        ++visits;
         spent += 1;
         // the real land wins where its piece is whole
         int h = 0, id = 0;

@@ -33,15 +33,20 @@ function pong(ctx) {
     say(!!m && same(m.slice(1).map(Number), rec.par), 'the constant in the cart is the measured par ' + parText(rec.par) + ' (' + (m ? m[0] : 'not found') + '); ' + REDO('ember_pong'));
     say(same(Hm.parOf('ember_pong', rec.rows, rec.ruleId), rec.par), 'the par recomputed from the ' + rec.rows.length + ' committed rows with rule ' + rec.ruleId + ' is the recorded one; ' + REDO('ember_pong'));
     say(same(rec.PARAMS, JSON.parse(JSON.stringify(bot.PARAMS))) && same(rec.MODELS, JSON.parse(JSON.stringify(Hm.MODELS))), 'the recorded PARAMS and MODELS are the bot\'s and human.cjs\'s now; ' + REDO('ember_pong'));
+    const capM = /^const EP_SPEED_CAP: i64 = (\d+);/m.exec(s0);
+    const capCart = capM ? +capM[1] : -1;
     for (const t of [0, 1, 2]) {
       const st = Hm.pongTierStats(rec.rows, t);
       say(st.n >= 24, 'tier ' + t + ' has at least 24 recorded wins (' + st.n + ')');
-      say(5 * (rec.par[t] - st.fastest) < 1000, 'the fastest recorded win of tier ' + t + ' (' + st.fastest + ' s) earns under 1000 speed points against the par ' + rec.par[t]);
+      // the speed term is capped in the cart below the 1000 between two tiers, whatever the fastest win was
+      const earn = st.wins.filter((x) => x < rec.par[t]).length, capped = st.wins.filter((x) => 5 * (rec.par[t] - x) > capCart).length;
+      say(rec.stats[t].winsEarningBonus === earn && rec.stats[t].winsAtCap === capped, 'tier ' + t + ': ' + earn + ' of ' + st.n + ' recorded wins earn a speed bonus and ' + capped + ' are held to the cap, as recorded (' + rec.stats[t].winsEarningBonus + ', ' + rec.stats[t].winsAtCap + ')');
     }
+    say(capCart === rec.speedCap && capCart < 1000, 'the cart caps the speed term at ' + capCart + ' (recorded ' + rec.speedCap + '), below the 1000 between two tiers');
     // the median win score per tier, recomputed from the rows and the par (not read from the recorded medians)
     const med = [0, 1, 2].map((t) => {
       const ws = rec.rows.filter((x) => x[0] === t && x[3] === 1)
-        .map((x) => (t + 1) * 1000 + (7 - x[6]) * 150 + 5 * Math.max(0, rec.par[t] - Math.floor(x[4] / 60))).sort((a, b) => a - b);
+        .map((x) => (t + 1) * 1000 + (7 - x[6]) * 150 + Math.min(capCart, 5 * Math.max(0, rec.par[t] - Math.floor(x[4] / 60)))).sort((a, b) => a - b);
       return Hm.nearestRank(ws, 0.5);
     });
     say(same(med, rec.medianWinScore), 'the recorded median win scores are the ones recomputed from the rows and the par (' + med.join(', ') + ')');
@@ -49,6 +54,8 @@ function pong(ctx) {
   }
   H.verify(check, 'the Ember Pong pars are the measured ones (per tier, from the committed runs)', chkRows, src, [
     { name: 'a SPARK par off by 5 s', patches: [fromText, parText([rec.par[0] + 5, rec.par[1], rec.par[2]])] },
+    { name: 'the speed cap raised to the 1000 between two tiers', patches: ['const EP_SPEED_CAP: i64 = 995;', 'const EP_SPEED_CAP: i64 = 1000;'] },
+    { name: 'the speed cap lowered to 900', patches: ['const EP_SPEED_CAP: i64 = 995;', 'const EP_SPEED_CAP: i64 = 900;'] },
     { name: 'an INFERNO par off by 5 s', patches: [fromText, parText([rec.par[0], rec.par[1], rec.par[2] - 5])] },
   ]);
 
