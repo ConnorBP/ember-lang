@@ -50,8 +50,10 @@ fn land(x0: i64, z0: i64) {
                     let lx: i64 = x & 15;
                     let lz: i64 = z & 15;
                     if (r % 120 == 0 && h < 27 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13 && h > SEA + 2) {
-                        vox_box(at(x, h, z), at(x, h + 3, z), TRUNK, -1);
-                        vox_ball(at(x, h + 5, z), 9, LEAF, -1);
+                        vox_box(at(x, h, z), at(x, h + 8, z), TRUNK, -1);   // a tall tree of three tiers, each a flat disc
+                        vox_box(at(x - 2, h + 4, z - 2), at(x + 2, h + 4, z + 2), LEAF, -1);
+                        vox_box(at(x - 1, h + 6, z - 1), at(x + 1, h + 6, z + 1), LEAF, -1);
+                        vox_set(x, h + 9, z, LEAF);
                     } else if (q % 70 == 0) { vox_set(x, h, z, FLOWER); }
                     else if (q % 9 == 1) { vox_set(x, h, z, TUFT); }
                 }
@@ -76,7 +78,7 @@ global g_reach: f32 = 96.0f;   // how far the shader looks: the view's reach, cu
 // the colour a block shows far away (a texture's grain would shimmer)
 fn flat(id: i64) -> i64 { return id == GRASS ? 5 : (id == SAND ? 7 : (id == SNOW ? 10 : (id == ROCK ? 9 : (id == DIRT || id == TRUNK ? 6 : 4)))); }
 // the colour of a face that the sun does not light: cool (the palette's second tone of each)
-fn cool(c: i64) -> i64 { return c == 5 ? 4 : (c == 9 ? 8 : (c == 7 ? 6 : (c == 10 ? 3 : (c == 12 ? 11 : c)))); }
+fn cool(c: i64) -> i64 { return c == 5 ? 4 : (c == 9 ? 8 : (c == 7 ? 15 : (c == 10 ? 3 : (c == 12 ? 11 : c)))); }
 
 // The chip's picture. vox_see walks the rays in a pass of its own; then every pixel is one colour of the palette (see start()) and one level of light.
 @shader
@@ -88,7 +90,7 @@ fn view(x: f32, y: f32) -> i64 {
     let h: Hit = vox_see(x, y, g_reach);
     if (h.id == 0) {
         if (dot(d, sun) > 0.9935f) { return lit(13, 100); }   // the sun
-        return lit(clamp(d.y * 6.0f, 0.0f, 1.0f) > dth * 0.8f + 0.1f ? 1 : 2, 100);
+        return lit(d.y < 0.05f ? 2 : (d.y < 0.13f ? 3 : 1), 100);   // the sky in three flat bands
     }
     // haze: whole steps toward the horizon's colour, the last a solid silhouette of the far hills
     let fog: f32 = clamp((h.far - g_reach * 0.45f) / (g_reach * 0.55f), 0.0f, 1.0f) * 3.0f;
@@ -128,12 +130,12 @@ fn view(x: f32, y: f32) -> i64 {
 
 @entry
 fn start() {
-    // the 16 colours of this land: 1 sky, 2 haze, 3 far hills, 4/5 grass in shade and in the sun, 6 earth, 7 sand, 8/9 rock, 10 snow and foam, 11/12 deep and shallow water, 13 the sun, 14 and 15 flowers
+    // the 16 colours of this land: 1 sky, 2 haze, 3 far hills, 4/5 meadow in shade and in the sun, 6 clay, 7 sand, 8/9 rock, 10 snow and foam, 11/12 deep and shallow water, 13 the sun, 14 poppy and 15 ochre (clay layers, flowers)
     palette(r"""
-        10141f:NIGHT 5f9be0:SKY c9dcec:HAZE 8ea6c2:FAR
-        3b6e47:SHADE 7fb552:GRASS 7b5233:EARTH e5cf93:SAND
-        626b80:CLIFF a39b8f:ROCK f2f7ff:SNOW 24608f:DEEP
-        49aec4:SHALLOW fff0b0:SUN d8453a:POPPY f4cc3c:BUTTER
+        10141f:NIGHT 5f9fd0:SKY d3e3ea:HAZE 9fbdd2:FAR
+        2a6468:MOSS 63b39a:MEADOW b5654a:CLAY e5cf93:SAND
+        525a70:CLIFF a39b8f:ROCK f2f7ff:SNOW 24608f:DEEP
+        49aec4:SHALLOW fff0b0:SUN d8453a:POPPY d9a441:OCHRE
     """);
     vox_tex(r"""
         55555555
@@ -147,22 +149,22 @@ fn start() {
     """, 0);
     vox_tex(r"""
         55555555
-        56565656
         66666666
-        66676666
         66666666
-        66666676
-        67666666
+        ffffffff
+        ffffffff
         66666666
+        66666666
+        ffffffff
     """, 1);
     vox_tex(r"""
         66666666
-        66676666
+        ffffffff
+        ffffffff
         66666666
-        66666676
-        67666666
         66666666
-        66676666
+        ffffffff
+        ffffffff
         66666666
     """, 2);
     vox_tex(r"""
@@ -196,14 +198,14 @@ fn start() {
         aaaaaaaa
     """, 5);
     vox_tex(r"""
-        55555455
-        54555555
-        55555545
-        55455555
-        55555455
-        45555555
-        55545555
-        55555554
+        44445444
+        45444444
+        44444454
+        44544444
+        44444544
+        54444444
+        44454444
+        44444445
     """, 6);
     vox_tex(r"""
         68686868
@@ -268,7 +270,7 @@ fn tick() {
     let mut nz: i64 = pz;
     if (btn(0)) { nx = px + (isin(yaw) * step) / 256; nz = pz + (isin(yaw + 1024) * step) / 256; }
     if (btn(1)) { nx = px - (isin(yaw) * step) / 256; nz = pz - (isin(yaw + 1024) * step) / 256; }
-    if (vox_get(nx >> 8, height(nx >> 8, nz >> 8), nz >> 8) != TRUNK) { px = nx; pz = nz; }   // a trunk stops you
+    if (vox_get(nx >> 8, height(nx >> 8, nz >> 8), nz >> 8) != TRUNK && height(nx >> 8, nz >> 8) >= SEA - 1) { px = nx; pz = nz; }   // a trunk stops you, and so does water deeper than your knees
     let ground: i64 = max(height(px >> 8, pz >> 8), SEA);
     vox_cam(px, (ground + 3) * 256, pz);
     vox_look(yaw, 0 - 100, 28, 0);
