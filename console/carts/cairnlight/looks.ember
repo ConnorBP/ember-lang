@@ -149,33 +149,33 @@ fn side_tex(id: i64) -> i64 {
 fn load_textures_a() {
     vox_tex(r"""
         44e44444
-        44444144
+        44444444
         144444e4
-        44e44444
-        44444414
+        44444444
+        44444444
         e4444444
-        44414e44
+        44444444
         44444444
     """, T_TURF_TOP);
     vox_tex(r"""
-        4e414e44
-        14441414
-        88b88188
-        81888b88
-        88188818
-        b8888818
-        88188b88
-        18888188
+        4e444e44
+        44441444
+        88888188
+        88888888
+        88888888
+        b8888888
+        88888b88
+        88888888
     """, T_TURF_SIDE);
     vox_tex(r"""
-        88b88188
-        81888b88
-        88188818
+        88888188
+        88888888
+        88888888
         b8888818
-        88188b88
-        18b88188
+        88888b88
+        88888888
         88818888
-        81888b81
+        88888888
     """, T_LOAM);
     vox_tex(r"""
         33335333
@@ -188,14 +188,14 @@ fn load_textures_a() {
         35333332
     """, T_SLATE);
     vox_tex(r"""
-        ddddbddd
-        dbddddbd
         dddddddd
-        ddbddddd
         dddddbdd
-        bddddddd
-        dddbdddd
-        dddddddb
+        dddddddd
+        dbdddddd
+        dddddddd
+        dddddddd
+        ddddddbd
+        dddddddd
     """, T_SAND);
     vox_tex(r"""
         ffff6fff

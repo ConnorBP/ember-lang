@@ -670,6 +670,26 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
     }
   }
+  // ---- 3d. calm: a walk over a meadow of loose blocks, 24 pictures an 18/256 block apart. Pixels that go A, B, A in three pictures are blinking: the smaller pictures
+  // of vox_skin (CALM 1.2, the game's) must not make the land blink more than 1.2 % of the pixels (measured on Cairnlight's meadow 0.92 %, today's single colour 0.42 %). Control: CALM 0.25.
+  {
+    const std::string src = rd("skin_walk.ember");
+    auto blink = [&](const char* calm) {
+      const std::string m = repl(src, "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+      std::vector<std::vector<uint8_t>> P;
+      for (int k = 0; k < 24; ++k) { ec_vox_gpu_reset(); P.push_back(picture(sg, 1, m, 66 + k, err)); }
+      long bl = 0, ch = 0;
+      for (size_t k = 0; k + 2 < P.size(); ++k) {
+        if (P[k].size() != 23040 || P[k + 1].size() != 23040 || P[k + 2].size() != 23040) { ok(false, "skin walk: a picture was drawn"); return -1.0; }
+        for (size_t i = 0; i < 23040; ++i) if (P[k][i] != P[k + 1][i]) { ++ch; bl += P[k][i] == P[k + 2][i]; }
+      }
+      std::printf("SKIN WALK calm %s: %.3f %% of the pixels blink (A B A), %.2f %% change\n", calm, 100.0 * double(bl) / (22.0 * 23040), 100.0 * double(ch) / (22.0 * 23040));
+      return 100.0 * double(bl) / (22.0 * 23040);
+    };
+    const double calm12 = blink("1.2"), calm04 = blink("0.25");
+    ok(calm12 >= 0 && calm12 <= 1.2, "skin walk: at calm 1.2 at most 1.2 % of the pixels blink (" + std::to_string(calm12) + " %)");
+    ok(calm04 > calm12 * 1.25, "skin walk control: calm 0.25 blinks more (" + std::to_string(calm04) + " % against " + std::to_string(calm12) + " %)");
+  }
   // ---- 4. both world sizes: the 128 x 48 x 128 and the 256 x 64 x 256 (4 MB) ----
   for (int big = 0; big < 2; ++big) {
     const int SX = big ? 256 : 128, SY = big ? 64 : 48;
