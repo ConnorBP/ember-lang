@@ -118,11 +118,13 @@ const SL_STREAK: i64 = 4;
 // ---- Global Scoreboard (the overlay itself is scoreboard.ember) ----
 const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
 const LB_BOARDS: i64 = 1;      // one board: "main", the 1P match score
-// Set to 1 only once the user has chosen the speed-bonus rule (plain P75, P75 clamped, or a capped speed term: TODO.md,
-// "Ember Pong: Choose the Speed-Bonus Rule"): until then a won match scores 0, so no run is posted (the latch never opens)
-// and the board stays empty. A par changed after boards are live rescales every posted score.
-const EP_PAR_MEASURED: i64 = 0;
-const LB_TIME_PAR_SECS: i64[3] = [100, 390, 420];   // per AI tier (SPARK, FLAME, INFERNO): a win in less than this many seconds earns 5 points per second saved; measured, see console/tests/scoreboards/pars.json
+// 1: the board is live (the owner chose "cap the speed bonus" on 2026-12-21). 0 would make a won match score 0, so
+// nothing is posted. A par changed after boards are live rescales every posted score.
+const EP_PAR_MEASURED: i64 = 1;
+// the speed bonus is capped below the 1000 that separates two tiers, so a harder tier always ranks above an easier one
+// at the same margin, however fast a real player wins
+const EP_SPEED_CAP: i64 = 995;
+const LB_TIME_PAR_SECS: i64[3] = [100, 540, 530];   // per AI tier (SPARK, FLAME, INFERNO): a win in less than this many seconds earns 5 points per second saved; measured, see console/tests/scoreboards/pars.json
 fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
 fn lb_cart_board_label(i: i64) { text("MAIN"); }
 
