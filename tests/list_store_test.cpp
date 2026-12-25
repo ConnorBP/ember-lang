@@ -31,7 +31,9 @@ int main(int argc, char** argv) {
     if (const char* f = std::getenv("LIST_FAULT")) list_store_set_fault(std::atoi(f));
     const bool guard = argc > 1 && std::strcmp(argv[1], "guard") == 0;
     static SpoilingAllocator spoiling;
-    ListBlockAllocator& A = guard ? list_guard_allocator() : static_cast<ListBlockAllocator&>(spoiling);
+    // without guard pages (Windows) the guard allocator is the default one: the spoiling one stands in for it, so the controls below it stay reliable
+    const bool have_guard = &list_guard_allocator() != &list_default_allocator();
+    ListBlockAllocator& A = guard && have_guard ? list_guard_allocator() : static_cast<ListBlockAllocator&>(spoiling);
     std::vector<uint8_t> g(256, 0);
     // two places: a list of 8-byte elements at 16 and a list of 12-byte elements at 64
     {
