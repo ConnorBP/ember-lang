@@ -11961,7 +11961,7 @@ bool Checker::tc_check_map_key(ExprPtr& key, const Type* K) {
         const Type* kt = check_value(key, u8s);
         if (!kt || is_err_ty(kt)) return false;
         if (!(kt->is_slice && !kt->list_ref && kt->elem && kt->elem->prim == Prim::U8 && kt->elem->struct_name.empty() && kt->elem->array_len == 0 && !kt->elem->is_slice)) {
-            const bool handle = kt->prim == Prim::I64 && kt->struct_name == "string";
+            const bool handle = kt->to_string() == "string";   // a `string` local, a `+` of strings, an f-string: all of them are handles
             sema_err("the key of this map is a text (u8[]), got " + kt->to_string() +
                 (handle ? ": a string handle is not a key; the keys are texts, write the key as a literal or take it from a u8[]" : ""),
                 key->loc.line, key->loc.col);
