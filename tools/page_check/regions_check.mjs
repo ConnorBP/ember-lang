@@ -87,6 +87,11 @@ function cartSource() {
     save(41, vox_saved());
     save(42, vox_ready());`;
   s = s.replace('@on_tick\nfn tick() {', '@on_tick\nfn tick() {' + add);
+  // the example builds with B and digs with SELECT itself: switched off here, so that only the builder above changes the world
+  for (const k of ['if (btnp(5)) {', 'if (btnp(7)) {']) {
+    if (s.split(k).length !== 2) throw new Error('the endless example changed: its own ' + k + ' is not there once');
+    s = s.replace(k, k.replace('btnp(', '0 == 1 && btnp('));
+  }
   if (!s.includes('save(42, vox_ready());')) throw new Error('the endless example changed: the check cannot add its builder');
   return s;
 }
