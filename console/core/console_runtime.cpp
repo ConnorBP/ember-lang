@@ -1124,6 +1124,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     }
     device_music_tick();
     shade_compact();   // calls whose pixels no longer show are dropped
+    shade_end_tick();  // a cart that reads before() has this picture kept for the next tick
     land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
     far_tick(*R.mod);    // the far map of an endless block world (the horizon)
     return 0;

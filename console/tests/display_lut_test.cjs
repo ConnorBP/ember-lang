@@ -742,6 +742,30 @@ ok(mp.length === 16 && mp.every((h, i) => [0, 1, 2].every((k) => parseInt(h.slic
   ok(flip(P(1), pic((x) => (x < 16 ? 2 : 1)), 100).held === 0, 'guard: a change over 36 of 360 cells (under 1/8) is never held');
   ok(flip(P(1), pic((x) => (x < 24 ? 2 : 1)), 100).held >= 40, 'guard: a change over 54 of 360 cells (over 1/8) is held');
   ok(flip(P(1), P(2), 100, 1, new Uint8Array(160 * 144).fill(255)).held >= 40, 'guard: the same with a light plane');
+  {                                                       // cycles of three or more colours: a cell that comes back to one of its last 8 colours is a reversal
+    const rp = new Uint8Array(64); for (let i = 0; i < 16; i++) rp.set([17 * i, 17 * i, 17 * i, 255], i * 4);      // 16 greys
+    const cyc = (seq, n, every, pal, area) => {
+      const g = mk(); g.check(P(seq[seq.length - 1]), null, pal, 100); let adopted = 0, picked = 0;
+      for (let i = 0; i < n; i++) { g.tick(every || 1); const k = seq[i % seq.length]; if (g.check(area ? pic((x) => (x < area ? k : seq[seq.length - 1])) : P(k), null, pal, 100)) adopted++; picked++; }
+      return { adopted, held: g.held };
+    };
+    const ramp16 = Array.from({ length: 16 }, (_, i) => (i + 1) & 15);
+    const c3 = cyc([2, 3, 1], 120, 1, gp), c16 = cyc(ramp16, 240, 1, rp);
+    ok(c3.held >= 40 && c3.adopted < 70, 'guard: red, green, blue cycled every frame is held (adopted ' + c3.adopted + ' of 120, held ' + c3.held + ')');
+    ok(c16.held >= 100 && c16.adopted < 120, 'guard: a 16-step grey ramp cycled every frame (one reversal in 16 pictures, 33 changes a second) is held (adopted ' + c16.adopted + ' of 240, held ' + c16.held + ')');
+    const g3 = cyc([2, 8, 14], 120, 1, rp);
+    ok(g3.held >= 55, 'guard: three greys cycled upward every frame (one reversal in three pictures) are held (held ' + g3.held + ')');
+    ok(cyc([4, 8, 12, 15, 11, 7, 3, 1, 0], 180, 1, rp).held >= 60, 'guard: a cycle of nine colours is held');
+    ok(cyc([2, 3, 1], 40, 15, gp).held === 0 && cyc(ramp16, 40, 15, rp).held === 0, 'guard: the same cycles four changes a second are never held');
+    ok(cyc([2, 3, 1], 60, 10, gp).held === 0, 'guard: six changes a second of three colours (every 10 cart frames) are not held');
+    ok(cyc([2, 3, 1], 120, 1, gp, 16).held === 0, 'guard: a cycle over 36 of 360 cells (under 1/8) is never held');
+    ok(R.CG.HIST === 8 && R.CG.TOL === 768, 'guard: the history is 8 anchors and the return tolerance 12/127');
+    {                                                     // a walking figure, a scroll that moves a cell once: nothing comes back at the rate of a flash
+      const g = mk(); let held = 0; g.check(P(1), null, gp, 100);
+      for (let i = 0; i < 300; i++) { g.tick(1); const frame = pic((x, y) => (x >= ((i * 2) % 160) && x < ((i * 2) % 160) + 24 && y > 40 && y < 100 ? 2 : 1)); if (!g.check(frame, null, gp, 100)) held++; }
+      ok(held === 0, 'guard: a 24 px block crossing the screen at 2 px a frame (a moving figure) is never held');
+    }
+  }
   {                                                       // a fade (same direction every frame) is one transition, never a reversal
     const g = mk(); let held = 0;
     g.check(P(6), null, gp, 100);

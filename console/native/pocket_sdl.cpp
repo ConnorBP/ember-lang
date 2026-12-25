@@ -904,7 +904,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             shade_off = false;
         });
     };
-    auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
+    auto shade_gpu_frame = [&](const uint8_t* d, bool offscreen = false) -> bool {   // offscreen: a tick that no picture of its own is shown for (a catch-up tick of a cart that reads before()): drawn, kept, not presented
         const double tf0 = draw_trace ? tnow() : 0.0;
         glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
         // The run time limit (plan_GPU_SHADERS 10.1): one record for each cart on this driver and build. A new cart starts again (also after a run that
@@ -935,7 +935,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
+        glp.sg.last_frame(ec_shade_each_tick() != 0, ec_shade_epoch());   // before(): the picture of the tick before is kept while a shader of the cart reads it
         if (n <= 0) {
+            if (ec_shade_each_tick() && ec_shade_has_last()) glp.sg.keep_plain(ec_framebuffer(), ec_light_plane(), d && d[2]);   // nothing shaded: the cart's own picture is the one shown
             if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); model.invalidate(); }
             return false;
         }
@@ -975,6 +977,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             c.plane = ec_shade_info(i, 9) != 0; c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
             c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
             c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+            c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
             c.fuse_ok = (ec_shader_info(k, 1) & 3) == 0 && !opt.calm && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
             c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
             for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
@@ -999,6 +1002,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             return false;
         }
         glp.sg.pace_frame_end();
+        if (offscreen) return true;
         if (!shade_on_logged && !opt.quiet) { shade_on_logged = true; std::printf("SHADER gpu on (%s)\n", glp.sg.version().c_str()); }
         glp.dg.set_override(glp.sg.idx_tex(), glp.sg.lvl_tex());
         shade_active = true;
@@ -1010,8 +1014,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         const double tp0 = draw_trace ? tnow() : 0.0;
         if (opt.calm || readback) {
             glp.sg.read_back(shade_idx.data(), shade_lvl.data());
+            const double tp1 = draw_trace ? tnow() : 0.0;                              // DRAWTRACE: [ec_framebuffer=] is the read-back (the wait for the GPU), [model.draw=] the model
             model.mark_dirty();
             model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
+            if (draw_trace) { dtr.fbp += tp1 - tp0; dtr.mdraw += tnow() - tp1; }
         } else {
             model.mark_dirty();   // not invalidate(): that draws the display's passes at once, and draw() below draws them again
             const uint8_t* fbq = ec_framebuffer();
@@ -1574,11 +1580,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
             ec_set_pad_caps(input.pad_caps());
             const double tk0 = draw_trace ? tnow() : 0.0;
+            if (use_gl && !mscreen.active() && glp.sg.ready() && !shade_off && ec_shader_count() > 0) ec_shade_host(1);   // before() keeps its picture on the chip: the core must not work it out
             const int trc = ec_tick_ex(cart_buttons & 0xFFFFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
             if (draw_trace) { const double tk = tnow() - tk0; dtr.tick += tk; dtr.tick_max = std::max(dtr.tick_max, tk); ++dtr.ticks; }
             ember::linux_save::blob_host().poll();
             if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }
             flush_console_log(opt.quiet);
+            // a cart that reads before() needs the picture of EVERY tick on the chip: a tick that is followed by another before the frame is drawn is drawn now
+            if (trc == 0 && use_gl && !mscreen.active() && ec_shade_each_tick() != 0 && accum >= tick_sec && steps < 4 && !shade_off) shade_gpu_frame(ec_display(), true);
             if (!opt.no_audio) {
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks - overlay_ticks,
                                    int(std::clamp(accum / tick_sec, 0.0, 8.0)));

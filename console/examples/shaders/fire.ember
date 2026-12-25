@@ -1,0 +1,15 @@
+// Fire that rises. The heat is the pixel's light: each pixel is the average of four pixels just below it in the picture of the tick before, cooled by 0 or 1.
+// Embers along the bottom, in groups of 6 pixels, keep it going. Change `% 2` for a lower flame (`% 3`), or the 6 for narrower tongues.
+@shader
+fn fire(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64;
+    let py: i64 = y as i64;
+    if (py >= 140) { return lit(14, 20 + hash(px / 6, frame() / 3) % 81); }
+    let below: i64 = before_light(px - 1, py + 1) + before_light(px, py + 1) + before_light(px + 1, py + 1) + before_light(px, py + 2);
+    let heat: i64 = below / 4 - hash(px, py, frame()) % 2;
+    if (heat < 5) { return lit(0, 0); }
+    return lit(9 + heat / 17, heat);
+}
+
+@on_tick
+fn tick() { shade(fire); }

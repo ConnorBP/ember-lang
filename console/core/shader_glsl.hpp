@@ -45,6 +45,7 @@ struct GlslOut {
     std::vector<ShaderArray> arrays;       // u8 globals read with [i]
     bool reads_pict = false;               // calls pget: needs the picture as it was at `shade`
     bool can_leave = false;                // can return a negative number: leave the pixel as it was
+    bool reads_last = false;               // calls before() or before_light(): the host supplies u_last, the picture of the tick before (plan 10.11)
     bool uses_lit = false;
     bool uses_frame = false;
     bool uses_vox = false;                 // reads the console's block world (`vox`): the host supplies u_vox, u_vlook, u_vdim and u_vcam
