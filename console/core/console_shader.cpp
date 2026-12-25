@@ -476,7 +476,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }
         e.hash = h;
-        e.needs_pic = e.g.reads_pict || e.g.can_leave;
+        e.needs_pic = e.g.reads_pict || e.g.can_leave || e.g.ret_dyn;   // (ret_dyn: the processor keeps the game's pixel for any negative number, as the chip does)
         for (const auto& tc : e.g.turn_cost) {
             if (size_t(tc.first) >= out.turn_cost.size()) out.turn_cost.resize(size_t(tc.first) + 1, 0);
             out.turn_cost[size_t(tc.first)] = tc.second;

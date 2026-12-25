@@ -1054,6 +1054,7 @@ private:
             if (!x->value) return line + ind(d) + "return;\n";
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
+                else if (!non_negative(x->value.get())) out_.ret_dyn = true;
             }
             add_cost(kCostStep);
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
@@ -1098,6 +1099,15 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
+    // a value that cannot be negative: a literal of 0 or more, `lit(..)` and the console's own colour words, or a choice between such
+    static bool non_negative(const Expr* e) {
+        if (!e) return true;
+        if (auto* c = dynamic_cast<const CastExpr*>(e)) return non_negative(c->operand.get());
+        if (auto* i = dynamic_cast<const IntLit*>(e)) return i->v >= 0;
+        if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return non_negative(t->then_e.get()) && non_negative(t->else_e.get());
+        if (auto* c = dynamic_cast<const CallExpr*>(e)) return c->name == "__lit" || c->name == "__dither";
+        return false;
+    }
 
     // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
     static int turn_id(const IfStmt& x) {

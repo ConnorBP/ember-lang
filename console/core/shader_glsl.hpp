@@ -44,6 +44,7 @@ struct GlslOut {
     std::vector<ShaderUniform> uniforms;   // uniform e_<key> in this order
     std::vector<ShaderArray> arrays;       // u8 globals read with [i]
     bool reads_pict = false;               // calls pget: needs the picture as it was at `shade`
+    bool ret_dyn = false;                  // a returned value that is not known to be 0 or more (`0 - 1`, a variable): the chip leaves the pixel for any negative number, so the processor keeps the picture there too
     bool can_leave = false;                // can return a negative number: leave the pixel as it was
     bool reads_last = false;               // calls before() or before_light(): the host supplies u_last, the picture of the tick before (plan 10.11)
     int grid_w = 0, grid_h = 0;            // input: this shader fills a grid of that many cells (`@grid(w, h)`, plan 10.12); its text is a pass into an R32UI target, not a picture
