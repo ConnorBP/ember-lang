@@ -1075,3 +1075,17 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
 - [ ] LAGOON in Calm mode draws 56 pictures a second there (60 without Calm).
 - [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
+
+## Grids a shader fills: review of 2026-12-25 (`review/shader-grids`)
+
+Repaired on the branch, each with a test that fails without it: a grid's shader that reads the game's arrays (both chips), the pause screen keeps the grids, a second `@grid` line is refused, the web's run time limit no longer leaves fills out, a fresh web module starts from empty grids. Open (details are in the review's report, not here):
+
+- [ ] The limit of fills a picture: count by tick in the core, and let every host draw the fills after every tick, also when no picture is drawn.
+- [ ] `pocket_sdl.cpp`: check the program numbers against the cart's shader hashes before the fill block, not after it; a test with two carts through the launcher.
+- [ ] One work limit for fills and `shade` calls together, as the guide says; the processor's budget for fills (the call for each cell counted, one budget for fills and picture).
+- [ ] Free the chip's grid textures when the cart has no grids.
+- [ ] A fill that stops on the processor: say in the log that the rest of the grid is 0.
+- [ ] Leftovers: the `EMBER_GRID_DEBUG` lines in `pocket_sdl.cpp`, `shade_run_fills()` (never called).
+- [ ] Messages: a float index or argument names `__gget_f` / `__before` instead of the grid or `before`; `@grid(w, h)` on a function without `@shader` is ignored without a word (the error comes later, at the read); a size that is not a plain number says `expected literal in annotation args`.
+- [ ] A whole-number global beyond 32 bits read in a shader: the processor and the chip should agree (not new with grids, but a grid carries the difference on).
+- [ ] At landing: `node tools/embed_console_docs.cjs` (the guide's copy for the Docs panel is stale since the grid section) and the web modules.
