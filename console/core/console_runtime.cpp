@@ -21,6 +21,7 @@
 
 #include "ast.hpp"
 #include "codegen.hpp"
+#include "load_timing.hpp"
 #include "context.hpp"
 #include "globals.hpp"
 #include "list_store.hpp"
@@ -239,7 +240,9 @@ void select_jit_backend(Module& m) {
     CodeGenCtx cg = m.ctx;   // the level's switches go on a copy: the interpreter and the other emitters read m.ctx
     int level = 0;
     apply_codegen_spec(cg, codegen_spec(), &level, nullptr);   // checked when it was set
+    LtMark lt;
     const int min_depth = apply_nodepth(m, cg);
+    lt.to(LtPhase::Nodepth);
     std::unique_ptr<JitModule> jm = jit_build(m.dispatch, cg, why);
     if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why, kJitLoadStackSlackBytes)) jm.reset();
     if (jm) {
@@ -264,13 +267,16 @@ void select_jit_backend(Module& m) {
 std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool want_jit) {
     auto m = std::make_unique<Module>();
     m->src = src;
+    LtMark lt;
 
     LexResult lr = tokenize(src, "<cart>");
+    lt.to(LtPhase::Lex);
     if (!lr.ok) {
         d.add("lex", lr.err_line, lr.err_col, lr.error);
         return nullptr;
     }
     ParseResult pr = parse(std::move(lr.toks));
+    lt.to(LtPhase::Parse);
     if (!pr.ok) {
         for (const auto& e : pr.errors) d.add("parse", e.line, e.col, e.msg);
         if (pr.errors.empty()) d.add("parse", pr.err_line, pr.err_col, pr.error);
@@ -304,6 +310,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             return nullptr;
         }
     }
+    lt.to(LtPhase::Prep);
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
@@ -321,7 +328,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         return nullptr;
     }
     m->prog.string_xor_key = 0;
+    lt.to(LtPhase::Layouts);
     SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
+    lt.to(LtPhase::Sema);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {
         const SemaError* before = nullptr;   // a shader's text is checked twice (the picture's and the processor's): say a mistake once
@@ -403,6 +412,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
     }
 
+    lt.to(LtPhase::Prep2);
     GlobalsGuard guard;
     g_globals_for_codegen = &m->gb;
     {
@@ -414,6 +424,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         gic.structs = &m->layouts;
         eval_global_initializers(m->prog, gic);
     }
+    lt.to(LtPhase::GlobInit);
     m->initial_image = m->gb_store;
     {
         auto places = list_places(m->prog, m->gb.offsets, m->layouts);
@@ -443,6 +454,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
     m->ctx.fn_slot_count = int64_t(m->slots.size());
     size_t cart_instrs = 0;
+    lt.to(LtPhase::Prep2);
     for (FuncDecl& fn : m->prog.funcs) {
         ThinFunction thf = lower_function(fn, m->ctx);
         if (thf.blocks.empty()) {
@@ -482,7 +494,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             }
     }
     if (d.failed()) return nullptr;
+    lt.to(LtPhase::Lower);
     if (want_jit) select_jit_backend(*m);
+    lt.to(LtPhase::Other);
     for (const ThinFunction& f : m->thfs) {
         m->literal_bytes += int64_t(f.rodata.size());
         m->code_ops += int64_t(f.blocks.size());
@@ -507,6 +521,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
 std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
         auto m = compile_inner(src, d, want_jit);
+        lt_report("cart");
         if (!m && shader_take_retry()) {   // a shader over the work limit has loops with an exit: prepared again, with the turn counter (plan_GPU_SHADERS 10.1)
             d = DiagSink{};
             shader_force_turns(true);
@@ -1402,6 +1417,7 @@ std::string jit_emit_digest(int arch, const char* spec) {
             return "error: " + thf.name + ": " + e.what() + "\n";
         }
     }
+    lt_report("digest");
     char head[96];
     std::snprintf(head, sizeof head, "fns=%zu bytes=%zu hash=%016llx\n", fns, bytes, static_cast<unsigned long long>(total));
     return head + lines;

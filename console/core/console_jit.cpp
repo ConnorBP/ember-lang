@@ -6,6 +6,7 @@
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "engine.hpp"
 #include "jit_memory.hpp"
+#include "load_timing.hpp"
 #include "lifecycle.hpp"
 #include "safety.hpp"
 #include "thin_emit.hpp"
@@ -64,13 +65,16 @@ std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeG
         if (!dispatch[slot]) continue;
         const ThinFunction& src = *dispatch[slot];
         try {
+            LtMark lt;
             std::string verr;
             if (!verify_thin_function_for_codegen(src, &verr)) {
                 reason = "verify " + src.name + ": " + verr;
                 return nullptr;
             }
+            lt.to(LtPhase::Verify);
             ThinFunction thf = src;      // the emitter works on a copy; the interpreter's IR stays untouched
             thf.ra = RegAllocResult{};   // no register allocation in v1
+            lt.to(LtPhase::CopyFn);
 #if defined(__aarch64__)
             CompiledFn cf = emit_arm64(thf, j);
 #else
@@ -81,7 +85,10 @@ std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeG
                 return nullptr;
             }
             cf.name = src.name;
-            if (!finalize(cf)) {
+            lt.to(LtPhase::Emit);
+            const bool fin_ok = finalize(cf);
+            lt.to(LtPhase::MapPage);
+            if (!fin_ok) {
                 reason = "executable memory: cannot map the code of " + src.name;
                 return nullptr;
             }

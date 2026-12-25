@@ -1,4 +1,5 @@
 #include "jit_memory.hpp"
+#include "load_timing.hpp"
 #include "platform.hpp"
 #include "safety.hpp"
 #include "trap_locs.hpp"   // GA-DIAG-04: debug_locs_unregister
@@ -63,10 +64,13 @@ void* alloc_executable(const std::vector<uint8_t>& code) {
     // page. Repeated compilation (hot reload, benchmarks, pass tests) can
     // accumulate executable + retained-byte memory; this stops unbounded JIT
     // memory growth before it exhausts host RAM.
-    safety::check_memory_limit();
-    void* mem = alloc_executable_rw(code);
+    { EMBER_LT(MemCheck); safety::check_memory_limit(); }
+    void* mem;
+    { EMBER_LT(AllocRw); mem = alloc_executable_rw(code); }
     if (!mem) return nullptr;
-    if (!seal_executable(mem, code.size())) {
+    bool sealed;
+    { EMBER_LT(Seal); sealed = seal_executable(mem, code.size()); }
+    if (!sealed) {
         size_t rounded;
         {
             std::lock_guard<std::mutex> lk(page_sizes_mutex());
