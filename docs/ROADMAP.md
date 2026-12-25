@@ -3717,4 +3717,4 @@ Ember Pong shipping dark.
 - **ROOM 404 and Cairnlight: no board**, with reasons in the plan.
 - **Tidewatch and Mosskeep stay dark**: there are no campaign bots, so no honest par.
 - The web modules were not rebuilt on this branch; both carts changed, so the rebuild is due. No Market cart changed (no signing due).
-
+- **The server refuses a score above the best possible run of a board** (`BOARD_MAX_SCORE`, both server implementations; before this it refused only scores outside the 2,000,000,000 range). Ember Pong `main` 5045; Glasskey Hall 13,950, 29,900, 36,550, 46,900. Other boards have no row yet. Not deployed by this branch.
