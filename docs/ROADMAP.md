@@ -3666,4 +3666,4 @@ Open (queued, also in TODO.md):
 - Web modules in the repository must be rebuilt and `console/web_module_inputs.txt` re-stamped (the far map changed the core and the web host).
 - Player-made changes under a far cell: a made piece whose slot is reused is not remembered for the far map (stored edits for far cells after slot reuse).
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
-- A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped.
+- A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.
