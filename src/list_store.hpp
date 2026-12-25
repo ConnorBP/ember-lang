@@ -25,6 +25,7 @@ struct ListPlace {
     uint32_t esz = 0;       // element (value) size in bytes
     uint32_t ksz = 0;       // key size in bytes; 0 = a list
     std::string name;       // what messages call it, e.g. "trail" or "level.walls"
+    uint32_t text = 0;      // maps: bit 1 = the keys are texts (the core has a third pair `b`, the letters); bit 2 = the values are texts
 };
 
 // Every list place of `prog`: a global of list type, a field of a global struct, an element of a
@@ -57,6 +58,12 @@ enum ListFault : int {
     LF_MapGrowLoses = 8,     // maps: growth leaves the newest entry out of the index table
     LF_MapRemoveSwaps = 9,   // maps: remove fills the hole with the last entry instead of shifting
     LF_ClearReleases = 10,   // clear gives the memory back
+    LF_TextFree = 11,        // text maps: the work of hashing, comparing and storing letters is not charged
+    LF_TextHashEq = 12,      // text maps: an equal hash and length are taken for equal letters
+    LF_TextMoveStale = 13,   // text maps: moving the letters leaves the old positions in the entries
+    LF_TextNoAside = 14,     // text maps: the key is not copied aside before the letters move
+    LF_TextAdoptForgets = 15,// text maps: adopt leaves the letters behind
+    LF_TextNoSpare = 16,     // text maps: the second block is never used (a full block always grows)
 };
 void list_store_set_fault(int fault);
 bool list_store_faults_compiled();
@@ -88,6 +95,20 @@ public:
     int64_t map_at(const uint8_t* place, int64_t plen, int64_t key);
     int64_t map_put(const uint8_t* place, int64_t plen, int64_t key);
     int64_t map_remove(const uint8_t* place, int64_t plen, int64_t key);
+
+    // Maps with text keys (a place with text bit 1; ksz is 16: {start, end, hash} of the letters in the place's own block). The key is
+    // (pointer, length) of a text. text_find: the index or -1, silent (a key longer than 255 bytes is simply not there). text_at: the same,
+    // an unknown key raises the trap. text_put: the index, the key is copied into the map when new; a key of more than 255 bytes is
+    // refused. text_remove: 0 (an unknown key is no error). text_found: the index the last text_find (or put) of this place gave.
+    // The price is in the plan: (4 * slots + bytes hashed + bytes compared) / 16 units.
+    int64_t text_find(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n);
+    int64_t text_at(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n);
+    int64_t text_put(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n);
+    int64_t text_remove(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n);
+    int64_t text_found(const uint8_t* place, int64_t plen);
+    // Equality of the letters of two texts: 1 or 0, charged n / 16 units when the lengths agree.
+    static int64_t text_eq(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn);
+    static constexpr int64_t kMaxTextKey = 255;
 
     // Statistics for tests.
     uint64_t block_allocations() const;     // blocks made so far

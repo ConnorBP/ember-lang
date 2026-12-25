@@ -133,8 +133,11 @@ struct PlaceWalk {
             if (vf == cit->second.fields.end() || !vf->second.ty || !vf->second.ty->elem) return;
             p.esz = uint32_t(global_value_bytes(vf->second.ty->elem.get(), &structs));
             auto kf = cit->second.fields.find("k");
-            if (kf != cit->second.fields.end() && kf->second.ty && kf->second.ty->elem)
+            if (kf != cit->second.fields.end() && kf->second.ty && kf->second.ty->elem) {
                 p.ksz = uint32_t(global_value_bytes(kf->second.ty->elem.get(), &structs));
+                if (cit->second.fields.count("b") && kf->second.ty->elem->struct_name == "map$key") p.text |= 1;
+            }
+            if (cit->second.fields.count("b") && vf->second.ty->elem->struct_name == "map$text") p.text |= 2;
             if (p.esz == 0) return;
             --budget;
             out.push_back(std::move(p));
@@ -187,8 +190,15 @@ struct ListStore::Impl {
         // never takes more (the slots taken by fewer keys are a part of the slots taken by all of them), so this is what a
         // remove is charged for its rebuild BEFORE it changes anything.
         uint64_t build_probes = 0;
+        // texts (p.text != 0): the letters of the keys (and of text values) lie in `bblk`, `blen` bytes used of `bcap`, `blive` of them
+        // belong to entries. `bspare` is the second block of the same size the letters move into when the block is full of dead ones.
+        uint8_t* bblk = nullptr;
+        uint64_t bcap = 0, blen = 0, blive = 0;
+        uint8_t* bspare = nullptr;
+        int64_t found = -1;
         bool is_map() const { return p.ksz != 0; }
-        uint64_t pair_bytes() const { return is_map() ? 32 : 16; }
+        bool text_keys() const { return (p.text & 1) != 0; }
+        uint64_t pair_bytes() const { return is_map() ? (p.text ? 48 : 32) : 16; }
     };
     uint8_t* base;
     size_t size;
@@ -242,7 +252,7 @@ struct ListStore::Impl {
     }
 
     // Find the place behind an address, check the pair there. Null (and a trap) when refused.
-    Place* acquire(const uint8_t* place, int64_t plen, const char* op, int kind = 0) {   // kind: 0 a list, 1 a map, -1 either
+    Place* acquire(const uint8_t* place, int64_t plen, const char* op, int kind = 0) {   // kind: 0 a list, 1 a map of numbers, 2 a map of texts, -1 either
         if (plen != 1 && !LIST_FAULT(LF_NoPlaceCheck)) { refuse(nullptr, TrapReason::BoundsCheck, std::string(op) + ": not a list"); return nullptr; }
         if (place < base || size_t(place - base) >= size) {
             refuse(nullptr, TrapReason::BoundsCheck, std::string(op) + ": not a list"); return nullptr;
@@ -259,12 +269,16 @@ struct ListStore::Impl {
             }
         }
         Place& pl = it->second;
-        if (kind >= 0 && pl.is_map() != (kind == 1) && !LIST_FAULT(LF_NoPlaceCheck)) {   // a list native on a map place, or the other way round
+        if (kind >= 1 && pl.is_map() && (pl.text_keys() != (kind == 2)) && !LIST_FAULT(LF_NoPlaceCheck)) {
+            refuse(&pl, TrapReason::BoundsCheck, std::string(op) + ": the map '" + pl.p.name + "' has " + (pl.text_keys() ? "text keys" : "number keys"));
+            return nullptr;
+        }
+        if (kind >= 0 && pl.is_map() != (kind >= 1) && !LIST_FAULT(LF_NoPlaceCheck)) {   // a list native on a map place, or the other way round
             refuse(&pl, TrapReason::BoundsCheck, std::string(op) + ": '" + pl.p.name + "' is " + (pl.is_map() ? "a map" : "a list"));
             return nullptr;
         }
         // the pair(s) in the place must be the ones the store published; all zero = the host reset its globals
-        uint64_t got[4] = {0, 0, 0, 0};
+        uint64_t got[6] = {0, 0, 0, 0, 0, 0};
         std::memcpy(got, base + off, size_t(pl.pair_bytes()));
         const uint64_t exp_ptr = pl.blk && pl.len >= 0 ? uint64_t(uintptr_t(pl.blk)) : 0;
         const uint64_t exp_len = exp_ptr ? uint64_t(pl.len) : 0;
@@ -273,6 +287,10 @@ struct ListStore::Impl {
             const uint64_t exp_k = exp_ptr ? uint64_t(uintptr_t(pl.kblk)) : 0;
             same = got[0] == exp_k && got[1] == exp_len && got[2] == exp_ptr && got[3] == exp_len;
             zero = !got[0] && !got[1] && !got[2] && !got[3];
+            if (pl.p.text) {
+                same = same && got[4] == (exp_ptr ? uint64_t(uintptr_t(pl.bblk)) : 0) && got[5] == (exp_ptr ? pl.blen : 0);
+                zero = zero && !got[4] && !got[5];
+            }
         } else {
             same = got[0] == exp_ptr && got[1] == exp_len;
             zero = !got[0] && !got[1];
@@ -280,6 +298,7 @@ struct ListStore::Impl {
         if (!same) {
             if (zero) {
                 pl.len = 0;   // the host reset its globals: the list is empty, its block is used again
+                pl.blen = 0; pl.blive = 0; pl.found = -1;
                 if (pl.table) std::memset(pl.table, 0, size_t(pl.tcap * 4));
                 pl.build_probes = 0;
             } else {
@@ -290,11 +309,12 @@ struct ListStore::Impl {
         return &it->second;
     }
     void publish(Place& pl) {
-        uint64_t out[4];
+        uint64_t out[6] = {0, 0, 0, 0, 0, 0};
         const uint64_t pp = pl.blk ? uint64_t(uintptr_t(pl.blk)) : 0;
         const int64_t pn = pl.blk ? pl.len : 0;
         if (pl.is_map()) {
             out[0] = pl.blk ? uint64_t(uintptr_t(pl.kblk)) : 0; out[1] = uint64_t(pn); out[2] = pp; out[3] = uint64_t(pn);
+            if (pl.p.text) { out[4] = pl.blk ? uint64_t(uintptr_t(pl.bblk)) : 0; out[5] = pl.blk ? pl.blen : 0; }
         } else {
             out[0] = pp; out[1] = uint64_t(pn);
         }
@@ -396,13 +416,15 @@ struct ListStore::Impl {
     // Puts the first `n` keys of `keys` into the zeroed table `tab`, in order. `probes` counts every slot looked at (the free one
     // each key ends in included), as a lookup does. False as soon as they pass `limit`: keys chosen to collide make this work
     // grow with the square of their number, so the caller stops it at what the budget can pay.
-    static bool build_table(uint32_t* tab, uint64_t tcap, const uint8_t* keys, uint64_t ksz, uint64_t n, uint64_t limit, uint64_t* probes) {
+    static bool build_table(uint32_t* tab, uint64_t tcap, const uint8_t* keys, uint64_t ksz, uint64_t n, uint64_t limit, uint64_t* probes,
+                            bool text = false) {
         const uint64_t mask = tcap - 1;
         uint64_t p = 0;
         for (uint64_t i = 0; i < n; ++i) {
             uint64_t k = 0;
-            std::memcpy(&k, keys + i * ksz, size_t(ksz));
-            uint64_t s = mix(k) & mask;
+            if (text) std::memcpy(&k, keys + i * ksz + 8, 8);   // the stored hash
+            else std::memcpy(&k, keys + i * ksz, size_t(ksz));
+            uint64_t s = (text ? k : mix(k)) & mask;
             ++p;
             while (tab[s]) { s = (s + 1) & mask; ++p; }
             if (p > limit) { *probes = p; return false; }
@@ -415,7 +437,7 @@ struct ListStore::Impl {
         if (!pl.table) return;
         std::memset(pl.table, 0, size_t(pl.tcap * 4));
         pl.build_probes = 0;
-        build_table(pl.table, pl.tcap, pl.kblk, pl.p.ksz, uint64_t(pl.len) - leave_out_last, UINT64_MAX, &pl.build_probes);
+        build_table(pl.table, pl.tcap, pl.kblk, pl.p.ksz, uint64_t(pl.len) - leave_out_last, UINT64_MAX, &pl.build_probes, pl.text_keys());
     }
     // The most probes the budget of the running context can still pay (a quarter unit each); no limit without a budget.
     uint64_t probes_affordable() const {
@@ -466,7 +488,7 @@ struct ListStore::Impl {
         // lookup. It stops at what the budget can pay, so colliding keys cannot buy work here that nobody is charged for.
         uint64_t bp = 0;
         const uint64_t nkeys = uint64_t(pl.len) - (LIST_FAULT(LF_MapGrowLoses) && pl.len > 0 ? 1 : 0);
-        const bool built = !pl.kblk || nkeys == 0 || build_table(static_cast<uint32_t*>(nt), ntab, pl.kblk, ksz, nkeys, probes_affordable(), &bp);
+        const bool built = !pl.kblk || nkeys == 0 || build_table(static_cast<uint32_t*>(nt), ntab, pl.kblk, ksz, nkeys, probes_affordable(), &bp, pl.text_keys());
         if (!built || !charge_probes(&pl, bp)) {
             if (!built) charge_work(&pl, int64_t(bp / 4));   // more than is left: raises "budget exceeded"
             alloc->release(nt, size_t(tbytes));
@@ -507,6 +529,125 @@ struct ListStore::Impl {
         pl.build_probes = bp;
         return true;
     }
+
+    // ---- text keys ----------------------------------------------------------------------------------------------------
+    // Entries are { a: u32; e: u32; h: u64 } (start and end of the letters in `bblk`, the 64-bit hash). The map owns the letters.
+    struct TKey { uint32_t a, e; uint64_t h; };
+    static constexpr uint64_t kMaxLetters = 2147483647;
+    static TKey tkey_at(const Place& pl, uint64_t i) { TKey t; std::memcpy(&t, pl.kblk + i * 16, 16); return t; }
+    static uint64_t text_hash(const uint8_t* k, uint64_t n) {
+        uint64_t h = n;
+        for (uint64_t i = 0; i < n; i += 8) {
+            uint64_t w = 0;
+            std::memcpy(&w, k + i, size_t(std::min<uint64_t>(8, n - i)));   // little end first, the last filled up with zeros
+            h = mix(h ^ w);
+        }
+        if (n == 0) h = mix(h);
+        return h;
+    }
+    // The most sixteenths of a unit the budget can still pay; no limit without a budget.
+    uint64_t afford16() const {
+        if (LIST_FAULT(LF_TextFree)) return UINT64_MAX;
+        context_t* c = ctx();
+        if (!c || c->budget_remaining == INT64_MAX) return UINT64_MAX;
+        return c->budget_remaining <= 0 ? 15 : uint64_t(c->budget_remaining) * 16 + 15;
+    }
+    // The index of the key or -1; -2 when the work (sixteenths in *cost16: 4 per slot, one per byte hashed, one per byte compared)
+    // passes `afford`. `slot` gets the free slot where the key would go.
+    int64_t text_lookup(const Place& pl, const uint8_t* key, uint64_t n, uint64_t h, uint64_t afford, uint64_t* cost16, uint64_t* slot) {
+        *cost16 = n;
+        if (*cost16 > afford) return -2;
+        if (!pl.table || pl.len == 0) { if (slot) *slot = pl.tcap ? (h & (pl.tcap - 1)) : 0; return -1; }
+        const uint64_t mask = pl.tcap - 1;
+        uint64_t s = h & mask;
+        for (;;) {
+            *cost16 += 4;
+            if (*cost16 > afford) return -2;
+            const uint32_t e = pl.table[s];
+            if (e == 0) { if (slot) *slot = s; return -1; }
+            const TKey t = tkey_at(pl, e - 1);
+            if (t.h == h && uint64_t(t.e - t.a) == n) {
+                if (LIST_FAULT(LF_TextHashEq)) { if (slot) *slot = s; return int64_t(e - 1); }
+                *cost16 += n;
+                if (*cost16 > afford) return -2;
+                if (n == 0 || std::memcmp(pl.bblk + t.a, key, size_t(n)) == 0) { if (slot) *slot = s; return int64_t(e - 1); }
+            }
+            s = (s + 1) & mask;
+        }
+    }
+    bool charge16(Place* pl, uint64_t cost16) {
+        if (LIST_FAULT(LF_TextFree)) return true;
+        return charge_work(pl, int64_t(cost16 / 16));
+    }
+    // Room for `n` more letters. All or nothing. The live letters move into the second block when they fit into half of the full
+    // one (the two blocks take turns); else a block of twice the size is made and the old ones are kept.
+    bool ensure_letters(Place& pl, uint64_t n) {
+        if (pl.bblk && pl.blen + n <= pl.bcap) return true;
+        const uint64_t live = pl.blive;
+        const bool compact = pl.bblk && (live + n) * 2 <= pl.bcap && !LIST_FAULT(LF_TextNoSpare);
+        uint64_t ncap = pl.bcap;
+        if (!compact) {
+            ncap = std::max<uint64_t>(64, pl.bcap * 2);
+            while (ncap < live + n) ncap *= 2;
+            if (ncap > kMaxLetters) ncap = kMaxLetters;
+            if (live + n > ncap) {
+                refuse(&pl, TrapReason::OutOfMemory, "the map '" + pl.p.name + "' cannot hold " + std::to_string(live + n) + " bytes of keys");
+                return false;
+            }
+        }
+        if (!LIST_FAULT(LF_TextFree) && !charge_work(&pl, int64_t(live / 16 + uint64_t(pl.len) / 2))) return false;
+        const bool need_block = !compact || !pl.bspare;
+        if (need_block) {
+            if (!charge_bytes(&pl, ncap)) return false;
+            void* nb = alloc->alloc(size_t(ncap));
+            if (!nb) {
+                store_charge_delta(quota_for_charge(), -int64_t(ncap));
+                charged -= ncap;
+                raise_pending_trap(ctx(), TrapReason::OutOfMemory,
+                                   ("the map '" + pl.p.name + "' needs " + std::to_string(ncap) + " bytes more, and the lists "
+                                    "of this program may use " + std::to_string(quota_for_charge().bytes_limit) + " bytes").c_str());
+                return false;
+            }
+            ++allocations;
+            held += ncap;
+            if (compact) pl.bspare = static_cast<uint8_t*>(nb);
+            else {
+                // the old blocks stay (a view of a key may still point into them) and the live letters move into the new one
+                uint64_t pos = 0;
+                for (int64_t i = 0; i < pl.len; ++i) {
+                    TKey t = tkey_at(pl, uint64_t(i));
+                    const uint64_t len = t.e - t.a;
+                    if (len) std::memcpy(static_cast<uint8_t*>(nb) + pos, pl.bblk + t.a, size_t(len));
+                    if (!LIST_FAULT(LF_TextMoveStale)) { t.a = uint32_t(pos); t.e = uint32_t(pos + len); std::memcpy(pl.kblk + uint64_t(i) * 16, &t, 16); }
+                    pos += len;
+                }
+                if (pl.bblk) pl.old.emplace_back(pl.bblk, pl.bcap);
+                if (pl.bspare) { pl.old.emplace_back(pl.bspare, pl.bcap); pl.bspare = nullptr; }
+                pl.bblk = static_cast<uint8_t*>(nb);
+                pl.bcap = ncap;
+                pl.blen = pos;
+                return true;
+            }
+        }
+        // compact: the live letters, in entry order, into the spare block; then the blocks swap
+        uint64_t pos = 0;
+        for (int64_t i = 0; i < pl.len; ++i) {
+            TKey t = tkey_at(pl, uint64_t(i));
+            const uint64_t len = t.e - t.a;
+            if (len) std::memcpy(pl.bspare + pos, pl.bblk + t.a, size_t(len));
+            if (!LIST_FAULT(LF_TextMoveStale)) { t.a = uint32_t(pos); t.e = uint32_t(pos + len); std::memcpy(pl.kblk + uint64_t(i) * 16, &t, 16); }
+            pos += len;
+        }
+        std::swap(pl.bblk, pl.bspare);
+        pl.blen = pos;
+        return true;
+    }
+    // Key size check shared by the text operations; the key goes aside into `buf` (it may be a view of a block that is about to move).
+    const uint8_t* aside(const uint8_t* key, uint64_t n, uint8_t* buf) {
+        if (LIST_FAULT(LF_TextNoAside)) return key;
+        if (n) std::memcpy(buf, key, size_t(n));
+        return buf;
+    }
 };
 
 ListStore::ListStore(uint8_t* base, size_t size, std::vector<ListPlace> places, std::shared_ptr<StoreQuota> quota,
@@ -517,7 +658,7 @@ ListStore::ListStore(uint8_t* base, size_t size, std::vector<ListPlace> places, 
     impl_->quota_cfg = std::move(quota);
     impl_->alloc = alloc ? alloc : &list_default_allocator();
     for (auto& p : places) {
-        if (uint64_t(p.off) + (p.ksz ? 32 : 16) > size) continue;   // a place that does not fit is not a place
+        if (uint64_t(p.off) + (p.ksz ? (p.text ? 48 : 32) : 16) > size) continue;   // a place that does not fit is not a place
         Impl::Place pl; pl.p = p;
         impl_->places.emplace(p.off, std::move(pl));
     }
@@ -538,6 +679,8 @@ ListStore::~ListStore() {
         if (pl.blk) impl_->alloc->release(pl.blk, size_t(pl.cap * pl.p.esz));
         if (pl.kblk) impl_->alloc->release(pl.kblk, size_t(pl.cap * pl.p.ksz));
         if (pl.table) impl_->alloc->release(pl.table, size_t(pl.tcap * 4));
+        if (pl.bblk) impl_->alloc->release(pl.bblk, size_t(pl.bcap));
+        if (pl.bspare) impl_->alloc->release(pl.bspare, size_t(pl.bcap));
         for (auto& o : pl.old) impl_->alloc->release(o.first, size_t(o.second));
     }
     if (impl_->charged_to) store_credit(*impl_->charged_to, impl_->charged, 0);
@@ -650,6 +793,7 @@ int64_t ListStore::set_len(const uint8_t* place, int64_t plen, int64_t n) {
         }
         pl->len = 0;
         pl->build_probes = 0;
+        pl->blen = 0; pl->blive = 0; pl->found = -1;
         impl_->publish(*pl);
         return 0;
     }
@@ -760,6 +904,145 @@ int64_t ListStore::map_remove(const uint8_t* place, int64_t plen, int64_t key) {
     return 0;
 }
 
+// ---- text keys: the operations -------------------------------------------------------------------------
+int64_t ListStore::text_find(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n) {
+    std::lock_guard<std::mutex> g(impl_->mu);
+    auto* pl = impl_->acquire(place, plen, "has", 2);
+    if (!pl) return -1;
+    if (n < 0 || n > kMaxTextKey) { pl->found = -1; return -1; }   // such a key is simply not there
+    uint8_t buf[256];
+    const uint8_t* k = impl_->aside(key, uint64_t(n), buf);
+    uint64_t cost = 0;
+    const int64_t at = impl_->text_lookup(*pl, k, uint64_t(n), Impl::text_hash(k, uint64_t(n)), impl_->afford16(), &cost, nullptr);
+    if (at == -2) { impl_->charge_work(pl, INT64_MAX); return -1; }   // raises "budget exceeded"
+    if (!impl_->charge16(pl, cost)) return -1;
+    pl->found = at;
+    return at;
+}
+
+int64_t ListStore::text_at(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n) {
+    std::lock_guard<std::mutex> g(impl_->mu);
+    auto* pl = impl_->acquire(place, plen, "at", 2);
+    if (!pl) return -1;
+    int64_t at = -1;
+    if (n >= 0 && n <= kMaxTextKey) {
+        uint8_t buf[256];
+        const uint8_t* k = impl_->aside(key, uint64_t(n), buf);
+        uint64_t cost = 0;
+        at = impl_->text_lookup(*pl, k, uint64_t(n), Impl::text_hash(k, uint64_t(n)), impl_->afford16(), &cost, nullptr);
+        if (at == -2) { impl_->charge_work(pl, INT64_MAX); return -1; }
+        if (!impl_->charge16(pl, cost)) return -1;
+    }
+    if (at < 0) {
+        std::string shown;
+        const uint64_t m = n < 0 ? 0 : std::min<uint64_t>(uint64_t(n), 40);
+        for (uint64_t i = 0; i < m; ++i) {
+            const unsigned char c = key[i];
+            shown += (c >= 32 && c < 127 && c != '"' && c != '\\') ? char(c) : '?';
+        }
+        if (n > 40) shown += "...";
+        return impl_->refuse(pl, TrapReason::BoundsCheck, "the map '" + pl->p.name + "' has no key \"" + shown + "\": test with has(" + pl->p.name +
+                             ", k) or read with get(" + pl->p.name + ", k, d)");
+    }
+    pl->found = at;
+    return at;
+}
+
+int64_t ListStore::text_put(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n) {
+    std::lock_guard<std::mutex> g(impl_->mu);
+    auto* pl = impl_->acquire(place, plen, "put", 2);
+    if (!pl) return -1;
+    if (n < 0 || n > kMaxTextKey)
+        return impl_->refuse(pl, TrapReason::BoundsCheck, "a key of the map '" + pl->p.name + "' can have " + std::to_string(kMaxTextKey) +
+                             " bytes, this one has " + std::to_string(n));
+    uint8_t buf[256];
+    const uint8_t* k = impl_->aside(key, uint64_t(n), buf);
+    const uint64_t h = Impl::text_hash(k, uint64_t(n));
+    uint64_t cost = 0, slot = 0;
+    int64_t at = impl_->text_lookup(*pl, k, uint64_t(n), h, impl_->afford16(), &cost, &slot);
+    if (at == -2) { impl_->charge_work(pl, INT64_MAX); return -1; }
+    if (at >= 0) {
+        if (!impl_->charge16(pl, cost)) return -1;
+        pl->found = at;
+        return at;
+    }
+    if (!impl_->charge16(pl, cost + uint64_t(n))) return -1;   // the lookup and the letters stored
+    const bool grows = uint64_t(pl->len + 1) > pl->cap;
+    if (!impl_->ensure_map(*pl, pl->len + 1, false)) return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
+    if (!impl_->ensure_letters(*pl, uint64_t(n))) return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
+    if (grows) {   // the table is new: where the key goes is looked up there
+        uint64_t c2 = 0;
+        impl_->text_lookup(*pl, k, uint64_t(n), h, UINT64_MAX, &c2, &slot);
+        pl->build_probes += c2 > uint64_t(n) ? (c2 - uint64_t(n)) / 4 : 1;
+    } else {
+        pl->build_probes += cost > uint64_t(n) ? (cost - uint64_t(n)) / 4 : 1;
+    }
+    at = pl->len;
+    const uint64_t esz = pl->p.esz;
+    Impl::TKey t{uint32_t(pl->blen), uint32_t(pl->blen + uint64_t(n)), h};
+    if (n) std::memcpy(pl->bblk + pl->blen, k, size_t(n));
+    pl->blen += uint64_t(n);
+    pl->blive += uint64_t(n);
+    std::memcpy(pl->kblk + uint64_t(at) * 16, &t, 16);
+    std::memset(pl->blk + uint64_t(at) * esz, 0, size_t(esz));
+    pl->table[slot] = uint32_t(at + 1);
+    pl->len += 1;
+    pl->found = at;
+    impl_->publish(*pl);
+    return at;
+}
+
+int64_t ListStore::text_remove(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n) {
+    std::lock_guard<std::mutex> g(impl_->mu);
+    auto* pl = impl_->acquire(place, plen, "remove", 2);
+    if (!pl) return -1;
+    if (n < 0 || n > kMaxTextKey) return 0;
+    uint8_t buf[256];
+    const uint8_t* k = impl_->aside(key, uint64_t(n), buf);
+    uint64_t cost = 0;
+    const int64_t at = impl_->text_lookup(*pl, k, uint64_t(n), Impl::text_hash(k, uint64_t(n)), impl_->afford16(), &cost, nullptr);
+    if (at == -2) { impl_->charge_work(pl, INT64_MAX); return -1; }
+    if (!impl_->charge16(pl, cost)) return -1;
+    if (at < 0) return 0;
+    const uint64_t esz = pl->p.esz, ksz = pl->p.ksz, after = uint64_t(pl->len - at - 1);
+    const uint64_t rebuild_units = LIST_FAULT(LF_ProbesFree) ? 0 : pl->build_probes / 4;
+    if (!impl_->charge_work(pl, int64_t(after * (esz + ksz) / 16 + pl->tcap / 16 + rebuild_units))) return -1;
+    const Impl::TKey gone = Impl::tkey_at(*pl, uint64_t(at));
+    if (after) {
+        std::memmove(pl->kblk + uint64_t(at) * ksz, pl->kblk + uint64_t(at + 1) * ksz, size_t(after * ksz));
+        std::memmove(pl->blk + uint64_t(at) * esz, pl->blk + uint64_t(at + 1) * esz, size_t(after * esz));
+    }
+    pl->blive -= uint64_t(gone.e - gone.a);   // the letters stay where they lie, and count as free
+    pl->len -= 1;
+    pl->found = -1;
+    impl_->rebuild_table(*pl, 0);
+    impl_->publish(*pl);
+    return 0;
+}
+
+int64_t ListStore::text_found(const uint8_t* place, int64_t plen) {
+    std::lock_guard<std::mutex> g(impl_->mu);
+    auto* pl = impl_->acquire(place, plen, "found", 2);
+    if (!pl) return -1;
+    if (pl->found < 0 || pl->found >= pl->len) return impl_->refuse(pl, TrapReason::BoundsCheck, "the map '" + pl->p.name + "' has no key found");
+    return pl->found;
+}
+
+int64_t ListStore::text_eq(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn) {
+    if (an != bn || an < 0) return 0;
+    if (an == 0) return 1;
+    context_t* c = store_context();
+    if (c && c->budget_remaining != INT64_MAX && !LIST_FAULT(LF_TextFree)) {
+        const int64_t units = an / 16;
+        if (units > c->budget_remaining) {
+            raise_pending_trap(c, TrapReason::BudgetExceeded, "budget exceeded in a comparison of texts");
+            return -1;
+        }
+        c->budget_remaining -= units;
+    }
+    return std::memcmp(a, b, size_t(an)) == 0 ? 1 : 0;
+}
+
 bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
     if (&old == this) return false;
     std::scoped_lock g(impl_->mu, old.impl_->mu);
@@ -768,18 +1051,19 @@ bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
     if (a == old.impl_->places.end() || b == impl_->places.end()) return false;
     auto& from = a->second;
     auto& to = b->second;
-    if (from.p.esz != to.p.esz || from.p.ksz != to.p.ksz) return false;
-    if (to.blk || to.kblk || to.table || !to.old.empty()) return false;   // the new place already has memory of its own: it keeps it (nothing is dropped)
+    if (from.p.esz != to.p.esz || from.p.ksz != to.p.ksz || from.p.text != to.p.text) return false;
+    if (to.blk || to.kblk || to.table || to.bblk || !to.old.empty()) return false;   // the new place already has memory of its own: it keeps it (nothing is dropped)
     // the old store's pair must be the published one, or the host changed it: then nothing is taken
-    uint64_t cur[4] = {0, 0, 0, 0};
+    uint64_t cur[6] = {0, 0, 0, 0, 0, 0};
     std::memcpy(cur, old.impl_->base + old_off, size_t(from.pair_bytes()));
     const uint64_t exp_ptr = from.blk ? uint64_t(uintptr_t(from.blk)) : 0;
     const uint64_t exp_len = exp_ptr ? uint64_t(from.len) : 0;
     if (from.is_map()) {
         if (cur[0] != (exp_ptr ? uint64_t(uintptr_t(from.kblk)) : 0) || cur[1] != exp_len || cur[2] != exp_ptr || cur[3] != exp_len) return false;
+        if (from.p.text && (cur[4] != (exp_ptr ? uint64_t(uintptr_t(from.bblk)) : 0) || cur[5] != (exp_ptr ? from.blen : 0))) return false;
     } else if (cur[0] != exp_ptr || cur[1] != exp_len) return false;
     // quota: the blocks are charged to the old store's quota; the new store takes over the charge
-    uint64_t bytes = from.cap * from.p.esz + from.cap * from.p.ksz + from.tcap * 4;
+    uint64_t bytes = from.cap * from.p.esz + from.cap * from.p.ksz + from.tcap * 4 + from.bcap + (from.bspare ? from.bcap : 0);
     for (auto& o : from.old) bytes += o.second;
     const bool same_quota = old.impl_->charged_to && impl_->quota_for_charge_peek() == old.impl_->charged_to.get();
     if (bytes) {
@@ -798,9 +1082,17 @@ bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
     }
     to.blk = from.blk; to.cap = from.cap; to.len = from.len; to.started = from.started;
     to.kblk = from.kblk; to.table = from.table; to.tcap = from.tcap; to.build_probes = from.build_probes;
+    if (!LIST_FAULT(LF_TextAdoptForgets)) {
+        to.bblk = from.bblk; to.bcap = from.bcap; to.blen = from.blen; to.blive = from.blive; to.bspare = from.bspare;
+    } else {
+        // control: the letters stay behind with the old store (its entries then point at nothing)
+        to.bblk = nullptr; to.bcap = 0; to.blen = 0; to.blive = 0; to.bspare = nullptr;
+    }
     to.old = std::move(from.old);
     impl_->held += bytes; impl_->allocations += 0;
     old.impl_->held -= std::min(old.impl_->held, bytes);
+    if (!LIST_FAULT(LF_TextAdoptForgets)) { from.bblk = nullptr; from.bspare = nullptr; }
+    from.bcap = 0; from.blen = 0; from.blive = 0; from.found = -1;
     from.blk = nullptr; from.kblk = nullptr; from.table = nullptr; from.tcap = 0;
     from.cap = 0; from.len = 0; from.started = false; from.old.clear(); from.build_probes = 0;
     impl_->publish(to);
@@ -830,7 +1122,15 @@ int64_t n_map_at(uint8_t* p, int64_t pl, int64_t k) { auto* s = ListStore::find(
 int64_t n_map_put(uint8_t* p, int64_t pl, int64_t k) { auto* s = ListStore::find(p); return s ? s->map_put(p, pl, k) : no_store("put"); }
 int64_t n_map_remove(uint8_t* p, int64_t pl, int64_t k) { auto* s = ListStore::find(p); return s ? s->map_remove(p, pl, k) : no_store("remove"); }
 
-const char* const kNames[] = {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove",
+int64_t n_text_find(uint8_t* p, int64_t pl, uint8_t* k, int64_t n) { auto* s = ListStore::find(p); return s ? s->text_find(p, pl, k, n) : no_store("has"); }
+int64_t n_text_at(uint8_t* p, int64_t pl, uint8_t* k, int64_t n) { auto* s = ListStore::find(p); return s ? s->text_at(p, pl, k, n) : no_store("at"); }
+int64_t n_text_put(uint8_t* p, int64_t pl, uint8_t* k, int64_t n) { auto* s = ListStore::find(p); return s ? s->text_put(p, pl, k, n) : no_store("put"); }
+int64_t n_text_remove(uint8_t* p, int64_t pl, uint8_t* k, int64_t n) { auto* s = ListStore::find(p); return s ? s->text_remove(p, pl, k, n) : no_store("remove"); }
+int64_t n_text_found(uint8_t* p, int64_t pl) { auto* s = ListStore::find(p); return s ? s->text_found(p, pl) : no_store("found"); }
+int64_t n_text_eq(uint8_t* a, int64_t an, uint8_t* b, int64_t bn) { return ListStore::text_eq(a, an, b, bn); }
+
+const char* const kNames[] = {"__ember_map_find_text", "__ember_map_at_text", "__ember_map_put_text", "__ember_map_remove_text",
+                              "__ember_map_found", "__ember_text_eq", "__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove",
                               "__ember_list_remove_swap", "__ember_list_set_len", "__ember_list_reserve",
                               "__ember_map_find", "__ember_map_at", "__ember_map_put", "__ember_map_remove"};
 }  // namespace
@@ -863,6 +1163,22 @@ void register_list_natives(std::unordered_map<std::string, NativeSig>& natives) 
     add("__ember_map_at", (void*)&n_map_at, true);
     add("__ember_map_put", (void*)&n_map_put, true);
     add("__ember_map_remove", (void*)&n_map_remove, true);
+    auto add2 = [&](const char* name, void* fn, bool with_key) {
+        NativeSig sg;
+        sg.name = name;
+        sg.fn_ptr = fn;
+        sg.ret = type_i64();
+        sg.params.push_back(u8s());
+        if (with_key) sg.params.push_back(u8s());
+        sg.slice_readonly = true;
+        natives[name] = std::move(sg);
+    };
+    add2("__ember_map_find_text", (void*)&n_text_find, true);
+    add2("__ember_map_at_text", (void*)&n_text_at, true);
+    add2("__ember_map_put_text", (void*)&n_text_put, true);
+    add2("__ember_map_remove_text", (void*)&n_text_remove, true);
+    add2("__ember_map_found", (void*)&n_text_found, false);
+    add2("__ember_text_eq", (void*)&n_text_eq, true);
 }
 
 }  // namespace ember
