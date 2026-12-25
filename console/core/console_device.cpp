@@ -1566,7 +1566,7 @@ void vox_sprite_put_z(void*, int x, int y, int colour, int level, int z) {
 int64_t n_gpu() {
     Work wk;
     if (!shade_host_draws()) return 0;
-    return (!vox::has_world() || vox::gpu_ready()) ? 1 : 2;
+    return (!vox::has_world() || vox::gpu_settled()) ? 1 : 2;
 }
 void n_away(int64_t d) {
     Work wk;

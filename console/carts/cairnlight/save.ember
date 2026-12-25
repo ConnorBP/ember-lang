@@ -274,23 +274,17 @@ fn apply_save() {
 fn save_world_pick() { save(8, g_world + 1); }
 
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
-// VIEW DISTANCE is saved as a distance (slot 7 = 10 + blocks), so a save that moves between a console with a graphics chip and one without keeps what the player
-// chose: the shaders see 24, 40 or 56 blocks, the CPU renderer 16, 20 or 24. Saves of the CPU era hold 1 to 3 (NEAR, NORMAL, FAR by the CPU's index): NEAR and FAR (24 blocks)
-// become NEAR (24) on the shaders, NORMAL, the default, stays the default (FAR, 40), never FARTHEST.
-fn view_blocks(v: i64) -> i64 {
-    if (gpu() > 0 || gl_force != 0) { return v == 0 ? 24 : (v == 1 ? 40 : 56); }
-    return 16 + 4 * v;
-}
+// VIEW DISTANCE is saved as the distance the player chose (slot 7 = 100 + blocks: 140, 180 or 212), whatever the console draws, so a save that moves between a console
+// with a graphics chip and one without keeps the choice: the chip sees 40, 80 or 112 blocks, the processor's renderer always 20 (view_dist). Older saves hold the old
+// choices as 10 + blocks (26 30 34 for the processor's 16 20 24, 34 50 66 for the chip's 24 40 56) or 1 to 3: the old default (50, 30, 1 to 3: written by any change of any
+// setting) takes the new default, the shortest old views (24 and below) take the shortest, 56 (the old FARTHEST) takes 80.
+const VIEW_DEFAULT: i64 = 1;
+fn view_blocks(v: i64) -> i64 { return v == 0 ? 40 : (v == 1 ? 80 : 112); }
 fn view_from_save(code: i64) -> i64 {
-    let gpu_on: bool = gpu() > 0 || gl_force != 0;
-    if (code == 0) { return 1; }
-    if (code < 10) {
-        if (!gpu_on) { return clamp_i64(code - 1, 0, 2); }
-        return code == 2 ? 1 : 0;
-    }
-    let b: i64 = code - 10;
-    if (gpu_on) { return b <= 24 ? 0 : (b <= 40 ? 1 : 2); }
-    return b <= 16 ? 0 : (b <= 20 ? 1 : 2);
+    if (code >= 100) { return code <= 140 ? 0 : (code <= 180 ? 1 : 2); }
+    if (code == 10 + 16 || code == 10 + 24) { return 0; }       // 26 and 34: NEAR on the processor, NEAR (24) on the chip: the shortest we offer
+    if (code == 10 + 56) { return 1; }                          // 66: the old FARTHEST
+    return VIEW_DEFAULT;                                        // none, 1 to 3, 30, 50 and anything unknown: the default
 }
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
@@ -307,7 +301,7 @@ fn load_settings() {
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -318,8 +312,8 @@ fn set_value_text(row: i64) -> i64 {
     if (row == 4) { return text(g_set_hints != 0 ? "ON" : "OFF"); }
     if (row == 5) { return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH")); }
     if (row == 6) {
-        if (gl_on != 0) { return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "FAR" : "FARTHEST")); }
-        return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
+        num(view_blocks(g_set_view));
+        return text(" BLOCKS");
     }
     if (row == 7) { return text(g_set_light == 0 ? "FULL" : "PLAIN"); }
     return text(g_set_hand != 0 ? "ON" : "OFF");
@@ -344,7 +338,7 @@ fn draw_settings() {
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }
     }
-    ctext(113, C_DIM, "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
+    ctext(113, C_DIM, (gl_on == 0 && g_set_row == 6) ? "NO GRAPHICS CHIP: SEES 20 HERE" : "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
     ctext(120, C_DIM, "A OR START  BACK");
 }
 fn settings_tick() {

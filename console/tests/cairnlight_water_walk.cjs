@@ -21,7 +21,7 @@ const FROM = +(process.env.FROM || 0), TO = +(process.env.TO || N);   // only fr
   let st = s.tick(0);
   while (st.mode === 0) st = s.tick(0);
   s.cmd(2); st = s.tick(0);
-  s.cmd(46, 0); s.tick(0); s.cmd(47, 1); s.tick(0);
+  s.cmd(46, 0); s.tick(0); s.cmd(47, 0); s.tick(0);
   if (process.env.LIGHT !== undefined) { s.cmd(70, +process.env.LIGHT); s.tick(0); }
   s.cmd(3, TIME); s.tick(0);
   const groundAt = (x, z) => { s.cmd(8, Math.floor(x), 0, Math.floor(z)); return s.tick(0).extra[1] + 1; };

@@ -105,7 +105,7 @@ global g_set_look: i64 = 3;     // 1..5 look speed
 global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
-global g_set_view: i64 = 1;     // CPU renderer: 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks; the shaders (gpu.ember): 0 NEAR 24, 1 FAR 40, 2 FARTHEST 56
+global g_set_view: i64 = 1;     // VIEW DISTANCE: 0, 1, 2 = 40, 80, 112 blocks on the graphics chip (gpu.ember gl_reach_of); the processor's renderer always draws 20 (hud.ember view_dist)
 global g_set_light: i64 = 0;    // 0 FULL, 1 PLAIN: the light of the shader renderer (gpu.ember)
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on

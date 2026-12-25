@@ -563,7 +563,7 @@ void set_look(int64_t yaw, int64_t pitch, int64_t dist, int64_t flags) {
     g.yaw = yaw & 4095;
     g.pitch = clampi(pitch, -1000, 1000);
     g.dist = clampi(dist, 4, 32);
-    g.sprite_dist = clampi(dist, 4, 64);
+    g.sprite_dist = clampi(dist, 4, 128);
     g.look_flags = flags & 1;
     const int fv = int((flags >> 4) & 3);
     g.focal = kFocals[fv > 2 ? 0 : fv];
