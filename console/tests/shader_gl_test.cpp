@@ -272,6 +272,20 @@ void write_ppm(const std::string& dir, const std::string& name, const std::vecto
   std::fclose(f);
 }
 
+// the same with the light applied (a level 0..100 dims the colour; 255 is full): the display's own dither and bloom are not applied
+void write_ppm_lit(const std::string& dir, const std::string& name, const std::vector<uint8_t>& px, const std::vector<uint8_t>& lvl) {
+  if (dir.empty() || px.size() != 23040 || lvl.size() != 23040) return;
+  std::FILE* f = std::fopen((dir + "/" + name + ".ppm").c_str(), "wb");
+  if (!f) return;
+  const uint8_t* pal = ec_palette_rgba();
+  std::fprintf(f, "P6\n160 144\n255\n");
+  for (size_t i = 0; i < px.size(); ++i) {
+    const double k = lvl[i] > 100 ? 1.0 : 0.2 + 0.8 * lvl[i] / 100.0;
+    for (int c = 0; c < 3; ++c) std::fputc(int(pal[(px[i] & 15) * 4 + size_t(c)] * k + 0.5), f);
+  }
+  std::fclose(f);
+}
+
 // Runs the world frames the way a host does (plan, carry out, draw) and checks the copy the next frame would draw from, byte for byte.
 struct CopyCheck {
   int frames = 0, ready_frames = 0, mismatches = 0, first_bad_tick = -1;
@@ -1260,7 +1274,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
         std::printf("ENDLESS_CHIP yaw %lld place (%lld, %lld): chip vs processor %d px differ (%d inside a face), %d colours, light differs in %d px, ready %d/%d, copy equals window %d\n", (long long)yaw, (long long)d[0], (long long)d[1], df.total, df.interior, distinct_colours(g.idx), lb, g.ready, c.ready, g.copy_equal);
         ok(m && distinct_colours(g.idx) >= 6, "endless chip: the chip draws the processor's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + "), yaw " + std::to_string(yaw));
         ok(g.copy_equal == 1, "endless chip: the copy the chip draws from holds the window, piece by piece (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ", yaw " + std::to_string(yaw) + ")");
-        if (d[0] == 0) { chip0 = g.idx; chip0l = g.lvl; write_ppm(outdir, "endless_chip_yaw" + std::to_string(yaw), g.idx); }
+        if (d[0] == 0) { chip0 = g.idx; chip0l = g.lvl; write_ppm_lit(outdir, "endless_chip_yaw" + std::to_string(yaw), g.idx, g.lvl); }
         else ok(g.idx == chip0 && g.lvl == chip0l, "endless chip: the chip's picture and light at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ") is the picture at home, to the bit (yaw " + std::to_string(yaw) + ")");
       }
     }
@@ -1276,7 +1290,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
       Diff df; int lb = 0;
       const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
       ++n; if (!m) { ++bad; std::printf("  seam yaw %lld: %d px differ (%d inside a face)\n", (long long)yaw, df.total, df.interior); }
-      write_ppm(outdir, "endless_chip_seam_yaw" + std::to_string(yaw), g.idx);
+      write_ppm_lit(outdir, "endless_chip_seam_yaw" + std::to_string(yaw), g.idx, g.lvl);
     }
     ok(bad == 0, "endless chip: with the window's seam 3 blocks behind the eye the chip draws the processor's picture in 8 directions (" + std::to_string(bad) + " of " + std::to_string(n) + " differ)");
     // controls: one wrap of the chip's text left out (the wrap of the z column in the walk), the picture must be seen to be wrong at the seam
@@ -1453,7 +1467,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, distinct_colours(g.idx), distinct_colours(v.idx));
     ok(m && distinct_colours(g.idx) >= 4, "endless example: the chip draws what the processor's shader draws");
     ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
-    write_ppm(outdir, "endless_example_chip", g.idx); write_ppm(outdir, "endless_example_voxdraw", v.idx);
+    write_ppm_lit(outdir, "endless_example_chip", g.idx, g.lvl); write_ppm(outdir, "endless_example_voxdraw", v.idx);
   }
   // ---- 5b. pictures of a walk with the example (only with --out): the eye walks on, turning a little, the chip draws a picture every 6 ticks ----
   if (!outdir.empty()) {
@@ -1469,7 +1483,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
           Compared c; std::string e;
           if (!draw_gpu(sg, prog_of, c, e, nullptr)) break;
           char nm[32]; std::snprintf(nm, sizeof nm, "gpu_walk_%02d", n++);
-          write_ppm(outdir, nm, c.gpu_idx);
+          write_ppm_lit(outdir, nm, c.gpu_idx, c.gpu_lvl);
         } else plan_exec(sg, 500000);
       }
       std::printf("ENDLESS_WALK_PICTURES %d pictures written\n", n);

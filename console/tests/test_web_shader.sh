@@ -36,7 +36,7 @@ REPO_FILES=$(ls "$REPO/web/console" | wc -l)
 trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
-for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_endless_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
+for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_endless_page web_shader_endless2_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
     timeout -k 5 150 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
         --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
     rm -f "$T/err.log"
