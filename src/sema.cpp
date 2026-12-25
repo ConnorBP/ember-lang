@@ -6464,6 +6464,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
         }
         const Type* rt = a->compound ? check_expr(*a->value, lt) : check_value(a->value, lt);
+        {   // GA-LANG-14 phase 2: a write into a list element, with a value that runs a function: the function may grow the list,
+            // and the write would land in the block the list just left. The value is worked out first or not at all.
+            bool list_target = false;
+            AstVisitor tv;
+            tv.ef = [&](const Expr& x) { if (auto* ix = dynamic_cast<const IndexExpr*>(&x); ix && ix->tc_list) list_target = true; };
+            tv.expr(*a->target);
+            if (list_target && tc_may_run_code(*a->value))
+                sema_err("the value of this assignment calls a function, and the list may move while it runs: compute it into a local "
+                         "first (`let v = f(); xs[i] = v;`)", a->value->loc.line, a->value->loc.col);
+        }
         if (lt && rt && !types_compatible(lt, rt))
             sema_err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")" +
                 mismatch_hint(lt, rt, a->value.get()), a->loc.line, a->loc.col);

@@ -395,3 +395,4 @@ valid_list_copy_between.ember	refused:aggregate_slot
 valid_list_local_copy.ember	refused:aggregate_param,aggregate_slot
 valid_list_local_empty.ember	refused:aggregate_slot
 valid_list_local_hot_loop.ember	refused:aggregate_slot
+valid_list_assign_local_first.ember	refused:aggregate_slot
