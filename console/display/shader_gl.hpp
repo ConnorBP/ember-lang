@@ -43,13 +43,16 @@ class ShaderGl {
     const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
     const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
+    const int* vend = nullptr;              // ec_shade_vend: the 8 ints of an endless world's call (null: a bounded world)
+    bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9))
     bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
   };
 
   // The block world (ec_vox_*; plan_GPU_SHADERS stage 5). The core plans what to upload (ec_vox_plan); the host carries the ops out here, once
   // a frame before render(), and the shaders that read `vox` draw from copy `display`.
   // kind 0 make the copy's textures (the cells: 2,048 x rows R8UI, no data; the map of heights, 256 x 320 RGBA8UI, blank) and, 1 upload cell rows,
-  // 2 upload rows of the map of heights (1,024 bytes a row of ec_vox_heights())
+  // 2 upload rows of the map of heights (1,024 bytes a row of ec_vox_heights()), 3 (an endless world) upload a piece of 16 x 16 columns as one
+  // rectangle of 1,024 x 16 texels: `row` is the piece (qx * 16 + qz), `rows` the plane (0 the cells, 1 their light), its bytes `cells` + (qx * 4096 + qz * 16) * 64 (+ 4,194,304 for the light)
   struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };
   struct VoxFrame {
     const VoxOp* ops = nullptr;
@@ -144,7 +147,7 @@ class ShaderGl {
     int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_aim = -1, u_hit = -1, u_reach = -1;
-    int u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
+    int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
     // Three copies, used in turn: a frame draws from one and sub-uploads into the next one, which the GPU finished drawing from two frames ago.
@@ -175,12 +178,12 @@ class ShaderGl {
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
-  int hit_at_ = 0, see_prog_ = -1;
+  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1;
   bool see_ok_ = false;
   // The walk pass is drawn again only when its input changed (J14): the same camera, aim, reach, rectangle origin, program and world as the pass drawn last
   // (one see call in the picture; with more the passes share the ring and are always drawn). `see_gen_` counts everything that changes what the walk reads.
-  struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
-    bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
+  struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}, ve[8] = {}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
+    bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(ve, o.ve, sizeof ve) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
   SeeKey see_key_;
   bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
   unsigned long long see_gen_ = 1;

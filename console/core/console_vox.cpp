@@ -23,13 +23,14 @@
 
 namespace ember::console::vox {
 
+State g_vox_state;
 namespace {
 
 const int16_t kQuarter[1025] = {
 #include "console_vox_sin.inc"
 };
 
-State g;
+State& g = g_vox_state;
 
 constexpr int64_t kBig = int64_t(1) << 40;
 constexpr int kElevHigh = 5200, kElevMid = 3600;   // sin of the elevation, Q14: about 18.5 and 12.7 degrees
@@ -139,7 +140,6 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
 
 }  // namespace
 
-State& mut() { return g; }
 int rescan_col(int64_t col, int from, int64_t* scanned) { return rescan(col, from, scanned); }
 
 int64_t wide_place(int64_t x, int64_t y, int64_t z) {

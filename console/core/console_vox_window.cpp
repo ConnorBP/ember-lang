@@ -11,6 +11,7 @@
 #include "console_vox_internal.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <unordered_map>
 #include <utility>
@@ -20,7 +21,7 @@ namespace ember::console::vox {
 
 uint8_t g_win_nbr[256];
 static uint64_t g_order_rng = 0;   // the shuffled order of the control
-int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten, 5 the most pieces with kept changes
+int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten, 5 the most pieces with kept changes, 6 an endless world's wraps left out (1 columns, 2 groups, 4 cells; the chip is a text edit), 7 (1) the chip's ready count is not cut to its copy
 
 namespace {
 
@@ -40,6 +41,10 @@ struct Win {
     int64_t lcx = 0, lcz = 0;
     int lslot = 0;
     int64_t stray = 0;                                                    // cells the rule tried to write outside its piece
+    int64_t est[4] = {110000, 60000, 13000, 140000};                      // land_step: what the next stage of each kind will cost, a running mean of the last ones
+    int64_t carry = 0;                                                    // land_step: what a tick left unspent (or went over), carried to the next
+    bool busy[256] = {};                                                  // land_step: the piece has its cells but its light is not made yet (it is not ready)
+    struct Job { LightSeeds* seeds = nullptr; bool on = false, lit_started = false; int s = 0, stage = 0; int64_t cx = 0, cz = 0; } job;   // land_step: the piece being made, and the stage it is at
 };
 Win W;
 
@@ -89,9 +94,11 @@ void clear_cells(int s) {
     }
 }
 
-void evict(int s) {
+inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// defer: the light's removal is left to the caller (light_piece_remove_run) and the seeds are returned in *deferred
+int64_t evict(int s, LightSeeds** deferred = nullptr) {
     State& S = mut();
-    if (!W.res[s]) return;
+    if (!W.res[s]) return 0;
     // the player's changes: what is in the touched cells now is kept for the day the piece comes back
     std::vector<uint8_t>& tb = W.touched[s];
     const uint64_t key = key_of(W.rcx[s], W.rcz[s]);
@@ -116,19 +123,29 @@ void evict(int s) {
         tb.clear();
         tb.shrink_to_fit();
     }
+    const int64_t e0 = now_ns();
     LightSeeds* seeds = light_piece_seeds(s);
     W.res[s] = false;
     update_around(s);
     clear_cells(s);
+    const int64_t e1 = now_ns();
     int64_t u = 0;
+    if (deferred) { *deferred = seeds; return 0; }
     light_piece_remove(seeds, &u);
     light_piece_drop(seeds);
     touch_piece(s);
+    const int64_t e2 = now_ns();
+    g_light_prof_ns[6] += e1 - e0; g_light_prof_ns[7] += e2 - e1;
+    W.busy[s] = false;
+    return u;
 }
 
 // The piece (cx, cz) whose cells the land rule has written (the rest of the slot is empty air): the changes come back, the heights, the light.
-int64_t finish(int s, int64_t cx, int64_t cz) {
+Prof g_prof;
+// the stored changes, the heights (the piece is here from now on, not ready until its light is made: finish_light)
+int64_t finish_cells(int s, int64_t cx, int64_t cz) {
     State& S = mut();
+    const int64_t t0 = now_ns();
     const int px0 = (s >> 4) * 16, pz0 = (s & 15) * 16;
     int64_t units = 1500;   // 256 columns
     auto it = W.store.find(key_of(cx, cz));
@@ -155,12 +172,20 @@ int64_t finish(int s, int64_t cx, int64_t cz) {
             S.top[col] = uint8_t(rescan_col(col, S.sy - 1, &scanned));
         }
     units += scanned >> 3;
-    int64_t lu = 0;
-    light_piece_add(s, &lu);
-    units += lu;
-    touch_piece(s);
+    const int64_t t1 = now_ns();
+    g_prof.ns[1] += t1 - t0; g_prof.worst_ns[1] = std::max(g_prof.worst_ns[1], t1 - t0);
     return units;
 }
+int64_t finish_light(int s) {
+    const int64_t t1 = now_ns();
+    int64_t lu = 0;
+    light_piece_add(s, &lu);
+    touch_piece(s);
+    const int64_t t2 = now_ns();
+    g_prof.ns[2] += t2 - t1; g_prof.worst_ns[2] = std::max(g_prof.worst_ns[2], t2 - t1);
+    return lu;
+}
+int64_t finish(int s, int64_t cx, int64_t cz) { return finish_cells(s, cx, cz) + finish_light(s); }
 
 int64_t piece_of_cam(int64_t v) { return fl_shr(v, 12); }   // 1/256 block -> piece
 
@@ -195,6 +220,7 @@ uint32_t win_piece_stamp(int slot) { return slot >= 0 && slot < 256 ? W.stamp[sl
 int64_t win_edit_count() { return W.nstore; }
 
 void win_free() {
+    if (W.job.seeds) light_piece_drop(W.job.seeds);
     W = Win();
     std::memset(g_win_nbr, 0, sizeof g_win_nbr);
 }
@@ -279,8 +305,10 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
     *made = 0;
     if (!S.cells || !S.endless || W.active) return 0;
     const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
+    const int64_t tv0 = now_ns();
+    int nev = 0;
     for (int s = 0; s < 256; ++s)
-        if (W.res[s] && !wanted(W.rcx[s], W.rcz[s], pcx, pcz)) evict(s);
+        if (W.res[s] && !wanted(W.rcx[s], W.rcz[s], pcx, pcz)) { evict(s); ++nev; }
     const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);   // the camera's block
     int64_t spent = 0;
     uint64_t& rng = g_order_rng;
@@ -315,33 +343,174 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
         W.lcz = bcz;
         W.lslot = s;
         W.stray = 0;
+        const int64_t tr0 = now_ns();
         if (rule) ok = rule(ctx, bcx * 16, bcz * 16, &lu);
         W.active = false;
+        const int64_t tr1 = now_ns();
+        g_prof.ns[0] += tr1 - tr0; g_prof.worst_ns[0] = std::max(g_prof.worst_ns[0], tr1 - tr0);
         if (!ok) clear_cells(s);   // a rule that failed leaves an empty piece (the caller says so in the log)
+        g_prof.rule_units += lu;
         spent += lu + finish(s, bcx, bcz);
         ++*made;
+        ++g_prof.pieces;
+        g_prof.worst_piece_ns = std::max(g_prof.worst_piece_ns, now_ns() - tr0);
     }
     return spent;
 }
 
-int64_t ready_radius(int64_t* units) {
+// ------------------------------------------------------------------ the tick's work, in stages
+// What a piece costs, in the units of a land rule (about 7 ns each on the handheld; measured with tools vox_walk_bench): the console's own parts count as much as they take.
+namespace {
+constexpr int64_t kCostEvict = 20000, kCostEvictVisit = 60, kCostCells = 13000, kCostLight = 30000, kCostLightVisit = 75;
+int64_t g_step_worst_ns = 0;
+inline void learn(int st, int64_t u) { W.est[st] += (u - W.est[st]) / 5; }   // (a stage is not begun when it would pass the budget)
+}
+// land_pump, a stage at a time: a piece is made in four (it leaves its slot, the land rule runs, the cells and heights, the light), and a call stops
+// after the stage that spends the budget, the next call goes on. A piece that is not whole is not ready (ready_radius_at), and what is made is the same as
+// land_pump makes, whatever the budget. At least one stage is run when a piece is missing. Pieces are forgotten one at a time as their slots are needed.
+int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
     State& S = mut();
-    *units = 1;
+    *made = 0;
+    if (!S.cells || !S.endless || W.active) return 0;
+    const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
+    const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
+    // what a tick did not use (or went over) is carried to the next one, so that a stage that does not fit does not waste the tick: the mean is the budget, the most a tick spends is the budget and the carry
+    const int64_t ts0 = now_ns();
+    const int64_t total = budget + W.carry;
+    int64_t spent = 0;
+    int stages = 0;
+    budget = total;
+    while (spent < budget || stages == 0) {
+        Win::Job& J = W.job;
+        if (!J.on) {
+            int64_t bc = 0, bd2 = 0, nmiss = 0;
+            bool have = false;
+            uint64_t& rng = g_order_rng;
+            if (g_vox_knob[3] >= 2 && rng == 0) rng = 0x9E3779B97F4A7C15ull * uint64_t(g_vox_knob[3]);
+            for (int64_t cx = pcx - 8; cx <= pcx + 7; ++cx)
+                for (int64_t cz = pcz - 8; cz <= pcz + 7; ++cz) {
+                    const int s = slot_of_piece(cx, cz);
+                    if (W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz && !W.busy[s]) continue;
+                    const int64_t dx = gap(bx, cx * 16, cx * 16 + 15), dz = gap(bz, cz * 16, cz * 16 + 15);
+                    int64_t d = std::max(dx, dz), d2 = dx * dx + dz * dz;
+                    if (g_vox_knob[3] == 1) { d = -d; d2 = -d2; }   // the controls of the order (tests): the farthest first, any piece
+                    ++nmiss;
+                    if (g_vox_knob[3] >= 2) {
+                        rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+                        if (!have || (rng >> 20) % uint64_t(nmiss) == 0) { have = true; J.cx = cx; J.cz = cz; }
+                        continue;
+                    }
+                    if (!have || d < bc || (d == bc && d2 < bd2)) { have = true; bc = d; bd2 = d2; J.cx = cx; J.cz = cz; }
+                }
+            if (!have) break;
+            J.on = true; J.lit_started = false; J.s = slot_of_piece(J.cx, J.cz); J.stage = 0;
+        }
+        // the piece the camera has left behind while this one was being made: start again with the nearest
+        if (J.stage == 0 && !(J.cx >= pcx - 8 && J.cx <= pcx + 7 && J.cz >= pcz - 8 && J.cz <= pcz + 7)) { J.on = false; continue; }
+        if (stages > 0 && (J.stage == 3 || J.stage == 5 ? budget - spent < 20000 : double(spent) + double(W.est[J.stage]) * 1.4 > double(budget))) break;   // it would pass the budget: the next call
+        const int s = J.s;
+        ++stages;
+        switch (J.stage) {
+        case 0: {   // the piece in the slot goes (its cells and the player's changes now; its light is taken away in slices, stage 5)
+            const int64_t t0 = now_ns();
+            if (W.res[s]) {
+                evict(s, &J.seeds);
+                spent += kCostEvict;
+                J.stage = 5; J.lit_started = false;
+                g_prof.ns[3] += now_ns() - t0;
+            } else { spent += 100; J.stage = 1; }
+            break;
+        }
+        case 5: {
+            const bool first = !J.lit_started;
+            J.lit_started = true;
+            const int64_t t0 = now_ns();
+            int64_t used = 0;
+            const bool done = light_piece_remove_run(J.seeds, first, std::max<int64_t>(200, std::max<int64_t>(budget - spent, 20000) / kCostEvictVisit), &used);
+            spent += kCostEvictVisit * used;
+            g_prof.ev_visits += used;
+            if (done) { light_piece_drop(J.seeds); J.seeds = nullptr; touch_piece(s); W.busy[s] = false; J.stage = 1; J.lit_started = false; ++g_prof.evicted; }
+            const int64_t t1 = now_ns();
+            g_prof.ns[3] += t1 - t0; g_prof.evict_worst = std::max(g_prof.evict_worst, t1 - t0);
+            break;
+        }
+        case 1: {
+            int64_t lu = 0;
+            bool ok = true;
+            W.active = true; W.lcx = J.cx; W.lcz = J.cz; W.lslot = s; W.stray = 0;
+            const int64_t tr0 = now_ns();
+            if (rule) ok = rule(ctx, J.cx * 16, J.cz * 16, &lu);
+            W.active = false;
+            const int64_t tr1 = now_ns();
+            g_prof.ns[0] += tr1 - tr0; g_prof.worst_ns[0] = std::max(g_prof.worst_ns[0], tr1 - tr0);
+            if (!ok) clear_cells(s);
+            g_prof.rule_units += lu;
+            lu = lu / 2;   // a rule's units are charged at half: its natives (hills, hash) take about 3.5 ns a unit on the handheld, the console's own work about 7
+            learn(1, lu);
+            spent += lu; J.stage = 2;
+            break;
+        }
+        case 2:
+            W.busy[s] = true;
+            { const int64_t u = finish_cells(s, J.cx, J.cz) + kCostCells; learn(2, u); spent += u; }
+            J.stage = 3;
+            break;
+        default: {   // the light, in slices of the budget that is left
+            const bool first = !J.lit_started;
+            J.lit_started = true;
+            const int64_t remain = std::max<int64_t>(budget - spent, 20000) - (first ? kCostLight : 0);
+            int64_t used = 0;
+            const int64_t t1 = now_ns();
+            const bool done = light_piece_run(s, first, std::max<int64_t>(200, remain / kCostLightVisit), &used);
+            const int64_t u = (first ? kCostLight : 0) + kCostLightVisit * used;
+            g_prof.add_visits += used;
+            spent += u;
+            if (done) {
+                touch_piece(s);
+                W.busy[s] = false;
+                J.on = false;
+                ++*made; ++g_prof.pieces;
+                learn(3, std::max<int64_t>(u, W.est[3] / 2) );
+            }
+            const int64_t t2 = now_ns();
+            g_prof.ns[2] += t2 - t1; g_prof.worst_ns[2] = std::max(g_prof.worst_ns[2], t2 - t1);
+            break;
+        }
+        }
+    }
+    W.carry = std::max<int64_t>(-25000, std::min<int64_t>(25000, total - spent));
+    g_prof.spent += spent;
+    g_step_worst_ns = std::max(g_step_worst_ns, now_ns() - ts0);
+    return spent;
+}
+int64_t land_step_worst_ns_take() { const int64_t v = g_step_worst_ns; g_step_worst_ns = 0; return v; }
+bool land_busy() { return W.job.on; }
+const Prof& prof() { for (int i = 0; i < 4; ++i) g_prof.est[i] = double(W.est[i]); return g_prof; }
+void prof_reset() { g_prof = Prof(); }
+
+int64_t ready_radius_at(int64_t cam_x, int64_t cam_z, uint32_t gen) {
+    State& S = mut();
     if (!S.cells || !S.endless) return 0;
     if (!lit()) return 0;   // a relight is going on: nothing is complete
-    const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
-    const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
+    const int64_t bx = fl_shr(cam_x, 8), bz = fl_shr(cam_z, 8);
+    const int64_t pcx = piece_of_cam(cam_x), pcz = piece_of_cam(cam_z);
     int64_t best = int64_t(1) << 20;
     for (int64_t cx = pcx - 9; cx <= pcx + 8; ++cx)
         for (int64_t cz = pcz - 9; cz <= pcz + 8; ++cz) {
             const int s = slot_of_piece(cx, cz);
-            if (wanted(cx, cz, pcx, pcz) && W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz) continue;
+            if (wanted(cx, cz, pcx, pcz) && W.res[s] && !W.busy[s] && W.rcx[s] == cx && W.rcz[s] == cz && (gen == 0 || W.stamp[s] <= gen)) continue;
             const int64_t d = std::max(gap(bx, cx * 16, cx * 16 + 15), gap(bz, cz * 16, cz * 16 + 15));
             if (d < best) best = d;
         }
-    *units = 1 + 324 / 8;
     // the cells inside are made, and lit with what is there; only the light of the last 14 blocks of the radius can still gain from a piece to come
     return best;
+}
+int64_t ready_radius(int64_t* units) {
+    *units = 1;
+    State& S = mut();
+    if (!S.cells || !S.endless) return 0;
+    *units = 1 + 324 / 8;
+    return ready_radius_at(S.cx, S.cz, 0);
 }
 
 }  // namespace ember::console::vox

@@ -6,13 +6,16 @@
 // tick. Integer arithmetic only: the same light on every platform.
 #include "console_vox_internal.hpp"
 
+#include <chrono>
 #include <cstring>
 #include <vector>
 
 namespace ember::console::vox {
 
+int64_t g_light_prof_ns[8];   // tests: light_piece_add by phase (nanoseconds)
 namespace {
 
+inline int64_t lnow() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 constexpr int kSliceUnits = 100000;
 
 struct Light {
@@ -28,6 +31,9 @@ struct Light {
     bool level_built = false;
 };
 Light L;
+std::vector<uint32_t>* g_remq = &L.rem;
+std::vector<uint32_t>* g_addq = &L.add;   // the queue raise() and spread() use: the world's own, or a piece's light job's (which may stop and go on)
+size_t* g_headp = &L.head;
 
 inline int64_t idx(int x, int y, int z) { return (int64_t(x) * mut().sz + z) * mut().sy + y; }
 // A cross block (a plant) is open to light like air; its cell holds the block, so its light is in xl (console_vox.hpp). slot(i) is the byte the light lives in.
@@ -80,28 +86,31 @@ void raise(int ch, int x, int y, int z, int l) {
     uint8_t& v = slot(idx(x, y, z));
     if (!(v & 0x80) || get(v, ch) >= l) return;
     put(v, ch, l);
-    L.add.push_back(pack(x, y, z, 0));
+    g_addq->push_back(pack(x, y, z, 0));
 }
 
 // Spreads the queued cells until it is empty or `*budget` visits are used. Returns true when empty.
 bool spread(int ch, int64_t* budget) {
     State& S = mut();
-    while (L.head < L.add.size()) {
+    std::vector<uint32_t>& q = *g_addq;
+    size_t& head = *g_headp;
+    while (head < q.size()) {
         if (budget && *budget <= 0) return false;
-        const uint32_t e = L.add[L.head++];
+        const uint32_t e = q[head++];
         ++L.visited;
         if (budget) --*budget;
         const int l = get(slot(idx(int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255))), ch);
         if (l <= 1) continue;
         around(e, [&](int x, int y, int z, bool down) { raise(ch, x, y, z, ch == 0 && down && l == 7 ? 7 : l - 1); });
     }
-    L.add.clear();
-    L.head = 0;
+    q.clear();
+    head = 0;
     return true;
 }
 
 // a cell next to one that lost light el: its light goes when it is lower (it came through that cell), else it is a source that spreads back
-void darken_look(int ch, int nx, int ny, int nz, int el, bool down, std::vector<uint32_t>& lamps) {
+// seed: the cell that gave the light is in a piece that has left the window, so nothing refills it and a neighbour that keeps its light need not spread back into it
+void darken_look(int ch, int nx, int ny, int nz, int el, bool down, std::vector<uint32_t>& lamps, bool seed = false) {
     uint8_t& v = slot(idx(nx, ny, nz));
     if (!(v & 0x80)) {
         if (ch == 1 && emit_of(v & 127)) lamps.push_back(pack(nx, ny, nz, emit_of(v & 127)));
@@ -111,21 +120,21 @@ void darken_look(int ch, int nx, int ny, int nz, int el, bool down, std::vector<
     if (nl == 0) return;
     if (nl < el || (ch == 0 && down && el == 7 && nl == 7)) {
         put(v, ch, 0);
-        L.rem.push_back(pack(nx, ny, nz, nl));
-    } else {
-        L.add.push_back(pack(nx, ny, nz, 0));
+        g_remq->push_back(pack(nx, ny, nz, nl));
+    } else if (!seed) {
+        g_addq->push_back(pack(nx, ny, nz, 0));
     }
 }
 
 // the removal queue is run: what was taken away is looked at from every side, then what is left spreads back
 void darken_run(int ch, std::vector<uint32_t>& lamps) {
-    for (size_t h = 0; h < L.rem.size(); ++h) {
-        const uint32_t e = L.rem[h];
+    for (size_t h = 0; h < g_remq->size(); ++h) {
+        const uint32_t e = (*g_remq)[h];
         ++L.visited;
         const int el = int(e >> 24);
         around(e, [&](int nx, int ny, int nz, bool down) { darken_look(ch, nx, ny, nz, el, down, lamps); });
     }
-    L.rem.clear();
+    g_remq->clear();
     for (const uint32_t e : lamps)
         around(e, [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, int(e >> 24) - 1); });
     spread(ch, nullptr);
@@ -148,14 +157,13 @@ void recover_col(int64_t col) {
 
 // The first step of lighting a column from nothing: every air cell is reset (the ones above the first block get the sky), the cover is made, the
 // lamps are noted. Only cells whose byte changes are stamped for a GPU host.
-void reset_column(int64_t col, int x, int z, std::vector<uint32_t>& lamps) {
+void reset_column(int64_t col, int x, int z, std::vector<uint32_t>& lamps, bool stamp = true) {
     State& S = mut();
     const int sy = S.sy;
     uint8_t* c = S.cells + col * sy;
-    uint8_t before[256], xbefore[256];   // sy <= 255: the column as it was, to stamp only the cells that change
-    std::memcpy(before, c, size_t(sy));
+    uint8_t before[256], xbefore[256];   // sy <= 255: the column as it was, to stamp only the cells that change (not when the caller stamps the whole piece)
     uint8_t* xc = S.xl_on ? S.xl + col * sy : nullptr;   // the light of the plants of the column
-    if (xc) std::memcpy(xbefore, xc, size_t(sy));
+    if (stamp) { std::memcpy(before, c, size_t(sy)); if (xc) std::memcpy(xbefore, xc, size_t(sy)); }
     int h = sy - 1;
     while (h >= 0 && open_byte(c[h])) {
         if (c[h] & 0x80) c[h] = uint8_t(0x80 | 7); else xc[h] = uint8_t(0x80 | 7);   // a plant lets the sky down too
@@ -168,10 +176,11 @@ void reset_column(int64_t col, int x, int z, std::vector<uint32_t>& lamps) {
         else if (xc && v != 0 && cross_id(v)) xc[y] = 0x80;
         else if (emit_of(v)) lamps.push_back(pack(x, y, z, 0));
     }
-    for (int y = 0; y < sy; ++y) {
-        if (before[y] != c[y]) touch_idx(col * sy + y);
-        if (xc && xbefore[y] != xc[y]) touch_idx(col * sy + y);
-    }
+    if (stamp)
+        for (int y = 0; y < sy; ++y) {
+            if (before[y] != c[y]) touch_idx(col * sy + y);
+            if (xc && xbefore[y] != xc[y]) touch_idx(col * sy + y);
+        }
 }
 
 // the highest cover among the four neighbour columns that are in the window and belong to the same world (endless windows)
@@ -443,8 +452,10 @@ void light_piece_add(int sl, int64_t* units) {
     const int nb = g_win_nbr[sl];
     L.visited = 0;
     std::vector<uint32_t> lamps;
+    int64_t lt0 = lnow();
     for (int i = 0; i < 16; ++i)
-        for (int k = 0; k < 16; ++k) reset_column(int64_t(px0 + i) * sz + pz0 + k, px0 + i, pz0 + k, lamps);
+        for (int k = 0; k < 16; ++k) reset_column(int64_t(px0 + i) * sz + pz0 + k, px0 + i, pz0 + k, lamps, false);   // (the piece is stamped as a whole by the caller)
+    int64_t lt1 = lnow(); g_light_prof_ns[0] += lt1 - lt0; lt0 = lt1;
     // the sky: open cells beside a higher cover are the sources, from the new columns into the old and (below) from the old into the new
     for (int i = 0; i < 16; ++i)
         for (int k = 0; k < 16; ++k) {
@@ -467,11 +478,13 @@ void light_piece_add(int sl, int64_t* units) {
             border(sd, i, &qx, &qz, &nx, &nz);
             for (int y = 0; y < sy; ++y) {
                 const uint8_t v = slot(idx(nx, y, nz));
-                if ((v & 0x80) && (v & 7) > 1) L.add.push_back(pack(nx, y, nz, 0));
+                if ((v & 0x80) && (v & 7) > 1) raise(0, qx, y, qz, (v & 7) - 1);   // what a visit of the old cell would do: the new piece's cell beside it
             }
         }
     }
+    lt1 = lnow(); g_light_prof_ns[1] += lt1 - lt0; lt0 = lt1;
     spread(0, nullptr);
+    lt1 = lnow(); g_light_prof_ns[2] += lt1 - lt0; lt0 = lt1;
     // the lamps: the new lamp blocks, the old ones along the border, and the old lamp light that comes in
     for (const uint32_t e : lamps) {
         const int e0 = emit_of(S.cells[idx(int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255))]);
@@ -485,7 +498,7 @@ void light_piece_add(int sl, int64_t* units) {
             for (int y = 0; y < sy; ++y) {
                 const uint8_t v = slot(idx(nx, y, nz));
                 if (v & 0x80) {
-                    if (((v >> 3) & 15) > 1) L.add.push_back(pack(nx, y, nz, 0));
+                    if (((v >> 3) & 15) > 1) raise(1, qx, y, qz, ((v >> 3) & 15) - 1);
                 } else if (emit_of(v & 127) > 1) {   // a lamp block of the old piece: its light goes into the new one
                     const int e0 = emit_of(v & 127);
                     raise(1, qx, y, qz, e0 - 1);
@@ -493,8 +506,95 @@ void light_piece_add(int sl, int64_t* units) {
             }
         }
     }
+    lt1 = lnow(); g_light_prof_ns[3] += lt1 - lt0; lt0 = lt1;
     spread(1, nullptr);
+    g_light_prof_ns[4] += lnow() - lt0;
     *units += L.visited;
+    g_light_prof_ns[5] += L.visited;
+}
+
+// ---- a piece's light, in slices (land_step): the same work as light_piece_add, its queue of its own, so that it can stop after any number of visits and go on in
+// the next tick (the cart's own changes in between use the world's queue and never touch it)
+namespace {
+struct PieceJob { std::vector<uint32_t> add, lamps; size_t head = 0; int stage = 0; int sl = 0; } PJ;
+}
+bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used) {
+    State& S = mut();
+    *used = 1;
+    if (!L.fresh) { if (first) light_restart(); return true; }   // a relight is pending: it lights this piece with the rest
+    if (first) { PJ = PieceJob(); PJ.sl = sl; }
+    std::vector<uint32_t>* saved_q = g_addq; size_t* saved_h = g_headp;
+    g_addq = &PJ.add; g_headp = &PJ.head;
+    L.visited = 0;
+    const int px0 = (sl >> 4) * 16, pz0 = (sl & 15) * 16, sz = S.sz, sy = S.sy;
+    const int nb = g_win_nbr[sl];
+    struct Side { int d, dx, dz; };
+    static const Side kSides[4] = {{0, 1, 0}, {1, -1, 0}, {2, 0, 1}, {3, 0, -1}};
+    auto border = [&](const Side& sd, int i, int* qx, int* qz, int* nx, int* nz) {
+        *qx = sd.dx > 0 ? px0 + 15 : (sd.dx < 0 ? px0 : px0 + i);
+        *qz = sd.dz > 0 ? pz0 + 15 : (sd.dz < 0 ? pz0 : pz0 + i);
+        *nx = (*qx + sd.dx) & 255;
+        *nz = (*qz + sd.dz) & 255;
+    };
+    bool done = false;
+    int64_t budget = visits;
+    for (int guard = 0; guard < 8 && !done; ++guard) {
+        if (PJ.stage == 0) {   // the columns, the sky's seeds, and the light that comes in over the borders
+            for (int i = 0; i < 16; ++i)
+                for (int k = 0; k < 16; ++k) reset_column(int64_t(px0 + i) * sz + pz0 + k, px0 + i, pz0 + k, PJ.lamps, false);
+            for (int i = 0; i < 16; ++i)
+                for (int k = 0; k < 16; ++k) {
+                    const int x = px0 + i, z = pz0 + k;
+                    const int h = neighbour_cover(x, z);
+                    for (int y = S.cover[int64_t(x) * sz + z]; y < h; ++y) PJ.add.push_back(pack(x, y, z, 0));
+                }
+            for (const Side& sd : kSides) {
+                if (!(nb & (1 << sd.d)) || g_vox_knob[1]) continue;
+                for (int i = 0; i < 16; ++i) {
+                    int qx, qz, nx, nz;
+                    border(sd, i, &qx, &qz, &nx, &nz);
+                    for (int y = 0; y < sy; ++y) {
+                        const uint8_t v = slot(idx(nx, y, nz));
+                        if ((v & 0x80) && (v & 7) > 1) raise(0, qx, y, qz, (v & 7) - 1);
+                    }
+                }
+            }
+            PJ.stage = 1;
+        } else if (PJ.stage == 1) {
+            if (!spread(0, &budget)) break;
+            PJ.stage = 2;
+        } else if (PJ.stage == 2) {   // the lamps: the new lamp blocks, the old ones along the border, and the old lamp light that comes in
+            for (const uint32_t e : PJ.lamps) {
+                const int e0 = emit_of(S.cells[idx(int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255))]);
+                around(e, [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, e0 - 1); });
+            }
+            for (const Side& sd : kSides) {
+                if (!(nb & (1 << sd.d)) || g_vox_knob[1]) continue;
+                for (int i = 0; i < 16; ++i) {
+                    int qx, qz, nx, nz;
+                    border(sd, i, &qx, &qz, &nx, &nz);
+                    for (int y = 0; y < sy; ++y) {
+                        const uint8_t v = slot(idx(nx, y, nz));
+                        if (v & 0x80) {
+                            if (((v >> 3) & 15) > 1) raise(1, qx, y, qz, ((v >> 3) & 15) - 1);
+                        } else if (emit_of(v & 127) > 1) {
+                            const int e0 = emit_of(v & 127);
+                            raise(1, qx, y, qz, e0 - 1);
+                        }
+                    }
+                }
+            }
+            PJ.stage = 3;
+        } else {
+            if (!spread(1, &budget)) break;
+            done = true;
+        }
+    }
+    if (!done && g_vox_knob[7] == 2) { PJ.add.clear(); PJ.head = 0; }   // the control of a test: the slice forgets what it had not spread
+    g_addq = saved_q; g_headp = saved_h;
+    *used += L.visited;
+    if (done) PJ = PieceJob();
+    return done;
 }
 
 struct LightSeeds {
@@ -534,10 +634,57 @@ void light_piece_remove(LightSeeds* sd, int64_t* units) {
         const std::vector<uint32_t>& list = ch == 0 ? sd->sky : sd->lamp;
         std::vector<uint32_t> lamps;
         for (const uint32_t e : list)
-            darken_look(ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, lamps);
+            darken_look(ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, lamps, true);
         darken_run(ch, lamps);
     }
     *units += L.visited;
+}
+
+// the removal in slices (land_step): what light_piece_remove does, with queues of its own, stopping after `visits` cells and going on in the next call
+namespace {
+struct RemJob { std::vector<uint32_t> rem, add, lamps; size_t si = 0, rh = 0, ah = 0; int ch = 0, phase = 0; } RJ;
+}
+bool light_piece_remove_run(LightSeeds* sd, bool first, int64_t visits, int64_t* used) {
+    *used = 1;
+    if (first) RJ = RemJob();
+    if (!sd || !L.fresh || g_vox_knob[2]) return true;
+    std::vector<uint32_t>* sq = g_addq; size_t* sh = g_headp; std::vector<uint32_t>* sr = g_remq;
+    g_addq = &RJ.add; g_headp = &RJ.ah; g_remq = &RJ.rem;
+    L.visited = 0;
+    int64_t budget = visits;
+    bool done = false;
+    while (!done && budget > 0) {
+        if (RJ.ch > 1) { done = true; break; }
+        const std::vector<uint32_t>& list = RJ.ch == 0 ? sd->sky : sd->lamp;
+        if (RJ.phase == 0) {
+            for (; RJ.si < list.size() && budget > 0; ++RJ.si, --budget) {
+                const uint32_t e = list[RJ.si];
+                darken_look(RJ.ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, RJ.lamps, true);
+            }
+            if (RJ.si >= list.size()) RJ.phase = 1;
+        } else if (RJ.phase == 1) {
+            while (RJ.rh < RJ.rem.size() && budget > 0) {
+                const uint32_t e = RJ.rem[RJ.rh++];
+                ++L.visited; --budget;
+                const int el = int(e >> 24);
+                around(e, [&](int nx, int ny, int nz, bool down) { darken_look(RJ.ch, nx, ny, nz, el, down, RJ.lamps); });
+            }
+            if (RJ.rh >= RJ.rem.size()) { RJ.rem.clear(); RJ.rh = 0; g_remq->clear(); RJ.phase = 2; }
+        } else if (RJ.phase == 2) {
+            for (const uint32_t e : RJ.lamps)
+                around(e, [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, int(e >> 24) - 1); });
+            RJ.lamps.clear();
+            RJ.phase = 3;
+        } else {
+            if (!spread(RJ.ch, &budget)) break;
+            RJ.ch++; RJ.phase = 0; RJ.si = 0;
+        }
+    }
+    if (RJ.ch > 1) done = true;
+    g_addq = sq; g_headp = sh; g_remq = sr;
+    *used += L.visited;
+    if (done) RJ = RemJob();
+    return done;
 }
 
 }  // namespace ember::console::vox

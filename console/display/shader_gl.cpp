@@ -385,6 +385,17 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
         ++vox_calls_;
         vox_bytes_ += (long long)o.rows * kMapW * 4;
       }
+    } else if (o.kind == 3) {   // a piece of an endless world: one rectangle of 1,024 x 16 texels, read straight out of the window's cells (rows of 16,384 bytes)
+      const int qx = (o.row >> 4) & 15, qz = o.row & 15, plane = o.rows != 0 ? 1 : 0;
+      if (f.cells && vox_tex_[o.copy] && vox_rows_[o.copy] >= 2048 * (plane + 1)) {
+        bind(10, vox_tex_[o.copy]);
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 16384);
+        g_.TexSubImage2D(TEXTURE_2D, 0, (qz & 1) * 1024, qx * 128 + (qz >> 1) * 16 + plane * 2048, 1024, 16, kRedInteger, UNSIGNED_BYTE,
+                         f.cells + size_t(qx * 16 * 256 + qz * 16) * 64 + (plane ? size_t(4194304) : size_t(0)));
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 0);
+        ++vox_calls_;
+        vox_bytes_ += 16384;
+      }
     } else if (o.kind == 1 && f.cells && vox_tex_[o.copy] && o.row >= 0 && o.row + o.rows <= vox_rows_[o.copy]) {
       bind(10, vox_tex_[o.copy]);
       g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kRow, o.rows, kRedInteger, UNSIGNED_BYTE, f.cells + size_t(o.row) * kRow);
@@ -479,7 +490,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear(); see_prog_ = -1; see_key_valid_ = false;
+  by_hash_.clear(); see_prog_ = -1; see_prog_e_ = -1; see_key_valid_ = false;
 }
 
 void ShaderGl::free_all() {
@@ -539,6 +550,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
+  p.u_ve = U("u_ve[0]");
   p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
@@ -593,6 +605,7 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
+    if (c.vend && pr.u_ve >= 0 && g_.Uniform1iv) g_.Uniform1iv(pr.u_ve, 8, c.vend);   // an endless world: home, the ready cells, the eye's cell
     if (c.vcam && pr.u_vox >= 0) {   // (the camera's locations are looked up only for a shader that has u_vox) one call for the 24 numbers (J14: 24 driver calls a pass)
       if (pr.u_vcam[0] >= 0 && g_.Uniform1fv) g_.Uniform1fv(pr.u_vcam[0], 24, c.vcam);
       else for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);   // (element 0 unused: the others one by one)
@@ -677,11 +690,14 @@ void ShaderGl::pace_poll() {
 // vox_see. The engine's own walk, once a call, before the cart's shader: where the ray of each pixel ends (RG32UI)
 bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   if (!see_ok_ || !c.see || !*c.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
-  if (see_prog_ < 0) { see_prog_ = add_program(0x5EE5EE5EE5EE5EEull, c.see, {}, {}, err, {}); if (see_prog_ < 0) return false; }   // the same text for every cart: a saved program keeps it
+  int& sp = c.see_endless ? see_prog_e_ : see_prog_;   // (an endless world's walk pass is a text of its own)
+  if (sp < 0) { sp = add_program(c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull, c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
+  const int see_prog = sp;
   SeeKey k;
-  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog_; k.reach = c.see_reach; k.gen = see_gen_;
+  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog; k.reach = c.see_reach; k.gen = see_gen_;
   std::memcpy(k.dims, vox_dims_, sizeof k.dims);
   if (c.vcam) std::memcpy(k.vcam, c.vcam, sizeof k.vcam);
+  if (c.vend) std::memcpy(k.ve, c.vend, sizeof k.ve);
   if (c.aim) std::memcpy(k.aim, c.aim, sizeof k.aim);
   // The pass is the engine's walk of the whole screen (the colour pass reads the pixel it asks for, wherever the call's rectangle is), so it is the same for
   // every call that has this key: a second call, or the next picture, reads the target of the pass drawn last (`see_key_` always describes `hit_[hit_at_]`).
@@ -697,7 +713,7 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
     g_.GenFramebuffers(1, &h.fbo); g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
     if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
   }
-  const Prog& pr = progs_[size_t(see_prog_)];
+  const Prog& pr = progs_[size_t(see_prog)];
   CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
   bind(5, 0);
   set_call_state(pr, d);

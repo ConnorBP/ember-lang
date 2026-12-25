@@ -36,7 +36,7 @@ REPO_FILES=$(ls "$REPO/web/console" | wc -l)
 trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
-for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
+for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_endless_page web_shader_endless2_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
     # Chromium sometimes gives the page back before its script has ended (its virtual time runs out while a busy machine still loads the module):
     # the log says "running" then, or nothing. That page is asked again, three times at most; a page that says FAIL is never asked again.
     for TRY in 1 2 3; do
