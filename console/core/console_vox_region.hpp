@@ -61,7 +61,9 @@ void reg_erased(int64_t world, int ok);
 // for the tests
 struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0; };
 RegStats reg_stats();
-void reg_test_knob(int which, int value);   // 1 a changed region is saved whatever (and a looked-at one too): the control of "land that was only looked at writes nothing"; 2 the loader does not check; 3 the interval in ticks; 4 the world is saved as a whole (every region written): control
+void reg_test_knob(int which, int value);   // 1 a changed region is saved whatever (and a looked-at one too): the control of "land that was only looked at writes nothing"; 2 the loader does not check; 3 the interval in ticks; 4 every loaded region is written at each save, changed or not: control; 5 the most packed bytes kept in memory (a small number: the control of the cap)
+bool reg_test_has(int64_t rx, int64_t rz);   // the region is in memory
+bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out);
 // the codec, for the tests and the fuzz
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz);
 void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out);

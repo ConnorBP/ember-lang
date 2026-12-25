@@ -279,7 +279,7 @@ void save_region(const Key& k, Reg& r, bool orphan) {
     encode(g_world, k.rx, k.rz, all, &bytes);
     bool empty = true;
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
-    if (!g_knob[1] && (bytes == r.last || (empty && !r.on_disk))) { r.dirty = false; r.sent_gen = r.gen; return; }   // nothing differs from the store
+    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { r.dirty = false; r.sent_gen = r.gen; return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
         r.too_big = true;
         g_lost = true;
@@ -407,7 +407,8 @@ int64_t reg_erase_world(int64_t id) {
 int64_t reg_saved() {
     int64_t v = 0;
     if (g_att) {
-        if (!g_out.empty() || g_orphans_open > 0 || g_erases_open > 0) v |= kSavedOpen;
+        if (g_orphans_open > 0 || g_erases_open > 0) v |= kSavedOpen;
+        for (const Job& j : g_out) if (j.kind != kRegLoad) v |= kSavedOpen;
         for (const auto& e : g_regs) {
             const Reg& r = e.second;
             if (r.dirty || r.wr_busy) v |= kSavedOpen;
@@ -454,7 +455,7 @@ bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
         size_t npieces = 0;
         for (const auto& r : g_regs) npieces += r.second.pieces.size();
         if (g_nedits + int64_t(e.size()) > kMaxCellsLoose || npieces >= (g_vox_knob[5] ? size_t(g_vox_knob[5]) : kMaxPiecesLoose)) return false;   // beyond the cap the changes are lost
-    } else if (g_bytes > kMaxPackedBytes) {
+    } else if (g_bytes > (g_knob[5] ? int64_t(g_knob[5]) : kMaxPackedBytes)) {
         g_lost = true;
         say("saving: too many changes are held in memory; some changes of the world cannot be kept");
         return false;
@@ -497,9 +498,10 @@ void reg_flush() {
 }
 bool reg_busy() {
     if (!g_att) return false;
-    if (!g_out.empty() || g_orphans_open > 0 || g_erases_open > 0) return true;
+    if (g_orphans_open > 0 || g_erases_open > 0) return true;
+    for (const Job& j : g_out) if (j.kind != kRegLoad) return true;
     for (const auto& e : g_regs)
-        if (e.second.dirty || e.second.wr_busy || e.second.ld_busy) return true;
+        if (e.second.dirty || e.second.wr_busy) return true;
     return false;
 }
 
@@ -543,7 +545,7 @@ void reg_tick() {
         }
     }
     // the saves
-    if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && any_dirty()) save_dirty(false);
+    if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
     for (auto it = g_regs.begin(); it != g_regs.end();) {
         const Reg& r = it->second;
@@ -633,6 +635,14 @@ void reg_test_knob(int which, int value) {
         return;
     }
     if (which > 0 && which < 8) g_knob[which] = value;
+}
+bool reg_test_has(int64_t rx, int64_t rz) { return g_regs.count(Key{rx, rz}) != 0; }
+bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out) {
+    std::map<int, PieceRec> m;
+    if (!parse(p, n, world, rx, rz, &m)) return false;
+    out->clear();
+    for (const auto& e : m) { Edits ed; unpack_runs(e.second.runs, &ed); out->emplace_back(e.first, std::move(ed)); }
+    return true;
 }
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz) { return parse(p, n, world, rx, rz, nullptr); }
 void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out) {
