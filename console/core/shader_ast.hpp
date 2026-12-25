@@ -99,4 +99,24 @@ inline void visit_expr(Expr& e, const ExprFn& f) {
     if (auto* x = dynamic_cast<DerefExpr*>(&e)) { if (x->operand) visit_expr(*x->operand, f); return; }
 }
 
+
+// Can a loop's body end the loop early? A `break` that belongs to it (not to a loop inside it) or a `return` anywhere in it (plan 10.1).
+inline bool block_exits(const Block& b, bool nested);
+inline bool stmt_exits(const Stmt& s, bool nested) {
+    if (dynamic_cast<const ReturnStmt*>(&s)) return true;
+    if (dynamic_cast<const BreakStmt*>(&s)) return !nested;
+    if (auto* x = dynamic_cast<const IfStmt*>(&s)) return block_exits(x->then_b, nested) || (x->has_else && block_exits(x->else_b, nested));
+    if (auto* x = dynamic_cast<const ForStmt*>(&s)) return block_exits(x->body, true);
+    if (auto* x = dynamic_cast<const WhileStmt*>(&s)) return block_exits(x->body, true);
+    if (auto* x = dynamic_cast<const DoWhileStmt*>(&s)) return block_exits(x->body, true);
+    if (auto* x = dynamic_cast<const ForEachStmt*>(&s)) return block_exits(x->body, true);
+    if (auto* x = dynamic_cast<const BlockStmt*>(&s)) return block_exits(x->block, nested);
+    return false;
+}
+inline bool block_exits(const Block& b, bool nested) {
+    for (const auto& s : b.stmts) if (s && stmt_exits(*s, nested)) return true;
+    return false;
+}
+inline bool loop_has_exit(const ForStmt& f) { return block_exits(f.body, false); }
+
 }  // namespace ember::shaderkit

@@ -575,6 +575,34 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `gpu() -> i64` | 0 when the console itself draws `@shader` functions (headless, no WebGL2, a shader that did not build, a lost context), 1 when a graphics chip does, 2 when it does but the block world is still being sent. A game with its own CPU picture (`vox_draw`) asks this every tick; see the GPU shaders page |
 | `away(d: i64)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): where a shader drew land nearer (it said so with `deep`), the new pixels are hidden. `away(-1)` ends it. Draws that follow with no `away` clear it again |
 | `vox_view() -> i64` | for a world a shader draws: the camera of this tick is known, so `vox_spr` and `vox_pick` work without `vox_draw`. 1 when there is a world |
+| `at(x: i64, y: i64, z: i64) -> i64` | a place for `vox_box`, `vox_ball`, `vox_mark` and `vox_path`: x and z 28 bits each (-134,217,728 to 134,217,727), y 0 to 126. In a world from `vox_new` with all three in 0..255 it is the old number `x + y * 256 + z * 65,536`, so an old cart's saves and pictures do not change; in an endless world it is always a wide place. It looks at the world that exists when it is called, so call it after `vox_new` or `vox_endless` |
+| `vox_endless(seed: i64) -> i64` | an endless world instead of `vox_new` (`@entry` only): see below. Returns 1, or 0 when refused |
+| `vox_ready() -> i64` | in an endless world: how many blocks around the camera have their cells made (up to about 128), 0 while light is owed and in a world from `vox_new`; the light of the last 14 of them can still gain from a piece to come |
+| `vox_face() -> i64` | the face the last `vox_pick` found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z, as in `vox_pick` of a world from `vox_new` (the one way to read it in an endless world, where `vox_pick` returns a wide place) |
+
+#### Endless worlds
+
+`vox_endless(seed)` in `@entry` takes the place of `vox_new`. The world has no edge: x and z run over 134 million blocks each way (28 bits) and y is 0 to 63. The console keeps a window of 256 x 256 columns around the camera (the same 4 MB as any world) and never moves a block when you walk; a column is kept at `x & 255`, `z & 255`. The window is cut in pieces of 16 x 16 columns, and the land of a piece comes from your own function:
+
+```ember
+@land
+fn land(x0: i64, z0: i64) {          // the piece whose lowest corner is (x0, z0)
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            let h: i64 = 12 + ((x >> 3) & 7) + ((z >> 3) & 7);   // any whole-number rule of x and z
+            vox_box(at(x, 0, z), at(x, h, z), 1, -1);
+        }
+    }
+}
+```
+
+The function has exactly two `i64` parameters and no result, and one cart has at most one. While it runs, `vox_set`, `vox_box` and `vox_ball` write only inside its piece (what falls outside is dropped, and the log says so once per piece), `vox_get` outside it returns -1, and nothing else of the game is touched: it must make the same piece whenever it is asked (use `x`, `z` and a seed, never `frame()` or what the player did), because a piece that leaves the window is made again when it returns, and pieces are made in any order. What the player changed in a piece is kept (in memory, up to 262,144 changed cells) and put back when the piece returns.
+
+The console calls it for the nearest missing piece first, at most 100,000 units a tick (always one piece if one is missing), so the game does not stop to make land. A piece should cost under 1,000,000 units; a slower one is named in the log with its cost, and a rule that cannot finish in 3,000,000 units leaves an empty piece and a log line. At 12 blocks a second the console keeps at least 96 blocks around the camera made; `vox_ready()` says how many are, so a cart can wait for the first 64 before it lets the player walk.
+
+An endless world is drawn with `vox_draw()`. A `@shader` cannot see it yet: `shade` of a shader that asks `vox` draws nothing there and says so in the log.
+
+Places in an endless world are wide places made with `at(x, y, z)` (a number below zero), for `vox_box`, `vox_ball`, `vox_mark` and `vox_path`; `vox_pick` and `vox_toward` return them. A bounded world keeps the old numbers, and a number of the wrong kind is a bad argument that does nothing. `vox_set` and `vox_get` take plain x, y, z. Numbers beyond the range are cut to its edge, and a place outside the window reads -1 and writes nothing. The eye, `vox_at` and `vox_mark` work at any distance from the origin. `vox_base`, `vox_tidy`, `vox_pack` and `vox_unpack` do not work in an endless world yet (they log it): saving the changed pieces to files is a later step. A big `vox_box` or `vox_ball` (over 64 cells) relights the window over several ticks, as in any world. The cart `console/examples/endless.ember` walks over hills made by a small integer noise.
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 

@@ -14,10 +14,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ember_console.hpp"
@@ -172,7 +174,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
-    c.vcam = ec_shade_vcam(i);
+    c.vcam = ec_shade_vcam(i); c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { c.see = ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
@@ -681,7 +683,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
   const std::string sd = repo + "/console/tests/shaders/", vd = repo + "/console/tests/shaders_vox/";
   const std::vector<Case> cases = {
       {sd + "plasma.ember", "", "", "", ""}, {sd + "ints.ember", "", "", "", ""}, {sd + "arrays.ember", "", "", "", ""}, {sd + "water.ember", "", "", "", ""}, {sd + "warp.ember", "", "", "", ""},
-      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""},
+      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""}, {vd + "view.ember", "let h: Hit = walk(vox, vox_pos(), d, 64.0);", "let h: Hit = vox_see(x, y, 64.0);", "", ""},
       // one call over a rectangle only (the fused pass takes these, too: outside the rectangle the picture holds plain colours)
       {sd + "plasma.ember", "shade(plasma);", "shade(20, 30, 100, 80, plasma);", "", ""}, {sd + "plasma.ember", "shade(plasma);", "shade(0, 0, 100, 60, plasma);", "", ""},
       // sprites with distances that cross the edge of the rectangle (the away planes are used; they never mark a pixel outside the one call)
@@ -753,10 +755,392 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
 
 }  // namespace
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// Saved programs (plan_GPU_SHADERS 10.2, B1): a second start builds nothing, a cut or flipped file is refused, another driver/build key
+// does not find the file, and the picture is the same each way.
+void program_cache_tests(gl::Gles2& table, const std::string& repo) {
+  namespace fs = std::filesystem;
+  char tmpl[] = "/tmp/ember_spcache_XXXXXX";
+  if (!mkdtemp(tmpl)) { ok(false, "saved programs: a scratch folder"); return; }
+  const std::string dir = tmpl;
+  auto files = [&]() { std::vector<std::string> v; for (auto& e : fs::directory_iterator(dir)) v.push_back(e.path().string()); std::sort(v.begin(), v.end()); return v; };
+  struct Run { bool good = false; ShaderGl::CacheStats st; std::vector<uint8_t> idx; };
+  auto run_cart = [&](const std::string& path, const std::string& build, const std::string& cache_dir) {
+    Run r;
+    ShaderGl g;
+    std::string err;
+    if (!g.init(table, err)) return r;
+    if (!cache_dir.empty()) g.set_program_cache(cache_dir, build);
+    std::string src;
+    if (!read_file(path, src)) return r;
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) return r;
+    ec_shade_host(1);
+    for (int t = 0; t < 4; ++t) ec_tick(0);
+    std::vector<int> prog_of;
+    Compared c;
+    r.good = draw_gpu(g, prog_of, c, err, nullptr);
+    r.st = g.cache_stats();
+    r.idx = c.gpu_idx;
+    g.destroy();
+    return r;
+  };
+  const std::string cart = repo + "/console/tests/shaders/ints.ember";
+  const Run none = run_cart(cart, "b1", "");
+  const Run first = run_cart(cart, "b1", dir);
+  ok(none.good && first.good, "saved programs: the cart draws");
+  if (first.st.built == 0 && first.st.loaded == 0) { std::printf("SHADER_GL program cache: SKIP (the driver has no program binaries)\n"); }
+  else {
+    ok(first.st.built >= 1 && first.st.stored == first.st.built && first.st.loaded == 0, "saved programs: the first start builds and writes");
+    ok(int(files().size()) == first.st.stored, "saved programs: one file for each program");
+    const Run second = run_cart(cart, "b1", dir);
+    std::printf("SHADER_GL program cache: first built %d in %.1f ms, second loaded %d in %.1f ms (built %d)\n", first.st.built, first.st.build_ms, second.st.loaded, second.st.load_ms, second.st.built);
+    ok(second.st.built == 0 && second.st.loaded == first.st.stored, "saved programs: the second start builds nothing");
+    ok(second.idx == none.idx && first.idx == none.idx, "saved programs: the same picture built, written and loaded");
+    const std::vector<std::string> fl = files();   // before the other build writes its own: which file a folder lists first differs from system to system
+    // the control: another build (or driver) is another key, so nothing is found
+    const Run other = run_cart(cart, "b2", dir);
+    ok(other.st.loaded == 0 && other.st.built >= 1, "saved programs control: a key without the same build finds nothing");
+    ok(other.idx == none.idx, "saved programs: another key, the same picture");
+    // a cut file, then a flipped byte, then a longer file, then an empty one: each refused, built again, same picture
+    const std::string victim = fl[0];
+    std::vector<uint8_t> orig;
+    { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
+    auto put = [&](const std::vector<uint8_t>& d) { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)d.data(), (std::streamsize)d.size()); };
+    std::vector<std::vector<uint8_t>> bad;
+    bad.push_back(std::vector<uint8_t>(orig.begin(), orig.begin() + (std::ptrdiff_t)orig.size() / 2));
+    { auto f = orig; f[f.size() - 5] ^= 0x10; bad.push_back(f); }
+    { auto f = orig; f.push_back(0); bad.push_back(f); }
+    bad.push_back({});
+    int n = 0;
+    for (const auto& b : bad) {
+      put(b);
+      const Run r = run_cart(cart, "b1", dir);
+      ok(r.good && r.st.built >= 1 && r.idx == none.idx, "saved programs: a bad file (" + std::to_string(n) + ") is built again with the same picture");
+      ++n;
+    }
+    // the cap: a small cap keeps the folder under it, oldest first
+    ProgramCache pc;
+    pc.set_dir(dir);
+    pc.set_cap(orig.size() + 100);
+    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, 1, orig.data(), orig.size() / 2);
+    uint64_t total = 0;
+    for (const std::string& f : files()) total += fs::file_size(f);
+    ok(total <= orig.size() + 100, "saved programs: the folder stays under its cap");
+    ok(!fs::exists(dir + "/" + ProgramCache::name_of(ProgramCache::Key{1, 7})) && fs::exists(dir + "/" + ProgramCache::name_of(ProgramCache::Key{4, 7})), "saved programs: the oldest go first");
+  }
+  for (const std::string& f : files()) fs::remove(f);
+  fs::remove(dir);
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// The run time limit (plan_GPU_SHADERS 10.1, B3): hostile shaders of our own. The compile side refuses what cannot be drawn in time (with the
+// line, at once); the run side lets nothing hold the machine: fences tell, the steps are taken, the marker is written and read.
+void hostile_tests(gl::Gles2& table, const std::string& repo) {
+  namespace fs = std::filesystem;
+  const std::string hd = repo + "/console/tests/shaders_hostile/";
+  // 1. refused at load, in plain words with the line, fast
+  for (const char* n : {"endless", "huge_loop", "deep_walk"}) {
+    std::string src;
+    if (!read_file(hd + n + std::string(".ember"), src)) { ok(false, std::string("hostile: read ") + n); continue; }
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    const double t0 = now_ms();
+    const int rc = ec_load(int(src.size()), 1);
+    const double ms = now_ms() - t0;
+    const std::string diag = rc < 0 ? ec_diag_ptr() : "";
+    ok(rc < 0 && diag.find("the limit is") != std::string::npos, std::string("hostile: ") + n + " is refused with the limit named");
+    ok(ms < 1000.0, std::string("hostile: ") + n + " is refused in under a second");
+    std::printf("SHADER_GL hostile %s: refused in %.0f ms: %s", n, ms, diag.substr(0, diag.find('\n') == std::string::npos ? diag.size() : diag.find('\n') + 1).c_str());
+    if (diag.find('\n') == std::string::npos) std::printf("\n");
+  }
+  char tmpl[] = "/tmp/ember_pace_gl_XXXXXX";
+  if (!mkdtemp(tmpl)) { ok(false, "hostile: a scratch folder"); return; }
+  const std::string dir = tmpl;
+  struct Res { double max_ms = 0; int pictures = 0; bool loaded = false; int skipped = 0, level = 0, off = 0, drawn = 0; double max_call_ms = 0; ShaderPace::State st = ShaderPace::kNew; };
+  auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits()) {
+    Res r;
+    ShaderGl g;
+    std::string err;
+    if (!g.init(table, err)) return r;
+    std::string src;
+    if (!read_file(cart, src)) return r;
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) return r;
+    r.loaded = true;
+    if (pace) g.pace_start(dir, key, lim);
+    ec_shade_host(1);
+    std::vector<int> prog_of;
+    const int old_mode = g_fuse_mode;
+    g_fuse_mode = 1;   // no read-back: the host never waits for the chip
+    for (int f = 0; f < frames; ++f) {
+      ec_tick(0);
+      Compared c;
+      std::string e;
+      const double t0 = now_ms();
+      const bool good = draw_gpu(g, prog_of, c, e, nullptr);
+      if (pace) g.pace_frame_end();
+      r.max_call_ms = std::max(r.max_call_ms, now_ms() - t0);
+      if (good) ++r.drawn; else ++r.off;
+      // like the host after the swap: look every millisecond until the chip is done, at most one frame of 17 ms
+      for (int w = 0; w < 17; ++w) { if (pace) g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    }
+    g_fuse_mode = old_mode;
+    if (pace) { r.skipped = g.pace_skipped(); r.level = g.pace().level(); r.st = g.pace().state(); r.max_ms = g.pace().max_ms(); r.pictures = g.pace().pictures(); }
+    g.pace_stop();
+    g.destroy();
+    return r;
+  };
+  // 2. an honest cart is never slowed: 60 pictures make it good, the marker goes, the record stays
+  const std::string honest = repo + "/console/tests/shaders/plasma.ember";
+  const Res h = run(honest, true, "honest", 90);
+  std::printf("SHADER_GL pace honest plasma: state %d level %d skipped %d drawn %d max call %.1f ms\n", int(h.st), h.level, h.skipped, h.drawn, h.max_call_ms);
+  ok(h.loaded && h.skipped == 0 && h.level == 0 && h.off == 0, "pace: an honest shader keeps every picture and every pixel");
+  ok(h.st == ShaderPace::kGood && !fs::exists(dir + "/shader.booting"), "pace: 60 good pictures, the marker is away");
+  { ShaderGuard g; g.init(dir); ok(g.known_good("x") == false, "pace: the record is per key"); }
+  // 3. a heavy cart (eight passes): the pace steps down, no call takes long, the CPU is never waiting for the chip
+  const std::string heavy = hd + "many_passes.ember";
+  const Res base = run(heavy, false, "", 12);
+  // (Mesa's rasteriser on one thread draws this in 25 ms, not in 40: the limits are scaled so that it stands in for a slow chip)
+  ShaderPace::Limits scaled;
+  scaled.slow_ms = 15.0;
+  const Res hv = run(heavy, true, "heavy", 60, scaled);
+  ShaderPace::Limits worse;
+  worse.slow_ms = 10.0; worse.bad_ms = 20.0;
+  const Res bd = run(heavy, true, "bad", 30, worse);
+  std::printf("SHADER_GL pace hostile one picture over the bad limit: %d pictures drawn of 30, then off (%d calls refused), state %d\n", bd.drawn, bd.off, int(bd.st));
+  ok(bd.off > 0 && bd.drawn <= 4, "pace: a picture over the bad limit twice: off for this run, after at most a few pictures");
+  std::printf("SHADER_GL pace hostile many_passes: %d pictures timed, slowest %.0f ms, state %d level %d skipped %d of %d, max call %.1f ms (no pace: skipped %d, max call %.1f ms)\n", hv.pictures, hv.max_ms, int(hv.st), hv.level, hv.skipped, 60, hv.max_call_ms, base.skipped, base.max_call_ms);
+  ok(hv.loaded && hv.skipped > 0 && hv.level >= 1, "pace: a heavy cart is slowed (steps taken, pictures skipped)");
+  ok(base.skipped == 0, "pace control: without the pace nothing is skipped");
+  ok(hv.max_call_ms < 1000.0, "pace: no call of the host took over a second");
+  // 4. the machine stopped in a run with the marker: the next start has the cart locked (the graphics off), TRY AGAIN lifts it
+  { ShaderGuard g; g.init(dir); g.arm("stopped"); }
+  {
+    ShaderGuard g;
+    g.init(dir);
+    ok(g.locked("stopped") && g.stale_key() == "stopped", "pace: a marker left behind locks that key at the next start");
+    g.try_again("stopped");
+    ok(!g.locked("stopped"), "pace: TRY AGAIN lifts it");
+  }
+  for (const auto& e : fs::directory_iterator(dir)) fs::remove(e.path());
+  fs::remove(dir);
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// vox_see (RAYS.md steps 1 and 2): the engine's walk in a pass of its own, then the colours. The same view as vox_tests, each pixel asking
+// `vox_see(x, y, 64.0)` in place of `walk(vox, vox_pos(), vox_ray(x, y), 64.0)`: the chip's picture has to be the walk's picture, the processor's too.
+void see_tests(ShaderGl& sg, const std::string& repo) {
+  std::string err;
+  std::string src;
+  if (!read_file(repo + "/console/tests/shaders_vox/view.ember", src)) { ok(false, "vox_see: read view.ember"); return; }
+  const std::string walk_line = "let h: Hit = walk(vox, vox_pos(), d, 64.0);";
+  bool found = false;
+  const std::string see_src = repl(src, walk_line, "let h: Hit = vox_see(x, y, 64.0);", &found);
+  ok(found, "vox_see: the line to change is in view.ember");
+  struct Pose { const char* name; const char* cam; };
+  const Pose poses[] = {{"as the view", "vox_cam(16 * 256, 7 * 256, 3 * 256);"}, {"outside the world", "vox_cam(0 - 5 * 256, 7 * 256, 3 * 256);"},
+                        {"inside the ground", "vox_cam(16 * 256, 1 * 256, 3 * 256);"}, {"high above", "vox_cam(16 * 256, 20 * 256, 3 * 256);"},
+                        {"beside a pillar", "vox_cam(12 * 256, 6 * 256, 12 * 256);"}};
+  auto with_cam = [&](const std::string& base, const char* cam) { return repl(base, "vox_cam(16 * 256, 7 * 256, 3 * 256);", cam); };
+  for (int aim = 0; aim <= 1; ++aim) {
+    ec_vox_aim(aim);
+    for (const Pose& p : poses) {
+      const std::string a = with_cam(see_src, p.cam), w = with_cam(src, p.cam);
+      const std::vector<uint8_t> G = picture(sg, 1, a, 3, err), C = picture(sg, 0, a, 3, err), Wg = picture(sg, 1, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err), Wc = picture(sg, 0, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err);
+      ok(G.size() == 23040 && C.size() == 23040 && Wg.size() == 23040 && Wc.size() == 23040, std::string("vox_see ") + p.name + ": the pictures were made (" + err + ")");
+      const Diff gc = compare_pics(C, G), gw = compare_pics(Wg, G), cw = compare_pics(Wc, C);
+      std::printf("VOX_SEE aim %d %s: chip vs processor %d px, chip vs the chip's walk %d, processor vs the processor's walk %d\n", aim, p.name, gc.total, gw.total, cw.total);
+      ok(gc.total * 1000 <= 23040 * 5, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the chip's picture is the processor's (<= 0.5%): " + std::to_string(gc.total));
+      ok(aim ? gw.total * 1000 <= 23040 * 5 : gw.total == 0, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the same picture as the chip's own walk" + (aim ? " (<= 0.5%)" : ", to the pixel"));
+      ok(aim ? cw.total * 1000 <= 23040 * 5 : cw.total == 0, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the processor's picture is its walk's" + (aim ? " (<= 0.5%)" : ", to the pixel"));
+    }
+  }
+  ec_vox_aim(0);
+  // two calls in a frame draw the pass twice: the picture stays
+  {
+    const std::string two = repl(see_src, "shade(land);", "shade(land); shade(land);");
+    const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
+    ok(T.size() == 23040 && O.size() == 23040 && compare_pics(O, T).total == 0, "vox_see: two calls in a frame give the picture of one");
+  }
+  // two calls of different shaders with the same camera share one walk pass (the pass is the whole screen's walk, whatever the call's rectangle)
+  {
+    const size_t at = see_src.find("@shader\nfn land(");
+    bool f = at != std::string::npos;
+    std::string two = f ? see_src.substr(0, at) : see_src;
+    if (f) {
+      const size_t end = see_src.find("\n}\n", at);
+      const std::string body = see_src.substr(at, end - at + 3);
+      std::string copy = body; copy.replace(copy.find("fn land("), 8, "fn land2(");
+      two += copy + see_src.substr(at);
+      two = repl(two, "shade(land);", "shade(land); shade(0, 0, 80, 144, land2);");
+    }
+    sg.set_see_skip(true);
+    const long long dr0 = sg.see_draws(), sk0 = sg.see_skips();
+    const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
+    ok(f && ec_shade_count() >= 1, "vox_see sharing: the two-shader cart was made");
+    (void)dr0; (void)sk0;
+    // (picture() draws once: the counters tell how that one picture's two calls went)
+    sg.clear_programs();
+    ec_shade_host(1);
+    if (f && load_src(two, 3)) {
+      std::vector<int> prog_of; Compared c;
+      const long long d1 = sg.see_draws(), s1 = sg.see_skips();
+      const bool drew = draw_gpu(sg, prog_of, c, err, nullptr);
+      ok(drew && ec_shade_count() == 2, "vox_see sharing: the picture has two calls (" + std::to_string(ec_shade_count()) + ")");
+      ok(sg.see_draws() - d1 == 1 && sg.see_skips() - s1 == 1, "vox_see sharing: two calls with the same camera draw the walk pass once (drawn " + std::to_string(sg.see_draws() - d1) + ", shared " + std::to_string(sg.see_skips() - s1) + ")");
+      ok(c.gpu_idx.size() == 23040 && compare_pics(O, c.gpu_idx).total == 0, "vox_see sharing: the picture is the one of a single call");
+    }
+    ec_shade_host(0);
+    (void)T;
+  }
+  // the fallback: where the context cannot draw into RG32UI, the shader walks itself (ec_shader_see(0) before the cart loads): the same picture
+  {
+    const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err);
+    ec_shader_see(0);
+    const std::vector<uint8_t> B = picture(sg, 1, see_src, 3, err);
+    ec_shader_see(1);
+    ok(A.size() == 23040 && B.size() == 23040 && compare_pics(A, B).total == 0, "vox_see: without the walk pass (the one program) the picture is the same");
+    ok(sg.see_ok(), "vox_see: this context can draw the walk pass");
+  }
+  // controls: the comparison can fail. A camera one block aside, and the pass drawn from a world one block moved, are different pictures
+  {
+    const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err), M = picture(sg, 1, with_cam(see_src, "vox_cam(17 * 256, 7 * 256, 3 * 256);"), 3, err);
+    ok(compare_pics(A, M).total > 23040 / 20, "vox_see control: a camera one block aside is seen by the comparison");
+    const std::vector<uint8_t> P = picture(sg, 1, repl(see_src, "vox_box(14 | (4 << 8) | (14 << 16), 16 | (9 << 8) | (16 << 16), 2, 0 - 1);", "vox_box(15 | (4 << 8) | (14 << 16), 17 | (9 << 8) | (16 << 16), 2, 0 - 1);"), 3, err);
+    ok(compare_pics(A, P).total > 100, "vox_see control: a pillar one block aside is seen by the comparison");
+  }
+}
+
+
+// The walk pass is drawn again only when something it reads changed (J14), and costs few driver calls when it is drawn.
+static long long g_n_u1f = 0, g_n_u1fv = 0;
+static void (EMBER_GLAPI* g_real_u1f)(gl::GLint, gl::GLfloat) = nullptr;
+static void (EMBER_GLAPI* g_real_u1fv)(gl::GLint, gl::GLsizei, const gl::GLfloat*) = nullptr;
+static void EMBER_GLAPI count_u1f(gl::GLint l, gl::GLfloat v) { ++g_n_u1f; g_real_u1f(l, v); }
+static void EMBER_GLAPI count_u1fv(gl::GLint l, gl::GLsizei n, const gl::GLfloat* v) { ++g_n_u1fv; g_real_u1fv(l, n, v); }
+void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
+  std::string src, err;
+  if (!read_file(repo + "/console/tests/shaders_vox/view.ember", src)) { ok(false, "vox_see skip: read view.ember"); return; }
+  bool f1 = false, f2 = false, f3 = false;
+  std::string t = repl(src, "let h: Hit = walk(vox, vox_pos(), d, 64.0);", "let h: Hit = vox_see(x, y, 64.0);", &f1);
+  t = repl(t, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 0;\nglobal g_n: i64 = 0;", &f2);
+  t = repl(t, "    vox_cam(16 * 256, 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n",
+           "    g_n += 1;\n    if (g_n == 5) { vox_box(15 | (4 << 8) | (9 << 16), 17 | (8 << 8) | (10 << 16), 3, 0 - 1); }\n"
+           "    vox_cam(16 * 256 + (g_n >= 8 ? 768 : 0), 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n", &f3);
+  ok(f1 && f2 && f3, "vox_see skip: the test cart was made from view.ember");
+  if (!(f1 && f2 && f3)) return;
+  // one run with the skip, one without it: the same pictures, tick by tick; the world changes at tick 5 and the camera at tick 8
+  struct Run { std::vector<std::vector<uint8_t>> pics; long long draws = 0, skips = 0, u1f = 0, u1fv = 0, aim_up = 0; bool ok_ = true; };
+  auto run = [&](bool skip_on) {
+    Run r;
+    ShaderGl& sg = sgm;
+    sg.clear_programs();
+    sg.set_see_skip(skip_on);
+    const long long d0 = sg.see_draws(), s0 = sg.see_skips(), a0 = sg.aim_uploads();
+    ec_shade_host(1);
+    if (!load_src(t, 0)) { r.ok_ = false; return r; }
+    std::vector<int> prog_of;
+    g_n_u1f = g_n_u1fv = 0;
+    for (int tick = 0; tick < 12; ++tick) {
+      ec_tick(0);
+      Compared c;
+      if (!draw_gpu(sg, prog_of, c, err, nullptr)) { r.ok_ = false; break; }
+      r.pics.push_back(c.gpu_idx);
+      if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run (%s): tick %d draws %lld skips %lld shades %d sky %d c1 %d c2 %d cam %d\n", skip_on ? "on" : "off", tick, sg.see_draws(), sg.see_skips(), c.shades, count_of(c.gpu_idx, 0), count_of(c.gpu_idx, 1), count_of(c.gpu_idx, 2), ec_shade_info(0, 5));
+    }
+    r.draws = sg.see_draws() - d0; r.skips = sg.see_skips() - s0; r.aim_up = sg.aim_uploads() - a0; r.u1f = g_n_u1f; r.u1fv = g_n_u1fv;
+    ec_shade_host(0);
+    sg.set_see_skip(true);
+    return r;
+  };
+  const Run on = run(true), off = run(false);
+  ok(on.ok_ && off.ok_ && on.pics.size() == 12 && off.pics.size() == 12, "vox_see skip: both runs drew 12 pictures (" + err + ")");
+  if (!(on.ok_ && off.ok_)) return;
+  bool same = true;
+  for (size_t i = 0; i < 12; ++i) same = same && compare_pics(on.pics[i], off.pics[i]).total == 0;
+  std::printf("VOX_SEE_SKIP with the skip: %lld passes drawn, %lld left out; without: %lld drawn, %lld left out; Uniform1f %lld, Uniform1fv %lld per run\n",
+              on.draws, on.skips, off.draws, off.skips, on.u1f, on.u1fv);
+  ok(same, "vox_see skip: every picture is the same with the pass left out and drawn again");
+  bool moved = false;
+  for (size_t i = 1; i < 12; ++i) { const int d = compare_pics(on.pics[i - 1], on.pics[i]).total; moved = moved || d > 0; if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run: tick %zu differs from the one before in %d px (size %zu)\n", i, d, on.pics[i].size()); }
+  ok(moved, "vox_see skip control: the world's change and the camera's change are seen in the pictures");
+  ok(off.skips == 0 && off.draws == 12, "vox_see skip control: switched off, every picture draws the pass");
+  ok(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, "vox_see skip: a still world and camera leave the pass out, a change draws it (drawn " + std::to_string(on.draws) + ", left out " + std::to_string(on.skips) + ")");
+  ok(off.aim_up <= 1, "vox_see: the aim table (all 0 while the aim is off) is sent once, not with every picture (" + std::to_string(off.aim_up) + " in " + std::to_string(off.draws) + " passes)");
+  ok(on.u1fv > 0 && on.u1f < 24, "vox_see skip: the 24 camera numbers go in one call (Uniform1f " + std::to_string(on.u1f) + " for " + std::to_string(on.draws) + " passes)");
+}
+
+
+// Cairnlight itself (the real shader, the real world after a few ticks): vox_see against the walk, chip and processor
+void cairnlight_see_test(ShaderGl& sg) {
+  std::string src;
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    if (std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))) == "cairnlight") src.assign(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i)));
+  if (src.empty()) { std::printf("SHADER_GL cairnlight: not in this build's catalog, skipped\n"); return; }
+  std::string err;
+  bool found = false;
+  // Whichever of the two the cart has (it is chosen by measurements on the handheld), the test makes the other from a copy: the walk pass is proven on
+  // the real shader and the real world either way.
+  const std::string see_line = "let h: Hit = vox_see(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, eye, d, gl_reach);";
+  const bool has_see = src.find(see_line) != std::string::npos;
+  const std::string see_src = has_see ? src : repl(src, walk_line, see_line, &found);
+  const std::string walk_src = has_see ? repl(src, see_line, walk_line, &found) : src;
+  ok(found, "cairnlight vox_see: the cart's walk or vox_see line is there to be changed");
+  if (!found) return;
+  const int ticks = 90;
+  const std::vector<uint8_t> A = picture(sg, 1, see_src, ticks, err), B = picture(sg, 1, walk_src, ticks, err), C = picture(sg, 0, see_src, ticks, err);
+  int sky = 0;
+  for (uint8_t v : A) sky += v == 0;
+  ok(A.size() == 23040 && B.size() == 23040 && C.size() == 23040, "cairnlight vox_see: the pictures were made (" + err + ")");
+  const Diff ab = compare_pics(B, A), ac = compare_pics(C, A);
+  std::printf("CAIRNLIGHT_SEE chip with vox_see vs chip with walk: %d px differ; chip vs processor: %d px differ (%d colours of 16 used)\n", ab.total, ac.total, [&] { int n = 0; for (int c = 0; c < 16; ++c) n += count_of(A, c) > 0; return n; }());
+  ok(ab.total == 0, "cairnlight vox_see: the same picture as the walk, to the pixel");
+  ok(ac.total * 1000 <= 23040 * 5, "cairnlight vox_see: the chip's picture is the processor's (<= 0.5%)");
+}
+
+
+// --glsl-dump: the text of every bundled cart's shaders (the catalog) and of the example and test shaders, as "GLSL name k fnv64 length", for comparing two builds
+// (a change to the writer must not change the text of a shader that does not use the new thing; plan_GPU_SHADERS 10, the three rules).
+int glsl_dump(const std::string& repo) {
+  auto fnv = [](const char* p, int n) { uint64_t h = 1469598103934665603ull; for (int i = 0; i < n; ++i) { h ^= (uint8_t)p[i]; h *= 1099511628211ull; } return h; };
+  auto one = [&](const std::string& name, const std::string& src) {
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) { std::printf("GLSL %s LOAD-FAILED\n", name.c_str()); return; }
+    for (int k = 0; k < ec_shader_count(); ++k)
+    {
+      std::printf("GLSL %s %d %016llx %d\n", name.c_str(), k, (unsigned long long)fnv(ec_shader_glsl(k), ec_shader_glsl_len(k)), ec_shader_glsl_len(k));
+      if (const char* dd = std::getenv("GLSL_DUMP_DIR")) {   // the texts themselves, for a diff
+        std::string fn = std::string(dd) + "/" + name + "." + std::to_string(k) + ".frag";
+        for (char& ch : fn) if (ch == '/' && &ch > &fn[std::string(dd).size()]) ch = '_';
+        if (std::FILE* f = std::fopen(fn.c_str(), "wb")) { std::fwrite(ec_shader_glsl(k), 1, size_t(ec_shader_glsl_len(k)), f); std::fclose(f); }
+      }
+    }
+  };
+  ec_set_backend(0);
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    one(std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))), std::string(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i))));
+  for (const char* d : {"/console/tests/shaders/", "/console/examples/shaders/", "/console/tests/shaders_vox/"}) {
+    std::vector<std::string> names;
+    if (DIR* dd = opendir((repo + d).c_str())) { while (dirent* e = readdir(dd)) { std::string n = e->d_name; if (n.size() > 6 && n.substr(n.size() - 6) == ".ember") names.push_back(n); } closedir(dd); }
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) { std::string src; if (read_file(repo + d + n, src)) one(std::string(d + 1) + n, src); }
+  }
+  return 0;
+}
+
+
 int main(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--glsl-dump") { std::string repo = "."; for (int j = 1; j + 1 < argc; ++j) if (std::string(argv[j]) == "--repo") repo = argv[j + 1]; return glsl_dump(repo); }
+  setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
-  int ticks = 6, bench = 0;
+  int ticks = 6, bench = 0, press = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
@@ -764,6 +1148,7 @@ int main(int argc, char** argv) {
     else if (a == "--out" && i + 1 < argc) outdir = argv[++i];
     else if (a == "--cart" && i + 1 < argc) carts.push_back(argv[++i]);
     else if (a == "--bench" && i + 1 < argc) bench = std::atoi(argv[++i]);
+    else if (a == "--press" && i + 1 < argc) press = std::atoi(argv[++i]);   // a button mask, pressed on every 16th tick (a cart that shades only in play)
   }
   if (carts.empty()) {
     const std::string dir = repo + "/console/tests/shaders";
@@ -787,6 +1172,8 @@ int main(int argc, char** argv) {
   gl::Gles2 table;
   std::string missing;
   if (!table.load(&egl_loader, &egl, missing)) { std::printf("shader_gl_test: FAIL: missing GL entry points: %s\n", missing.c_str()); return 1; }
+  g_real_u1f = table.Uniform1f; g_real_u1fv = table.Uniform1fv;
+  table.Uniform1f = count_u1f; table.Uniform1fv = count_u1fv;   // (the table counts the calls the walk pass makes; see_skip_tests)
   ShaderGl sg;
   std::string err;
   if (!sg.init(table, err)) {
@@ -812,7 +1199,7 @@ int main(int argc, char** argv) {
     ec_shade_host(1);
     int t = 0;
     double compile_ms = 0;
-    for (; t < ticks; ++t) ec_tick(0);
+    for (; t < ticks; ++t) ec_tick((press && t % 16 == 8) ? press : 0);
     Compared r;
     err.clear();
     if (!draw_gpu(sg, prog_of, r, err, &compile_ms)) { ok(false, path + ": GPU draw: " + err); continue; }
@@ -915,7 +1302,12 @@ int main(int argc, char** argv) {
       }
     }
   }
+  program_cache_tests(table, repo);
+  hostile_tests(table, repo);
   vox_tests(sg, repo, outdir);
+  see_tests(sg, repo);
+  see_skip_tests(sg, repo);
+  cairnlight_see_test(sg);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

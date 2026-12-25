@@ -27,7 +27,13 @@ int cell_raw(int64_t x, int64_t y, int64_t z);
 int world_top();
 // Walks from `from` along `dir` (one long) for at most `reach` blocks through the world; liquid is passed from inside liquid and a cut-out
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h);
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f);   // start: the ray is known to be free up to here
+// The aim (vox_see): for each 8 x 8 pixels of the screen the view depth up to which every ray of the square is surely free, -1 where all of them see only sky (kAimFar blocks).
+// Worked out from the map of heights, once a shade call; the GPU gets it as a 20 x 18 texture, the CPU reads the same numbers.
+constexpr int kAimW = 20, kAimH = 18;
+constexpr float kAimFar = 176.0f;
+void aim(const float* cam, float* out);
+float aim_start(const float* cam, const float* table, float x, float y);   // the distance along the ray of pixel (x, y); -1 for sky
 // The block's own drawing at a hit: the texel (0..15) at (u, v) of the face; `main` the texture's main colour. 6 for a block without a texture.
 // near: a texture is drawn while a texel looks big enough (the hit's distance is under 9 blocks times the cosine of the angle to the face's normal); beyond
 // that the block is its texture's main colour, as vox_draw draws it. near_face() is the rule.

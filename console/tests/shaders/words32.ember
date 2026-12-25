@@ -1,0 +1,21 @@
+// Whole numbers made from the console's own words (frame, hash, bits, floor, exp, min) must be the chip's 32-bit numbers on the
+// processor too: a product that passes 2,147,483,647 wraps round, a float too big for a whole number becomes the biggest one.
+// Each band divides or shifts down afterwards, so a number that was not wrapped or clamped shows as another colour.
+global z: f32 = 0.0;
+
+@shader
+fn words(x: f32, y: f32) -> i64 {
+    let xi: i64 = x as i64;
+    let inf: f32 = 1.0 / z;
+    if (y < 16.0) { return ((floor(x * 100000000.0) as i64) >> 27) & 15; }
+    if (y < 32.0) { return (((exp(x) * 2.0) as i64) >> 27) & 15; }
+    if (y < 48.0) { return ((hash(xi, 3) * 70001) >> 27) & 15; }
+    if (y < 64.0) { return ((frame() * 1000000000 + xi * 50000000) / 100000000) & 15; }
+    if (y < 80.0) { return ((floor(inf) as i64) >> 28) & 15; }
+    if (y < 96.0) { return ((bits(xi) << 29) / 1000) & 15; }
+    if (y < 112.0) { return (((x < 80.0) ? 3 : 4) + ((min(x, 1.0e12) * 1.0e9) as i64 >> 28)) & 15; }
+    return ((-hash(xi, 1) * 99991) >> 20) & 15;
+}
+
+@on_tick
+fn tick() { shade(words); }

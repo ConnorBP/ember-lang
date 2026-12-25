@@ -21,6 +21,7 @@
 #include <unordered_set>
 
 namespace ember::console {
+bool g_shader_see_gpu = true;
 namespace {
 
 using Slot = std::function<void(ExprPtr&)>;
@@ -208,6 +209,11 @@ struct Prep {
 
     std::map<std::string, std::string> locals;   // the function being rewritten
 
+    // `wide`: also the types of the console's own words (`sin`, `floor`, `hash`, `frame` ...) and of a sum whose left side is one of them. Only
+    // shader_wrap32 asks this way, for the numbers of the processor's version; everything else asks as before, so the text written for the chip stays.
+    bool wide = false;
+    std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
+
     std::string infer(const Expr& e) {
         if (dynamic_cast<const IntLit*>(&e)) return "i64";
         if (dynamic_cast<const FloatLit*>(&e)) return "f32";
@@ -226,13 +232,29 @@ struct Prep {
             if ((x->name == "normalize" || x->name == "cross") && !user_names.count(x->name) && !x->args.empty()) return infer(*x->args[0]);
             auto f = funcs.find(x->name);
             if (f != funcs.end() && f->second->ret) return tag(f->second->ret.get());
+            // the console's own words (asked only by shader_wrap32, see `wide`)
+            if (wide && !user_names.count(x->name)) {
+                static const std::unordered_set<std::string> f32s = {"sin", "cos", "tan", "atan", "atan2", "sqrt", "exp", "log", "pow", "floor", "ceil", "round", "fract",
+                                                                    "mix", "noise", "perlin", "layers", "dither", "vox_clear", "vox_glow", "vox_glow_sky",
+                                                                    "vox_glow_lamp", "vox_depth", "vox_dist"};
+                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "frame", "lit", "deep", "vox_top", "vox_paint"};
+                if (f32s.count(x->name)) return "f32";
+                if (i64s.count(x->name)) return "i64";
+                if ((x->name == "min" || x->name == "max" || x->name == "clamp" || x->name == "abs") && !x->args.empty()) return infer(*x->args[0]);
+            }
             return "";
         }
         if (auto* x = dynamic_cast<const BinExpr*>(&e)) {
+            if (wide)
+                switch (x->op) {
+                case BinExpr::Op::Eq: case BinExpr::Op::Neq: case BinExpr::Op::Lt: case BinExpr::Op::Le: case BinExpr::Op::Gt: case BinExpr::Op::Ge:
+                case BinExpr::Op::LAnd: case BinExpr::Op::LOr: return "bool";
+                default: break;
+                }
             const std::string l = infer(*x->lhs), r = infer(*x->rhs);
             if (dim(l)) return l;
             if (dim(r)) return r;
-            return l;
+            return (wide && l.empty()) ? r : l;
         }
         if (auto* x = dynamic_cast<const UnaryExpr*>(&e)) return infer(*x->operand);
         if (auto* x = dynamic_cast<const TernaryExpr*>(&e)) return infer(*x->then_e);
@@ -685,7 +707,7 @@ bool too_deep_block(Block& b, int d) {
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
-const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
+const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top"};
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
     bool used = false;
@@ -831,6 +853,24 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    let at: vec3 = from + dir * tf + nrm * eps;\n"
              "    return " + lit(true) + ";\n"
              "}\n";
+    // vox_see is written only into a cart that calls it: the prelude's lines shift every other cart's `#line` numbers, and a shader that does not use it keeps its text byte for byte
+    bool see_called = false;
+    for (FuncDecl& f : prog.funcs)
+        walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
+            if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "vox_see") see_called = true;
+        });
+    if (see_called && !have("vox_see") && !have("vox_walk")) {
+        if (g_shader_see_gpu)
+            t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
+                 "    let s: f32 = __vox_start(x, y);\n"
+                 "    let z: f32 = 0.0;\n"
+                 "    return vox_walk(vox_pos(), vox_ray(x, y), s < z ? z : reach);\n"
+                 "}\n";
+        else   // the one program: the shader walks itself, as `walk(vox, ...)` does
+            t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
+                 "    return vox_walk(vox_pos(), vox_ray(x, y), reach);\n"
+                 "}\n";
+    }
     if (!have("vox_paint"))
         t += "fn vox_paint(h: Hit) -> i64 {\n"
              "    if (h.id == 0) { return 0; }\n"
@@ -888,6 +928,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "}\n";
     t += "fn ember_grid_get_vox(x: i64, y: i64, z: i64) -> u8 { return __vox_get(x, y, z) as u8; }\n"
          "fn ember_grid_set_vox(x: i64, y: i64, z: i64, v: u8) { vox_set(x, y, z, v as i64); }\n";   // a write in a shader is refused: vox_set is not available there
+    // last, so that no line of the library moves (the generated text of today's shaders is pinned, `#line` numbers included)
+    if (!have("vox_top")) t += "fn vox_top(x: i64, z: i64) -> i64 { return __vox_top(x, z); }\n";   // the highest block of a column, -1 for none (plan 10.3)
     return f32_literals(t);
 }
 
@@ -973,6 +1015,19 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                                 "    return lit(c, b) | ((q as i64 + 1) << 16);\n"
                                 "}\n");
     }
+    {   // smoothstep(a, b, x): GLSL's own word, as a helper of plain Ember (the same function runs on the CPU and is written for the chip); only when the cart uses it
+        bool uses = false;
+        if (!P.user_names.count("smoothstep"))
+            for (FuncDecl& f : prog.funcs)
+                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
+                    if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "smoothstep") uses = true;
+                });
+        if (uses)
+            gen += f32_literals("fn smoothstep(a: f32, b: f32, x: f32) -> f32 {\n"
+                                "    let t: f32 = min(max((x - a) / (b - a), 0.0), 1.0);\n"
+                                "    return t * t * (3.0 - 2.0 * t);\n"
+                                "}\n");
+    }
     if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
     if (!errs.empty()) return false;
     if (!gen.empty()) {
@@ -1040,11 +1095,15 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             if ((arith || shift) && Q.infer(*b) == "i64") {
                 if (shift) b->rhs = mask31(std::move(b->rhs));
                 if (arith) p = wrap32(std::move(p));
+            } else if (arith && Q.infer_wide(*b) == "i64") {
+                // a whole number made from one of the console's own words (`frame() * 1000000000`, `hash(a, b) * 70001`): the chip wraps it at 32 bits by
+                // itself, the processor has to be told (it was not, and the two pictures parted). The cast writes nothing for the chip.
+                p = wrap32(std::move(p));
             }
             return;
         }
         if (auto* u = dynamic_cast<UnaryExpr*>(p.get())) {
-            if (u->op == UnaryExpr::Op::Neg && Q.infer(*u->operand) == "i64") p = wrap32(std::move(p));
+            if (u->op == UnaryExpr::Op::Neg && (Q.infer(*u->operand) == "i64" || Q.infer_wide(*u->operand) == "i64")) p = wrap32(std::move(p));
             return;
         }
         if (auto* c = dynamic_cast<CastExpr*>(p.get())) {
@@ -1055,6 +1114,13 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
                 args.push_back(float_lit(-2147483648.0, l));
                 args.push_back(float_lit(2147483520.0, l));
                 c->operand = call("__clamp", std::move(args), l);
+            } else if (is_int_type(c->to.get()) && Q.infer_wide(*c->operand) == "f32") {
+                // a float from one of the console's own words (`floor(x * 1.0e9) as i64`, `(exp(x) * 2.0) as i64`): the chip's cast clamps it (e_f2i),
+                // the processor's did not. `__sat` is the same clamp for the processor alone: the writer leaves it out, so the chip's text stays.
+                const Loc l = c->loc;
+                std::vector<ExprPtr> args;
+                args.push_back(std::move(c->operand));
+                c->operand = call("__sat", std::move(args), l);
             }
             return;
         }

@@ -350,7 +350,8 @@
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
       get shown() { return shown; }, get held() { return guard.held; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
       get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
-      shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr }; },   // the last shader frame: was it one fused pass (tests, the bench)
+      shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
+      setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
       setFuse: function (on) { fuseOn = !!on; },            // tests: off draws the separate passes, for the comparison
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};
@@ -621,6 +622,7 @@
     // ---- the cart's @shader functions on the GPU (web/console/shader.js, plan_GPU_SHADERS 4.6) ----------
     // With a WebGL2 context the core is told to leave the shader pixels as holes (ec_shade_host) and this draws them. Any
     // other state (WebGL1, 2D, a shader that does not compile, a lost context) takes the core's own CPU picture.
+    let pacedKey = '';   // the pace is off while window.EPS_PACE_OFF is set (tests)
     let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '', fuseOn = true, fusedLast = false;
     function setHost(M, on) {
       if (!M || typeof M._ec_shade_host !== 'function') return;
@@ -637,6 +639,14 @@
       if (!eps) { setHost(M, false); return false; }
       setHost(M, true);
       const n = M._ec_shade_count();
+      // the run time limit (shader.js, plan_GPU_SHADERS 10.1): one record for each set of shaders on this driver; a locked or off cart draws its CPU version
+      if (n > 0 && !(typeof window !== 'undefined' && window.EPS_PACE_OFF)) {
+        const pk = epsState.hash.filter(function (h) { return h !== undefined; }).join('|');
+        if (pk && pk !== pacedKey && epsState.hash.length) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
+        eps.paceFrameStart();
+        if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
+        if (eps.paceSkip() && shadeActive) return true;   // the picture before stays
+      } else if (n > 0 && pacedKey) { pacedKey = ''; eps.paceStop(); }
       if (n <= 0) { if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
       let calls;
       try { calls = EPS.frame(M, eps, epsState); } catch (e) { shadeErr = String(e); calls = null; }
@@ -670,6 +680,7 @@
         if (pl !== planeOn) planeOn = pl;
         haveFb = true;
         present(true);
+        if (eps) eps.paceFrameEnd();
         return true;
       }
       if (shadeActive) { shadeActive = false; if (pipe) pipe.setOverride(null, null); dirty = true; }
@@ -703,6 +714,7 @@
     function frame(now, drew) {
       const d = now - lastRaf, prev = lastDrew;
       lastRaf = now; lastDrew = drew;
+      if (eps) eps.pacePoll();
       if (mode !== 'gl' || !fxOn()) return;
       if (lad.frame(d, prev)) { rebuildLut(); invalidate(); }
     }

@@ -11,6 +11,7 @@
 #include "console_vox.hpp"
 #include "console_wasm.hpp"
 #include "console_shader.hpp"
+#include "console_land.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "trap_locs.hpp"
 #endif
@@ -72,6 +73,7 @@ struct Module {
     std::string src;                      // the source this module was compiled from (reset-record lookup)
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
+    int land_slot = -1;       // the generated driver of the @land function (console_land.hpp)
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
     ShaderSet shaders;          // the @shader functions, written as GLSL (empty for nearly every cart)
@@ -280,9 +282,19 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             return nullptr;
         }
     }
+    LandPrep lprep;
+    {
+        std::string why;
+        uint32_t ll = 0, lc = 0;
+        if (!land_prepare(m->prog, lprep, &why, &ll, &lc)) {
+            d.add("load", ll, lc, why);
+            return nullptr;
+        }
+    }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     if (sprep.active) register_shader_natives(m->natives);
+    if (lprep.active) register_land_natives(m->natives);
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
     // own: without this the native wins, and the cart either stops compiling or never has its function called.
     // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
@@ -298,7 +310,12 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {
-        for (const auto& e : sr.errors) d.add("sema", e.line, e.col, e.msg);
+        const SemaError* before = nullptr;   // a shader's text is checked twice (the picture's and the processor's): say a mistake once
+        for (const auto& e : sr.errors) {
+            if (!before || before->line != e.line || before->col != e.col || before->msg != e.msg)
+                d.add("sema", e.line, e.col, sprep.active ? shader_plain_message(e.msg) : e.msg);
+            before = &e;
+        }
         if (!d.failed()) d.add("sema", 0, 0, "semantic error");
         return nullptr;
     }
@@ -310,6 +327,10 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
                   "yield/coroutines are not available on the console (fn '" + fn.name + "')");
     if (d.failed()) return nullptr;
 
+    if (lprep.active) {
+        const auto li = m->slots.find(kLandDriverName);
+        if (li != m->slots.end()) m->land_slot = li->second;
+    }
     // Lifecycle annotations (2.13).
     struct Ann { const char* name; int* slot; };
     Ann anns[3] = {{"entry", &m->entry_slot}, {"on_tick", &m->tick_slot}, {"on_reload", &m->reload_slot}};
@@ -454,6 +475,12 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
 std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
         auto m = compile_inner(src, d, want_jit);
+        if (!m && shader_take_retry()) {   // a shader over the work limit has loops with an exit: prepared again, with the turn counter (plan_GPU_SHADERS 10.1)
+            d = DiagSink{};
+            shader_force_turns(true);
+            try { m = compile_inner(src, d, want_jit); } catch (...) { shader_force_turns(false); throw; }
+            shader_force_turns(false);
+        }
         if (m) {
             // everything recorded so far is non-blocking
             m->warn_text = d.text;
@@ -680,6 +707,7 @@ struct Runtime {
     bool entry_failed = false;
 };
 Runtime g_rt;
+int64_t g_land_worst = 0;   // the most a land rule has cost since the cart started (so only a worse piece is named again)
 int current_depth_limit() { return g_rt.depth; }
 
 struct CallOutcome {
@@ -823,6 +851,7 @@ bool shader_driver_runner(int drv_slot, int64_t* value) {
     if (!g_rt.mod) return false;
     const CallOutcome o = run_slot(*g_rt.mod, drv_slot, 200000, "shader");
     *value = o.value;
+    if (o.trapped) shade_note_stop(o.message, int(o.loc.line));
     return !o.trapped;
 }
 
@@ -839,6 +868,7 @@ int start_module(bool cold) {
     R.max_tick_units = 0;
     R.last_tick_units = 0;
     R.last_setup_units = 0;
+    g_land_worst = 0;
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;
@@ -945,6 +975,36 @@ int runtime_reset() {
     return rc;
 }
 
+// ------------------------------------------------------------------ the land of an endless block world
+namespace {
+constexpr int64_t kLandTickBudget = 100000;     // units a tick for making pieces (5% of a tick; one piece is always made when one is missing)
+constexpr int64_t kLandPieceBudget = 3000000;   // one piece at most: a rule that needs more is stopped and the piece stays empty
+bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
+    Module& m = *static_cast<Module*>(ctx);
+    const CallOutcome o = run_slot(m, m.land_slot, kLandPieceBudget, "@land");
+    *units = o.used;
+    const std::string at = "(" + std::to_string(x0) + ", " + std::to_string(z0) + ")";
+    if (o.trapped) {
+        device_log_text("land: the rule failed for the piece at " + at + " after " + std::to_string(o.used) + " units, the piece is empty: " + o.message);
+        return false;
+    }
+    if (o.used > vox::kLandSlow && o.used > g_land_worst + g_land_worst / 4) {
+        g_land_worst = o.used;
+        device_log_text("land: the rule is too slow: the piece at " + at + " cost " + std::to_string(o.used) + " units (a piece should cost under " +
+                        std::to_string(vox::kLandSlow) + "; the game falls behind while the land is made)");
+    }
+    if (vox::land_strays() > 0)
+        device_log_text("land: the rule wrote outside its piece at " + at + "; those cells were dropped (a rule writes only the piece it is given)");
+    return true;
+}
+
+void land_tick(Module& m) {
+    if (!vox::state().endless) return;
+    int made = 0;
+    vox::land_pump(kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
+}
+}  // namespace
+
 int runtime_tick(int buttons, const int axes[4]) {
     Runtime& R = g_rt;
     device_clear_audio();
@@ -964,6 +1024,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     }
     device_music_tick();
     shade_compact();   // calls whose pixels no longer show are dropped
+    land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
     return 0;
 }
 

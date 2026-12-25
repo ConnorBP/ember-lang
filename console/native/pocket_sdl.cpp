@@ -569,6 +569,18 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (use_gl) {
             win = glp.win;
+            // vox_see (plan_GPU_SHADERS, RAYS.md): the walk in a pass of its own where the context can draw it (RG32UI), else inside the shader. Before any cart loads.
+            if (glp.sg.ready() && std::getenv("EMBER_SEE_CLEAR") && std::string(std::getenv("EMBER_SEE_CLEAR")) == "0") glp.sg.set_see_clear(false);   // (measuring)
+            if (glp.sg.ready() && std::getenv("EMBER_SEE_SKIP") && std::string(std::getenv("EMBER_SEE_SKIP")) == "0") glp.sg.set_see_skip(false);   // (measuring: the walk pass drawn in every picture)
+            if (glp.sg.ready() && (!glp.sg.see_ok() || std::getenv("EMBER_NO_SEE_PASS"))) {   // no RG32UI target: vox_see walks inside the shader; the first cart was loaded with the default, so it loads again
+                ec_shader_see(0);
+                if (ec_shader_count() > 0) load_cart_into_core(current, opt.saves_dir, true, &market);
+            }
+            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0); }   // the processor's aim table: off unless measured better
+            // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
+            const char* sc = std::getenv("EMBER_SHADER_CACHE");
+            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
+                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
@@ -794,12 +806,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
         }
-        if (swap) SDL_GL_SwapWindow(win);
+        if (swap) { SDL_GL_SwapWindow(win); glp.sg.pace_poll(); }
     };
     // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
     // false when the CPU picture is to be used: no shader on the screen, an ES 2.0 context, a program that did not compile.
     // Once a shader fails the core is told to draw it itself again (ec_shade_host(0)) for the rest of the run.
     bool shade_off = false, shade_active = false, shade_on_logged = false;
+    std::string shade_pace_key;
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
     std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
@@ -829,6 +842,27 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         const double tf0 = draw_trace ? tnow() : 0.0;
         glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
+        // The run time limit (plan_GPU_SHADERS 10.1): one record for each cart on this driver and build. A new cart starts again (also after a run that
+        // switched the shaders off); EMBER_SHADER_PACE=off turns it off (tests). A cart whose key is locked draws its CPU version.
+        if (glp.sg.ready() && ec_shader_count() > 0) {
+            static const bool pace_env_off = [] { const char* e = std::getenv("EMBER_SHADER_PACE"); return e && std::string(e) == "off"; }();
+            // the key is a sha256 of the whole cart (380 KB for Cairnlight): worked out when the cart changes, not every frame (measured: +12 ms a frame on the handheld)
+            static std::string pk_cached; static std::string pk_id; static size_t pk_len = 0; static const char* pk_ptr = nullptr;
+            if (pk_cached.empty() || pk_id != current.id || pk_len != current.src.size() || pk_ptr != current.src.data()) {
+                pk_cached = ember::pocket::jit_key(current.id, current.src); pk_id = current.id; pk_len = current.src.size(); pk_ptr = current.src.data();
+            }
+            const std::string& pk = pk_cached;
+            if (pk != shade_pace_key) {
+                glp.sg.pace_stop();
+                shade_pace_key = pk;
+                shade_off = false;
+                if (!pace_env_off && !opt.saves_dir.empty()) {
+                    glp.sg.pace_start((std::filesystem::path(opt.saves_dir).parent_path() / "shader_pace").string(), pk);
+                    if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked && !opt.quiet)
+                        std::fprintf(stderr, "shader: THE GRAPHICS OF THIS CART STOPPED THE MACHINE LAST TIME: DRAWN WITHOUT THEM\n");
+                }
+            }
+        }
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
@@ -859,9 +893,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
                 const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
+                const int loaded0 = glp.sg.cache_stats().loaded;
                 shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
-                if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
+                if (!opt.quiet) std::printf("SHADER %d %s in %.1f ms (%d bytes of GLSL)\n", k, glp.sg.cache_stats().loaded > loaded0 ? "loaded from its saved program" : "compiled on the GPU", double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
             }
             if (shade_prog[size_t(k)] < 0) { err = "shader did not compile"; break; }
             auto& c = calls[size_t(i)];
@@ -879,7 +914,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox) vox_gpu_frame();
-        for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
+        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { calls[size_t(i)].see = ec_see_glsl(); calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;
@@ -893,6 +928,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             model.invalidate();
             return false;
         }
+        glp.sg.pace_frame_end();
         if (!shade_on_logged && !opt.quiet) { shade_on_logged = true; std::printf("SHADER gpu on (%s)\n", glp.sg.version().c_str()); }
         glp.dg.set_override(glp.sg.idx_tex(), glp.sg.lvl_tex());
         shade_active = true;
@@ -1386,6 +1422,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();
             SDL_GL_SwapWindow(win);
+            glp.sg.pace_poll();
             const uint64_t s1 = SDL_GetPerformanceCounter();
             swap_ms = double(s1 - s0) * 1000.0 / freq;
             double dd = double(s1 - prev_counter) / freq;
@@ -1498,7 +1535,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
-        if (steps > 0) model.frame(t_top_ms, present_now);
+        // EMBER_DISPLAY_LADDER=off (tests that compare two windows): a busy machine must not get a simpler glow in one of them.
+        static const bool ladder_off = [] { const char* e = std::getenv("EMBER_DISPLAY_LADDER"); return e && std::string(e) == "off"; }();
+        if (steps > 0 && !ladder_off) model.frame(t_top_ms, present_now);
         present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
@@ -1653,6 +1692,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     synth.filters->dead_count(), synth.sched->filters_cut() ? 1 : 0, synth.sched->filter_trips(), synth.sched->first_trip_seconds());
     }
     if (use_gl) {
+        glp.sg.pace_stop();   // a clean end: the marker goes (before the context does)
         glp.close();   // DisplayGl::destroy, the context, the window: before SDL_Quit (radeonsi crashed at exit without it)
     } else {
         if (tex_border) SDL_DestroyTexture(tex_border);

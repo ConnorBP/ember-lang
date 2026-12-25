@@ -30,12 +30,21 @@ inline int64_t cell_of(int64_t v) { return vx::fl_shr(v, 12); }
 // a cell the body cannot enter: a block that is not liquid; the sides, bottom and top of the world
 bool solid(int64_t x, int64_t y, int64_t z) {
     const vx::State& S = vx::state();
+    if (S.endless) {   // a piece that is not in the window is a wall: nobody walks into land that is not made
+        const int64_t w = vx::world_cell(x, y, z);
+        if (w < 0) return true;
+        return !vx::is_air(int(w)) && !(S.blk[w].flags & vx::kFlagLiquid);
+    }
     if (x < 0 || x >= S.sx || z < 0 || z >= S.sz || y < 0 || y >= S.sy) return true;
     const int v = S.cells[(x * S.sz + z) * S.sy + y];
     return !vx::is_air(v) && !(S.blk[v].flags & vx::kFlagLiquid);
 }
 bool liquid_at(int64_t x, int64_t y, int64_t z) {
     const vx::State& S = vx::state();
+    if (S.endless) {
+        const int64_t w = vx::world_cell(x, y, z);
+        return w >= 0 && !vx::is_air(int(w)) && (S.blk[w].flags & vx::kFlagLiquid) != 0;
+    }
     if (x < 0 || x >= S.sx || z < 0 || z >= S.sz || y < 0 || y >= S.sy) return false;
     const int v = S.cells[(x * S.sz + z) * S.sy + y];
     return !vx::is_air(v) && (S.blk[v].flags & vx::kFlagLiquid) != 0;
@@ -99,8 +108,10 @@ bool set(int64_t i, int64_t x, int64_t y, int64_t z) {
     if (S.cells) {
         const int64_t lox = b.hw + 1, hix = int64_t(S.sx) * 4096 - b.hw - 2;
         const int64_t loz = b.hw + 1, hiz = int64_t(S.sz) * 4096 - b.hw - 2;
-        X = X < lox ? lox : (X > hix ? hix : X);
-        Z = Z < loz ? loz : (Z > hiz ? hiz : Z);
+        if (!S.endless) {   // the window has no wall; the numbers stay inside 2^56 above
+            X = X < lox ? lox : (X > hix ? hix : X);
+            Z = Z < loz ? loz : (Z > hiz ? hiz : Z);
+        }
         const int64_t hiy = int64_t(S.sy) * 4096 - b.hh - 1;
         Y = Y < 0 ? 0 : (Y > hiy ? hiy : Y);
     }

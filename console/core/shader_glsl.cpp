@@ -52,6 +52,98 @@ const char kPrelude[] =
     "}\n";
 
 
+// Noise and hashes made of whole numbers, the same on every chip (plan 10.4). The C++ twin of each is in console_noise.hpp: keep them equal.
+// layers(n, noise(x, y, z)) takes four floats in the C++ twin's native (the JIT passes 3 at most): one function for each n
+std::string noise_layers3_glsl() {
+    std::string r;
+    for (int n = 1; n <= 6; ++n)
+        for (int w = 0; w < 2; ++w)
+            r += "float e_layers3" + std::string(w ? "p" : "n") + std::to_string(n) + "(float x, float y, float z) { return e_layers(" + std::to_string(n) + ", " + (w ? "3" : "1") + ", x, y, z); }\n";
+    return r;
+}
+
+// vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
+const char kVoxTopGlsl[] =
+    "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
+
+// Counting bits (plan 10.6): GLSL ES 3.00 has no bit count, so it is written out. The C++ twin is n_bits / n_low_bit in console_shader.cpp.
+const char kBitsGlsl[] =
+    "int e_bits(int a) { uint v = uint(a); v -= (v >> 1) & 0x55555555u; v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u); return int((((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24); }\n"
+    "int e_low_bit(int a) { uint v = uint(a); return v == 0u ? -1 : (floatBitsToInt(float(v & (~v + 1u))) >> 23) - 127; }\n";
+
+const char kNoiseGlsl[] =
+    "uint e_hh(int x, int y) { uint h = uint(x) * 0x9E3779B1u ^ uint(y) * 0x85EBCA77u; h = (h ^ (h >> 15)) * 0x2C1B3C6Du; return h ^ (h >> 13); }\n"
+    "uint e_hh3(int x, int y, int z) { uint h = uint(x) * 0x9E3779B1u ^ uint(y) * 0x85EBCA77u ^ uint(z) * 0xC2B2AE3Du; h = (h ^ (h >> 15)) * 0x2C1B3C6Du; return h ^ (h >> 13); }\n"
+    "int e_hash2(int a, int b) { return int(e_hh(a, b) >> 16); }\n"
+    "int e_hash3(int a, int b, int c) { return int(e_hh3(a, b, c) >> 16); }\n"
+    "int e_nfl(float x) { return int(clamp(floor(x), -1073741824.0, 1073741824.0)); }\n"
+    "int e_nsm(int w) { return ((w * w >> 12) * (12288 - 2 * w)) >> 12; }\n"
+    "int e_nlp(int a, int b, int w) { return a + (((b - a) * w) >> 12); }\n"
+    "int e_nfx(float v) { return int((v - floor(v)) * 4096.0); }\n"
+    "int e_nc3(int x, int y, int z) { return int(e_hh3(x, y, z) >> 16); }\n"
+    "float e_noise2(float x, float y) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), wx = e_nsm(e_nfx(x)), wy = e_nsm(e_nfx(y));\n"
+    "  return float(e_nlp(e_nlp(int(e_hh(ix, iy) >> 16), int(e_hh(ix + 1, iy) >> 16), wx), e_nlp(int(e_hh(ix, iy + 1) >> 16), int(e_hh(ix + 1, iy + 1) >> 16), wx), wy)) * (1.0 / 65536.0);\n"
+    "}\n"
+    "float e_noise3(float x, float y, float z) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), iz = e_nfl(z), wx = e_nsm(e_nfx(x)), wy = e_nsm(e_nfx(y)), wz = e_nsm(e_nfx(z));\n"
+    "  int a = e_nlp(e_nlp(e_nc3(ix, iy, iz), e_nc3(ix + 1, iy, iz), wx), e_nlp(e_nc3(ix, iy + 1, iz), e_nc3(ix + 1, iy + 1, iz), wx), wy);\n"
+    "  int b = e_nlp(e_nlp(e_nc3(ix, iy, iz + 1), e_nc3(ix + 1, iy, iz + 1), wx), e_nlp(e_nc3(ix, iy + 1, iz + 1), e_nc3(ix + 1, iy + 1, iz + 1), wx), wy);\n"
+    "  return float(e_nlp(a, b, wz)) * (1.0 / 65536.0);\n"
+    "}\n"
+    "int e_g2(uint h, int dx, int dy) { int k = int((h >> 16) & 7u); int u = k < 6 ? dx : dy, v = k < 4 ? dy : 0; return ((k & 1) != 0 ? -u : u) + ((k & 2) != 0 ? -v : v); }\n"
+    "int e_g3(uint h, int dx, int dy, int dz) { int k = int((h >> 16) & 15u); int u = k < 8 ? dx : dy, v = k < 4 ? dy : ((k == 12 || k == 14) ? dx : dz); return ((k & 1) != 0 ? -u : u) + ((k & 2) != 0 ? -v : v); }\n"
+    "float e_pn(int v) { return float(clamp(v * 2 + 8192, 0, 16384)) * (1.0 / 16384.0); }\n"
+    "float e_perlin2(float x, float y) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), fx = e_nfx(x), fy = e_nfx(y), wx = e_nsm(fx), wy = e_nsm(fy);\n"
+    "  int a = e_nlp(e_g2(e_hh(ix, iy), fx, fy), e_g2(e_hh(ix + 1, iy), fx - 4096, fy), wx);\n"
+    "  int b = e_nlp(e_g2(e_hh(ix, iy + 1), fx, fy - 4096), e_g2(e_hh(ix + 1, iy + 1), fx - 4096, fy - 4096), wx);\n"
+    "  return e_pn(e_nlp(a, b, wy));\n"
+    "}\n"
+    "float e_perlin3(float x, float y, float z) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), iz = e_nfl(z), fx = e_nfx(x), fy = e_nfx(y), fz = e_nfx(z), wx = e_nsm(fx), wy = e_nsm(fy), wz = e_nsm(fz);\n"
+    "  int a = e_nlp(e_nlp(e_g3(e_hh3(ix, iy, iz), fx, fy, fz), e_g3(e_hh3(ix + 1, iy, iz), fx - 4096, fy, fz), wx),\n"
+    "                e_nlp(e_g3(e_hh3(ix, iy + 1, iz), fx, fy - 4096, fz), e_g3(e_hh3(ix + 1, iy + 1, iz), fx - 4096, fy - 4096, fz), wx), wy);\n"
+    "  int b = e_nlp(e_nlp(e_g3(e_hh3(ix, iy, iz + 1), fx, fy, fz - 4096), e_g3(e_hh3(ix + 1, iy, iz + 1), fx - 4096, fy, fz - 4096), wx),\n"
+    "                e_nlp(e_g3(e_hh3(ix, iy + 1, iz + 1), fx, fy - 4096, fz - 4096), e_g3(e_hh3(ix + 1, iy + 1, iz + 1), fx - 4096, fy - 4096, fz - 4096), wx), wy);\n"
+    "  return e_pn(e_nlp(a, b, wz));\n"
+    "}\n"
+    "float e_layers(int n, int which, float x, float y, float z) {\n"
+    "  n = clamp(n, 1, 6);\n"
+    "  float sum = 0.0, amp = 1.0, s = 1.0;\n"
+    "  for (int k = 0; k < n; k++) {\n"
+    "    float v = which == 0 ? e_noise2(x * s, y * s) : (which == 1 ? e_noise3(x * s, y * s, z * s) : (which == 2 ? e_perlin2(x * s, y * s) : e_perlin3(x * s, y * s, z * s)));\n"
+    "    sum += v * amp; amp *= 0.5; s *= 2.0;\n"
+    "  }\n"
+    "  float inv[7] = float[7](0.0, 1.0, 0.666666687, 0.571428597, 0.533333361, 0.516129017, 0.507936537);\n"
+    "  return sum * inv[n];\n"
+    "}\n"
+    "float e_layers2n(float n, float x, float y) { return e_layers(int(n), 0, x, y, 0.0); }\n"
+
+    "float e_layers2p(float n, float x, float y) { return e_layers(int(n), 2, x, y, 0.0); }\n"
+
+    "uint e_nmix(uint h) { h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; return h; }\n"
+    "uint e_sh2(uint s, int x, int z) { return e_nmix(s + uint(x) * 0x9E3779B1u + uint(z) * 0x85EBCA77u); }\n"
+    "uint e_sh3(uint s, int x, int y, int z) { return e_nmix(s + uint(x) * 0x9E3779B1u + uint(z) * 0x85EBCA77u + uint(y) * 0xC2B2AE3Du); }\n"
+    "int e_nfade8(int i) { return (i * i * (768 - 2 * i)) >> 16; }\n"
+    "int e_nfrac8(int v, int s) { int m = (1 << s) - 1; return s >= 8 ? (v & m) >> (s - 8) : (v & m) << (8 - s); }\n"
+    "int e_nl8(int a, int b, int f) { return a + (((b - a) * f) >> 8); }\n"
+    "int e_hills(int seed, int s, int x, int z) {\n"
+    "  s = clamp(s, 0, 16);\n"
+    "  int i = x >> s, k = z >> s, fx = e_nfade8(e_nfrac8(x, s)), fz = e_nfade8(e_nfrac8(z, s));\n"
+    "  int a = int(e_sh2(uint(seed), i, k) & 65535u), b = int(e_sh2(uint(seed), i + 1, k) & 65535u);\n"
+    "  int c = int(e_sh2(uint(seed), i, k + 1) & 65535u), d = int(e_sh2(uint(seed), i + 1, k + 1) & 65535u);\n"
+    "  return e_nl8(e_nl8(a, b, fx), e_nl8(c, d, fx), fz);\n"
+    "}\n"
+    "int e_nh3(int seed, int a, int b, int c) { return int(e_sh3(uint(seed), a, b, c) & 65535u); }\n"
+    "int e_hills3(int sd, int x, int y, int z) {   // the seed and the size come in one number: seed * 32 + size (a native takes 4 whole numbers at most)\n"
+    "  int seed = sd >> 5, s = clamp(sd & 31, 0, 16);\n"
+    "  int i = x >> s, j = y >> s, k = z >> s, fx = e_nfade8(e_nfrac8(x, s)), fy = e_nfade8(e_nfrac8(y, s)), fz = e_nfade8(e_nfrac8(z, s));\n"
+    "  int p = e_nl8(e_nl8(e_nh3(seed, i, j, k), e_nh3(seed, i + 1, j, k), fx), e_nl8(e_nh3(seed, i, j, k + 1), e_nh3(seed, i + 1, j, k + 1), fx), fz);\n"
+    "  int q = e_nl8(e_nl8(e_nh3(seed, i, j + 1, k), e_nh3(seed, i + 1, j + 1, k), fx), e_nl8(e_nh3(seed, i, j + 1, k + 1), e_nh3(seed, i + 1, j + 1, k + 1), fx), fz);\n"
+    "  return e_nl8(p, q, fy);\n"
+    "}\n";
+
 // The console's block world. u_vox holds the cells (R8UI, 2048 to a row, index (x * sz + z) * sy + y, an air cell carries its light), u_vlook the
 // textures and blocks (256 x 176), u_vdim = (sx, sy, sz, highest block). The C++ twin of every function is in console_vox_gpu.cpp: keep them equal.
 const char kVoxGlsl[] =
@@ -340,13 +432,34 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
         {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
+        {"__vox_top", {"e_vtop", 30, 2}},
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
-        {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
+        {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_start", {"e_vox_start", 200, 2}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
         {"__vox_hi", {"e_vox_hi", kCostStep, 1}}, {"__vox_clear", {"e_vox_clearr", 12000, 1}}, {"__vox_cfrom", {"e_vox_cfrom", kCostStep, 3}}, {"__vox_cdir", {"e_vox_cdir", kCostStep, 3}}, {"__vox_l3", {"e_vox_l3", 2500, 3}}, {"__vox_l", {"e_vox_l", kCostStep, 1}},
         {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
+        // whole-number noise and hashes (plan 10.4; console_noise.hpp is the CPU twin). Measured on the G31: noise 11 ns, 3D and perlin 19, a layer more each time
+        {"__hash2", {"e_hash2", 20, 2}},       {"__hash3", {"e_hash3", 25, 3}},
+        {"__noise2", {"e_noise2", 110, 2}},    {"__noise3", {"e_noise3", 190, 3}},   {"__perlin2", {"e_perlin2", 190, 2}}, {"__perlin3", {"e_perlin3", 330, 3}},
+        {"__layers2n", {"e_layers2n", 110, 3}}, {"__layers2p", {"e_layers2p", 190, 3}},
+        {"__bits", {"e_bits", 19, 1}},         {"__low_bit", {"e_low_bit", 10, 1}},
+        {"__hills", {"e_hills", 120, 4}},      {"__hills3", {"e_hills3", 200, 4}},
     };
+    return m;
+}
+const std::map<std::string, NativeMap>& native_map_all() {
+    static const std::map<std::string, NativeMap> m = [] {
+        std::map<std::string, NativeMap> r = native_map();
+        static std::vector<std::string> names;   // the strings the entries point to
+        names.reserve(16);
+        for (int n = 1; n <= 6; ++n)
+            for (int w = 0; w < 2; ++w) {
+                names.push_back("e_layers3" + std::string(w ? "p" : "n") + std::to_string(n));
+                r["__layers3" + std::string(w ? "p" : "n") + std::to_string(n)] = {names.back().c_str(), (w ? 330 : 190) * n, 3};
+            }
+        return r;
+    }();
     return m;
 }
 
@@ -361,6 +474,9 @@ struct FnState {
     const FuncDecl* fn = nullptr;
     std::string glsl;      // the function's own text
     int64_t cost = 0;
+    int64_t size = 0;                       // tenths of a step: the text written out in full (plan 10.1)
+    int64_t counted = 0;                    // steps the counted loops of this function may take (turns times the cost of a turn), the helpers' included
+    std::map<int, int64_t> uses;            // every helper this one reaches, how many places it is written in
     bool done = false;
 };
 
@@ -379,7 +495,8 @@ public:
         if (!out_.errs.empty()) return false;
         // work limit (plan 6.2): the worst case of one pixel
         const int64_t ns = fns_[root.slot].cost / 10;
-        out_.cost = ns;
+        out_.cost = sat_add(ns, std::min<int64_t>(kShaderTurnBudget, fns_[root.slot].counted));   // the counted loops are bounded by the budget, not free
+        out_.size = fns_[root.slot].size / 10;
         if (ns > kShaderPixelCostLimit) {
             too_much(ns);
             return false;
@@ -389,6 +506,11 @@ public:
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
         if (out_.uses_vox) g += kVoxGlsl;
+        if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
+        if (uses_vox_top_) g += kVoxTopGlsl;
+        if (uses_bits_) g += kBitsGlsl;
+        if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
+        if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
         for (const ShaderArray& a : out_.arrays) {
             g += "uniform usampler2D " + a.glsl_name + ";\n";
             g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
@@ -405,7 +527,11 @@ public:
         g += "  bool over = fb < 16;                         // the cart drew over the shader here: HUD, text, a sprite\n";
         g += "  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;\n";
         g += "  if (!over || hu >= 16) {                     // under an opaque HUD pixel the shader is not worked out at all\n";
-        g += "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        if (out_.pw == 1 && out_.ph == 1)
+            g += "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        else   // `@shader(w, h)`: every w x h block of the screen takes the value worked out at its corner (the CPU version does the same)
+            g += "    float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
+                 std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
         g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
         g += "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // leave the pixel: red 16 (colours are 0..15), no distance; never in a fused call\n";
         // blue and alpha: the pixel's distance for deep() (1/128 block, 16 bits; 65535 for none), so that sprites can hide behind it
@@ -421,6 +547,11 @@ public:
         g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
         g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
+        if (int64_t(g.size()) > kShaderTextLimit) {
+            refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) +
+                                 ". Use fewer helpers, or fewer places that call them");
+            return false;
+        }
         out_.glsl = std::move(g);
         return true;
     }
@@ -439,7 +570,15 @@ private:
     std::vector<std::set<std::string>> scopes_;
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
+    std::vector<Loc> call_locs_;   // the lines of the calls that led to the function being written (for messages)
     int64_t cost_ = 0;                            // tenths of ns of the function being written
+    int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
+    int64_t counted_ = 0;                         // steps of the counted loops of the function being written (plan 10.1)
+    std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool uses_vox_top_ = false;                   // vox_top
+    bool uses_bits_ = false;                      // bits or low_bit
+    bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
+    bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
     std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
 
     static std::string sanitize(const std::string& s) {
@@ -450,7 +589,10 @@ private:
     }
 
     [[noreturn]] void fail(const Loc& l, const std::string& m) {
-        out_.errs.push_back({l.line, l.col, m});
+        // a grid's own read and write functions are text the console wrote (shader_prep): what is wrong in one of them is wrong in the author's line that
+        // uses the grid, so that line is named (the place in the written text means nothing to the author)
+        const Loc at = (cur_ && cur_->name.rfind("ember_grid_", 0) == 0 && !call_locs_.empty()) ? call_locs_.back() : l;
+        out_.errs.push_back({at.line, at.col, m});
         throw Stop{};
     }
     // the running cost is a lower bound of the worst case, so a shader is refused as soon as it passes the limit
@@ -460,9 +602,32 @@ private:
         if (a <= 0 || b <= 0) return 0;
         return a > kCostCap / b ? kCostCap : a * b;
     }
-    void add_cost(int64_t v) {
+    // sz: what the step adds to the written-out size (a native's text is one call, however much work it does: the prelude holds it once)
+    void add_cost(int64_t v, int64_t sz = -1) {
         cost_ = sat_add(cost_, v);
+        size_ = sat_add(size_, sz < 0 ? std::min<int64_t>(v, kCostArray) : sz);
         check_cost();
+        check_size();
+    }
+    void check_size() {
+        if (size_ / 10 > kShaderSizeLimit) {
+            too_big();
+            throw Stop{};
+        }
+    }
+    void too_big() {
+        std::string m = "written out in full this shader has more than " + commas(kShaderSizeLimit) + " steps, which is the limit (both sides of every `if` count, and a helper counts once for each place that calls it)";
+        const FuncDecl* top = nullptr;
+        int64_t most = 1;
+        for (const auto& u : uses_)
+            if (u.second > most) { most = u.second; top = find_slot(u.first); }
+        if (top) m += ". `" + top->name + "` is used in " + commas(most) + " places: call it in fewer places, or call it once and keep the result";
+        refuse(cur_ ? cur_->loc : root_->loc, m);
+    }
+    static std::string commas(int64_t v) {   // 91000 -> "91,000"
+        std::string d = std::to_string(v), r;
+        for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
+        return r;
     }
     void check_cost() {
         if (cost_ / 10 > kShaderPixelCostLimit) {
@@ -477,7 +642,9 @@ private:
             return r;
         };
         // the model counts one step as one nanosecond of a pixel (plan 6.2)
-        std::string m = "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
+        out_.needs_turns = saw_exit_loop_;
+        std::string m = out_.turns_pass ? "outside its loops that can end with `break` or `return` this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + "."
+                                        : "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
         if (loop_lines_.size() >= 2) {
             m += " The loops in lines ";
             for (size_t i = 0; i < loop_lines_.size(); ++i)
@@ -551,12 +718,13 @@ private:
     // that text. The GPU gets the same functions written straight in GLSL (the cart's Hit built from the walk's local hit, no global in between: that was 2 to
     // 3 ms on the handheld). Returns false when the function is not the library's, or the cart's Hit has fields the walk does not fill by name and type.
     bool special_vox(const FuncDecl& fn, const Type& rt, std::string& body) {
+        const bool see = g_shader_see_gpu && fn.name == "vox_see" && fn.params.size() == 3 && !rt.struct_name.empty() && !fn.body.stmts.empty();
         if (fn.params.size() != 3 || fn.body.stmts.empty()) return false;
         auto* first = dynamic_cast<ExprStmt*>(fn.body.stmts[0].get());
         auto* call = first ? dynamic_cast<CallExpr*>(first->expr.get()) : nullptr;
-        if (!call) return false;
-        if (fn.name == "vox_clear" && call->name == "__vox_cfrom") return true;
-        if (fn.name != "vox_walk" || call->name != "__vox_dir" || rt.struct_name.empty()) return false;
+        if (!call && !see) return false;
+        if (call && fn.name == "vox_clear" && call->name == "__vox_cfrom") return true;
+        if (!see && (fn.name != "vox_walk" || call->name != "__vox_dir" || rt.struct_name.empty())) return false;
         const StructDecl* sd = nullptr;
         for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
         if (!sd) return false;
@@ -595,6 +763,18 @@ private:
             miss += std::string(miss.empty() ? "" : ", ") + m;
         }
         const std::string st = glsl_struct(rt.struct_name, fn.loc);
+        if (see) {   // the first pass has done the walk: read where this pixel's ray ended
+            out_.uses_see = true;
+            body =                "  float e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
+               "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
+               "  e_vdir = e_dir; ivec2 e_p = ivec2(floor(vec2(e_x, e_y) - u_view.xy)); uvec2 w = uvec2(0xffffffffu, 0u); if (e_p.x >= 0 && e_p.y >= 0 && e_p.x < 160 && e_p.y < 144) w = texelFetch(u_hit, e_p, 0).rg;\n"
+               "  float t = uintBitsToFloat(w.y); if (w.x == 0xffffffffu || !(t <= e_reach)) return " + st + "(" + miss + ");\n"
+               "  VHit h; h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int(w.x >> 27); h.t = t; h.id = e_vox_cell((h.c.x * u_vdz + h.c.z) * u_vdy + h.c.y);\n"
+               "  vec3 q = e_from + e_dir * t - vec3(h.c); h.u = clamp(h.side == 1 ? q.z : q.x, 0.0, 0.999); h.v = clamp((h.side == 1 || h.side == 2 || h.side == 4) ? 0.999 - q.y : q.z, 0.0, 0.999);\n"
+               "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else if (h.side == 2) n.z = e_dir.z >= 0.0 ? -1.0 : 1.0; else n.y = 1.0;\n"
+               "  return " + st + "(" + hit + ");\n";
+            return true;
+        }
         body = "  e_vdir = e_dir;                                     // the paint and the depth of this hit read the direction of the last walk\n"
                "  vec3 e_g = abs(e_from) + abs(e_dir); float e_rc = min(e_reach, 1.0e5); ivec2 e_p = ivec2(floor(e_from.xz));\n"
                "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || e_from.y < 0.0) return " + st + "(" + miss + ");\n"
@@ -620,11 +800,15 @@ private:
         if (fn.is_lambda || fn.is_coroutine) fail(fn.loc, "lambdas and coroutines are not available in a shader");
         stack_.push_back(fn.slot);
         const FuncDecl* saved_cur = cur_;
-        const int64_t saved_cost = cost_;
+        const int64_t saved_cost = cost_, saved_size = size_, saved_counted = counted_;
+        counted_ = 0;
+        auto saved_uses = std::move(uses_);
+        uses_.clear();
         auto saved_scopes = std::move(scopes_);
         scopes_.clear();
         cur_ = &fn;
         cost_ = 0;
+        size_ = 0;
         scopes_.emplace_back();
         std::string s;
         const Type rt = fn.ret ? *fn.ret : type_void();
@@ -647,12 +831,17 @@ private:
             st.fn = &fn;
             st.glsl = std::move(s);
             st.cost = cost_;
+            st.size = size_;
+            st.counted = counted_;
             st.done = true;
             fns_[fn.slot] = std::move(st);
             order_.push_back(fn.slot);
             stack_.pop_back();
             cur_ = saved_cur;
             cost_ = saved_cost;
+            size_ = saved_size;
+            counted_ = saved_counted;
+            uses_ = std::move(saved_uses);
             scopes_ = std::move(saved_scopes);
             return nm;
         }
@@ -672,12 +861,18 @@ private:
         st.fn = &fn;
         st.glsl = std::move(s);
         st.cost = cost_;
+        st.size = size_;
+        st.counted = counted_;
+        st.uses = uses_;
         st.done = true;
         fns_[fn.slot] = std::move(st);
         order_.push_back(fn.slot);
         stack_.pop_back();
         cur_ = saved_cur;
         cost_ = saved_cost;
+        size_ = saved_size;
+        counted_ = saved_counted;
+        uses_ = std::move(saved_uses);
         scopes_ = std::move(saved_scopes);
         return nm;
     }
@@ -730,6 +925,10 @@ private:
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
         }
         if (auto* x = dynamic_cast<IfStmt*>(&st)) {
+            if (const int id = turn_id(*x); id >= 0) {   // the hidden turn counter of a loop with an exit: the budget falls, at 0 every loop ends
+                size_ = sat_add(size_, kCostStep);
+                return line + ind(d) + "if ((e_left -= @T" + std::to_string(id) + "@) < 0) { break; }\n";
+            }
             std::string s = line + ind(d) + "if (" + expr(*x->cond) + ") {\n";
             add_cost(kCostStep);
             const int64_t c0 = cost_;
@@ -765,6 +964,17 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
+
+    // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
+    static int turn_id(const IfStmt& x) {
+        auto* be = dynamic_cast<const BinExpr*>(x.cond.get());
+        auto* ce = be ? dynamic_cast<const CallExpr*>(be->lhs.get()) : nullptr;
+        if (!ce || ce->name != "__turn" || ce->args.size() != 1) return -1;
+        const Expr* a = ce->args[0].get();
+        while (auto* c = dynamic_cast<const CastExpr*>(a)) a = c->operand.get();
+        auto* il = dynamic_cast<const IntLit*>(a);
+        return il ? int(il->v) : -1;
+    }
 
     // `for (let mut i: i64 = A; i < B; i += C)` with constants.
     std::string for_stmt(ForStmt& f, int d, bool is_root) {
@@ -826,12 +1036,29 @@ private:
         const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
         std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +
                         std::to_string(b) + (gt == "uint" ? "u" : "") + "; " + v + " += " + std::to_string(c) + (gt == "uint" ? "u" : "") + ") {\n";
-        if (trips > 1) loop_lines_.push_back(l.line);
+        const bool exit_loop = shaderkit::loop_has_exit(f);
+        int tid = -1;   // the loop counts its turns against the pixel's budget (plan 10.1)
+        if (!f.body.stmts.empty())
+            if (auto* first = dynamic_cast<IfStmt*>(f.body.stmts[0].get())) tid = turn_id(*first);
+        if (exit_loop && tid < 0 && !out_.turns_pass) saw_exit_loop_ = true;
+        if (trips > 1 && tid < 0) loop_lines_.push_back(l.line);
         const int64_t c0 = cost_;
         s += block(f.body, d + 1, is_root);
         const int64_t body = cost_ - c0 + kCostStep;
-        cost_ = sat_add(c0, sat_mul(body, trips));
-        check_cost();
+        if (tid >= 0) {
+            const int64_t per_turn = std::max<int64_t>(1, (body + 9) / 10);   // steps
+            const std::string token = "@T" + std::to_string(tid) + "@";
+            for (size_t at; (at = s.find(token)) != std::string::npos;) s.replace(at, token.size(), std::to_string(per_turn));
+            out_.turn_cost[tid] = int(per_turn);
+            const int64_t worst = sat_mul(per_turn, trips);
+            if (worst > kShaderTurnBudget)
+                out_.warns.push_back({l.line, l.col, "the loop in line " + std::to_string(l.line) + " may need " + commas(worst) + " steps; it ends after " + commas(kShaderTurnBudget)});
+            counted_ = sat_add(counted_, worst);
+            cost_ = c0;   // the loop pays out of the budget, not out of the pixel's own steps
+        } else {
+            cost_ = sat_add(c0, sat_mul(body, trips));
+            check_cost();
+        }
         s += ind(d) + "}\n";
         scopes_.pop_back();
         return s;
@@ -1212,7 +1439,10 @@ private:
             if (!f) fail(c.loc, "`" + c.name + "` is not a function a shader can call");
             // a helper is shader code too: its own checks apply
             if (f->name == "deep") { out_.uses_deep = true; out_.uses_lit = true; }
+            call_locs_.push_back(c.loc);
             const std::string nm = emit_fn(*f);
+            call_locs_.pop_back();
+            if (f->name == "vox_see" && c.args.size() == 3) if (auto* rid = dynamic_cast<Ident*>(c.args[2].get())) if (!is_local(rid->name)) out_.see_reach = rid->name;
             std::string s = nm + "(";
             int64_t args_cost = 0;
             for (size_t i = 0; i < c.args.size(); ++i) {
@@ -1220,7 +1450,14 @@ private:
                 s += expr(*c.args[i]);
             }
             s += ")";
-            add_cost(fns_[f->slot].cost + kCostStep + args_cost);
+            {   // the helper is written out once more here: its uses and its size join this function's
+                const FnState& hs = fns_[f->slot];
+                auto bump = [&](int slot, int64_t n) { int64_t& u = uses_[slot]; u = std::min<int64_t>(u + n, int64_t(1) << 40); };
+                bump(f->slot, 1);
+                for (const auto& u : hs.uses) bump(u.first, u.second);
+                counted_ = sat_add(counted_, hs.counted);
+                add_cost(hs.cost + kCostStep + args_cost, sat_add(hs.size, kCostStep));
+            }
             return s;
         }
         const std::string& bn = c.native_binding_name.empty() ? c.name : c.native_binding_name;
@@ -1231,17 +1468,30 @@ private:
             add_cost(kCostRead);
             return "e_pget(" + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
         }
+        if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
-        auto it = native_map().find(bn);
-        if (it == native_map().end()) {
+        if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
+        if (bn == "__vox_top") uses_vox_top_ = true;
+        if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;
+        auto it = native_map_all().find(bn);
+        if (it == native_map_all().end()) {
             if (is_draw_native(shown))
                 fail(c.loc, "`" + shown + "` draws, and a shader cannot draw. Return the colour of this pixel instead");
+            if (shown == "rnd")
+                fail(c.loc, "`rnd` is the game's dice: a shader must give the same picture whenever it is drawn. Use `hash(x as i64, y as i64) % 10`, which is the same on every chip");
             fail(c.loc, "`" + shown + "` is not available in a shader");
         }
         const NativeMap& nm = it->second;
-        add_cost(nm.cost);
+        int64_t ncost = nm.cost;
+        if (bn == "__layers2n" || bn == "__layers2p") {   // `layers(n, ...)`: n octaves of the inner call, n is a number written in the source
+            const Expr* a0 = c.args.empty() ? nullptr : c.args[0].get();
+            while (auto* ce = dynamic_cast<const CastExpr*>(a0)) a0 = ce->operand.get();
+            auto* fl = dynamic_cast<const FloatLit*>(a0);
+            ncost = nm.cost * (fl ? std::min<int64_t>(std::max<int64_t>(int64_t(fl->v), 1), 6) : 6);
+        }
+        add_cost(ncost);
         std::string s = nm.glsl;
         const bool is_round = bn == "round";
         s += "(";
@@ -1255,6 +1505,45 @@ private:
 };
 
 }  // namespace
+
+std::string see_glsl() {
+    std::string g; g += kPrelude;
+    auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
+    cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
+    // The walk of the block world, started later: from the text every other shader gets (kVoxGlsl stays as it is, byte for byte), with the aim
+    // table (u_aim: how far all rays of an 8 x 8 square are surely free) as the start. If the text ever changes so that a piece is not found,
+    // the pass is empty and the host falls back to the one program.
+    std::string v; v += kVoxGlsl;
+    auto sub = [&](const std::string& a, const std::string& b) { const size_t i = v.find(a); if (i == std::string::npos) { v.clear(); return false; } v.replace(i, a.size(), b); return true; };
+    const bool ok =
+        sub("void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {",
+            "uniform highp sampler2D u_aim;                    // how far every ray of an 8 x 8 square is free (vox::aim), -1 for sky\n"
+            "float e_vt0 = 0.0;\n"
+            "float e_vox_start(float x, float y) {\n"
+            "  ivec2 i = ivec2(floor(vec2(x, y))) >> 3; e_vt0 = 0.0;\n"
+            "  if (i.x < 0 || i.y < 0 || i.x >= 20 || i.y >= 18) return 0.0;\n"
+            "  vec2 a = vec2(x - 79.5, 71.5 - y) * (2.0 / u_vcam[12]); float s = texelFetch(u_aim, i, 0).r;\n"
+            "  if (s <= 0.0) return s;\n"
+            "  e_vt0 = s * 0.999 * sqrt(1.0 + a.x * a.x + a.y * a.y); return e_vt0;\n"
+            "}\n"
+            "void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {") &&
+        sub("  ivec2 g = c.xz >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;\n",
+            "  float t = e_vt0; bool e_far0 = t > 0.0; e_vt0 = 0.0;\n"
+            "  ivec2 g = ivec2(floor(f.xz + d.xz * t)) >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;\n"
+            "  if (g.x < 0 || g.y < 0 || g.x >= gn.x || g.y >= gn.y) return;\n") &&
+        sub("  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dg = 4.0 * abs(inv.xz);\n  float t = 0.0;\n",
+            "  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dg = 4.0 * abs(inv.xz);\n") &&
+        sub("          if (s < 0) y = c.y;", "          if (s < 0 && !e_far0) y = c.y;");
+    if (!ok) return std::string();
+    g += v;
+    g += "uniform float u_reach;\nvoid main() {\n  o_hit = uvec2(0xffffffffu, 0u); float e_x = floor(gl_FragCoord.x) + u_view.x, e_y = floor(gl_FragCoord.y) + u_view.y;\n"
+               "  float e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
+               "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
+         "  vec3 e_g = abs(e_from) + abs(e_dir); ivec2 p = ivec2(floor(e_from.xz)); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || e_from.y < 0.0) return;\n"
+         "  if (e_vox_start(e_x, e_y) < 0.0) return;\n  VHit h; e_vox_go(e_from, e_dir, u_reach, h); if (h.id == 0) return;\n"
+         "  o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27, floatBitsToUint(h.t));\n}\n";
+    return g;
+}
 
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out) {
     Writer w(prog, gb, layouts, out);
