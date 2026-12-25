@@ -634,7 +634,8 @@ A cart that calls `vox_endless` has to do nothing to keep the player's work: eve
 - A region is loaded before the window needs a piece in it; until then the land there is not made and `vox_ready()` is small, so a piece is never shown without the player's changes. A hole the player dug counts as much as a block built, also in the far map.
 - `vox_saved()` says when it is all safe (0) or what is wrong: bit 2 when the store (card or browser) is full or refuses a write (what was saved before is not touched, the changes stay in memory and are tried again), bit 4 for a region that is damaged (both copies; it is never overwritten), bit 8 when too many changes are held in memory to keep them all.
 - A player with several worlds: the world is stored under its seed, or under the number given to `vox_world(id)` before `vox_endless(seed)`. To start over, `vox_world_erase(id)`; to list the worlds, keep their numbers in the cart's own save (the console does not list them).
-- Costs: a lone block is about 3 bytes, a wall or tower far less: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing.
+- In a browser one window writes a world: a second window with it plays on and is told (bit 2, a line in the log); so is a browser that keeps nothing for the page.
+- Costs: a lone block is about 3 bytes: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing.
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 
