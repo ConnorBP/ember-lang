@@ -75,6 +75,22 @@
       const M2 = gpuPic(repl(src, 'vox_cam(16 * 256', 'vox_cam(17 * 256'), 3);
       ok(diff(A, M2, true).n > 23040 / 20, 'control: a camera moved by one block is seen by the comparison');
     }
+    // 1b. vox_skin: the block's picture at every distance, the browser's GPU against the module's CPU shader (loose and built blocks, random rays)
+    {
+      const src = await get('skin_view.ember');
+      for (const mode of [1, 2]) {
+        const m = repl(src, 'const MODE: i64 = 0;', 'const MODE: i64 = ' + mode + ';');
+        const G = gpuPic(m, 46), C = cpuPic(m, 46);
+        const d = diff(G, C, false);
+        let hits = 0; for (let i = 0; i < 23040; i++) if (C[i] !== 0) hits++;
+        say('VOX_SKIN_WEB mode ' + mode + ': ' + d.n + ' px differ of ' + hits + ' lit');
+        ok(hits > 8000, 'skin: the rays hit blocks (' + hits + ')');
+        ok(d.n * 1000 <= 23040 * 3, 'skin: the GPU vox_skin is the CPU one (mode ' + mode + ', <= 0.3%, ' + d.n + ' differ)');
+      }
+      const m1 = repl(src, 'const MODE: i64 = 0;', 'const MODE: i64 = 1;');
+      const other = gpuPic(repl(m1, 'const CALM: f32 = 1.2;', 'const CALM: f32 = 0.4;'), 46), base = cpuPic(m1, 46);
+      ok(diff(other, base, false).n > 800, 'skin control: another calm is seen by the comparison');
+    }
     // 2. sprites in front of and behind a hill
     {
       const src = await get('sprites.ember');
