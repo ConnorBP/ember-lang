@@ -58,7 +58,7 @@ let h: Hit = walk(world, eye.pos, d, 34.0);
 
 ![the voxel cart](img/voxel_cart.png)
 
-A smaller version, in one page, is `console/examples/shaders/voxel.ember`. The others there are `plasma`, `water`, `warp` and `cave`.
+A smaller version, in one page, is `console/examples/shaders/voxel.ember`. The others there are `plasma`, `water`, `warp`, `cave` and `lagoon` (clear water, built up in section 6).
 
 ## 4b. The console's own block world in a shader
 
@@ -179,3 +179,88 @@ A cart with an `@far` function (see Endless worlds on the Ember Pocket page) kee
 - A cart with a very heavy shader (the block world) needs the GPU. Without one (a browser with no WebGL2, a lost context, a chip that cannot build the shader) the CPU gives up after the first few pixels that run over their budget, draws those pixels in colour 0 and writes `THIS CART NEEDS A GRAPHICS CHIP` at the top left of the screen.
 
 The pictures of this page are in `docs/guide/40-console/img/` (the Docs panel shows their names).
+
+## 6. Clear, painted water in six steps (LAGOON)
+
+`console/examples/shaders/lagoon.ember` draws a shore, a bay and open sea, with no picture stored: the sand, the rocks and the waves are formulas, and the water is **clear**: you see the ground through it. It is built in six steps. Each step is a whole program that runs by itself in `console/examples/shaders/lagoon/` (`lagoon_1.ember` to `lagoon_6.ember`), seen from above so every picture can be checked; the last section stands the camera at the water. The palette is the same in all of them: colours 0 to 6 are the water from deep to shallow, 7 and 8 foam, 9 to 11 wet and dry sand, 12 and 13 grass.
+
+**Step 1: depth decides the colour.** The ground is one function: above 0 it is land, below 0 it lies under water. The deeper, the darker, in flat steps of the palette.
+
+```shader
+fn ground(x: f32, z: f32) -> f32 {
+    let beach: f32 = -(x + 1.6 + sin(z * 0.8) * 0.8) * 0.55;          // the shore swings in and out
+    let isle: f32 = noise(x * 0.3 + 5.0, z * 0.3) * 8.0 - 5.6;        // islands further out
+    return max(max(beach, isle), -3.2);
+}
+// in the shader: the colour from the depth
+let depth: f32 = -g;
+return clamp(floor(6.5 - min(depth, 2.1) * 2.5), 0.0, 6.0) as i64;   // 6 light and shallow ... 0 dark and deep
+```
+
+![step 1: depth](img/lagoon_1.png)
+
+Check: sand and grass on the left, light water at the shore, a dark pool in the middle, an island with a beach. Every band has a hard edge.
+
+**Step 2: two waves that bend each other.** A slow noise bends the coordinates of a faster one, so the crests never run straight. A crest is a little shallower and lighter.
+
+```shader
+fn swell(x: f32, z: f32) -> f32 {
+    let bend: f32 = noise(x * 0.5 + t * 0.25, z * 0.5) * 1.6;
+    return noise(x * 0.9 + bend + t * 0.7, z * 1.3 + t * 0.35) * 0.6 + noise(x * 2.1 + t * 0.9, z * 2.6 - bend + t * 0.5) * 0.4;
+}
+```
+
+![step 2: waves](img/lagoon_2.png)
+
+Check: the bands now wobble and drift (`t` grows in `tick`); the edge of the dark pool breathes.
+
+**Step 3: foam in flat steps along the shore.** Foam comes from the exact depth at this very pixel, `-ground(x, z)`, and a noise cuts it into two flat steps (colours 7 and 8) with no blending. Do not decide a shoreline from the last step of a search or a march: it jumps as soon as the camera moves.
+
+```shader
+let edge: f32 = 1.0 - clamp(first * 1.7, 0.0, 1.0);          // 1 at the shore, 0 six tenths out
+let foam: f32 = edge * 1.15 - noise(wx * 3.0 + t * 0.5, wz * 3.4 - t * 0.3) * 0.75 + 0.1 * sin(t * 1.4 + wx * 0.7);
+if (foam > 0.42) { return 8; }
+if (foam > 0.24) { return 7; }
+```
+
+![step 3: foam](img/lagoon_3.png)
+
+Check: a ragged white band with a paler band outside it follows every shore, and the sand just above the water is a darker wet strip that comes and goes.
+
+**Step 4: light on the shallow ground.** Where two noises cross, their difference makes thin bright lines, the sun's net on the sand under the water. `smoothstep(1.6, 0.4, depth)` fades it from full in the shallows to nothing in deep water.
+
+```shader
+fn dance(x: f32, z: f32) -> f32 {
+    let a: f32 = abs(noise(x * 1.9 + t * 0.6, z * 1.9 + t * 0.2) - 0.5);
+    let b: f32 = abs(noise(x * 2.3 - t * 0.4, z * 2.1 + t * 0.5 + 7.0) - 0.5);
+    return clamp(1.0 - (a + b) * 5.0, 0.0, 1.0);
+}
+let glow: f32 = dance(wx, wz) * smoothstep(1.6, 0.4, depth);
+```
+
+![step 4: light](img/lagoon_4.png)
+
+Check: light threads crawl over the shallow water, none over the dark pools.
+
+**Step 5: the ground seen bent through the waves.** Read the ground not under the pixel but where the look really lands: the wave's slope (two more `swell` reads, a little to the east and to the north) pushes the spot sideways, more the deeper the water. The light lines and the depth then wobble with the waves, as through real water.
+
+```shader
+let sx: f32 = swell(wx + 0.12, wz) - w;                       // the wave's slope
+let sz: f32 = swell(wx, wz + 0.12) - w;
+let bent: f32 = clamp(first, 0.0, 1.6) * 0.9;
+let depth: f32 = max(-ground(wx + sx * bent * 3.0, wz + sz * bent * 3.0), 0.0) + (w - 0.5) * 0.25;
+```
+
+![step 5: bent ground](img/lagoon_5.png)
+
+Check: the edges of the deep pools and the light threads now ripple instead of drifting rigidly.
+
+**Step 6: glints on the crests.** The sun only shows on a crest that tilts toward it (`sx * 5.0 + sz * 3.0 > 0.5`, and high enough). A solid glint close up would be a blob, so a crosshatch of dots cuts it up (`a % 3 == 0 || b % 3 == 0`, with `a` and `b` the two diagonals of the pixel).
+
+![step 6: glints](img/lagoon_6.png)
+
+Check: a few white dots flash on the dark water and disappear again; none in the shallows near the shore.
+
+**The camera.** `lagoon.ember` has the same three ideas as the steps, `ground`, `swell` and `dance` (with other scales, because the steps look straight down on a map), and adds a camera: each pixel's ray is intersected with the water level, a short search with a way out (section 5b) finds land that stands above the water (`for` with a `break`, at most 17 turns), the beach is wet, dry or grass by the exact height, the sky is a few flat clouds from `layers(2, noise(...))`, and far away the water mirrors the sky. Glints widen their crosshatch the nearer they are. It runs at 60 pictures a second on the handheld's chip. Without a chip the same function runs on the processor and draws the same picture, but a desktop PC needs about 35 ms for one picture of it (the test machine: 36 ms; the chip: 3.4 ms): a game that must be fast on every machine keeps its water small, as the river of LANTERN CROSS (a strip of 160 x 48) and the moat of ROMI'S CASTLE (112 x 24) do.
+
+![LAGOON](img/lagoon.png)

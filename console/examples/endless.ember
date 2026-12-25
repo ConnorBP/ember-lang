@@ -1,6 +1,6 @@
 // ENDLESS - walk over land that never ends. The world is a window of 256 x 256 columns that follows you; the console asks the @land
 // function for every 16 x 16 piece you come near, and keeps what you changed while you are away.
-//   D-pad up / down   walk       left / right   turn       A   run
+//   D-pad up / down   walk       left / right   turn       A   run       B   build a tower       SELECT   dig a pit (both are remembered)
 // The land: grass, earth, sand at the shore, rock and snow on the heights, a few trees, tufts and flowers, a sea with a foam line. It is made
 // from the built-in noise (hills) and hash, a few instructions a column, so a piece is made in a fraction of a tick, and none of it cares where you are:
 // the start is 100 million blocks from the origin (a place is at(x, y, z), 28 bits each way).
@@ -407,6 +407,12 @@ fn tick() {
     if (btn(0)) { nx = px + (isin(yaw) * step) / 256; nz = pz + (isin(yaw + 1024) * step) / 256; }
     if (btn(1)) { nx = px - (isin(yaw) * step) / 256; nz = pz - (isin(yaw + 1024) * step) / 256; }
     if (vox_get(nx >> 8, height(nx >> 8, nz >> 8), nz >> 8) != TRUNK && height(nx >> 8, nz >> 8) >= SEA - 1) { px = nx; pz = nz; }   // a trunk stops you, and so does water deeper than your knees
+    // B builds a tower ten blocks ahead, SELECT digs a pit there: the land remembers both, also after the console was switched off
+    let bx: i64 = (px + isin(yaw) * 10) >> 8;
+    let bz: i64 = (pz + isin(yaw + 1024) * 10) >> 8;
+    let by: i64 = height(bx, bz);
+    if (btnp(5)) { vox_box(at(bx - 1, by, bz - 1), at(bx + 1, min(by + 15, 62), bz + 1), TOWER, -1); }
+    if (btnp(7)) { vox_box(at(bx - 3, max(by - 5, 1), bz - 3), at(bx + 3, by + 1, bz + 3), 0, -1); }
     let ground: i64 = max(height(px >> 8, pz >> 8), SEA);
     vox_cam(px, (ground + 6) * 256, pz);
     vox_look(yaw, 0 - 25, 28, 0);
@@ -419,6 +425,5 @@ fn tick() {
     }
     color(7);
     cursor(2, 2);
-    text("ready ");
-    num(vox_ready());
+    text(vox_saved() == 0 ? "SAVED" : (vox_saved() == 1 ? "SAVING" : "NOT SAVED"));
 }
