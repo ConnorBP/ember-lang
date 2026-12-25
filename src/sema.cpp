@@ -7406,7 +7406,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                     sema_err("a key of a map can have 255 bytes, this literal has " + std::to_string(sl->s.size()), ls->init->loc.line, ls->init->loc.col);
             }
             if (!types_compatible(decl_ty, init_ty) && tc_tmp && (ls->name[5] == 'k' || ls->name[5] == 'x') && decl_ty && decl_ty->is_slice && init_ty)
-                sema_err("the key of this map is a text (u8[]), got " + init_ty->to_string(), ls->loc.line, ls->loc.col);
+                sema_err("the key of this map is a text (u8[]), got " + init_ty->to_string() +
+                    (init_ty->to_string() == "string" ? ": a string handle is not a key; the keys are texts, write the key as a literal or take it from a u8[]" : ""),
+                    ls->loc.line, ls->loc.col);
             else if (!types_compatible(decl_ty, init_ty))
                 sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" :
                           (tc_tmp && ls->name[5] == 'x') ? "the index, count or key here has the wrong type (" : "let type mismatch (") + decl_ty->to_string() +
