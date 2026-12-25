@@ -3080,6 +3080,7 @@ fn hub_draw_world() {
     hub_draw_rects(DL_RECT, cur[5], dx, dy, df, dh);
     hub_zone_pal();
     hub_draw_seg(DL_MAIN, cur[3], di, dx, dy, df);
+    if (g_hub_room == 0) { hub_moat_tide(); }
     palreset();
     light(100);
     if (g_hub_life != 0) { hub_life_draw(); }
@@ -3087,6 +3088,7 @@ fn hub_draw_world() {
     if (g_hub_room >= 11) { hub_wing_draw(); }
     hub_draw_bolts();
     hub_draw_romi();
+    if (g_hub_room == 0) { hub_moat_veil_draw(); light(100); hub_moat_rings(); }     // the shallows: over Romi's shins, the thorns and the star
     light(-1);
     hub_draw_seg(DL_FG, cur[4], di, dx, dy, df);
     light(100);
@@ -9911,23 +9913,28 @@ fn hub_draw() {
 }
 // --- end import: hub_render.ember ---
 // --- begin import: hub_moat.ember ---
-// ROMI'S CASTLE - the moat of the Moat Garden (G0): clear, painted water in a small shader, drawn under the terrace between the surface line (screen y 112) and the
-// floor (136), from the west edge to the stair (x 104; 112 where the stair is still low). It is drawn right after the far wall, behind every tile, decor, the thorns, the mote and Romi, so what the player
-// reads (floor, thorns, stair, the star) is as clear as before and the water only fills the gap. The look is the one of the guide (GPU Shaders, section 6) in the console's
-// cool greys: depth decides the colour (4 near the surface down to 1 on the floor), the surface and the bank have foam in two flat steps (7 and 6), light lines crawl over the
-// water and are read through the waves (bent), a few glints sit on crests. Colour 15 is Romi's and is never returned. Every pixel of the rectangle returns a colour: a shader that may leave pixels as they were cannot be fused with the display's first pass on the chip, and cost the handheld 6 ms a frame.
-// Every edge is worked out from the exact position of the pixel, so nothing jumps. Without a graphics chip the same function runs on the CPU, pixel by pixel.
+// ROMI'S CASTLE - the moat of the Moat Garden (G0): clear, painted, and SHALLOW (the rules are the same as on dry ground: Romi does not swim, does not drown and is not hurt).
+// The water stands one tile (8 px) over the floor, from the surface line (screen y 128) down to the floor (136), from the west edge to the stair (x 104). Three layers make it:
+//   1. behind everything: the water itself, a small shader (hub_moat_draw): depth decides the colour (4 near the surface, 1 on the floor), foam in two flat steps (7 and 6) on the
+//      surface and along the stair, light lines read through the waves, a few glints on crests;
+//   2. in front of everything but the foreground tiles: a veil (hub_moat_veil), a second shader that re-reads the picture (pget) a little bent by the waves and a little darker, so
+//      Romi's feet and shins, the thorns and the star stand IN the water, as clear as before, and a line of foam on the surface crosses them;
+//   3. rings at Romi's feet while she wades (one for each step and a wide one at a landing): hub_moat_rings, drawn with a few pixels, from the state the game already has.
+// The wall behind stays dry; a tide line high on it (y 116) shows that the moat was once full. Colour 15 is Romi's and is never chosen by the water: the veil only hands back what it
+// read, so it can show 15 only where Romi is. Every pixel of both shaders returns a colour (a shader that may leave pixels as they were cost the handheld 6 ms a frame).
+// Every edge is worked out from the exact position of the pixel, so nothing jumps. Without a graphics chip the same functions run on the CPU, pixel by pixel.
 const MOAT_X: i64 = 0;
-const MOAT_Y: i64 = 112;
-const MOAT_W: i64 = 112;
-const MOAT_H: i64 = 24;
+const MOAT_Y: i64 = 128;      // the surface line
+const MOAT_W: i64 = 104;      // to the stair
+const MOAT_H: i64 = 8;        // one tile over the floor (136)
+const MOAT_TIDE: i64 = 116;   // the dry mark of the full moat on the wall
 
 @shader
 fn moat_water(x: f32, y: f32) -> i64 {
     let t: f32 = g_hub_anim as f32 * 0.0167;                                               // the room's own animation count
     let wave: f32 = sin(x * 0.19 + t * 1.7) * 0.8 + sin(x * 0.47 - t * 1.1) * 0.5;           // the surface breathes by a pixel
-    let d: f32 = max(y - 112.0 - wave, 0.0);                                                 // the depth under the surface, exactly here (the top row is always foam)
-    let bank: f32 = max((y < 120.0 ? 112.0 : 104.0) - x, 0.0);                               // pixels to the stair (what lies past it is drawn over by the tiles)
+    let d: f32 = max(y - 128.0 - wave, 0.0);                                                 // the depth under the surface, exactly here (the top row is always foam)
+    let bank: f32 = max(104.0 - x, 0.0);                                                    // pixels to the stair (what lies past it is drawn over by the tiles)
 
     // foam on the surface and along the stair, cut into two flat steps
     let n: f32 = noise(x * 0.22 + t * 0.5, y * 0.3 - t * 0.2);
@@ -9941,21 +9948,66 @@ fn moat_water(x: f32, y: f32) -> i64 {
     let gx: f32 = x + sl * d * 14.0;
 
     // glints on crests only, sparse and near the surface
-    if (d < 5.0 && w > 0.62 && (((gx as i64) + (y as i64) * 2) % 5 == 0)) { return 7; }
+    if (d < 3.0 && w > 0.62 && (((gx as i64) + (y as i64) * 2) % 5 == 0)) { return 7; }
 
     // light lines on the ground and the water: where two noises cross; fewer the deeper
     let la: f32 = abs(noise(gx * 0.11 + t * 0.4, y * 0.17 + t * 0.15) - 0.5);
     let lb: f32 = abs(noise(gx * 0.15 - t * 0.3, y * 0.2 + t * 0.3 + 7.0) - 0.5);
-    let glow: f32 = clamp(1.0 - (la + lb) * 5.0, 0.0, 1.0) * smoothstep(30.0, 6.0, d);
+    let glow: f32 = clamp(1.0 - (la + lb) * 5.0, 0.0, 1.0) * smoothstep(8.0, 1.0, d);
 
     // depth decides the colour: 4 shallow ... 1 on the floor; the bank side is shallower
-    let tone: f32 = 4.4 - (d + (w - 0.5) * 3.0) * 0.15 + glow * 1.6;
+    let tone: f32 = 4.4 - (d + (w - 0.5) * 3.0) * 0.32 + glow * 1.6;
     return clamp(floor(tone), 1.0, 4.0) as i64;
 }
 
-// the moat is drawn between the far wall and the tiles of the Moat Garden only
+// the veil: the picture under the surface, read again a little bent by the waves and a little darker; the surface itself is a line of foam crossing everything
+@shader
+fn moat_veil(x: f32, y: f32) -> i64 {
+    let t: f32 = g_hub_anim as f32 * 0.0167;
+    let wave: f32 = sin(x * 0.19 + t * 1.7) * 0.8 + sin(x * 0.47 - t * 1.1) * 0.5;
+    let d: f32 = y - 128.0 - wave;
+    let n: f32 = noise(x * 0.22 + t * 0.5, y * 0.3 - t * 0.2);
+    if (d < 1.0) { return n > 0.35 ? lit(7, 100) : lit(6, 100); }        // the surface line (foam in two flat steps), in front of Romi's shins and the thorns
+    let sl: f32 = noise(x * 0.12 - t * 0.35 + 0.1, y * 0.2 + t * 0.15) - noise(x * 0.12 - t * 0.35, y * 0.2 + t * 0.15);
+    let gx: f32 = x + clamp(sl * d * 6.0, -1.0, 1.0);                      // bent by a pixel at most: a thorn stays a thorn
+    return lit(pget(gx as i64, y as i64), 90);
+}
+
+// the water behind everything, the dry wall's tide line, and (in hub_moat_veil_draw) the veil in front
 fn hub_moat_draw() {
     shade(MOAT_X, MOAT_Y, MOAT_W, MOAT_H, moat_water);
+}
+
+// the tide line on the dry wall: dashes and drips of a darker stain, drawn after the wall's tiles
+fn hub_moat_tide() {
+    for (let mut x: i64 = 0; x < MOAT_W; x += 1) {
+        let h: i64 = hash(x / 3, 17, 5) % 7;
+        if (h < 4) { pset(x, MOAT_TIDE, 4); }
+        if (h == 0) { pset(x, MOAT_TIDE + 1, 2); pset(x, MOAT_TIDE + 2, 2); }
+        if (h == 5) { pset(x, MOAT_TIDE - 1, 2); }
+    }
+}
+
+fn hub_moat_veil_draw() {
+    shade(MOAT_X, MOAT_Y, MOAT_W, MOAT_H, moat_veil);
+}
+
+// rings at Romi's feet in the shallows: one for each step while she walks, a wide one when she lands
+fn hub_moat_rings() {
+    let fx: i64 = hub_px() + 3;
+    let fy: i64 = 16 + hub_py() + HB_H;
+    if (!g_hub_ground || fx >= MOAT_W - 4 || fy < MOAT_Y + 4) { return; }
+    let mut r: i64 = -1;
+    let mut k: i64 = 0;
+    if (g_hub_land < 16) { r = 3 + g_hub_land / 2; k = g_hub_land; }            // a landing: a wide ring that grows
+    else if (g_hub_vx != 0) { r = 2 + (g_hub_anim % 12) / 2; k = (g_hub_anim % 12) * 2; }   // a step every 12 ticks: a ring that grows
+    if (r < 0) { return; }
+    let c: i64 = k < 12 ? 7 : 6;                                         // it fades to the lower foam step as it widens
+    for (let mut i: i64 = -r; i <= r; i += 1) {
+        let edge: bool = i == -r || i == r;
+        if (!edge || k < 18) { pset(fx + i, MOAT_Y + (edge ? 3 : 5), c); }
+        if (k < 8 && !edge) { pset(fx + i, MOAT_Y + 6, 6); }
+    }
 }
 // --- end import: hub_moat.ember ---
 
