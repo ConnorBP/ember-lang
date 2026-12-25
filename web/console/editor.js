@@ -123,7 +123,8 @@
     ['at', 'at(x, y, z) -> i64', 'a place for vox_box, vox_ball, vox_mark, vox_path: x and z 28 bits each (-134,217,728 to 134,217,727), y 0 to 126; the same numbers as always in a vox_new world inside 0..255'],
     ['vox_endless', 'vox_endless(seed) -> i64', 'an endless world instead of vox_new: a window of 256 x 256 columns that follows the camera; an @land function makes each 16 x 16 piece'],
     ['vox_ready', 'vox_ready() -> i64', 'how many blocks around the camera have their cells made (up to about 128); 0 while light is owed and in a world from vox_new'],
-    ['vox_face', 'vox_face() -> i64', 'the face the last vox_pick found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z']
+    ['vox_face', 'vox_face() -> i64', 'the face the last vox_pick found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z'],
+    ['far', 'far(h: i64, block: i64) -> i64', 'what an @far function returns for a cell of 4 x 4 blocks: h is 1 plus the y of its highest block, block its id']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

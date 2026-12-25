@@ -1292,6 +1292,12 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
       const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df) && (lvl_matches(g, c, &lb) || lb * 100 <= 23040);   // (the light of a far pixel on the horizon may differ in up to 1% of the picture: rays 480 blocks long meet an edge differently by one rounding)
       if (!m && g.good && c.good) { int rows[144] = {}; for (size_t i = 0; i < 23040; ++i) if (g.idx[i] != c.idx[i] || std::abs(int(g.lvl[i]) - int(c.lvl[i])) > 2) ++rows[i / 160]; std::printf("  differing pixels by row:"); for (int y = 0; y < 144; ++y) if (rows[y]) std::printf(" %d:%d", y, rows[y]); std::printf("\n"); }
       ++n; if (!m) { ++bad; std::printf("  far place (%lld, %lld) yaw %lld: %d px differ (%d inside a face), light %d; %s\n", (long long)d[0], (long long)d[1], (long long)yaw, df.total, df.interior, lb, err.c_str()); }
+      std::vector<uint8_t> chipfar;
+      if (yaw == 0) {   // the far map as the chip holds it is the core's, byte for byte (the rows that changed went up, none was missed)
+        const EPic gg = epicture(sg, 1, cart, 1 << 30, err);
+        const bool eq = sg.read_far(chipfar) && chipfar.size() == size_t(vox::kFarBytes) && std::memcmp(chipfar.data(), vox::far_data(), chipfar.size()) == 0;
+        ++n; if (!eq || !gg.good) { ++bad; std::printf("  far place (%lld, %lld): the chip's far map is not the core's\n", (long long)d[0], (long long)d[1]); }
+      }
       const EPic gm = epicture(sg, 1, cart_for(d[0], d[1], d[2], d[3], yaw, -60, 1), 1 << 30, err);
       int farpx = 0; for (uint8_t v : gm.idx) farpx += v == 14;
       farpx_min = std::min(farpx_min, farpx);

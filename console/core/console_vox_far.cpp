@@ -83,9 +83,9 @@ bool put_cell(Far& f, int64_t cx, int64_t cz, int h, int id, int st) {
     if (changed) {
         const uint8_t old = t[0];
         t[0] = nh; t[1] = nb;
+        ++f.stamp;   // (first: a row is marked with a stamp above the one a host saw before the change, so `row_stamp > seen` finds it)
         touch_row(f, sx);
         if (old != nh) group_update(f, sx, sz);
-        ++f.stamp;
     }
     return changed;
 }

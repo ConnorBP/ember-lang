@@ -22,7 +22,7 @@
     'runtime_version runtime_draw_version ' +
     'lb_available lb_status lb_board lb_fetch lb_submit lb_count lb_rank lb_score lb_draw_name lb_name_char lb_my_rank ' +
     'vox_new vox_get vox_set vox_box vox_ball vox_tex vox_block vox_cam vox_look vox_sky vox_mark vox_draw vox_pick vox_at vox_spr vox_icon ' +
-    'body_set body_size body_vel body_step body_get vox_light vox_relight vox_base vox_tidy vox_pack vox_unpack vox_path vox_toward blob_save blob_load blob_info pad_caps leaving gpu away vox_view at vox_endless vox_ready vox_face').split(' '));
+    'body_set body_size body_vel body_step body_get vox_light vox_relight vox_base vox_tidy vox_pack vox_unpack vox_path vox_toward blob_save blob_load blob_info pad_caps leaving gpu away vox_view at vox_endless vox_ready vox_face far').split(' '));
 
   var CLASSES = ['kw', 'decl', 'type', 'str', 'num', 'com', 'nat', 'ann', 'const', 'def', 'err', 'sw', 'sw-dot'];
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);

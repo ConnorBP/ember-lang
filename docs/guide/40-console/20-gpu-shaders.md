@@ -165,6 +165,11 @@ A cart that calls `vox_endless` can draw its world with a shader. The window of 
 
 Two cautions from writing `endless.ember`'s look. A function of yours named like a word of the console (`dither(x, y)`, the ordered dither, is one: use it) is not a mistake on the processor, which runs your function, but the chip refuses the picture (its program defines the word too, "function redefined"): if a shader draws on the processor and fails on the chip, look at the names first. And a shader that reads `frame()` (the example's water moves with it) is compared with the processor's picture at one frame only: the example's test fixes the time, because the chip's run and the processor's run draw at different frames.
 
+### The horizon: `@far` and `vox_see`
+
+A cart with an `@far` function (see Endless worlds on the Ember Pocket page) keeps a far map of 256 x 256 cells of 4 x 4 blocks, and `vox_see(x, y, g_view)` (the reach in a global `f32`, up to 480) shows it after the real blocks. The map goes to the chip as a texture of 256 x 288 texels of two bytes (the height and the block of each cell, then the highest height of each 8 x 8 cells to jump over); only the rows that changed go up, and a lost context sends it all again. The walk pass for such a cart is a text of its own (`ec_see_glsl_far`): the near walk to a distance of 96 blocks (a pixel's dither moves the end by up to 12, so the join is a sprinkle), then a walk over the cells (a height field, 160 steps at most). On the processor the same code runs in C++ (`__vox_seefar`), and the pictures are equal as for any pass. `h.land` is 1 for a point of the far map; see the Ember Pocket page for what `h` holds then.
+
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
