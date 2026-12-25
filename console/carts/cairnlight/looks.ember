@@ -294,17 +294,17 @@ fn load_textures_b() {
 
 // a block: texture on the four sides, texture on top, flags (1 liquid, 2 glowing, 4 holes, 8 not a target)
 fn load_blocks() {
-    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 0);
-    vox_block(B_LOAM, T_LOAM, T_LOAM, 0);
-    vox_block(B_SLATE, T_SLATE, T_SLATE, 0);
-    vox_block(B_SAND, T_SAND, T_SAND, 0);
+    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 512);
+    vox_block(B_LOAM, T_LOAM, T_LOAM, 512);
+    vox_block(B_SLATE, T_SLATE, T_SLATE, 512);
+    vox_block(B_SAND, T_SAND, T_SAND, 512);
     vox_block(B_WATER, T_WATER, T_WATER, 1);
     vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
     vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
     vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
     vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
     vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
-    vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
+    vox_block(B_KEEL, T_KEEL, T_KEEL, 512);
 }
 
 fn load_sprites() {
