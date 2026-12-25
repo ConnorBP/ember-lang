@@ -258,6 +258,8 @@ struct LiteralArena {
 // when none is running). run_top_level installs one if none is active.
 thread_local LiteralArena* t_lit_arena = nullptr;
 thread_local Loc t_interp_trap_loc{0, 0};
+thread_local int t_interp_trap_nops = 0;
+thread_local int64_t t_interp_trap_ops[2] = {0, 0};
 
 // ─── the interpreter context (one per interpret_thin invocation) ───
 struct InterpCtx {
@@ -579,6 +581,13 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         if (nargs == 1) {
             // (void*) -> int64_t  (no standard native uses this; kept for safety)
             if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0); return r; }
+        }
+        if (nargs == 4 && args[1].kind == NArgK::I && args[2].kind == NArgK::P && args[3].kind == NArgK::I && ret_is_int()) {
+            // two slices (pointer, length, pointer, length) -> int64_t: the maps with text keys and the comparison of two texts. Both
+            // pointers go through pointer-typed parameters, for the reason above.
+            void* p2 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[2].i));
+            using F = int64_t(*)(void*, int64_t, void*, int64_t);
+            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(p0, ARG_I(1), p2, ARG_I(3)); return r;
         }
         if (nargs == 3 && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
             // (void*, int64_t, int64_t) -> int64_t
@@ -2304,13 +2313,17 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         place_params(ic, args, nargs);
         out = interpret_thin_impl(ic);
         t_interp_trap_loc = Loc{0, 0};
+        t_interp_trap_nops = 0;
         return true;
     } catch (const InterpTrap& t) {
         record_interp_trap(ectx, ctx, t);
         t_interp_trap_loc = t.loc;
+        t_interp_trap_nops = t.n_ops;
+        t_interp_trap_ops[0] = t.ops[0]; t_interp_trap_ops[1] = t.ops[1];
         reason = t.reason;
     } catch (const std::exception& e) {
         t_interp_trap_loc = Loc{0, 0};
+        t_interp_trap_nops = 0;
         InterpTrap t = host_exception_trap(e);
         record_interp_trap(ectx, ctx, t);
         reason = t.reason;
@@ -2394,5 +2407,10 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
 }
 
 Loc interp_last_trap_loc() { return t_interp_trap_loc; }
+bool interp_last_trap_ops(int64_t* a, int64_t* b) {
+    if (t_interp_trap_nops != 2) return false;
+    *a = t_interp_trap_ops[0]; *b = t_interp_trap_ops[1];
+    return true;
+}
 
 } // namespace ember

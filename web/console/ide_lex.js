@@ -10,7 +10,7 @@
   var KW = new Set(('if else while do for switch case default break continue return match in as try catch throw yield ' +
     'sizeof offsetof static_assert assert link import true false').split(' '));
   var DECL = new Set('let mut const global struct enum fn defer auto constexpr namespace priv'.split(' '));
-  var TYPES = new Set('bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
+  var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
   var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);

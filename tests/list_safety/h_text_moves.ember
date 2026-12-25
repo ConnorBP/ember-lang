@@ -1,0 +1,21 @@
+// Hostile: put and remove for a long time, so that the letters move between the two blocks again and again, with a walk's key held
+// across the moves and read after each one.
+global m: map[string]i64;
+global buf: u8[..24];
+fn mk(i: i64) {
+    clear(buf);
+    for (let mut j: i64 = 0; j < 16; j += 1) { push(buf, 'a' + ((i * 7 + j * 3) % 26) as u8); }
+    push(buf, '0' + (i / 100 % 10) as u8); push(buf, '0' + (i / 10 % 10) as u8); push(buf, '0' + (i % 10) as u8);
+}
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 20; i += 1) { mk(i); m[buf[..]] = i; }
+    let mut held: u8[] = "";
+    for (k in m) { held = k; break; }
+    for (let mut i: i64 = 20; i < 2000; i += 1) {
+        mk(i); m[buf[..]] = i;
+        mk(i - 20); remove(m, buf[..]);
+        for (c in held) { s += c as i64; }
+    }
+    return (s + len(m)) % 100;
+}

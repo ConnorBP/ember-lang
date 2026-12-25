@@ -1,0 +1,60 @@
+// INVENTORY - a shop whose goods are found by NAME. A map with words as keys, `map[string]i64`, keeps its own copy of
+// every name you give it, so the text you pass can go away at once. `for (k in price)` walks the names in the order they were
+// first put in, and `k` is a text that is valid in its round.
+//   UP / DOWN pick a good   A  buy it   B  sell one back
+// The names are looked up with price[name], owned[name], has(...), get(...) and remove(...): the same words as a map of numbers.
+
+global price: map[string]i64;     // what a good costs
+global owned: map[string]i64;     // how many you carry
+global gold: i64 = 50;
+global cur: i64 = 0;
+global ready: bool = false;
+global note: u8[..24];            // the last thing that happened, built as a text
+
+fn setup() {
+    price["LANTERN"] = 12;
+    price["ROPE"] = 5;
+    price["MAP"] = 20;
+    price["KEY"] = 8;
+    price["POTION"] = 15;
+    for (k in price) { owned[k] = 0; }        // a name taken from one map is a key of the other
+    ready = true;
+}
+
+fn say(m: u8[]) {                              // a text parameter is copied byte by byte: nothing keeps the pointer
+    clear(note);
+    for (c in m) { push(note, c); }
+}
+
+@on_tick
+fn tick() {
+    if (!ready) { setup(); }
+    let n: i64 = len(price);
+    if (btnp(2) && cur > 0) { cur -= 1; }
+    if (btnp(3) && cur < n - 1) { cur += 1; }
+
+    cls(1);
+    color(10); cursor(8, 6); text("SHOP");
+    color(9); cursor(80, 6); text("GOLD "); num(gold);
+    color(5); cursor(8, 18); text("GOOD"); cursor(84, 18); text("COST"); cursor(124, 18); text("HAVE");
+
+    let mut pick: u8[] = "";
+    let mut row: i64 = 0;
+    for (k in price) {
+        let y: i64 = 30 + row * 12;
+        if (row == cur) { color(12); rect(4, y - 2, 152, 11); color(1); pick = k; } else { color(7); }
+        cursor(8, y); text(k);
+        cursor(84, y); num(price[k]);
+        cursor(124, y); num(owned[k]);
+        row += 1;
+    }
+
+    if (btnp(4)) {
+        if (gold >= price[pick]) { gold -= price[pick]; owned[pick] += 1; say("BOUGHT"); } else { say("TOO DEAR"); }
+    }
+    if (btnp(5)) {
+        if (owned[pick] > 0) { gold += price[pick]; owned[pick] -= 1; say("SOLD"); } else { say("NONE TO SELL"); }
+    }
+    color(6); cursor(8, 108); text(note[..]);
+    color(5); cursor(8, 118); text("A BUY  B SELL");
+}

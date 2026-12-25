@@ -248,15 +248,16 @@ A few things work differently from a bounded list, and each has a message that t
   `ember run` (change it with `--mem-limit`). A `push` that would go over it stops the program with a
   message that names the list. A `pop` of an empty list, or an `insert` or `remove` at a place that is not
   there, stops it the same way, with the list's name and the numbers. `l[i]` with `i` outside `0..len`
-  stops it at that line with `index out of range` (so `l[len(l)] = v` does not add: use `push`).
+  stops it at that line with `index 10 is outside the list 'nums' (7 elements)` (so `l[len(l)] = v` does not add: use `push`).
 - **Not everywhere.** A growable list needs a host that provides the list memory: the console (on a device
   and in the browser) and `ember run` do; a `.em` file, `bundle` and `link` do not, and refuse with a message.
 
 ## Maps `map[K]V`
 
 A map finds a value by a key: loot by item kind, a sparse level by its cell number, scores by player. Write
-`map[K]V`, with an integer, `bool` or enum type as the key and plain data as the value (numbers, `bool`, enums,
-structs, arrays, bounded lists; not strings, and not lists or maps). It starts empty and grows when you add keys.
+`map[K]V`, with an integer, `bool`, enum or `string` type as the key (words as keys: see below) and plain data as the value
+(numbers, `bool`, enums, structs, arrays, bounded lists; not strings, and not lists or maps). It starts empty and grows when
+you add keys.
 
 ```ember
 enum Kind : u8 { Coin, Gem, Key }
@@ -294,6 +295,70 @@ entry): to empty a map use `clear(m)`, not a loop of removes.
 
 `for (k in m)` gives the keys only; read the value with `m[k]` inside the loop. `map[u32]i64[3]` is a map of
 arrays; for several maps, put the map in a struct and make an array of that struct.
+
+### Words as keys: `map[string]V`
+
+Write `string` as the key type to find values by name: prices by item name, scores by player. A key is a text,
+`u8[]` (a literal such as `"ROPE"`, a view `buf[..]` of a text you built, or the `k` of a walk), and the map **keeps its own
+copy of the letters**, so the text you passed can change or go away at once. A key has at most 255 bytes, case counts, and
+`""` is a key.
+
+```ember
+global price: map[string]i64;
+global owned: map[string]i64;
+
+fn setup() {
+    price["LANTERN"] = 12;
+    price["ROPE"] = 5;
+    for (k in price) { owned[k] = 0; }          // a name taken from one map is a key of the other
+}
+fn buy(name: u8[]) -> bool {
+    if (!has(price, name) || owned[name] > 9) { return false; }
+    owned[name] += 1;
+    return true;
+}
+```
+
+`console/examples/inventory.ember` is this shop as a cart (a list you pick from with UP and DOWN, A buys, B sells back).
+`m[k]`, `m[k] = v`, `has`, `get`, `remove`, `len`, `clear` and the walk work as for number keys, in the same insertion order on
+every device; a missing key stops with the key in the message (`the map 'price' has no key "ROPE2"`). In a walk, `k` is a
+text that stays valid in its round (you may pass it down or copy it into your own buffer, not return it or keep it in a
+global, and you cannot write through it). Two texts compare with `==` and `!=` by their letters. A lookup costs about one budget unit
+per 16 bytes of the key plus a few for the probing, however long or alike the keys are; the letters count against the 16 MiB of the lists
+and maps. Not here: `.em` files and `emit-wasm` (as for every list and map), and a `string` handle as a key (put it into a `u8[..N]` first).
+
+**Saving one.** Nothing saves a map by itself, with number keys neither: pack it into bytes and hand them to `blob_save`
+(each entry here is one length byte, the letters, and the value in 8 bytes).
+
+```ember
+global bag: map[string]i64;
+global out: u8[..4096];
+global raw: u8[4096];
+
+fn save_bag() {
+    clear(out);
+    for (k in bag) {
+        push(out, len(k) as u8);
+        for (c in k) { push(out, c); }
+        for (let mut i: i64 = 0; i < 8; i += 1) { push(out, ((bag[k] >> (i * 8)) & 255) as u8); }
+    }
+    blob_save(out[..], 0 + 16 * len(out));
+}
+fn load_bag() -> bool {
+    let n: i64 = blob_load(raw[..], 0);
+    clear(bag);
+    let mut p: i64 = 0;
+    while (p < n) {
+        let kl: i64 = raw[p] as i64;
+        if (p + 1 + kl + 8 > n) { clear(bag); return false; }      // a damaged save: start empty
+        let mut v: i64 = 0;
+        for (let mut i: i64 = 0; i < 8; i += 1) { v = v | ((raw[p + 1 + kl + i] as i64) << (i * 8)); }
+        bag[raw[p + 1 .. p + 1 + kl]] = v;                          // the map copies the letters out of `raw`
+        p += 1 + kl + 8;
+    }
+    return true;
+}
+```
 
 ## Slices
 

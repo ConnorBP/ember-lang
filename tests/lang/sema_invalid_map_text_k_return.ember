@@ -1,0 +1,5 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// A key of a walk looks into the map's letters: it may go down into calls and locals, never into a return.
+global m: map[string]i64;
+fn first() -> u8[] { for (k in m) { return k; } return ""; }
+fn main() -> i64 { m["abc"] = 1; return len(first()); }

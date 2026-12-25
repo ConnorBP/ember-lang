@@ -60,6 +60,14 @@ controls)
     echo "ok: a deliberate difference on the wasm module is reported"; else echo "FAIL: a deliberate difference on the wasm module was not reported"; fail=1; fi
   if CONF_PERTURB=wasm "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --dir "$here/imported" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the imported-memory module is reported"; else echo "FAIL: a deliberate difference on the imported-memory module was not reported"; fail=1; fi
+  # the twin of the text maps is not decoration: with the store's fault 11 (a lookup of a text costs nothing) the native back ends charge
+  # less than the JavaScript store, so the same script must now be reported as a difference
+  if [ -x "$build/backend_conf_runner_lf" ]; then
+    if EMBER_LIST_FAULT=11 LIST_FAULT=11 "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner_lf" --imported --file "$here/imported/text_maps.ember" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
+      echo "ok: a text-map store that charges nothing for a lookup is reported (fault 11)"; else echo "FAIL: fault 11 of the text-map store was not reported"; fail=1; fi
+    if EMBER_LIST_FAULT=13 LIST_FAULT=13 "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner_lf" --imported --file "$here/imported/text_maps.ember" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
+      echo "ok: a text-map store that forgets to update its entries when the letters move is reported (fault 13)"; else echo "FAIL: fault 13 of the text-map store was not reported"; fail=1; fi
+  else echo "FAIL: backend_conf_runner_lf is not built (the controls of the text-map twin need it)"; fail=1; fi
   # the control that matters most: a run in which no script compiled must fail, or every check passes while everything falls back
   # (the floor does that: a corpus whose scripts all use natives the host does not provide compiles none)
   if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --dir "$here/matrix" --tmp "$tmp" --passes none --floor 100 >/dev/null 2>&1; then

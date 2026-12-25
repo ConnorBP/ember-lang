@@ -427,10 +427,27 @@ struct P {
                     t->struct_name = name;
                     if (tc_names_->insert(name).second) {
                         StructDecl cd; cd.name = core; cd.synthesized = true; cd.loc = ql;
-                        FieldDecl kf; kf.name = "k"; kf.ty = std::make_shared<Type>(make_slice(kty));
+                        // A map with words as keys (`map[string]V`) keeps its own copy of the letters: the key entries are
+                        // `map$key { a, e, h }` (start and end in the letters, the 64-bit hash) and the core has a third slice `b`.
+                        const bool text_key = !kty->is_slice && kty->array_len == 0 && kty->struct_name == "string" && kty->prim == Prim::Void;
+                        if (text_key && tc_names_->insert("map$key").second) {
+                            StructDecl kd; kd.name = "map$key"; kd.synthesized = true; kd.loc = ql;
+                            auto fld = [&](const char* n, Prim p) {
+                                FieldDecl f; f.name = n; f.ty = std::make_shared<Type>(make_prim(p)); kd.fields.push_back(std::move(f));
+                            };
+                            fld("a", Prim::U32); fld("e", Prim::U32); fld("h", Prim::U64);
+                            tc_structs_->push_back(std::move(kd));
+                        }
+                        std::shared_ptr<Type> kelem = kty;
+                        if (text_key) { kelem = std::make_shared<Type>(); kelem->prim = Prim::Void; kelem->struct_name = "map$key"; }
+                        FieldDecl kf; kf.name = "k"; kf.ty = std::make_shared<Type>(make_slice(kelem));
                         FieldDecl vf; vf.name = "v"; vf.ty = std::make_shared<Type>(make_slice(vty));
                         cd.fields.push_back(std::move(kf));
                         cd.fields.push_back(std::move(vf));
+                        if (text_key) {
+                            FieldDecl bf; bf.name = "b"; bf.ty = std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
+                            cd.fields.push_back(std::move(bf));
+                        }
                         StructDecl sd; sd.name = name; sd.synthesized = true; sd.loc = ql;
                         FieldDecl sf; sf.name = "s"; sf.ty = std::make_shared<Type>();
                         sf.ty->array_len = 1;

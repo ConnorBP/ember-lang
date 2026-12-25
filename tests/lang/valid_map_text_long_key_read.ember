@@ -1,0 +1,12 @@
+// expect: 3
+// A key of more than 255 bytes is simply not there for has, get and remove.
+global seen: map[string]i64;
+global buf: u8[..300];
+fn main() -> i64 {
+    seen["a"] = 1;
+    clear(buf);
+    let mut i: i64 = 0;
+    while (i < 300) { push(buf, 'a'); i += 1; }
+    remove(seen, buf[..]);
+    return (has(seen, buf[..]) ? 100 : 0) + get(seen, buf[..], 2) + len(seen);
+}

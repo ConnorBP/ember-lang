@@ -1,0 +1,3 @@
+// expect-error: the key of this map is a text (u8[]), got i64
+global ages: map[string]i64;
+fn main() -> i64 { return has(ages, 7) ? 1 : 0; }

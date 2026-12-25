@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace ember;
@@ -15,10 +18,20 @@ static int fails = 0;
 struct Pair { uint64_t p; int64_t n; };
 static Pair pair_at(const std::vector<uint8_t>& b, size_t off) { Pair r; std::memcpy(&r, b.data() + off, 16); return r; }
 
+// The default allocator, but a block that is given back is overwritten and kept until the test ends: reading a block after its release gives wrong
+// values on every system, instead of the old ones where the system happens to leave them alone (Windows did).
+struct SpoilingAllocator : ListBlockAllocator {
+    std::vector<std::pair<void*, size_t>> kept;
+    void* alloc(size_t n) override { return list_default_allocator().alloc(n); }
+    void release(void* p, size_t n) override { if (p) { std::memset(p, 0xDD, n); kept.push_back({p, n}); } }
+    ~SpoilingAllocator() override { for (auto& k : kept) list_default_allocator().release(k.first, k.second); }
+};
+
 int main(int argc, char** argv) {
     if (const char* f = std::getenv("LIST_FAULT")) list_store_set_fault(std::atoi(f));
     const bool guard = argc > 1 && std::strcmp(argv[1], "guard") == 0;
-    ListBlockAllocator& A = guard ? list_guard_allocator() : list_default_allocator();
+    static SpoilingAllocator spoiling;
+    ListBlockAllocator& A = guard ? list_guard_allocator() : static_cast<ListBlockAllocator&>(spoiling);
     std::vector<uint8_t> g(256, 0);
     // two places: a list of 8-byte elements at 16 and a list of 12-byte elements at 64
     {
@@ -367,6 +380,253 @@ int main(int argc, char** argv) {
         CHECK(before - ctx.budget_remaining > 20000);   // four runs of 250 keys in 8192 slots: about 125000 probes
         CHECK(s.map_find(M, 1, int64_t(last)) == 999 && s.map_find(M, 1, int64_t(first)) == 998);
         CHECK(s.map_put(M, 1, 12345) == 1000);
+    }
+
+    // ---- maps with text keys: a place of 48 bytes (keys, values, letters; the entries are {start, end, hash}) ----
+    {
+        struct TPair { uint64_t kp; int64_t kn; uint64_t vp; int64_t vn; uint64_t bp; int64_t bn; };
+        struct TKeyE { uint32_t a, e; uint64_t h; };
+        auto tp = [&](const std::vector<uint8_t>& b, size_t off) { TPair r; std::memcpy(&r, b.data() + off, 48); return r; };
+        auto mixf = [](uint64_t z) { z += 0x9E3779B97F4A7C15ull; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; return z ^ (z >> 31); };
+        auto unmix = [](uint64_t z) {
+            z ^= (z >> 31) ^ (z >> 62); z *= 0x319642b2d24d8ec3ull; z ^= (z >> 27) ^ (z >> 54); z *= 0x96de1b173f119089ull; z ^= (z >> 30) ^ (z >> 60);
+            return z - 0x9E3779B97F4A7C15ull;
+        };
+        context_t tctx;
+        StoreContextScope tscope(&tctx);
+        auto clr = [&] { clear_pending_trap(&tctx); tctx.budget_remaining = INT64_MAX; };
+        auto K = [](const std::string& k) { return reinterpret_cast<const uint8_t*>(k.data()); };
+        auto put = [&](ListStore& s, uint8_t* M, const std::string& k) { return s.text_put(M, 1, K(k), int64_t(k.size())); };
+        auto find = [&](ListStore& s, uint8_t* M, const std::string& k) { return s.text_find(M, 1, K(k), int64_t(k.size())); };
+        auto letters = [&](const std::vector<uint8_t>& b, size_t off, int64_t i) {
+            TPair p = tp(b, off);
+            TKeyE e; std::memcpy(&e, reinterpret_cast<const uint8_t*>(p.kp) + i * 16, 16);
+            return std::string(reinterpret_cast<const char*>(p.bp) + e.a, e.e - e.a);
+        };
+        // 1. the basics, boundary lengths, order, values
+        {
+            std::vector<uint8_t> g(256, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "ages", 1}, {80, 8, 16, "nums", 0}, {144, 8, 0, "xs"}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            CHECK(find(s, M, "Romi") == -1);
+            std::vector<std::string> keys = {"", "a", "Romi", "romi", std::string("ab\0cd", 5), std::string(8, 'x'), std::string(9, 'y'), std::string(255, 'z')};
+            for (size_t i = 0; i < keys.size(); ++i) {
+                CHECK(put(s, M, keys[i]) == int64_t(i));
+                reinterpret_cast<int64_t*>(tp(g, 16).vp)[i] = int64_t(i) * 11;
+            }
+            for (size_t i = 0; i < keys.size(); ++i) {
+                CHECK(find(s, M, keys[i]) == int64_t(i));
+                CHECK(s.text_found(M, 1) == int64_t(i));
+                CHECK(letters(g, 16, int64_t(i)) == keys[i]);
+                CHECK(put(s, M, keys[i]) == int64_t(i));   // a known key: the same index
+            }
+            CHECK(find(s, M, "Rom") == -1 && find(s, M, "Romii") == -1 && find(s, M, "ROMI") == -1);
+            CHECK(put(s, M, std::string(256, 'q')) == -1);          // too long: refused with a message
+            clr();
+            CHECK(find(s, M, std::string(256, 'z')) == -1);         // too long: simply not there
+            CHECK(s.text_at(M, 1, K(keys[2]), 4) == 2);
+            CHECK(s.text_at(M, 1, K(std::string("Romy")), 4) == -1);
+            clr();
+            // remove keeps the order and the letters of the others
+            CHECK(s.text_remove(M, 1, K(keys[2]), 4) == 0);
+            CHECK(s.text_remove(M, 1, K(keys[2]), 4) == 0);        // unknown: no error
+            CHECK(tp(g, 16).kn == int64_t(keys.size()) - 1 && tp(g, 16).bn > 0);
+            for (size_t i = 0; i < keys.size(); ++i) {
+                const int64_t at = find(s, M, keys[i]);
+                if (i == 2) CHECK(at == -1);
+                else { CHECK(at == (i < 2 ? int64_t(i) : int64_t(i) - 1)); CHECK(reinterpret_cast<int64_t*>(tp(g, 16).vp)[at] == int64_t(i) * 11); }
+            }
+            // the wrong kind of place and the wrong native
+            CHECK(s.text_find(g.data() + 80, 1, K(keys[1]), 1) == -1); clr();
+            CHECK(s.map_find(M, 1, 5) == -1); clr();
+            CHECK(s.text_find(g.data() + 144, 1, K(keys[1]), 1) == -1); clr();
+            CHECK(s.text_find(M, 2, K(keys[1]), 1) == -1); clr();
+            CHECK(s.text_find(M + 1, 1, K(keys[1]), 1) == -1); clr();
+            // a pair changed by the host
+            uint64_t save; std::memcpy(&save, g.data() + 16 + 32, 8);
+            const uint64_t other = save + 8;
+            std::memcpy(g.data() + 16 + 32, &other, 8);
+            CHECK(find(s, M, keys[1]) == -1); clr();
+            std::memcpy(g.data() + 16 + 32, &save, 8);
+            CHECK(find(s, M, keys[1]) == 1);
+            // clear: empty again, the letters start at 0, and the key may be re-put
+            CHECK(s.set_len(M, 1, 0) == 0);
+            CHECK(tp(g, 16).kn == 0 && tp(g, 16).bn == 0);
+            CHECK(find(s, M, keys[1]) == -1 && put(s, M, "n") == 0 && letters(g, 16, 0) == "n");
+            // a reset of the globals: all zero
+            std::memset(g.data() + 16, 0, 48);
+            CHECK(find(s, M, "n") == -1 && put(s, M, "m") == 0);
+        }
+        // 2. a key that is a view of the same map, also while the letters move (two blocks take turns)
+        {
+            std::vector<uint8_t> g(64, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 1}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            auto key = [](int i) { char b[17]; std::snprintf(b, sizeof b, "key-%012d", i); return std::string(b, 16); };
+            for (int i = 1; i <= 4; ++i) CHECK(put(s, M, key(i)) == i - 1);
+            const TPair p0 = tp(g, 16);
+            const uint8_t* v = reinterpret_cast<const uint8_t*>(p0.bp);   // the view of key(1) in the first block
+            for (int i = 1; i <= 3; ++i) CHECK(s.text_remove(M, 1, K(key(i)), 16) == 0);
+            CHECK(put(s, M, key(5)) == 1);                                // move 1: the live letters go to the second block
+            CHECK(tp(g, 16).bp != p0.bp);
+            CHECK(put(s, M, key(6)) == 2 && put(s, M, key(7)) == 3);
+            for (int i = 4; i <= 6; ++i) CHECK(s.text_remove(M, 1, K(key(i)), 16) == 0);
+            // move 2 overwrites the first block while the key is a view of it: the key must be taken aside first
+            CHECK(s.text_put(M, 1, v, 16) >= 0);
+            CHECK(find(s, M, key(1)) >= 0 && find(s, M, key(7)) >= 0 && find(s, M, key(4)) == -1);
+            CHECK(tp(g, 16).kn == 2);
+            CHECK(letters(g, 16, 0) == key(7) && letters(g, 16, 1) == key(1));
+        }
+        // 3. a long run of put and remove: memory stays flat (the control never uses the second block)
+        {
+            std::vector<uint8_t> g(64, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 1}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            auto key = [](int i) { char b[24]; std::snprintf(b, sizeof b, "name%07d", i); return std::string(b); };
+            for (int i = 0; i < 20; ++i) put(s, M, key(i));
+            uint64_t blocks = 0;
+            for (int i = 20; i < 100000; ++i) {
+                CHECK(put(s, M, key(i)) >= 0);
+                CHECK(s.text_remove(M, 1, K(key(i - 20)), int64_t(key(i - 20).size())) == 0);
+                if (i == 1000) blocks = s.block_allocations();
+            }
+            CHECK(tp(g, 16).kn == 20);
+            CHECK(s.block_allocations() == blocks);
+            CHECK(s.bytes_held() < 20000);
+            for (int i = 99980; i < 100000; ++i) CHECK(find(s, M, key(i)) >= 0);
+        }
+        // 4. a random run against a model, with keys that share one 64-bit hash and keys that are empty
+        {
+            std::vector<uint8_t> g(64, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 1}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            auto coll = [&](uint64_t j) {   // 16 bytes, always the same hash
+                const uint64_t w1 = j, w2 = unmix(0x1234567ull) ^ mixf(16 ^ w1);
+                std::string k(16, 0); std::memcpy(&k[0], &w1, 8); std::memcpy(&k[8], &w2, 8); return k;
+            };
+            std::vector<std::string> model;
+            uint64_t rng = 88172645463325252ull;
+            auto next = [&] { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; };
+            auto pick = [&]() -> std::string {
+                const uint64_t r = next() % 40;
+                if (r < 10) return coll(r);
+                if (r == 10) return "";
+                return std::string(size_t(next() % 30), char('a' + int(r % 5)));
+            };
+            for (int step = 0; step < 6000; ++step) {
+                const std::string k = pick();
+                auto it = std::find(model.begin(), model.end(), k);
+                const int op = int(next() % 3);
+                if (op == 0) {
+                    const int64_t at = put(s, M, k);
+                    const int64_t want = it == model.end() ? int64_t(model.size()) : int64_t(it - model.begin());
+                    if (it == model.end()) model.push_back(k);
+                    CHECK(at == want);
+                } else if (op == 1) {
+                    CHECK(s.text_remove(M, 1, K(k), int64_t(k.size())) == 0);
+                    if (it != model.end()) model.erase(it);
+                } else {
+                    CHECK(find(s, M, k) == (it == model.end() ? -1 : int64_t(it - model.begin())));
+                }
+            }
+            CHECK(tp(g, 16).kn == int64_t(model.size()));
+            for (size_t i = 0; i < model.size(); ++i) CHECK(letters(g, 16, int64_t(i)) == model[i]);
+        }
+        // 5. the work is charged before anything changes: long keys, keys with one hash, a comparison of texts
+        {
+            std::vector<uint8_t> g(64, 0);
+            context_t ctx;
+            ctx.budget_remaining = int64_t(1) << 40;
+            StoreContextScope scope(&ctx);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 1}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            const std::string lng(255, 'L');
+            CHECK(put(s, M, "x") == 0);
+            ctx.budget_remaining = 3;
+            CHECK(find(s, M, lng) == -1);   // 255 bytes hashed are 15 units
+            CHECK(ctx.pending_trap == TrapReason::BudgetExceeded);
+            clear_pending_trap(&ctx);
+            CHECK(put(s, M, lng) == -1);
+            CHECK(ctx.pending_trap == TrapReason::BudgetExceeded);
+            clear_pending_trap(&ctx);
+            CHECK(tp(g, 16).kn == 1);   // nothing changed
+            ctx.budget_remaining = int64_t(1) << 40;
+            const std::string ab(40, 'a'), ac = std::string(39, 'a') + "b";
+            CHECK(ListStore::text_eq(K(ab), 40, K(ab), 40) == 1 && ListStore::text_eq(K(ab), 40, K(ac), 40) == 0);
+            CHECK(ListStore::text_eq(K(ab), 40, K(ab), 39) == 0);
+            ctx.budget_remaining = 1;
+            CHECK(ListStore::text_eq(K(ab), 40, K(ab), 40) == -1 && ctx.pending_trap == TrapReason::BudgetExceeded);   // 40 / 16 = 2 units
+            clear_pending_trap(&ctx);
+            // 1000 keys with the same 64-bit hash: every lookup walks the whole chain and compares 16 bytes at each step
+            ctx.budget_remaining = int64_t(1) << 40;
+            for (int j = 0; j < 1000; ++j) {
+                const uint64_t w1 = uint64_t(j) + 1000, w2 = unmix(0x7777ull) ^ mixf(16 ^ w1);
+                std::string k(16, 0); std::memcpy(&k[0], &w1, 8); std::memcpy(&k[8], &w2, 8);
+                CHECK(put(s, M, k) == j + 1);
+            }
+            const int64_t used = (int64_t(1) << 40) - ctx.budget_remaining;
+            CHECK(used > 500000);
+            // the control: a find of a key with that hash and an unknown tail cannot be had for free
+            ctx.budget_remaining = 100;
+            const uint64_t w1 = 5000, w2 = unmix(0x7777ull) ^ mixf(16 ^ w1);
+            std::string k(16, 0); std::memcpy(&k[0], &w1, 8); std::memcpy(&k[8], &w2, 8);
+            CHECK(find(s, M, k) == -1 && ctx.pending_trap == TrapReason::BudgetExceeded);
+            clear_pending_trap(&ctx);
+            // two different keys with the same hash and length are two keys (fault 12 takes them for one)
+            ctx.budget_remaining = int64_t(1) << 40;
+            const uint64_t v1 = 1000, v2 = unmix(0x7777ull) ^ mixf(16 ^ v1);
+            std::string kk(16, 0); std::memcpy(&kk[0], &v1, 8); std::memcpy(&kk[8], &v2, 8);
+            const uint64_t u1 = 777777, u2 = unmix(0x7777ull) ^ mixf(16 ^ u1);
+            std::string uu(16, 0); std::memcpy(&uu[0], &u1, 8); std::memcpy(&uu[8], &u2, 8);
+            CHECK(find(s, M, kk) >= 0 && find(s, M, uu) == -1);
+        }
+        // 6. the memory limit ends in a refusal and leaves the map whole
+        {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            q->bytes_limit = 3000;
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 1}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            int ok = 0;
+            while (ok < 100000 && put(s, M, "key" + std::to_string(ok)) >= 0) ++ok;
+            CHECK(ok > 5 && ok < 100000);
+            clr();
+            for (int i = 0; i < ok; ++i) CHECK(find(s, M, "key" + std::to_string(i)) == i);
+            CHECK(find(s, M, "key" + std::to_string(ok)) == -1);
+        }
+        // 6b. a put that grows the entries and then cannot make room for the letters leaves the map whole and usable
+        {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            ListStore probe(g.data(), g.size(), {{16, 8, 16, "m", 1}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            // 255-byte keys: the 9th put grows the entries (8 to 16) and the letters (2048 to 4096)
+            auto key = [](int i) { std::string k(255, 'a'); k[0] = char('A' + i); return k; };
+            for (int i = 0; i < 8; ++i) CHECK(put(probe, M, key(i)) == i);
+            q->bytes_limit = q->bytes_used.load() + 1000;   // room for the grown entries (512 bytes), not for 4096 bytes of letters
+            CHECK(put(probe, M, key(8)) == -1);
+            clr();
+            CHECK(tp(g, 16).kn == 8);
+            for (int i = 0; i < 8; ++i) CHECK(find(probe, M, key(i)) == i);   // the place and the store agree
+            CHECK(probe.text_remove(M, 1, K(key(0)), 255) == 0 && find(probe, M, key(1)) == 0);
+            CHECK(put(probe, M, key(0)) == -1);   // still no room for 4096 bytes of letters: refused again, nothing is lost
+            clr();
+            CHECK(tp(g, 16).kn == 7 && find(probe, M, key(1)) == 0 && find(probe, M, key(7)) == 6);
+        }
+        // 7. hot swap: the letters follow (fault 15 leaves them behind)
+        {
+            std::vector<uint8_t> g1(64, 0), g2(64, 0);
+            ListStore a(g1.data(), g1.size(), {{16, 8, 16, "m", 1}}, std::make_shared<StoreQuota>(), &A);
+            for (int i = 0; i < 30; ++i) put(a, g1.data() + 16, "word" + std::to_string(i));
+            {
+                ListStore b(g2.data(), g2.size(), {{16, 8, 16, "m", 1}, {32, 8, 16, "n", 0}}, std::make_shared<StoreQuota>(), &A);
+                CHECK(b.adopt(a, 16, 16));
+                for (int i = 0; i < 30; ++i) CHECK(find(b, g2.data() + 16, "word" + std::to_string(i)) == i);
+                CHECK(letters(g2, 16, 29) == "word29");
+                CHECK(put(b, g2.data() + 16, "more") == 30);
+                CHECK(find(a, g1.data() + 16, "word1") == -1);
+            }
+        }
     }
     if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
     return fails ? 1 : 0;

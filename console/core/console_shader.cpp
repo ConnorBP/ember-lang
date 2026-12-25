@@ -1,5 +1,6 @@
 // console_shader.cpp - see console_shader.hpp. Four parts: the compile-time pre-pass, the hidden natives, the frame list of
 // `shade` calls with the CPU version that resolves them, and the ec_shade_* ABI hosts that draw shaders themselves use.
+#include "load_timing.hpp"
 #include "console_shader.hpp"
 #include "console_noise.hpp"
 #include "console_shader_scan.hpp"
@@ -251,9 +252,11 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     prep.active = true;
     prep.turns = g_force_turns;
     shader_set_fillers(fillers.empty() ? nullptr : &fillers);
+    LtMark lt;
     const bool prepass_ok = shader_language_prepass(prog, src, errs);
     shader_set_fillers(nullptr);
     if (!prepass_ok) return true;
+    lt.to(LtPhase::ShPrepass);
 
     // the functions a shader can reach are shader code: `pget` and the maths there are the shader's
     std::unordered_map<std::string, FuncDecl*> by_name;
@@ -272,7 +275,9 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         });
     }
 
+    lt.to(LtPhase::ShReach);
     shader_wrap32(prog, reach);
+    lt.to(LtPhase::ShWrap);
 
     struct Ren { const char* to; bool shader_only; };
     static const std::unordered_map<std::string, Ren> ren = {
@@ -366,6 +371,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         });
     }
 
+    lt.to(LtPhase::ShRename);
     // a shader takes the pixel and returns a colour
     for (size_t i = 0; i < prep.names.size(); ++i) {
         const FuncDecl* f = by_name[prep.names[i]];
@@ -406,6 +412,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         return true;
     }
     for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+    lt.to(LtPhase::ShTail);
     return true;
 }
 

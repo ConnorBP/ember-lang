@@ -1,0 +1,16 @@
+// expect: 1325
+// A walk over a map that came in as a parameter, a copy of it into a local, and an assignment copy.
+global stock: map[string]i64;
+fn total(m: map[string]i64) -> i64 {
+    let mut s: i64 = 0;
+    for (k in m) { s += m[k] * len(k); }
+    return s;
+}
+fn dup(m: map[string]i64) -> i64 {
+    let c: map[string]i64 = m;
+    c["zz"] = 5;
+    let mut d: map[string]i64;
+    d = m;
+    return total(c) + len(d);
+}
+fn main() -> i64 { stock["ab"] = 2; stock["cde"] = 3; return total(stock) * 100 + dup(stock); }

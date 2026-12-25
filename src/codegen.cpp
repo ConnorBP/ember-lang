@@ -4089,6 +4089,26 @@ void CG::eval(const Expr& ex) {
     if (auto* b = dynamic_cast<const BinExpr*>(&ex)) {
         // operator-overload dispatch: sema stamped this BinExpr as a native call
         // (e.g. vec3 + vec3 -> vec3_add). Emit a call with lhs as arg[0], rhs as arg[1].
+        if (b->is_overload && b->overload_fn && b->lhs->ty && b->lhs->ty->is_slice && b->rhs->ty && b->rhs->ty->is_slice) {
+            // two texts (u8[] == u8[]): each is a pointer and a length, so the native takes four words. They wait above the shadow
+            // space (32 bytes, the callee's) while the other side is worked out.
+            const int32_t of = call_frame(64);
+            e.sub_reg_imm32(Reg::rsp, of);
+            eval(*b->lhs);   // rax the pointer, rdx the length
+            e.store_reg_mem(Reg::rsp, 32, Reg::rax);
+            e.store_reg_mem(Reg::rsp, 40, Reg::rdx);
+            eval(*b->rhs);
+            e.store_reg_mem(Reg::rsp, 48, Reg::rax);
+            e.store_reg_mem(Reg::rsp, 56, Reg::rdx);
+            e.load_reg_mem(Reg::rcx, Reg::rsp, 32);
+            e.load_reg_mem(Reg::rdx, Reg::rsp, 40);
+            e.load_reg_mem(Reg::r8, Reg::rsp, 48);
+            e.load_reg_mem(Reg::r9, Reg::rsp, 56);
+            emit_counted_native_call(b->overload_fn, b->overload_name, &b->overload_ret, &b->overload_params, "operator overload");
+            e.add_reg_imm32(Reg::rsp, of);
+            if (b->overload_ret.is_bool() || b->overload_ret.is_int()) normalize_rax(&b->overload_ret);
+            return;
+        }
         if (b->is_overload && b->overload_fn) {
             // Two argument slots plus Win64 shadow space (parity-aware, F73).
             const int32_t of = call_frame(48);

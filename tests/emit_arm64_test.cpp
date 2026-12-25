@@ -2451,6 +2451,47 @@ int main() {
         ck(emit_throws(build(-4096), kctx()),  "[40c4] a constant made at its use whose slot is below the frame fails closed");
     }
 
+    // [40c6] the emitter's tables keyed by VReg are arrays while the numbers stay near the size of the function and hash tables when
+    //     they do not: a function whose VRegs are far apart (hand-made or hostile IR) must give the same code as the same function with
+    //     small numbers, at every level.
+    {
+        auto build = [&](VReg a, VReg b, VReg c, VReg d) {
+            ThinFunction thf; thf.name = "sparse40"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(a, 6, -16));
+            b0.instrs.push_back(k_int(b, 7, -24));
+            ThinInstr x; x.op = ThinOp::Add; x.dst = c; x.src1 = a; x.src2 = b;
+            x.meta.frame_off = -32; x.meta.type = &type_i64(); x.meta.width = 8;
+            b0.instrs.push_back(x);
+            ThinInstr y; y.op = ThinOp::Mul; y.dst = d; y.src1 = c; y.src2 = c;
+            y.meta.frame_off = -40; y.meta.type = &type_i64(); y.meta.width = 8;
+            b0.instrs.push_back(y);
+            b0.term.kind = TermKind::Return; b0.term.ret = d;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        for (int lv = 0; lv <= 2; ++lv) {
+            CodeGenCtx cx; set_codegen_level(cx, lv);
+            const auto dense = emit_arm64(build(1, 2, 3, 4), cx).bytes;
+            const auto sparse = emit_arm64(build(5, 3000000000u, 4000000000u, 4294967290u), cx).bytes;
+            const auto mixed = emit_arm64(build(1, 2, 3, 5000000u), cx).bytes;
+            ck(!dense.empty() && dense == sparse, (std::string("[40c6] level ") + std::to_string(lv) + ": far-apart VReg numbers give the code of small ones").c_str());
+            ck(dense == mixed, (std::string("[40c6] level ") + std::to_string(lv) + ": one VReg far out gives the code of small ones").c_str());
+        }
+    }
+
+    // [40c7] a negative frame size is refused before any table is sized from it (level 2 plans the register temporaries first)
+    {
+        ThinFunction thf; thf.name = "negframe40"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = -4096; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        b0.term.kind = TermKind::Return; b0.term.ret = 0;
+        thf.blocks.push_back(b0);
+        CodeGenCtx cx; set_codegen_level(cx, 2);
+        ck(emit_throws(thf, cx), "[40c7] a negative frame size fails closed at level 2");
+    }
+
     // [40c5] audio.boolbr branches on the flags and writes neither bool, but the slot of each must still lie inside the frame.
     {
         auto build = [&](int32_t home_cmp, int32_t home_not) {

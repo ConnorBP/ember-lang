@@ -1,0 +1,13 @@
+// Long keys cost what they take: a text of 255 bytes is hashed (and, when the hash and length match, compared) byte by byte, which is
+// charged to the budget (a sixteenth of a unit a byte). 1,500,000 lookups of one long key end with "budget exceeded"; with that work
+// not charged (store fault 11) the loop finishes.
+global m: map[string]i64;
+global buf: u8[..255];
+fn main() -> i64 {
+    clear(buf);
+    for (let mut i: i64 = 0; i < 255; i += 1) { push(buf, 'a' + (i % 26) as u8); }
+    m[buf[..]] = 1;
+    let mut s: i64 = 0;
+    for (let mut j: i64 = 0; j < 1400000; j += 1) { if (has(m, buf[..])) { s += 1; } }
+    return s;
+}
