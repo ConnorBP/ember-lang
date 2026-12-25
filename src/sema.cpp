@@ -12167,13 +12167,14 @@ void Checker::tc_check_list_reentry() {
     for (size_t i = 0; i < nf; ++i) if (prog->funcs[i].slot >= 0) by_slot[prog->funcs[i].slot] = i;
     std::vector<std::vector<size_t>> edges(nf);
     std::vector<bool> reaches_handles(nf, false);
+    std::vector<bool> calls_handles(nf, false);   // calls a handle or a lambda itself (on its own stack, unlike coroutine_next and thread_join)
     std::vector<size_t> taken;
     for (size_t i = 0; i < nf; ++i) {
         AstVisitor av;
         av.ef = [&](const Expr& x) {
             if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
                 if (c->script_slot >= 0) { auto it = by_slot.find(c->script_slot); if (it != by_slot.end()) edges[i].push_back(it->second); }
-                if (c->indirect_target || c->lambda_target || c->is_lambda_call) reaches_handles[i] = true;
+                if (c->indirect_target || c->lambda_target || c->is_lambda_call) { reaches_handles[i] = true; calls_handles[i] = true; }
                 if (c->is_native && (c->name == "coroutine_next" || c->name == "thread_join")) reaches_handles[i] = true;
             } else if (auto* fh = dynamic_cast<const FnHandleExpr*>(&x)) {
                 if (fh->slot >= 0) { auto it = by_slot.find(fh->slot); if (it != by_slot.end()) taken.push_back(it->second); }
@@ -12183,6 +12184,10 @@ void Checker::tc_check_list_reentry() {
         };
         av.block(prog->funcs[i].body);
     }
+    // calls that run on the caller's own stack: a `yield` anywhere below them suspends the caller too
+    std::vector<std::vector<size_t>> same_stack = edges;
+    for (size_t i = 0; i < nf; ++i)
+        if (calls_handles[i]) for (size_t t : taken) same_stack[i].push_back(t);
     for (size_t i = 0; i < nf; ++i)
         if (reaches_handles[i]) for (size_t t : taken) edges[i].push_back(t);
     auto fname = [&](size_t i) { const FuncDecl& f = prog->funcs[i]; return f.ns.empty() ? f.name : f.ns + "::" + f.name; };
@@ -12194,6 +12199,24 @@ void Checker::tc_check_list_reentry() {
             sema_err("'" + fname(self) + "' yields, so two coroutines of it would share the " + (ll.is_map ? "map" : "list") + " '" + ll.name +
                 "': make it a global", ll.loc.line, ll.loc.col);
             continue;
+        }
+        {   // does it reach a function that yields? Then it is suspended in the middle like one that yields itself.
+            std::vector<bool> vis(nf, false);
+            std::vector<size_t> q{self};
+            vis[self] = true;
+            size_t yielder = nf;
+            for (size_t qi = 0; qi < q.size() && yielder == nf; ++qi)
+                for (size_t e : same_stack[q[qi]]) {
+                    if (vis[e]) continue;
+                    vis[e] = true;
+                    if (prog->funcs[e].is_coroutine) { yielder = e; break; }
+                    q.push_back(e);
+                }
+            if (yielder != nf) {
+                sema_err("'" + fname(self) + "' reaches '" + fname(yielder) + "', which yields, so two coroutines would share the " +
+                    (ll.is_map ? "map" : "list") + " '" + ll.name + "': make it a global", ll.loc.line, ll.loc.col);
+                continue;
+            }
         }
         // is `self` reachable from itself?
         std::vector<size_t> parent(nf, nf), queue;

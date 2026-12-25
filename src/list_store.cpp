@@ -760,6 +760,7 @@ bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
     auto& from = a->second;
     auto& to = b->second;
     if (from.p.esz != to.p.esz || from.p.ksz != to.p.ksz) return false;
+    if (to.blk || to.kblk || to.table || !to.old.empty()) return false;   // the new place already has memory of its own: it keeps it (nothing is dropped)
     // the old store's pair must be the published one, or the host changed it: then nothing is taken
     uint64_t cur[4] = {0, 0, 0, 0};
     std::memcpy(cur, old.impl_->base + old_off, size_t(from.pair_bytes()));

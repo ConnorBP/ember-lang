@@ -380,6 +380,7 @@ runtime_trap_list_remove_swap_empty.ember	refused:aggregate_slot
 runtime_trap_list_reserve_negative.ember	refused:aggregate_slot
 runtime_trap_list_view_past_len.ember	refused:aggregate_slot
 runtime_trap_list_write_past_len.ember	refused:aggregate_slot
+valid_list_local_beside_coroutine.ember	frontend
 valid_list_elem_kinds.ember	refused:aggregate_slot
 valid_list_global.ember	refused:aggregate_slot
 valid_list_methods.ember	refused:aggregate_slot
