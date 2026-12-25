@@ -18,13 +18,14 @@ mkdir "$T/scripts"
 FILES=()
 cleanup() { for f in "${FILES[@]}"; do rm -f "$f"; done; rmdir "$T/scripts" "$T" 2>/dev/null || true; }
 trap cleanup EXIT
+# EMBER_SHADER_PACE=off: on a slow or busy machine the pace draws coarser pictures, at another moment in each run.
 n=0
 for c in cairnlight kiln_stack mosskeep; do
     [ -f "$REPO/console/carts/$c.ember" ] || continue
     cp "$REPO/console/carts/$c.ember" "$T/scripts/"; FILES+=("$T/scripts/$c.ember")
     for m in 0 1; do
         S="$T/saves$m"; mkdir "$S"
-        o="$(EMBER_OVERLAP=$m timeout -k 5 150 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$S" --cart "$c" --seed 7 --ticks 120 --no-audio \
+        o="$(EMBER_OVERLAP=$m EMBER_SHADER_PACE=off timeout -k 5 150 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$S" --cart "$c" --seed 7 --ticks 120 --no-audio \
             --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$T/$c.$m.ppm" 2>&1)" || fail "$c: run $m failed: $o"
         FILES+=("$T/$c.$m.ppm"); rmdir "$S" 2>/dev/null || true
         echo "$o" | grep -q 'OpenGL ES 2.0 unavailable' && skip "no offscreen OpenGL ES context"
