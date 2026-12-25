@@ -23,7 +23,7 @@ for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+
 run() {  # run <cart> <out.ppm> [env...]
     local cart="$1" out="$2"; shift 2
     FILES+=("$out")
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks 30 --no-audio \
+    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
         --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" 2>&1
 }
 n=0
@@ -49,4 +49,22 @@ for f in "$REPO"/console/tests/shaders/*.ember; do
     echo "  [ok] $c: GPU window == CPU window ($(echo "$g" | sed -n 's/^SHADER [0-9]* compiled on the GPU in \([0-9.]*\) ms.*/compile \1 ms/p' | head -1))"
     n=$((n + 1))
 done
+# A lost graphics context (EMBER_TEST_LOSE_CONTEXT=N: the program drops its context at tick N and makes a new one; the CPU run forgets what only the chip held,
+# as the core does at that moment): the chip's window after the new context must equal the CPU's, for carts whose pictures depend on what the chip kept
+# (the picture before, grids a shader fills). Control: a chip that lost its context while the CPU run did not must differ, so the test cannot be blind.
+for c in grid_water last_halves last_drift; do
+    [ -f "$T/scripts/$c.ember" ] || continue
+    NT=30; L=12; [ "$c" = grid_water ] && { NT=70; L=50; }   # (the water's first drop falls at tick 40)
+    export NT
+    g="$(run "$c" "$T/$c.lost.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the run that loses its context failed: $g"
+    echo "$g" | grep -q '^DISPLAY context back' || fail "$c: no new context after the loss: $g"
+    p="$(run "$c" "$T/$c.lost.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the CPU run with a forget failed: $p"
+    cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.lost.cpu.ppm" || fail "$c: after a lost context the chip's window differs from the CPU's"
+    k="$(run "$c" "$T/$c.nolost.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "$c: the run without a loss failed: $k"
+    if [ "$c" = grid_water ] || [ "$c" = last_drift ]; then
+        cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.nolost.ppm" && fail "$c: control: a lost context changed nothing, so the test sees nothing"
+    fi
+    echo "  [ok] $c: a lost context at tick $L of $NT, then the chip == the CPU"
+done
+unset NT
 echo "test_shader_native: PASS ($n carts)"

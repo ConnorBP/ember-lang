@@ -32,9 +32,12 @@ class GlPresenter {
   bool finish(int s, bool nearest, std::string& stage, std::string& reason);
   // DisplayGl::destroy, SDL_GL_DeleteContext, SDL_DestroyWindow (in that order), then SDL_GL_ResetAttributes.
   void close();
+  // A lost context: a new one for the same window, everything on it brought up again (see the .cpp). False: none could be made.
+  bool recover(std::string& stage, std::string& reason);
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
  private:
+  bool bring_up(std::string& stage, std::string& reason);
   bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, int major, std::string& stage, std::string& reason);
 };
 
