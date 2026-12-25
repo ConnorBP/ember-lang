@@ -628,12 +628,12 @@ Places in an endless world are wide places made with `at(x, y, z)` (a number bel
 
 ##### Remembering what the player built
 
-A cart that calls `vox_endless` has to do nothing to keep the player's work: every block the cart writes with `vox_set`, `vox_box` and `vox_ball` outside the land rule is remembered, across sessions and at any distance from home. Land the player only looked at is made again from the seed and costs no storage.
+A cart that calls `vox_endless` has to do nothing to keep the player's work: every block the cart writes with `vox_set`, `vox_box` and `vox_ball` outside the land rule is remembered, across sessions and at any distance from home. Land only looked at is made again from the seed and costs nothing.
 
 - The changes are kept by region of 512 x 512 blocks (32 x 32 pieces), each region a file of its own in two copies with a check sum (the web keeps the same bytes in the browser). Only a region that changed is written, at most every 30 seconds (1,800 ticks) and when the game stops, pauses or goes to the background. A kill in the middle of a save loses at most that save.
-- A region is loaded before the window needs a piece in it; until then the land there is not made and `vox_ready()` is small, so a piece is never shown without the player's changes. A hole the player dug counts as much as a block built, also in the far map.
+- A region is loaded before the window needs a piece in it; until then the land there is not made and `vox_ready()` is small, so a piece is never shown without the player's changes. A dug hole counts as much as a built block, also in the far map.
 - `vox_saved()` says when it is all safe (0) or what is wrong: bit 2 when the store (card or browser) is full or refuses a write (what was saved before is not touched, the changes stay in memory and are tried again), bit 4 for a region that is damaged (both copies; it is never overwritten), bit 8 when too many changes are held in memory to keep them all.
-- A player with several worlds: the world is stored under its seed, or under the number given to `vox_world(id)` before `vox_endless(seed)`. To start over, `vox_world_erase(id)`; to list the worlds, keep their numbers in the cart's own save (the console does not list them).
+- Several worlds: a world is stored under its seed, or the number given to `vox_world(id)` before `vox_endless(seed)`. To start over, `vox_world_erase(id)`; keep the list of worlds in the cart's own save.
 - In a browser one window writes a world: a second window with it plays on and is told (bit 2, a line in the log); so is a browser that keeps nothing for the page.
 - Costs: a lone block is about 3 bytes: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing.
 
