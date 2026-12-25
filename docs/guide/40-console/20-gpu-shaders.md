@@ -159,6 +159,10 @@ They are made of whole numbers (a 32-bit hash for the corners, the place between
 
 `vox_top(x, z)` is the y of the highest block of the column (x, z) of the console's block world, -1 for none or outside the world. It is one read of the map of heights the console keeps for its ray walk, in a shader and in `tick` alike (`console/tests/shaders/vox_top.ember`), so a sun map or a walk over the land needs no `vox_get` loop.
 
+## 5f. Endless worlds in a shader
+
+A cart that calls `vox_endless` can draw its world with a shader. The window of 256 x 256 columns is sent to the chip by pieces of 16 x 16 columns (one rectangle of 1,024 x 16 texels each, the cells and then their light), only the pieces that changed, within the same budget as any world; after a lost context or a cart that starts again the pieces go up again. Places in the shader are counted from home, the window's corner: `vox_pos()` and `h.x`, `h.z` are about 128 to 271, so the single-precision numbers of the chip stay exact at any distance and the picture equals the processor's. `vox_home(0)` and `vox_home(1)` give home's x and z as the low 32 bits (a whole number): `h.x + vox_home(0)` is the true place in 32-bit wrap arithmetic. Walks (the first walk, the walk pass of `vox_see`, the sun walk of `vox_clear`) end at the square of the ready land round the eye (`vox_ready()`, cut by the console to what the chip's copy holds), so an unfinished piece is never seen; the reach should be at most `vox_ready()` or the view simply ends there, hide the edge with haze. The text for an endless world is a second program of the same shader (the text of a bounded world is unchanged); the console makes it only for a cart that asks `vox_endless`, about 1.6% larger (`console/tests/shaders_vox/endless_view.ember`: 30,913 bytes bounded, 31,406 endless). Not in this step: the far map and horizon, files for changed regions.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
