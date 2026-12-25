@@ -3,7 +3,7 @@
 //   The number is the song's score (g_k_score, at most 999,999), final at the moment the song is cleared (kp_finish); a song
 //   that falls silent or shatters posts nothing. A new attempt closes the latch; the server keeps the better score of a name.
 //   SELECT on the title opens the board in browse mode, SELECT on a cleared song's result card opens the initials entry.
-//   The cart's overlay is the shared overlay without the colour 15 (TIDE is Romi's: nothing but her art may use it).
+//   The cart's overlay is the shared overlay without the colour 15 (TIDE is Romi's: nothing but Romi's art may use it).
 // See console/tests/scoreboards_test.cjs.
 const A = 16, B = 32, START = 64, SELECT = 128, DOWN = 8;
 const M_TITLE = 0, M_PLAY = 3;

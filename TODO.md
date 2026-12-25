@@ -708,7 +708,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Console Carts on the JIT, Stages 0 and 1** (`console_run --backend`, `cart_cmp.sh`, `ec_set_backend`, trap registry, stack-headroom rule, W^X pages; emulator wall-clock scale): merged 2026-12-21 (PR #70, `f0bb387`).
 - [x] **Native Audio at the Device's Own Rate** (48 kHz on the ANS13, so ALSA `plug` no longer resamples linearly; reopen at the game's own ALSA hardware rate; per-rate scheduler, tables and compressor checks): merged 2026-12-21 (PR #71, `83b077d`).
 - [x] **3D Block Game Queued, ANS13 Controller Facts and Merge Records** (docs): merged 2026-12-21 (PR #72, `3a12698`).
-- [x] **Scoreboards for Every Console Game** (Ember Pong, Mosskeep and Tidewatch ship dark until their pars are measured; Ember Pong's speed-bonus cap, the user's option C, is the next step): merged 2026-12-21 (PR #73, `2c27980`); 18 of 18 checks, full web gate rc 0.
+- [x] **Scoreboards for Every Console Game** (Ember Pong, Mosskeep and Tidewatch shipped dark until their pars were measured; Ember Pong went live on 2026-12-25, see "More scoreboards" at the end): merged 2026-12-21 (PR #73, `2c27980`); 18 of 18 checks, full web gate rc 0.
 - [x] **Console Carts on the JIT by Default on Native Builds** (plan_CONSOLE_JIT Stages 2 and 5: trap parity, native shims, per-load choice, crash quarantine, `EMBER_POCKET_PERF`; the web stays on the interpreter): merged 2026-12-22 (PR #74, `8786199`); 17 of 17 test jobs.
 - [x] **Analog Sticks and Extra Buttons for Carts** (with the 2026-12-22 docs of PR #76): merged 2026-12-22 (PR #75, `0d26223`).
 - [x] **A Sliding Lead Voice and New Cinder Run Music** (approved by the user): merged 2026-12-22 (PR #77, `54d7c94`).

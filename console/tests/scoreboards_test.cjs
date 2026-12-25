@@ -54,7 +54,7 @@ function loadSources(id) {
 // device drop a palette on a hot swap, console_device.cpp), and keeps v2 otherwise, so a cart that does not set colours keeps its
 // text, its hash and its scoreboard entries.
 function usesV3(s) { return /\bpalette(_fade|_set)?\(/.test(s.rest); }
-// Romi's games keep the colour 15 (TIDE, her wings) for Romi: their overlay is the canonical v2 with every use of colour 15
+// Romi's games keep the colour 15 (TIDE, Romi's wings) for Romi: their overlay is the canonical v2 with every use of colour 15
 // turned into colour 14, so a copy that is not exactly that, or still draws a 15, is wrong
 const ROMI_CARTS = ['glasskey_hall'];
 function noTide(t) { return t.replace(/color\(15\)/g, 'color(14)').replace(/is_me \? 15 :/g, 'is_me ? 14 :'); }

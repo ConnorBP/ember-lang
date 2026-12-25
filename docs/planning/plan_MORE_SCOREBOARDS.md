@@ -7,29 +7,21 @@ there is no board.
 
 ## 1. The three decisions about games that had no board
 
-**Romi's Glasskey Hall: a board, one per song.** A song is a short, replayable test of timing, so the number is the
-song's score (`g_k_score`, at most 999,999: 100 + 2 x combo for a bright hit and 50 + combo for a good one), final the
-moment the song is cleared; a song that falls silent or shatters posts nothing. There are four boards (`main` is the
-first song, then `song2`, `song3`, `song4`) because the songs have different charts and a total across them would make a
-new player wait for the last song before they can compete. The score cannot be farmed: the chart is fixed, a replay can
-only match its own best, and the server keeps the better score of a name. The overlay is the shared one without colour 15
-(`TIDE` is Romi's wings and nothing but her art may use it): `console/carts/glasskey_hall/scoreboard.ember` is the
-canonical overlay with each colour 15 turned into colour 14, and `scoreboards_test.cjs` checks that byte for byte.
+**Romi's Glasskey Hall: a board, one per song.** The number is the song's score (at most 999,999, in practice under 50,000), final
+the moment the song is cleared; a song that falls silent or shatters posts nothing. There are four boards (`main` is the first song, then
+`song2`, `song3`, `song4`) because the charts differ and a total would make a new player wait for the last song; the chart is fixed, so a
+replay can only match its own best. The overlay is the shared one with each colour 15 turned into 14, because colour 15 is Romi's
+and `scoreboards_test.cjs` checks that byte for byte.
 
-**ROOM 404: no board.** The game is a 15 to 20 minute mystery about a sensory-heavy evening, and its own design refuses
-grades: the epilogue card has "zero letter grades, zero shame", resting is a valid ending, and none of the four endings
-presents conformity as winning. Every number a run can produce is either a measure of speed (which rewards rushing past the
-rooms, the opposite of the story and of its Calm mode) or of how few times the player rested or masked (which grades the
-player for the very things the game says are fine). What the game does count, endings found out of four, clues out of
-three and the two stamps, is a collection that saturates for every player who finishes it, so a board of it would be a
-list of players tied at the top. It cannot be saved inside a run, which would make a time honest, but the time would still
-reward the wrong thing. The local epilogue stats stay as they are. If the owner wants a speed board for people who like
-that, "fastest CLEAR SIGNAL" is the only candidate that means something; it is a decision for them, not a default.
+**ROOM 404: no board.** Its own design refuses grades ("zero letter grades, zero shame", resting is a valid ending, no ending
+presents conformity as winning), so a time would reward rushing past the rooms and a count of rests or masks would grade the
+player for what the game says is fine. What it does count (four endings, three clues, two stamps) saturates for everyone who
+finishes. It cannot be saved inside a run, which would keep a time honest, but the time would still reward the wrong thing; if the
+owner wants a "fastest CLEAR SIGNAL" board for those who like that, it is their call.
 
-**Cairnlight: no board.** A peaceful building game has no round, no goal that ends and nothing a number could fairly
-measure: cairns lit by a day would reward a day of grinding and a lucky world, and a leaderboard of it would turn a
-place to rest into a race. It is also being changed on another branch (`feat/cairnlight-view`), so nothing in it is touched
-here.
+**Cairnlight: no board.** A peaceful building game has no round and no goal that ends, so cairns lit by a day would reward grinding
+and a lucky world and turn a place to rest into a race. It is also being changed on another branch (`feat/cairnlight-view`), so nothing
+in it is touched here.
 
 ## 2. Ember Pong: the speed bonus is capped (owner's decision, 2026-12-21)
 
@@ -39,18 +31,22 @@ cap is in `lb_match_points`, so it holds for a real player who is faster than ev
 P75 of the practiced simulated wins, from 72 wins per tier (twice the earlier sample). See the numbers in the ROADMAP
 section and `console/tests/scoreboards/pars.json`.
 
-## 3. Tidewatch and Mosskeep: the boards stay dark
+## 3. Tidewatch and Mosskeep: the boards stay dark (bots not attempted)
 
-The pars need a bot that plays the campaign the way a practiced player does, as Ember Pong's does for one match. None
-exists. Tidewatch needs navigation of four dark sectors by sonar, the drydock economy and the Warden fight; Mosskeep needs
-six chambers of puzzles, combat and Vael (the only automated part is chamber 2, `mosskeep_test.cjs`, which skips the rest
-through debug commands). A scripted route would have no spread of skill, so its time would not be a P75 of anything. A
-guessed par rescales every score when it is corrected, so the boards stay switched off (`TW_PAR_MEASURED` and
-`MK_PAR_MEASURED` are 0) until real play, from the handheld or a person, gives the numbers.
+The pars need a bot that plays the whole campaign the way a practiced or first-time player does, as Ember Pong's bot does for one
+match, and none exists; this job did not build them. Tidewatch (4,229 lines) needs sonar navigation of four dark sectors, the drydock
+economy and the Warden fight; Mosskeep (6,036 lines) needs six chambers of puzzles, combat and Vael (only chamber 2 is automated, in
+`mosskeep_test.cjs`, which skips the rest through debug commands). Each is a job larger than the Pong bot. The rule recorded for them
+is the first-time model's P90 completion time rounded up to 60 s (`pars/human.cjs`, `completionPar`), not Pong's P75. A guessed par
+rescales every score when it is corrected, so the boards stay switched off (`TW_PAR_MEASURED` and `MK_PAR_MEASURED` are 0) until a bot or
+real play gives the numbers.
 
 ## 4. What the server checks
 
-The server (`tools/market/leaderboards.cjs`, `functions/api/v1/leaderboards/[[route]].js`) refuses a score that is not an
-integer in [-2,000,000,000, 2,000,000,000], keeps the better score of a name and fixes a board's direction with its
-first score. It has no limit per board: a score that is possible for the number type but not for the game is accepted.
-That would need a ceiling per board in the server, which changes live behaviour and is left to the owner.
+Before this work the server (`tools/market/leaderboards.cjs`, `functions/api/v1/leaderboards/[[route]].js`) refused only a score that
+is not an integer in [-2,000,000,000, 2,000,000,000]; it kept the better score of a name and fixed a board's direction with the first
+score; it had no limit for a single board. Now a table `BOARD_MAX_SCORE` (the same in both files, parity tested) refuses a score above
+the best possible run of a board: Ember Pong `main` 5045 (3000 + 7 x 150 + the speed cap 995, derived from the cart in the test) and
+Glasskey Hall 13,950 / 29,900 / 36,550 / 46,900 (the perfect-timing run of each song, pinned by `glasskey_hall_test.cjs`; checked by
+hand: a run of N keys with t held tails is the sum of 100 + 2 x min(combo, 50) over the keys + 50 t). Boards not in the table are
+unchanged. Changing a game's scoring means changing its row; the server code is not deployed by this branch.
