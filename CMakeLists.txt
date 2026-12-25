@@ -3703,6 +3703,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(vox_endless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME vox_endless COMMAND vox_endless_test)
             set_tests_properties(vox_endless PROPERTIES TIMEOUT 900)
+            # the far map of an endless world (@far): the fill, the heights against the real land, one step, the controls
+            add_executable(vox_far_test console/tests/vox_far_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_far_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_far_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME vox_far COMMAND vox_far_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(vox_far PROPERTIES TIMEOUT 900)
             # an endless block world as a shader sees it on the processor: the reads of the walk, the light and the heights against a bounded world of the same cells, the same picture at any place
             add_executable(shader_endless_test console/tests/shader_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_endless_test PRIVATE ember_console_core ember_console_carts)
