@@ -199,6 +199,10 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                             return true;
                         };
                         int gw = 0, gh = 0;
+                        if (prep.grid_of.back() >= 0) {   // a second `@grid` on the same function: it would make a grid that no shader fills
+                            errs.push_back({f.loc.line, f.loc.col, "`" + f.name + "` has two `@grid` lines: a shader fills one grid, so write `@grid(w, h)` once"});
+                            continue;
+                        }
                         if (ga.args.size() != 2 || !num(ga.args[0], &gw) || !num(ga.args[1], &gh) || gw < 1 || gh < 1 || gw > kMaxGridSide || gh > kMaxGridSide) {
                             errs.push_back({f.loc.line, f.loc.col, "`@grid(w, h)` on a shader takes the grid's width and height, each from 1 to " + std::to_string(kMaxGridSide) + ": `@grid(80, 72) @shader`"});
                             continue;
@@ -442,8 +446,8 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             continue;
         }
         for (const ShaderDiag& d : e.g.warns) warns.push_back(d);
-        if (e.grid >= 0 && (e.g.reads_pict || e.g.reads_last || e.g.uses_vox || e.g.can_leave)) {
-            errs.push_back({fd->loc.line, fd->loc.col, "a shader that fills a grid works on cells, not on the picture: it cannot use `pget`, `before`, the block world or `return -1`"});
+        if (e.grid >= 0 && (e.g.reads_pict || e.g.reads_last || e.g.uses_vox)) {   // (a negative result is a cell like any other)
+            errs.push_back({fd->loc.line, fd->loc.col, "a shader that fills a grid works on cells, not on the picture: it cannot use `pget`, `before` or the block world"});
             continue;
         }
         if (e.g.reads_pict) {   // J5: a shader that reads the picture, in a cart that never clears it: each tick's picture is built on the one before and only 8 can be kept

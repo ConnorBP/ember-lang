@@ -1163,6 +1163,13 @@ int main(int argc, char** argv) {
     ec_shade_host(0);
     ec_tick(0);
     ok(int32_t(ec_shade_grid_cells(0)[5]) == 0, "grids hostile: a cart does not see the grid of the cart before");
+    // two `@grid` lines on one shader would make a grid that nothing fills (and a chip cannot make a grid of no cells): refused, with the name
+    fails("@grid(4, 4) @grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill, "two @grid lines on one shader", "two `@grid` lines");
+    // a negative number is a cell like any other (only a picture shader leaves a pixel with it)
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { if (x == 3) { return -1; } return 2; }\n" + tick_fill) >= 0, "grids: a grid's shader may return a negative number (" + diag().substr(0, 140) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    ok(int32_t(ec_shade_grid_cells(0)[3]) == -1 && int32_t(ec_shade_grid_cells(0)[4]) == 2, "grids: the negative number is the cell's value");
     // A host that hands the picture to the core for a while and takes it back with no tick in between (the pause screen of the handheld's program does that)
     // keeps what its chip holds: the grids and the picture before are forgotten only when a tick ends on the other side.
     {
