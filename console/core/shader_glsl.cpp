@@ -476,8 +476,8 @@ int e_vox_cell(int i) {)E");
 }
 const char kVoxTopEndlessGlsl[] =
     "int e_vtop(int x, int z) { ivec2 p = (ivec2(x, z) + ivec2(u_ve[0], u_ve[1])) & 255; return int(texelFetch(u_vh, ivec2(p.y, p.x), 0).r) - 1; }\n";
-const char kVoxHomeGlsl[] = "int e_vox_home(int i) { return i == 0 ? u_ve[2] : u_ve[3]; }\n";
-const char kVoxHomeBoundedGlsl[] = "int e_vox_home(int i) { return 0; }\n";
+const char kVoxHomeGlsl[] = "int e_vhome(int i) { return i == 0 ? u_ve[2] : u_ve[3]; }\n";
+const char kVoxHomeBoundedGlsl[] = "int e_vhome(int i) { return 0; }\n";
 
 std::string fmt_float(double v) {
     std::string s(64, '\0');
@@ -502,7 +502,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
         {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
-        {"__vox_top", {"e_vtop", 30, 2}},      {"__vox_home", {"e_vox_home", kCostStep, 1}},
+        {"__vox_top", {"e_vtop", 30, 2}},      {"__vox_home", {"e_vhome", kCostStep, 1}},
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
         {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_start", {"e_vox_start", 200, 2}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},

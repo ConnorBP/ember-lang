@@ -65,7 +65,7 @@ void end_frame(int* out) {
     out[2] = int(int32_t(uint32_t(uint64_t(hx)))); out[3] = int(int32_t(uint32_t(uint64_t(hz))));
     int64_t u = 0;
     out[4] = int(std::min<int64_t>(ready_radius(&u), 128));
-    if (g_test_ready_cap > 0 && out[4] > g_test_ready_cap) out[4] = g_test_ready_cap;
+    if (g_test_ready_cap != 0) out[4] = std::min(out[4], std::max(g_test_ready_cap, 0));   // (-1: none ready)
     out[5] = int(fl_shr(S.cx, 8) - hx); out[6] = int(fl_shr(S.cz, 8) - hz);
 }
 void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen) {

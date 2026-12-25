@@ -33,8 +33,8 @@ console/tests/shaders/water.ember 0 3757 2b5ad9352ac2fd09
 console/tests/shaders/words32.ember 0 11192 c7739b3faf49ac9f
 console/tests/shaders_vox/big.ember refused
 console/tests/shaders_vox/changes.ember 0 23310 35bd4ec8c19963af
-console/tests/shaders_vox/endless_view.ember 0 30919 74b72902eac30e95
-console/tests/shaders_vox/endless_view.ember 1 31412 7679986ef6257de3
+console/tests/shaders_vox/endless_view.ember 0 30913 1b76952bb10b37a3
+console/tests/shaders_vox/endless_view.ember 1 31406 c0ba2bdb64f8ff6f
 console/tests/shaders_vox/hostile.ember 0 23359 08917115df1ba45d
 console/tests/shaders_vox/looktable.ember 0 22568 e12c6655cc225f4f
 console/tests/shaders_vox/plants.ember 0 24783 8440e103c29d096d

@@ -40,7 +40,7 @@ void look_changed();                      // a texture or a block look changed
 // set when the piece across side d (0 +x, 1 -x, 2 +z, 3 -z) is in the window and is the world's neighbour (not a piece of another age in the next slot).
 // The light and the walks cross a piece's border only when that bit is set; inside a piece nothing is asked.
 extern uint8_t g_win_nbr[256];
-extern int g_test_ready_cap;   // tests only: the most ready cells a call of an endless world is given (0: no cap); knob 7 = 1: the chip's calls keep the live ready count (not cut to its copy)
+extern int g_test_ready_cap;   // tests only: the most ready cells a call of an endless world is given (0: no cap, -1: none ready); knob 7 = 1: the chip's calls keep the live ready count (not cut to its copy)
 extern int g_vox_knob[8];   // tests only
 inline int win_slot(int px, int pz) { return ((px >> 4) << 4) | (pz >> 4); }
 // the world column (x, z) -> its physical column, false when its piece is not in the window
