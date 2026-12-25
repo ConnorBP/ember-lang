@@ -95,6 +95,27 @@ void clear_cells(int s) {
 }
 
 inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}  // namespace (the next function is the far map's: it reads what the player built in pieces that are not here)
+// The highest block the player kept in the 4 x 4 columns of far cell (cx, cz) of a piece that is not in the window (a plant is not the horizon): 1 + its y and its block.
+bool win_store_top(int64_t cx, int64_t cz, int* h, int* id) {
+    const auto it = W.store.find(key_of(cx >> 2, cz >> 2));
+    if (it == W.store.end()) return false;
+    const State& S = mut();
+    const int lx0 = int(cx & 3) * 4, lz0 = int(cz & 3) * 4;
+    int bh = 0, bid = 0;
+    for (const auto& e : it->second) {
+        const int local = e.first, v = e.second;
+        const int lx = local >> 10, lz = (local >> 6) & 15, y = local & 63;
+        if (v == 0 || lx < lx0 || lx >= lx0 + 4 || lz < lz0 || lz >= lz0 + 4 || cross_id(v)) continue;
+        if (y + 1 > bh) { bh = y + 1; bid = v; }
+    }
+    (void)S;
+    if (bh == 0) return false;
+    *h = bh;
+    *id = bid;
+    return true;
+}
+namespace {
 // defer: the light's removal is left to the caller (light_piece_remove_run) and the seeds are returned in *deferred
 int64_t evict(int s, LightSeeds** deferred = nullptr) {
     State& S = mut();

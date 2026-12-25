@@ -153,10 +153,10 @@ void height_tests() {
 void example_tests() {
   std::string ex;
   ok(read_file(std::getenv("FAR_EXAMPLE_FILE") ? std::string(std::getenv("FAR_EXAMPLE_FILE")) : std::string(std::getenv("EMBER_REPO")) + "/console/examples/endless.ember", ex), "read the example");
-  const int64_t X0 = 100005300, Z0 = -50002225;
+  const int64_t X0 = 100005200, Z0 = -50002335;
   auto cart_at = [&](int64_t bx, int64_t bz) {
-    std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
-    return repl(t, "global pz: i64 = (0 - 50002225) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
+    std::string t = repl(ex, "global px: i64 = 100005200 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
+    return repl(t, "global pz: i64 = (0 - 50002335) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
   };
   int64_t total = 0, within = 0, same = 0, cells_n = 0;
   int hist[8] = {};
@@ -169,8 +169,8 @@ void example_tests() {
     ok(settle(cart_at(sp.first + 400, sp.second)), "example: the map and the land settle at B");
     const std::vector<uint8_t> B = far_bytes();
     int n = 0, w = 0, sm = 0;
-    for (int64_t dxb = 400 - 90; dxb <= 400 + 90; dxb += 4)
-      for (int64_t dzb = -90; dzb <= 90; dzb += 4) {
+    for (int64_t dxb = 330 - 90; dxb <= 330 + 90; dxb += 4)
+      for (int64_t dzb = 70 - 90; dzb <= 70 + 90; dzb += 4) {
         const int64_t cx = (sp.first + dxb) >> 2, cz = (sp.second + dzb) >> 2;
         const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
         const int d = std::abs(int(A[o]) - int(B[o]));
@@ -184,25 +184,25 @@ void example_tests() {
               hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7]);
   ok(total > 3000 && within * 100 >= total * 95, "the example's far heights are within 2 blocks of the real land in at least 95% of the cells");
   (void)same; (void)cells_n;
-  // control: the same measure with the trees' spill over the next cells left out of the rule must fail it
+  // control: the same measure with the trees' spill over the next cells and the crowns' height left out of the rule must fail it
   {
-    const std::string broken = repl(ex, "if (sp > top) { return far(sp, LEAF); }", "if (sp > top + 1000) { return far(sp, LEAF); }");
+    const std::string broken = repl(repl(ex, "if (sp > top) { return far(sp, LEAF); }", "if (sp > top + 1000) { return far(sp, LEAF); }"), "top = h + 10; id = LEAF;", "top = h; id = LEAF;");
     auto cart_b = [&](int64_t bx, int64_t bz) {
-      std::string t = repl(broken, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
-      return repl(t, "global pz: i64 = (0 - 50002225) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
+      std::string t = repl(broken, "global px: i64 = 100005200 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
+      return repl(t, "global pz: i64 = (0 - 50002335) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
     };
     ok(settle(cart_b(X0, Z0)), "example control: settle at A");
     const std::vector<uint8_t> A = far_bytes();
-    ok(settle(cart_at(X0 + 400, Z0)), "example control: settle at B (the true rule: the real land is the measure)");
+    ok(settle(cart_at(X0 + 330, Z0 + 70)), "example control: settle at B (the true rule: the real land is the measure)");
     const std::vector<uint8_t> B = far_bytes();
     int n = 0, w = 0;
-    for (int64_t dxb = 400 - 90; dxb <= 400 + 90; dxb += 4)
-      for (int64_t dzb = -90; dzb <= 90; dzb += 4) {
+    for (int64_t dxb = 330 - 90; dxb <= 330 + 90; dxb += 4)
+      for (int64_t dzb = 70 - 90; dzb <= 70 + 90; dzb += 4) {
         const int64_t cx = (X0 + dxb) >> 2, cz = (Z0 + dzb) >> 2;
         const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
         ++n; w += std::abs(int(A[o]) - int(B[o])) <= 2;
       }
-    control("the example's far rule without the trees' spill (" + std::to_string(w * 100 / n) + "% within 2 blocks)", w * 100 < n * 95);
+    control("the example's far rule without the trees' spill and crowns (" + std::to_string(w * 100 / n) + "% within 2 blocks)", w * 100 < n * 95);
   }
 }
 
@@ -245,6 +245,35 @@ void control_tests() {
   control("the wrap of the far map left out (" + std::to_string(wrap) + " of " + std::to_string(n) + " directions)", wrap >= 1);
 }
 
+// what the player built stays on the horizon: a tower of blocks raised near the start, the player walks (jumps) 700 blocks away, so its piece is gone from the window and its
+// far slot is the other side's, and comes back to 200 blocks from it: the far map shows the tower where the land rule alone would not
+void built_tests() {
+  Pose pz;
+  std::string t = cart_for(pz);
+  const int64_t bx = pz.px + pz.dx + 10, bz = pz.pz + pz.dz + 6;
+  const std::string t0 = t;
+  t = repl(t, "    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);\n", "    let f: i64 = frame();\n    let mut ox: i64 = 0;\n    if (f > 700) { ox = 700 * 256; }\n    if (f > 2300) { ox = 200 * 256; }\n    if (f == 40) { vox_box(at(" + std::to_string(bx) + ", 18, " + std::to_string(bz) + "), at(" + std::to_string(bx) + ", 58, " + std::to_string(bz) + "), TOWER, -1); }\n    vox_cam(PX + DX * 256 + ox, PY, PZ + DZ * 256);\n");
+  ok(t != t0, "the built-tower cart is made from the far test cart");
+  auto cell_h = [&](int* id) {
+    const int64_t cx = bx >> 2, cz = bz >> 2;
+    const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+    *id = vox::far_data()[o + 1];
+    return int(vox::far_data()[o]);
+  };
+  for (int pass = 0; pass < 2; ++pass) {
+    ec_far_set(1, pass == 0 ? 0 : 4);
+    ok(load(t), "the built-tower cart loads");
+    for (int i = 0; i < 3600; ++i) ec_tick(0);
+    int id = 0;
+    const int h = cell_h(&id);
+    int64_t u = 0;
+    std::printf("FAR_BUILT %s: the far cell of the player's tower has height %d (the land alone says less), block %d, ready %d\n", pass == 0 ? "kept" : "control", h, id, vox::ready_radius(&u));
+    if (pass == 0) ok(h >= 58 && id == 7, "a tower the player built stays on the horizon after its piece was left far behind and the player came back");
+    else control("a far map that does not keep the player's built blocks loses the tower", h < 58);
+  }
+  ec_far_set(1, 0);
+}
+
 void no_far_tests() {
   std::string t;
   ok(read_file(std::string(std::getenv("EMBER_REPO") ? std::getenv("EMBER_REPO") : ".") + "/console/tests/shaders_vox/endless_view.ember", t), "read endless_view.ember");
@@ -271,6 +300,7 @@ int main(int argc, char** argv) {
   example_tests();
   step_tests();
   control_tests();
+  built_tests();
   no_far_tests();
   if (g_fails) { std::fprintf(stderr, "vox_far_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_far_test: PASS (%d checks, 0 failed)\n", g_checks);

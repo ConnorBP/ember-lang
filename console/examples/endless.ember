@@ -21,18 +21,27 @@ const TRUNK: i64 = 8;
 const TUFT: i64 = 9;     // a plant: two flat planes (block flag 256)
 const FLOWER: i64 = 10;
 const TOWER: i64 = 11;   // the landmark's stone
+const FLOOR: i64 = 12;   // the far map's ground under a forest's trees (never a real block: it is dim meadow near the seam and dark moss far away)
 const SEA: i64 = 16;
 const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
 
-global px: i64 = 100005300 * 256;   // where you are, in 1/256 block
-global pz: i64 = (0 - 50002225) * 256;
-global yaw: i64 = 3500;             // 4096 to a turn: the first view has the lake to the right and a striped tower above the forest ahead
+global px: i64 = 100005200 * 256;   // where you are, in 1/256 block
+global pz: i64 = (0 - 50002335) * 256;
+global yaw: i64 = 1500;             // 4096 to a turn: the first view has a tower on the horizon ahead to the left, forest and clay cliffs beyond, and a snowy range behind your right shoulder
 
-// the height of the ground: broad hills (a lattice of 64 blocks) and small ones (16), 5 to 44
-fn height(x: i64, z: i64) -> i64 { return 5 + hills(3, 6, x, z) / 2400 + hills(7, 4, x, z) / 5200; }
+// the height of the ground: broad hills (a lattice of 64 blocks) and small ones (16), 5 to 44; over them the shapes of several hundred blocks that you see from far
+// away: ranges (a lattice of 512 blocks: where it is high, the land rises to 60, with rock and snow on top) and basins (256: where it is low, the land sinks into a sea)
+fn height(x: i64, z: i64) -> i64 {
+    let mut h: i64 = 5 + hills(3, 6, x, z) / 2400 + hills(7, 4, x, z) / 5200;
+    let e: i64 = hills(5, 9, x, z);
+    if (e > 38000) { h = min(h + (e - 38000) / 500, 62); }
+    let b: i64 = hills(9, 8, x, z);
+    if (b < 20000) { h = max(h - (20000 - b) / 560, 2); }
+    return h;
+}
 
-// where the forests are (a broad noise: about two fifths of the land)
-fn forest(x: i64, z: i64) -> bool { return hills(11, 6, x, z) > 34000; }
+// where the forests are (a broad noise, a lattice of 256 blocks: about a third of the land)
+fn forest(x: i64, z: i64) -> bool { return hills(11, 8, x, z) > 36000; }
 
 // The landmark: a tower of 4 x 4 blocks, 28 high with a spire, about one in every 64 x 64 cells (256 blocks). A region of 64 x 64 cells has 64 places for it (the cells at 3 and 5
 // of every 8, number 0..63), and three of them are candidates (a hash of the region); the first candidate on dry, not too high land has the tower. Only a cell on that lattice
@@ -151,6 +160,7 @@ fn horizon(x: i64, z: i64) -> i64 {
         let r: i64 = hash(x, z);
         id = h > 36 || (r >> 3) % 8 < h - 33 ? SNOW : ((r & 7) < h - 28 ? ROCK : GRASS);
     } else if ((x & 3) == 2 && (z & 3) == 2 && hash(cx * 7 + 1, cz) % 5 == 0 && tree_here(cx, cz, x, z, h)) { top = h + 10; id = LEAF; }
+    else if (forest(x, z)) { id = FLOOR; }   // (a forest from afar: the ground under the trees is dark, so the crowns are not polka dots on a bright meadow)
     let sp: i64 = spill(cx, cz);
     if (sp > top) { return far(sp, LEAF); }
     return far(top, id);
@@ -170,9 +180,28 @@ fn isin(a: i64) -> i64 {
 global g_view: f32 = 480.0f;   // how far vox_see looks (a global: the console reads the number from it): the real blocks as far as they are ready, then the far map
 
 // the colour a block shows far away (a texture's grain would shimmer)
-fn flat(id: i64) -> i64 { return id == GRASS ? 5 : (id == SAND ? 7 : (id == SNOW ? 10 : (id == ROCK ? 9 : (id == DIRT || id == TRUNK ? 6 : (id == TOWER ? 15 : 4))))); }
+fn flat(id: i64) -> i64 { return id == FLOOR ? 4 : id == GRASS ? 5 : (id == SAND ? 7 : (id == SNOW ? 10 : (id == ROCK ? 9 : (id == DIRT || id == TRUNK ? 6 : (id == TOWER ? 15 : 4))))); }
 // the colour of a face that the sun does not light: cool (the palette's second tone of each)
 fn cool(c: i64) -> i64 { return c == 5 ? 4 : (c == 9 ? 8 : (c == 7 ? 15 : (c == 10 ? 3 : (c == 12 ? 11 : (c == 15 ? 6 : c))))); }
+
+// Far away the haze takes the colours back in steps (2, 3 of 3), but each kind of land keeps its own tone, so a snowy range, a coast, a forest, a plain and a tower still differ
+// at 400 blocks: the colour of the palette and how bright it is (a snowy range stays the lightest, a forest the darkest, the tower keeps its ochre)
+fn haze_c(id: i64, step: i64) -> i64 {
+    if (id == SNOW) { return step == 2 ? 10 : 2; }
+    if (id == TOWER) { return 15; }
+    if (id == WATER) { return step == 2 ? 12 : 2; }
+    if (id == SAND) { return step == 2 ? 7 : 3; }
+    return 3;
+}
+fn haze_b(id: i64, step: i64) -> f32 {
+    if (id == SNOW) { return step == 2 ? 0.97f : 1.0f; }
+    if (id == TOWER) { return step == 2 ? 0.92f : 0.84f; }
+    if (id == WATER) { return step == 2 ? 0.86f : 0.96f; }
+    if (id == SAND) { return step == 2 ? 0.95f : 0.92f; }
+    if (id == ROCK) { return step == 2 ? 0.80f : 0.86f; }
+    if (id == LEAF || id == FLOOR) { return step == 2 ? 0.58f : 0.72f; }
+    return step == 2 ? 0.84f : 0.92f;
+}
 
 // The chip's picture. vox_see walks the rays in a pass of its own; then every pixel is one colour of the palette (see start()) and one level of light.
 @shader
@@ -187,9 +216,9 @@ fn view(x: f32, y: f32) -> i64 {
         return lit(d.y < 0.05f ? 2 : (d.y < 0.13f ? 3 : 1), 100);   // the sky in three flat bands
     }
     // haze: whole steps toward the horizon's colour, the last a solid silhouette of the far hills (the distances are fixed: the haze must not move when the land that is ready does)
-    let fog: f32 = clamp((h.far - 70.0f) / 400.0f, 0.0f, 1.0f) * 3.0f;
+    let fog: f32 = clamp((h.far - 100.0f) / 380.0f, 0.0f, 1.0f) * 4.0f;
     let step: i64 = (floor(fog) as i64) + (fract(fog) > dth * 0.8f + 0.1f ? 1 : 0);
-    if (step >= 3) { return lit(2, 100); }
+    if (step >= 4) { return lit(2, 100); }
     let l: vec3 = vox_light3(h, TUFT, FLOWER);   // the sky's light, the lamps' light, the corner shade (a plant is lit by its own cell)
     let n: vec3 = h.out;
     let facing: f32 = max(dot(n, sun), 0.0f);
@@ -199,6 +228,7 @@ fn view(x: f32, y: f32) -> i64 {
     let ao: f32 = h.side == 4 ? 1.0f : 1.0f - 0.45f * l.z;
     let mut b: f32 = 0.34f + 0.36f * l.x * ao + 0.5f * facing * seen * ao + 0.4f * l.y;
     let mut c: i64 = h.far > 26.0f ? flat(h.id) : vox_paint(h);
+    if (h.id == FLOOR) { c = (h.far - 110.0f) / 80.0f > dth ? 4 : 5; }   // (dim meadow at the seam, moss from far)
     let warm: bool = facing * seen > 0.2f + 0.25f * dth;
     // a hash of the true place of the block (the shader counts from the window's corner; vox_home is that corner): a few percent of brightness from block to block, a patchwork
     let v: i64 = hash((h.x + vox_home(0)) * 31 + h.y, h.z + vox_home(1)) & 7;
@@ -218,7 +248,8 @@ fn view(x: f32, y: f32) -> i64 {
         else if (w > 0.55f && dot(normalize(vec3(d.x, 0.0f - d.y, d.z)), sun) > 0.97f) { c = 13; b = 1.0f; }
     } else if (warm) { b = b + 0.1f; } else { c = cool(c); }
     if (step == 1) { b = b * 0.8f + 0.2f; }
-    if (step == 2) { c = 3; b = 0.85f; }
+    if (step >= 2) { c = haze_c(h.id, step); b = haze_b(h.id, step); }
+    else if (h.id == FLOOR) { b = b * 0.88f; }
     return lit(c, clamp((b * 100.0f) as i64, 0, 100));
 }
 
@@ -377,8 +408,8 @@ fn tick() {
     if (btn(1)) { nx = px - (isin(yaw) * step) / 256; nz = pz - (isin(yaw + 1024) * step) / 256; }
     if (vox_get(nx >> 8, height(nx >> 8, nz >> 8), nz >> 8) != TRUNK && height(nx >> 8, nz >> 8) >= SEA - 1) { px = nx; pz = nz; }   // a trunk stops you, and so does water deeper than your knees
     let ground: i64 = max(height(px >> 8, pz >> 8), SEA);
-    vox_cam(px, (ground + 3) * 256, pz);
-    vox_look(yaw, 0 - 100, 28, 0);
+    vox_cam(px, (ground + 6) * 256, pz);
+    vox_look(yaw, 0 - 25, 28, 0);
     if (gpu() > 0) {
         cls(0);
         vox_view();

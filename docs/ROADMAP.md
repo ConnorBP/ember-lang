@@ -3664,6 +3664,7 @@ Done: a far map of 256 x 256 cells of 4 x 4 blocks round the player (about 480 b
 
 Open (queued, also in TODO.md):
 - Web modules in the repository must be rebuilt and `console/web_module_inputs.txt` re-stamped (the far map changed the core and the web host).
-- Player-made changes under a far cell: a made piece whose slot is reused is not remembered for the far map (stored edits for far cells after slot reuse).
+- Player-made changes under a far cell: DONE for what the player builds (a far cell that is filled again takes the highest block the player kept in its piece when that is higher than the rule); NOT done for blocks the player takes away (a dug hole is not shown on the horizon) and for edits lost when the store is full. It would need the far map to run the land rule with the stored edits laid over it for such a piece (a tick's worth of work for every stored piece in view).
+- The dip of 3 to 4 pictures in one second of a sprint (56 to 58 instead of 60): found to depend on the place, not on an event (open water in view costs about 1.3 ms more a frame; no ladder change, no pace change, no save); to be reduced only by a cheaper far water look.
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
 - A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.

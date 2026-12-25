@@ -132,6 +132,14 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id) {
     return true;
 }
 
+// what the player built in a piece that is not in the window stands on the horizon too: where it is higher than the land rule says, the cell takes it
+// (a block taken away is not remembered here: a hole is not a landmark)
+void keep_built(int64_t cx, int64_t cz, int* h, int* id) {
+    if (g_far_knob & 4) return;   // (tests only: the control that leaves the player's tower out)
+    int bh = 0, bid = 0;
+    if (win_store_top(cx, cz, &bh, &bid) && bh > *h) { *h = bh; *id = bid; }
+}
+
 // the pieces that are whole now take their cells from the real land (those whose stamp moved since), at most `cap` of them
 void sync_pieces(Far& f, int cap, int64_t* cost) {
     for (int n = 0; n < 256 && cap > 0; ++n) {
@@ -255,14 +263,18 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
                     if (cell_valid(f, px, pz, 1)) continue;
                     int rh = 0, rid = 0;
                     if (real_cell(px, pz, &rh, &rid)) { put_cell(f, px, pz, rh, rid, 2); continue; }
-                    put_cell(f, px, pz, ok_rule ? int(out & 255) : 0, ok_rule ? int((out >> 8) & 127) : 0, 1);
+                    int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0;
+                    keep_built(px, pz, &ch, &ci);
+                    put_cell(f, px, pz, ch, ci, 1);
                 }
         } else {
             int64_t u = 0, out = 0;
             const bool ok_rule = call_rule(rule, ctx, cx * 4 + 2, cz * 4 + 2, &u, &out);
             spent += u;
             ++calls;
-            put_cell(f, cx, cz, ok_rule ? int(out & 255) : 0, ok_rule ? int((out >> 8) & 127) : 0, 2);
+            int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0;
+            keep_built(cx, cz, &ch, &ci);
+            put_cell(f, cx, cz, ch, ci, 2);
         }
     }
     f.prof.units += spent;

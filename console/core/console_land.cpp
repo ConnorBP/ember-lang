@@ -82,6 +82,11 @@ bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* lin
         ParseResult pr = parse(std::move(lr.toks));
         if (!pr.ok) { *err = "internal: the far driver did not parse"; *line = *col = 0; return false; }
         for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+        // (the push may move the vector's storage: the pointer to the @land function is taken again)
+        found = nullptr;
+        for (const FuncDecl& f : prog.funcs)
+            for (const Annotation& a : f.annotations)
+                if (a.name == "land") found = &f;
     }
     if (!found) return true;
     std::string why;

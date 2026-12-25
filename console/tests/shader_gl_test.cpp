@@ -1,3 +1,4 @@
+#include <array>
 // shader_gl_test [--repo ROOT] [--ticks N] [--out DIR] [--cart FILE]... [--bench N]
 // The @shader carts of console/tests/shaders drawn two ways and compared (docs/planning/plan_GPU_SHADERS.md 5.4, 7):
 //   the CPU way: the core runs each shader function itself (ec_shade_host off, ec_framebuffer is complete);
@@ -1345,14 +1346,14 @@ void far_pictures(ShaderGl& sg, const std::string& repo, const std::string& dir,
   if (!read_file(repo + "/console/examples/endless.ember", ex)) { std::fprintf(stderr, "no example\n"); return; }
   if (far_near > 0) ec_far_set(0, far_near);
   auto cart = [&](int64_t px, int64_t pz, int64_t yaw, bool walk) {
-    std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(px * 256) + ";");
-    t = repl(t, "global pz: i64 = (0 - 50002225) * 256;", "global pz: i64 = " + std::to_string(pz * 256) + ";");
-    t = repl(t, "global yaw: i64 = 3500;", "global yaw: i64 = " + std::to_string(yaw) + ";");
+    std::string t = repl(ex, "global px: i64 = 100005200 * 256;", "global px: i64 = " + std::to_string(px * 256) + ";");
+    t = repl(t, "global pz: i64 = (0 - 50002335) * 256;", "global pz: i64 = " + std::to_string(pz * 256) + ";");
+    t = repl(t, "global yaw: i64 = 1500;", "global yaw: i64 = " + std::to_string(yaw) + ";");
     if (view > 0) t = repl(t, "global g_view: f32 = 480.0f;", "global g_view: f32 = " + std::to_string(view) + ".0f;");
     if (walk) { t = repl(t, "if (btn(0)) {", "if (frame() > 899) {"); t = repl(t, "btn(4) ? 180 : 60", "180"); }
     return t;
   };
-  const int64_t X0 = 100005300, Z0 = -50002225;
+  const int64_t X0 = 100005200, Z0 = -50002335;
   struct P { const char* name; int64_t dx, dz, yaw; };
   const P poses[] = {{"home0", 0, 0, 0}, {"home1", 0, 0, 1024}, {"home2", 0, 0, 2048}, {"home3", 0, 0, 3072}, {"a0", 900, -700, 0}, {"a1", 900, -700, 1024}, {"a2", 900, -700, 2048}, {"a3", 900, -700, 3072},
                      {"b0", -2600, 1300, 512}, {"b1", -2600, 1300, 1536}, {"b2", -2600, 1300, 2560}, {"b3", -2600, 1300, 3584}};
@@ -1365,11 +1366,43 @@ void far_pictures(ShaderGl& sg, const std::string& repo, const std::string& dir,
       q.dx = int64_t(std::atoi(std::getenv("FAR_SCAN")) + 5000 * (i % 3) - 4000 * (i / 3)); q.dz = int64_t(1500 * (i / 3) + 700 * (i % 3) - 3000); q.yaw = y * 1024 + 256;
     }
   }
+  if (std::getenv("FAR_POSES")) {   // "dx,dz,yaw;..." from home: any poses
+    scan.clear(); scan_names.clear();
+    std::string v = std::getenv("FAR_POSES");
+    std::vector<std::array<long long, 3>> L;
+    for (size_t at = 0; at < v.size();) {
+      long long a = 0, b = 0, c = 0; int used = 0;
+      if (std::sscanf(v.c_str() + at, "%lld,%lld,%lld%n", &a, &b, &c, &used) < 3) break;
+      L.push_back({a, b, c}); at += size_t(used); if (at < v.size() && v[at] == ';') ++at;
+    }
+    for (size_t i = 0; i < L.size(); ++i) scan_names.push_back("p" + std::to_string(i));
+    for (size_t i = 0; i < L.size(); ++i) scan.push_back({scan_names[i].c_str(), int64_t(L[i][0]), int64_t(L[i][1]), int64_t(L[i][2])});
+  }
   if (std::getenv("FAR_YAWS")) { scan.clear(); scan_names.clear(); for (int i = 0; i < 16; ++i) scan_names.push_back("yaw" + std::to_string(i)); for (int i = 0; i < 16; ++i) scan.push_back({scan_names[size_t(i)].c_str(), 0, 0, int64_t(std::atoi(std::getenv("FAR_YAWS")) + (std::getenv("FAR_YSTEP") ? std::atoi(std::getenv("FAR_YSTEP")) : 30) * i)}); }
   for (const P& p : scan.empty() ? std::vector<P>(poses, poses + 12) : scan) {
     const EPic g = epicture(sg, 1, cart(X0 + p.dx, Z0 + p.dz, p.yaw, false), 1 << 30, err);
     std::printf("far picture %s: %s, ready %d, far ok %d\n", p.name, g.good ? "ok" : "NOT ready", g.ready, ec_far_info(2));
     write_ppm_shown(dir + "/pic_" + p.name + ".ppm", g.idx, g.lvl);
+    if (std::getenv("FAR_MAP")) {   // the far map from above (north is up, east right): colour by block, shade by height; the eye is the middle
+      const uint8_t* D = vox::far_data();
+      const int64_t ex = (X0 + p.dx) >> 2, ez = (Z0 + p.dz) >> 2;   // the eye's cell (the cart stands there)
+      { std::FILE* fb = std::fopen((dir + "/map_" + p.name + ".bin").c_str(), "wb");   // raw: 256 x 256 cells (x, then z) of (1 + height, block), then the eye's cell (x, z) as two int64
+        if (fb) { std::fwrite(D, 1, size_t(256) * 256 * 2, fb); const int64_t e2[2] = {ex, ez}; std::fwrite(e2, sizeof e2, 1, fb); std::fclose(fb); } }
+      std::FILE* f = std::fopen((dir + "/map_" + p.name + ".ppm").c_str(), "wb");
+      if (f) {
+        std::fprintf(f, "P6\n256 256\n255\n");
+        for (int row = 0; row < 256; ++row) for (int col = 0; col < 256; ++col) {
+          const int cx = int((ex - 128 + col) & 255), cz = int((ez - 128 + row) & 255);
+          const int h = D[(size_t(cx) * 256 + size_t(cz)) * 2] - 1, id = D[(size_t(cx) * 256 + size_t(cz)) * 2 + 1];
+          int r = 128, gg = 128, b = 128;
+          switch (id) { case 4: r = 40; gg = 90; b = 170; break; case 5: r = 220; gg = 200; b = 140; break; case 3: r = 60; gg = 150; b = 110; break; case 6: r = 245; gg = 245; b = 250; break;
+                        case 1: r = 140; gg = 130; b = 120; break; case 7: r = 20; gg = 80; b = 90; break; case 11: r = 255; gg = 40; b = 40; break; default: break; }
+          const int sh = id == 4 ? 100 : 55 + h * 2;
+          std::fputc(std::min(255, r * sh / 100), f); std::fputc(std::min(255, gg * sh / 100), f); std::fputc(std::min(255, b * sh / 100), f);
+        }
+        std::fclose(f);
+      }
+    }
     if (std::getenv("FAR_TOWERS")) {   // where the towers of the far map are, in blocks from the eye (east, south)
       const uint8_t* D = vox::far_data();
       int64_t cx_eye = 0, cz_eye = 0; { int64_t hx, hz; vox::window_home(&hx, &hz); cx_eye = (hx + ec_vox_info(9 - 9) * 0) >> 2; cz_eye = hz >> 2; }
@@ -1404,7 +1437,7 @@ void far_pictures(ShaderGl& sg, const std::string& repo, const std::string& dir,
     g_vox_budget = 1 << 20;
     ec_vox_gpu_reset();
     sg.clear_programs();
-    if (!load_src(cart(X0, Z0, 3200, true))) { std::fprintf(stderr, "load failed\n"); return; }
+    if (!load_src(cart(X0, Z0, 2600, true))) { std::fprintf(stderr, "load failed\n"); return; }
     std::vector<int> prog_of;
     int shot = 0;
     for (int t = 0; t < frames * run_every + 900; ++t) {
@@ -1644,9 +1677,9 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     if (!outdir.empty()) {   // vox_draw (no chip) at four places of the land: the start, a snow top, a shore, a forest
       const int64_t PZ[][3] = {{300, 75, 0}, {188, 150, 0}, {196, 0, 1024}, {172, -10, 0}};
       for (int k = 0; k < 4; ++k) {
-        std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(100000000 + PZ[k][0]) + " * 256;");
-        t = repl(t, "(0 - 50002225) * 256", "(0 - 50000000 + " + std::to_string(PZ[k][1]) + ") * 256");
-        t = repl(t, "global yaw: i64 = 3500;", "global yaw: i64 = " + std::to_string(PZ[k][2]) + ";");
+        std::string t = repl(ex, "global px: i64 = 100005200 * 256;", "global px: i64 = " + std::to_string(100000000 + PZ[k][0]) + " * 256;");
+        t = repl(t, "(0 - 50002335) * 256", "(0 - 50000000 + " + std::to_string(PZ[k][1]) + ") * 256");
+        t = repl(t, "global yaw: i64 = 1500;", "global yaw: i64 = " + std::to_string(PZ[k][2]) + ";");
         const EPic vv = epicture(sg, 0, t, 1 << 30, err);
         write_ppm_lit(outdir, "vd_" + std::to_string(k), vv.idx, vv.lvl);
       }
