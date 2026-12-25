@@ -19,7 +19,7 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 make_bin() { # make_bin <file>
   cat > "$1" <<'STUB'
 #!/bin/bash
-case "$1" in --help) [ "${STUB_NOEXEC:-0}" = 1 ] && case "$0" in /dev/shm/*) ;; *) exit 126 ;; esac; echo "stub help"; exit 0 ;; esac
+case "$1" in --help) [ "${STUB_NOEXEC:-0}" = 1 ] && case "$0" in "${STUB_EXEC_AT:-/dev/shm}"/emberpocket-bin.*) ;; *) exit 126 ;; esac; echo "stub help"; exit 0 ;; esac
 { echo "args: $*"; echo "maplen: ${#SDL_GAMECONTROLLERCONFIG}"; echo "pid: $$"; } >> "${STUB_OUT:-/dev/null}"
 [ -n "${STUB_OUT:-}" ] && printf '%s\n' "$SDL_GAMECONTROLLERCONFIG" > "$STUB_OUT.map"
 case "${STUB_MODE:-quick}" in
@@ -199,9 +199,12 @@ check "the log counts the cut" 'LOGF | grep -q "PortMaster sdl_controllerconfig 
 check "the pad is still mapped after the cut" 'LOGF | grep -q "pad check: COVERED"'
 check "multi-word GPTOKEYB was split and started" 'LOGF | grep -q "gptokeyb: env PM_STUB=1 "'
 check "only Linux lines were exported, handheld lines first" '! grep -q "platform:Windows\|platform:Mac\|platform:iOS\|platform:Android" $T/out.log.map && head -1 $T/out.log.map | grep -q "^19"'
-echo "== 8. noexec mount (the stub exits 126 outside /dev/shm) =="
+# The first place that can really run a file: /dev/shm on the handhelds, /tmp in a container (docker mounts /dev/shm noexec).
+XAT=/tmp; xp="$(mktemp /dev/shm/ember_exec_probe.XXXXXX 2>/dev/null || true)"
+if [ -n "$xp" ]; then printf '#!/bin/sh\nexit 0\n' > "$xp"; chmod 755 "$xp"; if "$xp" 2>/dev/null; then XAT=/dev/shm; fi; rm -f "$xp"; fi
+echo "== 8. noexec mount (the stub exits 126 outside $XAT) =="
 new_env nx ark; make_fwdb "$T/fwdb.txt" 1000
-run_launcher x STUB_NOEXEC=1 STUB_MODE=quick STUB_QUICK_SECS=1
+run_launcher x STUB_EXEC_AT="$XAT" STUB_NOEXEC=1 STUB_MODE=quick STUB_QUICK_SECS=1
 check "RAM copy used" 'LOGF | grep -q "not executable here" && LOGF | grep -q "RAM copy: "'
 check "RAM copy removed again" '! ls /dev/shm/emberpocket-bin.* /tmp/emberpocket-bin.* >/dev/null 2>&1'
 

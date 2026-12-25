@@ -1678,6 +1678,11 @@ async function handlePostCart(request, env) {
   if (!auth.authenticated && !allowAnon && !entry.official) {
     return jsonResp(401, { ok: false, error: 'sign in to publish' }, request, env);
   }
+  // A shader runs on the player's graphics chip. Until the console can stop a heavy one everywhere (plan_GPU_SHADERS 10.1), only official
+  // carts may bring one. Any mention counts, in a comment too: a wrong yes would be worse than a wrong no.
+  if (!entry.official && payload.source.includes('@shader')) {
+    return jsonResp(400, { ok: false, error: 'carts with @shader are not accepted yet' }, request, env);
+  }
   if (payload.official === true && (!entry.official || (auth.authenticated && auth.user.role !== 'admin'))) {
     return jsonResp(403, { ok: false, error: 'official carts require admin role and valid official Ed25519 signature' }, request, env);
   }
@@ -1780,6 +1785,8 @@ async function handlePostCart(request, env) {
   });
   return jsonResp(existing ? 200 : 201, { ok: true, cart: enriched }, request, env);
 }
+
+const LB_ADMIN_MAX_KEYS = 15;
 
 async function handleAdminRoute(request, env, url) {
   const kv = env && env.EMBER_MARKET_KV;
@@ -2084,36 +2091,63 @@ async function handleAdminRoute(request, env, url) {
     if (parts.length !== 2 || !isValidSlug(parts[0]) || !/^[a-zA-Z0-9_-]{1,64}$/.test(parts[1])) {
       return jsonResp(400, { ok: false, error: 'invalid leaderboard target' }, request, env);
     }
-    // The second part is the player tag. Scores live at lb:<slug>:<board>; with no ?board= every board of the cart is searched.
-    const want = parts[1].toUpperCase();
+    // ?board=<name> limits the removal to one board; without it the player is removed from every board of the cart.
     const boardParam = url.searchParams.get('board');
-    const boards = [];
-    if (boardParam) {
-      if (/^[a-z0-9_-]{1,16}$/.test(boardParam)) boards.push(boardParam);
+    if (boardParam !== null && !/^[a-z0-9_-]{1,16}$/.test(boardParam)) {
+      return jsonResp(400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' }, request, env);
+    }
+    const afterParam = url.searchParams.get('after');     // continue a truncated call: only boards after this name
+    if (afterParam !== null && (boardParam !== null || !/^[a-z0-9_-]{1,16}$/.test(afterParam))) {
+      return jsonResp(400, { ok: false, error: 'invalid after (a board name, not combined with board)' }, request, env);
+    }
+    const slug = parts[0];
+    const keys = [];
+    if (boardParam !== null) {
+      keys.push('lb:' + slug + ':' + boardParam);
     } else {
-      boards.push('main');
-      if (typeof kv.list === 'function') {
-        const listed = await kv.list({ prefix: 'lb:' + parts[0] + ':' });
-        for (const k of ((listed && listed.keys) || [])) {
-          const b = String(k.name || '').slice(('lb:' + parts[0] + ':').length);
-          if (/^[a-z0-9_-]{1,16}$/.test(b) && !boards.includes(b)) boards.push(b);
+      if (typeof kv.list !== 'function') {
+        return jsonResp(503, { ok: false, error: 'admin storage cannot list boards (EMBER_MARKET_KV has no list)' }, request, env);
+      }
+      const prefix = 'lb:' + slug + ':';
+      let cursor;
+      if (afterParam === null) keys.push('lb:' + slug);   // the old single-list key first
+      for (let page = 0; page < 50 && keys.length <= LB_ADMIN_MAX_KEYS; page++) {   // only the first keys are handled anyway
+        const res = await kv.list(cursor ? { prefix, cursor } : { prefix });
+        for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
+          const name = k && typeof k.name === 'string' ? k.name : '';
+          if (name.startsWith(prefix) && /^[a-z0-9_-]{1,16}$/.test(name.slice(prefix.length)) &&
+              (afterParam === null || name.slice(prefix.length) > afterParam)) keys.push(name);
         }
+        if (!res || res.list_complete !== false || !res.cursor) break;
+        cursor = res.cursor;
       }
     }
-    let removed = false;
-    for (const b of boards) {
-      const key = 'lb:' + parts[0] + ':' + b;
+    // A Worker may make only a limited number of KV calls per request (the limit depends on the plan): at most 15 keys (a get and maybe a put each)
+    // are handled per call, the rest is reported as `truncated` with `next_after`; the admin repeats the call with ?after=<next_after>.
+    const truncated = keys.length > LB_ADMIN_MAX_KEYS;
+    keys.length = Math.min(keys.length, LB_ADMIN_MAX_KEYS);
+    const nextAfter = truncated ? keys[keys.length - 1].slice(('lb:' + slug + ':').length) : null;
+    const tagUp = parts[1].toUpperCase();
+    const hit = (e) => !!e && ((typeof e.id === 'string' || typeof e.id === 'number') && String(e.id) === parts[1] ||
+      typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp);
+    const boards = [];
+    let removedCount = 0;
+    for (const key of keys) {
       const rec = await kv.get(key, 'json');
-      if (!rec || !Array.isArray(rec.entries)) continue;
-      const kept = rec.entries.filter((e) => e && String(e.tag).toUpperCase() !== want);
-      if (kept.length < rec.entries.length) {
-        await kv.put(key, JSON.stringify(Object.assign({}, rec, { entries: kept })));
-        removed = true;
-      }
+      const isList = Array.isArray(rec);
+      const entries = isList ? rec : (rec && typeof rec === 'object' && Array.isArray(rec.entries) ? rec.entries : null);
+      if (!entries) continue;
+      const kept = entries.filter((e) => !hit(e));
+      if (kept.length === entries.length) continue;
+      removedCount += entries.length - kept.length;
+      boards.push(key === 'lb:' + slug ? '(legacy)' : key.slice(('lb:' + slug + ':').length));
+      await kv.put(key, JSON.stringify(isList ? kept : Object.assign({}, rec, { entries: kept })));
     }
+    const removed = removedCount > 0;
     const stats = await loadStats(kv);
-    await appendAuditKv(kv, stats, auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1], removed ? 'removed' : 'not_found');
-    return jsonResp(200, { ok: true, slug: parts[0], entry_id: parts[1], removed }, request, env);
+    await appendAuditKv(kv, stats, auth.user, 'admin.leaderboard.delete', slug + '/' + parts[1],
+      removed ? ('removed ' + removedCount + ' from ' + boards.join(',')) : 'not_found');
+    return jsonResp(200, { ok: true, slug, entry_id: parts[1], board: boardParam, removed, removed_count: removedCount, boards, truncated, next_after: nextAfter }, request, env);
   }
 
   return jsonResp(404, { ok: false, error: 'unknown admin endpoint' }, request, env);

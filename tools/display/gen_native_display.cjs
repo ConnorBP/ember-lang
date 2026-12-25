@@ -205,6 +205,9 @@ function buildVectors() {
   const bufs = {}, bufArr = {};
   const rle = (a) => { const o = []; for (let i = 0; i < a.length; i++) { if (o.length && o[o.length - 1][0] === a[i]) o[o.length - 1][1]++; else o.push([a[i], 1]); } return o; };
   const mkbuf = (name, fn) => { const a = new Uint8Array(160 * 144); for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) a[y * 160 + x] = fn(x, y); bufArr[name] = a; bufs[name] = rle(a); };
+  mkbuf('fill2', () => 2); mkbuf('fill3', () => 3); mkbuf('fill4', () => 4);
+  mkbuf('strip16', (x) => (x < 16 ? 2 : 1)); mkbuf('strip24', (x) => (x < 24 ? 2 : 1));        // 36 and 54 of the 360 cells (1/8 = 45)
+  mkbuf('check_a', (x, y) => ((x + y) & 1 ? 1 : 2)); mkbuf('check_b', (x, y) => ((x + y) & 1 ? 2 : 1));      // fine dither whose cells keep the same mean
   mkbuf('fill1', () => 1); mkbuf('fill14', () => 14); mkbuf('fill0', () => 0);
   mkbuf('bands', (x, y) => (y / 9) | 0);
   mkbuf('bands_dot', (x, y) => (x === 7 && y === 3 ? 15 : (y / 9) | 0));
@@ -220,7 +223,9 @@ function buildVectors() {
   const palFlash = new Uint8Array(64);                      // index 1 dark blue, index 14 near white: a big jump in mean light
   for (let i = 0; i < 16; i++) { palFlash[i * 4] = 40 + i * 5; palFlash[i * 4 + 1] = 30 + i * 6; palFlash[i * 4 + 2] = 60 + i * 4; palFlash[i * 4 + 3] = 255; }
   palFlash.set([8, 10, 40, 255], 4); palFlash.set([255, 240, 210, 255], 14 * 4);
-  out.palettes = { page: hexOf(pal0), flash: hexOf(palFlash) };
+  const palRG = new Uint8Array(pal0);                       // Calm's colour guard: 1 saturated red and 2 a green of the same light (the brightness limiter sees no rise), 3 blue and 4 a green of the same light
+  palRG.set([255, 0, 0, 255], 4); palRG.set([0, 139, 0, 255], 8); palRG.set([0, 0, 255, 255], 12); palRG.set([0, 81, 0, 255], 16);
+  out.palettes = { page: hexOf(pal0), flash: hexOf(palFlash), rg: hexOf(palRG) };
   const DEFAULT_GLOW = W.EPD.DEFAULT_GLOW;
   const palDark = new Uint8Array(64), palWhite = new Uint8Array(64);              // the Calm palette flash: dark to white
   for (let i = 0; i < 16; i++) { palDark.set([10, 10, 20, 255], i * 4); palWhite.set([250, 250, 240, 255], i * 4); }
@@ -251,7 +256,9 @@ function buildVectors() {
     const step = (desc, fn) => { const n0 = calls.length; const ret = fn(); const o = Object.assign({}, desc); if (ret !== undefined) o.ret = ret; o.calls = calls.slice(n0); o.after = after(); ops.push(o); return ret; };
     const S = {
       r, ops, calls,
-      palette(nm) { step({ op: 'palette', pal: nm }, () => { r.setPalette(nm === 'page' ? pal0 : palFlash); }); },
+      palette(nm) { step({ op: 'palette', pal: nm }, () => { r.setPalette(nm === 'page' ? pal0 : nm === 'rg' ? palRG : palFlash); }); },
+      clock(n) { step({ op: 'clock', n }, () => { r.clock(n); }); },
+      flip(a, b, n, every, level, plane) { for (let i = 0; i < n; i++) { S.clock(every || 1); S.draw(i & 1 ? a : b, level || 100, plane || null); } },
       screen(nm) { step({ op: 'screen', name: nm }, () => { r.setScreen(nm); }); },
       floor(n) { step({ op: 'floor', n }, () => { r.setFloor(n); }); },
       calm(on) { step({ op: 'calm', on }, () => { r.setCalm(on); }); },
@@ -346,6 +353,20 @@ function buildVectors() {
   S = Scr('palette_60_in_60_frames'); S.palette('page'); S.resize(480, 432); S.draw('bands', 100, null);
   for (let f = 0; f < 60; f++) { const p = new Uint8Array(pal0); p[4 + 0] = (11 + f) & 255; p[8 + 1] = (200 - f) & 255; S.sync(p); S.draw('bands', 100, null); }
   add(S);
+  // ---- Calm's colour guard (plan_CALM_COLOUR): reversals of colour over >= 1/8 of the screen, at most 6 (4 with a saturated red) in 60 cart frames ----
+  S = Scr('colour_flip_red_green'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 100, null); S.flip('fill1', 'fill2', 100); add(S);
+  S = Scr('colour_flip_blue_green'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill3', 100, null); S.flip('fill3', 'fill4', 100); add(S);
+  S = Scr('colour_flip_slow'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 100, null); S.flip('fill1', 'fill2', 40, 15); add(S);
+  S = Scr('colour_flip_small_area'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 100, null); S.flip('fill1', 'strip16', 100); add(S);
+  S = Scr('colour_flip_big_area'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 100, null); S.flip('fill1', 'strip24', 100); add(S);
+  S = Scr('colour_flip_plane'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 80, 'plane_amb'); S.flip('fill1', 'fill2', 100, 1, 80, 'plane_amb'); add(S);
+  S = Scr('colour_flip_calm_off'); S.palette('rg'); S.resize(480, 432); S.draw('fill1', 100, null); S.flip('fill1', 'fill2', 100); add(S);
+  S = Scr('colour_flip_dither'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('check_a', 100, null); S.flip('check_a', 'check_b', 100); add(S);
+  S = Scr('colour_flip_reset'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 100, null); S.flip('fill1', 'fill2', 30);
+  S.forgive('cart'); S.flip('fill1', 'fill2', 30); S.sync(palRG, null, true); S.flip('fill1', 'fill2', 30); S.calm(false); S.calm(true); S.flip('fill1', 'fill2', 30); add(S);
+  S = Scr('colour_flip_clock_gap'); S.palette('rg'); S.resize(480, 432); S.calm(true); S.draw('fill1', 100, null);
+  S.flip('fill1', 'fill2', 12); for (let i = 0; i < 6; i++) S.draw(i & 1 ? 'fill1' : 'fill2', 100, null);   // held with no clock moving, then the clock runs on
+  S.clock(61); S.draw('fill1', 100, null); S.draw('fill2', 100, null); add(S);
   out.screen = screens;
   out.passes = buildPasses(bufArr, { page: pal0, flash: palFlash }, pj);
   { const v = W.EPD.vertices(); out.vertices = { n: v.length, fnv: fnvBytes(new Uint8Array(v.buffer)) }; }
