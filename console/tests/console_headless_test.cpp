@@ -471,10 +471,11 @@ static void sec_shapes() {
         "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon",
         "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
         "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving",
-        "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready", "vox_face", "far"};
-    std::set<std::string> want(kConsole, kConsole + 137);
+        "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready", "vox_face", "far",
+        "vox_saved", "vox_world", "vox_world_erase"};
+    std::set<std::string> want(kConsole, kConsole + 140);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 137 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 137 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads, the GPU world (gpu, away, vox_view) and the endless window (at, vox_endless, vox_ready, vox_face) and the far map (far)");
+    check(cn.size() == 140 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 140 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads, the GPU world (gpu, away, vox_view) and the endless window (at, vox_endless, vox_ready, vox_face) and the far map (far)");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
@@ -2574,9 +2575,9 @@ static void sec_palette() {
             "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
             "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
             "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless",
-            "vox_ready", "vox_face", "far"};
-        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 48,
-              "(h) the overridable natives are exactly the 48 added after 1.2.0: stick, the four palette natives, the block game's, music_filter, gpu, away, vox_view and the endless window's at, vox_endless, vox_ready, vox_face and far");
+            "vox_ready", "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 51,
+              "(h) the overridable natives are exactly the 51 added after 1.2.0: stick, the four palette natives, the block game's, music_filter, gpu, away, vox_view and the endless window's at, vox_endless, vox_ready, vox_face and far, and the saving calls vox_saved, vox_world and vox_world_erase");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
