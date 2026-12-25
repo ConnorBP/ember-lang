@@ -233,6 +233,7 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
     spent += cost;
     // the rings: the pass 0 makes every cell at least coarse, then the pass 1 exact, each nearest first
     int64_t calls = 0;
+    int visits = 0;
     for (int guard = 0; guard < 400000 && spent < budget; ++guard) {
         const int pass = f.ok_c < kMaxRing ? 0 : 1;
         int& ok = pass == 0 ? f.ok_c : f.ok_e;
@@ -249,6 +250,8 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
         const int64_t cx = f.ccx + dx, cz = f.ccz + dz;
         if (cell_valid(f, cx, cz, pass == 0 ? 1 : 2)) continue;   // (looking is not charged: a cell already made costs a few nanoseconds, and the ring is walked again from the first open one after every step of the camera)
         if (!reg_cell_ok(cx, cz)) { --i; break; }   // the region of this cell has not come: the ring waits (the cells are made once the changes are known)
+        if (visits >= kFarStepCells) { --i; break; }   // no more cells in one tick, whatever the rule costs: the rings go on in the next tick
+        ++visits;
         spent += 1;
         // the real land wins where its piece is whole
         int h = 0, id = 0;

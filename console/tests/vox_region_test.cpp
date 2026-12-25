@@ -630,6 +630,42 @@ void slice_cost(int64_t n) {
   vox::reg_test_knob(0, 0);
 }
 
+// the endless example itself (a file): the worst tick at its start (1800 ticks) and after a jump of 3,000 blocks (the next 1800 ticks)
+bool example_cost(const std::string& file) {
+  std::string src;
+  { std::vector<uint8_t> v; if (!ls::read_bounded_bytes(file, v, 1 << 20)) { std::printf("no file %s\n", file.c_str()); return false; } src.assign(v.begin(), v.end()); }
+  const std::string a = "global yaw: i64 = 1500;";
+  const std::string b = "@on_tick\nfn tick() {";
+  if (src.find(a) == std::string::npos || src.find(b) == std::string::npos) { std::printf("the example changed\n"); return false; }
+  src.replace(src.find(a), a.size(), a + "\nglobal tn: i64 = 0;");
+  src.replace(src.find(b), b.size(), b + "\n    tn += 1;\n    if (tn == 1800) { px = px + 3000 * 256; }");
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  ec_log_clear();
+  ec_set_backend(std::getenv("REGION_BACKEND") ? std::atoi(std::getenv("REGION_BACKEND")) : 1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  if (ec_load(int(src.size()), 1) < 0) { std::printf("the example does not load: %s\n", log_text().c_str()); return false; }
+  ec_reg_attach(1);
+  for (int phase = 0; phase < 2; ++phase) {
+    double worst = 0, sum = 0; int over3 = 0, worst_at = 0, ready_at = -1;
+    for (int t = 0; t < 1800; ++t) {
+      const double t0 = now_ms();
+      ec_tick(0);
+      const double t1 = now_ms();
+      h.poll();
+      const double d = t1 - t0;
+      sum += d;
+      if (d > worst) { worst = d; worst_at = t; }
+      if (d > 3.0) ++over3;
+      if (ready_at < 0 && ec_vox_info(9) >= 100) ready_at = t;
+    }
+    std::printf("EXAMPLE %s: worst tick %.2f ms (tick %d), mean %.3f ms, ticks over 3 ms: %d, vox_ready reached 100 after %d ticks, at the end %d\n", phase == 0 ? "start" : "after a jump of 3,000 blocks", worst, worst_at, sum / 1800, over3, ready_at, ec_vox_info(9));
+  }
+  return true;
+}
+
 // what 100 hours of building cost: a block a second, 360,000 blocks, in 12 regions of 30 pieces each (a player builds near home). `run`: how long the vertical runs are
 // (1 = every block alone, the worst case; 6 = walls and towers). The far cells (at most 16 x 2 bytes a piece) are in the figure.
 int64_t cost_100h(int run, int64_t* files) {
@@ -712,10 +748,11 @@ void fixture_test(const std::string& repo, bool write) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string repo; bool write_fixture = false, bench = false;
-  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; }
+  std::string repo; bool write_fixture = false, bench = false; std::string example;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; else if (!std::strcmp(argv[i], "--example") && i + 1 < argc) example = argv[++i]; }
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   std::printf("region test\n");
+  if (!example.empty()) return example_cost(example) ? 0 : 1;
   if (bench) { timing(8); timing(24); timing(64); slice_cost(24); slice_cost(64); return 0; }   // only the costs (the handheld)
   if (write_fixture) { fixture_test(repo, true); return g_fails ? 1 : 0; }
   if (!repo.empty()) fixture_test(repo, false);
