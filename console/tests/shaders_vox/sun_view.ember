@@ -1,0 +1,59 @@
+// The sun map (vox_sun, vox_sunlit) in a world of 128 x 48 x 128: hills, a pillar, a wall, an arch and a crown on a trunk, lit by a light that the test sets
+// (g_sx, g_sy, g_sz in thousandths; g_dig: the tick at which a pillar is put in). The picture shows the shade of every hit in six levels (colours 9 to 14); the sky is colour 1.
+// console/tests/shader_gl_test.cpp draws it on the chip and on the processor and compares them.
+global g_sx: i64 = 600;
+global g_sy: i64 = 700;
+global g_sz: i64 = 250;
+global g_dig: i64 = 0;
+global g_tick: i64 = 0;
+global g_cx: i64 = 64;
+global g_cz: i64 = 38;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let yy: f32 = ((y as i64) / 2 * 2) as f32 + 0.5;
+    let d: vec3 = vox_ray(x, yy);
+    let h: Hit = walk(vox, vox_pos(), d, 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    let s: f32 = vox_sunlit(h);
+    return lit(9 + ((s * 5.99) as i64), 100);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(128, 48, 128);
+    vox_tex(r"""
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+    """, 0);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 0);
+    vox_box(0 | (0 << 8) | (0 << 16), 127 | (4 << 8) | (127 << 16), 1, 0 - 1);
+    vox_box(52 | (5 << 8) | (56 << 16), 64 | (6 << 8) | (68 << 16), 1, 0 - 1);
+    vox_box(70 | (5 << 8) | (58 << 16), 71 | (12 << 8) | (59 << 16), 2, 0 - 1);
+    vox_box(50 | (5 << 8) | (74 << 16), 66 | (10 << 8) | (74 << 16), 2, 0 - 1);
+    vox_box(72 | (5 << 8) | (70 << 16), 72 | (9 << 8) | (70 << 16), 2, 0 - 1);
+    vox_box(78 | (5 << 8) | (70 << 16), 78 | (9 << 8) | (70 << 16), 2, 0 - 1);
+    vox_box(72 | (10 << 8) | (70 << 16), 78 | (10 << 8) | (70 << 16), 2, 0 - 1);
+    vox_box(58 | (5 << 8) | (52 << 16), 58 | (9 << 8) | (52 << 16), 2, 0 - 1);
+    vox_box(55 | (10 << 8) | (50 << 16), 61 | (11 << 8) | (54 << 16), 2, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    vox_sun(g_sx, g_sy, g_sz);
+    g_tick = g_tick + 1;
+    if (g_dig > 0 && g_tick == g_dig) { vox_box(62 | (5 << 8) | (62 << 16), 63 | (14 << 8) | (63 << 16), 2, 0 - 1); }
+    vox_cam(g_cx * 256, 26 * 256, g_cz * 256);
+    vox_look(0, 0 - 450, 32, 0);
+    vox_view();
+    shade(land);
+}
