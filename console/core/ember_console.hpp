@@ -316,7 +316,8 @@ EC_API const float* ec_shade_sun(int i);                  // the sun map as the 
 EC_API int ec_sun_rows(int buf, int which);               // the sun map's buffer buf (0..2): the rows the host does not have (which 0 the first, 1 how many); 256 rows of 512 R32UI texels in ec_sun_data
 EC_API const uint32_t* ec_sun_data(int buf);
 EC_API void ec_sun_sent(int buf);                         // the host has those rows
-EC_API void ec_sun_resend(void);                          // the host lost its textures: every row of every buffer is owed again
+EC_API void ec_sun_resend(void);
+EC_API double ec_sun_ms(void);   // the mean time of one sweep of the sun map in ms on the processor since the start (a measure for EMBER_POCKET_PERF)                          // the host lost its textures: every row of every buffer is owed again
 EC_API const int* ec_shade_vend(int i);                  // an endless world's call: 8 ints (home modulo 256 x z, home x z, ready cells, the eye's cell x z; console_vox_gpu.hpp end_frame), null otherwise
 
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----

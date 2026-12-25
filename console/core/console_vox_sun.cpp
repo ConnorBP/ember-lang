@@ -1,4 +1,4 @@
-// console_vox_sun.cpp - the sun map (docs/guide/40-console/20-gpu-shaders.md 5g). What stands between a place and the sun, as a height: for every line towards the sun and every row of
+// console_vox_sun.cpp - the sun map (docs/guide/40-console/20-gpu-shaders.md 5h). What stands between a place and the sun, as a height: for every line towards the sun and every row of
 // blocks the height up to which the line lies in shadow where it leaves the row on the sun's side, and one band above it (what hangs over a gap: a crown, an arch).
 #include "console_vox_gpu.hpp"
 #include "console_vox.hpp"

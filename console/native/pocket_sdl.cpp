@@ -1848,6 +1848,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // EMBER_DUMP_WINDOW_GPU=1 keeps the GPU's shader pictures for --dump-window-ppm (a cart the CPU cannot draw, the block world, is then seen).
     if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+    if (perf_on) std::fprintf(stderr, "SUN_MS mean=%.3f\n", ec_sun_ms());
     { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
                 if (saves_to_write(true)) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {

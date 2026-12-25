@@ -25,11 +25,6 @@ const EPART = window.EPART, PAGE = window.EPAGE;
     let sunCart = false;   // the cart with its light taken from the sun map (vox_sun, vox_sunlit)
     const cartFor = (p) => {
       let t = cart;
-      if (sunCart) {
-        t = repl(t, '    let s: f32 = vox_clear(h.at, sun, 64.0f);', '    let s: f32 = vox_sunlit(h);');
-        t = repl(t, '    return lit(c, clamp(b as i64, 0, 100));', '    return lit(9 + ((s * 5.99f) as i64), 100);');
-        t = repl(t, 'fn tick() {\n    cls(0);', 'fn tick() {\n    cls(0);\n    vox_sun(500, 800, 300);');
-      }
       t = repl(t, 'const DX: i64 = 0;', 'const DX: i64 = ' + p.dx + ';');
       t = repl(t, 'const DZ: i64 = 0;', 'const DZ: i64 = ' + p.dz + ';');
       t = repl(t, 'const PX: i64 = 40 * 256;', 'const PX: i64 = ' + (p.px * 256 + 64) + ';');
@@ -37,6 +32,11 @@ const EPART = window.EPART, PAGE = window.EPAGE;
       t = repl(t, 'const YAW: i64 = 0;', 'const YAW: i64 = ' + p.yaw + ';');
       if (p.walk) t = repl(t, '@on_tick\nfn tick() {\n    cls(0);\n    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);', 'global g_t: i64 = 0;\n\n@on_tick\nfn tick() {\n    cls(0);\n    if (g_t < ' + (p.stop || 1000000) + ') { g_t += 1; }\n    vox_cam(PX + DX * 256 + g_t * ' + p.walk + ', PY, PZ + DZ * 256);');
       if (p.see) t = repl(t, 'walk(vox, eye, d, REACH)', 'vox_see(x, y, REACH)');
+      if (sunCart) {
+        t = repl(t, '    let s: f32 = vox_clear(h.at, sun, 64.0f);', '    let s: f32 = vox_sunlit(h);');
+        t = repl(t, '    return lit(c, clamp(b as i64, 0, 100));', '    return lit(9 + ((s * 5.99f) as i64), 100);');
+        t = repl(t, 'fn tick() {\n    cls(0);', 'fn tick() {\n    cls(0);\n    vox_sun(500, 800, 300);');
+      }
       return t;
     };
     const pose = (o) => Object.assign({ dx: 0, dz: 0, px: 40, pz: 40, yaw: 0, walk: 0, stop: 0, see: false }, o);

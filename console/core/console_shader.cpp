@@ -1345,4 +1345,5 @@ EC_API int ec_sun_rows(int buf, int which) { return vox::sun_rows(buf, which); }
 EC_API const uint32_t* ec_sun_data(int buf) { return vox::sun_data(buf); }
 EC_API void ec_sun_sent(int buf) { vox::sun_sent(buf); }
 EC_API void ec_sun_resend(void) { vox::sun_resend(); }   // the host lost its textures: every row of every buffer is owed again
+EC_API double ec_sun_ms(void) { return ember::console::vox::sun_ms(false); }
 EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }
