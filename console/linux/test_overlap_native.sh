@@ -19,6 +19,28 @@ FILES=()
 cleanup() { for f in "${FILES[@]}"; do rm -f "$f"; done; rmdir "$T/scripts" "$T" 2>/dev/null || true; }
 trap cleanup EXIT
 # EMBER_SHADER_PACE=off: on a slow or busy machine the pace draws coarser pictures, at another moment in each run.
+# where two pictures differ: how many pixels, in which rectangle, by how much
+ppm_diff() {
+    command -v python3 >/dev/null || return 0
+    python3 -I - "$1" "$2" <<'PY'
+import sys
+def rd(p):
+    d = open(p, 'rb').read(); i = 0; f = []
+    while len(f) < 4:
+        while d[i:i + 1].isspace(): i += 1
+        j = i
+        while not d[j:j + 1].isspace(): j += 1
+        f.append(d[i:j]); i = j
+    return int(f[1]), int(f[2]), d[i + 1:]
+w, h, a = rd(sys.argv[1]); w2, h2, b = rd(sys.argv[2])
+px = [k for k in range(w * h) if a[3 * k:3 * k + 3] != b[3 * k:3 * k + 3]]
+if px:
+    xs = [k % w for k in px]; ys = [k // w for k in px]
+    print('window: %d of %d pixels differ, x %d..%d, y %d..%d, largest step %d' % (len(px), w * h, min(xs), max(xs), min(ys), max(ys),
+          max(abs(a[3 * k + c] - b[3 * k + c]) for k in px for c in range(3))))
+else: print('window: the same pixels')
+PY
+}
 n=0
 for c in cairnlight kiln_stack mosskeep; do
     [ -f "$REPO/console/carts/$c.ember" ] || continue
@@ -32,7 +54,7 @@ for c in cairnlight kiln_stack mosskeep; do
         echo "$o" | grep -E '^(DONE|WINDOW) ' > "$T/$c.$m.txt"; FILES+=("$T/$c.$m.txt")
     done
     [ -s "$T/$c.0.txt" ] || fail "$c: no DONE line"
-    cmp -s "$T/$c.0.txt" "$T/$c.1.txt" || fail "$c: the state or window differs with the overlap on"
+    cmp -s "$T/$c.0.txt" "$T/$c.1.txt" || { cat "$T/$c.0.txt" "$T/$c.1.txt" >&2; ppm_diff "$T/$c.0.ppm" "$T/$c.1.ppm" >&2; fail "$c: the state or window differs with the overlap on"; }
     cmp -s "$T/$c.0.ppm" "$T/$c.1.ppm" || fail "$c: the window differs with the overlap on"
     echo "  [ok] $c: overlap on == overlap off"
     n=$((n + 1))
