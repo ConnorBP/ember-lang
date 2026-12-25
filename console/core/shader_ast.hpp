@@ -9,13 +9,13 @@
 
 namespace ember::shaderkit {
 
-using ExprFn = std::function<void(Expr&)>;
+using ExprFn = std::function<void(Expr&)>;   // (kept for callers that name it; the walkers below are templates, a lambda is called directly)
 
-inline void visit_expr(Expr& e, const ExprFn& f);
+template <class F> inline void visit_expr(Expr& e, const F& f);
 
-inline void visit_block(Block& b, const ExprFn& f);
+template <class F> inline void visit_block(Block& b, const F& f);
 
-inline void visit_stmt(Stmt& s, const ExprFn& f) {
+template <class F> inline void visit_stmt(Stmt& s, const F& f) {
     if (auto* x = ast_as<ExprStmt*>(&s)) { if (x->expr) visit_expr(*x->expr, f); return; }
     if (auto* x = ast_as<LetStmt*>(&s)) { if (x->init) visit_expr(*x->init, f); return; }
     if (auto* x = ast_as<DeleteStmt*>(&s)) { if (x->expr) visit_expr(*x->expr, f); return; }
@@ -58,11 +58,11 @@ inline void visit_stmt(Stmt& s, const ExprFn& f) {
     if (auto* x = ast_as<StaticAssertStmt*>(&s)) { if (x->cond) visit_expr(*x->cond, f); return; }
 }
 
-inline void visit_block(Block& b, const ExprFn& f) {
+template <class F> inline void visit_block(Block& b, const F& f) {
     for (auto& s : b.stmts) if (s) visit_stmt(*s, f);
 }
 
-inline void visit_expr(Expr& e, const ExprFn& f) {
+template <class F> inline void visit_expr(Expr& e, const F& f) {
     f(e);
     if (auto* x = ast_as<BinExpr*>(&e)) { if (x->lhs) visit_expr(*x->lhs, f); if (x->rhs) visit_expr(*x->rhs, f); return; }
     if (auto* x = ast_as<UnaryExpr*>(&e)) { if (x->operand) visit_expr(*x->operand, f); return; }

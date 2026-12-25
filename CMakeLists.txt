@@ -65,6 +65,10 @@ option(EMBER_CONSOLE_WASM2JS "Build the console web module as pure JS (wasm2js);
 # ---- Execution hosts (F190 / TC68 + Linux x86-64 SysV JIT) ----
 # Scripts execute natively on Win64 x86-64, Apple ARM64 (AAPCS64), Linux x86-64
 # (SysV AMD64 ThinIR-only), Linux AArch64 (AAPCS64 ThinIR-only), and WASM (ThinIR interpreter).
+option(EMBER_AST_CAST_CHECK "Every ast_as<T*>() also asks dynamic_cast and aborts if the two answers differ (slow; src/ast_cast.hpp)" OFF)
+if(EMBER_AST_CAST_CHECK)
+    add_compile_definitions(EMBER_AST_CAST_CHECK=1)
+endif()
 option(EMBER_REQUIRE_JIT_HOST "Fail configuration on a host that cannot execute JIT code" OFF)
 
 # ---- Apple AArch64 & Linux x86-64 target probes ----

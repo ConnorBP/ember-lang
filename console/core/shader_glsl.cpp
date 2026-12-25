@@ -11,9 +11,6 @@
 #include <set>
 #include <unordered_set>
 #include "ast_cast.hpp"
-// From here on dynamic_cast to an AST node class is ast_as (ast_cast.hpp): the same answer without the type_info walk that was half of the front end
-// time. A macro, so the call sites of this file stay as they are (other work edits them).
-#define dynamic_cast ast_as
 
 namespace ember::console {
 namespace {
@@ -818,8 +815,8 @@ private:
     bool special_vox(const FuncDecl& fn, const Type& rt, std::string& body) {
         const bool see = g_shader_see_gpu && fn.name == "vox_see" && fn.params.size() == 3 && !rt.struct_name.empty() && !fn.body.stmts.empty();
         if (fn.params.size() != 3 || fn.body.stmts.empty()) return false;
-        auto* first = dynamic_cast<ExprStmt*>(fn.body.stmts[0].get());
-        auto* call = first ? dynamic_cast<CallExpr*>(first->expr.get()) : nullptr;
+        auto* first = ast_as<ExprStmt*>(fn.body.stmts[0].get());
+        auto* call = first ? ast_as<CallExpr*>(first->expr.get()) : nullptr;
         if (!call && !see) return false;
         if (call && fn.name == "vox_clear" && call->name == "__vox_cfrom") return true;
         if (!see && (fn.name != "vox_walk" || call->name != "__vox_dir" || rt.struct_name.empty())) return false;
@@ -1005,16 +1002,16 @@ private:
 
     static bool leaves(const Expr* e) {
         if (!e) return false;
-        if (auto* c = dynamic_cast<const CastExpr*>(e)) return leaves(c->operand.get());   // sema wraps `-1` in a cast to the result's type
-        if (auto* i = dynamic_cast<const IntLit*>(e)) return i->v < 0;
-        if (auto* u = dynamic_cast<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg && dynamic_cast<const IntLit*>(u->operand.get());
-        if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return leaves(t->then_e.get()) || leaves(t->else_e.get());
+        if (auto* c = ast_as<const CastExpr*>(e)) return leaves(c->operand.get());   // sema wraps `-1` in a cast to the result's type
+        if (auto* i = ast_as<const IntLit*>(e)) return i->v < 0;
+        if (auto* u = ast_as<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg && ast_as<const IntLit*>(u->operand.get());
+        if (auto* t = ast_as<const TernaryExpr*>(e)) return leaves(t->then_e.get()) || leaves(t->else_e.get());
         return false;
     }
 
     std::string stmt(Stmt& st, int d, bool is_root) {
         const std::string line = ind(d) + "#line " + std::to_string(st.loc.line) + "\n";
-        if (auto* x = dynamic_cast<LetStmt*>(&st)) {
+        if (auto* x = ast_as<LetStmt*>(&st)) {
             const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
             if (x->ty && x->ty->is_void() && x->init) t = x->init->ty;
             const std::string gt = gl_type(t, x->loc);
@@ -1026,8 +1023,8 @@ private:
             if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
             return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
         }
-        if (auto* x = dynamic_cast<ExprStmt*>(&st)) return line + ind(d) + effect(*x->expr) + ";\n";
-        if (auto* x = dynamic_cast<ReturnStmt*>(&st)) {
+        if (auto* x = ast_as<ExprStmt*>(&st)) return line + ind(d) + effect(*x->expr) + ";\n";
+        if (auto* x = ast_as<ReturnStmt*>(&st)) {
             if (!x->value) return line + ind(d) + "return;\n";
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
@@ -1035,7 +1032,7 @@ private:
             add_cost(kCostStep);
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
         }
-        if (auto* x = dynamic_cast<IfStmt*>(&st)) {
+        if (auto* x = ast_as<IfStmt*>(&st)) {
             if (const int id = turn_id(*x); id >= 0) {   // the hidden turn counter of a loop with an exit: the budget falls, at 0 every loop ends
                 size_ = sat_add(size_, kCostStep);
                 return line + ind(d) + "if ((e_left -= @T" + std::to_string(id) + "@) < 0) { break; }\n";
@@ -1057,20 +1054,20 @@ private:
             cost_ = c0 + std::max(c_then, c_else);
             return s + "\n";
         }
-        if (auto* x = dynamic_cast<ForStmt*>(&st)) return line + for_stmt(*x, d, is_root);
-        if (dynamic_cast<BreakStmt*>(&st)) return line + ind(d) + "break;\n";
-        if (dynamic_cast<ContinueStmt*>(&st)) return line + ind(d) + "continue;\n";
-        if (auto* x = dynamic_cast<BlockStmt*>(&st)) return ind(d) + "{\n" + scoped_block(x->block, d + 1, is_root) + ind(d) + "}\n";
-        if (dynamic_cast<WhileStmt*>(&st) || dynamic_cast<DoWhileStmt*>(&st))
+        if (auto* x = ast_as<ForStmt*>(&st)) return line + for_stmt(*x, d, is_root);
+        if (ast_as<BreakStmt*>(&st)) return line + ind(d) + "break;\n";
+        if (ast_as<ContinueStmt*>(&st)) return line + ind(d) + "continue;\n";
+        if (auto* x = ast_as<BlockStmt*>(&st)) return ind(d) + "{\n" + scoped_block(x->block, d + 1, is_root) + ind(d) + "}\n";
+        if (ast_as<WhileStmt*>(&st) || ast_as<DoWhileStmt*>(&st))
             fail(st.loc, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)` and `break` when you are done");
-        if (dynamic_cast<ForEachStmt*>(&st)) fail(st.loc, "a shader's loops need a fixed number of turns: use `for (let mut i: i64 = 0; i < 8; i += 1)`");
-        if (dynamic_cast<SwitchStmt*>(&st) || dynamic_cast<MatchStmt*>(&st))
+        if (ast_as<ForEachStmt*>(&st)) fail(st.loc, "a shader's loops need a fixed number of turns: use `for (let mut i: i64 = 0; i < 8; i += 1)`");
+        if (ast_as<SwitchStmt*>(&st) || ast_as<MatchStmt*>(&st))
             fail(st.loc, "switch and match are not in a shader yet: use if and else");
-        if (dynamic_cast<TryCatchStmt*>(&st) || dynamic_cast<ThrowStmt*>(&st)) fail(st.loc, "try and throw are not available in a shader");
-        if (dynamic_cast<DeferStmt*>(&st)) fail(st.loc, "defer is not available in a shader");
-        if (dynamic_cast<DeleteStmt*>(&st)) fail(st.loc, "delete is not available in a shader");
-        if (dynamic_cast<YieldStmt*>(&st)) fail(st.loc, "yield is not available in a shader");
-        if (dynamic_cast<StaticAssertStmt*>(&st)) return "";
+        if (ast_as<TryCatchStmt*>(&st) || ast_as<ThrowStmt*>(&st)) fail(st.loc, "try and throw are not available in a shader");
+        if (ast_as<DeferStmt*>(&st)) fail(st.loc, "defer is not available in a shader");
+        if (ast_as<DeleteStmt*>(&st)) fail(st.loc, "delete is not available in a shader");
+        if (ast_as<YieldStmt*>(&st)) fail(st.loc, "yield is not available in a shader");
+        if (ast_as<StaticAssertStmt*>(&st)) return "";
         fail(st.loc, "this statement is not available in a shader");
     }
 
@@ -1078,12 +1075,12 @@ private:
 
     // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
     static int turn_id(const IfStmt& x) {
-        auto* be = dynamic_cast<const BinExpr*>(x.cond.get());
-        auto* ce = be ? dynamic_cast<const CallExpr*>(be->lhs.get()) : nullptr;
+        auto* be = ast_as<const BinExpr*>(x.cond.get());
+        auto* ce = be ? ast_as<const CallExpr*>(be->lhs.get()) : nullptr;
         if (!ce || ce->name != "__turn" || ce->args.size() != 1) return -1;
         const Expr* a = ce->args[0].get();
-        while (auto* c = dynamic_cast<const CastExpr*>(a)) a = c->operand.get();
-        auto* il = dynamic_cast<const IntLit*>(a);
+        while (auto* c = ast_as<const CastExpr*>(a)) a = c->operand.get();
+        auto* il = ast_as<const IntLit*>(a);
         return il ? int(il->v) : -1;
     }
 
@@ -1092,14 +1089,14 @@ private:
         const Loc l = f.loc;
         auto cint = [&](const Expr* e, int64_t* v) -> bool {
             if (!e) return false;
-            if (auto* i = dynamic_cast<const IntLit*>(e)) { *v = i->v; return true; }
-            if (auto* u = dynamic_cast<const UnaryExpr*>(e))
+            if (auto* i = ast_as<const IntLit*>(e)) { *v = i->v; return true; }
+            if (auto* u = ast_as<const UnaryExpr*>(e))
                 if (u->op == UnaryExpr::Op::Neg)
-                    if (auto* i = dynamic_cast<const IntLit*>(u->operand.get())) { *v = -i->v; return true; }
+                    if (auto* i = ast_as<const IntLit*>(u->operand.get())) { *v = -i->v; return true; }
             return false;
         };
         auto not_fixed = [&](const Expr* e) {
-            if (auto* id = dynamic_cast<const Ident*>(e)) {
+            if (auto* id = ast_as<const Ident*>(e)) {
                 if (is_local(id->name) || find_global(id->name))
                     fail(l, "`" + id->name + "` can change, so the loop has no fixed limit. Use a number or a `const`");
             }
@@ -1108,12 +1105,12 @@ private:
         if (!f.init || !f.init->init || !f.cond || !f.step) fail(l, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)`");
         int64_t a = 0, b = 0, c = 0;
         if (!cint(f.init->init.get(), &a)) not_fixed(f.init->init.get());
-        auto* cb = dynamic_cast<BinExpr*>(f.cond.get());
-        auto* lhs = cb ? dynamic_cast<Ident*>(cb->lhs.get()) : nullptr;
+        auto* cb = ast_as<BinExpr*>(f.cond.get());
+        auto* lhs = cb ? ast_as<Ident*>(cb->lhs.get()) : nullptr;
         if (!cb || !lhs || lhs->name != f.init->name) fail(l, "a shader's loop must test its own counter against a number: `i < 64`");
         if (!cint(cb->rhs.get(), &b)) not_fixed(cb->rhs.get());
-        auto* as = dynamic_cast<AssignExpr*>(f.step.get());
-        auto* tgt = as ? dynamic_cast<Ident*>(as->target.get()) : nullptr;
+        auto* as = ast_as<AssignExpr*>(f.step.get());
+        auto* tgt = as ? ast_as<Ident*>(as->target.get()) : nullptr;
         if (!as || !tgt || tgt->name != f.init->name || !as->compound || !cint(as->value.get(), &c) ||
             (*as->compound != BinExpr::Op::Add && *as->compound != BinExpr::Op::Sub))
             fail(l, "a shader's loop must step its counter by a number: `i += 1`");
@@ -1135,8 +1132,8 @@ private:
         // the counter may not be changed in the body
         bool changed = false;
         shaderkit::visit_block(f.body, [&](Expr& e) {
-            if (auto* ae = dynamic_cast<AssignExpr*>(&e))
-                if (auto* id = dynamic_cast<Ident*>(ae->target.get()))
+            if (auto* ae = ast_as<AssignExpr*>(&e))
+                if (auto* id = ast_as<Ident*>(ae->target.get()))
                     if (id->name == f.init->name) changed = true;
         });
         if (changed) fail(l, "`" + f.init->name + "` is the loop's counter and may not be changed in the body");
@@ -1150,7 +1147,7 @@ private:
         const bool exit_loop = shaderkit::loop_has_exit(f);
         int tid = -1;   // the loop counts its turns against the pixel's budget (plan 10.1)
         if (!f.body.stmts.empty())
-            if (auto* first = dynamic_cast<IfStmt*>(f.body.stmts[0].get())) tid = turn_id(*first);
+            if (auto* first = ast_as<IfStmt*>(f.body.stmts[0].get())) tid = turn_id(*first);
         if (exit_loop && tid < 0 && !out_.turns_pass) saw_exit_loop_ = true;
         if (trips > 1 && tid < 0) loop_lines_.push_back(l.line);
         const int64_t c0 = cost_;
@@ -1177,18 +1174,18 @@ private:
 
     // ---- expressions used as statements ----
     std::string effect(Expr& e) {
-        if (auto* a = dynamic_cast<AssignExpr*>(&e)) return assign(*a);
-        if (auto* c = dynamic_cast<CallExpr*>(&e)) return call(*c);
+        if (auto* a = ast_as<AssignExpr*>(&e)) return assign(*a);
+        if (auto* c = ast_as<CallExpr*>(&e)) return call(*c);
         fail(e.loc, "this statement does nothing in a shader");
     }
 
     std::string assign(AssignExpr& a) {
-        auto* id = dynamic_cast<Ident*>(a.target.get());
+        auto* id = ast_as<Ident*>(a.target.get());
         if (!id) {
-            if (auto* fe = dynamic_cast<FieldExpr*>(a.target.get())) {   // h.x = ..., p.pos.y += ... on a local struct
+            if (auto* fe = ast_as<FieldExpr*>(a.target.get())) {   // h.x = ..., p.pos.y += ... on a local struct
                 const Expr* root = fe;
-                while (auto* f2 = dynamic_cast<const FieldExpr*>(root)) root = f2->base.get();
-                auto* rid = dynamic_cast<const Ident*>(root);
+                while (auto* f2 = ast_as<const FieldExpr*>(root)) root = f2->base.get();
+                auto* rid = ast_as<const Ident*>(root);
                 if (!rid || !is_local(rid->name)) fail(a.loc, "a shader can only change its own variables, not a global: change it in tick, before `shade`");
                 const std::string lhs = expr(*a.target);
                 add_cost(kCostStep);
@@ -1202,7 +1199,7 @@ private:
                 default: fail(a.loc, "this assignment is not available in a shader");
                 }
             }
-            if (dynamic_cast<IndexExpr*>(a.target.get()))
+            if (ast_as<IndexExpr*>(a.target.get()))
                 fail(a.loc, "a shader cannot write to an array or grid; it only reads them");
             fail(a.loc, "this cannot be assigned in a shader");
         }
@@ -1237,7 +1234,7 @@ private:
 
     // ---- expressions ----
     std::string expr(Expr& e) {
-        if (auto* x = dynamic_cast<IntLit*>(&e)) {
+        if (auto* x = ast_as<IntLit*>(&e)) {
             if (x->v > INT32_MAX || x->v < INT32_MIN) {
                 if (!(x->ty && is_uns(x->ty) && x->v >= 0 && x->v <= int64_t(UINT32_MAX)))
                     fail(e.loc, "the number " + std::to_string(x->v) + " does not fit in 32 bits, which is all a shader has");
@@ -1246,14 +1243,14 @@ private:
             if (x->ty && is_uns(x->ty)) return std::to_string(x->v) + "u";
             return x->v < 0 ? "(" + std::to_string(x->v) + ")" : std::to_string(x->v);
         }
-        if (auto* x = dynamic_cast<FloatLit*>(&e)) {
+        if (auto* x = ast_as<FloatLit*>(&e)) {
             if (x->ty && x->ty->prim == Prim::F64) fail(e.loc, "a shader works in f32: this number is an f64. Write it like -1.0f");
             const std::string s = fmt_float(x->v);
             return x->v < 0 ? "(" + s + ")" : s;
         }
-        if (auto* x = dynamic_cast<BoolLit*>(&e)) return x->v ? "true" : "false";
-        if (auto* x = dynamic_cast<Ident*>(&e)) return ident(*x);
-        if (auto* x = dynamic_cast<UnaryExpr*>(&e)) {
+        if (auto* x = ast_as<BoolLit*>(&e)) return x->v ? "true" : "false";
+        if (auto* x = ast_as<Ident*>(&e)) return ident(*x);
+        if (auto* x = ast_as<UnaryExpr*>(&e)) {
             add_cost(kCostStep);
             const std::string o = expr(*x->operand);
             switch (x->op) {
@@ -1262,10 +1259,10 @@ private:
             case UnaryExpr::Op::BitNot: return "(~" + o + ")";
             }
         }
-        if (auto* x = dynamic_cast<BinExpr*>(&e)) return binary(*x);
-        if (auto* x = dynamic_cast<CastExpr*>(&e)) return cast(*x);
-        if (auto* x = dynamic_cast<CallExpr*>(&e)) return call(*x);
-        if (auto* x = dynamic_cast<TernaryExpr*>(&e)) {
+        if (auto* x = ast_as<BinExpr*>(&e)) return binary(*x);
+        if (auto* x = ast_as<CastExpr*>(&e)) return cast(*x);
+        if (auto* x = ast_as<CallExpr*>(&e)) return call(*x);
+        if (auto* x = ast_as<TernaryExpr*>(&e)) {
             add_cost(kCostStep);
             const std::string c = expr(*x->cond);
             const int64_t c0 = cost_;
@@ -1277,18 +1274,18 @@ private:
             cost_ = c0 + std::max(ca, cb);
             return "(" + c + " ? " + a + " : " + b + ")";
         }
-        if (dynamic_cast<AssignExpr*>(&e)) fail(e.loc, "an assignment is a statement in a shader, not a value");
-        if (auto* x = dynamic_cast<IndexExpr*>(&e)) return array_read(*x);
-        if (auto* x = dynamic_cast<StructLit*>(&e)) return struct_lit(*x);
-        if (auto* x = dynamic_cast<FieldExpr*>(&e)) {
+        if (ast_as<AssignExpr*>(&e)) fail(e.loc, "an assignment is a statement in a shader, not a value");
+        if (auto* x = ast_as<IndexExpr*>(&e)) return array_read(*x);
+        if (auto* x = ast_as<StructLit*>(&e)) return struct_lit(*x);
+        if (auto* x = ast_as<FieldExpr*>(&e)) {
             if (x->is_len) fail(e.loc, "`.len` is not available in a shader");
             const Type* bt = x->base->ty;
             if (!bt || bt->struct_name.empty()) fail(e.loc, "only the fields of a struct are available in a shader");
             return expr(*x->base) + "." + sfield(bt->struct_name, x->field);
         }
-        if (dynamic_cast<FieldExpr*>(&e) || dynamic_cast<StructLit*>(&e) || dynamic_cast<ArrayLit*>(&e))
+        if (ast_as<FieldExpr*>(&e) || ast_as<StructLit*>(&e) || ast_as<ArrayLit*>(&e))
             fail(e.loc, "structs and arrays are not in a shader yet");
-        if (dynamic_cast<StringLit*>(&e)) fail(e.loc, "strings are not available in a shader");
+        if (ast_as<StringLit*>(&e)) fail(e.loc, "strings are not available in a shader");
         fail(e.loc, "this expression is not available in a shader");
     }
 
@@ -1314,7 +1311,7 @@ private:
 
     // `world[i]` on a global `u8[N]`: a texture read. Outside the array it reads 0.
     std::string array_read(IndexExpr& x) {
-        auto* id = dynamic_cast<Ident*>(x.base.get());
+        auto* id = ast_as<Ident*>(x.base.get());
         const GlobalDecl* g = (id && !is_local(id->name)) ? find_global(id->name) : nullptr;
         if (!g || !g->ty || g->ty->array_len == 0 || !g->ty->struct_name.empty() || g->ty->is_slice)
             fail(x.loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
@@ -1393,15 +1390,15 @@ private:
         if (g->is_const && g->init) {
             const Expr* e = g->init.get();
             bool neg = false;
-            if (auto* u = dynamic_cast<const UnaryExpr*>(e)) if (u->op == UnaryExpr::Op::Neg) { neg = true; e = u->operand.get(); }
+            if (auto* u = ast_as<const UnaryExpr*>(e)) if (u->op == UnaryExpr::Op::Neg) { neg = true; e = u->operand.get(); }
             if (g->ty->prim == Prim::F32) {
                 double v;
                 bool have_v = false;
-                if (auto* f = dynamic_cast<const FloatLit*>(e)) { v = f->v; have_v = true; }
-                else if (auto* i = dynamic_cast<const IntLit*>(e)) { v = double(i->v); have_v = true; }
+                if (auto* f = ast_as<const FloatLit*>(e)) { v = f->v; have_v = true; }
+                else if (auto* i = ast_as<const IntLit*>(e)) { v = double(i->v); have_v = true; }
                 if (have_v) { v = neg ? -v : v; const std::string t = fmt_float(v); return neg || v < 0 ? "(" + t + ")" : t; }
             } else if (g->ty->is_int() && !g->ty->is_uint()) {
-                if (auto* i = dynamic_cast<const IntLit*>(e)) {
+                if (auto* i = ast_as<const IntLit*>(e)) {
                     const int64_t v = neg ? -i->v : i->v;
                     if (v >= INT32_MIN && v <= INT32_MAX) return v < 0 ? "(" + std::to_string(v) + ")" : std::to_string(v);
                 }
@@ -1455,7 +1452,7 @@ private:
         case BinExpr::Op::Xor: return op("^");
         case BinExpr::Op::Shl:
         case BinExpr::Op::Shr: {
-            if (auto* i = dynamic_cast<IntLit*>(b.rhs.get()))
+            if (auto* i = ast_as<IntLit*>(b.rhs.get()))
                 if (i->v < 0 || i->v >= 32) fail(b.loc, "a shift of " + std::to_string(i->v) + " is more than a shader's 32 bits");
             const char* o = b.op == BinExpr::Op::Shl ? "<<" : ">>";
             return "(" + l + " " + o + " (" + r + " & " + (is_uns(b.rhs->ty) ? "31u" : "31") + "))";
@@ -1553,7 +1550,7 @@ private:
             call_locs_.push_back(c.loc);
             const std::string nm = emit_fn(*f);
             call_locs_.pop_back();
-            if (f->name == "vox_see" && c.args.size() == 3) if (auto* rid = dynamic_cast<Ident*>(c.args[2].get())) if (!is_local(rid->name)) out_.see_reach = rid->name;
+            if (f->name == "vox_see" && c.args.size() == 3) if (auto* rid = ast_as<Ident*>(c.args[2].get())) if (!is_local(rid->name)) out_.see_reach = rid->name;
             std::string s = nm + "(";
             int64_t args_cost = 0;
             for (size_t i = 0; i < c.args.size(); ++i) {
@@ -1604,8 +1601,8 @@ private:
         int64_t ncost = nm.cost;
         if (bn == "__layers2n" || bn == "__layers2p") {   // `layers(n, ...)`: n octaves of the inner call, n is a number written in the source
             const Expr* a0 = c.args.empty() ? nullptr : c.args[0].get();
-            while (auto* ce = dynamic_cast<const CastExpr*>(a0)) a0 = ce->operand.get();
-            auto* fl = dynamic_cast<const FloatLit*>(a0);
+            while (auto* ce = ast_as<const CastExpr*>(a0)) a0 = ce->operand.get();
+            auto* fl = ast_as<const FloatLit*>(a0);
             ncost = nm.cost * (fl ? std::min<int64_t>(std::max<int64_t>(int64_t(fl->v), 1), 6) : 6);
         }
         add_cost(ncost);

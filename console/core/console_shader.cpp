@@ -24,9 +24,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "ast_cast.hpp"
-// From here on dynamic_cast to an AST node class is ast_as (ast_cast.hpp): the same answer without the type_info walk that was half of the front end
-// time. A macro, so the call sites of this file stay as they are (other work edits them).
-#define dynamic_cast ast_as
 
 namespace ember::console {
 
@@ -70,8 +67,8 @@ bool noise_call(CallExpr& c, std::vector<ShaderDiag>& errs) {
         return true;
     }
     if (n == "layers") {
-        auto* nn = k == 2 ? dynamic_cast<IntLit*>(c.args[0].get()) : nullptr;
-        auto* in = k == 2 ? dynamic_cast<CallExpr*>(c.args[1].get()) : nullptr;
+        auto* nn = k == 2 ? ast_as<IntLit*>(c.args[0].get()) : nullptr;
+        auto* in = k == 2 ? ast_as<CallExpr*>(c.args[1].get()) : nullptr;
         const bool inner_ok = in && (in->name == "noise" || in->name == "perlin") && (in->args.size() == 2 || in->args.size() == 3);
         if (!nn || nn->v < 1 || nn->v > 6 || !inner_ok)
             return bad("`layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)`: `layers(4, noise(x * 0.05, y * 0.05))`");
@@ -97,7 +94,7 @@ bool noise_call(CallExpr& c, std::vector<ShaderDiag>& errs) {
 void insert_turns(Block& b, int& next) {
     for (StmtPtr& sp : b.stmts) {
         Stmt* s = sp.get();
-        if (auto* f = dynamic_cast<ForStmt*>(s)) {
+        if (auto* f = ast_as<ForStmt*>(s)) {
             const bool exits = shaderkit::loop_has_exit(*f);
             const int id = exits ? next++ : -1;
             insert_turns(f->body, next);
@@ -120,12 +117,12 @@ void insert_turns(Block& b, int& next) {
                 iff->then_b.stmts.push_back(std::move(br));
                 f->body.stmts.insert(f->body.stmts.begin(), std::move(iff));
             }
-        } else if (auto* i = dynamic_cast<IfStmt*>(s)) {
+        } else if (auto* i = ast_as<IfStmt*>(s)) {
             insert_turns(i->then_b, next);
             if (i->has_else) insert_turns(i->else_b, next);
-        } else if (auto* bs = dynamic_cast<BlockStmt*>(s)) {
+        } else if (auto* bs = ast_as<BlockStmt*>(s)) {
             insert_turns(bs->block, next);
-        } else if (auto* w = dynamic_cast<WhileStmt*>(s)) {
+        } else if (auto* w = ast_as<WhileStmt*>(s)) {
             insert_turns(w->body, next);
         }
     }
@@ -209,9 +206,9 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         if (!user.count("shade"))
             for (FuncDecl& f : prog.funcs)
                 shaderkit::visit_block(f.body, [&](Expr& e) {
-                    auto* c = dynamic_cast<CallExpr*>(&e);
+                    auto* c = ast_as<CallExpr*>(&e);
                     if (!c || c->name != "shade" || !c->module_alias.empty() || c->receiver || !errs.empty()) return;
-                    auto* id = c->args.empty() ? nullptr : dynamic_cast<Ident*>(c->args.back().get());
+                    auto* id = c->args.empty() ? nullptr : ast_as<Ident*>(c->args.back().get());
                     errs.push_back({c->loc.line, c->loc.col, std::string("`shade` needs the name of a function marked `@shader`, and this cart has none") +
                                                                  (id && user.count(id->name) ? ": write `@shader` in the line above `fn " + id->name + "`" : "")});
                 });
@@ -235,7 +232,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         auto it = by_name.find(n);
         if (it == by_name.end()) continue;
         shaderkit::visit_block(it->second->body, [&](Expr& e) {
-            if (auto* c = dynamic_cast<CallExpr*>(&e))
+            if (auto* c = ast_as<CallExpr*>(&e))
                 if (by_name.count(c->name) && !reach.count(c->name)) work.push_back(c->name);
         });
     }
@@ -265,15 +262,15 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         shaderkit::visit_block(f.body, [&](Expr& e) {
             // a shader works in f32: a bare number there is an f32, so `-1.0`, `2.0 * 3.0` and `c ? 1.0 : 0.0` just work
             if (in_shader_code)
-                if (auto* fl = dynamic_cast<FloatLit*>(&e)) fl->is_f32 = true;
-            auto* c = dynamic_cast<CallExpr*>(&e);
+                if (auto* fl = ast_as<FloatLit*>(&e)) fl->is_f32 = true;
+            auto* c = ast_as<CallExpr*>(&e);
             if (!c || !c->module_alias.empty() || c->receiver) return;
             if (c->name == "shade" && !user.count("shade")) {
                 if (c->args.size() != 1 && c->args.size() != 5) {
                     errs.push_back({c->loc.line, c->loc.col, "`shade` takes a shader, or x, y, w, h and a shader: shade(name) or shade(0, 96, 160, 48, name)"});
                     return;
                 }
-                auto* id = dynamic_cast<Ident*>(c->args.back().get());
+                auto* id = ast_as<Ident*>(c->args.back().get());
                 if (!id) {
                     errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`"});
                     return;
@@ -381,7 +378,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             bool clears = false;
             for (const FuncDecl& f : prog.funcs)
                 shaderkit::visit_block(const_cast<Block&>(f.body), [&](Expr& x) {
-                    if (auto* c = dynamic_cast<CallExpr*>(&x)) if (c->name == "cls" && c->module_alias.empty() && !c->receiver) clears = true;
+                    if (auto* c = ast_as<CallExpr*>(&x)) if (c->name == "cls" && c->module_alias.empty() && !c->receiver) clears = true;
                 });
             if (!clears)
                 warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` reads the picture with `pget`, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only 8 of them can be kept, "
@@ -402,7 +399,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
     bool endless_cart = false;
     for (const FuncDecl& f : prog.funcs)
         shaderkit::visit_block(const_cast<Block&>(f.body), [&](Expr& x) {
-            if (auto* c = dynamic_cast<CallExpr*>(&x)) if (c->name == "vox_endless" && c->module_alias.empty() && !c->receiver) endless_cart = true;
+            if (auto* c = ast_as<CallExpr*>(&x)) if (c->name == "vox_endless" && c->module_alias.empty() && !c->receiver) endless_cart = true;
         });
     bool far_cart = false;   // an @far function: the endless text's vox_see may return a hit on the far map
     for (const FuncDecl& f : prog.funcs) for (const Annotation& a : f.annotations) if (a.name == "far") far_cart = true;

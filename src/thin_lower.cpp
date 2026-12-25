@@ -34,9 +34,6 @@
 #include <unordered_set>
 #include <vector>
 #include "ast_cast.hpp"
-// From here on dynamic_cast to an AST node class is ast_as (ast_cast.hpp): the same answer without the type_info walk that was half of the front end
-// time. A macro, so the call sites of this file stay as they are (other work edits them).
-#define dynamic_cast ast_as
 
 namespace ember {
 
@@ -384,13 +381,13 @@ struct ThinLowerer {
     // Operand shapes `delete` resolves once as a place (read, null, free); mirrors
     // store_target_addressable in codegen.cpp.
     static bool delete_target_addressable(const Expr& ex) {
-        if (dynamic_cast<const Ident*>(&ex)) return true;
-        if (dynamic_cast<const DerefExpr*>(&ex)) return true;
-        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+        if (ast_as<const Ident*>(&ex)) return true;
+        if (ast_as<const DerefExpr*>(&ex)) return true;
+        if (auto* fl = ast_as<const FieldExpr*>(&ex)) {
             if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) return true;
             return fl->base && delete_target_addressable(*fl->base);
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&ex)) {
             if (!ix->base) return false;
             if (ix->base->ty && ix->base->ty->is_slice) return true;
             return delete_target_addressable(*ix->base);
@@ -587,7 +584,7 @@ struct ThinLowerer {
     // statement but the next arm, so it declares nothing and reaches no defer.
     static const IfStmt* else_if_next(const IfStmt& is) {
         if (!is.has_else || is.else_b.stmts.size() != 1) return nullptr;
-        return dynamic_cast<const IfStmt*>(is.else_b.stmts[0].get());
+        return ast_as<const IfStmt*>(is.else_b.stmts[0].get());
     }
     // walk_if over a whole chain, in the recursive walk's order: each arm's
     // cond then then_b, then the final plain else block (if any) once.
@@ -613,19 +610,19 @@ struct ThinLowerer {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::prescan_stmt");
         // static_assert is fully resolved at sema and produces NO runtime code;
         // every statement walker skips it (mirrors the elided assert_eq_* path).
-        if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { if (ls->init) prescan_expr(*ls->init); return; }
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { prescan_expr(*es->expr); return; }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) prescan_expr(*rs->value); return; }
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { prescan_expr(*ds->expr); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+        if (ast_as<const StaticAssertStmt*>(&s)) return;
+        if (auto* ls = ast_as<const LetStmt*>(&s)) { if (ls->init) prescan_expr(*ls->init); return; }
+        if (auto* es = ast_as<const ExprStmt*>(&s)) { prescan_expr(*es->expr); return; }
+        if (auto* rs = ast_as<const ReturnStmt*>(&s)) { if (rs->value) prescan_expr(*rs->value); return; }
+        if (auto* ds = ast_as<const DeferStmt*>(&s)) { prescan_expr(*ds->expr); return; }
+        if (auto* is = ast_as<const IfStmt*>(&s)) {
             walk_if_chain(*is, [&](const Expr& e){ prescan_expr(e); }, [&](const Block& b){ prescan_block(b); });
             return;
         }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { prescan_expr(*ws->cond); prescan_block(ws->body); return; }
-        if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) { prescan_block(ds->body); prescan_expr(*ds->cond); return; }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { prescan_expr(*fe->iter); prescan_block(fe->body); return; }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+        if (auto* ws = ast_as<const WhileStmt*>(&s)) { prescan_expr(*ws->cond); prescan_block(ws->body); return; }
+        if (auto* ds = ast_as<const DoWhileStmt*>(&s)) { prescan_block(ds->body); prescan_expr(*ds->cond); return; }
+        if (auto* fe = ast_as<const ForEachStmt*>(&s)) { prescan_expr(*fe->iter); prescan_block(fe->body); return; }
+        if (auto* ms = ast_as<const MatchStmt*>(&s)) {
             prescan_expr(*ms->subject);
             for (auto& arm : ms->arms) {
                 if (arm.guard) prescan_expr(*arm.guard);
@@ -633,31 +630,31 @@ struct ThinLowerer {
             }
             return;
         }
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+        if (auto* fs = ast_as<const ForStmt*>(&s)) {
             if (fs->init) prescan_stmt(*fs->init);
             if (fs->cond) prescan_expr(*fs->cond);
             if (fs->step) prescan_expr(*fs->step);
             prescan_block(fs->body); return;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { prescan_block(bs->block); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        if (auto* bs = ast_as<const BlockStmt*>(&s)) { prescan_block(bs->block); return; }
+        if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
             prescan_expr(*sw->subject);
             for (auto& c : sw->cases) prescan_block(c.body);
             return;
         }
         // Tier 4: try/catch recurses both bodies; throw prescans its expr.
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             prescan_block(tc->try_body);
             prescan_block(tc->catch_body);
             return;
         }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+        if (auto* th = ast_as<const ThrowStmt*>(&s)) {
             if (th->value) prescan_expr(*th->value);
             return;
         }
         // #21 coroutines (Phase 8): yield lowers to a 1-arg __ember_coro_yield
         // native call, so it makes calls + needs a 1-word arg-spill area.
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) {
+        if (auto* ys = ast_as<const YieldStmt*>(&s)) {
             max_args = std::max(max_args, 1);
             if (ys->value) prescan_expr(*ys->value);
             return;
@@ -665,16 +662,16 @@ struct ThinLowerer {
     }
     void prescan_expr(const Expr& ex) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::prescan_expr");
-        if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (auto* c = ast_as<const CallExpr*>(&ex)) {
             max_args = std::max(max_args, int(c->args.size()));
             for (auto& a : c->args) prescan_expr(*a);
             return;
         }
-        if (auto* b = dynamic_cast<const BinExpr*>(&ex)) { prescan_expr(*b->lhs); prescan_expr(*b->rhs); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) { prescan_expr(*u->operand); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&ex)) { prescan_expr(*c->operand); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) { prescan_expr(*t->cond); prescan_expr(*t->then_e); prescan_expr(*t->else_e); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { prescan_expr(*a->value); if (a->target) prescan_expr(*a->target); return; }
+        if (auto* b = ast_as<const BinExpr*>(&ex)) { prescan_expr(*b->lhs); prescan_expr(*b->rhs); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&ex)) { prescan_expr(*u->operand); return; }
+        if (auto* c = ast_as<const CastExpr*>(&ex)) { prescan_expr(*c->operand); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&ex)) { prescan_expr(*t->cond); prescan_expr(*t->then_e); prescan_expr(*t->else_e); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&ex)) { prescan_expr(*a->value); if (a->target) prescan_expr(*a->target); return; }
     }
 
     void count_struct_temps_block(const Block& b, int32_t& total) {
@@ -683,27 +680,27 @@ struct ThinLowerer {
     }
     void count_struct_temps_stmt(const Stmt& s, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_struct_temps_stmt");
-        if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { if (ls->init) count_struct_temps_expr(*ls->init, total); return; }
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { count_struct_temps_expr(*es->expr, total); return; }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {
+        if (ast_as<const StaticAssertStmt*>(&s)) return;
+        if (auto* ls = ast_as<const LetStmt*>(&s)) { if (ls->init) count_struct_temps_expr(*ls->init, total); return; }
+        if (auto* es = ast_as<const ExprStmt*>(&s)) { count_struct_temps_expr(*es->expr, total); return; }
+        if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
             if (rs->value && returns_struct_by_ptr()) {
-                if (dynamic_cast<const StructLit*>(rs->value.get()) &&
+                if (ast_as<const StructLit*>(rs->value.get()) &&
                     rs->value->ty && is_registered_struct_ty(rs->value->ty))
                     total += value_bytes(rs->value->ty, ctx.structs);
             }
             if (rs->value) count_struct_temps_expr(*rs->value, total);
             return;
         }
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { count_struct_temps_expr(*ds->expr, total); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+        if (auto* ds = ast_as<const DeferStmt*>(&s)) { count_struct_temps_expr(*ds->expr, total); return; }
+        if (auto* is = ast_as<const IfStmt*>(&s)) {
             walk_if_chain(*is, [&](const Expr& e){ count_struct_temps_expr(e, total); }, [&](const Block& b){ count_struct_temps_block(b, total); });
             return;
         }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { count_struct_temps_expr(*ws->cond, total); count_struct_temps_block(ws->body, total); return; }
-        if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) { count_struct_temps_block(ds->body, total); count_struct_temps_expr(*ds->cond, total); return; }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { count_struct_temps_expr(*fe->iter, total); count_struct_temps_block(fe->body, total); return; }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+        if (auto* ws = ast_as<const WhileStmt*>(&s)) { count_struct_temps_expr(*ws->cond, total); count_struct_temps_block(ws->body, total); return; }
+        if (auto* ds = ast_as<const DoWhileStmt*>(&s)) { count_struct_temps_block(ds->body, total); count_struct_temps_expr(*ds->cond, total); return; }
+        if (auto* fe = ast_as<const ForEachStmt*>(&s)) { count_struct_temps_expr(*fe->iter, total); count_struct_temps_block(fe->body, total); return; }
+        if (auto* ms = ast_as<const MatchStmt*>(&s)) {
             count_struct_temps_expr(*ms->subject, total);
             for (auto& arm : ms->arms) {
                 if (arm.guard) count_struct_temps_expr(*arm.guard, total);
@@ -712,54 +709,54 @@ struct ThinLowerer {
             }
             return;
         }
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+        if (auto* fs = ast_as<const ForStmt*>(&s)) {
             if (fs->init) count_struct_temps_stmt(*fs->init, total);
             if (fs->cond) count_struct_temps_expr(*fs->cond, total);
             if (fs->step) count_struct_temps_expr(*fs->step, total);
             count_struct_temps_block(fs->body, total); return;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { count_struct_temps_block(bs->block, total); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        if (auto* bs = ast_as<const BlockStmt*>(&s)) { count_struct_temps_block(bs->block, total); return; }
+        if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
             count_struct_temps_expr(*sw->subject, total);
             for (auto& c : sw->cases) count_struct_temps_block(c.body, total);
             return;
         }
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_struct_temps_block(tc->try_body, total);
             count_struct_temps_block(tc->catch_body, total);
             return;
         }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) { if (th->value) count_struct_temps_expr(*th->value, total); return; }
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) { if (ys->value) count_struct_temps_expr(*ys->value, total); return; }
+        if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_struct_temps_expr(*th->value, total); return; }
+        if (auto* ys = ast_as<const YieldStmt*>(&s)) { if (ys->value) count_struct_temps_expr(*ys->value, total); return; }
     }
     void count_struct_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_struct_temps_expr");
-        if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_struct_temps_expr(*c->receiver, total);
             for (auto& a : c->args) {
                 if (a->ty && is_registered_struct_ty(a->ty) &&
-                    !dynamic_cast<const Ident*>(a.get()))
+                    !ast_as<const Ident*>(a.get()))
                     total += value_bytes(a->ty, ctx.structs);
                 count_struct_temps_expr(*a, total);
             }
             return;
         }
-        if (auto* b = dynamic_cast<const BinExpr*>(&ex)) { count_struct_temps_expr(*b->lhs, total); count_struct_temps_expr(*b->rhs, total); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) { count_struct_temps_expr(*u->operand, total); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&ex)) { count_struct_temps_expr(*c->operand, total); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) { count_struct_temps_expr(*t->cond, total); count_struct_temps_expr(*t->then_e, total); count_struct_temps_expr(*t->else_e, total); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_struct_temps_expr(*a->target, total); count_struct_temps_expr(*a->value, total); return; }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_struct_temps_expr(*ix->base, total); count_struct_temps_expr(*ix->index, total); return; }
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
-        if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
-        if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+        if (auto* b = ast_as<const BinExpr*>(&ex)) { count_struct_temps_expr(*b->lhs, total); count_struct_temps_expr(*b->rhs, total); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&ex)) { count_struct_temps_expr(*u->operand, total); return; }
+        if (auto* c = ast_as<const CastExpr*>(&ex)) { count_struct_temps_expr(*c->operand, total); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&ex)) { count_struct_temps_expr(*t->cond, total); count_struct_temps_expr(*t->then_e, total); count_struct_temps_expr(*t->else_e, total); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&ex)) { if (a->target) count_struct_temps_expr(*a->target, total); count_struct_temps_expr(*a->value, total); return; }
+        if (auto* ix = ast_as<const IndexExpr*>(&ex)) { count_struct_temps_expr(*ix->base, total); count_struct_temps_expr(*ix->index, total); return; }
+        if (auto* fx = ast_as<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
+        if (auto* sl = ast_as<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
+        if (auto* ne = ast_as<const NewExpr*>(&ex)) {
             total += 8;  // 8-byte rooted GC slot for the newly allocated object
             for (auto& kv : ne->fields) if (kv.second) count_struct_temps_expr(*kv.second, total);
             for (auto& a : ne->args) if (a) count_struct_temps_expr(*a, total);
             return;
         }
-        if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+        if (auto* d = ast_as<const DerefExpr*>(&ex)) {
             if (d->operand) count_struct_temps_expr(*d->operand, total);
             return;
         }
@@ -769,7 +766,7 @@ struct ThinLowerer {
         // only needs an 8-byte slot to hold the env_ptr returned by
         // __ember_gc_alloc_env, so count 8 (not env_size). Mirrors CG
         // (codegen.cpp:1110-1117).
-        if (auto* le = dynamic_cast<const LambdaExpr*>(&ex)) {
+        if (auto* le = ast_as<const LambdaExpr*>(&ex)) {
             if (le->env_size > 0)
                 total += ctx.use_gc_env ? 8 : int32_t((le->env_size + 7) & ~7);
             return;
@@ -782,20 +779,20 @@ struct ThinLowerer {
     }
     void count_arr_temps_stmt(const Stmt& s, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_arr_temps_stmt");
-        if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { if (ls->init) count_arr_temps_expr(*ls->init, total); return; }
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { count_arr_temps_expr(*es->expr, total); return; }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) count_arr_temps_expr(*rs->value, total); return; }
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { count_arr_temps_expr(*ds->expr, total); return; }
-        if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) { if (dl->expr) count_arr_temps_expr(*dl->expr, total); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+        if (ast_as<const StaticAssertStmt*>(&s)) return;
+        if (auto* ls = ast_as<const LetStmt*>(&s)) { if (ls->init) count_arr_temps_expr(*ls->init, total); return; }
+        if (auto* es = ast_as<const ExprStmt*>(&s)) { count_arr_temps_expr(*es->expr, total); return; }
+        if (auto* rs = ast_as<const ReturnStmt*>(&s)) { if (rs->value) count_arr_temps_expr(*rs->value, total); return; }
+        if (auto* ds = ast_as<const DeferStmt*>(&s)) { count_arr_temps_expr(*ds->expr, total); return; }
+        if (auto* dl = ast_as<const DeleteStmt*>(&s)) { if (dl->expr) count_arr_temps_expr(*dl->expr, total); return; }
+        if (auto* is = ast_as<const IfStmt*>(&s)) {
             walk_if_chain(*is, [&](const Expr& e){ count_arr_temps_expr(e, total); }, [&](const Block& b){ count_arr_temps_block(b, total); });
             return;
         }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { count_arr_temps_expr(*ws->cond, total); count_arr_temps_block(ws->body, total); return; }
-        if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) { count_arr_temps_block(ds->body, total); count_arr_temps_expr(*ds->cond, total); return; }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { count_arr_temps_expr(*fe->iter, total); count_arr_temps_block(fe->body, total); return; }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+        if (auto* ws = ast_as<const WhileStmt*>(&s)) { count_arr_temps_expr(*ws->cond, total); count_arr_temps_block(ws->body, total); return; }
+        if (auto* ds = ast_as<const DoWhileStmt*>(&s)) { count_arr_temps_block(ds->body, total); count_arr_temps_expr(*ds->cond, total); return; }
+        if (auto* fe = ast_as<const ForEachStmt*>(&s)) { count_arr_temps_expr(*fe->iter, total); count_arr_temps_block(fe->body, total); return; }
+        if (auto* ms = ast_as<const MatchStmt*>(&s)) {
             count_arr_temps_expr(*ms->subject, total);
             for (auto& arm : ms->arms) {
                 if (arm.guard) count_arr_temps_expr(*arm.guard, total);
@@ -804,49 +801,49 @@ struct ThinLowerer {
             }
             return;
         }
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+        if (auto* fs = ast_as<const ForStmt*>(&s)) {
             if (fs->init) count_arr_temps_stmt(*fs->init, total);
             if (fs->cond) count_arr_temps_expr(*fs->cond, total);
             if (fs->step) count_arr_temps_expr(*fs->step, total);
             count_arr_temps_block(fs->body, total); return;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { count_arr_temps_block(bs->block, total); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        if (auto* bs = ast_as<const BlockStmt*>(&s)) { count_arr_temps_block(bs->block, total); return; }
+        if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
             count_arr_temps_expr(*sw->subject, total);
             for (auto& c : sw->cases) count_arr_temps_block(c.body, total);
             return;
         }
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_arr_temps_block(tc->try_body, total);
             count_arr_temps_block(tc->catch_body, total);
             return;
         }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) { if (th->value) count_arr_temps_expr(*th->value, total); return; }
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) { if (ys->value) count_arr_temps_expr(*ys->value, total); return; }
+        if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_arr_temps_expr(*th->value, total); return; }
+        if (auto* ys = ast_as<const YieldStmt*>(&s)) { if (ys->value) count_arr_temps_expr(*ys->value, total); return; }
     }
     void count_arr_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_arr_temps_expr");
-        if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (auto* al = ast_as<const ArrayLit*>(&ex)) {
             if (al->ty && al->ty->is_slice && al->ty->elem) {
                 total += int32_t(al->elements.size()) * value_bytes(al->ty->elem.get(), ctx.structs);
             }
             for (auto& el : al->elements) count_arr_temps_expr(*el, total);
             return;
         }
-        if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_arr_temps_expr(*c->receiver, total);
             for (auto& a : c->args) count_arr_temps_expr(*a, total);
             return;
         }
-        if (auto* b = dynamic_cast<const BinExpr*>(&ex)) { count_arr_temps_expr(*b->lhs, total); count_arr_temps_expr(*b->rhs, total); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) { count_arr_temps_expr(*u->operand, total); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&ex)) { count_arr_temps_expr(*c->operand, total); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) { count_arr_temps_expr(*t->cond, total); count_arr_temps_expr(*t->then_e, total); count_arr_temps_expr(*t->else_e, total); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_arr_temps_expr(*a->target, total); count_arr_temps_expr(*a->value, total); return; }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_arr_temps_expr(*ix->base, total); count_arr_temps_expr(*ix->index, total); return; }
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_arr_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); if (v->lo) count_arr_temps_expr(*v->lo, total); if (v->hi) count_arr_temps_expr(*v->hi, total); return; }
-        if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_arr_temps_expr(*kv.second, total); return; }
+        if (auto* b = ast_as<const BinExpr*>(&ex)) { count_arr_temps_expr(*b->lhs, total); count_arr_temps_expr(*b->rhs, total); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&ex)) { count_arr_temps_expr(*u->operand, total); return; }
+        if (auto* c = ast_as<const CastExpr*>(&ex)) { count_arr_temps_expr(*c->operand, total); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&ex)) { count_arr_temps_expr(*t->cond, total); count_arr_temps_expr(*t->then_e, total); count_arr_temps_expr(*t->else_e, total); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&ex)) { if (a->target) count_arr_temps_expr(*a->target, total); count_arr_temps_expr(*a->value, total); return; }
+        if (auto* ix = ast_as<const IndexExpr*>(&ex)) { count_arr_temps_expr(*ix->base, total); count_arr_temps_expr(*ix->index, total); return; }
+        if (auto* fx = ast_as<const FieldExpr*>(&ex)) { count_arr_temps_expr(*fx->base, total); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&ex)) { count_arr_temps_expr(*v->base, total); if (v->lo) count_arr_temps_expr(*v->lo, total); if (v->hi) count_arr_temps_expr(*v->hi, total); return; }
+        if (auto* sl = ast_as<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_arr_temps_expr(*kv.second, total); return; }
     }
 
     void count_str_temps_block(const Block& b, int32_t& total) {
@@ -855,19 +852,19 @@ struct ThinLowerer {
     }
     void count_str_temps_stmt(const Stmt& s, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_str_temps_stmt");
-        if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { if (ls->init) count_str_temps_expr(*ls->init, total); return; }
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { count_str_temps_expr(*es->expr, total); return; }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) count_str_temps_expr(*rs->value, total); return; }
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { count_str_temps_expr(*ds->expr, total); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+        if (ast_as<const StaticAssertStmt*>(&s)) return;
+        if (auto* ls = ast_as<const LetStmt*>(&s)) { if (ls->init) count_str_temps_expr(*ls->init, total); return; }
+        if (auto* es = ast_as<const ExprStmt*>(&s)) { count_str_temps_expr(*es->expr, total); return; }
+        if (auto* rs = ast_as<const ReturnStmt*>(&s)) { if (rs->value) count_str_temps_expr(*rs->value, total); return; }
+        if (auto* ds = ast_as<const DeferStmt*>(&s)) { count_str_temps_expr(*ds->expr, total); return; }
+        if (auto* is = ast_as<const IfStmt*>(&s)) {
             walk_if_chain(*is, [&](const Expr& e){ count_str_temps_expr(e, total); }, [&](const Block& b){ count_str_temps_block(b, total); });
             return;
         }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { count_str_temps_expr(*ws->cond, total); count_str_temps_block(ws->body, total); return; }
-        if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) { count_str_temps_block(ds->body, total); count_str_temps_expr(*ds->cond, total); return; }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { count_str_temps_expr(*fe->iter, total); count_str_temps_block(fe->body, total); return; }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+        if (auto* ws = ast_as<const WhileStmt*>(&s)) { count_str_temps_expr(*ws->cond, total); count_str_temps_block(ws->body, total); return; }
+        if (auto* ds = ast_as<const DoWhileStmt*>(&s)) { count_str_temps_block(ds->body, total); count_str_temps_expr(*ds->cond, total); return; }
+        if (auto* fe = ast_as<const ForEachStmt*>(&s)) { count_str_temps_expr(*fe->iter, total); count_str_temps_block(fe->body, total); return; }
+        if (auto* ms = ast_as<const MatchStmt*>(&s)) {
             count_str_temps_expr(*ms->subject, total);
             for (auto& arm : ms->arms) {
                 if (arm.guard) count_str_temps_expr(*arm.guard, total);
@@ -876,29 +873,29 @@ struct ThinLowerer {
             }
             return;
         }
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+        if (auto* fs = ast_as<const ForStmt*>(&s)) {
             if (fs->init) count_str_temps_stmt(*fs->init, total);
             if (fs->cond) count_str_temps_expr(*fs->cond, total);
             if (fs->step) count_str_temps_expr(*fs->step, total);
             count_str_temps_block(fs->body, total); return;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { count_str_temps_block(bs->block, total); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        if (auto* bs = ast_as<const BlockStmt*>(&s)) { count_str_temps_block(bs->block, total); return; }
+        if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
             count_str_temps_expr(*sw->subject, total);
             for (auto& c : sw->cases) count_str_temps_block(c.body, total);
             return;
         }
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_str_temps_block(tc->try_body, total);
             count_str_temps_block(tc->catch_body, total);
             return;
         }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) { if (th->value) count_str_temps_expr(*th->value, total); return; }
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) { if (ys->value) count_str_temps_expr(*ys->value, total); return; }
+        if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_str_temps_expr(*th->value, total); return; }
+        if (auto* ys = ast_as<const YieldStmt*>(&s)) { if (ys->value) count_str_temps_expr(*ys->value, total); return; }
     }
     void count_str_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_str_temps_expr");
-        if (auto* lit = dynamic_cast<const StringLit*>(&ex)) {
+        if (auto* lit = ast_as<const StringLit*>(&ex)) {
             // The StringLit lowering (lower_expr's StringLit case) ALWAYS
             // allocates a 16-byte {ptr,len} slice frame slot (encrypted or
             // not — the slice must be frame-backed because the ConstInt(len)
@@ -917,21 +914,21 @@ struct ThinLowerer {
                 total += 8;  // string-handle CallNative result slot
             return;
         }
-        if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_str_temps_expr(*c->receiver, total);
             for (auto& a : c->args) count_str_temps_expr(*a, total);
             return;
         }
-        if (auto* b = dynamic_cast<const BinExpr*>(&ex)) { count_str_temps_expr(*b->lhs, total); count_str_temps_expr(*b->rhs, total); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) { count_str_temps_expr(*u->operand, total); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&ex)) { count_str_temps_expr(*c->operand, total); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) { count_str_temps_expr(*t->cond, total); count_str_temps_expr(*t->then_e, total); count_str_temps_expr(*t->else_e, total); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_str_temps_expr(*a->target, total); count_str_temps_expr(*a->value, total); return; }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_str_temps_expr(*ix->base, total); count_str_temps_expr(*ix->index, total); return; }
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_str_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); if (v->lo) count_str_temps_expr(*v->lo, total); if (v->hi) count_str_temps_expr(*v->hi, total); return; }
-        if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_str_temps_expr(*kv.second, total); return; }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_str_temps_expr(*el, total); return; }
+        if (auto* b = ast_as<const BinExpr*>(&ex)) { count_str_temps_expr(*b->lhs, total); count_str_temps_expr(*b->rhs, total); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&ex)) { count_str_temps_expr(*u->operand, total); return; }
+        if (auto* c = ast_as<const CastExpr*>(&ex)) { count_str_temps_expr(*c->operand, total); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&ex)) { count_str_temps_expr(*t->cond, total); count_str_temps_expr(*t->then_e, total); count_str_temps_expr(*t->else_e, total); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&ex)) { if (a->target) count_str_temps_expr(*a->target, total); count_str_temps_expr(*a->value, total); return; }
+        if (auto* ix = ast_as<const IndexExpr*>(&ex)) { count_str_temps_expr(*ix->base, total); count_str_temps_expr(*ix->index, total); return; }
+        if (auto* fx = ast_as<const FieldExpr*>(&ex)) { count_str_temps_expr(*fx->base, total); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&ex)) { count_str_temps_expr(*v->base, total); if (v->lo) count_str_temps_expr(*v->lo, total); if (v->hi) count_str_temps_expr(*v->hi, total); return; }
+        if (auto* sl = ast_as<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_str_temps_expr(*kv.second, total); return; }
+        if (auto* al = ast_as<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_str_temps_expr(*el, total); return; }
     }
 
     // Count short-circuit (&&/||) result temps: one 8-byte bool frame slot per
@@ -945,19 +942,19 @@ struct ThinLowerer {
     }
     void count_logical_temps_stmt(const Stmt& s, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_logical_temps_stmt");
-        if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { if (ls->init) count_logical_temps_expr(*ls->init, total); return; }
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { count_logical_temps_expr(*es->expr, total); return; }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { if (rs->value) count_logical_temps_expr(*rs->value, total); return; }
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { count_logical_temps_expr(*ds->expr, total); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+        if (ast_as<const StaticAssertStmt*>(&s)) return;
+        if (auto* ls = ast_as<const LetStmt*>(&s)) { if (ls->init) count_logical_temps_expr(*ls->init, total); return; }
+        if (auto* es = ast_as<const ExprStmt*>(&s)) { count_logical_temps_expr(*es->expr, total); return; }
+        if (auto* rs = ast_as<const ReturnStmt*>(&s)) { if (rs->value) count_logical_temps_expr(*rs->value, total); return; }
+        if (auto* ds = ast_as<const DeferStmt*>(&s)) { count_logical_temps_expr(*ds->expr, total); return; }
+        if (auto* is = ast_as<const IfStmt*>(&s)) {
             walk_if_chain(*is, [&](const Expr& e){ count_logical_temps_expr(e, total); }, [&](const Block& b){ count_logical_temps_block(b, total); });
             return;
         }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { count_logical_temps_expr(*ws->cond, total); count_logical_temps_block(ws->body, total); return; }
-        if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) { count_logical_temps_block(ds->body, total); count_logical_temps_expr(*ds->cond, total); return; }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { count_logical_temps_expr(*fe->iter, total); count_logical_temps_block(fe->body, total); return; }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+        if (auto* ws = ast_as<const WhileStmt*>(&s)) { count_logical_temps_expr(*ws->cond, total); count_logical_temps_block(ws->body, total); return; }
+        if (auto* ds = ast_as<const DoWhileStmt*>(&s)) { count_logical_temps_block(ds->body, total); count_logical_temps_expr(*ds->cond, total); return; }
+        if (auto* fe = ast_as<const ForEachStmt*>(&s)) { count_logical_temps_expr(*fe->iter, total); count_logical_temps_block(fe->body, total); return; }
+        if (auto* ms = ast_as<const MatchStmt*>(&s)) {
             count_logical_temps_expr(*ms->subject, total);
             for (auto& arm : ms->arms) {
                 if (arm.guard) count_logical_temps_expr(*arm.guard, total);
@@ -966,65 +963,65 @@ struct ThinLowerer {
             }
             return;
         }
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+        if (auto* fs = ast_as<const ForStmt*>(&s)) {
             if (fs->init) count_logical_temps_stmt(*fs->init, total);
             if (fs->cond) count_logical_temps_expr(*fs->cond, total);
             if (fs->step) count_logical_temps_expr(*fs->step, total);
             count_logical_temps_block(fs->body, total); return;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { count_logical_temps_block(bs->block, total); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        if (auto* bs = ast_as<const BlockStmt*>(&s)) { count_logical_temps_block(bs->block, total); return; }
+        if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
             count_logical_temps_expr(*sw->subject, total);
             for (auto& c : sw->cases) count_logical_temps_block(c.body, total);
             return;
         }
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
             count_logical_temps_block(tc->try_body, total);
             count_logical_temps_block(tc->catch_body, total);
             return;
         }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) { if (th->value) count_logical_temps_expr(*th->value, total); return; }
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) { if (ys->value) count_logical_temps_expr(*ys->value, total); return; }
+        if (auto* th = ast_as<const ThrowStmt*>(&s)) { if (th->value) count_logical_temps_expr(*th->value, total); return; }
+        if (auto* ys = ast_as<const YieldStmt*>(&s)) { if (ys->value) count_logical_temps_expr(*ys->value, total); return; }
     }
     void count_logical_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::count_logical_temps_expr");
-        if (auto* b = dynamic_cast<const BinExpr*>(&ex)) {
+        if (auto* b = ast_as<const BinExpr*>(&ex)) {
             if (b->op == BinExpr::Op::LAnd || b->op == BinExpr::Op::LOr) total += 8;
             count_logical_temps_expr(*b->lhs, total); count_logical_temps_expr(*b->rhs, total); return;
         }
-        if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_logical_temps_expr(*c->receiver, total);
             for (auto& a : c->args) count_logical_temps_expr(*a, total);
             return;
         }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) { count_logical_temps_expr(*u->operand, total); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&ex)) { count_logical_temps_expr(*c->operand, total); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) { count_logical_temps_expr(*t->cond, total); count_logical_temps_expr(*t->then_e, total); count_logical_temps_expr(*t->else_e, total); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target) count_logical_temps_expr(*a->target, total); count_logical_temps_expr(*a->value, total); return; }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) { count_logical_temps_expr(*ix->base, total); count_logical_temps_expr(*ix->index, total); return; }
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) { count_logical_temps_expr(*fx->base, total); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) { count_logical_temps_expr(*v->base, total); if (v->lo) count_logical_temps_expr(*v->lo, total); if (v->hi) count_logical_temps_expr(*v->hi, total); return; }
-        if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_logical_temps_expr(*kv.second, total); return; }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_logical_temps_expr(*el, total); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&ex)) { count_logical_temps_expr(*u->operand, total); return; }
+        if (auto* c = ast_as<const CastExpr*>(&ex)) { count_logical_temps_expr(*c->operand, total); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&ex)) { count_logical_temps_expr(*t->cond, total); count_logical_temps_expr(*t->then_e, total); count_logical_temps_expr(*t->else_e, total); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&ex)) { if (a->target) count_logical_temps_expr(*a->target, total); count_logical_temps_expr(*a->value, total); return; }
+        if (auto* ix = ast_as<const IndexExpr*>(&ex)) { count_logical_temps_expr(*ix->base, total); count_logical_temps_expr(*ix->index, total); return; }
+        if (auto* fx = ast_as<const FieldExpr*>(&ex)) { count_logical_temps_expr(*fx->base, total); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&ex)) { count_logical_temps_expr(*v->base, total); if (v->lo) count_logical_temps_expr(*v->lo, total); if (v->hi) count_logical_temps_expr(*v->hi, total); return; }
+        if (auto* sl = ast_as<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_logical_temps_expr(*kv.second, total); return; }
+        if (auto* al = ast_as<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_logical_temps_expr(*el, total); return; }
     }
 
     void collect_defers(const Block& b) {
         for (auto& s : b.stmts) {
-            if (auto* ds = dynamic_cast<const DeferStmt*>(s.get())) {
+            if (auto* ds = ast_as<const DeferStmt*>(s.get())) {
                 size_t index = defer_sites.size();
                 defer_sites.push_back(DeferSite{ds});
                 defer_site_indices[ds] = index;
             }
-            if (auto* is = dynamic_cast<const IfStmt*>(s.get()))
+            if (auto* is = ast_as<const IfStmt*>(s.get()))
                 walk_if_chain(*is, [](const Expr&){}, [&](const Block& b){ collect_defers(b); });
-            if (auto* ws = dynamic_cast<const WhileStmt*>(s.get())) collect_defers(ws->body);
-            if (auto* ds = dynamic_cast<const DoWhileStmt*>(s.get())) collect_defers(ds->body);
-            if (auto* fe = dynamic_cast<const ForEachStmt*>(s.get())) collect_defers(fe->body);
-            if (auto* bs = dynamic_cast<const BlockStmt*>(s.get())) collect_defers(bs->block);
-            if (auto* fs = dynamic_cast<const ForStmt*>(s.get())) collect_defers(fs->body);
-            if (auto* sw = dynamic_cast<const SwitchStmt*>(s.get())) for (auto& c : sw->cases) collect_defers(c.body);
-            if (auto* ms = dynamic_cast<const MatchStmt*>(s.get())) for (auto& arm : ms->arms) collect_defers(arm.body);
-            if (auto* tc = dynamic_cast<const TryCatchStmt*>(s.get())) { collect_defers(tc->try_body); collect_defers(tc->catch_body); }
+            if (auto* ws = ast_as<const WhileStmt*>(s.get())) collect_defers(ws->body);
+            if (auto* ds = ast_as<const DoWhileStmt*>(s.get())) collect_defers(ds->body);
+            if (auto* fe = ast_as<const ForEachStmt*>(s.get())) collect_defers(fe->body);
+            if (auto* bs = ast_as<const BlockStmt*>(s.get())) collect_defers(bs->block);
+            if (auto* fs = ast_as<const ForStmt*>(s.get())) collect_defers(fs->body);
+            if (auto* sw = ast_as<const SwitchStmt*>(s.get())) for (auto& c : sw->cases) collect_defers(c.body);
+            if (auto* ms = ast_as<const MatchStmt*>(s.get())) for (auto& arm : ms->arms) collect_defers(arm.body);
+            if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) { collect_defers(tc->try_body); collect_defers(tc->catch_body); }
         }
     }
 
@@ -1067,56 +1064,56 @@ struct ThinLowerer {
     // capture is copied out of the environment at each use: also a copy.
     // codegen.cpp CG::base_cost is the mirror; keep the two identical.
     bool is_place_base(const Expr& b) const {
-        if (auto* id = dynamic_cast<const Ident*>(&b))
+        if (auto* id = ast_as<const Ident*>(&b))
             return !(compiling_lambda && lambda_captures.count(id->name));
-        return dynamic_cast<const DerefExpr*>(&b) || dynamic_cast<const FieldExpr*>(&b) ||
-               dynamic_cast<const IndexExpr*>(&b);
+        return ast_as<const DerefExpr*>(&b) || ast_as<const FieldExpr*>(&b) ||
+               ast_as<const IndexExpr*>(&b);
     }
     int64_t base_cost(const Expr& b) {
         return is_place_base(b) ? expr_cost_node(b) : expr_cost(b);
     }
     int64_t expr_cost_node(const Expr& ex) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::expr_cost");
-        if (dynamic_cast<const IntLit*>(&ex))     return 1;
-        if (dynamic_cast<const FloatLit*>(&ex))   return 1;
-        if (dynamic_cast<const BoolLit*>(&ex))    return 1;
+        if (ast_as<const IntLit*>(&ex))     return 1;
+        if (ast_as<const FloatLit*>(&ex))   return 1;
+        if (ast_as<const BoolLit*>(&ex))    return 1;
         // R2 / R16: a literal is copied (decrypted) into a frame buffer per use.
-        if (auto* sl = dynamic_cast<const StringLit*>(&ex))
+        if (auto* sl = ast_as<const StringLit*>(&ex))
             return cost_add(1, sl->baked_len > 0 ? sl->baked_len / 8 : 0);
-        if (dynamic_cast<const Ident*>(&ex))      return 1;
-        if (dynamic_cast<const FnHandleExpr*>(&ex)) return 1;
-        if (dynamic_cast<const SizeofExpr*>(&ex)) return 1;
-        if (dynamic_cast<const OffsetofExpr*>(&ex)) return 1;
-        if (dynamic_cast<const EnumAccessExpr*>(&ex)) return 1;
-        if (auto* b = dynamic_cast<const BinExpr*>(&ex)) {
+        if (ast_as<const Ident*>(&ex))      return 1;
+        if (ast_as<const FnHandleExpr*>(&ex)) return 1;
+        if (ast_as<const SizeofExpr*>(&ex)) return 1;
+        if (ast_as<const OffsetofExpr*>(&ex)) return 1;
+        if (ast_as<const EnumAccessExpr*>(&ex)) return 1;
+        if (auto* b = ast_as<const BinExpr*>(&ex)) {
             int64_t n = 1;
             n = cost_add(n, expr_cost(*b->lhs));
             n = cost_add(n, expr_cost(*b->rhs));
             if (b->is_overload) n = cost_add(n, 2);
             return n;
         }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) return cost_add(1, expr_cost(*u->operand));
-        if (auto* c = dynamic_cast<const CastExpr*>(&ex))  return cost_add(1, expr_cost(*c->operand));
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) return cost_add(cost_add(cost_add(1, expr_cost(*t->cond)), expr_cost(*t->then_e)), expr_cost(*t->else_e));
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) {
+        if (auto* u = ast_as<const UnaryExpr*>(&ex)) return cost_add(1, expr_cost(*u->operand));
+        if (auto* c = ast_as<const CastExpr*>(&ex))  return cost_add(1, expr_cost(*c->operand));
+        if (auto* t = ast_as<const TernaryExpr*>(&ex)) return cost_add(cost_add(cost_add(1, expr_cost(*t->cond)), expr_cost(*t->then_e)), expr_cost(*t->else_e));
+        if (auto* a = ast_as<const AssignExpr*>(&ex)) {
             int64_t n = cost_add(1, expr_cost(*a->value));
             if (a->target) n = cost_add(n, expr_cost(*a->target));
             return n;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) return cost_add(cost_add(1, base_cost(*ix->base)), expr_cost(*ix->index));
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) return cost_add(1, base_cost(*fx->base));
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, base_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
-        if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&ex)) return cost_add(cost_add(1, base_cost(*ix->base)), expr_cost(*ix->index));
+        if (auto* fx = ast_as<const FieldExpr*>(&ex)) return cost_add(1, base_cost(*fx->base));
+        if (auto* v = ast_as<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, base_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
+        if (auto* sl = ast_as<const StructLit*>(&ex)) {
             int64_t n = 1;
             for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));
             return n;
         }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        if (auto* al = ast_as<const ArrayLit*>(&ex)) {
             int64_t n = 1;
             for (auto& el : al->elements) n = cost_add(n, expr_cost(*el));
             return n;
         }
-        if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+        if (auto* c = ast_as<const CallExpr*>(&ex)) {
             int64_t n = 2;
             if (c->receiver) n = cost_add(n, expr_cost(*c->receiver));
             for (auto& a : c->args) {
@@ -1152,30 +1149,30 @@ struct ThinLowerer {
     int64_t stmt_cost(const Stmt& s) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::stmt_cost");
         // static_assert produces no code, so it costs zero.
-        if (dynamic_cast<const StaticAssertStmt*>(&s)) return 0;
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&s))  return block_cost(bs->block);
-        if (auto* is = dynamic_cast<const IfStmt*>(&s)) return if_chain_cost(*is);
-        if (auto* ws = dynamic_cast<const WhileStmt*>(&s))
+        if (ast_as<const StaticAssertStmt*>(&s)) return 0;
+        if (auto* bs = ast_as<const BlockStmt*>(&s))  return block_cost(bs->block);
+        if (auto* is = ast_as<const IfStmt*>(&s)) return if_chain_cost(*is);
+        if (auto* ws = ast_as<const WhileStmt*>(&s))
             return cost_add(cost_add(1, ws->cond ? expr_cost(*ws->cond) : 0), block_cost(ws->body));
-        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+        if (auto* fs = ast_as<const ForStmt*>(&s)) {
             int64_t n = cost_add(1, block_cost(fs->body));
             if (fs->cond) n = cost_add(n, expr_cost(*fs->cond));
             if (fs->step)  n = cost_add(n, expr_cost(*fs->step));
             if (fs->init)  n = cost_add(n, stmt_cost(*fs->init));
             return n;
         }
-        if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s))
+        if (auto* ds = ast_as<const DoWhileStmt*>(&s))
             return cost_add(cost_add(1, ds->cond ? expr_cost(*ds->cond) : 0), block_cost(ds->body));
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s))
+        if (auto* fe = ast_as<const ForEachStmt*>(&s))
             return cost_add(cost_add(cost_add(1, fe->iter ? expr_cost(*fe->iter) : 0), 1),
                             cost_add(block_cost(fe->body), foreach_elem_cost(*fe)));
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
             int64_t n = sw->subject ? expr_cost(*sw->subject) : 0;
             n = cost_add(n, int64_t(sw->cases.size()));
             for (auto& c : sw->cases) n = cost_add(n, block_cost(c.body));
             return n;
         }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+        if (auto* ms = ast_as<const MatchStmt*>(&s)) {
             int64_t n = ms->subject ? expr_cost(*ms->subject) : 0;
             n = cost_add(n, int64_t(ms->arms.size()));  // compare chain
             for (auto& arm : ms->arms) {
@@ -1185,23 +1182,23 @@ struct ThinLowerer {
             }
             return n;
         }
-        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+        if (auto* ls = ast_as<const LetStmt*>(&s)) {
             if (ls->init) return cost_add(1, expr_cost(*ls->init));
             // R2: an uninitialized by-value aggregate is zero-filled in full.
             const Type* lt = ls->ty.get();
             return is_by_value_aggregate(lt) ? cost_add(1, aggregate_copy_cost(lt, ctx.structs)) : 1;
         }
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) return rs->value ? cost_add(1, expr_cost(*rs->value)) : 1;
-        if (auto* es = dynamic_cast<const ExprStmt*>(&s))   return cost_add(1, expr_cost(*es->expr));
-        if (auto* ds = dynamic_cast<const DeferStmt*>(&s))  return ds->expr ? cost_add(1, expr_cost(*ds->expr)) : 1;
+        if (auto* rs = ast_as<const ReturnStmt*>(&s)) return rs->value ? cost_add(1, expr_cost(*rs->value)) : 1;
+        if (auto* es = ast_as<const ExprStmt*>(&s))   return cost_add(1, expr_cost(*es->expr));
+        if (auto* ds = ast_as<const DeferStmt*>(&s))  return ds->expr ? cost_add(1, expr_cost(*ds->expr)) : 1;
         // F77: try/catch, throw and yield mirror CG::stmt_cost exactly. Before
         // this they fell to `return 1`, so a loop body wrapped in a try block
         // was charged ~2 units per iteration however much it executed.
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s))
+        if (auto* tc = ast_as<const TryCatchStmt*>(&s))
             return cost_add(cost_add(20, block_cost(tc->try_body)), block_cost(tc->catch_body));
-        if (auto* th = dynamic_cast<const ThrowStmt*>(&s))
+        if (auto* th = ast_as<const ThrowStmt*>(&s))
             return cost_add(15, th->value ? expr_cost(*th->value) : 0);
-        if (auto* ys = dynamic_cast<const YieldStmt*>(&s))
+        if (auto* ys = ast_as<const YieldStmt*>(&s))
             return cost_add(6, ys->value ? expr_cost(*ys->value) : 0);
         return 1;  // Break/Continue and other leaf statements
     }
@@ -1466,7 +1463,7 @@ struct ThinLowerer {
 
     // resolve a local aggregate base (Ident or FieldExpr-of-Ident) to a frame offset + type
     bool local_value_offset(const Expr& ex, int32_t& off, const Type*& ty) const {
-        if (auto* id = dynamic_cast<const Ident*>(&ex)) {
+        if (auto* id = ast_as<const Ident*>(&ex)) {
             auto it = locals.find(id->name);
             if (it == locals.end()) return false;
             off = it->second;
@@ -1474,7 +1471,7 @@ struct ThinLowerer {
             ty = tt == local_types.end() ? ex.ty : tt->second;
             return true;
         }
-        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+        if (auto* fl = ast_as<const FieldExpr*>(&ex)) {
             const Type* base_ty = nullptr;
             if (!local_value_offset(*fl->base, off, base_ty) ||
                 !is_struct_value_type(base_ty, ctx.structs)) return false;
@@ -1553,23 +1550,23 @@ struct ThinLowerer {
     void collect_local_writes(const Expr& e, FrameRanges& out) const {
         AstVisitor v;
         v.ef = [&](const Expr& n) {
-            auto* a = dynamic_cast<const AssignExpr*>(&n);
+            auto* a = ast_as<const AssignExpr*>(&n);
             if (!a || !a->target) return;
             const Expr* t = a->target.get();
             for (;;) {
-                if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                if (auto* fx = ast_as<const FieldExpr*>(t)) {
                     if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
                     if (!fx->base) return;
                     t = fx->base.get(); continue;
                 }
-                if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                if (auto* ix = ast_as<const IndexExpr*>(t)) {
                     if (ix->base && ix->base->ty && (ix->base->ty->is_slice || ix->base->ty->is_gc_ref)) return;
                     if (!ix->base) return;
                     t = ix->base.get(); continue;
                 }
                 break;
             }
-            auto* id = dynamic_cast<const Ident*>(t);
+            auto* id = ast_as<const Ident*>(t);
             if (!id || byref_cell_locals.count(id->name)) return;
             auto it = locals.find(id->name);
             if (it == locals.end()) return;
@@ -1588,21 +1585,21 @@ struct ThinLowerer {
             view_exposed_done = true;
             AstVisitor v;
             v.ef = [&](const Expr& n) {
-                auto* ve = dynamic_cast<const ViewExpr*>(&n);
+                auto* ve = ast_as<const ViewExpr*>(&n);
                 if (!ve) return;
                 const Expr* t = ve->base.get();
                 while (t) {
-                    if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                    if (auto* fx = ast_as<const FieldExpr*>(t)) {
                         if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
                         t = fx->base.get(); continue;
                     }
-                    if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                    if (auto* ix = ast_as<const IndexExpr*>(t)) {
                         if (ix->base && ix->base->ty && (ix->base->ty->is_slice || ix->base->ty->is_gc_ref)) return;
                         t = ix->base.get(); continue;
                     }
                     break;
                 }
-                if (auto* id = dynamic_cast<const Ident*>(t)) view_exposed.insert(id->name);
+                if (auto* id = ast_as<const Ident*>(t)) view_exposed.insert(id->name);
             };
             v.block(f.body);
         }
@@ -1612,7 +1609,7 @@ struct ThinLowerer {
     static bool expr_has_call(const Expr& e) {
         bool found = false;
         AstVisitor v;
-        v.ef = [&](const Expr& n) { if (auto* c = dynamic_cast<const CallExpr*>(&n)) if (!c->elided) found = true; };
+        v.ef = [&](const Expr& n) { if (auto* c = ast_as<const CallExpr*>(&n)) if (!c->elided) found = true; };
         v.expr(e);
         return found;
     }
@@ -1623,15 +1620,15 @@ struct ThinLowerer {
         bool found = false;
         AstVisitor v;
         v.ef = [&](const Expr& n) {
-            auto* a = dynamic_cast<const AssignExpr*>(&n);
+            auto* a = ast_as<const AssignExpr*>(&n);
             if (!a || !a->target) return;
             const Expr* t = a->target.get();
             while (t) {
-                if (auto* fx = dynamic_cast<const FieldExpr*>(t)) {
+                if (auto* fx = ast_as<const FieldExpr*>(t)) {
                     if (fx->base && fx->base->ty && fx->base->ty->is_gc_ref) return;
                     t = fx->base.get(); continue;
                 }
-                if (auto* ix = dynamic_cast<const IndexExpr*>(t)) {
+                if (auto* ix = ast_as<const IndexExpr*>(t)) {
                     if (ix->base && ix->base->ty && ix->base->ty->is_slice) { found = true; return; }
                     if (ix->base && ix->base->ty && ix->base->ty->is_gc_ref) return;
                     t = ix->base.get(); continue;
@@ -2258,13 +2255,13 @@ struct ThinLowerer {
         // sum_bytes over body (LetStmt widths)
         std::function<void(const Block&)> sum_bytes = [&](const Block& b) {
             for (auto& s : b.stmts) {
-                if (auto* ls = dynamic_cast<const LetStmt*>(s.get()))
+                if (auto* ls = ast_as<const LetStmt*>(s.get()))
                     locals_area += local_width_bytes(ls->init ? ls->init->ty : ls->ty.get(), ctx.structs);
-                if (auto* is = dynamic_cast<const IfStmt*>(s.get()))
+                if (auto* is = ast_as<const IfStmt*>(s.get()))
                     walk_if_chain(*is, [](const Expr&){}, [&](const Block& b){ sum_bytes(b); });
-                if (auto* ws = dynamic_cast<const WhileStmt*>(s.get())) sum_bytes(ws->body);
-                if (auto* ds = dynamic_cast<const DoWhileStmt*>(s.get())) sum_bytes(ds->body);
-                if (auto* fe = dynamic_cast<const ForEachStmt*>(s.get())) {
+                if (auto* ws = ast_as<const WhileStmt*>(s.get())) sum_bytes(ws->body);
+                if (auto* ds = ast_as<const DoWhileStmt*>(s.get())) sum_bytes(ds->body);
+                if (auto* fe = ast_as<const ForEachStmt*>(s.get())) {
                     // for-each allocates: (handle|ptr)(8) + len(8) + idx(8) +
                     // var(elem_width). 24 covers the three i64 internal slots;
                     // the var slot width is local_width_bytes(elem_ty) (8 for a
@@ -2277,14 +2274,14 @@ struct ThinLowerer {
                     locals_area += local_width_bytes(et, ctx.structs);  // var
                     sum_bytes(fe->body);
                 }
-                if (auto* bs = dynamic_cast<const BlockStmt*>(s.get())) sum_bytes(bs->block);
-                if (auto* fs = dynamic_cast<const ForStmt*>(s.get())) {
+                if (auto* bs = ast_as<const BlockStmt*>(s.get())) sum_bytes(bs->block);
+                if (auto* fs = ast_as<const ForStmt*>(s.get())) {
                     if (fs->init) locals_area += local_width_bytes(fs->init->init ? fs->init->init->ty : fs->init->ty.get(), ctx.structs);
                     sum_bytes(fs->body);
                 }
-                if (auto* sw = dynamic_cast<const SwitchStmt*>(s.get()))
+                if (auto* sw = ast_as<const SwitchStmt*>(s.get()))
                     for (auto& c : sw->cases) sum_bytes(c.body);
-                if (auto* ms = dynamic_cast<const MatchStmt*>(s.get())) {
+                if (auto* ms = ast_as<const MatchStmt*>(s.get())) {
                     // match allocates a subject frame slot for the literal/enum
                     // path (the IR holds the subject across the compare chain in
                     // a frame slot, unlike the tree-walker which holds it in r10).
@@ -2299,7 +2296,7 @@ struct ThinLowerer {
                 // (alloc_local in lower_stmt's TryCatchStmt case). Recurse into
                 // both try + catch bodies for nested locals (mirrors CG's
                 // sum_bytes).
-                if (auto* tc = dynamic_cast<const TryCatchStmt*>(s.get())) {
+                if (auto* tc = ast_as<const TryCatchStmt*>(s.get())) {
                     locals_area += 8;  // catch_name (i64)
                     sum_bytes(tc->try_body);
                     sum_bytes(tc->catch_body);
@@ -2909,7 +2906,7 @@ struct ThinLowerer {
 void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t dst_off, Loc loc) {
     if (is_registered_struct_ty(t)) {
         const StructLayout& layout = ctx.structs->at(t->struct_name);
-        if (auto* lit = dynamic_cast<const StructLit*>(&value)) {
+        if (auto* lit = ast_as<const StructLit*>(&value)) {
             for (const auto& kv : lit->fields) {
                 auto fit = layout.fields.find(kv.first);
                 if (fit != layout.fields.end())
@@ -2917,7 +2914,7 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
             }
             return;
         }
-        if (auto* call = dynamic_cast<const CallExpr*>(&value)) {
+        if (auto* call = ast_as<const CallExpr*>(&value)) {
             if (is_registered_struct_ty(call->ty) && !call->elided) {
                 lower_call(*call, dst_off, 0, loc);  // write straight through the hidden ptr
                 return;
@@ -2925,7 +2922,7 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
         }
     }
     if (t && t->array_len > 0) {
-        if (auto* al = dynamic_cast<const ArrayLit*>(&value)) {
+        if (auto* al = ast_as<const ArrayLit*>(&value)) {
             if (al->repeat) fail("internal: repeat array literal reached lowering");
             const Type* et = t->elem.get();
             const int32_t esz = value_bytes(et, ctx.structs);
@@ -2971,7 +2968,7 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
 bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_store) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::resolve_place");
     const Loc loc = e.loc;
-    if (auto* id = dynamic_cast<const Ident*>(&e)) {
+    if (auto* id = ast_as<const Ident*>(&e)) {
         // Lambda captures live behind the env pointer and are scalars (v1);
         // the Ident read/store paths handle them. Not an addressable place.
         // A local declared in the lambda body shadows a capture (R10 / F28).
@@ -2999,7 +2996,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         }
         return false;
     }
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+    if (auto* d = ast_as<const DerefExpr*>(&e)) {
         LoweredValue ov = lower_expr(*d->operand);
         if (ov.kind != LoweredValue::Scalar || ov.vreg == 0) return false;
         VReg ptr = durable ? durable_addr(ov.vreg, loc, /*is_gc_root=*/true) : ov.vreg;
@@ -3008,7 +3005,7 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         p.addr = ptr; p.durable = durable;
         return true;
     }
-    if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+    if (auto* fl = ast_as<const FieldExpr*>(&e)) {
         if (fl->is_len) return false;   // `.len` is a value, never a place
         Place b;
         if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref && fl->base->ty->elem) {
@@ -3039,11 +3036,11 @@ bool ThinLowerer::resolve_place(const Expr& e, Place& p, bool durable, bool for_
         p.embedded = true;
         return true;
     }
-    if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+    if (auto* ix = ast_as<const IndexExpr*>(&e)) {
         // GA-LANG-14: view-index fast path. `arr[..hi][i]` on a fixed array needs no {ptr,len} slice at
         // all: check hi <=u N, then i <u hi (both on the SAME hi value), and address the array element
         // directly. Bounded-list element access `c[i]` desugars to exactly this shape.
-        if (auto* vw = dynamic_cast<const ViewExpr*>(ix->base.get());
+        if (auto* vw = ast_as<const ViewExpr*>(ix->base.get());
             vw && !vw->lo && vw->hi && vw->base && vw->base->ty && !vw->base->ty->is_slice &&
             vw->base->ty->array_len > 0 && vw->base->ty->elem && vw->hi->ty && vw->hi->ty->is_int() &&
             !vw->bounds_proven) {
@@ -3299,14 +3296,14 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_expr");
     const Loc loc = ex.loc;
 
-    if (auto* lit = dynamic_cast<const IntLit*>(&ex)) {
+    if (auto* lit = ast_as<const IntLit*>(&ex)) {
         VReg v = new_vreg(ex.ty);
         ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
         in.imm.i = lit->v; in.meta.type = ex.ty;
         in.meta.width = value_bytes(ex.ty, ctx.structs);
         return { LoweredValue::Scalar, v, 0, ex.ty };
     }
-    if (auto* lit = dynamic_cast<const FloatLit*>(&ex)) {
+    if (auto* lit = ast_as<const FloatLit*>(&ex)) {
         VReg v = new_vreg(ex.ty);
         ThinInstr& in = emit(ThinOp::ConstFloat, v, 0, 0, loc);
         in.imm.f = lit->v; in.meta.type = ex.ty;
@@ -3314,28 +3311,28 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         in.meta.width = (in.meta.is_f32 ? 4 : 8);
         return { LoweredValue::Scalar, v, 0, ex.ty };
     }
-    if (auto* lit = dynamic_cast<const BoolLit*>(&ex)) {
+    if (auto* lit = ast_as<const BoolLit*>(&ex)) {
         VReg v = new_vreg(ex.ty ? ex.ty : &type_bool());
         ThinInstr& in = emit(ThinOp::ConstBool, v, 0, 0, loc);
         in.imm.i = lit->v ? 1 : 0; in.meta.type = ex.ty ? ex.ty : &type_bool();
         in.meta.width = 1;
         return { LoweredValue::Scalar, v, 0, ex.ty ? ex.ty : &type_bool() };
     }
-    if (dynamic_cast<const NullLit*>(&ex)) {
+    if (ast_as<const NullLit*>(&ex)) {
         const Type* nty = ex.ty ? ex.ty : &type_i64();
         VReg v = new_vreg(nty);
         ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
         in.imm.i = 0; in.meta.type = nty; in.meta.width = 8;
         return { LoweredValue::Scalar, v, 0, nty };
     }
-    if (auto* d = dynamic_cast<const DerefExpr*>(&ex)) {
+    if (auto* d = ast_as<const DerefExpr*>(&ex)) {
         Place p;
         if (resolve_place(*d, p, /*durable=*/is_by_value_aggregate(d->ty), /*for_store=*/false))
             return read_place(p, loc);
         fail("cannot dereference expression");
         return { LoweredValue::Scalar, 0, 0, ex.ty };
     }
-    if (auto* ne = dynamic_cast<const NewExpr*>(&ex)) {
+    if (auto* ne = ast_as<const NewExpr*>(&ex)) {
         const Type* aty = ne->alloc_ty.get();
         int32_t obj_size = value_bytes(aty, ctx.structs);
         if (obj_size < 1) obj_size = 8;
@@ -3388,7 +3385,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         out_ld.meta.frame_off = obj_off; out_ld.meta.type = ex.ty ? ex.ty : &type_i64(); out_ld.meta.width = 8;
         return { LoweredValue::Scalar, out_v, 0, ex.ty };
     }
-    if (auto* lit = dynamic_cast<const StringLit*>(&ex)) {
+    if (auto* lit = ast_as<const StringLit*>(&ex)) {
         const uint32_t string_off = append_rodata(lit->baked_ptr, size_t(lit->baked_len));
         VReg ptr, len;
         // The slice {ptr,len} from ConstStringRef/StringDecrypt must always be
@@ -3475,7 +3472,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         }
         return { LoweredValue::Slice, ptr, 0, ex.ty };
     }
-    if (auto* id = dynamic_cast<const Ident*>(&ex)) {
+    if (auto* id = ast_as<const Ident*>(&ex)) {
         // #20 lambda capture read: if compiling a lambda fn + this name is a
         // capture, load env_ptr from [frame + lambda_env_off], then load the
         // value at [env_ptr + offset]. A by_ref capture's env slot holds a
@@ -3619,7 +3616,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         fail("unresolved identifier '" + id->name + "'");
         return { LoweredValue::Scalar, 0, 0, ex.ty };
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&ex)) {
+    if (auto* b = ast_as<const BinExpr*>(&ex)) {
         // operator-overload dispatch -> CallNative
         if (b->is_overload && b->overload_fn) {
             // F97: overload natives take two i64 HANDLES (BindingBuilder::
@@ -3716,8 +3713,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         const Type* lt = b->lhs->ty;
         bool is_cmp = (b->op >= BinExpr::Op::Eq && b->op <= BinExpr::Op::Ge);
         // const fold: IntLit+IntLit for Add/Sub/Mul/And/Or/Xor/Shl/Shr
-        if (auto* li = dynamic_cast<const IntLit*>(b->lhs.get())) {
-            if (auto* ri = dynamic_cast<const IntLit*>(b->rhs.get())) {
+        if (auto* li = ast_as<const IntLit*>(b->lhs.get())) {
+            if (auto* ri = ast_as<const IntLit*>(b->rhs.get())) {
                 bool folded = true; int64_t result = 0;
                 switch (b->op) {
                 case BinExpr::Op::Add: result = bit_cast_i64(uint64_t(li->v) + uint64_t(ri->v)); break;
@@ -3847,7 +3844,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // best-effort path would reuse the stale LHS in rax). The imm form sidesteps
         // the reload entirely. (The general intermediate-result spill is a
         // separate concern; this fix covers the common literal-operand case.)
-        auto* rhs_lit = dynamic_cast<const IntLit*>(b->rhs.get());
+        auto* rhs_lit = ast_as<const IntLit*>(b->rhs.get());
         bool rhs_is_imm = rhs_lit && !is_float;
         LoweredValue lhs = lower_expr(*b->lhs);
         int32_t lhs_snap = 0;
@@ -3915,7 +3912,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     // By-ref capture (`fn[&x]`): the env slot holds the ADDRESS of the captured
     // variable's storage (so the lambda sees post-capture mutations + writes
     // mutate the original). By-value: the env slot holds a copy.
-    if (auto* le = dynamic_cast<const LambdaExpr*>(&ex)) {
+    if (auto* le = ast_as<const LambdaExpr*>(&ex)) {
         const bool gc_env = ctx.use_gc_env && le->env_size > 0;
         const Type* lty = ex.ty ? ex.ty : &type_i64();
         int32_t env_off = 0;      // stack path: env bytes at [frame+env_off]
@@ -4279,7 +4276,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // load the {slot, env_ptr} slice from the temp slot (2 frame-backed vregs)
         return load_scalar_local(lam_slot, lty, loc);
     }
-    if (auto* h = dynamic_cast<const FnHandleExpr*>(&ex)) {
+    if (auto* h = ast_as<const FnHandleExpr*>(&ex)) {
         if (h->is_cross_module) {
             // v1.0 Tier 2 cross-module handles (plan_MACOS_ARM64.md Phase 8):
             // sema stamped cross_module_id + cross_module_slot from the linked-
@@ -4315,7 +4312,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         in.meta.width = 8;
         return { LoweredValue::Scalar, v, 0, ex.ty ? ex.ty : &type_i64() };
     }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) {
+    if (auto* u = ast_as<const UnaryExpr*>(&ex)) {
         LoweredValue operand = lower_expr(*u->operand);
         const Type* ot = u->operand->ty;
         if (u->op == UnaryExpr::Op::Not) {
@@ -4340,7 +4337,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             }
             // A minus applied DIRECTLY to an integer literal is exempt: the lexer
             // wraps 9223372036854775808 to INT64_MIN and Neg wraps it back.
-            if (!dynamic_cast<const IntLit*>(u->operand.get()))
+            if (!ast_as<const IntLit*>(u->operand.get()))
                 emit_int_overflow_check(checked::Op::Neg, operand.vreg, 0, 0, ot, loc);
             VReg res = new_vreg(ot);
             ThinInstr& in = emit(ThinOp::Neg, res, operand.vreg, 0, loc);
@@ -4353,7 +4350,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         in.meta.type = ot; in.meta.width = value_bytes(ot, ctx.structs);
         return { LoweredValue::Scalar, res, 0, ot };
     }
-    if (auto* c = dynamic_cast<const CastExpr*>(&ex)) {
+    if (auto* c = ast_as<const CastExpr*>(&ex)) {
         const Type* from = c->operand->ty;
         const Type* to = c->to.get();
         const bool plain_from_int = from && from->is_int() && !from->is_fn_handle && from->struct_name.empty();
@@ -4403,7 +4400,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         fail("unsupported cast");
         return { LoweredValue::Scalar, 0, 0, to };
     }
-    if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) {
+    if (auto* t = ast_as<const TernaryExpr*>(&ex)) {
         LoweredValue cond = lower_expr(*t->cond);
         VReg zero = new_vreg(t->cond->ty);
         ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc); z.imm.i = 0; z.meta.type = t->cond->ty; z.meta.width = value_bytes(t->cond->ty, ctx.structs);
@@ -4461,17 +4458,17 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         if (res_pair) return load_scalar_local(res_tmp, rt, loc);
         return { LoweredValue::Scalar, res, 0, rt };
     }
-    if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) {
+    if (auto* a = ast_as<const AssignExpr*>(&ex)) {
         // handled by a dedicated helper to keep this dispatch readable
         // (compound / postfix / struct-call-target / index/field targets)
         // fall through to the dedicated lowering below
         // ---- simple (non-compound) assignment ----
         if (!a->compound) {
             // struct-local/global REASSIGNMENT (`s = mk()` where mk returns a struct)
-            if (auto* call = dynamic_cast<const CallExpr*>(a->value.get())) {
+            if (auto* call = ast_as<const CallExpr*>(a->value.get())) {
                 const Type* ct = call->ty;
                 if (is_struct_value_type(ct, ctx.structs)) {
-                    if (auto* id = dynamic_cast<Ident*>(a->target.get())) {
+                    if (auto* id = ast_as<Ident*>(a->target.get())) {
                         auto it = locals.find(id->name);
                         if (it != locals.end()) {
                             LoweredValue v = lower_call(*call, it->second, 0, loc);
@@ -4508,9 +4505,9 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // value's evaluation) and read + written through that one place —
         // `a[f()] += 1` / `a[f()]++` call f() exactly once (TYPE_SYSTEM §11.2,
         // §11.3). A plain identifier has no side effects: keep its path.
-        const bool place_target = dynamic_cast<const IndexExpr*>(a->target.get()) ||
-                                  dynamic_cast<const FieldExpr*>(a->target.get()) ||
-                                  dynamic_cast<const DerefExpr*>(a->target.get());
+        const bool place_target = ast_as<const IndexExpr*>(a->target.get()) ||
+                                  ast_as<const FieldExpr*>(a->target.get()) ||
+                                  ast_as<const DerefExpr*>(a->target.get());
         Place tplace;
         LoweredValue cur;
         if (place_target) {
@@ -4592,11 +4589,11 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         }
         return result;
     }
-    if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
+    if (auto* c = ast_as<const CallExpr*>(&ex)) {
         if (c->elided) return { LoweredValue::Scalar, 0, 0, ex.ty };  // compile-time-folded assert_eq_*: no instrs
         return lower_call(*c, 0, 0, loc);
     }
-    if (auto* lf = dynamic_cast<const FieldExpr*>(&ex); lf && lf->is_len) {
+    if (auto* lf = ast_as<const FieldExpr*>(&ex); lf && lf->is_len) {
         // GA-LANG-04: `.len` / len(x). A slice's length is the second word of
         // its {ptr,len} pair; a fixed array / string literal is sema's constant.
         // The base is still evaluated (place resolution runs its bounds and
@@ -4605,11 +4602,11 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         const bool slice_base = lf->len_const < 0;
         const bool pure_path = [&] {
             const Expr* x = &lb;
-            while (auto* f2 = dynamic_cast<const FieldExpr*>(x)) {
+            while (auto* f2 = ast_as<const FieldExpr*>(x)) {
                 if (f2->base && f2->base->ty && f2->base->ty->is_gc_ref) return false;
                 x = f2->base.get();
             }
-            return dynamic_cast<const Ident*>(x) != nullptr || dynamic_cast<const StringLit*>(x) != nullptr;
+            return ast_as<const Ident*>(x) != nullptr || ast_as<const StringLit*>(x) != nullptr;
         }();
         LoweredValue sv{};
         if (slice_base || !pure_path) {
@@ -4633,7 +4630,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         m.meta.type = &type_i64(); m.meta.width = 8;
         return { LoweredValue::Scalar, res, 0, &type_i64() };
     }
-    if (dynamic_cast<const IndexExpr*>(&ex) || dynamic_cast<const FieldExpr*>(&ex)) {
+    if (ast_as<const IndexExpr*>(&ex) || ast_as<const FieldExpr*>(&ex)) {
         // Element / field reads go through the shared place resolver: one
         // base resolution (local / global / slice / element / field chains),
         // the index evaluated ONCE with its bounds check, then a read of the
@@ -4646,7 +4643,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         }
         return read_place(p, loc);
     }
-    if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
+    if (auto* v = ast_as<const ViewExpr*>(&ex)) {
         // arr[..]: fixed array T[N] -> slice {ptr=&arr, len=N}
         // GA-LANG-04: s[..] on a slice is the slice itself; s[lo..hi] / s[lo..]
         // / s[..hi] build {ptr + lo*esz, hi - lo} after BoundsCheck(hi, len+1)
@@ -4762,19 +4759,19 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         sl.meta.frame_off = tmp + 8; sl.meta.type = &type_i64(); sl.meta.width = 8;
         return load_scalar_local(tmp, st, loc);
     }
-    if (auto* s = dynamic_cast<const SizeofExpr*>(&ex)) {
+    if (auto* s = ast_as<const SizeofExpr*>(&ex)) {
         VReg v = new_vreg(&type_i64());
         ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
         in.imm.i = int64_t(s->resolved); in.meta.type = &type_i64(); in.meta.width = 8;
         return { LoweredValue::Scalar, v, 0, &type_i64() };
     }
-    if (auto* o = dynamic_cast<const OffsetofExpr*>(&ex)) {
+    if (auto* o = ast_as<const OffsetofExpr*>(&ex)) {
         VReg v = new_vreg(&type_i64());
         ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
         in.imm.i = int64_t(o->resolved); in.meta.type = &type_i64(); in.meta.width = 8;
         return { LoweredValue::Scalar, v, 0, &type_i64() };
     }
-    if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+    if (auto* al = ast_as<const ArrayLit*>(&ex)) {
         if (al->repeat) fail("internal: repeat array literal reached lowering");
         // slice-typed array literal (the only kind reaching eval): backing temp + MakeSlice
         const Type* at = al->ty;
@@ -4796,7 +4793,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         l.imm.i = int64_t(count); l.meta.type = &type_i64(); l.meta.width = 8;
         return home_slice({ LoweredValue::Slice, ptr, 0, at }, loc);  // K4
     }
-    if (dynamic_cast<const EnumAccessExpr*>(&ex)) {
+    if (ast_as<const EnumAccessExpr*>(&ex)) {
         // sema rewrites EnumAccess to IntLit; handle defensively as a 0 constant
         VReg v = new_vreg(&type_i64());
         ThinInstr& in = emit(ThinOp::ConstInt, v, 0, 0, loc);
@@ -4805,7 +4802,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     }
     // StructLit: handled at its let-init site; if it reaches here as a value, materialize
     // into a temp and return an aggregate descriptor.
-    if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
+    if (auto* sl = ast_as<const StructLit*>(&ex)) {
         const Type* st = ex.ty;
         if (st && is_registered_struct_ty(st)) {
             int32_t off = acquire_value_temp("__tmp$", st);  // RC30: pooled
@@ -4830,7 +4827,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
 
 // store an rvalue (lv) into an assignment target (Ident / IndexExpr / FieldExpr)
 void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Loc loc) {
-    if (auto* id = dynamic_cast<const Ident*>(&target)) {
+    if (auto* id = ast_as<const Ident*>(&target)) {
         // #20 lambda capture write: if compiling a lambda fn + this name is a
         // capture, store through the env slot. by_ref: the env slot holds a
         // POINTER to the captured storage -> load the ptr, store the value
@@ -4899,8 +4896,8 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
         fail("assignment to unresolved identifier '" + id->name + "'");
         return;
     }
-    if (dynamic_cast<const IndexExpr*>(&target) || dynamic_cast<const FieldExpr*>(&target) ||
-        dynamic_cast<const DerefExpr*>(&target)) {
+    if (ast_as<const IndexExpr*>(&target) || ast_as<const FieldExpr*>(&target) ||
+        ast_as<const DerefExpr*>(&target)) {
         // The value was lowered BEFORE the target's index expression; a slice
         // pair still in the result registers would be clobbered by it (K4).
         LoweredValue v = (lv.kind == LoweredValue::Slice) ? home_slice(lv, loc) : lv;
@@ -5066,7 +5063,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
         const FrameRanges& later = later_writes[++op_i];
         if (op.is_struct) {
             // struct-by-value: bare Ident (local/global) / StructLit / struct-returning Call.
-            if (auto* id = dynamic_cast<const Ident*>(op.e)) {
+            if (auto* id = ast_as<const Ident*>(op.e)) {
                 auto it = locals.find(id->name);
                 if (it != locals.end()) {
                     int32_t src = it->second;
@@ -5104,7 +5101,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                     continue;
                 }
             }
-            if (auto* sl = dynamic_cast<const StructLit*>(op.e)) {
+            if (auto* sl = ast_as<const StructLit*>(op.e)) {
                 int32_t temp_off = acquire_value_temp("__tmp$", op.ty);  // RC30
                 store_value_to_frame(*sl, op.ty, temp_off, op.e->loc);
                 in.args.push_back(0);
@@ -5113,7 +5110,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 arg_value_temps.push_back(temp_off);
                 continue;
             }
-            if (auto* call = dynamic_cast<const CallExpr*>(op.e)) {
+            if (auto* call = ast_as<const CallExpr*>(op.e)) {
                 int32_t temp_off = acquire_value_temp("__tmp$", op.ty);  // RC30
                 lower_call(*call, temp_off, 0, op.e->loc);
                 in.args.push_back(0);
@@ -5303,7 +5300,7 @@ void ThinLowerer::lower_block(const Block& b) {
     auto saved_byref_cells = byref_cell_locals;
     CleanupScope scope;
     for (auto& s : b.stmts) {
-        if (auto* ds = dynamic_cast<const DeferStmt*>(s.get())) {
+        if (auto* ds = ast_as<const DeferStmt*>(s.get())) {
             auto it = defer_site_indices.find(ds);
             if (it != defer_site_indices.end()) scope.reached_sites.push_back(it->second);
         }
@@ -5365,9 +5362,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     // static_assert produces NO codegen (sema resolved it fully: true ->
     // elided, false / non-const -> compile error that never reaches here).
     // Skip it before any dispatch so the IR lowering emits nothing for it.
-    if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
+    if (ast_as<const StaticAssertStmt*>(&s)) return;
 
-    if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+    if (auto* ls = ast_as<const LetStmt*>(&s)) {
         if (ls->is_byref_cell && ctx.use_gc_env) {
             const Type* t = ls->init ? ls->init->ty : ls->ty.get();
             std::vector<uint32_t> cell_refs;
@@ -5435,7 +5432,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             bind(off, t);
             return;
         }
-        if (auto* slit = dynamic_cast<const StructLit*>(ls->init.get())) {
+        if (auto* slit = ast_as<const StructLit*>(ls->init.get())) {
             const Type* st = ls->init->ty;
             if (!is_registered_struct_ty(st)) {
                 fail("struct literal of an unregistered struct type");
@@ -5446,7 +5443,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             bind(base_off, st);
             return;
         }
-        if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
+        if (auto* alit = ast_as<const ArrayLit*>(ls->init.get())) {
             if (alit->repeat) fail("internal: repeat array literal reached lowering");
             const Type* at = ls->init->ty;
             const Type* elem_ty = at && at->elem ? at->elem.get() : nullptr;
@@ -5477,7 +5474,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             }
             return;
         }
-        if (auto* call = dynamic_cast<const CallExpr*>(ls->init.get())) {
+        if (auto* call = ast_as<const CallExpr*>(ls->init.get())) {
             const Type* ct = call->ty;
             if (is_registered_struct_ty(ct) && !call->elided) {
                 int32_t off = reserve(ct);
@@ -5517,7 +5514,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         bind(off, t);
         return;
     }
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+    if (auto* es = ast_as<const ExprStmt*>(&s)) {
         LoweredValue v = lower_expr(*es->expr);
         // RC30: a discarded aggregate value (`q = arr[i];` yields its source
         // temp, `mk();` its result temp) has no further use.
@@ -5532,7 +5529,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     // matches coroutine_yield_type (i64 for v1). A void yield (`yield;`)
     // passes 0. The native's i64 return is discarded (the value is stashed on
     // the coroutine, not returned through x0) — mirrors the tree-walker.
-    if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) {
+    if (auto* ys = ast_as<const YieldStmt*>(&s)) {
         VReg arg;
         if (ys->value) {
             LoweredValue vv = lower_expr(*ys->value);
@@ -5568,7 +5565,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // was stashed on the coroutine by the native. Continue to the next stmt.
         return;
     }
-    if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
+    if (auto* ds = ast_as<const DeferStmt*>(&s)) {
         auto it = defer_site_indices.find(ds);
         if (it != defer_site_indices.end()) {
             DeferSite& site = defer_sites[it->second];
@@ -5597,11 +5594,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         return;
     }
-    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+    if (auto* dl = ast_as<const DeleteStmt*>(&s)) {
         Place p;
         const bool addressable = delete_target_addressable(*dl->expr);
         const bool placed = addressable && resolve_place(*dl->expr, p, /*durable=*/true, /*for_store=*/true);
-        if (addressable && !placed && !dynamic_cast<const Ident*>(dl->expr.get())) {
+        if (addressable && !placed && !ast_as<const Ident*>(dl->expr.get())) {
             fail("unsupported 'delete' operand place");
             return;
         }
@@ -5635,7 +5632,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         emit_gc_delete_obj(ptr, loc);
         return;
     }
-    if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {
+    if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
         bool has_defers = has_active_cleanups();
         if (returns_struct_by_ptr()) {
             // struct-by-ptr return: write the struct through the incoming hidden ptr,
@@ -5646,7 +5643,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 VReg hptr = new_vreg(&type_i64());
                 ThinInstr& ld = emit(ThinOp::LoadFrame, hptr, 0, 0, loc);
                 ld.meta.frame_off = struct_ret_ptr_offset; ld.meta.type = &type_i64(); ld.meta.width = 8;
-                if (auto* id = dynamic_cast<const Ident*>(rs->value.get())) {
+                if (auto* id = ast_as<const Ident*>(rs->value.get())) {
                     auto lit = locals.find(id->name);
                     if (lit != locals.end()) {
                         copy_frame_vptr(hptr, lit->second, struct_size(f.ret.get()), loc);
@@ -5659,9 +5656,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                             return;
                         }
                     }
-                } else if (auto* call = dynamic_cast<const CallExpr*>(rs->value.get())) {
+                } else if (auto* call = ast_as<const CallExpr*>(rs->value.get())) {
                     lower_call(*call, 0, hptr, loc);  // hidden dest = the loaded ptr
-                } else if (auto* sl = dynamic_cast<const StructLit*>(rs->value.get())) {
+                } else if (auto* sl = ast_as<const StructLit*>(rs->value.get())) {
                     int32_t temp_off = acquire_value_temp("__tmp$", f.ret.get());  // RC30
                     store_value_to_frame(*sl, f.ret.get(), temp_off, loc);
                     copy_frame_vptr(hptr, temp_off, struct_size(f.ret.get()), loc);
@@ -5753,7 +5750,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         set_term_return(rs->value ? rv.vreg : 0);
         return;
     }
-    if (auto* first = dynamic_cast<const IfStmt*>(&s)) {
+    if (auto* first = ast_as<const IfStmt*>(&s)) {
         // The whole else-if chain in one loop (else_if_next), emitting exactly
         // what the recursive form did. There, an else-if link's else block
         // went through lower_block: save locals/local_types, push a
@@ -5827,7 +5824,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         return;
     }
-    if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<const WhileStmt*>(&s)) {
         uint32_t top = new_block(), body_bb = new_block(), latch = new_block(), exit_bb = new_block();
         if (cur_block().term.kind == TermKind::None) set_term_jmp(top);
         // top: cond
@@ -5858,7 +5855,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         enter_block(exit_bb);
         return;
     }
-    if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
         uint32_t body_bb = new_block(), cond_bb = new_block(), exit_bb = new_block();
         if (cur_block().term.kind == TermKind::None) set_term_jmp(body_bb);
         enter_block(body_bb);
@@ -5889,7 +5886,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         enter_block(exit_bb);
         return;
     }
-    if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+    if (auto* fs = ast_as<const ForStmt*>(&s)) {
         auto saved_locals = locals;
         auto saved_types = local_types;
         if (fs->init) lower_stmt(*fs->init);
@@ -5928,7 +5925,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         local_types = std::move(saved_types);
         return;
     }
-    if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) {
+    if (auto* fe = ast_as<const ForEachStmt*>(&s)) {
         // for (x in iter) { body } — desugars to a while loop (mirrors CG::exec_stmt
         // ForEachStmt at line ~4668). Two iterable kinds:
         //   - array<T> handle (fe->array_elem_ty set): array_length(h) +
@@ -6193,7 +6190,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         local_types = std::move(fe_saved_types);
         return;
     }
-    if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+    if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
         // compare chain + per-case bodies + join (mirrors tree-walker's switch lowering)
         LoweredValue subj = lower_expr(*sw->subject);
         std::vector<uint32_t> case_labels;
@@ -6246,7 +6243,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         enter_block(end_label);
         return;
     }
-    if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<const MatchStmt*>(&s)) {
         // match (subject) { pattern => body, ... _ => default } — mirrors
         // CG::exec_stmt MatchStmt (line ~4898). Two forms:
         //   (1) literal/enum patterns on an int/bool/enum subject (the common
@@ -6465,7 +6462,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     // ThrowStmt; the emit (thin_emit.cpp) reuses the same X64Emitter sequence +
     // context_offsets + emit_trap, so the IR-backend try/catch is byte-for-byte
     // the same setjmp/longjmp as the tree-walker's.
-    if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+    if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
         if (!ctx.use_context_reg) {
             // Without a context register the catch stack is unavailable. Fall
             // back to the tree-walker (which emits the loud trap), not a silent
@@ -6534,7 +6531,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     // Throw(src1 = that vreg). Emit stores it into context_t::thrown_value +
     // longjmps to the nearest catch (or traps UnhandledThrow). Mirrors CG's
     // ThrowStmt.
-    if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+    if (auto* th = ast_as<const ThrowStmt*>(&s)) {
         if (th->assert_trap) {   // GA-LANG-08: a failed assert: a Trap terminator with its own reason, place and text
             set_term_trap(uint8_t(TrapReason::AssertFailed), th->loc, intern_trap_text(th->assert_detail));
             new_and_enter();
@@ -6576,8 +6573,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         new_and_enter();
         return;
     }
-    if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { lower_block(bs->block); return; }
-    if (dynamic_cast<const BreakStmt*>(&s)) {
+    if (auto* bs = ast_as<const BlockStmt*>(&s)) { lower_block(bs->block); return; }
+    if (ast_as<const BreakStmt*>(&s)) {
         if (!loops.empty()) {
             emit_cleanups_to(loops.back().cleanup_depth, loc);
             emit_catch_unwind(loops.back().try_depth, loc);
@@ -6587,7 +6584,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         return;
     }
-    if (dynamic_cast<const ContinueStmt*>(&s)) {
+    if (ast_as<const ContinueStmt*>(&s)) {
         // skip past enclosing switch frames; continue targets the nearest real loop
         for (int i = int(loops.size()) - 1; i >= 0; --i) {
             if (!loops[size_t(i)].is_switch) {
