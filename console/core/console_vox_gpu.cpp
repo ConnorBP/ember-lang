@@ -4,6 +4,7 @@
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 
 #include <algorithm>
@@ -162,6 +163,7 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
 }  // namespace
 
 void heights_reset() {
+    sun_reset();
     for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
@@ -200,6 +202,7 @@ void heights_sync() {
             const int x = int(col / sz), z = int(col % sz);
             uint8_t b[3];
             column_bytes(S.cells + col * sy, sy, b);
+            sun_column(x, z, S.cells + col * sy, sy);
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2]) {
                 t[0] = b[0]; t[1] = b[1]; t[2] = b[2];

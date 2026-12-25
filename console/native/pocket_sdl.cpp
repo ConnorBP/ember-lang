@@ -12,6 +12,7 @@
 #include "pocket_message.hpp"
 #include "pocket_stop.hpp"
 #include "pocket_overlap.hpp"
+#include "../core/console_vox_sun.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_sdl_gl.hpp"
 #include "pocket_status.hpp"
@@ -878,6 +879,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         vf.dims[3] = ec_vox_info(4);
         if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_first = ec_far_rows(int(glp.sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(glp.sg.far_seen()), 1); }
         glp.sg.vox_frame(vf);
+        { namespace V = ember::console::vox; int r, n; for (int b = 0; b < 3; ++b) if (V::sun_take(b, &r, &n)) glp.sg.sun_frame(V::sun_data(b), 256 * V::kSunLines, b, r, n, V::sun_front(), V::sun_params()); glp.sg.sun_frame(nullptr, 0, 0, 0, 0, V::sun_front(), V::sun_params()); }
         if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on

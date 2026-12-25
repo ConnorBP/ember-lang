@@ -466,6 +466,16 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
   if (old_display != vox_display_ || std::memcmp(old_dims, vox_dims_, sizeof old_dims) != 0) ++see_gen_;
 }
 
+void ShaderGl::sun_frame(const uint32_t* data, int width, int buf, int row, int rows, int front, const float* params) {
+  if (!ready_) return;
+  if (rows > 0) {
+    if (!sun_tex_[0]) for (unsigned& t : sun_tex_) { g_.ActiveTexture(TEXTURE0 + 10); g_.GenTextures(1, &t); g_.BindTexture(TEXTURE_2D, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, 0x8236 /*R32UI*/, width, 256, 0, kRedInteger, 0x1405 /*UNSIGNED_INT*/, nullptr); }
+    g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+    bind(10, sun_tex_[buf]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, row, width, rows, kRedInteger, 0x1405, data + size_t(row) * size_t(width));
+  }
+  sun_front_ = front; std::memcpy(sun_par_, params, sizeof sun_par_);
+}
 bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
   out.clear();
   if (!ready_ || copy < 0 || copy > 2 || !vox_tex_[copy] || vox_rows_[copy] <= 0) return false;
@@ -600,6 +610,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_last = U("u_last");
   p.u_ve = U("u_ve[0]");
   p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
+  p.u_sun = U("u_sun"); p.u_sunp = U("u_sunp[0]");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
     for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
@@ -658,6 +669,11 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
       if (pr.u_vcam[0] >= 0 && g_.Uniform1fv) g_.Uniform1fv(pr.u_vcam[0], 24, c.vcam);
       else for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);   // (element 0 unused: the others one by one)
     }
+  }
+  if (pr.u_sun >= 0) {
+    if (sun_front_ >= 0 && sun_tex_[sun_front_]) bind(15, sun_tex_[sun_front_]);
+    g_.Uniform1i(pr.u_sun, 15);
+    if (pr.u_sunp >= 0) g_.Uniform1fv(pr.u_sunp, 8, sun_par_);
   }
   {   // vox_see: the walk pass's result (the colour pass) and the aim table (the walk pass); neither needs the block world's other names
     if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }

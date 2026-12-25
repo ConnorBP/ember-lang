@@ -85,6 +85,7 @@ class ShaderGl {
   uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rows with it)
   bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 2 bytes
   void vox_frame(const VoxFrame& f);
+  void sun_frame(const uint32_t* data, int width, int buf, int row, int rows, int front, const float* params);   // PROTOTYPE
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
   long long see_skips() const { return see_skips_; }
@@ -168,6 +169,7 @@ class ShaderGl {
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
+    int u_sun = -1, u_sunp = -1;   // the sun map (vox_sunlit)
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
@@ -208,6 +210,7 @@ class ShaderGl {
   struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}, ve[8] = {}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
     bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(ve, o.ve, sizeof ve) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
   SeeKey see_key_;
+  unsigned sun_tex_[3] = {}; int sun_front_ = -1; float sun_par_[8] = {};
   bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;

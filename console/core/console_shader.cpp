@@ -10,6 +10,7 @@
 #include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_gpu.hpp"
+#include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
@@ -620,6 +621,7 @@ int64_t n_vox_kind(int64_t id) { return vox::block_flags(int(id & 127)); }
 int64_t n_vox_paint(int64_t id, int64_t side) {
     return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1], vox::near_face(g_vfar, g_vdir[0], g_vdir[1], g_vdir[2], int(side)));
 }
+float n_vox_sunlit(float x, float y, float z, float nx, float ny, float nz) { const float p[3] = {x, y, z}, n[3] = {nx, ny, nz}; return vox::sunlit(p, n); }
 int64_t n_vox_main(int64_t id, int64_t side) { return vox::paint_main(int(id & 127), int(side)); }
 float vox_light_cs(int64_t cs, int which) {
     return vox::light((cs & 511) - 1, ((cs >> 9) & 511) - 1, ((cs >> 18) & 511) - 1, int((cs >> 27) & 7), g_vuv[0], g_vuv[1], which);
@@ -1173,6 +1175,8 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
     b.add("__vox_paint", I, {I, I}, (void*)&n_vox_paint);
     b.add("__vox_main", I, {I, I}, (void*)&n_vox_main);
+    b.add("__vox_sun", I, {F, F, F}, (void*)&n_vox_sun);
+    b.add("__vox_sunlit", F, {F, F, F, F, F, F}, (void*)&n_vox_sunlit);
     b.add("__vox_sky", F, {I}, (void*)&n_vox_sky);
     b.add("__vox_lamp", F, {I}, (void*)&n_vox_lamp);
     b.add("__frame", I, {}, (void*)&n_frame);
