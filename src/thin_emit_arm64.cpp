@@ -147,7 +147,7 @@ public:
         if (dense_n == 0) { d_ = nullptr; return; }
         if (dense_n <= kPoolMax) {
             Pool& p = pool();
-            if (p.v.size() < dense_n) p.v.resize(dense_n, E{T{}, 0});
+            if (p.v.size() < dense_n) p.v.resize(dense_n);   // new entries are value-initialised: stamp 0, never live
             if (++p.cur == 0) {   // the stamp wrapped: forget every old stamp
                 for (E& e : p.v) e.gen = 0;
                 p.cur = 1;
@@ -155,7 +155,7 @@ public:
             d_ = p.v.data();
             cur_ = p.cur;
         } else {   // a function too large to keep an array for
-            own_.assign(dense_n, E{T{}, 0});
+            own_.assign(dense_n, E());
             d_ = own_.data();
             cur_ = 1;
         }
