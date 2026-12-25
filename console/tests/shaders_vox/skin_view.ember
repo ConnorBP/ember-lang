@@ -1,0 +1,105 @@
+// vox_skin: a world of cubes (loose and not loose, four textures with joints, dots and noise) and a pixel a random ray, as in plants.ember. MODE 0 shows the block, 1 the colour of
+// vox_skin(h, CALM) (its low four bits), 2 the light bits of it, 3 vox_skin_light as a number 0..15 (x 8), 4 the hash's place (h.x mod 16). console/tests/shader_gl_test.cpp compares the GPU
+// with the CPU shader: the answers must be equal, apart from a texel the GPU's u or v lands on the other side of a border of (a few 1/4096 differ).
+const MODE: i64 = 0;
+const CALM: f32 = 1.2;
+global g_t: i64 = 0;
+fn hrand(s: i64) -> i64 {
+    let a: i64 = (s * 1103515245 + 12345) & 2147483647;
+    let b: i64 = (a * 1103515245 + 12345) & 2147483647;
+    return (b >> 8) & 8388607;
+}
+fn urand(s: i64) -> f32 { return (hrand(s) & 4095) as f32 / 4096.0; }
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let n: i64 = (y as i64) * 160 + (x as i64);
+    let eye: vec3 = vec3(4.0 + urand(n * 7 + 1) * 32.0, 9.0 + urand(n * 7 + 2) * 7.0, 4.0 + urand(n * 7 + 3) * 32.0);
+    let d: vec3 = normalize(vec3(urand(n * 7 + 4) - 0.5, urand(n * 7 + 5) * 0.8 - 0.8, urand(n * 7 + 6) - 0.5));
+    let h: Hit = walk(vox, eye, d, 20.0 + urand(n * 7 + 7) * 40.0);
+    let mut v: i64 = 0;
+    if (h.id != 0) {
+        let s: i64 = vox_skin(h, CALM);
+        if (MODE == 0) { v = h.id; }
+        else if (MODE == 1) { v = s & 15; }
+        else if (MODE == 2) { v = (s >> 4) & 15; }
+        else if (MODE == 3) { v = (vox_skin_light(s) * 8.0) as i64; }
+        else { v = h.side; }
+    }
+    return lit(v & 15, 100);
+}
+
+@entry
+fn boot() -> i64 { return 1; }
+
+fn at(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 1) {
+        vox_new(40, 24, 40);
+        vox_tex(r"""
+            99999999
+            99AAAA99
+            9A9999A9
+            9A9AA9A9
+            9A9AA9A9
+            9A9999A9
+            99AAAA99
+            99999999
+        """, 0);
+        vox_tex(r"""
+            12345123
+            23451234
+            34512345
+            45123451
+            51234512
+            12345123
+            2345..23
+            34512345
+        """, 1);
+        vox_tex(r"""
+            BBBBBBBB
+            BBBBBBBB
+            BBBBBBBB
+            CCCCCCCC
+            BBBBBBBB
+            BBBBBBBB
+            BBBBBBBB
+            CCCCCCCC
+        """, 2);
+        vox_tex(r"""
+            DDDDDDDD
+            DEDDDDED
+            DDDDDDDD
+            DDDDEDDD
+            DDDDDDDD
+            DEDDDDED
+            DDDDDDDD
+            DDEDDDDD
+        """, 3);
+        vox_block(1, 0, 0, 512);
+        vox_block(2, 1, 1, 0);
+        vox_block(3, 2, 3, 512);
+        vox_block(4, 3, 3, 0);
+        vox_block(12, 1, 1, 256);
+        vox_box(at(0, 0, 0), at(39, 3, 39), 1, 0 - 1);
+        vox_sky(1, 2, 0, 0);
+    }
+    if (g_t >= 2 && g_t < 42) {
+        let x: i64 = g_t - 2;
+        for (let mut z: i64 = 0; z < 40; z += 1) {
+            for (let mut y: i64 = 4; y < 9; y += 1) {
+                let r: i64 = hrand(x * 4001 + z * 31 + y * 977) % 100;
+                if (r < 30) { vox_set(x, y, z, 1 + (r & 3)); }
+                else if (r < 33) { vox_set(x, y, z, 12); }
+            }
+        }
+    }
+    vox_relight();
+    vox_cam(20 * 256, 14 * 256, 20 * 256);
+    vox_look(0, 0, 40, 0);
+    vox_view();
+    shade(land);
+}

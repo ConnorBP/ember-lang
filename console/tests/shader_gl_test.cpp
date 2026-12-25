@@ -629,6 +629,47 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(diff > 200, "plants control: a changed texel is seen by the comparison (" + std::to_string(diff) + " differ)");
     }
   }
+  // ---- 3c. vox_skin: the block's picture at every distance (walls, flat angles, loose and built blocks, three calms), the GPU against the CPU shader ----
+  // Equal on every ray but the few where the GPU's u or v (fused multiply-add) lands on the other side of a texel's border: at most 0.3 % of the hits may differ.
+  {
+    const std::string src = rd("skin_view.ember");
+    const char* what[5] = {"block", "colour", "light bits", "light", "side"};
+    for (const char* calm : {"0.25", "1.2", "3.0"}) {
+      std::vector<uint8_t> G[5], C[5];
+      for (int mode = 0; mode < 5; ++mode) {
+        const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = " + std::to_string(mode) + ";"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+        ec_vox_gpu_reset();
+        G[mode] = picture(sg, 1, m, 46, err);
+        C[mode] = picture(sg, 0, m, 46, err);
+        ok(G[mode].size() == 23040 && C[mode].size() == 23040, std::string("skin: drawn both ways, ") + what[mode] + ", calm " + calm + " (" + err + ")");
+        if (G[mode].size() != 23040 || C[mode].size() != 23040) { G[mode].assign(23040, 0); C[mode].assign(23040, 0); }
+      }
+      long hits = 0, diff = 0;
+      std::set<int> lights;
+      for (size_t i = 0; i < 23040; ++i) {
+        if (G[0][i] == 0 && C[0][i] == 0) continue;
+        ++hits;
+        const bool same = G[0][i] == C[0][i] && G[4][i] == C[4][i] && G[1][i] == C[1][i] && G[2][i] == C[2][i] && G[3][i] == C[3][i];
+        diff += !same;
+        lights.insert(G[2][i] & 15);
+      }
+      std::printf("SKIN calm %s: %ld hits, %ld differ from the processor (%zu light values seen)\n", calm, hits, diff, lights.size());
+      ok(hits > 8000, std::string("skin: the rays hit blocks often (calm ") + calm + ", " + std::to_string(hits) + ")");
+      ok(diff * 1000 <= hits * 3, std::string("skin: the GPU's vox_skin equals the CPU's on all but 0.3 % of the hits (calm ") + calm + ", " + std::to_string(diff) + " of " + std::to_string(hits) + ")");
+      ok(lights.size() >= 3, std::string("skin: the light bits vary (calm ") + calm + ")");
+      if (std::string(calm) == "1.2") write_ppm(outdir, "skin_colour.gpu", G[1]);
+    }
+    // control: the processor at another calm than the chip is seen by the comparison
+    {
+      const std::string m1 = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;"), "const CALM: f32 = 1.2;", "const CALM: f32 = 0.4;");
+      const std::string m0 = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");
+      ec_vox_gpu_reset();
+      const std::vector<uint8_t> A = picture(sg, 1, m1, 46, err), Bc = picture(sg, 0, m0, 46, err);
+      int diff = 0;
+      for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
+      ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
+    }
+  }
   // ---- 4. both world sizes: the 128 x 48 x 128 and the 256 x 64 x 256 (4 MB) ----
   for (int big = 0; big < 2; ++big) {
     const int SX = big ? 256 : 128, SY = big ? 64 : 48;
