@@ -24,7 +24,15 @@ if command -v node >/dev/null && [ -f "$CAIRN/tools/make_cairnlight_bench_carts.
 fi
 python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$T/root" >"$T/http.log" 2>&1 &
 SRV=$!
-cleanup() { kill "$SRV" 2>/dev/null || true; rm -f "$T"/root/web/console/* "$T/http.log" "$T/out.html" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/web/console" "$T/root/web" "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true; }
+# Never delete through $T/root/web when it is a link: it leads into the repository (this once removed every file of web/console).
+cleanup() {
+    kill "$SRV" 2>/dev/null || true
+    if [ -L "$T/root/web" ]; then rm -f "$T/root/web"
+    else for f in "$T"/root/web/console/*; do if [ -L "$f" ]; then rm -f "$f"; fi; done; fi
+    rm -f "$T/http.log" "$T/out.html" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/web/console" "$T/root/web" "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true
+    if [ "$(ls "$REPO/web/console" | wc -l)" -ne "$REPO_FILES" ]; then echo "FAIL: the cleanup changed the files of $REPO/web/console" >&2; exit 1; fi
+}
+REPO_FILES=$(ls "$REPO/web/console" | wc -l)
 trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
