@@ -263,6 +263,8 @@ EC_API int ec_shader_array_id(int k, int a);            // the same number for t
 EC_API const uint8_t* ec_shader_array_data(int k, int a);   // the cells now (the live globals), valid until the cart's next tick
 EC_API int ec_shade_count(void);                        // the `shade` calls whose pixels show in the picture
 EC_API int ec_shade_each_tick(void);                    // 1 when a shader reads before() (the picture of the tick before): a host that draws shaders then draws after EVERY tick, keeps that picture, and clears it when ec_shade_epoch changes
+EC_API void ec_shade_forget(void);                      // the host lost its graphics context: the picture before (and what the live calls saw of it) is empty on both sides
+EC_API int ec_shade_has_last(void);                     // 1 once a tick has ended since the epoch changed: a frame with no shade call then still has a picture before (the cart's own)
 EC_API int ec_shade_epoch(void);                        // goes up whenever the picture before is forgotten: a load, a hot swap, a reset
 EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count, 14 15 pixel size, 16 the call's own number (never used twice in a run)
 EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader

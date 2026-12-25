@@ -1,0 +1,14 @@
+// A lamp drifts about and leaves a glow that fades behind it. before_light(x, y) is how bright this pixel was in the picture of the tick before:
+// keep most of it and add the lamp. Try 90 (a longer tail), a second lamp, or before() to carry the colour as well.
+global t: f32 = 0.0;
+
+@shader
+fn glow(x: f32, y: f32) -> i64 {
+    let lamp: f32 = 120.0 - dist(vec2(x, y), vec2(80.0 + 60.0 * sin(t), 72.0 + 40.0 * sin(t * 1.7))) * 7.0;
+    let kept: i64 = before_light(x as i64, y as i64) * 94 / 100;
+    let b: i64 = max(lamp as i64, kept);
+    return lit(9 + b / 20, b);
+}
+
+@on_tick
+fn tick() { t += 0.06; shade(glow); }

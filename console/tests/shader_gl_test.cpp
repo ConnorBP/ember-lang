@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <functional>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -149,6 +150,7 @@ void far_fill(ShaderGl& sg, ShaderGl::VoxFrame& vf) {
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
   r.shades = n;
+  sg.last_frame(ec_shade_each_tick() != 0, ec_shade_epoch());   // before(): the picture of the tick before is kept when the cart reads it
   std::vector<ShaderGl::CallDesc> calls(static_cast<size_t>(n));
   const uint8_t* disp = ec_display();
   bool any_vox = false;
@@ -191,6 +193,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+    c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
     c.vcam = ec_shade_vcam(i); c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
@@ -1728,13 +1731,152 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
   }
 }
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// before() and before_light(): the picture of the tick before (plan_GPU_SHADERS 10.11). The chip's run and the processor's run of the same cart, tick by tick:
+// the colour and the light of every cell of every picture must be the same where whole numbers decide.
+struct LastTick { std::vector<uint8_t> idx, lvl; };
+using LastHook = std::function<void(int, std::vector<int>&)>;   // before tick t is run (the second argument is the chip's list of programs: empty it when the programs are gone)
+
+bool last_load(const std::string& src, int flags) {
+  char* buf = ec_src_buffer(int(src.size()));
+  std::memcpy(buf, src.data(), src.size());
+  return ec_load(int(src.size()), flags) >= 0;
+}
+std::vector<LastTick> last_cpu(const std::string& src, int ticks, const LastHook& hook = nullptr) {
+  std::vector<LastTick> out;
+  ec_shade_host(0);
+  if (!last_load(src, 1)) return out;
+  std::vector<int> none;
+  for (int t = 0; t < ticks; ++t) {
+    if (hook) hook(t, none);
+    ec_tick(0);
+    LastTick f;
+    const uint8_t* fb = ec_framebuffer();
+    const uint8_t* lp = ec_light_plane();
+    const bool plane = ec_display()[2] != 0;
+    f.idx.assign(fb, fb + 23040);
+    f.lvl.resize(23040);
+    for (int i = 0; i < 23040; ++i) f.lvl[size_t(i)] = plane ? lp[i] : 255;
+    out.push_back(std::move(f));
+  }
+  return out;
+}
+// read_each false: the picture is not read back after each tick (what a host without Calm does), only after the last
+std::vector<LastTick> last_gpu(ShaderGl& sg, const std::string& src, int ticks, const LastHook& hook = nullptr, bool read_each = true, std::string* why = nullptr) {
+  std::vector<LastTick> out;
+  sg.clear_programs();
+  ec_shade_host(1);
+  if (!last_load(src, 1)) { if (why) *why = "load"; return out; }
+  std::vector<int> prog_of;
+  const int old_mode = g_fuse_mode;
+  for (int t = 0; t < ticks; ++t) {
+    if (hook) hook(t, prog_of);
+    ec_tick(0);
+    g_fuse_mode = (read_each || t + 1 == ticks) ? 0 : 1;
+    Compared r;
+    std::string err;
+    if (!draw_gpu(sg, prog_of, r, err, nullptr)) { if (why) *why = err; break; }
+    if (g_fuse_mode == 1) { out.emplace_back(); continue; }
+    LastTick f;
+    f.idx = r.gpu_idx;
+    f.lvl.resize(23040);
+    const bool plane = ec_display()[2] != 0;
+    for (int i = 0; i < 23040; ++i) f.lvl[size_t(i)] = plane ? r.gpu_lvl[size_t(i)] : 255;
+    out.push_back(std::move(f));
+  }
+  g_fuse_mode = old_mode;
+  ec_shade_host(0);
+  return out;
+}
+struct LastCmp { int first = -1, cells = 0, ticks_bad = 0, compared = 0; };
+LastCmp last_compare(const std::vector<LastTick>& a, const std::vector<LastTick>& b, int light_tol = 0) {
+  LastCmp c;
+  if (a.size() != b.size()) { c.first = 0; c.cells = 1 << 30; return c; }
+  for (size_t t = 0; t < a.size(); ++t) {
+    if (a[t].idx.empty() || b[t].idx.empty()) continue;   // a tick whose picture was not read
+    ++c.compared;
+    int bad = 0;
+    for (int i = 0; i < 23040; ++i)
+      if (a[t].idx[size_t(i)] != b[t].idx[size_t(i)] || std::abs(int(a[t].lvl[size_t(i)]) - int(b[t].lvl[size_t(i)])) > light_tol) ++bad;
+    if (bad) { if (c.first < 0) c.first = int(t); c.cells += bad; ++c.ticks_bad; }
+  }
+  return c;
+}
+int last_lit(const LastTick& f) { int n = 0; for (uint8_t v : f.idx) n += v != 0; return n; }
+
+void last_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, const std::string& outdir) {
+  std::string drift, halves, gap, glow, ripples, fire;
+  ok(read_file(repo + "/console/tests/shaders/last_drift.ember", drift) && read_file(repo + "/console/tests/shaders/last_halves.ember", halves) && read_file(repo + "/console/tests/shaders/last_gap.ember", gap) &&
+     read_file(repo + "/console/examples/shaders/glow_trail.ember", glow) && read_file(repo + "/console/examples/shaders/ripples.ember", ripples) &&
+     read_file(repo + "/console/examples/shaders/fire.ember", fire), "before: the carts are readable");
+  auto line = [&](const char* what, const LastCmp& c, int ticks) {
+    std::printf("SHADER_GL before %s: %d pictures compared of %d ticks, %d cells differ in %d pictures (first at tick %d)\n", what, c.compared, ticks, c.cells, c.ticks_bad, c.first);
+  };
+  struct Run { const char* name; const std::string* src; int ticks; int tol; int cells; };   // cells: how many differing cells are allowed in all pictures (0 where whole numbers decide; the lamp of glow_trail is made of sin and dist, which differ in the last bit between a chip and the processor: 3 cells of 1.6 million)
+  const Run runs[] = {{"drift", &drift, 70, 0, 0}, {"halves", &halves, 70, 0, 0}, {"gap", &gap, 70, 0, 0}, {"ripples", &ripples, 130, 0, 0}, {"fire", &fire, 70, 0, 0}, {"glow_trail", &glow, 70, 1, 50}};
+  for (const Run& r : runs) {
+    std::string why;
+    const auto cpu = last_cpu(*r.src, r.ticks);
+    const auto gpu = last_gpu(sg, *r.src, r.ticks, nullptr, true, &why);
+    ok(int(cpu.size()) == r.ticks && int(gpu.size()) == r.ticks, std::string("before ") + r.name + ": both runs went the whole way (" + why + ")");
+    const LastCmp c = last_compare(cpu, gpu, r.tol);
+    line(r.name, c, r.ticks);
+    ok(c.compared == r.ticks && c.cells <= r.cells, std::string("before ") + r.name + ": chip equals processor, every cell of every one of " + std::to_string(r.ticks) + " pictures" + (r.cells ? " (within " + std::to_string(r.cells) + " cells)" : ""));
+    // the picture has to be alive, or equality means nothing
+    if (!cpu.empty()) ok(last_lit(cpu.back()) > 40, std::string("before ") + r.name + ": the last picture is not empty (" + std::to_string(last_lit(cpu.back())) + " cells)");
+    if (!outdir.empty() && !cpu.empty()) write_ppm_lit(outdir, std::string("before_") + r.name + ".ppm", cpu.back().idx, cpu.back().lvl);
+    // the controls: a chip that keeps no picture before, and a chip whose picture is read back after the last tick only, must be told apart / must still agree
+    if (std::string(r.name) == "drift" || std::string(r.name) == "halves" || std::string(r.name) == "ripples" || std::string(r.name) == "gap") {
+      sg.set_last_control(false);
+      const auto bad = last_gpu(sg, *r.src, r.ticks);
+      sg.set_last_control(true);
+      const LastCmp cb = last_compare(cpu, bad, r.tol);
+      line((std::string(r.name) + " (control: the chip keeps no picture before)").c_str(), cb, r.ticks);
+      ok(cb.cells > 100, std::string("before ") + r.name + " control: a chip that never copies its picture is seen by the comparison");
+    }
+    if (std::string(r.name) == "halves") {
+      const auto quiet = last_gpu(sg, *r.src, r.ticks, nullptr, false);
+      ok(last_compare(cpu, quiet, 0).cells == 0, "before halves: without a read-back after each tick (no Calm) the chip is the same");
+    }
+  }
+  // a cart restart, a hot swap and a lost context: the picture before is empty at the next tick, on both sides alike
+  struct Event { const char* name; int kind; };
+  for (const std::string* esrc : {&drift, &halves})
+    for (const Event& ev : {Event{"cart restart", 0}, Event{"hot swap", 1}, Event{"lost context", 2}}) {
+      const int at = 31;
+      const std::string& src = *esrc;
+      const int kind = ev.kind;
+      auto cpu_hook = [&](int t, std::vector<int>&) {
+        if (t != at) return;
+        if (kind == 0) last_load(src, 1);
+        else if (kind == 1) last_load(src, 0);
+        else ec_shade_forget();
+      };
+      auto gpu_hook = [&](int t, std::vector<int>& prog_of) {
+        if (t != at) return;
+        if (kind == 0) { last_load(src, 1); sg.clear_programs(); prog_of.clear(); }
+        else if (kind == 1) { last_load(src, 0); sg.clear_programs(); prog_of.clear(); }
+        else { std::string err; sg.destroy(); const bool good = sg.init(table, err); ok(good, "before: the chip's context comes back (" + err + ")"); prog_of.clear(); ec_shade_forget(); }
+      };
+      const auto cpu = last_cpu(src, 70, cpu_hook);
+      const auto gpu = last_gpu(sg, src, 70, gpu_hook);
+      const LastCmp c = last_compare(cpu, gpu, 0);
+      const std::string what = std::string(esrc == &drift ? "drift" : "halves") + ", " + ev.name;
+      line(what.c_str(), c, 70);
+      ok(c.compared == 70 && c.cells == 0, "before: " + what + ": the chip and the processor go on the same, cell by cell");
+      if (esrc == &drift && int(cpu.size()) > at) {
+        ok(last_lit(cpu[size_t(at) - 1]) >= 2 && last_lit(cpu[size_t(at)]) <= 2, "before: " + what + ": the tick after it saw nothing (" + std::to_string(last_lit(cpu[size_t(at) - 1])) + " lit cells before, " + std::to_string(last_lit(cpu[size_t(at)])) + " after)");
+      }
+    }
+}
+
 int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--glsl-dump") { std::string repo = "."; for (int j = 1; j + 1 < argc; ++j) if (std::string(argv[j]) == "--repo") repo = argv[j + 1]; return glsl_dump(repo); }
   setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
   int ticks = 6, bench = 0, press = 0;
-  bool only_endless = false;
+  bool only_endless = false, only_last = false;
   std::string far_pics; int far_near = 0, far_view = 0, far_frames = 0, far_every = 2;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -1744,6 +1886,7 @@ int main(int argc, char** argv) {
     else if (a == "--cart" && i + 1 < argc) carts.push_back(argv[++i]);
     else if (a == "--bench" && i + 1 < argc) bench = std::atoi(argv[++i]);
     else if (a == "--only-endless") only_endless = true;
+    else if (a == "--only-last") only_last = true;
     else if (a == "--far-pictures" && i + 1 < argc) far_pics = argv[++i];
     else if (a == "--far-near" && i + 1 < argc) far_near = std::atoi(argv[++i]);
     else if (a == "--far-view" && i + 1 < argc) far_view = std::atoi(argv[++i]);
@@ -1784,6 +1927,7 @@ int main(int argc, char** argv) {
   }
   std::printf("GL %s\n", sg.version().c_str());
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
+  if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
@@ -1797,6 +1941,7 @@ int main(int argc, char** argv) {
     const double load_ms = now_ms() - load0;   // the whole cart: parse, check, ThinIR, JIT and the Ember-to-GLSL step
     ok(rc >= 0, path + " loads (rc " + std::to_string(rc) + ")");
     if (rc < 0) { std::fprintf(stderr, "%s\n", ec_diag_ptr()); continue; }
+    if (ec_shade_each_tick()) { std::printf("SHADER_GL cart=%s reads before(): compared tick by tick in last_tests\n", path.substr(path.find_last_of('/') + 1).c_str()); continue; }
     sg.clear_programs();
     std::vector<int> prog_of;
     ec_shade_host(1);
@@ -1914,6 +2059,7 @@ int main(int argc, char** argv) {
   endless_gpu_tests(sg, repo, outdir);
   far_gpu_tests(sg, repo);
   fuse_tests(table, egl, sg, repo);
+  last_tests(sg, table, repo, outdir);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;

@@ -78,6 +78,8 @@ void shade_clear();
 void shade_compact();
 // After shade_compact: keeps the picture of this tick for before() in the next one (plan_GPU_SHADERS 10.11); nothing for a cart that never reads it.
 void shade_end_tick();
+// The picture before and what the live calls saw of it are forgotten (a host lost its graphics context).
+void shade_forget_last();
 // What ec_framebuffer / ec_light_plane give: the pictures with the shaders' pixels resolved, or the raw ones for a host that
 // draws shaders itself (ec_shade_host(1)).
 const uint8_t* shade_visible_fb();

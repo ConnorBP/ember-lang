@@ -258,6 +258,7 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   ok = make_target(s_) && ok;
   ok = make_target(o_idx_) && ok;
   ok = make_target(o_lvl_) && ok;
+  ok = make_target(last_) && ok;
   if (!ok) {
     err = "a 160x144 render target is not complete";
     free_all();
@@ -280,6 +281,8 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
     if (!see_ok_) { g_.DeleteFramebuffers(1, &h.fbo); g_.DeleteTextures(1, &h.tex); h = HitT(); }
     g_.GetError();
   }
+  last_epoch_ = -1;   // the first frame clears the picture before (a context that came back has none)
+  for (int s = 0; s < kMaxCalls; ++s) { slot_serial_[s] = 0; slot_frozen_[s] = false; slot_of_[s] = s; }
   ready_ = true;
   return true;
 }
@@ -556,7 +559,7 @@ void ShaderGl::free_all() {
   for (int& r : vox_rows_) r = 0;
   look_ver_ = -1; vox_display_ = -1; see_key_valid_ = false;
   for (Target& t : e_) del_t(t);
-  del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
+  del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_); del_t(last_);
   if (f_fbo_) { g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0; }
   if (f_cells_.tex) { g_.DeleteTextures(1, &f_cells_.tex); f_cells_.tex = 0; }
   fuse_failed_ = false; pend_valid_ = false;
@@ -594,6 +597,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
+  p.u_last = U("u_last");
   p.u_ve = U("u_ve[0]");
   p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
@@ -615,7 +619,7 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   bind(1, t_lp_);
   g_.Uniform1i(resolve_.u_lp, 1);
   for (int i = 0; i < kMaxCalls; ++i) {
-    bind(2 + i, e_[i].tex);
+    bind(2 + i, e_[slot_of_[i]].tex);   // (call i's picture: its own slot while a before() call is kept, else slot i)
     g_.Uniform1i(resolve_.u_e[i], 2 + i);
   }
   g_.Uniform1i(resolve_.u_plane, plane ? 1 : 0);
@@ -668,6 +672,7 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
       g_.Uniform1i(pr.u_aim, 7);
     }
   }
+  if (pr.u_last >= 0 && last_.tex) { bind(10, last_.tex); g_.Uniform1i(pr.u_last, 10); }   // the picture of the tick before (before / before_light)
   const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
   for (int i = 0; i < n; ++i) {
     if (pr.locs[size_t(i)] < 0) continue;
@@ -790,7 +795,27 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   g_.ClearColor(0, 0, 0, 1);
 
   pend_valid_ = false;
-  if (n_calls == 1 && draw_buffers_ && calls[0].fuse_ok && !calls[0].snap_fb && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
+  // before(): a call that reads the picture of the tick before keeps the slot of its number while it shows, and is drawn once; the others take any slot
+  // (without before() in the cart: call j draws in slot j, as it always did)
+  for (int j = 0; j < kMaxCalls; ++j) slot_of_[j] = j;
+  if (keep_last_) {
+    bool used[kMaxCalls] = {}, known[kMaxCalls] = {};
+    for (int j = 0; j < n_calls; ++j)
+      for (int sl = 0; sl < kMaxCalls; ++sl)
+        if (calls[j].reads_last && calls[j].serial != 0 && slot_serial_[sl] == calls[j].serial && !used[sl]) { slot_of_[j] = sl; used[sl] = known[j] = true; break; }
+    for (int j = 0; j < n_calls; ++j) {
+      if (known[j]) continue;
+      int sl = 0;
+      while (sl < kMaxCalls - 1 && used[sl]) ++sl;
+      used[sl] = true; slot_of_[j] = sl;
+      slot_serial_[sl] = calls[j].reads_last ? calls[j].serial : 0;
+      slot_frozen_[sl] = false;
+    }
+    for (int sl = 0; sl < kMaxCalls; ++sl) if (!used[sl]) { slot_serial_[sl] = 0; slot_frozen_[sl] = false; }
+    // the slots of calls j >= n_calls: whatever is left, so that every sampler of the merge has a texture
+    for (int j = n_calls, sl = 0; j < kMaxCalls; ++j) { while (sl < kMaxCalls && used[sl]) ++sl; slot_of_[j] = sl < kMaxCalls ? sl : 0; if (sl < kMaxCalls) used[sl] = true; }
+  }
+  if (n_calls == 1 && draw_buffers_ && !keep_last_ && calls[0].fuse_ok && !calls[0].snap_fb && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
       progs_[size_t(calls[0].prog)].u_fuse >= 0 && make_fused_target()) {
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
@@ -823,6 +848,8 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   for (int j = 0; j < n_calls; ++j) {
     const CallDesc& c = calls[j];
     if (c.prog < 0 || size_t(c.prog) >= progs_.size()) continue;
+    const int sj = slot_of_[j];
+    if (keep_last_ && c.reads_last && slot_frozen_[sj]) continue;   // drawn in its own tick: what it drew stays
     if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     const bool leaves = c.snap_fb != nullptr;
@@ -846,15 +873,16 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     }
     const int w = c.x1 - c.x0, h = c.y1 - c.y0;
     if (w <= 0 || h <= 0) continue;
-    into(leaves ? p_tmp_ : e_[j], c.x0, c.y0, w, h);
+    into(leaves ? p_tmp_ : e_[sj], c.x0, c.y0, w, h);
     g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+    if (keep_last_ && c.reads_last) slot_frozen_[sj] = true;
     if (leaves) {
       g_.UseProgram(fixup_.id);
       bind(0, p_tmp_.tex);
       g_.Uniform1i(fixup_.u_p, 0);
       bind(1, s_.tex);
       g_.Uniform1i(fixup_.u_s, 1);
-      into(e_[j], c.x0, c.y0, w, h);
+      into(e_[sj], c.x0, c.y0, w, h);
       g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
     }
   }
@@ -873,6 +901,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   }
   resolve(fb, lp, plane && lp, n_calls, 0, o_idx_, true);
   resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_, true);
+  if (keep_last_ && last_update_) resolve(fb, lp, plane && lp, n_calls, 2, last_, true);   // this picture is the one before for the next tick
   g_.BindFramebuffer(FRAMEBUFFER, 0);
   const unsigned e = g_.GetError();
   if (e != NO_ERROR_) {
@@ -882,6 +911,53 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     return false;
   }
   return true;
+}
+
+// ---- the picture of the tick before (plan 10.11) ----
+void ShaderGl::last_reset() {
+  g_.GetError();
+  g_.ClearColor(0, 0, 0, 1);
+  g_.BindFramebuffer(FRAMEBUFFER, last_.fbo);
+  g_.Viewport(0, 0, kW, kH);
+  g_.Clear(COLOR_BUFFER_BIT);
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  for (int s = 0; s < kMaxCalls; ++s) { slot_serial_[s] = 0; slot_frozen_[s] = false; }
+}
+
+void ShaderGl::last_frame(bool keep, int epoch) {
+  keep_last_ = keep;
+  if (!ready_) return;
+  if (!keep) { last_epoch_ = -1; return; }
+  if (epoch != last_epoch_) { last_epoch_ = epoch; last_reset(); }
+}
+
+void ShaderGl::keep_plain(const uint8_t* fb, const uint8_t* lp, bool plane) {
+  if (!ready_ || !keep_last_ || !fb || !last_update_) return;
+  g_.GetError();
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  for (unsigned cap : {DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST, CULL_FACE}) g_.Disable(cap);
+  g_.BindBuffer(ARRAY_BUFFER, quad_);
+  g_.EnableVertexAttribArray(0);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
+  g_.ClearColor(0, 0, 0, 1);
+  bind(0, t_fb_);
+  g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
+  if (plane && lp) { bind(1, t_lp_); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp); }
+  for (int j = 0; j < kMaxCalls; ++j) slot_of_[j] = j;
+  resolve(fb, lp, plane && lp, 0, 2, last_, false);
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.GetError();
+}
+
+bool ShaderGl::last_read_back(uint8_t* idx, uint8_t* lvl) {
+  if (!ready_) return false;
+  rb_.resize(size_t(kW) * kH * 4);
+  g_.PixelStorei(PACK_ALIGNMENT, 1);
+  g_.BindFramebuffer(FRAMEBUFFER, last_.fbo);
+  g_.ReadPixels(0, 0, kW, kH, RGBA, UNSIGNED_BYTE, rb_.data());
+  for (int i = 0; i < kW * kH; ++i) { idx[i] = rb_[size_t(i) * 4]; lvl[i] = rb_[size_t(i) * 4 + 1]; }
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  return g_.GetError() == NO_ERROR_;
 }
 
 // The fused pass's target: three attachments, made once (false: the context cannot, the frame is drawn as before).

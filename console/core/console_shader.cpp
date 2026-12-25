@@ -689,6 +689,7 @@ std::shared_ptr<const LastPic> g_last;   // the picture shown at the end of the 
 int g_last_epoch = 1;                    // goes up whenever the picture before is forgotten (a load, a hot swap, a reset): a host clears what it holds
 bool g_any_last = false;                 // some shader of the set reads before()
 int g_next_serial = 0;
+int g_last_ticks = 0;                    // ticks that ended since the picture before was last forgotten (while the cart reads before())
 bool g_over_logged = false;
 bool g_picture_coarse = false, g_picture_cut = false, g_cost_logged = false;   // the work limit of one picture drew a call coarser / left one out (the host says so on the screen)
 std::string g_stop_reason; int g_stop_line = 0, g_stop_for_label = 0;   // why the first pixel stopped (shade_note_stop)
@@ -1005,6 +1006,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_set = (set && !set->list.empty()) ? set : nullptr;
     g_last.reset();
     ++g_last_epoch;
+    g_last_ticks = 0;
     g_any_last = false;
     if (g_set) for (const ShaderEntry& e : g_set->list) g_any_last = g_any_last || e.g.reads_last;
     g_turn_cost = g_set ? g_set->turn_cost : std::vector<int>();
@@ -1014,10 +1016,22 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_cost_logged = false;
 }
 
+// The picture before is forgotten, and so is what the live calls saw of it: they are drawn again from an empty picture (a host that lost its graphics context
+// does this, so that the chip and the processor go on from the same nothing).
+void shade_forget_last() {
+    g_last.reset();
+    ++g_last_epoch;
+    g_last_ticks = 0;
+    if (!g_ready) return;
+    for (ShadeCall& c : g_calls) c.last.reset();
+    invalidate();
+}
+
 void shade_clear() {
     if (!g_ready) return;
     g_last.reset();
     ++g_last_epoch;
+    g_last_ticks = 0;
     g_calls.clear();
     invalidate();
     g_over_logged = false;
@@ -1057,6 +1071,7 @@ void shade_compact() {
 // whether or not it is asked for); a host that draws keeps it on the chip.
 void shade_end_tick() {
     if (!g_set || !g_any_last) return;
+    ++g_last_ticks;
     if (g_host_draws) { g_last.reset(); return; }
     Device& d = device();
     auto p = std::make_shared<LastPic>();
@@ -1253,6 +1268,8 @@ EC_API int ec_shade_count(void) { return int(g_calls.size()); }
 // picture after every tick, and call ec_shade_epoch to know when to forget it. The epoch goes up when the picture before is forgotten (a load, a hot swap, a reset).
 EC_API int ec_shade_each_tick(void) { return g_any_last ? 1 : 0; }
 EC_API int ec_shade_epoch(void) { return g_last_epoch; }
+EC_API int ec_shade_has_last(void) { return g_last_ticks > 0 ? 1 : 0; }   // a tick has ended since the picture before was forgotten: what the cart shows is "the picture before", even with no shade call in it
+EC_API void ec_shade_forget(void) { shade_forget_last(); }   // the host lost its graphics context: the picture before is empty on both sides
 // 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
 // 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count
 EC_API int ec_shade_info(int i, int which) {
