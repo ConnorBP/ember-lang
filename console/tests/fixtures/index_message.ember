@@ -1,0 +1,14 @@
+// index_message: an index out of range names the list and its length (tools/perf/test_console_run_watch.sh). Input bit 1 indexes an array
+// (the plain text stays), bit 2 a bounded list of a struct.
+global nums: i64[..];
+global fixed: i64[4];
+struct Lv { walls: i64[..4]; }
+global lv: Lv;
+@on_tick
+fn tick() {
+    for (let mut i: i64 = 0; i < 7; i += 1) { push(nums, i); }
+    let k: i64 = 10;
+    if (btn(0)) { num(fixed[k]); }
+    if (btn(1)) { push(lv.walls, 1); num(lv.walls[k]); }
+    num(nums[k]);
+}

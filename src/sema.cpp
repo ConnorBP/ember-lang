@@ -2787,6 +2787,15 @@ struct Checker {
     }
     bool tc_is_map(const Type* t) const { return tc_is_gmap(t) || tc_is_mapref(t); }
     const Type* tc_gmap_key(const Type* mt) const;       // the key type K of a map
+    // Program::index_names: the list an index position belongs to, for "index 10 is outside the list 'nums' (7 elements)"
+    void note_index_name(Loc l, const Expr& pure_path) {
+        if (!prog) return;
+        const uint64_t key = (uint64_t(l.line) << 32) | uint64_t(l.col);
+        const std::string name = expr_chain_text(pure_path);
+        auto it = prog->index_names.find(key);
+        if (it == prog->index_names.end()) prog->index_names.emplace(key, name);
+        else if (it->second != name) it->second.clear();   // two lists at one position: the old text stays
+    }
     // maps with words as keys (`map[string]V`): the key entries are `map$key { a, e, h }` and the core has a third slice `b` (the letters)
     static bool tc_is_textkey(const Type* K) { return K && K->prim == Prim::Void && K->struct_name == "map$key"; }
     bool tc_check_map_key(ExprPtr& key, const Type* K);   // the key against the key type (a text key is a u8[]); false after reporting
@@ -6797,6 +6806,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const Type* el = tc_glist_elem(bt);
                 e.ty = el ? intern(*el) : err_type(); return e.ty;
             }
+            note_index_name(ix->loc, *tc_pristine);
             ix->base = tc_glist_core_view(std::move(ix->base), bt, ix->loc);
             bt = ix->base->ty;
             ix->tc_list = true;
@@ -6808,6 +6818,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 check_expr(*ix->index);
                 e.ty = titems->elem ? intern(*titems->elem) : err_type(); return e.ty;
             }
+            note_index_name(ix->loc, *tc_pristine);
             ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
             bt = ix->base->ty;
         }

@@ -799,6 +799,17 @@ std::string trap_message(const context_t& ectx, const char* phase) {
     return std::string(phase) + ": " + detail;
 }
 
+// The stop of an index out of range names the list: "index 10 is outside the list 'nums' (7 elements)". Only when the compiler's own
+// text is there (a native that stopped keeps its own) and the position is the index of one growable or bounded list (Program::index_names).
+// `out.message` is "<phase>: <reason>[: <detail>]"; only the part after the phase changes.
+void name_the_list(const Module& m, const char* phase, bool has_ops, int64_t index, int64_t length, const std::string& detail, CallOutcome& out) {
+    if (!has_ops || detail != "bounds check: index out of range" || out.loc.line == 0) return;
+    const auto it = m.prog.index_names.find((uint64_t(out.loc.line) << 32) | uint64_t(out.loc.col));
+    if (it == m.prog.index_names.end() || it->second.empty()) return;
+    out.message = std::string(phase) + ": bounds check: index " + std::to_string(index) + " is outside the list '" + it->second + "' (" +
+                  std::to_string(length) + " elements)";
+}
+
 // Per-call interpreter fallbacks of JIT modules (the per-call stack check failed): console_run --backend jit and
 // cart_cmp.sh report any as a failure. Process-wide; debug::reset_jit_call_fallbacks() zeroes them.
 uint64_t g_jit_call_fallbacks = 0;
@@ -843,6 +854,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
             out.trapped = true;
             out.loc = Loc{wr.line, wr.col};
             out.message = trap_message(wctx, phase);
+            name_the_list(m, phase, wr.has_ops, wr.op0, wr.op1, wr.detail, out);
         } else {
             out.value = wr.value;
             if (wctx.pending_trap != TrapReason::None) {   // a native raised a pending trap and nothing checked it: the same backstop as the JIT's
@@ -866,6 +878,8 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
                 out.trapped = true;
                 out.loc = Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col};
                 out.message = trap_message(ectx, phase);
+                name_the_list(m, phase, ectx.last_trap_loc.known && ectx.last_trap_loc.operand_count == 2, ectx.last_trap_loc.operands[0],
+                              ectx.last_trap_loc.operands[1], effective_trap_detail(ectx), out);
             } else if (ectx.pending_trap != TrapReason::None) {
                 // Backstop: a native raised a pending trap and the call returned normally. Unreachable while the
                 // modules are emitted with CodeGenCtx::native_budget_recheck (the check traps right after the
@@ -900,6 +914,9 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
         out.trapped = true;
         out.loc = interp_last_trap_loc();
         out.message = trap_message(ectx, phase);
+        int64_t ia = 0, ib = 0;
+        const bool has = interp_last_trap_ops(&ia, &ib);
+        name_the_list(m, phase, has, ia, ib, effective_trap_detail(ectx), out);
     }
     return out;
 }

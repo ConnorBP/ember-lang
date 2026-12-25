@@ -6,6 +6,7 @@
 #include <vector>
 #include <variant>
 #include <optional>
+#include <unordered_map>
 
 namespace ember {
 
@@ -797,6 +798,10 @@ struct Program {
     std::vector<EnumDecl> enums;   // Tier 1 script-side enums (docs/planning/plan_ENUMS.md)
     std::vector<StaticAssertStmt> static_asserts;  // Tier 1 top-level static_assert (in-body ones live inside their fn's Block)
     std::vector<QualifiedTypeRef> qualified_type_refs;  // GA-LANG-03
+    // The name a list is called at an index position, for the message of an index out of range: key (line << 32 | col) of the index
+    // expression, value "nums" or "level.walls"; "" when two lists are indexed at one position (the old text stays). Only growable and
+    // bounded lists are noted; arrays and slices keep the plain message.
+    std::unordered_map<uint64_t, std::string> index_names;
     std::vector<NamespaceDecl> namespaces;         // Tier 1 namespace decls (members are flattened into funcs/globals/structs/enums with ns prefix)
     // type store: owns synthesized Types created by sema (slices, adapted
     // literal types) so the raw `ty` pointers stashed on AST nodes survive

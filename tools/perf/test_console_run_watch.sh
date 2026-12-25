@@ -20,5 +20,15 @@ case "$line0" in *"nums=5["*) ok "after tick 1 the entries are there" ;; *) bad 
 # a scalar and an array global still print as before, and a name that is nothing is ?
 line2="$(run "$CART" --ticks 2 --watch 'done,nothing' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
 [ "$line2" = "watch t2 done=1 nothing=?" ] && ok "scalars are as before, an unknown name is ?" || bad "scalar line: $line2"
+# xs[i] out of range names the list and its length: the same text on the interpreter and on the JIT at every level; an array keeps the plain text
+IDX="$REPO/console/tests/fixtures/index_message.ember"
+for be in "--backend interp" "--backend jit --jit-level 0" "--backend jit --jit-level 1" "--backend jit --jit-level 2"; do
+  g="$(run "$IDX" --ticks 3 $be --input none 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
+  [ "$g" = "bounds check: index 10 is outside the list 'nums' (7 elements)" ] && ok "growable list names itself ($be)" || bad "list message ($be): $g"
+  g="$(run "$IDX" --ticks 3 $be --input 1:2 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
+  [ "$g" = "bounds check: index 10 is outside the list 'lv.walls' (1 elements)" ] && ok "bounded list of a struct names itself ($be)" || bad "bounded list message ($be): $g"
+  g="$(run "$IDX" --ticks 3 $be --input 1:1 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
+  [ "$g" = "bounds check: index out of range" ] && ok "an array keeps the plain text ($be)" || bad "array message ($be): $g"
+done
 [ $fail = 0 ] && echo "console_run_watch: ok"
 exit $fail

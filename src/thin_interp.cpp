@@ -258,6 +258,8 @@ struct LiteralArena {
 // when none is running). run_top_level installs one if none is active.
 thread_local LiteralArena* t_lit_arena = nullptr;
 thread_local Loc t_interp_trap_loc{0, 0};
+thread_local int t_interp_trap_nops = 0;
+thread_local int64_t t_interp_trap_ops[2] = {0, 0};
 
 // ─── the interpreter context (one per interpret_thin invocation) ───
 struct InterpCtx {
@@ -2311,13 +2313,17 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         place_params(ic, args, nargs);
         out = interpret_thin_impl(ic);
         t_interp_trap_loc = Loc{0, 0};
+        t_interp_trap_nops = 0;
         return true;
     } catch (const InterpTrap& t) {
         record_interp_trap(ectx, ctx, t);
         t_interp_trap_loc = t.loc;
+        t_interp_trap_nops = t.n_ops;
+        t_interp_trap_ops[0] = t.ops[0]; t_interp_trap_ops[1] = t.ops[1];
         reason = t.reason;
     } catch (const std::exception& e) {
         t_interp_trap_loc = Loc{0, 0};
+        t_interp_trap_nops = 0;
         InterpTrap t = host_exception_trap(e);
         record_interp_trap(ectx, ctx, t);
         reason = t.reason;
@@ -2401,5 +2407,10 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
 }
 
 Loc interp_last_trap_loc() { return t_interp_trap_loc; }
+bool interp_last_trap_ops(int64_t* a, int64_t* b) {
+    if (t_interp_trap_nops != 2) return false;
+    *a = t_interp_trap_ops[0]; *b = t_interp_trap_ops[1];
+    return true;
+}
 
 } // namespace ember
