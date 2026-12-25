@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// region_store_test.cjs <module.js> <REPO>
+// The web side of the regions of an endless block world: web/console/region_store.js (two records per region with a check sum) and the module's
+// ec_reg_* calls (console/core/console_abi.cpp), against a store in memory that can be cut off between its steps.
+//   1. the records: two copies, a damaged region is never written over, a full store loses nothing, erase takes the exact keys of one world only
+//   2. the same world on native and web: the module builds the tower and the pit of console/tests/fixtures/region_tower.* and must write the very bytes the
+//      native core wrote (byte for byte); loading the native file must give the native world hash
+//   3. 200 cuts of the store between its steps (a read, a read, a put) during a run of saves: what is stored is always the last acknowledged step
+//      or the one being saved, with exactly its blocks (the world hash of that step); the control writes one record in place and is caught
+// A module built before the regions (no _ec_reg_pull) skips with a line; the web module in the repository is rebuilt at landing.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { RegionStore, RegionDriver, crc32 } = require(path.join(__dirname, '..', '..', 'web', 'console', 'region_store.js'));
+
+const args = process.argv.slice(2);
+if (args.length < 2) { console.error('usage: region_store_test.cjs <module.js> <REPO>'); process.exit(2); }
+const modulePath = path.resolve(args[0]);
+const repo = path.resolve(args[1]);
+let failures = 0, checks = 0;
+function check(ok, what) { checks++; if (!ok) { console.log('FAIL ' + what); failures++; } }
+function control(caught, what) { checks++; if (caught) console.log('control ' + what + ': caught'); else { console.log('FAIL control not caught: ' + what); failures++; } }
+const tick = () => new Promise((r) => setImmediate(r));
+
+// ---- a store in memory that can be cut off: after `cutAt` operations nothing answers any more (a put that is the cut one is applied or not, by `applyCut`) ----
+class MemBackend {
+  constructor(snapshot) { this.m = new Map(snapshot || []); this.ops = 0; this.cutAt = Infinity; this.applyCut = false; this.dead = false; this.full = false; this.partial = false; }
+  hang() { return new Promise(() => {}); }
+  step() { if (this.dead) return false; if (this.ops >= this.cutAt) { this.dead = true; return false; } this.ops++; return true; }
+  async get(key) { if (!this.step()) return this.hang(); await tick(); return { ok: true, v: this.m.has(key) ? this.m.get(key) : undefined }; }
+  async put(key, value) {
+    if (this.full) return 2;
+    const was = this.dead;
+    if (!this.step()) {
+      if (!was && this.applyCut) this.m.set(key, this.partial ? Object.assign({}, value, { bytes: value.bytes.slice(0, value.bytes.length >> 1) }) : value);   // the put went through, its answer did not
+      else if (!was && this.partial) this.m.set(key, Object.assign({}, value, { bytes: value.bytes.slice(0, value.bytes.length >> 1) }));
+      return this.hang();
+    }
+    await tick(); this.m.set(key, value); return 0;
+  }
+  async keys(prefix) { if (!this.step()) return this.hang(); await tick(); return [...this.m.keys()].filter((k) => k.startsWith(prefix)); }
+  async del(key) { if (!this.step()) return this.hang(); await tick(); this.m.delete(key); return true; }
+}
+
+async function recordsTests() {
+  const be = new MemBackend();
+  const rs = new RegionStore(be, 'x:');
+  const A = new Uint8Array([1, 2, 3, 4, 5]), B = new Uint8Array([9, 9, 9]), C = new Uint8Array([7, 7]);
+  let r = await rs.read('777', 3, -2);
+  check(r.status === 0, 'nothing stored reads as none');
+  check((await rs.write('777', 3, -2, A)) === 1 && (await rs.write('777', 3, -2, B)) === 1, 'two writes are safe');
+  check(be.m.size === 2, 'two copies of a region');
+  r = await rs.read('777', 3, -2);
+  check(r.status === 1 && r.best.bytes.length === 3 && r.best.bytes[0] === 9, 'the newest copy is read');
+  // damage the newest copy: the older one is read
+  const newest = [...be.m.entries()].sort((a, b) => b[1].counter - a[1].counter)[0][0];
+  const rec = be.m.get(newest); rec.bytes = Uint8Array.from(rec.bytes); rec.bytes[0] ^= 1;
+  r = await rs.read('777', 3, -2);
+  check(r.status === 1 && r.best.bytes.length === 5, 'a damaged newest copy falls back to the other');
+  const naiveRead = (be0) => { const recs = [be0.m.get('x:reg:777:3:-2:a'), be0.m.get('x:reg:777:3:-2:b')].filter(Boolean).sort((a, b) => b.counter - a.counter); return recs[0] && crc32(recs[0].bytes) === recs[0].crc; };
+  control(!naiveRead(be), 'a reader that takes the newest copy without its check sum');
+  // both damaged: told, and never written over
+  for (const k of [...be.m.keys()]) { const q = be.m.get(k); q.bytes = Uint8Array.from(q.bytes); q.bytes[0] ^= 2; }
+  const before = JSON.stringify([...be.m.entries()].map(([k, v]) => [k, v.counter, Array.from(v.bytes)]));
+  r = await rs.read('777', 3, -2);
+  check(r.status === 2, 'both copies damaged: damaged');
+  check((await rs.write('777', 3, -2, C)) === 3, 'a write over a damaged region is refused');
+  check(before === JSON.stringify([...be.m.entries()].map(([k, v]) => [k, v.counter, Array.from(v.bytes)])), 'the damaged records are untouched');
+  // a record of another key is not taken
+  const be2 = new MemBackend(); const rs2 = new RegionStore(be2, 'x:');
+  await rs2.write('777', 1, 1, A);
+  be2.m.set('x:reg:777:2:2:a', be2.m.get('x:reg:777:1:1:a'));   // a record moved to another place
+  r = await rs2.read('777', 2, 2);
+  check(r.status === 2, 'a record that is for another key is damaged, not data');
+  // full store
+  const be3 = new MemBackend(); const rs3 = new RegionStore(be3, 'x:');
+  await rs3.write('5', 0, 0, A); await rs3.write('5', 0, 0, B);
+  be3.full = true;
+  check((await rs3.write('5', 0, 0, C)) === 2, 'a full store says so');
+  be3.full = false;
+  r = await rs3.read('5', 0, 0);
+  check(r.status === 1 && r.best.bytes[0] === 9, 'nothing saved is lost when the store is full');
+  // erase takes one world's exact keys only
+  const be4 = new MemBackend(); const rs4 = new RegionStore(be4, 'x:');
+  await rs4.write('1', 0, 0, A); await rs4.write('12', 0, 0, A); await rs4.write('1', 5, -5, A);
+  be4.m.set('x:reg:1:junk', { counter: 1 });
+  await rs4.erase('1');
+  const left = [...be4.m.keys()].sort().join(' ');
+  check(left === 'x:reg:12:0:0:a x:reg:1:junk', 'erase of world 1 leaves world 12 and what is not a region key: ' + left);
+  control((() => { const k = [...new MemBackend([['x:reg:12:0:0:a', 1]]).m.keys()].filter((q) => !q.startsWith('x:reg:1')); return k.length === 0; })(), 'an erase by prefix would take world 12 too');
+}
+
+// ---- the module ----
+function cartSource() {
+  const t = fs.readFileSync(path.join(repo, 'console', 'tests', 'region_test_cart.hpp'), 'utf8');
+  return /R"EMB\(([\s\S]*?)\)EMB"/.exec(t)[1];
+}
+// the control: one record per region, written in place
+class NaiveStore extends RegionStore {
+  write(world, rx, rz, bytes) {
+    return this.run(async () => {
+      const copy = Uint8Array.from(bytes);
+      const res = await this.b.put(this.key(world, rx, rz, 'a'), { world: world, rx: rx, rz: rz, counter: 1, crc: crc32(copy), bytes: copy });
+      return res === 0 ? 1 : 0;
+    });
+  }
+}
+class Session {
+  constructor(M, backend, ns, naive) { this.naive = !!naive; this.M = M; this.be = backend; this.seq = 0; this.ns = ns; this.driver = null; this.store = null; }
+  slots() { return this.M._ec_saves() >> 2; }
+  setSlot(i, v) { this.M.HEAP32[this.slots() + i] = v; }
+  getSlot(i) { return this.M.HEAP32[this.slots() + i]; }
+  start(src) {
+    const M = this.M;
+    M._ec_log_clear();
+    if (typeof M._ec_set_backend === 'function') M._ec_set_backend(1);
+    const bytes = Buffer.from(src, 'utf8');
+    const p = M._ec_src_buffer(bytes.length);
+    M.HEAPU8.set(bytes, p);
+    if (this.driver) this.driver.unbind();
+    this.store = this.naive ? new NaiveStore(this.be, this.ns) : new RegionStore(this.be, this.ns);
+    this.driver = new RegionDriver(M, this.store);
+    const rc = M._ec_load(bytes.length, 1);
+    for (let i = 0; i < 64; i++) this.setSlot(i, 0);
+    this.driver.bind();
+    this.seq = 0;
+    return rc;
+  }
+  cmd(op, ...a) { this.setSlot(12, op); for (let i = 0; i < 7; i++) this.setSlot(4 + i, a[i] || 0); this.setSlot(11, ++this.seq); }
+  cam(bx, bz) { this.setSlot(1, bx); this.setSlot(2, bz); }
+  async tick(n = 1) { for (let i = 0; i < n; i++) { this.M._ec_tick(0); this.driver.poll(); await tick(); } }
+  async settle(want = 100, max = 4000) { for (let t = 0; t < max; t++) { await this.tick(); if (this.M._ec_vox_info(9) >= want) return t; } return -1; }
+  hash() { return this.M._ec_stat(17); }
+  // ticks until the world hash stays the same over two spans (the light settles for a while after a change)
+  async still() { let last = -1; for (let i = 0; i < 40; i++) { await this.tick(10); const h = this.hash(); if (h === last) return h; last = h; } return last; }
+  async idle(maxRounds = 200) { for (let i = 0; i < maxRounds; i++) { if (this.be.dead) return false; if (this.driver.idle() && !this.M._ec_reg_busy()) return true; await tick(); this.driver.poll(); } return false; }
+  async flush() { this.driver.flush(); await tick(); return this.idle(); }
+}
+
+function readFixture() {
+  const bin = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'region_tower.bin'));
+  const txt = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'region_tower.txt'), 'utf8');
+  return { bin: new Uint8Array(bin), hash: Number(/hash (-?\d+)/.exec(txt)[1]), size: Number(/bytes (\d+)/.exec(txt)[1]) };
+}
+
+async function sameWorld(M, src) {
+  const fx = readFixture();
+  const P = { tx: 20, tz: 21, px: 40, pz: 36 };
+  const be = new MemBackend();
+  const s = new Session(M, be, 'n:');
+  check(s.start(src) >= 0, 'the test cart loads');
+  s.cam(0, 0);
+  check((await s.settle()) >= 0, 'the view at home is ready');
+  s.cmd(1, P.tx, 20, P.tz, P.tx + 2, 44, P.tz + 2, 7); await s.tick();
+  s.cmd(1, P.tx + 1, 22, P.tz + 1, P.tx + 1, 44, P.tz + 1, 0); await s.tick();
+  s.cmd(1, P.px, 8, P.pz, P.px + 7, 19, P.pz + 7, 0); await s.tick();
+  await s.settle();
+  check(await s.flush(), 'the changes are stored and the store says so');
+  const rec = [...be.m.entries()].filter(([k]) => /:777:0:0:[ab]$/.test(k));
+  check(rec.length >= 1, 'a record of region 0 0 of world 777');
+  const mine = rec.length ? rec.sort((a, b) => b[1].counter - a[1].counter)[0][1].bytes : new Uint8Array(0);
+  const same = mine.length === fx.bin.length && mine.every((b, i) => b === fx.bin[i]);
+  check(same, 'the module writes byte for byte the region the native core wrote (' + mine.length + ' of ' + fx.bin.length + ' bytes)');
+  const liveHash = s.hash();
+  // the native file, loaded by the module in a fresh program, gives the native world
+  const be2 = new MemBackend([[ 'n2:reg:777:0:0:a', { world: '777', rx: 0, rz: 0, counter: 1, crc: crc32(fx.bin), bytes: fx.bin } ]]);
+  const s2 = new Session(M, be2, 'n2:');
+  s2.start(src); s2.cam(30, 30); await s2.settle(); await s2.tick(30);
+  const h2 = s2.hash();
+  check(h2 === fx.hash, 'the module loading the native file gives the native world hash ' + fx.hash + ' (got ' + h2 + ')');
+  const bent = Uint8Array.from(fx.bin); bent[bent.length >> 1] ^= 1;
+  const be3 = new MemBackend([[ 'n3:reg:777:0:0:a', { world: '777', rx: 0, rz: 0, counter: 1, crc: crc32(bent), bytes: bent } ]]);
+  const s3 = new Session(M, be3, 'n3:');
+  s3.start(src); s3.cam(30, 30); await s3.settle(); await s3.tick(30);
+  control(s3.hash() !== fx.hash, 'one changed byte of the region file gives another world');
+  console.log('SAME WORLD live hash ' + liveHash + ', native-file hash ' + h2 + ', pinned ' + fx.hash + ', region ' + mine.length + ' bytes');
+  return true;
+}
+
+// 200 cuts; each run: steps n = 1.. (each sets one block, then a save), the store dies at operation `cut`
+async function runOne(M, src, cut, applyCut, naive, shared) {
+  const be = new MemBackend();
+  be.cutAt = cut; be.applyCut = applyCut; be.partial = naive;
+  const s = new Session(M, be, 'k:', naive);
+  s.start(src);
+  s.cam(0, 0);
+  await s.settle();
+  const hashes = [await s.still()];
+  let acked = 0, begun = 0;
+  for (let n = 1; n <= 12 && !be.dead; n++) {
+    begun = n;
+    s.cmd(2, 8 + n, 30, 6, 7);   // a block at (8 + n, 30, 6)
+    hashes[n] = await s.still();
+    if (naive) { /* the control keeps one record and writes it in place */ }
+    if (await s.flush()) acked = n;
+  }
+  // the program is gone: a new one starts from what the store holds
+  const be2 = new MemBackend([...be.m.entries()]);
+  const s2 = new Session(M, be2, 'k:');
+  s2.start(src); s2.cam(0, 0); await s2.settle();
+  const h = await s2.still();
+  let found = -1;
+  for (let m = 0; m <= begun; m++) if (hashes[m] === h) found = m;
+  return { ok: found >= acked && found <= begun, found, acked, begun, dead: be.dead, h, hashes, keys: [...be2.m.entries()].map(([k, v]) => k + '#' + v.counter + '/' + v.bytes.length) };
+}
+async function cuts(M, src) {
+  // a run without a cut: how many store operations does it take
+  const dry = new MemBackend(); let total = 0, base = 0;
+  { const s = new Session(M, dry, 'k:'); s.start(src); s.cam(0, 0); await s.settle(); await s.still(); const baseOps = dry.ops; for (let n = 1; n <= 12; n++) { s.cmd(2, 8 + n, 30, 6, 7); await s.still(); await s.flush(); } total = dry.ops; base = baseOps; }
+  let bad = 0, mid = 0, done = 0, dbg = null;
+  const lines = [];
+  for (let i = 0; i < 200; i++) {
+    const cut = base + ((i * 7919) % (total - base + 3));
+    const r = await runOne(M, src, cut, i % 2 === 1, false);
+    done++;
+    if (r.dead && r.begun > r.acked) mid++;
+    if (!r.ok) { if (!dbg && r.begun > 0) dbg = r; bad++; lines.push('cut ' + cut + ' apply ' + (i % 2 === 1) + ': found ' + r.found + ' acked ' + r.acked + ' begun ' + r.begun); }
+  }
+  for (const l of lines.slice(0, 5)) console.log(l);
+  if (dbg) console.log(JSON.stringify(dbg));
+  check(bad === 0, '200 cuts of the store between its steps lose at most the save being made (' + bad + ' bad, ' + mid + ' cut while a save was under way, ' + total + ' store steps in a run)');
+  // the control: one record written in place (a cut leaves half of it): the same oracle must find it
+  let cbad = 0;
+  for (let i = 0; i < 60; i++) {
+    const cut = base + 1 + ((i * 104729) % Math.max(1, total - base - 1));
+    const r = await runOne(M, src, cut, true, true);
+    if (!r.ok) cbad++;
+  }
+  control(cbad > 0, 'a half written record (' + cbad + ' of 60 runs)');
+  console.log('CUTS ' + done + ' cuts, ' + bad + ' bad, ' + mid + ' mid-save; control ' + cbad + ' of 60 caught');
+}
+
+(async function main() {
+  await recordsTests();
+  const factory = require(modulePath);
+  const M = await factory();
+  if (typeof M._ec_reg_pull !== 'function') {
+    console.log('region_store_test: the module has no regions yet (rebuild of the web modules is due): records tested only');
+    console.log('region_store_test: ' + (failures ? 'FAIL' : 'PASS') + ' (' + checks + ' checks, ' + failures + ' failed)');
+    process.exit(failures ? 1 : 0);
+  }
+  const src = cartSource();
+  await sameWorld(M, src);
+  await cuts(M, src);
+  console.log('region_store_test: ' + (failures ? 'FAIL' : 'PASS') + ' (' + checks + ' checks, ' + failures + ' failed)');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.log('FAIL exception ' + (e && e.stack || e)); process.exit(1); });

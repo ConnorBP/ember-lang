@@ -628,10 +628,68 @@ int64_t cost_100h(int run, int64_t* files) {
   return total;
 }
 
+// ------------------------------------------------------------------ the same bytes on every host (the web test builds the same region and loads this one)
+const Plan kFixturePlan{20, 21, 40, 36};
+std::vector<uint8_t> fixture_bytes() {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  if (!start(h, 0, 0)) return {};
+  build(h, kFixturePlan);
+  settle(h);
+  h.flush();
+  const auto it = h.mem.find(std::make_tuple(kSeed, int64_t(0), int64_t(0)));
+  return it == h.mem.end() ? std::vector<uint8_t>() : it->second;
+}
+// the world hash (ec_stat 17) of the window round (30, 30) after a program started with `bytes` stored for region (0, 0)
+int64_t hash_after_load(const std::vector<uint8_t>& bytes, bool* tower) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  h.mem[std::make_tuple(kSeed, int64_t(0), int64_t(0))] = bytes;
+  if (!start(h, 30, 30)) return -1;
+  tick(h, 30);
+  *tower = vox::get(kFixturePlan.tx, 30, kFixturePlan.tz) == 7 && vox::get(kFixturePlan.px + 3, 12, kFixturePlan.pz + 3) == 0 && vox::get(kFixturePlan.px + 3, 7, kFixturePlan.pz + 3) == 1;
+  return ec_stat(17);
+}
+std::string slurp_text(const std::string& path) { std::vector<uint8_t> v; ls::read_bounded_bytes(path, v, 1 << 20); return std::string(v.begin(), v.end()); }
+void fixture_test(const std::string& repo, bool write) {
+  const std::string dir = repo + "/console/tests/fixtures/";
+  const std::vector<uint8_t> mine = fixture_bytes();
+  bool tower = false;
+  const int64_t hash = hash_after_load(mine, &tower);
+  ok(!mine.empty() && tower, "a tower and a pit built, saved and loaded again in a fresh program are there");
+  if (write) {
+    ls::atomic_write_file(dir + "region_tower.bin", mine.data(), mine.size());
+    const std::string t = "bytes " + std::to_string(mine.size()) + "\nhash " + std::to_string(hash) + "\n";
+    ls::atomic_write_file(dir + "region_tower.txt", reinterpret_cast<const uint8_t*>(t.data()), t.size());
+    std::printf("fixture written: %zu bytes, hash %lld\n", mine.size(), (long long)hash);
+    return;
+  }
+  std::vector<uint8_t> pinned;
+  ls::read_bounded_bytes(dir + "region_tower.bin", pinned, 1 << 20);
+  ok(pinned == mine, "the region this core writes for the tower and the pit is byte for byte the pinned file console/tests/fixtures/region_tower.bin (the web test builds it again and compares)");
+  bool tower2 = false;
+  const int64_t hash2 = hash_after_load(pinned, &tower2);
+  char want[64];
+  std::snprintf(want, sizeof want, "hash %lld", (long long)hash2);
+  ok(tower2 && slurp_text(dir + "region_tower.txt").find(want) != std::string::npos, "loading the pinned file gives the pinned world (hash " + std::to_string(hash2) + "); the web module loads the same file and must give the same hash");
+  std::vector<uint8_t> bent = pinned;
+  bent[bent.size() / 2] ^= 1;
+  bool t3 = false;
+  const int64_t hash3 = hash_after_load(bent, &t3);
+  control("fixture: one changed byte of the region file changes the world (or the file is refused)", hash3 != hash2 || !t3);
+  std::printf("FIXTURE region_tower.bin %zu bytes, world hash %lld\n", pinned.size(), (long long)hash2);
+}
+
 }  // namespace
 
-int main(int, char**) {
+int main(int argc, char** argv) {
+  std::string repo; bool write_fixture = false;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; }
   std::printf("region test\n");
+  if (write_fixture) { fixture_test(repo, true); return g_fails ? 1 : 0; }
+  if (!repo.empty()) fixture_test(repo, false);
   // ---- a stranger's file
   ok(hostile_ok(false), "a stranger's region file is refused on every wrong number (the key, the format, a block that does not exist, a run past the piece, the end), and 30,000 damaged ones do nothing");
   control("hostile file: the loader without its checks takes a file with a block that does not exist and a run past the piece", !hostile_ok(true));

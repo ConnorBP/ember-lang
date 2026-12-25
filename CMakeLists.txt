@@ -3745,7 +3745,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(vox_region_test console/tests/vox_region_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_region_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(vox_region_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
-            add_test(NAME vox_region COMMAND vox_region_test)
+            add_test(NAME vox_region COMMAND vox_region_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(vox_region PROPERTIES TIMEOUT 1500)
             # 200 kills (SIGKILL) at random moments and inside the store's writes: the region holds the last saved step or the one being saved; a one-copy in-place store is the control
             add_executable(vox_region_kill_test console/tests/vox_region_kill_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -3866,6 +3866,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/console_abi_test.cjs
                         $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(console_abi PROPERTIES TIMEOUT 300)
+            # the web side of the regions of an endless block world: records, the same world as native, 200 cuts of the store (the module built here)
+            add_test(NAME console_region_store
+                COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/region_store_test.cjs
+                        $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(console_region_store PROPERTIES TIMEOUT 900)
             # on wasm2js the whole test takes 26 to 62 minutes, so it checks only the frame hashes there
             set(EC_WARMLINGS_ARGS "")
             if(EMBER_CONSOLE_WASM2JS)
