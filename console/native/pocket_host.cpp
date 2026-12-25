@@ -1312,7 +1312,12 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             install_thread_altstack();
             pre.ok = load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market);
             lt_event("cart_loaded");
+            remove_thread_altstack();
         };
+        // The switches the load reads are read here, before the thread exists (getenv on this thread against a setenv in the window library on
+        // the main one): the timing switch, and the code generation level (which is also set by `ec_set_codegen_spec` above when a host chose one).
+        (void)lt_on();
+        (void)ember::resolve_codegen_spec(nullptr);
         constexpr size_t kKiB = size_t(1) << 10, kMiB = size_t(1) << 20;
         size_t room = ember::safety::stack_headroom_bytes();
         if (room == SIZE_MAX) room = 8 * kMiB;   // unknown
@@ -1333,7 +1338,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     if (!opt.headless) {
         if (defaults.run_windowed) {
             const int rc = defaults.run_windowed(opt, initial, market, watchdog_armed);
-            pre.wait();
+            const bool loaded = pre.wait();
+            if (pre.started && !loaded) return 2;   // a cart that does not load is 2 whatever became of the window (a window that could not be made says 1)
             return rc;
         }
         std::fprintf(stderr,

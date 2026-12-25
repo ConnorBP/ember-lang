@@ -364,4 +364,12 @@ void install_thread_altstack() {
 #endif
 }
 
+void remove_thread_altstack() {
+#if defined(__unix__) || defined(__APPLE__)
+    stack_t ss{};
+    ss.ss_flags = SS_DISABLE;   // the stack is a thread_local array that goes away with the thread: leave nothing pointing at it
+    sigaltstack(&ss, nullptr);
+#endif
+}
+
 }  // namespace ember::pocket

@@ -92,5 +92,7 @@ private:
 void install_crash_handler();
 // The alternate signal stack of the calling thread (a thread other than the main one that may run cart code: the loader thread of a windowed start).
 void install_thread_altstack();
+// SS_DISABLE for the calling thread's alternate signal stack: the last thing a thread that called install_thread_altstack does.
+void remove_thread_altstack();
 
 }  // namespace ember::pocket
