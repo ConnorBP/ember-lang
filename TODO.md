@@ -1074,9 +1074,11 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
 
 ## Loading at level 2 (2026-12-25, branch `feat/jit-load-time`, details in `docs/ROADMAP.md`, "Loading at level 2 no slower than level 0")
-- [x] Loading at level 2 no slower than level 0 on the handheld (six games, medians of 4): the emitter's VReg tables are pooled arrays, one analysis walk, no IR copy per function, the RSS check once per megabyte of code. Code that comes out unchanged (digests of all carts at levels 0, 1, 2, both emitters).
+- [x] Loading at level 2 no slower than level 0 on the handheld (emit and map equal within 7 ms in six games, three runs each; before 34 to 210 ms more): the emitter's VReg tables are pooled arrays, one analysis walk, no IR copy per function, the RSS check once per megabyte of code pages. Code that comes out unchanged (digests of all carts at levels 0, 1, 2, both emitters).
 - [x] `EMBER_LOAD_TIMING=1` prints the phases of a load (`LOADTIME` lines).
+- [x] `shader_prepare` 1,230 to 420 ms on Cairnlight (exact type tests instead of `dynamic_cast` chains).
 - [x] Constants filter for call arguments: counted (109 of 8,640 constants in Cairnlight, 0 to 20 elsewhere), no gain to be had, not built.
-- [ ] Loading at every level: `shader_prepare` 1.2 s in Cairnlight (about ten whole-program walks through `std::function`), `sema` 1.0 s, lowering 0.95 s, one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at.
-- [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is now met.
-- [ ] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed; the web build is not changed in behaviour).
+- [ ] Loading at every level: `sema` 1.0 s, lowering 0.95 s, `shader_prepare` 0.4 s (about ten whole-program walks through `std::function`), one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at; web load times not measured. The load totals at level 2 vary by 20 to 220 ms from the front end between runs: more runs per cell would tell if level 2 is really slower in Cairnlight (+188 ms in the last bench, not in the emit part).
+- [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is met for the emitting part.
+- [ ] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
+- [ ] `tools/ci/check_ci_coverage.py` prints 12 problems about scripts of other jobs (`filter_lane_test.sh`, `handheld_scores_test.cjs`, ...); this branch added no test name and no script.
