@@ -18,7 +18,8 @@
 
 namespace ember {
 
-// One list (ksz == 0) or map (ksz != 0) place inside the globals block.
+// One list (ksz == 0) or map (ksz != 0) place inside the globals block. A list place holds one {ptr, len} pair (16 bytes), a map
+// place two (keys, then values: 32 bytes).
 struct ListPlace {
     uint32_t off = 0;       // byte offset of the place in the globals block
     uint32_t esz = 0;       // element (value) size in bytes
@@ -52,6 +53,9 @@ enum ListFault : int {
     LF_InsertExtra = 4,      // insert moves one element too many
     LF_NoPlaceCheck = 5,     // the place check is off
     LF_QuotaReturnsZero = 6, // a failed native returns 0 instead of -1
+    LF_ProbesFree = 7,       // maps: probes are not charged to the budget
+    LF_MapGrowLoses = 8,     // maps: growth leaves the newest entry out of the index table
+    LF_MapRemoveSwaps = 9,   // maps: remove fills the hole with the last entry instead of shifting
     LF_ClearReleases = 10,   // clear gives the memory back
 };
 void list_store_set_fault(int fault);
@@ -77,6 +81,14 @@ public:
     int64_t set_len(const uint8_t* place, int64_t plen, int64_t n);
     int64_t reserve(const uint8_t* place, int64_t plen, int64_t n);
 
+    // Maps (a place with ksz != 0): `key` is the key as an i64 (only its low ksz bytes count). find: the index of the key or -1,
+    // silent. at: the same, but an unknown key raises the trap and returns -1. put: the index of the key, which is added (value zeroed)
+    // when it is new; -1 on a refusal. remove: 0 (an unknown key is no error); -1 on a refusal. clear/reserve go through set_len/reserve.
+    int64_t map_find(const uint8_t* place, int64_t plen, int64_t key);
+    int64_t map_at(const uint8_t* place, int64_t plen, int64_t key);
+    int64_t map_put(const uint8_t* place, int64_t plen, int64_t key);
+    int64_t map_remove(const uint8_t* place, int64_t plen, int64_t key);
+
     // Statistics for tests.
     uint64_t block_allocations() const;     // blocks made so far
     uint64_t bytes_held() const;            // bytes of all blocks (old ones included)
@@ -94,7 +106,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// Registers __ember_list_push, _insert, _pop, _remove, _remove_swap, _set_len and _reserve.
+// Registers __ember_list_push, _insert, _pop, _remove, _remove_swap, _set_len and _reserve, and the maps' __ember_map_find, _at, _put
+// and _remove. The set_len and reserve natives take a map place too.
 void register_list_natives(std::unordered_map<std::string, NativeSig>& natives);
 // True when `name` is one of them.
 bool is_list_native(const std::string& name);
