@@ -9,14 +9,14 @@
   "version": "1.2.0",
   "version_code": 120,
   "min_runtime_version": 10000,
-  "size_bytes": 21294,
-  "sha256": "c1fea1c35ce8136e51cce81b9e9d82eb8a5b5e00f17f1f69009a528c3646fa52",
+  "size_bytes": 22058,
+  "sha256": "521d64013179f157cbff3edeafa598120569d8f006c97010e77a4f21679a32d1",
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "d705a415bdf2bead28b744884304f2d79c003dce28b5691ae7b00f1e2dec9a22",
   "official": true,
   "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
-  "signature": "24f7ca6210c5bbe157ebbca5109ada67c1485751ba062bf7f9e1a596ff6613b5c094b82591d385a21f82034dd0739c7db3f8ae628b87902280a01a81d6d20806",
+  "signature": "1dd07145c13ef8afb1bc3194378e7e285904379d6c06b8efb3965de2511c3736b76a6ade30c8b80fa921536347baca00fa276c8e8421ff642c878d819fd08507",
   "cart_url": "carts/ember_spark/cart.ember",
   "icon_url": "carts/ember_spark/icon.bmp"
 }

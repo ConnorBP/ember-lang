@@ -9,14 +9,14 @@
   "version": "1.2.0",
   "version_code": 120,
   "min_runtime_version": 10000,
-  "size_bytes": 31031,
-  "sha256": "acbae9ca8becdec29f55dcfcfa3778eae09e8babd2e241f310149a46eeda7311",
+  "size_bytes": 31795,
+  "sha256": "2c57ad3a3db86255e37fc91dff169849bff3fae18488df440cc4afb8fe57e2fa",
   "has_icon": true,
   "icon_size_bytes": 1782,
   "icon_sha256": "c8ff8ee41d710e694a8fe546ad7246199ac2c9f7faa7e2b9c9df560ecc5f85f8",
   "official": true,
   "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
-  "signature": "4bcb5bf53a617a5ea423d04daf82fde1893f21dff9a430a150dbcf63f3ed1d94d7bdc6542ce3d667881d289edf7990265335d2fd54c6955022c852107682d00d",
+  "signature": "5cf6385ee1fd1e7ddbc12844efaa3bc132f5efff56fcad2e73b019d8faf439ee20e26fe9a5a99420c1e99edf6fe7fd8aac16c0c3da321a1bb832553f55e56505",
   "cart_url": "carts/glacier_slide/cart.ember",
   "icon_url": "carts/glacier_slide/icon.bmp"
 }

@@ -206,6 +206,17 @@ fn lb_ui_tick() -> bool {
     return true;
 }
 
+// The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
+// holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
+fn lb_ui_my_best() -> i64 {
+    let mr: i64 = lb_my_rank();
+    if (mr <= 0) { return -1; }
+    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+        if (lb_rank(i) == mr) { return lb_score(i); }
+    }
+    return -1;
+}
+
 fn lb_ui_draw() {
     camera(0, 0);
     textscale(1);
@@ -259,7 +270,14 @@ fn lb_ui_draw() {
         if (st == 1) {
             color(12); cursor(42, 28); text("SUBMITTING...");
         } else if (mr > 0) {
-            color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+            let best: i64 = lb_ui_my_best();
+            if (best > g_lb_run_score) {
+                let mut nd: i64 = 1;
+                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+                color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+            } else {
+                color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+            }
         } else if (st == 3) {
             color(10); cursor(38, 28); text("SUBMIT FAILED");
         } else {

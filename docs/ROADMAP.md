@@ -3591,3 +3591,8 @@ One handheld run, Cairnlight in dense reeds (turns a second / tick in ms): befor
 #### Native message screens: what is open (2026-12-24)
 
 The stop screen, the pause screen, the lifecycle handling and the one interface for other messages (`console/native/pocket_message.hpp`) are built and tested end to end (`console/linux/test_messages.sh`). Still open, in `TODO.md` under the same heading: a message for a game that does not start (`@entry`, load errors), the pause screen on focus loss and the settings overlay on MENU long-press (GA-POCKET-06), what the shader system should say when a CPU `@shader` traps, and the three things only a real handheld can show (the sound at a pause, a closed lid, the font at 3.5 inch).
+## Scoreboard: "YOUR BEST STAYS" (2026-12-24, branch `feat/scoreboard-best`)
+
+- **Done.** When a lower score than the player's own best was sent, the run-end board says `YOUR BEST STAYS <best>` where it said `POSTED! RANK #n`. The overlay needs no new native and no server change: the server keeps the better score per tag and ranks that entry, so the entry whose rank equals `lb_my_rank()` is the best. It works with any server answer that carries entries and rank. Every overlay copy (v2, v3, the Lantern Wall, Pinball, Romi's Castle and Ridge Run variants), the flat carts and the three Market carts follow; the Market carts are re-signed.
+- **Open (known limit).** A player whose best lies outside the returned list (rank 0) still sees `SUBMITTED!`. The answer already has `best_score` and `improved`; handing them to the cart needs a `lb_my_best()` native, client changes (`market_client.hpp`, `cart_market.js`, `console_leaderboard.cpp`) and a web module rebuild, and carts using it would not load on older binaries. **Status:** TODO.
+
