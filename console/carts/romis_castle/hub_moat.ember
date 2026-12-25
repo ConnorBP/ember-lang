@@ -4,7 +4,7 @@
 //      surface and along the stair, light lines read through the waves, a few glints on crests;
 //   2. in front of everything but the foreground tiles: a veil (hub_moat_veil), a second shader that re-reads the picture (pget) a little bent by the waves and a little darker, so
 //      Romi's feet and shins, the thorns and the star stand IN the water, as clear as before, and a line of foam on the surface crosses them;
-//   3. rings at Romi's feet while she wades (one for each step and a wide one at a landing): hub_moat_rings, drawn with a few pixels, from the state the game already has.
+//   3. rings at Romi's feet while Romi wades (one for each step and a wide one at a landing): hub_moat_rings, drawn with a few pixels, from the state the game already has.
 // The wall behind stays dry; a tide line high on it (y 116) shows that the moat was once full. Colour 15 is Romi's and is never chosen by the water: the veil only hands back what it
 // read, so it can show 15 only where Romi is. Every pixel of both shaders returns a colour (a shader that may leave pixels as they were cost the handheld 6 ms a frame).
 // Every edge is worked out from the exact position of the pixel, so nothing jumps. Without a graphics chip the same functions run on the CPU, pixel by pixel.
@@ -77,7 +77,7 @@ fn hub_moat_veil_draw() {
     shade(MOAT_X, MOAT_Y, MOAT_W, MOAT_H, moat_veil);
 }
 
-// rings at Romi's feet in the shallows: one for each step while she walks, a wide one when she lands
+// rings at Romi's feet in the shallows: one for each step while Romi walks, a wide one when Romi lands
 fn hub_moat_rings() {
     let fx: i64 = hub_px() + 3;
     let fy: i64 = 16 + hub_py() + HB_H;
