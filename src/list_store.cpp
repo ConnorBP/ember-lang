@@ -182,6 +182,10 @@ struct ListStore::Impl {
         uint8_t* kblk = nullptr;
         uint32_t* table = nullptr;
         uint64_t tcap = 0;                // slots in the table, a power of two (0 = none)
+        // The probes it took to put every key into the table, in order. Rebuilding the table for the same keys with one left out
+        // never takes more (the slots taken by fewer keys are a part of the slots taken by all of them), so this is what a
+        // remove is charged for its rebuild BEFORE it changes anything.
+        uint64_t build_probes = 0;
         bool is_map() const { return p.ksz != 0; }
         uint64_t pair_bytes() const { return is_map() ? 32 : 16; }
     };
@@ -276,6 +280,7 @@ struct ListStore::Impl {
             if (zero) {
                 pl.len = 0;   // the host reset its globals: the list is empty, its block is used again
                 if (pl.table) std::memset(pl.table, 0, size_t(pl.tcap * 4));
+                pl.build_probes = 0;
             } else {
                 refuse(&pl, TrapReason::BoundsCheck, "the " + std::string(pl.is_map() ? "map" : "list") + " '" + pl.p.name + "' was changed by the host");
                 return nullptr;
@@ -383,16 +388,36 @@ struct ListStore::Impl {
         if (LIST_FAULT(LF_ProbesFree)) return true;
         return charge_work(pl, int64_t(probes / 4));
     }
+    // Puts the first `n` keys of `keys` into the zeroed table `tab`, in order. `probes` counts every slot looked at (the free one
+    // each key ends in included), as a lookup does. False as soon as they pass `limit`: keys chosen to collide make this work
+    // grow with the square of their number, so the caller stops it at what the budget can pay.
+    static bool build_table(uint32_t* tab, uint64_t tcap, const uint8_t* keys, uint64_t ksz, uint64_t n, uint64_t limit, uint64_t* probes) {
+        const uint64_t mask = tcap - 1;
+        uint64_t p = 0;
+        for (uint64_t i = 0; i < n; ++i) {
+            uint64_t k = 0;
+            std::memcpy(&k, keys + i * ksz, size_t(ksz));
+            uint64_t s = mix(k) & mask;
+            ++p;
+            while (tab[s]) { s = (s + 1) & mask; ++p; }
+            if (p > limit) { *probes = p; return false; }
+            tab[s] = uint32_t(i + 1);
+        }
+        *probes = p;
+        return true;
+    }
     void rebuild_table(Place& pl, uint64_t leave_out_last) {
         if (!pl.table) return;
         std::memset(pl.table, 0, size_t(pl.tcap * 4));
-        const uint64_t mask = pl.tcap - 1;
-        const uint64_t n = uint64_t(pl.len) - leave_out_last;
-        for (uint64_t i = 0; i < n; ++i) {
-            uint64_t s = mix(key_at(pl, i)) & mask;
-            while (pl.table[s]) s = (s + 1) & mask;
-            pl.table[s] = uint32_t(i + 1);
-        }
+        pl.build_probes = 0;
+        build_table(pl.table, pl.tcap, pl.kblk, pl.p.ksz, uint64_t(pl.len) - leave_out_last, UINT64_MAX, &pl.build_probes);
+    }
+    // The most probes the budget of the running context can still pay (a quarter unit each); no limit without a budget.
+    uint64_t probes_affordable() const {
+        if (LIST_FAULT(LF_ProbesFree)) return UINT64_MAX;
+        context_t* c = ctx();
+        if (!c || c->budget_remaining == INT64_MAX) return UINT64_MAX;
+        return c->budget_remaining <= 0 ? 3 : uint64_t(c->budget_remaining) * 4 + 3;
     }
     // Room for `need` entries. All or nothing: the three new blocks are charged and made first, then committed.
     bool ensure_map(Place& pl, int64_t need, bool exact) {
@@ -428,6 +453,20 @@ struct ListStore::Impl {
                                 "of this program may use " + std::to_string(quota_for_charge().bytes_limit) + " bytes").c_str());
             return false;
         }
+        // The new index table is filled from the old keys before anything is committed, and its probes are charged like those of a
+        // lookup. It stops at what the budget can pay, so colliding keys cannot buy work here that nobody is charged for.
+        uint64_t bp = 0;
+        const uint64_t nkeys = uint64_t(pl.len) - (LIST_FAULT(LF_MapGrowLoses) && pl.len > 0 ? 1 : 0);
+        const bool built = !pl.kblk || nkeys == 0 || build_table(static_cast<uint32_t*>(nt), ntab, pl.kblk, ksz, nkeys, probes_affordable(), &bp);
+        if (!built || !charge_probes(&pl, bp)) {
+            if (!built) charge_work(&pl, int64_t(bp / 4));   // more than is left: raises "budget exceeded"
+            alloc->release(nt, size_t(tbytes));
+            alloc->release(nk, size_t(real_k));
+            alloc->release(nv, size_t(real_v));
+            store_charge_delta(quota_for_charge(), -int64_t(extra));
+            charged -= extra;
+            return false;
+        }
         // commit
         pl.started = true;
         allocations += 3;
@@ -456,7 +495,7 @@ struct ListStore::Impl {
         pl.table = static_cast<uint32_t*>(nt);
         pl.tcap = ntab;
         pl.cap = ncap;
-        rebuild_table(pl, LIST_FAULT(LF_MapGrowLoses) && pl.len > 0 ? 1 : 0);
+        pl.build_probes = bp;
         return true;
     }
 };
@@ -601,6 +640,7 @@ int64_t ListStore::set_len(const uint8_t* place, int64_t plen, int64_t n) {
             std::memset(pl->table, 0, size_t(pl->tcap * 4));
         }
         pl->len = 0;
+        pl->build_probes = 0;
         impl_->publish(*pl);
         return 0;
     }
@@ -667,10 +707,11 @@ int64_t ListStore::map_put(const uint8_t* place, int64_t plen, int64_t key) {
     if (at >= 0) return at;
     const bool grows = uint64_t(pl->len + 1) > pl->cap;
     if (!impl_->ensure_map(*pl, pl->len + 1, false)) return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
-    if (grows) {   // the table is new: where the key goes is looked up there (its probes are part of the growth charge)
-        uint64_t p2 = 0;
-        impl_->map_lookup(*pl, k, &p2, &slot);
+    if (grows) {   // the table is new: where the key goes is looked up there (once per growth; they count towards the next rebuild)
+        probes = 0;
+        impl_->map_lookup(*pl, k, &probes, &slot);
     }
+    pl->build_probes += probes ? probes : 1;   // what putting this key cost, and will cost again when the table is rebuilt
     const uint64_t esz = pl->p.esz, ksz = pl->p.ksz;
     at = pl->len;
     std::memcpy(pl->kblk + uint64_t(at) * ksz, &k, size_t(ksz));
@@ -691,7 +732,10 @@ int64_t ListStore::map_remove(const uint8_t* place, int64_t plen, int64_t key) {
     if (!impl_->charge_probes(pl, probes)) return -1;
     if (at < 0) return 0;   // an unknown key is no error
     const uint64_t esz = pl->p.esz, ksz = pl->p.ksz, after = uint64_t(pl->len - at - 1);
-    if (!impl_->charge_work(pl, int64_t(after * (esz + ksz) / 16 + pl->tcap / 16))) return -1;
+    // the entries behind it move up, the index table is cleared and every key is put in again: the bytes moved, the slots cleared,
+    // and the probes of the rebuild (at most those of the table as it stands) are all charged before anything changes
+    const uint64_t rebuild_units = LIST_FAULT(LF_ProbesFree) ? 0 : pl->build_probes / 4;
+    if (!impl_->charge_work(pl, int64_t(after * (esz + ksz) / 16 + pl->tcap / 16 + rebuild_units))) return -1;
     if (LIST_FAULT(LF_MapRemoveSwaps)) {   // the control: the last entry fills the hole (the order is lost)
         if (after) {
             std::memmove(pl->kblk + uint64_t(at) * ksz, pl->kblk + uint64_t(pl->len - 1) * ksz, size_t(ksz));
@@ -743,12 +787,12 @@ bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
         }
     }
     to.blk = from.blk; to.cap = from.cap; to.len = from.len; to.started = from.started;
-    to.kblk = from.kblk; to.table = from.table; to.tcap = from.tcap;
+    to.kblk = from.kblk; to.table = from.table; to.tcap = from.tcap; to.build_probes = from.build_probes;
     to.old = std::move(from.old);
     impl_->held += bytes; impl_->allocations += 0;
     old.impl_->held -= std::min(old.impl_->held, bytes);
     from.blk = nullptr; from.kblk = nullptr; from.table = nullptr; from.tcap = 0;
-    from.cap = 0; from.len = 0; from.started = false; from.old.clear();
+    from.cap = 0; from.len = 0; from.started = false; from.old.clear(); from.build_probes = 0;
     impl_->publish(to);
     // the old store must not free what it gave away; its pair is now zero
     std::memset(old.impl_->base + old_off, 0, size_t(from.pair_bytes()));

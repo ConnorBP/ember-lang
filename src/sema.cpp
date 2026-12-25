@@ -2801,6 +2801,7 @@ struct Checker {
     bool tc_holds_list(const Type* t, int depth = 0);
     void tc_reject_list_holder(const Type* t, const std::string& what, const Loc& loc);
     bool tc_may_run_code(const Expr& e) const;
+    bool tc_empty_value(const Type& t) const;
     std::unordered_map<std::string, bool> tc_holds_cache;
     bool tc_any_map_known = false, tc_any_map_val = false;
     bool tc_any_map() {   // the program spells a map type somewhere: every map rewrite is skipped (and costs nothing) otherwise
@@ -6045,6 +6046,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 "': expected " + want->to_string() + ", got " + got->to_string() +
                                 (want->list_ref ? (tc_is_list(got) ? std::string() :
                                     got->is_slice ? "; pass the list itself, not a view of it (a view cannot grow)" : std::string())
+                                                : (want->is_slice && tc_is_list(got)) ? "; pass a view of the list: `" + expr_chain_text(*c->args[i]) + "[..]`"
                                                 : std::string()) +
                                 mismatch_hint(want, got, c->args[i].get()),
                                 c->args[i]->loc.line, c->args[i]->loc.col);
@@ -6245,6 +6247,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             auto is_by_value_aggregate = [&](const Type* t) {
                 return t && ((t->array_len > 0 && !t->is_slice) || is_registered_struct(t));
             };
+            if (tc::is_growable(lt) || tc::is_growable(rt) || (lt && lt->list_ref) || (rt && rt->list_ref)) {
+                sema_err("lists and maps cannot be compared as a whole (got " + (lt ? lt->to_string() : std::string("?")) + " and " +
+                    (rt ? rt->to_string() : std::string("?")) + "); compare len(...) and then the elements", b->loc.line, b->loc.col);
+                e.ty = &type_bool(); return e.ty;
+            }
             if (is_by_value_aggregate(lt) || is_by_value_aggregate(rt)) {
                 sema_err("cannot compare by-value struct / fixed-array values (got " +
                     (lt ? lt->to_string() : std::string("?")) + " and " +
@@ -7307,7 +7314,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         } else {
             decl_ty = expected_ty;
             if (!types_compatible(decl_ty, init_ty))
-                sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" : "let type mismatch (") + decl_ty->to_string() +
+                sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" :
+                          (tc_tmp && ls->name[5] == 'x') ? "the index, count or key here has the wrong type (" : "let type mismatch (") + decl_ty->to_string() +
                     " = " + init_ty->to_string() + ")" + mismatch_hint(decl_ty, init_ty, ls->init.get()),
                     ls->loc.line, ls->loc.col);
         }
@@ -7327,7 +7335,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         account_local_frame_bytes(ls->name, decl_ty, ls->loc);
         if (ls->name.rfind("__tc$", 0) != 0) tc_reject_list_holder(decl_ty, "local '" + ls->name + "'", ls->loc);
         if (decl_ty && decl_ty->list_ref && !ls->tc_list_local)
-            sema_err("a list parameter cannot be stored in '" + ls->name + "': use it by its own name, or pass it on to another function",
+            sema_err("a list parameter cannot be stored in '" + ls->name + "' (it would be a second name for the same list): use the list by "
+                "its own name, or write the type to make a copy of the elements (`let " + ls->name + ": " + decl_ty->to_string() + " = ...;`)",
                 ls->loc.line, ls->loc.col);
         const std::string let_cv = (decl_ty && decl_ty->is_slice) ? const_view_source(*ls->init) : std::string();
         declare(ls->name, decl_ty, ls->is_const,
@@ -7347,11 +7356,12 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         returns = true;
         if (rs->value) {
             const Type* vt = check_value(rs->value, ret_ty, true);
-            if (ret_ty && !types_compatible(ret_ty, vt))
+            const bool ret_list = ret_ty && tc::is_growable(ret_ty);   // already refused where the function is declared: one message
+            if (vt && vt->list_ref && !ret_list)
+                sema_err("a list parameter cannot be returned: the caller already has the list", rs->loc.line, rs->loc.col);
+            else if (ret_ty && !ret_list && !types_compatible(ret_ty, vt))
                 sema_err("return type mismatch (got " + vt->to_string() + ", fn returns " + ret_ty->to_string() + ")" +
                     mismatch_hint(ret_ty, vt, rs->value.get()), rs->loc.line, rs->loc.col);
-            if (vt && vt->list_ref)
-                sema_err("a list parameter cannot be returned: the caller already has the list", rs->loc.line, rs->loc.col);
             if (is_local_view_value(vt, *rs->value))
                 sema_err("cannot return a slice/view derived from a stack local"
                     + std::string(vt->is_slice ? "" : " (inside an aggregate)") + HINT_STACK_SLICE,
@@ -7432,7 +7442,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) {
         if (prog) prog->uses_gc_heap = true;
         const Type* dt = check_expr(*dl->expr);
-        if (!dt || !dt->is_gc_ref)
+        if (auto* dix = dynamic_cast<IndexExpr*>(dl->expr.get()); dix && dix->tc_list && (!dt || !dt->is_gc_ref))
+            sema_err("`delete` frees a GC pointer; to take an entry out of a list or map write remove(the list or map, the index or key)",
+                dl->loc.line, dl->loc.col);
+        else if (!dt || !dt->is_gc_ref)
             sema_err("'delete' requires a GC heap pointer (*T), got '" +
                 (dt ? dt->to_string() : std::string("?")) + "'", dl->loc.line, dl->loc.col);
         return;
@@ -11568,7 +11581,9 @@ bool Checker::tc_may_run_code(const Expr& e) const {
     av.ef = [&](const Expr& x) {
         if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
             if (c->tc_lowered) return;
-            if (!c->is_native) found = true;
+            // a native runs no script code, except the four that hand the turn to a coroutine or a worker
+            if (!c->is_native || c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" ||
+                c->name == "thread_join") found = true;
         }
     };
     av.expr(e);
@@ -11609,6 +11624,15 @@ void Checker::tc_reject_list_holder(const Type* t, const std::string& what, cons
         "struct can only be a global; copy the fields you need", loc.line, loc.col);
 }
 
+// A struct without fields (or an array of those): a value of it takes no bytes, and the store keeps no place for such a list.
+bool Checker::tc_empty_value(const Type& t) const {
+    const Type* e = &t;
+    while (e->array_len > 0 && e->elem) e = e->elem.get();
+    if (e->struct_name.empty() || e->prim != Prim::Void || e->is_slice || e->is_gc_ref || !structs) return false;
+    auto it = structs->find(e->struct_name);
+    return it != structs->end() && it->second.size == 0;
+}
+
 // Once per spelled list type: the natives must be there, and the element must be plain data.
 void Checker::tc_validate_glists() {
     if (!prog || !structs) return;
@@ -11644,6 +11668,9 @@ void Checker::tc_validate_glists() {
             if (!tc_plain_data(val, visiting))
                 sema_err("a map cannot hold " + val.to_string() + ": values are numbers, bool, enums, and structs, arrays or bounded lists "
                     "of those", sd.loc.line, sd.loc.col);
+            else if (tc_empty_value(val))
+                sema_err("a map cannot hold " + val.to_string() + ": a value of it takes no room (it has no data fields); give it a field",
+                    sd.loc.line, sd.loc.col);
             continue;
         }
         if (!natives || !natives->count("__ember_list_push")) {
@@ -11667,6 +11694,9 @@ void Checker::tc_validate_glists() {
         if (!tc_plain_data(elem, visiting))
             sema_err("a list cannot hold " + elem.to_string() + ": elements are numbers, bool, enums, and structs, arrays "
                 "or bounded lists of those", sd.loc.line, sd.loc.col);
+        else if (tc_empty_value(elem))
+            sema_err("a list cannot hold " + elem.to_string() + ": a value of it takes no room (it has no data fields); give it a field",
+                sd.loc.line, sd.loc.col);
     }
 }
 
@@ -11797,6 +11827,9 @@ std::vector<ExprPtr> Checker::tc_gmap_place_args(const Expr& path, const Type* m
 }
 // The key as the i64 the natives take: integers and enums by a cast (the store keeps the low bytes of the key's size), bool as 0 or 1.
 ExprPtr Checker::tc_gmap_key_arg(ExprPtr key, const Type* K, Loc l) {
+    // a key type that was refused where the map is declared (a string, a struct): no second message about the cast
+    if (K && !K->is_bool() && !(K->is_int() && !K->is_slice && K->array_len == 0 && K->struct_name.empty()) && K->enum_name.empty() && !K->is_float())
+        return tc::int_lit(0, l);
     if (K && K->is_bool()) {
         auto tern = std::make_unique<TernaryExpr>();
         tern->loc = l;
@@ -12088,26 +12121,35 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
         for (auto& t : tmps) out.push_back(call1("push", tc::clone_pure(*a->target), tc::ident(t, l)));
     } else if (a->value && tc::is_pure_path(*a->value) && tc_is_list(tc_peek(*a->value)) &&
                tc_peek(*a->value)->to_string() == lt->to_string()) {
-        // ys = xs: make ys as long as xs (new elements zeroed), then copy; `xs = xs` changes nothing
-        const std::string nname = tc::temp_name("n", K), iname = tc::temp_name("i", K);
+        // ys = xs: room for all of xs, then ys is emptied and filled from a VIEW of xs taken before that. The two may be the same
+        // list without the compiler knowing (`rows[i] = rows[j]`, two reference parameters): then the clear leaves the block
+        // where it is, the view still shows it, and every element is put back where it was.
+        const std::string nname = tc::temp_name("n", K), iname = tc::temp_name("i", K), vname = tc::temp_name("s", K), kname = tc::temp_name("t", K);
         out.push_back(tc::let(nname, std::make_shared<Type>(type_i64()), tc::field(tc::clone_pure(*a->value), "len", l), false, l));
-        // set_len through the ordinary rewrite: clear first would lose nothing (we copy all n), but keeps capacity; resize needs n slots
         out.push_back(call1("reserve", tc::clone_pure(*a->target), tc::ident(nname, l)));
-        out.push_back(call1("clear", tc::clone_pure(*a->target), nullptr));
-        // `xs = xs`: the clear above would empty the source too, so copy through a view taken before it is only safe
-        // for two different lists; the same list is a no-op (sema decides by the two paths' text)
         Block body;
         if (ismap) {   // target[key i] = value i, in the order of the source
             const Type* st = tc_peek(*a->value);
+            out.push_back(tc::let(kname, nullptr, tc_gmap_keys_view(*a->value, st, l), false, l));
+            out.push_back(tc::let(vname, nullptr, tc_gmap_values_view(*a->value, st, l), false, l));
             body.stmts.push_back(tc::expr_stmt(tc::assign(
-                tc::index(tc::clone_pure(*a->target), tc::index(tc_gmap_keys_view(*a->value, st, l), tc::ident(iname, l), l), l),
-                tc::index(tc_gmap_values_view(*a->value, st, l), tc::ident(iname, l), l), l, false), l));
-        } else
-        body.stmts.push_back(call1("push", tc::clone_pure(*a->target), tc::index(tc::clone_pure(*a->value), tc::ident(iname, l), l)));
+                tc::index(tc::clone_pure(*a->target), tc::index(tc::ident(kname, l), tc::ident(iname, l), l), l),
+                tc::index(tc::ident(vname, l), tc::ident(iname, l), l), l, false), l));
+        } else {
+            out.push_back(tc::let(vname, nullptr, tc::view(tc::clone_pure(*a->value), l), false, l));
+            body.stmts.push_back(call1("push", tc::clone_pure(*a->target), tc::index(tc::ident(vname, l), tc::ident(iname, l), l)));
+        }
+        out.push_back(call1("clear", tc::clone_pure(*a->target), nullptr));
         out.push_back(tc::for_stmt(tc::let(iname, std::make_shared<Type>(type_i64()), tc::int_lit(0, l), true, l),
             tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), tc::ident(nname, l), l),
             tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add), std::move(body), l));
-        if (expr_chain_text(*a->target) == expr_chain_text(*a->value)) out.clear();   // xs = xs
+        // `xs = xs` spelled with one name and no index is known to be the same list: nothing to do
+        std::function<bool(const Expr&)> no_index = [&](const Expr& e) {
+            if (dynamic_cast<const Ident*>(&e)) return true;
+            if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && no_index(*f->base);
+            return false;
+        };
+        if (no_index(*a->target) && no_index(*a->value) && expr_chain_text(*a->target) == expr_chain_text(*a->value)) out.clear();
     } else {
         return false;   // the ordinary check reports it
     }

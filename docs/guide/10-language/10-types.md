@@ -246,10 +246,11 @@ A few things work differently from a bounded list, and each has a message that t
   list in the caller and pass it in.
 - **No runaway memory.** All lists of a program share one allowance: 16 MiB on the console, 256 MiB with
   `ember run` (change it with `--mem-limit`). A `push` that would go over it stops the program with a
-  message that names the list. An index outside `0..len`, a `pop` of an empty list and the like stop it
-  the same way, with the list's name and the numbers.
-- **Not everywhere.** A growable list needs a host that provides the list memory: the console, `ember run`
-  and the web editor do; a `.em` file, `bundle` and `link` do not, and refuse with a message.
+  message that names the list. A `pop` of an empty list, or an `insert` or `remove` at a place that is not
+  there, stops it the same way, with the list's name and the numbers. `l[i]` with `i` outside `0..len`
+  stops it at that line with `index out of range` (so `l[len(l)] = v` does not add: use `push`).
+- **Not everywhere.** A growable list needs a host that provides the list memory: the console (on a device
+  and in the browser) and `ember run` do; a `.em` file, `bundle` and `link` do not, and refuse with a message.
 
 ## Maps `map[K]V`
 
@@ -288,6 +289,11 @@ same on every device and on the web. A map has no view (`m[..]` is an error): wa
 
 Compared with a list: a map costs a few more budget units per access (about 17 for `m[k]`, 27 for `m[k] = v`) because it
 looks the key up; a list index is a plain array access. Use a list when the key is just a counter.
+`remove(m, k)` moves the entries behind `k` up and costs more the larger the map is (about a third of a unit per
+entry): to empty a map use `clear(m)`, not a loop of removes.
+
+`for (k in m)` gives the keys only; read the value with `m[k]` inside the loop. `map[u32]i64[3]` is a map of
+arrays; for several maps, put the map in a struct and make an array of that struct.
 
 ## Slices
 

@@ -1732,6 +1732,10 @@ struct P {
             if (at(Tk::Ident) && peek(1).kind == Tk::Colon)
                 throw ParseError("the variable of a `for ... in` loop takes its type from the range: write `for (" + peek().text +
                                  " in a..b)` (give one end the type you want, like `0..n`)", peek(1).line, peek(1).col);
+            if (at(Tk::Ident) && peek(1).kind == Tk::Comma && peek(2).kind == Tk::Ident && peek(3).kind == Tk::Kw_in)
+                throw ParseError("a `for ... in` loop has one variable: for a map write `for (" + peek().text + " in m) { let " + peek(2).text +
+                                 " = m[" + peek().text + "]; ... }`; for a list with its index write `for (let mut " + peek().text +
+                                 ": i64 = 0; " + peek().text + " < len(xs); " + peek().text + " += 1)`", peek(1).line, peek(1).col);
             // Detect for-each: IDENT 'in' ...
             if (at(Tk::Ident) && peek(1).kind == Tk::Kw_in) {
                 auto s = std::make_unique<ForEachStmt>();

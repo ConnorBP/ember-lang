@@ -392,6 +392,7 @@ valid_list_param.ember	refused:aggregate_param,aggregate_slot
 valid_list_param_recursive.ember	refused:aggregate_param,aggregate_slot
 valid_list_param_struct_elem.ember	refused:aggregate_param,aggregate_slot
 valid_list_copy_between.ember	refused:aggregate_slot
+valid_list_copy_same_list.ember	refused:aggregate_param,aggregate_slot
 valid_list_local_copy.ember	refused:aggregate_param,aggregate_slot
 valid_list_local_empty.ember	refused:aggregate_slot
 valid_list_local_hot_loop.ember	refused:aggregate_slot
@@ -407,6 +408,7 @@ valid_map_eval_order.ember	refused:aggregate_slot
 valid_map_global.ember	refused:aggregate_slot
 valid_map_growth.ember	refused:aggregate_slot
 valid_map_key_kinds.ember	refused:aggregate_slot
+valid_map_copy_same_map.ember	refused:aggregate_param,aggregate_slot
 valid_map_local.ember	refused:aggregate_slot
 valid_map_struct_field.ember	refused:aggregate_slot
 valid_map_user_fn_collision.ember	refused:aggregate_slot

@@ -69,7 +69,7 @@ function fnvStep(h, bytes) {
 // freed (the real store keeps old blocks for the life of the module too). `places` is what backend_conf_runner wrote next to the module.
 function makeListStore(meta, mem, places, host) {
   const byOff = new Map();
-  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, kblk: 0, cap: 0, len: 0, started: false, table: null, tcap: 0 });
+  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, kblk: 0, cap: 0, len: 0, started: false, table: null, tcap: 0, buildProbes: 0 });
   let heapTop = mem.buffer.byteLength;
   const MAXE = 2147483647;
   const dv = () => new DataView(mem.buffer);
@@ -122,7 +122,7 @@ function makeListStore(meta, mem, places, host) {
       zero = ptr === 0n && len === 0n;
     }
     if (!same) {
-      if (zero) { pl.len = 0; if (pl.table) pl.table.fill(0); }      // the host reset its globals
+      if (zero) { pl.len = 0; pl.buildProbes = 0; if (pl.table) pl.table.fill(0); }      // the host reset its globals
       else { raise('bounds check'); return null; }
     }
     return pl;
@@ -170,15 +170,22 @@ function makeListStore(meta, mem, places, host) {
     }
   };
   const chargeProbes = (probes) => charge(Math.floor(probes / 4));
-  const rebuild = (pl, leaveOut) => {
-    if (!pl.table) return;
-    pl.table.fill(0);
-    const mask = pl.tcap - 1, n = pl.len - leaveOut;
+  // puts the keys into `table` in order and returns the probes that took (every slot looked at), as build_table does
+  const buildTable = (pl, table, n) => {
+    const mask = table.length - 1;
+    let probes = 0;
     for (let i = 0; i < n; ++i) {
       let s = Number(mix(keyAt(pl, i)) & BigInt(mask));
-      while (pl.table[s]) s = (s + 1) & mask;
-      pl.table[s] = i + 1;
+      ++probes;
+      while (table[s]) { s = (s + 1) & mask; ++probes; }
+      table[s] = i + 1;
     }
+    return probes;
+  };
+  const rebuild = (pl) => {
+    if (!pl.table) return;
+    pl.table.fill(0);
+    pl.buildProbes = buildTable(pl, pl.table, pl.len);
   };
   const ensureMap = (pl, need, exact) => {
     if (need < 0 || need > MAXM) { raise('out of memory'); return false; }
@@ -188,6 +195,10 @@ function makeListStore(meta, mem, places, host) {
     if (ncap > MAXM) ncap = MAXM;
     const esz = pl.p.esz, ksz = pl.p.ksz, ntab = tableSlotsFor(ncap);
     if (!charge(Math.floor(pl.len * (esz + ksz) / 16) + Math.floor(pl.len / 2))) return false;
+    // the new index table is filled from the old keys and its probes are charged before anything is committed
+    const ntable = new Uint32Array(ntab);
+    const bp = pl.kblk && pl.len > 0 ? buildTable(pl, ntable, pl.len) : 0;
+    if (!chargeProbes(bp)) return false;
     const nv = alloc(ncap * esz), nk = alloc(ncap * ksz);
     if (pl.blk && pl.len > 0) {
       const m = new Uint8Array(mem.buffer);
@@ -195,8 +206,7 @@ function makeListStore(meta, mem, places, host) {
       m.copyWithin(nk, pl.kblk, pl.kblk + pl.len * ksz);
     }
     pl.blk = nv; pl.kblk = nk; pl.cap = ncap; pl.started = true;
-    pl.table = new Uint32Array(ntab); pl.tcap = ntab;
-    rebuild(pl, 0);
+    pl.table = ntable; pl.tcap = ntab; pl.buildProbes = bp;
     return true;
   };
   const nat = {
@@ -242,7 +252,7 @@ function makeListStore(meta, mem, places, host) {
       if (isMap(pl)) {   // clear is all a map has
         if (n !== 0n) return oob(pl);
         if (pl.len > 0 && pl.table) { if (!charge(Math.floor(pl.tcap * 4 / 16))) return -1n; pl.table.fill(0); }
-        pl.len = 0; publish(pl); return 0n;
+        pl.len = 0; pl.buildProbes = 0; publish(pl); return 0n;
       }
       if (n > BigInt(pl.len)) {
         if (n > BigInt(MAXE)) return raise('out of memory');
@@ -287,7 +297,8 @@ function makeListStore(meta, mem, places, host) {
       if (r.at >= 0) return BigInt(r.at);
       const grows = pl.len + 1 > pl.cap;
       if (!ensureMap(pl, pl.len + 1, false)) return -1n;
-      if (grows) r = lookup(pl, k);   // the table is new: the slot is looked up there (its probes belong to the growth)
+      if (grows) r = lookup(pl, k);   // the table is new: the slot is looked up there
+      pl.buildProbes += r.probes ? r.probes : 1;
       const esz = pl.p.esz, ksz = pl.p.ksz, at = pl.len, m = new Uint8Array(mem.buffer);
       for (let b = 0; b < ksz; ++b) m[pl.kblk + at * ksz + b] = Number((k >> BigInt(8 * b)) & 0xffn);
       m.fill(0, pl.blk + at * esz, pl.blk + (at + 1) * esz);
@@ -300,13 +311,13 @@ function makeListStore(meta, mem, places, host) {
       if (!chargeProbes(r.probes)) return -1n;
       if (r.at < 0) return 0n;
       const esz = pl.p.esz, ksz = pl.p.ksz, at = r.at, after = pl.len - at - 1;
-      if (!charge(Math.floor(after * (esz + ksz) / 16) + Math.floor(pl.tcap / 16))) return -1n;
+      if (!charge(Math.floor(after * (esz + ksz) / 16) + Math.floor(pl.tcap / 16) + Math.floor(pl.buildProbes / 4))) return -1n;
       if (after) {
         const m = new Uint8Array(mem.buffer);
         m.copyWithin(pl.kblk + at * ksz, pl.kblk + (at + 1) * ksz, pl.kblk + (at + 1 + after) * ksz);
         m.copyWithin(pl.blk + at * esz, pl.blk + (at + 1) * esz, pl.blk + (at + 1 + after) * esz);
       }
-      pl.len -= 1; rebuild(pl, 0); publish(pl); return 0n;
+      pl.len -= 1; rebuild(pl); publish(pl); return 0n;
     },
   };
   // the hash of the globals: the block with the 16 bytes of every pair zeroed, then each list's length and element bytes

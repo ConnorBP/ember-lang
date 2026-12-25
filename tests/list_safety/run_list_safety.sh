@@ -56,14 +56,17 @@ else
   echo "no backend_conf_runner_lf: the controls were not run"; [ -n "$LIST_SAFETY_NEED_CONTROLS" ] && fail=1
 fi
 
-# keys chosen to collide cost what they take: the budget ends the call (fault 7, probes not charged, must let it run to the end)
-for be in --no-jit --no-interp; do
-  out=$("$build/backend_conf_runner" --passes default $be "$here/budget_map_collide.ember" 2>&1)
-  case "$out" in *"TRAP budget exceeded"*) echo "ok: 30,000 colliding keys end with budget exceeded on $be" ;; *) echo "FAIL: colliding keys were not stopped by the budget on $be: $out"; fail=1 ;; esac
-  if [ -x "$build/backend_conf_runner_lf" ]; then
-    out=$(EMBER_LIST_FAULT=7 "$build/backend_conf_runner_lf" --passes default $be "$here/budget_map_collide.ember" 2>&1)
-    case "$out" in *"RESULT 0x"*) echo "ok: fault 7 (probes not charged) lets the colliding keys run to the end on $be" ;; *) echo "FAIL: fault 7 survived unseen on $be: $out"; fail=1 ;; esac
-  fi
+# keys chosen to collide cost what they take: the budget ends the call (fault 7, probes not charged, must let it run to the end).
+# budget_map_collide: 30,000 colliding keys put in. budget_map_rebuild: removes among 1,500 colliding keys (each rebuilds the index table).
+for prog in budget_map_collide budget_map_rebuild; do
+  for be in --no-jit --no-interp; do
+    out=$("$build/backend_conf_runner" --passes default $be "$here/$prog.ember" 2>&1)
+    case "$out" in *"TRAP budget exceeded"*) echo "ok: $prog ends with budget exceeded on $be" ;; *) echo "FAIL: $prog was not stopped by the budget on $be: $out"; fail=1 ;; esac
+    if [ -x "$build/backend_conf_runner_lf" ]; then
+      out=$(EMBER_LIST_FAULT=7 "$build/backend_conf_runner_lf" --passes default $be "$here/$prog.ember" 2>&1)
+      case "$out" in *"RESULT 0x"*) echo "ok: fault 7 (probes not charged) lets $prog run to the end on $be" ;; *) echo "FAIL: fault 7 survived unseen in $prog on $be: $out"; fail=1 ;; esac
+    fi
+  done
 done
 
 # a list program is never written to a .em file (a .em module owns no list memory, a loader offers no list natives)

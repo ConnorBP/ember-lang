@@ -333,6 +333,40 @@ int main(int argc, char** argv) {
         const int64_t used = after_reserve - ctx.budget_remaining;
         CHECK(uint64_t(used) == expect);
         CHECK(used > 100000);
+        // Rebuilding the index table for these keys takes as many probes again (1 + 2 + ... + 1000 = 500500). A remove rebuilds it,
+        // so it is charged for that before it changes anything: with too little budget nothing happens, with enough it costs it.
+        const uint64_t last = unmix((uint64_t(999) << 11) | 5), first = unmix(5);
+        ctx.budget_remaining = 100000;   // less than the 125125 units of the rebuild
+        const uint64_t held = s.bytes_held();
+        CHECK(s.map_remove(M, 1, int64_t(last)) == -1);
+        CHECK(ctx.pending_trap == TrapReason::BudgetExceeded && ctx.pending_budget_left == 100000 - 1000 / 4);   // only the lookup was paid
+        clear_pending_trap(&ctx);
+        ctx.budget_remaining = int64_t(1) << 40;
+        CHECK(s.map_find(M, 1, int64_t(last)) == 999 && s.map_find(M, 1, int64_t(first)) == 0);
+        int64_t before = ctx.budget_remaining;
+        CHECK(s.map_remove(M, 1, int64_t(last)) == 0);
+        CHECK(before - ctx.budget_remaining >= 125125);
+        CHECK(s.map_find(M, 1, int64_t(last)) == -1 && s.map_find(M, 1, int64_t(first)) == 0);
+        // after the remove the table costs 499500 probes; removing the first key shifts 998 entries and is charged the same way
+        before = ctx.budget_remaining;
+        CHECK(s.map_remove(M, 1, int64_t(first)) == 0);
+        CHECK(before - ctx.budget_remaining >= 499500 / 4);
+        CHECK(s.map_put(M, 1, int64_t(first)) == 998 && s.map_put(M, 1, int64_t(last)) == 999);
+        // Growth fills a new table from the old keys: the same charge, stopped at what the budget can pay, and nothing changes
+        // when it cannot (the blocks made for it are given back, the quota too).
+        CHECK(s.bytes_held() == held);
+        ctx.budget_remaining = 2000;
+        CHECK(s.reserve(M, 1, 3000) == -1);
+        CHECK(ctx.pending_trap == TrapReason::BudgetExceeded);
+        clear_pending_trap(&ctx);
+        CHECK(s.bytes_held() == held);
+        ctx.budget_remaining = int64_t(1) << 40;
+        CHECK(s.map_find(M, 1, int64_t(last)) == 999 && s.map_find(M, 1, int64_t(first)) == 998);
+        before = ctx.budget_remaining;
+        CHECK(s.reserve(M, 1, 3000) == 0);
+        CHECK(before - ctx.budget_remaining > 20000);   // four runs of 250 keys in 8192 slots: about 125000 probes
+        CHECK(s.map_find(M, 1, int64_t(last)) == 999 && s.map_find(M, 1, int64_t(first)) == 998);
+        CHECK(s.map_put(M, 1, 12345) == 1000);
     }
     if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
     return fails ? 1 : 0;

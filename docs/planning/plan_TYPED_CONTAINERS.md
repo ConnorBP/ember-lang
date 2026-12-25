@@ -1024,7 +1024,7 @@ native, then the store, so the block is looked up after the native ran), `has`, 
 - Measured units (x64, same on every back end, statement included): `s += m[k]` 22, `m[k] = v;` 32, `m[k] += v;` 22, `if (has(m, k))` 21,
   `get` 38, `remove` of a missing key 22, `len(m)` as a statement `s += len(m)` 10, `clear` of an empty map 18, an empty statement `s += 0` 5.
 - The index table is sized at the smallest power of two that is at least twice the capacity (at least 4) and rebuilt on growth and on `remove`;
-  its slots are charged: growth `bytes moved / 16 + entries / 2`, `remove` `bytes shifted / 16 + slots / 16`, a lookup `probes / 4`,
+  its slots are charged: growth `bytes moved / 16 + entries / 2 + rebuild probes / 4`, `remove` `bytes shifted / 16 + slots / 16 + rebuild probes / 4` (review 2026-12-24: the rebuild was free, and colliding keys bought seconds per tick with it), a lookup `probes / 4`,
   clearing a map that has entries `slots / 4`. The probes of the insertion that follows a growth belong to the growth charge.
 - A map holds at most 2^28 entries.
 - The key in the trap text is printed as the `i64` the native got (a `u64` key above 2^63 prints negative).

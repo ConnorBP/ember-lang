@@ -617,9 +617,41 @@ MigrateStats migrate(const Module& old_m, Module& new_m, std::string& diag) {
         const auto os_it = old_m.gb.sizes.find(key);
         // A growable list global of the same type keeps its elements: the new module takes over the old blocks (GA-LANG-14 4.8).
         // A global struct that holds a list is not plain data, so it starts over like any other changed global.
+        // "The same type" is what it is for a plain global: the element (and a map's key) must have the same layout, not only the
+        // same name and size, or old bytes would be read as another type (a bounded list's length, an enum, a bool).
+        auto same_layout = [&](const Type* a, const Type* b) {
+            if (!a || !b || a->to_string() != b->to_string()) return false;
+            if (!plain_type(a, new_m.layouts, new_memo, 0) || !plain_type(b, old_m.layouts, old_memo, 0)) return false;
+            while (a->array_len > 0 && a->elem && b->array_len > 0 && b->elem) {
+                if (a->array_len != b->array_len) return false;
+                a = a->elem.get();
+                b = b->elem.get();
+            }
+            if (a->array_len != b->array_len || a->prim != b->prim || a->enum_name != b->enum_name || a->struct_name != b->struct_name)
+                return false;
+            return a->struct_name.empty() || plain_fingerprint(a->struct_name, new_m.layouts, new_memo) ==
+                                             plain_fingerprint(b->struct_name, old_m.layouts, old_memo);
+        };
+        auto part = [](const Type* t, const StructLayoutTable& L, const char* field) -> const Type* {   // the element or key type of a list or map
+            const auto st = L.find(t->struct_name);
+            if (st == L.end()) return nullptr;
+            const auto sf = st->second.fields.find("s");
+            if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return nullptr;
+            const auto core = L.find(sf->second.ty->elem->struct_name);
+            if (core == L.end()) return nullptr;
+            const auto f = core->second.fields.find(field);
+            if (f == core->second.fields.end() || !f->second.ty || !f->second.ty->elem) return nullptr;
+            return &*f->second.ty->elem;
+        };
+        auto same_list_type = [&](const Type* a, const Type* b) {
+            if (!same_layout(part(a, new_m.layouts, "v"), part(b, old_m.layouts, "v"))) return false;
+            const Type* ka = part(a, new_m.layouts, "k");
+            const Type* kb = part(b, old_m.layouts, "k");
+            return (!ka && !kb) || same_layout(ka, kb);
+        };
         if (nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() && nt_it->second && ot_it->second &&
             tc::is_growable(nt_it->second) && nt_it->second->to_string() == ot_it->second->to_string() &&
-            new_m.lists && old_m.lists &&
+            new_m.lists && old_m.lists && same_list_type(nt_it->second, ot_it->second) &&
             new_m.lists->adopt(const_cast<ListStore&>(*old_m.lists), oo->second, no->second)) {
             ++st.kept;
             continue;

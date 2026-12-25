@@ -1,0 +1,21 @@
+// Removing a key makes the map put every key into its index table again. With keys chosen to collide that takes the square of their
+// number in probes, so it is charged like a lookup (a quarter unit a probe) BEFORE anything changes: 1,500 colliding keys cost about
+// 280,000 units to put in, and every remove about as much again, so a loop of removes ends with "budget exceeded" after a few
+// rounds. With the probes not charged (store fault 7) it runs to the end.
+global m: map[i64]i64;
+fn unmix(x: u64) -> u64 {
+    let mut z = x;
+    z = z ^ (z >> 31) ^ (z >> 62);
+    z = z * 0x319642b2d24d8ec3;
+    z = z ^ (z >> 27) ^ (z >> 54);
+    z = z * 0x96de1b173f119089;
+    z = z ^ (z >> 30) ^ (z >> 60);
+    return z - 0x9E3779B97F4A7C15;
+}
+fn main() -> i64 {
+    reserve(m, 1500);
+    for (let mut j: u64 = 0; j < 1500; j += 1) { m[unmix((j << 16) | 9) as i64] = 1; }
+    let last = unmix((1499 << 16) | 9) as i64;
+    for (let mut r: i64 = 0; r < 400; r += 1) { remove(m, last); m[last] = 1; }
+    return len(m);
+}

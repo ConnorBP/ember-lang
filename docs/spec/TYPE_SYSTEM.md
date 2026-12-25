@@ -1540,8 +1540,8 @@ globals block, memory owned by the module's `ListStore`, freed with the module. 
 | `remove(m, k)` | statement; an unknown key is no error; O(n), keeps the order | | 22 for a miss |
 | `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` | as for lists | | 10, 18, |
 
-Work charged on top (budget units, before anything changes): a lookup `probes / 4`; a growth `moved bytes / 16 + entries / 2`; `remove`
-`shifted bytes / 16 + index slots / 16`; clearing a map with entries `index slots / 4`. Keys chosen to collide therefore cost what they take
+Work charged on top (budget units, before anything changes): a lookup `probes / 4`; a growth `moved bytes / 16 + entries / 2 + rebuild probes / 4`; `remove`
+`shifted bytes / 16 + index slots / 16 + rebuild probes / 4` (the index table is filled again from the keys; without collisions that is about one probe per entry); clearing a map with entries `index slots / 4`. Keys chosen to collide therefore cost what they take
 (`tests/list_safety/budget_map_collide.ember`: 30,000 colliding keys end with `budget exceeded`).
 A map holds at most 2^28 entries; growth doubles from 8 (`reserve` on an empty map gives exactly `n`); the quota is the lists' quota
 (16 MiB on the console).

@@ -1,0 +1,5 @@
+// expect-error: a list cannot hold Marker: a value of it takes no room
+// GA-LANG-14 phase 2: an element without data would make a list that holds nothing.
+struct Marker {}
+global marks: Marker[..];
+fn main() -> i64 { return len(marks); }
