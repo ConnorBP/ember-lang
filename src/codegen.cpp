@@ -29,6 +29,10 @@
 #elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86))
 #include <cpuid.h>
 #endif
+#include "ast_cast.hpp"
+// From here on dynamic_cast to an AST node class is ast_as (ast_cast.hpp): the same answer without the type_info walk that was half of the front end
+// time. A macro, so the call sites of this file stay as they are (other work edits them).
+#define dynamic_cast ast_as
 
 namespace ember {
 

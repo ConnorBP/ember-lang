@@ -5,6 +5,7 @@
 // a user identifier can never collide).
 #pragma once
 #include "ast.hpp"
+#include "ast_cast.hpp"
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -113,13 +114,13 @@ inline StmtPtr while_stmt(ExprPtr cond, Block body, Loc l) {
 inline bool zero_literal_matches(const Expr& v, const Type& elem) {
     if (!elem.struct_name.empty() || elem.is_slice || elem.array_len > 0 || elem.is_lambda ||
         elem.is_fn_handle || elem.is_gc_ref || !elem.enum_name.empty()) return false;
-    if (auto* il = dynamic_cast<const IntLit*>(&v)) return il->v == 0 && elem.is_int();
-    if (auto* fl = dynamic_cast<const FloatLit*>(&v)) {
+    if (auto* il = ast_as<const IntLit*>(&v)) return il->v == 0 && elem.is_int();
+    if (auto* fl = ast_as<const FloatLit*>(&v)) {
         if (!elem.is_float()) return false;
         uint64_t bits = 0; std::memcpy(&bits, &fl->v, sizeof bits);
         return bits == 0;
     }
-    if (auto* bl = dynamic_cast<const BoolLit*>(&v)) return !bl->v && elem.is_bool();
+    if (auto* bl = ast_as<const BoolLit*>(&v)) return !bl->v && elem.is_bool();
     return false;
 }
 
@@ -132,24 +133,24 @@ inline bool zero_literal_matches(const Expr& v, const Type& elem) {
 // into a local first (the message of an impure list access says so). Honest code nests two or three levels.
 inline constexpr int kMaxPureIndexNest = 6;
 inline bool is_pure_index_expr(const Expr& e, int nest = 0) {
-    if (dynamic_cast<const Ident*>(&e) || dynamic_cast<const IntLit*>(&e) || dynamic_cast<const BoolLit*>(&e))
+    if (ast_as<const Ident*>(&e) || ast_as<const IntLit*>(&e) || ast_as<const BoolLit*>(&e))
         return true;
-    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_index_expr(*f->base, nest);
-    if (auto* i = dynamic_cast<const IndexExpr*>(&e))
+    if (auto* f = ast_as<const FieldExpr*>(&e)) return f->base && is_pure_index_expr(*f->base, nest);
+    if (auto* i = ast_as<const IndexExpr*>(&e))
         return nest < kMaxPureIndexNest && i->base && i->index && is_pure_index_expr(*i->base, nest) && is_pure_index_expr(*i->index, nest + 1);
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_index_expr(*d->operand, nest);
-    if (auto* b = dynamic_cast<const BinExpr*>(&e))
+    if (auto* d = ast_as<const DerefExpr*>(&e)) return d->operand && is_pure_index_expr(*d->operand, nest);
+    if (auto* b = ast_as<const BinExpr*>(&e))
         return b->lhs && b->rhs && is_pure_index_expr(*b->lhs, nest) && is_pure_index_expr(*b->rhs, nest);
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return u->operand && is_pure_index_expr(*u->operand, nest);
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) return c->operand && is_pure_index_expr(*c->operand, nest);
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) return u->operand && is_pure_index_expr(*u->operand, nest);
+    if (auto* c = ast_as<const CastExpr*>(&e)) return c->operand && is_pure_index_expr(*c->operand, nest);
     return false;
 }
 inline bool is_pure_path(const Expr& e, int nest = 0) {
-    if (dynamic_cast<const Ident*>(&e)) return true;
-    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_path(*f->base, nest);
-    if (auto* i = dynamic_cast<const IndexExpr*>(&e))
+    if (ast_as<const Ident*>(&e)) return true;
+    if (auto* f = ast_as<const FieldExpr*>(&e)) return f->base && is_pure_path(*f->base, nest);
+    if (auto* i = ast_as<const IndexExpr*>(&e))
         return i->base && i->index && is_pure_path(*i->base, nest) && is_pure_index_expr(*i->index, nest + 1);
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_path(*d->operand, nest);
+    if (auto* d = ast_as<const DerefExpr*>(&e)) return d->operand && is_pure_path(*d->operand, nest);
     return false;
 }
 // The nodes clone_pure has copied for the program being checked (sema() starts it at 0). A list access copies its path, and a path inside an
@@ -161,26 +162,26 @@ inline constexpr int64_t kMaxClonedPathNodes = int64_t(1) << 16;
 inline ExprPtr clone_pure(const Expr& e) {
     ++cloned_path_nodes();
     ExprPtr out;
-    if (auto* x = dynamic_cast<const Ident*>(&e)) {
+    if (auto* x = ast_as<const Ident*>(&e)) {
         auto n = std::make_unique<Ident>(); n->name = x->name; out = std::move(n);
-    } else if (auto* x = dynamic_cast<const IntLit*>(&e)) {
+    } else if (auto* x = ast_as<const IntLit*>(&e)) {
         auto n = std::make_unique<IntLit>(); n->v = x->v; n->computed = x->computed; out = std::move(n);
-    } else if (auto* x = dynamic_cast<const BoolLit*>(&e)) {
+    } else if (auto* x = ast_as<const BoolLit*>(&e)) {
         auto n = std::make_unique<BoolLit>(); n->v = x->v; out = std::move(n);
-    } else if (auto* x = dynamic_cast<const FieldExpr*>(&e)) {
+    } else if (auto* x = ast_as<const FieldExpr*>(&e)) {
         auto n = std::make_unique<FieldExpr>(); n->field = x->field; n->from_len_call = x->from_len_call;
         n->tc_internal = x->tc_internal; n->base = clone_pure(*x->base); out = std::move(n);
-    } else if (auto* x = dynamic_cast<const IndexExpr*>(&e)) {
+    } else if (auto* x = ast_as<const IndexExpr*>(&e)) {
         auto n = std::make_unique<IndexExpr>(); n->base = clone_pure(*x->base); n->index = clone_pure(*x->index);
         out = std::move(n);
-    } else if (auto* x = dynamic_cast<const DerefExpr*>(&e)) {
+    } else if (auto* x = ast_as<const DerefExpr*>(&e)) {
         auto n = std::make_unique<DerefExpr>(); n->operand = clone_pure(*x->operand); out = std::move(n);
-    } else if (auto* x = dynamic_cast<const BinExpr*>(&e)) {
+    } else if (auto* x = ast_as<const BinExpr*>(&e)) {
         auto n = std::make_unique<BinExpr>(); n->op = x->op; n->lhs = clone_pure(*x->lhs);
         n->rhs = clone_pure(*x->rhs); out = std::move(n);
-    } else if (auto* x = dynamic_cast<const UnaryExpr*>(&e)) {
+    } else if (auto* x = ast_as<const UnaryExpr*>(&e)) {
         auto n = std::make_unique<UnaryExpr>(); n->op = x->op; n->operand = clone_pure(*x->operand); out = std::move(n);
-    } else if (auto* x = dynamic_cast<const CastExpr*>(&e)) {
+    } else if (auto* x = ast_as<const CastExpr*>(&e)) {
         auto n = std::make_unique<CastExpr>(); n->to = x->to; n->operand = clone_pure(*x->operand); out = std::move(n);
     }
     if (out) out->loc = e.loc;

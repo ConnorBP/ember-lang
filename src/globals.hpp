@@ -48,6 +48,7 @@
 // first script call. Idempotent + safe to call even with no globals.
 #pragma once
 #include "ast.hpp"          // Program, GlobalDecl, Type, Prim, StructLit, ArrayLit
+#include "ast_cast.hpp"
 #include "sema.hpp"          // try_eval_const_i64/f32/bool, StructLayoutTable
 #include "num_convert.hpp"   // float -> int saturation (D4)
 #include "typed_containers.hpp"  // tc::is_bounded_name (GA-LANG-14)
@@ -98,7 +99,7 @@ struct GlobalInitCtx {
 inline bool fold_callable_init(const Expr& init, const Type* ty, uint8_t* dst) {
     if (!ty) return false;
     if (ty->is_fn_handle) {
-        auto* h = dynamic_cast<const FnHandleExpr*>(&init);
+        auto* h = ast_as<const FnHandleExpr*>(&init);
         if (!h) return false;
         // Intra-module handles only: a cross-module handle carries a
         // process-local module id (lowering marks it non-serializable), so
@@ -109,7 +110,7 @@ inline bool fold_callable_init(const Expr& init, const Type* ty, uint8_t* dst) {
         return true;
     }
     if (ty->is_lambda) {
-        auto* le = dynamic_cast<const LambdaExpr*>(&init);
+        auto* le = ast_as<const LambdaExpr*>(&init);
         if (!le || le->slot < 0 || !le->captures.empty()) return false;
         int64_t w[2] = {int64_t(le->slot), 0};
         std::memcpy(dst, w, 16);
@@ -160,7 +161,7 @@ inline int64_t global_normalize_int(int64_t v, const Type* to) {
 inline bool global_fold_f64(const Expr& e, double& out, int depth = 0);
 inline bool global_fold_i64(const Expr& e, int64_t& out, int depth = 0) {
     if (depth > 64) return false;
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+    if (auto* c = ast_as<const CastExpr*>(&e)) {
         const Type* to = c->to.get();
         if (!to || !to->is_int() || to->is_fn_handle || to->is_lambda || !to->struct_name.empty() ||
             to->is_slice || to->array_len > 0 || !c->operand)
@@ -187,7 +188,7 @@ inline bool global_fold_i64(const Expr& e, int64_t& out, int depth = 0) {
 }
 inline bool global_fold_f64(const Expr& e, double& out, int depth) {
     if (depth > 64) return false;
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+    if (auto* c = ast_as<const CastExpr*>(&e)) {
         const Type* to = c->to.get();
         if (!to || !to->is_float() || !c->operand) return false;
         const Type* from = c->operand->ty;
@@ -212,7 +213,7 @@ inline bool global_fold_f64(const Expr& e, double& out, int depth) {
     return try_eval_const_f64(e, out);
 }
 inline bool global_fold_f32(const Expr& e, float& out) {
-    if (dynamic_cast<const CastExpr*>(&e)) {
+    if (ast_as<const CastExpr*>(&e)) {
         double d;
         if (!global_fold_f64(e, d)) return false;
         out = float(d);
@@ -241,7 +242,7 @@ struct GlobalConstRefs {
 
 inline const Expr* global_resolve_ref(const Expr* e, const GlobalConstRefs* refs, int depth = 0) {
     if (!e || !refs || depth > 64) return e;
-    if (auto* id = dynamic_cast<const Ident*>(e)) {
+    if (auto* id = ast_as<const Ident*>(e)) {
         if (!refs->ns.empty() && id->name.find("::") == std::string::npos) {
             auto q = refs->by_key.find(refs->ns + "::" + id->name);
             if (q != refs->by_key.end()) return global_resolve_ref(q->second->init.get(), refs, depth + 1);
@@ -250,16 +251,16 @@ inline const Expr* global_resolve_ref(const Expr* e, const GlobalConstRefs* refs
         if (q != refs->by_key.end()) return global_resolve_ref(q->second->init.get(), refs, depth + 1);
         return e;
     }
-    if (auto* f = dynamic_cast<const FieldExpr*>(e)) {
+    if (auto* f = ast_as<const FieldExpr*>(e)) {
         const Expr* b = global_resolve_ref(f->base.get(), refs, depth + 1);
-        if (auto* sl = dynamic_cast<const StructLit*>(b))
+        if (auto* sl = ast_as<const StructLit*>(b))
             for (const auto& kv : sl->fields)
                 if (kv.first == f->field) return global_resolve_ref(kv.second.get(), refs, depth + 1);
         return e;
     }
-    if (auto* ix = dynamic_cast<const IndexExpr*>(e)) {
+    if (auto* ix = ast_as<const IndexExpr*>(e)) {
         const Expr* b = global_resolve_ref(ix->base.get(), refs, depth + 1);
-        if (auto* al = dynamic_cast<const ArrayLit*>(b)) {
+        if (auto* al = ast_as<const ArrayLit*>(b)) {
             int64_t i = 0;
             bool have = false;
             if (ix->index_is_const) { i = ix->index_const_value; have = true; }
@@ -353,7 +354,7 @@ inline void write_aggregate_init(const Expr& init_in, const Type* ty,
     // K2: a slice embedded in an aggregate has no backing storage in the
     // block; its {ptr,len} header is never baked from literal data.
     if (ty->is_slice && !as_backing) return;
-    if (auto* sl = dynamic_cast<const StructLit*>(&init)) {
+    if (auto* sl = ast_as<const StructLit*>(&init)) {
         if (!structs.count(sl->type_name)) return;
         const StructLayout& layout = structs.at(sl->type_name);
         for (auto& kv : sl->fields) {
@@ -367,17 +368,17 @@ inline void write_aggregate_init(const Expr& init_in, const Type* ty,
             const Expr* fe = global_resolve_ref(kv.second.get(), refs);
             if (ft && (ft->is_fn_handle || ft->is_lambda)) {
                 fold_callable_init(*fe, ft, base + foff);
-            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(fe)) {
+            } else if (auto* nested_sl = ast_as<const StructLit*>(fe)) {
                 // nested struct literal field
                 write_aggregate_init(*nested_sl, ft, base, foff, structs, limit, false, depth + 1, refs);
-            } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(fe)) {
+            } else if (auto* nested_al = ast_as<const ArrayLit*>(fe)) {
                 // nested array literal field (a fixed-array struct field)
                 write_aggregate_init(*nested_al, ft, base, foff, structs, limit, false, depth + 1, refs);
             } else {
                 fold_scalar_init(*fe, ft, base + foff);
             }
         }
-    } else if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
+    } else if (auto* al = ast_as<const ArrayLit*>(&init)) {
         if (!ty->elem) {
             // GA-LANG-14: a bounded list `T[..N]` (no elem; backed by a synthesized {len, items}
             // struct): write len = element count, then bake the elements into `items`.
@@ -413,9 +414,9 @@ inline void write_aggregate_init(const Expr& init_in, const Type* ty,
             const Expr* ee = global_resolve_ref(al->elements[i].get(), refs);
             if (elem_ty->is_fn_handle || elem_ty->is_lambda) {
                 fold_callable_init(*ee, elem_ty, base + eoff);
-            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(ee)) {
+            } else if (auto* nested_sl = ast_as<const StructLit*>(ee)) {
                 write_aggregate_init(*nested_sl, elem_ty, base, eoff, structs, limit, false, depth + 1, refs);
-            } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(ee)) {
+            } else if (auto* nested_al = ast_as<const ArrayLit*>(ee)) {
                 write_aggregate_init(*nested_al, elem_ty, base, eoff, structs, limit, false, depth + 1, refs);
             } else {
                 fold_scalar_init(*ee, elem_ty, base + eoff);
@@ -519,7 +520,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
             // (Globals with non-literal string initializers, e.g. `global g =
             //  make_str();`, stay zero — the JIT'd fn doesn't exist at load, same
             // as the int/float/bool non-const case above.)
-            if (auto* lit = dynamic_cast<const StringLit*>(&init)) {
+            if (auto* lit = ast_as<const StringLit*>(&init)) {
                 int64_t h = gic.string_alloc_fn(lit->s.c_str(), int64_t(lit->s.size()));
                 std::memcpy(slot, &h, 8);
                 ++baked;
@@ -544,7 +545,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                     if (bit != gic.backing_offsets->end()) {
                         size_t back_off = bit->second;
                         // only ever sees slice ArrayLits; repeat literals need a fixed-array type
-                        if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
+                        if (auto* al = ast_as<const ArrayLit*>(&init)) {
                             const size_t esz = global_value_bytes(t->elem.get(), gic.structs);
                             const size_t n = al->elements.size();
                             // the whole backing region must lie in the block
