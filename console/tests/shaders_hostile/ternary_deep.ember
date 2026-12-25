@@ -1,0 +1,20 @@
+// hostile: helpers that call each other from both sides of a ?: (the program written out doubles at each of 12 levels while the counted cost does not)
+fn q0(x: f32) -> f32 { return sin(x) * 0.5; }
+fn q1(x: f32) -> f32 { return x > 0.5 ? q0(x + 0.1) : q0(x - 0.1); }
+fn q2(x: f32) -> f32 { return x > 0.5 ? q1(x + 0.1) : q1(x - 0.1); }
+fn q3(x: f32) -> f32 { return x > 0.5 ? q2(x + 0.1) : q2(x - 0.1); }
+fn q4(x: f32) -> f32 { return x > 0.5 ? q3(x + 0.1) : q3(x - 0.1); }
+fn q5(x: f32) -> f32 { return x > 0.5 ? q4(x + 0.1) : q4(x - 0.1); }
+fn q6(x: f32) -> f32 { return x > 0.5 ? q5(x + 0.1) : q5(x - 0.1); }
+fn q7(x: f32) -> f32 { return x > 0.5 ? q6(x + 0.1) : q6(x - 0.1); }
+fn q8(x: f32) -> f32 { return x > 0.5 ? q7(x + 0.1) : q7(x - 0.1); }
+fn q9(x: f32) -> f32 { return x > 0.5 ? q8(x + 0.1) : q8(x - 0.1); }
+fn q10(x: f32) -> f32 { return x > 0.5 ? q9(x + 0.1) : q9(x - 0.1); }
+fn q11(x: f32) -> f32 { return x > 0.5 ? q10(x + 0.1) : q10(x - 0.1); }
+fn q12(x: f32) -> f32 { return x > 0.5 ? q11(x + 0.1) : q11(x - 0.1); }
+
+@shader
+fn tern(x: f32, y: f32) -> i64 { return 1 + (q12(x * 0.01 + y * 0.01) * 8.0 + 8.0) as i64 % 15; }
+
+@on_tick
+fn tick() { shade(tern); }

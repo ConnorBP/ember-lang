@@ -1,0 +1,14 @@
+// hostile: as many turns as the compile limit allows, each with a sine
+global t: f32 = 0.0;
+
+@shader
+fn heavy(x: f32, y: f32) -> i64 {
+    let mut s: f32 = x * 0.01 + y * 0.013;
+    for (let mut i: i64 = 0; i < 500; i += 1) {
+        s = sin(s * 1.7 + t) + cos(s * 0.3 + x * 0.001);
+    }
+    return 1 + (s * 3.0 + 6.0) as i64 % 15;
+}
+
+@on_tick
+fn tick() { t += 0.05; shade(heavy); }

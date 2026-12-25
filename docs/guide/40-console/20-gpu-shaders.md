@@ -21,20 +21,22 @@ fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 - Return a negative number to leave the pixel as it was.
 - `shade(name)` fills the screen. `shade(x, y, w, h, name)` fills a rectangle. Draw with `rect`, `text` and the rest **before** it, and the shader can read what you drew with `pget(x, y)`; draw **after** it for a HUD (`light(100)` keeps it bright).
 - The shader reads your **globals** (`t` above) as they were when you called `shade`. A shader never changes anything: it only returns a colour.
+- `frame()` in a shader is the tick of its `shade` call, so a pattern can move without a global of its own (`hash(x as i64, y as i64, frame() / 8)`).
+- Draw the picture a shader reads with `pget` again every tick (`cls`, then your drawing, then `shade`). A shader cannot read its own picture of the tick before: without the `cls` each tick's call would need the one before it, and after 8 ticks the newest calls draw nothing (the log says `more than 8 shade calls in one picture`). A glow that lingers has to be kept by the game, in a `@grid` it fades in `@on_tick`.
 
 ## 2. What a shader may use
 
-`f32`, `i64` and `bool`; `+ - * /` and comparisons; `if`, `for` with fixed bounds (no `while`), `break`; `sin cos tan atan2 sqrt exp log pow abs min max clamp floor fract mix`; `pget`; your own functions (not recursive). It may also use `vec2` and `vec3` with `+ - *` and `/`, `.x .y .z`, `dot cross length normalize dist`, and **structs** (also as results, and global structs read as uniforms).
+`f32`, `i64` and `bool`; `+ - * /` and comparisons; `if`, `for` with fixed bounds (no `while`), `break`; `sin cos tan atan2 sqrt exp log pow abs min max clamp floor fract mix smoothstep`; `pget`; your own functions (not recursive). It may also use `vec2` and `vec3` with `+ - *` and `/`, `.x .y .z`, `dot cross length normalize dist`, and **structs** (also as results, and global structs read as uniforms).
 
 Numbers in a shader are `f32`: write `-1.0`, `x * 0.5`, `2.0 * 3.0` or `c ? 1.0 : 0.0` as they are (`-1.0f` means the same). Whole numbers are 32 bits, as on the graphics chip: a sum, product, shift or negation that passes 2,147,483,647 wraps round (a hash does what you expect), a shift count is taken from its low 5 bits, and a float too big for an int becomes the biggest int. The CPU does the same, so both pictures agree.
 
-Where the CPU and the chip can differ: `sin`, `cos` and `tan` are exact enough up to about 500,000 (past that the CPU gives 0), `pow` of a negative number, `log` of a negative or zero, `atan2(y, 0)` and `tan` near its poles are undefined in GLSL and may give another answer on another chip, and dividing a whole number by zero gives 0 on the chip and a stopped pixel on the CPU.
+A number that is not a number (`0.0 / 0.0`, `sqrt` of a negative) has no whole number: `as i64` of it is 0 on the CPU and may be anything on a chip, so test before you cast. Where the CPU and the chip can differ: `sin`, `cos` and `tan` are exact enough up to about 500,000 (past that the CPU gives 0), `pow` of a negative number, `log` of a negative or zero, `atan2(y, 0)` and `tan` near its poles are undefined in GLSL and may give another answer on another chip, and dividing a whole number by zero gives 0 on the chip and a stopped pixel on the CPU.
 
-Each pixel may cost about 8,000 steps. The console tells you when a shader is over that, with the lines whose loops multiply. Write fewer loop turns.
+Each pixel may cost about 8,000 steps outside its loops that can end early. The console tells you when a shader is over that, with the lines whose loops multiply. Write fewer loop turns, or give the loop a way out (section 5b).
 
 ## 3. Reading a world: `@grid`
 
-Mark a global array `@grid(w, h, d)` and read it as `world[x, y, z]`. The GPU gets the array as a texture, and uploads only the rows that changed. Reads outside the grid give 0 (on the GPU and on the CPU alike). Change the array in `@on_tick` as you always do.
+Mark a global array `@grid(w, h, d)` and read it as `world[x, y, z]`. The GPU gets the array as a texture, and uploads only the rows that changed. Reads outside the grid give 0 (on the GPU and on the CPU alike). A cell is a `u8`: write `let tile: i64 = world[x, y, z] as i64;`. Change the array in `@on_tick` as you always do. (A plain `cells[i]` on a global `u8` array works too, but keep `i` inside the array: outside it the chip reads 0 and the CPU version stops the pixel.)
 
 ```shader
 @grid(128, 48, 128) global world: u8[786432];
@@ -87,6 +89,7 @@ What a shader may use:
 |---|---|
 | `vox[x, y, z]` | the block id there, 0 for air and for outside the world |
 | `walk(vox, from, dir, reach)` | the first block along `dir` (one long), as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 x faces, 2 z faces, 3 underside), `u v`, `at`, `out`. At most 192 cells, and it stops at the world's edge and above its highest block. Water is passed from inside water; a block with holes lets the ray through its clear texels |
+| `vox_see(x, y, reach)` | the first block this pixel sees, as the same `Hit`: `walk(vox, vox_pos(), vox_ray(x, y), reach)` with the walk drawn by the console in a pass of its own before your colours (a smaller program for the chip; the same picture). The pass is drawn for the whole screen once for each `shade` call that uses it, and is counted so: keep it to one or two calls a picture. It saves the chip's time and costs the processor a little for every picture: measure. CAIRNLIGHT's land uses it (a third less time on the handheld's chip) |
 | `vox_paint(h)` | the colour of the block's own picture at the hit (0 to 15), the same textures as `vox_draw`. Far away, or looking along a face, it is the texture's main colour, as in `vox_draw`. Call it before the next `walk` |
 | `vox_glow(h)` | the light there, 0 to 1. `vox_glow_sky(h)` and `vox_glow_lamp(h)` give sky light and lamp light apart |
 | `vox_clear(p, d, reach)` | 1.0 when nothing stands between `p` and `reach` blocks away along the climbing ray `d` (the sun), 0.0 when a block does or `d` does not climb. It is exact: a pillar throws its whole shadow. From inside liquid, liquid does not block. Call it after the pixel's `walk` has been read (it costs about as much as a second walk; its declared cost is 12,000) |
@@ -120,10 +123,48 @@ The walk goes by columns: besides the cells the console keeps a map of heights (
 
 A shader that returns `-1` leaves the pixel as it was, so a second full-screen shader can lay land over a sky shader (CAIRNLIGHT does: `console/carts/cairnlight/gpu.ember`).
 
+## 5a. Coarser pixels: `@shader(w, h)`
+
+`@shader(2, 2)` works out one value for every 2 x 2 block of the screen (taken at the block's top left corner), a quarter of the work for a soft look. Each number is 1 to 4. The chip and the CPU version agree exactly (`console/examples/shaders/mist.ember`). A picture whose shaders together are too heavy (more than 800 ms by the console's count) is drawn in 2 x 2 blocks by itself on the CPU version, from the last call that fits, and a call that still does not fit is left out; the log says which (how a chip draws such a call is the host's part, see plan_GPU_SHADERS 10.9) (`mist is drawn in pixels of 2 x 2, the picture may take 950 ms`).
+
+## 5b. Loops with a way out
+
+```shader
+for (let mut i: i64 = 0; i < 600; i += 1) {
+    ...
+    if (zx * zx + zy * zy > 4.0) { return lit(1 + i % 14, 100 - i / 4); }
+}
+```
+
+A loop with a `break` or a `return` may be long even when its worst case is over 8,000 steps: the console then counts its turns while they run. Each turn takes its steps off a budget of 32,000 for the pixel, the same numbers on the chip and on the CPU, and when the budget is gone every loop ends, so both stop at the same turn (`console/examples/shaders/mandel.ember`; a turn costs about a nanosecond on the handheld). The work outside such loops still has to stay under 8,000 steps. A loop that can need more than 32,000 gives a warning with its line.
+
+The program written out in full has to stay under 20,000 steps and 64 KB of text: both sides of every `if` and `?:` count, and a helper counts once for each place that calls it. Helpers that call each other from both sides of a `?:` double the program at each level, so the message names the helper that is used most.
+
+## 5c. Noise and hashes that are the same everywhere
+
+```shader
+let hills: f32 = layers(4, noise(x * 0.05, y * 0.05));                            // 0 to 1
+if (hash(x as i64, y as i64, frame() / 8) % 200 == 0) { return lit(7, 100); }     // a sparkle: hash is 0 to 65,535
+```
+
+`noise(x, y)` and `noise(x, y, z)` blend random values, `perlin(x, y)` and `perlin(x, y, z)` blend random slopes; both give 0 to 1. `layers(n, noise(...))` (or `perlin`) adds `n` from 1 to 6 layers, each twice as fine and half as strong, scaled back to 0 to 1. `hash(a, b)` and `hash(a, b, c)` give a whole number from 0 to 65,535. `hills(seed, size, x, z)` and `hills3(seed, size, x, y, z)` are value noise on whole places (blocks) with a lattice of 2^size blocks, 0 to 65,535, as far out as 32 bits go; of the seed the low 27 bits count.
+
+They are made of whole numbers (a 32-bit hash for the corners, the place between them cut to 1/4096 and blended with whole numbers), so the same `x` and `y` give the same bits on a graphics chip, in the browser and on the CPU, and a game can use them in `tick` to make the same land its shader draws (`console/examples/shaders/clouds.ember`). The names exist in a cart that has a `@shader`; a function of your own with the same name keeps its meaning. A screen on the handheld: `noise` 0.26 ms, 3D and `perlin` 0.43, four layers 1.1.
+
+## 5d. Counting bits
+
+`bits(m)` is how many of the low 32 bits of a whole number are set; `low_bit(m)` is the index of the lowest one, or -1 when there is none. GLSL ES 3.00 has neither, so the console writes them out for the chip (about 1.9 and 1.0 ns); the CPU uses its own. The same numbers on both (`console/examples/shaders/bitfield.ember`).
+
+## 5e. The highest block of a column
+
+`vox_top(x, z)` is the y of the highest block of the column (x, z) of the console's block world, -1 for none or outside the world. It is one read of the map of heights the console keeps for its ray walk, in a shader and in `tick` alike (`console/tests/shaders/vox_top.ember`), so a sun map or a walk over the land needs no `vox_get` loop.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
 - Shaders read numbers only: no strings, no `u8[]` parameters except through `@grid`, and no writing to arrays or globals.
+- Read a plain array (`cells[i]`) only inside it: on the chip an index outside gives 0, on the CPU it stops the pixel. The log then names the line and the reason (`console: shader 's' stopped on the CPU at pixel 16,0 (line 5: ... index out of range)`) and the screen says `A SHADER STOPPED AT LINE 5`; only a shader that really is too heavy for the CPU says `THIS CART NEEDS A GRAPHICS CHIP`. A `@grid` read outside gives 0 on both.
+- A shader has no `sget` (reading sprites); keep the colours in a global array of `u8` and read it with `name[i]`. Mixing `f32` and `i64` in a sum, or giving a `u8` cell to an `i64`, says where to write `as f32` or `as i64`.
 - A cart with a very heavy shader (the block world) needs the GPU. Without one (a browser with no WebGL2, a lost context, a chip that cannot build the shader) the CPU gives up after the first few pixels that run over their budget, draws those pixels in colour 0 and writes `THIS CART NEEDS A GRAPHICS CHIP` at the top left of the screen.
 
 The pictures of this page are in `docs/guide/40-console/img/` (the Docs panel shows their names).

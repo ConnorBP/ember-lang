@@ -1,0 +1,15 @@
+// Noise that is the same on every chip: layers of value noise for the land and the clouds, a hash for the stars (plan_GPU_SHADERS 10.4).
+global t: f32 = 0.0;
+
+@shader
+fn sky(x: f32, y: f32) -> i64 {
+    let hills: f32 = layers(4, noise(x * 0.025 + 40.0, 3.0));             // 0 to 1; each layer twice as fine and half as strong
+    let ground: f32 = 100.0 - hills * 50.0;
+    if (y > ground) { return lit(3 + (y - ground) as i64 / 8 % 3, 40 + (y - ground) as i64); }
+    let cloud: f32 = layers(5, perlin(x * 0.02 + t, y * 0.04, t * 0.2));
+    if (hash(x as i64, y as i64) % 150 == 0 && cloud < 0.5) { return lit(7, 100); }        // a star
+    return lit(cloud > 0.58 ? 13 : 1 + (y * 0.05) as i64, 90 - (y * 0.3) as i64);
+}
+
+@on_tick
+fn tick() { t += 0.01; shade(sky); color(7); cursor(4, 4); text("CLOUDS"); }

@@ -7,7 +7,7 @@
 #                  classifier, the darwin ctx-switch, x18 avoidance, the C++
 #                  ThinIR-interpreter test, the --gc-env/conc regressions and the
 #                  self-hosted differential corpus. Linux AArch64 runs the same
-#                  suites under qemu-user (linux-arm64-qemu, advisory).
+#                  suites under qemu-user (linux-arm64-qemu, seven machines, not advisory).
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
@@ -22,9 +22,8 @@
 #   linux-console - native Linux Ember Pocket runtime (EMBER_BUILD_LINUX_CONSOLE=ON)
 #                  with SDL2 dummy-driver smoke test, headless/live bootloader ctests,
 #                  PortMaster packaging, and RK3326 aarch64 Cortex-A35 QEMU validation.
-#   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
-#                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
-#                  verified on a runner; see the job comment.
+#   vst3-windows — the same MinGW toolchain with EMBER_BUILD_VST3=ON
+#                  (the VST3 wrapper + its stress/realtime/fuzz ctests); see the job comment.
 #   sanitizer-macos — Apple Silicon + Apple clang ASAN+UBSAN: every gate that
 #                  EXECUTES scripts (the lang suite, the optimization validation
 #                  gate, the .em loader / IR (de)serializer ctests). It runs on
@@ -77,6 +76,7 @@ defaults:
   run:
     shell: bash
 
+# A new push to a pull request cancels the run it replaces; a push to master never cancels the run of the one before (each merge keeps its own result and cache).
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -115,7 +115,7 @@ jobs:
           # in_context_threads test (excluded after a runner SEGFAULT, ba88e27)
           # are skipped. The old unanchored 'bench' also dropped the
           # bench_output_names / bench_codegen_paths_selftest correctness tests.
-          # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 and linux-arm64-qemu run them.
+          # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 runs all of them (linux-arm64-qemu runs only filter_lab_selftest).
           ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
       - name: Validation gate
         shell: msys2 {0}
@@ -136,17 +136,14 @@ jobs:
   # EMBER_BUILD_VST3=OFF because, on 2026-07-13, the SDK's
   # smtg_setup_platform_toolset failed under the runner's MinGW, while local
   # MinGW builds of ember_gain work (examples/vst3_wrapper/CMakeLists.txt has
-  # MinGW shims). This job builds the plug-in and runs its ctests. Its steps
-  # are continue-on-error until they have passed on a runner; then drop those
-  # lines so a VST3 build break fails CI.
+  # MinGW shims). This job builds the plug-in and runs its ctests. The steps were
+  # continue-on-error, which hid a red step: 2026-12-24 the build was fine and
+  # vst3_abi_validator was "Not Run" (the SDK's validator is not built here) while
+  # the step still showed green. They count now; vst3_abi_validator and the 30 s
+  # soak are named in tools/ci/ci_coverage_exceptions.txt.
   vst3-windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    # Advisory per STEP, not per job: a job-level continue-on-error still
-    # reports a failed check on the PR. Known failure (first runner run,
-    # 2026-12-01): the VST3 SDK's alignedalloc.h calls std::aligned_alloc,
-    # which MinGW's libstdc++ does not provide. Drop the step-level
-    # continue-on-error lines once the SDK builds here.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -160,7 +157,6 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-cmake
       - name: Configure + build (EMBER_BUILD_VST3=ON)
-        continue-on-error: true
         shell: msys2 {0}
         run: |
           test -f thirdparty/vst3sdk/CMakeLists.txt || { echo "::error::thirdparty/vst3sdk submodule missing"; exit 1; }
@@ -171,16 +167,20 @@ jobs:
             -B build_vst3
           cmake --build build_vst3 -j 8 --target ember_gain ember_vst3_processor vst3_stress_tests
       - name: VST3 ctests
-        continue-on-error: true
         shell: msys2 {0}
         run: |
           cd build_vst3
-          ctest -R '^vst3_' -LE soak --timeout 120 --output-on-failure
+          ctest -R '^vst3_' -E '^vst3_abi_validator$' -LE soak --timeout 120 --output-on-failure
 
   # ---- Apple Silicon: the AArch64 backend (the default backend on macOS) ----
   macos-arm64:
     runs-on: macos-15
     timeout-minutes: 60
+    # The ctest took 27 minutes in one piece: two shards (ctest -I K,,2 runs every second test from number K; tools/ci/check_ci_coverage.py fails when a stride is missing).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - name: Configure + build (ARM64 ThinIR backend, VST3 off)
@@ -191,7 +191,7 @@ jobs:
         run: |
           cd build
           # backend_conf (the wasm backend's conformance suite, about 9 minutes of ctest on 6 cores) runs in the backend-conf job only.
-          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf' \
+          ctest -I ${{ matrix.shard }},,2 -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf' \
             --timeout 120 --output-on-failure
 
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
@@ -244,7 +244,8 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           cd build_wasm_console
-          ctest -R '^console_' --output-on-failure
+          # -j 3: console_cart_wasm (16 min), console_warmlings (12 min) and console_headless (8 min) ran one after another (36 min)
+          ctest -R '^console_' -j 3 --output-on-failure
           # Advisory only (never fails the job): a byte difference is expected across emsdk versions.
           cd ..
           cmp -s build_wasm_console/ember_console.js web/console/ember_console.js || echo "::warning::web/console/ember_console.js differs from a fresh build; rebuild with tools/build_console_web.sh if core or carts changed"
@@ -285,12 +286,12 @@ jobs:
   console-web-modules:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # The gate plays each game from NEW GAME to its ending. In one piece it ran past 75 minutes on a slow runner (2026-12-23), so it runs in four parts
+    # The gate plays each game from NEW GAME to its ending. In one piece it ran past 75 minutes on a slow runner (2026-12-23), so it runs in five parts (part 3 of four took 25 minutes on 2026-12-24)
     # (the table is wave_part() in tools/check_console_web.sh, which fails when a group is in none).
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -299,7 +300,7 @@ jobs:
       - name: Check the committed console modules
         env:
           CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ: "1"
-          CONSOLE_WEB_PART: ${{ matrix.part }}/4
+          CONSOLE_WEB_PART: ${{ matrix.part }}/5
         run: bash tools/check_console_web.sh .
       # The deploy workflows stage the site with the same script; a broken or root-absolute reference in
       # index.html fails here on the pull request instead of in the deploy after merge.
@@ -315,7 +316,7 @@ jobs:
   console-docs-insert-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Every caret of every cart, in four parts. In one piece it took 25 to 33 minutes and hit 45 on a slow runner (2026-12-23).
+    # Every caret of every cart, in four parts (a different split from the five parts of the web gate). In one piece it took 25 to 33 minutes and hit 45 on a slow runner (2026-12-23).
     strategy:
       fail-fast: false
       matrix:
@@ -716,46 +717,90 @@ jobs:
         run: |
           bash tests/hostile/run_hostile.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
 
-  # ---- Linux AArch64 (glibc) native JIT under qemu-user (ADVISORY) ----
-  # TODO: drop continue-on-error (or make required) once green for a few runs.
+  # ---- Linux AArch64 (glibc) native JIT under qemu-user ----
+  # It took 63 minutes in one piece, and math_semantics_matrix alone took 57 of them. Seven machines now (matrix `group`): the groups g1 to g6 run the two
+  # slowest ctests in sixths (`shard` K/6: MATH_MATRIX_SHARD for math_semantics_matrix, EMBER_TEST_SHARD for ember_test_cli, which `ember test` and
+  # tests/run_math_matrix.sh read; the command lines in CMakeLists.txt stay as they are) next to one of the other slow tests each, and `rest` runs
+  # everything else (a new test lands there by itself). tools/ci/check_ci_coverage.py fails when a sixth is missing, a test is in no group or in two.
+  # Left out here because linux-arm64-bti, macos-arm64 or another job runs them: the benchmarks, in_context_threads, and the filter lab suites
+  # howl, cascade, prism, squelch and controls (macos-arm64 runs all of them on a real ARM64 core: 1 to 4 minutes each; emulated they took 17 to 45).
+  # filter_lab_selftest stays here. The compiler cache is restored in every group and saved by `rest` on a push to master.
   linux-arm64-qemu:
     runs-on: ubuntu-latest
-    # ~460 ctests under qemu-user on a 4-core runner took over 45 min once the
-    # 2026-12-18 merge train landed; the per-test timeouts are scaled in CMake.
-    timeout-minutes: 120
-    continue-on-error: true
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: g1
+            shard: "1/6"
+            ctest: "-R '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds)$'"
+          - group: g2
+            shard: "2/6"
+            ctest: "-R '^(math_semantics_matrix|ember_test_cli|self_hosted_correctness)$'"
+          - group: g3
+            shard: "3/6"
+            ctest: "-R '^(math_semantics_matrix|ember_test_cli|lang_suite)$'"
+          - group: g4
+            shard: "4/6"
+            ctest: "-R '^(math_semantics_matrix|ember_test_cli|sema_fix|filter_lab_selftest)$'"
+          - group: g5
+            shard: "5/6"
+            ctest: "-R '^(math_semantics_matrix|ember_test_cli)$'"
+          - group: g6
+            shard: "6/6"
+            ctest: "-R '^(math_semantics_matrix|ember_test_cli)$'"
+          - group: rest
+            shard: ""
+            ctest: "-E '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds|self_hosted_correctness|lang_suite|sema_fix|filter_lab_selftest|bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch|controls))$' -LE 'soak|backend_conf'"
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 600M
     steps:
       - uses: actions/checkout@v4
-      - name: Install cross toolchain and QEMU
+      - name: Install cross toolchain, QEMU and ccache
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user ccache
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-${{ github.sha }}
+          restore-keys: ccache-arm64-
       - name: Configure (coherent -L/-E runtime; never plain -L)
         run: |
           cmake -G Ninja -S . -B build_arm64 \
             -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
             -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_REQUIRE_JIT_HOST=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
       - name: Build
-        run: cmake --build build_arm64 -j "$(nproc)"
-      # The three heaviest filter suites run on real ARM64 in macos-arm64 (2 to 4 minutes each). Emulated they took 20 to 45 minutes each and
-      # hit their limit on a slow runner (2026-12-22). filter_lab_selftest, _controls and _squelch stay here.
-      - name: ctest under qemu-aarch64
         run: |
-          ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" \
-            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism))$' -LE 'soak|backend_conf'
+          cmake --build build_arm64 -j "$(nproc)"
+          ccache -s
+      - name: Save the compiler cache
+        if: matrix.group == 'rest' && github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-${{ github.sha }}
+      - name: ctest under qemu-aarch64 (${{ matrix.group }})
+        env:
+          MATH_MATRIX_SHARD: ${{ matrix.shard }}
+          EMBER_TEST_SHARD: ${{ matrix.shard }}
+        run: |
+          ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" ${{ matrix.ctest }}
 
   # ---- Linux AArch64 JIT under BTI/PAC ENFORCEMENT (qemu-aarch64 -cpu max) ----
   # Builds ember_cli with -mbranch-protection=standard (C/C++/ASM), asserts the
   # BTI GNU property note is present, then runs hello, optimization_validation
   # (+passes), an OOB trap, coroutines and the lang suite under `-cpu max`.
-  # Advisory until it has been green for several runs; then drop
-  # continue-on-error here AND on linux-arm64-qemu above (or mark both as
-  # required checks) so aarch64 JIT regressions block merges.
+  # No longer advisory: it has been green for many runs, and a job that cannot fail the run counts for nothing
+  # (tools/ci/check_ci_coverage.py does not count a job or step with continue-on-error).
   linux-arm64-bti:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    continue-on-error: true
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU
@@ -794,6 +839,79 @@ jobs:
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
             -E '^(shader_core_vox|web_shader|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_messages_e2e)$'
 
+  # ---- Every test is in some job ----
+  # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and
+  # looks for test scripts no job reaches, and checks the groups of linux-arm64-qemu; a test that is in no job needs an entry with a reason in tools/ci/ci_coverage_exceptions.txt.
+  # test_check_ci_coverage.sh makes changes to the tree and to copies of this file and requires the check to go red each time.
+  ci-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cmake, SDL2 (the console tests that need it exist only with it) and PyYAML
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev python3-yaml
+      - name: Configure the two trees (default, console)
+        run: |
+          cmake -G Ninja -DEMBER_BUILD_VST3=OFF -B cov_default
+          cmake -G Ninja -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -B cov_console
+      - name: Check that every test is in a job
+        run: python3 -I tools/ci/check_ci_coverage.py --build-dir cov_default --console-build-dir cov_console
+      - name: Check that the check can fail
+        run: bash tools/ci/test_check_ci_coverage.sh cov_default cov_console
+
+  # ---- Export for handheld: the program for ArkOS / EmuELEC (glibc 2.28), built from this source, and an export started under qemu ----
+  # The same recipe release.yml runs on a tag (that program is what the live site serves): pinned old-glibc sysroot, build, checks, runtime.json.
+  # Here the export is made by the page's own code from a staged site folder, unpacked like an SD card (a second export over it keeps a planted
+  # save), and the program and the launcher of the card are started under qemu-aarch64 on the real SDL 2.0.9 of the sysroot.
+  handheld-export:
+    runs-on: ubuntu-latest
+    # Debian 12 on purpose: the old-glibc toolchain (console/linux/toolchain-aarch64-rk3326-oldglibc.cmake, its libstdc++ shims and the gcc 8
+    # unwinder) was written and run against Debian 12's cross compiler (gcc 12.2); ubuntu-latest has gcc 13 and a glibc 2.39 libstdc++.a.
+    container: debian:bookworm
+    timeout-minutes: 60
+    steps:
+      - name: Install tools (git first, the checkout and git describe need it)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user \
+            python3 zip unzip chromium procps
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Host tests of the ArkOS launcher, the package script and the EmuELEC launcher
+        run: |
+          bash tools/arkos/test_arkos.sh
+          bash tools/ans13/test_launcher.sh
+      - name: Export page tests (zip, layout, second export keeps saves, damaged program refused, hostile kit)
+        run: node console/tests/handheld_export_test.cjs .
+      - name: The real page in a browser (Share menu, dialog, zip, damaged program, no program)
+        run: |
+          mkdir -p "$RUNNER_TEMP/handheld_page"
+          HS=/usr/bin/chromium OUT="$RUNNER_TEMP/handheld_page/out" node tools/page_check/handheld_check.mjs .
+      - name: Make the pinned glibc 2.28 sysroot (every package checked against its SHA256)
+        run: bash tools/make_oldglibc_sysroot.sh "$RUNNER_TEMP/sysroot"
+      - name: Build the handheld program
+        run: |
+          bash tools/build_handheld_runtime.sh --sysroot "$RUNNER_TEMP/sysroot" --out "$RUNNER_TEMP/handheld_runtime" \
+            --build-dir build_handheld_runtime --jobs "$(nproc)"
+      - name: Package the ArkOS folder with it
+        run: |
+          bash tools/package_arkos.sh --bin "$RUNNER_TEMP/handheld_runtime/ember_pocket_arkos" --zip "$RUNNER_TEMP/ember-pocket-arkos.zip"
+          unzip -tq "$RUNNER_TEMP/ember-pocket-arkos.zip"
+      - name: Start an export under qemu
+        run: bash tools/arkos/test_export_qemu.sh --sysroot "$RUNNER_TEMP/sysroot" --runtime-dir "$RUNNER_TEMP/handheld_runtime"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handheld-runtime
+          path: |
+            ${{ runner.temp }}/handheld_runtime/ember_pocket_arkos
+            ${{ runner.temp }}/handheld_runtime/runtime.json
+
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
@@ -814,11 +932,12 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test pocket_overlap_test pocket_message_test
+            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test pocket_overlap_test \ pocket_message_test
+            blob_store_test cart_seed_test linux_save_format_test pocket_pad_test shader_core_test shader_core_vox_test shader_gl_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_message|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores)$' --output-on-failure
+          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores|blob_store|cart_seed|linux_save_format|pocket_pad|pocket_pad_window|shader_core|shader_core_vox|console_run_sticks|console_cart_wasm_check|pocket_message)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"
@@ -826,7 +945,13 @@ jobs:
           EGL_PLATFORM: surfaceless
         run: |
           cd build_linux_console
-          ctest -R '^pocket_display_gl(_passes)?$' --output-on-failure
+          ctest -R '^(pocket_display_gl(_passes|_cpu)?|shader_gl)$' --output-on-failure
+      - name: Run the web host's WebGL2 shaders in headless Chromium (SwiftShader) against the core's pictures; a skip is a failure here
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^web_shader$' --output-on-failure
       - name: Run the real binary's display shaders (SDL offscreen + Mesa llvmpipe EGL device); a skip is a failure here
         env:
           EMBER_REQUIRE_GL: "1"
@@ -851,6 +976,8 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_overlap_e2e$' --output-on-failure
+      - name: Test the ANS13 launcher script against stubs (no device, no root; about 50 s)
+        run: bash tools/ans13/test_launcher.sh
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native

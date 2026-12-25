@@ -152,7 +152,8 @@ bool native_is_overridable(const std::string& name) {
         "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark", "vox_draw", "vox_pick",
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
-        "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view"};
+        "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
+        "vox_face"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -323,6 +324,7 @@ void device_log_clear() {
     g_dev.log.clear();
     g_dev.log_full = false;
 }
+void device_log_text(const std::string& s) { log_str(s); }
 }  // namespace ember::console
 
 namespace ember::console {
@@ -1487,6 +1489,30 @@ int64_t n_vox_pick(int64_t reach) {
     Work wk;
     return vox::pick(reach, &wk.extra);
 }
+// A place for vox_box, vox_ball, vox_mark and vox_path (docs/guide/40-console/00-ember-pocket.md "Places"). In a vox_new world it is the old
+// x | y << 8 | z << 16 when each is 0..255 (so an old cart and a new one pass the same numbers), and a wide place otherwise, which that world refuses
+// as it refuses any negative number; in a vox_endless world it is always the wide place (x and z from -134,217,728 to 134,217,727, y 0..126).
+int64_t n_at(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 1;
+    if (!vox::state().endless && x >= 0 && x < 256 && y >= 0 && y < 256 && z >= 0 && z < 256) return x | (y << 8) | (z << 16);
+    return vox::wide_place(x, y, z);
+}
+int64_t n_vox_endless(int64_t seed) {
+    Work wk;
+    const int64_t n = vox::endless_new(seed, &wk.extra);
+    if (n == 0) vox_misuse(vox::kMNew, "vox_endless: no memory for the window (or a land rule is running)");
+    return n;
+}
+int64_t n_vox_ready() {
+    Work wk;
+    return vox::ready_radius(&wk.extra);
+}
+int64_t n_vox_face() {
+    Work wk;
+    wk.extra = 1;
+    return vox::pick_face();
+}
 void n_vox_at(int64_t x, int64_t y, int64_t z) {
     Work wk;
     wk.extra = 1;
@@ -1883,6 +1909,10 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_gpu>(m, "gpu", I, {});                                // 130
     reg<&n_away>(m, "away", V, {I});                             // 131
     reg<&n_vox_view>(m, "vox_view", I, {});                      // 132
+    reg<&n_at>(m, "at", I, {I, I, I});                           // 133 (the wide place, see n_at)
+    reg<&n_vox_endless>(m, "vox_endless", I, {I});               // 134
+    reg<&n_vox_ready>(m, "vox_ready", I, {});                    // 135
+    reg<&n_vox_face>(m, "vox_face", I, {});                      // 136
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

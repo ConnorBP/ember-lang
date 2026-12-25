@@ -1,0 +1,142 @@
+// ENDLESS - walk over land that never ends. The world is a window of 256 x 256 columns that follows you; the console asks the @land
+// function for every 16 x 16 piece you come near, and keeps what you changed while you are away. Hills come from a small integer noise.
+//   D-pad up / down   walk       left / right   turn       A   run
+// The start is 100 million blocks from the origin: a place is at(x, y, z), 28 bits each way, and nothing here cares how far you are.
+
+const STONE: i64 = 1;
+const DIRT: i64 = 2;
+const GRASS: i64 = 3;
+const WATER: i64 = 4;
+const SAND: i64 = 5;
+const SEA: i64 = 20;
+const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
+
+global px: i64 = 100000000 * 256;   // where you are, in 1/256 block
+global pz: i64 = 0 - 50000000 * 256;
+global yaw: i64 = 0;                // 4096 to a turn
+
+// a number 0..255 for a lattice point: only whole numbers, so every machine makes the same land
+fn lattice(x: i64, z: i64) -> i64 {
+    let mut h: i64 = ((x & 0xFFFFFF) * 374761393 + (z & 0xFFFFFF) * 668265263 + 12345) & 0xFFFFFFFF;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF;
+    return (h ^ (h >> 16)) & 255;
+}
+// smooth value noise over a lattice of 2^sh blocks, 0..255
+fn noise(x: i64, z: i64, sh: i64) -> i64 {
+    let s: i64 = 1 << sh;
+    let gx: i64 = x >> sh;
+    let gz: i64 = z >> sh;
+    let fx: i64 = x & (s - 1);
+    let fz: i64 = z & (s - 1);
+    let top: i64 = lattice(gx, gz) * (s - fx) + lattice(gx + 1, gz) * fx;
+    let bot: i64 = lattice(gx, gz + 1) * (s - fx) + lattice(gx + 1, gz + 1) * fx;
+    return (top * (s - fz) + bot * fz) >> (2 * sh);
+}
+fn height(x: i64, z: i64) -> i64 { return 12 + (noise(x, z, 5) * 16) / 255 + (noise(x, z, 2) * 4) / 255; }
+
+// one piece: the 16 x 16 columns from (x0, z0); it may write nowhere else
+@land
+fn land(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            let h: i64 = height(x, z);
+            vox_box(at(x, 0, z), at(x, h - 4, z), STONE, -1);
+            vox_box(at(x, h - 3, z), at(x, h - 2, z), DIRT, -1);
+            if (h <= SEA) {
+                vox_set(x, h - 1, z, SAND);
+                vox_box(at(x, h, z), at(x, SEA, z), WATER, -1);
+            } else {
+                vox_set(x, h - 1, z, GRASS);
+            }
+        }
+    }
+}
+
+// a quarter turn of sine in 16 steps, in 1/256
+fn isin(a: i64) -> i64 {
+    let m: i64 = a & 4095;
+    let f: i64 = (m & 1023) >> 6;
+    let q: i64 = m >> 10;
+    if (q == 0) { return SIN16[f]; }
+    if (q == 1) { return SIN16[16 - f]; }
+    if (q == 2) { return 0 - SIN16[f]; }
+    return 0 - SIN16[16 - f];
+}
+
+@entry
+fn start() {
+    vox_tex(r"""
+        33333333
+        33373333
+        33333373
+        37333333
+        33333733
+        33333333
+        33733333
+        33333337
+    """, 0);
+    vox_tex(r"""
+        88888888
+        888b8888
+        888888b8
+        8b888888
+        88888b88
+        88888888
+        88b88888
+        8888888b
+    """, 1);
+    vox_tex(r"""
+        44444444
+        444e4444
+        444444e4
+        4e444444
+        44444e44
+        44444444
+        44e44444
+        4444444e
+    """, 2);
+    vox_tex(r"""
+        ffffffff
+        fff7ffff
+        ffffff7f
+        f7ffffff
+        fffff7ff
+        ffffffff
+        ff7fffff
+        fffffff7
+    """, 3);
+    vox_tex(r"""
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+    """, 4);
+    vox_block(STONE, 0, 0, 0);
+    vox_block(DIRT, 1, 1, 0);
+    vox_block(GRASS, 2, 2, 0);
+    vox_block(WATER, 3, 3, 1);
+    vox_block(SAND, 4, 4, 0);
+    vox_sky(6, 7, 0, 0);
+    vox_endless(1);
+}
+
+@on_tick
+fn tick() {
+    if (btn(2)) { yaw = yaw - 24; }
+    if (btn(3)) { yaw = yaw + 24; }
+    let step: i64 = btn(4) ? 180 : 60;
+    if (btn(0)) { px = px + (isin(yaw) * step) / 256; pz = pz + (isin(yaw + 1024) * step) / 256; }
+    if (btn(1)) { px = px - (isin(yaw) * step) / 256; pz = pz - (isin(yaw + 1024) * step) / 256; }
+    let ground: i64 = height(px >> 8, pz >> 8);
+    vox_cam(px, (ground + 3) * 256, pz);
+    vox_look(yaw, 0 - 100, 28, 0);
+    vox_draw();
+    color(7);
+    cursor(2, 2);
+    text("ready ");
+    num(vox_ready());
+}

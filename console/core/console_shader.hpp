@@ -25,22 +25,34 @@ struct ShaderEntry {
     int drv_slot = -1;     // the generated driver the CPU path calls for each pixel
     Loc loc{0, 0};
     GlslOut g;
+    int pw = 1, ph = 1;    // `@shader(w, h)`: the pixel's size in screen pixels (plan 10.1)
     uint64_t hash = 0;     // FNV-1a 64 of the GLSL, for host caches
     bool needs_pic = false;   // reads the picture or can leave a pixel as it was
 };
 
 struct ShaderSet {
     std::vector<ShaderEntry> list;
+    std::vector<int> turn_cost;           // loop id -> the steps one turn takes off the pixel's budget (the same numbers as in the GLSL)
 };
 
 // ---- compile time ----
 struct ShadePrep {
     bool active = false;                  // the cart has a @shader function
     std::vector<std::string> names;       // its @shader functions, in order
+    std::vector<std::pair<int, int>> pix; // each one's `@shader(w, h)`, 1 x 1 when it has none
+    bool turns = false;                   // prepared a second time, with a `__turn(k)` in each loop that has an exit (plan 10.1)
+    int turn_count = 0;
 };
 // Before slots and sema: finds the shaders, gives the cart's calls of the shader names their hidden spelling (2.8: only in
 // a cart that has a shader), turns `shade(name)` into `__shade(__shade_rect(..), index)` and adds the CPU drivers.
+// A shader that is over the work limit but has loops with a way out is prepared a second time with the turn counter (plan 10.1):
+// shader_build asks for it (shader_take_retry), the caller starts again from the source after shader_force_turns(true).
+void shader_force_turns(bool on);
+bool shader_take_retry();
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src);
+// The language's own message for a mistake in a cart with a shader, in the words an author needs (J10): the same text, or the text with what to write.
+// Only the common ones: a number of one kind where another is wanted, a cell of an array used as a whole number, a word the shader system does not have.
+std::string shader_plain_message(const std::string& msg);
 // The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);
 // Before sema, for the functions a shader reaches: whole numbers wrap to 32 bits as on a graphics chip (see shader_prep.cpp).
@@ -56,6 +68,8 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
 using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value);
 // A module with shaders was installed (or none: set == nullptr). Clears the frame list. `globals` is its globals block.
 void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner);
+// The runner says why a pixel stopped (the trap's reason and the cart's line, 0 when unknown); the screen and the log then say the real reason.
+void shade_note_stop(const std::string& reason, int line);
 // A cold start or reset emptied the framebuffer.
 void shade_clear();
 // After a tick: drops the calls no pixel shows any more and renumbers the rest.

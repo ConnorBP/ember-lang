@@ -7,6 +7,7 @@
 // Prints "shader_core_test: PASS" on success.
 #include <cstdint>
 #include <cstdio>
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -16,9 +17,12 @@
 #include <set>
 #include "ember_console.hpp"
 #include "console_shader_scan.hpp"
+#include "console_noise.hpp"
 
 namespace {
 
+const char* kRepo = ".";
+const char* kNoisePin = "16165a11678f5d8d";   // FNV-1a of 4,096 samples of the twin (console_noise.hpp); a change of any formula or constant must be on purpose
 int g_checks = 0, g_fails = 0;
 void ok(bool c, const std::string& what) {
   ++g_checks;
@@ -62,6 +66,13 @@ struct Bad { const char* name; const char* src; int line; const char* msg; };
 
 // Line numbers count from 1; every source starts with the cart's own text.
 const Bad kBad[] = {
+    {"the game's dice",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    return rnd(10);\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`rnd` is the game's dice: a shader must give the same picture whenever it is drawn. Use `hash(x as i64, y as i64) % 10`"},
     {"changing a global",
      "global score: i64 = 0;\n"
      "@shader\n"
@@ -105,6 +116,77 @@ const Bad kBad[] = {
      "fn s(x: f32, y: f32) -> i64 { return a(1); }\n"
      "@on_tick fn tick() { shade(s); }\n",
      1, "`a` ends up calling itself (`a`, `b`, `a`), which a graphics chip cannot do"},
+    {"writing to a grid names the author's line",
+     "@grid(8, 8) global m: u8[64];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    m[1, 1] = 3;\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "a shader cannot write to an array or grid; it only reads them"},
+    {"a fifth grid names the author's line",
+     "@grid(4, 4) global a: u8[16];\n@grid(4, 4) global b: u8[16];\n@grid(4, 4) global c: u8[16];\n@grid(4, 4) global d: u8[16];\n@grid(4, 4) global e: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let n: u8 = a[0, 0] + b[0, 0] + c[0, 0] + d[0, 0];\n"
+     "    return (n + e[0, 0]) as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     9, "a shader can read 4 arrays; `e` is one more"},
+    {"shade in a cart without a shader",
+     "fn s(x: f32, y: f32) -> i64 { return 1; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "`shade` needs the name of a function marked `@shader`, and this cart has none: write `@shader` in the line above `fn s`"},
+    {"a cell used as a whole number",
+     "global cells: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let t: i64 = cells[3];\n"
+     "    return t;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "write `cells[...] as i64` to convert"},
+    {"two kinds of number in one sum",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let k: i64 = 3;\n"
+     "    let z: f32 = x * k;\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "write `k as f32` to convert"},
+    {"a number of the wrong kind returned",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    return x * 2.0;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "write `(the value) as i64` to convert"},
+    {"a whole array as a value",
+     "global cells: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let t: i64 = cells;\n"
+     "    return t;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "A shader reads one cell at a time"},
+    {"sget in a shader",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    return sget(0, 1, 1);\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "a shader cannot read sprites yet"},
+    {"walk with five things",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0, 3.0);\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`walk` takes four things"},
     {"too much work",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
@@ -258,7 +340,8 @@ uint32_t run_ticks(const std::string& src, int ticks, int backend, int* max_unit
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") kRepo = argv[i + 1];
   // ---- the rules, each broken once ----
   for (const Bad& b : kBad) {
     const int rc = load(b.src);
@@ -429,6 +512,23 @@ int main() {
     ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "returning -1: the pixel under shows where the shader leaves it, the new colour elsewhere");
   }
 
+  // ---- `frame()` in the game's own code of a cart with a shader is the device's count (it was 0 there: the name is the shader's in the whole cart, and the
+  //      shader's count was only set while a pixel was worked out; wyrm_grid and kiln_stack blink and decay by it) ----
+  {
+    const std::string fr =
+        "@shader fn bars(x: f32, y: f32) -> i64 { return 1 + frame() % 8; }\n"
+        "@on_tick fn tick() { cls(0); color(7); rect(frame() * 2, 2, 2, 2); shade(0, 8, 160, 136, bars); }\n";
+    for (int host = 0; host < 2; ++host) {
+      ok(load(fr) >= 0, "frame() in a cart with a shader loads (got: " + diag().substr(0, 120) + ")");
+      ec_shade_host(host);
+      for (int i = 0; i < 5; ++i) ec_tick(0);
+      const uint8_t* fb = ec_framebuffer();
+      ok(fb[2 * 160 + 10] == 7 && fb[2 * 160 + 0] == 0, std::string("frame() in the game of a shader cart counts the ticks") + (host ? " (a host draws the shaders)" : ""));
+      if (!host) ok(fb[100 * 160 + 50] == 1 + 5 % 8, "frame() in a shader is the tick of its shade call");
+      ec_shade_host(0);
+    }
+  }
+
   // ---- names ----
   const std::string own_names =
       "global lit: i64 = 5;\n"
@@ -472,6 +572,374 @@ int main() {
       if (q != px) same = false;
     }
     ok(same, "shade_compact's word scans mark and renumber exactly like the plain loops");
+  }
+
+  // ---- the size of the program written out in full (plan 10.1): helpers that call each other from both sides of a `?:` double it ----
+  {
+    auto chain = [](int levels) {
+      std::string src = "fn h0(v: f32) -> f32 { return v * 2.0 + 1.0; }\n";
+      for (int i = 1; i < levels; ++i)
+        src += "fn h" + std::to_string(i) + "(v: f32) -> f32 { return v > 0.0 ? h" + std::to_string(i - 1) + "(v) : h" + std::to_string(i - 1) + "(v + 1.0); }\n";
+      src += "@shader\nfn s(x: f32, y: f32) -> i64 { return (h" + std::to_string(levels - 1) + "(x) as i64) & 15; }\n@on_tick fn tick() { shade(s); }\n";
+      return src;
+    };
+    ok(load(chain(4)) >= 0, "size count: 4 levels of helpers (16 copies) load (got: " + diag().substr(0, 160) + ")");
+    const auto t0 = std::chrono::steady_clock::now();
+    const int rc = load(chain(16));
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    ok(rc < 0, "size count: 16 levels of helpers (65,536 copies, 96 ns counted) are refused");
+    const std::string d = diag();
+    ok(d.find("written out in full this shader has more than 20,000 steps") != std::string::npos, "size count: the message names the limit (got: " + d.substr(0, 200) + ")");
+    ok(d.find("`h0` is used in") != std::string::npos && d.find("places") != std::string::npos, "size count: the message names the helper that is used most (got: " + d.substr(0, 400) + ")");
+    ok(secs < 3.0, "size count: refused quickly (" + std::to_string(secs) + " s)");
+    // the control: one more branch level at a time, the limit sits between 10 and 12 levels
+    int last_ok = 0;
+    for (int n = 8; n <= 14; ++n) if (load(chain(n)) >= 0) last_ok = n;
+    ok(last_ok >= 9 && last_ok <= 12, "size count: the limit falls between 9 and 12 levels (last that loads: " + std::to_string(last_ok) + ")");
+  }
+
+  // ---- `@shader(w, h)`: coarser pixels by the author's choice ----
+  {
+    const char* bad[] = {"@shader(0, 2)", "@shader(5, 1)", "@shader(2)", "@shader(1, 2, 3)"};
+    for (const char* b : bad) {
+      const std::string src = std::string("\n") + b + "\nfn s(x: f32, y: f32) -> i64 { return 3; }\n@on_tick fn tick() { shade(s); }\n";
+      ok(load(src) < 0, std::string(b) + " is refused");
+      std::string got;
+      const bool right = diag_is(2, "`@shader(w, h)` takes the width and the height of one drawn pixel, each from 1 to 4 screen pixels: `@shader(2, 2)`", &got);
+      ok(right || diag_is(3, "`@shader(w, h)` takes the width", &got), std::string(b) + " says what it takes (got: " + got + ")");
+    }
+    ok(load("\n@shader(a, b)\nfn s(x: f32, y: f32) -> i64 { return 3; }\n@on_tick fn tick() { shade(s); }\n") < 0, "@shader(a, b) is refused (the parser: " + diag().substr(0, 100) + ")");
+    const std::string base = "@shader%s\nfn s(x: f32, y: f32) -> i64 { return 1 + ((x as i64 / 3 + y as i64 / 2) & 7); }\n@on_tick fn tick() { shade(s); }\n";
+    auto cart = [&](const char* attr) { char b[512]; std::snprintf(b, sizeof b, base.c_str(), attr); return std::string(b); };
+    ok(load(cart("(1, 1)")) >= 0, "@shader(1, 1) loads");
+    ec_tick(0);
+    std::vector<uint8_t> fine(ec_framebuffer(), ec_framebuffer() + 23040);
+    ok(load(cart("(2, 3)")) >= 0, "@shader(2, 3) loads");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    bool blocks = true, differs = false;
+    for (int y = 0; y < 144; ++y)
+      for (int x = 0; x < 160; ++x) {
+        if (fb[y * 160 + x] != fb[(y - y % 3) * 160 + (x - x % 2)]) blocks = false;   // every 2 x 3 block holds the colour of its corner
+        if (fb[y * 160 + x] != fine[size_t(y * 160 + x)]) differs = true;
+      }
+    ok(blocks, "@shader(2, 3): every block of 2 x 3 pixels has one colour, the corner's");
+    ok(differs, "@shader(2, 3): the picture is not the fine one (control)");
+    ok(ec_shader_info(0, 6) == 2 && ec_shader_info(0, 7) == 3, "@shader(2, 3): ec_shader_info tells the pixel size");
+    ok(std::strstr(ec_shader_glsl(0), "int(gl_FragCoord.x) / 2 * 2") != nullptr, "@shader(2, 3): the GLSL works the corner out");
+  }
+
+  // ---- loops with a way out are counted while they run (plan 10.1): over the 8,000 steps of a plain loop, they take their turns off a budget of 32,000 ----
+  {
+    std::string src;
+    {
+      FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/turns.ember").c_str(), "rb");
+      ok(f != nullptr, "turns.ember is readable");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    }
+    ok(load(src) >= 0, "turn counter: a 120-turn walk of 36,000 steps loads (got: " + diag().substr(0, 200) + ")");
+    const std::string glsl = ec_shader_count() > 0 ? ec_shader_glsl(0) : "";
+    const size_t at = glsl.find("e_left -= ");
+    ok(at != std::string::npos, "turn counter: the GLSL takes each turn off e_left");
+    ok(ec_shader_info(0, 8) == 1, "turn counter: ec_shader_info says the loops are counted");
+    const int per_turn = at == std::string::npos ? 1 : std::atoi(glsl.c_str() + at + 10);
+    ok(per_turn > 270 && per_turn < 400, "turn counter: a turn costs about 300 steps (" + std::to_string(per_turn) + ")");
+    ok(ec_shader_info(0, 4) >= 32000 && ec_shader_info(0, 4) < 32200, "turn counter: the cost is the work outside the loops plus the budget the loops may take, not less (" + std::to_string(ec_shader_info(0, 4)) + ")");
+    const uint32_t jit = run_ticks(src, 1, 1), interp = run_ticks(src, 1, 0);
+    ok(jit == interp && jit != 0, "turn counter: the same picture on the JIT and on the interpreter");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    // x >= 80 never finds its end: it stops when the budget does, at turn floor(32000 / cost); the colour says how many turns it took
+    const int turns_taken = 32000 / per_turn;
+    const int want_far = 1 + (turns_taken & 14) / 2 + (turns_taken > 90 ? 7 : 0);
+    ok(fb[70 * 160 + 150] == want_far, "turn counter: a pixel that never ends took " + std::to_string(turns_taken) + " turns, colour " + std::to_string(want_far) + " (got " + std::to_string(fb[70 * 160 + 150]) + ")");
+    const int near_turns = 6 + 70 / 24;   // x < 80: breaks at turn i = 5 + y/24 (0-based): that many + 1 turns
+    const int want_near = 1 + (near_turns & 14) / 2 + (near_turns > 90 ? 7 : 0);
+    ok(fb[70 * 160 + 10] == want_near, "turn counter: a pixel that finds its end took " + std::to_string(near_turns) + " turns (colour " + std::to_string(want_near) + ", got " + std::to_string(fb[70 * 160 + 10]) + ")");
+    // control: a cart whose loops cost the same but stand outside the limit and have no way out is refused as before
+    std::string noexit = src;
+    {
+      const size_t i0 = noexit.find("        if (x < 80.0"), i1 = noexit.find('\n', i0);
+      noexit.replace(i0, i1 - i0, "        n += 0;");
+    }
+    ok(load(noexit) < 0 && diag().find("steps for one pixel; the limit is 8,000") != std::string::npos, "turn counter: the same loop without a way out is refused (got: " + diag().substr(0, 160) + ")");
+  }
+
+  // ---- a function a shader reaches also runs in the game: its counted loops are counted only while a pixel is worked out ----
+  {
+    std::string src =
+        "fn spin(w: f32) -> i64 {\n"
+        "    let mut n: i64 = 0;\n"
+        "    let mut a: f32 = 0.0;\n"
+        "    for (let mut i: i64 = 0; i < 90; i += 1) {\n";
+    for (int k = 0; k < 40; ++k) src += "        a += w * 0.00" + std::to_string(10 + k) + "; a += w * 0.0001;\n";
+    src +=  "        n += 1;\n"
+            "        if (w < 0.0) { break; }\n"
+            "    }\n"
+            "    return n;\n"
+            "}\n"
+            "@shader\n"
+            "fn s(x: f32, y: f32) -> i64 { return 1 + spin(x) % 7; }\n"
+            "@on_tick fn tick() { shade(s); pset(0, 0, 1 + spin(1.0) % 14); }\n";
+    int pix[2] = {0, 0};
+    for (int host = 0; host < 2; ++host) {
+      ok(load(src) >= 0, "turn counter in the game: the cart loads (got: " + diag().substr(0, 200) + ")");
+      ec_shade_host(host);
+      for (int t = 0; t < 3; ++t) ec_tick(0);
+      pix[host] = ec_framebuffer()[0];
+    }
+    ec_shade_host(0);
+    ok(pix[0] == 1 + 90 % 14 && pix[1] == pix[0], "turn counter in the game: spin(1.0) takes all 90 turns in the game, whatever draws the shader (" + std::to_string(pix[0]) + ", " + std::to_string(pix[1]) + ", want " + std::to_string(1 + 90 % 14) + ")");
+  }
+
+  // ---- the work of one picture counts the calls that still show, not the ones of the tick before ----
+  {
+    // about 7,900 steps a pixel; calls shifted by a row each, so every call keeps one row showing and all of them count
+    const std::string heavy =
+        "@shader\nfn s(x: f32, y: f32) -> i64 {\n"
+        "    let mut n: f32 = 0.0;\n"
+        "    for (let mut i: i64 = 0; i < 540; i += 1) { n += sin(x * 0.01 * (i as f32)) * cos(y * 0.01 + (i as f32)); }\n"
+        "    return 2 + (n as i64 & 7);\n}\n"
+        "@on_tick fn tick() { for (let mut i: i64 = 0; i < CALLS; i += 1) { shade(0, i, 160, 144 - i, s); } }\n";
+    auto with_calls = [&](int n) { std::string t = heavy; t.replace(t.find("CALLS"), 5, std::to_string(n)); return t; };
+    ok(load(with_calls(4)) >= 0, "picture sum: 4 shifted calls load (got: " + diag().substr(0, 160) + ")");
+    const int64_t cost = ec_shader_info(0, 4);
+    ok(cost > 7000 && cost < 8100, "picture sum: a pixel costs about 7,900 steps by count (" + std::to_string(cost) + ")");
+    ec_shade_limits();
+    for (int t = 0; t < 3; ++t) { ec_tick(0); ok(ec_shade_limits() == 0, "picture sum: 4 shifted calls (about 690 ms) all fit, tick " + std::to_string(t + 1)); }
+    ok(ec_shade_count() == 4, "picture sum: all 4 calls still show (" + std::to_string(ec_shade_count()) + ")");
+    ok(load(with_calls(6)) >= 0, "picture sum: 6 shifted calls load");
+    ec_shade_limits();
+    ec_tick(0);
+    ok((ec_shade_limits() & 1) == 1, "picture sum: 6 shifted calls (over 800 ms): a later one is drawn in 2 x 2");
+    ec_shade_limits();
+    ec_tick(0);
+    ok((ec_shade_limits() & 1) == 1, "picture sum: ... also in the second tick (the calls of the tick before do not count twice)");
+  }
+
+  // ---- the examples of the new words ----
+  {
+    auto slurp = [&](const char* rel, std::string& out) {
+      FILE* f = std::fopen((std::string(kRepo) + "/" + rel).c_str(), "rb");
+      if (!f) return false;
+      char b[4096]; size_t n;
+      while ((n = std::fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
+      std::fclose(f);
+      return true;
+    };
+    std::string m, mi;
+    ok(slurp("console/examples/shaders/mandel.ember", m) && load(m) >= 0, "example mandel.ember loads (got: " + diag().substr(0, 160) + ")");
+    ok(ec_shader_info(0, 8) == 1, "example mandel.ember: its 600-turn loop is counted while it runs");
+    const uint32_t h1 = run_ticks(m, 2, 1), h2 = run_ticks(m, 2, 0);
+    ok(h1 == h2 && h1 != 0, "example mandel.ember: the same picture on the JIT and on the interpreter");
+    int colours = 0;
+    { std::set<int> seen(ec_framebuffer(), ec_framebuffer() + 23040); colours = int(seen.size()); }
+    ok(colours >= 8, "example mandel.ember: the picture has many colours (" + std::to_string(colours) + ")");
+    ok(slurp("console/examples/shaders/mist.ember", mi) && load(mi) >= 0, "example mist.ember loads (got: " + diag().substr(0, 160) + ")");
+    ok(ec_shader_info(0, 6) == 2 && ec_shader_info(0, 7) == 2, "example mist.ember: pixels of 2 x 2");
+  }
+
+  // ---- noise and hashes made of whole numbers (plan 10.4): the processor's picture is the C++ twin's, and 4,096 values are pinned ----
+  {
+    namespace nz = ember::console::nz;
+    uint64_t pin = 1469598103934665603ull;   // FNV-1a over 4,096 samples of every function
+    auto eat = [&](uint32_t v) { for (int i = 0; i < 4; ++i) { pin ^= (v >> (8 * i)) & 255u; pin *= 1099511628211ull; } };
+    auto bits = [](float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; };
+    for (int i = 0; i < 4096; ++i) {
+      const int a = (i * 37) % 211 - 100, b = (i * 91) % 199 - 99, c = (i * 53) % 61 - 30;
+      const float x = float(a) * 0.173f, y = float(b) * 0.211f, z = float(c) * 0.19f;
+      eat(bits(nz::noise2(x, y))); eat(bits(nz::noise3(x, y, z))); eat(bits(nz::perlin2(x, y))); eat(bits(nz::perlin3(x, y, z)));
+      eat(bits(nz::layers(4, 0, x, y, z))); eat(nz::hh(a, b) >> 16); eat(nz::hh3(a, b, c) >> 16);
+      eat(uint32_t(nz::hills(uint32_t(i), i % 9, a * 977, b * 1013))); eat(uint32_t(nz::hills3(uint32_t(i), i % 9, a * 977, c * 31, b * 1013)));
+    }
+    char want[40];
+    std::snprintf(want, sizeof want, "%016llx", (unsigned long long)pin);
+    ok(std::string(want) == kNoisePin, std::string("noise: 4,096 values equal the pinned ones (now ") + want + ")");
+    // control: the same samples with one constant of the hash changed must not give the pinned number
+    uint64_t other = 1469598103934665603ull;
+    for (int i = 0; i < 4096; ++i) {
+      const int a = (i * 37) % 211 - 100, b = (i * 91) % 199 - 99;
+      uint32_t h = uint32_t(a) * 0x9E3779B3u ^ uint32_t(b) * 0x85EBCA77u;   // 0x...B3, not 0x...B1
+      h = (h ^ (h >> 15)) * 0x2C1B3C6Du; h ^= h >> 13;
+      for (int k = 0; k < 4; ++k) { other ^= ((h >> 16) >> (8 * k)) & 255u; other *= 1099511628211ull; }
+    }
+    uint64_t same = 1469598103934665603ull;
+    for (int i = 0; i < 4096; ++i) {
+      const int a = (i * 37) % 211 - 100, b = (i * 91) % 199 - 99;
+      const uint32_t h = nz::hh(a, b) >> 16;
+      for (int k = 0; k < 4; ++k) { same ^= (h >> (8 * k)) & 255u; same *= 1099511628211ull; }
+    }
+    ok(other != same, "noise: control: another constant gives other hashes");
+    // the range
+    float lo = 9, hi = -9, plo = 9, phi = -9;
+    for (int i = 0; i < 4096; ++i) {
+      const float x = float(i % 64) * 0.37f - 11.0f, y = float(i / 64) * 0.41f - 12.0f;
+      lo = std::min(lo, nz::noise2(x, y)); hi = std::max(hi, nz::noise2(x, y)); plo = std::min(plo, nz::perlin2(x, y)); phi = std::max(phi, nz::perlin2(x, y));
+    }
+    ok(lo >= 0.0f && hi < 1.0f && hi - lo > 0.8f, "noise: value noise stays in 0 to 1 and uses the range (" + std::to_string(lo) + " to " + std::to_string(hi) + ")");
+    ok(plo >= 0.0f && phi <= 1.0f && phi - plo > 0.5f, "noise: gradient noise stays in 0 to 1 (" + std::to_string(plo) + " to " + std::to_string(phi) + ")");
+    // the cart: the CPU version through the natives equals the twin's direct values, pixel for pixel
+    std::string src;
+    {
+      FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/noise.ember").c_str(), "rb");
+      ok(f != nullptr, "noise.ember is readable");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    }
+    ok(load(src) >= 0, "noise: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int diff = 0;
+    const float t = 0.37f;
+    for (int py = 0; py < 143; ++py)
+      for (int px = 0; px < 160; ++px) {
+        const float x = float(px), y = float(py);
+        const float a = nz::noise2(x * 0.07f + t, y * 0.05f), b = nz::perlin3(x * 0.06f, y * 0.08f - t, t * 0.3f), c = nz::layers(4, 1, x * 0.03f, y * 0.03f, t), d = nz::layers(3, 2, x * 0.045f, y * 0.045f, 0.0f);
+        const int64_t h = int64_t(nz::hh3(px, py, 0) >> 16) % 97;
+        int want_idx;
+        if (h == 0) want_idx = 15;
+        else {
+          const float e = nz::noise3(x * 0.5f, y * 0.5f, t);
+          const int64_t v = int64_t(a * 3.0f + b * 3.0f + c * 3.0f + d * 3.0f + e * 2.0f) % 14;
+          want_idx = int(1 + v);
+        }
+        if (fb[py * 160 + px] != want_idx) { ++diff; if (diff < 6) std::fprintf(stderr, "note: pixel %d,%d got %d want %d (a %f b %f c %f d %f)\n", px, py, fb[py * 160 + px], want_idx, a, b, c, d); }
+      }
+    ok(diff == 0, "noise: the cart's CPU picture is the twin's in every pixel (" + std::to_string(diff) + " of 22880 differ)");
+    // the same words in the game (tick): the bottom row
+    ok(fb[143 * 160 + 0] == 1 + int(nz::hh(3, 5) >> 16) % 14, "noise: hash in the game equals the twin");
+    ok(fb[143 * 160 + 1] == 1 + int(nz::noise2(1.5f, 2.25f) * 14.0f), "noise: noise in the game equals the twin");
+    ok(fb[143 * 160 + 2] == 1 + int(nz::perlin3(0.3f, 1.7f, 2.9f) * 14.0f), "noise: perlin in the game equals the twin");
+    ok(fb[143 * 160 + 3] == 1 + int(nz::layers(4, 1, 0.7f, 1.3f, 2.1f) * 14.0f), "noise: layers in the game equals the twin");
+    ok(fb[143 * 160 + 4] == 1 + nz::hills(7, 4, 1234, 5678) / 4682, "noise: hills in the game equals the twin");
+    ok(fb[143 * 160 + 5] == 1 + nz::hills3(3, 3, 100, 20, 300) / 4682, "noise: hills3 in the game equals the twin (seed * 32 + size inside)");
+    // the messages
+    const char* bads[][2] = {{"let a: f32 = noise(x);", "`noise` takes a place: `noise(x, y)` or `noise(x, y, z)`"},
+                             {"let a: f32 = perlin(x, y, 1.0, 2.0);", "`perlin` takes a place: `perlin(x, y)` or `perlin(x, y, z)`"},
+                             {"let a: i64 = hash(x as i64);", "`hash` takes two or three whole numbers"},
+                             {"let a: f32 = layers(9, noise(x, y));", "`layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)`"},
+                             {"let a: f32 = layers(2, x);", "`layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)`"}};
+    for (const auto& b : bads) {
+      const std::string cart = std::string("@shader\nfn s(x: f32, y: f32) -> i64 {\n    ") + b[0] + "\n    return 3;\n}\n@on_tick fn tick() { shade(s); }\n";
+      ok(load(cart) < 0 && diag_is(3, b[1]), std::string("noise: `") + b[0] + "` says '" + b[1] + "' on line 3 (got: " + diag().substr(0, 140) + ")");
+    }
+    // the cart's own function of the same name wins
+    ok(load("fn hash(a: i64, b: i64) -> i64 { return 3; }\n@shader\nfn s(x: f32, y: f32) -> i64 { return hash(1, 2); }\n@on_tick fn tick() { shade(s); }\n") >= 0, "noise: a cart's own `hash` keeps its meaning");
+    ec_tick(0);
+    ok(ec_framebuffer()[0] == 3, "noise: ... and the picture shows it");
+  }
+
+  // ---- bits and low_bit (plan 10.6) ----
+  {
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/bits.ember").c_str(), "rb");
+    ok(f != nullptr, "bits.ember is readable");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "bits: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int diff = 0;
+    auto w32 = [](int64_t v) { return int64_t(int32_t(uint32_t(uint64_t(v)))); };
+    for (int py = 0; py < 144; ++py)
+      for (int px = 0; px < 160; ++px) {
+        const int64_t h = int64_t(ember::console::nz::hh(px, py) >> 16);
+        const int64_t m = w32(w32(h * 65537) + w32(int64_t(px & 1) << 31));
+        const int64_t a = __builtin_popcount(uint32_t(m)) % 8;
+        const int64_t base = py % 5 == 0 ? 0 : 1;
+        const int64_t v = w32(w32(m * base) << (px % 7));
+        const int64_t b = (v == 0 ? -1 : __builtin_ctz(uint32_t(v))) + 1;
+        if (fb[py * 160 + px] != 1 + (a * 2 + b) % 14) ++diff;
+      }
+    ok(diff == 0, "bits: the CPU picture equals the count made by the compiler's own popcount and ctz (" + std::to_string(diff) + " of 23040 differ)");
+    ok(load("@shader\nfn s(x: f32, y: f32) -> i64 { return 1 + bits(0) + low_bit(0) + 1; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "bits: bits(0) and low_bit(0) load");
+    ec_tick(0);
+    ok(ec_framebuffer()[0] == 1 + 0 + (-1) + 1, "bits: bits(0) is 0 and low_bit(0) is -1");
+  }
+
+  // ---- vox_top (plan 10.3) ----
+  {
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/vox_top.ember").c_str(), "rb");
+    ok(f != nullptr, "vox_top.ember is readable");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "vox_top: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    // the floor's top is y 3, the tower in columns 14 to 16 reaches y 9 (the colour is 1 + (top + 1) % 14); the world is 32 wide: 4 pixels a column
+    ok(fb[8 * 160 + 8] == 1 + (3 + 1) % 14, "vox_top: a floor column is 3 (colour " + std::to_string(fb[8 * 160 + 8]) + ")");
+    ok(fb[(14 * 4 + 1) * 160 + 14 * 4 + 1] == 1 + (9 + 1) % 14, "vox_top: the tower's column is 9 (colour " + std::to_string(fb[(14 * 4 + 1) * 160 + 14 * 4 + 1]) + ")");
+    ok(fb[(14 * 4 + 1) * 160 + 17 * 4 + 1] == 1 + (3 + 1) % 14, "vox_top: the column beside the tower is 3");
+    ok(fb[50 * 160 + 150] == 1, "vox_top: a column outside the world (x 37) is -1 in the shader (colour " + std::to_string(fb[50 * 160 + 150]) + ")");
+    ok(fb[0] == 1 + (9 + 1) % 14 && fb[1] == 1 + (3 + 1) % 14 && fb[2] == 1 && fb[3] == 1, "vox_top: the game asks the same (tower 9, floor 3, outside -1, negative -1)");
+  }
+
+  // ---- a shader that reads the picture in a cart that never clears it (J5): a warning that says what happens and what to write ----
+  {
+    auto warn_of = [&](const std::string& src) { const int rc = load(src); (void)rc; const std::string d = diag(); return d.find("warn\t") != std::string::npos && d.find("stands still") != std::string::npos; };
+    const std::string base =
+        "@shader\n"
+        "fn glow(x: f32, y: f32) -> i64 {\n"
+        "    let old: i64 = pget(x as i64, y as i64);\n"
+        "    return old > 0 ? old - 1 : 8;\n"
+        "}\n";
+    ok(warn_of(base + "@on_tick fn tick() { shade(glow); }\n"), "lingering glow: a shader that reads the picture, in a cart without cls, is warned about");
+    ok(!warn_of(base + "@on_tick fn tick() { cls(0); shade(glow); }\n"), "lingering glow control: with a cls there is no warning");
+  }
+
+  // ---- a pixel that stops on the processor says why (J6): an index outside an array is the cart's line, not a lack of a graphics chip ----
+  {
+    const std::string src =
+        "global cells: u8[16];\n"
+        "@shader\n"
+        "fn s(x: f32, y: f32) -> i64 {\n"
+        "    let i: i64 = x as i64;\n"
+        "    return cells[i] as i64 + 1;\n"
+        "}\n"
+        "@on_tick fn tick() { shade(s); }\n";
+    char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
+    const int fd = mkstemp(tmpl);
+    ok(fd >= 0, "stopped pixel: a file for stderr");
+    std::string said;
+    if (fd >= 0) {
+      std::fflush(stderr);
+      const int keep = dup(2);
+      dup2(fd, 2);
+      ok(load(src) >= 0, "stopped pixel: the cart loads");
+      ec_tick(0);
+      (void)ec_framebuffer();   // (the processor's picture is made when it is asked for)
+      std::fflush(stderr);
+      dup2(keep, 2);
+      close(keep);
+      char b[2048]; ssize_t n;
+      lseek(fd, 0, SEEK_SET);
+      while ((n = read(fd, b, sizeof b)) > 0) said.append(b, size_t(n));
+      close(fd);
+      unlink(tmpl);
+    }
+    ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("index out of range") != std::string::npos,
+       "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
+  }
+
+  {   // a shader that asks the block world draws nothing in an endless one (its walk does not wrap yet); control: the same cart in a bounded world draws
+    auto drawn = [&](const char* make) {
+      const std::string src = std::string(
+          "@shader\n"
+          "fn s(x: f32, y: f32) -> i64 {\n"
+          "    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 8.0);\n"
+          "    return h.id > 0 ? 9 : 9;\n"
+          "}\n"
+          "@entry fn boot() -> i64 { ") + make + "; return 1; }\n"
+          "@land fn land(x0: i64, z0: i64) { }\n"
+          "@on_tick fn tick() { cls(5); vox_cam(2048, 2048, 2048); vox_look(0, 0, 28, 0); vox_view(); shade(s); }\n";
+      if (load(src) < 0) return -1;
+      ec_tick(0);
+      const uint8_t* fb = reinterpret_cast<const uint8_t*>(ec_framebuffer());
+      int n = 0;
+      for (int i = 0; i < 160 * 144; ++i) n += fb[i] == 9;
+      return n;
+    };
+    const int endless = drawn("vox_endless(3)"), bounded = drawn("vox_new(64, 32, 64)");
+    ok(endless == 0, "endless world: a shader that asks vox draws nothing (pixels: " + std::to_string(endless) + ")");
+    ok(bounded == 160 * 144, "endless world, control: in a bounded world it draws every pixel (pixels: " + std::to_string(bounded) + ")");
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

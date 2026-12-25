@@ -1,0 +1,8 @@
+	<game>
+		<path>./Ember Pocket.sh</path>
+		<name>Ember Pocket</name>
+		<desc>Ember Pocket, the fantasy console of the Ember language: its own games in one launcher. Romi's Castle, Cairnlight, Last Ember, Cinder Run, Ridge Run, Ember Pinball and more.</desc>
+		<image>./images/ember_pocket.png</image>
+		<developer>Ember</developer>
+		<genre>Fantasy console</genre>
+	</game>

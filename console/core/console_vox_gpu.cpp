@@ -296,7 +296,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
 }
 
 // the ray's first block, for a start inside the column area and finite numbers below 1e6 (the callers test that)
-void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, VH& h) {
+void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, VH& h) {
     h = VH();
     h.t = reach;
     const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
@@ -308,11 +308,12 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     const bool up = dy >= 0.0f;
     const float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
     const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
-    int gx = cx0 >> 2, gz = cz0 >> 2;
+    int gx = ifl(fx + dx * t0) >> 2, gz = ifl(fz + dz * t0) >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
+    if (gx < 0 || gz < 0 || gx >= gnx || gz >= gnz) return;
     float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
     const float dgx = 4.0f * std::fabs(ix), dgz = 4.0f * std::fabs(iz);
-    float t = 0.0f;
+    float t = t0;
     int side = -1;   // -1: still in the cell the ray starts in, which is never a hit
     for (int i = 0; i < 48; i++) {   // group by group, then column by column, then cell by cell
         ++g_turns;
@@ -348,7 +349,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                     int y = std::min(yi, int(hc) - 1), s = side;
                     float tt = tc;
                     if (!up && th >= tc && cy0 >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
-                    if (s < 0) y = cy0;
+                    if (s < 0 && t0 == 0.0f) y = cy0;
                     const int base = (px * C.vdz + pz) * C.vdy;
                     for (int k = 0; k < 64; k++) {   // cell by cell up or down the column
                         ++g_turns;
@@ -454,11 +455,48 @@ inline bool numbers_ok(float fx, float fy, float fz, float dx, float dy, float d
 }
 }  // namespace
 
+void aim(const float* cam, float* out) {
+    for (int i = 0; i < kAimW * kAimH; ++i) out[i] = 0.0f;
+    const State& S = state(); WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (!walk_ctx(C, S)) return;
+    uint8_t m16[16][16][3];   // the map of heights once more, groups of 16 x 16 columns
+    for (int a = 0; a < 16; ++a) for (int b = 0; b < 16; ++b) { uint8_t* q = m16[a][b]; q[0] = q[1] = 0; q[2] = 255; for (int x = a * 4; x < a * 4 + 4; ++x) for (int z = b * 4; z < b * 4 + 4; ++z) { const uint8_t* m = C.texh(256 + x, z); q[0] = std::max(q[0], m[0]); q[1] = std::max(q[1], m[1]); q[2] = std::min(q[2], m[2]); } }
+    const float ex = cam[0], ey = cam[1], ez = cam[2], z = 2.0f / cam[12], half = 3.55f * z;
+    if (!(std::fabs(ex) + std::fabs(ey) + std::fabs(ez) < 1.0e6f)) return;
+    const float wx = (std::fabs(cam[6]) + std::fabs(cam[9])) * half + 1.0e-6f, wy = (std::fabs(cam[7]) + std::fabs(cam[10])) * half + 1.0e-6f, wz = (std::fabs(cam[8]) + std::fabs(cam[11])) * half + 1.0e-6f;
+    for (int n = 0; n < kAimW * kAimH; ++n) {
+        const float a = (float((n % kAimW) * 8) + 4.0f - 80.0f) * z, b = (68.0f - float((n / kAimW) * 8)) * z;   // the middle of the square's pixel centres
+        const float x = cam[3] + cam[6] * a + cam[9] * b, y = cam[4] + cam[7] * a + cam[10] * b, w = cam[5] + cam[8] * a + cam[11] * b;
+        const float x0 = x - wx, x1 = x + wx, y0 = y - wy, y1 = y + wy, z0 = w - wz, z1 = w + wz, most = std::max(std::max(std::fabs(x0), std::fabs(x1)), std::max(std::fabs(z0), std::fabs(z1)));
+        float s = 0.0f; int lv = 2; bool sky = false;
+        for (int it = 0; it < 200; ++it) {
+            if (s > kAimFar || (y0 > 0.0f && ey + s * y0 >= float(C.vdt))) { sky = true; break; }
+            const int sh = lv * 2; const float e = s + float(1 << sh) / most;
+            const int gx0 = std::max(ifl(ex + std::min(s * x0, e * x0) - 0.001f), 0) >> sh, gx1 = std::min(ifl(ex + std::max(s * x1, e * x1) + 0.001f), C.vdx - 1) >> sh;
+            const int gz0 = std::max(ifl(ez + std::min(s * z0, e * z0) - 0.001f), 0) >> sh, gz1 = std::min(ifl(ez + std::max(s * z1, e * z1) + 0.001f), C.vdz - 1) >> sh;
+            const float lo = ey + std::min(s * y0, e * y0) - 0.001f, hi = ey + std::max(s * y1, e * y1) + 0.001f;
+            bool free = true;
+            for (int gx = gx0; free && gx <= gx1; ++gx) for (int gz = gz0; gz <= gz1; ++gz) {
+                const uint8_t* m = lv == 2 ? m16[gx & 15][gz & 15] : C.texh(lv == 1 ? 256 + gx : gx, gz);
+                if (lo < float(m[0]) && !(lo >= float(m[1]) && hi <= float(m[2]))) { free = false; break; }
+            }
+            if (free) { s = e; if (lv < 2 && it % 3 == 2) ++lv; } else if (lv > 0) --lv; else break;
+        }
+        out[n] = sky ? -1.0f : s;
+    }
+}
+float aim_start(const float* cam, const float* table, float x, float y) {
+    const int i = ifl(x) >> 3, j = ifl(y) >> 3;
+    if (i < 0 || j < 0 || i >= kAimW || j >= kAimH) return 0.0f;
+    const float z = 2.0f / cam[12], a = (x + 0.5f - 80.0f) * z, b = (71.5f - y) * z, s = table[j * kAimW + i];
+    return s <= 0.0f ? s : s * 0.999f * std::sqrt(1.0f + a * a + b * b);
+}
+
 int64_t walk_oob_reads() { return g_oob_reads; }
 int64_t walk_turns() { return g_turns; }
 int64_t walk_map_oob_reads() { return g_map_oob; }
 
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h) {
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start) {
     *h = WalkHit();
     h->far = reach;
     const State& S = state();
@@ -469,7 +507,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     const int cx = ifl(fx), cz = ifl(fz);
     if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
-    go(C, fx, fy, fz, dx, dy, dz, reach, v);
+    go(C, fx, fy, fz, dx, dy, dz, reach, start, v);
     if (v.id == 0) return;
     h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }

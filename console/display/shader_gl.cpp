@@ -2,10 +2,11 @@
 #include "shader_gl.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
-namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; }
+namespace { constexpr unsigned kRG32UI = 0x823C, kRGInteger = 0x8228, kUnsignedInt = 0x1405, kR32F = 0x822E, kRedFmt = 0x1903, kColorBuf = 0x1800; constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; }
 namespace ember::display {
 
 using namespace gl;
@@ -93,13 +94,58 @@ bool ShaderGl::compile(unsigned type, const std::string& src, unsigned& out, std
   return true;
 }
 
-bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err) {
+ProgramCache::Key ShaderGl::cache_key(const std::string& fs) const {
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  return ProgramCache::KeyBuilder().add(fs).add(std::string(kVS)).add(str(VERSION)).add(str(RENDERER)).add(str(VENDOR))
+      .add(str(SHADING_LANGUAGE_VERSION)).add(cache_build_).done();
+}
+
+void ShaderGl::set_program_cache(const std::string& dir, const std::string& build_id) {
+  cache_.set_dir(g_.can_save_programs() ? dir : std::string());
+  cache_build_ = build_id;
+  if (cache_.enabled()) {
+    GLint n = 0;
+    g_.GetIntegerv(NUM_PROGRAM_BINARY_FORMATS, &n);
+    if (n <= 0) cache_.set_dir(std::string());
+    g_.GetError();
+  }
+}
+
+bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool cacheable) {
+  using Clock = std::chrono::steady_clock;
+  const auto t0 = Clock::now();
+  auto ms = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  const bool save = cacheable && cache_.enabled();
+  ProgramCache::Key key;
+  if (save) {
+    key = cache_key(fs);
+    uint32_t format = 0;
+    std::vector<uint8_t> bin;
+    if (cache_.load(key, format, bin)) {
+      const unsigned p = g_.CreateProgram();
+      g_.GetError();
+      g_.ProgramBinary(p, format, bin.data(), (GLsizei)bin.size());
+      GLint ok = 0;
+      g_.GetProgramiv(p, LINK_STATUS, &ok);
+      if (ok && g_.GetError() == NO_ERROR_) {
+        id = p;
+        ++cstats_.loaded;
+        cstats_.load_ms += ms();
+        return true;
+      }
+      g_.GetError();
+      g_.DeleteProgram(p);
+      ++cstats_.refused;   // the driver would not take it (an update the key did not see): built again below
+    }
+  }
+  const auto t1 = Clock::now();
   unsigned f = 0;
   if (!compile(FRAGMENT_SHADER, fs, f, err)) return false;
   const unsigned p = g_.CreateProgram();
   g_.AttachShader(p, vs_);
   g_.AttachShader(p, f);
   g_.BindAttribLocation(p, 0, "a_pos");
+  if (save) g_.ProgramParameteri(p, PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
   g_.LinkProgram(p);
   g_.DeleteShader(f);
   GLint ok = 0;
@@ -110,6 +156,20 @@ bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err) {
     err = std::string("link: ") + log;
     g_.DeleteProgram(p);
     return false;
+  }
+  if (save) {
+    ++cstats_.built;
+    cstats_.build_ms += std::chrono::duration<double, std::milli>(Clock::now() - t1).count();
+    GLint len = 0;
+    g_.GetProgramiv(p, PROGRAM_BINARY_LENGTH, &len);
+    if (len > 0 && g_.GetError() == NO_ERROR_) {
+      std::vector<uint8_t> bin((size_t)len);
+      GLsizei got = 0;
+      GLenum format = 0;
+      g_.GetProgramBinary(p, len, &got, &format, bin.data());
+      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
+    }
+    g_.GetError();
   }
   id = p;
   return true;
@@ -203,6 +263,23 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
     free_all();
     return false;
   }
+  // vox_see's walk pass: a complete RG32UI target and glClearBufferuiv (the walk is then drawn first; else the shader walks itself)
+  see_ok_ = false;
+  if (g_.can_clear_uint()) {
+    HitT& h = hit_[0];
+    g_.GenTextures(1, &h.tex);
+    bind(5, h.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
+    g_.GenFramebuffers(1, &h.fbo);
+    g_.BindFramebuffer(FRAMEBUFFER, h.fbo);
+    g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    see_ok_ = g_.CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE && g_.GetError() == NO_ERROR_;
+    g_.BindFramebuffer(FRAMEBUFFER, 0);
+    if (!see_ok_) { g_.DeleteFramebuffers(1, &h.fbo); g_.DeleteTextures(1, &h.tex); h = HitT(); }
+    g_.GetError();
+  }
   ready_ = true;
   return true;
 }
@@ -288,6 +365,7 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
   for (int i = 0; i < f.n_ops; ++i) {
     const VoxOp& o = f.ops[i];
     if (o.copy < 0 || o.copy > 2) continue;
+    ++see_gen_;   // (any op may change what the walk pass reads)
     if (o.kind == 0) {
       if (vox_tex_[o.copy]) g_.DeleteTextures(1, &vox_tex_[o.copy]);
       vox_tex_[o.copy] = 0;
@@ -326,6 +404,7 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
       g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, 176, kRedInteger, UNSIGNED_BYTE, f.look);
     }
     look_ver_ = f.look_ver;
+    ++see_gen_;
   }
   if (!blank_tex_) {   // what a shader sees while no copy of the world is complete: no blocks
     static const uint8_t zero[2048] = {};
@@ -346,8 +425,11 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
       g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, bm.data());
     }
   }
+  const int old_display = vox_display_;
+  int old_dims[4]; std::memcpy(old_dims, vox_dims_, sizeof old_dims);
   vox_display_ = (f.display >= 0 && f.display <= 2 && vox_tex_[f.display] && map_tex_[f.display]) ? f.display : -1;
   for (int i = 0; i < 4; ++i) vox_dims_[i] = vox_display_ >= 0 ? f.dims[i] : 0;
+  if (old_display != vox_display_ || std::memcmp(old_dims, vox_dims_, sizeof old_dims) != 0) ++see_gen_;
 }
 
 bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
@@ -397,7 +479,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear();
+  by_hash_.clear(); see_prog_ = -1; see_key_valid_ = false;
 }
 
 void ShaderGl::free_all() {
@@ -410,10 +492,14 @@ void ShaderGl::free_all() {
   for (auto& kv : arrays_) for (unsigned& t : kv.second.tex) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   arrays_.clear();
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  for (HitT& h : hit_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
+  for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  aim_have_ = false;
+  see_ok_ = false;
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned* t : {&look_tex_, &blank_tex_, &blank_map_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
   for (int& r : vox_rows_) r = 0;
-  look_ver_ = -1; vox_display_ = -1;
+  look_ver_ = -1; vox_display_ = -1; see_key_valid_ = false;
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
   if (f_fbo_) { g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0; }
@@ -440,7 +526,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   auto it = by_hash_.find(hash);
   if (it != by_hash_.end()) return it->second;
   Prog p;
-  if (!link(glsl, p.id, err)) return -1;
+  if (!link(glsl, p.id, err, true)) return -1;
   auto U = [&](const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
   p.u_view = U("u_view");
   p.u_pal0 = U("u_pal0");
@@ -453,7 +539,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
-  p.u_vlook = U("u_vlook");
+  p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
     for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
@@ -500,15 +586,29 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
     g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
   }
-  if (pr.u_vox >= 0) {   // the block world: the copy the core named, the look table, the sizes, the camera of this call
+  if (pr.u_vox >= 0 || pr.u_vh >= 0 || pr.u_vlook >= 0) {   // (a shader that only reads the map of heights, vox_top, has no u_vox left) the block world: the copy the core named, the look table, the sizes, the camera of this call
     bind(8, vox_display_ >= 0 ? vox_tex_[vox_display_] : blank_tex_);
     g_.Uniform1i(pr.u_vox, 8);
     bind(9, look_tex_);
     if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
-    if (c.vcam)
-      for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
+    if (c.vcam && pr.u_vox >= 0) {   // (the camera's locations are looked up only for a shader that has u_vox) one call for the 24 numbers (J14: 24 driver calls a pass)
+      if (pr.u_vcam[0] >= 0 && g_.Uniform1fv) g_.Uniform1fv(pr.u_vcam[0], 24, c.vcam);
+      else for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);   // (element 0 unused: the others one by one)
+    }
+  }
+  {   // vox_see: the walk pass's result (the colour pass) and the aim table (the walk pass); neither needs the block world's other names
+    if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }
+    if (pr.u_aim >= 0 && c.aim) {   // the aim table (an R32F texture of 20 x 18, four copies in turn)
+      if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
+      // the table is sent only when it changed (it is all 0 while the aim is off, and a picture's 360 numbers went up every time): the copy in the ring stays
+      if (!aim_have_ || std::memcmp(aim_last_, c.aim, sizeof aim_last_) != 0) {
+        aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim);
+        std::memcpy(aim_last_, c.aim, sizeof aim_last_); aim_have_ = true; ++aim_uploads_;
+      } else bind(7, aim_tex_[aim_at_]);
+      g_.Uniform1i(pr.u_aim, 7);
+    }
   }
   const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
   for (int i = 0; i < n; ++i) {
@@ -519,9 +619,106 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
   }
 }
 
+static double pace_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+void ShaderGl::pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim) {
+  pace_stop();
+  if (!ready_ || !g_.can_fence()) return;
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  const ProgramCache::Key k = ProgramCache::KeyBuilder().add(key).add(str(VERSION)).add(str(RENDERER)).add(cache_build_).done();
+  char b[40];
+  std::snprintf(b, sizeof b, "%016llx%016llx", (unsigned long long)k.a, (unsigned long long)k.b);
+  pace_key_ = b;
+  guard_.init(dir);
+  const bool locked = guard_.locked(pace_key_);
+  ShaderPace::Limits l = lim;
+  l.coarse = false;   // coarser pixels (B6) are not built: a step goes straight to every other picture
+  pace_ = ShaderPace(l);
+  pace_.start(guard_.known_good(pace_key_), locked);
+  if (pace_.needs_marker()) guard_.arm(pace_key_);
+  pace_on_ = true;
+  fence_n_ = 0;
+  pace_skipped_ = 0;
+}
+
+void ShaderGl::pace_stop() {
+  if (fence_) { g_.DeleteSync(fence_); fence_ = nullptr; }
+  if (pace_on_) {
+    guard_.disarm();   // a clean end: the marker goes (a run that was off is not locked; only a run that stopped the machine is)
+  }
+  pace_on_ = false;
+}
+
+void ShaderGl::pace_frame_end() {
+  if (!pace_on_ || fence_ || !g_.can_fence() || pace_.off()) return;
+  // a good shader is asked once in 16 pictures (0.14 ms a fence); an unproven or slowed one every time
+  if (pace_.state() == ShaderPace::kGood && pace_.level() == 0 && (++fence_n_ & 15) != 0) return;
+  fence_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  fence_t_ = render_t0_;   // from the start of render(): a driver that blocks in the draw (Mesa's rasteriser) counts, too
+}
+
+void ShaderGl::pace_poll() {
+  if (!pace_on_ || !fence_) return;
+  const unsigned r = g_.ClientWaitSync(fence_, 0, 0);
+  if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) return;
+  const double now = pace_now_ms();
+  g_.DeleteSync(fence_);
+  fence_ = nullptr;
+  const ShaderPace::State before = pace_.state();
+  pace_.picture(now - fence_t_, now);
+  if (pace_.take_made_good()) guard_.record_good(pace_key_);
+  else if (before != pace_.state() && !pace_.needs_marker() && !pace_.off()) guard_.disarm();
+  // a cart with a good record whose picture now takes over a second: the marker is written again, so a machine it stops is known at the next start
+  // (it was written only at the cart's start: a shader that behaved for its first 60 pictures was never caught)
+  if (pace_.state() == ShaderPace::kBad && !guard_.armed()) guard_.arm(pace_key_);
+  if (pace_.off() && !pace_key_.empty() && pace_.state() != ShaderPace::kLocked) { /* off for this run: locked at the end (pace_stop) */ }
+}
+
+// vox_see. The engine's own walk, once a call, before the cart's shader: where the ray of each pixel ends (RG32UI)
+bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
+  if (!see_ok_ || !c.see || !*c.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
+  if (see_prog_ < 0) { see_prog_ = add_program(0x5EE5EE5EE5EE5EEull, c.see, {}, {}, err, {}); if (see_prog_ < 0) return false; }   // the same text for every cart: a saved program keeps it
+  SeeKey k;
+  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog_; k.reach = c.see_reach; k.gen = see_gen_;
+  std::memcpy(k.dims, vox_dims_, sizeof k.dims);
+  if (c.vcam) std::memcpy(k.vcam, c.vcam, sizeof k.vcam);
+  if (c.aim) std::memcpy(k.aim, c.aim, sizeof k.aim);
+  // The pass is the engine's walk of the whole screen (the colour pass reads the pixel it asks for, wherever the call's rectangle is), so it is the same for
+  // every call that has this key: a second call, or the next picture, reads the target of the pass drawn last (`see_key_` always describes `hit_[hit_at_]`).
+  if (see_skip_on_ && see_key_valid_ && hit_[hit_at_].tex && k.same(see_key_)) { ++see_skips_; return true; }
+  see_key_ = k;
+  see_key_valid_ = true;
+  ++see_draws_;
+  hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
+  if (!h.tex) {
+    g_.GenTextures(1, &h.tex); bind(5, h.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
+    g_.GenFramebuffers(1, &h.fbo); g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
+  }
+  const Prog& pr = progs_[size_t(see_prog_)];
+  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
+  bind(5, 0);
+  set_call_state(pr, d);
+  if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
+  g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
+  const unsigned none[4] = {0xffffffffu, 0, 0, 0};
+  if (see_clear_ && g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff; the pass writes every pixel itself, so the clear is for measuring only)
+  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  return true;
+}
+
 bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err) {
   ++frame_no_;
   if (!ready_ || !fb) { err = "ShaderGl is not ready"; return false; }
+  if (pace_on_) {
+    render_t0_ = pace_now_ms();
+    pace_poll();
+    if (pace_.off()) { err = pace_.state() == ShaderPace::kLocked ? "locked: the graphics of this cart stopped the machine last time" : "off: the pictures take too long on this machine"; return false; }
+    if (pace_.skip_picture()) { pend_valid_ = false; ++pace_skipped_; return true; }   // the last picture stays (o_idx_, o_lvl_)
+  }
   if (n_calls > kMaxCalls) n_calls = kMaxCalls;
   g_.GetError();
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
@@ -537,6 +734,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
+    if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
       if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
@@ -564,6 +762,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   for (int j = 0; j < n_calls; ++j) {
     const CallDesc& c = calls[j];
     if (c.prog < 0 || size_t(c.prog) >= progs_.size()) continue;
+    if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     const bool leaves = c.snap_fb != nullptr;
     if (leaves) {

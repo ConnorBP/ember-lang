@@ -1,0 +1,20 @@
+// A loop with a way out: up to 600 turns, usually under 20. Over 8,000 steps in the worst case, so the console counts the turns while they run.
+global zoom: f32 = 1.0;
+
+@shader
+fn mandel(x: f32, y: f32) -> i64 {
+    let cx: f32 = (x - 100.0) * 0.019 / zoom - 0.74;
+    let cy: f32 = (y - 72.0) * 0.019 / zoom + 0.13;
+    let mut zx: f32 = 0.0;
+    let mut zy: f32 = 0.0;
+    for (let mut i: i64 = 0; i < 600; i += 1) {
+        let nx: f32 = zx * zx - zy * zy + cx;
+        zy = 2.0 * zx * zy + cy;
+        zx = nx;
+        if (zx * zx + zy * zy > 4.0) { return lit(1 + i % 14, 100 - i / 4); }   // how soon it flew out: colour and brightness
+    }
+    return 0;
+}
+
+@on_tick
+fn tick() { zoom *= 1.004; shade(mandel); color(7); cursor(4, 4); text("MANDEL"); }

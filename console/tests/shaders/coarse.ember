@@ -1,0 +1,6 @@
+// @shader(2, 3): the processor and the chip draw one value for each block of 2 x 3 screen pixels, taken at the block's corner.
+global t: f32 = 0.0;
+@shader(2, 3)
+fn blocks(x: f32, y: f32) -> i64 { return lit(1 + ((x * 0.31 + y * 0.17 + t) as i64 & 7), 40 + (x as i64 & 31) * 2); }
+@on_tick
+fn tick() { t += 0.5; shade(blocks); }

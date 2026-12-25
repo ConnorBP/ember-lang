@@ -208,6 +208,7 @@ static void check_screen_vectors(const jl::Value& V) {
       else if (k == "floor") m.set_floor(op.at("n").i());
       else if (k == "calm") m.set_calm(op.at("on").b);
       else if (k == "level") m.set_level(op.at("n").i());
+      else if (k == "clock") m.clock(op.at("n").i());
       else if (k == "invalidate") m.invalidate();
       else if (k == "resize") m.resize(op.at("s").i(), op.at("w").n, op.at("h").n);
       else if (k == "draw") {
@@ -304,6 +305,7 @@ static void check_units() {
         fb[i] = uint8_t(f % 4 == 3 ? 15 - (rnd() & 1) : f % 4 == 2 ? (rnd() & 1) : (rnd() & 15));
         plane[i] = uint8_t((rnd() % 5 == 0) ? 255 : rnd() % 101);
       }
+      cm.clock(60);                                      // this test is about the brightness limiter: a window of cart frames between pictures keeps the colour guard out of it
       cm.draw(fb.data(), 100, plane.data());
       const double y = mean_y(fb.data(), plane.data(), cm.shown());
       const double cap = prev + ScreenModel::kRise;
