@@ -181,6 +181,8 @@
     ['shade', 'shade(shader) or shade(x, y, w, h, shader)', 'run a function marked @shader for every pixel of the screen or of a rectangle, on the GPU'],
     ['lit', 'lit(colour: i64, brightness: i64) -> i64', 'what a shader returns: a palette colour with a brightness 0..100 (a negative return leaves the pixel as it was)'],
     ['dither', 'dither(x: f32, y: f32) -> f32', 'an ordered-dither threshold 0..1 for the pixel, for fog and fades'],
+    ['before', 'before(x: i64, y: i64) -> i64', 'in a shader: the colour 0..15 of this pixel in the picture shown at the end of the tick before (0 at the first tick), sprites and text included'],
+    ['before_light', 'before_light(x: i64, y: i64) -> i64', 'in a shader: the light 0..100 of this pixel in the picture shown at the end of the tick before (0 at the first tick; 100 where it had no light of its own)'],
     ['fract', 'fract(x: f32) -> f32', 'the part of x after the point'],
     ['mix', 'mix(a: f32, b: f32, t: f32) -> f32', 'a + (b - a) * t'],
     ['normalize', 'normalize(v: vec3) -> vec3', 'the same direction, one long (also for vec2)'],

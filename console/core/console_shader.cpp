@@ -168,6 +168,8 @@ std::string shader_plain_message(const std::string& msg) {
     auto unknown = [&](const char* name) { const std::string m = std::string("unknown function '") + name + "'"; return msg == m || msg.rfind(m + ";", 0) == 0; };
     if (unknown("sget"))
         return msg.substr(0, msg.find(';')) + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
+    if (unknown("before") || unknown("before_light"))
+        return msg.substr(0, msg.find(';')) + ": only a shader can read the picture of the tick before (the game cannot). Write it inside an `@shader` function, or read the screen with `pget` while you draw";
     if (unknown("walk"))
         return msg.substr(0, msg.find(';')) + ": `walk` takes four things, `walk(vox, from, direction, reach)`. To see what a pixel hits, write `let h: Hit = vox_see(x, y, reach);`";
     return msg;
@@ -372,7 +374,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
                 });
             if (!clears)
                 warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` reads the picture with `pget`, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only 8 of them can be kept, "
-                                 "and after 8 ticks the picture stands still. Call `cls(c)` before `shade` every tick. (A glow that lingers from the tick before cannot be written yet: a shader cannot read the last picture of its own.)"});
+                                 "and after 8 ticks the picture stands still. Call `cls(c)` before `shade` every tick. (To read the picture of the tick before, a glow that lingers, use `before(x, y)` and `before_light(x, y)`.)"});
         }
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }

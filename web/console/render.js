@@ -750,6 +750,7 @@
     function resetShade() {
       eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false;
       if (shadeM && typeof shadeM._ec_shade_host === 'function') shadeM._ec_shade_host(0);
+      if (shadeM && typeof shadeM._ec_shade_forget === 'function') shadeM._ec_shade_forget();       // before(): the picture before died with the context, on both sides
       if (shadeM && typeof shadeM._ec_vox_gpu_reset === 'function') shadeM._ec_vox_gpu_reset();   // the copies of the block world died with the context: send them again
       hostOn = false;
     }

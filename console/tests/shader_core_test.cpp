@@ -981,6 +981,41 @@ int main(int argc, char** argv) {
     // the game cannot read it, and a cart that never reads it is not asked to draw every tick
     ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 1; } @on_tick fn tick() { shade(s); }\n") >= 0 && ec_shade_each_tick() == 0, "before: a cart that does not read it needs no extra pictures");
     ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 1; } @on_tick fn tick() { let c: i64 = before(1, 2); shade(s); }\n") < 0, "before: the game cannot call it");
+    ok(diag().find("only a shader can read the picture of the tick before") != std::string::npos, "before: the message for the game says why (got: " + diag().substr(0, 160) + ")");
+    // hostile carts: a stranger's cart that leans on before() cannot fill memory or time (plan 10.11): every cart keeps one 160 x 144 picture, whatever it does
+    {
+      // 8 calls in one picture that all read it, then 40 ticks: the work stays inside the console's limits and the log says so
+      std::string many = "@shader fn s(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) + 1; }\n@on_tick fn tick() {\n";
+      for (int i = 0; i < 20; ++i) many += "  shade(s);\n";
+      many += "}\n";
+      ok(load(many) >= 0, "before hostile: 20 shade calls that read it load (the picture holds 8: " + diag().substr(0, 120) + ")");
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 40; ++t) ec_tick(0);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ok(ms < 20000, "before hostile: 40 ticks of 20 calls that read it end in time (" + std::to_string(int(ms)) + " ms)");
+      ok(ec_shade_count() <= 8, "before hostile: no more than 8 calls are kept (" + std::to_string(ec_shade_count()) + ")");
+      // a read far outside the screen, with huge and negative numbers, gives 0 and does not touch memory
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { return before(2000000000, 0 - 2000000000) + before(-1, -1) + before(160, 144) + before_light(1000000000, 3) + before_light(0 - 5, 70); }\n"
+              "@on_tick fn tick() { cls(3); shade(s); }\n") >= 0, "before hostile: far reads load (" + diag().substr(0, 200) + ")");
+      bool allzero = true;
+      for (int t = 0; t < 5; ++t) { ec_tick(0); for (int i = 0; i < 160 * 144; ++i) allzero = allzero && ec_framebuffer()[i] == 0; }
+      ok(allzero, "before hostile: reads outside the screen give 0");
+      // reads in a loop: the step limit of a pixel refuses the cart that is too long, and one inside it ends in time
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut a: i64 = 0; for (let mut i: i64 = 0; i < 100000; i += 1) { a += before(i, i); } return a; }\n"
+              "@on_tick fn tick() { shade(s); }\n") < 0 && diag().find("the limit is") != std::string::npos, "before hostile: a loop of 100,000 reads a pixel is refused by the step limit (" + diag().substr(0, 120) + ")");
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut a: i64 = 0; for (let mut i: i64 = 0; i < 100; i += 1) { a += before(i, i); } return a % 16; }\n"
+              "@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: a loop of 100 reads loads");
+      const auto t1 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 3; ++t) { ec_tick(0); (void)ec_framebuffer()[0]; }
+      const double ms2 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+      ok(ms2 < 15000, "before hostile: a loop of 100 reads a pixel, drawn after every tick, ends in time (" + std::to_string(int(ms2)) + " ms for 3 ticks)");
+      // a load, a switch of cart and a reset all drop the picture: no cart sees another's
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 9; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: the next cart loads");
+      ec_tick(0);
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) + 1; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: a reader loads after another cart");
+      ec_tick(0);
+      ok(ec_framebuffer()[100] == 1, "before hostile: a cart does not see the picture of the cart before (first tick sees 0, so the colour is 1)");
+    }
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
