@@ -1085,3 +1085,13 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] Calm: cycles of three or more colours (each cell remembers 8 anchors, a return counts as a reversal; web, native, shader paths; 10 games unchanged, `display_lut_test` and 7 new `colour_cycle_*` vector sessions; no web module rebuild due). Open: the cost on the handheld; a test with shader frames on a GPU.
 - [x] LAGOON in Calm: 57 a second (60 without), decided to leave it, measured parts in `docs/ROADMAP.md` ("LAGOON in Calm"): shader 11 ms, submit 2, model 0.8, display 3 ms in one serial chain. Decision for the owner: take the read-back off the critical path with a one-frame-late limiter and guard (or a one-frame display delay in Calm), or move the guard's sums and the mean light to the GPU. `EMBER_DRAW_TRACE` now also reports the Calm branch.
 - [ ] A picture dumped with `--dump-window-ppm` while the graphics chip draws shows a cart that uses `before(x, y)` without its history (the processor keeps none then); `EMBER_DUMP_WINDOW_GPU=1` dumps the chip's picture. Nothing a player sees reads it that way.
+
+## Cairnlight look joined: sun-map shadows, far textures, deeper shading (2026-12-25, branch `feat/cairnlight-look`, not pushed)
+
+(`docs/ROADMAP.md`, "Cairnlight Look: Sun-Map Shadows, Far Textures, Deeper Shading")
+
+- [x] `feat/vox-sun-map` merged; `gpu.ember` uses `vox_sun` / `vox_sunlit`; shader pin, level-0 record and the cart bundle renewed; native, shader, kern, sun-map and web tests pass (web with a module built in a scratch folder).
+- [ ] Web modules are due (core files changed; `console/web_module_inputs.txt`), and the ide docs were renewed by `tools/embed_console_docs.cjs`.
+- [ ] The owner looks at an evening: stone and brick turn sandy-gold in the low sun; plants beyond 9 blocks stay solid boxes.
+- [ ] Every handheld tour has one slow second (a 30 ms tick) about 10 seconds in, also with the display ladder off and with today's cart; find the cause (a one-time job at second 10?).
+- [ ] The sweep of the sun map takes 3.1 ms on the handheld (target under 3); a land change spreads it over 8 ticks.
