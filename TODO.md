@@ -1070,7 +1070,8 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
 - [ ] `steamworks_test` was red once on a very slow runner, the check is unknown; the gate prints the failing lines now. Look when it happens again.
-- [ ] LAGOON in Calm mode draws 56 pictures a second on the RK3326 handheld (60 without Calm); the Castle's shallow moat in Calm is not measured there yet.
+- [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
+- [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
 
 ## Small fixes: Undercroft walk, Calm cycles, LAGOON in Calm (2026-12-25, branch `fix/undercroft-walk-calm`, not pushed)
 
@@ -1079,8 +1080,4 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] The Undercroft `walk` part of `romis_castle_undercroft_test.cjs` was red (3 checks) since the Rattlepot sleeps at the arch (`2846db24`); the test was wrong (the leap is timed on the pot's wake-up), repaired with an emptied start room; the part runs in CI as `undercroft:walk` (group seven). `check_ci_coverage.py`: 0 problems.
 - [ ] The walk bot needs about 28,000 ticks and ends the Cellar Stair leg on one heart (Candlesnail windows: "no exact leap"); a bot that shoots the snails first would make the test faster and less fragile.
 - [x] Calm: cycles of three or more colours (each cell remembers 8 anchors, a return counts as a reversal; web, native, shader paths; 10 games unchanged, `display_lut_test` and 7 new `colour_cycle_*` vector sessions; no web module rebuild due). Open: the cost on the handheld; a test with shader frames on a GPU.
-- [ ] LAGOON in Calm: 56.7 a second (60.7 without), measured parts in `docs/ROADMAP.md` ("LAGOON in Calm"): shader 11 ms, submit 2, model 0.8, display 3 ms in one serial chain. Decision for the owner: take the read-back off the critical path with a one-frame-late limiter and guard (or a one-frame display delay in Calm), or move the guard's sums and the mean light to the GPU. `EMBER_DRAW_TRACE` now also reports the Calm branch.
-
-- [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
-- [x] LAGOON in Calm mode draws 57 pictures a second there (60 without Calm). Decided: it stays; the cure would show shader pictures one frame late in Calm.
-- [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
+- [x] LAGOON in Calm: 57 a second (60 without), decided to leave it, measured parts in `docs/ROADMAP.md` ("LAGOON in Calm"): shader 11 ms, submit 2, model 0.8, display 3 ms in one serial chain. Decision for the owner: take the read-back off the critical path with a one-frame-late limiter and guard (or a one-frame display delay in Calm), or move the guard's sums and the mean light to the GPU. `EMBER_DRAW_TRACE` now also reports the Calm branch.
