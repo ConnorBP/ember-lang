@@ -162,8 +162,10 @@ std::vector<ListPlace> list_places(const Program& prog, const std::unordered_map
 
 // ---- the registry (address -> store) --------------------------------------------------------------
 namespace {
-std::mutex g_reg_mu;
-std::vector<ListStore*>& reg() { static std::vector<ListStore*> v; return v; }
+// The registry outlives every store, also one that a global object (a host's module) destroys at process exit: both are made
+// once and never destroyed.
+std::mutex& reg_mu() { static std::mutex* m = new std::mutex; return *m; }
+std::vector<ListStore*>& reg() { static std::vector<ListStore*>* v = new std::vector<ListStore*>; return *v; }
 std::atomic<uint64_t> g_epoch{1};
 }  // namespace
 
@@ -322,14 +324,14 @@ ListStore::ListStore(uint8_t* base, size_t size, std::vector<ListPlace> places, 
         Impl::Place pl; pl.p = p;
         impl_->places.emplace(p.off, std::move(pl));
     }
-    std::lock_guard<std::mutex> g(g_reg_mu);
+    std::lock_guard<std::mutex> g(reg_mu());
     reg().push_back(this);
     g_epoch.fetch_add(1);
 }
 
 ListStore::~ListStore() {
     {
-        std::lock_guard<std::mutex> g(g_reg_mu);
+        std::lock_guard<std::mutex> g(reg_mu());
         auto& v = reg();
         v.erase(std::remove(v.begin(), v.end(), this), v.end());
         g_epoch.fetch_add(1);
@@ -351,7 +353,7 @@ ListStore* ListStore::find(const void* p) {
         return static_cast<const uint8_t*>(p) >= b && size_t(static_cast<const uint8_t*>(p) - b) < s->impl_->size;
     };
     if (cache && cache_epoch == e && inside(cache)) return cache;
-    std::lock_guard<std::mutex> g(g_reg_mu);
+    std::lock_guard<std::mutex> g(reg_mu());
     for (ListStore* s : reg())
         if (inside(s)) { cache = s; cache_epoch = g_epoch.load(); return s; }
     return nullptr;
