@@ -1094,3 +1094,12 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] The launcher script's `sleep 1` after stopping the menu and its `--help` check (12 ms) were not changed; the first is not measured.
 - [ ] Thread safety of the overlap rests on: nothing before the join touches the console core, the loader thread has its own alternate signal stack, a failed load closes the window and exits 2. Not run on Mac or Windows.
 - [ ] Web modules: `src/` changed (front end type tests); the modules need a rebuild and a new `console/web_module_inputs.txt` (not done here).
+
+## Level 2 as the default: the conditions (2026-12-25, branch `feat/load-time-2`, plan_ARM_SPEED 4.3, details in `docs/ROADMAP.md`, "Conditions for level 2 as the default")
+- [x] Point 3, the old hostile sets at level 2: `tests/hostile/run_hostile.sh` (1,500 programs native, 150 under QEMU, modes i,0,2), `fixed.txt` (21) and `found/` (1): 0 differences, native and QEMU.
+- [x] Point 1, 1,800 ticks of all 27 carts, interpreter against the JIT, under QEMU (`cart_cmp.sh -n 1800 -a aarch64 -L 2`): 27 of 27 MATCH, also at levels 0 and 1. On the handheld in bench-sized pieces (folders `c1800_*`, level 2): MATCH for all carts run (see the roadmap list); Cairnlight's interpreter run does not fit in one bench, so its JIT summary line is compared with the QEMU one (equal).
+- [x] `emit_arm64_test` at levels 0, 1 and 2 under QEMU: PASS.
+- [x] Point 4, the script: `tests/hostile/run_night.sh` (eight hours, `nice -n 19`, one native and one QEMU process, one line an hour, stops at the first difference and keeps the programs); `tests/hostile/test_night.sh` runs it short and against a runner that reports a difference (in the `hostile-programs` CI job). Started by the coordinator, not by this branch.
+- [ ] The night run itself (command in the roadmap), then read its last line.
+- [ ] The language suite (`ctest lang_suite`, `ember test`) at level 2 on the handheld's CPU (QEMU): see the roadmap for what was run.
+- [ ] Still open for 4.3: a Mac, a week of play.

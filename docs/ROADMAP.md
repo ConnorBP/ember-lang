@@ -3812,3 +3812,16 @@ Measured on the ANS13 with `EMBER_LOAD_TIMING=1` (new `LTEVENT name epoch_ms` li
 ## A cache of finished code on the card
 
 Not built, as decided. One page with what it would buy and its dangers (a changed cart, a changed program, a damaged file, code from a file is a door, the disk, testing): `docs/CODE_CACHE_ON_CARD.md`.
+
+## Conditions for level 2 as the default (2026-12-25, branch `feat/load-time-2`)
+
+Plan_ARM_SPEED 4.3 lists what must hold before level 2 becomes the default. The default was not changed. What was run:
+
+1. **Point 3, the old hostile sets at level 2.** `tests/hostile/run_hostile.sh` with the native and the AArch64 (QEMU, Cortex-A35) `hostile_run`: 1,500 programs natively and 150 under QEMU on the interpreter and levels 0 and 2 in one process, plus `tests/hostile/fixed.txt` and `found/`: 0 differences.
+2. **Point 1, 1,800 ticks of every cart.** `tools/perf/cart_cmp.sh -n 1800 -a aarch64 -L LEVEL` under QEMU for levels 0, 1 and 2: 27 of 27 MATCH each (same summary line: units, audio records, save slot, picture hash). On the handheld, in bench pieces of at most 170 s, level 2: every cart MATCH. Cairnlight's interpreter run alone is longer than a bench, so only its JIT run was done there; its summary line equals the one the QEMU comparison matched with the interpreter.
+3. **`emit_arm64_test`** at levels 0, 1, 2 under QEMU (it reads `EMBER_JIT_LEVEL`): PASS.
+4. **Point 4, the night run.** `tests/hostile/run_night.sh` makes fresh programs (`gen_hostile.py`, a new seed 9000 by default; the fixed sets use 101 and 102) in batches of 300 and runs each batch on the interpreter and levels 0, 1, 2. One process natively and, with the second argument, one under QEMU. It stops at the first difference and keeps the batch and the log. Command:
+
+   `nice -n 19 tests/hostile/run_night.sh BUILD/hostile_run ARMBUILD/hostile_run`
+
+   (`-s SECONDS` default 28800, `-b COUNT`, `-S SEED`; the work folder is printed first.) `tests/hostile/test_night.sh` checks the script in a minute and is in the `hostile-programs` CI job.
