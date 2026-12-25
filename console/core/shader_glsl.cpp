@@ -127,7 +127,7 @@ float e_vox_sunlit(float x, float y, float z) {
 }
 )GLSL";
 std::string sun_glsl(bool endless) {
-    std::string s = kVoxSunGlsl; auto r = [&](const std::string& a, const std::string& b) { for (size_t p; (p = s.find(a)) != std::string::npos;) s.replace(p, a.size(), b); };
+    std::string s; s.append(kVoxSunGlsl); auto r = [&](const std::string& a, const std::string& b) { for (size_t p; (p = s.find(a)) != std::string::npos;) s.replace(p, a.size(), b); };
     auto f = [](float v) { char b[32]; std::snprintf(b, sizeof b, "%.6f", double(v)); return std::string(b); };
     r("SUNOFF", f(0.5f / float(vox::kSunLines))); r("SUNLINES", f(float(vox::kSunLines))); r("SUNSOFT", f(vox::kSunSoft)); r("SUNSHARP", f(vox::kSunSharp));
     r("SUNTEX(i)", vox::kSunLines == 2 ? "((i & 1) << 8) | ((i >> 1) & 255)" : "i & 255"); r("SUNTEX(j)", vox::kSunLines == 2 ? "((j & 1) << 8) | ((j >> 1) & 255)" : "j & 255");
