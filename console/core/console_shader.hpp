@@ -90,7 +90,6 @@ void shade_end_tick();
 // The picture before and what the live calls saw of it are forgotten (a host lost its graphics context).
 void shade_forget_last();
 // plan 10.12: the grids shaders fill. Grids are zero after a load, a reset and shade_forget_last; a host that draws forgets them with the chip's copy.
-void shade_run_fills();
 // What ec_framebuffer / ec_light_plane give: the pictures with the shaders' pixels resolved, or the raw ones for a host that
 // draws shaders itself (ec_shade_host(1)).
 const uint8_t* shade_visible_fb();

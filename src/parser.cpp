@@ -549,7 +549,7 @@ struct P {
                         } else throw ParseError("expected numeric literal after '-' in annotation args", nt.line, nt.col);
                     } else if (t.kind==Tk::IntLit || t.kind==Tk::FloatLit || t.kind==Tk::StringLit || t.kind==Tk::RawStringLit || t.kind==Tk::BoolLit) {
                         a.args.push_back(t.text); adv();
-                    } else throw ParseError("expected literal in annotation args", t.line, t.col);
+                    } else throw ParseError("an annotation takes the numbers or words themselves, not a name of a constant or a sum: write `@grid(160, 72)`", t.line, t.col);
                 } while (accept(Tk::Comma));
             }
             expect(Tk::RParen, "')'");

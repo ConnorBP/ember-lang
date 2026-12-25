@@ -184,6 +184,12 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     prep = ShadePrep{};
     std::unordered_set<std::string> user;
     for (const FuncDecl& f : prog.funcs) user.insert(f.name);
+    for (const FuncDecl& f : prog.funcs) {   // `@grid(w, h)` is for the shader that fills a grid: on a plain function it would do nothing, so it is said
+        bool has_grid = false, has_shader = false;
+        for (const Annotation& a : f.annotations) { has_grid = has_grid || a.name == "grid"; has_shader = has_shader || a.name == "shader"; }
+        if (has_grid && !has_shader)
+            errs.push_back({f.loc.line, f.loc.col, "`@grid(w, h)` goes with `@shader` on a function that fills a grid: write `@grid(w, h) @shader fn " + f.name + "(x: i64, y: i64) -> i64 { ... }` (to read a global array as a grid, `@grid` goes on the `global` line)"});
+    }
     std::map<std::string, std::pair<int, bool>> fillers;   // plan 10.12: the shaders marked `@grid(w, h)` fill a grid instead of drawing
     for (const FuncDecl& f : prog.funcs)
         for (const Annotation& a : f.annotations)
@@ -644,6 +650,7 @@ int64_t n_bits(int64_t a) { return __builtin_popcount(uint32_t(uint64_t(a))); }
 int64_t n_low_bit(int64_t a) { const uint32_t v = uint32_t(uint64_t(a)); return v == 0 ? -1 : __builtin_ctz(v); }
 // the clamp of the chip's float to int cast (e_f2i); a NaN is the lowest whole number, as measured on Mesa and Mali (J7, plan 10.13); for a float the pre-pass could not type before (shader_wrap32)
 float n_sat(float x) { return x != x ? -2147483648.0f : x < -2147483648.0f ? -2147483648.0f : (x > 2147483520.0f ? 2147483520.0f : x); }
+int64_t n_g32(int64_t v) { return v > 2147483647 ? 2147483647 : (v < -2147483648LL ? -2147483648LL : v); }   // a global whole number as the chip gets it (gpu_view)
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
 // `frame()` is this one name in every function of a cart with a shader: in a pixel it is the tick of its `shade` call (what the chip gets as u_view.z),
 // in the game it is the device's count as in any cart.
@@ -794,6 +801,8 @@ std::vector<int> g_turn_cost;   // loop id -> steps a turn takes off the budget 
 // THIS CART NEEDS A GRAPHICS CHIP, and the module's later pictures are not worked out at all (the label stays).
 constexpr int64_t kShaderPictureUnits = 1500000000;
 int64_t g_picture_units_left = 0;
+int64_t g_fill_units_used = 0;                  // what the fills of this tick spent of the picture's units: the picture that follows has the rest (one budget)
+constexpr int64_t kFillCellUnits = 256;          // the call of a cell is not in the function's own units: a fixed charge for each cell (about 240 ns of the processor), so a cheap function over a big grid still reaches the limit
 constexpr int kStopLinesPerModule = 16;
 int g_stop_lines_logged = 0;   // lines about stopped pixels this module has put into the log
 bool g_picture_limit_hit = false;   // a picture of this module passed the limit: its later pictures are not tried again (they would cost the same every time)
@@ -978,6 +987,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
 
 // The processor's version of fill: every fill of the tick in order, each over all its cells (the same function the chip draws, the same 32 bits a cell).
 void run_fills() {
+    g_fill_units_used = 0;
     if (g_fills.empty()) return;
     g_picture_units_left = g_picture_limit_hit ? 0 : kShaderPictureUnits;
     for (const ShadeCall& c : g_fills) {
@@ -1003,7 +1013,7 @@ void run_fills() {
                 g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true;
                 const bool ok = g_runner && g_runner(se.drv_slot, &v, &used);
                 g_turn_active = false;
-                g_picture_units_left -= used;
+                g_picture_units_left -= used + kFillCellUnits;
                 fails = ok ? 0 : fails + 1;
                 if (!ok) {
                     v = 0;
@@ -1022,6 +1032,7 @@ void run_fills() {
             g_picture_limit_hit = true;
             g_cpu_stopped = true;
         }
+        g_fill_units_used = g_picture_limit_hit ? kShaderPictureUnits : kShaderPictureUnits - std::max<int64_t>(g_picture_units_left, 0);
         g_pic = save_pic;
         g_frame = save_frame;
         size_t so = 0;
@@ -1038,7 +1049,7 @@ void resolve_cpu() {
     Device& d = device();
     g_eff.assign(g_calls.size(), Effective{});
     g_cpu_stopped = false; g_stop_for_label = 0;
-    g_picture_units_left = g_picture_limit_hit ? 0 : kShaderPictureUnits;
+    g_picture_units_left = g_picture_limit_hit ? 0 : kShaderPictureUnits - g_fill_units_used;
     std::vector<uint8_t> pic_idx(kFbBytes), pic_lvl(kFbBytes);
     for (size_t j = 0; j < g_calls.size(); ++j) {
         const ShadeCall& c = g_calls[j];
@@ -1253,6 +1264,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_runner = runner;
     g_over_logged = false;
     g_picture_limit_hit = false;
+    g_fill_units_used = 0;
     g_stop_lines_logged = 0;
     g_cost_logged = false;
 }
@@ -1316,7 +1328,6 @@ void shade_compact() {
 
 // After a tick (and shade_compact): a cart that reads before() has the picture of this tick kept for the next. On the processor it is worked out now (every tick,
 // whether or not it is asked for); a host that draws keeps it on the chip.
-void shade_run_fills() { if (g_set && !g_host_draws) run_fills(); }
 
 void shade_end_tick() {
     if (!g_set) return;
@@ -1438,6 +1449,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__pow", F, {F, F}, (void*)&n_pow);
     b.add("__fract", F, {F}, (void*)&n_fract);
     b.add("__sat", F, {F}, (void*)&n_sat);
+    b.add("__g32", I, {I}, (void*)&n_g32);
     // the type-dispatched ones: sema picks min_f32 / min_i64 by the arguments (see the `__min` hook in sema.cpp); these
     // entries make the names exist
     b.add("__min", I, {I, I}, (void*)&n_lit);

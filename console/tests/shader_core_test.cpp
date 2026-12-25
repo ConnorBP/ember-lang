@@ -116,6 +116,21 @@ const Bad kBad[] = {
      "fn s(x: f32, y: f32) -> i64 { return a(1); }\n"
      "@on_tick fn tick() { shade(s); }\n",
      1, "`a` ends up calling itself (`a`, `b`, `a`), which a graphics chip cannot do"},
+    {"@grid without @shader",
+     "@grid(8, 8)\n"
+     "fn k(x: i64, y: i64) -> i64 { return 1; }\n"
+     "@shader fn s(x: f32, y: f32) -> i64 { return 1; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "`@grid(w, h)` goes with `@shader` on a function that fills a grid"},
+    {"a float index of a grid read names the grid read",
+     "@grid(8, 8) @shader fn k(x: i64, y: i64) -> i64 { return 1; }\n"
+     "@shader fn s(x: f32, y: f32) -> i64 { return k[x, 2]; }\n"
+     "@on_tick fn tick() { fill(k); shade(s); }\n",
+     2, "the first index of a grid read `name[x, y]`: expected i64, got f32"},
+    {"a float argument of before names before",
+     "@shader fn s(x: f32, y: f32) -> i64 { return before(x, 2); }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     1, "arg 1 of 'before': expected i64, got f32"},
     {"writing to a grid names the author's line",
      "@grid(8, 8) global m: u8[64];\n"
      "@shader\n"
@@ -349,6 +364,9 @@ int main(int argc, char** argv) {
     ok(rc < 0, std::string(b.name) + ": the cart is refused");
     ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")");
   }
+
+  ok(load("const W: i64 = 160;\n@grid(W, 72) @shader\nfn k(x: i64, y: i64) -> i64 { return 1; }\n@on_tick fn tick() { fill(k); }\n") < 0 && diag().find("an annotation takes the numbers or words themselves") != std::string::npos,
+     "a constant as the grid's side is refused in plain words (" + diag().substr(0, 160) + ")");
 
   // ---- a stranger's cart with one huge expression is refused at once (the shader pass was quadratic: 8,000 terms took 11 s) ----
   {
@@ -1205,6 +1223,37 @@ int main(int argc, char** argv) {
       for (int t = 0; t < 1; ++t) ec_tick(0);
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       ok(ms < 60000, "grids hostile: a tick over a grid of 262,144 cells ends in time (" + std::to_string(int(ms)) + " ms)");
+    }
+    // the processor's fills have a working limit: eight fills of a cheap function over the biggest grid (8.4 million cells a tick) charge a fixed amount a cell against the
+    // picture's budget, so the "too heavy" latch fires in the first tick and the later ticks do no fills (without the charge every tick took about 2 seconds for ever)
+    {
+      ok(load("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> i64 { return x + y; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n"
+              "@on_tick fn tick() { fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); shade(v); }\n") >= 0, "grids hostile: eight fills of the biggest grid load");
+      ec_shade_host(0);
+      ec_tick(0);
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 4; ++t) ec_tick(0);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ok(ms < 1500, "grids hostile: after the first tick the fills of eight big grids are given up, four more ticks take " + std::to_string(int(ms)) + " ms (limit 1500)");
+    }
+    // the charge leaves the real carts far below the limit: a 160 x 144 grid filled eight times a tick, every tick, for 120 ticks never gives up
+    {
+      ok(load("@grid(160, 144) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n"
+              "@on_tick fn tick() { fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); shade(v); }\n") >= 0, "grids hostile: eight fills of a 160 x 144 grid load");
+      ec_shade_host(0);
+      for (int t = 0; t < 120; ++t) ec_tick(0);
+      ok(int32_t(ec_shade_grid_cells(0)[7]) == 960, "grids hostile: eight fills of a 160 x 144 grid a tick for 120 ticks all count (cell " + std::to_string(int32_t(ec_shade_grid_cells(0)[7])) + ")");
+    }
+    // a whole number that is -1 and one past 32 bits: the same cells on both sides (the chip's own cells are compared in shader_gl_test with grid_neg.ember)
+    {
+      ok(load("global big: i64 = 5000000000;\n@grid(4, 1) @shader fn g(x: i64, y: i64) -> i64 { return (x == 0) ? 0 - 1 : ((x == 1) ? big : ((x == 2) ? 0 - big : 0 - 3)); }\n"
+              "@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids: negative cells and a global past 32 bits load");
+      ec_shade_host(0);
+      ec_tick(0);
+      const uint32_t* c = ec_shade_grid_cells(0);
+      ok(int32_t(c[0]) == -1 && int32_t(c[1]) == 2147483647 && int32_t(c[2]) == -2147483647 && int32_t(c[3]) == -3,
+         "grids: cells -1, a global past 32 bits (nearest whole number, as the chip's uniform), its negative (the cut value negated), -3 (" + std::to_string(int32_t(c[0])) + " " + std::to_string(int32_t(c[1])) + " " +
+             std::to_string(int32_t(c[2])) + " " + std::to_string(int32_t(c[3])) + ")");
     }
     // a load drops every grid: the next cart starts from zero
     ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 7 + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: a small grid loads");

@@ -37,6 +37,7 @@ class GlPresenter {
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
  private:
+  bool notify_ = true;   // the context was made with reset notifications asked for
   bool bring_up(std::string& stage, std::string& reason);
   bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, int major, std::string& stage, std::string& reason);
 };

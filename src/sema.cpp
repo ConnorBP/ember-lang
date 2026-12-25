@@ -5928,7 +5928,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const bool list_place_arg = i == 0 && got && got->is_slice &&
                                                 (c->name.rfind("__ember_list_", 0) == 0 || c->name.rfind("__ember_map_", 0) == 0);
                     if (!list_place_arg && !types_compatible(want, got))
-                        sema_err("arg " + std::to_string(i+1) + " of '" + c->name + "': expected " +
+                        sema_err(std::string(((c->name == "__gget_i" || c->name == "__gget_f") && i >= 1)   // the console's grid read: say it as the author wrote it
+                                     ? std::string(i == 1 ? "the first" : "the second") + " index of a grid read `name[x, y]`: expected "
+                                     : "arg " + std::to_string(i+1) + " of '" + (c->name.rfind("__before", 0) == 0 ? c->name.substr(2) : c->name) + "': expected ") +
                             want->to_string() + ", got " + got->to_string() +
                             (c->name == "thread_spawn" && off + i == 0
                                  ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "

@@ -1093,7 +1093,7 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [ ] A whole-number global beyond 32 bits read in a shader: the processor and the chip should agree (not new with grids, but a grid carries the difference on).
 - [ ] A lost context is asked for from the driver only where it reports one without being asked: request the reset notification when the context is made (with a way back when the driver has none), then see a real reset. Today only the test hook exercises the path.
 - [ ] A new context that cannot be made: the program ends (exit 3). Decide whether it should go on with the processor's picture where it can, and free nothing through a context that is gone.
-- [ ] Losses that keep coming whatever the cart: a limit for the whole run, not only for one cart.
+- [x] Losses that keep coming whatever the cart: after the fourth loss in a run every cart's shaders stay on the processor (fix round).
 - [ ] `cells[k]` in shader code with an index that is not `i64` (a `u8` for example) is now refused, and the message names `ember_arr_get_cells`: accept it as before, or name `cells[...]`.
 - [ ] A game that stops on an array read inside a helper a shader calls as well: the stop names a line of the generated read (`ember_arr_get_NAME`), not the cart's line. Map it back to the `cells[...]` of the cart.
 - [ ] A helper that a shader calls gives the shader's value for a NaN cast (-2147483648) in the game too, where it gave 0 before; a function only the game calls is unchanged. The guide should say it next to the 32-bit rule for such helpers.

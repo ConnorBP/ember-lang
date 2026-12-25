@@ -27,7 +27,7 @@ console/examples/shaders/pond.ember 1 2535 2b6c5cc6315ab056
 console/examples/shaders/pond.ember 2 4009 2c8a4d80f5909064
 console/examples/shaders/sand.ember 0 10369 0b2f1fa24cd2b786
 console/examples/shaders/sand.ember 1 10613 310d201acba38618
-console/examples/shaders/tunnel.ember 0 4596 b24af77fac9a0b4d
+console/examples/shaders/tunnel.ember 0 4542 c7d351744a803fb7
 console/examples/shaders/voxel.ember 0 6328 a50ace624118eeb1
 console/examples/shaders/warp.ember 0 3503 96dfaa4048d88ad0
 console/examples/shaders/water.ember 0 3757 2b5ad9352ac2fd09
@@ -38,6 +38,8 @@ console/tests/shaders/bits.ember 0 10680 1312fbfe34608129
 console/tests/shaders/coarse.ember 0 3491 50957d3099eeee4b
 console/tests/shaders/grid_heat.ember 0 2403 5c5ada6742c414a8
 console/tests/shaders/grid_heat.ember 1 3741 56482a00978fc2fd
+console/tests/shaders/grid_neg.ember 0 1720 bcf3042d7f5c77b0
+console/tests/shaders/grid_neg.ember 1 3757 6ab49fca7a18a11a
 console/tests/shaders/grid_water.ember 0 2309 6eff979d27a2fd7d
 console/tests/shaders/grid_water.ember 1 2291 bce5db812e4ab101
 console/tests/shaders/grid_water.ember 2 3746 883f1ea8810b9096

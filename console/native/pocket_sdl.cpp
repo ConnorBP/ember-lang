@@ -863,11 +863,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // No context at all: the program ends with a message and the code 3 (nothing can be shown; the window has no other way to draw).
     bool gl_dead = false;
     std::string lost_cart;                 // the cart that ran when the context was lost, and how often that happened to it: the second time its shaders go to
-    int lost_n = 0;                        // the processor (as the web host's pace does), so a cart whose shader makes the driver drop the context cannot do it over and over
+    int lost_n = 0;
+    int lost_total = 0;                    // losses in this run, whatever the cart: after the fourth every cart's shaders stay on the processor (a driver that keeps dropping its context)
+    const int kMaxLosses = 4;                        // the processor (as the web host's pace does), so a cart whose shader makes the driver drop the context cannot do it over and over
     auto recover_gl = [&](const char* why) {
         if (!use_gl || gl_dead) return;
         if (lost_cart != current.id) { lost_cart = current.id; lost_n = 0; }
-        ++lost_n;
+        ++lost_n; ++lost_total;
         if (!opt.quiet) { std::printf("DISPLAY context lost (%s): making a new one\n", why); std::fflush(stdout); }
         glp.sg.pace_stop();
         ec_shade_host(0);
@@ -893,8 +895,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         std::fill(shade_prog.begin(), shade_prog.end(), -1);
         std::fill(shade_hash.begin(), shade_hash.end(), uint64_t(0));
-        shade_off = lost_n >= 2; shade_active = false; shade_pace_key.clear(); shade_on_logged = false;
-        if (shade_off && ec_shader_count() > 0) { std::printf("DISPLAY context lost %d times while this cart ran: the CPU draws its shaders\n", lost_n); std::fflush(stdout); }
+        shade_off = lost_n >= 2 || lost_total > kMaxLosses; shade_active = false; shade_pace_key.clear(); shade_on_logged = false;
+        if (shade_off && ec_shader_count() > 0) { std::printf("DISPLAY context lost %d times (%d in this run): the CPU draws the shaders\n", lost_n, lost_total); std::fflush(stdout); }
         overlap_pending = false;
         glp.dg.set_override(0, 0);
         { std::string st2, r2; const ScreenFit f = fit_screen(lay); glp.finish(f.s, f.nearest, st2, r2); }
@@ -961,7 +963,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (id != kMsgUserBase) return;
             glp.sg.guard().try_again(glp.sg.pace_key());   // the guard's own way back: the record is forgotten...
             shade_pace_key.clear();                        // ...and the next frame starts the cart's shaders afresh (marker and all)
-            shade_off = false;
+            shade_off = lost_total > kMaxLosses;
         });
     };
     auto shade_gpu_frame = [&](const uint8_t* d, bool offscreen = false) -> bool {   // offscreen: a tick that no picture of its own is shown for (a catch-up tick of a cart that reads before()): drawn, kept, not presented
@@ -980,7 +982,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (pk != shade_pace_key) {
                 glp.sg.pace_stop();
                 shade_pace_key = pk;
-                shade_off = lost_n >= 2 && lost_cart == current.id;   // (a cart that lost the context twice stays on the processor)
+                shade_off = (lost_n >= 2 && lost_cart == current.id) || lost_total > kMaxLosses;   // (a cart that lost the context twice, or any cart after the fourth loss of the run, stays on the processor)
                 if (!pace_env_off && !opt.saves_dir.empty()) {
                     ember::display::ShaderPace::Limits lim;   // EMBER_SHADER_PACE_SLOW_MS / _BAD_MS: tests make the limits small, so a slow machine is not needed
                     if (const char* e = std::getenv("EMBER_SHADER_PACE_SLOW_MS")) lim.slow_ms = std::atof(e);
@@ -1006,11 +1008,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         {   // plan 10.12: the grids shaders fill. The fills of the tick(s) since the last frame are drawn in order before the picture's calls (the core hands them over once)
             const int ng = ec_shade_grid_count();
+            if (ng == 0) { std::string e0; glp.sg.grid_frame(ec_shade_epoch(), 0, nullptr, nullptr, e0); }   // a cart without grids holds no grid textures (the last cart's are freed)
             if (ng > 0) {
                 std::string gerr;
                 int gw[ember::display::ShaderGl::kMaxGrids] = {}, gh[ember::display::ShaderGl::kMaxGrids] = {};
                 for (int g = 0; g < ng && g < ember::display::ShaderGl::kMaxGrids; ++g) { gw[g] = ec_shade_grid_info(g, 0); gh[g] = ec_shade_grid_info(g, 1); }
-                bool gok = glp.sg.grid_frame(ec_shade_epoch(), ng, gw, gh, gerr); if (std::getenv("EMBER_GRID_DEBUG")) std::fprintf(stderr, "GRIDDBG ng=%d ok=%d nf=%d epoch=%d\n", ng, gok ? 1 : 0, ec_shade_fill_count(), ec_shade_epoch());
+                bool gok = glp.sg.grid_frame(ec_shade_epoch(), ng, gw, gh, gerr);
                 const int nf = ec_shade_fill_count();
                 const int ns0 = ns;
                 for (int f = 0; f < nf && gok; ++f) {
@@ -1036,7 +1039,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     for (int a = 0; a < fc.n_arrays; ++a) { fc.arr_id[a] = ec_shader_array_id(k, a); fc.arr_data[a] = ec_shader_array_data(k, a); fc.arr_len[a] = ec_shader_array_len(k, a); }
                     gok = glp.sg.fill_grid(ec_shader_info(k, 10), fc, gerr);
                 }
-                if (gok && std::getenv("EMBER_GRID_DEBUG") && nf > 0) { std::vector<uint32_t> cells; glp.sg.read_grid(1, cells); size_t nz = 0; for (uint32_t v : cells) nz += v != 0; std::fprintf(stderr, "GRIDDBG after fills: %zu of %zu cells non-zero\n", nz, cells.size()); }
                 if (gok) ec_shade_fills_done();
                 else {   // the chip cannot make or fill a grid: the core works the grids out itself (from zero) for the rest of the run
                     std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", gerr.c_str());
@@ -1697,6 +1699,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             flush_console_log(opt.quiet);
             // a cart that reads before() needs the picture of EVERY tick on the chip: a tick that is followed by another before the frame is drawn is drawn now
             if (trc == 0 && use_gl && !mscreen.active() && ec_shade_each_tick() != 0 && accum >= tick_sec && steps < 4 && !shade_off) shade_gpu_frame(ec_display(), true);
+            // the fills of ticks wait for a drawn frame (the cap is 8): a window that nobody looks at (hidden, minimised, a driver that does not pace) must not change the simulation, so
+            // half a cap of fills waiting is made now, picture or not
+            else if (trc == 0 && use_gl && !mscreen.active() && !shade_off && glp.sg.ready() && ec_shade_fill_count() >= 4) shade_gpu_frame(ec_display(), true);
             if (!opt.no_audio) {
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks - overlay_ticks,
                                    int(std::clamp(accum / tick_sec, 0.0, 8.0)));

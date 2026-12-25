@@ -1625,6 +1625,7 @@ private:
             const std::string rd = "e_g" + std::to_string(kl->v) + "(" + expr(*c.args[1]) + ", " + expr(*c.args[2]) + ")";
             return bn == "__gget_f" ? "uintBitsToFloat(" + rd + ")" : "int(" + rd + ")";
         }
+        if (bn == "__g32" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's read of a global whole number as the chip gets it
         if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;

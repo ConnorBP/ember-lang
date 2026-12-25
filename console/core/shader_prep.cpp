@@ -1041,6 +1041,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
     // J6 (plan 10.13): a plain read `cells[i]` of a global u8 array inside shader code reads 0 outside the array on the chip. The processor stopped the pixel there;
     // it now calls the console's own `ember_arr_get_NAME(i)` (0 outside), which the GLSL writer turns back into the very text of today, so the chip's text is unchanged.
     std::set<std::string> arr_used;
+    std::map<std::string, Loc> arr_loc;   // where the cart first reads each array: the generated read reports that line, not a line of the generated text
     {
         std::unordered_map<std::string, FuncDecl*> byn;
         for (FuncDecl& f : prog.funcs) byn[f.name] = &f;
@@ -1078,6 +1079,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                 auto* id = dynamic_cast<Ident*>(ix->base.get());
                 if (!id || locals.count(id->name) || !arrs.count(id->name)) return;
                 arr_used.insert(id->name);
+                if (!arr_loc.count(id->name)) arr_loc[id->name] = ix->loc;
                 std::vector<ExprPtr> a;
                 a.push_back(std::move(ix->index));
                 slot = call("ember_arr_get_" + id->name, std::move(a), ix->loc);
@@ -1158,7 +1160,17 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         ParseResult pr = parse(std::move(lr.toks));
         if (!pr.ok) { errs.push_back({0, 0, "internal: the shader prelude did not parse: " + pr.error}); return false; }
         for (StructDecl& s : pr.program.structs) prog.structs.push_back(std::move(s));
-        for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+        for (FuncDecl& f : pr.program.funcs) {
+            if (f.name.compare(0, 14, "ember_arr_get_") == 0) {
+                auto at = arr_loc.find(f.name.substr(14));
+                if (at != arr_loc.end()) {
+                    const Loc L = at->second;
+                    f.loc = L;
+                    walk_block(f.body, [&](Stmt& st) { st.loc = L; }, [&](ExprPtr& e) { e->loc = L; });
+                }
+            }
+            prog.funcs.push_back(std::move(f));
+        }
     }
     P.reindex();
     if (!P.specialise()) return false;
@@ -1211,6 +1223,15 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
     Q.reindex();
     std::function<void(ExprPtr&)> slot = [&](ExprPtr& p) {
         each_child(*p, [&](ExprPtr& c) { slot(c); });
+        if (auto* id = dynamic_cast<Ident*>(p.get())) {   // a global whole number reaches the chip as an int: one past 32 bits is cut to the nearest (gpu_view), and the processor reads it the same way
+            if (!Q.locals.count(id->name) && Q.globals.count(id->name) && Q.infer(*p) == "i64") {
+                const Loc l = p->loc;
+                std::vector<ExprPtr> a;
+                a.push_back(std::move(p));
+                p = call("__g32", std::move(a), l);   // (the writer leaves it out: the chip's text is the same)
+            }
+            return;
+        }
         if (auto* b = dynamic_cast<BinExpr*>(p.get())) {
             const bool shift = b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr;
             const bool arith = b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul || b->op == BinExpr::Op::Shl;
@@ -1251,6 +1272,8 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             return;
         }
         if (auto* a = dynamic_cast<AssignExpr*>(p.get())) {
+            if (auto* tc = dynamic_cast<CallExpr*>(a->target.get()))   // the target of an assignment is a place, not a read: undo the global's 32-bit cut there (the check that refuses it comes later)
+                if (tc->name == "__g32" && tc->args.size() == 1) a->target = std::move(tc->args[0]);
             if (!a->compound || Q.infer(*a->target) != "i64") return;
             const auto op = *a->compound;
             if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) a->value = mask31(std::move(a->value));
