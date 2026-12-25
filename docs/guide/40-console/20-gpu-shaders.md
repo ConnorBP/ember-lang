@@ -191,6 +191,27 @@ fn glow(x: f32, y: f32) -> i64 {
 - **Where it works.** `before` and `before_light` exist inside a shader (and the functions it calls); the game cannot read the picture (5.2 stays true) and the message says so. The processor's version works the whole picture out after every tick, so a cart that reads `before` and runs without a graphics chip pays for a full picture each tick: keep it light. The fused pass (a single full-screen shader with no `pget`) is not used while a cart reads `before`.
 - **Limits.** The console keeps one picture of 160 x 144 whatever the cart does (and one more for each call a tick that has not been covered), a call that reads `before` costs what any call costs (at most 8 a picture, 800 ms by the console's count for all of them), and `before` is one read of the texture. A cart cannot fill memory or time with it: it never grows, never reaches another cart's picture (every cart starts from nothing), and the pace of the chip and the work limit apply as to any shader.
 
+## 5h. Grids a shader fills: `@grid(w, h) @shader`, `fill` and `name[x, y]`
+
+A shader can fill a **grid of numbers** that other shaders, and the same shader on the next tick, read. This is how water that moves, falling sand, a heat map or any "every cell looks at its neighbours" game is made, on the chip and on the processor alike.
+
+```shader
+@grid(160, 144) @shader
+fn height(x: i64, y: i64) -> i64 {                 // one call for every cell
+    return height[x, y] + speed[x, y];             // `height[...]` inside `height`: what the grid held before this fill
+}
+@on_tick fn tick() { fill(speed); fill(height); shade(view); }
+```
+
+- **Fill.** `@grid(w, h)` above a `@shader` function that takes `(x: i64, y: i64)` and returns `i64` or `f32` makes a grid of `w * h` cells with that name. `fill(name);` in `@on_tick` (or a function it calls) fills it: the function runs once for every cell and what it returns is the new cell. A cell is one 32-bit number: a whole number (wrapped to 32 bits as everywhere in a shader) or an `f32`. There are no vector or struct cells: put two numbers in two grids (the pond keeps `height` and `speed`), or pack them into one whole number.
+- **Read.** `name[x, y]` in any shader (a picture shader, another filler) gives the cell. Outside the grid it reads 0 (on the chip and on the processor alike, however large the number). In its own filler it gives what the grid held **before** this fill, so a cell can look at all its neighbours in the old state without a second copy. A grid you fill with `f32` is read as `f32`, a whole-number grid as `i64`.
+- **Order.** Every `fill` of a tick runs first, in the order called, then the shaders of `shade` read the result: `fill(a); fill(b);` lets `b` read the new `a`, and a `fill` called after `shade` in the same tick still comes first. A fill is made once for every tick that runs, however many frames are drawn.
+- **Zero.** Every grid is 0 in the first tick of a cart and again after a restart, a hot swap, a reset or a lost graphics context (the same moments as `before`, 5g). A fill of a tick that did not run is not made up.
+- **Not allowed** (the message says which line): the game reading a grid (`name[x, y]` outside a shader), a shader calling `fill`, `shade(name)` of a grid shader, `pget`, `before`, the block world or `return -1` inside a grid shader, a grid shader with other parameters.
+- **Limits** (a cart that goes beyond them is refused when it loads, with the number in the message): sides from 1 to 1024, at most 4 grids, 4 MB of cells together (1024 x 1024 is exactly one grid), at most 8 fills in a tick (the others do nothing, and the log says so). The work of all fills counts against the same 800 ms a picture may take by the console's count; a fill that would take more on the chip is left out, and on the processor the whole picture has the 1,500 million unit budget of the picture. Each grid is two textures of `w * h * 4` bytes on the chip.
+- **Same everywhere.** A grid of whole numbers is the same, cell by cell, on the chip, in the browser and on the processor, for as long as the cart runs. With `f32` cells a `sin` or a division can differ in the last bit between chips, and a grid carries that difference on (a shader that reads such a grid should not decide a whole number on it unless it rounds).
+- **In the examples.** `pond` (two grids, `height` and `speed`; arrows and A throw a stone in) and `sand` (one grid of types; A pours sand, B builds rock) are at the top of the shader examples. Note that `@grid(w, h, d)` on a global array (section 3) reads the game's own array; `@grid(w, h)` on a shader function makes a grid the shader fills.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
