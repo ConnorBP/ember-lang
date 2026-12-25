@@ -1661,7 +1661,8 @@ const char kFarWalkGlsl[] = R"GLSL(
 uniform highp usampler2D u_far;
 bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hside, out int hid, out int hy, out ivec2 hc) {
   ht = 0.0; hside = 0; hid = 0; hy = 0; hc = ivec2(0);
-  float bx = float(u_ve[0] + 1024), bz = float(u_ve[1] + 1024);
+  int h0 = u_ve[0] + ((u_ve[7] >> 16) & 3) * 256, h1 = u_ve[1] + ((u_ve[7] >> 18) & 3) * 256;
+  float bx = float(h0 + 1024), bz = float(h1 + 1024);
   float px = f.x + bx, pz = f.z + bz, fy = f.y;
   float qx = d.x >= 0.0 ? 1.0 : 0.0, qz = d.z >= 0.0 ? 1.0 : 0.0;
   float ix = 1.0 / (max(abs(d.x), 0.000001) * (qx * 2.0 - 1.0));
@@ -1676,7 +1677,7 @@ bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hsid
   int u = int(floor((px + d.x * t) * 0.25)), w = int(floor((pz + d.z * t) * 0.25));
   float txx = ((float(u) + qx) * 4.0 - px) * ix, txz = ((float(w) + qz) * 4.0 - pz) * iz;
   int side = 0;
-  int ofc = u_ve[0] >> 2, ofz = u_ve[1] >> 2;
+  int ofc = h0 >> 2, ofz = h1 >> 2;
   for (int i = 0; i < 160; i++) {
     if (t > tmax) return false;
     float y0 = fy + d.y * t;

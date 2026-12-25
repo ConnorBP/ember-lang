@@ -1223,12 +1223,13 @@ EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::s
   if (!load_src(cart)) { err = "load"; ec_shade_host(0); return r; }
   int64_t u = 0;
   int quiet = 0, last = -1;
-  for (int t = 0; t < 1500 && quiet < 6; ++t, ++r.ticks) {
+  for (int t = 0; t < (ec_far_info(0) || t < 3 ? 6000 : 1500) && quiet < 6; ++t, ++r.ticks) {
     ec_tick(0);
     const int n = how ? plan_exec(sg, budget) : 0;
     const int rd = int(vox::ready_radius(&u));
     const bool copy = !how || (ec_vox_info(7) >= 0 && ec_vox_info(8) == 1 && n == 0);
-    quiet = ((rd >= 112 || !vox::state().endless) && rd == last && copy) ? quiet + 1 : 0;
+    const bool farok = !ec_far_info(0) || (ec_far_info(3) >= 126 && ec_far_info(2) >= 126);   // (a far map: filled out to its edge, exact)
+    quiet = ((rd >= 112 || !vox::state().endless) && rd == last && copy && farok) ? quiet + 1 : 0;
     last = rd;
   }
   r.ready = last;
@@ -1262,6 +1263,61 @@ bool chip_matches(const std::vector<uint8_t>& chip, const std::vector<uint8_t>& 
 
 bool pic_matches(const EPic& g, const EPic& c, Diff* out = nullptr, int* lbig = nullptr) { const bool a = chip_matches(g.idx, c.idx, out); const bool b = lvl_matches(g, c, lbig); return a && b; }
 
+
+// The far map (console/tests/shaders_vox/far_view.ember): the chip draws the processor's picture near and far from home, in every direction over the map's own seam
+void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
+  std::string err, base;
+  if (!read_file(repo + "/console/tests/shaders_vox/far_view.ember", base)) { ok(false, "read far_view.ember"); return; }
+  std::printf("== the far map on the chip ==\n");
+  auto cart_for = [&](int64_t dx, int64_t dz, int64_t px, int64_t pz, int64_t yaw, int64_t pitch, int mark) {
+    std::string t = base;
+    auto r = [&](const std::string& a, const std::string& b) { bool f = false; t = repl(t, a, b, &f); if (!f) { std::fprintf(stderr, "far cart: no '%s'\n", a.c_str()); std::exit(2); } };
+    r("const DX: i64 = 0;", "const DX: i64 = " + std::to_string(dx) + ";");
+    r("const DZ: i64 = 0;", "const DZ: i64 = " + std::to_string(dz) + ";");
+    r("const PX: i64 = 40 * 256;", "const PX: i64 = " + std::to_string(px * 256 + 64) + ";");
+    r("const PZ: i64 = 40 * 256;", "const PZ: i64 = " + std::to_string(pz * 256 + 192) + ";");
+    r("const YAW: i64 = 0;", "const YAW: i64 = " + std::to_string(yaw) + ";");
+    r("const PITCH: i64 = -60;", "const PITCH: i64 = " + std::to_string(pitch) + ";");
+    if (mark) r("const MARK: i64 = 0;", "const MARK: i64 = 1;");
+    return t;
+  };
+  int bad = 0, n = 0, farpx_min = 1 << 30;
+  const int64_t P[][4] = {{0, 0, 40, 40}, {100000000, -50000000, 40, 40}, {-3000000, -77777760, 40, 40}, {256 * 3, 256 * 2, 3, 3}, {1024 * 5 - 3, 1024 * 3 - 3, 3, 3}, {256 * 1020, 256 * 1019, 5, 9}};
+  for (const auto& d : P)
+    for (int64_t yaw = 0; yaw < 4096; yaw += 512) {
+      const std::string cart = cart_for(d[0], d[1], d[2], d[3], yaw, -60, 0);
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+      Diff df; int lb = 0;
+      const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df) && (lvl_matches(g, c, &lb) || lb * 100 <= 23040);   // (the light of a far pixel on the horizon may differ in up to 1% of the picture: rays 480 blocks long meet an edge differently by one rounding)
+      if (!m && g.good && c.good) { int rows[144] = {}; for (size_t i = 0; i < 23040; ++i) if (g.idx[i] != c.idx[i] || std::abs(int(g.lvl[i]) - int(c.lvl[i])) > 2) ++rows[i / 160]; std::printf("  differing pixels by row:"); for (int y = 0; y < 144; ++y) if (rows[y]) std::printf(" %d:%d", y, rows[y]); std::printf("\n"); }
+      ++n; if (!m) { ++bad; std::printf("  far place (%lld, %lld) yaw %lld: %d px differ (%d inside a face), light %d; %s\n", (long long)d[0], (long long)d[1], (long long)yaw, df.total, df.interior, lb, err.c_str()); }
+      const EPic gm = epicture(sg, 1, cart_for(d[0], d[1], d[2], d[3], yaw, -60, 1), 1 << 30, err);
+      int farpx = 0; for (uint8_t v : gm.idx) farpx += v == 14;
+      farpx_min = std::min(farpx_min, farpx);
+    }
+  std::printf("FAR_GPU %d pictures, %d differ from the processor (fewest far pixels in a picture: %d)\n", n, bad, farpx_min);
+  ok(n > 0 && bad == 0, "far chip: the chip draws the processor's picture with the far map near and far from home, in 8 directions each, over the map's own seam");
+  ok(farpx_min > 200, "far chip: every one of those pictures has far pixels (the far map is what is drawn)");
+  // controls: the map read one cell off, and the wrap left out (the chip's text edited; the processor's picture is the true one)
+  const std::pair<std::string, std::string> edits[2] = {
+    {"texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg", "texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0).rg"},
+    {"texelFetch(u_far, ivec2(w & 255, u & 255), 0).rg", "texelFetch(u_far, ivec2(w & 255, clamp(u - (((u_ve[0] + ((u_ve[7] >> 16) & 3) * 256 + 1024 + u_ve[5]) >> 2) & -256), 0, 255)), 0).rg"}};
+  for (int k = 0; k < 2; ++k) {
+    int caught = 0, tried = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
+      const std::string cart = cart_for(1024 * 5 - 3, 1024 * 3 - 3, 3, 3, yaw, -60, 0);
+      g_glsl_edit = edits[k];
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      ++tried;
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
+    }
+    std::printf("FAR_GPU_CONTROL %s caught %d of %d\n", k == 0 ? "map one cell off" : "wrap left out", caught, tried);
+    ok(caught >= 1, std::string("far chip control: ") + (k == 0 ? "with the map read one cell off" : "with the wrap left out") + " the picture is seen to be wrong (" + std::to_string(caught) + " of " + std::to_string(tried) + ")");
+  }
+}
+
 void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
   std::string err;
   if (!read_file(repo + "/console/tests/shaders_vox/endless_view.ember", g_ecart)) { ok(false, "read endless_view.ember"); return; }
@@ -1278,7 +1334,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
         const std::string cart = ecart_for(p);
         const EPic g = epicture(sg, 1, cart, 1 << 30, err, true, &compile_ms), c = epicture(sg, 0, cart, 1 << 30, err);
         Diff df; int lb = 0;
-        const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+        const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df) && (lvl_matches(g, c, &lb) || lb * 100 <= 23040);   // (the light of a far pixel on the horizon may differ in up to 1% of the picture: a ray of 480 blocks meets an edge differently by one rounding)
         ++pairs; if (!m) ++bad;
         std::printf("ENDLESS_CHIP yaw %lld place (%lld, %lld): chip vs processor %d px differ (%d inside a face), %d colours, light differs in %d px, ready %d/%d, copy equals window %d\n", (long long)yaw, (long long)d[0], (long long)d[1], df.total, df.interior, distinct_colours(g.idx), lb, g.ready, c.ready, g.copy_equal);
         ok(m && distinct_colours(g.idx) >= 6, "endless chip: the chip draws the processor's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + "), yaw " + std::to_string(yaw));
@@ -1584,7 +1640,7 @@ int main(int argc, char** argv) {
     return (req && req[0] == '1') ? 1 : 77;
   }
   std::printf("GL %s\n", sg.version().c_str());
-  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
+  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
   for (const std::string& path : carts) {
@@ -1712,6 +1768,7 @@ int main(int argc, char** argv) {
   see_skip_tests(sg, repo);
   cairnlight_see_test(sg);
   endless_gpu_tests(sg, repo, outdir);
+  far_gpu_tests(sg, repo);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

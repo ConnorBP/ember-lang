@@ -298,7 +298,8 @@ bool far_walk(float fx, float fy, float fz, float dx, float dy, float dz, float 
     *h = FarHit();
     if (!g_far) return false;
     const uint8_t* D = g_far->data;
-    const float bx = float(E[0] + 1024), bz = float(E[1] + 1024);   // a multiple of 256 is added so that every cell number is positive: the slot is the number & 255
+    const int h0 = E[0] + ((E[7] >> 16) & 3) * 256, h1 = E[1] + ((E[7] >> 18) & 3) * 256;   // home modulo 1,024 blocks: the slot is the cell number & 255
+    const float bx = float(h0 + 1024), bz = float(h1 + 1024);   // (a multiple of 1,024 is added so that every cell number is positive)
     const float px = fx + bx, pz = fz + bz;
     const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
     const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
@@ -311,7 +312,7 @@ bool far_walk(float fx, float fy, float fz, float dx, float dy, float dz, float 
     int u = ifl((px + dx * t) * 0.25f), w = ifl((pz + dz * t) * 0.25f);
     float txx = ((float(u) + qx) * 4.0f - px) * ix, txz = ((float(w) + qz) * 4.0f - pz) * iz;
     int side = 0;
-    const int ofc = E[0] >> 2, ofz = E[1] >> 2;
+    const int ofc = h0 >> 2, ofz = h1 >> 2;
     const int ecx = E[5] >> 2, ecz = E[6] >> 2;
     const int knob = g_far_knob;
     for (int i = 0; i < kFarTurns; ++i) {

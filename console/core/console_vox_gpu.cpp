@@ -69,7 +69,7 @@ void end_frame(int* out) {
     out[4] = int(std::min<int64_t>(ready_radius(&u), 128));
     if (g_test_ready_cap != 0) out[4] = std::min(out[4], std::max(g_test_ready_cap, 0));   // (-1: none ready)
     out[5] = int(fl_shr(S.cx, 8) - hx); out[6] = int(fl_shr(S.cz, 8) - hz);
-    if (far_active()) out[7] = (std::min(std::max(far_ok_cells() + 1, 0), 255)) | (g_far_near << 8);
+    if (far_active()) out[7] = (std::min(std::max(far_ok_cells() + 1, 0), 255)) | (g_far_near << 8) | (int((hx >> 8) & 3) << 16) | (int((hz >> 8) & 3) << 18);   // + home's bits 8 and 9: the far map's slot is the cell number mod 256, 1,024 blocks
 }
 void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen) {
     const State& S = state();
