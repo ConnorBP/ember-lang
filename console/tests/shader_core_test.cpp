@@ -1163,6 +1163,30 @@ int main(int argc, char** argv) {
     ec_shade_host(0);
     ec_tick(0);
     ok(int32_t(ec_shade_grid_cells(0)[5]) == 0, "grids hostile: a cart does not see the grid of the cart before");
+    // A host that hands the picture to the core for a while and takes it back with no tick in between (the pause screen of the handheld's program does that)
+    // keeps what its chip holds: the grids and the picture before are forgotten only when a tick ends on the other side.
+    {
+      ec_shade_host(1);
+      ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 7 + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return (g[1, 1] + before(x as i64, y as i64)) & 15; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids: the pause cart loads");
+      ec_tick(0);
+      ec_shade_fills_done();   // (the chip drew the fill)
+      ec_tick(0);
+      ec_shade_fills_done();
+      const int e0 = ec_shade_epoch();
+      ok(ec_shade_has_last() == 1, "grids: two ticks ran on the chip's side");
+      ec_shade_host(0);        // the pause screen opens ...
+      ec_shade_host(1);        // ... and closes: no tick ran in between
+      ok(ec_shade_epoch() == e0 && ec_shade_has_last() == 1, "grids: a pause (the host flag off and on again with no tick between) forgets nothing (epoch " + std::to_string(e0) + " -> " + std::to_string(ec_shade_epoch()) + ")");
+      ec_tick(0);
+      ok(ec_shade_epoch() == e0 && ec_shade_fill_count() == 1, "grids: the tick after the pause goes on with the chip's grids");
+      ec_shade_fills_done();
+      ec_shade_host(0);        // the chip is gone for good: the next tick runs on the processor
+      ok(ec_shade_epoch() == e0, "grids: nothing is forgotten before a tick runs on the other side");
+      ec_tick(0);
+      ok(ec_shade_epoch() != e0 && int32_t(ec_shade_grid_cells(0)[5]) == 7, "grids: a tick on the other side starts both from zero, and its own fill counts (cell " + std::to_string(int32_t(ec_shade_grid_cells(0)[5])) + ")");
+      ec_tick(0);
+      ok(int32_t(ec_shade_grid_cells(0)[5]) == 14, "grids: the processor goes on from there");
+    }
     std::printf("grids hostile block: %d ms\n", int(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gt0).count()));
   }
 

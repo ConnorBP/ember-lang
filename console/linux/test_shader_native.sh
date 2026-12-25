@@ -23,8 +23,8 @@ for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+
 run() {  # run <cart> <out.ppm> [env...]
     local cart="$1" out="$2"; shift 2
     FILES+=("$out")
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks 30 --no-audio \
-        --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" 2>&1
+    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${TICKS:-30}" --no-audio \
+        --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" ${MORE:-} 2>&1
 }
 n=0
 for f in "$REPO"/console/tests/shaders/*.ember; do
@@ -49,4 +49,16 @@ for f in "$REPO"/console/tests/shaders/*.ember; do
     echo "  [ok] $c: GPU window == CPU window ($(echo "$g" | sed -n 's/^SHADER [0-9]* compiled on the GPU in \([0-9.]*\) ms.*/compile \1 ms/p' | head -1))"
     n=$((n + 1))
 done
+# The pause screen in the middle of a run (a tap of Select + Start at tick 20, again at 45): the grids a shader fills live on the chip, and they must still
+# be there when the game goes on. grid_heat holds heat from its first tick.
+TICKS=110 MORE="--messages on --input 20:192,25:0,45:192,50:0"
+g="$(run grid_heat "$T/pause.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "pause: the GPU run failed: $g"
+echo "$g" | grep -q '^SHADER gpu on' || fail "pause: the GPU path was not used: $g"
+p="$(run grid_heat "$T/pause.cpu.ppm" EMBER_GL_ES2=1)" || fail "pause: the CPU run failed: $p"
+MORE=""
+q="$(run grid_heat "$T/nopause.cpu.ppm" EMBER_GL_ES2=1)" || fail "pause: the CPU run without a pause failed: $q"
+TICKS=30
+cmp -s "$T/pause.cpu.ppm" "$T/nopause.cpu.ppm" && fail "pause: the run with the pause shows the picture of the run without one (the game did not pause)"
+cmp -s "$T/pause.gpu.ppm" "$T/pause.cpu.ppm" || fail "pause: after the pause screen the window drawn on the GPU differs from the CPU one (the grids on the chip were lost)"
+echo "  [ok] pause: the grids on the chip are kept over the pause screen (GPU window == CPU window after it)"
 echo "test_shader_native: PASS ($n carts)"

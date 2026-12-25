@@ -794,6 +794,7 @@ std::vector<ShadeCall> g_calls;
 bool g_ready = false;   // g_calls is constructed (device_reset also runs during static initialisation, in another TU)
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
+bool g_state_host = false;               // the side that drew when the last tick ended: it holds the grids and the picture before (see shade_end_tick)
 std::vector<ShadeCall> g_fills;          // the `fill` calls of this tick, in order, not yet worked out (the processor does it at the end of the tick, a chip draws them first)
 bool g_any_grid = false;                 // some shader of the set fills a grid
 int g_fills_logged = 0;
@@ -1221,6 +1222,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_fills.clear();
     g_grids.clear();
     g_any_grid = false;
+    g_state_host = g_host_draws;
     if (g_set)
         for (const ShaderEntry& e : g_set->list)
             if (e.grid >= 0) {
@@ -1244,6 +1246,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
 // The picture before is forgotten, and so is what the live calls saw of it: they are drawn again from an empty picture (a host that lost its graphics context
 // does this, so that the chip and the processor go on from the same nothing).
 void shade_forget_last() {
+    g_state_host = g_host_draws;
     for (GridBuf& gb : g_grids) std::fill(gb.cur.begin(), gb.cur.end(), 0u);   // the chip's copies of the grids are gone too: both sides go on from zero
     g_fills.clear();
     g_last.reset();
@@ -1256,6 +1259,7 @@ void shade_forget_last() {
 
 void shade_clear() {
     if (!g_ready) return;
+    g_state_host = g_host_draws;
     for (GridBuf& gb : g_grids) std::fill(gb.cur.begin(), gb.cur.end(), 0u);
     g_fills.clear();
     g_last.reset();
@@ -1302,6 +1306,17 @@ void shade_run_fills() { if (g_set && !g_host_draws) run_fills(); }
 
 void shade_end_tick() {
     if (!g_set) return;
+    // Another side draws than when the tick before ended (the chip went away, or came): the grids and the picture before of the old side are not the new side's,
+    // so both go on from nothing. Asked here and not in ec_shade_host: a host that hands the picture to the core for a while with no tick in between (a pause
+    // screen over the game) and takes it back keeps what its chip holds. The fills of this tick stay: they are the first on the new side.
+    if (g_state_host != g_host_draws) {
+        g_state_host = g_host_draws;
+        if (g_any_grid || g_any_last) {
+            std::vector<ShadeCall> fills = std::move(g_fills);
+            shade_forget_last();
+            g_fills = std::move(fills);
+        }
+    }
     if (g_any_grid && !g_host_draws) run_fills();   // the grids are worked out every tick, whether or not a picture is asked for
     if (!g_any_last) return;
     ++g_last_ticks;
@@ -1436,11 +1451,7 @@ const ShadeCall* call_at(int i) {
 
 using namespace ember::console;
 
-EC_API void ec_shade_host(int on) {
-    const bool was = g_host_draws;
-    g_host_draws = on != 0;
-    if (was != g_host_draws && g_ready) shade_forget_last();   // who draws changed: the grids (and the picture before) of the other side are not this side's: both start from nothing
-}
+EC_API void ec_shade_host(int on) { g_host_draws = on != 0; }   // (what the other side held is forgotten when the next tick ends on the new side: shade_end_tick)
 EC_API int ec_shader_count(void) { return g_set ? int(g_set->list.size()) : 0; }
 EC_API const char* ec_shader_glsl(int k) { const ShaderEntry* s = shader_at(k); return s ? s->g.glsl.c_str() : ""; }
 EC_API int ec_shader_glsl_len(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.glsl.size()) : 0; }
@@ -1516,7 +1527,7 @@ EC_API int ec_shade_each_tick(void) { return (g_any_last || g_any_grid) ? 1 : 0;
 EC_API int ec_shade_epoch(void) { return g_last_epoch; }
 EC_API int ec_shade_reads_before(void) { return g_any_last ? 1 : 0; }   // 1 when a shader of the cart reads before(): only then a host keeps the picture before (ec_shade_each_tick is also 1 for a cart with grids)
 EC_API int ec_shade_has_last(void) { return g_last_ticks > 0 ? 1 : 0; }   // a tick has ended since the picture before was forgotten: what the cart shows is "the picture before", even with no shade call in it
-EC_API void ec_shade_forget(void) { shade_forget_last(); }
+EC_API void ec_shade_forget(void) { shade_forget_last(); }   // the host lost its graphics context: the picture before and the grids are empty on both sides
 // Shader-filled grids (plan_GPU_SHADERS 10.12). A host that draws: after each tick, the fills of that tick (ec_shade_fill_count; per-call functions take
 // 1048576 + i for fill i: ec_shade_info 0 the shader, 7 the tick, 13 the uniform count, ec_shade_uniforms) are drawn in order before the picture's calls, each over
 // the whole grid into a second texture, which then becomes the grid; then ec_shade_fills_done. All grids are zero after an epoch change.
@@ -1532,7 +1543,7 @@ EC_API int ec_shade_grid_info(int k, int which) {   // 0 width, 1 height, 2 the 
 }
 EC_API const uint32_t* ec_shade_grid_cells(int k) { return (k >= 0 && size_t(k) < g_grids.size() && !g_grids[size_t(k)].cur.empty()) ? g_grids[size_t(k)].cur.data() : nullptr; }   // the processor's copy (tests)
 EC_API int ec_shade_fill_count(void) { return int(g_fills.size()); }
-EC_API void ec_shade_fills_done(void) { g_fills.clear(); }   // the host lost its graphics context: the picture before is empty on both sides
+EC_API void ec_shade_fills_done(void) { g_fills.clear(); }
 // 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
 // 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count
 EC_API int ec_shade_info(int i, int which) {
