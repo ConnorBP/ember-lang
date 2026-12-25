@@ -1362,6 +1362,27 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
     write_ppm(outdir, "endless_example_chip", g.idx); write_ppm(outdir, "endless_example_voxdraw", v.idx);
   }
+  // ---- 5b. pictures of a walk with the example (only with --out): the eye walks on, turning a little, the chip draws a picture every 6 ticks ----
+  if (!outdir.empty()) {
+    std::string ex;
+    read_file(repo + "/console/examples/endless.ember", ex);
+    ex = repl_all(repl_all(ex, "if (btn(0)) {", "if (1 == 1) {"), "if (btn(3)) { yaw = yaw + 24; }", "if (1 == 1) { yaw = yaw + 10; }");
+    sg.clear_programs(); ec_shade_host(1); g_vox_budget = 500000; ec_vox_gpu_reset();
+    if (load_src(ex)) {
+      std::vector<int> prog_of; int n = 0;
+      for (int t = 1; t <= 420; ++t) {
+        ec_tick(0);
+        if (t >= 60 && t % 24 == 0) {
+          Compared c; std::string e;
+          if (!draw_gpu(sg, prog_of, c, e, nullptr)) break;
+          char nm[32]; std::snprintf(nm, sizeof nm, "gpu_walk_%02d", n++);
+          write_ppm(outdir, nm, c.gpu_idx);
+        } else plan_exec(sg, 500000);
+      }
+      std::printf("ENDLESS_WALK_PICTURES %d pictures written\n", n);
+    }
+    ec_shade_host(0);
+  }
   // ---- 5. what it costs: the text of a bounded world against the twin, on this context ----
   {
     EPose p;
