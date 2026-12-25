@@ -157,7 +157,11 @@ struct AudioSynth {
 #endif
     }
 
-    bool init(bool quiet) {
+    // init = open_device + finish. The two halves exist so that the device can be opened beside the first cart's load (it only talks to SDL
+    // and ALSA); `finish` builds the scheduler and the lane filters, which compile Ember and read the code generation level the load sets.
+    bool init(bool quiet) { return open_device(quiet) && finish(); }
+
+    bool open_device(bool quiet) {
         const RatePick pick = pick_audio_rate(quiet);
         SDL_AudioSpec want{};
         want.freq = pick.rate;
@@ -212,6 +216,11 @@ struct AudioSynth {
                 }
             }
         }
+        return true;
+    }
+
+    bool finish() {
+        if (dev == 0) return false;
         sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
@@ -538,15 +547,51 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         return 1;
     }
     ember::lt_event("sdl_video_done");
-    if (SDL_InitSubSystem(init_flags & (SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK)) != 0) {
-        std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
+    // The pads (joystick init: 215 ms on the handheld) and the audio subsystem with the audio device (45 + 140 ms) are opened by two threads of
+    // their own beside the window and the first cart's load: they touch SDL and ALSA only (each its own subsystem), never the console core.
+    // The main thread joins them before it uses the pads or the device (`side_join`). EMBER_SDL_OVERLAP=0 does the same steps here, in a row.
+    AudioSynth synth;   // (before the threads: the audio thread fills in its device)
+    struct SideInit {
+        std::thread pads_t, audio_t;
+        bool pads_ok = true, audio_sub_ok = true;
+        std::string pads_err, audio_err;   // (SDL_GetError is per thread: the thread's text is kept)
+        void join() { if (pads_t.joinable()) pads_t.join(); if (audio_t.joinable()) audio_t.join(); }
+        ~SideInit() { join(); }
+    } side;
+    auto pads_step = [&]() {
+        if (SDL_InitSubSystem(init_flags & (SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK)) != 0) { side.pads_ok = false; side.pads_err = SDL_GetError(); }
+        ember::lt_event("sdl_pads_done");
+    };
+    auto audio_step = [&]() {
+        if (!(init_flags & SDL_INIT_AUDIO)) return;
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { side.audio_sub_ok = false; side.audio_err = SDL_GetError(); }
+        else if (!synth.open_device(opt.quiet)) side.audio_err = SDL_GetError();
+        ember::lt_event("audio_device_open");
+    };
+    {
+        const char* ov = std::getenv("EMBER_SDL_OVERLAP");
+        if (!(ov && std::strcmp(ov, "0") == 0)) {
+            side.pads_t = std::thread(pads_step);
+            side.audio_t = std::thread(audio_step);
+        } else {
+            pads_step();
+            audio_step();
+            if (!side.pads_ok || !side.audio_sub_ok) {
+                std::fprintf(stderr, "error: SDL_Init failed: %s\n", (side.pads_ok ? side.audio_err : side.pads_err).c_str());
+                return 1;
+            }
+        }
     }
-    ember::lt_event("sdl_pads_done");
-    if ((init_flags & SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
-        std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
-    }
+    // joins the threads; false when a step failed (the error is printed)
+    auto side_join = [&]() -> bool {
+        side.join();
+        if (!side.pads_ok || !side.audio_sub_ok) {
+            std::fprintf(stderr, "error: SDL_Init failed: %s\n", (side.pads_ok ? side.audio_err : side.pads_err).c_str());
+            return false;
+        }
+        return true;
+    };
+    auto quit_sdl = [&]() { side.join(); SDL_Quit(); };
     ember::lt_event("sdl_init_done");
     install_signal_handlers();
 
@@ -599,7 +644,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (opt.wait_load && !opt.wait_load()) {   // the first cart did not load (the error is printed): nothing of the window is wanted
             if (use_gl) glp.close();
-            SDL_Quit();
+            quit_sdl();
             return 2;
         }
         ember::lt_event("load_joined");
@@ -628,7 +673,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         win = SDL_CreateWindow("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags);
         if (!win) {
             std::fprintf(stderr, "error: SDL_CreateWindow failed: %s\n", SDL_GetError());
-            SDL_Quit();
+            quit_sdl();
             return 1;
         }
     }
@@ -639,7 +684,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (opt.wait_load && !opt.wait_load()) {   // (the look-off path, which has no GL block above)
         if (use_gl) glp.close();
         else if (win) SDL_DestroyWindow(win);
-        SDL_Quit();
+        quit_sdl();
         return 2;
     }
     const int fb_w = ec_width();
@@ -652,7 +697,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (!ren) {
             std::fprintf(stderr, "error: SDL_CreateRenderer failed: %s\n", SDL_GetError());
             SDL_DestroyWindow(win);
-            SDL_Quit();
+            quit_sdl();
             return 1;
         }
         tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, fb_w, fb_h);
@@ -660,7 +705,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             std::fprintf(stderr, "error: SDL_CreateTexture failed: %s\n", SDL_GetError());
             SDL_DestroyRenderer(ren);
             SDL_DestroyWindow(win);
-            SDL_Quit();
+            quit_sdl();
             return 1;
         }
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
@@ -717,10 +762,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     ember::lt_event("model_ready");
-    // (Not before the load has joined: the lane filters compile Ember scripts and read the code generation level the load sets.)
-    AudioSynth synth;
+    // (Not before the load has joined: the lane filters compile Ember scripts and read the code generation level the load sets. The device
+    // itself was opened by the side thread; `finish` makes the scheduler and the filters.)
+    if (!side_join()) {
+        if (use_gl) glp.close();
+        else { SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); }
+        quit_sdl();
+        return 1;
+    }
     if (!opt.no_audio) {
-        if (synth.init(opt.quiet)) {
+        if (synth.finish()) {
             if (!opt.quiet) {
                 // rate= is the scheduler's (what the synth renders at), have= what SDL reports, hw= the ALSA hardware
                 // stream's own rate (0 = not known): all three equal means nothing resamples. buffer= is the callback size.
@@ -743,7 +794,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
             }
         } else if (!opt.quiet) {
-            std::fprintf(stderr, "warning: SDL audio unavailable (%s); continuing muted\n", SDL_GetError());
+            std::fprintf(stderr, "warning: SDL audio unavailable (%s); continuing muted\n", side.audio_err.empty() ? SDL_GetError() : side.audio_err.c_str());
         }
     }
 
@@ -790,7 +841,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::fprintf(stderr, "error: invalid --pointer-script specification '%s'\n", opt.pointer_script.c_str());
         if (use_gl) glp.close();
         else { SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); }
-        SDL_Quit();
+        quit_sdl();
         return 2;
     }
     size_t next_pointer_event = 0;
@@ -1997,7 +2048,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         SDL_DestroyRenderer(ren);
         SDL_DestroyWindow(win);
     }
-    SDL_Quit();
+    quit_sdl();
     return exit_code;
 }
 
