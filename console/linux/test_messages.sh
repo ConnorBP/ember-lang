@@ -246,6 +246,27 @@ run "hold chord" dummy runner --ticks 100 "${ARGS[@]}" --input "20:192,60:0"
 grep -q '^DONE cart=launcher' <<< "$OUT" || fail "a hold of Select+Start must still go to the launcher: $(echo "$OUT" | grep DONE)"
 echo "  [ok] a hold of Select+Start still goes to the launcher"
 
+# the MENU button of the full border on a touch screen or with the mouse: a tap pauses, a hold still goes to the launcher (window 1080 x 1920:
+# MENU at 894,1234, the layout of test_headless.sh section 15)
+FULL=(--display off --border full --width 1080 --height 1920 --messages on)
+run "menu tap" dummy runner --ticks 40 "${FULL[@]}" --pointer-script "20:894,1234,d;25:894,1234,u"
+panel_shown || fail "a tap of MENU did not show the pause screen"
+run "menu tap control" dummy runner --ticks 40 --display off --border full --width 1080 --height 1920 --messages off --pointer-script "20:894,1234,d;25:894,1234,u"
+no_panel || fail "control: a tap of MENU paused with --messages off"
+run "menu hold" dummy runner --ticks 100 "${FULL[@]}" --pointer-script "20:894,1234,d;80:894,1234,u"
+grep -q '^DONE cart=launcher' <<< "$OUT" || fail "a hold of MENU must still go to the launcher: $(echo "$OUT" | grep DONE)"
+echo "  [ok] MENU button: a tap pauses, a hold goes to the launcher"
+
+# the interface other parts use (the shader system's "drawn without its graphics" / "try again"): any title, lines and choices with their own ids
+run "custom message" dummy runner --ticks 60 "${ARGS[@]}" --test-message 20 --input "30:8,32:0,35:16,37:0"
+grep -q '^MESSAGE choice=101$' <<< "$OUT" || fail "the example message: choice 2 (id 101) did not come back: $(echo "$OUT" | grep MESSAGE)"
+[ "$(traced)" = "0 10 20 30 40 " ] || fail "the example message: the game's ticks '$(traced)': stopped at 20, the screen closed, went on"
+run "custom message shown" dummy runner --ticks 40 "${ARGS[@]}" --test-message 20
+panel_shown || fail "the example message is not in the window"
+run "custom message control" dummy runner --ticks 40 "${BASE_ARGS[@]}" --messages off --test-message 20
+no_panel || fail "control: the example message shows with --messages off"
+echo "  [ok] the message interface: title, lines, two choices with the caller's ids; the choice comes back, the game goes on"
+
 # ---- 4. the system's lifecycle events --------------------------------------------------------------------------------------------------
 run "background" dummy runner --ticks 60 "${ARGS[@]}" --lifecycle-script "25:bg;40:fg"
 [ "$(traced)" = "0 10 20 " ] || fail "background: the game kept ticking: '$(traced)'"

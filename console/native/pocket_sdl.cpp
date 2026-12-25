@@ -1384,6 +1384,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 handle_event(le);
             }
 
+            if (opt.test_message_tick >= 0 && total_ticks == opt.test_message_tick && messages_on && !mscreen.active()) {
+                // The example of the interface (the shader system's message): ids from kMsgUserBase up come back to the caller's function.
+                Message m;
+                m.title = "NO GRAPHICS";
+                m.add("This game is drawn without its graphics.");
+                m.add("Try again with the graphics on?", Tone::Dim);
+                m.choices = {{"TRY AGAIN", kMsgUserBase}, {"CARRY ON", kMsgUserBase + 1}};
+                m.cancel_id = kMsgUserBase + 1;
+                show_message(m, [&](int id) { std::printf("MESSAGE choice=%d\n", id); std::fflush(stdout); }, 3);
+            }
+
             // Raw buttons (what the pressed art shows) vs the cart's buttons, which add MENU's chord outside the bootloader.
             input.log_tick();
             const PadFrame padf = input.poll_pad();

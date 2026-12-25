@@ -94,6 +94,7 @@ void print_usage(const char* argv0) {
         "  --status on|off      The handheld status bar above the picture: time, Wi-Fi, battery (env EMBER_POCKET_STATUS; default on).\n"
         "                       Only with --border handheld. off = the plain handheld border (env EMBER_POCKET_CLOCK=12|24 sets the clock)\n"
         "  --messages on|off    The program's own message screens: a stopped game, the pause screen (default on; with --ticks only when given)\n"
+        "  --test-message TICK  Testing: show the example message of the message interface at that tick (prints MESSAGE choice=N)\n"
         "  --calm               Calm mode: scale the flash gain and bloom (env EMBER_POCKET_CALM=0|1)\n"
         "  --dump-screen-state PATH  Write the final screen state (46,158 bytes: look, calm, gain, indices, light plane, palette)\n"
         "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"
@@ -1020,6 +1021,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                 return 2;
             }
             opt.messages_explicit = true;
+        } else if (a == "--test-message") {
+            opt.test_message_tick = std::atoi(need("--test-message"));
         } else if (a == "--lifecycle-script") {
             opt.lifecycle_script = need("--lifecycle-script");
         } else if (a == "--display") {
