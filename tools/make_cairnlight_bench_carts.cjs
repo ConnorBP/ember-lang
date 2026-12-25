@@ -2,7 +2,7 @@
 // make_cairnlight_bench_carts.cjs [REPO] OUT_DIR
 // Writes the CAIRNLIGHT carts of the handheld test: the bundled game with its view distance and light setting fixed and a small driver that starts
 // the world by itself and then either walks a circle (or stands and turns) at a place, or flies a tour of the whole island. No cart code is changed
-// besides three default values; the driver is appended in memory. Names: cl_<scene>_v<24|40|56>_<full|plain>.ember and cl_tour_<time>_v..._<..>.ember.
+// besides three default values; the driver is appended in memory. Names: cl_<scene>_v<40|80|112>_<full|plain>.ember, cl_tour_<time>_v..._<..>.ember and cl_dig_<time>_v<..>.ember (the tour as a player digs along it, the clock held at that time of day).
 // Scenes (the same places are in console/tests/cairnlight_gpu_scenes.cjs as b_<scene>, for picture pairs):
 //   day        the cairn's meadow at noon, a circle of 11 blocks               night   the same at night with 48 lamps set in a ring
 //   dusk       the same with the sun low (long shadows, the glow of dusk)       forest  dense trees, a circle of 6 blocks
@@ -10,8 +10,9 @@
 //   lake       the west beach looking out over the sea, standing, turning to and fro (a view full of water, for the water's cost)
 //   stand, standdig, nightstand   the meadow with nobody walking: looking level by day, looking down by day (the hand's own cost), at night with the lamp ring (the three the hand test uses)
 //   reeds, mixed, reedsnight, tufts   the day (or night) meadow of 'day' with a field of plants over 30 x 30 blocks, half of the cells: all reeds, or the five kinds (the cost of the cross blocks)
-// Views 24, 40 and 56 and the light settings FULL and PLAIN for day and night; the other scenes at view 40 FULL (and forest and steep also at 56).
-// The tour carts walk from place to place over the wide island (14 legs of 5 seconds), at walking height, turning. ASCII only.
+// Views 40, 80 and 112 (the view setting's three values) and the light settings FULL and PLAIN for day and night; the other scenes at view 40 FULL (and forest and steep also at 112).
+// The tour carts walk from place to place over the wide island (14 legs of 5 seconds), at walking height, turning. The dig carts fly a tour at a steady speed and set or take away a block
+// beside the player every third of a second (the changes the world's copy on the chip must take), with the clock held at day (9000), dusk (26500) or night (31000, 48 lamps). ASCII only.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -68,7 +69,7 @@ fn bn_plants(c: i64) {
 const head = (sp) => `
 global bn_t: i64 = 0;
 global bn_play: i64 = 0;
-${sp.lamps ? lampCode : ''}${sp.plants ? plantCode(sp.plants) : ''}
+${sp.lamps ? lampCode : ''}${sp.plants ? plantCode(sp.plants) : ''}${sp.globals || ''}
 @on_tick
 fn tick() {
     bn_t += 1;
@@ -121,18 +122,52 @@ const make = (name, sp, view, light, body) => {
   rep('global g_set_light: i64 = 0;', 'global g_set_light: i64 = ' + light + ';');
   rep(HEAD, 'fn cl_inner_bench() {');
   s += head(sp) + body;
-  const file = 'cl_' + name + '_v' + [24, 40, 56][view] + '_' + (light ? 'plain' : 'full') + '.ember';
+  const file = 'cl_' + name + '_v' + [40, 80, 112][view] + '_' + (light ? 'plain' : 'full') + '.ember';
   fs.writeFileSync(path.join(OUT, file), s);
   made.push(file);
 };
 for (const [name, sp] of Object.entries(SCENES)) {
   const grid = name === 'day' || name === 'night';
-  if (sp.plants) { make(name, sp, 1, 0, place(sp)); continue; }
-  for (const view of grid ? [0, 1, 2] : (name === 'forest' || name === 'steep' ? [1, 2] : [1])) {
+  if (sp.plants) { make(name, sp, 0, 0, place(sp)); continue; }
+  for (const view of grid ? [0, 1, 2] : (name === 'forest' || name === 'steep' ? [0, 2] : [0])) {
     for (const light of grid || name === 'lake' ? [0, 1] : [0]) make(name, sp, view, light, place(sp));
   }
 }
 for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false], ['night', 31000, true]]) {
   for (const view of name === 'day' ? [0, 1, 2] : [1]) make('tour_' + name, { world: 1, time, lamps }, view, 0, tour());
+}
+// the dig tours: the same start, a steady flight over the island, a block set or taken away beside the player every 20 ticks, the clock held
+const digTour = (time) => `
+        g_time = ${time};
+        g_vy = 0; g_lag = 0; g_ground = 0;
+        let n: i64 = (tw_i + 1) % TN;
+        let dx: i64 = TW[n * 2] * 256 - tw_x; let dz: i64 = TW[n * 2 + 1] * 256 - tw_z;
+        let ax: i64 = abs_i64(dx); let az: i64 = abs_i64(dz);
+        let l: i64 = max_i64(ax, az) + min_i64(ax, az) / 2 + 1;
+        if (l < 300) { tw_i = n; } else { tw_x += dx * 34 / l; tw_z += dz * 34 / l; }
+        let mut best: i64 = 0; let mut bv: i64 = 0 - (1 << 40);
+        for (let mut k: i64 = 0; k < 64; k += 1) { let v: i64 = isin(k * 64) * dx + icos(k * 64) * dz; if (v > bv) { bv = v; best = k * 64; } }
+        let mut turn: i64 = ((best - tw_yaw) & 4095); if (turn > 2048) { turn -= 4096; }
+        tw_yaw = (tw_yaw + clamp_i64(turn, 0 - 14, 14)) & 4095;
+        let want: i64 = (top_cell(tw_x / 256, tw_z / 256, 62) + 1) * 256;
+        if (tw_h == 0) { tw_h = want; }
+        tw_h = max_i64(tw_h + clamp_i64(want - tw_h, 0 - 40, 60), want);
+        g_px = tw_x; g_pz = tw_z; g_py = tw_h;
+        if ((bn_play % 20) == 0) { let c: i64 = tw_x / 256 + 3; let e: i64 = tw_z / 256 + 3; let y: i64 = top_cell(c, e, 62); if ((bn_play / 20) % 2 == 0) { vox_set(c, y + 1, e, B_LOAM); } else { vox_set(c, y, e, 0); } }
+        g_yaw16 = ((tw_yaw + isin(bn_play * 9) / 30) & 4095) * 16; g_pitch16 = (isin(bn_play * 13) / 60) * 16;
+    }
+}
+`;
+const digGlobals = `
+const TN: i64 = 14;
+const TW: i64[28] = [60, 81, 100, 70, 128, 84, 128, 104, 128, 86, 164, 74, 182, 70, 196, 90, 176, 120, 160, 182, 192, 180, 150, 170, 70, 170, 60, 100];
+global tw_i: i64 = 0;
+global tw_x: i64 = 15360;
+global tw_z: i64 = 20736;
+global tw_h: i64 = 0;
+global tw_yaw: i64 = 1024;
+`;
+for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false], ['night', 31000, true]]) {
+  for (const view of [0, 1, 2]) make('dig_' + name, { world: 1, time, lamps, globals: digGlobals }, view, 0, digTour(time));
 }
 console.log(made.length + ' carts in ' + OUT);
