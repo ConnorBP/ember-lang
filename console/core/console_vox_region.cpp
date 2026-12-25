@@ -7,6 +7,7 @@
 #include "console_vox_region.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -68,6 +69,7 @@ RegStats g_stats;
 std::string g_msg;
 bool g_msg_ready = false;
 
+inline int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void say(const std::string& s) { if (!g_msg_ready) { g_msg = s; g_msg_ready = true; } }
 
 inline Key key_of_piece(int64_t cx, int64_t cz) { return Key{fl_shr(cx, 5), fl_shr(cz, 5)}; }
@@ -293,6 +295,8 @@ void save_region(const Key& k, Reg& r, bool orphan) {
 }
 
 void save_dirty(bool all) {
+    const int64_t t0 = now_ns();
+    struct Timer { int64_t t0; ~Timer() { g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t0); } } timer{t0};
     for (auto& e : g_regs) {
         Reg& r = e.second;
         const bool want = r.dirty || (g_knob[4] && r.state == 2);
@@ -309,6 +313,8 @@ bool any_dirty() {
 }
 
 void decode_one() {
+    const int64_t t0 = now_ns();
+    struct Timer { int64_t t0; ~Timer() { g_stats.worst_decode_ns = std::max(g_stats.worst_decode_ns, now_ns() - t0); } } timer{t0};
     for (auto& e : g_regs) {
         Reg& r = e.second;
         if (r.raw.empty() || r.state != 1) continue;
@@ -509,6 +515,8 @@ void reg_tick() {
     if (!g_att) return;
     const State& S = state();
     if (!S.cells || !S.endless) return;
+    const int64_t tick_t0 = now_ns();
+    struct Timer { int64_t t0; ~Timer() { g_stats.worst_tick_ns = std::max(g_stats.worst_tick_ns, now_ns() - t0); } } tick_timer{tick_t0};
     ++g_tick;
     decode_one();
     // the regions round the camera

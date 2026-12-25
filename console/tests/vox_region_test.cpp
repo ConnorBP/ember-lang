@@ -196,6 +196,7 @@ int settle(Host& h, int want = 100, int max = 4000) {
 bool start(Host& h, int64_t bx, int64_t bz, int want = 100) {
   g_seq = 0;
   if (!load_cart()) return false;
+  for (int i = 0; i < 64; ++i) S()[i] = 0;   // (the saves outlive a load: the last run's command must not run again)
   if (h.use_files) h.files.bind(h.base);
   else ec_reg_attach(1);
   cam(bx, bz);
@@ -444,6 +445,249 @@ int64_t writes_in(int ticks, int interval_knob) {
   return w;
 }
 
+// ------------------------------------------------------------------ damage, a full store, several worlds
+std::vector<uint8_t> slurp(const fs::path& p) { std::vector<uint8_t> v; ls::read_bounded_bytes(p, v, 1 << 24); return v; }
+void spit(const fs::path& p, const std::vector<uint8_t>& v) { ls::atomic_write_file(p, v.data(), v.size()); }
+int64_t blocks_wrong(const Plan& p) { int64_t l = 0; return check_blocks(p, &l); }
+
+// the tower now, the pit later (a second save): returns the files' paths of the region
+struct Two { std::vector<fs::path> files; };
+void two_saves(Host& h, const Plan& p, int64_t bx, int64_t bz) {
+  cmd(1, p.tx, 20, p.tz, p.tx + 2, 44, p.tz + 2, 7); tick(h, 3);
+  tick(h, 2000);   // a save (the tower), then half a minute
+  cmd(1, p.px, 8, p.pz, p.px + 7, 19, p.pz + 7, 0); tick(h, 3);
+  tick(h, 2000);   // the second save (the tower and the pit)
+  (void)bx; (void)bz;
+}
+// mode 0 the newest copy is damaged (the older one is read); 1 the same with a reader that takes the newest copy without its check sum (the control)
+bool fall_back_ok(int mode) {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  const Plan p{20, 21, 40, 36};
+  if (!start(h, 0, 0)) return false;
+  two_saves(h, p, 0, 0);
+  stop(h);
+  // the newest copy: flip a byte in the middle
+  const fs::path fa = ls::region_path(d.base(), kSeed, 0, 0, 'a'), fb = ls::region_path(d.base(), kSeed, 0, 0, 'b');
+  const auto ra = ls::region_read_best(d.base(), kSeed, 0, 0);
+  const fs::path newest = ra.ctr_a >= ra.ctr_b ? fa : fb;
+  auto bytes = slurp(newest);
+  if (bytes.size() < 60) return false;
+  bytes[bytes.size() / 2 + 8] ^= 0x55;
+  spit(newest, bytes);
+  Host h2;
+  h2.base = d.base();
+  if (mode == 1) {   // the control: the newest copy by its counter, whatever its content
+    h2.files.reader = [](const fs::path& b, int64_t w, int64_t rx, int64_t rz) {
+      ls::RegionRead r;
+      std::vector<uint8_t> a, c;
+      const bool oa = ls::read_bounded_bytes(ls::region_path(b, w, rx, rz, 'a'), a, 1 << 22), ob = ls::read_bounded_bytes(ls::region_path(b, w, rx, rz, 'b'), c, 1 << 22);
+      const uint32_t ca = oa && a.size() >= 40 ? ls::read_u32_le(&a[24]) : 0, cb = ob && c.size() >= 40 ? ls::read_u32_le(&c[24]) : 0;
+      const std::vector<uint8_t>& f = ca >= cb ? a : c;
+      if (f.size() < ls::kRegHeadBytes) return r;
+      r.state = 2;
+      r.data.assign(f.begin() + ls::kRegHeadBytes, f.end());
+      return r;
+    };
+  }
+  if (!start(h2, 0, 0)) return false;
+  settle(h2);
+  // the older copy is the tower alone: the tower is there, the pit is not
+  bool tower = true, pit_gone = true;
+  for (int64_t y = 20; y <= 44; ++y) tower = tower && vox::get(p.tx, y, p.tz) == 7;
+  for (int64_t y = 8; y <= 19; ++y) pit_gone = pit_gone && vox::get(p.px + 3, y, p.pz + 3) == (y <= 18 ? 1 : 2);
+  const int64_t bits = ec_reg_saved();
+  stop(h2);
+  return tower && pit_gone && (bits & vox::kSavedDamaged) == 0;
+}
+// both copies damaged: the land is made new there, the game is told, and nothing is ever written over the damaged files
+bool damaged_never_overwritten(bool naive) {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  const Plan p{20, 21, 40, 36};
+  if (!start(h, 0, 0)) return false;
+  two_saves(h, p, 0, 0);
+  stop(h);
+  for (char c : {'a', 'b'}) {
+    const fs::path f = ls::region_path(d.base(), kSeed, 0, 0, c);
+    auto b = slurp(f);
+    if (b.size() < 60) { std::fprintf(stderr, "no copy %c (%d files in the folder)\n", c, d.count()); return false; }
+    b[b.size() / 2 + 8] ^= 0x55;
+    spit(f, b);
+  }
+  const auto before_a = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')), before_b = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b'));
+  Host h2;
+  h2.base = d.base();
+  if (naive) h2.files.writer = [](const fs::path& p2, const uint8_t* dd, size_t n) { return ls::atomic_write_file(p2, dd, n); };
+  if (!start(h2, 0, 0)) return false;
+  settle(h2);
+  const int64_t bits0 = ec_reg_saved();
+  const bool told = (bits0 & vox::kSavedDamaged) != 0 && log_text().find("damaged") != std::string::npos;
+  cmd(2, 5, 30, 5, 7); tick(h2, 3000);   // the player builds on: the changes cannot be written over the damaged region
+  const int64_t bits1 = ec_reg_saved();
+  stop(h2);
+  bool same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a && slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b')) == before_b;
+  if (naive) {   // the control: a store that overwrites whatever is there
+    h2.files.bind(d.base());
+    std::vector<uint8_t> junk(100, 1);
+    ls::region_encode(kSeed, 0, 0, 9, junk.data(), junk.size(), junk);
+    spit(ls::region_path(d.base(), kSeed, 0, 0, 'a'), junk);
+    h2.files.unbind();
+    same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a;
+  }
+  return told && same && (bits1 & vox::kSavedDamaged) != 0;
+}
+// a store that is full: the saved region stays as it was, the game is told, the changes are written when there is room
+bool full_store_ok(bool truncating) {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  const Plan p{20, 21, 40, 36};
+  if (!start(h, 0, 0)) return false;
+  cmd(1, p.tx, 20, p.tz, p.tx + 2, 44, p.tz + 2, 7); tick(h, 3);
+  tick(h, 2000);
+  cmd(2, 3, 30, 3, 7); tick(h, 3);
+  tick(h, 2000);   // two saves: both copies hold a region
+  h.flush();
+  const auto fa = ls::region_path(d.base(), kSeed, 0, 0, 'a'), fb = ls::region_path(d.base(), kSeed, 0, 0, 'b');
+  const auto a0 = slurp(fa), b0 = slurp(fb);
+  bool full = true;
+  h.files.fault = [&](int kind, int64_t, int64_t) { return (kind == 2 && full) ? 2 : 0; };
+  if (truncating) h.files.writer = [&](const fs::path& p2, const uint8_t*, size_t) { if (full) { std::vector<uint8_t> none; spit(p2, none); return false; } return false; };
+  if (truncating) h.files.fault = nullptr;
+  cmd(1, p.px, 8, p.pz, p.px + 7, 19, p.pz + 7, 0); tick(h, 3);
+  tick(h, 2500);
+  const int64_t bits_full = ec_reg_saved();
+  const bool untouched = slurp(fa) == a0 && slurp(fb) == b0;
+  const bool told = (bits_full & vox::kSavedOpen) && (bits_full & vox::kSavedFull) && log_text().find("full") != std::string::npos;
+  full = false;
+  if (truncating) return untouched;
+  tick(h, 1200);
+  const int64_t bits_ok = ec_reg_saved();
+  stop(h);
+  // the pit reached the store after room came back
+  Host h2;
+  h2.base = d.base();
+  if (!start(h2, 0, 0)) return false;
+  settle(h2);
+  bool pit = true;
+  for (int64_t y = 8; y <= 19; ++y) pit = pit && vox::get(p.px + 3, y, p.pz + 3) == 0;
+  stop(h2);
+  return untouched && told && bits_ok == 0 && pit;
+}
+bool memory_cap_tells() {
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(5, 200);   // a few hundred bytes of changes at most are held in memory
+  Host h;
+  h.bind_mem();
+  if (!start(h, 0, 0)) return false;
+  for (int i = 0; i < 6; ++i) { cmd(1, 10 + i * 20, 20, 10, 15 + i * 20, 40, 15, 7); tick(h, 3); }
+  for (int64_t x = 0; x <= 600; x += 40) { cam(x, 0); tick(h, 16); }   // the pieces leave one after the other
+  tick(h, 400);
+  const bool told = (ec_reg_saved() & vox::kSavedLost) != 0 && log_text().find("cannot be kept") != std::string::npos;
+  vox::reg_test_knob(0, 0);
+  return told;
+}
+
+// several worlds side by side, one erased; `naive`: the erase that takes every file that starts with the number (world 1 takes world 12 along)
+bool worlds_ok(bool naive) {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  const Plan p{20, 21, 40, 36};
+  if (!start(h, 0, 0)) return false;
+  cmd(9, 1); tick(h, 4); settle(h);
+  cmd(1, p.tx, 20, p.tz, p.tx + 2, 44, p.tz + 2, 7); tick(h, 3);
+  cmd(9, 12); tick(h, 4); settle(h);   // world 12: the land without the tower; the changes of world 1 are written as the window goes
+  const bool fresh = vox::get(p.tx, 30, p.tz) == 0;
+  cmd(1, p.px, 8, p.pz, p.px + 7, 19, p.pz + 7, 0); tick(h, 3);
+  cmd(9, 1); tick(h, 4); settle(h);
+  const bool back = vox::get(p.tx, 30, p.tz) == 7 && vox::get(p.px + 3, 12, p.pz + 3) == 1;   // world 1 has its tower and not world 12's pit
+  h.flush();
+  int n1 = 0, n12 = 0;
+  for (const fs::path& f : d.files()) {
+    const std::string nm = f.filename().string();
+    if (nm.find(".epr1_") != std::string::npos) ++n1;
+    if (nm.find(".epr12_") != std::string::npos) ++n12;
+  }
+  if (naive) {   // the control: every file that begins with "world.epr1"
+    for (const fs::path& f : d.files()) if (f.filename().string().compare(0, 10, "world.epr1") == 0) { std::error_code ec; fs::remove(f, ec); }
+  } else { cmd(10, 1); tick(h, 6); h.flush(); settle(h); }
+  int m1 = 0, m12 = 0;
+  for (const fs::path& f : d.files()) {
+    const std::string nm = f.filename().string();
+    if (nm.find(".epr1_") != std::string::npos) ++m1;
+    if (nm.find(".epr12_") != std::string::npos) ++m12;
+  }
+  const bool erased_now = !naive ? vox::get(p.tx, 30, p.tz) == 0 : true;   // the window started again from the land rule
+  stop(h);
+  if (!naive) std::printf("worlds: fresh %d back %d n1 %d n12 %d m1 %d m12 %d erased_now %d\n", fresh, back, n1, n12, m1, m12, erased_now);
+  return fresh && back && n1 > 0 && n12 > 0 && m1 == 0 && m12 == n12 && erased_now;
+}
+
+// ------------------------------------------------------------------ what a save and a load cost in a tick
+void timing(int64_t edits_box) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  if (!start(h, 0, 0)) return;
+  // a build of edits_box^3 blocks of varied blocks (a worst kind of region: every column differs)
+  const int64_t n = edits_box;
+  for (int64_t y = 20; y < 20 + std::min<int64_t>(n, 40); y += 1) { cmd(1, 10, y, 10, 10 + n - 1, y, 10 + n - 1, 1 + int(y % 5) + 1); tick(h, 2); }
+  const double t0 = now_ms();
+  ec_reg_flush();
+  const double t1 = now_ms();
+  h.poll();
+  int64_t bytes = 0;
+  for (const auto& e : h.mem) bytes += int64_t(e.second.size());
+  tick(h, 3);
+  cam(3000, 0); tick(h, 2000);   // away, let go
+  cam(0, 0);
+  double worst = 0, sum = 0;
+  int cnt = 0;
+  for (int t = 0; t < 600; ++t) {
+    const double a = now_ms();
+    ec_tick(0);
+    const double b = now_ms();
+    h.poll();
+    worst = std::max(worst, b - a); sum += b - a; ++cnt;
+  }
+  const vox::RegStats rs = vox::reg_stats();
+  std::printf("REGION_COST edits %lld cells: region bytes %lld; flush (serialize + queue) %.3f ms; worst save %.3f ms, worst decode (a load) %.3f ms, worst whole reg_tick %.3f ms; a whole tick while the region comes back: worst %.3f ms (the land and the light included), mean %.3f ms\n", (long long)(n * n * std::min<int64_t>(n, 40)), (long long)bytes, t1 - t0, rs.worst_save_ns / 1e6, rs.worst_decode_ns / 1e6, rs.worst_tick_ns / 1e6, worst, sum / cnt);
+  vox::reg_test_knob(0, 0);
+}
+
+// what 100 hours of building cost: a block a second, 360,000 blocks, in 12 regions of 30 pieces each (a player builds near home). `run`: how long the vertical runs are
+// (1 = every block alone, the worst case; 6 = walls and towers). The far cells (at most 16 x 2 bytes a piece) are in the figure.
+int64_t cost_100h(int run, int64_t* files) {
+  int64_t total = 0;
+  *files = 12;
+  for (int r = 0; r < 12; ++r) {
+    std::vector<std::pair<int, vox::Edits>> pcs;
+    for (int k = 0; k < 30; ++k) {
+      vox::Edits e;
+      std::vector<uint8_t> seen(16384, 0);
+      int left = 1000;   // 12 x 30 x 1000 = 360,000
+      while (left > 0) {
+        const int col = rnd(256), y0 = rnd(64 - run), blk = 1 + rnd(6);
+        for (int j = 0; j < run && left > 0; ++j) { const int c = (col << 6) | (y0 + j); if (!seen[size_t(c)]) { seen[size_t(c)] = 1; e.emplace_back(uint16_t(c), uint8_t(blk)); } --left; }
+      }
+      std::sort(e.begin(), e.end());
+      pcs.emplace_back(k * 7, e);
+    }
+    std::vector<uint8_t> bytes;
+    vox::reg_encode_for_test(777, r, 0, pcs, &bytes);
+    total += int64_t(bytes.size()) + 40 + 30 * 32;   // the container's head, and the far cells of each piece (most cells of a piece with that many changes)
+  }
+  return total;
+}
+
 }  // namespace
 
 int main(int, char**) {
@@ -491,6 +735,34 @@ int main(int, char**) {
     const int64_t c = writes_in(5400, 5);
     control("rate: a save every 5 ticks", c > 20);
   }
+
+  // ---- damage
+  ok(fall_back_ok(0), "the newest copy of a region is damaged: the older copy is read (the tower, not the pit), and nothing is called damaged");
+  control("damage: a reader that takes the newest copy without its check sum", !fall_back_ok(1));
+  ok(damaged_never_overwritten(false), "both copies damaged: the land is made new, the log and vox_saved (bit 4) say so, and the damaged files are never written over");
+  control("damage: a store that overwrites a damaged region", !damaged_never_overwritten(true));
+
+  // ---- a full store
+  ok(full_store_ok(false), "a store that is full: the saved region is not touched, vox_saved tells (bits 1 and 2), the log says so, and when there is room again the changes are written");
+  control("full: a store that empties the older copy before it fails", !full_store_ok(true));
+  ok(memory_cap_tells(), "changes beyond what memory may hold are told to the game (vox_saved bit 8, a line in the log)");
+
+  // ---- several worlds
+  ok(worlds_ok(false), "worlds 1 and 12 side by side: each has its own land and changes, erasing world 1 leaves world 12's files");
+  control("worlds: an erase by the start of the name takes world 12 along", !worlds_ok(true));
+
+  // ---- what 100 hours of building cost
+  {
+    int64_t f1 = 0, f6 = 0;
+    const int64_t worst = cost_100h(1, &f1), walls = cost_100h(6, &f6);
+    std::printf("COST100H: 360,000 blocks in 12 regions: every block alone %lld bytes (%lld KB), walls and towers of 6 %lld bytes (%lld KB); on a card with 4 KB clusters %lld KB in %lld files of two copies\n",
+                (long long)worst, (long long)worst / 1024, (long long)walls, (long long)walls / 1024, (long long)(f1 * 2 * (((worst / f1) + 4095) / 4096 * 4)), (long long)(f1 * 2));
+    ok(worst < 2 * 1024 * 1024 && walls < worst && f1 == 12, "100 hours of building (360,000 blocks) cost under 2 MB even when no two blocks touch, and much less for walls");
+  }
+  // ---- the cost of a save and a load
+  timing(8);
+  timing(24);
+  timing(64);
   if (g_fails) { std::fprintf(stderr, "vox_region_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_region_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

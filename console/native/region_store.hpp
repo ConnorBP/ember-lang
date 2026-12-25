@@ -151,6 +151,7 @@ public:
     ~RegionHost() { stop(); }
 
     RegionWriter writer = region_default_writer;
+    std::function<RegionRead(const fs::path&, int64_t, int64_t, int64_t)> reader = region_read_best;   // (tests replace it)
     std::function<int(int kind, int64_t rx, int64_t rz)> fault;   // tests: a status to answer instead of working (0 means: work)
 
     void bind(const fs::path& base) {
@@ -247,7 +248,7 @@ private:
             if (j.base.empty()) d.status = j.kind == 1 ? 3 : 0;
             else if (forced) d.status = forced;
             else if (j.kind == 1) {
-                RegionRead r = region_read_best(j.base, j.world, j.rx, j.rz);
+                RegionRead r = reader(j.base, j.world, j.rx, j.rz);
                 d.status = r.state == 2 ? 1 : (r.state == 4 ? 2 : 0);
                 d.data = std::move(r.data);
             } else if (j.kind == 2) d.status = region_write(j.base, j.world, j.rx, j.rz, j.data, writer);
