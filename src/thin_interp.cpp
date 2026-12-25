@@ -580,6 +580,13 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
             // (void*) -> int64_t  (no standard native uses this; kept for safety)
             if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0); return r; }
         }
+        if (nargs == 4 && args[1].kind == NArgK::I && args[2].kind == NArgK::P && args[3].kind == NArgK::I && ret_is_int()) {
+            // two slices (pointer, length, pointer, length) -> int64_t: the maps with text keys and the comparison of two texts. Both
+            // pointers go through pointer-typed parameters, for the reason above.
+            void* p2 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[2].i));
+            using F = int64_t(*)(void*, int64_t, void*, int64_t);
+            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(p0, ARG_I(1), p2, ARG_I(3)); return r;
+        }
         if (nargs == 3 && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
             // (void*, int64_t, int64_t) -> int64_t
             if (ret_is_int())  { using F=int64_t(*)(void*, int64_t, int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0, ARG_I(1), ARG_I(2)); return r; }

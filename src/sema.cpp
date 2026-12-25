@@ -999,6 +999,8 @@ struct Checker {
             const Var* lv = lookup_local_var(id->name);
             return lv ? lv->const_view_of : "";
         }
+        // the letters of a map's keys: a key is read, never written (a write would make a lookup miss it)
+        if (auto* fe = dynamic_cast<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return "a key of a map";
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
             std::string a = t->then_e ? const_view_source(*t->then_e) : "";
             return !a.empty() ? a : (t->else_e ? const_view_source(*t->else_e) : "");
@@ -2785,6 +2787,12 @@ struct Checker {
     }
     bool tc_is_map(const Type* t) const { return tc_is_gmap(t) || tc_is_mapref(t); }
     const Type* tc_gmap_key(const Type* mt) const;       // the key type K of a map
+    // maps with words as keys (`map[string]V`): the key entries are `map$key { a, e, h }` and the core has a third slice `b` (the letters)
+    static bool tc_is_textkey(const Type* K) { return K && K->prim == Prim::Void && K->struct_name == "map$key"; }
+    bool tc_check_map_key(ExprPtr& key, const Type* K);   // the key against the key type (a text key is a u8[]); false after reporting
+    ExprPtr tc_text_key_at(ExprPtr letters, ExprPtr entries, std::function<ExprPtr()> idx, Loc l);   // letters[entries[i].a .. entries[i].e]
+    ExprPtr tc_gmap_text_key(const Expr& pure_path, const Type* mt, std::function<ExprPtr()> idx, Loc l);   // the key at an index of a map
+    ExprPtr tc_gmap_letters_view(const Expr& pure_path, const Type* mt, Loc l);   // P.s[0].b, unchecked
     std::string tc_word(const Type* t) const { return tc_is_map(t) ? "map" : "list"; }
     ExprPtr tc_gmap_keys_view(const Expr& pure_path, const Type* mt, Loc l);   // P.s[0].k, unchecked
     ExprPtr tc_gmap_values_view(const Expr& pure_path, const Type* mt, Loc l); // P.s[0].v, unchecked
@@ -3206,7 +3214,7 @@ struct Checker {
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
             // GA-LANG-14 phase 2: `xs[..]` of a growable list is the slice `xs.s[0].v`; the list can move when it grows, so the
             // view stays in the frame (it may go down into calls and locals, never into a return, a global or a field).
-            if (fe->tc_internal && fe->field == "v") return true;
+            if (fe->tc_internal && (fe->field == "v" || fe->field == "b")) return true;
             return type_contains_slice(e.ty) && is_local_array_view(*fe->base);
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e))
@@ -5892,7 +5900,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             "the frame. Materialize it to a `string` handle or a "
                             "rodata/global-backed slice first.",
                             c->args[i]->loc.line, c->args[i]->loc.col);
-                    check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, nullptr);   // GA-SAFE-01b
+                    if (!nit->second.slice_readonly)   // a native that never writes its slices (the list and map natives) is no write
+                        check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, nullptr);   // GA-SAFE-01b
                     if (nit->second.retains && got && got->is_lambda)
                         report_lambda_env_escape(*c->args[i],
                             "passed to retaining native '" + c->name + "'");
@@ -6239,6 +6248,39 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     return e.ty;
                 }
             }
+        }
+        if (is_cmp && (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq) && lt && rt && lt->is_slice && rt->is_slice && !lt->list_ref && !rt->list_ref &&
+            lt->elem && rt->elem && lt->elem->prim == Prim::U8 && rt->elem->prim == Prim::U8 && lt->elem->struct_name.empty() && rt->elem->struct_name.empty() &&
+            lt->elem->array_len == 0 && rt->elem->array_len == 0 && !lt->elem->is_slice && !rt->elem->is_slice) {
+            // two texts (u8[]) compare by their letters, not by their addresses
+            auto nit = natives ? natives->find("__ember_text_eq") : decltype(natives->end()){};
+            if (!natives || nit == natives->end()) {
+                sema_err("two texts (u8[]) cannot be compared here (this host does not offer it); compare their bytes in a loop",
+                    b->loc.line, b->loc.col);
+                e.ty = &type_bool(); return e.ty;
+            }
+            auto set_eq = [&](BinExpr& x) {
+                x.is_overload = true;
+                x.overload_fn = nit->second.fn_ptr;
+                x.overload_name = nit->first;
+                x.overload_ret = type_bool();
+                x.overload_params = nit->second.params;
+                x.ty = &type_bool();
+            };
+            if (b->op == BinExpr::Op::Eq) { set_eq(*b); return b->ty; }
+            auto inner = std::make_unique<BinExpr>();   // a != b is (a == b) == false, as for every overloaded type
+            inner->loc = b->loc;
+            inner->op = BinExpr::Op::Eq;
+            inner->lhs = std::move(b->lhs);
+            inner->rhs = std::move(b->rhs);
+            set_eq(*inner);
+            auto fl = std::make_unique<BoolLit>();
+            fl->loc = b->loc; fl->v = false; fl->ty = &type_bool();
+            b->op = BinExpr::Op::Eq;
+            b->lhs = std::move(inner);
+            b->rhs = std::move(fl);
+            e.ty = &type_bool();
+            return e.ty;
         }
         if (is_cmp) {
             // RC22: by-value struct / fixed-array operands have no comparison
@@ -6703,11 +6745,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 check_expr(*ix->index);
                 e.ty = V ? intern(*V) : err_type(); return e.ty;
             }
-            const Type* kt = check_value(ix->index, K);
-            if (kt && !types_compatible(K, kt)) {
-                sema_err("the key of this map is " + K->to_string() + ", got " + kt->to_string(), ix->index->loc.line, ix->index->loc.col);
-                e.ty = intern(*V); return e.ty;
-            }
+            if (!tc_check_map_key(ix->index, K)) { e.ty = intern(*V); return e.ty; }
             if (tc_may_run_code(*ix->index)) {
                 sema_err("the key of a map calls a function, and the map may move while it runs: compute it into a local first "
                     "(`let k = f(); m[k]`)", ix->index->loc.line, ix->index->loc.col);
@@ -6715,7 +6753,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             const Loc ml = ix->loc;
             ExprPtr cv = tc_gmap_values_view(*tc_pristine, bt, ml);
-            ix->index = tc::call("__ember_map_at", tc_gmap_place_args(*tc_pristine, bt, tc_gmap_key_arg(std::move(ix->index), K, ml), ml), ml);
+            ix->index = tc::call(tc_is_textkey(K) ? "__ember_map_at_text" : "__ember_map_at",
+                                 tc_gmap_place_args(*tc_pristine, bt, tc_gmap_key_arg(std::move(ix->index), K, ml), ml), ml);
             ix->base = std::move(cv);
             ix->tc_list = true;
             bt = check_expr(*ix->base);
@@ -11362,6 +11401,10 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     ExprPtr cond = tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), std::move(limit), l);
     ExprPtr step = tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add);
     Block body;
+    if (gmap && tc_is_textkey(elem)) {   // k is a u8[] that looks into the letters of the map: no copy, no handle
+        body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))),
+                                     tc_gmap_text_key(*path, t, [&]() { return tc::ident(iname, l); }, l), true, l));
+    } else
     body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(*elem),
                                  tc::index(gmap ? tc_gmap_keys_view(*path, t, l) : tc::clone_pure(*path), tc::ident(iname, l), l), true, l));
     auto inner = std::make_unique<BlockStmt>();
@@ -11663,18 +11706,25 @@ void Checker::tc_validate_glists() {
             }
             auto mcore = std::find_if(prog->structs.begin(), prog->structs.end(),
                                       [&](const StructDecl& o) { return o.name == sd.name + "$c"; });
-            if (mcore == prog->structs.end() || mcore->fields.size() != 2 || !mcore->fields[0].ty || !mcore->fields[0].ty->elem ||
+            if (mcore == prog->structs.end() || (mcore->fields.size() != 2 && mcore->fields.size() != 3) || !mcore->fields[0].ty || !mcore->fields[0].ty->elem ||
                 !mcore->fields[1].ty || !mcore->fields[1].ty->elem) continue;
+            if (mcore->fields.size() == 3 && (!natives->count("__ember_map_put_text") || !natives->count("__ember_text_eq"))) {
+                sema_err("maps with text keys are not available here (this host does not offer them)", sd.loc.line, sd.loc.col);
+                continue;
+            }
             const Type& key = *mcore->fields[0].ty->elem;
             const Type& val = *mcore->fields[1].ty->elem;
             if (!structs->count(sd.name)) {
                 sema_err("map " + sd.name + " is too large or contains itself", sd.loc.line, sd.loc.col);
                 continue;
             }
-            const bool key_ok = !key.is_slice && !key.is_gc_ref && key.array_len == 0 && key.struct_name.empty() &&
-                                (key.is_int() || key.is_bool() || !key.enum_name.empty());
+            const bool key_ok = tc_is_textkey(&key) || (!key.is_slice && !key.is_gc_ref && key.array_len == 0 && key.struct_name.empty() &&
+                                (key.is_int() || key.is_bool() || !key.enum_name.empty()));
             if (!key_ok) {
-                sema_err("a map key must be an integer, bool or enum (got " + key.to_string() + ")", sd.loc.line, sd.loc.col);
+                if (key.is_slice && key.elem && key.elem->prim == Prim::U8 && key.elem->array_len == 0 && key.elem->struct_name.empty())
+                    sema_err("a map key cannot be u8[]: write map[string]V, the map keeps its own copy of the text", sd.loc.line, sd.loc.col);
+                else
+                    sema_err("a map key must be an integer, bool, enum or string (got " + key.to_string() + ")", sd.loc.line, sd.loc.col);
                 continue;
             }
             if (tc::is_growable(&val) || (val.array_len > 0 && tc_holds_list(&val))) {
@@ -11802,8 +11852,10 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     case Reserve:
         if (ismap && kind == Remove) {   // remove(m, k): the key typed against K; an unknown key is no error
             const Type* Kt = tc_gmap_key(lt);
-            out.push_back(tc::let(tc::temp_name("x", K), Kt ? std::make_shared<Type>(*Kt) : i64t(), std::move(arg_i), false, il));
-            checked(native("__ember_map_remove", Kt ? tc_gmap_key_arg(id("x", il), Kt, il) : id("x", il), l), l);
+            const bool textk = tc_is_textkey(Kt);
+            out.push_back(tc::let(tc::temp_name("x", K), textk ? std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8))))
+                                                              : Kt ? std::make_shared<Type>(*Kt) : i64t(), std::move(arg_i), false, il));
+            checked(native(textk ? "__ember_map_remove_text" : "__ember_map_remove", Kt ? tc_gmap_key_arg(id("x", il), Kt, il) : id("x", il), l), l);
             break;
         }
         out.push_back(tc::let(tc::temp_name("x", K), i64t(), std::move(arg_i), false, il));
@@ -11836,6 +11888,42 @@ static ExprPtr tc_map_core_field(const Expr& path, bool isref, const char* field
 }
 ExprPtr Checker::tc_gmap_keys_view(const Expr& path, const Type* mt, Loc l) { return tc_map_core_field(path, tc_is_mapref(mt), "k", l); }
 ExprPtr Checker::tc_gmap_values_view(const Expr& path, const Type* mt, Loc l) { return tc_map_core_field(path, tc_is_mapref(mt), "v", l); }
+ExprPtr Checker::tc_gmap_letters_view(const Expr& path, const Type* mt, Loc l) { return tc_map_core_field(path, tc_is_mapref(mt), "b", l); }
+ExprPtr Checker::tc_text_key_at(ExprPtr letters, ExprPtr entries, std::function<ExprPtr()> idx, Loc l) {
+    auto ent = [&]() { return tc::index(tc::clone_pure(*entries), idx(), l); };   // entries[i]
+    auto vw = std::make_unique<ViewExpr>();
+    vw->loc = l;
+    vw->base = std::move(letters);
+    vw->lo = tc::field(ent(), "a", l);
+    vw->hi = tc::field(ent(), "e", l);
+    return vw;
+}
+ExprPtr Checker::tc_gmap_text_key(const Expr& path, const Type* mt, std::function<ExprPtr()> idx, Loc l) {
+    return tc_text_key_at(tc_gmap_letters_view(path, mt, l), tc_gmap_keys_view(path, mt, l), std::move(idx), l);
+}
+// The key of a map against its key type. A text key is a u8[]: a literal, a view of a bounded list, a parameter, the key of another map.
+bool Checker::tc_check_map_key(ExprPtr& key, const Type* K) {
+    if (!K) return true;
+    if (tc_is_textkey(K)) {
+        const Type* u8s = intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
+        const Type* kt = check_value(key, u8s);
+        if (!kt || is_err_ty(kt)) return false;
+        if (!(kt->is_slice && !kt->list_ref && kt->elem && kt->elem->prim == Prim::U8 && kt->elem->struct_name.empty() && kt->elem->array_len == 0 && !kt->elem->is_slice)) {
+            const bool handle = kt->prim == Prim::I64 && kt->struct_name == "string";
+            sema_err("the key of this map is a text (u8[]), got " + kt->to_string() +
+                (handle ? ": a string handle is not a key; the keys are texts, write the key as a literal or take it from a u8[]" : ""),
+                key->loc.line, key->loc.col);
+            return false;
+        }
+        return true;
+    }
+    const Type* kt = check_value(key, K);
+    if (kt && !types_compatible(K, kt)) {
+        sema_err("the key of this map is " + K->to_string() + ", got " + kt->to_string(), key->loc.line, key->loc.col);
+        return false;
+    }
+    return true;
+}
 // (P.s[..], key): the arguments of a map native; a reference is the place itself.
 std::vector<ExprPtr> Checker::tc_gmap_place_args(const Expr& path, const Type* mt, ExprPtr key, Loc l) {
     std::vector<ExprPtr> av;
@@ -11845,6 +11933,7 @@ std::vector<ExprPtr> Checker::tc_gmap_place_args(const Expr& path, const Type* m
 }
 // The key as the i64 the natives take: integers and enums by a cast (the store keeps the low bytes of the key's size), bool as 0 or 1.
 ExprPtr Checker::tc_gmap_key_arg(ExprPtr key, const Type* K, Loc l) {
+    if (tc_is_textkey(K)) return key;   // a text key goes to the native as the u8[] it is
     // a key type that was refused where the map is declared (a string, a struct): no second message about the cast
     if (K && !K->is_bool() && !(K->is_int() && !K->is_slice && K->array_len == 0 && K->struct_name.empty()) && K->enum_name.empty() && !K->is_float())
         return tc::int_lit(0, l);
@@ -11881,9 +11970,11 @@ bool Checker::tc_gmap_rewrite_assign(Block& b, size_t si, ExprStmt& es) {
     ExprPtr path = std::move(ix->base);
     tc_freeze_path(*path, out, tc_counter);
     out.push_back(tc::let(tc::temp_name("v", N), std::make_shared<Type>(*V), std::move(a->value), false, vl));
-    out.push_back(tc::let(tc::temp_name("k", N), std::make_shared<Type>(*K), std::move(ix->index), false, kl));
+    const bool textk = tc_is_textkey(K);
+    out.push_back(tc::let(tc::temp_name("k", N), textk ? std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))) : std::make_shared<Type>(*K),
+                          std::move(ix->index), false, kl));
     out.push_back(tc::let(tc::temp_name("n", N), std::make_shared<Type>(type_i64()),
-        tc::call("__ember_map_put", tc_gmap_place_args(*path, mt, tc_gmap_key_arg(tc::ident(tc::temp_name("k", N), kl), K, kl), l), l), false, l));
+        tc::call(textk ? "__ember_map_put_text" : "__ember_map_put", tc_gmap_place_args(*path, mt, tc_gmap_key_arg(tc::ident(tc::temp_name("k", N), kl), K, kl), l), l), false, l));
     out.push_back(tc::expr_stmt(tc::assign(tc::index(tc_gmap_values_view(*path, mt, l), tc::ident(tc::temp_name("n", N), l), l),
                                            tc::ident(tc::temp_name("v", N), vl), l, true), l));
     b.stmts[si] = std::move(bs);
@@ -11919,13 +12010,12 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
             const Type* K = tc_gmap_key(lt);
             ExprPtr key = std::move(c.args[ab]);
             ExprPtr dflt = isget ? std::move(c.args[ab + 1]) : nullptr;
-            const Type* kt = K ? check_value(key, K) : nullptr;
-            if (K && kt && !types_compatible(K, kt)) {
-                sema_err("the key of this map is " + K->to_string() + ", got " + kt->to_string(), key->loc.line, key->loc.col);
+            const bool textk = tc_is_textkey(K);
+            if (K && !tc_check_map_key(key, K)) {
                 c.ty = isget ? (elem ? intern(*elem) : intern(type_i64())) : &type_bool();
                 return true;
             }
-            if (isget && !tc::is_pure_index_expr(*key) && !dynamic_cast<const IntLit*>(key.get())) {
+            if (isget && !textk && !tc::is_pure_index_expr(*key) && !dynamic_cast<const IntLit*>(key.get())) {
                 sema_err("the key of get(...) is used twice: compute it into a local first (`let k = ...; get(" + mname + ", k, d)`)",
                     key->loc.line, key->loc.col);
                 c.ty = elem ? intern(*elem) : intern(type_i64());
@@ -11938,7 +12028,17 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
             if (!isget) {   // find(m.s[..], k) >= 0
                 std::vector<ExprPtr> av = place();
                 av.push_back(tc_gmap_key_arg(std::move(key), K, l));
-                lowered = tc::binary(BinExpr::Op::Ge, tc::call("__ember_map_find", std::move(av), l), tc::int_lit(0, l), l);
+                lowered = tc::binary(BinExpr::Op::Ge, tc::call(textk ? "__ember_map_find_text" : "__ember_map_find", std::move(av), l), tc::int_lit(0, l), l);
+            } else if (textk) {   // find_text(m.s[..], k) >= 0 ? m.s[0].v[found(m.s[..])] : d     (the key appears once)
+                std::vector<ExprPtr> a1v = place();
+                a1v.push_back(std::move(key));
+                std::vector<ExprPtr> a2v = place();
+                auto tern = std::make_unique<TernaryExpr>();
+                tern->loc = l;
+                tern->cond = tc::binary(BinExpr::Op::Ge, tc::call("__ember_map_find_text", std::move(a1v), l), tc::int_lit(0, l), l);
+                tern->then_e = tc::index(tc_gmap_values_view(*arg1, lt, l), tc::call("__ember_map_found", std::move(a2v), l), l);
+                tern->else_e = std::move(dflt);
+                lowered = std::move(tern);
             } else {        // find(m.s[..], k) >= 0 ? m.s[0].v[at(m.s[..], k)] : d     (d is worked out only when the key is missing)
                 ExprPtr key2 = tc::clone_pure(*key);
                 std::vector<ExprPtr> a1v = place();
@@ -12085,8 +12185,10 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
         pre.push_back(tc::let(nname, std::make_shared<Type>(type_i64()), tc::field(tc::clone_pure(*src), "len", l), false, l));
         Block body;
         if (ismap && src_ty) {   // dst[key i] = value i, in the order of the source
+            ExprPtr keyx = tc_is_textkey(tc_gmap_key(src_ty)) ? tc_gmap_text_key(*src, src_ty, [&]() { return tc::ident(iname, l); }, l)
+                                                              : tc::index(tc_gmap_keys_view(*src, src_ty, l), tc::ident(iname, l), l);
             body.stmts.push_back(tc::expr_stmt(tc::assign(
-                tc::index(tc::ident(ls.name, l), tc::index(tc_gmap_keys_view(*src, src_ty, l), tc::ident(iname, l), l), l),
+                tc::index(tc::ident(ls.name, l), std::move(keyx), l),
                 tc::index(tc_gmap_values_view(*src, src_ty, l), tc::ident(iname, l), l), l, false), l));
         } else {
             std::vector<ExprPtr> a; a.push_back(tc::ident(ls.name, l)); a.push_back(tc::index(tc::clone_pure(*src), tc::ident(iname, l), l));
@@ -12150,8 +12252,14 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
             const Type* st = tc_peek(*a->value);
             out.push_back(tc::let(kname, nullptr, tc_gmap_keys_view(*a->value, st, l), false, l));
             out.push_back(tc::let(vname, nullptr, tc_gmap_values_view(*a->value, st, l), false, l));
+            ExprPtr keyx;
+            if (tc_is_textkey(tc_gmap_key(st))) {   // the letters too are read through a view taken before the clear
+                const std::string bname = tc::temp_name("b", K);
+                out.push_back(tc::let(bname, nullptr, tc_gmap_letters_view(*a->value, st, l), false, l));
+                keyx = tc_text_key_at(tc::ident(bname, l), tc::ident(kname, l), [&]() { return tc::ident(iname, l); }, l);
+            } else keyx = tc::index(tc::ident(kname, l), tc::ident(iname, l), l);
             body.stmts.push_back(tc::expr_stmt(tc::assign(
-                tc::index(tc::clone_pure(*a->target), tc::index(tc::ident(kname, l), tc::ident(iname, l), l), l),
+                tc::index(tc::clone_pure(*a->target), std::move(keyx), l),
                 tc::index(tc::ident(vname, l), tc::ident(iname, l), l), l, false), l));
         } else {
             out.push_back(tc::let(vname, nullptr, tc::view(tc::clone_pure(*a->value), l), false, l));
