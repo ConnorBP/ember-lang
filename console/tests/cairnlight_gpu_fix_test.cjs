@@ -52,7 +52,8 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     check(n > 150, 'reach: a wall ' + t + ' blocks away on a ray ' + pitch + ' degrees up shows at reach ' + reach + ' (' + n + ' pixels changed)');
   }
   // creatures: one on open ground straight ahead, changed pixels against none
-  for (const [view, ds] of [[0, [8, 22, 30]], [1, [26, 40, 46]], [2, [30, 40, 46]]]   // the game removes a creature beyond 48 blocks, so none stands farther; a sprite hazed to the colour of the land behind it changes nothing, hence nothing near the end of the view) {
+  for (const [view, ds] of [[0, [8, 22, 30]], [1, [26, 30]], [2, [30]]]) {
+    // the game removes a creature beyond 48 blocks, and one past about 34 is under a pixel wide at this size (the pictures do not change): so only the near ones are compared here; the sprite reach itself (up to 128 blocks) is checked in the core (console_vox_checks.inc)) {
     const o = { x: 45.5, z: 66.5, yaw: 90, pitch: 2 };   // along +x over open turf (the land is flat for 100 blocks)
     let base;
     { const a = await open(view, o); settle(a.s, 6); base = fb(a.M); }
