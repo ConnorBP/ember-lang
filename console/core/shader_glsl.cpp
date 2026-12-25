@@ -590,6 +590,10 @@ public:
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g; g += kPrelude;
+        if (out_.grid_w > 0) {   // a grid's pass draws one whole number (an f32's bits) a cell into an R32UI target: the picture's three outputs go
+            for (size_t at; (at = g.find("layout(location")) != std::string::npos;) g.erase(at, g.find('\n', at) - at + 1);
+            g += "layout(location = 0) out highp uvec4 o_grid;\n";
+        }
         if (out_.uses_vox) {
             if (out_.endless) {
                 const std::string& ev = endless_vox_glsl();
@@ -600,6 +604,12 @@ public:
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
+        for (unsigned k = 0; k < 8; ++k)
+            if (out_.grid_reads & (1u << k)) {
+                const std::string n = std::to_string(k);
+                g += "uniform highp usampler2D u_grid" + n + ";   // a grid a shader fills: exactly its cells\n";
+                g += "uint e_g" + n + "(int x, int y) { ivec2 s = textureSize(u_grid" + n + ", 0); if (x < 0 || y < 0 || x >= s.x || y >= s.y) return 0u; return texelFetch(u_grid" + n + ", ivec2(x, y), 0).r; }\n";
+            }
         if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;
         if (uses_bits_) g += kBitsGlsl;
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
@@ -613,6 +623,18 @@ public:
             g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
         g += struct_text_;
         for (const int slot : order_) g += fns_[slot].glsl;
+        if (out_.grid_w > 0) {
+            g += "void main() {\n";
+            g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
+            g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(e_" : "uint(e_") + sanitize(root.name) + "(p.x, p.y)), 0u, 0u, 1u);\n";
+            g += "}\n";
+            if (int64_t(g.size()) > kShaderTextLimit) {
+                refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) + ". Use fewer helpers, or fewer places that call them");
+                return false;
+            }
+            out_.glsl = std::move(g);
+            return true;
+        }
         g += "void main() {\n";
         g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
         g += "  int fb = 16, hu = 0;\n";
@@ -953,12 +975,17 @@ private:
             return nm;
         }
         const bool is_root = &fn == root_;
-        if (is_root) {
+        const bool is_filler = is_root && out_.grid_w > 0;   // a shader that fills a grid (plan 10.12): the cell in, one number out
+        if (is_filler) {
+            if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::I64 || fn.params[1].ty->prim != Prim::I64 || !fn.ret ||
+                (fn.ret->prim != Prim::I64 && fn.ret->prim != Prim::F32))
+                fail(fn.loc, "a shader that fills a grid takes the cell as `(x: i64, y: i64)` and returns one number, `i64` or `f32`");
+        } else if (is_root) {
             if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||
                 fn.params[1].ty->prim != Prim::F32 || !fn.ret || fn.ret->prim != Prim::I64)
                 fail(fn.loc, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`");
         }
-        s += block(fn.body, 1, is_root);
+        s += block(fn.body, 1, is_root && !is_filler);
         if (!rt.is_void()) {
             if (!rt.struct_name.empty()) s += "  " + gl_type(&rt, fn.loc) + " e_nothing; return e_nothing;\n";
             else s += "  return " + std::string(rt.prim == Prim::F32 ? "0.0" : (rt.prim == Prim::Bool ? "false" : (is_uns(&rt) ? "0u" : "0"))) + ";\n";
@@ -1579,6 +1606,14 @@ private:
             out_.reads_last = true;
             add_cost(kCostRead);
             return std::string(bn == "__before" ? "e_before(" : "e_before_light(") + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
+        }
+        if (bn == "__gget_i" || bn == "__gget_f") {   // a cell of a grid a shader fills (plan 10.12): the host binds u_grid<k>; outside the grid 0
+            const auto* kl = dynamic_cast<const IntLit*>(c.args[0].get());
+            if (!kl || kl->v < 0 || kl->v > 7) fail(c.loc, "internal: a grid read without a grid number");
+            out_.grid_reads |= 1u << unsigned(kl->v);
+            add_cost(kCostRead);
+            const std::string rd = "e_g" + std::to_string(kl->v) + "(" + expr(*c.args[1]) + ", " + expr(*c.args[2]) + ")";
+            return bn == "__gget_f" ? "uintBitsToFloat(" + rd + ")" : "int(" + rd + ")";
         }
         if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }

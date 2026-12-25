@@ -1045,6 +1045,52 @@ int main(int argc, char** argv) {
     }
   }
 
+  {   // grids a shader fills (plan 10.12): the processor's copy against a model written here, cell by cell
+    std::string src;
+    {
+      FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/grid_water.ember").c_str(), "rb");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    }
+    const int grc = load(src); ok(grc >= 0, "grids: the water cart loads (" + std::to_string(grc) + " " + diag().substr(0, 300) + ")");
+    ok(ec_shade_grid_count() == 2, "grids: two grids");
+    ec_shade_host(0);
+    constexpr int W = 40, H = 36;
+    std::vector<int32_t> hh(W * H, 0), sp(W * H, 0);
+    auto at = [&](const std::vector<int32_t>& v, int x, int y) -> int64_t { return (x < 0 || y < 0 || x >= W || y >= H) ? 0 : v[size_t(y) * W + x]; };
+    bool same = true;
+    int first = -1;
+    for (int t = 0; t < 130; ++t) {
+      ec_tick(0);
+      const int fr = t + 1;   // frame() counts from 1 in the first tick
+      const int64_t dx = 6 + (fr / 40 * 7) % 28, dy = 5 + (fr / 40 * 11) % 26;
+      const bool drop = fr % 40 == 0;
+      std::vector<int32_t> ns(W * H), nh(W * H);
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+          const int64_t h = at(hh, x, y), near = at(hh, x - 1, y) + at(hh, x + 1, y) + at(hh, x, y - 1) + at(hh, x, y + 1);
+          ns[size_t(y) * W + x] = int32_t((at(sp, x, y) + (near - 4 * h) / 8) * 31 / 32);
+        }
+      sp = ns;
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+          const int64_t bump = (drop && (x - dx) * (x - dx) + (y - dy) * (y - dy) < 5) ? 1200 : 0;
+          nh[size_t(y) * W + x] = int32_t(at(hh, x, y) + at(sp, x, y) + bump);
+        }
+      hh = nh;
+      const uint32_t* gs = ec_shade_grid_cells(0);
+      const uint32_t* gh = ec_shade_grid_cells(1);
+      for (int i = 0; i < W * H && same; ++i)
+        if (int32_t(gs[i]) != sp[size_t(i)] || int32_t(gh[i]) != hh[size_t(i)]) {
+          same = false; first = t;
+          std::printf("grid cell %d,%d tick %d: chip-side speed %d height %d, model speed %d height %d\n", i % W, i / W, t, int(int32_t(gs[i])), int(int32_t(gh[i])), int(sp[size_t(i)]), int(hh[size_t(i)]));
+        }
+    }
+    ok(same, "grids: the processor's cells equal the model's for 130 ticks (first different tick " + std::to_string(first) + ")");
+    int64_t energy = 0;
+    for (int i = 0; i < W * H; ++i) energy += std::abs(hh[size_t(i)]);
+    ok(energy > 1000, "grids: there is water moving (" + std::to_string(energy) + ")");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

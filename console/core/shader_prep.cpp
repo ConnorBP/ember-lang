@@ -161,6 +161,10 @@ fn ember_norm3(a: vec3) -> vec3 { let k: f32 = 1.0 / sqrt(a.x * a.x + a.y * a.y 
 fn ember_cross3(a: vec3, b: vec3) -> vec3 { return vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }; }
 )EMBER";
 
+// The grids a shader fills (plan_GPU_SHADERS 10.5 and 10.12): function name -> (grid number, 1 when its cells are f32). Set by shader_prepare before the
+// prepass; `name[x, y]` then reads the grid (the console's own `__gget_i` / `__gget_f`).
+const std::map<std::string, std::pair<int, bool>>* g_fillers = nullptr;
+
 struct Prep {
     Program& prog;
     const std::string& src;
@@ -227,6 +231,8 @@ struct Prep {
         }
         if (auto* x = dynamic_cast<const FieldExpr*>(&e)) return field_tag(infer(*x->base), x->field);
         if (auto* x = dynamic_cast<const CallExpr*>(&e)) {
+            if (x->name == "__gget_f") return "f32";
+            if (x->name == "__gget_i") return "i64";
             if ((x->name == "vec2" || x->name == "vec3") && !user_names.count(x->name)) return x->name;
             if ((x->name == "dot" || x->name == "length" || x->name == "dist") && !user_names.count(x->name)) return "f32";
             if ((x->name == "normalize" || x->name == "cross") && !user_names.count(x->name) && !x->args.empty()) return infer(*x->args[0]);
@@ -372,6 +378,24 @@ struct Prep {
         Expr& e = *slot;
         // grids
         if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+            if (g_fillers)
+                if (auto* id = dynamic_cast<Ident*>(ix->base.get())) {
+                    auto fi = g_fillers->find(id->name);
+                    if (fi != g_fillers->end() && !locals.count(id->name) && !globals.count(id->name)) {
+                        if (ix->more.size() != 1) {
+                            refuse(ix->loc, "`" + id->name + "` is a grid filled by a shader: read a cell with `" + id->name + "[x, y]`");
+                            return;
+                        }
+                        std::vector<ExprPtr> a;
+                        const Loc l = ix->loc;
+                        auto k = std::make_unique<IntLit>(); k->v = fi->second.first; k->loc = l;
+                        a.push_back(std::move(k));
+                        a.push_back(std::move(ix->index));
+                        a.push_back(std::move(ix->more[0]));
+                        slot = call(fi->second.second ? "__gget_f" : "__gget_i", std::move(a), l);
+                        return;
+                    }
+                }
             if (!ix->more.empty()) { if (auto c = grid_read(*ix)) slot = std::move(c); }
             return;
         }
@@ -975,6 +999,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
 }  // namespace
 
 // Returns false (with errs) when the cart cannot be prepared. `active` = the cart has an @shader.
+void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f) { g_fillers = f; }
+
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
     for (FuncDecl& f : prog.funcs)
         if (too_deep_block(f.body, 0)) {

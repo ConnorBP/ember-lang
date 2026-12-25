@@ -175,14 +175,45 @@ std::string shader_plain_message(const std::string& msg) {
     return msg;
 }
 
+constexpr int kMaxGridSide = 1024;                       // plan 10.5: two sides up to 1,024
+constexpr int kMaxGrids = 4;                             // grids in a cart (a texture unit each on a chip)
+constexpr int64_t kMaxGridBytes = int64_t(4) << 20;      // 4 MB of cells together
+
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src) {
     prep = ShadePrep{};
     std::unordered_set<std::string> user;
     for (const FuncDecl& f : prog.funcs) user.insert(f.name);
+    std::map<std::string, std::pair<int, bool>> fillers;   // plan 10.12: the shaders marked `@grid(w, h)` fill a grid instead of drawing
     for (const FuncDecl& f : prog.funcs)
         for (const Annotation& a : f.annotations)
             if (a.name == "shader") {
                 prep.names.push_back(f.name);
+                prep.grid_of.push_back(-1);
+                for (const Annotation& ga : f.annotations)
+                    if (ga.name == "grid") {
+                        auto num = [](const std::string& t, int* v) {
+                            if (t.empty() || t.size() > 5) return false;
+                            int n = 0;
+                            for (char ch : t) { if (ch < '0' || ch > '9') return false; n = n * 10 + (ch - '0'); }
+                            *v = n;
+                            return true;
+                        };
+                        int gw = 0, gh = 0;
+                        if (ga.args.size() != 2 || !num(ga.args[0], &gw) || !num(ga.args[1], &gh) || gw < 1 || gh < 1 || gw > kMaxGridSide || gh > kMaxGridSide) {
+                            errs.push_back({f.loc.line, f.loc.col, "`@grid(w, h)` on a shader takes the grid's width and height, each from 1 to " + std::to_string(kMaxGridSide) + ": `@grid(80, 72) @shader`"});
+                            continue;
+                        }
+                        const bool fl = f.ret && f.ret->prim == Prim::F32 && f.ret->struct_name.empty();
+                        int64_t bytes = int64_t(gw) * gh * 4;
+                        for (const ShadePrep::Grid& og : prep.grids) bytes += int64_t(og.w) * og.h * 4;
+                        if (prep.grids.size() >= size_t(kMaxGrids) || bytes > kMaxGridBytes) {
+                            errs.push_back({f.loc.line, f.loc.col, "a cart may have " + std::to_string(kMaxGrids) + " grids and 4 MB of them together (4 bytes a cell): `" + f.name + "` is over that"});
+                            continue;
+                        }
+                        prep.grids.push_back({f.name, gw, gh, fl, int(prep.names.size()) - 1});
+                        prep.grid_of.back() = int(prep.grids.size()) - 1;
+                        fillers[f.name] = {int(prep.grids.size()) - 1, fl};
+                    }
                 int pw = 1, ph = 1;
                 if (!a.args.empty()) {   // `@shader(2, 2)`: coarser pixels by the author's choice (plan 10.1)
                     auto num = [](const std::string& t, int* v) {
@@ -197,6 +228,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                         pw = ph = 1;
                     }
                 }
+                if (prep.grid_of.back() >= 0) pw = ph = 1;
                 prep.pix.push_back({pw, ph});
             }
     if (prep.names.empty()) {
@@ -214,7 +246,10 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     }
     prep.active = true;
     prep.turns = g_force_turns;
-    if (!shader_language_prepass(prog, src, errs)) return true;
+    shader_set_fillers(fillers.empty() ? nullptr : &fillers);
+    const bool prepass_ok = shader_language_prepass(prog, src, errs);
+    shader_set_fillers(nullptr);
+    if (!prepass_ok) return true;
 
     // the functions a shader can reach are shader code: `pget` and the maths there are the shader's
     std::unordered_map<std::string, FuncDecl*> by_name;
@@ -276,6 +311,10 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                     errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`; `" + id->name + "` is " + what});
                     return;
                 }
+                if (prep.grid_of[size_t(si->second)] >= 0) {
+                    errs.push_back({c->loc.line, c->loc.col, "`" + id->name + "` fills a grid (`@grid`), it does not draw: call `fill(" + id->name + ")`, and read it in a shader that draws, `" + id->name + "[x, y]`"});
+                    return;
+                }
                 const Loc l = c->loc;
                 auto rect = std::make_unique<CallExpr>();
                 rect->loc = l;
@@ -294,6 +333,27 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                 c->args.push_back(make_int(si->second, l));
                 return;
             }
+            if ((c->name == "__gget_i" || c->name == "__gget_f") && !in_shader_code) {
+                errs.push_back({c->loc.line, c->loc.col, "only a shader can read a grid (the game cannot): read it inside a shader, and let the shader draw what you want to show"});
+                return;
+            }
+            if (c->name == "fill" && !user.count("fill")) {
+                if (in_shader_code) {
+                    errs.push_back({c->loc.line, c->loc.col, "a shader cannot fill a grid: call `fill(name)` in your tick, before `shade`"});
+                    return;
+                }
+                auto* id = c->args.size() == 1 ? dynamic_cast<Ident*>(c->args[0].get()) : nullptr;
+                const auto fi = id ? shader_index.find(id->name) : shader_index.end();
+                if (!id || fi == shader_index.end() || prep.grid_of[size_t(fi->second)] < 0) {
+                    errs.push_back({c->loc.line, c->loc.col, "`fill` takes the name of a grid: a function marked `@grid(w, h) @shader`, as in `fill(water)`"});
+                    return;
+                }
+                const Loc l = c->loc;
+                c->name = "__fill";
+                c->args.clear();
+                c->args.push_back(make_int(fi->second, l));
+                return;
+            }
             if (!user.count(c->name) && noise_call(*c, errs)) return;
             auto it = ren.find(c->name);
             if (it == ren.end() || user.count(c->name)) return;
@@ -305,6 +365,13 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     // a shader takes the pixel and returns a colour
     for (size_t i = 0; i < prep.names.size(); ++i) {
         const FuncDecl* f = by_name[prep.names[i]];
+        if (prep.grid_of[i] >= 0) {   // a grid's shader takes the cell and returns its value: a whole number or an f32
+            const bool gok = f->params.size() == 2 && f->params[0].ty && f->params[1].ty && f->params[0].ty->prim == Prim::I64 && f->params[1].ty->prim == Prim::I64 &&
+                             f->params[0].ty->struct_name.empty() && f->params[1].ty->struct_name.empty() && f->ret && f->ret->struct_name.empty() &&
+                             (f->ret->prim == Prim::I64 || f->ret->prim == Prim::F32);
+            if (!gok) errs.push_back({f->loc.line, f->loc.col, "a shader that fills a grid takes the cell as `(x: i64, y: i64)` and returns one number, `i64` or `f32`"});
+            continue;
+        }
         const bool ok = f->params.size() == 2 && f->params[0].ty && f->params[1].ty && f->params[0].ty->prim == Prim::F32 &&
                         f->params[1].ty->prim == Prim::F32 && f->params[0].ty->struct_name.empty() && f->params[1].ty->struct_name.empty() &&
                         f->ret && f->ret->prim == Prim::I64 && f->ret->struct_name.empty();
@@ -320,7 +387,10 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     // the CPU drivers, appended as parsed declarations (never as prepended text: line numbers stay the cart's)
     std::string drv;
     for (size_t i = 0; i < prep.names.size(); ++i)
-        drv += "fn ember_shader_driver_" + std::to_string(i) + "() -> i64 { return " + prep.names[i] + "(__px_x(), __px_y()); }\n";
+        if (prep.grid_of[i] >= 0)   // a cell: the whole number, or the f32's bits (the same 32 bits a chip stores)
+            drv += "fn ember_shader_driver_" + std::to_string(i) + "() -> i64 { return " + (prep.grids[size_t(prep.grid_of[i])].is_float ? "__fbits(" : "(") + prep.names[i] + "(__px_x() as i64, __px_y() as i64)); }\n";
+        else
+            drv += "fn ember_shader_driver_" + std::to_string(i) + "() -> i64 { return " + prep.names[i] + "(__px_x(), __px_y()); }\n";
     LexResult lr = tokenize(drv, "<shader-drivers>");
     if (!lr.ok) {
         errs.push_back({0, 0, "internal: shader driver text did not lex: " + lr.error});
@@ -358,6 +428,12 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         if (i < prep.pix.size()) { e.pw = prep.pix[i].first; e.ph = prep.pix[i].second; }
         e.g.pw = e.pw;
         e.g.ph = e.ph;
+        if (i < prep.grid_of.size() && prep.grid_of[i] >= 0) {
+            const ShadePrep::Grid& gd = prep.grids[size_t(prep.grid_of[i])];
+            e.grid = prep.grid_of[i];
+            e.gw = gd.w; e.gh = gd.h; e.gfloat = gd.is_float;
+            e.g.grid_w = gd.w; e.g.grid_h = gd.h; e.g.grid_float = gd.is_float;
+        }
         e.g.turns_pass = prep.turns;
         if (!shader_to_glsl(prog, *fd, gb, layouts, e.g)) {
             if (e.g.needs_turns && !prep.turns) { g_retry_turns = true; errs.push_back({0, 0, "(prepared again with the turn counter)"}); return false; }
@@ -366,6 +442,10 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             continue;
         }
         for (const ShaderDiag& d : e.g.warns) warns.push_back(d);
+        if (e.grid >= 0 && (e.g.reads_pict || e.g.reads_last || e.g.uses_vox || e.g.can_leave)) {
+            errs.push_back({fd->loc.line, fd->loc.col, "a shader that fills a grid works on cells, not on the picture: it cannot use `pget`, `before`, the block world or `return -1`"});
+            continue;
+        }
         if (e.g.reads_pict) {   // J5: a shader that reads the picture, in a cart that never clears it: each tick's picture is built on the one before and only 8 can be kept
             bool clears = false;
             for (const FuncDecl& f : prog.funcs)
@@ -398,7 +478,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
     if (endless_cart && errs.empty()) {
         const size_t n = out.list.size();
         for (size_t i = 0; i < n; ++i) {
-            if (!out.list[i].g.uses_vox) continue;
+            if (!out.list[i].g.uses_vox || out.list[i].grid >= 0) continue;
             const FuncDecl* fd = nullptr;
             for (const FuncDecl& f : prog.funcs)
                 if (f.slot == out.list[i].fn_slot) fd = &f;
@@ -641,6 +721,24 @@ int64_t n_before_light(int64_t x, int64_t y) {
     const int l = g_last_cur->lvl[y * kScreenW + x];
     return l > 100 ? 100 : l;
 }
+// Grids a shader fills (plan 10.12). A grid is w x h cells of 32 bits (a whole number, or an f32's bits). `cur` is what the grid holds (what every shader reads, and
+// what a shader reads of its OWN grid while that grid is being filled); a fill writes `nxt` and swaps at its end. The chip's twin is a pair of textures.
+struct GridBuf {
+    int w = 0, h = 0;
+    std::vector<uint32_t> cur, nxt;
+};
+std::vector<GridBuf> g_grids;
+int32_t grid_cell(int64_t k, int64_t x, int64_t y, uint32_t* bits) {
+    *bits = 0;
+    if (k < 0 || size_t(k) >= g_grids.size()) return 0;
+    const GridBuf& g = g_grids[size_t(k)];
+    if (uint64_t(x) >= uint64_t(g.w) || uint64_t(y) >= uint64_t(g.h) || g.cur.empty()) return 0;
+    *bits = g.cur[size_t(y) * size_t(g.w) + size_t(x)];
+    return int32_t(*bits);
+}
+int64_t n_gget_i(int64_t k, int64_t x, int64_t y) { uint32_t b; return int64_t(grid_cell(k, x, y, &b)); }
+float n_gget_f(int64_t k, int64_t x, int64_t y) { uint32_t b; grid_cell(k, x, y, &b); float f; std::memcpy(&f, &b, 4); return f; }
+int64_t n_fbits(float f) { uint32_t b; std::memcpy(&b, &f, 4); return int64_t(b); }
 int64_t n_spget(int64_t x, int64_t y) {
     if (!g_pic) return 0;
     x -= g_pic_cam_x;
@@ -696,6 +794,9 @@ std::vector<ShadeCall> g_calls;
 bool g_ready = false;   // g_calls is constructed (device_reset also runs during static initialisation, in another TU)
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
+std::vector<ShadeCall> g_fills;          // the `fill` calls of this tick, in order, not yet worked out (the processor does it at the end of the tick, a chip draws them first)
+bool g_any_grid = false;                 // some shader of the set fills a grid
+int g_fills_logged = 0;
 std::shared_ptr<const LastPic> g_last;   // the picture shown at the end of the last tick (kept here only while the processor draws; a host that draws keeps it on the chip)
 int g_last_epoch = 1;                    // goes up whenever the picture before is forgotten (a load, a hot swap, a reset): a host clears what it holds
 bool g_any_last = false;                 // some shader of the set reads before()
@@ -860,6 +961,63 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     }
 }
 
+// The processor's version of fill: every fill of the tick in order, each over all its cells (the same function the chip draws, the same 32 bits a cell).
+void run_fills() {
+    if (g_fills.empty()) return;
+    g_picture_units_left = g_picture_limit_hit ? 0 : kShaderPictureUnits;
+    for (const ShadeCall& c : g_fills) {
+        const ShaderEntry& se = g_set->list[size_t(c.shader)];
+        GridBuf& gb = g_grids[size_t(se.grid)];
+        gb.nxt.assign(gb.cur.size(), 0);
+        std::vector<uint8_t> saved;
+        for (const ShaderUniform& u : se.g.uniforms) saved.insert(saved.end(), g_globals + u.off, g_globals + u.off + u.size);
+        size_t off = 0;
+        for (const ShaderUniform& u : se.g.uniforms) { std::memcpy(g_globals + u.off, c.raw.data() + off, u.size); off += u.size; }
+        const int64_t save_frame = g_frame;
+        g_frame = c.frame;
+        const uint8_t* save_pic = g_pic;
+        g_pic = nullptr;
+        bool reported = false;
+        int fails = 0;
+        bool whole = true;
+        for (int y = 0; y < gb.h && fails < 8 && g_picture_units_left > 0; ++y)
+            for (int x = 0; x < gb.w && fails < 8 && g_picture_units_left > 0; ++x) {
+                g_px_x = float(x);
+                g_px_y = float(y);
+                int64_t v = 0, used = 0;
+                g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true;
+                const bool ok = g_runner && g_runner(se.drv_slot, &v, &used);
+                g_turn_active = false;
+                g_picture_units_left -= used;
+                fails = ok ? 0 : fails + 1;
+                if (!ok) {
+                    v = 0;
+                    if (!reported) {
+                        reported = true;
+                        if (g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)
+                            std::fprintf(stderr, "console: grid shader '%s' stopped on the CPU at cell %d,%d%s%s%s: its cell is 0\n", se.name.c_str(), x, y,
+                                         g_stop_line > 0 ? (" (line " + std::to_string(g_stop_line) + ": ").c_str() : "", g_stop_reason.c_str(), g_stop_line > 0 ? ")" : "");
+                    }
+                }
+                gb.nxt[size_t(y) * size_t(gb.w) + size_t(x)] = uint32_t(v);
+            }
+        if (g_picture_units_left <= 0) {   // the work limit: this fill stops where it was, the grid keeps what it held and the cart's later fills are not tried
+            whole = false;
+            if (!g_picture_limit_hit) std::fprintf(stderr, "console: grid shader '%s' and the others of this picture are too heavy for the processor: the grid stays as it was, and the cart's later pictures are not worked out\n", se.name.c_str());
+            g_picture_limit_hit = true;
+            g_cpu_stopped = true;
+        }
+        g_pic = save_pic;
+        g_frame = save_frame;
+        size_t so = 0;
+        for (const ShaderUniform& u : se.g.uniforms) { std::memcpy(g_globals + u.off, saved.data() + so, u.size); so += u.size; }
+        if (whole) std::swap(gb.cur, gb.nxt);
+        if (!whole) break;
+    }
+    g_fills.clear();
+    invalidate();   // the pictures that read a grid are drawn again from the new cells
+}
+
 void resolve_cpu() {
     if (g_res.valid) return;
     Device& d = device();
@@ -1007,6 +1165,39 @@ void n_shade(int64_t rect, int64_t idx) {
     g_calls.push_back(std::move(c));
     invalidate();
 }
+
+// fill(grid) (plan 10.12): the grid's shader is worked out over every cell, after this tick (on the processor at its end, on a chip before the picture is drawn); a
+// shader that reads the grid then sees the result, and the grid's own shader sees what it held before. The grids of a cart keep their cells between ticks.
+void n_fill(int64_t idx) {
+    Device& d = device();
+    if (!g_set || idx < 0 || size_t(idx) >= g_set->list.size()) return;
+    const ShaderEntry& se = g_set->list[size_t(idx)];
+    if (se.grid < 0 || size_t(se.grid) >= g_grids.size()) return;
+    if (g_fills.size() >= size_t(kMaxShadeCalls)) {
+        if (g_fills_logged++ < 4) std::fprintf(stderr, "console: more than %d fill calls in one picture: the later ones do nothing\n", kMaxShadeCalls);
+        return;
+    }
+    int64_t sum = 0;   // the work of all fills of one picture, counted like the shade calls' (plan 10.1): over the limit, the fill is left out
+    for (const ShadeCall& o : g_fills) { const ShaderEntry& oe = g_set->list[size_t(o.shader)]; sum += int64_t(oe.gw) * oe.gh * std::max<int64_t>(oe.g.cost, 1); }
+    if (sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1) > kShaderFrameCostLimit) {
+        if (!g_cost_logged) std::fprintf(stderr, "console: `fill(%s)` is left out: the fills of this tick may take %lld ms, the limit is %lld ms\n", se.name.c_str(),
+                                         (long long)((sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1)) / 1000000), (long long)(kShaderFrameCostLimit / 1000000));
+        g_picture_cut = true;
+        g_cost_logged = true;
+        return;
+    }
+    device_charge((int64_t(se.gw) * se.gh) / 16 + 64);
+    ShadeCall c;
+    c.shader = int(idx);
+    c.frame = d.frame_no;
+    for (const ShaderUniform& u : se.g.uniforms) {
+        const uint8_t* p = g_globals + u.off;
+        c.raw.insert(c.raw.end(), p, p + u.size);
+        c.u32.push_back(gpu_view(u, p));
+    }
+    c.serial = ++g_next_serial;
+    g_fills.push_back(std::move(c));
+}
 }
 
 }  // namespace
@@ -1027,6 +1218,20 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_last_ticks = 0;
     g_any_last = false;
     if (g_set) for (const ShaderEntry& e : g_set->list) g_any_last = g_any_last || e.g.reads_last;
+    g_fills.clear();
+    g_grids.clear();
+    g_any_grid = false;
+    if (g_set)
+        for (const ShaderEntry& e : g_set->list)
+            if (e.grid >= 0) {
+                if (size_t(e.grid) >= g_grids.size()) g_grids.resize(size_t(e.grid) + 1);
+                GridBuf& gb = g_grids[size_t(e.grid)];
+                gb.w = e.gw; gb.h = e.gh;
+                gb.cur.assign(size_t(e.gw) * size_t(e.gh), 0);
+                gb.nxt.clear();
+                g_any_grid = true;
+            }
+    g_fills_logged = 0;
     g_turn_cost = g_set ? g_set->turn_cost : std::vector<int>();
     g_globals = globals;
     g_runner = runner;
@@ -1039,6 +1244,8 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
 // The picture before is forgotten, and so is what the live calls saw of it: they are drawn again from an empty picture (a host that lost its graphics context
 // does this, so that the chip and the processor go on from the same nothing).
 void shade_forget_last() {
+    for (GridBuf& gb : g_grids) std::fill(gb.cur.begin(), gb.cur.end(), 0u);   // the chip's copies of the grids are gone too: both sides go on from zero
+    g_fills.clear();
     g_last.reset();
     ++g_last_epoch;
     g_last_ticks = 0;
@@ -1049,6 +1256,8 @@ void shade_forget_last() {
 
 void shade_clear() {
     if (!g_ready) return;
+    for (GridBuf& gb : g_grids) std::fill(gb.cur.begin(), gb.cur.end(), 0u);
+    g_fills.clear();
     g_last.reset();
     ++g_last_epoch;
     g_last_ticks = 0;
@@ -1089,8 +1298,12 @@ void shade_compact() {
 
 // After a tick (and shade_compact): a cart that reads before() has the picture of this tick kept for the next. On the processor it is worked out now (every tick,
 // whether or not it is asked for); a host that draws keeps it on the chip.
+void shade_run_fills() { if (g_set && !g_host_draws) run_fills(); }
+
 void shade_end_tick() {
-    if (!g_set || !g_any_last) return;
+    if (!g_set) return;
+    if (g_any_grid && !g_host_draws) run_fills();   // the grids are worked out every tick, whether or not a picture is asked for
+    if (!g_any_last) return;
     ++g_last_ticks;
     if (g_host_draws) { g_last.reset(); return; }
     Device& d = device();
@@ -1178,6 +1391,10 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__frame", I, {}, (void*)&n_frame);
     b.add("__dither", F, {F, F}, (void*)&n_dither);
     b.add("__spget", I, {I, I}, (void*)&n_spget);
+    b.add("__gget_i", I, {I, I, I}, (void*)&n_gget_i);
+    b.add("__gget_f", F, {I, I, I}, (void*)&n_gget_f);
+    b.add("__fbits", I, {F}, (void*)&n_fbits);
+    b.add("__fill", V, {I}, (void*)&n_fill);
     b.add("__before", I, {I, I}, (void*)&n_before);
     b.add("__before_light", I, {I, I}, (void*)&n_before_light);
     b.add("__px_x", F, {}, (void*)&n_px_x);
@@ -1208,14 +1425,22 @@ int g_serial = 0;
 const ShaderEntry* shader_at(int k) {
     return (g_set && k >= 0 && size_t(k) < g_set->list.size()) ? &g_set->list[size_t(k)] : nullptr;
 }
-const ShadeCall* call_at(int i) { return (i >= 0 && size_t(i) < g_calls.size()) ? &g_calls[size_t(i)] : nullptr; }
+constexpr int kFillBase = 1 << 20;   // ec_shade_info(kFillBase + i, ...) and the other per-call functions answer for fill call i (plan 10.12)
+const ShadeCall* call_at(int i) {
+    if (i >= kFillBase) return (size_t(i - kFillBase) < g_fills.size()) ? &g_fills[size_t(i - kFillBase)] : nullptr;
+    return (i >= 0 && size_t(i) < g_calls.size()) ? &g_calls[size_t(i)] : nullptr;
+}
 }  // namespace
 
 }  // namespace ember::console
 
 using namespace ember::console;
 
-EC_API void ec_shade_host(int on) { g_host_draws = on != 0; }
+EC_API void ec_shade_host(int on) {
+    const bool was = g_host_draws;
+    g_host_draws = on != 0;
+    if (was != g_host_draws && g_ready) shade_forget_last();   // who draws changed: the grids (and the picture before) of the other side are not this side's: both start from nothing
+}
 EC_API int ec_shader_count(void) { return g_set ? int(g_set->list.size()) : 0; }
 EC_API const char* ec_shader_glsl(int k) { const ShaderEntry* s = shader_at(k); return s ? s->g.glsl.c_str() : ""; }
 EC_API int ec_shader_glsl_len(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.glsl.size()) : 0; }
@@ -1233,6 +1458,7 @@ EC_API int ec_shader_info(int k, int which) {
     case 5: return int(std::min<int64_t>(s->g.size, INT32_MAX));   // the program written out in full, in steps
     case 6: return s->pw;                                          // `@shader(w, h)`: the pixel's width and height in screen pixels
     case 7: return s->ph;
+    case 10: return s->grid;                                       // the grid this shader fills (`@grid`), -1 for a picture shader
     case 8: return s->g.turn_cost.empty() ? 0 : 1;                 // 1: loops with an exit are counted while they run (the turn budget)
     case 9: return s->for_endless ? (s->g.far ? 2 : 1) : 0;                         // 1: the text for an endless world (its walk pass is ec_see_glsl_endless, its calls have ec_shade_vend)
     default: return 0;
@@ -1286,10 +1512,26 @@ EC_API int ec_shade_limits(void) {
 EC_API int ec_shade_count(void) { return int(g_calls.size()); }
 // before() (plan_GPU_SHADERS 10.11). 1 when some shader of the cart reads the picture of the tick before: a host that draws then has to draw (and keep) the
 // picture after every tick, and call ec_shade_epoch to know when to forget it. The epoch goes up when the picture before is forgotten (a load, a hot swap, a reset).
-EC_API int ec_shade_each_tick(void) { return g_any_last ? 1 : 0; }
+EC_API int ec_shade_each_tick(void) { return (g_any_last || g_any_grid) ? 1 : 0; }
 EC_API int ec_shade_epoch(void) { return g_last_epoch; }
 EC_API int ec_shade_has_last(void) { return g_last_ticks > 0 ? 1 : 0; }   // a tick has ended since the picture before was forgotten: what the cart shows is "the picture before", even with no shade call in it
-EC_API void ec_shade_forget(void) { shade_forget_last(); }   // the host lost its graphics context: the picture before is empty on both sides
+EC_API void ec_shade_forget(void) { shade_forget_last(); }
+// Shader-filled grids (plan_GPU_SHADERS 10.12). A host that draws: after each tick, the fills of that tick (ec_shade_fill_count; per-call functions take
+// 1048576 + i for fill i: ec_shade_info 0 the shader, 7 the tick, 13 the uniform count, ec_shade_uniforms) are drawn in order before the picture's calls, each over
+// the whole grid into a second texture, which then becomes the grid; then ec_shade_fills_done. All grids are zero after an epoch change.
+EC_API int ec_shade_grid_count(void) { return int(g_grids.size()); }
+EC_API int ec_shade_grid_info(int k, int which) {   // 0 width, 1 height, 2 the cell is an f32, 3 the grid's shader
+    if (!g_set || k < 0 || size_t(k) >= g_grids.size()) return 0;
+    const GridBuf& gb = g_grids[size_t(k)];
+    if (which == 0) return gb.w;
+    if (which == 1) return gb.h;
+    for (size_t i = 0; i < g_set->list.size(); ++i)
+        if (g_set->list[i].grid == k) return which == 2 ? (g_set->list[i].gfloat ? 1 : 0) : int(i);
+    return 0;
+}
+EC_API const uint32_t* ec_shade_grid_cells(int k) { return (k >= 0 && size_t(k) < g_grids.size() && !g_grids[size_t(k)].cur.empty()) ? g_grids[size_t(k)].cur.data() : nullptr; }   // the processor's copy (tests)
+EC_API int ec_shade_fill_count(void) { return int(g_fills.size()); }
+EC_API void ec_shade_fills_done(void) { g_fills.clear(); }   // the host lost its graphics context: the picture before is empty on both sides
 // 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
 // 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count
 EC_API int ec_shade_info(int i, int which) {
