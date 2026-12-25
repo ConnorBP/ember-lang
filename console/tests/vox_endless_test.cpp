@@ -1000,6 +1000,61 @@ fn tick() { vox_cam(16 * 256, 10 * 256, 16 * 256); vox_draw(); }
 
 }  // namespace
 
+// ------------------------------------------------------------------ land_step: the tick's work in stages
+// a walk (east, then north) made piece by piece with land_pump (whole pieces, forgetting at once) or with land_step (stages, forgetting as slots are needed) and a budget:
+// the same world to the byte (cells, light, heights, covers)
+Snap walk_snapshot(int mode, int64_t budget) {
+  Land L; L.units = 1;
+  new_window(55, 1000, -2000);
+  auto settle = [&]() {
+    if (mode == 0) { pump(L); return; }
+    for (int i = 0; i < 200000; ++i) { int made = 0; vox::land_step(budget, &land_rule, &L, &made); if (made == 0 && !vox::land_busy()) break; }
+  };
+  settle();
+  for (int k = 1; k <= 45; ++k) { cam_at(1000 + k * 2, 30, -2000); if (k % 3 == 0) settle(); }
+  for (int k = 1; k <= 30; ++k) { cam_at(1090, 30, -2000 - k * 2); if (k % 4 == 0) settle(); }
+  settle();
+  return snapshot();
+}
+// the stages' ready count: a sprint of 0.7 blocks a tick (2,000 blocks in 2,845 ticks) with a rule that costs what the example's does (60,000 units), at the tick's budget
+int64_t step_sprint_min_ready(int64_t budget, int64_t rule_units) {
+  Land L; L.units = rule_units;
+  new_window(33);
+  { int made = 0; for (int i = 0; i < 100000; ++i) { vox::land_step(int64_t(1) << 40, &land_rule, &L, &made); if (made == 0 && !vox::land_busy()) break; } }
+  int64_t lo = 1 << 20, bx_q = 0; vox::prof_reset();
+  for (int tick = 0; tick < 2845; ++tick) {
+    bx_q += 180;
+    vox::set_cam(bx_q + 128, 30 * 256, 128);
+    int made = 0;
+    vox::land_step(budget, &land_rule, &L, &made);
+    int64_t u;
+    if (tick > 300) lo = std::min(lo, vox::ready_radius(&u));
+  }
+  return lo;
+}
+void step_tests() {
+  const Snap ref = walk_snapshot(0, 0);
+  for (int64_t b : {int64_t(1), int64_t(20000), int64_t(240000), int64_t(1) << 50}) {
+    const Snap a = walk_snapshot(1, b);
+    ok(differ(ref, a) == 0, "land_step with a budget of " + std::to_string(b) + " units makes the world land_pump makes, to the byte (" + std::to_string(differ(ref, a)) + " differ)");
+  }
+  vox::test_knob(7, 2);   // the control: a slice of light that forgets what it had not spread
+  const Snap bad = walk_snapshot(1, 20000);
+  vox::test_knob(7, 0);
+  control("land_step whose light slices lose their queue", differ(ref, bad) > 0);
+  const int64_t lo = step_sprint_min_ready(300000, 60000);
+  ok(lo >= 96, "a sprint of 2,000 blocks (0.7 block a tick) with land_step at 300,000 units a tick and a rule of 60,000 keeps 96 blocks ready (least " + std::to_string(lo) + ")");
+  control("the same sprint at under half the budget", step_sprint_min_ready(120000, 60000) < 96);
+  // a tick's stages stay within the budget (plus the one stage that was begun): no call spends more than budget + the largest stage
+  {
+    Land L; L.units = 60000;
+    new_window(35);
+    int64_t worst = 0; int made = 0;
+    for (int i = 0; i < 3000; ++i) { const int64_t sp = vox::land_step(240000, &land_rule, &L, &made); worst = std::max(worst, sp); if (made == 0 && !vox::land_busy() && i > 100) break; }
+    ok(worst <= 240000 + 120000, "no land_step call spends more than the budget and the one stage it was in the middle of (the most: " + std::to_string(worst) + ")");
+  }
+}
+
 int main(int, char**) {
   places_tests();
   ok(far_blocks_ok(0), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
@@ -1012,6 +1067,7 @@ int main(int, char**) {
   control("step 5 a sender that marks the whole world for one piece", !one_rect_ok(true));
   picture_tests();
   land_tests();
+  step_tests();
   hostile_land_tests();
   cart_tests();
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }

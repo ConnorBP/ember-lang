@@ -5,7 +5,8 @@
 
 namespace ember::console::vox {
 
-State& mut();                                  // the one State
+extern State g_vox_state;
+inline State& mut() { return g_vox_state; }   // the one State (inline: the light's inner loops use it a dozen times a cell)
 inline bool is_air(int v) { return (v & 0x80) != 0; }
 inline bool cross_id(int id) { return id > 0 && id < kBlocks && flags_cross(mut().blk[id].flags); }
 inline int emit_of(int id) { const uint16_t f = mut().blk[id].flags; return flags_cross(f) ? 0 : (f >> kFlagEmitShift) & 15; }   // a plant gives no light

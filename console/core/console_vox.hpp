@@ -164,6 +164,19 @@ typedef bool (*LandRule)(void* ctx, int64_t x0, int64_t z0, int64_t* units);
 // any is missing). Returns the units spent; *made the pieces made. The caller's rule names a piece that costs over kLandSlow in the log.
 constexpr int64_t kLandSlow = 1000000;
 int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made);
+int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made);
+bool land_busy();   // land_step is in the middle of a piece   // the same in stages (see console_vox_window.cpp): what the tick runs
+// Where the time of making pieces goes (nanoseconds, summed since prof_reset; the worst piece's too): 0 the land rule, 1 the stored changes and the heights, 2 light, 3 evictions,
+// 4 pieces made, 5 the worst piece in all (rule + heights + light)
+struct Prof { int64_t ns[4] = {0, 0, 0, 0}, pieces = 0, worst_piece_ns = 0, worst_ns[3] = {0, 0, 0}, evict_worst = 0, evicted = 0, rule_units = 0, spent = 0; double est[4] = {0, 0, 0, 0}; };
+const Prof& prof();
+struct LightSeeds;
+LightSeeds* light_piece_seeds(int slot);
+void light_piece_drop(LightSeeds* sd);
+bool light_piece_remove_run(LightSeeds* sd, bool first, int64_t visits, int64_t* used);   // the removal of a leaving piece's light, in slices
+bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used);   // console_vox_light.cpp: a piece's light, `visits` cells at most a call; true when whole
+extern int64_t g_light_prof_ns[8];   // light_piece_add: 0 resetting the columns, 1 the sky's seeds, 2 the sky's spread, 3 the lamps' seeds and borders, 4 the lamps' spread, 5 cells visited
+void prof_reset();
 bool land_active(int64_t* x0, int64_t* z0);   // a land rule is running: the piece it makes
 int64_t land_strays();                        // cells the last rule tried to write outside its piece (they are dropped)
 // How many blocks round the camera are complete: every piece within it is in the window (and lit). 0 when the piece of the eye is missing.

@@ -977,7 +977,7 @@ int runtime_reset() {
 
 // ------------------------------------------------------------------ the land of an endless block world
 namespace {
-constexpr int64_t kLandTickBudget = 100000;     // units a tick for making pieces (5% of a tick; one piece is always made when one is missing)
+constexpr int64_t kLandTickBudget = 225000;     // units a tick for making pieces (about 1.7 ms on the handheld, 7 ns a unit; a sprint needs a piece a block: 0.7 a tick at 323,000 units; at least one stage of a piece is always run when one is missing)
 constexpr int64_t kLandPieceBudget = 3000000;   // one piece at most: a rule that needs more is stopped and the piece stays empty
 bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
     Module& m = *static_cast<Module*>(ctx);
@@ -1001,7 +1001,7 @@ bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
 void land_tick(Module& m) {
     if (!vox::state().endless) return;
     int made = 0;
-    vox::land_pump(kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
+    vox::land_step(kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
 }
 }  // namespace
 
