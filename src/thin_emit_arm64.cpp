@@ -2300,58 +2300,13 @@ struct EmitCtx {
     }
     void plan_temp_regs() {
         if ((!ctx.audio.regs && !ctx.audio.consts) || gc_active() || thf.blocks.empty()) return;
-        // every place a frame offset is named: the definition's own meta.frame_off counts once, anything else makes the slot not a temporary
-        // frame offsets are small negative numbers: keyed by their magnitude (a positive or far offset falls to the table's hash side)
-        VTab<int, kVtSlotRefs> slot_refs(uint32_t(std::min<int64_t>(int64_t(thf.frame.frame_size) + 256, 1 << 20)));
-        VTab<int, kVtDefsOf> defs_of(dense_n_);
-        auto slot_key = [](int64_t off) { return uint32_t(-off); };   // off < 0: the magnitude; anything else wraps far out (hash side)
-        auto slot_ref_count = [&](int64_t off) { const auto* r = slot_refs.find(slot_key(off)); return r ? r->second : 0; };
-        auto ref = [&](int64_t off, int n = 1) { if (off != 0 && off != -1) slot_refs[slot_key(int32_t(off))] += n; };
-        for (const auto& p : thf.frame.params) { ref(p.off, 1000); ref(int64_t(p.off) + 8, 1000); }
-        ref(thf.frame.struct_ret_ptr_offset, 1000);
-        ref(thf.frame.rbx_save_offset, 1000);
-        for (const auto& blk : thf.blocks)
-            for (const auto& in : blk.instrs) {
-                ref(in.meta.frame_off);
-                ref(in.meta.data_temp_off);
-                for (int32_t o : in.arg_frame_offs) ref(o);
-                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++defs_of[in.dst];
-            }
-        VTab<int, kVtReadsTotal> reads_total(dense_n_);
-        for (const auto& blk : thf.blocks) {
-            for (const auto& in : blk.instrs) {
-                ++reads_total[in.src1]; ++reads_total[in.src2];
-                for (VReg a : in.args) ++reads_total[a];
-                if (in.op == ThinOp::CopyBytes) ++reads_total[in.dst];
-            }
-            ++reads_total[blk.term.cond]; ++reads_total[blk.term.ret];
-        }
+        // (the reads of every VReg, the definitions and the places a frame offset is named were counted by analyze())
+        auto slot_ref_count = [&](int64_t off) { const auto* r = slot_refs_.find(slot_key(off)); return r ? r->second : 0; };
         struct Cand { VReg v; uint32_t def, last; bool fp, last_is_call; };
-        VTab<std::pair<uint32_t, uint32_t>, kVtSpan> span(dense_n_);   // per block: first, last read of a VReg
-        VTab<int, kVtReadsHere> reads_here(dense_n_);
-        std::vector<VReg> touched;
         std::vector<Cand> cands;
         for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
-            for (VReg v : touched) { span.reset(v); reads_here.reset(v); }
-            touched.clear();
             const ThinBlock& blk = thf.blocks[b];
             const uint32_t n = uint32_t(blk.instrs.size());
-            // every read of every VReg in this block, by position (the terminator is position n)
-            // (reused for every block: only the entries a block touched are cleared)
-            auto note = [&](VReg v, uint32_t at) {
-                if (v == 0) return;
-                ++reads_here[v];
-                auto it = span.find(v);
-                if (it == span.end()) { span[v] = {at, at}; touched.push_back(v); }
-                else { it->second.first = std::min(it->second.first, at); it->second.second = std::max(it->second.second, at); }
-            };
-            for (uint32_t i = 0; i < n; ++i) {
-                const ThinInstr& in = blk.instrs[i];
-                note(in.src1, i); note(in.src2, i);
-                for (VReg a : in.args) note(a, i);
-                if (in.op == ThinOp::CopyBytes) note(in.dst, i);
-            }
-            note(blk.term.cond, n); note(blk.term.ret, n);
             cands.clear();
             for (uint32_t i = 0; i < n; ++i) {
                 const ThinInstr& in = blk.instrs[i];
@@ -2364,14 +2319,15 @@ struct EmitCtx {
                 } else if (ctx.audio.regs) cls = regs_def_class(in);
                 if (in.dst == 0 || cls == 0 || in.meta.frame_off == 0) continue;
                 const VReg v = in.dst;
-                if (defs_of[v] != 1 || slot_ref_count(in.meta.frame_off) != 1) continue;
+                if (def_n(v) != 1 || slot_ref_count(in.meta.frame_off) != 1) continue;
                 if (private_home.count(v) || ext_slice_home.count(v) || ra_get(v) || ra_frame_off(v) != 0) continue;
                 if (ra && ra->enabled && ra->frame_reg_map.count(in.meta.frame_off)) continue;
                 const bool fp = cls == 2 || cls == 3;
-                auto sp = span.find(v);
-                if (sp == span.end() || sp->second.first <= i) continue;   // unread, or read before its definition (another block's loop)
-                // the reads must all be in this block (a read elsewhere is not in `span`); count them against the function-wide uses
-                cands.push_back({v, i, sp->second.second, fp, false});
+                const auto* rd = rd_.find(v);
+                if (!rd || rd->second.first <= i) continue;   // unread, or read before its definition (another block's loop)
+                // every read must be in this block (a read elsewhere makes `multi` or another block)
+                if (rd->second.multi || rd->second.blk != b) continue;
+                cands.push_back({v, i, rd->second.last, fp, false});
             }
             if (cands.empty()) continue;
             // a call (or anything outside the known list) inside the window
@@ -2394,7 +2350,6 @@ struct EmitCtx {
             for (int64_t& x : busy) x = -1;
             for (const Cand& c0 : cands) {
                 Cand c = c0;
-                if (reads_total[c.v] != reads_here[c.v]) continue;   // also read in another block
                 bool call_at_last = false;
                 if (!window_ok(c, call_at_last)) continue;
                 if (blk.instrs[c.def].op == ThinOp::ConstInt || blk.instrs[c.def].op == ThinOp::ConstBool || blk.instrs[c.def].op == ThinOp::ConstFloat) {
@@ -3017,7 +2972,54 @@ struct EmitCtx {
         }
         dense_n_ = mx + 2 <= 8 * n + 4096 ? uint32_t(mx + 2) : 0;
         vregs.init(dense_n_); ext_slice_home.init(dense_n_); private_home.init(dense_n_);
-        temp_reg_.init(dense_n_); konst_.init(dense_n_); def_count_.init(dense_n_); uses_.init(dense_n_);
+        temp_reg_.init(dense_n_); konst_.init(dense_n_); 
+    }
+
+    // One walk over the function for everything the options ask to know before emission: how often and where each VReg is read, how often
+    // it is defined, and which frame offsets the IR names.
+    void analyze() {
+        const auto& a = ctx.audio;
+        const bool want_reads = a.cmp_branch || a.index || a.intidx || a.boolbr || a.regs || a.consts;
+        const bool want_defs = a.direct || a.regs || a.consts;
+        const bool want_slots = (a.regs || a.consts) && !gc_active() && !thf.blocks.empty();
+        if (!want_reads && !want_defs && !want_slots) return;
+        if (want_reads) rd_.init(dense_n_);
+        if (want_defs) def_count_.init(dense_n_);
+        if (want_slots) {
+            slot_refs_.init(uint32_t(std::min<int64_t>(int64_t(thf.frame.frame_size) + 256, 1 << 20)));
+            auto ref = [&](int64_t off, int n) { if (off != 0 && off != -1) slot_refs_[slot_key(int32_t(off))] += n; };
+            for (const auto& p : thf.frame.params) { ref(p.off, 1000); ref(int64_t(p.off) + 8, 1000); }
+            ref(thf.frame.struct_ret_ptr_offset, 1000);
+            ref(thf.frame.rbx_save_offset, 1000);
+        }
+        auto read = [&](VReg v, uint32_t b, uint32_t at) {
+            if (v == 0) return;
+            RInfo& r = rd_[v];
+            if (r.count == 0) { r.blk = b; r.first = r.last = at; }
+            else if (r.blk != b) r.multi = true;
+            else r.last = at;
+            ++r.count;
+        };
+        for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
+            const ThinBlock& blk = thf.blocks[b];
+            const uint32_t n = uint32_t(blk.instrs.size());
+            for (uint32_t i = 0; i < n; ++i) {
+                const ThinInstr& in = blk.instrs[i];
+                if (want_reads) {
+                    read(in.src1, b, i); read(in.src2, b, i);
+                    for (VReg v : in.args) read(v, b, i);
+                    if (in.op == ThinOp::CopyBytes) read(in.dst, b, i);   // dst is an address operand there
+                }
+                if (want_defs && in.dst != 0 && in.op != ThinOp::CopyBytes) ++def_count_[in.dst];
+                if (want_slots) {
+                    auto ref = [&](int64_t off) { if (off != 0 && off != -1) ++slot_refs_[slot_key(int32_t(off))]; };
+                    ref(in.meta.frame_off);
+                    ref(in.meta.data_temp_off);
+                    for (int32_t o : in.arg_frame_offs) ref(o);
+                }
+            }
+            if (want_reads) { read(blk.term.cond, b, n); read(blk.term.ret, b, n); }
+        }
     }
 
     CompiledFn emit() {
@@ -3027,8 +3029,7 @@ struct EmitCtx {
         }
         LtMark lt;
         init_tables();
-        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx || ctx.audio.boolbr) compute_use_counts();
-        if (ctx.audio.direct) compute_def_counts();
+        analyze();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
         for (size_t i = 0; i < thf.blocks.size(); ++i)
@@ -3218,11 +3219,6 @@ struct EmitCtx {
     // inside the frame is made here, as the load would have made it: a function that names a stack place outside its frame is
     // refused all the same, whether or not the load makes code.
     VTab<int, kVtDefCount> def_count_;
-    void compute_def_counts() {
-        for (const auto& blk : thf.blocks)
-            for (const auto& in : blk.instrs)
-                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++def_count_[in.dst];
-    }
     bool is_lazy_load(const ThinInstr& in) const {
         if (!ctx.audio.direct || in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 || in.meta.frame_off == 0) return false;
         if (ra && ra->enabled) return false;
@@ -3243,19 +3239,12 @@ struct EmitCtx {
     // ─── audio.* helpers ───
     // How many times each VReg is read anywhere in the function (operands, call arguments, terminators). A VReg whose
     // only reader is the instruction right after its definition never needs its home written.
-    VTab<int, kVtUses> uses_;
-    void compute_use_counts() {
-        auto add = [&](VReg v) { if (v != 0) ++uses_[v]; };
-        for (const auto& blk : thf.blocks) {
-            for (const auto& in : blk.instrs) {
-                add(in.src1); add(in.src2);
-                for (VReg a : in.args) add(a);
-                if (in.op == ThinOp::CopyBytes) add(in.dst);          // dst is an address operand there
-            }
-            add(blk.term.cond); add(blk.term.ret);
-        }
-    }
-    int use_count(VReg v) const { auto it = uses_.find(v); return it == uses_.end() ? 0 : it->second; }
+    struct RInfo { uint32_t blk = 0, first = 0, last = 0, count = 0; bool multi = false; };   // the reads of one VReg: the block of the first, its first and last position there, how many in all, whether another block reads it too
+    VTab<RInfo, kVtUses> rd_;
+    VTab<int, kVtSlotRefs> slot_refs_;   // frame offsets named by the IR (+1000 for ones the frame plan owns), keyed by magnitude
+    static uint32_t slot_key(int64_t off) { return uint32_t(-off); }   // off < 0: the magnitude; anything else wraps far out (hash side)
+    int def_n(VReg v) const { const auto* d = def_count_.find(v); return d ? d->second : 0; }
+    int use_count(VReg v) const { const auto* r = rd_.find(v); return r ? int(r->second.count) : 0; }
 
     // true when `in` is a CallNative this compile replaces with inline code
     NativeIntrinsic intrinsic_of(const ThinInstr& in) const {
