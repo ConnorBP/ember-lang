@@ -1472,6 +1472,14 @@ if(UNIX)
                 -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
             set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
         endforeach()
+        # the faults that only the maps with words as keys have: an equal hash taken for an equal text (12), a move of the letters that leaves
+        # the old positions in the entries (13). Only the programs of that kind are run.
+        foreach(f 12 13)
+            add_test(NAME list_model_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${EMBER_TEST_TOOL_DIR}\ 1\ 6\ 300\ text
+                -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+            set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
+        endforeach()
     endif()
 
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
@@ -3636,6 +3644,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     add_test(NAME console_run_sticks COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_sticks.sh
                              $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:ember_pocket_native>)
                     set_tests_properties(console_run_sticks PROPERTIES TIMEOUT 120)
+                    # --watch with lists and maps (plan_MAP_STRING_KEYS.md section 4)
+                    add_test(NAME console_run_watch COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_watch.sh
+                             $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
+                    set_tests_properties(console_run_watch PROPERTIES TIMEOUT 120)
                 endif()
             endif()
 
@@ -3957,7 +3969,7 @@ if(NOT EMBER_WASM_INTERP)   # (the wasm builds have no Threads::Threads and run 
 add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
 target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
 target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
-foreach(_lf 1 2 3 4 5 6 7 8 9 10)
+foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
     add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/list_store_faults_test -DARGS=guard
         -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)

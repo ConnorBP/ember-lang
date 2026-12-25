@@ -1,7 +1,10 @@
 #include "jit_memory.hpp"
+#include "load_timing.hpp"
 #include "platform.hpp"
 #include "safety.hpp"
 #include "trap_locs.hpp"   // GA-DIAG-04: debug_locs_unregister
+#include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -63,10 +66,24 @@ void* alloc_executable(const std::vector<uint8_t>& code) {
     // page. Repeated compilation (hot reload, benchmarks, pass tests) can
     // accumulate executable + retained-byte memory; this stops unbounded JIT
     // memory growth before it exhausts host RAM.
-    safety::check_memory_limit();
-    void* mem = alloc_executable_rw(code);
+    {
+        // The RSS failsafe reads /proc each time it runs; code pages grow memory by their size, so the check is made once per megabyte of
+        // code mapped (and on the first allocation), not once per function (a cart of 500 functions did 500 reads at load).
+        static std::atomic<size_t> unchecked{SIZE_MAX / 2};
+        const size_t mapped = (code.size() + 4095) & ~size_t(4095);   // every function maps whole pages at least
+        const size_t u = unchecked.fetch_add(mapped, std::memory_order_relaxed) + mapped;
+        if (u >= (size_t(1) << 20)) {
+            unchecked.store(0, std::memory_order_relaxed);
+            EMBER_LT(MemCheck);
+            safety::check_memory_limit();
+        }
+    }
+    void* mem;
+    { EMBER_LT(AllocRw); mem = alloc_executable_rw(code); }
     if (!mem) return nullptr;
-    if (!seal_executable(mem, code.size())) {
+    bool sealed;
+    { EMBER_LT(Seal); sealed = seal_executable(mem, code.size()); }
+    if (!sealed) {
         size_t rounded;
         {
             std::lock_guard<std::mutex> lk(page_sizes_mutex());

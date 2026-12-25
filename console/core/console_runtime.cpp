@@ -21,6 +21,7 @@
 
 #include "ast.hpp"
 #include "codegen.hpp"
+#include "load_timing.hpp"
 #include "context.hpp"
 #include "globals.hpp"
 #include "list_store.hpp"
@@ -239,7 +240,9 @@ void select_jit_backend(Module& m) {
     CodeGenCtx cg = m.ctx;   // the level's switches go on a copy: the interpreter and the other emitters read m.ctx
     int level = 0;
     apply_codegen_spec(cg, codegen_spec(), &level, nullptr);   // checked when it was set
+    LtMark lt;
     const int min_depth = apply_nodepth(m, cg);
+    lt.to(LtPhase::Nodepth);
     std::unique_ptr<JitModule> jm = jit_build(m.dispatch, cg, why);
     if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why, kJitLoadStackSlackBytes)) jm.reset();
     if (jm) {
@@ -264,13 +267,16 @@ void select_jit_backend(Module& m) {
 std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool want_jit) {
     auto m = std::make_unique<Module>();
     m->src = src;
+    LtMark lt;
 
     LexResult lr = tokenize(src, "<cart>");
+    lt.to(LtPhase::Lex);
     if (!lr.ok) {
         d.add("lex", lr.err_line, lr.err_col, lr.error);
         return nullptr;
     }
     ParseResult pr = parse(std::move(lr.toks));
+    lt.to(LtPhase::Parse);
     if (!pr.ok) {
         for (const auto& e : pr.errors) d.add("parse", e.line, e.col, e.msg);
         if (pr.errors.empty()) d.add("parse", pr.err_line, pr.err_col, pr.error);
@@ -295,6 +301,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             return nullptr;
         }
     }
+    lt.to(LtPhase::Prep);
     LandPrep lprep;
     {
         std::string why;
@@ -304,6 +311,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             return nullptr;
         }
     }
+    lt.to(LtPhase::LandPrep);
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
@@ -321,7 +329,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         return nullptr;
     }
     m->prog.string_xor_key = 0;
+    lt.to(LtPhase::Layouts);
     SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
+    lt.to(LtPhase::Sema);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {
         const SemaError* before = nullptr;   // a shader's text is checked twice (the picture's and the processor's): say a mistake once
@@ -403,6 +413,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         }
     }
 
+    lt.to(LtPhase::Prep2);
     GlobalsGuard guard;
     g_globals_for_codegen = &m->gb;
     {
@@ -414,6 +425,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         gic.structs = &m->layouts;
         eval_global_initializers(m->prog, gic);
     }
+    lt.to(LtPhase::GlobInit);
     m->initial_image = m->gb_store;
     {
         auto places = list_places(m->prog, m->gb.offsets, m->layouts);
@@ -443,6 +455,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
     m->ctx.fn_slot_count = int64_t(m->slots.size());
     size_t cart_instrs = 0;
+    lt.to(LtPhase::Prep2);
     for (FuncDecl& fn : m->prog.funcs) {
         ThinFunction thf = lower_function(fn, m->ctx);
         if (thf.blocks.empty()) {
@@ -482,7 +495,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             }
     }
     if (d.failed()) return nullptr;
+    lt.to(LtPhase::Lower);
     if (want_jit) select_jit_backend(*m);
+    lt.to(LtPhase::Other);
     for (const ThinFunction& f : m->thfs) {
         m->literal_bytes += int64_t(f.rodata.size());
         m->code_ops += int64_t(f.blocks.size());
@@ -507,6 +522,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
 std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
         auto m = compile_inner(src, d, want_jit);
+        lt_report("cart");
         if (!m && shader_take_retry()) {   // a shader over the work limit has loops with an exit: prepared again, with the turn counter (plan_GPU_SHADERS 10.1)
             d = DiagSink{};
             shader_force_turns(true);
@@ -808,6 +824,17 @@ std::string trap_message(const context_t& ectx, const char* phase) {
     return std::string(phase) + ": " + detail;
 }
 
+// The stop of an index out of range names the list: "index 10 is outside the list 'nums' (7 elements)". Only when the compiler's own
+// text is there (a native that stopped keeps its own) and the position is the index of one growable or bounded list (Program::index_names).
+// `out.message` is "<phase>: <reason>[: <detail>]"; only the part after the phase changes.
+void name_the_list(const Module& m, const char* phase, bool has_ops, int64_t index, int64_t length, const std::string& detail, CallOutcome& out) {
+    if (!has_ops || detail != "bounds check: index out of range" || out.loc.line == 0) return;
+    const auto it = m.prog.index_names.find((uint64_t(out.loc.line) << 32) | uint64_t(out.loc.col));
+    if (it == m.prog.index_names.end() || it->second.empty()) return;
+    out.message = std::string(phase) + ": bounds check: index " + std::to_string(index) + " is outside the list '" + it->second + "' (" +
+                  std::to_string(length) + " elements)";
+}
+
 // Per-call interpreter fallbacks of JIT modules (the per-call stack check failed): console_run --backend jit and
 // cart_cmp.sh report any as a failure. Process-wide; debug::reset_jit_call_fallbacks() zeroes them.
 uint64_t g_jit_call_fallbacks = 0;
@@ -852,6 +879,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
             out.trapped = true;
             out.loc = Loc{wr.line, wr.col};
             out.message = trap_message(wctx, phase);
+            name_the_list(m, phase, wr.has_ops, wr.op0, wr.op1, wr.detail, out);
         } else {
             out.value = wr.value;
             if (wctx.pending_trap != TrapReason::None) {   // a native raised a pending trap and nothing checked it: the same backstop as the JIT's
@@ -875,6 +903,8 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
                 out.trapped = true;
                 out.loc = Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col};
                 out.message = trap_message(ectx, phase);
+                name_the_list(m, phase, ectx.last_trap_loc.known && ectx.last_trap_loc.operand_count == 2, ectx.last_trap_loc.operands[0],
+                              ectx.last_trap_loc.operands[1], effective_trap_detail(ectx), out);
             } else if (ectx.pending_trap != TrapReason::None) {
                 // Backstop: a native raised a pending trap and the call returned normally. Unreachable while the
                 // modules are emitted with CodeGenCtx::native_budget_recheck (the check traps right after the
@@ -909,6 +939,9 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
         out.trapped = true;
         out.loc = interp_last_trap_loc();
         out.message = trap_message(ectx, phase);
+        int64_t ia = 0, ib = 0;
+        const bool has = interp_last_trap_ops(&ia, &ib);
+        name_the_list(m, phase, has, ia, ib, effective_trap_detail(ectx), out);
     }
     return out;
 }
@@ -1403,6 +1436,7 @@ std::string jit_emit_digest(int arch, const char* spec) {
             return "error: " + thf.name + ": " + e.what() + "\n";
         }
     }
+    lt_report("digest");
     char head[96];
     std::snprintf(head, sizeof head, "fns=%zu bytes=%zu hash=%016llx\n", fns, bytes, static_cast<unsigned long long>(total));
     return head + lines;
@@ -1459,6 +1493,153 @@ bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out
     if (o == m.gb.offsets.end() || s == m.gb.sizes.end()) return false;
     if (uint64_t(off) + 8 > s->second || size_t(o->second) + size_t(off) + 8 > m.gb_store.size()) return false;
     std::memcpy(out, m.gb_store.data() + o->second + off, 8);
+    return true;
+}
+// The value of a list or map global for --watch (plan_MAP_STRING_KEYS.md section 4): `nums` = `5[0,11,22,33,44]` (the first 8, then `..`),
+// `nums[2]` = `22` (`none` out of range), a map `stock` = `3{0:0,7:1,14:2}` (text keys in quotes), `stock[7]`, `ages[Romi]` = the value by
+// its key (`none` when it is not there). A list of structs prints its length only. A bounded list (`T[..N]`) prints like a growable one.
+// No blanks inside a value. False: not a list or map.
+bool watch_value(const char* name, std::string* out) {
+    const Runtime& R = g_rt;
+    if (!R.mod || !name || !out) return false;
+    const Module& m = *R.mod;
+    std::string base = name, sub;
+    bool indexed = false;
+    const size_t lb = base.find('[');
+    if (lb != std::string::npos) {
+        if (base.size() < lb + 3 || base.back() != ']') return false;
+        sub = base.substr(lb + 1, base.size() - lb - 2);
+        base.resize(lb);
+        indexed = true;
+    }
+    const auto t = m.gb.types.find(base);
+    const auto o = m.gb.offsets.find(base);
+    if (t == m.gb.types.end() || o == m.gb.offsets.end() || !t->second) return false;
+    const Type* ty = t->second;
+    const bool bounded = tc::is_bounded(ty);   // `T[..N]`: the length and the elements lie in the globals themselves
+    if (!bounded && (!tc::is_growable(ty) || !m.lists)) return false;
+    const bool is_map = !bounded && tc::is_map(ty);
+    const auto st = m.layouts.find(ty->struct_name);
+    if (st == m.layouts.end()) return false;
+    ListStore::View v;
+    const Type* vt = nullptr;
+    const Type* kt = nullptr;
+    if (bounded) {
+        const auto lf = st->second.fields.find("len");
+        const auto itf = st->second.fields.find("items");
+        if (lf == st->second.fields.end() || itf == st->second.fields.end() || !itf->second.ty || !itf->second.ty->elem) return false;
+        vt = itf->second.ty->elem.get();
+        const uint64_t esz = uint64_t(global_value_bytes(vt, &m.layouts));
+        const uint64_t room = uint64_t(itf->second.ty->array_len);
+        const uint64_t at = uint64_t(o->second);
+        if (esz == 0 || at + uint64_t(lf->second.offset) + 8 > m.gb_store.size() || at + uint64_t(itf->second.offset) + room * esz > m.gb_store.size()) return false;
+        int64_t n = 0;
+        std::memcpy(&n, m.gb_store.data() + at + lf->second.offset, 8);
+        v.len = n < 0 ? 0 : (uint64_t(n) > room ? int64_t(room) : n);
+        v.esz = uint32_t(esz);
+        v.values = m.gb_store.data() + at + itf->second.offset;
+    } else {
+        const auto sf = st->second.fields.find("s");
+        if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return false;
+        const auto core = m.layouts.find(sf->second.ty->elem->struct_name);
+        if (core == m.layouts.end()) return false;
+        auto part = [&](const char* f) -> const Type* {
+            const auto it = core->second.fields.find(f);
+            return it != core->second.fields.end() && it->second.ty ? it->second.ty->elem.get() : nullptr;
+        };
+        if (!m.lists->view(uint32_t(o->second + sf->second.offset), &v)) { *out = "?"; return true; }
+        vt = part("v");
+        kt = part("k");
+    }
+    const bool text_keys = v.text & 1;
+    auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) {
+        if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty() || et->is_float()) return false;
+        if (!(et->is_int() || et->is_bool() || !et->enum_name.empty())) return false;
+        const size_t sz = size_t(global_value_bytes(et, &m.layouts));
+        if (sz == 0 || sz > 8) return false;
+        uint64_t x = 0;
+        std::memcpy(&x, p, sz);
+        if (et->is_bool()) { *s = (x & 0xff) ? "1" : "0"; return true; }
+        if (!et->is_uint() && sz < 8 && (x & (uint64_t(1) << (sz * 8 - 1)))) x |= ~((uint64_t(1) << (sz * 8)) - 1);
+        *s = et->is_uint() ? std::to_string(x) : std::to_string(int64_t(x));
+        return true;
+    };
+    auto val_at = [&](int64_t i, std::string* s) { return scalar(vt, v.values + uint64_t(i) * v.esz, s); };
+    auto key_at = [&](int64_t i, std::string* s) {
+        if (text_keys) {
+            uint32_t a, e;
+            std::memcpy(&a, v.keys + uint64_t(i) * v.ksz, 4);
+            std::memcpy(&e, v.keys + uint64_t(i) * v.ksz + 4, 4);
+            if (a > e || int64_t(e) > v.letters_len) return false;
+            std::string r = "\"";
+            for (uint32_t j = a; j < e; ++j) {
+                const unsigned char c = v.letters[j];
+                if (c == '"' || c == '\\') { r += '\\'; r += char(c); }
+                else if (c > 32 && c < 127) r += char(c);
+                else { char b[8]; std::snprintf(b, sizeof b, "\\x%02x", c); r += b; }   // a blank too: no blanks inside a value
+                if (r.size() > 80) { r += "..."; break; }
+            }
+            *s = r + "\"";
+            return true;
+        }
+        return scalar(kt, v.keys + uint64_t(i) * v.ksz, s);
+    };
+    // the index of a map key given as text (a number for a number map)
+    auto find_key = [&](const std::string& want) -> int64_t {
+        if (text_keys) {
+            for (int64_t i = 0; i < v.len; ++i) {
+                uint32_t a, e;
+                std::memcpy(&a, v.keys + uint64_t(i) * v.ksz, 4);
+                std::memcpy(&e, v.keys + uint64_t(i) * v.ksz + 4, 4);
+                if (a <= e && int64_t(e) <= v.letters_len && size_t(e - a) == want.size() && std::memcmp(v.letters + a, want.data(), want.size()) == 0) return i;
+            }
+            return -1;
+        }
+        char* end = nullptr;
+        const long long k = std::strtoll(want.c_str(), &end, 0);
+        if (want.empty() || !end || *end) return -2;
+        for (int64_t i = 0; i < v.len; ++i) {
+            std::string s;
+            if (key_at(i, &s) && s == std::to_string(k)) return i;
+        }
+        return -1;
+    };
+    if (indexed) {
+        std::string s;
+        int64_t at = -1;
+        if (is_map) at = find_key(sub);
+        else {
+            char* end = nullptr;
+            const long long i = std::strtoll(sub.c_str(), &end, 10);
+            at = (!sub.empty() && end && !*end && i >= 0 && i < v.len) ? i : -1;
+        }
+        *out = (at >= 0 && val_at(at, &s)) ? s : "none";
+        return true;
+    }
+    std::string r = std::to_string(v.len);
+    std::string sv;
+    const bool shown = v.len > 0 && val_at(0, &sv);
+    if (is_map) {
+        std::string sk;
+        if (v.len > 0 && key_at(0, &sk)) {
+            r += "{";
+            for (int64_t i = 0; i < v.len && i < 8; ++i) {
+                std::string a, b;
+                if (!key_at(i, &a)) a = "?";
+                r += (i ? "," : "") + a;
+                if (shown && val_at(i, &b)) r += ":" + b;
+            }
+            r += v.len > 8 ? "..}" : "}";
+        }
+    } else if (shown) {
+        r += "[";
+        for (int64_t i = 0; i < v.len && i < 8; ++i) {
+            std::string b;
+            r += (i ? "," : "") + (val_at(i, &b) ? b : std::string("?"));
+        }
+        r += v.len > 8 ? "..]" : "]";
+    }
+    *out = r;
     return true;
 }
 int mutable_global_count() {

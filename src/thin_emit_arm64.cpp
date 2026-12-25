@@ -56,6 +56,7 @@
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
+#include "load_timing.hpp"
 #include <stdexcept>
 #include <memory>
 #include "trap_detail_intern.hpp"  // intern_native_budget_detail
@@ -126,6 +127,76 @@ static const ArmVReg kFpArgRegs[8] = {
     ArmVReg::v4, ArmVReg::v5, ArmVReg::v6, ArmVReg::v7,
 };
 
+// A table keyed by a small unsigned id (a VReg, or a frame offset): a plain array while the ids stay near the size of the function (no hashing,
+// no node allocation) and a hash table for ids far out (hand-made or hostile IR with sparse numbers), so the cost of such IR is what it always
+// was. The arrays live in one pool per thread and per Tag and are emptied by a generation number (an entry is live when its stamp is the
+// table's), so making a table for the next function costs nothing: no allocation, no clearing. Addresses of entries stay valid: the array never
+// grows while a table uses it. Each table of one emission has a Tag of its own. Not an ordered container: nothing iterates it.
+template <class T, int Tag>
+class VTab {
+public:
+    struct E { T second; uint32_t gen; };
+    VTab() = default;
+    explicit VTab(uint32_t dense_n) { init(dense_n); }
+    VTab(const VTab&) = delete;
+    VTab& operator=(const VTab&) = delete;
+    void init(uint32_t dense_n) {
+        sp_.clear();
+        n_ = 0;
+        dn_ = dense_n;
+        if (dense_n == 0) { d_ = nullptr; return; }
+        if (dense_n <= kPoolMax) {
+            Pool& p = pool();
+            if (p.v.size() < dense_n) p.v.resize(dense_n);   // new entries are value-initialised: stamp 0, never live
+            if (++p.cur == 0) {   // the stamp wrapped: forget every old stamp
+                for (E& e : p.v) e.gen = 0;
+                p.cur = 1;
+            }
+            d_ = p.v.data();
+            cur_ = p.cur;
+        } else {   // a function too large to keep an array for
+            own_.assign(dense_n, E());
+            d_ = own_.data();
+            cur_ = 1;
+        }
+    }
+    const E* find(uint32_t k) const {
+        if (k < dn_) return d_[k].gen == cur_ ? &d_[k] : nullptr;
+        if (sp_.empty()) return nullptr;
+        auto it = sp_.find(k);
+        return it != sp_.end() ? &it->second : nullptr;
+    }
+    E* find(uint32_t k) { return const_cast<E*>(static_cast<const VTab*>(this)->find(k)); }
+    static const E* end() { return nullptr; }
+    size_t count(uint32_t k) const { return find(k) ? 1 : 0; }
+    bool empty() const { return n_ == 0; }
+    T& operator[](uint32_t k) {
+        if (k < dn_) {
+            E& e = d_[k];
+            if (e.gen != cur_) { e.gen = cur_; e.second = T{}; ++n_; }
+            return e.second;
+        }
+        auto r = sp_.try_emplace(k);
+        if (r.second) { r.first->second.gen = 1; r.first->second.second = T{}; ++n_; }
+        return r.first->second.second;
+    }
+    void reset(uint32_t k) {   // as if never set
+        if (k < dn_) { if (d_[k].gen == cur_) { d_[k].gen = 0; --n_; } return; }
+        if (sp_.erase(k)) --n_;
+    }
+private:
+    static constexpr uint32_t kPoolMax = 1u << 18;
+    struct Pool { std::vector<E> v; uint32_t cur = 0; };
+    static Pool& pool() { static thread_local Pool p; return p; }
+    E* d_ = nullptr;
+    uint32_t dn_ = 0, cur_ = 1;
+    std::vector<E> own_;
+    std::unordered_map<uint32_t, E> sp_;
+    size_t n_ = 0;
+};
+// the tags: one per table that can be alive at the same time
+enum VTabTag { kVtVregs, kVtExtHome, kVtPrivHome, kVtTempReg, kVtKonst, kVtDefCount, kVtUses, kVtSlotRefs, kVtDefsOf, kVtReadsTotal, kVtSpan, kVtReadsHere, kVtFrameUse, kVtStTypes };
+
 // ─── the emit context ───
 struct EmitCtx {
     Arm64Emitter e;
@@ -147,7 +218,7 @@ struct EmitCtx {
         const Type* type = nullptr;
         int8_t reg = -1;         // audio.regs: the spare register that holds the value (x4-x7, x16, x17, or d17-d31 for a float); -1 = none
     };
-    std::unordered_map<VReg, VRegInfo> vregs;
+    VTab<VRegInfo, kVtVregs> vregs;
     VReg x9_vreg = 0;    // which VReg's int value is currently in x9 (0 = unknown)
     VReg v0_vreg = 0;    // which VReg's float value is currently in v0 (0 = unknown)
     // Register-residency soundness: x9_vreg / v0_vreg may only survive past
@@ -165,10 +236,10 @@ struct EmitCtx {
     // the lowering's frame (offsets < -thf.frame.frame_size) by plan_frame()
     // before the prologue, so every defined slice VReg is frame-backed and
     // load_slice_vreg_into never has to trust {x0,x1} (K4).
-    std::unordered_map<VReg, int32_t> ext_slice_home;   // (also 8-byte homes for scalars, see plan_frame)
+    VTab<int32_t, kVtExtHome> ext_slice_home;   // (also 8-byte homes for scalars, see plan_frame)
     // Private 8/16-byte homes (F121) for values whose natural home slot is
     // overwritten while they are live — see plan_frame().
-    std::unordered_map<VReg, int32_t> private_home;
+    VTab<int32_t, kVtPrivHome> private_home;
     int32_t frame_total = 0;   // thf.frame.frame_size + emitter extension (round16)
     int32_t out_area_bytes = 0; // GA-PLAT-01: outgoing call area at the frame bottom (in frame_total)
 
@@ -1879,6 +1950,7 @@ struct EmitCtx {
             return -int32_t(next);
         };
         if (base > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
+        LtMark lt;
         struct Pos { uint32_t b, i; };
         struct Def { VReg v; Pos at; int64_t lo, hi; bool two; };
         // Precise GC roots are only the lowering's gc_ptr_frame_offs: a GC word
@@ -1904,8 +1976,15 @@ struct EmitCtx {
         struct RegOnly { VReg v; Pos at; bool fp; };
         std::vector<RegOnly> reg_only;   // scalar defs with no natural home
         std::vector<Def> defs;                                  // home-slot defs
-        std::unordered_map<VReg, std::vector<Pos>> uses;
-        std::vector<std::vector<std::pair<uint32_t, FrameRange>>> writes(thf.blocks.size());
+        // the reads of every VReg: a list per VReg (head by number, nodes in one array). Only "is there a read, is every read here, where is the
+        // last one" is asked of it, so the order of a list does not matter.
+        struct UNode { Pos p; uint32_t next; };
+        VTab<uint32_t, kVtFrameUse> use_head(dense_n_);
+        std::vector<UNode> unodes;
+        unodes.reserve(64);
+        unodes.push_back({{0, 0}, 0});   // node 0 ends a list
+        struct WEnt { uint32_t b, i; FrameRange r; };
+        std::vector<WEnt> writes;   // in program order
         std::vector<FrameRange> wtmp;
         std::vector<int64_t> taken;
         for (const auto& bk : thf.blocks)
@@ -1915,8 +1994,12 @@ struct EmitCtx {
         std::sort(taken.begin(), taken.end()); taken.erase(std::unique(taken.begin(), taken.end()), taken.end());
         auto use = [&](VReg v, Pos p, bool two) {
             if (v == 0) return;
-            uses[v].push_back(p);
-            if (two) uses[v + 1].push_back(p);
+            unodes.push_back({p, use_head[v]});
+            use_head[v] = uint32_t(unodes.size() - 1);
+            if (two) {
+                unodes.push_back({p, use_head[v + 1]});
+                use_head[v + 1] = uint32_t(unodes.size() - 1);
+            }
         };
         for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
             const ThinBlock& blk = thf.blocks[b];
@@ -1939,7 +2022,7 @@ struct EmitCtx {
                 wtmp.clear();
                 frame_writes(in, wtmp);
                 if (is_call_op(in.op)) for (int64_t t : taken) wtmp.push_back({t, t + 8});
-                for (const FrameRange& r : wtmp) writes[b].push_back({i, r});
+                for (const FrameRange& r : wtmp) writes.push_back({b, i, r});
                 // ── defs ──
                 if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
                 const bool two = defines_slice_result(in);
@@ -1970,24 +2053,29 @@ struct EmitCtx {
         //    the writes to the 1-2 granules of the value's slot;
         //  * wide writes (big aggregate copies) are kept per block in program
         //    order plus as a sorted union of ranges for whole-function queries.
+        lt.to(LtPhase::PfScan);
         constexpr int64_t kWideGranules = 8;
         struct WRef { uint32_t b, i; VReg by; int64_t lo, hi; };
         auto gran = [](int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); };
-        std::unordered_map<int64_t, std::vector<WRef>> by_gran;
-        std::vector<std::vector<WRef>> wide_in_block(thf.blocks.size());
+        // narrow writes by granule: (granule, index into narrow) sorted by granule, each granule's writes still in program order
+        std::vector<WRef> narrow;
+        struct GEnt { int64_t g; uint32_t k; };
+        std::vector<GEnt> by_gran;
+        std::vector<WRef> wide;   // program order (blocks ascend)
         std::vector<std::pair<int64_t, int64_t>> wide_union;
-        for (uint32_t b = 0; b < writes.size(); ++b)
-            for (const auto& w : writes[b]) {
-                const FrameRange& r = w.second;
-                WRef ref{b, w.first, r.by, r.lo, r.hi};
-                int64_t g0 = gran(r.lo), g1 = gran(r.hi - 1);
-                if (g1 - g0 >= kWideGranules) {
-                    wide_in_block[b].push_back(ref);
-                    wide_union.push_back({r.lo, r.hi});
-                } else {
-                    for (int64_t g = g0; g <= g1; ++g) by_gran[g].push_back(ref);
-                }
+        for (const WEnt& w : writes) {
+            const FrameRange& r = w.r;
+            WRef ref{w.b, w.i, r.by, r.lo, r.hi};
+            int64_t g0 = gran(r.lo), g1 = gran(r.hi - 1);
+            if (g1 - g0 >= kWideGranules) {
+                wide.push_back(ref);
+                wide_union.push_back({r.lo, r.hi});
+            } else {
+                narrow.push_back(ref);
+                for (int64_t g = g0; g <= g1; ++g) by_gran.push_back({g, uint32_t(narrow.size() - 1)});
             }
+        }
+        std::stable_sort(by_gran.begin(), by_gran.end(), [](const GEnt& a, const GEnt& b) { return a.g < b.g; });
         std::sort(wide_union.begin(), wide_union.end());
         {   // merge into disjoint sorted ranges
             std::vector<std::pair<int64_t, int64_t>> m;
@@ -1997,34 +2085,43 @@ struct EmitCtx {
             }
             wide_union.swap(m);
         }
+        auto gran_range = [&](int64_t g) {
+            return std::equal_range(by_gran.begin(), by_gran.end(), GEnt{g, 0}, [](const GEnt& a, const GEnt& b) { return a.g < b.g; });
+        };
+        lt.to(LtPhase::PfIndex);
         auto ov = [](const WRef& w, int64_t lo, int64_t hi) { return w.lo < hi && lo < w.hi; };
         // Does a write (not a pin of `self`) overlapping [lo,hi) occur in
         // block b at an index strictly inside (after, before)?
         auto overlap_in = [&](VReg self, uint32_t b, uint32_t after, uint32_t before, int64_t lo, int64_t hi) {
             for (int64_t g = gran(lo); g <= gran(hi - 1); ++g) {
-                auto it = by_gran.find(g);
-                if (it == by_gran.end()) continue;
-                const auto& v = it->second;   // program order
-                auto first = std::lower_bound(v.begin(), v.end(), std::make_pair(b, after + 1),
-                    [](const WRef& w, const std::pair<uint32_t, uint32_t>& k) {
+                const auto rg = gran_range(g);
+                if (rg.first == rg.second) continue;
+                // this granule's writes in program order: the first one after (b, after)
+                auto first = std::lower_bound(rg.first, rg.second, std::make_pair(b, after + 1),
+                    [&](const GEnt& e, const std::pair<uint32_t, uint32_t>& k) {
+                        const WRef& w = narrow[e.k];
                         return w.b < k.first || (w.b == k.first && w.i < k.second); });
-                for (auto p = first; p != v.end() && p->b == b && p->i < before; ++p)
-                    if (p->by != self && ov(*p, lo, hi)) return true;
+                for (auto p = first; p != rg.second; ++p) {
+                    const WRef& w = narrow[p->k];
+                    if (w.b != b || w.i >= before) break;
+                    if (w.by != self && ov(w, lo, hi)) return true;
+                }
             }
-            const auto& wv = wide_in_block[b];
-            auto first = std::lower_bound(wv.begin(), wv.end(), after + 1,
-                [](const WRef& w, uint32_t k) { return w.i < k; });
-            for (auto p = first; p != wv.end() && p->i < before; ++p)
+            auto first = std::lower_bound(wide.begin(), wide.end(), std::make_pair(b, after + 1),
+                [](const WRef& w, const std::pair<uint32_t, uint32_t>& k) {
+                    return w.b < k.first || (w.b == k.first && w.i < k.second); });
+            for (auto p = first; p != wide.end() && p->b == b && p->i < before; ++p)
                 if (ov(*p, lo, hi)) return true;
             return false;
         };
         // ... anywhere in the function (a value live across blocks)?
         auto overlap_anywhere = [&](VReg self, int64_t lo, int64_t hi) {
             for (int64_t g = gran(lo); g <= gran(hi - 1); ++g) {
-                auto it = by_gran.find(g);
-                if (it == by_gran.end()) continue;
-                for (const WRef& w : it->second)
+                const auto rg = gran_range(g);
+                for (auto p = rg.first; p != rg.second; ++p) {
+                    const WRef& w = narrow[p->k];
                     if (w.by != self && ov(w, lo, hi)) return true;
+                }
             }
             auto p = std::upper_bound(wide_union.begin(), wide_union.end(),
                                       std::make_pair(hi, std::numeric_limits<int64_t>::min()));
@@ -2033,18 +2130,20 @@ struct EmitCtx {
         };
         for (const Def& d : defs) {
             if (private_home.count(d.v)) continue;
-            auto ui = uses.find(d.v);
-            std::vector<Pos> us = ui != uses.end() ? ui->second : std::vector<Pos>{};
-            if (d.two) { auto u2 = uses.find(d.v + 1); if (u2 != uses.end()) us.insert(us.end(), u2->second.begin(), u2->second.end()); }
             bool cross_block = false; uint32_t last = 0; bool any = false;
-            for (const Pos& u : us) {
-                if (u.b != d.at.b || u.i <= d.at.i) { cross_block = true; break; }
-                last = std::max(last, u.i); any = true;
+            for (int pass = 0; pass < (d.two ? 2 : 1) && !cross_block; ++pass) {
+                const auto* hd = use_head.find(d.v + uint32_t(pass));
+                for (uint32_t n = hd ? hd->second : 0; n != 0; n = unodes[n].next) {
+                    const Pos& u = unodes[n].p;
+                    if (u.b != d.at.b || u.i <= d.at.i) { cross_block = true; break; }
+                    last = std::max(last, u.i); any = true;
+                }
             }
             bool conflict = cross_block ? overlap_anywhere(d.v, d.lo, d.hi)
                                         : (any && overlap_in(d.v, d.at.b, d.at.i, last, d.lo, d.hi));
             if (conflict) private_home[d.v] = alloc(d.two ? 16 : 8);
         }
+        lt.to(LtPhase::PfDefs);
         // Register-only scalars stay in x9 / v0 only when their sole consumer
         // is the very next instruction and that instruction reads them FIRST
         // (before anything else is loaded into x9 / v0). Anything else — a
@@ -2054,11 +2153,11 @@ struct EmitCtx {
         // lowering left unspilled, and the old emitter then read whatever x9
         // held ("trust x9"). With a home, load_int_vreg never has to guess.
         auto safe_next_use = [&](const RegOnly& r) -> bool {
-            auto ui = uses.find(r.v);
-            if (ui == uses.end()) return true;                  // unused
+            const auto* uh = use_head.find(r.v);
+            if (!uh) return true;                               // unused
             const ThinBlock& blk = thf.blocks[r.at.b];
-            for (const Pos& u : ui->second)
-                if (u.b != r.at.b || u.i != r.at.i + 1) return false;
+            for (uint32_t n = uh->second; n != 0; n = unodes[n].next)
+                if (unodes[n].p.b != r.at.b || unodes[n].p.i != r.at.i + 1) return false;
             const VReg v = r.v;
             if (r.at.i + 1 == blk.instrs.size())                // the terminator
                 return (blk.term.kind == TermKind::Branch && !r.fp && blk.term.cond == v) ||
@@ -2100,6 +2199,7 @@ struct EmitCtx {
         for (const RegOnly& r : reg_only)
             if (!ext_slice_home.count(r.v) && !safe_next_use(r))
                 ext_slice_home[r.v] = alloc(8);
+        lt.to(LtPhase::PfRegOnly);
         // SP must stay 16-byte aligned (AAPCS64 faults on a misaligned SP
         // access): the 8-byte private homes can leave `next` at 8 mod 16.
         next = (next + 15) & ~int64_t(15);
@@ -2110,7 +2210,7 @@ struct EmitCtx {
         // call), puts it under the prologue's page probing, and counts it in
         // THIN_MAX_FRAME_BYTES and the script-stack sizing.
         {
-            std::unordered_map<VReg, const Type*> st_types;   // same rule as the pre-seed in emit()
+            VTab<const Type*, kVtStTypes> st_types(dense_n_);   // same rule as the pre-seed in emit()
             for (const auto& blk : thf.blocks)
                 for (const auto& in : blk.instrs) {
                     if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
@@ -2141,6 +2241,7 @@ struct EmitCtx {
         }
         if (next > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
         frame_total = int32_t(next);
+        lt.to(LtPhase::PfOut);
     }
 
     // ─── audio.regs: values that live in a spare register ───
@@ -2150,11 +2251,11 @@ struct EmitCtx {
     // use at all), and d17-d31 (v16 is the scratch of stacked float arguments). A trap path ends in a stub that never returns, so what it
     // clobbers does not matter. A window with a call inside takes none (a call clobbers x4-x7, x16, x17 and d17-d31); a value whose last
     // read IS a call (its argument) may sit in x16, x17 or d17-d31, which marshalling reads but never writes.
-    std::unordered_map<VReg, int8_t> temp_reg_;
+    VTab<int8_t, kVtTempReg> temp_reg_;
     // audio.consts: a constant read in its own block is made where it is used (a mov of the number into the register that wants it) and
     // never stored: no slot write, no slot read, and the value in x9 / v0 before the constant stays where it is.
     struct KonstInfo { bool fp = false, f32 = false; int64_t i = 0; double f = 0; };
-    std::unordered_map<VReg, KonstInfo> konst_;
+    VTab<KonstInfo, kVtKonst> konst_;
     bool no_clobber_this_instr = false;
     void make_konst_int(XReg d, VReg v, const KonstInfo& k) {
         e.mov_reg_imm64(d, k.i);
@@ -2199,51 +2300,14 @@ struct EmitCtx {
     }
     void plan_temp_regs() {
         if ((!ctx.audio.regs && !ctx.audio.consts) || gc_active() || thf.blocks.empty()) return;
-        // every place a frame offset is named: the definition's own meta.frame_off counts once, anything else makes the slot not a temporary
-        std::unordered_map<int32_t, int> slot_refs;
-        std::unordered_map<VReg, int> defs_of;
-        auto ref = [&](int64_t off, int n = 1) { if (off != 0 && off != -1) slot_refs[int32_t(off)] += n; };
-        for (const auto& p : thf.frame.params) { ref(p.off, 1000); ref(int64_t(p.off) + 8, 1000); }
-        ref(thf.frame.struct_ret_ptr_offset, 1000);
-        ref(thf.frame.rbx_save_offset, 1000);
-        for (const auto& blk : thf.blocks)
-            for (const auto& in : blk.instrs) {
-                ref(in.meta.frame_off);
-                ref(in.meta.data_temp_off);
-                for (int32_t o : in.arg_frame_offs) ref(o);
-                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++defs_of[in.dst];
-            }
-        std::unordered_map<VReg, int> reads_total;
-        for (const auto& blk : thf.blocks) {
-            for (const auto& in : blk.instrs) {
-                ++reads_total[in.src1]; ++reads_total[in.src2];
-                for (VReg a : in.args) ++reads_total[a];
-                if (in.op == ThinOp::CopyBytes) ++reads_total[in.dst];
-            }
-            ++reads_total[blk.term.cond]; ++reads_total[blk.term.ret];
-        }
+        // (the reads of every VReg, the definitions and the places a frame offset is named were counted by analyze())
+        auto slot_ref_count = [&](int64_t off) { const auto* r = slot_refs_.find(slot_key(off)); return r ? r->second : 0; };
         struct Cand { VReg v; uint32_t def, last; bool fp, last_is_call; };
+        std::vector<Cand> cands;
         for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
             const ThinBlock& blk = thf.blocks[b];
             const uint32_t n = uint32_t(blk.instrs.size());
-            // every read of every VReg in this block, by position (the terminator is position n)
-            std::unordered_map<VReg, std::pair<uint32_t, uint32_t>> span;   // first, last read
-            std::unordered_map<VReg, int> reads_here;
-            auto note = [&](VReg v, uint32_t at) {
-                if (v == 0) return;
-                ++reads_here[v];
-                auto it = span.find(v);
-                if (it == span.end()) span[v] = {at, at};
-                else { it->second.first = std::min(it->second.first, at); it->second.second = std::max(it->second.second, at); }
-            };
-            for (uint32_t i = 0; i < n; ++i) {
-                const ThinInstr& in = blk.instrs[i];
-                note(in.src1, i); note(in.src2, i);
-                for (VReg a : in.args) note(a, i);
-                if (in.op == ThinOp::CopyBytes) note(in.dst, i);
-            }
-            note(blk.term.cond, n); note(blk.term.ret, n);
-            std::vector<Cand> cands;
+            cands.clear();
             for (uint32_t i = 0; i < n; ++i) {
                 const ThinInstr& in = blk.instrs[i];
                 const bool is_const = in.op == ThinOp::ConstInt || in.op == ThinOp::ConstBool || in.op == ThinOp::ConstFloat;
@@ -2255,14 +2319,15 @@ struct EmitCtx {
                 } else if (ctx.audio.regs) cls = regs_def_class(in);
                 if (in.dst == 0 || cls == 0 || in.meta.frame_off == 0) continue;
                 const VReg v = in.dst;
-                if (defs_of[v] != 1 || slot_refs[in.meta.frame_off] != 1) continue;
+                if (def_n(v) != 1 || slot_ref_count(in.meta.frame_off) != 1) continue;
                 if (private_home.count(v) || ext_slice_home.count(v) || ra_get(v) || ra_frame_off(v) != 0) continue;
                 if (ra && ra->enabled && ra->frame_reg_map.count(in.meta.frame_off)) continue;
                 const bool fp = cls == 2 || cls == 3;
-                auto sp = span.find(v);
-                if (sp == span.end() || sp->second.first <= i) continue;   // unread, or read before its definition (another block's loop)
-                // the reads must all be in this block (a read elsewhere is not in `span`); count them against the function-wide uses
-                cands.push_back({v, i, sp->second.second, fp, false});
+                const auto* rd = rd_.find(v);
+                if (!rd || rd->second.first <= i) continue;   // unread, or read before its definition (another block's loop)
+                // every read must be in this block (a read elsewhere makes `multi` or another block)
+                if (rd->second.multi || rd->second.blk != b) continue;
+                cands.push_back({v, i, rd->second.last, fp, false});
             }
             if (cands.empty()) continue;
             // a call (or anything outside the known list) inside the window
@@ -2281,10 +2346,10 @@ struct EmitCtx {
             };
             static const int8_t kIntPool[] = {16, 17, 4, 5, 6, 7};      // x16, x17 first: a call may read them
             static const int8_t kFpPool[] = {17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
-            std::unordered_map<int, uint32_t> busy;   // register key -> last read index of its current value
+            int64_t busy[136];   // register key (class * 100 + number) -> last read index of its current value, -1: none
+            for (int64_t& x : busy) x = -1;
             for (const Cand& c0 : cands) {
                 Cand c = c0;
-                if (reads_total[c.v] != reads_here[c.v]) continue;   // also read in another block
                 bool call_at_last = false;
                 if (!window_ok(c, call_at_last)) continue;
                 if (blk.instrs[c.def].op == ThinOp::ConstInt || blk.instrs[c.def].op == ThinOp::ConstBool || blk.instrs[c.def].op == ThinOp::ConstFloat) {
@@ -2310,8 +2375,7 @@ struct EmitCtx {
                     const int8_t r = pool[k];
                     if (!c.fp && call_at_last && r < 16) continue;
                     const int key = (c.fp ? 100 : 0) + r;
-                    auto bi = busy.find(key);
-                    if (bi != busy.end() && bi->second >= c.def) continue;
+                    if (busy[key] >= int64_t(c.def)) continue;
                     busy[key] = c.last;
                     temp_reg_[c.v] = int8_t(r + (c.fp ? 64 : 0));   // 64 and up: a float register
                     break;
@@ -2893,17 +2957,84 @@ struct EmitCtx {
     }
 
     // ─── the main emit ───
+    // The VReg-keyed tables become plain arrays sized to the largest number the function names (+1 for the second word of a pair, +1 for
+    // `dst + 1`). A function whose numbers are far beyond its size keeps the hash tables.
+    uint32_t dense_n_ = 0;
+    void init_tables() {
+        uint64_t mx = 0, n = 0;
+        for (const auto& blk : thf.blocks) {
+            n += blk.instrs.size();
+            for (const auto& in : blk.instrs) {
+                mx = std::max<uint64_t>(mx, std::max(in.dst, std::max(in.src1, in.src2)));
+                for (VReg a : in.args) mx = std::max<uint64_t>(mx, a);
+            }
+            mx = std::max<uint64_t>(mx, std::max(blk.term.cond, blk.term.ret));
+        }
+        dense_n_ = mx + 2 <= 8 * n + 4096 ? uint32_t(mx + 2) : 0;
+        vregs.init(dense_n_); ext_slice_home.init(dense_n_); private_home.init(dense_n_);
+        temp_reg_.init(dense_n_); konst_.init(dense_n_); 
+    }
+
+    // One walk over the function for everything the options ask to know before emission: how often and where each VReg is read, how often
+    // it is defined, and which frame offsets the IR names.
+    void analyze() {
+        const auto& a = ctx.audio;
+        const bool want_reads = a.cmp_branch || a.index || a.intidx || a.boolbr || a.regs || a.consts;
+        const bool want_defs = a.direct || a.regs || a.consts;
+        const bool want_slots = (a.regs || a.consts) && !gc_active() && !thf.blocks.empty();
+        if (!want_reads && !want_defs && !want_slots) return;
+        if (want_reads) rd_.init(dense_n_);
+        if (want_defs) def_count_.init(dense_n_);
+        if (want_slots) {
+            slot_refs_.init(uint32_t(std::clamp<int64_t>(int64_t(thf.frame.frame_size) + 256, 0, 1 << 20)));   // (a negative frame size is refused by plan_frame; it must not size a table first)
+            auto ref = [&](int64_t off, int n) { if (off != 0 && off != -1) slot_refs_[slot_key(int32_t(off))] += n; };
+            for (const auto& p : thf.frame.params) { ref(p.off, 1000); ref(int64_t(p.off) + 8, 1000); }
+            ref(thf.frame.struct_ret_ptr_offset, 1000);
+            ref(thf.frame.rbx_save_offset, 1000);
+        }
+        auto read = [&](VReg v, uint32_t b, uint32_t at) {
+            if (v == 0) return;
+            RInfo& r = rd_[v];
+            if (r.count == 0) { r.blk = b; r.first = r.last = at; }
+            else if (r.blk != b) r.multi = true;
+            else r.last = at;
+            ++r.count;
+        };
+        for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
+            const ThinBlock& blk = thf.blocks[b];
+            const uint32_t n = uint32_t(blk.instrs.size());
+            for (uint32_t i = 0; i < n; ++i) {
+                const ThinInstr& in = blk.instrs[i];
+                if (want_reads) {
+                    read(in.src1, b, i); read(in.src2, b, i);
+                    for (VReg v : in.args) read(v, b, i);
+                    if (in.op == ThinOp::CopyBytes) read(in.dst, b, i);   // dst is an address operand there
+                }
+                if (want_defs && in.dst != 0 && in.op != ThinOp::CopyBytes) ++def_count_[in.dst];
+                if (want_slots) {
+                    auto ref = [&](int64_t off) { if (off != 0 && off != -1) ++slot_refs_[slot_key(int32_t(off))]; };
+                    ref(in.meta.frame_off);
+                    ref(in.meta.data_temp_off);
+                    for (int32_t o : in.arg_frame_offs) ref(o);
+                }
+            }
+            if (want_reads) { read(blk.term.cond, b, n); read(blk.term.ret, b, n); }
+        }
+    }
+
     CompiledFn emit() {
         if (thf.blocks.empty()) {
             // nothing to emit
             CompiledFn out; out.name = thf.name; return out;
         }
-        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx || ctx.audio.boolbr) compute_use_counts();
-        if (ctx.audio.direct) compute_def_counts();
+        LtMark lt;
+        init_tables();
+        analyze();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
         for (size_t i = 0; i < thf.blocks.size(); ++i)
             block_labels[i] = e.alloc_label();
+        lt.to(LtPhase::Counts);
 
         // Precise GC: build the GcFrameMap from the frame plan's GC-pointer
         // slot offsets BEFORE the prologue so its address can be baked into the
@@ -2918,7 +3049,9 @@ struct EmitCtx {
         // frame plan: emitter-allocated slice / private homes (must run
         // before the prologue sizes the frame).
         plan_frame();
+        lt.to(LtPhase::PlanFrame);
         plan_temp_regs();
+        lt.to(LtPhase::PlanRegs);
         // prologue
         emit_prologue();
         // param spills (parameters are read back with LoadFrame)
@@ -2960,6 +3093,7 @@ struct EmitCtx {
             }
         }
 
+        lt.to(LtPhase::PreSeed);
         // walk blocks in order
         for (size_t bi = 0; bi < thf.blocks.size(); ++bi) {
             const ThinBlock& blk = thf.blocks[bi];
@@ -3025,9 +3159,11 @@ struct EmitCtx {
             if (!term_done) emit_term(blk.term, next_id);
         }
 
+        lt.to(LtPhase::Body);
         // resolve label fixups + append literal pool + backpatch + veneers
         flush_cold();
         e.resolve_fixups();
+        lt.to(LtPhase::Finish);
 
         // fill AbsFixup placeholders (dispatch/globals/registry/rodata bases)
         for (const auto& af : e.abs_fixups()) {
@@ -3073,6 +3209,7 @@ struct EmitCtx {
         // CompiledFn::stack_bytes: SP is fixed after the prologue (the outgoing call area is inside
         // frame_total), so one call holds frame_total + the x29/x30 pair.
         out.stack_bytes = uint32_t(int64_t(frame_total) + 16);
+        lt.to(LtPhase::Fixups);
         return out;
     }
 
@@ -3081,12 +3218,7 @@ struct EmitCtx {
     // load_float_vreg do for any VReg with a frame home), at the width and normalisation of the type. The check that the slot lies
     // inside the frame is made here, as the load would have made it: a function that names a stack place outside its frame is
     // refused all the same, whether or not the load makes code.
-    std::unordered_map<VReg, int> def_count_;
-    void compute_def_counts() {
-        for (const auto& blk : thf.blocks)
-            for (const auto& in : blk.instrs)
-                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++def_count_[in.dst];
-    }
+    VTab<int, kVtDefCount> def_count_;
     bool is_lazy_load(const ThinInstr& in) const {
         if (!ctx.audio.direct || in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 || in.meta.frame_off == 0) return false;
         if (ra && ra->enabled) return false;
@@ -3107,19 +3239,12 @@ struct EmitCtx {
     // ─── audio.* helpers ───
     // How many times each VReg is read anywhere in the function (operands, call arguments, terminators). A VReg whose
     // only reader is the instruction right after its definition never needs its home written.
-    std::unordered_map<VReg, int> uses_;
-    void compute_use_counts() {
-        auto add = [&](VReg v) { if (v != 0) ++uses_[v]; };
-        for (const auto& blk : thf.blocks) {
-            for (const auto& in : blk.instrs) {
-                add(in.src1); add(in.src2);
-                for (VReg a : in.args) add(a);
-                if (in.op == ThinOp::CopyBytes) add(in.dst);          // dst is an address operand there
-            }
-            add(blk.term.cond); add(blk.term.ret);
-        }
-    }
-    int use_count(VReg v) const { auto it = uses_.find(v); return it == uses_.end() ? 0 : it->second; }
+    struct RInfo { uint32_t blk = 0, first = 0, last = 0, count = 0; bool multi = false; };   // the reads of one VReg: the block of the first, its first and last position there, how many in all, whether another block reads it too
+    VTab<RInfo, kVtUses> rd_;
+    VTab<int, kVtSlotRefs> slot_refs_;   // frame offsets named by the IR (+1000 for ones the frame plan owns), keyed by magnitude
+    static uint32_t slot_key(int64_t off) { return uint32_t(-off); }   // off < 0: the magnitude; anything else wraps far out (hash side)
+    int def_n(VReg v) const { const auto* d = def_count_.find(v); return d ? d->second : 0; }
+    int use_count(VReg v) const { const auto* r = rd_.find(v); return r ? int(r->second.count) : 0; }
 
     // true when `in` is a CallNative this compile replaces with inline code
     NativeIntrinsic intrinsic_of(const ThinInstr& in) const {
@@ -5571,8 +5696,11 @@ struct EmitCtx {
 } // anon namespace
 
 CompiledFn emit_arm64(const ThinFunction& thf, const CodeGenCtx& ctx) {
+    LtMark lt;
     EmitCtx ec(thf, ctx);
+    lt.to(LtPhase::Other);
     CompiledFn out = ec.emit();
+    lt.to(LtPhase::EmitDtor);
 #ifndef NDEBUG
     // Debug-only dump: EMBER_DUMP_ARM64=<dir> writes <dir>/ember_arm64_<fn>.
     // {ir,bin} for every function. Never compiled into release builds, and

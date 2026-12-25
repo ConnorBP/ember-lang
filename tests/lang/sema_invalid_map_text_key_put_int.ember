@@ -1,0 +1,3 @@
+// expect-error: the key of this map is a text
+global ages: map[string]i64;
+fn main() -> i64 { ages[3] = 1; return 0; }

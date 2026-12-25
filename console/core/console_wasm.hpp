@@ -34,6 +34,8 @@ struct WasmCallResult {
     TrapReason reason = TrapReason::None;
     std::string detail;
     uint32_t line = 0, col = 0;
+    bool has_ops = false;       // a bounds check: the index and the length it failed with
+    int64_t op0 = 0, op1 = 0;
 };
 
 class WasmCart {

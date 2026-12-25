@@ -419,3 +419,12 @@ valid_map_values.ember	refused:aggregate_slot
 valid_map_param.ember	refused:aggregate_param,aggregate_slot
 valid_map_compound_call_twin.ember	refused:aggregate_slot
 valid_map_methods.ember	refused:aggregate_slot
+runtime_trap_map_text_long_key.ember	refused:aggregate_slot
+runtime_trap_map_text_missing.ember	refused:aggregate_slot
+valid_map_text_eq.ember	refused:aggregate_slot
+valid_map_text_local.ember	refused:aggregate_slot
+valid_map_text_long_key_read.ember	refused:aggregate_slot
+valid_map_text_param.ember	refused:aggregate_param,aggregate_slot
+valid_map_text_ref_walk.ember	refused:aggregate_param,aggregate_slot
+valid_map_text_values.ember	refused:aggregate_slot
+valid_map_text_who.ember	refused:aggregate_slot

@@ -69,7 +69,8 @@ function fnvStep(h, bytes) {
 // freed (the real store keeps old blocks for the life of the module too). `places` is what backend_conf_runner wrote next to the module.
 function makeListStore(meta, mem, places, host) {
   const byOff = new Map();
-  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, kblk: 0, cap: 0, len: 0, started: false, table: null, tcap: 0, buildProbes: 0 });
+  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, kblk: 0, cap: 0, len: 0, started: false, table: null, tcap: 0, buildProbes: 0,
+    bblk: 0, bcap: 0, blen: 0, blive: 0, bspare: 0, found: -1 });
   let heapTop = mem.buffer.byteLength;
   const MAXE = 2147483647;
   const dv = () => new DataView(mem.buffer);
@@ -94,6 +95,7 @@ function makeListStore(meta, mem, places, host) {
     return at;
   };
   const isMap = (pl) => pl.p.ksz !== 0;
+  const isText = (pl) => pl.p.text === 1;   // a map with words as keys: entries { a: u32, e: u32, h: u64 }, a third pair for the letters
   const pairOf = (pl) => (pl.blk ? { ptr: BigInt(pl.blk), len: BigInt(pl.len) } : { ptr: 0n, len: 0n });
   // a list holds one pair {ptr, len}; a map two: the keys, then the values
   const publish = (pl) => {
@@ -101,6 +103,7 @@ function makeListStore(meta, mem, places, host) {
     if (isMap(pl)) {
       d.setBigUint64(pl.addr, q.ptr ? BigInt(pl.kblk) : 0n, true); d.setBigInt64(pl.addr + 8, q.len, true);
       d.setBigUint64(pl.addr + 16, q.ptr, true); d.setBigInt64(pl.addr + 24, q.len, true);
+      if (isText(pl)) { d.setBigUint64(pl.addr + 32, q.ptr ? BigInt(pl.bblk) : 0n, true); d.setBigInt64(pl.addr + 40, q.ptr ? BigInt(pl.blen) : 0n, true); }
     } else { d.setBigUint64(pl.addr, q.ptr, true); d.setBigInt64(pl.addr + 8, q.len, true); }
   };
   // kind: 'list' (default), 'map', 'any'
@@ -109,20 +112,25 @@ function makeListStore(meta, mem, places, host) {
     if (plen !== 1n) { raise('bounds check'); return null; }
     const pl = byOff.get(place);
     if (!pl) { raise('bounds check'); return null; }
-    if (kind !== 'any' && isMap(pl) !== (kind === 'map')) { raise('bounds check'); return null; }
+    if (kind !== 'any' && isMap(pl) !== (kind === 'map' || kind === 'tmap')) { raise('bounds check'); return null; }
+    if (isMap(pl) && kind !== 'any' && isText(pl) !== (kind === 'tmap')) { raise('bounds check'); return null; }
     const d = dv(), q = pairOf(pl);
     let same, zero;
     if (isMap(pl)) {
       const a = d.getBigUint64(place, true), b = d.getBigInt64(place + 8, true), c = d.getBigUint64(place + 16, true), e = d.getBigInt64(place + 24, true);
       same = a === (q.ptr ? BigInt(pl.kblk) : 0n) && b === q.len && c === q.ptr && e === q.len;
       zero = a === 0n && b === 0n && c === 0n && e === 0n;
+      if (isText(pl)) {
+        same = same && d.getBigUint64(place + 32, true) === (q.ptr ? BigInt(pl.bblk) : 0n) && d.getBigInt64(place + 40, true) === (q.ptr ? BigInt(pl.blen) : 0n);
+        zero = zero && d.getBigUint64(place + 32, true) === 0n && d.getBigInt64(place + 40, true) === 0n;
+      }
     } else {
       const ptr = d.getBigUint64(place, true), len = d.getBigInt64(place + 8, true);
       same = ptr === q.ptr && len === q.len;
       zero = ptr === 0n && len === 0n;
     }
     if (!same) {
-      if (zero) { pl.len = 0; pl.buildProbes = 0; if (pl.table) pl.table.fill(0); }      // the host reset its globals
+      if (zero) { pl.len = 0; pl.buildProbes = 0; pl.blen = 0; pl.blive = 0; pl.found = -1; if (pl.table) pl.table.fill(0); }      // the host reset its globals
       else { raise('bounds check'); return null; }
     }
     return pl;
@@ -171,11 +179,12 @@ function makeListStore(meta, mem, places, host) {
   };
   const chargeProbes = (probes) => charge(Math.floor(probes / 4));
   // puts the keys into `table` in order and returns the probes that took (every slot looked at), as build_table does
+  const entryHash = (pl, i) => isText(pl) ? dv().getBigUint64(pl.kblk + i * 16 + 8, true) : mix(keyAt(pl, i));   // a text key stores its hash
   const buildTable = (pl, table, n) => {
     const mask = table.length - 1;
     let probes = 0;
     for (let i = 0; i < n; ++i) {
-      let s = Number(mix(keyAt(pl, i)) & BigInt(mask));
+      let s = Number(entryHash(pl, i) & BigInt(mask));
       ++probes;
       while (table[s]) { s = (s + 1) & mask; ++probes; }
       table[s] = i + 1;
@@ -209,7 +218,162 @@ function makeListStore(meta, mem, places, host) {
     pl.table = ntable; pl.tcap = ntab; pl.buildProbes = bp;
     return true;
   };
+  // ---- text keys (src/list_store.cpp, "text keys"): the same hash, probing, letters block, compaction and charges ----
+  const MAXTEXT = 255, MAXLETTERS = 2147483647;
+  const textHash = (k) => {
+    let h = BigInt(k.length);
+    for (let i = 0; i < k.length; i += 8) {
+      let w = 0n;
+      for (let b = Math.min(8, k.length - i) - 1; b >= 0; --b) w = (w << 8n) | BigInt(k[i + b]);
+      h = mix(h ^ w);
+    }
+    if (k.length === 0) h = mix(h);
+    return h;
+  };
+  // the most sixteenths of a unit the budget can still pay
+  const afford16 = () => { const b = budget(); return b === 0x7fffffffffffffffn ? Infinity : (b <= 0n ? 15 : Number(b) * 16 + 15); };
+  const entryAt = (pl, i) => { const d = dv(), a = pl.kblk + i * 16; return { a: d.getUint32(a, true), e: d.getUint32(a + 4, true), h: d.getBigUint64(a + 8, true) }; };
+  // { at (-2: the work passes `afford`), slot, cost }, cost in sixteenths: 4 per slot, one per byte hashed, one per byte compared
+  const textLookup = (pl, key, h, afford) => {
+    const n = key.length;
+    let cost = n;
+    if (cost > afford) return { at: -2, slot: 0, cost };
+    if (!pl.table || pl.len === 0) return { at: -1, slot: pl.tcap ? Number(h & BigInt(pl.tcap - 1)) : 0, cost };
+    const mask = pl.tcap - 1;
+    let s = Number(h & BigInt(mask));
+    for (;;) {
+      cost += 4;
+      if (cost > afford) return { at: -2, slot: 0, cost };
+      const e = pl.table[s];
+      if (e === 0) return { at: -1, slot: s, cost };
+      const t = entryAt(pl, e - 1);
+      if (t.h === h && t.e - t.a === n) {
+        cost += n;
+        if (cost > afford) return { at: -2, slot: 0, cost };
+        const m = new Uint8Array(mem.buffer);
+        let same = true;
+        for (let i = 0; i < n && same; ++i) same = m[pl.bblk + t.a + i] === key[i];
+        if (same) return { at: e - 1, slot: s, cost };
+      }
+      s = (s + 1) & mask;
+    }
+  };
+  const charge16 = (cost) => charge(Math.floor(cost / 16));
+  const keyBytes = (kp, kn) => Uint8Array.from(new Uint8Array(mem.buffer, kp, Number(kn)));   // a copy: the letters may move
+  // moves the live letters, in entry order, to `to` (a block); the entries point there afterwards
+  const moveLetters = (pl, to) => {
+    const m = new Uint8Array(mem.buffer), d = dv();
+    let pos = 0;
+    for (let i = 0; i < pl.len; ++i) {
+      const t = entryAt(pl, i), len = t.e - t.a;
+      if (len) m.copyWithin(to + pos, pl.bblk + t.a, pl.bblk + t.a + len);
+      d.setUint32(pl.kblk + i * 16, pos, true); d.setUint32(pl.kblk + i * 16 + 4, pos + len, true);
+      pos += len;
+    }
+    return pos;
+  };
+  const ensureLetters = (pl, n) => {
+    if (pl.bblk && pl.blen + n <= pl.bcap) return true;
+    const live = pl.blive;
+    const compact = pl.bblk !== 0 && (live + n) * 2 <= pl.bcap;
+    let ncap = pl.bcap;
+    if (!compact) {
+      ncap = Math.max(64, pl.bcap * 2);
+      while (ncap < live + n) ncap *= 2;
+      if (ncap > MAXLETTERS) ncap = MAXLETTERS;
+      if (live + n > ncap) { raise('out of memory'); return false; }
+    }
+    if (!charge(Math.floor(live / 16) + Math.floor(pl.len / 2))) return false;
+    if (!compact || !pl.bspare) {
+      const nb = alloc(ncap);
+      if (compact) pl.bspare = nb;
+      else {
+        const pos = moveLetters(pl, nb);
+        pl.bblk = nb; pl.bcap = ncap; pl.blen = pos; pl.bspare = 0;   // the old blocks are never freed here either
+        return true;
+      }
+    }
+    const pos = moveLetters(pl, pl.bspare);
+    const t = pl.bblk; pl.bblk = pl.bspare; pl.bspare = t;
+    pl.blen = pos;
+    return true;
+  };
+  const textFind = (place, plen, kp, kn, op) => {
+    const pl = acquire(place, plen, 'tmap'); if (!pl) return -1n;
+    if (kn < 0n || kn > BigInt(MAXTEXT)) { if (op === 'find') pl.found = -1; return op === 'remove' ? 0n : -1n; }
+    const key = keyBytes(kp, kn), h = textHash(key);
+    const r = textLookup(pl, key, h, afford16());
+    if (r.at === -2) { raise('budget exceeded'); return -1n; }
+    if (!charge16(r.cost)) return -1n;
+    return { pl, key, h, r };
+  };
   const nat = {
+    __ember_map_find_text: (place, plen, kp, kn) => {
+      const f = textFind(place, plen, kp, kn, 'find'); if (typeof f === 'bigint') return f;
+      f.pl.found = f.r.at; return BigInt(f.r.at);
+    },
+    __ember_map_at_text: (place, plen, kp, kn) => {
+      const pl = acquire(place, plen, 'tmap'); if (!pl) return -1n;
+      let r = { at: -1, cost: 0 };
+      if (kn >= 0n && kn <= BigInt(MAXTEXT)) {
+        const key = keyBytes(kp, kn);
+        r = textLookup(pl, key, textHash(key), afford16());
+        if (r.at === -2) { raise('budget exceeded'); return -1n; }
+        if (!charge16(r.cost)) return -1n;
+      }
+      if (r.at < 0) return oob(pl);
+      pl.found = r.at; return BigInt(r.at);
+    },
+    __ember_map_put_text: (place, plen, kp, kn) => {
+      const pl = acquire(place, plen, 'tmap'); if (!pl) return -1n;
+      if (kn < 0n || kn > BigInt(MAXTEXT)) return oob(pl);
+      const n = Number(kn), key = keyBytes(kp, kn), h = textHash(key);
+      let r = textLookup(pl, key, h, afford16());
+      if (r.at === -2) { raise('budget exceeded'); return -1n; }
+      if (r.at >= 0) { if (!charge16(r.cost)) return -1n; pl.found = r.at; return BigInt(r.at); }
+      if (!charge16(r.cost + n)) return -1n;
+      const grows = pl.len + 1 > pl.cap;
+      if (!ensureMap(pl, pl.len + 1, false)) return -1n;
+      if (!ensureLetters(pl, n)) { publish(pl); return -1n; }
+      let slot = r.slot, cost = r.cost;
+      if (grows) { const r2 = textLookup(pl, key, h, Infinity); slot = r2.slot; cost = r2.cost; }
+      pl.buildProbes += cost > n ? Math.floor((cost - n) / 4) : 1;
+      const at = pl.len, esz = pl.p.esz, m = new Uint8Array(mem.buffer), d = dv();
+      d.setUint32(pl.kblk + at * 16, pl.blen, true); d.setUint32(pl.kblk + at * 16 + 4, pl.blen + n, true); d.setBigUint64(pl.kblk + at * 16 + 8, h, true);
+      for (let i = 0; i < n; ++i) m[pl.bblk + pl.blen + i] = key[i];
+      pl.blen += n; pl.blive += n;
+      m.fill(0, pl.blk + at * esz, pl.blk + (at + 1) * esz);
+      pl.table[slot] = at + 1;
+      pl.len += 1; pl.found = at; publish(pl); return BigInt(at);
+    },
+    __ember_map_remove_text: (place, plen, kp, kn) => {
+      const f = textFind(place, plen, kp, kn, 'remove'); if (typeof f === 'bigint') return f;
+      const { pl, r } = f;
+      if (r.at < 0) return 0n;
+      const esz = pl.p.esz, ksz = 16, at = r.at, after = pl.len - at - 1;
+      if (!charge(Math.floor(after * (esz + ksz) / 16) + Math.floor(pl.tcap / 16) + Math.floor(pl.buildProbes / 4))) return -1n;
+      const gone = entryAt(pl, at);
+      if (after) {
+        const m = new Uint8Array(mem.buffer);
+        m.copyWithin(pl.kblk + at * ksz, pl.kblk + (at + 1) * ksz, pl.kblk + (at + 1 + after) * ksz);
+        m.copyWithin(pl.blk + at * esz, pl.blk + (at + 1) * esz, pl.blk + (at + 1 + after) * esz);
+      }
+      pl.blive -= gone.e - gone.a;
+      pl.len -= 1; pl.found = -1; rebuild(pl); publish(pl); return 0n;
+    },
+    __ember_map_found: (place, plen) => {
+      const pl = acquire(place, plen, 'tmap'); if (!pl) return -1n;
+      if (pl.found < 0 || pl.found >= pl.len) return oob(pl);
+      return BigInt(pl.found);
+    },
+    __ember_text_eq: (ap, an, bp, bn) => {
+      if (an !== bn || an < 0n) return 0n;
+      if (an === 0n) return 1n;
+      if (budget() !== 0x7fffffffffffffffn && !charge(Number(an / 16n))) return -1n;
+      const m = new Uint8Array(mem.buffer), n = Number(an);
+      for (let i = 0; i < n; ++i) if (m[ap + i] !== m[bp + i]) return 0n;
+      return 1n;
+    },
     __ember_list_push: (place, plen) => {
       const pl = acquire(place, plen); if (!pl) return -1n;
       if (!ensure(pl, pl.len + 1, false)) return -1n;
@@ -252,7 +416,7 @@ function makeListStore(meta, mem, places, host) {
       if (isMap(pl)) {   // clear is all a map has
         if (n !== 0n) return oob(pl);
         if (pl.len > 0 && pl.table) { if (!charge(Math.floor(pl.tcap * 4 / 16))) return -1n; pl.table.fill(0); }
-        pl.len = 0; pl.buildProbes = 0; publish(pl); return 0n;
+        pl.len = 0; pl.buildProbes = 0; pl.blen = 0; pl.blive = 0; pl.found = -1; publish(pl); return 0n;
       }
       if (n > BigInt(pl.len)) {
         if (n > BigInt(MAXE)) return raise('out of memory');
@@ -327,17 +491,25 @@ function makeListStore(meta, mem, places, host) {
     for (const p of places) {
       let ptr = d.getBigUint64(meta.globals_base + p.off, true), len = d.getBigInt64(meta.globals_base + p.off + 8, true);
       let vptr = p.ksz ? d.getBigUint64(meta.globals_base + p.off + 16, true) : 0n;
+      let bptr = 0n, blen = 0n;   // a map with words as keys has a third pair: its letters
+      if (p.text) { bptr = d.getBigUint64(meta.globals_base + p.off + 32, true); blen = d.getBigInt64(meta.globals_base + p.off + 40, true); }
       if (ptr === 0n || len < 0n || len > 0x7fffffffn) { ptr = 0n; vptr = 0n; len = 0n; }
-      parts.push([Number(ptr), Number(len), p.esz, p.ksz, Number(vptr)]);
-      copy.fill(0, p.off, p.off + (p.ksz ? 32 : 16));
+      if (bptr === 0n || blen < 0n || blen > 0x7fffffffn || len === 0n) { bptr = 0n; blen = 0n; }
+      parts.push([Number(ptr), Number(len), p.esz, p.ksz, Number(vptr), p.text ? 1 : 0, Number(bptr), Number(blen)]);
+      copy.fill(0, p.off, p.off + (p.ksz ? (p.text ? 48 : 32) : 16));
     }
     let h = fnvStep(0xcbf29ce484222325n, copy);
     const m = new Uint8Array(mem.buffer);
-    for (const [ptr, len, esz, ksz, vptr] of parts) {
+    for (const [ptr, len, esz, ksz, vptr, text, bptr, blen] of parts) {
       const lb = new Uint8Array(8); new DataView(lb.buffer).setBigInt64(0, BigInt(len), true);
       h = fnvStep(h, lb);
       if (len && ksz) h = fnvStep(h, m.subarray(ptr, ptr + len * ksz));
       if (len) h = fnvStep(h, m.subarray(ksz ? vptr : ptr, (ksz ? vptr : ptr) + len * esz));
+      if (text) {
+        const bb = new Uint8Array(8); new DataView(bb.buffer).setBigInt64(0, BigInt(blen), true);
+        h = fnvStep(h, bb);
+        if (blen) h = fnvStep(h, m.subarray(bptr, bptr + blen));
+      }
     }
     return h.toString(16).padStart(16, '0');
   };

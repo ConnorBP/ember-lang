@@ -1,0 +1,16 @@
+// expect: 15
+// Two texts compare by their letters, with == and !=; a view of a bounded list equals a literal with the same letters.
+global w: u8[..8];
+fn main() -> i64 {
+    clear(w);
+    push(w, 'h'); push(w, 'i');
+    let a: u8[] = w[..];
+    let mut r: i64 = 0;
+    if (a == "hi") { r += 1; }
+    if (a != "ho") { r += 2; }
+    if ("hi" == "hi") { r += 4; }
+    if (!(a == "h")) { r += 8; }
+    if (a != "hi") { r += 100; }
+    if ("" == "") { r += 0; } else { r += 200; }
+    return r;
+}
