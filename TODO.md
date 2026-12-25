@@ -1016,7 +1016,7 @@ One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 fr
 
 - [ ] **The picture of the tick before (2026-12-25, `feat/shader-last-picture`)** (`docs/ROADMAP.md`, "The Picture Of The Tick Before"): `before(x, y)` and `before_light(x, y)` in shaders (gap J5 closed): core, native chip, web chip, processor, guide 5g, three examples, tests. Open: rebuild the web modules and re-stamp `console/web_module_inputs.txt` (not done on the branch); handheld numbers; the filled grid (plan 10.5, R2); a lost graphics context in the native program (reopen, programs from files, grids and world sent again); J6 and J7.
 
-- [ ] **Shader-filled grids (plan 10.5, gap R2), next after `before()`**: not started. Pieces: `@grid(w, h)` on a `@shader fn` (parser/prep), `fill(name)` as a frame-list entry (up to 8 a picture, two sides up to 1,024, 4 MB), `name[x, y]` reads in shaders (GLSL texelFetch on an integer target, processor reads the same buffer), inside its own function the cell before this fill (ping-pong target on the chip), floats as bits in R32UI/RG32UI/RGBA32UI, the game cannot read it, epoch reset like `before`, hostile carts, native and web hosts, example (sun map or spreading water), guide, control "the two copies not swapped". Also open: native lost-context recovery, J6 (plain array read out of range), J7 (NaN as i64, needs a Mali measurement as it changes the text of every cast shader).
+- [ ] **Shader-filled grids (plan 10.5/10.12, gap R2, 2026-12-25, `feat/shader-filled-grids`)**: built: `@grid(w, h) @shader`, `fill(name)`, `name[x, y]` (core, processor, GLSL, native host, web host, guide 5h, examples `pond` and `sand`, tests in shader_core/shader_gl/web_shader_grid_page, pins). Still open: rebuild the web modules and re-stamp `console/web_module_inputs.txt` (coordinator), vector/struct cells (one 32-bit cell only today), the web host does not make up fills of ticks the app skips under load, native lost-context recovery (step 3), J6 (plain array read out of range), J7 (NaN as i64, needs a Mali measurement as it changes the text of every cast shader).
 ## Regions for endless block worlds (feat/region-files, not pushed)
 
 - [x] Changes of an endless world are kept by region of 512 x 512 blocks, two copies with a check sum, only changed regions written (at most every 30 s and at stop, pause, background), loaded before the window needs them; `vox_saved`, `vox_world`, `vox_world_erase`; a dug hole counts in the far map. Tests `vox_region`, `vox_region_kill` (200 kills), `console_region_store` (web). See `docs/ROADMAP.md`, "Regions For Endless Block Worlds".
@@ -1071,12 +1071,35 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #130: clear water (LAGOON, the Lantern Cross river, the Castle's moat) and an endless example that builds (merged 2026-12-25).
 - [x] #131: limits while a cart loads and runs, paced saves and network calls, stricter Market rules (merged 2026-12-25).
 - [x] #132: shaders read the picture of the tick before, Calm holds longer colour cycles, the Undercroft walk test (merged 2026-12-25).
+- [x] #133: maps with words as keys, games load faster on the handheld (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
 - [x] `steamworks_test` was red on very slow runners: the part "dull players lose" was stopped after 15 minutes. It has 45 now and says so when it is stopped; the job has 90.
 - [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
 - [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
+- [x] **Native lost graphics context, J6, J7 (2026-12-25, `feat/shader-lost-context`)**: `GlPresenter::recover` and `recover_gl` (tested through `EMBER_TEST_LOSE_CONTEXT` in `test_shader_native.sh`, with a control), plain array reads outside the array are 0 on the processor (`ember_arr_get_NAME`, GLSL unchanged, pins unchanged), NaN as a whole number is the lowest whole number on the processor (measured: Mesa and Mali agree). Open: a real driver reset has not been seen (Mesa never reports one); if no context can be made the program ends with code 3; other GPUs (web) may cast NaN differently.
+
+## Grids a shader fills: review of 2026-12-25 (`review/shader-grids`)
+
+Repaired on the branch, each with a test that fails without it: a grid's shader that reads the game's arrays (both chips), the pause screen keeps the grids, a second `@grid` line is refused, the web's run time limit no longer leaves fills out, a fresh web module starts from empty grids, a web cart whose chip path is turned off has its fills made by the processor, the native host checks its program numbers before the fills (a cart switch), and from the review of `feat/shader-lost-context` (merged in): an array read outside its bounds is 0 only while a pixel is worked out (the game keeps the language's check, also in a helper a shader calls), a second lost context while one cart runs leaves its shaders to the processor, the pond check of `shader_core_test` runs on the JIT. Open (details are in the review's report, not here):
+
+- [ ] The limit of fills a picture: count by tick in the core, and let every host draw the fills after every tick, also when no picture is drawn.
+- [x] `pocket_sdl.cpp`: the program numbers are checked against the cart's shader hashes before the fill block; `test_shader_native.sh` goes from one grid cart through the launcher into another.
+- [ ] One work limit for fills and `shade` calls together, as the guide says; the processor's budget for fills (the call for each cell counted, one budget for fills and picture).
+- [ ] Free the chip's grid textures when the cart has no grids.
+- [ ] A fill that stops on the processor: say in the log that the rest of the grid is 0.
+- [ ] Leftovers: the `EMBER_GRID_DEBUG` lines in `pocket_sdl.cpp`, `shade_run_fills()` (never called).
+- [ ] Messages: a float index or argument names `__gget_f` / `__before` instead of the grid or `before`; `@grid(w, h)` on a function without `@shader` is ignored without a word (the error comes later, at the read); a size that is not a plain number says `expected literal in annotation args`.
+- [ ] A whole-number global beyond 32 bits read in a shader: the processor and the chip should agree (not new with grids, but a grid carries the difference on).
+- [ ] A lost context is asked for from the driver only where it reports one without being asked: request the reset notification when the context is made (with a way back when the driver has none), then see a real reset. Today only the test hook exercises the path.
+- [ ] A new context that cannot be made: the program ends (exit 3). Decide whether it should go on with the processor's picture where it can, and free nothing through a context that is gone.
+- [x] Losses that keep coming whatever the cart: after the fourth loss in a run every cart's shaders stay on the processor (fix round).
+- [ ] `cells[k]` in shader code with an index that is not `i64` (a `u8` for example) is now refused, and the message names `ember_arr_get_cells`: accept it as before, or name `cells[...]`.
+- [ ] A game that stops on an array read inside a helper a shader calls as well: the stop names a line of the generated read (`ember_arr_get_NAME`), not the cart's line. Map it back to the `cells[...]` of the cart.
+- [ ] A helper that a shader calls gives the shader's value for a NaN cast (-2147483648) in the game too, where it gave 0 before; a function only the game calls is unchanged. The guide should say it next to the 32-bit rule for such helpers.
+- [ ] `return 0 - 1` in a picture shader over another shader's picture: the chip and the processor differ (a literal `-1` is fine).
+- [ ] At landing: `node tools/embed_console_docs.cjs` (the guide's copy for the Docs panel is stale since the grid section) and the web modules.
 
 ## Small fixes: Undercroft walk, Calm cycles, LAGOON in Calm (2026-12-25, branch `fix/undercroft-walk-calm`, not pushed)
 
@@ -1096,3 +1119,15 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] Loading at every level: `sema` 1.0 s, lowering 0.95 s, `shader_prepare` 0.4 s (about ten whole-program walks through `std::function`), one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at; web load times not measured. The load totals at level 2 vary by 20 to 220 ms from the front end between runs: more runs per cell would tell if level 2 is really slower in Cairnlight (+188 ms in the last bench, not in the emit part).
 - [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is met for the emitting part.
 - [x] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
+
+## Shader grids: the one fix round (2026-12-25, on `review/shader-grids`)
+
+- [x] Fills on the processor are bounded: each cell of a fill costs a fixed 256 units against the picture's 1,500 million, one budget for fills and picture; eight fills of 1024 x 1024 give up in the first tick (control: without the charge they take about 2 s every tick).
+- [x] `web_shader_grid_page` is three pages (runs, events on water, events on sand), each about a third of the time.
+- [x] Fills of a tick are drawn when no picture is (half a cap of fills waiting), a hidden window changes nothing in the simulation.
+- [x] The driver is asked for reset notifications (retry without where refused); at most 4 losses a run, then the processor's picture for good; no GL deletes without a context.
+- [x] `return 0 - 1` (a returned subtraction) keeps the game's pixel on the processor as on the chip; a global whole number past 32 bits is cut to the nearest 32-bit number on both sides (test cart `grid_neg`, `return_neg`).
+- [x] Messages: `before` and the grid read are named as written, `@grid` without `@shader` is an error with a hint, `@grid(W, 72)` says a number is needed; the helper's bounds stop names the cart's line of the first read.
+- [x] EMBER_GRID_DEBUG and `shade_run_fills()` removed; a cart without grids frees the grid textures (native and web).
+- [ ] A negative number that goes through a variable before `return` is a leave on the chip, but the processor keeps the game's pixel only where the returned value shows a minus (turns.ember broke when every dynamic return took the snapshot: find out why).
+- [ ] At landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`.

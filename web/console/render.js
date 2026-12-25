@@ -362,7 +362,7 @@
       shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
       setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
       hostBeforeTick: hostBeforeTick, shadeTick: shadeTick,   // before(): the app tells the renderer about each tick (see shadeDraw)
-      readLast: function () { return eps ? eps.readLast() : null; }, setLastControl: function (on) { if (eps) eps.setLastControl(on); },   // tests
+      readLast: function () { return eps ? eps.readLast() : null; }, readBack: function () { return eps ? eps.readBack() : null; }, readGrid: function (k) { return eps ? eps.readGrid(k) : null; }, setGridControl: function (on) { if (eps) eps.setGridControl(on); }, setLastControl: function (on) { if (eps) eps.setLastControl(on); },   // tests
       setFuse: function (on) { fuseOn = !!on; },            // tests: off draws the separate passes, for the comparison
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};
@@ -635,8 +635,10 @@
     // other state (WebGL1, 2D, a shader that does not compile, a lost context) takes the core's own CPU picture.
     let pacedKey = '';   // the pace is off while window.EPS_PACE_OFF is set (tests)
     let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '', fuseOn = true, fusedLast = false;
+    let modGen = 0;   // goes up when the module is another one (the app makes a fresh module after a crash): its epochs start again, so the chip's grids and picture before are told apart by both
     function setHost(M, on) {
       if (!M || typeof M._ec_shade_host !== 'function') return;
+      if (shadeM !== M) modGen++;
       if (on !== hostOn || shadeM !== M) { M._ec_shade_host(on ? 1 : 0); hostOn = on; shadeM = M; }
     }
     // before(): a cart that reads the picture of the tick before needs the picture of EVERY tick on the chip (plan_GPU_SHADERS 10.11). The app calls hostBeforeTick
@@ -645,7 +647,8 @@
       if (!M || typeof M._ec_shade_host !== 'function') return;
       const ok = mode === 'gl' && pipe && pipe.gl2 && !pipe.gl.isContextLost() && window.EPS && typeof M._ec_shade_count === 'function';
       if (ok && !eps && !epsTried) { epsTried = true; try { eps = EPS.create(pipe.gl); } catch (e) { eps = null; } epsState = EPS.newState(); }
-      if (ok && eps && !shadeErr && typeof M._ec_shader_count === 'function' && M._ec_shader_count() > 0) setHost(M, true);
+      // (not for a cart the run time limit has turned off: its ticks must end on the processor's side, which then makes the fills and keeps the picture before)
+      if (ok && eps && !shadeErr && !(pacedKey && eps.paceOff()) && typeof M._ec_shader_count === 'function' && M._ec_shader_count() > 0) setHost(M, true);
     }
     function shadeTick(M, disp) {
       if (typeof M._ec_shade_each_tick !== 'function' || !M._ec_shade_each_tick() || !eps || !hostOn) return false;
@@ -662,18 +665,43 @@
       if (!eps) { setHost(M, false); return false; }
       setHost(M, true);
       const n = M._ec_shade_count();
+      let paced = false;
       // the run time limit (shader.js, plan_GPU_SHADERS 10.1): one record for each set of shaders on this driver; a locked or off cart draws its CPU version
       if (n > 0 && !(typeof window !== 'undefined' && window.EPS_PACE_OFF)) {
         const pk = epsState.hash.filter(function (h) { return h !== undefined; }).join('|');
         if (pk && pk !== pacedKey && epsState.hash.length) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
         eps.paceFrameStart();
         if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
-        if (eps.paceSkip() && shadeActive) return true;   // the picture before stays
+        paced = true;
       } else if (n > 0 && pacedKey) { pacedKey = ''; eps.paceStop(); }
-      const each = typeof M._ec_shade_each_tick === 'function' && M._ec_shade_each_tick() !== 0, epoch = typeof M._ec_shade_epoch === 'function' ? M._ec_shade_epoch() : 0;
+      const each = typeof M._ec_shade_each_tick === 'function' && M._ec_shade_each_tick() !== 0, epoch = modGen * 16777216 + (typeof M._ec_shade_epoch === 'function' ? M._ec_shade_epoch() : 0);
+      const reads = typeof M._ec_shade_reads_before === 'function' ? M._ec_shade_reads_before() !== 0 : each;   // before() keeps the picture; a grid cart only needs a draw every tick
+      // grids a shader fills (plan 10.12): after every tick the fills run in order on the chip, then the picture reads the result. The core counts a fill once
+      // (ec_shade_fill_count is 0 until the next tick), so a frame drawn again does not fill twice. If the chip cannot, the core works the grids out itself.
+      if (typeof M._ec_shade_grid_count === 'function' && M._ec_shade_grid_count() === 0 && eps.hasGrids && eps.hasGrids()) eps.gridFrame(epoch, [], []);   // a cart without grids holds no grid textures
+      if (typeof M._ec_shade_grid_count === 'function' && M._ec_shade_grid_count() > 0) {
+        let gerr = '';
+        try {
+          const gi = EPS.grids(M);
+          let r = eps.gridFrame(epoch, gi.w, gi.h);
+          if (r === true) {
+            const nf = M._ec_shade_fill_count();
+            if (nf > 0) {
+              const fcalls = EPS.frame(M, eps, epsState, { fills: true });
+              if (epsState.error) r = epsState.error;
+              for (let f = 0; r === true && f < fcalls.length; f++) r = eps.fillGrid(M._ec_shader_info(M._ec_shade_info(1048576 + f, 0), 10), fcalls[f]);
+              if (r === true) M._ec_shade_fills_done();
+            }
+          }
+          if (r !== true) gerr = String(r);
+        } catch (e) { gerr = String(e); }
+        if (gerr) { shadeErr = gerr; eps = null; setHost(M, false); pipe.setOverride(null, null); shadeActive = false; dirty = true; return false; }
+      }
+      // (asked after the fills: a picture the run time limit leaves out must not leave out the tick's fills, or the grids would depend on the frame rate)
+      if (paced && eps.paceSkip() && shadeActive) return true;   // the picture before stays
       if (n <= 0) {
-        if (each && M._ec_shade_has_last()) { const fp0 = M._ec_framebuffer(), lp0 = M._ec_light_plane(); eps.keepPlain({ fb: M.HEAPU8.subarray(fp0, fp0 + W * H), lp: disp && disp.plane ? M.HEAPU8.subarray(lp0, lp0 + W * H) : null, plane: !!(disp && disp.plane), keepLast: true, epoch: epoch }); }
-        else if (!each) eps.keepPlain({ keepLast: false });
+        if (reads && M._ec_shade_has_last()) { const fp0 = M._ec_framebuffer(), lp0 = M._ec_light_plane(); eps.keepPlain({ fb: M.HEAPU8.subarray(fp0, fp0 + W * H), lp: disp && disp.plane ? M.HEAPU8.subarray(lp0, lp0 + W * H) : null, plane: !!(disp && disp.plane), keepLast: true, epoch: epoch }); }
+        else if (!reads) eps.keepPlain({ keepLast: false });
         if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; }
         return false;
       }
@@ -684,7 +712,7 @@
       const fb = M.HEAPU8.subarray(fp, fp + W * H), pl = disp && disp.plane ? M.HEAPU8.subarray(lp, lp + W * H) : null;
       // The fused pass (plan_GPU_SHADERS 7.3 D): the display draws it where it would draw its first pass, so the palette and the table of this
       // frame are settled. Calm reads the merged picture back before the level is known, so it takes the separate passes.
-      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls, vox: epsState.vox, away: epsState.away, keepLast: each, epoch: epoch,
+      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls, vox: epsState.vox, away: epsState.away, keepLast: reads, epoch: epoch,
                              defer: fuseOn && !calm && typeof pipe.fuseTargets === 'function' ? pipe.fuseTargets() : null });
       if (offscreen) return true;
       fusedLast = typeof t.fuse === 'function';

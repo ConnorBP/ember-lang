@@ -590,6 +590,10 @@ public:
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g; g += kPrelude;
+        if (out_.grid_w > 0) {   // a grid's pass draws one whole number (an f32's bits) a cell into an R32UI target: the picture's three outputs go
+            for (size_t at; (at = g.find("layout(location")) != std::string::npos;) g.erase(at, g.find('\n', at) - at + 1);
+            g += "layout(location = 0) out highp uvec4 o_grid;\n";
+        }
         if (out_.uses_vox) {
             if (out_.endless) {
                 const std::string& ev = endless_vox_glsl();
@@ -600,6 +604,12 @@ public:
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
+        for (unsigned k = 0; k < 8; ++k)
+            if (out_.grid_reads & (1u << k)) {
+                const std::string n = std::to_string(k);
+                g += "uniform highp usampler2D u_grid" + n + ";   // a grid a shader fills: exactly its cells\n";
+                g += "uint e_g" + n + "(int x, int y) { ivec2 s = textureSize(u_grid" + n + ", 0); if (x < 0 || y < 0 || x >= s.x || y >= s.y) return 0u; return texelFetch(u_grid" + n + ", ivec2(x, y), 0).r; }\n";
+            }
         if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;
         if (uses_bits_) g += kBitsGlsl;
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
@@ -613,6 +623,18 @@ public:
             g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
         g += struct_text_;
         for (const int slot : order_) g += fns_[slot].glsl;
+        if (out_.grid_w > 0) {
+            g += "void main() {\n";
+            g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
+            g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(e_" : "uint(e_") + sanitize(root.name) + "(p.x, p.y)), 0u, 0u, 1u);\n";
+            g += "}\n";
+            if (int64_t(g.size()) > kShaderTextLimit) {
+                refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) + ". Use fewer helpers, or fewer places that call them");
+                return false;
+            }
+            out_.glsl = std::move(g);
+            return true;
+        }
         g += "void main() {\n";
         g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
         g += "  int fb = 16, hu = 0;\n";
@@ -953,12 +975,17 @@ private:
             return nm;
         }
         const bool is_root = &fn == root_;
-        if (is_root) {
+        const bool is_filler = is_root && out_.grid_w > 0;   // a shader that fills a grid (plan 10.12): the cell in, one number out
+        if (is_filler) {
+            if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::I64 || fn.params[1].ty->prim != Prim::I64 || !fn.ret ||
+                (fn.ret->prim != Prim::I64 && fn.ret->prim != Prim::F32))
+                fail(fn.loc, "a shader that fills a grid takes the cell as `(x: i64, y: i64)` and returns one number, `i64` or `f32`");
+        } else if (is_root) {
             if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||
                 fn.params[1].ty->prim != Prim::F32 || !fn.ret || fn.ret->prim != Prim::I64)
                 fail(fn.loc, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`");
         }
-        s += block(fn.body, 1, is_root);
+        s += block(fn.body, 1, is_root && !is_filler);
         if (!rt.is_void()) {
             if (!rt.struct_name.empty()) s += "  " + gl_type(&rt, fn.loc) + " e_nothing; return e_nothing;\n";
             else s += "  return " + std::string(rt.prim == Prim::F32 ? "0.0" : (rt.prim == Prim::Bool ? "false" : (is_uns(&rt) ? "0u" : "0"))) + ";\n";
@@ -1027,6 +1054,7 @@ private:
             if (!x->value) return line + ind(d) + "return;\n";
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
+                else if (may_be_negative(x->value.get())) out_.ret_dyn = true;
             }
             add_cost(kCostStep);
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
@@ -1071,6 +1099,15 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
+    // a returned value that is worked out with a subtraction or a minus (`0 - 1`, `a - b`, `-n`) and so may be below 0: the chip leaves the pixel for any negative number, written as a literal or not
+    static bool may_be_negative(const Expr* e) {
+        if (!e) return false;
+        if (auto* c = dynamic_cast<const CastExpr*>(e)) return may_be_negative(c->operand.get());
+        if (auto* u = dynamic_cast<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg || may_be_negative(u->operand.get());
+        if (auto* b = dynamic_cast<const BinExpr*>(e)) return b->op == BinExpr::Op::Sub || may_be_negative(b->lhs.get()) || may_be_negative(b->rhs.get());
+        if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return may_be_negative(t->then_e.get()) || may_be_negative(t->else_e.get());
+        return false;
+    }
 
     // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
     static int turn_id(const IfStmt& x) {
@@ -1311,19 +1348,27 @@ private:
     // `world[i]` on a global `u8[N]`: a texture read. Outside the array it reads 0.
     std::string array_read(IndexExpr& x) {
         auto* id = dynamic_cast<Ident*>(x.base.get());
+        return array_read_of(id ? id->name : std::string(), *x.index, x.loc, id != nullptr);
+    }
+    // the same for `ember_arr_get_NAME(i)`, the console's helper that the processor's version reads with (0 outside the array, as the chip does; plan 10.13): this text is today's
+    std::string array_read_of(const std::string& aname, Expr& index, const Loc& loc, bool named) {
+        struct Id { std::string name; } idv{aname};
+        Id* id = named ? &idv : nullptr;
+        struct X { Loc loc; Expr* index_; } xv{loc, &index};
+        X* xp = &xv;
         const GlobalDecl* g = (id && !is_local(id->name)) ? find_global(id->name) : nullptr;
         if (!g || !g->ty || g->ty->array_len == 0 || !g->ty->struct_name.empty() || g->ty->is_slice)
-            fail(x.loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
-        if (!g->ty->elem || g->ty->elem->prim != Prim::U8 || !g->ty->elem->struct_name.empty() || g->ty->elem->array_len || g->ty->elem->is_slice) fail(x.loc, "`" + id->name + "` is not a `u8` array: a shader reads arrays of `u8` only for now");
+            fail(xp->loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
+        if (!g->ty->elem || g->ty->elem->prim != Prim::U8 || !g->ty->elem->struct_name.empty() || g->ty->elem->array_len || g->ty->elem->is_slice) fail(xp->loc, "`" + id->name + "` is not a `u8` array: a shader reads arrays of `u8` only for now");
         const std::string key = g->key();
         auto oi = gb_.offsets.find(key);
-        if (oi == gb_.offsets.end()) fail(x.loc, "`" + id->name + "` has no place in the globals");
+        if (oi == gb_.offsets.end()) fail(xp->loc, "`" + id->name + "` has no place in the globals");
         bool seen = false;
         for (const ShaderArray& a : out_.arrays) seen = seen || a.key == key;
         if (!seen) {
             if (int(out_.arrays.size()) >= kMaxShaderArrays)
-                fail(x.loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays; `" + id->name + "` is one more");
-            if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(x.loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
+                fail(xp->loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays; `" + id->name + "` is one more");
+            if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(xp->loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
             ShaderArray a;
             a.key = key;
             a.glsl_name = "u_a_" + sanitize(key);
@@ -1332,7 +1377,7 @@ private:
             out_.arrays.push_back(a);
         }
         add_cost(kCostArray);
-        return "e_a_" + sanitize(key) + "(" + expr(*x.index) + ")";
+        return "e_a_" + sanitize(key) + "(" + expr(*xp->index_) + ")";
     }
 
     // a global struct, sent as one uniform for each number in it, built back into the struct where it is read
@@ -1537,6 +1582,8 @@ private:
     std::string call(CallExpr& c) {
         if (c.is_lambda_call || c.is_indirect || c.receiver || !c.module_alias.empty())
             fail(c.loc, "a shader can only call plain functions");
+        if (!c.is_native && c.name.compare(0, 14, "ember_arr_get_") == 0 && c.args.size() == 1)
+            return array_read_of(c.name.substr(14), *c.args[0], c.loc, true);
         if (!c.is_native && c.name.compare(0, 6, "ember_") == 0) {
             std::string r;
             if (vec_call(c, r)) return r;
@@ -1580,6 +1627,15 @@ private:
             add_cost(kCostRead);
             return std::string(bn == "__before" ? "e_before(" : "e_before_light(") + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
         }
+        if (bn == "__gget_i" || bn == "__gget_f") {   // a cell of a grid a shader fills (plan 10.12): the host binds u_grid<k>; outside the grid 0
+            const auto* kl = dynamic_cast<const IntLit*>(c.args[0].get());
+            if (!kl || kl->v < 0 || kl->v > 7) fail(c.loc, "internal: a grid read without a grid number");
+            out_.grid_reads |= 1u << unsigned(kl->v);
+            add_cost(kCostRead);
+            const std::string rd = "e_g" + std::to_string(kl->v) + "(" + expr(*c.args[1]) + ", " + expr(*c.args[2]) + ")";
+            return bn == "__gget_f" ? "uintBitsToFloat(" + rd + ")" : "int(" + rd + ")";
+        }
+        if (bn == "__g32" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's read of a global whole number as the chip gets it
         if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;

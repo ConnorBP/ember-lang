@@ -8,6 +8,7 @@
 #include "sema.hpp"
 #include "shader_glsl.hpp"
 
+#include <map>
 #include <unordered_set>
 #include <cstdint>
 #include <string>
@@ -30,6 +31,9 @@ struct ShaderEntry {
     bool needs_pic = false;   // reads the picture or can leave a pixel as it was
     int twin = -1;            // a cart that calls vox_endless has the text of a shader that reads `vox` twice (the entry after the last shader is the second): the index of the one for an endless world, whose places are counted from home
     bool for_endless = false; // this entry is that second text (the first stays byte for byte what a bounded world gets)
+    int grid = -1;            // `@grid(w, h) @shader`: this entry fills grid number `grid` (plan 10.12); not a picture shader, `shade` never draws it
+    int gw = 0, gh = 0;       // the grid's cells
+    bool gfloat = false;      // its cell is an f32 (else a whole number of 32 bits)
 };
 
 struct ShaderSet {
@@ -42,6 +46,9 @@ struct ShadePrep {
     bool active = false;                  // the cart has a @shader function
     std::vector<std::string> names;       // its @shader functions, in order
     std::vector<std::pair<int, int>> pix; // each one's `@shader(w, h)`, 1 x 1 when it has none
+    struct Grid { std::string name; int w = 0, h = 0; bool is_float = false; int entry = 0; };
+    std::vector<Grid> grids;              // the shaders marked `@grid(w, h)`: what they fill (the grid's number is its place here)
+    std::vector<int> grid_of;             // for each name above: its grid number, -1 for a picture shader
     bool turns = false;                   // prepared a second time, with a `__turn(k)` in each loop that has an exit (plan 10.1)
     int turn_count = 0;
 };
@@ -55,6 +62,8 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
 // The language's own message for a mistake in a cart with a shader, in the words an author needs (J10): the same text, or the text with what to write.
 // Only the common ones: a number of one kind where another is wanted, a cell of an array used as a whole number, a word the shader system does not have.
 std::string shader_plain_message(const std::string& msg);
+// plan 10.12: the grids a shader fills (function name -> grid number, 1 when its cell is f32), for the prepass's `name[x, y]`; null when there are none.
+void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f);
 // The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);
 // Before sema, for the functions a shader reaches: whole numbers wrap to 32 bits as on a graphics chip (see shader_prep.cpp).
@@ -80,6 +89,7 @@ void shade_compact();
 void shade_end_tick();
 // The picture before and what the live calls saw of it are forgotten (a host lost its graphics context).
 void shade_forget_last();
+// plan 10.12: the grids shaders fill. Grids are zero after a load, a reset and shade_forget_last; a host that draws forgets them with the chip's copy.
 // What ec_framebuffer / ec_light_plane give: the pictures with the shaders' pixels resolved, or the raw ones for a host that
 // draws shaders itself (ec_shade_host(1)).
 const uint8_t* shade_visible_fb();

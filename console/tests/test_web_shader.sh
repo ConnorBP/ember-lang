@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The web host's WebGL2 shader path (web/console/shader.js) in headless Chromium on SwiftShader: console/tests/web_shader_page.html loads the real
 # wasm module, draws the example shaders on WebGL2 and compares the pictures with the core's CPU ones. Exit 77 (ctest SKIP) without chromium.
-# Usage: test_web_shader.sh <repo>   (WEB_SHADER_PAGES: other pages, ctest web_shader_endless; WEB_SHADER_PAGE_SECONDS: real seconds for one page)
+# Usage: test_web_shader.sh <repo>   (WEB_SHADER_PAGES: other pages, ctest web_shader_endless and web_shader_memory; WEB_SHADER_PAGE_SECONDS: real seconds for one page)
 set -euo pipefail
 REPO="${1:-}"
 [ -d "$REPO/web/console" ] || { echo "usage: $0 <repo>" >&2; exit 2; }
@@ -62,7 +62,7 @@ REPO_FILES=$(ls "$REPO/web/console" | wc -l)
 trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
-for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_last_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
+for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
     rm -f "$T/log.txt"
     "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
         --remote-debugging-port=0 --disable-background-timer-throttling "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/err.log" 2>&1 &

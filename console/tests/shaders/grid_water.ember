@@ -1,0 +1,33 @@
+// Two grids a shader fills: how high the water is, and how fast it is moving. Each fill reads the other grid (the result of the fill before) and its own
+// cell as it was before this fill. A drop falls every 40 ticks; whole numbers all through, so a chip and the processor agree to the last cell.
+global dx: i64 = 20;
+global dy: i64 = 18;
+global drop: i64 = 0;
+
+@grid(40, 36) @shader
+fn speed(x: i64, y: i64) -> i64 {
+    let h: i64 = height[x, y];
+    let near: i64 = height[x - 1, y] + height[x + 1, y] + height[x, y - 1] + height[x, y + 1];
+    return (speed[x, y] + (near - 4 * h) / 8) * 31 / 32;
+}
+
+@grid(40, 36) @shader
+fn height(x: i64, y: i64) -> i64 {
+    let bump: i64 = (drop != 0 && (x - dx) * (x - dx) + (y - dy) * (y - dy) < 5) ? 1200 : 0;
+    return height[x, y] + speed[x, y] + bump;
+}
+
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    let h: i64 = height[x as i64 / 4, y as i64 / 4];
+    return lit(5 + clamp(h / 120 + 1, 0, 3), clamp(50 + h / 10, 5, 100));
+}
+
+@on_tick
+fn tick() {
+    drop = 0;
+    if (frame() % 40 == 0) { dx = 6 + (frame() / 40 * 7) % 28; dy = 5 + (frame() / 40 * 11) % 26; drop = 1; }
+    fill(speed);
+    fill(height);
+    shade(view);
+}

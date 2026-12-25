@@ -167,6 +167,10 @@ fn ember_norm3(a: vec3) -> vec3 { let k: f32 = 1.0 / sqrt(a.x * a.x + a.y * a.y 
 fn ember_cross3(a: vec3, b: vec3) -> vec3 { return vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }; }
 )EMBER";
 
+// The grids a shader fills (plan_GPU_SHADERS 10.5 and 10.12): function name -> (grid number, 1 when its cells are f32). Set by shader_prepare before the
+// prepass; `name[x, y]` then reads the grid (the console's own `__gget_i` / `__gget_f`).
+const std::map<std::string, std::pair<int, bool>>* g_fillers = nullptr;
+
 struct Prep {
     Program& prog;
     const std::string& src;
@@ -233,6 +237,8 @@ struct Prep {
         }
         if (auto* x = dynamic_cast<const FieldExpr*>(&e)) return field_tag(infer(*x->base), x->field);
         if (auto* x = dynamic_cast<const CallExpr*>(&e)) {
+            if (x->name == "__gget_f") return "f32";
+            if (x->name == "__gget_i") return "i64";
             if ((x->name == "vec2" || x->name == "vec3") && !user_names.count(x->name)) return x->name;
             if ((x->name == "dot" || x->name == "length" || x->name == "dist") && !user_names.count(x->name)) return "f32";
             if ((x->name == "normalize" || x->name == "cross") && !user_names.count(x->name) && !x->args.empty()) return infer(*x->args[0]);
@@ -378,6 +384,24 @@ struct Prep {
         Expr& e = *slot;
         // grids
         if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+            if (g_fillers)
+                if (auto* id = dynamic_cast<Ident*>(ix->base.get())) {
+                    auto fi = g_fillers->find(id->name);
+                    if (fi != g_fillers->end() && !locals.count(id->name) && !globals.count(id->name)) {
+                        if (ix->more.size() != 1) {
+                            refuse(ix->loc, "`" + id->name + "` is a grid filled by a shader: read a cell with `" + id->name + "[x, y]`");
+                            return;
+                        }
+                        std::vector<ExprPtr> a;
+                        const Loc l = ix->loc;
+                        auto k = std::make_unique<IntLit>(); k->v = fi->second.first; k->loc = l;
+                        a.push_back(std::move(k));
+                        a.push_back(std::move(ix->index));
+                        a.push_back(std::move(ix->more[0]));
+                        slot = call(fi->second.second ? "__gget_f" : "__gget_i", std::move(a), l);
+                        return;
+                    }
+                }
             if (!ix->more.empty()) { if (auto c = grid_read(*ix)) slot = std::move(c); }
             return;
         }
@@ -981,6 +1005,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
 }  // namespace
 
 // Returns false (with errs) when the cart cannot be prepared. `active` = the cart has an @shader.
+void shader_set_fillers(const std::map<std::string, std::pair<int, bool>>* f) { g_fillers = f; }
+
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
     for (FuncDecl& f : prog.funcs)
         if (too_deep_block(f.body, 0)) {
@@ -1010,6 +1036,55 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                 c->name = "vox_walk";
                 c->args.erase(c->args.begin());
             });
+    }
+
+    // J6 (plan 10.13): a plain read `cells[i]` of a global u8 array inside shader code reads 0 outside the array on the chip. The processor stopped the pixel there;
+    // it now calls the console's own `ember_arr_get_NAME(i)` (0 outside), which the GLSL writer turns back into the very text of today, so the chip's text is unchanged.
+    std::set<std::string> arr_used;
+    std::map<std::string, Loc> arr_loc;   // where the cart first reads each array: the generated read reports that line, not a line of the generated text
+    {
+        std::unordered_map<std::string, FuncDecl*> byn;
+        for (FuncDecl& f : prog.funcs) byn[f.name] = &f;
+        std::set<std::string> reach, arrs;
+        std::vector<std::string> work;
+        for (const FuncDecl& f : prog.funcs) for (const Annotation& an : f.annotations) if (an.name == "shader") work.push_back(f.name);
+        while (!work.empty()) {
+            const std::string n = work.back();
+            work.pop_back();
+            if (!reach.insert(n).second) continue;
+            auto it = byn.find(n);
+            if (it == byn.end()) continue;
+            walk_block(it->second->body, [](Stmt&) {}, [&](ExprPtr& slot) {
+                if (auto* c = dynamic_cast<CallExpr*>(slot.get())) if (byn.count(c->name) && !reach.count(c->name)) work.push_back(c->name);
+            });
+        }
+        for (const GlobalDecl& g : prog.globals) {
+            const Type* t = g.ty.get();
+            if (t && t->array_len > 0 && t->struct_name.empty() && !t->is_slice && t->elem && t->elem->prim == Prim::U8 && t->elem->struct_name.empty() && !t->elem->array_len && !t->elem->is_slice)
+                arrs.insert(g.name);
+        }
+        for (const std::string& n : reach) {
+            auto it = byn.find(n);
+            if (it == byn.end() || arrs.empty()) continue;
+            FuncDecl& f = *it->second;
+            std::set<std::string> locals;
+            for (const Param& pm : f.params) locals.insert(pm.name);
+            walk_block(f.body, [&](Stmt& st) {
+                if (auto* l = dynamic_cast<LetStmt*>(&st)) locals.insert(l->name);
+                if (auto* fs = dynamic_cast<ForStmt*>(&st)) if (fs->init) locals.insert(fs->init->name);
+            }, [](ExprPtr&) {});
+            walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
+                auto* ix = dynamic_cast<IndexExpr*>(slot.get());
+                if (!ix || !ix->more.empty()) return;
+                auto* id = dynamic_cast<Ident*>(ix->base.get());
+                if (!id || locals.count(id->name) || !arrs.count(id->name)) return;
+                arr_used.insert(id->name);
+                if (!arr_loc.count(id->name)) arr_loc[id->name] = ix->loc;
+                std::vector<ExprPtr> a;
+                a.push_back(std::move(ix->index));
+                slot = call("ember_arr_get_" + id->name, std::move(a), ix->loc);
+            });
+        }
     }
 
     // generated text: the vector prelude and one pair of grid functions for each @grid global
@@ -1074,6 +1149,10 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                                 "}\n");
     }
     if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
+    // (last: the lines the other generated functions report stay what they were)
+    for (const GlobalDecl& g : prog.globals)
+        if (arr_used.count(g.name))
+            gen += "fn ember_arr_get_" + g.name + "(i: i64) -> u8 { if (i < 0 || i >= " + std::to_string(g.ty->array_len) + ") { if (__in_px() != 0) { return 0 as u8; } } return " + g.name + "[i]; }\n";   // (0 outside only while a pixel is worked out: in the game the plain read below stops as before)
     if (!errs.empty()) return false;
     if (!gen.empty()) {
         LexResult lr = tokenize(gen, "<shader-prelude>");
@@ -1081,7 +1160,17 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         ParseResult pr = parse(std::move(lr.toks));
         if (!pr.ok) { errs.push_back({0, 0, "internal: the shader prelude did not parse: " + pr.error}); return false; }
         for (StructDecl& s : pr.program.structs) prog.structs.push_back(std::move(s));
-        for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+        for (FuncDecl& f : pr.program.funcs) {
+            if (f.name.compare(0, 14, "ember_arr_get_") == 0) {
+                auto at = arr_loc.find(f.name.substr(14));
+                if (at != arr_loc.end()) {
+                    const Loc L = at->second;
+                    f.loc = L;
+                    walk_block(f.body, [&](Stmt& st) { st.loc = L; }, [&](ExprPtr& e) { e->loc = L; });
+                }
+            }
+            prog.funcs.push_back(std::move(f));
+        }
     }
     P.reindex();
     if (!P.specialise()) return false;
@@ -1134,6 +1223,15 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
     Q.reindex();
     std::function<void(ExprPtr&)> slot = [&](ExprPtr& p) {
         each_child(*p, [&](ExprPtr& c) { slot(c); });
+        if (auto* id = dynamic_cast<Ident*>(p.get())) {   // a global whole number reaches the chip as an int: one past 32 bits is cut to the nearest (gpu_view), and the processor reads it the same way
+            if (!Q.locals.count(id->name) && Q.globals.count(id->name) && Q.infer(*p) == "i64") {
+                const Loc l = p->loc;
+                std::vector<ExprPtr> a;
+                a.push_back(std::move(p));
+                p = call("__g32", std::move(a), l);   // (the writer leaves it out: the chip's text is the same)
+            }
+            return;
+        }
         if (auto* b = dynamic_cast<BinExpr*>(p.get())) {
             const bool shift = b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr;
             const bool arith = b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul || b->op == BinExpr::Op::Shl;
@@ -1158,7 +1256,11 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
                 args.push_back(std::move(c->operand));
                 args.push_back(float_lit(-2147483648.0, l));
                 args.push_back(float_lit(2147483520.0, l));
-                c->operand = call("__clamp", std::move(args), l);
+                {   // J7: the chip's cast of a NaN is the lowest whole number (measured on Mesa and on the handheld's Mali): the processor's `__sat` says the same; the writer leaves it out
+                    std::vector<ExprPtr> sa;
+                    sa.push_back(call("__clamp", std::move(args), l));
+                    c->operand = call("__sat", std::move(sa), l);
+                }
             } else if (is_int_type(c->to.get()) && Q.infer_wide(*c->operand) == "f32") {
                 // a float from one of the console's own words (`floor(x * 1.0e9) as i64`, `(exp(x) * 2.0) as i64`): the chip's cast clamps it (e_f2i),
                 // the processor's did not. `__sat` is the same clamp for the processor alone: the writer leaves it out, so the chip's text stays.
@@ -1170,6 +1272,8 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             return;
         }
         if (auto* a = dynamic_cast<AssignExpr*>(p.get())) {
+            if (auto* tc = dynamic_cast<CallExpr*>(a->target.get()))   // the target of an assignment is a place, not a read: undo the global's 32-bit cut there (the check that refuses it comes later)
+                if (tc->name == "__g32" && tc->args.size() == 1) a->target = std::move(tc->args[0]);
             if (!a->compound || Q.infer(*a->target) != "i64") return;
             const auto op = *a->compound;
             if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) a->value = mask31(std::move(a->value));
