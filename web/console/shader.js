@@ -696,8 +696,9 @@
       if (!g) return 'a fill without a grid';
       if (c.prog < 0 || c.prog >= progs.length) return 'a fill without a program';
       gl.getError();
+      const arrTex = uploadArrays(progs[c.prog], c);   // the arrays the grid's shader reads (a `u8` global, a game's own `@grid`), as for a call of the picture
       drawState();
-      setupCall(progs[c.prog], c, [], null);     // binds every grid (this one too: its current cells are what the shader reads of its own) and the globals
+      setupCall(progs[c.prog], c, arrTex, null);  // binds every grid (this one too: its current cells are what the shader reads of its own) and the globals
       gl.bindFramebuffer(gl.FRAMEBUFFER, g.f[1 - g.cur]); gl.viewport(0, 0, g.w, g.h);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

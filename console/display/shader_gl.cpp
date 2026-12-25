@@ -977,6 +977,11 @@ bool ShaderGl::fill_grid(int k, const CallDesc& c, std::string& err) {
   if (c.prog < 0 || size_t(c.prog) >= progs_.size()) { err = "a fill without a program"; return false; }
   GridT& gt = grids_[k];
   g_.GetError();
+  {   // the arrays the grid's shader reads (a `u8` global, a game's own `@grid`), as for a call of the picture
+    const Prog& pr = progs_[size_t(c.prog)];
+    for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
+      if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
+  }
   draw_setup();
   set_call_state(progs_[size_t(c.prog)], c);   // binds every grid (this one too: its current cells, which are what the shader reads of its own) and the globals
   g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[1 - gt.cur]);

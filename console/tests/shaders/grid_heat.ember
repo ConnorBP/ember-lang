@@ -1,0 +1,32 @@
+// A grid whose shader reads an array of the game: the game puts embers into `coal` (one byte a cell), the grid `heat` takes them up, spreads and cools.
+// Whole numbers all through, so a chip and the processor agree to the last cell. The grid holds heat from the first tick on (a pause in the middle of a
+// run must keep it).
+global coal: u8[720];
+global at: i64 = 0;
+
+fn ember_at(x: i64, y: i64) -> i64 {
+    if (x < 0 || x >= 40 || y < 0 || y >= 18) { return 0; }
+    return coal[y * 40 + x] as i64;
+}
+
+@grid(40, 36) @shader
+fn heat(x: i64, y: i64) -> i64 {
+    let near: i64 = heat[x - 1, y] + heat[x + 1, y] + heat[x, y - 1] + heat[x, y + 1];
+    return max(ember_at(x, y - 18) * 8, (near + heat[x, y] * 4) * 31 / 256);
+}
+
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    let h: i64 = heat[x as i64 / 4, y as i64 / 4];
+    return lit(8 + clamp(h / 250, 0, 3), clamp(10 + h / 20, 10, 100));
+}
+
+@on_tick
+fn tick() {
+    coal[at] = 0;
+    at = (frame() * 37) % 720;
+    coal[at] = (100 + (frame() * 13) % 150) as u8;
+    coal[(frame() / 8 * 91) % 720] = 255;
+    fill(heat);
+    shade(view);
+}

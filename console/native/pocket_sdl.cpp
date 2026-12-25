@@ -952,17 +952,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     if (shade_prog[size_t(k)] < 0) {
                         std::vector<std::string> names;
                         std::vector<int> kinds;
+                        std::vector<std::string> anames;   // the arrays the grid's shader reads
+                        for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
                         const int nu = ec_shader_info(k, 0);
                         for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
                         const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
                         shade_hash[size_t(k)] = h;
-                        shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, gerr, {});
+                        shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, gerr, anames);
                         if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; gok = false; break; }
                     }
                     ember::display::ShaderGl::CallDesc fc;
                     fc.prog = shade_prog[size_t(k)];
                     fc.frame = ec_shade_info(fi, 7);
                     fc.uniforms = ec_shade_uniforms(fi); fc.n_uniforms = ec_shade_info(fi, 13);
+                    fc.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
+                    for (int a = 0; a < fc.n_arrays; ++a) { fc.arr_id[a] = ec_shader_array_id(k, a); fc.arr_data[a] = ec_shader_array_data(k, a); fc.arr_len[a] = ec_shader_array_len(k, a); }
                     gok = glp.sg.fill_grid(ec_shader_info(k, 10), fc, gerr);
                 }
                 if (gok && std::getenv("EMBER_GRID_DEBUG") && nf > 0) { std::vector<uint32_t> cells; glp.sg.read_grid(1, cells); size_t nz = 0; for (uint32_t v : cells) nz += v != 0; std::fprintf(stderr, "GRIDDBG after fills: %zu of %zu cells non-zero\n", nz, cells.size()); }

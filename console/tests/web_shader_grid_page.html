@@ -24,7 +24,7 @@
     const load = (src, flags) => { const b = new TextEncoder().encode(src); const p = M._ec_src_buffer(b.length); M.HEAPU8.set(b, p); return M._ec_load(b.length, flags); };
     const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
     const dp = () => { const d = M._ec_display(); return { level: M.HEAPU8[d + 1], plane: M.HEAPU8[d + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null }; };
-    const carts = { water: await text('../tests/shaders/grid_water.ember'), pond: await text('../examples/shaders/pond.ember'), sand: await text('../examples/shaders/sand.ember') };
+    const carts = { water: await text('../tests/shaders/grid_water.ember'), pond: await text('../examples/shaders/pond.ember'), sand: await text('../examples/shaders/sand.ember'), heat: await text('../tests/shaders/grid_heat.ember') };
     const ngrids = () => M._ec_shade_grid_count();
     const cpuCells = () => {   // the processor's cells of every grid: a copy
       const out = [];
@@ -85,7 +85,7 @@
       return { cells: cells, gcells: gcells, bad: bad, first: first };
     };
     const nonzero = (g) => { let n = 0; for (const a of g) for (let i = 0; i < a.length; i++) n += a[i] !== 0 ? 1 : 0; return n; };
-    const runs = [['water', 100], ['pond', 70], ['sand', 100]];
+    const runs = [['heat', 60], ['water', 100], ['pond', 70], ['sand', 100]];   // heat: a grid whose shader reads an array of the game
     for (const [name, ticks] of runs) {
       const cpu = cpuRun(carts[name], ticks);
       const t0 = performance.now();

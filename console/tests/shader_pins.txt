@@ -35,6 +35,8 @@ console/examples/voxel.ember 0 16156 7f5c55e7f16f2abb
 console/tests/shaders/arrays.ember 0 4204 c4f9ff86d7159b46
 console/tests/shaders/bits.ember 0 10680 1312fbfe34608129
 console/tests/shaders/coarse.ember 0 3491 50957d3099eeee4b
+console/tests/shaders/grid_heat.ember 0 2403 5c5ada6742c414a8
+console/tests/shaders/grid_heat.ember 1 3741 56482a00978fc2fd
 console/tests/shaders/grid_water.ember 0 2309 6eff979d27a2fd7d
 console/tests/shaders/grid_water.ember 1 2291 bce5db812e4ab101
 console/tests/shaders/grid_water.ember 2 3746 883f1ea8810b9096
