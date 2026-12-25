@@ -21,6 +21,7 @@
     CELL: 8, CW: 20, CH: 18, N: 360,
     STEP: 1536, STEP_RED: 768,    // a cell has moved when a channel of its 64-pixel sum (7 bit gamma values, 0..8128) is this far from its anchor (24/127 and 12/127)
     AREA_DIV: 8,                  // large = at least N / AREA_DIV cells reverse in one picture
+    HIST: 8, TOL: 768,            // a cell remembers its last HIST anchors; a move that lands within TOL (12/127) of one of them, on every channel, is a RETURN (a cycle of 3 to HIST + 1 colours)
     WINDOW: 60, BUDGET: 6, BUDGET_RED: 4
   };
   function createColourGuard(opts) {
@@ -29,6 +30,8 @@
     const sr = new Int32Array(N), sg = new Int32Array(N), sb = new Int32Array(N);       // the candidate picture's cell sums
     const ar = new Int32Array(N), ag = new Int32Array(N), ab = new Int32Array(N);       // the anchors: each cell's sums when it last moved
     const dr = new Int32Array(N), dg = new Int32Array(N), db = new Int32Array(N);       // the direction of its last move
+    const HIST = CG.HIST, hr = new Int32Array(N * HIST), hg = new Int32Array(N * HIST), hb = new Int32Array(N * HIST);    // each cell's earlier anchors (a ring: hp the next slot, hc how many are valid)
+    const hp = new Uint8Array(N), hc = new Uint8Array(N);
     const fl = new Uint8Array(N);                                                       // this picture: 0 still, 1 moved, 2 reversed, +4 red
     const lvrow = new Int32Array(256);
     const pk = new Int32Array(101 * 16), pkPal = new Uint8Array(64);                    // (level, index) -> three 7 bit channels, 10 bits each
@@ -72,6 +75,7 @@
     function adopt() {                                      // the picture is shown: anchors and directions follow the cells that moved
       for (let c = 0; c < N; c++) {
         if (fl[c] === 0) continue;
+        const o = c * HIST + hp[c]; hr[o] = ar[c]; hg[o] = ag[c]; hb[o] = ab[c]; hp[c] = (hp[c] + 1) % HIST; if (hc[c] < HIST) hc[c]++;
         dr[c] = sr[c] - ar[c]; dg[c] = sg[c] - ag[c]; db[c] = sb[c] - ab[c];
         ar[c] = sr[c]; ag[c] = sg[c]; ab[c] = sb[c];
       }
@@ -80,7 +84,7 @@
       // the cart frames run (not display refreshes), presented or not: the clock of the budget
       tick: function (n) { frame += n === undefined ? 1 : n; },
       // a launch, Reset, reboot or Calm on: the next picture is the reference and no history is kept
-      reset: function () { primed = false; resetEvents(); held = 0; pkOk = false; fl.fill(0); },
+      reset: function () { primed = false; resetEvents(); held = 0; pkOk = false; fl.fill(0); hp.fill(0); hc.fill(0); },
       // pal: the 16 shown colours (rgba bytes); fb: 23040 index bytes; plane: the light plane or null; level: the backlight 0..100.
       // true = show it, false = hold the last one back.
       check: function (fb, plane, pal, level) {
@@ -97,7 +101,12 @@
             const red = (satRed(ar[c], ag[c], ab[c]) && plainRed(sr[c], sg[c], sb[c])) || (satRed(sr[c], sg[c], sb[c]) && plainRed(ar[c], ag[c], ab[c]));
             if (m >= CG.STEP || red) {
               f = 1;
-              if (ex * dr[c] + ey * dg[c] + ez * db[c] < 0) { f = 2; rev++; if (red) { f |= 4; redRev++; } }
+              let back = ex * dr[c] + ey * dg[c] + ez * db[c] < 0;
+              for (let j = 0, n = hc[c]; !back && j < n; j++) {      // a return to one of the earlier colours of this cell: a cycle of three or more
+                const o = c * HIST + j;
+                if (sr[c] - hr[o] < CG.TOL && hr[o] - sr[c] < CG.TOL && sg[c] - hg[o] < CG.TOL && hg[o] - sg[c] < CG.TOL && sb[c] - hb[o] < CG.TOL && hb[o] - sb[c] < CG.TOL) back = true;
+              }
+              if (back) { f = 2; rev++; if (red) { f |= 4; redRev++; } }
             }
           }
           fl[c] = f;
