@@ -1,0 +1,3 @@
+// expect-trap: remove: index 2 is outside the list 'xs' (2 elements)
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); push(xs, 2); remove(xs, 2); return 0; }

@@ -1,0 +1,14 @@
+// expect: 33
+// GA-LANG-14 phase 2: a function that RESUMES a coroutine is not suspended by its yield, so it may hold a local list.
+fn gen(n: i64) -> i64 { yield n; yield n + 1; return 0; }
+fn main() -> i64 {
+    let got: i64[..];
+    let c = coroutine_start(&gen, 10);
+    let a = coroutine_next(c);
+    push(got, a);
+    let b = coroutine_next(c);
+    push(got, b);
+    let mut s: i64 = 0;
+    for (x in got) { s += x; }
+    return s + len(got) * 6;
+}

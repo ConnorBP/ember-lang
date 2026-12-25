@@ -1,0 +1,36 @@
+// expect: 820189080
+// GA-LANG-14 phase 3: a local map is a hidden global that its declaration empties: a map used every tick keeps its memory (200 rounds
+// fit 4 KiB), a local can be a copy of another map, `ys = xs` copies keys and values in order, and `xs = xs` changes nothing.
+// flags: --mem-limit=8192
+global src: map[u32]i64;
+global dst: map[u32]i64;
+
+fn tick(n: i64) -> i64 {
+    let m: map[u32]i64;
+    for (let mut i: i64 = 0; i < n; i += 1) { m[(i * 7) as u32] = i; }
+    let mut s: i64 = 0;
+    for (k in m) { s += m[k]; }
+    return s + len(m);
+}
+fn copy_of() -> i64 {
+    let c: map[u32]i64 = src;
+    c[1000] = 1;
+    src[2000] = 2;
+    let mut s: i64 = 0;
+    for (k in c) { s = s * 3 + (k as i64) % 7; }
+    return s * 100 + len(c) * 10 + len(src);
+}
+
+fn main() -> i64 {
+    let mut last: i64 = 0;
+    for (let mut r: i64 = 0; r < 200; r += 1) { last = tick(40); }
+    src[5] = 50; src[4] = 40; src[9] = 90;
+    let a = copy_of();
+    dst[1] = 1;
+    dst = src;
+    src = src;
+    let mut order: i64 = 0;
+    for (k in dst) { order = order * 10 + (k as i64) % 10; }
+    dst[5] = 0;
+    return last * 1000000 + a * 10 + order + dst[5] + src[5] * 3;
+}

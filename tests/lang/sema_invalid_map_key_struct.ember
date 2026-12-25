@@ -1,0 +1,4 @@
+// expect-error: a map key must be an integer, bool or enum (got P)
+struct P { a: i64; }
+global m: map[P]i64;
+fn main() -> i64 { return 0; }

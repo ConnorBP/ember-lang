@@ -1,0 +1,3 @@
+// expect-error: a map cannot hold lists or maps
+global m: map[u32]i64[..];
+fn main() -> i64 { return 0; }

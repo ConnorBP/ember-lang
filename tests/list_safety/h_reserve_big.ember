@@ -1,0 +1,9 @@
+// Hostile: reserve with huge counts must trap cleanly (out of memory) and leave the list usable; a normal one then works.
+// flags: --mem-limit=1048576
+global xs: i64[..];
+fn main() -> i64 {
+    push(xs, 1);
+    let r = len(xs);
+    reserve(xs, 100000000);
+    return r;
+}

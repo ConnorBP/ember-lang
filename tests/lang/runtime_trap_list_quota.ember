@@ -1,0 +1,5 @@
+// flags: --mem-limit=4096
+// expect-trap: the list 'xs' needs
+// GA-LANG-14 phase 2: at the quota nothing changes and the call ends with "out of memory" and the list's name.
+global xs: i64[..];
+fn main() -> i64 { for (let mut i: i64 = 0; i < 100000; i += 1) { push(xs, i); } return 0; }

@@ -1,0 +1,26 @@
+// expect: 2019943731
+// GA-LANG-14 phase 3: a map grows when its 9th, 17th, 33rd ... key arrives: every earlier key keeps its value and its place, also with
+// removals in between; keys that look alike (multiples of 1024, of 65536) are found.
+global m: map[i64]i64;
+global z: map[u32]u32;
+
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 300; i += 1) { m[i * 1024] = i; }
+    for (let mut i: i64 = 0; i < 300; i += 3) { remove(m, i * 1024); }
+    for (let mut i: i64 = 300; i < 330; i += 1) { m[i * 65536] = i; }
+    let mut sum: i64 = 0;
+    let mut bad: i64 = 0;
+    for (k in m) { sum += m[k]; if (k % 1024 != 0) { bad += 1; } }
+    for (let mut i: i64 = 0; i < 300; i += 1) {
+        let want = i % 3 != 0;
+        if (has(m, i * 1024) != want) { bad += 1000; }
+    }
+    for (let mut j: u32 = 0; j < 64; j += 1) { z[j * 4096] = j; }
+    let mut zs: i64 = 0;
+    for (k in z) { zs += z[k] as i64; }
+    let first = 0;
+    let mut ki: i64 = 0;
+    let mut firstkey: i64 = -1;
+    for (k in m) { if (ki == 0) { firstkey = k; } ki += 1; }
+    return sum * 100 + bad + zs * 1000000 + len(m) + firstkey / 1024;
+}

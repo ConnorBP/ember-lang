@@ -153,6 +153,17 @@ into the current frame. This is safe **only** because:
   aggregate fields/elements). No "run arbitrary script code at module-load
   time" concept is needed - this is the host folding const initializers into
   the typed block, not a JIT'd "init function" that has to be invoked.
+- **Growable lists `T[..]` (2026-12, TYPE_SYSTEM.md §17).** A list global occupies a 16-byte `{ptr, len}` place in this
+  block (a **slice** global's layout); the elements live in blocks owned by the module's `ListStore`, which frees them only with the
+  module. A block that growth replaces is kept until then, so a view taken earlier reads old, valid memory and nothing can free
+  memory a view points at. The ptr of a list place is written only by the store (the host's own writes are noticed: a zeroed pair is an
+  empty list, any other change is refused with a trap). Blocks are charged to the module's quota (16 MiB on the console).
+  A list local is a hidden global of the module, emptied by its declaration, so a loop that fills a list each tick allocates nothing
+  after the list has grown.
+- **Maps `map[K]V` (2026-12, TYPE_SYSTEM.md §18).** A map global occupies a 32-byte place in this block: the keys `{ptr, len}` and the
+  values `{ptr, len}`, both published together by the store. The key and value blocks are kept like list blocks (old ones until the module
+  goes); the hash index is private to the store (a script never holds a pointer into it, so it is freed on growth). Everything above
+  about a place, a zeroed pair and the quota holds for a map, with the pair check applied to both pairs.
 
 ## 5. Arena allocator (reserved design, not built until needed)
 

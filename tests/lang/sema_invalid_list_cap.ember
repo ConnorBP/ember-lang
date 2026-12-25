@@ -1,0 +1,3 @@
+// expect-error: a growable list has no fixed capacity: use len(xs), or reserve(xs, n) to make room at once
+global xs: i64[..];
+fn main() -> i64 { return cap(xs); }

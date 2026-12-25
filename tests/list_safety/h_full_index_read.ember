@@ -1,0 +1,8 @@
+// Hostile: the same for a read of the element after the last one, with an 8-byte struct list that fills 16 elements.
+struct Q { a: i32; b: i32; }
+global qs: Q[..];
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 16; i += 1) { push(qs, Q { a: i as i32, b: 1 }); }
+    let q = qs[16];
+    return q.a as i64;
+}

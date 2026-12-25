@@ -1,0 +1,29 @@
+// expect: 9685462398
+// GA-LANG-14 phase 3: a map global: put, update, read, has, get, remove, len, for-each in insertion order, clear, reserve.
+global m: map[u32]i64;
+global trail: i64[..];
+
+fn main() -> i64 {
+    m[5] = 50;
+    m[7] = 70;
+    m[5] = 55;                              // a known key keeps its place
+    for (let mut i: u32 = 100; i < 140; i += 1) { m[i] = i as i64 * 2; }   // grows 8 -> 16 -> 32 -> 64
+    let mut sum: i64 = 0;
+    for (k in m) { sum += m[k]; push(trail, k as i64); }
+    remove(m, 7);
+    remove(m, 12345);                       // an unknown key is no error
+    m[7] = 1;                               // a removed key put in again goes to the end
+    let last = trail[len(trail) - 1];
+    let mut order: i64 = 0;
+    for (k in m) { order = (order * 3 + (k as i64) % 3) % 100003; }
+    let h1 = has(m, 7) ? 1 : 0;
+    let h2 = has(m, 8) ? 1 : 0;
+    let g1 = get(m, 8, 1000);
+    let g2 = get(m, 5, 1000);
+    m[5] += 5;
+    m[6] = 0;
+    reserve(m, 500);
+    let n = len(m);
+    clear(m);
+    return sum * 1000003 + n * 10007 + h1 * 1009 + h2 * 101 + g1 + g2 * 7 + last + order % 997 + len(m);
+}

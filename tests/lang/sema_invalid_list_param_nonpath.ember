@@ -1,0 +1,6 @@
+// expect-error: pass the list itself, by name
+struct S { a: i64[..]; b: i64[..]; }
+global s: S;
+fn add(l: i64[..]) { push(l, 1); }
+fn pick(i: i64) -> i64 { return i; }
+fn main() -> i64 { let c = true; add(c ? s.a : s.b); return 0; }

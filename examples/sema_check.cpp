@@ -20,6 +20,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
+#include "list_store.hpp"
 #include "safety.hpp"
 #include "binding_builder.hpp"   // PERM_FFI
 #include "lifecycle.hpp"         // assign_script_slots
@@ -128,6 +129,7 @@ int main(int argc, char** argv) {
     // resolve before the post-type-check @realtime validator rejects them.
     ember::ext_io::register_natives(natives);
     ember::ext_gc::register_natives(natives);
+    ember::register_list_natives(natives);   // growable lists T[..]
     // coroutine_start / thread_spawn and friends, as ember_cli registers them,
     // so sema_invalid fixtures about their argument rules fail on THAT rule
     // (pinnable with `// expect-error:`) instead of "unknown function".

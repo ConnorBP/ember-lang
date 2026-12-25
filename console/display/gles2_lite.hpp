@@ -46,6 +46,7 @@ enum : GLenum {
   LUMINANCE = 0x1909,
   RGBA = 0x1908,
   UNPACK_ALIGNMENT = 0x0CF5,
+  UNPACK_ROW_LENGTH = 0x0CF2,
   PACK_ALIGNMENT = 0x0D05,
   FRAMEBUFFER = 0x8D40,
   COLOR_ATTACHMENT0 = 0x8CE0,
@@ -138,7 +139,8 @@ enum : GLenum {
   X(ClientWaitSync, GLenum, (GLsync, GLbitfield, GLuint64))                                                                     \
   X(DeleteSync, void, (GLsync))                                                                                                 \
   X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))                                                                       \
-  X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))
+  X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))                                                                         \
+  X(Uniform1iv, void, (GLint, GLsizei, const GLint*))
 
 struct Gles2 {
 #define EMBER_GLES2_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;

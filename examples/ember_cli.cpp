@@ -54,6 +54,8 @@
 #include "diag_util.hpp"             // path:line:col diagnostics (GA-DIAG-01)
 #include "../src/jit_memory.hpp"  // free_executable
 #include "../src/lifecycle.hpp"    // v0.6 get_annotated_functions (@on_tick discovery)
+#include "../src/typed_containers.hpp"
+#include "../src/list_store.hpp"   // growable lists T[..]: the module-owned store and its natives
 #include "../src/globals.hpp"      // v1.0 eval_global_initializers (seed const globals at load)
 #include "../src/context.hpp"     // context_t, TrapStub, TrapReason (v0.4 safe execution)
 #include "../src/safety.hpp"      // process-wide failsafes: RSS memory cap, deadline (incident post-mortem)
@@ -289,6 +291,7 @@ static void register_standard_bindings(
     ember::ext_thread::register_natives(natives);
     cli_track_thread_spawns(natives);           // RC54: the host joins unjoined workers
     ember::ext_gc::register_natives(natives);   // __ember_gc_alloc_env/collect/live (lambda env heap)
+    ember::register_list_natives(natives);      // growable lists T[..] (src/list_store.cpp)
     OpOverloadTable overloads;
     ext_vec::register_overloads(overloads); ext_quat::register_overloads(overloads);
     ext_mat::register_overloads(overloads); ext_string::register_overloads(overloads);
@@ -1106,6 +1109,15 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     }
     std::vector<uint8_t> gb_store(size_t(tgl.total_size), 0);
     gb.base = int64_t(gb_store.data());
+    // growable lists: the store owns every block, lives as long as the globals block (declared after it, so it goes first)
+    std::unique_ptr<ember::ListStore> list_store;
+    {
+        auto lp = ember::list_places(pr.program, gb.offsets, struct_layouts);
+        if (!lp.empty())
+            list_store = std::make_unique<ember::ListStore>(
+                gb_store.data(), gb_store.size(), std::move(lp), nullptr,
+                std::getenv("EMBER_LIST_GUARD") ? &ember::list_guard_allocator() : nullptr);   // EMBER_LIST_GUARD: tests
+    }
     g_globals_for_codegen = nullptr;
     auto string_alloc_thunk = [](const char* bytes, int64_t len) -> int64_t {
         return ember::ext_string::alloc(std::string(bytes, size_t(len > 0 ? len : 0)));
@@ -1380,6 +1392,15 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 
     // ---- v0.5 --emit-em: pre-compile the parsed module to a .em bundle ----
     if (!opts.emit_em_path.empty()) {
+        // A growable list lives in memory its module's host owns (a ListStore); a .em file holds no such memory, and a
+        // loader offers no list natives. Refuse here, with the way round, instead of writing a file nobody can load.
+        for (const StructDecl& sd : pr.program.structs)
+            if (sd.synthesized && ember::tc::is_growable_name(sd.name)) {
+                std::fprintf(stderr, "ember: the growable %s `%s` cannot be written to a .em file: a .em module has no memory "
+                                     "for lists and maps. Use a bounded list `T[..N]`, or run the script from source.\n",
+                             ember::tc::is_map_name(sd.name) ? "map" : "list", sd.name.c_str());
+                do_cleanup(); return {2};
+            }
         EmModule mod;
         mod.checked_arith = opts.debug;   // header flag EM_FLAG_CHECKED_ARITH
         mod.functions.reserve(fns.size());
@@ -2631,6 +2652,7 @@ struct CompiledScript {
     std::unordered_map<std::string, ember::EmSignature> entry_sigs;
     ember::GlobalsBlock gb;
     std::vector<uint8_t> gb_store;
+    std::unique_ptr<ember::ListStore> list_store;   // growable lists; after gb_store, so it goes first
     ember::Program prog;
     ember::StructLayoutTable struct_layouts;
     std::unique_ptr<ember::ModuleRegistry> registry;     // kept alive (base baked into fns)
@@ -2765,6 +2787,13 @@ static std::unique_ptr<CompiledScript> compile_script(
         if (!register_host_globals(cs->prog, tgl, cs->gb, &rerr)) {
             err = "globals layout error: " + rerr; return nullptr;
         }
+    }
+    {
+        auto lp = ember::list_places(cs->prog, cs->gb.offsets, cs->struct_layouts);
+        if (!lp.empty())
+            cs->list_store = std::make_unique<ember::ListStore>(
+                cs->gb_store.data(), cs->gb_store.size(), std::move(lp), nullptr,
+                std::getenv("EMBER_LIST_GUARD") ? &ember::list_guard_allocator() : nullptr);
     }
     g_globals_for_codegen = nullptr;
     auto string_alloc_thunk = [](const char* bytes, int64_t len) -> int64_t {

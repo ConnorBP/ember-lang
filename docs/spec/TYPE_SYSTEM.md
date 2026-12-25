@@ -1264,9 +1264,8 @@ Tier 1 (Typed enums entry).
 
 Design: `../planning/plan_TYPED_CONTAINERS.md`. Phase 1 adds the bounded list
 `T[..N]` (a fixed-capacity, variable-length list), zero-default globals of every
-type (§12.2) and the repeat literal `[v; N]` (§12.1). Growable lists `T[..]`
-and maps `map[K]V` are **planned** and are rejected with a clear "planned"
-error ("growable lists ... are planned", "typed maps ... are planned"). User
+type (§12.2) and the repeat literal `[v; N]` (§12.1). Growable lists `T[..]` are §17.
+Maps `map[K]V` are §18. User
 generics remain a non-goal: `T[..N]` is a compiler-known closed type, not a
 generic.
 
@@ -1412,7 +1411,7 @@ again, a seeded list is back to its literal.
 - A local repeat literal cannot hold fn handles or lambdas.
 - `sizeof(T[..N])` is a plain run-time-foldable expression; `static_assert`
   with `sizeof` is not accepted on this base (a pre-existing limit).
-- `T[..]` (growable) and `map[K]V`: planned errors.
+- `T[..]` (growable) is §17; `map[K]V` is §18.
 
 ### 16.9 Named-const sizes
 
@@ -1430,6 +1429,132 @@ in that namespace while an outer const of the same name exists; that is a forwar
 a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
 the type, the synthesized list struct name and the layout are identical to the literal form.
 Editing the const changes the type, so console hot swap resets a global of that type.
+
+## 17. Growable lists `T[..]` (typed containers phase 2, 2026-12)
+
+Design: `../planning/plan_TYPED_CONTAINERS.md` §4.2 to §4.14. A growable list has no fixed capacity.
+It is a compiler-known closed type like `T[..N]` (§16), not a generic.
+
+### 17.1 Representation
+
+- A list is a **fixed place** of 16 bytes in the globals block: `{ ptr: u64, len: i64 }`, the same layout as a slice
+  (K2: absolute 64-bit pair). Internally the type is `struct { s: Core[1] }` with `Core = struct { v: T[] }`, so every
+  operation is an ordinary index, field or view of the phase-1 machinery plus one of seven natives
+  (`__ember_list_push`, `_insert`, `_pop`, `_remove`, `_remove_swap`, `_set_len`, `_reserve`; shape
+  `(u8[] place[, i64]) -> i64`). A refusal returns -1 and raises a pending trap, so the bounds check that follows the
+  call stops the program on every back end.
+- The memory belongs to a **`ListStore`** owned by the module (host side) and is freed only with the module. A block
+  that a growth replaces is **kept** until then, so a view taken before the growth still points at valid, old memory.
+  This is what makes views safe without a barrier: no script can read, write or free memory that is not its own.
+- The store checks at every operation that the place is one of the module's list places and that the pair stored there
+  is the pair it last published. A host that zeroes the block (console Reset) makes every list empty; any other change
+  is refused with a trap.
+- The element type is plain data: numbers, `bool`, enums, structs, fixed arrays and bounded lists of those. Rejected:
+  `*T`, slices, handles, callables, `string`, and a list in a list.
+
+### 17.2 Where a list may be declared
+
+- A **global** `global xs: T[..];` (no initializer; `= []` is accepted; `const` and any other initializer are errors).
+  Fill it in `@entry`.
+- A **field of a global struct**, in an array element of a global, to any depth. Not a field of a GC object, and not a
+  local struct or a struct passed by value (a struct that holds a list cannot be copied: `a = b` for such a struct
+  is an error).
+- A **local** `let xs: T[..];`, `let xs: T[..] = [];`, `= [a, b]` or `= other_list` (a copy). The local is a
+  reference to a hidden global of the module that the declaration empties, so a list used every tick allocates nothing
+  once it has grown. A function that contains one may not run again before it ends: it is refused when it can reach
+  itself through direct calls, an indirect or lambda call or `coroutine_next`/`thread_join`, and when it yields.
+- **Parameter** `l: T[..]`: a **reference** to the caller's list (internally the one-element slice of the list's core,
+  printed `T[..]`). The argument is the list itself by name (`xs`, `world.walls`), never a view or a copy. A reference
+  cannot be stored, returned, captured, assigned or passed through a function handle.
+- A function cannot return a list.
+
+### 17.3 Operations, order of evaluation, costs
+
+`len`, `l.len`, `push`, `pop`, `insert`, `remove`, `remove_swap`, `clear`, `l[i]`, `l[..]`, `l[a..b]`, `for (x in l)`,
+`reserve(l, n)`; no `cap`. `ys = xs` copies the elements (the target keeps its memory); `xs = [a, b]` replaces them.
+In a statement the value is worked out first, then the index, then the element is looked up; an index that calls a
+script function is an error (the list could move while it runs: compute it into a local first).
+
+Growth doubles from 8 elements; `reserve` on a list without memory gives exactly `n`; `clear` keeps the memory.
+Costs (budget units, same on every back end): `l[i]` 9, `len` 8, `push` 25, `pop` 16, `insert` about 30,
+`remove`/`remove_swap`/`clear`/`reserve` 20, one `for` round about 26; a growth also charges the moved bytes
+(`len * sizeof(T) / 16`).
+
+### 17.4 Limits and traps
+
+The lists of a module share one quota: 16 MiB on the console, 256 MiB elsewhere (`--mem-limit`). An operation that would
+exceed it changes nothing and traps with the list's name. Every trap text names the list and the numbers
+(`pop: the list 'xs' is empty`, `insert: index 3 is outside the list 'xs' (2 elements)`).
+
+### 17.5 Hosts
+
+The console, `ember run`, the compile-state path and the conformance runners provide the store. A host that does not
+register the natives rejects a program with a list ("growable lists are not available here"); `emit-em` refuses a
+program with a list; `bundle` and `link` do. Hot swap (console): a global of the same list type keeps its elements (the new module
+adopts the old blocks); a struct that holds a list starts over. On the WebAssembly back end the self-contained form
+refuses lists (`aggregate_slot`) and the imported-memory form runs them with host natives that behave the same.
+
+## 18. Maps `map[K]V` (typed containers phase 3, 2026-12)
+
+Design: `../planning/plan_TYPED_CONTAINERS.md` §4.2 to §4.14. A map is a growable place like a list (§17): a fixed place in the
+globals block, memory owned by the module's `ListStore`, freed with the module. It is a compiler-known closed type, not a generic.
+
+### 18.1 Representation
+
+- The place is **32 bytes**: two slice pairs, the keys `{ptr, len}` then the values `{ptr, len}` (both always of the same length).
+  Internally the type is `struct { s: Core[1] }` with `Core = struct { k: K[]; v: V[] }`; the parser names it `map[K]V`
+  (no user struct name can start with `map[`; every predicate in `typed_containers.hpp` asks for the map name first, so
+  `map[u32]Part[..8]` is a map to bounded lists, never a bounded list).
+- Keys and values lie in two **dense arrays in insertion order**. The store keeps a hash index (`uint32` slots, a power of two of at
+  least twice the capacity, linear probing, no tombstones, rebuilt in index order on growth and on `remove`). The index answers
+  "where is this key" and is **never walked**: iteration reads the key array, so the order and the work are the same on every machine.
+  The hash is splitmix64's finalizer, with no seed and no address in it.
+- Every operation is an ordinary index of the values slice plus one of four natives `__ember_map_find` (silent), `_at` (traps
+  with the message), `_put` (finds or adds), `_remove`; shape `(u8[] place, i64 key) -> i64`; `clear` and `reserve` go through the
+  list natives `_set_len` (0) and `_reserve`, which take a map place too. A refusal returns -1 and raises a pending trap; the
+  bounds check after the call stops the program on every back end. A list native on a map place (and the other way round) is refused.
+  The key is passed as an `i64` (a cast, a bool as 0 or 1); the store keeps the low `sizeof(K)` bytes.
+
+### 18.2 Types and rules
+
+- **Keys:** integers, `bool`, typed enums (`a map key must be an integer, bool or enum (got f32)`).
+  **Values:** the element rule of §17.1 (plain data; no list or map inside a map).
+  In `map[K]V` every suffix after `V` belongs to `V`: `map[u32]i64[4]` maps to arrays.
+- Where a map may be declared, parameters (`m: map[K]V` is a reference to the caller's map), copies (`ys = xs;` copies keys and
+  values in order; `let c: map[K]V = xs;`), locals (a hidden global that the declaration empties) and every refusal are the rules of §17.2.
+  A map starts empty; a literal initializer (`[]` included) is an error.
+- **Order:** `for (k in m)` gives the keys in the order they were **first put in**. Writing a known key keeps its place;
+  `remove` keeps the order of the others; a key removed and put in again goes to the end. The length is re-read every round and
+  changing the map while walking it never traps (a key added in the body is visited; a removed one makes the next move into its place).
+- No views: `m[..]` is an error (`a map cannot be viewed as a slice`).
+
+### 18.3 Operations and costs
+
+| Operation | Meaning | Traps | Units (statement incl.) |
+|---|---|---|---|
+| `m[k]` | the value; the key must be there | unknown key: `the map 'loot' has no key 17: test with has(loot, k) or read with get(loot, k, d)` | 22 for `s += m[k]` |
+| `m[k] = v;` | adds the key when new (value first, then the key) | quota | 32 |
+| `m[k] += v`, `m[k].f = v` | the key must be there | as `m[k]` | 22 |
+| `has(m, k)` | `bool` | | 21 in an `if` |
+| `get(m, k, d)` | the value, or `d` (worked out only when the key is missing) | | 38 (the key is looked up twice) |
+| `remove(m, k)` | statement; an unknown key is no error; O(n), keeps the order | | 22 for a miss |
+| `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` | as for lists | | 10, 18, |
+
+Work charged on top (budget units, before anything changes): a lookup `probes / 4`; a growth `moved bytes / 16 + entries / 2 + rebuild probes / 4`; `remove`
+`shifted bytes / 16 + index slots / 16 + rebuild probes / 4` (the index table is filled again from the keys; without collisions that is about one probe per entry); clearing a map with entries `index slots / 4`. Keys chosen to collide therefore cost what they take
+(`tests/list_safety/budget_map_collide.ember`: 30,000 colliding keys end with `budget exceeded`).
+A map holds at most 2^28 entries; growth doubles from 8 (`reserve` on an empty map gives exactly `n`); the quota is the lists' quota
+(16 MiB on the console).
+
+`m[k] = v` is a statement (`write a map entry as a statement on its own line`); a key that calls a script function in a read is an
+error (compute it into a local first), as are `m[k] op= f()` and `get(m, f(), d)`.
+
+### 18.4 Hosts
+
+As §17.5: the console, `ember run` and the conformance runners provide the store; a host without the natives rejects a program with a
+map ("maps are not available here"); `emit-em`, `bundle` and `link` refuse. Hot swap: a map global of the same type and the same
+key and value sizes keeps its entries. The self-contained WebAssembly form refuses maps (`aggregate_slot`); the imported-memory form
+runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cjs`), the same result, trap and units.
 
 ### 13.6 f-string format specs (GA-LANG-16)
 

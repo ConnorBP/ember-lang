@@ -1,0 +1,9 @@
+// expect-error: can run again before it ends
+fn step(n: i64) -> i64 {
+    let xs: i64[..] = [];
+    push(xs, n);
+    let f = &step;
+    if (n > 0) { return f(n - 1); }
+    return len(xs);
+}
+fn main() -> i64 { return step(3); }

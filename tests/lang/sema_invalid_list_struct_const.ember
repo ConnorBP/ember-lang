@@ -1,0 +1,5 @@
+// expect-error: const 'k' holds a list or map, which could never be filled
+// GA-LANG-14 phase 2: a const is deeply immutable; a struct with a list inside it is a global.
+struct H { id: i64; l: i64[..]; }
+const k: H = H { id: 3 };
+fn main() -> i64 { return k.id; }

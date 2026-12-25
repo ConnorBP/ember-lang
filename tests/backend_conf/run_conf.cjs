@@ -103,9 +103,11 @@ async function runFile(o, file, wasmPath) {
   const out = {};
   try {
     const { mod, meta } = load(wasmPath);
+    let listPlaces = [];
+    try { listPlaces = JSON.parse(require('fs').readFileSync(wasmPath + '.lists.json', 'utf8')); } catch (e) { /* no lists in this script */ }
     for (const c of cases) {
       const t0 = Date.now();
-      out[c] = (o.imported ? runCaseImported(mod, meta, c, o.depth) : runCase(mod, meta, c, {})).replace(/^wasm \S+ /, '');
+      out[c] = (o.imported ? runCaseImported(mod, meta, c, o.depth, listPlaces) : runCase(mod, meta, c, {})).replace(/^wasm \S+ /, '');
       // control: CONF_PERTURB=wasm flips one bit of a result, to prove the driver reports a difference on this back end too
       if (process.env.CONF_PERTURB === 'wasm') out[c] = out[c].replace(/RESULT 0x([0-9a-f]+)/, (m0, h) => 'RESULT 0x' + (h.slice(0, -1) + ((parseInt(h.slice(-1), 16) ^ 1).toString(16))));
       if (Date.now() - t0 > o.timeout) break;

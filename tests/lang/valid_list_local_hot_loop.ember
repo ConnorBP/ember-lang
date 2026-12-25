@@ -1,0 +1,14 @@
+// expect: 100
+// flags: --mem-limit=4096
+// GA-LANG-14 phase 2: a local list used every tick keeps its memory: 200 rounds of fill-and-clear fit a 4 KiB quota,
+// because the list grows once and every later round reuses the block.
+fn tick(n: i64) -> i64 {
+    let xs: i64[..] = [];
+    for (let mut i: i64 = 0; i < n; i += 1) { push(xs, i); }
+    return len(xs);
+}
+fn main() -> i64 {
+    let mut last: i64 = 0;
+    for (let mut k: i64 = 0; k < 200; k += 1) { last = tick(100); }
+    return last;
+}

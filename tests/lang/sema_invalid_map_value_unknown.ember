@@ -1,0 +1,4 @@
+// expect-error-count: 1
+// expect-error: a map cannot hold Nope
+global m: map[u32]Nope;
+fn main() -> i64 { return 0; }

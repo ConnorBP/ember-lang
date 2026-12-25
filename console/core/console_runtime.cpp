@@ -9,6 +9,7 @@
 #include "console_internal.hpp"
 #include "console_jit.hpp"
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "console_wasm.hpp"
 #include "console_shader.hpp"
 #include "console_land.hpp"
@@ -21,6 +22,9 @@
 #include "codegen.hpp"
 #include "context.hpp"
 #include "globals.hpp"
+#include "list_store.hpp"
+#include "typed_containers.hpp"
+#include "store_context.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 #include "parser.hpp"
@@ -63,6 +67,10 @@ struct Module {
     GlobalsBlock gb;
     std::vector<uint8_t> gb_store;
     std::vector<uint8_t> initial_image;   // the store right after eval_global_initializers (for ec_reset)
+    // Growable lists `T[..]`: the memory of every list global, freed with the module. 16 MiB for all of them (the console's
+    // own limit, GA-LANG-14 4.9); null when the cart declares no list. Declared after gb_store so it goes first.
+    std::shared_ptr<StoreQuota> list_quota;
+    std::unique_ptr<ListStore> lists;
     StructLayoutTable layouts;
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
@@ -74,6 +82,7 @@ struct Module {
     std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
     int land_slot = -1;       // the generated driver of the @land function (console_land.hpp)
+    int far_slot = -1;        // the generated driver of the @far function
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
     ShaderSet shaders;          // the @shader functions, written as GLSL (empty for nearly every cart)
@@ -293,8 +302,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
     if (sprep.active) register_shader_natives(m->natives);
-    if (lprep.active) register_land_natives(m->natives);
+    if (lprep.active || lprep.far_active) register_land_natives(m->natives);
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
     // own: without this the native wins, and the cart either stops compiling or never has its function called.
     // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
@@ -330,6 +340,10 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     if (lprep.active) {
         const auto li = m->slots.find(kLandDriverName);
         if (li != m->slots.end()) m->land_slot = li->second;
+    }
+    if (lprep.far_active) {
+        const auto li = m->slots.find(kFarDriverName);
+        if (li != m->slots.end()) m->far_slot = li->second;
     }
     // Lifecycle annotations (2.13).
     struct Ann { const char* name; int* slot; };
@@ -397,6 +411,14 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         eval_global_initializers(m->prog, gic);
     }
     m->initial_image = m->gb_store;
+    {
+        auto places = list_places(m->prog, m->gb.offsets, m->layouts);
+        if (!places.empty()) {
+            m->list_quota = std::make_shared<StoreQuota>();
+            m->list_quota->set_mem_limit(uint64_t(16) << 20);   // the console: 16 MiB of list memory in all
+            m->lists = std::make_unique<ListStore>(m->gb_store.data(), m->gb_store.size(), std::move(places), m->list_quota);
+        }
+    }
 
     m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
@@ -642,6 +664,47 @@ MigrateStats migrate(const Module& old_m, Module& new_m, std::string& diag) {
         const auto ot_it = old_m.gb.types.find(key);
         const auto ns_it = new_m.gb.sizes.find(key);
         const auto os_it = old_m.gb.sizes.find(key);
+        // A growable list global of the same type keeps its elements: the new module takes over the old blocks (GA-LANG-14 4.8).
+        // A global struct that holds a list is not plain data, so it starts over like any other changed global.
+        // "The same type" is what it is for a plain global: the element (and a map's key) must have the same layout, not only the
+        // same name and size, or old bytes would be read as another type (a bounded list's length, an enum, a bool).
+        auto same_layout = [&](const Type* a, const Type* b) {
+            if (!a || !b || a->to_string() != b->to_string()) return false;
+            if (!plain_type(a, new_m.layouts, new_memo, 0) || !plain_type(b, old_m.layouts, old_memo, 0)) return false;
+            while (a->array_len > 0 && a->elem && b->array_len > 0 && b->elem) {
+                if (a->array_len != b->array_len) return false;
+                a = a->elem.get();
+                b = b->elem.get();
+            }
+            if (a->array_len != b->array_len || a->prim != b->prim || a->enum_name != b->enum_name || a->struct_name != b->struct_name)
+                return false;
+            return a->struct_name.empty() || plain_fingerprint(a->struct_name, new_m.layouts, new_memo) ==
+                                             plain_fingerprint(b->struct_name, old_m.layouts, old_memo);
+        };
+        auto part = [](const Type* t, const StructLayoutTable& L, const char* field) -> const Type* {   // the element or key type of a list or map
+            const auto st = L.find(t->struct_name);
+            if (st == L.end()) return nullptr;
+            const auto sf = st->second.fields.find("s");
+            if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return nullptr;
+            const auto core = L.find(sf->second.ty->elem->struct_name);
+            if (core == L.end()) return nullptr;
+            const auto f = core->second.fields.find(field);
+            if (f == core->second.fields.end() || !f->second.ty || !f->second.ty->elem) return nullptr;
+            return &*f->second.ty->elem;
+        };
+        auto same_list_type = [&](const Type* a, const Type* b) {
+            if (!same_layout(part(a, new_m.layouts, "v"), part(b, old_m.layouts, "v"))) return false;
+            const Type* ka = part(a, new_m.layouts, "k");
+            const Type* kb = part(b, old_m.layouts, "k");
+            return (!ka && !kb) || same_layout(ka, kb);
+        };
+        if (nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() && nt_it->second && ot_it->second &&
+            tc::is_growable(nt_it->second) && nt_it->second->to_string() == ot_it->second->to_string() &&
+            new_m.lists && old_m.lists && same_list_type(nt_it->second, ot_it->second) &&
+            new_m.lists->adopt(const_cast<ListStore&>(*old_m.lists), oo->second, no->second)) {
+            ++st.kept;
+            continue;
+        }
         bool ok = nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() &&
                   ns_it != new_m.gb.sizes.end() && os_it != old_m.gb.sizes.end();
         if (ok) {
@@ -707,6 +770,7 @@ struct Runtime {
     bool entry_failed = false;
 };
 Runtime g_rt;
+bool g_far_warned = false;   // the log has said that an @far call failed
 int64_t g_land_worst = 0;   // the most a land rule has cost since the cart started (so only a worse piece is named again)
 int current_depth_limit() { return g_rt.depth; }
 
@@ -869,6 +933,7 @@ int start_module(bool cold) {
     R.last_tick_units = 0;
     R.last_setup_units = 0;
     g_land_worst = 0;
+    g_far_warned = false;
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;
@@ -977,7 +1042,6 @@ int runtime_reset() {
 
 // ------------------------------------------------------------------ the land of an endless block world
 namespace {
-constexpr int64_t kLandTickBudget = 100000;     // units a tick for making pieces (5% of a tick; one piece is always made when one is missing)
 constexpr int64_t kLandPieceBudget = 3000000;   // one piece at most: a rule that needs more is stopped and the piece stays empty
 bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
     Module& m = *static_cast<Module*>(ctx);
@@ -1001,7 +1065,30 @@ bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
 void land_tick(Module& m) {
     if (!vox::state().endless) return;
     int made = 0;
-    vox::land_pump(kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
+    vox::land_step(vox::kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
+}
+
+// the far map (console_vox_far.hpp): one cell of the author's @far function; its answer is far(height, block)
+constexpr int64_t kFarCellBudget = 200000;   // one cell at most: a rule that needs more is stopped and the cell stays empty (the log says so once)
+bool far_rule(void* ctx, int64_t x, int64_t z, int64_t* units, int64_t* out) {
+    Module& m = *static_cast<Module*>(ctx);
+    const CallOutcome o = run_slot(m, m.far_slot, kFarCellBudget, "@far");
+    *units = o.used;
+    if (o.trapped) {
+        if (!g_far_warned) {
+            g_far_warned = true;
+            device_log_text("far: the rule failed for the block (" + std::to_string(x) + ", " + std::to_string(z) + ") after " + std::to_string(o.used) + " units, the cell stays empty: " + o.message);
+        }
+        return false;
+    }
+    *out = o.value;
+    return true;
+}
+void far_tick(Module& m) {
+    if (m.far_slot < 0 || !vox::state().endless) return;
+    vox::far_set_active(true);
+    const bool hurry = vox::far_ok_cells() < 24;   // the first rings: the horizon is wanted whole at once
+    vox::far_step(hurry ? vox::kFarTickBudget * 4 : vox::kFarTickBudget, &far_rule, &m);
 }
 }  // namespace
 
@@ -1025,6 +1112,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     device_music_tick();
     shade_compact();   // calls whose pixels no longer show are dropped
     land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
+    far_tick(*R.mod);    // the far map of an endless block world (the horizon)
     return 0;
 }
 

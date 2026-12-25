@@ -1,0 +1,4 @@
+// expect-error: the key of a map calls a function, and the map may move while it runs: compute it into a local first
+global m: map[u32]i64;
+fn k() -> u32 { return 1; }
+fn main() -> i64 { m[1] = 1; return m[k()]; }

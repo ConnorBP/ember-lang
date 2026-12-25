@@ -1,0 +1,6 @@
+// expect: 17
+// GA-LANG-14 phase 2: a global struct that holds a list and a map may have an initializer for its other fields; the list and the
+// map start empty (they cannot be written in a literal) and work as usual.
+struct H { id: i64; l: i64[..]; m: map[u8]u8; tail: i64; }
+global g: H = H { id: 3, tail: 9 };
+fn main() -> i64 { push(g.l, 4); g.m[1] = 2; return g.id + g.tail + g.l[0] + len(g.m); }

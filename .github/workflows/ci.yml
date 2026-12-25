@@ -752,7 +752,7 @@ jobs:
             ctest: "-R '^(math_semantics_matrix|ember_test_cli)$'"
           - group: rest
             shard: ""
-            ctest: "-E '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds|self_hosted_correctness|lang_suite|sema_fix|filter_lab_selftest|bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch|controls))$' -LE 'soak|backend_conf'"
+            ctest: "-E '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds|self_hosted_correctness|lang_suite|sema_fix|filter_lab_selftest|bench_ember_vs_as|bench_codegen_paths|in_context_threads|list_model(_fault_[0-9]+)?|filter_lab_(howl|cascade|prism|squelch|controls))$' -LE 'soak|backend_conf'"
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 600M
@@ -837,7 +837,7 @@ jobs:
         run: |
           cd build_linux_x64
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
-            -E '^(shader_core_vox|web_shader|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e)$'
+            -E '^(shader_core_vox|web_shader|web_shader_endless|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_messages_e2e)$'
 
   # ---- Every test is in some job ----
   # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and
@@ -915,7 +915,7 @@ jobs:
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
-    timeout-minutes: 45      # the tests need about 20; a slow package mirror alone has taken 15
+    timeout-minutes: 75      # the tests need about 35 with the web pages; a slow package mirror alone has taken 15
     steps:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
@@ -932,12 +932,12 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test pocket_overlap_test \
+            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test pocket_overlap_test pocket_message_test \
             blob_store_test cart_seed_test linux_save_format_test pocket_pad_test shader_core_test shader_core_vox_test shader_gl_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores|blob_store|cart_seed|linux_save_format|pocket_pad|pocket_pad_window|shader_core|shader_core_vox|console_run_sticks|console_cart_wasm_check)$' --output-on-failure
+          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores|blob_store|cart_seed|linux_save_format|pocket_pad|pocket_pad_window|shader_core|shader_core_vox|console_run_sticks|console_cart_wasm_check|pocket_message)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"
@@ -951,7 +951,7 @@ jobs:
           EMBER_REQUIRE_GL: "1"
         run: |
           cd build_linux_console
-          ctest -R '^web_shader$' --output-on-failure
+          ctest -R '^(web_shader|web_shader_endless)$' --output-on-failure
       - name: Run the real binary's display shaders (SDL offscreen + Mesa llvmpipe EGL device); a skip is a failure here
         env:
           EMBER_REQUIRE_GL: "1"
@@ -964,6 +964,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_shader_e2e$' --output-on-failure
+      - name: Run the program's own message screens through the real binary (stop screen, pause, lifecycle, quit signals; the GL cases must not skip)
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_messages_e2e$' --output-on-failure
       - name: Run the real binary with the tick overlapped with the GPU (the same state and window as without; a skip is a failure here)
         env:
           EMBER_REQUIRE_GL: "1"

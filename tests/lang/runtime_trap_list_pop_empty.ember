@@ -1,0 +1,4 @@
+// expect-trap: pop: the list 'xs' is empty
+// GA-LANG-14 phase 2: pop on an empty growable list traps with the list's name.
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); pop(xs); return pop(xs); }

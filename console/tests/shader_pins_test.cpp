@@ -44,12 +44,14 @@ void list_dir(const std::string& root, const std::string& rel, std::vector<std::
 int main(int argc, char** argv) {
   std::string repo = ".";
   bool update = false;
-  std::vector<std::string> probe;   // --file PATH: print what the writer made of one cart (size, cost, counted loops, pixel) and its messages; no pin check
+  std::vector<std::string> probe;
+  std::string out_dir;   // --file PATH: print what the writer made of one cart (size, cost, counted loops, pixel) and its messages; no pin check
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
     else if (a == "--update") update = true;
     else if (a == "--file" && i + 1 < argc) probe.push_back(argv[++i]);
+    else if (a == "--out" && i + 1 < argc) out_dir = argv[++i];   // write every generated text there, to see what changed
   }
   if (!probe.empty()) {
     ec_set_backend(std::getenv("PROBE_JIT") ? 1 : 0);
@@ -96,6 +98,12 @@ int main(int argc, char** argv) {
                     (unsigned long long)fnv64(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))));
       lines.push_back(line);
       ++shaders;
+      if (!out_dir.empty()) {
+        std::string n = f;
+        for (char& c : n) if (c == '/') c = '_';
+        std::ofstream o(out_dir + "/" + n + "." + std::to_string(k) + ".glsl", std::ios::binary);
+        o.write(ec_shader_glsl(k), ec_shader_glsl_len(k));
+      }
       if (ec_shader_info(k, 5) > max_size) { max_size = ec_shader_info(k, 5); max_name = f; }
       max_cost = std::max(max_cost, ec_shader_info(k, 4));
     }

@@ -1,0 +1,10 @@
+// expect: 55
+// GA-LANG-14 phase 2: a function that takes a list may call itself (the list is the caller's, not the function's own).
+global xs: i64[..];
+fn walk(l: i64[..], n: i64) { if (n > 0) { push(l, n); walk(l, n - 1); } }
+fn main() -> i64 {
+    walk(xs, 10);
+    let mut s: i64 = 0;
+    for (x in xs) { s += x; }
+    return s;
+}

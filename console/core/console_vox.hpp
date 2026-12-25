@@ -164,10 +164,26 @@ typedef bool (*LandRule)(void* ctx, int64_t x0, int64_t z0, int64_t* units);
 // any is missing). Returns the units spent; *made the pieces made. The caller's rule names a piece that costs over kLandSlow in the log.
 constexpr int64_t kLandSlow = 1000000;
 int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made);
+int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made);
+constexpr int64_t kLandTickBudget = 150000;   // units a tick for making pieces: about 1 ms on the handheld (a sprint of 0.7 blocks a tick needs 0.7 pieces a tick at about 147,000 units for the example); one stage always runs when a piece is missing
+int64_t land_step_worst_ns_take();   // the longest land_step call since the last call of this, in ns
+bool land_busy();   // land_step is in the middle of a piece   // the same in stages (see console_vox_window.cpp): what the tick runs
+// Where the time of making pieces goes (nanoseconds, summed since prof_reset; the worst piece's too): 0 the land rule, 1 the stored changes and the heights, 2 light, 3 evictions,
+// 4 pieces made, 5 the worst piece in all (rule + heights + light)
+struct Prof { int64_t ns[4] = {0, 0, 0, 0}, pieces = 0, worst_piece_ns = 0, worst_ns[3] = {0, 0, 0}, evict_worst = 0, evicted = 0, rule_units = 0, spent = 0, ev_visits = 0, add_visits = 0; double est[4] = {0, 0, 0, 0}; };
+const Prof& prof();
+struct LightSeeds;
+LightSeeds* light_piece_seeds(int slot);
+void light_piece_drop(LightSeeds* sd);
+bool light_piece_remove_run(LightSeeds* sd, bool first, int64_t visits, int64_t* used);   // the removal of a leaving piece's light, in slices
+bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used);   // console_vox_light.cpp: a piece's light, `visits` cells at most a call; true when whole
+extern int64_t g_light_prof_ns[8];   // light_piece_add: 0 resetting the columns, 1 the sky's seeds, 2 the sky's spread, 3 the lamps' seeds and borders, 4 the lamps' spread, 5 cells visited
+void prof_reset();
 bool land_active(int64_t* x0, int64_t* z0);   // a land rule is running: the piece it makes
 int64_t land_strays();                        // cells the last rule tried to write outside its piece (they are dropped)
 // How many blocks round the camera are complete: every piece within it is in the window (and lit). 0 when the piece of the eye is missing.
 int64_t ready_radius(int64_t* units);
+int64_t ready_radius_at(int64_t cam_x, int64_t cam_z, uint32_t gen);   // as ready_radius for an eye at (cam_x, cam_z) in 1/256 block; gen > 0: a piece changed after stamp gen is not ready (a GPU copy made then does not hold it)
 int64_t pick_face();                              // the face of the last vox_pick, numbered as in the bounded world's pick (0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z)
 // For the tests and the graphics side: the pieces in the window now, which piece is in a slot, and the slots changed since a stamp.
 int win_pieces();

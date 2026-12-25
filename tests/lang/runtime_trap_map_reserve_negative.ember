@@ -1,0 +1,4 @@
+// expect-trap: reserve: 'm' cannot hold -1 elements
+// GA-LANG-14 phase 3: reserve with a negative count traps.
+global m: map[u32]i64;
+fn main() -> i64 { reserve(m, -1); return 0; }

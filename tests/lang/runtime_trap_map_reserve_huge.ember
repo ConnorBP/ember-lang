@@ -1,0 +1,4 @@
+// expect-trap: the map 'm' cannot hold 400000000 entries
+// GA-LANG-14 phase 3: a map holds at most 2^28 entries.
+global m: map[u32]i64;
+fn main() -> i64 { reserve(m, 400000000); return 0; }

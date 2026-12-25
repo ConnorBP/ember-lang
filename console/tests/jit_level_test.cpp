@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < n; ++i) {
         const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
         if (load_cart(i) != 0) {
-            std::fprintf(stderr, "note: %s did not load (%s), skipped\n", name.c_str(), std::string(ec_diag_ptr(), size_t(ec_diag_len())).c_str());
+            check(false, name + " does not load: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));   // a bundled game must load; a record without it would hide that
             continue;
         }
         ++loaded;
@@ -220,7 +220,8 @@ int main(int argc, char** argv) {
             std::printf("note: %d carts (per emitter) changed and %d have no record since the golden file was written: record again with --update\n", changed, unrecorded);
         check(verified >= 30, "level 0 was compared with the record for at least 30 cart and emitter pairs (" + std::to_string(verified) + ")");
     }
-    if (update) {
+    if (update && loaded != n) std::printf("jit_level_test: %d of %d carts do not load: the record is not written\n", n - loaded, n);
+    else if (update) {
         std::ofstream o(golden_path, std::ios::trunc);
         o << recorded;
         std::printf("jit_level_test: wrote %s\n", golden_path.c_str());
