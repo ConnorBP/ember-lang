@@ -289,12 +289,12 @@ await closeTab(t);
   const T1 = await startPage({ beforeLoad: NO_LOCKS, label: 'control: tab 1 without locks' });
   const T2 = await startPage({ beforeLoad: NO_LOCKS, label: 'control: tab 2 without locks' });
   await build(T2);
-  await sleep(300);
-  const keep = await build(T1);   // tab 1 stores its build, then tab 2 stores a region without it
-  await closeTab(T1);
+  await waitTicking(T2, 'EP.App.M._ec_reg_saved() === 0', 15000);   // tab 2 stores its first build (number c + 1)
+  const keep = await build(T1);
+  await closeTab(T1);                                                  // tab 1 stores its build (number c + 1 as well: it knew the same records)
   await sleep(500);
   await build(T2);
-  await closeTab(T2);
+  await closeTab(T2);                                                  // tab 2 stores again (number c + 2, the newest): a region without tab 1's build
   const T3 = await startPage({ label: 'after the control' });
   control((await sum(T3)) !== keep, 'without the lock two tabs overwrite each other (tab 1\'s stored build is gone after tab 2 leaves)');
   await closeTab(T3);
