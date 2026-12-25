@@ -3762,3 +3762,31 @@ Open (also in TODO.md): LAGOON in Calm mode; the processor's picture timed on th
 ### Update 2026-12-25 (later): the moat is shallow
 
 The coordinator's rule, "a picture must tell the truth about the rules": the first moat stood up to the rim, so a player would ask whether they drown. It is now one tile deep (screen y 128 to the floor at 136): Romi wades, Romi's feet and shins are behind the surface line (a second shader, the veil, reads the picture with `pget` and hands it back a little bent and darker; a line of foam crosses everything), the thorns and the star stand in the water as visible as before, rings show at each step and at a landing (a few pixels, from the state the game already has, no new global), and the wall above stays dry with a tide line high on it (y 116) for the moat that was once full. No change to how Romi moves; the dash and the wings read fine over the veil, so the fallback (a dry pit with a stream) was not needed. The Castle's bundle bound is 366,000 bytes. origin/master was merged (Cairnlight's view distance, the scoreboards); the guide's budget is 400 KB, as the region-files branch asks. Handheld: with Romi wading the display holds 60 or 61 a second, ticks 0.63 ms, drawing 6.7 ms (max 13.7). Not measured: this version in Calm mode on the handheld.
+
+## Loading at level 2 no slower than level 0 (2026-12-25, branch `feat/jit-load-time`)
+
+**Where the time was.** Measured on the ANS13 with `EMBER_LOAD_TIMING=1` (new: one `LOADTIME` line per load on stderr, per phase `ms/calls`; off by default, one cached flag when off; `src/load_timing.hpp`). The guess in the plan was only half right. The emitter's own tables were the cost, at every level: every `unordered_map` keyed by a VReg (`vregs`, the homes, `uses_`, the counters of `plan_frame` and `plan_temp_regs`) and the per-block maps of `regs`/`consts` (a new map for each block). Level 2 added about 220 ms on Cairnlight over level 0: counts +47, `plan_temp_regs` +163, finish +12, mapping +25, and took 46 ms off the body (less code).
+
+**What was done** (code that comes out is byte for byte the same: digests of all 27 carts at levels 0, 1 and 2, arm64 and x64, equal to before; level 0 equals `jit_level0_golden.txt`):
+- `VTab` in `src/thin_emit_arm64.cpp`: a table keyed by VReg that is a pooled array (one per thread and table, emptied by a stamp, no allocation per function) and falls back to a hash table for numbers far out, so hostile IR costs what it did. Test `emit_arm64_test` 40c6 (far-apart numbers give the same code).
+- One `analyze()` walk gives the reads, definitions and frame names that `plan_temp_regs`, `use_count` and `direct` used to count by their own walks; `plan_frame` keeps lists in arrays instead of a map of vectors.
+- Console load (all levels): the emitter no longer gets a copy of every function's IR (it only reads it); the RSS failsafe (a read of /proc) runs once per megabyte of code mapped, not once per function; the shader prepass tests node types by type, not by `dynamic_cast` chains.
+
+**Numbers, handheld, medians of 4 runs, old and new binary alternating in one bench** (sum of the load phases in ms; whole process in ms):
+
+| Game | load L0 old | L2 old | L0 new | L2 new | process L0 old / L2 old / L0 new / L2 new |
+|---|---|---|---|---|---|
+| Cairnlight | 4363 | 4586 | 3303 | 3113 | 8138 (cold file) / 6515 / 5252 / 4994 |
+| Romi's Castle | 2571 | 2682 | 1961 | 1950 | 4296 / 4384 / 3650 / 3648 |
+| Steamworks | 2350 | 2473 | 2299 | 2180 | 4077 / 4224 / 3977 / 3870 |
+| Homefire | 1906 | 2021 | 1697 | 1704 | 3620 / 3738 / 3317 / 3442 |
+| ember_pong | 575 | 607 | 542 | 534 | 2203 / 2226 / 2169 / 2145 |
+| last_ember | 519 | 533 | 465 | 481 | 2152 / 2164 / 2098 / 2102 |
+
+Emitting plus mapping alone (ms, L0 old / L2 old / L0 new / L2 new): Cairnlight 684 / 895 / 400 / 391, Castle 441 / 554 / 249 / 243, Steamworks 442 / 564 / 272 / 254, Homefire 462 / 571 / 257 / 261. The whole-process time is noisy by about 100 ms (Homefire's 125 ms between L0 and L2 in one bench was 0 to 50 in three single runs; the load phases and `ec_load` itself are equal). The old first run of Cairnlight is a cold file.
+
+**What else costs at every level** (Cairnlight, ms, handheld): shader prepass `shader_prepare` 1,230 (walks the whole program about ten times through `std::function`; only carts with `@shader`; Castle 780, Steamworks 100), `sema` 1,040, lowering 950, lexing 74, parsing 98, `verify` 43, one `mmap` + `mprotect` per function 25. Not done: batching all functions of a cart into one executable mapping (touches `JitModule` ownership), a cheaper `shader_prepare` (fewer passes, no `std::function`), lowering and sema (no profile yet). Whole process minus load is 1.9 s on Cairnlight (display and shader set-up); not looked at.
+
+**Constants filter for call arguments** (open point of round two): counted, not built. Constants the planner turns down because a call argument reads them: Cairnlight 109 of 8,640, Ridge Run 20 of 3,335, Homefire 13 of 6,112, Steamworks 0. No game could show a gain.
+
+**Level 2 as the default** (plan 4.3): point 5 (loading not slower) is met on the handheld for the six games measured, in every one the load phases at level 2 are at or below level 0. Point 1: 27 carts MATCH the interpreter, 300 ticks, under QEMU at levels 0 and 2 (not 1,800 ticks, not on a Mac or the handheld). Point 2: `emit_arm64_test` under QEMU and the host ctest pass; the language suite under QEMU was not run. Points 3 (hostile games: the old directed sets were not run again; 40c6 is new), 4 (night of random programs) and 6 (a week of play) are open.

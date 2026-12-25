@@ -1072,3 +1072,11 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
 - [ ] LAGOON in Calm mode draws 56 pictures a second there (60 without Calm).
 - [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
+
+## Loading at level 2 (2026-12-25, branch `feat/jit-load-time`, details in `docs/ROADMAP.md`, "Loading at level 2 no slower than level 0")
+- [x] Loading at level 2 no slower than level 0 on the handheld (six games, medians of 4): the emitter's VReg tables are pooled arrays, one analysis walk, no IR copy per function, the RSS check once per megabyte of code. Code that comes out unchanged (digests of all carts at levels 0, 1, 2, both emitters).
+- [x] `EMBER_LOAD_TIMING=1` prints the phases of a load (`LOADTIME` lines).
+- [x] Constants filter for call arguments: counted (109 of 8,640 constants in Cairnlight, 0 to 20 elsewhere), no gain to be had, not built.
+- [ ] Loading at every level: `shader_prepare` 1.2 s in Cairnlight (about ten whole-program walks through `std::function`), `sema` 1.0 s, lowering 0.95 s, one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at.
+- [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is now met.
+- [ ] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed; the web build is not changed in behaviour).
