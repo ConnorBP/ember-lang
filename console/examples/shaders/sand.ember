@@ -1,0 +1,65 @@
+// Falling sand. One grid a shader fills: 0 air, 1 sand, 2 rock. Every cell looks at its neighbours in the grid as it was before this fill and decides
+// what it becomes: sand falls straight down, else slides down to one side (the side changes with the cell and the tick, so two grains never want the same place).
+// ARROWS move the nozzle, A pours sand, B builds rock. (Until you press a button the nozzle sweeps and pours by itself.)
+global cx: i64 = 80;
+global cy: i64 = 16;
+global pour: i64 = 0;
+global build: i64 = 0;
+global played: i64 = 0;
+
+fn at(x: i64, y: i64) -> i64 {
+    if (x < 0 || x >= 160 || y >= 144) { return 2; }
+    if (y < 0) { return 0; }
+    return sand[x, y];
+}
+fn rock(x: i64, y: i64) -> bool {                           // two ramps to start with
+    let a: i64 = y - 60 - (x - 20) / 3;
+    let b: i64 = y - 100 + (x - 90) / 3;
+    return (a >= 0 && a < 3 && x >= 20 && x < 80) || (b >= 0 && b < 3 && x >= 90 && x < 150);
+}
+fn way(x: i64, y: i64) -> i64 { return ((x + y + frame()) & 1) == 1 ? 0 - 1 : 1; }    // the side a grain at x, y slides to this tick
+
+@grid(160, 144) @shader
+fn sand(x: i64, y: i64) -> i64 {
+    let here: i64 = rock(x, y) ? 2 : at(x, y);
+    let d: i64 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+    if (here == 2) { return 2; }
+    if (build != 0 && d < 12) { return 2; }
+    if (here == 1) {                                       // a grain stays unless it can fall or slide
+        let e: i64 = way(x, y);
+        if (at(x, y + 1) == 0) { return 0; }
+        if (at(x + e, y + 1) == 0 && at(x + e, y) != 1) { return 0; }
+        return 1;
+    }
+    if (pour != 0 && d < 6 && hash(x, y, frame()) % 3 == 0) { return 1; }
+    if (at(x, y - 1) == 1) { return 1; }                   // one falls in from above
+    if (at(x - 1, y - 1) == 1 && at(x - 1, y) != 0 && way(x - 1, y - 1) == 1) { return 1; }            // or slides in from a corner above: that grain rests on
+    if (at(x + 1, y - 1) == 1 && at(x + 1, y) != 0 && way(x + 1, y - 1) == 0 - 1) { return 1; }       // something, and this is the side it slides to
+    return 0;
+}
+
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64;
+    let py: i64 = y as i64;
+    let c: i64 = sand[px, py];
+    if (c == 2) { return lit(1 + (hash(px / 3, py / 3) % 2), 70); }
+    if (c == 1) { return lit(3 + hash(px, py) % 3, 80 + hash(px, py, 5) % 20); }
+    return lit(0, 20 + py / 8);
+}
+
+@on_tick
+fn tick() {
+    if (frame() < 2) { palette("0b1226 555b6b 7a8194 e0b45e c99a48 f0d08a ffffff 000000 000000 000000 000000 000000 000000 000000 000000 ffffff"); }
+    if (btn(0)) { cx = max(cx - 2, 3); }
+    if (btn(1)) { cx = min(cx + 2, 156); }
+    if (btn(2)) { cy = max(cy - 2, 3); }
+    if (btn(3)) { cy = min(cy + 2, 140); }
+    if (btn(0) || btn(1) || btn(2) || btn(3) || btn(4) || btn(5)) { played = 1; }
+    pour = btn(4) ? 1 : 0;
+    build = btn(5) ? 1 : 0;
+    if (played == 0) { cx = 50 + (frame() * 2) % 70; cy = 16; pour = 1; }                          // until you press something, the nozzle sweeps by itself
+    fill(sand);
+    shade(view);
+    color(6); circb(cx, cy, 4);
+}

@@ -117,6 +117,21 @@ const Bad kBad[] = {
      "fn s(x: f32, y: f32) -> i64 { return a(1); }\n"
      "@on_tick fn tick() { shade(s); }\n",
      1, "`a` ends up calling itself (`a`, `b`, `a`), which a graphics chip cannot do"},
+    {"@grid without @shader",
+     "@grid(8, 8)\n"
+     "fn k(x: i64, y: i64) -> i64 { return 1; }\n"
+     "@shader fn s(x: f32, y: f32) -> i64 { return 1; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "`@grid(w, h)` goes with `@shader` on a function that fills a grid"},
+    {"a float index of a grid read names the grid read",
+     "@grid(8, 8) @shader fn k(x: i64, y: i64) -> i64 { return 1; }\n"
+     "@shader fn s(x: f32, y: f32) -> i64 { return k[x, 2]; }\n"
+     "@on_tick fn tick() { fill(k); shade(s); }\n",
+     2, "the first index of a grid read `name[x, y]`: expected i64, got f32"},
+    {"a float argument of before names before",
+     "@shader fn s(x: f32, y: f32) -> i64 { return before(x, 2); }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     1, "arg 1 of 'before': expected i64, got f32"},
     {"writing to a grid names the author's line",
      "@grid(8, 8) global m: u8[64];\n"
      "@shader\n"
@@ -350,6 +365,9 @@ int main(int argc, char** argv) {
     ok(rc < 0, std::string(b.name) + ": the cart is refused");
     ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")");
   }
+
+  ok(load("const W: i64 = 160;\n@grid(W, 72) @shader\nfn k(x: i64, y: i64) -> i64 { return 1; }\n@on_tick fn tick() { fill(k); }\n") < 0 && diag().find("an annotation takes the numbers or words themselves") != std::string::npos,
+     "a constant as the grid's side is refused in plain words (" + diag().substr(0, 160) + ")");
 
   // ---- a stranger's cart with one huge expression is refused at once (the shader pass was quadratic: 8,000 terms took 11 s) ----
   {
@@ -908,14 +926,14 @@ int main(int argc, char** argv) {
     ok(!warn_of(base + "@on_tick fn tick() { cls(0); shade(glow); }\n"), "lingering glow control: with a cls there is no warning");
   }
 
-  // ---- a pixel that stops on the processor says why (J6): an index outside an array is the cart's line, not a lack of a graphics chip ----
+  // ---- a pixel that stops on the processor says why: a division by zero is the cart's line (an index outside an array no longer stops it, J6), not a lack of a graphics chip ----
   {
     const std::string src =
         "global cells: u8[16];\n"
         "@shader\n"
         "fn s(x: f32, y: f32) -> i64 {\n"
         "    let i: i64 = x as i64;\n"
-        "    return cells[i] as i64 + 1;\n"
+        "    return cells[0] as i64 + 100 / (i - 16);\n"
         "}\n"
         "@on_tick fn tick() { shade(s); }\n";
     char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
@@ -940,7 +958,7 @@ int main(int argc, char** argv) {
       close(fd);
       unlink(tmpl);
     }
-    ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("index out of range") != std::string::npos,
+    ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("division by zero") != std::string::npos,
        "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
     size_t lines = 0;
     for (size_t at = said.find("stopped on the CPU"); at != std::string::npos; at = said.find("stopped on the CPU", at + 1)) ++lines;
@@ -1067,6 +1085,256 @@ int main(int argc, char** argv) {
       ok(glsl.find("0.25") != std::string::npos && glsl.find("1.5") != std::string::npos, "comma locale: the GLSL's numbers have a point");
       ok(glsl.find("0,25") == std::string::npos && glsl.find("1,5") == std::string::npos, "comma locale: no number with a comma in the GLSL");
     }
+  }
+
+  {   // J7 (plan 10.13): a NaN cast to a whole number is the lowest whole number on the processor as on the chips measured (Mesa, the handheld's Mali)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/nan_cast.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "nan_cast: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    ok(fb[20 * 160] == 5 && fb[70 * 160] == 7 && fb[120 * 160] == 5, "nan_cast: NaN and -inf are below 0 (colour 5), +inf above (colour 7): got " + std::to_string(fb[20 * 160]) + ", " + std::to_string(fb[70 * 160]) + ", " + std::to_string(fb[120 * 160]));
+  }
+
+  {   // J6 (plan 10.13): a plain array read outside the array is 0 on the processor too (it used to stop the pixel)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/array_far.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "array_far: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    // pixel (0, 0): i = -8, cells[-8] = 0, cells[0] = 1, cells[-1] = 0: colour 1 + 1 % 7 = 2; pixel (40, 0): i = 2 -> cells[2] = 3, cells[0] = 1, cells[-41] = 0: 1 + 4 = 5
+    ok(fb[0] == 2, "array_far: pixel 0,0 reads 0 outside the array (colour " + std::to_string(fb[0]) + ", wanted 2)");
+    ok(fb[40] == 5, "array_far: pixel 40,0 reads inside the array (colour " + std::to_string(fb[40]) + ", wanted 5)");
+    ok(!diag().empty() ? diag().find("stopped") == std::string::npos : true, "array_far: no pixel stopped");
+  }
+
+  {   // the pond example: after one drop and no rain, still water comes back to exactly flat (whole-number rounding must not leave stains)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/examples/shaders/pond.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    const std::string rain = "frame() % 120 == 2";
+    const size_t at = src.find(rain);
+    ok(at != std::string::npos, "pond: the rain line is where the test expects it");
+    if (at != std::string::npos) src.replace(at, rain.size(), "frame() == 2");
+    ok(load(src, 0) >= 0, "pond: loads (" + diag().substr(0, 160) + ")");   // (the JIT where there is one: 1,200 ticks of two 160 x 144 grids take minutes on the interpreter)
+    ec_shade_host(0);
+    int64_t peak = 0, last_nonzero = -1;
+    for (int t = 0; t < 1200; ++t) {
+      ec_tick(0);
+      int64_t m = 0, mh = 0;
+      for (int k = 0; k < 2; ++k) {
+        const uint32_t* c = ec_shade_grid_cells(k);
+        const int n = ec_shade_grid_info(k, 0) * ec_shade_grid_info(k, 1);
+        for (int i = 0; i < n; ++i) m = std::max<int64_t>(m, std::llabs(int64_t(int32_t(c[i]))));
+        if (k == 1) mh = m;
+      }
+      peak = std::max(peak, mh);
+      if (m != 0) last_nonzero = t;
+    }
+    ok(peak > 5000, "pond: the drop makes a wave (peak height " + std::to_string(peak) + ")");
+    ok(last_nonzero >= 0 && last_nonzero < 1100, "pond: after one drop every cell of both grids is exactly 0 again within 1100 ticks (last tick with a nonzero cell: " + std::to_string(last_nonzero) + ")");
+  }
+
+  {   // grids a shader fills (plan 10.12): the processor's copy against a model written here, cell by cell
+    std::string src;
+    {
+      FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/grid_water.ember").c_str(), "rb");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    }
+    const int grc = load(src); ok(grc >= 0, "grids: the water cart loads (" + std::to_string(grc) + " " + diag().substr(0, 300) + ")");
+    ok(ec_shade_grid_count() == 2, "grids: two grids");
+    ec_shade_host(0);
+    constexpr int W = 40, H = 36;
+    std::vector<int32_t> hh(W * H, 0), sp(W * H, 0);
+    auto at = [&](const std::vector<int32_t>& v, int x, int y) -> int64_t { return (x < 0 || y < 0 || x >= W || y >= H) ? 0 : v[size_t(y) * W + x]; };
+    bool same = true;
+    int first = -1;
+    for (int t = 0; t < 130; ++t) {
+      ec_tick(0);
+      const int fr = t + 1;   // frame() counts from 1 in the first tick
+      const int64_t dx = 6 + (fr / 40 * 7) % 28, dy = 5 + (fr / 40 * 11) % 26;
+      const bool drop = fr % 40 == 0;
+      std::vector<int32_t> ns(W * H), nh(W * H);
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+          const int64_t h = at(hh, x, y), near = at(hh, x - 1, y) + at(hh, x + 1, y) + at(hh, x, y - 1) + at(hh, x, y + 1);
+          ns[size_t(y) * W + x] = int32_t((at(sp, x, y) + (near - 4 * h) / 8) * 31 / 32);
+        }
+      sp = ns;
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+          const int64_t bump = (drop && (x - dx) * (x - dx) + (y - dy) * (y - dy) < 5) ? 1200 : 0;
+          nh[size_t(y) * W + x] = int32_t(at(hh, x, y) + at(sp, x, y) + bump);
+        }
+      hh = nh;
+      const uint32_t* gs = ec_shade_grid_cells(0);
+      const uint32_t* gh = ec_shade_grid_cells(1);
+      for (int i = 0; i < W * H && same; ++i)
+        if (int32_t(gs[i]) != sp[size_t(i)] || int32_t(gh[i]) != hh[size_t(i)]) {
+          same = false; first = t;
+          std::printf("grid cell %d,%d tick %d: chip-side speed %d height %d, model speed %d height %d\n", i % W, i / W, t, int(int32_t(gs[i])), int(int32_t(gh[i])), int(sp[size_t(i)]), int(hh[size_t(i)]));
+        }
+    }
+    ok(same, "grids: the processor's cells equal the model's for 130 ticks (first different tick " + std::to_string(first) + ")");
+    int64_t energy = 0;
+    for (int i = 0; i < W * H; ++i) energy += std::abs(hh[size_t(i)]);
+    ok(energy > 1000, "grids: there is water moving (" + std::to_string(energy) + ")");
+  }
+
+  {   // hostile carts for grids (plan 10.12): the limits are stated and tested
+    const auto gt0 = std::chrono::steady_clock::now();
+    auto fails = [&](const std::string& body, const char* why, const char* word) {
+      const int rc = load(body);
+      ok(rc < 0 && diag().find(word) != std::string::npos, std::string("grids hostile: ") + why + " is refused (" + diag().substr(0, 140) + ")");
+    };
+    const std::string tick_fill = "@on_tick fn tick() { fill(g); shade(v); }\n@shader fn v(x: f32, y: f32) -> i64 { return g[x as i64, y as i64] & 15; }\n";
+    fails("@grid(1025, 4) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill, "a side of 1,025", "from 1 to 1024");
+    fails("@grid(0, 4) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill, "a side of 0", "from 1 to 1024");
+    fails("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@grid(8, 8) @shader fn h(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill,
+          "more than 4 MB of grids", "4 MB");
+    {
+      std::string five;
+      for (int i = 0; i < 5; ++i) five += "@grid(8, 8) @shader fn g" + std::to_string(i) + "(x: i64, y: i64) -> i64 { return x; }\n";
+      fails(five + "@on_tick fn tick() { fill(g0); }\n", "five grids", "4 grids");
+    }
+    fails("@grid(8, 8) @shader fn g(x: f32, y: f32) -> i64 { return 1; }\n" + tick_fill, "a grid shader with float arguments", "takes the cell");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return before(x, y); }\n" + tick_fill, "a grid shader that reads the picture before", "works on cells");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return pget(x, y); }\n" + tick_fill, "a grid shader that reads the picture", "works on cells");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { fill(g); return 1; }\n" + tick_fill, "a shader that fills", "cannot fill");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { shade(g); }\n", "shade of a grid's shader", "does not draw");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(v); shade(v); }\n", "fill of a picture shader", "takes the name of a grid");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { let a: i64 = g[1, 2]; fill(g); shade(v); }\n",
+          "the game reading a grid", "only a shader can read a grid");
+    // far reads, negative and huge: 0, no memory touched
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x - 1, y] + g[1000000000, 5] + g[0 - 5, 0 - 1000000000] + 1 + g[x, y]; }\n"
+            "@shader fn v(x: f32, y: f32) -> i64 { return g[2000000000, 3] + g[0 - 7, 3] + 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: far reads load (" + diag().substr(0, 140) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    ec_tick(0);
+    {
+      const uint32_t* c = ec_shade_grid_cells(0);
+      ok(c != nullptr && int32_t(c[0]) == 2 && int32_t(c[9]) == 3, "grids hostile: reads outside the grid are 0 (cells " + std::to_string(c ? int32_t(c[0]) : -1) + ", " + std::to_string(c ? int32_t(c[9]) : -1) + ")");
+    }
+    // twenty fills in one tick: the picture holds 8, the rest do nothing, and the time stays small
+    {
+      std::string many = "@grid(32, 32) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return g[1, 1] & 15; }\n@on_tick fn tick() {\n";
+      for (int i = 0; i < 20; ++i) many += "  fill(g);\n";
+      many += "  shade(v);\n}\n";
+      ok(load(many) >= 0, "grids hostile: twenty fills load");
+      ec_shade_host(0);
+      ec_tick(0);
+      ec_tick(0);
+      ok(ec_shade_fill_count() == 0 && int32_t(ec_shade_grid_cells(0)[0]) == 16, "grids hostile: of twenty fills a tick 8 count (cell after two ticks " + std::to_string(int32_t(ec_shade_grid_cells(0)[0])) + ")");
+    }
+    // a heavy shader over the biggest grid: on the chip it would take far longer than a picture may, so the fill is left out; the processor's version is bounded by its unit budget
+    {
+      ok(load("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> f32 { let mut a: f32 = 0.0; for (let mut i: i64 = 0; i < 150; i += 1) { a += sin(a + 1.0 + (x as f32)); } return a; }\n"
+              "@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: the heaviest grid loads (" + diag().substr(0, 140) + ")");
+      ec_shade_host(1);
+      ec_tick(0);
+      ok(ec_shade_fill_count() == 0, "grids hostile: a fill that may take far longer than a picture is left out (fills kept " + std::to_string(ec_shade_fill_count()) + ")");
+      ec_shade_host(0);
+    }
+    // a big grid on the processor: bounded in time, whatever the shader does
+    {
+      ok(load("@grid(512, 512) @shader fn g(x: i64, y: i64) -> i64 { return x + y + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: a big grid loads");
+      ec_shade_host(0);
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 1; ++t) ec_tick(0);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ok(ms < 60000, "grids hostile: a tick over a grid of 262,144 cells ends in time (" + std::to_string(int(ms)) + " ms)");
+    }
+    // the processor's fills have a working limit: eight fills of a cheap function over the biggest grid (8.4 million cells a tick) charge a fixed amount a cell against the
+    // picture's budget, so the "too heavy" latch fires in the first tick and the later ticks do no fills (without the charge every tick took about 2 seconds for ever)
+    {
+      ok(load("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> i64 { return x + y; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n"
+              "@on_tick fn tick() { fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); shade(v); }\n") >= 0, "grids hostile: eight fills of the biggest grid load");
+      ec_shade_host(0);
+      ec_tick(0);
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 4; ++t) ec_tick(0);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ok(ms < 1500, "grids hostile: after the first tick the fills of eight big grids are given up, four more ticks take " + std::to_string(int(ms)) + " ms (limit 1500)");
+    }
+    // the charge leaves the real carts far below the limit: a 160 x 144 grid filled eight times a tick, every tick, for 120 ticks never gives up
+    {
+      ok(load("@grid(160, 144) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n"
+              "@on_tick fn tick() { fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); shade(v); }\n") >= 0, "grids hostile: eight fills of a 160 x 144 grid load");
+      ec_shade_host(0);
+      for (int t = 0; t < 120; ++t) ec_tick(0);
+      ok(int32_t(ec_shade_grid_cells(0)[7]) == 960, "grids hostile: eight fills of a 160 x 144 grid a tick for 120 ticks all count (cell " + std::to_string(int32_t(ec_shade_grid_cells(0)[7])) + ")");
+    }
+    // a whole number that is -1 and one past 32 bits: the same cells on both sides (the chip's own cells are compared in shader_gl_test with grid_neg.ember)
+    {
+      ok(load("global big: i64 = 5000000000;\n@grid(4, 1) @shader fn g(x: i64, y: i64) -> i64 { return (x == 0) ? 0 - 1 : ((x == 1) ? big : ((x == 2) ? 0 - big : 0 - 3)); }\n"
+              "@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids: negative cells and a global past 32 bits load");
+      ec_shade_host(0);
+      ec_tick(0);
+      const uint32_t* c = ec_shade_grid_cells(0);
+      ok(int32_t(c[0]) == -1 && int32_t(c[1]) == 2147483647 && int32_t(c[2]) == -2147483647 && int32_t(c[3]) == -3,
+         "grids: cells -1, a global past 32 bits (nearest whole number, as the chip's uniform), its negative (the cut value negated), -3 (" + std::to_string(int32_t(c[0])) + " " + std::to_string(int32_t(c[1])) + " " +
+             std::to_string(int32_t(c[2])) + " " + std::to_string(int32_t(c[3])) + ")");
+    }
+    // a load drops every grid: the next cart starts from zero
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 7 + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: a small grid loads");
+    ec_shade_host(0);
+    ec_tick(0);
+    ok(int32_t(ec_shade_grid_cells(0)[5]) == 7, "grids hostile: first tick, cell 7");
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: the next cart loads");
+    ec_shade_host(0);
+    ec_tick(0);
+    ok(int32_t(ec_shade_grid_cells(0)[5]) == 0, "grids hostile: a cart does not see the grid of the cart before");
+    // two `@grid` lines on one shader would make a grid that nothing fills (and a chip cannot make a grid of no cells): refused, with the name
+    fails("@grid(4, 4) @grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill, "two @grid lines on one shader", "two `@grid` lines");
+    // a negative number is a cell like any other (only a picture shader leaves a pixel with it)
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { if (x == 3) { return -1; } return 2; }\n" + tick_fill) >= 0, "grids: a grid's shader may return a negative number (" + diag().substr(0, 140) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    ok(int32_t(ec_shade_grid_cells(0)[3]) == -1 && int32_t(ec_shade_grid_cells(0)[4]) == 2, "grids: the negative number is the cell's value");
+    // A host that hands the picture to the core for a while and takes it back with no tick in between (the pause screen of the handheld's program does that)
+    // keeps what its chip holds: the grids and the picture before are forgotten only when a tick ends on the other side.
+    {
+      ec_shade_host(1);
+      ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 7 + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return (g[1, 1] + before(x as i64, y as i64)) & 15; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids: the pause cart loads");
+      ec_tick(0);
+      ec_shade_fills_done();   // (the chip drew the fill)
+      ec_tick(0);
+      ec_shade_fills_done();
+      const int e0 = ec_shade_epoch();
+      ok(ec_shade_has_last() == 1, "grids: two ticks ran on the chip's side");
+      ec_shade_host(0);        // the pause screen opens ...
+      ec_shade_host(1);        // ... and closes: no tick ran in between
+      ok(ec_shade_epoch() == e0 && ec_shade_has_last() == 1, "grids: a pause (the host flag off and on again with no tick between) forgets nothing (epoch " + std::to_string(e0) + " -> " + std::to_string(ec_shade_epoch()) + ")");
+      ec_tick(0);
+      ok(ec_shade_epoch() == e0 && ec_shade_fill_count() == 1, "grids: the tick after the pause goes on with the chip's grids");
+      ec_shade_fills_done();
+      ec_shade_host(0);        // the chip is gone for good: the next tick runs on the processor
+      ok(ec_shade_epoch() == e0, "grids: nothing is forgotten before a tick runs on the other side");
+      ec_tick(0);
+      ok(ec_shade_epoch() != e0 && int32_t(ec_shade_grid_cells(0)[5]) == 7, "grids: a tick on the other side starts both from zero, and its own fill counts (cell " + std::to_string(int32_t(ec_shade_grid_cells(0)[5])) + ")");
+      ec_tick(0);
+      ok(int32_t(ec_shade_grid_cells(0)[5]) == 14, "grids: the processor goes on from there");
+    }
+    std::printf("grids hostile block: %d ms\n", int(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gt0).count()));
+  }
+
+  {   // J6, last in the file (a stopped game makes the loads after it slow)
+    // a helper that the game calls as well: in a pixel a read outside the array is 0, in the game it stops the game as in a cart without a shader
+    const std::string helper = "global cells: u8[16];\nglobal far: i64 = 3;\nfn look(i: i64) -> i64 { return cells[i] as i64; }\n"
+                               "@shader fn v(x: f32, y: f32) -> i64 { return 2 + look(99999) + look(0 - 4); }\n";
+    ok(load(helper + "@on_tick fn tick() { let a: i64 = look(far); shade(v); }\n") >= 0, "shared helper: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    ok(ec_tick(0) == 0 && ec_framebuffer()[0] == 2, "shared helper: the game reads inside the array and goes on; the pixel reads 0 outside it (colour " + std::to_string(ec_framebuffer()[0]) + ")");
+    ok(load(helper + "@on_tick fn tick() { far = 99999; let a: i64 = look(far); shade(v); }\n") >= 0, "shared helper (the game reads outside): loads");
+    ec_shade_host(0);
+    ok(ec_tick(0) == 1, "shared helper: a read outside the array in the game stops the game, as it does without a shader");
+    ok(load(helper + "@on_tick fn tick() { far = 0 - 1; let a: i64 = look(far); shade(v); }\n") >= 0, "shared helper (the game reads before the array): loads");
+    ec_shade_host(0);
+    ok(ec_tick(0) == 1, "shared helper: a read before the array in the game stops the game");
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

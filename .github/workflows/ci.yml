@@ -853,7 +853,7 @@ jobs:
         run: |
           cd build_linux_x64
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
-            -E '^(shader_core_vox|web_shader|web_shader_endless|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_messages_e2e)$'
+            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_messages_e2e)$'
 
   # ---- Every test is in some job ----
   # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and
@@ -931,7 +931,7 @@ jobs:
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
-    timeout-minutes: 75      # the tests need about 35 with the web pages; a slow package mirror alone has taken 15
+    timeout-minutes: 100     # the tests need about 45 with the web pages; a slow package mirror alone has taken 15
     steps:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
@@ -967,7 +967,7 @@ jobs:
           EMBER_REQUIRE_GL: "1"
         run: |
           cd build_linux_console
-          ctest -R '^(web_shader|web_shader_endless)$' --output-on-failure
+          ctest -R '^(web_shader|web_shader_endless|web_shader_memory)$' --output-on-failure
       - name: Run the real binary's display shaders (SDL offscreen + Mesa llvmpipe EGL device); a skip is a failure here
         env:
           EMBER_REQUIRE_GL: "1"

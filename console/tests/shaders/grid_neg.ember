@@ -1,0 +1,17 @@
+// A grid cell of -1 and of other negative numbers, and a global past 32 bits read by a grid shader and by a picture shader: the chip and the processor must make the same cells.
+global big: i64 = 5000000000;
+global small: i64 = 0 - 7;
+
+@grid(8, 8) @shader
+fn neg(x: i64, y: i64) -> i64 {
+    return (x == 0) ? 0 - 1 : ((x == 1) ? 0 - 2 - y : ((x == 2) ? big : ((x == 3) ? small : x * y - 20)));
+}
+
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    let c: i64 = neg[(x as i64) / 20, (y as i64) / 18];
+    return lit(1 + (c & 7), 60 + (c >> 3 & 31) + (big & 3) * 4);
+}
+
+@on_tick
+fn tick() { fill(neg); shade(view); }

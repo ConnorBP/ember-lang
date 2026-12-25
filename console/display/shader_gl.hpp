@@ -62,6 +62,15 @@ class ShaderGl {
   void set_last_control(bool update) { last_update_ = update; }   // tests only: false = the copy of the picture is never made (a control that must differ from the processor)
   bool last_read_back(uint8_t* idx, uint8_t* lvl);                 // tests: the picture before as the chip holds it
 
+  // Grids a shader fills (plan_GPU_SHADERS 10.12): each is two R32UI textures of exactly w x h cells (one is read while the other is drawn into, then they swap), 0 at the
+  // start. Every frame, before the picture's calls: grid_frame(epoch, n, widths, heights) (ec_shade_grid_*; a change of `epoch` or of a size makes the grid new and zero),
+  // then fill_grid() for each fill of the tick in order, and the core's ec_shade_fills_done. The shaders of the picture read the grids through u_grid<k> (units 1 to 4).
+  static constexpr int kMaxGrids = 4;
+  bool grid_frame(int epoch, int n, const int* w, const int* h, std::string& err);
+  bool fill_grid(int grid, const CallDesc& c, std::string& err);
+  void set_grid_control(bool swap) { grid_swap_ = swap; }          // tests only: false = the two copies of a grid are never swapped (a control that must differ from the processor)
+  bool read_grid(int k, std::vector<uint32_t>& out);               // tests: the cells as the chip holds them
+
   // The block world (ec_vox_*; plan_GPU_SHADERS stage 5). The core plans what to upload (ec_vox_plan); the host carries the ops out here, once
   // a frame before render(), and the shaders that read `vox` draw from copy `display`.
   // kind 0 make the copy's textures (the cells: 2,048 x rows R8UI, no data; the map of heights, 256 x 320 RGBA8UI, blank) and, 1 upload cell rows,
@@ -171,6 +180,7 @@ class ShaderGl {
     int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
+    int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
     int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
@@ -246,6 +256,13 @@ class ShaderGl {
   int slot_serial_[kMaxCalls] = {}, slot_of_[kMaxCalls] = {0, 1, 2, 3, 4, 5, 6, 7};
   bool slot_frozen_[kMaxCalls] = {};
   void last_reset();
+  struct GridT { int w = 0, h = 0; unsigned tex[2] = {0, 0}, fbo[2] = {0, 0}; int cur = 0; };
+  GridT grids_[kMaxGrids];
+  int grid_epoch_ = -1;
+  bool grid_swap_ = true;
+  void grid_free(GridT& g);
+  bool reads_grid(const Prog& p) const;
+  void draw_setup();
   std::vector<Prog> progs_;
   std::unordered_map<uint64_t, int> by_hash_;
   std::vector<uint8_t> rb_;
