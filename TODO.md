@@ -1030,7 +1030,7 @@ One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 fr
 
 Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIEW DISTANCE 40 / 80 / 112 BLOCKS (default 80, saved in slot 7 as 100 + blocks; old codes read as before), haze steps that follow the view, the core's sprite reach to 128 blocks, `gpu()` waits for all three world copies, tests (`cairnlight_view_test.cjs`, `cairnlight_views_test` in `shader_gl_test`, core checks), handheld benches at 40, 80, 112 by day, dusk and night.
 
-- [ ] Rebuild the web modules in the repository and re-stamp `console/web_module_inputs.txt` (the core changed: sprite reach 128, `ec_vox_info(11)`, `gpu()`), then run `tools/check_console_web.sh` (it now also runs `cairnlight_view_test`). Nothing was run from there on this branch.
+- [x] Rebuild the web modules in the repository and re-stamp `console/web_module_inputs.txt` (the core changed: sprite reach 128, `ec_vox_info(11)`, `gpu()`), then run `tools/check_console_web.sh` (it now also runs `cairnlight_view_test`). Nothing was run from there on this branch.
 - [ ] Market signing: not due (Cairnlight is not a Market cart).
 - [ ] The processor's picture (no graphics chip) stays at 20 blocks whatever is chosen; the options screen says so on the row.
 - [ ] A creature more than about 34 blocks away is under a pixel wide in the shader frame and so no end-to-end check shows it; the game removes creatures beyond 48 blocks anyway. Only the far beacon smoke and other sprites reach beyond 48. A check of a far sprite end to end (a lit cairn's smoke at 100 blocks) is not written.
@@ -1043,7 +1043,26 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] **Romi's Glasskey Hall has a board**: four boards, one per song (`main`, `song2`, `song3`, `song4`), the song's score at the clear; the overlay is the shared one without colour 15.
 - [x] **ROOM 404 and Cairnlight get no board**, on purpose (`docs/planning/plan_MORE_SCOREBOARDS.md`). Owner: say so if you want a "fastest CLEAR SIGNAL" board for ROOM 404.
 - [ ] **Tidewatch and Mosskeep stay dark**: no campaign bot exists (Tidewatch: sonar navigation, drydock economy, Warden; Mosskeep: six chambers, combat, Vael), so no honest par; they need a bot or real play from the handhelds. `TW_PAR_MEASURED` and `MK_PAR_MEASURED` stay 0.
-- [ ] **Rebuild both web modules and re-stamp `console/web_module_inputs.txt`** (Ember Pong and Glasskey Hall changed; also `console/tests/leaderboard_test.cjs` runs the Pong and Glasskey boards against the module). Not done on this branch by instruction.
+- [x] **Rebuild both web modules and re-stamp `console/web_module_inputs.txt`** (Ember Pong and Glasskey Hall changed; also `console/tests/leaderboard_test.cjs` runs the Pong and Glasskey boards against the module). Not done on this branch by instruction.
 - [ ] **Ember Pong's pars against real players** (still open from the 2026-12-21 list): the practiced model is not a person; the FLAME par (540) is above INFERNO's (530) because the model wins both in about 415 to 425 s, which a real player may not; a handheld check of 3 matches per tier would show it. Changing a par after the board is live rescales posted scores.
 - [x] **The server has a ceiling per board now** (`BOARD_MAX_SCORE` in `tools/market/leaderboards.cjs` and the Pages function, same table, parity tested): Ember Pong `main` 5045, Glasskey Hall 13,950 / 29,900 / 36,550 / 46,900. Not deployed by this branch (a live-site change: the owner's call when it ships); other games' boards have no ceiling yet and need their own rows.
 - [x] The far map makes at most 64 cells (or coarse calls) a tick, whatever the rule costs (`kFarStepCells`). Handheld with the compiler: a trivial far rule, worst tick after a 3,000 block jump 52.6 ms before, 2.1 ms after; the endless example itself (without the software renderer, `vox_region_test --example`): start 4.04 to 3.20 ms, after the jump 4.20 to 3.79 ms, mean 0.7 ms. `vox_ready` reaches 100 after the same 281 and 276 ticks. Open: a few ticks of 3 to 4 ms remain (6 and 17 of 1,800 over 3 ms); they are not the far map (land stages and light).
+
+## Merge records and small open points (2026-12-25)
+
+- [x] #119: hardening, a Linux x64 job in CI, scoreboards on the handhelds (merged 2026-12-24).
+- [x] #120: language polish (merged 2026-12-24).
+- [x] #121: Steamworks: an exercise before every new mechanic (merged 2026-12-24).
+- [x] #122: ARM round two and the differential fuzzer (merged 2026-12-24).
+- [x] #123: handheld export, the Calm colour setting, moderation, CI coverage (merged 2026-12-24).
+- [x] #124: the shader system completed, the core of endless worlds (merged 2026-12-25).
+- [x] #125: message screens, endless land on the graphics chip (merged 2026-12-25).
+- [x] #126: lists and maps, the horizon (merged 2026-12-25).
+- [x] #127: scoreboards for Ember Pong and Glasskey Hall (merged 2026-12-25).
+- [x] #128: Cairnlight: VIEW DISTANCE 40, 80 or 112 blocks (merged 2026-12-25).
+- [x] #129: endless worlds remember what the player built (merged 2026-12-25).
+- [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
+- [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
+- [ ] `pocket_display_e2e`, check "flat presenter, Calm on", runs against the wall clock and can fail on a busy machine: give it fixed timing.
+- [ ] `steamworks_test` was red once on a very slow runner, the check is unknown; the gate prints the failing lines now. Look when it happens again.
+- [ ] LAGOON in Calm mode draws 56 pictures a second on the RK3326 handheld (60 without Calm); the Castle's shallow moat in Calm is not measured there yet.
