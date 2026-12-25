@@ -118,9 +118,11 @@ class ShaderGl {
   // Saved programs (plan_GPU_SHADERS 10.2): linked programs are kept as files in `dir` and loaded again by the next start. The key is the
   // text, the driver's name and version and `build_id` (the console's build); a file that does not match, or does not link, is ignored and
   // the program is built again. Does nothing when the driver has no program binaries. Call before add_program.
-  void set_program_cache(const std::string& dir, const std::string& build_id);
+  void set_program_cache(const std::string& dir);
+  // tests: replaces the driver's three strings in the key (another driver without another machine); empty = the real ones
+  void test_driver_id(const std::string& id) { driver_id_ = id; }
   // The same, but before init: init then loads its own two programs from the cache too (nothing here touches GL until init).
-  void preset_program_cache(const std::string& dir, const std::string& build_id) { want_cache_dir_ = dir; cache_build_ = build_id; }
+  void preset_program_cache(const std::string& dir) { want_cache_dir_ = dir; }
   struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
   const CacheStats& cache_stats() const { return cstats_; }
   // The run time limit (plan_GPU_SHADERS 10.1): off until pace_start. A fence after each picture (never waited for) tells how long the chip
@@ -226,7 +228,7 @@ class ShaderGl {
   unsigned long long fence_n_ = 0;
   int pace_skipped_ = 0;
   ProgramCache cache_;
-  std::string cache_build_;
+  std::string driver_id_;
   std::string want_cache_dir_;
   CacheStats cstats_;
   bool ready_ = false;

@@ -21,8 +21,13 @@ class ProgramCache {
   struct Key { uint64_t a = 0, b = 0; };
 
   // Two 64-bit FNV-1a runs with different seeds over each part (a part's length goes in first, so "ab"+"c" is not "a"+"bc").
+  // The number of OUR file format and of what goes into a key. Change it when either changes; a program update that changes neither keeps the
+  // saved files (the key is the program's text, the driver's vendor, renderer and version, and this number: not the date of the build).
+  static constexpr uint32_t kFormat = 1;
+
   class KeyBuilder {
    public:
+    KeyBuilder() { const uint32_t f = kFormat; mix(&f, sizeof f); }
     KeyBuilder& add(const std::string& s) { return add(s.data(), s.size()); }
     KeyBuilder& add(const void* d, size_t n) {
       const uint64_t len = n;

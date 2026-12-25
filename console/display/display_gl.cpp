@@ -44,8 +44,9 @@ bool DisplayGl::compile(unsigned type, const std::string& src, unsigned& out, st
 
 ProgramCache::Key DisplayGl::cache_key(const std::string& vs, const std::string& fs) const {
   auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  if (!driver_id_.empty()) return ProgramCache::KeyBuilder().add("display").add(vs).add(fs).add(driver_id_).done();
   return ProgramCache::KeyBuilder().add("display").add(vs).add(fs).add(str(VERSION)).add(str(RENDERER)).add(str(VENDOR))
-      .add(str(SHADING_LANGUAGE_VERSION)).add(cache_build_).done();
+      .add(str(SHADING_LANGUAGE_VERSION)).done();
 }
 
 // One program: from a saved binary when the cache has one that fits and the driver takes it, else compiled and linked (and then saved).

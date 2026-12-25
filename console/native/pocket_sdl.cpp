@@ -625,9 +625,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
             if (!(sc0 && std::string(sc0) == "off") && !opt.saves_dir.empty()) {
                 const std::string dir = (std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string();
-                const std::string build = std::string("pocket ") + __DATE__ + " " + __TIME__;
-                glp.dg.set_program_cache(dir, build);
-                glp.sg.preset_program_cache(dir, build);
+                glp.dg.set_program_cache(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
+                glp.sg.preset_program_cache(dir);
             }
         }
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
@@ -662,7 +661,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
             if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
-                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
+                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string());
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
