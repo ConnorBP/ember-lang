@@ -929,7 +929,7 @@ int gpu_display() { return P.disp; }
 uint32_t gpu_display_gen() { return P.disp >= 0 ? P.gen[P.disp] : 1; }
 bool gpu_ready() { return P.ready; }
 bool gpu_settled() { return P.ready && P.once[0] && P.once[1] && P.once[2]; }
-void gpu_reset() { P.forget(); P.rows = 0; }
+void gpu_reset() { P.forget(); P.rows = 0; sun_resend(); }   // (the sun map's textures died with the rest)
 int64_t gpu_stat(int which) {
     switch (which) {
     case 0: return P.last_calls;
