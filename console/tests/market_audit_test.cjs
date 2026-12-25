@@ -186,6 +186,18 @@ async function sectionPublish() {
   check((await post(cartBody('alice_game', 2), asUser(u2))).status === 403, 'Pages: another author cannot replace it');
   check((await post(cartBody('alice_game', 2), asUser(u1))).status === 200, 'Pages: the owner can update it');
 
+  // a shader runs on the player's graphics chip: only official carts bring one for now
+  const SHADER = '@shader\nfn s(x: f32, y: f32) -> i64 { return 1; }\n' + SRC;
+  const withShader = (b) => Object.assign(b, { source: SHADER });
+  const signedShader = (slug, vc, kp) => {
+    const b = withShader(cartBody(slug, vc, { author: 'Ember Team' }));
+    const meta = { kind: 'game', slug, version: b.version, version_code: vc, min_runtime_version: 10000, sha256: MC.sha256Hex(SHADER), icon_sha256: 'none' };
+    return Object.assign(b, MC.signCartMeta(meta, kp.seedHex));
+  };
+  const sh1 = await post(withShader(cartBody('alice_shader', 1)), asUser(u1));
+  check(sh1.status === 400 && /@shader/.test((await sh1.json()).error), 'Pages: a cart with @shader from a signed-in author is refused, and the answer says why');
+  check((await post(signedShader('ours_shader', 1, official))).status === 201, 'Pages, control: an official cart with @shader is accepted');
+
   // a cart with no owner on record (published before the rule): only an admin or an official signature replaces it
   const openEnv = Object.assign({}, env, { EMBER_ALLOW_ANON_PUBLISH: '1' });
   check((await post(cartBody('orphan', 1), {}, openEnv)).status === 201, 'Pages: the private-test opt-in still allows an anonymous publish');
@@ -215,8 +227,23 @@ async function sectionPublish() {
     check((await nreq('POST', '/api/v1/carts', signed('ours_ok', 1, official))).status === 201, 'server.cjs: a valid official signature is accepted');
     const list = JSON.parse((await nreq('GET', '/api/v1/index.json')).text);
     check(!list.carts.some((c) => ['anon_one', 'anon_two', 'self_made'].includes(c.slug)), 'server.cjs: the refused carts are not in the list');
+    check((await nreq('POST', '/api/v1/carts', signedShader('ours_shader', 1, official))).status === 201, 'server.cjs, control: an official cart with @shader is accepted');
   } finally {
     await new Promise((r) => srv.close(r));
+  }
+  // the same rule on server.cjs, with publishing opened as a private test host opens it: the shader is what is refused, not the author
+  const srv2 = createMarketServer({ cartsDir: path.join(scratch, 'carts2'), officialPubKeys: [official.pubkeyHex], leaderboardsDir: null, allowAnonPublish: true });
+  await new Promise((r) => srv2.listen(0, '127.0.0.1', r));
+  const post2 = async (body) => {
+    const r = await fetch('http://127.0.0.1:' + srv2.address().port + '/api/v1/carts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, text: await r.text() };
+  };
+  try {
+    const no = await post2(withShader(cartBody('open_shader', 1))), yes = await post2(cartBody('open_plain', 1));
+    check(no.status === 400 && /@shader/.test(no.text), 'server.cjs: a cart with @shader that is not official is refused (' + no.status + ')');
+    check(yes.status === 201, 'server.cjs, control: the same cart without a shader is accepted (' + yes.status + ')');
+  } finally {
+    await new Promise((r) => srv2.close(r));
   }
 }
 

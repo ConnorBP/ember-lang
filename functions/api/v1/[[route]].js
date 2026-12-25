@@ -1678,6 +1678,11 @@ async function handlePostCart(request, env) {
   if (!auth.authenticated && !allowAnon && !entry.official) {
     return jsonResp(401, { ok: false, error: 'sign in to publish' }, request, env);
   }
+  // A shader runs on the player's graphics chip. Until the console can stop a heavy one everywhere (plan_GPU_SHADERS 10.1), only official
+  // carts may bring one. Any mention counts, in a comment too: a wrong yes would be worse than a wrong no.
+  if (!entry.official && payload.source.includes('@shader')) {
+    return jsonResp(400, { ok: false, error: 'carts with @shader are not accepted yet' }, request, env);
+  }
   if (payload.official === true && (!entry.official || (auth.authenticated && auth.user.role !== 'admin'))) {
     return jsonResp(403, { ok: false, error: 'official carts require admin role and valid official Ed25519 signature' }, request, env);
   }

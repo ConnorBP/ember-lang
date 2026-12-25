@@ -456,6 +456,10 @@ function createMarketServer(opts) {
     if (!auth.authenticated && !allowAnonPublish && !entry.official) {
       return sendJson(req, res, 401, { ok: false, error: 'sign in to publish' });
     }
+    // the same rule as in functions/api/v1/[[route]].js: only official carts may bring a shader for now
+    if (!entry.official && payload.source.includes('@shader')) {
+      return sendJson(req, res, 400, { ok: false, error: 'carts with @shader are not accepted yet' });
+    }
     // Enforce admin role for official flag or bootloader releases when submitted via session
     if (payload.official === true) {
       if (!entry.official || (auth.authenticated && auth.user.role !== 'admin')) {
