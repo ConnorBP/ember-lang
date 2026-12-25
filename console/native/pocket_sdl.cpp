@@ -996,6 +996,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         ec_shade_host(1);
         const int n = ec_shade_count();
         glp.sg.last_frame(ec_shade_reads_before() != 0, ec_shade_epoch());   // before(): the picture of the tick before is kept while a shader of the cart reads it
+        // the program numbers belong to the shaders of the cart that runs now: checked before the fills use them (another cart, or the same one after a change,
+        // can have as many shaders as the one before)
+        const int ns = ec_shader_count();
+        if (int(shade_prog.size()) != ns) { shade_prog.assign(size_t(ns), -1); shade_hash.assign(size_t(ns), 0); }
+        for (int k = 0; k < ns; ++k) {
+            const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+            if (shade_hash[size_t(k)] != h) { shade_hash[size_t(k)] = h; shade_prog[size_t(k)] = -1; }
+        }
         {   // plan 10.12: the grids shaders fill. The fills of the tick(s) since the last frame are drawn in order before the picture's calls (the core hands them over once)
             const int ng = ec_shade_grid_count();
             if (ng > 0) {
@@ -1004,8 +1012,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 for (int g = 0; g < ng && g < ember::display::ShaderGl::kMaxGrids; ++g) { gw[g] = ec_shade_grid_info(g, 0); gh[g] = ec_shade_grid_info(g, 1); }
                 bool gok = glp.sg.grid_frame(ec_shade_epoch(), ng, gw, gh, gerr); if (std::getenv("EMBER_GRID_DEBUG")) std::fprintf(stderr, "GRIDDBG ng=%d ok=%d nf=%d epoch=%d\n", ng, gok ? 1 : 0, ec_shade_fill_count(), ec_shade_epoch());
                 const int nf = ec_shade_fill_count();
-                const int ns0 = ec_shader_count();
-                if (int(shade_prog.size()) != ns0) { shade_prog.assign(size_t(ns0), -1); shade_hash.assign(size_t(ns0), 0); }
+                const int ns0 = ns;
                 for (int f = 0; f < nf && gok; ++f) {
                     const int fi = (1 << 20) + f, k = ec_shade_info(fi, 0);
                     if (k < 0 || k >= ns0 || ec_shader_info(k, 10) < 0) { gerr = "bad fill"; gok = false; break; }
@@ -1045,12 +1052,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (ec_shade_reads_before() && ec_shade_has_last()) glp.sg.keep_plain(ec_framebuffer(), ec_light_plane(), d && d[2]);   // nothing shaded: the cart's own picture is the one shown
             if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); model.invalidate(); }
             return false;
-        }
-        const int ns = ec_shader_count();
-        if (int(shade_prog.size()) != ns) { shade_prog.assign(size_t(ns), -1); shade_hash.assign(size_t(ns), 0); }
-        for (int k = 0; k < ns; ++k) {
-            const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
-            if (shade_hash[size_t(k)] != h) { shade_hash[size_t(k)] = h; shade_prog[size_t(k)] = -1; }
         }
         std::vector<ember::display::ShaderGl::CallDesc> calls(static_cast<size_t>(n));
         std::string err;

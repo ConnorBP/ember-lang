@@ -89,4 +89,27 @@ p="$(run last_drift "$T/twice.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=12
 cmp -s "$T/twice.gpu.ppm" "$T/twice.cpu.ppm" || fail "lost twice: the window differs from the CPU's"
 echo "  [ok] a context lost twice in one cart: its shaders are drawn by the processor from then on, the window == the CPU's"
 unset NT
+# From one cart with a grid into another through the launcher (A starts the first cart, Select + Start and MENU go back, Right and A start the second): both
+# carts have two shaders, and the second cart's grid must be filled by its own shader from its first tick on.
+mkdir -p "$T/switch/scripts" "$T/switch/saves"
+cat > "$T/switch/scripts/aa.ember" <<'CART'
+@grid(40, 36) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }
+@shader fn v(x: f32, y: f32) -> i64 { return g[(x as i64) / 4, (y as i64) / 4] & 15; }
+@on_tick fn tick() { fill(g); shade(v); }
+CART
+sed 's/+ 1; }/+ 3; }/' "$T/switch/scripts/aa.ember" > "$T/switch/scripts/bb.ember"
+FILES+=("$T/switch/scripts/aa.ember" "$T/switch/scripts/bb.ember")
+sw() {  # sw <out.ppm> [env...]
+    local out="$1"; shift
+    FILES+=("$out")
+    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
+        --border handheld --status off --display soft --jit-retry --messages on --input "10:16,12:0,40:192,45:0,60:8,62:0,65:8,67:0,70:16,72:0,90:2,92:0,100:16,102:0" \
+        --dump-window-ppm "$out" 2>&1
+}
+g="$(sw "$T/switch.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "cart switch: the GPU run failed: $g"
+echo "$g" | grep -q '^SHADER gpu on' || fail "cart switch: the GPU path was not used: $g"
+echo "$g" | grep -q '^DONE cart=bb ticks=150 launches=2' || fail "cart switch: the run did not end in the second cart: $(echo "$g" | grep -E 'LAUNCH|DONE')"
+p="$(sw "$T/switch.cpu.ppm" EMBER_GL_ES2=1)" || fail "cart switch: the CPU run failed: $p"
+cmp -s "$T/switch.gpu.ppm" "$T/switch.cpu.ppm" || fail "cart switch: the second cart's window on the GPU differs from the CPU's (its grid was filled by another shader)"
+echo "  [ok] cart switch: the second cart's grid is filled by its own shader (GPU window == CPU window)"
 echo "test_shader_native: PASS ($n carts)"
