@@ -8348,13 +8348,16 @@ fn gl_sky_setup() {
     // the light that throws the shadows: the sun, or the moon (it stands opposite); they change over at the horizon, where both are dark. What a face gets of it is counted from a
     // place a little to the south when it stands high, so that at noon the south sides are lit and not only the tops
     // The shadows never grow longer than two and a half times what throws them: a lower sun would lay the whole valley in the shade of its hills for a third of the day
-    // the sun map (vox_sun) is swept along one fixed azimuth: the light stays in the plane x : z = 1 : 0.42 and only its height changes, so the map is swept once and never again
-    // while the day passes. The lowest height is 0.4 of the way along x (the shadows never grow longer than two and a half times what throws them).
+    // the sun map (vox_sun) is swept along one fixed azimuth: the light stays in the plane x : z = 1 : 0.42 and only its height changes, so the lines of the map never turn and a
+    // shadow's edge only creeps one way. x and z are given as the whole numbers 1000 and 420 and the height alone moves: each rounded by itself (sx * 1000, sx * 420) let the
+    // plane swing by a thousandth from sweep to sweep, and every shadow's edge went there and back four times a second. The lowest height is 0.4 of the way along x.
+    let sgn: i64 = sx >= 0.0f ? 1 : 0 - 1;
+    let axs: f32 = max(abs(sx), 0.0001f);
     if (sy >= 0.0f) {
-        gl_sun_ok = vox_sun((sx * 1000.0f) as i64, (max(sy * 1.1f, 0.4f * abs(sx)) * 1000.0f) as i64, (sx * 420.0f) as i64);
+        gl_sun_ok = vox_sun(sgn * 1000, (min(max(sy * 1.1f / axs, 0.4f), 48.0f) * 1000.0f) as i64, sgn * 420);
         gl_beam = normalize(vec3(sx, sy * 1.1f, sx * 0.42f + 0.34f * sy * sy));
     } else {
-        gl_sun_ok = vox_sun(((0.0f - sx) * 1000.0f) as i64, (max(0.0f - sy * 1.1f, 0.4f * abs(sx)) * 1000.0f) as i64, ((0.0f - sx) * 420.0f) as i64);
+        gl_sun_ok = vox_sun(0 - sgn * 1000, (min(max(0.0f - sy * 1.1f / axs, 0.4f), 48.0f) * 1000.0f) as i64, 0 - sgn * 420);
         gl_beam = normalize(vec3(0.0f - sx, 0.0f - sy * 1.1f, 0.34f * sy * sy - sx * 0.42f));
     }
     gl_sunk = clamp(gl_sun.y * 4.0f, 0.0f, 1.0f) * (1.0f - 0.6f * n);
@@ -8642,12 +8645,15 @@ fn land(x: f32, y: f32) -> i64 {
         let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
         // and a little fill in the day's shade (a shaded face is never black)
         let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
-        b = 0.075 + amb + lamp + carried + sun + fill;
+        // while the sun stands low it gives the ground little (it only grazes it), so the long shadows of the evening would fade just when they are longest: the shade is
+        // deepened with the glow instead (up to three tenths, smoothly with the shadow's soft edge; none by day, none once the sun is down)
+        b = (0.075 + amb + fill) * (1.0 - 0.3 * gl_glow * (1.0 - seen)) + lamp + carried + sun;
         b = min(b, 1.0) * vox_skin_light(skin) * (0.92 + 0.08 * (hash(h.x, h.y, h.z) as f32 * 0.0000152587890625));   // no two blocks quite alike
+        // (the gold of the low sun comes down the land as a line of height; it fades in over four blocks by the ordered dither, so a whole plain never changes colour in one tick)
         // lamp light is warm: the colours near a light turn toward gold
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.6;
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
-        if (gl_glow > 0.0 && seen > 0.5 && !wet && gl_glow * 50.0 > 62.0 - h.y as f32) { let q: i64 = gl_hue[col + 16] as i64; col = q & 15; b = b * vox_skin_light(q); }
+        if (gl_glow > 0.0 && seen > 0.5 && !wet && gl_glow * 54.0 - 62.0 + h.y as f32 > dth * 4.0) { let q: i64 = gl_hue[col + 16] as i64; col = q & 15; b = b * vox_skin_light(q); }
         if (seen < 0.5 && !wet && warm < 0.1) { let q: i64 = gl_hue[col] as i64; col = q & 15; b = b * vox_skin_light(q); }
         if (wet) {
             if (side == 0 && gl_wet == 0) {

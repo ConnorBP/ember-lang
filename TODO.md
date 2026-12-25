@@ -1095,3 +1095,13 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] The owner looks at an evening: stone and brick turn sandy-gold in the low sun; plants beyond 9 blocks stay solid boxes.
 - [ ] Every handheld tour has one slow second (a 30 ms tick) about 10 seconds in, also with the display ladder off and with today's cart; find the cause (a one-time job at second 10?).
 - [ ] The sweep of the sun map takes 3.1 ms on the handheld (target under 3); a land change spreads it over 8 ticks.
+
+## Cairnlight look: the review (2026-12-25, branch `feat/cairnlight-look`, not pushed)
+
+(`docs/ROADMAP.md`, "Cairnlight Look: The Review")
+
+- [x] Shadow edges no longer go there and back with a still camera (`vox_sun` gets the plane as fixed whole numbers); the evening gold fades in over four blocks instead of changing a plain in one tick; the shade is deepened while the sun is low, so the long shadows stay readable until it is nearly down. Bundle, shader pin and level-0 record renewed.
+- [ ] Web modules are due (the cart's text changed again).
+- [ ] The owner judges the evening: the gold on stone and brick, and how dark the shade may be in the last half minute.
+- [ ] The hue of the shade changes at a hard half of the soft shadow edge; at the tick of sunset a few hundred pixels change their shade hue at once. Both small; a fade by the ordered dither would end them.
+
