@@ -56,15 +56,33 @@ else
   echo "no backend_conf_runner_lf: the controls were not run"; [ -n "$LIST_SAFETY_NEED_CONTROLS" ] && fail=1
 fi
 
+# the same for the maps with words as keys (h_text_*): a key held across growth, removal, clear and moves; blocks that are exactly full. All three
+# faults must kill a text map program on each back end; fault 1 (the old block is freed at once) can be seen here, because a held key
+# is a view into the letters.
+if [ -x "$build/backend_conf_runner_lf" ]; then
+  for fault in 1 2 3; do
+    for be in --no-jit --no-interp; do
+      killed=0
+      for f in "$here"/h_text_*.ember; do
+        EMBER_LIST_GUARD=1 EMBER_LIST_FAULT=$fault "$build/backend_conf_runner_lf" --passes default $be "$f" >/dev/null 2>&1
+        [ $? -ne 0 ] && killed=$((killed + 1))
+      done
+      if [ $killed -eq 0 ]; then echo "FAIL: fault $fault survived the text map programs on $be"; fail=1; else echo "ok: fault $fault killed $killed text map program(s) on $be"; fi
+    done
+  done
+fi
+
 # keys chosen to collide cost what they take: the budget ends the call (fault 7, probes not charged, must let it run to the end).
 # budget_map_collide: 30,000 colliding keys put in. budget_map_rebuild: removes among 1,500 colliding keys (each rebuilds the index table).
-for prog in budget_map_collide budget_map_rebuild; do
+# budget_text_collide: 10,000 texts with one 64-bit hash. budget_text_long: 1,400,000 lookups of a 255-byte key.
+for prog in budget_map_collide budget_map_rebuild budget_text_collide budget_text_long; do
+  fault=7; case $prog in budget_text_*) fault=11 ;; esac   # 7: probes not charged; 11: the work of texts (hashing, comparing, storing) not charged
   for be in --no-jit --no-interp; do
     out=$("$build/backend_conf_runner" --passes default $be "$here/$prog.ember" 2>&1)
     case "$out" in *"TRAP budget exceeded"*) echo "ok: $prog ends with budget exceeded on $be" ;; *) echo "FAIL: $prog was not stopped by the budget on $be: $out"; fail=1 ;; esac
     if [ -x "$build/backend_conf_runner_lf" ]; then
-      out=$(EMBER_LIST_FAULT=7 "$build/backend_conf_runner_lf" --passes default $be "$here/$prog.ember" 2>&1)
-      case "$out" in *"RESULT 0x"*) echo "ok: fault 7 (probes not charged) lets $prog run to the end on $be" ;; *) echo "FAIL: fault 7 survived unseen in $prog on $be: $out"; fail=1 ;; esac
+      out=$(EMBER_LIST_FAULT=$fault "$build/backend_conf_runner_lf" --passes default $be "$here/$prog.ember" 2>&1)
+      case "$out" in *"RESULT 0x"*) echo "ok: fault $fault lets $prog run to the end on $be" ;; *) echo "FAIL: fault $fault survived unseen in $prog on $be: $out"; fail=1 ;; esac
     fi
   done
 done

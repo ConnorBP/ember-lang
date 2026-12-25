@@ -109,6 +109,9 @@ std::vector<std::string> overridable_native_names();
 bool read_global_i64(const char* qualified_name, int64_t* out);
 // Reads 8 bytes at byte offset `off` inside the global `qualified_name` (e.g. a struct field of an array element).
 bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out);
+// --watch of a growable list or map global (plan_MAP_STRING_KEYS.md 4): `nums` is `5[0,11,22]`, `stock` is `3{0:0,7:1}`, `ages` is
+// `1{"Romi":7}`, `nums[2]` / `stock[7]` / `ages[Romi]` is the value or `none`. False when `name` is not a list or a map.
+bool watch_value(const char* name, std::string* out);
 // Number of non-const globals of the current module (what a clean hot swap keeps).
 int mutable_global_count();
 // Checks every registered native against the call shapes thin_interp.cpp's call_native_typed supports.
@@ -281,6 +284,12 @@ EC_API int ec_shade_count(void);                        // the `shade` calls who
 EC_API int ec_shade_each_tick(void);                    // 1 when a shader reads before() (the picture of the tick before): a host that draws shaders then draws after EVERY tick, keeps that picture, and clears it when ec_shade_epoch changes
 EC_API void ec_shade_forget(void);                      // the host lost its graphics context: the picture before (and what the live calls saw of it) is empty on both sides
 EC_API int ec_shade_has_last(void);                     // 1 once a tick has ended since the epoch changed: a frame with no shade call then still has a picture before (the cart's own)
+EC_API int ec_shade_grid_count(void);                    // grids that shaders fill (`@grid(w, h) @shader`, plan_GPU_SHADERS 10.12): a texture each on a chip; the game cannot read them
+EC_API int ec_shade_grid_info(int k, int which);         // grid k: 0 width, 1 height, 2 the cell is an f32 (else a whole number), 3 the shader (index for ec_shader_glsl) that fills it
+EC_API const uint32_t* ec_shade_grid_cells(int k);       // the processor's copy of the cells (tests)
+EC_API int ec_shade_fill_count(void);                    // the fills of the tick(s) not yet drawn; per-call functions (ec_shade_info, ec_shade_uniforms) take 1048576 + i for fill i
+EC_API void ec_shade_fills_done(void);                   // the host drew them (in order, before the picture's calls)
+EC_API int ec_shade_reads_before(void);                  // 1 when a shader of the cart reads before(): the host then keeps the picture before (ec_shade_each_tick is also 1 for a cart with grids)
 EC_API int ec_shade_epoch(void);                        // goes up whenever the picture before is forgotten: a load, a hot swap, a reset
 EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count, 14 15 pixel size, 16 the call's own number (never used twice in a run), 17 the sun map buffer the call keeps (-1 none)
 EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader

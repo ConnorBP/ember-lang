@@ -1,0 +1,16 @@
+// expect: 45
+// The key of a walk may be kept in a local and used in its round, also after removing it or putting other keys.
+global age: map[string]i64;
+fn main() -> i64 {
+    age["Romi"] = 7;
+    age["Kit"] = 40;
+    age["Ada"] = 12;
+    let mut best: i64 = 0;
+    let mut who: u8[] = "";
+    for (k in age) {
+        if (age[k] > best) { best = age[k]; who = k; }
+    }
+    remove(age, who);
+    age["Zed"] = 2;
+    return best + len(who) - 3 + (has(age, "Kit") ? 100 : 0) + len(age) - 3 + 5 - 0 + (who == "Kit" ? 0 : 1000);
+}

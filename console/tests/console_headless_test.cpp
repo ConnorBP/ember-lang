@@ -872,6 +872,83 @@ static void sec_migration() {
         for (int i = 0; i < 300 && pok; ++i) pok = ec_tick(((i / 3) % 2) ? 8 : 1 + ((i / 40) % 2) * 15) == 0;   // wander, painting (the A button, mask 16, is part of it)
         check(pok, "maps: the paint example ran 300 ticks");
     }
+    {   // maps with words as keys: map[string]V keeps its own copy of the letters (plan_MAP_STRING_KEYS.md)
+        auto mk = [&](const char* body) {
+            return std::string("global ages: map[string]i64;\nglobal buf: u8[..16];\nglobal total: i64;\nglobal hit: i64;\n"
+                               "fn key(i: i64) { clear(buf); push(buf, 'k'); push(buf, '0' + (i / 10) as u8); push(buf, '0' + (i % 10) as u8); }\n"
+                               "@on_tick\nfn tick() {\n") + body + "\n}\n";
+        };
+        auto fld = [&](const char* name, int64_t off) {
+            int64_t v = -777;
+            if (!dbg::read_global_field_i64(name, off, &v)) return int64_t(-777);
+            return v;
+        };
+        cold_start_defaults();
+        check(load(mk("key(total); ages[buf[..]] = total * 3; total += 1;"), 1) == 0, "text maps: the cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        for (int i = 0; i < 20; ++i) ec_tick(0);
+        check(gi("total") == 20 && fld("ages", 8) == 20 && fld("ages", 24) == 20 && fld("ages", 40) == 60, "text maps: 20 ticks put 20 keys (entries, values, 60 letters)");
+        // a changed tick body, the same declarations: the entries and the letters stay, and the keys are found by their letters
+        check(load(mk("key(7); hit = has(ages, buf[..]) ? ages[buf[..]] : -1; key(total); ages[buf[..]] = 5; total += 1;"), 0) == 1 && ec_stat(9) == 0,
+              "text maps: a swap with the same declarations resets nothing");
+        check(fld("ages", 8) == 20 && fld("ages", 40) == 60 && gi("total") == 20, "text maps: the swap kept the entries and the letters");
+        ec_tick(0);
+        check(gi("hit") == 21 && fld("ages", 8) == 21, "text maps: after the swap a key is found by its letters (hit " + std::to_string(gi("hit")) + ")");
+        check(ec_reset() == 0 && fld("ages", 8) == 0 && fld("ages", 40) == 0, "text maps: ec_reset empties the map and its letters");
+        ec_tick(0);
+        check(fld("ages", 8) == 1 && fld("ages", 40) == 3, "text maps: the emptied map is usable");
+        // a changed value type resets the map; so does a map that goes back to number keys
+        check(load(std::string("global ages: map[string]i32;\nglobal total: i64;\n@on_tick\nfn tick() { ages[\"a\"] = 1; total += 1; }\n"), 0) >= 0,
+              "text maps: a swap that changes the value type loads");
+        check(fld("ages", 8) == 0, "text maps: the map of another value type starts empty");
+        // a key that is not there: the message names the map and the key
+        check(load(mk("ages[\"Romi\"] = 7; hit = ages[\"Romy\"];"), 0) >= 0, "text maps: the missing-key cart loads");
+        ec_tick(0);
+        {
+            const std::string msg(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(msg, "the map 'ages' has no key \"Romy\": test with has(ages, k) or read with get(ages, k, d)"),
+                  "text maps: a key that is not there stops with its name (got: " + msg.substr(0, 160) + ")");
+        }
+        // the key of a walk cannot be written: a native that writes its slice (blob_load) refuses it, directly and through a helper, and a
+        // helper that only hands it to a reading native (text) is neither refused nor warned about
+        {
+            cold_start_defaults();
+            check(load(mk("ages[\"ab\"] = 1; for (k in ages) { hit = blob_load(k, 0); }"), 1) == -1, "text maps: blob_load into the key of a walk is refused");
+            const std::string d1(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(d1, "'blob_load' writes through parameter 1; 'a key of a map' is const"), "text maps: the refusal names blob_load and the key (got: " + d1.substr(0, 160) + ")");
+            const std::string head = "global ages: map[string]i64;\nglobal hit: i64;\n";
+            check(load(head + "fn fill(s: u8[]) { hit = blob_load(s, 0); }\n@on_tick\nfn tick() { ages[\"ab\"] = 1; for (k in ages) { fill(k); } }\n", 1) == -1,
+                  "text maps: a helper that hands the key to blob_load is refused");
+            const std::string d2(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(d2, "'fill' writes through parameter 1"), "text maps: the refusal names the helper (got: " + d2.substr(0, 160) + ")");
+            check(load(head + "global buf: u8[16];\nfn show(s: u8[]) { text(s); }\n@on_tick\nfn tick() { ages[\"ab\"] = 1; hit = blob_load(buf[..], 0); for (k in ages) { show(k); } }\n", 1) == 0,
+                  "text maps: a helper that only draws the key loads, and blob_load into the cart's own buffer too");
+            const std::string d3(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(!contains(d3, "may write"), "text maps: no warning for a helper that only reads the key (got: " + d3.substr(0, 160) + ")");
+        }
+        // the 16 MiB: keys of 255 bytes each; a cart that never stops adding them ends with a message that names the map
+        check(load(std::string("global ages: map[string]i64;\nglobal buf: u8[..300];\nglobal total: i64;\n@on_tick\nfn tick() {\n"
+                               "  for (let mut i: i64 = 0; i < 40; i += 1) {\n    clear(buf);\n    for (let mut j: i64 = 0; j < 255; j += 1) { push(buf, 'a'); }\n"
+                               "    buf[0] = '0' + (total / 10000 % 10) as u8; buf[1] = '0' + (total / 1000 % 10) as u8; buf[2] = '0' + (total / 100 % 10) as u8;\n"
+                               "    buf[3] = '0' + (total / 10 % 10) as u8; buf[4] = '0' + (total % 10) as u8;\n    ages[buf[..]] = total; total += 1;\n  }\n}\n"), 0) >= 0,
+              "text maps: the quota cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        int ttrapped = 0;
+        for (int i = 0; i < 4000 && !ttrapped; ++i) ttrapped = ec_tick(0) != 0;
+        const std::string tmsg(ec_diag_ptr(), size_t(ec_diag_len()));
+        check(ttrapped && contains(tmsg, "the map 'ages' needs") && contains(tmsg, "bytes"),
+              "text maps: at the quota the cart stops, and the message names the map (got: " + tmsg.substr(0, 200) + ")");
+        // the example cart: a shop whose goods are found by name
+        std::string shop;
+        check(read_file(g_repo + "/console/examples/inventory.ember", &shop), "text maps: read the inventory example");
+        cold_start_defaults();
+        check(load(shop, 1) == 0, "text maps: the inventory example loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        ec_tick(0);
+        check(gi("gold") == 50 && fld("owned", 8) == 5 && fld("price", 8) == 5, "text maps: the shop has five goods and 50 gold");
+        ec_tick(8); ec_tick(0);        // DOWN: the rope
+        ec_tick(16); ec_tick(0);       // A: buy it (5 gold)
+        check(gi("gold") == 45, "text maps: buying the rope costs 5 gold (gold " + std::to_string(gi("gold")) + ")");
+        ec_tick(32); ec_tick(0);       // B: sell it back
+        check(gi("gold") == 50, "text maps: selling it gives the gold back (gold " + std::to_string(gi("gold")) + ")");
+    }
     {   // struct
         start_base();
         const int rc = load(fixture("swap_struct.ember"), 0);

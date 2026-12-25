@@ -1,4 +1,4 @@
-// SUNLIT - shadows from the sun map (vox_sun, vox_sunlit; the guide, GPU shaders 5h). A hill, a pillar, a wall, an arch and a tree stand in a world of
+// SUNLIT - shadows from the sun map (vox_sun, vox_sunlit; the guide, GPU shaders 5i). A hill, a pillar, a wall, an arch and a tree stand in a world of
 // 128 x 48 x 128; the sun rises and sets in ONE upright plane (the compass direction of the light never changes, which is what keeps the map still), and the
 // shadows move with it. Press A to put a pillar in front of you: its shadow appears within a few ticks. The shade of every hit comes in six levels (colours 9 to 14).
 global g_t: i64 = 0;

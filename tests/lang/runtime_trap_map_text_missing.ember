@@ -1,0 +1,3 @@
+// expect-trap: the map 'ages' has no key "Romy": test with has(ages, k) or read with get(ages, k, d)
+global ages: map[string]i64;
+fn main() -> i64 { ages["Romi"] = 7; return ages["Romy"]; }

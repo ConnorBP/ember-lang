@@ -1,6 +1,7 @@
 // console/native/pocket_host.cpp - SDL-free host layer of the native Ember Pocket runtime.
 // Moved verbatim from console/linux/main.cpp (GA-POCKET-01); see pocket_host.hpp.
 
+#include "load_timing.hpp"
 #include "pocket_host.hpp"
 #include "cart_seed.hpp"
 
@@ -567,7 +568,9 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     ec_set_backend(choice.jit ? 0 : 1);
     if (choice.jit) ec_set_codegen_spec(choice.level_spec.c_str());   // checked when pocket_main resolved it; "0" for a cart a crash moved to level 0
     if (choice.jit && policy.guard) policy.guard->arm(jit_key(cart.id, cart.src), jit_level_of_spec(choice.level_spec));
-    const int rc = ec_load(len, 1);  // FORCE_COLD
+    int rc;
+    { EMBER_LT(EcLoad); rc = ec_load(len, 1); }  // FORCE_COLD
+    lt_report("ec_load");
     // rc == -1 (compile error): ec_stat(16) still describes the OLD module, so it must not be consulted; a fallback to the
     // interpreter is not a JIT run either.
     if (policy.guard && (rc == -1 || ec_stat(16) == 0)) policy.guard->disarm();

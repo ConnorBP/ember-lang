@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_grid_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script>window.EPS_PACE_OFF = true;   // the run time limit is tested in web_shader_pace_page, not here</script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// Grids a shader fills (plan_GPU_SHADERS 10.12), through the page's real renderer (render.js and shader.js on WebGL2): the calls the app makes for every tick (hostBeforeTick,
+// the tick, shadeTick for a tick another follows, draw). After every draw the cells of every grid as the chip holds them (R.readGrid) and the picture (R.readBack) are compared
+// with the processor's (the core's own run of the same cart, cell by cell) over 80 to 130 ticks; controls: a chip that never swaps its two copies; and the same run through a
+// cart restart, a hot swap, a resize, Calm mode and a lost WebGL context.
+// This file is the template of three pages made by the same text with PART set (runs, events water, events sand: each takes about a third of the time):
+// web_shader_grid_page.html, web_shader_grid_water_page.html, web_shader_grid_sand_page.html. Change them together.
+const PART = 'runs';
+(async function () {
+  const log = [];
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  try {
+    const probe = document.createElement('canvas').getContext('webgl2', { antialias: false, alpha: false });
+    if (!probe) { say('NO WEBGL2'); return; }
+    const M = await createEmberConsole();
+    const text = async (p) => (await fetch(p)).text();
+    const load = (src, flags) => { const b = new TextEncoder().encode(src); const p = M._ec_src_buffer(b.length); M.HEAPU8.set(b, p); return M._ec_load(b.length, flags); };
+    const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    const dp = () => { const d = M._ec_display(); return { level: M.HEAPU8[d + 1], plane: M.HEAPU8[d + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null }; };
+    const carts = { water: await text('../tests/shaders/grid_water.ember'), pond: await text('../examples/shaders/pond.ember'), sand: await text('../examples/shaders/sand.ember'), heat: await text('../tests/shaders/grid_heat.ember') };
+    const ngrids = () => M._ec_shade_grid_count();
+    const cpuCells = () => {   // the processor's cells of every grid: a copy
+      const out = [];
+      for (let k = 0; k < ngrids(); k++) { const p = M._ec_shade_grid_cells(k), n = M._ec_shade_grid_info(k, 0) * M._ec_shade_grid_info(k, 1); out.push(new Uint32Array(M.HEAPU8.buffer, p, n).slice()); }
+      return out;
+    };
+    // the processor's run: one entry for each tick { idx, grids }
+    const cpuRun = (src, ticks, hook) => {
+      const out = [];
+      M._ec_shade_host(0);
+      if (load(src, 1) < 0) return out;
+      for (let t = 0; t < ticks; t++) {
+        if (hook) hook(t);
+        M._ec_tick(0);
+        out.push({ idx: fbv().slice(), grids: cpuCells() });
+      }
+      return out;
+    };
+    const cv0 = document.createElement('canvas'); cv0.width = 160; cv0.height = 144; document.body.appendChild(cv0);
+    const R0 = EP.Render.create(cv0, null);
+    R0.resize && R0.resize(1, 1);
+    if (!R0.isGL) { say('NO WEBGL2'); return; }
+    const gpuRun = async (src, ticks, opts) => {
+      opts = opts || {};
+      const out = [];
+      const R = R0, cv = cv0;
+      R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      R.setGridControl(true);
+      M._ec_shade_host(1);
+      if (load(src, 1) < 0) return out;
+      R.setCalm(!!opts.calm);
+      for (let t = 0; t < ticks; t++) {
+        if (opts.hook) await opts.hook(t, R, cv);
+        R.hostBeforeTick(M);
+        M._ec_tick(0);
+        if (opts.perFrame === 2 && (t & 1) === 0) { R.shadeTick(M, dp()); continue; }   // another tick follows before the frame is drawn
+        R.draw(fbv(), dp(), M);
+        if (t === 0 && opts.control) R.setGridControl(false);
+        const rb = R.readBack ? R.readBack() : null, g = [];
+        for (let k = 0; k < ngrids(); k++) g.push(R.readGrid(k) || new Uint32Array(1));
+        out.push({ idx: rb ? rb.idx : new Uint8Array(23040), grids: g });
+      }
+      return out;
+    };
+    const cmp = (a, b) => {
+      let cells = 0, gcells = 0, bad = 0, first = -1;
+      if (a.length !== b.length) return { cells: 1e9, gcells: 1e9, bad: 1, first: 0 };
+      for (let t = 0; t < a.length; t++) {
+        let n = 0, gn = 0;
+        for (let i = 0; i < 23040; i++) if (a[t].idx[i] !== b[t].idx[i]) n++;
+        for (let k = 0; k < a[t].grids.length; k++) {
+          const x = a[t].grids[k], y = b[t].grids[k];
+          if (!y || x.length !== y.length) { gn += x.length; continue; }
+          for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) gn++;
+        }
+        if (n || gn) { cells += n; gcells += gn; bad++; if (first < 0) first = t; }
+      }
+      return { cells: cells, gcells: gcells, bad: bad, first: first };
+    };
+    const nonzero = (g) => { let n = 0; for (const a of g) for (let i = 0; i < a.length; i++) n += a[i] !== 0 ? 1 : 0; return n; };
+    const runs = [['heat', 60], ['water', 100], ['pond', 70], ['sand', 100]];   // heat: a grid whose shader reads an array of the game
+    for (const [name, ticks] of (PART === 'runs' ? runs : [])) {
+      const cpu = cpuRun(carts[name], ticks);
+      const t0 = performance.now();
+      const gpu = await gpuRun(carts[name], ticks);
+      say('INFO ' + name + ': ' + ((performance.now() - t0) / ticks).toFixed(0) + ' ms a tick on the chip path');
+      const c = cmp(cpu, gpu);
+      say('SHADER_WEB grids ' + name + ': ' + cpu.length + ' ticks, ' + c.cells + ' picture cells and ' + c.gcells + ' grid cells differ in ' + c.bad + ' pictures (first at tick ' + c.first + ')');
+      ok(cpu.length === ticks && gpu.length === ticks && c.cells === 0 && c.gcells === 0, 'grids ' + name + ': chip equals processor over ' + ticks + ' ticks (' + c.cells + ' + ' + c.gcells + ' differ)');
+      ok(nonzero(cpu[ticks - 1].grids) > 40, 'grids ' + name + ': the grids are not empty at the end (' + nonzero(cpu[ticks - 1].grids) + ' cells)');
+      const bad = await gpuRun(carts[name], ticks, { control: true });
+      const cb = cmp(cpu, bad);
+      say('SHADER_WEB grids ' + name + ' (control, the two copies are never swapped): ' + cb.cells + ' picture cells, ' + cb.gcells + ' grid cells differ in ' + cb.bad + ' pictures');
+      ok(cb.cells + cb.gcells > 100, 'grids ' + name + ' control: a chip that never swaps its copies is seen by the comparison');
+      if (name === 'sand') {
+        const calm = await gpuRun(carts[name], ticks, { calm: true });
+        const cc = cmp(cpu, calm);
+        ok(cc.gcells === 0, 'grids sand: with Calm on the grids are the same (' + cc.gcells + ')');
+        const two = await gpuRun(carts[name], ticks, { perFrame: 2 });   // every other tick is drawn offscreen (shadeTick) and not read: the end state is compared
+        ok(two.length > 0 && cmp([cpu[ticks - 1]], [two[two.length - 1]]).gcells === 0, 'grids sand: with two ticks to a frame (shadeTick) the grids are the same after ' + ticks + ' ticks');
+      }
+    }
+    // events in the middle of a run
+    const at = 51;
+    for (const name of (PART === 'runs' ? [] : [PART])) {
+      for (const ev of ['cart restart', 'hot swap', 'resize', 'lost context']) {
+        const cpuHook = (t) => { if (t !== at) return; if (ev === 'cart restart') load(carts[name], 1); else if (ev === 'hot swap') load(carts[name], 0); else if (ev === 'lost context') M._ec_shade_forget(); };
+        const cpu = cpuRun(carts[name], 70, cpuHook);
+        const gpu = await gpuRun(carts[name], 70, { hook: async (t, R, cv) => {
+          if (t !== at) return;
+          if (ev === 'cart restart') load(carts[name], 1);
+          else if (ev === 'hot swap') load(carts[name], 0);
+          else if (ev === 'resize') { R.resize && R.resize(2, 1); R.resize && R.resize(3, 1); }
+          else {
+            const ext = R.gl.getExtension('WEBGL_lose_context');
+            const lost = new Promise(r => cv.addEventListener('webglcontextlost', () => r(), { once: true }));
+            ext.loseContext(); await lost; await new Promise(r => setTimeout(r, 50));
+            const restored = new Promise(r => cv.addEventListener('webglcontextrestored', () => r(), { once: true }));
+            ext.restoreContext(); await restored; await new Promise(r => setTimeout(r, 50));
+          }
+        } });
+        const ref = ev === 'resize' ? cpuRun(carts[name], 70) : cpu;
+        const c = cmp(ref, gpu);
+        say('SHADER_WEB grids ' + name + ', ' + ev + ': ' + c.cells + ' picture cells, ' + c.gcells + ' grid cells differ in ' + c.bad + ' pictures (first at tick ' + c.first + ')');
+        ok(gpu.length === 70 && c.cells === 0 && c.gcells === 0, 'grids ' + name + ': after a ' + ev + ' the chip and the processor go on the same, cell by cell (' + c.cells + ' + ' + c.gcells + ')');
+        if (ev === 'cart restart' || ev === 'hot swap') ok(nonzero(ref[at - 1].grids) > 40 && nonzero(ref[at].grids) < nonzero(ref[at - 1].grids), 'grids ' + name + ': after a ' + ev + ' the grids start from zero (' + nonzero(ref[at - 1].grids) + ' before, ' + nonzero(ref[at].grids) + ' after)');
+      }
+    }
+    if (PART === 'water') {   // a fresh module on the same renderer (the app makes one after a crash): its epochs start again, and its cart must not find the grid or the picture of the cart before on the chip
+      const first = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return (g[1, 1] + before(x as i64, y as i64) + 1) & 15; }\n@on_tick fn tick() { fill(g); shade(v); }\n";
+      const second = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) & 15; }\n@on_tick fn tick() { shade(v); }\n";
+      const put = (m, src) => { const b = new TextEncoder().encode(src); const q = m._ec_src_buffer(b.length); m.HEAPU8.set(b, q); return m._ec_load(b.length, 1); };
+      const turn = (m, n) => { for (let t = 0; t < n; t++) { R0.hostBeforeTick(m); m._ec_tick(0); const d = m._ec_display(); R0.draw(m.HEAPU8.subarray(m._ec_framebuffer(), m._ec_framebuffer() + 23040), { level: m.HEAPU8[d + 1], plane: null }, m); } };
+      const M1 = await createEmberConsole(), M2 = await createEmberConsole();
+      R0.setCalm(false);
+      ok(put(M1, first) >= 0 && put(M2, second) >= 0, 'fresh module: the two carts load');
+      turn(M1, 5);
+      const g1 = R0.readGrid(0);
+      turn(M2, 2);
+      const g2 = R0.readGrid(0), rb = R0.readBack();
+      let lit = 0; for (let i = 0; i < 23040; i++) lit += rb.idx[i] !== 0 ? 1 : 0;
+      say('SHADER_WEB grids, a fresh module on the same renderer: the first cart left cell ' + (g1 ? g1[0] : 'none') + ', the second cart (epochs ' + M1._ec_shade_epoch() + ' and ' + M2._ec_shade_epoch() + ') reads cell ' + (g2 ? g2[0] : 'none') + ' and ' + lit + ' pixels of a picture before');
+      ok(!!g1 && g1[0] === 5 && M1._ec_shade_epoch() === M2._ec_shade_epoch(), 'fresh module: the first cart filled its grid, and both modules are at the same epoch');
+      ok(!!g2 && g2[0] === 0 && lit === 0, 'fresh module: its cart starts from an empty grid and an empty picture before on the chip');
+    }
+    ok(M.HEAPU8[0] !== undefined, 'module alive');
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_grid_page');
+})();
+</script></body></html>
