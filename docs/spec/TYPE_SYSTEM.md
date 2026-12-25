@@ -1556,6 +1556,30 @@ map ("maps are not available here"); `emit-em`, `bundle` and `link` refuse. Hot 
 key and value sizes keeps its entries. The self-contained WebAssembly form refuses maps (`aggregate_slot`); the imported-memory form
 runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cjs`), the same result, trap and units.
 
+### 18.5 Words as keys `map[string]V` (2026-12, plan_MAP_STRING_KEYS.md)
+
+- **Type.** The key type `string` makes a map whose keys are texts (`u8[]`). The place is **48 bytes**, three pairs: the entries `k`,
+  the values `v` and the letters `b`. `Core = struct { k: map$key[]; v: V[]; b: u8[] }` with the compiler's `map$key = { a: u32; e: u32; h: u64 }`
+  (start and end of the letters in `b`, and the 64-bit hash). **The map owns its letters**, in blocks of the module's store that count
+  against the 16 MiB (256 MiB for `ember run`); it never holds a string handle. A key is raw bytes of at most **255**: a longer literal is a
+  compile error, `m[k] = v` with a longer key traps, `has`, `get` and `remove` find nothing. Case counts; `""` and a byte 0 are keys.
+- **Hash.** `h = n; for each 8 bytes w (little end first, the last zero-filled): h = mix(h ^ w)`; `n = 0` gives `mix(h)`; `mix` is the
+  splitmix64 finalizer of §18.1. No seed. The index stores `h`, so a rebuild never reads letters.
+- **Natives.** `__ember_map_find_text`, `_at_text`, `_put_text`, `_remove_text` `(u8[] place, u8[] key) -> i64`, `__ember_map_found(u8[] place)`
+  (the entry the last find or put found), `__ember_text_eq(u8[], u8[]) -> bool`. `m[k]` is `C.v[at_text(R, k)]`; `m[k] = v` is `put_text`
+  then the store into `C.v`; `has` is `find_text >= 0`; `get` is `find_text >= 0 ? C.v[found(R)] : d`. A number native on a text map (and the
+  other way round) is refused. Two `u8[]` compare with `==` and `!=` by their letters through `__ember_text_eq`.
+- **Price.** A lookup is charged `(4 * slots probed + bytes hashed + bytes compared) / 16` units; the letters are compared only when
+  hash and length are equal, so many keys with one hash cost what they cost to walk, and the lookup stops at the budget. Storing `n`
+  letters costs `n / 16`; a move of the letters costs `live / 16 + entries / 2`. All of it is charged before anything changes.
+- **Letters.** `remove` leaves the letters and counts them dead; `clear` resets the block. A full block compacts into a second block when the
+  live letters fit in half of it, else a block of twice the size is made and the old ones are kept until the store goes (a key view from
+  `for (k in m)` is `C.b[C.k[i].a .. C.k[i].e]` and stays valid memory). The length published for `b` is the used length, dead letters included.
+- **The walk.** `k` is a view of the map's letters: it may go down into calls and locals, but not into a return, a global or a field, and
+  writing through it is refused (`a key of a map`). Order as §18.2.
+- **Hosts.** As §18.4; the JavaScript twin has the third pair, the hash, the letters and the same charges, and the globals hash covers
+  the letters. Not built: a `string` handle as a key, and `map[K]string` values (`u8[]` values).
+
 ### 13.6 f-string format specs (GA-LANG-16)
 
 `f"{expr:spec}"`: the parser splits the spec off at the first top-level `:` (not `::`, not claimed by a `?`
