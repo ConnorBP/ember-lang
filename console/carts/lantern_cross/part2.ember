@@ -280,7 +280,7 @@ fn sfx_hurry_tick() {
 // ---- @shader: clear, painted river water ------------------------------------
 // The river is a shallow bed seen from above (guide, GPU Shaders section 6): deeper is darker, the banks have foam in two flat steps,
 // light lines dance on the shallow bed, the bed is read through the waves (bent), and glints sit on crests only. Banks are exact
-// (the distance in pixels to the nearer bank), so nothing jumps. Colours 1 to 4 are deep to shallow, 11 is foam and glint.
+// (the distance in pixels to the nearer bank), so nothing jumps. Colours 2 to 4 are deep to shallow (1 is kept for shadows), 11 is foam and glint.
 
 // two noises that bend each other and drift the same way: 0 (trough) to 1 (crest)
 fn rv_swell(u: f32, v: f32, t: f32) -> f32 {
@@ -357,7 +357,7 @@ fn river_water(x: f32, y: f32) -> i64 {
     // depth decides the colour: 4 shallow ... 1 deep; a crest is lighter
     let grain: f32 = (((x as i64) * 2 + (y as i64) * 3) % 4) as f32 * 0.25 - 0.375;
     let tone: f32 = 3.6 - clamp(depth, 0.0, 2.2) * 1.5 + glow * 2.0 + (w - 0.5) * 0.6;
-    return 1 + clamp(floor(tone + grain * 0.12 + 0.5), 0.0, 3.0) as i64;
+    return 1 + clamp(floor(tone + grain * 0.12 + 0.5), 1.0, 3.0) as i64;      // colours 2 to 4: colour 1 stays the shadows' own, so they show on the deepest water
 }
 
 // ---- Slice & helper utilities ----------------------------------------------

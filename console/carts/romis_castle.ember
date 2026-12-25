@@ -9915,7 +9915,7 @@ fn hub_draw() {
 // floor (136), from the west edge to the stair (x 104; 112 where the stair is still low). It is drawn right after the far wall, behind every tile, decor, the thorns, the mote and Romi, so what the player
 // reads (floor, thorns, stair, the star) is as clear as before and the water only fills the gap. The look is the one of the guide (GPU Shaders, section 6) in the console's
 // cool greys: depth decides the colour (4 near the surface down to 1 on the floor), the surface and the bank have foam in two flat steps (7 and 6), light lines crawl over the
-// water and are read through the waves (bent), a few glints sit on crests. Colour 15 is Romi's and is never returned; a pixel above the surface returns -1 (left as it was).
+// water and are read through the waves (bent), a few glints sit on crests. Colour 15 is Romi's and is never returned. Every pixel of the rectangle returns a colour: a shader that may leave pixels as they were cannot be fused with the display's first pass on the chip, and cost the handheld 6 ms a frame.
 // Every edge is worked out from the exact position of the pixel, so nothing jumps. Without a graphics chip the same function runs on the CPU, pixel by pixel.
 const MOAT_X: i64 = 0;
 const MOAT_Y: i64 = 112;
@@ -9926,16 +9926,14 @@ const MOAT_H: i64 = 24;
 fn moat_water(x: f32, y: f32) -> i64 {
     let t: f32 = g_hub_anim as f32 * 0.0167;                                               // the room's own animation count
     let wave: f32 = sin(x * 0.19 + t * 1.7) * 0.8 + sin(x * 0.47 - t * 1.1) * 0.5;           // the surface breathes by a pixel
-    let d: f32 = y - 112.0 - wave;                                                           // the depth under the surface, exactly here
-    if (d < 0.0) { return -1; }
-    let bank: f32 = (y < 120.0 ? 112.0 : 104.0) - x;                                         // pixels to the stair
-    if (bank < 0.0) { return -1; }
+    let d: f32 = max(y - 112.0 - wave, 0.0);                                                 // the depth under the surface, exactly here (the top row is always foam)
+    let bank: f32 = max((y < 120.0 ? 112.0 : 104.0) - x, 0.0);                               // pixels to the stair (what lies past it is drawn over by the tiles)
 
     // foam on the surface and along the stair, cut into two flat steps
     let n: f32 = noise(x * 0.22 + t * 0.5, y * 0.3 - t * 0.2);
-    let foam: f32 = max(1.0 - d * 0.45, 1.0 - bank * 0.4) * 1.25 - n * 0.75;
-    if (foam > 0.55) { return 7; }
-    if (foam > 0.3) { return 6; }
+    let foam: f32 = max((1.0 - d * 0.6) * 0.8, (1.0 - bank * 0.5) * 0.55) * 1.25 - n * 0.75;
+    if (foam > 0.75) { return 7; }
+    if (foam > 0.4) { return 6; }
 
     // the waves bend what is under them: the look is pushed sideways by the slope, more the deeper it is
     let w: f32 = noise(x * 0.12 - t * 0.35, y * 0.2 + t * 0.15);
