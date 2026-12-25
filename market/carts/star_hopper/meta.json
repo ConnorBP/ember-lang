@@ -5,9 +5,9 @@
   "author": "Ember Team",
   "tag": "ACTION",
   "summary": "Leap across drifting starfields in low gravity with bounce pads, star-hop jets, and comet hazards.",
-  "changelog": "Global scoreboard (SELECT on the title or the over screen, online): your run score is posted when the run ends.",
-  "version": "1.2.0",
-  "version_code": 120,
+  "changelog": "The scoreboard says so when your earlier score was better: YOUR BEST STAYS.",
+  "version": "1.2.1",
+  "version_code": 121,
   "min_runtime_version": 10000,
   "size_bytes": 21833,
   "sha256": "8ee05e2bbe14f22d4d960c93954a92d93c60dd9e02ac54db46787d575e63f9b3",
@@ -16,7 +16,7 @@
   "icon_sha256": "7eb07ed46f22e23a43a74300705a0b05661ea920ab15cd2e53b24315d3c9ab51",
   "official": true,
   "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
-  "signature": "d2cf5de0d4aff43a71a0aa498abf32c4c4f3ecc46b9ab64836d6a2bbfd9259894b89c76e83fe37d88a01c2ce31d6f06a949e67db9379d56e106e71b459b2c00e",
+  "signature": "d014741347182e717db7ae2fbbc9bd36c7a6027a41ef9883b6a296149ce0461f10134412ccef43da29f007cd65c505d2f3a16457ee693604a057deb333890c05",
   "cart_url": "carts/star_hopper/cart.ember",
   "icon_url": "carts/star_hopper/icon.bmp"
 }

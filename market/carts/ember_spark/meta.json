@@ -5,9 +5,9 @@
   "author": "Ember Team",
   "tag": "ARCADE",
   "summary": "Catch falling embers and gold sparks, dodge ash, and chain combos to keep the forge alive.",
-  "changelog": "Global scoreboard (SELECT on the title or the over screen, online): your run score is posted when the forge goes out.",
-  "version": "1.2.0",
-  "version_code": 120,
+  "changelog": "The scoreboard says so when your earlier score was better: YOUR BEST STAYS.",
+  "version": "1.2.1",
+  "version_code": 121,
   "min_runtime_version": 10000,
   "size_bytes": 22058,
   "sha256": "521d64013179f157cbff3edeafa598120569d8f006c97010e77a4f21679a32d1",
@@ -16,7 +16,7 @@
   "icon_sha256": "d705a415bdf2bead28b744884304f2d79c003dce28b5691ae7b00f1e2dec9a22",
   "official": true,
   "pubkey": "2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56",
-  "signature": "1dd07145c13ef8afb1bc3194378e7e285904379d6c06b8efb3965de2511c3736b76a6ade30c8b80fa921536347baca00fa276c8e8421ff642c878d819fd08507",
+  "signature": "35f206729c29d99cc472aa1e6df757acf07d8f1d78f5dd5cdcfe7336cc15d4b150e28e426058163cc54f619ad08ad1b16a9ce4489a8cf2a2a1fa906bd9c1c00b",
   "cart_url": "carts/ember_spark/cart.ember",
   "icon_url": "carts/ember_spark/icon.bmp"
 }
