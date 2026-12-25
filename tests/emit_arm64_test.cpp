@@ -2481,6 +2481,17 @@ int main() {
         }
     }
 
+    // [40c7] a negative frame size is refused before any table is sized from it (level 2 plans the register temporaries first)
+    {
+        ThinFunction thf; thf.name = "negframe40"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = -4096; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        b0.term.kind = TermKind::Return; b0.term.ret = 0;
+        thf.blocks.push_back(b0);
+        CodeGenCtx cx; set_codegen_level(cx, 2);
+        ck(emit_throws(thf, cx), "[40c7] a negative frame size fails closed at level 2");
+    }
+
     // [40c5] audio.boolbr branches on the flags and writes neither bool, but the slot of each must still lie inside the frame.
     {
         auto build = [&](int32_t home_cmp, int32_t home_not) {

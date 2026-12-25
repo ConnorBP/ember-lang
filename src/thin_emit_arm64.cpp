@@ -2986,7 +2986,7 @@ struct EmitCtx {
         if (want_reads) rd_.init(dense_n_);
         if (want_defs) def_count_.init(dense_n_);
         if (want_slots) {
-            slot_refs_.init(uint32_t(std::min<int64_t>(int64_t(thf.frame.frame_size) + 256, 1 << 20)));
+            slot_refs_.init(uint32_t(std::clamp<int64_t>(int64_t(thf.frame.frame_size) + 256, 0, 1 << 20)));   // (a negative frame size is refused by plan_frame; it must not size a table first)
             auto ref = [&](int64_t off, int n) { if (off != 0 && off != -1) slot_refs_[slot_key(int32_t(off))] += n; };
             for (const auto& p : thf.frame.params) { ref(p.off, 1000); ref(int64_t(p.off) + 8, 1000); }
             ref(thf.frame.struct_ret_ptr_offset, 1000);

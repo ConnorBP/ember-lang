@@ -29,8 +29,7 @@ using Slot = std::function<void(ExprPtr&)>;
 
 // The node types are never derived from one another, so "is it exactly this type" is the same question as dynamic_cast's here and costs a
 // type comparison instead of a walk of the class hierarchy (these walkers run over the whole program several times at load).
-// (type_info objects of one program are unique, so the addresses are compared: operator== would compare the names when the addresses differ)
-template <class T, class B> inline T* exact_as(B& n) { return &typeid(n) == &typeid(T) ? static_cast<T*>(&n) : nullptr; }
+template <class T, class B> inline T* exact_as(B& n) { return typeid(n) == typeid(T) ? static_cast<T*>(&n) : nullptr; }
 
 // every expression slot directly below `e` (not `e` itself)
 void each_child(Expr& e, const Slot& f) {

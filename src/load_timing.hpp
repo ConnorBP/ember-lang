@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
+#include <chrono>
 
 namespace ember {
 
@@ -23,20 +23,16 @@ inline const char* lt_name(LtPhase p) {
 }
 
 struct LtState {
-    int on = -1;
     uint64_t ns[int(LtPhase::kCount)] = {};
     uint64_t calls[int(LtPhase::kCount)] = {};
 };
 inline LtState& lt_state() { static LtState s; return s; }
 inline bool lt_on() {
-    LtState& s = lt_state();
-    if (s.on < 0) { const char* e = std::getenv("EMBER_LOAD_TIMING"); s.on = (e && *e && *e != '0') ? 1 : 0; }
-    return s.on == 1;
+    static const bool on = [] { const char* e = std::getenv("EMBER_LOAD_TIMING"); return e && *e && *e != '0'; }();   // read once (thread-safe)
+    return on;
 }
 inline uint64_t lt_now() {
-    timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 struct LtScope {
     LtPhase p; uint64_t t0;

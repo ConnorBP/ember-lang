@@ -70,7 +70,8 @@ void* alloc_executable(const std::vector<uint8_t>& code) {
         // The RSS failsafe reads /proc each time it runs; code pages grow memory by their size, so the check is made once per megabyte of
         // code mapped (and on the first allocation), not once per function (a cart of 500 functions did 500 reads at load).
         static std::atomic<size_t> unchecked{SIZE_MAX / 2};
-        const size_t u = unchecked.fetch_add(code.size(), std::memory_order_relaxed) + code.size();
+        const size_t mapped = (code.size() + 4095) & ~size_t(4095);   // every function maps whole pages at least
+        const size_t u = unchecked.fetch_add(mapped, std::memory_order_relaxed) + mapped;
         if (u >= (size_t(1) << 20)) {
             unchecked.store(0, std::memory_order_relaxed);
             EMBER_LT(MemCheck);
