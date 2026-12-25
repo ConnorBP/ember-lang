@@ -223,6 +223,17 @@ int main(int argc, char** argv) {
             CHECK(s.block_allocations() == before);   // reserve made room for all of them
             for (int64_t i = 0; i < 500; ++i) CHECK(s.map_find(W, 1, int64_t(0x9e3779b97f4a7c15ull * uint64_t(i + 1))) == i);
         }
+        {   // old blocks of a map stay readable after growth (a pair a script copied before a growth never points to freed memory)
+            const uint64_t reserve_to = 4000;
+            MPair old = mp(mg, 96);
+            const int64_t n0 = old.kn;
+            std::vector<int64_t> oldkeys(static_cast<size_t>(n0));
+            for (int64_t i = 0; i < n0; ++i) oldkeys[size_t(i)] = int64_t(reinterpret_cast<uint64_t*>(old.kp)[i]);
+            CHECK(s.reserve(W, 1, int64_t(reserve_to)) == 0);
+            CHECK(mp(mg, 96).kp != old.kp);
+            for (int64_t i = 0; i < n0; ++i) CHECK(int64_t(reinterpret_cast<uint64_t*>(old.kp)[i]) == oldkeys[size_t(i)]);
+            for (int64_t i = 0; i < n0; ++i) (void)reinterpret_cast<volatile uint8_t*>(old.vp)[i];
+        }
         // the wrong kind of native for a place is refused, and so are wrong places and wrong view lengths
         CHECK(s.push(M, 1) == -1);
         CHECK(s.pop(M, 1) == -1);

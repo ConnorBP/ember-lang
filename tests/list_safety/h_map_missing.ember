@@ -1,0 +1,6 @@
+// Hostile: the key is not there; the trap must come from the native, with nothing read from the guard page.
+global m: map[u8]i64;
+fn main() -> i64 {
+    for (let mut i: u32 = 0; i < 16; i += 1) { m[i as u8] = 1; }
+    return m[200];
+}

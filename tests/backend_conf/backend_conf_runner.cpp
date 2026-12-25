@@ -218,20 +218,24 @@ uint64_t globals_hash(WasmBuildOutput& bo) {
     if (g_list_places.empty()) return fnv(store.data(), n);
     std::vector<uint8_t> copy(store.begin(), store.begin() + std::ptrdiff_t(n));
     uint64_t h = 14695981039346656037ull;
-    std::vector<std::pair<uint64_t, int64_t>> pairs;
+    struct Seen { uint64_t kptr, vptr; int64_t len; };
+    std::vector<Seen> seen;
     for (const ListPlace& p : g_list_places) {
-        uint64_t ptr; int64_t len;
-        std::memcpy(&ptr, store.data() + p.off, 8);
+        // a list holds one pair {ptr, len} (16 bytes); a map two: the keys {ptr, len}, then the values {ptr, len} (32 bytes)
+        uint64_t kptr, vptr = 0; int64_t len;
+        std::memcpy(&kptr, store.data() + p.off, 8);
         std::memcpy(&len, store.data() + p.off + 8, 8);
-        if (!ptr || len < 0 || len > 0x7fffffffll) { ptr = 0; len = 0; }
-        pairs.emplace_back(ptr, len);
-        std::memset(copy.data() + p.off, 0, 16);
+        if (p.ksz) std::memcpy(&vptr, store.data() + p.off + 16, 8);
+        if (!kptr || len < 0 || len > 0x7fffffffll) { kptr = 0; vptr = 0; len = 0; }
+        seen.push_back({kptr, vptr, len});
+        std::memset(copy.data() + p.off, 0, p.ksz ? 32 : 16);
     }
     h = fnv_add(h, copy.data(), n);
     for (size_t i = 0; i < g_list_places.size(); ++i) {
-        const int64_t len = pairs[i].second;
+        const int64_t len = seen[i].len;
         h = fnv_add(h, reinterpret_cast<const uint8_t*>(&len), 8);
-        if (len) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(pairs[i].first)), size_t(len) * g_list_places[i].esz);
+        if (len && g_list_places[i].ksz) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(seen[i].kptr)), size_t(len) * g_list_places[i].ksz);
+        if (len) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(g_list_places[i].ksz ? seen[i].vptr : seen[i].kptr)), size_t(len) * g_list_places[i].esz);
     }
     return h;
 }
@@ -290,7 +294,8 @@ static int runner_main(int argc, char** argv) {
     register_test_natives(natives);
     register_list_natives(natives);   // growable lists T[..]: the imported-memory module imports them like the test natives
     for (const char* n : {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap",
-                          "__ember_list_set_len", "__ember_list_reserve"}) g_test_native_names.push_back(n);
+                          "__ember_list_set_len", "__ember_list_reserve", "__ember_map_find", "__ember_map_at", "__ember_map_put",
+                          "__ember_map_remove"}) g_test_native_names.push_back(n);
     bi.natives = &natives;
     bi.profile = WasmEmitOptions::Profile::Script;
 

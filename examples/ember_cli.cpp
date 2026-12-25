@@ -1388,8 +1388,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
         // loader offers no list natives. Refuse here, with the way round, instead of writing a file nobody can load.
         for (const StructDecl& sd : pr.program.structs)
             if (sd.synthesized && ember::tc::is_growable_name(sd.name)) {
-                std::fprintf(stderr, "ember: a growable list `%s` cannot be written to a .em file: a .em module has no memory "
-                                     "for lists. Use a bounded list `T[..N]`, or run the script from source.\n", sd.name.c_str());
+                std::fprintf(stderr, "ember: the growable %s `%s` cannot be written to a .em file: a .em module has no memory "
+                                     "for lists and maps. Use a bounded list `T[..N]`, or run the script from source.\n",
+                             ember::tc::is_map_name(sd.name) ? "map" : "list", sd.name.c_str());
                 do_cleanup(); return {2};
             }
         EmModule mod;

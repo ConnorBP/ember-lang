@@ -6698,9 +6698,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("the key of this map is " + K->to_string() + ", got " + kt->to_string(), ix->index->loc.line, ix->index->loc.col);
                 e.ty = intern(*V); return e.ty;
             }
-            if (tc_may_run_code(*ix->index))
+            if (tc_may_run_code(*ix->index)) {
                 sema_err("the key of a map calls a function, and the map may move while it runs: compute it into a local first "
                     "(`let k = f(); m[k]`)", ix->index->loc.line, ix->index->loc.col);
+                e.ty = intern(*V); return e.ty;
+            }
             const Loc ml = ix->loc;
             ExprPtr cv = tc_gmap_values_view(*tc_pristine, bt, ml);
             ix->index = tc::call("__ember_map_at", tc_gmap_place_args(*tc_pristine, bt, tc_gmap_key_arg(std::move(ix->index), K, ml), ml), ml);
@@ -11872,12 +11874,6 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
                 sema_err("the key of get(...) is used twice: compute it into a local first (`let k = ...; get(" + mname + ", k, d)`)",
                     key->loc.line, key->loc.col);
                 c.ty = elem ? intern(*elem) : intern(type_i64());
-                return true;
-            }
-            if (K && tc_may_run_code(*key)) {
-                sema_err("the key of a map calls a function, and the map may move while it runs: compute it into a local first "
-                    "(`let k = f(); " + c.name + "(" + mname + ", k...)`)", key->loc.line, key->loc.col);
-                c.ty = isget ? (elem ? intern(*elem) : intern(type_i64())) : &type_bool();
                 return true;
             }
             auto place = [&]() {

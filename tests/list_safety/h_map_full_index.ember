@@ -1,0 +1,16 @@
+// Hostile: a map exactly as long as its block; reading and writing the value of a missing key, and one more key, must trap or grow, never
+// touch the guard page; the same after remove, clear and a refill.
+global m: map[u32]i64;
+fn main() -> i64 {
+    for (let mut i: u32 = 0; i < 8; i += 1) { m[i * 5] = i as i64; }
+    let a = get(m, 40, 77);
+    m[40] = 5;                      // the 9th key: the block grows
+    remove(m, 0);
+    remove(m, 35);
+    remove(m, 12345);
+    clear(m);
+    for (let mut i: u32 = 0; i < 9; i += 1) { m[i] = 1; }
+    for (let mut i: u32 = 0; i < 9; i += 1) { m[i] += 1; }
+    let b = m[8];
+    return a + b + len(m);
+}

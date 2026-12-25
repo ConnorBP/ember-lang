@@ -1,0 +1,24 @@
+// Hostile: keys that fill a table almost to its load limit with a long run that wraps around the end of the index table; every lookup, add and
+// remove must stay inside the table (the table ends at a guard page too).
+global m: map[i64]i64;
+fn unmix(x: u64) -> u64 {
+    let mut z = x;
+    z = z ^ (z >> 31) ^ (z >> 62);
+    z = z * 0x319642b2d24d8ec3;
+    z = z ^ (z >> 27) ^ (z >> 54);
+    z = z * 0x96de1b173f119089;
+    z = z ^ (z >> 30) ^ (z >> 60);
+    return z - 0x9E3779B97F4A7C15;
+}
+fn main() -> i64 {
+    reserve(m, 64);            // 128 slots
+    let mut s: i64 = 0;
+    for (let mut j: u64 = 0; j < 64; j += 1) {
+        let k = unmix((j << 7) | 127) as i64;       // every key starts at the last slot of the table: the run wraps to the start
+        m[k] = j as i64;
+    }
+    for (let mut j: u64 = 0; j < 64; j += 1) { let k = unmix((j << 7) | 127) as i64; s += m[k]; }
+    for (let mut j: u64 = 0; j < 64; j += 2) { remove(m, unmix((j << 7) | 127) as i64); }
+    for (let mut j: u64 = 0; j < 64; j += 1) { s += has(m, unmix((j << 7) | 127) as i64) ? 1000 : 0; }
+    return s + len(m);
+}

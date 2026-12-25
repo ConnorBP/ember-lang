@@ -69,7 +69,7 @@ function fnvStep(h, bytes) {
 // freed (the real store keeps old blocks for the life of the module too). `places` is what backend_conf_runner wrote next to the module.
 function makeListStore(meta, mem, places, host) {
   const byOff = new Map();
-  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, cap: 0, len: 0, started: false });
+  for (const p of places) byOff.set(meta.globals_base + p.off, { p, addr: meta.globals_base + p.off, blk: 0, kblk: 0, cap: 0, len: 0, started: false, table: null, tcap: 0 });
   let heapTop = mem.buffer.byteLength;
   const MAXE = 2147483647;
   const dv = () => new DataView(mem.buffer);
@@ -93,15 +93,36 @@ function makeListStore(meta, mem, places, host) {
     if (heapTop > have) mem.grow(Math.ceil((heapTop - have) / 65536));
     return at;
   };
+  const isMap = (pl) => pl.p.ksz !== 0;
   const pairOf = (pl) => (pl.blk ? { ptr: BigInt(pl.blk), len: BigInt(pl.len) } : { ptr: 0n, len: 0n });
-  const publish = (pl) => { const d = dv(), q = pairOf(pl); d.setBigUint64(pl.addr, q.ptr, true); d.setBigInt64(pl.addr + 8, q.len, true); };
-  const acquire = (place, plen) => {
+  // a list holds one pair {ptr, len}; a map two: the keys, then the values
+  const publish = (pl) => {
+    const d = dv(), q = pairOf(pl);
+    if (isMap(pl)) {
+      d.setBigUint64(pl.addr, q.ptr ? BigInt(pl.kblk) : 0n, true); d.setBigInt64(pl.addr + 8, q.len, true);
+      d.setBigUint64(pl.addr + 16, q.ptr, true); d.setBigInt64(pl.addr + 24, q.len, true);
+    } else { d.setBigUint64(pl.addr, q.ptr, true); d.setBigInt64(pl.addr + 8, q.len, true); }
+  };
+  // kind: 'list' (default), 'map', 'any'
+  const acquire = (place, plen, kind) => {
+    kind = kind || 'list';
     if (plen !== 1n) { raise('bounds check'); return null; }
     const pl = byOff.get(place);
     if (!pl) { raise('bounds check'); return null; }
-    const d = dv(), ptr = d.getBigUint64(place, true), len = d.getBigInt64(place + 8, true), q = pairOf(pl);
-    if (ptr !== q.ptr || len !== q.len) {
-      if (ptr === 0n && len === 0n) pl.len = 0;      // the host reset its globals
+    if (kind !== 'any' && isMap(pl) !== (kind === 'map')) { raise('bounds check'); return null; }
+    const d = dv(), q = pairOf(pl);
+    let same, zero;
+    if (isMap(pl)) {
+      const a = d.getBigUint64(place, true), b = d.getBigInt64(place + 8, true), c = d.getBigUint64(place + 16, true), e = d.getBigInt64(place + 24, true);
+      same = a === (q.ptr ? BigInt(pl.kblk) : 0n) && b === q.len && c === q.ptr && e === q.len;
+      zero = a === 0n && b === 0n && c === 0n && e === 0n;
+    } else {
+      const ptr = d.getBigUint64(place, true), len = d.getBigInt64(place + 8, true);
+      same = ptr === q.ptr && len === q.len;
+      zero = ptr === 0n && len === 0n;
+    }
+    if (!same) {
+      if (zero) { pl.len = 0; if (pl.table) pl.table.fill(0); }      // the host reset its globals
       else { raise('bounds check'); return null; }
     }
     return pl;
@@ -120,6 +141,64 @@ function makeListStore(meta, mem, places, host) {
     return true;
   };
   const oob = (pl) => raise('bounds check');
+  // ---- maps: the same dense key and value arrays and index table as src/list_store.cpp (hash, probing, growth, charges) ----
+  const M64 = 0xffffffffffffffffn, MAXM = 268435456;
+  const mix = (k) => {
+    let z = (k + 0x9E3779B97F4A7C15n) & M64;
+    z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & M64;
+    z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & M64;
+    return z ^ (z >> 31n);
+  };
+  const tableSlotsFor = (cap) => { let t = 4; while (t < cap * 2) t *= 2; return t; };
+  const canon = (pl, key) => BigInt.asUintN(8 * Math.min(pl.p.ksz, 8), key);
+  const keyAt = (pl, i) => {
+    const d = dv(), a = pl.kblk + i * pl.p.ksz;
+    let v = 0n;
+    for (let b = pl.p.ksz - 1; b >= 0; --b) v = (v << 8n) | BigInt(d.getUint8(a + b));
+    return v;
+  };
+  const lookup = (pl, k) => {   // { at, slot, probes }
+    if (!pl.table || pl.len === 0) return { at: -1, slot: pl.tcap ? Number(mix(k) & BigInt(pl.tcap - 1)) : 0, probes: 0 };
+    const mask = pl.tcap - 1;
+    let s = Number(mix(k) & BigInt(mask)), probes = 0;
+    for (;;) {
+      ++probes;
+      const e = pl.table[s];
+      if (e === 0) return { at: -1, slot: s, probes };
+      if (keyAt(pl, e - 1) === k) return { at: e - 1, slot: s, probes };
+      s = (s + 1) & mask;
+    }
+  };
+  const chargeProbes = (probes) => charge(Math.floor(probes / 4));
+  const rebuild = (pl, leaveOut) => {
+    if (!pl.table) return;
+    pl.table.fill(0);
+    const mask = pl.tcap - 1, n = pl.len - leaveOut;
+    for (let i = 0; i < n; ++i) {
+      let s = Number(mix(keyAt(pl, i)) & BigInt(mask));
+      while (pl.table[s]) s = (s + 1) & mask;
+      pl.table[s] = i + 1;
+    }
+  };
+  const ensureMap = (pl, need, exact) => {
+    if (need < 0 || need > MAXM) { raise('out of memory'); return false; }
+    if (need <= pl.cap) return true;
+    let ncap;
+    if (pl.cap === 0) ncap = exact ? need : Math.max(8, need); else ncap = Math.max(need, pl.cap * 2);
+    if (ncap > MAXM) ncap = MAXM;
+    const esz = pl.p.esz, ksz = pl.p.ksz, ntab = tableSlotsFor(ncap);
+    if (!charge(Math.floor(pl.len * (esz + ksz) / 16) + Math.floor(pl.len / 2))) return false;
+    const nv = alloc(ncap * esz), nk = alloc(ncap * ksz);
+    if (pl.blk && pl.len > 0) {
+      const m = new Uint8Array(mem.buffer);
+      m.copyWithin(nv, pl.blk, pl.blk + pl.len * esz);
+      m.copyWithin(nk, pl.kblk, pl.kblk + pl.len * ksz);
+    }
+    pl.blk = nv; pl.kblk = nk; pl.cap = ncap; pl.started = true;
+    pl.table = new Uint32Array(ntab); pl.tcap = ntab;
+    rebuild(pl, 0);
+    return true;
+  };
   const nat = {
     __ember_list_push: (place, plen) => {
       const pl = acquire(place, plen); if (!pl) return -1n;
@@ -158,8 +237,13 @@ function makeListStore(meta, mem, places, host) {
       pl.len -= 1; publish(pl); return 0n;
     },
     __ember_list_set_len: (place, plen, n) => {
-      const pl = acquire(place, plen); if (!pl) return -1n;
+      const pl = acquire(place, plen, 'any'); if (!pl) return -1n;
       if (n < 0n) return oob(pl);
+      if (isMap(pl)) {   // clear is all a map has
+        if (n !== 0n) return oob(pl);
+        if (pl.len > 0 && pl.table) { if (!charge(Math.floor(pl.tcap * 4 / 16))) return -1n; pl.table.fill(0); }
+        pl.len = 0; publish(pl); return 0n;
+      }
       if (n > BigInt(pl.len)) {
         if (n > BigInt(MAXE)) return raise('out of memory');
         const nn = Number(n), add = nn - pl.len, esz = pl.p.esz;
@@ -171,11 +255,58 @@ function makeListStore(meta, mem, places, host) {
       publish(pl); return 0n;
     },
     __ember_list_reserve: (place, plen, n) => {
-      const pl = acquire(place, plen); if (!pl) return -1n;
+      const pl = acquire(place, plen, 'any'); if (!pl) return -1n;
       if (n < 0n) return oob(pl);
+      if (isMap(pl)) {
+        if (n > BigInt(MAXM)) return raise('out of memory');
+        if (!ensureMap(pl, Number(n), true)) return -1n;
+        publish(pl); return 0n;
+      }
       if (n > BigInt(MAXE)) return raise('out of memory');
       if (!ensure(pl, Number(n), true)) return -1n;
       publish(pl); return 0n;
+    },
+    __ember_map_find: (place, plen, key) => {
+      const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
+      const r = lookup(pl, canon(pl, key));
+      if (!chargeProbes(r.probes)) return -1n;
+      return BigInt(r.at);
+    },
+    __ember_map_at: (place, plen, key) => {
+      const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
+      const r = lookup(pl, canon(pl, key));
+      if (!chargeProbes(r.probes)) return -1n;
+      if (r.at < 0) return oob(pl);
+      return BigInt(r.at);
+    },
+    __ember_map_put: (place, plen, key) => {
+      const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
+      const k = canon(pl, key);
+      let r = lookup(pl, k);
+      if (!chargeProbes(r.probes)) return -1n;
+      if (r.at >= 0) return BigInt(r.at);
+      const grows = pl.len + 1 > pl.cap;
+      if (!ensureMap(pl, pl.len + 1, false)) return -1n;
+      if (grows) r = lookup(pl, k);   // the table is new: the slot is looked up there (its probes belong to the growth)
+      const esz = pl.p.esz, ksz = pl.p.ksz, at = pl.len, m = new Uint8Array(mem.buffer);
+      for (let b = 0; b < ksz; ++b) m[pl.kblk + at * ksz + b] = Number((k >> BigInt(8 * b)) & 0xffn);
+      m.fill(0, pl.blk + at * esz, pl.blk + (at + 1) * esz);
+      pl.table[r.slot] = at + 1;
+      pl.len += 1; publish(pl); return BigInt(at);
+    },
+    __ember_map_remove: (place, plen, key) => {
+      const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
+      const r = lookup(pl, canon(pl, key));
+      if (!chargeProbes(r.probes)) return -1n;
+      if (r.at < 0) return 0n;
+      const esz = pl.p.esz, ksz = pl.p.ksz, at = r.at, after = pl.len - at - 1;
+      if (!charge(Math.floor(after * (esz + ksz) / 16) + Math.floor(pl.tcap / 16))) return -1n;
+      if (after) {
+        const m = new Uint8Array(mem.buffer);
+        m.copyWithin(pl.kblk + at * ksz, pl.kblk + (at + 1) * ksz, pl.kblk + (at + 1 + after) * ksz);
+        m.copyWithin(pl.blk + at * esz, pl.blk + (at + 1) * esz, pl.blk + (at + 1 + after) * esz);
+      }
+      pl.len -= 1; rebuild(pl, 0); publish(pl); return 0n;
     },
   };
   // the hash of the globals: the block with the 16 bytes of every pair zeroed, then each list's length and element bytes
@@ -184,16 +315,18 @@ function makeListStore(meta, mem, places, host) {
     const d = dv(), copy = Uint8Array.from(gbytes), parts = [];
     for (const p of places) {
       let ptr = d.getBigUint64(meta.globals_base + p.off, true), len = d.getBigInt64(meta.globals_base + p.off + 8, true);
-      if (ptr === 0n || len < 0n || len > 0x7fffffffn) { ptr = 0n; len = 0n; }
-      parts.push([Number(ptr), Number(len), p.esz]);
-      copy.fill(0, p.off, p.off + 16);
+      let vptr = p.ksz ? d.getBigUint64(meta.globals_base + p.off + 16, true) : 0n;
+      if (ptr === 0n || len < 0n || len > 0x7fffffffn) { ptr = 0n; vptr = 0n; len = 0n; }
+      parts.push([Number(ptr), Number(len), p.esz, p.ksz, Number(vptr)]);
+      copy.fill(0, p.off, p.off + (p.ksz ? 32 : 16));
     }
     let h = fnvStep(0xcbf29ce484222325n, copy);
     const m = new Uint8Array(mem.buffer);
-    for (const [ptr, len, esz] of parts) {
+    for (const [ptr, len, esz, ksz, vptr] of parts) {
       const lb = new Uint8Array(8); new DataView(lb.buffer).setBigInt64(0, BigInt(len), true);
       h = fnvStep(h, lb);
-      if (len) h = fnvStep(h, m.subarray(ptr, ptr + len * esz));
+      if (len && ksz) h = fnvStep(h, m.subarray(ptr, ptr + len * ksz));
+      if (len) h = fnvStep(h, m.subarray(ksz ? vptr : ptr, (ksz ? vptr : ptr) + len * esz));
     }
     return h.toString(16).padStart(16, '0');
   };

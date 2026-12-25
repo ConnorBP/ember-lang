@@ -1,0 +1,24 @@
+// Hostile: maps with unequal key and value sizes grow through every capacity (8, 16, 32 ... 1024) and every entry is read back; the last
+// entry of each block is written and read right at the end of the block, so a block sized with the wrong one of the two sizes dies.
+struct Big { a: i64; b: i64; c: i64; d: i64; e: i64; }
+global wide: map[u8]Big;
+global narrow: map[u64]u8;
+global mid: map[u16]i32;
+
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: u32 = 0; i < 250; i += 1) {
+        wide[i as u8] = Big { a: i as i64, b: 1, c: 2, d: 3, e: 4 };
+        wide[i as u8].e += 1;
+        narrow[(i as u64) * 0x9e3779b97f4a7c15] = i as u8;
+        mid[(i * 3) as u16] = i as i32;
+    }
+    for (let mut i: u32 = 0; i < 250; i += 1) {
+        s += wide[i as u8].a + wide[i as u8].e + (narrow[(i as u64) * 0x9e3779b97f4a7c15] as i64) + (mid[(i * 3) as u16] as i64);
+    }
+    for (k in wide) { s += wide[k].d; }
+    for (k in narrow) { s += narrow[k] as i64; }
+    reserve(narrow, 5000);
+    for (let mut i: u32 = 250; i < 2000; i += 1) { narrow[(i as u64) * 0x9e3779b97f4a7c15] = 1; }
+    return s + len(narrow) + len(wide) + len(mid);
+}

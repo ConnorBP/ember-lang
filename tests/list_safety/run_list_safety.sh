@@ -7,7 +7,7 @@
 #
 # Controls, which must fail: the same corpus with the store built with one fault at a time (backend_conf_runner_lf: EMBER_LIST_FAULT=n)
 #   1 growth frees the old block   2 a block is made for half its capacity   3 the push that fills a block publishes one length too many
-#   4 insert moves one element too many
+#   4 insert moves one element too many   (maps: 1, 2 and 3 must also kill a map program; 7, 8 and 9 are caught by list_model and list_store_test)
 # Every fault must kill at least one program on the interpreter and on the JIT separately.
 build=$1
 here=$(cd "$(dirname "$0")" && pwd)
@@ -39,6 +39,19 @@ if [ -x "$build/backend_conf_runner_lf" ]; then
       if [ $killed -eq 0 ]; then echo "FAIL: fault $fault survived on $be"; fail=1; else echo "ok: fault $fault killed $killed program(s) on $be"; fi
     done
   done
+  # the faults 2 and 3 must also kill a MAP program on each back end (the map half of the store has its own blocks: values, keys and index table)
+  # (fault 1, an old block freed, cannot be seen by a map program: a script holds no view of a map, and a pair read before a native
+  # that moves blocks is never used after it. list_store_test reads a map's old blocks after growth instead.)
+  for fault in 2 3; do
+    for be in --no-jit --no-interp; do
+      killed=0
+      for f in "$here"/h_map_*.ember; do
+        EMBER_LIST_GUARD=1 EMBER_LIST_FAULT=$fault "$build/backend_conf_runner_lf" --passes default $be "$f" >/dev/null 2>&1
+        [ $? -ne 0 ] && killed=$((killed + 1))
+      done
+      if [ $killed -eq 0 ]; then echo "FAIL: fault $fault survived the map programs on $be"; fail=1; else echo "ok: fault $fault killed $killed map program(s) on $be"; fi
+    done
+  done
 else
   echo "no backend_conf_runner_lf: the controls were not run"; [ -n "$LIST_SAFETY_NEED_CONTROLS" ] && fail=1
 fi
@@ -49,5 +62,9 @@ if "$build/ember_cli" emit-em "$here/h_grow_view.ember" "$em_tmp/x.em" >/dev/nul
     echo "FAIL: emit-em wrote a .em file for a program with a growable list"; fail=1
 fi
 [ -e "$em_tmp/x.em" ] && { echo "FAIL: a .em file was left behind"; fail=1; }
-[ $fail -eq 0 ] && echo "ok: emit-em refuses a growable list"
+if "$build/ember_cli" emit-em "$here/h_map_missing.ember" "$em_tmp/y.em" >/dev/null 2>&1; then
+    echo "FAIL: emit-em wrote a .em file for a program with a map"; fail=1
+fi
+[ -e "$em_tmp/y.em" ] && { echo "FAIL: a .em file was left behind (map)"; fail=1; }
+[ $fail -eq 0 ] && echo "ok: emit-em refuses a growable list and a map"
 exit $fail
