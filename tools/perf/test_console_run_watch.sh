@@ -17,6 +17,9 @@ want='watch t3 nums=5[0,11,22,33,44] dots=5 stock=3{0:0,7:1,14:2} ages=1{"Romi":
 line0="$(run "$CART" --ticks 1 --watch 'nums,stock,ages,nums[0]' --watch-every 1 2>&1 | grep '^watch t0 ' | head -1)"
 [ -z "$line0" ] && line0="$(run "$CART" --ticks 1 --watch 'nums,stock,ages,nums[0]' --watch-every 1 2>&1 | grep '^watch t' | head -1)"
 case "$line0" in *"nums=5["*) ok "after tick 1 the entries are there" ;; *) bad "tick 1 line: $line0" ;; esac
+# a bounded list (`T[..N]`) prints like a growable one: its length, its first elements, an element by its index
+line3="$(run "$CART" --ticks 2 --watch 'note,note[1],note[5]' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
+[ "$line3" = "watch t2 note=2[72,73] note[1]=73 note[5]=none" ] && ok "a bounded list prints its length and elements" || bad "bounded list line: $line3"
 # a scalar and an array global still print as before, and a name that is nothing is ?
 line2="$(run "$CART" --ticks 2 --watch 'done,nothing' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
 [ "$line2" = "watch t2 done=1 nothing=?" ] && ok "scalars are as before, an unknown name is ?" || bad "scalar line: $line2"

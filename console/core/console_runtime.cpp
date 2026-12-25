@@ -1469,7 +1469,8 @@ bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out
 }
 // The value of a list or map global for --watch (plan_MAP_STRING_KEYS.md section 4): `nums` = `5[0,11,22,33,44]` (the first 8, then `..`),
 // `nums[2]` = `22` (`none` out of range), a map `stock` = `3{0:0,7:1,14:2}` (text keys in quotes), `stock[7]`, `ages[Romi]` = the value by
-// its key (`none` when it is not there). A list of structs prints its length only. No blanks inside a value. False: not a list or map.
+// its key (`none` when it is not there). A list of structs prints its length only. A bounded list (`T[..N]`) prints like a growable one.
+// No blanks inside a value. False: not a list or map.
 bool watch_value(const char* name, std::string* out) {
     const Runtime& R = g_rt;
     if (!R.mod || !name || !out) return false;
@@ -1485,23 +1486,43 @@ bool watch_value(const char* name, std::string* out) {
     }
     const auto t = m.gb.types.find(base);
     const auto o = m.gb.offsets.find(base);
-    if (t == m.gb.types.end() || o == m.gb.offsets.end() || !t->second || !tc::is_growable(t->second) || !m.lists) return false;
+    if (t == m.gb.types.end() || o == m.gb.offsets.end() || !t->second) return false;
     const Type* ty = t->second;
-    const bool is_map = tc::is_map(ty);
+    const bool bounded = tc::is_bounded(ty);   // `T[..N]`: the length and the elements lie in the globals themselves
+    if (!bounded && (!tc::is_growable(ty) || !m.lists)) return false;
+    const bool is_map = !bounded && tc::is_map(ty);
     const auto st = m.layouts.find(ty->struct_name);
     if (st == m.layouts.end()) return false;
-    const auto sf = st->second.fields.find("s");
-    if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return false;
-    const auto core = m.layouts.find(sf->second.ty->elem->struct_name);
-    if (core == m.layouts.end()) return false;
-    auto part = [&](const char* f) -> const Type* {
-        const auto it = core->second.fields.find(f);
-        return it != core->second.fields.end() && it->second.ty ? it->second.ty->elem.get() : nullptr;
-    };
     ListStore::View v;
-    if (!m.lists->view(uint32_t(o->second + sf->second.offset), &v)) { *out = "?"; return true; }
-    const Type* vt = part("v");
-    const Type* kt = part("k");
+    const Type* vt = nullptr;
+    const Type* kt = nullptr;
+    if (bounded) {
+        const auto lf = st->second.fields.find("len");
+        const auto itf = st->second.fields.find("items");
+        if (lf == st->second.fields.end() || itf == st->second.fields.end() || !itf->second.ty || !itf->second.ty->elem) return false;
+        vt = itf->second.ty->elem.get();
+        const uint64_t esz = uint64_t(global_value_bytes(vt, &m.layouts));
+        const uint64_t room = uint64_t(itf->second.ty->array_len);
+        const uint64_t at = uint64_t(o->second);
+        if (esz == 0 || at + uint64_t(lf->second.offset) + 8 > m.gb_store.size() || at + uint64_t(itf->second.offset) + room * esz > m.gb_store.size()) return false;
+        int64_t n = 0;
+        std::memcpy(&n, m.gb_store.data() + at + lf->second.offset, 8);
+        v.len = n < 0 ? 0 : (uint64_t(n) > room ? int64_t(room) : n);
+        v.esz = uint32_t(esz);
+        v.values = m.gb_store.data() + at + itf->second.offset;
+    } else {
+        const auto sf = st->second.fields.find("s");
+        if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return false;
+        const auto core = m.layouts.find(sf->second.ty->elem->struct_name);
+        if (core == m.layouts.end()) return false;
+        auto part = [&](const char* f) -> const Type* {
+            const auto it = core->second.fields.find(f);
+            return it != core->second.fields.end() && it->second.ty ? it->second.ty->elem.get() : nullptr;
+        };
+        if (!m.lists->view(uint32_t(o->second + sf->second.offset), &v)) { *out = "?"; return true; }
+        vt = part("v");
+        kt = part("k");
+    }
     const bool text_keys = v.text & 1;
     auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) {
         if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty() || et->is_float()) return false;
