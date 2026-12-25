@@ -327,6 +327,39 @@ global, and you cannot write through it). Two texts compare with `==` and `!=` b
 per 16 bytes of the key plus a few for the probing, however long or alike the keys are; the letters count against the 16 MiB of the lists
 and maps. Not here: `.em` files and `emit-wasm` (as for every list and map), and a `string` handle as a key (put it into a `u8[..N]` first).
 
+**Saving one.** Nothing saves a map by itself, with number keys neither: pack it into bytes and hand them to `blob_save`
+(each entry here is one length byte, the letters, and the value in 8 bytes).
+
+```ember
+global bag: map[string]i64;
+global out: u8[..4096];
+global raw: u8[4096];
+
+fn save_bag() {
+    clear(out);
+    for (k in bag) {
+        push(out, len(k) as u8);
+        for (c in k) { push(out, c); }
+        for (let mut i: i64 = 0; i < 8; i += 1) { push(out, ((bag[k] >> (i * 8)) & 255) as u8); }
+    }
+    blob_save(out[..], 0 + 16 * len(out));
+}
+fn load_bag() -> bool {
+    let n: i64 = blob_load(raw[..], 0);
+    clear(bag);
+    let mut p: i64 = 0;
+    while (p < n) {
+        let kl: i64 = raw[p] as i64;
+        if (p + 1 + kl + 8 > n) { clear(bag); return false; }      // a damaged save: start empty
+        let mut v: i64 = 0;
+        for (let mut i: i64 = 0; i < 8; i += 1) { v = v | ((raw[p + 1 + kl + i] as i64) << (i * 8)); }
+        bag[raw[p + 1 .. p + 1 + kl]] = v;                          // the map copies the letters out of `raw`
+        p += 1 + kl + 8;
+    }
+    return true;
+}
+```
+
 ## Slices
 
 A slice type is written `T[]`. A slice is a two-word value: a pointer and a length. There is no slice-of-slice

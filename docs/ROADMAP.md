@@ -3567,7 +3567,7 @@ Open:
 - The JavaScript twin of the store (test harness) has no memory allowance, so a `reserve` past the allowance differs between the native runner and the twin.
 - `xs[i]` out of range does not name the list; `@realtime` and `@shader` refusals name the native (`__ember_list_push`) and not `push`.
 - The natives are callable by their names (`__ember_list_push`); the place check refuses everything that is not a list.
-- No spelling for an array of maps; no warning for removing from a list or map while walking it; (the console `--watch` prints lists and maps since 2026-12-25) more than 100,000 list places in one program are not registered.
+- No spelling for an array of maps; no warning for removing from a list or map while walking it; (the console `--watch` prints lists and maps since 2026-12-25) more than 100,000 list places in one program are not registered. Open after the review of the text maps (2026-12-25, details in TODO.md under GA-LANG-14): the temporaries of list and map statements are not reused in the frame (many walks in one function leave the native JIT), `--watch` for struct and float values, a `string` handle as a key in `ember run`, `map[K]string` values.
 - The Win64 tree-walker has not been run with lists.
 
 ## Ember Pocket: the Shader System Completed (user 2026-12-24, branch `feat/shader-complete`, builders A and B)
