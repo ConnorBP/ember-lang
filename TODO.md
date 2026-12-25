@@ -1093,5 +1093,7 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [ ] A new context that cannot be made: the program ends (exit 3). Decide whether it should go on with the processor's picture where it can, and free nothing through a context that is gone.
 - [ ] Losses that keep coming whatever the cart: a limit for the whole run, not only for one cart.
 - [ ] `cells[k]` in shader code with an index that is not `i64` (a `u8` for example) is now refused, and the message names `ember_arr_get_cells`: accept it as before, or name `cells[...]`.
+- [ ] A game that stops on an array read inside a helper a shader calls as well: the stop names a line of the generated read (`ember_arr_get_NAME`), not the cart's line. Map it back to the `cells[...]` of the cart.
+- [ ] A helper that a shader calls gives the shader's value for a NaN cast (-2147483648) in the game too, where it gave 0 before; a function only the game calls is unchanged. The guide should say it next to the 32-bit rule for such helpers.
 - [ ] `return 0 - 1` in a picture shader over another shader's picture: the chip and the processor differ (a literal `-1` is fine).
 - [ ] At landing: `node tools/embed_console_docs.cjs` (the guide's copy for the Docs panel is stale since the grid section) and the web modules.
