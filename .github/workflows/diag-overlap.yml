@@ -5,20 +5,25 @@ on:
 jobs:
   loop:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev libegl1 libgles2 libgl1-mesa-dri libegl-mesa0
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -B b
-          cmake --build b --target ember_pocket_native pocket_display_gl_test -j 4
-      - name: twenty times, four at once
+          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip
+          cmake -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_LINUX_CONSOLE=ON -B b
+          cmake --build b -j 4
+      - name: the neighbourhood of the test, eight times
         run: |
-          B=$(find b -name ember_pocket_native -type f | head -1); G=$(find b -name pocket_display_gl_test -type f | head -1)
-          run() { mode=$1; shift; for i in $(seq 1 20); do echo $i; done | xargs -P 4 -I{} env "$@" sh -c "bash console/linux/test_overlap_native.sh $B $G $PWD > $mode.{}.log 2>&1; echo $mode rc \$?" | sort | uniq -c; grep -h 'FAIL\|DONE\|WINDOW\|window:' $mode.*.log | cut -c1-400 | head -20; }
-          run plain X=1
-          run nocache EMBER_SHADER_CACHE=off
-          run nomesacache MESA_SHADER_CACHE_DISABLE=true
-          run onethread LP_NUM_THREADS=0
-          run noseeskip EMBER_SEE_SKIP=0
+          cd b
+          for i in 1 2 3 4 5 6 7 8; do
+            ctest -j 4 -LE 'soak|backend_conf' --timeout 300 --output-on-failure -I 505,560 -E '^(shader_core_vox|web_shader|bench_ember_vs_as|bench_codegen_paths|linux_market_live|linux_console_headless|filter_lab_.*|console_headless|console_headless_jit|fp_host)$' > r$i.log 2>&1 || true
+            echo "round $i: $(grep 'tests passed' r$i.log)"; grep -A6 'overlap_e2e.*\*\*\*' r$i.log | cut -c1-400 || true
+          done
