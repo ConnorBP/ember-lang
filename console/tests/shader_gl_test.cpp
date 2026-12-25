@@ -1633,6 +1633,45 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     }
     std::printf("ENDLESS_COMPILE the twin's text compiled on this context %.1f ms for %d pictures' programs\n", compile_ms, pairs);
   }
+  // ---- 1b. vox_skin in an endless world: a loose block shifts its picture by a hash of its TRUE place (vox_home added to the window's place), on the chip and on the processor alike.
+  // The same land (it is made round the place) at home, 100 million blocks out and at negative places must look different in its loose pictures (the place is part of the hash), and the chip
+  // must draw the processor's picture. Control: an author's own vox_skin that hashes the window's place without home draws the same picture everywhere (the seen difference is the home). ----
+  {
+    const std::string keep = g_ecart;
+    auto skinned = [&](const std::string& base, bool raw_place) {
+      bool f1 = false, f2 = false, f3 = false;
+      std::string t = repl(base, "let c: i64 = vox_paint(h);", "let c: i64 = vox_skin(h, 1.2) & 15;", &f1);
+      t = repl(t, "vox_block(DIRT, 1, 1, 0);", "vox_block(DIRT, 1, 1, 512);", &f2);
+      t = repl(t, "vox_block(GRASS, 2, 2, 0);", "vox_block(GRASS, 2, 2, 512);", &f3);
+      if (!(f1 && f2 && f3)) { std::fprintf(stderr, "endless skin cart: a line was not found\n"); std::exit(2); }
+      if (raw_place)   // the author's own vox_skin, with the window's place and no home
+        t += "\nfn vox_skin(h: Hit, calm: f32) -> i64 {\n    if (h.id == 0) { return 0; }\n    __vox_uv(h.u, h.v);\n    __vox_far(h.far);\n    return __vox_skin(h.id as i64, h.side as i64, h.x as i64, h.y as i64, h.z as i64, calm);\n}\n"
+             "fn vox_skin_light(s: i64) -> f32 { return ((8 + ((s >> 4) & 7)) << (s >> 7)) as f32 * 0.0625; }\n";
+      return t;
+    };
+    int differ_from_home = 0, raw_same_as_home = 0, raw_loaded = 0, n = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2600)}) {
+      std::vector<uint8_t> home_pic, raw_home;
+      for (const int64_t d : {int64_t(0), int64_t(100000000), int64_t(-3000000)}) {
+        EPose p; p.yaw = yaw; p.dx = d; p.dz = d == 0 ? 0 : -d / 2;
+        g_ecart = skinned(keep, false);
+        const std::string cart = ecart_for(p);
+        const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+        Diff df; int lb = 0;
+        const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df) && (lvl_matches(g, c, &lb) || lb * 100 <= 23040);
+        ok(m && distinct_colours(g.idx) >= 5, "endless skin: the chip draws the processor's picture at (" + std::to_string(d) + "), yaw " + std::to_string(yaw));
+        g_ecart = skinned(keep, true);
+        const EPic gr = epicture(sg, 1, ecart_for(p), 1 << 30, err);
+        if (d == 0) { home_pic = g.idx; raw_home = gr.idx; continue; }
+        ++n; differ_from_home += g.idx != home_pic;
+        if (gr.good) { ++raw_loaded; raw_same_as_home += gr.idx == raw_home; }
+      }
+    }
+    g_ecart = keep;
+    std::printf("ENDLESS_SKIN %d of %d pictures far from home differ from home's; control (no home in the hash): %d of %d are the same as home's\n", differ_from_home, n, raw_same_as_home, raw_loaded);
+    ok(n > 0 && differ_from_home == n, "endless skin: the loose pictures depend on the true place (every far picture differs from home's)");
+    ok(raw_loaded > 0 && raw_same_as_home == raw_loaded, "endless skin control: a hash of the window's place without home draws the same picture everywhere");
+  }
   // ---- 2. the window's seam in view in every direction ----
   {
     int bad = 0, n = 0;
