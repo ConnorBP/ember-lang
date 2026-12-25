@@ -211,6 +211,10 @@ fn tick() {
 
 `vox_sun(x, y, z)` (an `i64` direction in thousandths, any length, y up) tells the console where the light is; it returns 1 once a map for that direction is ready. In `tick`, the console sweeps the world once a row at a time and keeps, for every line of the light, the height where its shadow ends and one band (a crown or an arch) that it passes under. The map is a texture of 512 x 256 numbers, three copies like the world, and `vox_sunlit(h)` reads it: one lookup, two lines mixed, whatever the world's size. A cart that never calls `vox_sunlit` pays nothing.
 
+![the same test world lit from four directions](img/sun_map.png)
+
+The test world (`console/tests/shaders_vox/sun_view.ember`) lit from four directions: the shade of every hit in dark red, light ground in cream, as the chip draws it and as the processor draws it (the two are the same pictures).
+
 Rules for an author:
 
 - Call `vox_sun` every tick, with the same direction while the light does not move. A map takes 2 ticks the first time, 8 when the land changed and 16 when only the light moved; a new direction in the middle of a sweep does not throw it away unless the light jumped more than 3 degrees from the tick before (then the map starts again and the old one is shown until the new is ready).
