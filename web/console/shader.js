@@ -473,12 +473,17 @@
       for (let a = 0; a < arrTex.length; a++) if (arrTex[a]) { bind(U_ARR + a, arrTex[a].t); gl.uniform1i(arrTex[a].loc, U_ARR + a); }
       if (pr.fuse) {                                        // the fused main: u_fuse 0 draws as before (its other outputs have no attachment)
         const u = pr.fuseOn;
-        bind(U_FB, tFb); bind(U_LP, tLp); bind(U_HU, tHu); bind(U_DZ, tDz); bind(U_LUT, fz ? fz.lut : tFb);
-        if (u.fb) gl.uniform1i(u.fb, U_FB);
-        if (u.lp) gl.uniform1i(u.lp, U_LP);
-        if (u.hu) gl.uniform1i(u.hu, U_HU);
-        if (u.dz) gl.uniform1i(u.dz, U_DZ);
-        if (u.lut) gl.uniform1i(u.lut, U_LUT);
+        if (fz) {
+          bind(U_FB, tFb); bind(U_LP, tLp); bind(U_HU, tHu); bind(U_DZ, tDz); bind(U_LUT, fz.lut);
+          if (u.fb) gl.uniform1i(u.fb, U_FB);
+          if (u.lp) gl.uniform1i(u.lp, U_LP);
+          if (u.hu) gl.uniform1i(u.hu, U_HU);
+          if (u.dz) gl.uniform1i(u.dz, U_DZ);
+          if (u.lut) gl.uniform1i(u.lut, U_LUT);
+        } else {   // not fused: the fused pass's samplers all look at one plain texture on unit 0, so units 1 to 4 can hold the grids (whole number textures: a float sampler there would make the draw fail)
+          bind(U_FB, tFb);
+          [u.fb, u.lp, u.hu, u.dz, u.lut].forEach(function (l) { if (l) gl.uniform1i(l, U_FB); });
+        }
         gl.uniform1i(pr.fuse, fz ? 1 : 0);
         if (u.plane) gl.uniform1i(u.plane, fz && fz.plane ? 1 : 0);
         if (u.away) gl.uniform1i(u.away, fz && fz.away ? 1 : 0);
