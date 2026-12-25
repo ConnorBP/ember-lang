@@ -2368,7 +2368,10 @@
         }
         const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
         const tt = performance.now();
+        if (renderer.hostBeforeTick) safe(function () { renderer.hostBeforeTick(M); });   // before(): the picture before lives on the chip, the core must not work it out
         const rc = safe(function () { return tickCore(b, sf.axes); });
+        // a cart that reads before() needs the picture of EVERY tick on the chip: a tick that another follows before the frame is drawn is drawn now
+        if (rc === 0 && steps < 3 && acc >= 2 * TICK_MS && renderer.shadeTick && !crashed) safe(function () { renderer.shadeTick(M, display()); });
         safe(blobPoll);
         latched = 0;
         if (rc !== ABORT) {
