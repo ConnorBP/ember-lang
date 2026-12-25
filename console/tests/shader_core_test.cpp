@@ -1091,6 +1091,81 @@ int main(int argc, char** argv) {
     ok(energy > 1000, "grids: there is water moving (" + std::to_string(energy) + ")");
   }
 
+  {   // hostile carts for grids (plan 10.12): the limits are stated and tested
+    const auto gt0 = std::chrono::steady_clock::now();
+    auto fails = [&](const std::string& body, const char* why, const char* word) {
+      const int rc = load(body);
+      ok(rc < 0 && diag().find(word) != std::string::npos, std::string("grids hostile: ") + why + " is refused (" + diag().substr(0, 140) + ")");
+    };
+    const std::string tick_fill = "@on_tick fn tick() { fill(g); shade(v); }\n@shader fn v(x: f32, y: f32) -> i64 { return g[x as i64, y as i64] & 15; }\n";
+    fails("@grid(1025, 4) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill, "a side of 1,025", "from 1 to 1024");
+    fails("@grid(0, 4) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill, "a side of 0", "from 1 to 1024");
+    fails("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@grid(8, 8) @shader fn h(x: i64, y: i64) -> i64 { return x; }\n" + tick_fill,
+          "more than 4 MB of grids", "4 MB");
+    {
+      std::string five;
+      for (int i = 0; i < 5; ++i) five += "@grid(8, 8) @shader fn g" + std::to_string(i) + "(x: i64, y: i64) -> i64 { return x; }\n";
+      fails(five + "@on_tick fn tick() { fill(g0); }\n", "five grids", "4 grids");
+    }
+    fails("@grid(8, 8) @shader fn g(x: f32, y: f32) -> i64 { return 1; }\n" + tick_fill, "a grid shader with float arguments", "takes the cell");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return before(x, y); }\n" + tick_fill, "a grid shader that reads the picture before", "works on cells");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return pget(x, y); }\n" + tick_fill, "a grid shader that reads the picture", "works on cells");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { fill(g); return 1; }\n" + tick_fill, "a shader that fills", "cannot fill");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { shade(g); }\n", "shade of a grid's shader", "does not draw");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(v); shade(v); }\n", "fill of a picture shader", "takes the name of a grid");
+    fails("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return x; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { let a: i64 = g[1, 2]; fill(g); shade(v); }\n",
+          "the game reading a grid", "only a shader can read a grid");
+    // far reads, negative and huge: 0, no memory touched
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x - 1, y] + g[1000000000, 5] + g[0 - 5, 0 - 1000000000] + 1 + g[x, y]; }\n"
+            "@shader fn v(x: f32, y: f32) -> i64 { return g[2000000000, 3] + g[0 - 7, 3] + 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: far reads load (" + diag().substr(0, 140) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    ec_tick(0);
+    {
+      const uint32_t* c = ec_shade_grid_cells(0);
+      ok(c != nullptr && int32_t(c[0]) == 2 && int32_t(c[9]) == 3, "grids hostile: reads outside the grid are 0 (cells " + std::to_string(c ? int32_t(c[0]) : -1) + ", " + std::to_string(c ? int32_t(c[9]) : -1) + ")");
+    }
+    // twenty fills in one tick: the picture holds 8, the rest do nothing, and the time stays small
+    {
+      std::string many = "@grid(32, 32) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return g[1, 1] & 15; }\n@on_tick fn tick() {\n";
+      for (int i = 0; i < 20; ++i) many += "  fill(g);\n";
+      many += "  shade(v);\n}\n";
+      ok(load(many) >= 0, "grids hostile: twenty fills load");
+      ec_shade_host(0);
+      ec_tick(0);
+      ec_tick(0);
+      ok(ec_shade_fill_count() == 0 && int32_t(ec_shade_grid_cells(0)[0]) == 16, "grids hostile: of twenty fills a tick 8 count (cell after two ticks " + std::to_string(int32_t(ec_shade_grid_cells(0)[0])) + ")");
+    }
+    // a heavy shader over the biggest grid: on the chip it would take far longer than a picture may, so the fill is left out; the processor's version is bounded by its unit budget
+    {
+      ok(load("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> f32 { let mut a: f32 = 0.0; for (let mut i: i64 = 0; i < 150; i += 1) { a += sin(a + 1.0 + (x as f32)); } return a; }\n"
+              "@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: the heaviest grid loads (" + diag().substr(0, 140) + ")");
+      ec_shade_host(1);
+      ec_tick(0);
+      ok(ec_shade_fill_count() == 0, "grids hostile: a fill that may take far longer than a picture is left out (fills kept " + std::to_string(ec_shade_fill_count()) + ")");
+      ec_shade_host(0);
+    }
+    // a big grid on the processor: bounded in time, whatever the shader does
+    {
+      ok(load("@grid(512, 512) @shader fn g(x: i64, y: i64) -> i64 { return x + y + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: a big grid loads");
+      ec_shade_host(0);
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 1; ++t) ec_tick(0);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ok(ms < 60000, "grids hostile: a tick over a grid of 262,144 cells ends in time (" + std::to_string(int(ms)) + " ms)");
+    }
+    // a load drops every grid: the next cart starts from zero
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 7 + g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: a small grid loads");
+    ec_shade_host(0);
+    ec_tick(0);
+    ok(int32_t(ec_shade_grid_cells(0)[5]) == 7, "grids hostile: first tick, cell 7");
+    ok(load("@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: the next cart loads");
+    ec_shade_host(0);
+    ec_tick(0);
+    ok(int32_t(ec_shade_grid_cells(0)[5]) == 0, "grids hostile: a cart does not see the grid of the cart before");
+    std::printf("grids hostile block: %d ms\n", int(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gt0).count()));
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
