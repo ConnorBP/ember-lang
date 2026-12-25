@@ -1079,14 +1079,19 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 
 ## Grids a shader fills: review of 2026-12-25 (`review/shader-grids`)
 
-Repaired on the branch, each with a test that fails without it: a grid's shader that reads the game's arrays (both chips), the pause screen keeps the grids, a second `@grid` line is refused, the web's run time limit no longer leaves fills out, a fresh web module starts from empty grids. Open (details are in the review's report, not here):
+Repaired on the branch, each with a test that fails without it: a grid's shader that reads the game's arrays (both chips), the pause screen keeps the grids, a second `@grid` line is refused, the web's run time limit no longer leaves fills out, a fresh web module starts from empty grids, a web cart whose chip path is turned off has its fills made by the processor, the native host checks its program numbers before the fills (a cart switch), and from the review of `feat/shader-lost-context` (merged in): an array read outside its bounds is 0 only while a pixel is worked out (the game keeps the language's check, also in a helper a shader calls), a second lost context while one cart runs leaves its shaders to the processor, the pond check of `shader_core_test` runs on the JIT. Open (details are in the review's report, not here):
 
 - [ ] The limit of fills a picture: count by tick in the core, and let every host draw the fills after every tick, also when no picture is drawn.
-- [ ] `pocket_sdl.cpp`: check the program numbers against the cart's shader hashes before the fill block, not after it; a test with two carts through the launcher.
+- [x] `pocket_sdl.cpp`: the program numbers are checked against the cart's shader hashes before the fill block; `test_shader_native.sh` goes from one grid cart through the launcher into another.
 - [ ] One work limit for fills and `shade` calls together, as the guide says; the processor's budget for fills (the call for each cell counted, one budget for fills and picture).
 - [ ] Free the chip's grid textures when the cart has no grids.
 - [ ] A fill that stops on the processor: say in the log that the rest of the grid is 0.
 - [ ] Leftovers: the `EMBER_GRID_DEBUG` lines in `pocket_sdl.cpp`, `shade_run_fills()` (never called).
 - [ ] Messages: a float index or argument names `__gget_f` / `__before` instead of the grid or `before`; `@grid(w, h)` on a function without `@shader` is ignored without a word (the error comes later, at the read); a size that is not a plain number says `expected literal in annotation args`.
 - [ ] A whole-number global beyond 32 bits read in a shader: the processor and the chip should agree (not new with grids, but a grid carries the difference on).
+- [ ] A lost context is asked for from the driver only where it reports one without being asked: request the reset notification when the context is made (with a way back when the driver has none), then see a real reset. Today only the test hook exercises the path.
+- [ ] A new context that cannot be made: the program ends (exit 3). Decide whether it should go on with the processor's picture where it can, and free nothing through a context that is gone.
+- [ ] Losses that keep coming whatever the cart: a limit for the whole run, not only for one cart.
+- [ ] `cells[k]` in shader code with an index that is not `i64` (a `u8` for example) is now refused, and the message names `ember_arr_get_cells`: accept it as before, or name `cells[...]`.
+- [ ] `return 0 - 1` in a picture shader over another shader's picture: the chip and the processor differ (a literal `-1` is fine).
 - [ ] At landing: `node tools/embed_console_docs.cjs` (the guide's copy for the Docs panel is stale since the grid section) and the web modules.
