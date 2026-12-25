@@ -110,6 +110,19 @@ public:
     static int64_t text_eq(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn);
     static constexpr int64_t kMaxTextKey = 255;
 
+    // What a tool may read of the place at byte offset `off` (the debugger's --watch): the memory the store published, when the pair in the
+    // globals block is still the one the store wrote. False for a place that is unknown, was changed by the host, or has no memory yet
+    // (`len` is then 0 and the pointers are null). Nothing is raised, nothing is charged. The memory stays valid until the store goes.
+    struct View {
+        const uint8_t* keys = nullptr;      // maps: the key entries (ksz bytes each; a text key is {start, end, hash})
+        const uint8_t* values = nullptr;    // the values (esz bytes each), or the elements of a list
+        const uint8_t* letters = nullptr;   // maps with text keys: the letters
+        int64_t len = 0;
+        int64_t letters_len = 0;
+        uint32_t esz = 0, ksz = 0, text = 0;
+    };
+    bool view(uint32_t off, View* out) const;
+
     // Statistics for tests.
     uint64_t block_allocations() const;     // blocks made so far
     uint64_t bytes_held() const;            // bytes of all blocks (old ones included)

@@ -3644,6 +3644,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     add_test(NAME console_run_sticks COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_sticks.sh
                              $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:ember_pocket_native>)
                     set_tests_properties(console_run_sticks PROPERTIES TIMEOUT 120)
+                    # --watch with lists and maps (plan_MAP_STRING_KEYS.md section 4)
+                    add_test(NAME console_run_watch COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_watch.sh
+                             $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
+                    set_tests_properties(console_run_watch PROPERTIES TIMEOUT 120)
                 endif()
             endif()
 

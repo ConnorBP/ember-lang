@@ -223,12 +223,18 @@ void usage() {
                  "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE]\n");
 }
 
-// --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global.
+// --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global; a list or a map global
+// prints its length and its first entries (`nums=5[0,11,22,33,44]`, `ages=1{"Romi":7}`), `nums[2]` and `ages[Romi]` an entry.
 void print_watch(int tick, const std::vector<std::string>& names) {
     std::printf("watch t%d", tick);
     for (const std::string& n : names) {
         int64_t v = 0;
         bool ok = false;
+        std::string text;
+        if (ember::console::debug::watch_value(n.c_str(), &text)) {   // a list or a map
+            std::printf(" %s=%s", n.c_str(), text.c_str());
+            continue;
+        }
         const size_t lb = n.find('[');
         if (lb == std::string::npos) {
             ok = ember::console::debug::read_global_i64(n.c_str(), &v);

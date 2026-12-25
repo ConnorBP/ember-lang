@@ -109,6 +109,9 @@ std::vector<std::string> overridable_native_names();
 bool read_global_i64(const char* qualified_name, int64_t* out);
 // Reads 8 bytes at byte offset `off` inside the global `qualified_name` (e.g. a struct field of an array element).
 bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out);
+// --watch of a growable list or map global (plan_MAP_STRING_KEYS.md 4): `nums` is `5[0,11,22]`, `stock` is `3{0:0,7:1}`, `ages` is
+// `1{"Romi":7}`, `nums[2]` / `stock[7]` / `ages[Romi]` is the value or `none`. False when `name` is not a list or a map.
+bool watch_value(const char* name, std::string* out);
 // Number of non-const globals of the current module (what a clean hot swap keeps).
 int mutable_global_count();
 // Checks every registered native against the call shapes thin_interp.cpp's call_native_typed supports.

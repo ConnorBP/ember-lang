@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# test_console_run_watch.sh CONSOLE_RUN REPO - console_run --watch with lists and maps (plan_MAP_STRING_KEYS.md section 4).
+set -u
+BIN="${1:?usage: $0 CONSOLE_RUN REPO}"; REPO="${2:?usage: $0 CONSOLE_RUN REPO}"
+RUNNER_ARGS=()
+[ -n "${EMBER_RUNNER:-}" ] && read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
+run() { ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" "$@"; }
+fail=0
+ok() { echo "ok:   $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+CART="$REPO/console/tests/fixtures/watch_containers.ember"
+# the line of the last watched tick
+line="$(run "$CART" --ticks 3 --watch 'nums,dots,stock,ages,many,nums[2],nums[99],stock[7],stock[9],ages[Romi],ages[Nobody],dots[1]' --watch-every 3 2>&1 | grep '^watch t3 ' | tail -1)"
+want='watch t3 nums=5[0,11,22,33,44] dots=5 stock=3{0:0,7:1,14:2} ages=1{"Romi":7} many=12[0,1,2,3,4,5,6,7..] nums[2]=22 nums[99]=none stock[7]=1 stock[9]=none ages[Romi]=7 ages[Nobody]=none dots[1]=none'
+[ "$line" = "$want" ] && ok "lists and maps print their length and first entries; an entry by index or key" || bad "watch line: $line"
+# before the first tick the lists are empty
+line0="$(run "$CART" --ticks 1 --watch 'nums,stock,ages,nums[0]' --watch-every 1 2>&1 | grep '^watch t0 ' | head -1)"
+[ -z "$line0" ] && line0="$(run "$CART" --ticks 1 --watch 'nums,stock,ages,nums[0]' --watch-every 1 2>&1 | grep '^watch t' | head -1)"
+case "$line0" in *"nums=5["*) ok "after tick 1 the entries are there" ;; *) bad "tick 1 line: $line0" ;; esac
+# a scalar and an array global still print as before, and a name that is nothing is ?
+line2="$(run "$CART" --ticks 2 --watch 'done,nothing' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
+[ "$line2" = "watch t2 done=1 nothing=?" ] && ok "scalars are as before, an unknown name is ?" || bad "scalar line: $line2"
+[ $fail = 0 ] && echo "console_run_watch: ok"
+exit $fail

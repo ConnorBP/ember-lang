@@ -1450,6 +1450,132 @@ bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out
     std::memcpy(out, m.gb_store.data() + o->second + off, 8);
     return true;
 }
+// The value of a list or map global for --watch (plan_MAP_STRING_KEYS.md section 4): `nums` = `5[0,11,22,33,44]` (the first 8, then `..`),
+// `nums[2]` = `22` (`none` out of range), a map `stock` = `3{0:0,7:1,14:2}` (text keys in quotes), `stock[7]`, `ages[Romi]` = the value by
+// its key (`none` when it is not there). A list of structs prints its length only. No blanks inside a value. False: not a list or map.
+bool watch_value(const char* name, std::string* out) {
+    const Runtime& R = g_rt;
+    if (!R.mod || !name || !out) return false;
+    const Module& m = *R.mod;
+    std::string base = name, sub;
+    bool indexed = false;
+    const size_t lb = base.find('[');
+    if (lb != std::string::npos) {
+        if (base.size() < lb + 3 || base.back() != ']') return false;
+        sub = base.substr(lb + 1, base.size() - lb - 2);
+        base.resize(lb);
+        indexed = true;
+    }
+    const auto t = m.gb.types.find(base);
+    const auto o = m.gb.offsets.find(base);
+    if (t == m.gb.types.end() || o == m.gb.offsets.end() || !t->second || !tc::is_growable(t->second) || !m.lists) return false;
+    const Type* ty = t->second;
+    const bool is_map = tc::is_map(ty);
+    const auto st = m.layouts.find(ty->struct_name);
+    if (st == m.layouts.end()) return false;
+    const auto sf = st->second.fields.find("s");
+    if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return false;
+    const auto core = m.layouts.find(sf->second.ty->elem->struct_name);
+    if (core == m.layouts.end()) return false;
+    auto part = [&](const char* f) -> const Type* {
+        const auto it = core->second.fields.find(f);
+        return it != core->second.fields.end() && it->second.ty ? it->second.ty->elem.get() : nullptr;
+    };
+    ListStore::View v;
+    if (!m.lists->view(uint32_t(o->second + sf->second.offset), &v)) { *out = "?"; return true; }
+    const Type* vt = part("v");
+    const Type* kt = part("k");
+    const bool text_keys = v.text & 1;
+    auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) {
+        if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty() || et->is_float()) return false;
+        if (!(et->is_int() || et->is_bool() || !et->enum_name.empty())) return false;
+        const size_t sz = size_t(global_value_bytes(et, &m.layouts));
+        if (sz == 0 || sz > 8) return false;
+        uint64_t x = 0;
+        std::memcpy(&x, p, sz);
+        if (et->is_bool()) { *s = (x & 0xff) ? "1" : "0"; return true; }
+        if (!et->is_uint() && sz < 8 && (x & (uint64_t(1) << (sz * 8 - 1)))) x |= ~((uint64_t(1) << (sz * 8)) - 1);
+        *s = et->is_uint() ? std::to_string(x) : std::to_string(int64_t(x));
+        return true;
+    };
+    auto val_at = [&](int64_t i, std::string* s) { return scalar(vt, v.values + uint64_t(i) * v.esz, s); };
+    auto key_at = [&](int64_t i, std::string* s) {
+        if (text_keys) {
+            uint32_t a, e;
+            std::memcpy(&a, v.keys + uint64_t(i) * v.ksz, 4);
+            std::memcpy(&e, v.keys + uint64_t(i) * v.ksz + 4, 4);
+            if (a > e || int64_t(e) > v.letters_len) return false;
+            std::string r = "\"";
+            for (uint32_t j = a; j < e; ++j) {
+                const unsigned char c = v.letters[j];
+                if (c == '"' || c == '\\') { r += '\\'; r += char(c); }
+                else if (c > 32 && c < 127) r += char(c);
+                else { char b[8]; std::snprintf(b, sizeof b, "\\x%02x", c); r += b; }   // a blank too: no blanks inside a value
+                if (r.size() > 80) { r += "..."; break; }
+            }
+            *s = r + "\"";
+            return true;
+        }
+        return scalar(kt, v.keys + uint64_t(i) * v.ksz, s);
+    };
+    // the index of a map key given as text (a number for a number map)
+    auto find_key = [&](const std::string& want) -> int64_t {
+        if (text_keys) {
+            for (int64_t i = 0; i < v.len; ++i) {
+                uint32_t a, e;
+                std::memcpy(&a, v.keys + uint64_t(i) * v.ksz, 4);
+                std::memcpy(&e, v.keys + uint64_t(i) * v.ksz + 4, 4);
+                if (a <= e && int64_t(e) <= v.letters_len && size_t(e - a) == want.size() && std::memcmp(v.letters + a, want.data(), want.size()) == 0) return i;
+            }
+            return -1;
+        }
+        char* end = nullptr;
+        const long long k = std::strtoll(want.c_str(), &end, 0);
+        if (want.empty() || !end || *end) return -2;
+        for (int64_t i = 0; i < v.len; ++i) {
+            std::string s;
+            if (key_at(i, &s) && s == std::to_string(k)) return i;
+        }
+        return -1;
+    };
+    if (indexed) {
+        std::string s;
+        int64_t at = -1;
+        if (is_map) at = find_key(sub);
+        else {
+            char* end = nullptr;
+            const long long i = std::strtoll(sub.c_str(), &end, 10);
+            at = (!sub.empty() && end && !*end && i >= 0 && i < v.len) ? i : -1;
+        }
+        *out = (at >= 0 && val_at(at, &s)) ? s : "none";
+        return true;
+    }
+    std::string r = std::to_string(v.len);
+    std::string sv;
+    const bool shown = v.len > 0 && val_at(0, &sv);
+    if (is_map) {
+        std::string sk;
+        if (v.len > 0 && key_at(0, &sk)) {
+            r += "{";
+            for (int64_t i = 0; i < v.len && i < 8; ++i) {
+                std::string a, b;
+                if (!key_at(i, &a)) a = "?";
+                r += (i ? "," : "") + a;
+                if (shown && val_at(i, &b)) r += ":" + b;
+            }
+            r += v.len > 8 ? "..}" : "}";
+        }
+    } else if (shown) {
+        r += "[";
+        for (int64_t i = 0; i < v.len && i < 8; ++i) {
+            std::string b;
+            r += (i ? "," : "") + (val_at(i, &b) ? b : std::string("?"));
+        }
+        r += v.len > 8 ? "..]" : "]";
+    }
+    *out = r;
+    return true;
+}
 int mutable_global_count() {
     if (!g_rt.mod) return 0;
     int n = 0;

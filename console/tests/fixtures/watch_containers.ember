@@ -1,0 +1,21 @@
+// watch_containers: lists and maps for console_run --watch (tools/perf/test_console_run_watch.sh).
+struct Dot { x: i64; y: i64; }
+global nums: i64[..];
+global dots: Dot[..];
+global stock: map[u32]i64;
+global ages: map[string]i64;
+global many: i64[..];
+global done: bool = false;
+
+@on_tick
+fn tick() {
+    if (done) { return; }
+    for (let mut i: i64 = 0; i < 5; i += 1) { push(nums, i * 11); }
+    for (let mut i: i64 = 0; i < 5; i += 1) { push(dots, Dot { x: i, y: i }); }
+    stock[0] = 0;
+    stock[7] = 1;
+    stock[14] = 2;
+    ages["Romi"] = 7;
+    for (let mut i: i64 = 0; i < 12; i += 1) { push(many, i); }
+    done = true;
+}

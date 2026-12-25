@@ -707,6 +707,36 @@ ListStore* ListStore::find(const void* p) {
     return nullptr;
 }
 
+bool ListStore::view(uint32_t off, View* out) const {
+    std::lock_guard<std::mutex> g(impl_->mu);
+    auto it = impl_->places.find(off);
+    if (it == impl_->places.end() || !out) return false;
+    const Impl::Place& pl = it->second;
+    View v;
+    v.esz = pl.p.esz; v.ksz = pl.p.ksz; v.text = pl.p.text;
+    uint64_t got[6] = {0, 0, 0, 0, 0, 0};
+    std::memcpy(got, impl_->base + off, size_t(pl.pair_bytes()));
+    if (!pl.blk || pl.len < 0) {
+        if (got[0] || got[1] || got[2] || got[3]) return false;   // not what the store wrote
+        *out = v;
+        return true;
+    }
+    const uint64_t exp_ptr = uint64_t(uintptr_t(pl.blk));
+    if (pl.is_map()) {
+        if (got[0] != uint64_t(uintptr_t(pl.kblk)) || got[1] != uint64_t(pl.len) || got[2] != exp_ptr || got[3] != uint64_t(pl.len)) return false;
+        if (pl.p.text && (got[4] != uint64_t(uintptr_t(pl.bblk)) || got[5] != pl.blen)) return false;
+        v.keys = pl.kblk;
+        v.letters = pl.bblk;
+        v.letters_len = int64_t(pl.blen);
+    } else if (got[0] != exp_ptr || got[1] != uint64_t(pl.len)) {
+        return false;
+    }
+    v.values = pl.blk;
+    v.len = pl.len;
+    *out = v;
+    return true;
+}
+
 uint64_t ListStore::block_allocations() const { std::lock_guard<std::mutex> g(impl_->mu); return impl_->allocations; }
 uint64_t ListStore::bytes_held() const { std::lock_guard<std::mutex> g(impl_->mu); return impl_->held; }
 size_t ListStore::place_count() const { return impl_->places.size(); }
