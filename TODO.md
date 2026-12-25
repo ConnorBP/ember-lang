@@ -1118,3 +1118,15 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [ ] Loading at every level: `sema` 1.0 s, lowering 0.95 s, `shader_prepare` 0.4 s (about ten whole-program walks through `std::function`), one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at; web load times not measured. The load totals at level 2 vary by 20 to 220 ms from the front end between runs: more runs per cell would tell if level 2 is really slower in Cairnlight (+188 ms in the last bench, not in the emit part).
 - [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is met for the emitting part.
 - [x] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
+
+## Shader grids: the one fix round (2026-12-25, on `review/shader-grids`)
+
+- [x] Fills on the processor are bounded: each cell of a fill costs a fixed 256 units against the picture's 1,500 million, one budget for fills and picture; eight fills of 1024 x 1024 give up in the first tick (control: without the charge they take about 2 s every tick).
+- [x] `web_shader_grid_page` is three pages (runs, events on water, events on sand), each about a third of the time.
+- [x] Fills of a tick are drawn when no picture is (half a cap of fills waiting), a hidden window changes nothing in the simulation.
+- [x] The driver is asked for reset notifications (retry without where refused); at most 4 losses a run, then the processor's picture for good; no GL deletes without a context.
+- [x] `return 0 - 1` (a returned subtraction) keeps the game's pixel on the processor as on the chip; a global whole number past 32 bits is cut to the nearest 32-bit number on both sides (test cart `grid_neg`, `return_neg`).
+- [x] Messages: `before` and the grid read are named as written, `@grid` without `@shader` is an error with a hint, `@grid(W, 72)` says a number is needed; the helper's bounds stop names the cart's line of the first read.
+- [x] EMBER_GRID_DEBUG and `shade_run_fills()` removed; a cart without grids frees the grid textures (native and web).
+- [ ] A negative number that goes through a variable before `return` is a leave on the chip, but the processor keeps the game's pixel only where the returned value shows a minus (turns.ember broke when every dynamic return took the snapshot: find out why).
+- [ ] At landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`.
