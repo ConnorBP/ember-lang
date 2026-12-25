@@ -3777,3 +3777,4 @@ Handheld numbers for grids (ANS13, 2026-12-25, `grid_1`, jit level 2, pace on, 3
 ## A Lost Context, Array Reads, NaN (2026-12-25)
 
 The native program gets a new graphics context back after a loss (programs, grids, the picture before and the block world are sent again; the processor draws meanwhile), a plain array read outside the array is 0 on the processor as on the chip, and a NaN cast to a whole number is the lowest whole number on both (measured on Mesa and on the handheld's Mali). See `docs/planning/plan_GPU_SHADERS.md` 10.13. Still to do: rebuild the web modules; see a real driver reset.
+Handheld numbers for the new pond (ANS13, 2026-12-25, `grid_2`, jit level 2, pace on, 30 s): the control shader and `pond` (two 160 x 144 grids) each hold 61 pictures a second (min 60); tick 0.27 and 0.32 ms (median).
