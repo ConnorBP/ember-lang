@@ -1,0 +1,32 @@
+// expect: 130079473
+// GA-LANG-14 phase 3: keys may be any integer, bool or enum; a key keeps only its own width (a u8 key 200 is not -56); signed keys work.
+enum Kind : u8 { A, B, C }
+global by_u8: map[u8]i64;
+global by_i8: map[i8]i64;
+global by_i32: map[i32]i64;
+global by_u64: map[u64]i64;
+global by_bool: map[bool]i64;
+global by_kind: map[Kind]i64;
+global by_i64: map[i64]u8;
+
+fn main() -> i64 {
+    by_u8[200] = 1; by_u8[0] = 2; by_u8[255] = 3;
+    by_i8[-56] = 4; by_i8[127] = 5; by_i8[-128] = 6;
+    by_i32[-1] = 7; by_i32[2000000000] = 8; by_i32[-2000000000] = 9;
+    by_u64[18446744073709551615] = 10; by_u64[9223372036854775808] = 11; by_u64[1] = 12;
+    by_bool[true] = 13; by_bool[false] = 14;
+    by_kind[Kind::C] = 15; by_kind[Kind::A] = 16;
+    by_i64[-9223372036854775807] = 17; by_i64[9223372036854775807] = 18;
+    let k8: u8 = 200;
+    let ki: i32 = -1;
+    let ku: u64 = 18446744073709551615;
+    let kb = len(by_bool) == 2;
+    let a = by_u8[k8] + by_u8[255] + by_i8[-56] + by_i8[-128] + by_i32[ki] + by_i32[-2000000000];
+    let b = by_u64[ku] + by_u64[9223372036854775808] + by_bool[kb] + by_bool[false] + by_kind[Kind::C] + by_kind[Kind::A];
+    let c = by_i64[-9223372036854775807] as i64 + by_i64[9223372036854775807] as i64;
+    let mut order: i64 = 0;
+    for (k in by_kind) { order = order * 10 + (k as i64); }
+    for (k in by_bool) { order = order * 10 + (k ? 1 : 0); }
+    for (k in by_i8) { order = order * 7 + (k as i64) % 7; }
+    return a * 1000000 + b * 1000 + c + order % 1000 + len(by_u8) + (has(by_i8, -56) ? 100000000 : 0) + (has(by_i8, 56) ? 1 : 0);
+}

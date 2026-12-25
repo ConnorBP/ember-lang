@@ -1,0 +1,28 @@
+// expect: 1576323
+// GA-LANG-14 phase 3: values may be structs (read and write a field of an entry), arrays, and bounded lists; `m[k] op= v` needs the key.
+struct Loot { gold: i64; tag: u8; w: f32; }
+global bag: map[u32]Loot;
+global rows: map[u16]i64[4];
+global parts: map[u8]i64[..3];
+
+fn main() -> i64 {
+    bag[1] = Loot { gold: 10, tag: 2, w: 1.5 };
+    bag[9] = Loot { gold: 20, tag: 3, w: 0.25 };
+    bag[1].gold += 5;
+    bag[9].tag = 7;
+    bag[1].w = bag[1].w * 4.0;
+    let l = bag[1];
+    rows[3] = [1, 2, 3, 4];
+    rows[3][2] = 30;
+    rows[8] = [0; 4];
+    rows[8][1] += 8;
+    let none: i64[..3];
+    parts[2] = none;
+    parts[4] = none;
+    push(parts[2], 11);
+    push(parts[4], 5);
+    push(parts[4], 6);
+    parts[2][0] += 1;
+    let r = rows[3];
+    return l.gold * 100000 + (bag[9].tag as i64) * 10000 + (l.w as i64) * 1000 + r[0] + r[2] + rows[8][1] * 7 + len(parts[4]) * 100 + parts[2][0] * 3;
+}

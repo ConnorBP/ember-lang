@@ -1,0 +1,5 @@
+// expect-trap: the map 'm' has no key 2
+// GA-LANG-14 phase 3: `m[k].f = v` needs the key too.
+struct P { a: i64; }
+global m: map[u8]P;
+fn main() -> i64 { m[1] = P { a: 1 }; m[2].a = 4; return 0; }

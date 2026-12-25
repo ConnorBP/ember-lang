@@ -42,10 +42,13 @@ struct P {
     void fix_list_global(GlobalDecl& g, bool is_const) {
         if (!tc::is_growable(g.ty.get())) return;
         if (is_const)
-            throw ParseError("a const list would stay empty for ever: write `global " + g.name + ": " + g.ty->to_string() +
+            throw ParseError(std::string("a const ") + (tc::is_map(g.ty.get()) ? "map" : "list") + " would stay empty for ever: write `global " + g.name + ": " + g.ty->to_string() +
                              ";` and fill it in your @entry function", peek().line, peek().col);
         if (!g.init) return;
         auto* al = dynamic_cast<ArrayLit*>(g.init.get());
+        if (tc::is_map(g.ty.get()))
+            throw ParseError("a map starts empty: fill it in your @entry function (`" + g.name + "[k] = v;`)",
+                             g.init->loc.line, g.init->loc.col);
         if (al && al->elements.empty() && !al->repeat) { g.init.reset(); return; }
         throw ParseError("a growable list starts empty: fill it in your @entry function (`push(" + g.name + ", v);`)",
                          g.init->loc.line, g.init->loc.col);
@@ -410,9 +413,35 @@ struct P {
                 Loc ql = loc(tk);
                 std::string qn = read_qualified_name();
                 if (qn == "map" && at(Tk::LBracket) &&
-                    peek(1).kind != Tk::IntLit && !names_int_const_at(i + 1))
-                    throw ParseError("typed maps `map[K]V` are planned (typed containers phase 3); use the map "
-                                     "extension (map_new/map_get/map_set) meanwhile", ql.line, ql.col);
+                    peek(1).kind != Tk::IntLit && !names_int_const_at(i + 1)) {
+                    // GA-LANG-14 phase 3: map `map[K]V` = struct { s: Core[1] }, Core = struct { k: K[]; v: V[] }. Every suffix after V
+                    // belongs to V (`map[u32]i64[4]` maps to arrays).
+                    adv();   // '['
+                    auto kty = parse_type();
+                    expect(Tk::RBracket, "']' after the key type of a map");
+                    auto vty = parse_type();
+                    const std::string name = "map[" + kty->to_string() + "]" + vty->to_string();
+                    const std::string core = name + "$c";
+                    *t = Type{};
+                    t->prim = Prim::Void;
+                    t->struct_name = name;
+                    if (tc_names_->insert(name).second) {
+                        StructDecl cd; cd.name = core; cd.synthesized = true; cd.loc = ql;
+                        FieldDecl kf; kf.name = "k"; kf.ty = std::make_shared<Type>(make_slice(kty));
+                        FieldDecl vf; vf.name = "v"; vf.ty = std::make_shared<Type>(make_slice(vty));
+                        cd.fields.push_back(std::move(kf));
+                        cd.fields.push_back(std::move(vf));
+                        StructDecl sd; sd.name = name; sd.synthesized = true; sd.loc = ql;
+                        FieldDecl sf; sf.name = "s"; sf.ty = std::make_shared<Type>();
+                        sf.ty->array_len = 1;
+                        sf.ty->elem = std::make_shared<Type>();
+                        sf.ty->elem->prim = Prim::Void; sf.ty->elem->struct_name = core;
+                        sd.fields.push_back(std::move(sf));
+                        tc_structs_->push_back(std::move(cd));
+                        tc_structs_->push_back(std::move(sd));
+                    }
+                    break;
+                }
                 if (qn.find("::") != std::string::npos)
                     prog.qualified_type_refs.push_back({qn, ql});
                 else

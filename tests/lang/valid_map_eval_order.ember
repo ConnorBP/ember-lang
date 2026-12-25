@@ -1,0 +1,18 @@
+// expect: 8090385
+// GA-LANG-14 phase 3: in `m[k] = v` the value is worked out first, then the key is found or added; so a value that reads the map
+// sees it as it was, and `m[k] = m[k] + 1` on a missing key traps instead of adding it (see runtime_trap_map_read_after_add).
+global m: map[u32]i64;
+global log: i64[..];
+
+fn note(x: i64) -> i64 { push(log, x); return x; }
+fn grow(by: u32) -> i64 { for (let mut i: u32 = 0; i < by; i += 1) { m[1000 + i] = 1; } return 5; }
+
+fn main() -> i64 {
+    m[1] = 10;
+    m[2] = m[1] + 5;
+    m[3] = len(m) as i64;                    // 2: the key 3 is not added yet when the value is worked out
+    m[note(4) as u32] = note(40);            // the value first, then the key
+    m[5] = grow(20);                         // the value moves the map: the store still lands in the right place
+    let t = m[1] + m[2] * 10 + m[3] * 100 + m[4] * 1000 + m[5] * 10000;
+    return t + log[0] * 100000 + log[1] * 1000000 + len(m);
+}

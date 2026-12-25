@@ -1,0 +1,4 @@
+// expect-trap: the map 'loot' has no key 17: test with has(loot, k) or read with get(loot, k, d)
+// GA-LANG-14 phase 3: reading a key that is not there traps with the map's name, the key and what to write instead.
+global loot: map[u32]i64;
+fn main() -> i64 { loot[3] = 1; return loot[17]; }

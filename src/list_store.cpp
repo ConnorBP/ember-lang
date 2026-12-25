@@ -228,7 +228,7 @@ struct ListStore::Impl {
         StoreQuota& q = quota_for_charge();
         if (!store_charge_delta(q, int64_t(bytes))) {
             raise_pending_trap(ctx(), TrapReason::OutOfMemory,
-                ("the list '" + pl->p.name + "' needs " + std::to_string(bytes) + " bytes more, and the lists of this "
+                (std::string("the ") + (pl->is_map() ? "map" : "list") + " '" + pl->p.name + "' needs " + std::to_string(bytes) + " bytes more, and the lists of this "
                  "program may use " + std::to_string(q.bytes_limit) + " bytes").c_str());
             return false;
         }
