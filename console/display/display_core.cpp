@@ -403,6 +403,7 @@ void ScreenModel::context_restored() {
 void ColourGuard::reset() {
   primed_ = false; pkOk_ = false; held_ = 0; hAll_ = 0; hRed_ = 0;
   std::memset(fl_, 0, sizeof fl_);
+  std::memset(hp_, 0, sizeof hp_); std::memset(hc_, 0, sizeof hc_);
   for (auto& e : evAll_) e = -1000000;
   for (auto& e : evRed_) e = -1000000;
 }
@@ -459,7 +460,13 @@ bool ColourGuard::check(const uint8_t* fb, const uint8_t* plane, const uint8_t p
                        (cg_sat_red(sr_[c], sg_[c], sb_[c]) && cg_plain_red(ar_[c], ag_[c], ab_[c]));
       if (m >= kStep || red) {
         f = 1;
-        if ((int64_t)ex * dr_[c] + (int64_t)ey * dg_[c] + (int64_t)ez * db_[c] < 0) { f = 2; ++rev; if (red) { f |= 4; ++red_rev; } }
+        bool back = (int64_t)ex * dr_[c] + (int64_t)ey * dg_[c] + (int64_t)ez * db_[c] < 0;
+        for (int j = 0, n = hc_[c]; !back && j < n; ++j) {      // a return to one of the earlier colours of this cell: a cycle of three or more
+          const int o = c * kHist + j;
+          const int a = sr_[c] - hr_[o], b = sg_[c] - hg_[o], d = sb_[c] - hb_[o];
+          if (a < kTol && -a < kTol && b < kTol && -b < kTol && d < kTol && -d < kTol) back = true;
+        }
+        if (back) { f = 2; ++rev; if (red) { f |= 4; ++red_rev; } }
       }
     }
     fl_[c] = f;
@@ -474,6 +481,7 @@ bool ColourGuard::check(const uint8_t* fb, const uint8_t* plane, const uint8_t p
   }
   for (int c = 0; c < kCells; ++c) {
     if (fl_[c] == 0) continue;
+    { const int o = c * kHist + hp_[c]; hr_[o] = ar_[c]; hg_[o] = ag_[c]; hb_[o] = ab_[c]; hp_[c] = (uint8_t)((hp_[c] + 1) % kHist); if (hc_[c] < kHist) ++hc_[c]; }
     dr_[c] = sr_[c] - ar_[c]; dg_[c] = sg_[c] - ag_[c]; db_[c] = sb_[c] - ab_[c];
     ar_[c] = sr_[c]; ag_[c] = sg_[c]; ab_[c] = sb_[c];
   }

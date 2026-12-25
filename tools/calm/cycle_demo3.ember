@@ -1,0 +1,17 @@
+// A cart that cycles the whole screen through three greys, one a frame (the test cart of the Calm cycle rule).
+@entry
+fn boot() -> i64 {
+    palette(r"""
+        000000 111111 222222 333333
+        444444 555555 666666 777777
+        888888 999999 aaaaaa bbbbbb
+        cccccc dddddd eeeeee ffffff
+    """);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(2 + 5 * (frame() % 3));
+    color(15); cursor(4, 4); text("CYCLE 3");
+}
