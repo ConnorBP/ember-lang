@@ -1,0 +1,23 @@
+// Hostile: a key held across remove, clear and new keys. The memory stays valid (the letters may differ after a clear).
+global m: map[string]i64;
+global buf: u8[..16];
+fn mk(i: i64) {
+    clear(buf);
+    push(buf, 'n'); push(buf, '0' + (i / 10) as u8); push(buf, '0' + (i % 10) as u8);
+    push(buf, 'a'); push(buf, 'b'); push(buf, 'c'); push(buf, 'd'); push(buf, 'e'); push(buf, 'f');
+}
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 30; i += 1) { mk(i); m[buf[..]] = i; }
+    for (k in m) {
+        for (let mut i: i64 = 0; i < 30; i += 1) { mk(i); remove(m, buf[..]); }
+        for (c in k) { s += c as i64; }
+        clear(m);
+        for (let mut i: i64 = 100; i < 160; i += 1) { mk(i % 100); m[buf[..]] = i; }
+        for (c in k) { s += c as i64; }
+        remove(m, k);
+        s += len(k);
+        break;
+    }
+    return (s + len(m)) % 100;
+}

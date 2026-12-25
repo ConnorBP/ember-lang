@@ -10,7 +10,7 @@
   // keywords offered in function bodies / at top level (yield and the other unavailable ones are left out)
   var STMT_KW = 'if else while for switch case default break continue return let mut const defer as true false'.split(' ');
   var TOP_KW = 'fn struct enum global const namespace'.split(' ');
-  var TYPE_NAMES = 'bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void'.split(' ');
+  var TYPE_NAMES = 'bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void'.split(' ');
   var ANN_NAMES = ['@entry', '@on_tick', '@on_reload'];
   var MAX_ITEMS = 50;
 

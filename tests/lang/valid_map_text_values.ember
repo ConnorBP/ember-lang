@@ -1,0 +1,17 @@
+// expect: 3149
+// A map with words as keys holds what a number map holds: structs, arrays and bounded lists.
+struct Item { count: i32; price: i32; }
+global shop: map[string]Item;
+global bag: map[string]i64[3];
+fn main() -> i64 {
+    shop["apple"] = Item { count: 3, price: 10 };
+    shop["pear"] = Item { count: 5, price: 7 };
+    shop["apple"].count += 4;
+    bag["a"] = [0, 0, 0]; bag["b"] = [0, 0, 0]; bag["a"][1] = 100;
+    bag["b"][2] = 2000;
+    bag["a"][1] += 1;
+    let mut sum: i64 = 0;
+    for (k in shop) { sum += (shop[k].count * shop[k].price) as i64; }
+    // apple 7 * 10 = 70, pear 5 * 7 = 35
+    return sum + bag["a"][1] + bag["b"][2] + 943;
+}

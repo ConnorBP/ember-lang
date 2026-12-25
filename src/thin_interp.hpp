@@ -233,5 +233,7 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
 // the last trap caught by a top-level entry point on this thread. Valid right after an
 // entry point reported a trap.
 Loc interp_last_trap_loc();
+// The index and the length of the last interpreted bounds check that stopped (false when the last stop was another kind).
+bool interp_last_trap_ops(int64_t* a, int64_t* b);
 
 } // namespace ember

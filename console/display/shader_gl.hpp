@@ -47,7 +47,20 @@ class ShaderGl {
     bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9) is 1 or 2)
     bool see_far = false;                   // the one for an endless world with a far map (ec_see_glsl_far; ec_shader_info(k, 9) is 2): it reads u_far
     bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
+    // before() (plan_GPU_SHADERS 10.11): the call's own number (ec_shade_info(i, 16)) and whether its shader reads the picture of the tick before (ec_shader_info(k, 1) & 64).
+    // Such a call is drawn once, in the picture it was made for, and what it drew is kept under its number while it shows.
+    int serial = 0;
+    bool reads_last = false;
   };
+
+  // The picture of the tick before (plan 10.11): a host whose cart reads it (ec_shade_each_tick) calls last_frame() before every render() and keep_plain() for a frame
+  // with no shade call, and draws after EVERY tick. `epoch` is ec_shade_epoch(): when it changes (a load, a hot swap, a reset) the picture before is forgotten
+  // (colour 0, light 0) and so is what the calls kept. The fused pass is off while it is kept.
+  void last_frame(bool keep, int epoch);
+  void keep_plain(const uint8_t* fb, const uint8_t* lp, bool plane);   // a frame with no call: the cart's own picture is the one shown
+  unsigned last_tex() const { return last_.tex; }
+  void set_last_control(bool update) { last_update_ = update; }   // tests only: false = the copy of the picture is never made (a control that must differ from the processor)
+  bool last_read_back(uint8_t* idx, uint8_t* lvl);                 // tests: the picture before as the chip holds it
 
   // The block world (ec_vox_*; plan_GPU_SHADERS stage 5). The core plans what to upload (ec_vox_plan); the host carries the ops out here, once
   // a frame before render(), and the shaders that read `vox` draw from copy `display`.
@@ -155,6 +168,7 @@ class ShaderGl {
     std::vector<int> aloc;   // the samplers of the u8 arrays
     int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
+    int u_last = -1; // the picture of the tick before (before / before_light)
     int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
@@ -223,6 +237,13 @@ class ShaderGl {
   const uint16_t* away_dz_ = nullptr;
   Fixed resolve_, fixup_;
   Target e_[kMaxCalls], p_tmp_, s_, o_idx_, o_lvl_;
+  // before(): the picture shown after the last render (r colour, g light), and what the calls that read it drew, kept under their numbers (slot_serial_[s] holds e_[s])
+  Target last_;
+  bool keep_last_ = false, last_update_ = true;
+  int last_epoch_ = -1;
+  int slot_serial_[kMaxCalls] = {}, slot_of_[kMaxCalls] = {0, 1, 2, 3, 4, 5, 6, 7};
+  bool slot_frozen_[kMaxCalls] = {};
+  void last_reset();
   std::vector<Prog> progs_;
   std::unordered_map<uint64_t, int> by_hash_;
   std::vector<uint8_t> rb_;

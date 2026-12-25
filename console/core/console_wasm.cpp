@@ -243,6 +243,11 @@ WasmCallResult WasmCart::call(int fn, const std::vector<ThinFunction>& thfs) {
         r.detail = s.detail;
         r.line = s.line;
         r.col = s.col;
+        if (s.has_operands) {
+            r.has_ops = true;
+            std::memcpy(&r.op0, trap_ + 8, 8);
+            std::memcpy(&r.op1, trap_ + 16, 8);
+        }
     } else if (rc == 2) {
         r.reason = TrapReason::StackOverflow;
         r.detail = "stack overflow: the engine's own stack ran out";

@@ -1,0 +1,11 @@
+// expect-error: the callee retains the pointer
+// A function handle that happens to be called `remove` is still a call the compiler cannot see into: the text it is given may be kept.
+global keep: u8[];
+fn stash(s: u8[]) -> i64 { keep = s; return 0; }
+fn f(remove: fn(u8[]) -> i64, s: u8[]) { remove(s); }
+fn main() -> i64 {
+    let mut b: u8[..4];
+    push(b, 'a');
+    f(&stash, b[..]);
+    return 0;
+}

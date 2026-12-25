@@ -1,0 +1,10 @@
+// expect-trap: a key of the map 'seen' can have 255 bytes, this one has 300
+global seen: map[string]i64;
+global buf: u8[..300];
+fn main() -> i64 {
+    clear(buf);
+    let mut i: i64 = 0;
+    while (i < 300) { push(buf, 'a'); i += 1; }
+    seen[buf[..]] = 1;
+    return 0;
+}

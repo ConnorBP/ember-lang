@@ -1,0 +1,17 @@
+// before() across a tick with no shade call: the screen is cleared and the shader is left out every 4th tick. The picture the cart showed then (plain colour,
+// no shader pixel in it) is the picture before for the next tick, on the chip as on the processor.
+global t: i64 = 0;
+
+@shader
+fn s(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64;
+    let py: i64 = y as i64;
+    return lit((before(px, py) * 5 + hash(px / 8, py / 8) + t) % 16, 20 + before_light(px, py) / 2 + hash(py, px) % 7);
+}
+
+@on_tick
+fn tick() {
+    t += 1;
+    cls(t % 5);
+    if (t % 4 != 0) { shade(s); }
+}

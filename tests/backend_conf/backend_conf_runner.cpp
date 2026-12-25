@@ -219,7 +219,7 @@ uint64_t globals_hash(WasmBuildOutput& bo) {
     if (g_list_places.empty()) return fnv(store.data(), n);
     std::vector<uint8_t> copy(store.begin(), store.begin() + std::ptrdiff_t(n));
     uint64_t h = 14695981039346656037ull;
-    struct Seen { uint64_t kptr, vptr; int64_t len; };
+    struct Seen { uint64_t kptr, vptr; int64_t len; uint64_t bptr; int64_t blen; };
     std::vector<Seen> seen;
     for (const ListPlace& p : g_list_places) {
         // a list holds one pair {ptr, len} (16 bytes); a map two: the keys {ptr, len}, then the values {ptr, len} (32 bytes)
@@ -227,9 +227,12 @@ uint64_t globals_hash(WasmBuildOutput& bo) {
         std::memcpy(&kptr, store.data() + p.off, 8);
         std::memcpy(&len, store.data() + p.off + 8, 8);
         if (p.ksz) std::memcpy(&vptr, store.data() + p.off + 16, 8);
+        uint64_t bptr = 0; int64_t blen = 0;   // a map with words as keys has a third pair: its letters
+        if (p.text) { std::memcpy(&bptr, store.data() + p.off + 32, 8); std::memcpy(&blen, store.data() + p.off + 40, 8); }
         if (!kptr || len < 0 || len > 0x7fffffffll) { kptr = 0; vptr = 0; len = 0; }
-        seen.push_back({kptr, vptr, len});
-        std::memset(copy.data() + p.off, 0, p.ksz ? 32 : 16);
+        if (!bptr || blen < 0 || blen > 0x7fffffffll || !len) { bptr = 0; blen = 0; }
+        seen.push_back({kptr, vptr, len, bptr, blen});
+        std::memset(copy.data() + p.off, 0, p.ksz ? (p.text ? 48 : 32) : 16);
     }
     h = fnv_add(h, copy.data(), n);
     for (size_t i = 0; i < g_list_places.size(); ++i) {
@@ -237,6 +240,10 @@ uint64_t globals_hash(WasmBuildOutput& bo) {
         h = fnv_add(h, reinterpret_cast<const uint8_t*>(&len), 8);
         if (len && g_list_places[i].ksz) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(seen[i].kptr)), size_t(len) * g_list_places[i].ksz);
         if (len) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(g_list_places[i].ksz ? seen[i].vptr : seen[i].kptr)), size_t(len) * g_list_places[i].esz);
+        if (g_list_places[i].text) {
+            h = fnv_add(h, reinterpret_cast<const uint8_t*>(&seen[i].blen), 8);
+            if (seen[i].blen) h = fnv_add(h, reinterpret_cast<const uint8_t*>(uintptr_t(seen[i].bptr)), size_t(seen[i].blen));
+        }
     }
     return h;
 }
@@ -298,7 +305,8 @@ static int runner_main(int argc, char** argv) {
     register_list_natives(natives);   // growable lists T[..]: the imported-memory module imports them like the test natives
     for (const char* n : {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap",
                           "__ember_list_set_len", "__ember_list_reserve", "__ember_map_find", "__ember_map_at", "__ember_map_put",
-                          "__ember_map_remove"}) g_test_native_names.push_back(n);
+                          "__ember_map_remove", "__ember_map_find_text", "__ember_map_at_text", "__ember_map_put_text", "__ember_map_remove_text",
+                          "__ember_map_found", "__ember_text_eq"}) g_test_native_names.push_back(n);
     bi.natives = &natives;
     bi.profile = WasmEmitOptions::Profile::Script;
 
@@ -430,7 +438,7 @@ static int runner_main(int argc, char** argv) {
                 std::ofstream pj(o.wasm_out + ".lists.json", std::ios::trunc);
                 pj << "[";
                 for (size_t i = 0; i < g_list_places.size(); ++i)
-                    pj << (i ? "," : "") << "{\"off\":" << g_list_places[i].off << ",\"esz\":" << g_list_places[i].esz << ",\"ksz\":" << g_list_places[i].ksz << "}";
+                    pj << (i ? "," : "") << "{\"off\":" << g_list_places[i].off << ",\"esz\":" << g_list_places[i].esz << ",\"ksz\":" << g_list_places[i].ksz << ",\"text\":" << int(g_list_places[i].text) << "}";
                 pj << "]";
             }
         }

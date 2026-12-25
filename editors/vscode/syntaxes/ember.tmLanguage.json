@@ -196,7 +196,7 @@
 
     "types": {
       "comment": "Primitive types (lexer: Kw_bool, Kw_i8..Kw_u64, Kw_f32/f64, Kw_void)",
-      "match": "\\b(bool|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|void)\\b",
+      "match": "\\b(bool|string|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|void)\\b",
       "name": "support.type.primitive.ember"
     },
 

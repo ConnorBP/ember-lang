@@ -88,6 +88,7 @@ section('lexer: classes, golden fixture');
   check(html('@entry').indexOf('class="ann"') > 0 && html('@on_tick').indexOf('class="ann"') > 0 && html('@on_reload').indexOf('class="ann"') > 0 && html('@event').indexOf('class="ann"') > 0 && html('@other').indexOf('<span') < 0, 'annotations');
   check(html('const MAX_X: i64 = 0x1F;').indexOf('<span class="const">MAX_X</span>') > 0 && html('0x1F').indexOf('class="num"') > 0 && html('1_000').indexOf('class="num"') > 0, 'const and num');
   check(html('i64 u8 bool void').split('class="type"').length === 5, 'types');
+  check(html('map[string]i64').split('class="type"').length === 3, 'string is a type word (the key of map[string]V); the old text without it gave 2 spans');
   check(html('"a\\"b" x').indexOf('<span class="str">"a\\"b"</span>') === 0, 'string with an escaped quote');
   check(html('// c').indexOf('<span class="com">// c</span>') === 0 && html('a /* c */ b').indexOf('<span class="com">/* c */</span>') > 0, 'comments');
   check(html('0b1010').indexOf('<span class="num">0b1010</span>') >= 0 && html('1_000_000').indexOf('<span class="num">1_000_000</span>') >= 0 &&
