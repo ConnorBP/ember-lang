@@ -76,6 +76,8 @@ void shade_note_stop(const std::string& reason, int line);
 void shade_clear();
 // After a tick: drops the calls no pixel shows any more and renumbers the rest.
 void shade_compact();
+// After shade_compact: keeps the picture of this tick for before() in the next one (plan_GPU_SHADERS 10.11); nothing for a cart that never reads it.
+void shade_end_tick();
 // What ec_framebuffer / ec_light_plane give: the pictures with the shaders' pixels resolved, or the raw ones for a host that
 // draws shaders itself (ec_shade_host(1)).
 const uint8_t* shade_visible_fb();

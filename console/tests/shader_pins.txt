@@ -19,6 +19,7 @@ console/tests/shaders/arrays.ember 0 4204 c4f9ff86d7159b46
 console/tests/shaders/bits.ember 0 10680 1312fbfe34608129
 console/tests/shaders/coarse.ember 0 3491 50957d3099eeee4b
 console/tests/shaders/ints.ember 0 3965 a6158cedcb46f944
+console/tests/shaders/last_drift.ember 0 4027 b3bed35588ba61b2
 console/tests/shaders/layers.ember 0 3490 a0b55212bc4f25f1
 console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
 console/tests/shaders/noise.ember 0 11098 ae543c69adf502c8

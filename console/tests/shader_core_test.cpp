@@ -942,6 +942,47 @@ int main(int argc, char** argv) {
     ok(bounded == 160 * 144, "endless world, control: in a bounded world it draws every pixel (pixels: " + std::to_string(bounded) + ")");
   }
 
+  // ---- before(), before_light(): the picture of the tick before (plan 10.11) ----
+  {
+    auto read_cart = [&](const char* rel) {
+      std::string src;
+      FILE* f = std::fopen((std::string(kRepo) + rel).c_str(), "rb");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+      return src;
+    };
+    const std::string src = read_cart("/console/tests/shaders/last_drift.ember");
+    ok(!src.empty() && load(src) >= 0, "before: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ok(ec_shade_each_tick() == 1, "before: the host is told to draw after every tick");
+    ec_tick(0);
+    ok(ec_framebuffer()[4 * 160 + 3] == 7 && ec_light_plane()[4 * 160 + 3] == 90, "before: tick 0 draws its seed");
+    ok(ec_framebuffer()[10 * 160 + 10] == 0 && ec_light_plane()[10 * 160 + 10] == 0, "before: the first tick sees nothing (colour 0, light 0)");
+    bool all = true;
+    for (int n = 1; n <= 70; ++n) {
+      ec_tick(0);
+      const uint8_t* fb = ec_framebuffer();
+      const uint8_t* lp = ec_light_plane();
+      all = all && fb[4 * 160 + 3 + n] == 7 && lp[4 * 160 + 3 + n] == 90 && fb[4 * 160 + 2 + n] == 0 && lp[4 * 160 + 2 + n] == 0;
+      if (n == 1) ok(fb[60 * 160 + 61] == 5, "before: what the game drew after the shader (the dot) is in the picture before");
+    }
+    ok(all, "before: a pixel moves one place a tick for 70 ticks (no 8-call stand-still)");
+    const int epoch = ec_shade_epoch();
+    ec_tick(0);
+    ok(load(src) >= 0, "before: the cart loads again");
+    ok(ec_shade_epoch() != epoch, "before: a load is a new epoch (a host forgets the picture before)");
+    ec_tick(0);
+    ok(ec_framebuffer()[4 * 160 + 3] == 7 && ec_framebuffer()[4 * 160 + 4] == 0 && ec_framebuffer()[60 * 160 + 61] == 0, "before: after a load the first tick sees nothing again");
+    ec_tick(0);
+    ec_tick(0);
+    const int e2 = ec_shade_epoch();
+    ec_reset();
+    ok(ec_shade_epoch() != e2, "before: a reset is a new epoch");
+    ec_tick(0);
+    ok(ec_framebuffer()[4 * 160 + 3] == 7 && ec_framebuffer()[4 * 160 + 6] == 0, "before: after a reset the first tick sees nothing again");
+    // the game cannot read it, and a cart that never reads it is not asked to draw every tick
+    ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 1; } @on_tick fn tick() { shade(s); }\n") >= 0 && ec_shade_each_tick() == 0, "before: a cart that does not read it needs no extra pictures");
+    ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 1; } @on_tick fn tick() { let c: i64 = before(1, 2); shade(s); }\n") < 0, "before: the game cannot call it");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
