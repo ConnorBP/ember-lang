@@ -240,6 +240,21 @@ chmod 555 "$GD" 2>/dev/null
 check "a folder that cannot be written still starts the game" '[ "$(grep -c "^args:" $T/out.log)" -ge 1 ]'
 chmod 755 "$GD" 2>/dev/null
 
+echo "== 12. after the menu stops, the script waits for the display to be free (polled), not a fixed second =="
+new_env waitd emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 3000
+make_cmd "$T/bin" fuser 'n=$(cat "$T/state/fuser.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$T/state/fuser.n"; [ "$n" -lt "${STUB_FUSER_HELD:-0}" ]'
+sed -i "s|\$T/state|$T/state|g" "$T/bin/fuser"
+ echo 0 > "$T/state/fuser.n"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=3
+check "held three times, then free: it says free after 3 polls" 'LOGF | grep -q "the display is free after [0-9]* ms (3 polls)"'
+echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=0
+check "free at once: no wait (0 polls)" 'LOGF | grep -q "the display is free after [0-9]* ms (0 polls)"'
+echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=100000
+check "never free: it goes on after about a second and says so" 'LOGF | grep -q "the display is still held after 1[0-9][0-9][0-9] ms: going on"'
+check "no fixed sleep of a second is left after the menu stops" '! grep -q "^  sleep 1$" "$SCRIPT_DIR/Ember Pocket.sh"'
+
 echo
 echo "launcher test: $PASS passed, $FAIL failed (files kept under $ROOT)"
 [ "$FAIL" = 0 ]

@@ -430,7 +430,24 @@ if [ "$STOP_ES" = 1 ]; then
   echo "  stopping $ES_UNIT"
   if command -v timeout >/dev/null 2>&1; then timeout 20 systemctl stop "$ES_UNIT"; else systemctl stop "$ES_UNIT"; fi
   echo "  $ES_UNIT stopped (rc $?): is-active=$(systemctl is-active "$ES_UNIT" 2>&1)"
-  sleep 1
+  # What the old `sleep 1` stood for: the menu owns the screen (DRM/KMS) until its process is gone. `systemctl stop` returns when it is (measured
+  # on the ANS13: it takes 1.6 s, and no process holds /dev/dri when it returns), so the wait is for that very thing: no process holds a display
+  # device. Polled every 20 ms, one second at most (the old fixed time); normally it is over at the first look.
+  display_free() {
+    if command -v fuser >/dev/null 2>&1; then
+      fuser -s /dev/dri/card0 /dev/dri/card1 /dev/fb0 2>/dev/null && return 1
+      return 0
+    fi
+    [ -z "$(ls -l /proc/[0-9]*/fd 2>/dev/null | grep -m1 -e '/dev/dri/' -e '/dev/fb0')" ]
+  }
+  w0=$(date +%s%N 2>/dev/null); w=0; held=0
+  while ! display_free; do
+    [ $(( $(date +%s%N 2>/dev/null) - w0 )) -ge 1000000000 ] && { held=1; break; }
+    sleep 0.02; w=$((w + 1))
+  done
+  w1=$(date +%s%N 2>/dev/null)
+  if [ "$held" = 1 ]; then echo "  the display is still held after $(( (w1 - w0) / 1000000 )) ms: going on"
+  else echo "  the display is free after $(( (w1 - w0) / 1000000 )) ms ($w polls)"; fi
 fi
 
 RC=0; ELAPSED=0; FIRED=0
