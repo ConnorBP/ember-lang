@@ -37,11 +37,13 @@ trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
 for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
+    # The page's time is virtual: it runs while the page waits. Ten minutes of it cost nothing on a quick machine and give a slow software GPU
+    # (it builds Cairnlight's big program) the 150 real seconds of `timeout`.
     # Chromium sometimes gives the page back before its script has ended (its virtual time runs out while a busy machine still loads the module):
     # the log says "running" then, or nothing. That page is asked again, three times at most; a page that says FAIL is never asked again.
     for TRY in 1 2 3; do
         timeout -k 5 150 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
-            --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
+            --virtual-time-budget=600000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
         rm -f "$T/err.log"
         if sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g' | grep -q -E '^(PASS|FAIL|FAILED|NO WEBGL2|SKIP)'; then break; fi
         echo "INFO $PAGE was not finished (try $TRY)"
