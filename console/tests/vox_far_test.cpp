@@ -148,6 +148,63 @@ void height_tests() {
   ok(cells > 100 && bad == 0, "a far cell under a made piece has the height of the real land (" + std::to_string(bad) + " of " + std::to_string(cells) + " differ)");
 }
 
+
+// the example's own rule (console/examples/endless.ember): trees by the cell, the sea's face, a tower: the same measure against the real land
+void example_tests() {
+  std::string ex;
+  ok(read_file(std::string(std::getenv("EMBER_REPO")) + "/console/examples/endless.ember", ex), "read the example");
+  const int64_t X0 = 100000300, Z0 = -50000000 + 75;
+  auto cart_at = [&](int64_t bx, int64_t bz) {
+    std::string t = repl(ex, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
+    return repl(t, "global pz: i64 = (0 - 50000000 + 75) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
+  };
+  int64_t total = 0, within = 0, same = 0, cells_n = 0;
+  int hist[8] = {};
+  std::vector<std::pair<int64_t, int64_t>> spots = {{X0, Z0}, {X0 + 900, Z0 - 700}, {-3000000, -77777760}, {70000000, 31}};
+  for (const auto& sp : spots) {
+    // A: the eye here; B: the eye 400 blocks to the east. The cells round B + 0 that A kept as far cells are made from real blocks at B
+    ok(settle(cart_at(sp.first, sp.second)), "example: the map and the land settle at A");
+    const std::vector<uint8_t> A = far_bytes();
+    ok(settle(cart_at(sp.first + 400, sp.second)), "example: the map and the land settle at B");
+    const std::vector<uint8_t> B = far_bytes();
+    int n = 0, w = 0, sm = 0;
+    for (int64_t dxb = 400 - 90; dxb <= 400 + 90; dxb += 4)
+      for (int64_t dzb = -90; dzb <= 90; dzb += 4) {
+        const int64_t cx = (sp.first + dxb) >> 2, cz = (sp.second + dzb) >> 2;
+        const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+        const int d = std::abs(int(A[o]) - int(B[o]));
+        ++n; w += d <= 2; sm += A[o + 1] == B[o + 1]; hist[std::min(d, 7)]++;
+        if (d >= 3 && std::getenv("FAR_DEBUG")) std::printf("  big %d: A h %d id %d, B h %d id %d\n", d, A[o], A[o + 1], B[o], B[o + 1]);
+      }
+    std::printf("FAR_EXAMPLE_HEIGHT at (%lld, %lld): %d cells, %d within 2 blocks (%.1f%%), block id equal in %.1f%%\n", (long long)sp.first, (long long)sp.second, n, w, 100.0 * w / n, 100.0 * sm / n);
+    total += n; within += w; same += sm; cells_n += n;
+  }
+  std::printf("FAR_EXAMPLE_HEIGHT all %lld cells: %lld within 2 blocks (%.2f%%); differences 0..7+: %d %d %d %d %d %d %d %d\n", (long long)total, (long long)within, 100.0 * within / total,
+              hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7]);
+  ok(total > 3000 && within * 100 >= total * 95, "the example's far heights are within 2 blocks of the real land in at least 95% of the cells");
+  (void)same; (void)cells_n;
+  // control: the same measure with the trees' spill over the next cells left out of the rule must fail it
+  {
+    const std::string broken = repl(ex, "if (sp > top) { return far(sp, LEAF); }", "if (sp > top + 1000) { return far(sp, LEAF); }");
+    auto cart_b = [&](int64_t bx, int64_t bz) {
+      std::string t = repl(broken, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
+      return repl(t, "global pz: i64 = (0 - 50000000 + 75) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
+    };
+    ok(settle(cart_b(X0, Z0)), "example control: settle at A");
+    const std::vector<uint8_t> A = far_bytes();
+    ok(settle(cart_at(X0 + 400, Z0)), "example control: settle at B (the true rule: the real land is the measure)");
+    const std::vector<uint8_t> B = far_bytes();
+    int n = 0, w = 0;
+    for (int64_t dxb = 400 - 90; dxb <= 400 + 90; dxb += 4)
+      for (int64_t dzb = -90; dzb <= 90; dzb += 4) {
+        const int64_t cx = (X0 + dxb) >> 2, cz = (Z0 + dzb) >> 2;
+        const size_t o = (size_t(cx & 255) * 256 + size_t(cz & 255)) * 2;
+        ++n; w += std::abs(int(A[o]) - int(B[o])) <= 2;
+      }
+    control("the example's far rule without the trees' spill (" + std::to_string(w * 100 / n) + "% within 2 blocks)", w * 100 < n * 95);
+  }
+}
+
 void step_tests() {
   for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
     Pose a; a.yaw = yaw;
@@ -210,6 +267,7 @@ int main(int argc, char** argv) {
   if (!read_file(repo + "/console/tests/shaders_vox/far_view.ember", g_base)) { std::fprintf(stderr, "cannot read far_view.ember\n"); return 2; }
   fill_tests();
   height_tests();
+  example_tests();
   step_tests();
   control_tests();
   no_far_tests();

@@ -6,6 +6,9 @@
 // the start is 100 million blocks from the origin (a place is at(x, y, z), 28 bits each way).
 // With a graphics chip the view is drawn by the @shader below (light, corner shade, a sun with shadows, warm light and cool shade, haze, moving water);
 // without one vox_draw() draws it from the same blocks. The view ends where the land is ready (vox_ready): the haze hides the edge.
+// The horizon: @far below says, for one point of every 4 x 4 blocks, how high the land is and what it is made of; the console keeps those points for 1,000 blocks
+// round you (a far map) and vox_see(x, y, g_view) shows them out to 480 blocks, after the real blocks (h.land is 1 for a far point). One function, view(), colours both.
+// Far away you see the snowy ranges, the coasts, the forests as a dark texture, and a tall landmark tower every few hundred blocks, in the haze that takes them back step by step.
 
 const ROCK: i64 = 1;
 const DIRT: i64 = 2;
@@ -17,6 +20,7 @@ const LEAF: i64 = 7;
 const TRUNK: i64 = 8;
 const TUFT: i64 = 9;     // a plant: two flat planes (block flag 256)
 const FLOWER: i64 = 10;
+const TOWER: i64 = 11;   // the landmark's stone
 const SEA: i64 = 16;
 const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
 
@@ -27,9 +31,45 @@ global yaw: i64 = 0;                // 4096 to a turn
 // the height of the ground: broad hills (a lattice of 64 blocks) and small ones (16), 5 to 44
 fn height(x: i64, z: i64) -> i64 { return 5 + hills(3, 6, x, z) / 2400 + hills(7, 4, x, z) / 5200; }
 
+// where the forests are (a broad noise: about two fifths of the land)
+fn forest(x: i64, z: i64) -> bool { return hills(11, 6, x, z) > 34000; }
+
+// The landmark: a tower of 4 x 4 blocks, 28 high with a spire, one in every 64 x 64 cells (256 blocks). Three candidate cells a region (tcx, tcz), the first on dry, not too high land.
+fn tcx(rx: i64, rz: i64, k: i64) -> i64 { return rx * 64 + 4 + hash(rx * 3 + k, rz + 99) % 56; }
+fn tcz(rx: i64, rz: i64, k: i64) -> i64 { return rz * 64 + 4 + hash(rz * 5 + k, rx + 77) % 56; }
+fn tower_ok(rx: i64, rz: i64, k: i64) -> bool { let h: i64 = height(tcx(rx, rz, k) * 4 + 2, tcz(rx, rz, k) * 4 + 2); return h > SEA + 3 && h < 26; }
+// the ground the tower of the cell stands on (0: no tower in this cell)
+fn tower_at(cx: i64, cz: i64) -> i64 {
+    let rx: i64 = cx >> 6;
+    let rz: i64 = cz >> 6;
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        if (tcx(rx, rz, k) == cx && tcz(rx, rz, k) == cz) {
+            for (let mut j: i64 = 0; j < k; j += 1) { if (tower_ok(rx, rz, j)) { return 0; } }
+            return tower_ok(rx, rz, k) ? height(cx * 4 + 2, cz * 4 + 2) : 0;
+        }
+    }
+    return 0;
+}
+
+// A tree is decided for a whole cell of 4 x 4 blocks, so one point of the cell says it (the far map's rule): the trunk stands at (2, 2) of the cell, never in the last
+// cell of a piece (its crown would leave the piece), more in a forest, and never where its crown would touch a tower's cell. (x, z) is the trunk's column, h its ground.
+fn tree_here(cx: i64, cz: i64, x: i64, z: i64, h: i64) -> bool {
+    if ((cx & 3) == 3 || (cz & 3) == 3 || h >= 27 || h <= SEA + 2) { return false; }
+    if (hash(cx * 7 + 1, cz) % (forest(x, z) ? 3 : 45) != 0) { return false; }
+    return tower_at(cx, cz) + tower_at(cx + 1, cz) + tower_at(cx, cz + 1) + tower_at(cx + 1, cz + 1) == 0;
+}
+
 // one piece: the 16 x 16 columns from (x0, z0); it may write nowhere else (a tree stands only where its crown stays inside)
 @land
 fn land(x0: i64, z0: i64) {
+    // the tower of this piece, if there is one: its cell and its ground (a piece is 4 x 4 cells)
+    let mut tx: i64 = 0 - 1;
+    let mut tz: i64 = 0 - 1;
+    let mut tg: i64 = 0;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let g: i64 = tower_at((x0 >> 2) + (i & 3), (z0 >> 2) + (i >> 2));
+        if (g > 0) { tx = (x0 >> 2) + (i & 3); tz = (z0 >> 2) + (i >> 2); tg = g; }
+    }
     for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
         for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
             let h: i64 = height(x, z);
@@ -47,9 +87,7 @@ fn land(x0: i64, z0: i64) {
                 } else {
                     vox_set(x, h - 1, z, GRASS);
                     let q: i64 = hash(z + 7919, x);
-                    let lx: i64 = x & 15;
-                    let lz: i64 = z & 15;
-                    if (r % 120 == 0 && h < 27 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13 && h > SEA + 2) {
+                    if ((x & 3) == 2 && (z & 3) == 2 && tree_here(x >> 2, z >> 2, x, z, h)) {
                         vox_box(at(x, h, z), at(x, h + 8, z), TRUNK, -1);   // a tall tree of three tiers, each a flat disc
                         vox_box(at(x - 2, h + 4, z - 2), at(x + 2, h + 4, z + 2), LEAF, -1);
                         vox_box(at(x - 1, h + 6, z - 1), at(x + 1, h + 6, z + 1), LEAF, -1);
@@ -58,8 +96,44 @@ fn land(x0: i64, z0: i64) {
                     else if (q % 9 == 1) { vox_set(x, h, z, TUFT); }
                 }
             }
+            if (tg > 0 && (x >> 2) == tx && (z >> 2) == tz) {
+                vox_box(at(x, h - 1, z), at(x, tg + 27, z), TOWER, -1);   // a shaft of 4 x 4, the ground of its middle all round
+                if ((x & 3) == 1 || (x & 3) == 2) { if ((z & 3) == 1 || (z & 3) == 2) { vox_box(at(x, tg + 28, z), at(x, tg + 33, z), SNOW, -1); } }   // a white spire of 2 x 2
+            }
         }
     }
+}
+
+// What the far map keeps of a cell: how high its highest block is (1 + the y) and which block it is. (x, z) is a point of the cell: its middle for a cell of its own,
+// or the middle of 4 x 4 cells for the first rough pass. The same land as land() above says, a point at a time: the trees and the tower stand here, too.
+// the top of a tree's lowest disc that spills over into the cell (cx, cz) from the cells to its west and north (the disc is 5 wide: the trunk's cell and one column of the next), 0 if none
+fn spill_from(tx: i64, tz: i64) -> i64 {
+    if ((tx & 3) == 3 || (tz & 3) == 3 || hash(tx * 7 + 1, tz) % 3 != 0) { return 0; }   // (the cheap part of tree_here first: most cells have no tree)
+    let x: i64 = tx * 4 + 2;
+    let z: i64 = tz * 4 + 2;
+    let h: i64 = height(x, z);
+    return tree_here(tx, tz, x, z, h) ? h + 5 : 0;
+}
+fn spill(cx: i64, cz: i64) -> i64 { return max(spill_from(cx - 1, cz), max(spill_from(cx, cz - 1), spill_from(cx - 1, cz - 1))); }
+
+@far
+fn horizon(x: i64, z: i64) -> i64 {
+    let cx: i64 = x >> 2;
+    let cz: i64 = z >> 2;
+    let tw: i64 = tower_at(cx, cz);
+    if (tw > 0) { return far(tw + 34, TOWER); }
+    let h: i64 = height(x, z);
+    let mut top: i64 = h;
+    let mut id: i64 = GRASS;
+    if (h <= SEA) { top = SEA + 1; id = WATER; }   // the sea's face, not its floor
+    else if (h <= SEA + 1) { id = SAND; }
+    else if (h > 29) {
+        let r: i64 = hash(x, z);
+        id = h > 36 || (r >> 3) % 8 < h - 33 ? SNOW : ((r & 7) < h - 28 ? ROCK : GRASS);
+    } else if ((x & 3) == 2 && (z & 3) == 2 && tree_here(cx, cz, x, z, h)) { top = h + 10; id = LEAF; }
+    let sp: i64 = spill(cx, cz);
+    if (sp > top) { return far(sp, LEAF); }
+    return far(top, id);
 }
 
 // a quarter turn of sine in 16 steps, in 1/256
@@ -73,12 +147,12 @@ fn isin(a: i64) -> i64 {
     return 0 - SIN16[16 - f];
 }
 
-global g_reach: f32 = 96.0f;   // how far the shader looks: the view's reach, cut to the land that is ready
+global g_view: f32 = 480.0f;   // how far vox_see looks (a global: the console reads the number from it): the real blocks as far as they are ready, then the far map
 
 // the colour a block shows far away (a texture's grain would shimmer)
-fn flat(id: i64) -> i64 { return id == GRASS ? 5 : (id == SAND ? 7 : (id == SNOW ? 10 : (id == ROCK ? 9 : (id == DIRT || id == TRUNK ? 6 : 4)))); }
+fn flat(id: i64) -> i64 { return id == GRASS ? 5 : (id == SAND ? 7 : (id == SNOW ? 10 : (id == ROCK ? 9 : (id == DIRT || id == TRUNK ? 6 : (id == TOWER ? 15 : 4))))); }
 // the colour of a face that the sun does not light: cool (the palette's second tone of each)
-fn cool(c: i64) -> i64 { return c == 5 ? 4 : (c == 9 ? 8 : (c == 7 ? 15 : (c == 10 ? 3 : (c == 12 ? 11 : c)))); }
+fn cool(c: i64) -> i64 { return c == 5 ? 4 : (c == 9 ? 8 : (c == 7 ? 15 : (c == 10 ? 3 : (c == 12 ? 11 : (c == 15 ? 6 : c))))); }
 
 // The chip's picture. vox_see walks the rays in a pass of its own; then every pixel is one colour of the palette (see start()) and one level of light.
 @shader
@@ -87,13 +161,13 @@ fn view(x: f32, y: f32) -> i64 {
     let sun: vec3 = normalize(vec3(0.5f, 0.8f, 0.3f));
     let dth: f32 = dither(x, y);
     let t: f32 = frame() as f32 * 0.0167f;
-    let h: Hit = vox_see(x, y, g_reach);
+    let h: Hit = vox_see(x, y, g_view);
     if (h.id == 0) {
         if (dot(d, sun) > 0.9935f) { return lit(13, 100); }   // the sun
         return lit(d.y < 0.05f ? 2 : (d.y < 0.13f ? 3 : 1), 100);   // the sky in three flat bands
     }
-    // haze: whole steps toward the horizon's colour, the last a solid silhouette of the far hills
-    let fog: f32 = clamp((h.far - g_reach * 0.45f) / (g_reach * 0.55f), 0.0f, 1.0f) * 3.0f;
+    // haze: whole steps toward the horizon's colour, the last a solid silhouette of the far hills (the distances are fixed: the haze must not move when the land that is ready does)
+    let fog: f32 = clamp((h.far - 70.0f) / 400.0f, 0.0f, 1.0f) * 3.0f;
     let step: i64 = (floor(fog) as i64) + (fract(fog) > dth * 0.8f + 0.1f ? 1 : 0);
     if (step >= 3) { return lit(2, 100); }
     let l: vec3 = vox_light3(h, TUFT, FLOWER);   // the sky's light, the lamps' light, the corner shade (a plant is lit by its own cell)
@@ -108,16 +182,16 @@ fn view(x: f32, y: f32) -> i64 {
     let warm: bool = facing * seen > 0.2f + 0.25f * dth;
     // a hash of the true place of the block (the shader counts from the window's corner; vox_home is that corner): a few percent of brightness from block to block, a patchwork
     let v: i64 = hash((h.x + vox_home(0)) * 31 + h.y, h.z + vox_home(1)) & 7;
-    b = b * (0.95f + 0.007f * v as f32);
+    b = b * (0.95f + 0.007f * v as f32 * clamp(1.5f - h.far * 0.005f, 0.0f, 1.0f));   // (the patchwork fades out with the distance: a cell of the far map is about a pixel, and would flicker)
     if (h.id == WATER) {
         // the sea seen from above: shallow and deep, a foam line where it meets the land, ripples and a glint of the sun
         let w: f32 = sin(6.2832f * fract(h.x as f32 * 0.21f + h.z as f32 * 0.13f + t * 0.3f)) * sin(6.2832f * fract(h.z as f32 * 0.17f - h.x as f32 * 0.09f - t * 0.2f));   // by the block, the angle kept small (a chip's sine of a big angle is not exact)
         let eu: f32 = h.u < 0.5f ? h.u : 1.0f - h.u;
         let ev: f32 = h.v < 0.5f ? h.v : 1.0f - h.v;
-        let nu: i64 = vox[h.x + (h.u < 0.5f ? 0 - 1 : 1), h.y, h.z] as i64;
-        let nv: i64 = vox[h.x, h.y, h.z + (h.v < 0.5f ? 0 - 1 : 1)] as i64;
+        let nu: i64 = h.land == 1 ? 0 : vox[h.x + (h.u < 0.5f ? 0 - 1 : 1), h.y, h.z] as i64;   // (vox is the real blocks only: a far point has none to look at)
+        let nv: i64 = h.land == 1 ? 0 : vox[h.x, h.y, h.z + (h.v < 0.5f ? 0 - 1 : 1)] as i64;
         let shore: f32 = min(nu > 0 && nu != WATER && nu != TUFT && nu != FLOWER ? eu : 1.0f, nv > 0 && nv != WATER && nv != TUFT && nv != FLOWER ? ev : 1.0f);
-        c = vox[h.x, h.y - 1, h.z] as i64 == WATER ? 11 : 12;
+        c = h.land == 1 ? (h.far < 240.0f ? 12 : 11) : (vox[h.x, h.y - 1, h.z] as i64 == WATER ? 11 : 12);
         b = 0.62f + 0.3f * l.x + 0.06f * w;
         if (h.side != 0) { c = 11; }
         else if (shore < 0.16f + 0.05f * sin(6.2832f * fract(t * 0.2f + h.x as f32 * 0.13f + h.z as f32 * 0.1f))) { c = 10; b = 0.85f + 0.15f * l.x; }
@@ -247,6 +321,16 @@ fn start() {
         cccccccc
         cccccccc
     """, 10);
+    vox_tex(r"""
+        ffffffff
+        ffffffff
+        6f6f6f6f
+        ffffffff
+        ffffffff
+        ffffffff
+        6f6f6f6f
+        ffffffff
+    """, 11);
     vox_block(ROCK, 3, 3, 0);
     vox_block(DIRT, 2, 2, 0);
     vox_block(GRASS, 1, 0, 0);
@@ -257,6 +341,7 @@ fn start() {
     vox_block(TRUNK, 7, 7, 0);
     vox_block(TUFT, 8, 8, 256 + 8);
     vox_block(FLOWER, 9, 9, 256 + 8);
+    vox_block(TOWER, 11, 11, 0);
     vox_sky(1, 2, 0, 0);
     vox_endless(1);
 }
@@ -274,7 +359,6 @@ fn tick() {
     let ground: i64 = max(height(px >> 8, pz >> 8), SEA);
     vox_cam(px, (ground + 3) * 256, pz);
     vox_look(yaw, 0 - 100, 28, 0);
-    g_reach = min(vox_ready() as f32, 96.0f);
     if (gpu() > 0) {
         cls(0);
         vox_view();
