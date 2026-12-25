@@ -45,7 +45,6 @@ class ShaderGl {
     const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
     const int* vend = nullptr;              // ec_shade_vend: the 8 ints of an endless world's call (null: a bounded world)
     bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9) is 1 or 2)
-    const char* see2 = nullptr;             // EXPERIMENT: pass variant B: the text of the second pass (the far walk alone); `see` is then the near pass
     bool see_far = false;                   // the one for an endless world with a far map (ec_see_glsl_far; ec_shader_info(k, 9) is 2): it reads u_far
     bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
   };
@@ -185,7 +184,7 @@ class ShaderGl {
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
-  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1, see_prog_b2_ = -1;
+  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
   unsigned far_tex_ = 0;
   uint32_t far_seen_ = 0;
   bool see_ok_ = false;

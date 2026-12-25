@@ -916,8 +916,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox) vox_gpu_frame();
-        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl());
-            { static const char* fp = std::getenv("EMBER_FAR_PASS"); if (sk == 2 && fp && fp[0] == 'b') { calls[size_t(i)].see = ec_see_glsl_far2(0); calls[size_t(i)].see2 = ec_see_glsl_far2(1); } } } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
+        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;

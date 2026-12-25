@@ -35,6 +35,8 @@ console/tests/shaders_vox/big.ember refused
 console/tests/shaders_vox/changes.ember 0 23310 35bd4ec8c19963af
 console/tests/shaders_vox/endless_view.ember 0 30913 1b76952bb10b37a3
 console/tests/shaders_vox/endless_view.ember 1 31406 c0ba2bdb64f8ff6f
+console/tests/shaders_vox/far_view.ember 0 31914 43947472de9c4392
+console/tests/shaders_vox/far_view.ember 1 33097 eac8601848b88dbf
 console/tests/shaders_vox/hostile.ember 0 23359 08917115df1ba45d
 console/tests/shaders_vox/looktable.ember 0 22568 e12c6655cc225f4f
 console/tests/shaders_vox/plants.ember 0 24783 8440e103c29d096d

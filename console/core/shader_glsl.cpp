@@ -1741,22 +1741,6 @@ std::string see_glsl_far() {
     return g;
 }
 
-// EXPERIMENT (pass variant B): the near walk alone, and the far walk alone for the pixels the first left open, as two passes
-std::string see_glsl_far2(int which) {
-    std::string g = see_glsl_far();
-    const std::string nearend = "  if (!far_on) return;\n";
-    const size_t i = g.find(nearend);
-    if (i == std::string::npos) return std::string();
-    if (which == 0) { g.resize(i); g += "}\n"; return g; }
-    const std::string a = "  VHit h; e_vox_go(e_from, e_dir, rn, h);\n";
-    const size_t j = g.find(a);
-    if (j == std::string::npos) return std::string();
-    g.replace(j, i - j, "  uvec2 pv = texelFetch(u_hit, ivec2(gl_FragCoord.xy), 0).xy; if (pv.x != 0xffffffffu) { o_hit = pv; return; }\n");
-    const size_t m = g.find("uniform float u_reach;\nvoid main() {");
-    g.insert(m, "uniform highp usampler2D u_hit;\n");
-    return g;
-}
-
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out) {
     Writer w(prog, gb, layouts, out);
     return w.run(root) && out.errs.empty();

@@ -1302,6 +1302,7 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
       int farpx = 0; for (uint8_t v : gm.idx) farpx += v == 14;
       farpx_min = std::min(farpx_min, farpx);
     }
+  std::printf("FAR_SIZE walk pass of an endless world %zu bytes of GLSL, with the far map %zu bytes\n", std::strlen(ec_see_glsl_endless()), std::strlen(ec_see_glsl_far()));
   std::printf("FAR_GPU %d pictures, %d differ from the processor (fewest far pixels in a picture: %d)\n", n, bad, farpx_min);
   ok(n > 0 && bad == 0, "far chip: the chip draws the processor's picture with the far map near and far from home, in 8 directions each, over the map's own seam");
   ok(farpx_min > 200, "far chip: every one of those pictures has far pixels (the far map is what is drawn)");
