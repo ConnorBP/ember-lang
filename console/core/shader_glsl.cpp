@@ -1715,7 +1715,7 @@ bool e_far_walk(vec3 f, vec3 d, float t0, float tend, out float ht, out int hsid
 )GLSL";
 
 std::string see_glsl_far() {
-    std::string g = kPrelude;
+    std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     const std::string& v = endless_vox_glsl();
