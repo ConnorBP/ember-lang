@@ -60,6 +60,12 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
       return false;
     }
   }
+  if (!bring_up(stage, reason)) { close(); return false; }
+  return true;
+}
+
+// The context is current: its channel sizes, the entry points, DisplayGl and (ES 3.0) ShaderGl. Shared by open and recover; leaves the window alone.
+bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
   int r = 0, g = 0, b = 0;
   SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r);
   SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &g);
@@ -69,14 +75,12 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
   if (!gl.load(&GlPresenter::get_proc, nullptr, missing)) {
     stage = "entry-points";
     reason = "missing " + missing;
-    close();
     return false;
   }
   std::string err;
   if (!dg.init(gl, err)) {
     stage = "init";
     reason = err;
-    close();
     return false;
   }
   if (es_major >= 3) {
@@ -90,6 +94,30 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
     sg_note = "the context is OpenGL ES 2.0";
   }
   return true;
+}
+
+// A lost context (a GPU reset, a driver that dropped it): every object on it is gone. Drop ours (the driver ignores deletes on a dead context), make a new
+// context for the same window with the attributes open() chose, and bring everything up again. On ES 3.0 failing it asks for 2.0 (the CPU's picture then
+// goes through the display). False: no context could be made; the window is left for the caller to close.
+bool GlPresenter::recover(std::string& stage, std::string& reason) {
+  sg.destroy();
+  dg.destroy();
+  if (ctx) SDL_GL_DeleteContext(ctx);
+  ctx = nullptr;
+  for (int major : {es_major, 2}) {
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    ctx = SDL_GL_CreateContext(win);
+    if (!ctx) { stage = "context"; reason = SDL_GetError(); continue; }
+    if (SDL_GL_MakeCurrent(win, ctx) != 0) { stage = "make-current"; reason = SDL_GetError(); SDL_GL_DeleteContext(ctx); ctx = nullptr; continue; }
+    es_major = major;
+    sg_note.clear();
+    if (bring_up(stage, reason)) { vsync = SDL_GL_SetSwapInterval(1) == 0; return true; }
+    SDL_GL_DeleteContext(ctx);
+    ctx = nullptr;
+  }
+  return false;
 }
 
 bool GlPresenter::finish(int s, bool nearest, std::string& stage, std::string& reason) {

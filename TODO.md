@@ -1075,6 +1075,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
 - [ ] LAGOON in Calm mode draws 56 pictures a second there (60 without Calm).
 - [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.
+- [x] **Native lost graphics context, J6, J7 (2026-12-25, `feat/shader-lost-context`)**: `GlPresenter::recover` and `recover_gl` (tested through `EMBER_TEST_LOSE_CONTEXT` in `test_shader_native.sh`, with a control), plain array reads outside the array are 0 on the processor (`ember_arr_get_NAME`, GLSL unchanged, pins unchanged), NaN as a whole number is the lowest whole number on the processor (measured: Mesa and Mali agree). Open: a real driver reset has not been seen (Mesa never reports one); if no context can be made the program ends with code 3; other GPUs (web) may cast NaN differently.
 
 ## Grids a shader fills: review of 2026-12-25 (`review/shader-grids`)
 

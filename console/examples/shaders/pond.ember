@@ -4,25 +4,28 @@ global cx: i64 = 80;
 global cy: i64 = 72;
 global splash: i64 = 0;
 
+// Units: 16 to one step of colour you can see, so the slow tails of a wave are still whole numbers; the picture divides at the end.
+// `>>` rounds down for both signs, and `fade` rounds away from zero, so every ripple dies out and still water ends at exactly 0.
 fn h(x: i64, y: i64) -> i64 { return height[clamp(x, 0, 159), clamp(y, 0, 143)]; }   // the edges bounce the waves back
+fn fade(v: i64, k: i64) -> i64 { return v >= 0 ? v - ((v + (1 << k) - 1) >> k) : v + (((0 - v) + (1 << k) - 1) >> k); }
 
 @grid(160, 144) @shader
 fn speed(x: i64, y: i64) -> i64 {
-    return (speed[x, y] + (h(x - 1, y) + h(x + 1, y) + h(x, y - 1) + h(x, y + 1) - 4 * h(x, y)) / 4) * 255 / 256;
+    return fade(speed[x, y] + ((h(x - 1, y) + h(x + 1, y) + h(x, y - 1) + h(x, y + 1) - 4 * h(x, y)) >> 2), 6);
 }
 
 @grid(160, 144) @shader
 fn height(x: i64, y: i64) -> i64 {
     let d: i64 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-    return height[x, y] + speed[x, y] + splash * max(100 - d, 0) * 10;
+    return fade(height[x, y] + speed[x, y], 9) + splash * max(100 - d, 0) * 160;
 }
 
 @shader
 fn pond(x: f32, y: f32) -> i64 {
     let px: i64 = x as i64;
     let py: i64 = y as i64;
-    let tilt: i64 = h(px - 1, py - 1) - h(px + 1, py + 1);        // the slope towards the light, top left
-    return lit(h(px, py) > 400 ? 7 : clamp(4 + tilt / 9, 2, 6), clamp(60 + tilt * 2 / 3, 12, 100));   // slope makes the colour and the light, the crests foam
+    let tilt: i64 = (h(px - 1, py - 1) - h(px + 1, py + 1)) >> 4;        // the slope towards the light, top left
+    return lit((h(px, py) >> 4) > 400 ? 7 : clamp(4 + tilt / 9, 2, 6), clamp(60 + tilt * 2 / 3, 12, 100));   // slope makes the colour and the light, the crests foam
 }
 
 @on_tick
@@ -33,7 +36,7 @@ fn tick() {
     if (btn(2)) { cy = max(cy - 2, 4); }
     if (btn(3)) { cy = min(cy + 2, 139); }
     splash = btnp(4) ? 1 : 0;
-    if (frame() % 50 == 2) { cx = 10 + rnd(140); cy = 10 + rnd(124); splash = 1; }   // rain
+    if (frame() % 120 == 2) { cx = 10 + rnd(140); cy = 10 + rnd(124); splash = 1; }   // rain
     fill(speed);
     fill(height);
     shade(pond);

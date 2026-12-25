@@ -857,6 +857,60 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
     std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
+    // A lost graphics context (a GPU reset, a driver that dropped it; plan_GPU_SHADERS 10.12, step 3): a new context for the same window, the display, the
+    // shader programs (they are made again from their files or text on the next frame), the grids, the picture before and the block world's copies sent again.
+    // The core draws the shaders itself (ec_shade_host(0)) until the new context is up, and forgets what only the chip held, the way the web host does.
+    // No context at all: the program ends with a message and the code 3 (nothing can be shown; the window has no other way to draw).
+    bool gl_dead = false;
+    auto recover_gl = [&](const char* why) {
+        if (!use_gl || gl_dead) return;
+        if (!opt.quiet) { std::printf("DISPLAY context lost (%s): making a new one\n", why); std::fflush(stdout); }
+        glp.sg.pace_stop();
+        ec_shade_host(0);
+        ec_shade_forget();
+        ec_vox_gpu_reset();
+        std::string stage, reason;
+        bool up = false;
+        for (int attempt = 0; attempt < 3 && !up; ++attempt) {
+            up = glp.recover(stage, reason);
+            if (!up) SDL_Delay(200);
+        }
+        if (!up) {
+            std::fprintf(stderr, "error: the graphics context was lost and a new one could not be made (%s: %s)\n", stage.c_str(), reason.c_str());
+            gl_dead = true;
+            return;
+        }
+        if (glp.sg.ready()) {
+            if (std::getenv("EMBER_SEE_CLEAR") && std::string(std::getenv("EMBER_SEE_CLEAR")) == "0") glp.sg.set_see_clear(false);
+            if (std::getenv("EMBER_SEE_SKIP") && std::string(std::getenv("EMBER_SEE_SKIP")) == "0") glp.sg.set_see_skip(false);
+            const char* sc = std::getenv("EMBER_SHADER_CACHE");
+            if (!(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
+                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
+        }
+        std::fill(shade_prog.begin(), shade_prog.end(), -1);
+        std::fill(shade_hash.begin(), shade_hash.end(), uint64_t(0));
+        shade_off = false; shade_active = false; shade_pace_key.clear(); shade_on_logged = false;
+        overlap_pending = false;
+        glp.dg.set_override(0, 0);
+        { std::string st2, r2; const ScreenFit f = fit_screen(lay); glp.finish(f.s, f.nearest, st2, r2); }
+        relayout(lay_w, lay_h);
+        model.invalidate();
+        if (glp.sg.ready() && !mscreen.active() && ec_shader_count() > 0) ec_shade_host(1);
+        if (!opt.quiet) { std::printf("DISPLAY context back (%s, shaders %s)\n", glp.dg.info().version.c_str(), glp.sg.ready() ? "on the chip" : "on the processor"); std::fflush(stdout); }
+    };
+    // Has the driver dropped the context? glGetGraphicsResetStatus (ES 3.2 / KHR_robustness) says so; a context lost the plain way answers GL_CONTEXT_LOST to glGetError.
+    auto gl_lost = [&]() -> bool {
+        static unsigned (*reset_status)() = nullptr; static bool looked = false; static unsigned (*get_error)() = nullptr;
+        if (!looked) {
+            looked = true;
+            for (const char* n : {"glGetGraphicsResetStatus", "glGetGraphicsResetStatusKHR", "glGetGraphicsResetStatusEXT"})
+                if (!reset_status) reset_status = reinterpret_cast<unsigned (*)()>(SDL_GL_GetProcAddress(n));
+            get_error = reinterpret_cast<unsigned (*)()>(SDL_GL_GetProcAddress("glGetError"));
+        }
+        if (reset_status && reset_status() != 0) return true;
+        return get_error && get_error() == 0x0507;
+    };
+    const int test_lose_tick = std::getenv("EMBER_TEST_LOSE_CONTEXT") ? std::atoi(std::getenv("EMBER_TEST_LOSE_CONTEXT")) : -1;   // tests: lose the context at this tick (the CPU run forgets what the chip would have lost)
     int vox_budget = 512 * 1024;           // bytes of the block world a frame may send to the GPU (the planner in the core spreads a big change over frames)
     if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
     // EMBER_DRAW_TRACE=1: where the CPU time of a frame goes (printed once per 120 frames to stderr as DRAWTRACE, mean ms per frame)
@@ -1462,6 +1516,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         request_menu_return = false;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) handle_event(ev);
+        if (use_gl && !gl_dead && gl_lost()) recover_gl("the driver reported it");
+        if (gl_dead) { exit_code = 3; break; }
 
         const uint64_t now = SDL_GetPerformanceCounter();
         double dt = double(now - prev_counter) / freq;
@@ -1520,6 +1576,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 pending_msg.set = false;
                 show_message(pending_msg.m, std::move(pending_msg.cb), 3);
             }
+            if (test_lose_tick >= 0 && total_ticks == test_lose_tick) { if (use_gl) recover_gl("test"); else ec_shade_forget(); }
             if (opt.test_message_tick >= 0 && total_ticks == opt.test_message_tick) {
                 // The example of the interface (the shader system's message): ids from kMsgUserBase up come back to the caller's function.
                 Message m;

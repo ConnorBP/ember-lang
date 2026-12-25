@@ -907,14 +907,14 @@ int main(int argc, char** argv) {
     ok(!warn_of(base + "@on_tick fn tick() { cls(0); shade(glow); }\n"), "lingering glow control: with a cls there is no warning");
   }
 
-  // ---- a pixel that stops on the processor says why (J6): an index outside an array is the cart's line, not a lack of a graphics chip ----
+  // ---- a pixel that stops on the processor says why: a division by zero is the cart's line (an index outside an array no longer stops it, J6), not a lack of a graphics chip ----
   {
     const std::string src =
         "global cells: u8[16];\n"
         "@shader\n"
         "fn s(x: f32, y: f32) -> i64 {\n"
         "    let i: i64 = x as i64;\n"
-        "    return cells[i] as i64 + 1;\n"
+        "    return cells[0] as i64 + 100 / (i - 16);\n"
         "}\n"
         "@on_tick fn tick() { shade(s); }\n";
     char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
@@ -939,7 +939,7 @@ int main(int argc, char** argv) {
       close(fd);
       unlink(tmpl);
     }
-    ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("index out of range") != std::string::npos,
+    ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("division by zero") != std::string::npos,
        "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
     size_t lines = 0;
     for (size_t at = said.find("stopped on the CPU"); at != std::string::npos; at = said.find("stopped on the CPU", at + 1)) ++lines;
@@ -1043,6 +1043,58 @@ int main(int argc, char** argv) {
       ec_tick(0);
       ok(ec_framebuffer()[100] == 1, "before hostile: a cart does not see the picture of the cart before (first tick sees 0, so the colour is 1)");
     }
+  }
+
+  {   // J7 (plan 10.13): a NaN cast to a whole number is the lowest whole number on the processor as on the chips measured (Mesa, the handheld's Mali)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/nan_cast.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "nan_cast: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    ok(fb[20 * 160] == 5 && fb[70 * 160] == 7 && fb[120 * 160] == 5, "nan_cast: NaN and -inf are below 0 (colour 5), +inf above (colour 7): got " + std::to_string(fb[20 * 160]) + ", " + std::to_string(fb[70 * 160]) + ", " + std::to_string(fb[120 * 160]));
+  }
+
+  {   // J6 (plan 10.13): a plain array read outside the array is 0 on the processor too (it used to stop the pixel)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/array_far.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "array_far: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    // pixel (0, 0): i = -8, cells[-8] = 0, cells[0] = 1, cells[-1] = 0: colour 1 + 1 % 7 = 2; pixel (40, 0): i = 2 -> cells[2] = 3, cells[0] = 1, cells[-41] = 0: 1 + 4 = 5
+    ok(fb[0] == 2, "array_far: pixel 0,0 reads 0 outside the array (colour " + std::to_string(fb[0]) + ", wanted 2)");
+    ok(fb[40] == 5, "array_far: pixel 40,0 reads inside the array (colour " + std::to_string(fb[40]) + ", wanted 5)");
+    ok(!diag().empty() ? diag().find("stopped") == std::string::npos : true, "array_far: no pixel stopped");
+  }
+
+  {   // the pond example: after one drop and no rain, still water comes back to exactly flat (whole-number rounding must not leave stains)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/examples/shaders/pond.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    const std::string rain = "frame() % 120 == 2";
+    const size_t at = src.find(rain);
+    ok(at != std::string::npos, "pond: the rain line is where the test expects it");
+    if (at != std::string::npos) src.replace(at, rain.size(), "frame() == 2");
+    ok(load(src) >= 0, "pond: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    int64_t peak = 0, last_nonzero = -1;
+    for (int t = 0; t < 1200; ++t) {
+      ec_tick(0);
+      int64_t m = 0, mh = 0;
+      for (int k = 0; k < 2; ++k) {
+        const uint32_t* c = ec_shade_grid_cells(k);
+        const int n = ec_shade_grid_info(k, 0) * ec_shade_grid_info(k, 1);
+        for (int i = 0; i < n; ++i) m = std::max<int64_t>(m, std::llabs(int64_t(int32_t(c[i]))));
+        if (k == 1) mh = m;
+      }
+      peak = std::max(peak, mh);
+      if (m != 0) last_nonzero = t;
+    }
+    ok(peak > 5000, "pond: the drop makes a wave (peak height " + std::to_string(peak) + ")");
+    ok(last_nonzero >= 0 && last_nonzero < 1100, "pond: after one drop every cell of both grids is exactly 0 again within 1100 ticks (last tick with a nonzero cell: " + std::to_string(last_nonzero) + ")");
   }
 
   {   // grids a shader fills (plan 10.12): the processor's copy against a model written here, cell by cell

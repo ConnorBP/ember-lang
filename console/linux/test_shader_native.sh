@@ -23,7 +23,7 @@ for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+
 run() {  # run <cart> <out.ppm> [env...]
     local cart="$1" out="$2"; shift 2
     FILES+=("$out")
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${TICKS:-30}" --no-audio \
+    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
         --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" ${MORE:-} 2>&1
 }
 n=0
@@ -51,14 +51,32 @@ for f in "$REPO"/console/tests/shaders/*.ember; do
 done
 # The pause screen in the middle of a run (a tap of Select + Start at tick 20, again at 45): the grids a shader fills live on the chip, and they must still
 # be there when the game goes on. grid_heat holds heat from its first tick.
-TICKS=110 MORE="--messages on --input 20:192,25:0,45:192,50:0"
+NT=110 MORE="--messages on --input 20:192,25:0,45:192,50:0"
 g="$(run grid_heat "$T/pause.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "pause: the GPU run failed: $g"
 echo "$g" | grep -q '^SHADER gpu on' || fail "pause: the GPU path was not used: $g"
 p="$(run grid_heat "$T/pause.cpu.ppm" EMBER_GL_ES2=1)" || fail "pause: the CPU run failed: $p"
 MORE=""
 q="$(run grid_heat "$T/nopause.cpu.ppm" EMBER_GL_ES2=1)" || fail "pause: the CPU run without a pause failed: $q"
-TICKS=30
+unset NT
 cmp -s "$T/pause.cpu.ppm" "$T/nopause.cpu.ppm" && fail "pause: the run with the pause shows the picture of the run without one (the game did not pause)"
 cmp -s "$T/pause.gpu.ppm" "$T/pause.cpu.ppm" || fail "pause: after the pause screen the window drawn on the GPU differs from the CPU one (the grids on the chip were lost)"
 echo "  [ok] pause: the grids on the chip are kept over the pause screen (GPU window == CPU window after it)"
+# A lost graphics context (EMBER_TEST_LOSE_CONTEXT=N: the program drops its context at tick N and makes a new one; the CPU run forgets what only the chip held,
+# as the core does at that moment): the chip's window after the new context must equal the CPU's, for carts whose pictures depend on what the chip kept
+# (the picture before, grids a shader fills). Control: a chip that lost its context while the CPU run did not must differ, so the test cannot be blind.
+for c in grid_water last_halves last_drift; do
+    [ -f "$T/scripts/$c.ember" ] || continue
+    NT=30; L=12; [ "$c" = grid_water ] && { NT=70; L=50; }   # (the water's first drop falls at tick 40)
+    export NT
+    g="$(run "$c" "$T/$c.lost.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the run that loses its context failed: $g"
+    echo "$g" | grep -q '^DISPLAY context back' || fail "$c: no new context after the loss: $g"
+    p="$(run "$c" "$T/$c.lost.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the CPU run with a forget failed: $p"
+    cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.lost.cpu.ppm" || fail "$c: after a lost context the chip's window differs from the CPU's"
+    k="$(run "$c" "$T/$c.nolost.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "$c: the run without a loss failed: $k"
+    if [ "$c" = grid_water ] || [ "$c" = last_drift ]; then
+        cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.nolost.ppm" && fail "$c: control: a lost context changed nothing, so the test sees nothing"
+    fi
+    echo "  [ok] $c: a lost context at tick $L of $NT, then the chip == the CPU"
+done
+unset NT
 echo "test_shader_native: PASS ($n carts)"

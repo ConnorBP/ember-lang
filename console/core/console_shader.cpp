@@ -635,8 +635,8 @@ int64_t n_hills3(int64_t sd, int64_t x, int64_t y, int64_t z) {
 // how many bits of the low 32 are set, and the lowest set one (-1: none): GLSL ES 3.00 has neither, the prelude writes them out (plan 10.6)
 int64_t n_bits(int64_t a) { return __builtin_popcount(uint32_t(uint64_t(a))); }
 int64_t n_low_bit(int64_t a) { const uint32_t v = uint32_t(uint64_t(a)); return v == 0 ? -1 : __builtin_ctz(v); }
-// the clamp of the chip's float to int cast (e_f2i), for a float the pre-pass could not type before (shader_wrap32)
-float n_sat(float x) { return x < -2147483648.0f ? -2147483648.0f : (x > 2147483520.0f ? 2147483520.0f : x); }
+// the clamp of the chip's float to int cast (e_f2i); a NaN is the lowest whole number, as measured on Mesa and Mali (J7, plan 10.13); for a float the pre-pass could not type before (shader_wrap32)
+float n_sat(float x) { return x != x ? -2147483648.0f : x < -2147483648.0f ? -2147483648.0f : (x > 2147483520.0f ? 2147483520.0f : x); }
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
 // `frame()` is this one name in every function of a cart with a shader: in a pixel it is the tick of its `shade` call (what the chip gets as u_view.z),
 // in the game it is the device's count as in any cart.
