@@ -1144,7 +1144,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
     // (last: the lines the other generated functions report stay what they were)
     for (const GlobalDecl& g : prog.globals)
         if (arr_used.count(g.name))
-            gen += "fn ember_arr_get_" + g.name + "(i: i64) -> u8 { if (i < 0 || i >= " + std::to_string(g.ty->array_len) + ") { return 0 as u8; } return " + g.name + "[i]; }\n";
+            gen += "fn ember_arr_get_" + g.name + "(i: i64) -> u8 { if (i < 0 || i >= " + std::to_string(g.ty->array_len) + ") { if (__in_px() != 0) { return 0 as u8; } } return " + g.name + "[i]; }\n";   // (0 outside only while a pixel is worked out: in the game the plain read below stops as before)
     if (!errs.empty()) return false;
     if (!gen.empty()) {
         LexResult lr = tokenize(gen, "<shader-prelude>");

@@ -792,6 +792,9 @@ int g_stop_lines_logged = 0;   // lines about stopped pixels this module has put
 bool g_picture_limit_hit = false;   // a picture of this module passed the limit: its later pictures are not tried again (they would cost the same every time)
 int64_t g_turn_left = 0;        // the steps this pixel's loops with an exit may still take
 bool g_turn_active = false;     // a pixel of a shader is being worked out (the budget counts only then)
+// 1 while a pixel or a cell is worked out, 0 in the game: `ember_arr_get_NAME` reads 0 outside the array only then (a helper that the game calls as well keeps
+// the language's own check there: a read outside the array stops the game as it always did)
+int64_t n_in_px() { return g_turn_active ? 1 : 0; }
 uint8_t* g_globals = nullptr;
 ShaderDriverRunner g_runner = nullptr;
 std::vector<ShadeCall> g_calls;
@@ -1416,6 +1419,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__fill", V, {I}, (void*)&n_fill);
     b.add("__before", I, {I, I}, (void*)&n_before);
     b.add("__before_light", I, {I, I}, (void*)&n_before_light);
+    b.add("__in_px", I, {}, (void*)&n_in_px);
     b.add("__px_x", F, {}, (void*)&n_px_x);
     b.add("__px_y", F, {}, (void*)&n_px_y);
     b.add("__sin", F, {F}, (void*)&n_sin);

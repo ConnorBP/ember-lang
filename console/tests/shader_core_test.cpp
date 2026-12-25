@@ -1249,6 +1249,21 @@ int main(int argc, char** argv) {
     std::printf("grids hostile block: %d ms\n", int(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gt0).count()));
   }
 
+  {   // J6, last in the file (a stopped game makes the loads after it slow)
+    // a helper that the game calls as well: in a pixel a read outside the array is 0, in the game it stops the game as in a cart without a shader
+    const std::string helper = "global cells: u8[16];\nglobal far: i64 = 3;\nfn look(i: i64) -> i64 { return cells[i] as i64; }\n"
+                               "@shader fn v(x: f32, y: f32) -> i64 { return 2 + look(99999) + look(0 - 4); }\n";
+    ok(load(helper + "@on_tick fn tick() { let a: i64 = look(far); shade(v); }\n") >= 0, "shared helper: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    ok(ec_tick(0) == 0 && ec_framebuffer()[0] == 2, "shared helper: the game reads inside the array and goes on; the pixel reads 0 outside it (colour " + std::to_string(ec_framebuffer()[0]) + ")");
+    ok(load(helper + "@on_tick fn tick() { far = 99999; let a: i64 = look(far); shade(v); }\n") >= 0, "shared helper (the game reads outside): loads");
+    ec_shade_host(0);
+    ok(ec_tick(0) == 1, "shared helper: a read outside the array in the game stops the game, as it does without a shader");
+    ok(load(helper + "@on_tick fn tick() { far = 0 - 1; let a: i64 = look(far); shade(v); }\n") >= 0, "shared helper (the game reads before the array): loads");
+    ec_shade_host(0);
+    ok(ec_tick(0) == 1, "shared helper: a read before the array in the game stops the game");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
