@@ -13,6 +13,7 @@ console/linux/test_qemu_oldglibc.sh needs a Debian buster arm64 sysroot (39 MB o
 qemu:re:^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$ see the three entries above
 qemu:re:^filter_lab_(howl|cascade|prism|squelch|controls)$ macos-arm64 runs the same suites on a real ARM64 core in 1 to 4 minutes; emulated 17 to 45
 qemu:re:^backend_conf_ label backend_conf: the backend-conf job runs the whole suite (wasm and x64 JIT, node)
+qemu:re:^list_model(_fault_[0-9]+)?$ macos-arm64 runs them on a real ARM64 core (1 to 3 minutes each); emulated 15 and more. list_safety and list_store stay in the group
 qemu:re:^diff_fuzz_ label backend_conf: the differential fuzzer's fixed set, controls and shrinker run in the backend-conf job (x64 JIT, wasm, node); the AArch64 JIT is compared by hostile-programs
 # Modes of the Romi's Castle tests that the default run in console-romis-castle leaves out (each test file is run; these are options inside them):
 #   ROMI_SWEEP=full (hub test and the core test): the whole lag/offset sweep (80 cells instead of 6), the finer knock-back search and the long mash runs; hours; the closing ritual.

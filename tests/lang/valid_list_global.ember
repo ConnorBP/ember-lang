@@ -17,5 +17,5 @@ fn main() -> i64 {
     let s = nums[..];
     let mut sum: i64 = 0;
     for (n in nums) { sum += n; }
-    return len(nums) * 1000000 + trail[19].y * 10000 + a + s[1] + sum % 100;
+    return (len(nums) * 1000000 + trail[19].y * 10000 + a + s[1] + sum % 100) & 255;   // an exit code has 8 bits, except on Windows
 }

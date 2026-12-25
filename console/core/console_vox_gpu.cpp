@@ -82,11 +82,11 @@ void set_frame(const int* ints) {
 }
 namespace {
 // what the walks read: the call's own ints, or the live camera's (a test that calls the walk by itself)
+int g_end_live[kEndInts];
 inline const int* end_now() {
-    static int live[kEndInts];
     if (g_end_set) return g_end;
-    end_frame(live);
-    return live;
+    end_frame(g_end_live);
+    return g_end_live;
 }
 }  // namespace
 int64_t column_top(int64_t x, int64_t z) {

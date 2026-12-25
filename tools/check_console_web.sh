@@ -11,6 +11,8 @@ ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 LOGDIR="$(mktemp -d)"
 trap 'rm -rf "$LOGDIR"' EXIT
 rc=0
+# the end of a log, and before it every line that says FAIL: a long test prints hundreds of good lines after the bad one
+show_log() { grep -n -E '(^|[^A-Za-z])FAIL' "$2" | head -20 || true; tail -"$1" "$2"; }
 
 # The stale-embed check greps the test's output; fail loudly if the test stops printing that note.
 grep -q 'stale embed' "$ROOT/console/tests/console_abi_test.cjs" || {
@@ -92,176 +94,176 @@ run_wave() {
 
 wave1_music_js() {
   local sub_rc=0 t_music=$SECONDS
-  node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/music_kit_js.log" 2>&1 || { tail -40 "$LOGDIR/music_kit_js.log"; echo "::error::music_kit_test (ember_console_js.js) failed"; sub_rc=1; }
-  grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit_js.log" || { tail -20 "$LOGDIR/music_kit_js.log"; echo "::error::music_kit_test (ember_console_js.js) printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/music_kit_js.log" 2>&1 || { show_log 40 "$LOGDIR/music_kit_js.log"; echo "::error::music_kit_test (ember_console_js.js) failed"; sub_rc=1; }
+  grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit_js.log" || { show_log 20 "$LOGDIR/music_kit_js.log"; echo "::error::music_kit_test (ember_console_js.js) printed no PASS line"; sub_rc=1; }
   grep -E '^ +(budget:|WARNING:)' "$LOGDIR/music_kit_js.log" || true
   echo "== music_kit_test (wasm2js): $((SECONDS - t_music)) s (time is information only)"
-  node "$ROOT/console/tests/music_balance_test.cjs" "$ROOT" > "$LOGDIR/music_balance.log" 2>&1 || { tail -20 "$LOGDIR/music_balance.log"; echo "::error::music_balance_test failed"; sub_rc=1; }
+  node "$ROOT/console/tests/music_balance_test.cjs" "$ROOT" > "$LOGDIR/music_balance.log" 2>&1 || { show_log 20 "$LOGDIR/music_balance.log"; echo "::error::music_balance_test failed"; sub_rc=1; }
   grep -q '^music_balance_test: PASS$' "$LOGDIR/music_balance.log" || { echo "::error::music_balance_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/console/tests/music_mix_web_test.cjs" "$ROOT" > "$LOGDIR/music_mix_web.log" 2>&1 || { tail -20 "$LOGDIR/music_mix_web.log"; echo "::error::music_mix_web_test failed"; sub_rc=1; }
+  node "$ROOT/console/tests/music_mix_web_test.cjs" "$ROOT" > "$LOGDIR/music_mix_web.log" 2>&1 || { show_log 20 "$LOGDIR/music_mix_web.log"; echo "::error::music_mix_web_test failed"; sub_rc=1; }
   return "$sub_rc"
 }
 
 wave1_ide_logic() {
   local sub_rc=0 t0=$SECONDS
-  node "$ROOT/console/tests/ide_logic_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_logic.log" 2>&1 || { tail -40 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test failed"; sub_rc=1; }
-  grep -q '^ide_logic_test: PASS$' "$LOGDIR/ide_logic.log" || { tail -20 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/ide_logic_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_logic.log" 2>&1 || { show_log 40 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test failed"; sub_rc=1; }
+  grep -q '^ide_logic_test: PASS$' "$LOGDIR/ide_logic.log" || { show_log 20 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test printed no PASS line"; sub_rc=1; }
   echo "== ide_logic_test: $((SECONDS - t0)) s (time is information only)"
   return "$sub_rc"
 }
 
 wave1_ide_sprite() {
   local sub_rc=0 t0=$SECONDS
-  node "$ROOT/console/tests/ide_sprite_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_sprite.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test failed"; sub_rc=1; }
-  grep -q '^ide_sprite_test: PASS$' "$LOGDIR/ide_sprite.log" || { tail -20 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/ide_sprite_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_sprite.log" 2>&1 || { show_log 40 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test failed"; sub_rc=1; }
+  grep -q '^ide_sprite_test: PASS$' "$LOGDIR/ide_sprite.log" || { show_log 20 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test printed no PASS line"; sub_rc=1; }
   echo "ide_sprite_test: $((SECONDS - t0)) s"
   return "$sub_rc"
 }
 
 wave1_music_wasm_and_fast() {
   local sub_rc=0 t0 t_music t_audio t_mui t_cx t_cs t_sh t_ls
-  node "$ROOT/console/tests/bundle_carts_test.cjs" "$ROOT" > "$LOGDIR/bundle_carts.log" 2>&1 || { tail -40 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test failed"; sub_rc=1; }
-  grep -q '^bundle_carts_test: PASS$' "$LOGDIR/bundle_carts.log" || { tail -20 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/console/tests/saves_logic_test.cjs" "$ROOT" > "$LOGDIR/saves_logic.log" 2>&1 || { tail -40 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test failed"; sub_rc=1; }
-  grep -q '^saves_logic_test: PASS$' "$LOGDIR/saves_logic.log" || { tail -20 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/console/tests/saves_isolation_test.cjs" "$ROOT" > "$LOGDIR/saves_isolation.log" 2>&1 || { tail -40 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test failed"; sub_rc=1; }
-  grep -q '^saves_isolation_test: PASS$' "$LOGDIR/saves_isolation.log" || { tail -20 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
-  grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { tail -20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
-  node "$ROOT/tools/make_title_logos.cjs" --check "$ROOT" > "$LOGDIR/title_logos_gen.log" 2>&1 || { tail -20 "$LOGDIR/title_logos_gen.log"; echo "::error::make_title_logos --check failed (a title_logo.ember is stale)"; sub_rc=1; }
-  node "$ROOT/console/tests/title_logo_test.cjs" "$ROOT" > "$LOGDIR/title_logo.log" 2>&1 || { tail -40 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test failed"; sub_rc=1; }
-  grep -q '^title_logo_test: PASS$' "$LOGDIR/title_logo.log" || { tail -20 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/tools/gen_vox_sin.cjs" --check "$ROOT" > "$LOGDIR/vox_sin.log" 2>&1 || { tail -20 "$LOGDIR/vox_sin.log"; echo "::error::gen_vox_sin --check failed (console_vox_sin.inc is stale)"; sub_rc=1; }
+  node "$ROOT/console/tests/bundle_carts_test.cjs" "$ROOT" > "$LOGDIR/bundle_carts.log" 2>&1 || { show_log 40 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test failed"; sub_rc=1; }
+  grep -q '^bundle_carts_test: PASS$' "$LOGDIR/bundle_carts.log" || { show_log 20 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/saves_logic_test.cjs" "$ROOT" > "$LOGDIR/saves_logic.log" 2>&1 || { show_log 40 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test failed"; sub_rc=1; }
+  grep -q '^saves_logic_test: PASS$' "$LOGDIR/saves_logic.log" || { show_log 20 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/saves_isolation_test.cjs" "$ROOT" > "$LOGDIR/saves_isolation.log" 2>&1 || { show_log 40 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test failed"; sub_rc=1; }
+  grep -q '^saves_isolation_test: PASS$' "$LOGDIR/saves_isolation.log" || { show_log 20 "$LOGDIR/saves_isolation.log"; echo "::error::saves_isolation_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { show_log 40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
+  grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { show_log 20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { show_log 20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
+  node "$ROOT/tools/make_title_logos.cjs" --check "$ROOT" > "$LOGDIR/title_logos_gen.log" 2>&1 || { show_log 20 "$LOGDIR/title_logos_gen.log"; echo "::error::make_title_logos --check failed (a title_logo.ember is stale)"; sub_rc=1; }
+  node "$ROOT/console/tests/title_logo_test.cjs" "$ROOT" > "$LOGDIR/title_logo.log" 2>&1 || { show_log 40 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test failed"; sub_rc=1; }
+  grep -q '^title_logo_test: PASS$' "$LOGDIR/title_logo.log" || { show_log 20 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/tools/gen_vox_sin.cjs" --check "$ROOT" > "$LOGDIR/vox_sin.log" 2>&1 || { show_log 20 "$LOGDIR/vox_sin.log"; echo "::error::gen_vox_sin --check failed (console_vox_sin.inc is stale)"; sub_rc=1; }
   t0=$SECONDS
-  node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; sub_rc=1; }
-  grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { tail -20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { show_log 40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; sub_rc=1; }
+  grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { show_log 20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; sub_rc=1; }
   echo "ide_sprite_ui_test: $((SECONDS - t0)) s"
   t0=$SECONDS
-  node "$ROOT/console/tests/ide_tilemap_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ide_tilemap.log" 2>&1 || { tail -40 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test failed"; sub_rc=1; }
-  grep -q '^ide_tilemap_test: PASS$' "$LOGDIR/ide_tilemap.log" || { tail -20 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/ide_tilemap_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ide_tilemap.log" 2>&1 || { show_log 40 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test failed"; sub_rc=1; }
+  grep -q '^ide_tilemap_test: PASS$' "$LOGDIR/ide_tilemap.log" || { show_log 20 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test printed no PASS line"; sub_rc=1; }
   echo "ide_tilemap_test: $((SECONDS - t0)) s"
   # cart_tunes_test: every tune a shipped cart plays parses (a refused tune never plays)
-  node "$ROOT/console/tests/cart_tunes_test.cjs" "$ROOT" > "$LOGDIR/cart_tunes.log" 2>&1 || { tail -40 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test failed"; sub_rc=1; }
-  grep -q '^cart_tunes_test: PASS$' "$LOGDIR/cart_tunes.log" || { tail -20 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_tunes_test.cjs" "$ROOT" > "$LOGDIR/cart_tunes.log" 2>&1 || { show_log 40 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test failed"; sub_rc=1; }
+  grep -q '^cart_tunes_test: PASS$' "$LOGDIR/cart_tunes.log" || { show_log 20 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test printed no PASS line"; sub_rc=1; }
   # music_kit_test (wasm EH): the pure sections plus the wasm module sections (plan_MUSIC_KIT 5.1, 5.2); time rows print only
   t_music=$SECONDS
-  node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_kit.log" 2>&1 || { tail -40 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) failed"; sub_rc=1; }
-  grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit.log" || { tail -20 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_kit.log" 2>&1 || { show_log 40 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) failed"; sub_rc=1; }
+  grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit.log" || { show_log 20 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) printed no PASS line"; sub_rc=1; }
   grep -E '^ +(budget:|WARNING:)' "$LOGDIR/music_kit.log" || true
   echo "== music_kit_test (wasm): $((SECONDS - t_music)) s (time is information only)"
   # audio_test pins the node calls of web/console/audio.js (plan_MUSIC_KIT 5.4); the elapsed seconds are printed, never gated
   t_audio=$SECONDS
-  node "$ROOT/console/tests/audio_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/audio.log" 2>&1 || { tail -40 "$LOGDIR/audio.log"; echo "::error::audio_test failed"; sub_rc=1; }
-  grep -q '^audio_test: PASS$' "$LOGDIR/audio.log" || { tail -20 "$LOGDIR/audio.log"; echo "::error::audio_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/audio_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/audio.log" 2>&1 || { show_log 40 "$LOGDIR/audio.log"; echo "::error::audio_test failed"; sub_rc=1; }
+  grep -q '^audio_test: PASS$' "$LOGDIR/audio.log" || { show_log 20 "$LOGDIR/audio.log"; echo "::error::audio_test printed no PASS line"; sub_rc=1; }
   echo "== audio_test: $((SECONDS - t_audio)) s (time is information only)"
   # audio_wake_test: the sleep-and-return rules of app.js's audio wake block against the real audio.js (spec 4.B.12)
-  node "$ROOT/console/tests/audio_wake_test.cjs" "$ROOT" > "$LOGDIR/audio_wake.log" 2>&1 || { tail -40 "$LOGDIR/audio_wake.log"; echo "::error::audio_wake_test failed"; sub_rc=1; }
-  grep -q '^audio_wake_test: PASS$' "$LOGDIR/audio_wake.log" || { tail -20 "$LOGDIR/audio_wake.log"; echo "::error::audio_wake_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/audio_wake_test.cjs" "$ROOT" > "$LOGDIR/audio_wake.log" 2>&1 || { show_log 40 "$LOGDIR/audio_wake.log"; echo "::error::audio_wake_test failed"; sub_rc=1; }
+  grep -q '^audio_wake_test: PASS$' "$LOGDIR/audio_wake.log" || { show_log 20 "$LOGDIR/audio_wake.log"; echo "::error::audio_wake_test printed no PASS line"; sub_rc=1; }
   # audio_filters_test: the lane routing of audio.js for the music filters against a fake AudioContext with an AudioWorklet (plan_MUSIC_FILTERS 3)
-  node "$ROOT/console/tests/audio_filters_test.cjs" "$ROOT" > "$LOGDIR/audio_filters.log" 2>&1 || { tail -40 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test failed"; sub_rc=1; }
-  grep -q '^audio_filters_test: PASS$' "$LOGDIR/audio_filters.log" || { tail -20 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/audio_filters_test.cjs" "$ROOT" > "$LOGDIR/audio_filters.log" 2>&1 || { show_log 40 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test failed"; sub_rc=1; }
+  grep -q '^audio_filters_test: PASS$' "$LOGDIR/audio_filters.log" || { show_log 20 "$LOGDIR/audio_filters.log"; echo "::error::audio_filters_test printed no PASS line"; sub_rc=1; }
   # music_ui_test: the Music panel against a fake DOM, and the hook block cut from app.js (plan_MUSIC_KIT 2.7, 5.1); elapsed seconds are printed, never gated
   t_mui=$SECONDS
-  node "$ROOT/console/tests/music_ui_test.cjs" "$ROOT" > "$LOGDIR/music_ui.log" 2>&1 || { tail -40 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test failed"; sub_rc=1; }
-  grep -q '^music_ui_test: PASS$' "$LOGDIR/music_ui.log" || { tail -20 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/music_ui_test.cjs" "$ROOT" > "$LOGDIR/music_ui.log" 2>&1 || { show_log 40 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test failed"; sub_rc=1; }
+  grep -q '^music_ui_test: PASS$' "$LOGDIR/music_ui.log" || { show_log 20 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test printed no PASS line"; sub_rc=1; }
   echo "== music_ui_test: $((SECONDS - t_mui)) s (time is information only)"
   # ide_cart_files_test: the editor's tools across the files of a cart (symbol index, go to, completion, sprite, Music, import jump, Copy cart); node only
   t_cx=$SECONDS
-  node "$ROOT/console/tests/ide_cart_files_test.cjs" "$ROOT" > "$LOGDIR/ide_cart_files.log" 2>&1 || { tail -40 "$LOGDIR/ide_cart_files.log"; echo "::error::ide_cart_files_test failed"; sub_rc=1; }
-  grep -q '^ide_cart_files_test: PASS$' "$LOGDIR/ide_cart_files.log" || { tail -20 "$LOGDIR/ide_cart_files.log"; echo "::error::ide_cart_files_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/ide_cart_files_test.cjs" "$ROOT" > "$LOGDIR/ide_cart_files.log" 2>&1 || { show_log 40 "$LOGDIR/ide_cart_files.log"; echo "::error::ide_cart_files_test failed"; sub_rc=1; }
+  grep -q '^ide_cart_files_test: PASS$' "$LOGDIR/ide_cart_files.log" || { show_log 20 "$LOGDIR/ide_cart_files.log"; echo "::error::ide_cart_files_test printed no PASS line"; sub_rc=1; }
   grep -E '^ +index of ' "$LOGDIR/ide_cart_files.log" || true
   echo "== ide_cart_files_test: $((SECONDS - t_cx)) s (time is information only)"
   # cart_store_test: what a project keeps in storage (orphans, a bad manifest, interrupted writes, the guard over the bundle, the kept project); node only
   t_cs=$SECONDS
-  node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { tail -40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; sub_rc=1; }
-  grep -q '^cart_store_test: PASS$' "$LOGDIR/cart_store.log" || { tail -20 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { show_log 40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; sub_rc=1; }
+  grep -q '^cart_store_test: PASS$' "$LOGDIR/cart_store.log" || { show_log 20 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test printed no PASS line"; sub_rc=1; }
   echo "== cart_store_test: $((SECONDS - t_cs)) s (time is information only)"
   # cart_share_test: the share link (the page's own inflate against zlib, every broken or hostile link), the project schema, the embed snippet, the import kinds; node only
   t_sh=$SECONDS
-  node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { tail -40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }
-  grep -q '^cart_share_test: PASS$' "$LOGDIR/cart_share.log" || { tail -20 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { show_log 40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }
+  grep -q '^cart_share_test: PASS$' "$LOGDIR/cart_share.log" || { show_log 20 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test printed no PASS line"; sub_rc=1; }
   echo "== cart_share_test: $((SECONDS - t_sh)) s (time is information only)"
   # handheld_export_test: "Export for handheld" (the zip and its layout, a second export keeps the saves, a damaged program is refused, a hostile kit); node, bash, python3 and unzip
   t_he=$SECONDS
-  node "$ROOT/console/tests/handheld_export_test.cjs" "$ROOT" > "$LOGDIR/handheld_export.log" 2>&1 || { tail -40 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test failed"; sub_rc=1; }
-  grep -q '^handheld_export_test: PASS$' "$LOGDIR/handheld_export.log" || { tail -20 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/handheld_export_test.cjs" "$ROOT" > "$LOGDIR/handheld_export.log" 2>&1 || { show_log 40 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test failed"; sub_rc=1; }
+  grep -q '^handheld_export_test: PASS$' "$LOGDIR/handheld_export.log" || { show_log 20 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test printed no PASS line"; sub_rc=1; }
   echo "== handheld_export_test: $((SECONDS - t_he)) s (time is information only)"
   # my_carts_test: the registry of the visitor's own carts (ids, a broken registry, write order, delete with trash and put back); node only
-  node "$ROOT/console/tests/my_carts_test.cjs" "$ROOT" > "$LOGDIR/my_carts.log" 2>&1 || { tail -40 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test failed"; sub_rc=1; }
-  grep -q '^my_carts_test: PASS$' "$LOGDIR/my_carts.log" || { tail -20 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/my_carts_test.cjs" "$ROOT" > "$LOGDIR/my_carts.log" 2>&1 || { show_log 40 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test failed"; sub_rc=1; }
+  grep -q '^my_carts_test: PASS$' "$LOGDIR/my_carts.log" || { show_log 20 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test printed no PASS line"; sub_rc=1; }
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
-  node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { tail -40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
-  grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { show_log 40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
+  grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { show_log 20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
   # plus_shell_test: the Plus shell's pure rules (the sideways layout, the upright wings, the pad caps) and its controller with a mock DOM, the release on rotation; node only
-  node "$ROOT/console/tests/plus_shell_test.cjs" "$ROOT" > "$LOGDIR/plus_shell.log" 2>&1 || { tail -40 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test failed"; sub_rc=1; }
-  grep -q '^plus_shell_test: PASS' "$LOGDIR/plus_shell.log" || { tail -20 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/plus_shell_test.cjs" "$ROOT" > "$LOGDIR/plus_shell.log" 2>&1 || { show_log 40 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test failed"; sub_rc=1; }
+  grep -q '^plus_shell_test: PASS' "$LOGDIR/plus_shell.log" || { show_log 20 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test printed no PASS line"; sub_rc=1; }
   # pad_input_test: virtual controller pointer capture, mobile touch reconciliation and stuck-switch guards; node only
-  node "$ROOT/console/tests/pad_input_test.cjs" "$ROOT" > "$LOGDIR/pad_input.log" 2>&1 || { tail -40 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test failed"; sub_rc=1; }
-  grep -q '^pad_input_test: PASS' "$LOGDIR/pad_input.log" || { tail -20 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/pad_input_test.cjs" "$ROOT" > "$LOGDIR/pad_input.log" 2>&1 || { show_log 40 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test failed"; sub_rc=1; }
+  grep -q '^pad_input_test: PASS' "$LOGDIR/pad_input.log" || { show_log 20 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test printed no PASS line"; sub_rc=1; }
   # stick_input_test: the deadzone vectors, the fake gamepad, the key sticks and mouse look, _ec_tick_ex in the frame loop; node only
-  node "$ROOT/console/tests/stick_input_test.cjs" "$ROOT" > "$LOGDIR/stick_input.log" 2>&1 || { tail -40 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test failed"; sub_rc=1; }
-  grep -q '^stick_input_test: PASS' "$LOGDIR/stick_input.log" || { tail -20 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/stick_input_test.cjs" "$ROOT" > "$LOGDIR/stick_input.log" 2>&1 || { show_log 40 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test failed"; sub_rc=1; }
+  grep -q '^stick_input_test: PASS' "$LOGDIR/stick_input.log" || { show_log 20 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test printed no PASS line"; sub_rc=1; }
   # web_pad_caps_test: what pad_caps() says on the web (pads, keyboard, mouse, touch); node only
-  node "$ROOT/console/tests/web_pad_caps_test.cjs" "$ROOT" > "$LOGDIR/web_pad_caps.log" 2>&1 || { tail -40 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test failed"; sub_rc=1; }
-  grep -q '^PASS web_pad_caps_test' "$LOGDIR/web_pad_caps.log" || { tail -20 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/web_pad_caps_test.cjs" "$ROOT" > "$LOGDIR/web_pad_caps.log" 2>&1 || { show_log 40 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test failed"; sub_rc=1; }
+  grep -q '^PASS web_pad_caps_test' "$LOGDIR/web_pad_caps.log" || { show_log 20 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test printed no PASS line"; sub_rc=1; }
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
-  node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
-  grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { show_log 40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
+  grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { show_log 20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
   # shell_spec_test: the border spec's generated files, console.css against the spec, the JS layout and hit oracle; node only
-  node "$ROOT/console/tests/shell_spec_test.cjs" "$ROOT" > "$LOGDIR/shell_spec.log" 2>&1 || { tail -40 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test failed"; sub_rc=1; }
-  grep -q '^shell_spec_test: PASS' "$LOGDIR/shell_spec.log" || { tail -20 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/shell_spec_test.cjs" "$ROOT" > "$LOGDIR/shell_spec.log" 2>&1 || { show_log 40 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test failed"; sub_rc=1; }
+  grep -q '^shell_spec_test: PASS' "$LOGDIR/shell_spec.log" || { show_log 20 "$LOGDIR/shell_spec.log"; echo "::error::shell_spec_test printed no PASS line"; sub_rc=1; }
   # pwa_site_test: the staged site's Progressive Web App parts (manifest, icons, head tags, sw.js with its precache list and routing, _headers) and
   # the absence of all of it from the page in web/console/; node and bash only. tools/page_check/pwa_check.mjs runs the worker in a browser (see its header)
-  node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { tail -40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; sub_rc=1; }
-  grep -q '^pwa_site_test: PASS' "$LOGDIR/pwa_site.log" || { tail -20 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { show_log 40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; sub_rc=1; }
+  grep -q '^pwa_site_test: PASS' "$LOGDIR/pwa_site.log" || { show_log 20 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test printed no PASS line"; sub_rc=1; }
   # pwa_install_test: the rules of the offer to install the app (which browser can do what, installed already, how long "not now" lasts)
-  node "$ROOT/console/tests/pwa_install_test.cjs" "$ROOT" > "$LOGDIR/pwa_install.log" 2>&1 || { tail -40 "$LOGDIR/pwa_install.log"; echo "::error::pwa_install_test failed"; sub_rc=1; }
-  grep -q '^pwa_install_test: PASS' "$LOGDIR/pwa_install.log" || { tail -20 "$LOGDIR/pwa_install.log"; echo "::error::pwa_install_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/pwa_install_test.cjs" "$ROOT" > "$LOGDIR/pwa_install.log" 2>&1 || { show_log 40 "$LOGDIR/pwa_install.log"; echo "::error::pwa_install_test failed"; sub_rc=1; }
+  grep -q '^pwa_install_test: PASS' "$LOGDIR/pwa_install.log" || { show_log 20 "$LOGDIR/pwa_install.log"; echo "::error::pwa_install_test printed no PASS line"; sub_rc=1; }
   # cart_market_test: Market API, Ed25519 signing, static index, Pages Function adapter, server.cjs security, and WASM EP.CartMarket integration
-  node "$ROOT/console/tests/cart_market_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_market.log" 2>&1 || { tail -40 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test failed"; sub_rc=1; }
-  grep -q '^cart_market_test: PASS$' "$LOGDIR/cart_market.log" || { tail -20 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_market_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_market.log" 2>&1 || { show_log 40 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test failed"; sub_rc=1; }
+  grep -q '^cart_market_test: PASS$' "$LOGDIR/cart_market.log" || { show_log 20 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test printed no PASS line"; sub_rc=1; }
   # market_auth_admin_test: SSO OAuth/PKCE, CSRF, session tamper, ownership, bans, Admin API & stats parity (Node + Pages Functions), and Web AuthPublishUi helpers
-  node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { tail -40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
-  grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { tail -20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { show_log 40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
+  grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { show_log 20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }
   # market_community_test: deep links (?market_cart= / ?cart=), ?author= filter, cart stars (auth, CSRF, idempotency, rate limit) on Node + Pages Functions with one shared scenario, and Remix / Fork
-  node "$ROOT/console/tests/market_community_test.cjs" "$ROOT" > "$LOGDIR/market_community.log" 2>&1 || { tail -40 "$LOGDIR/market_community.log"; echo "::error::market_community_test failed"; sub_rc=1; }
-  grep -q '^market_community_test: PASS$' "$LOGDIR/market_community.log" || { tail -20 "$LOGDIR/market_community.log"; echo "::error::market_community_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/market_community_test.cjs" "$ROOT" > "$LOGDIR/market_community.log" 2>&1 || { show_log 40 "$LOGDIR/market_community.log"; echo "::error::market_community_test failed"; sub_rc=1; }
+  grep -q '^market_community_test: PASS$' "$LOGDIR/market_community.log" || { show_log 20 "$LOGDIR/market_community.log"; echo "::error::market_community_test printed no PASS line"; sub_rc=1; }
   # market_ai_review_test: Approval Queue, sanitizer, prompt-injection defense matrix, fail-closed policy, and Node + Pages Functions parity
-  node "$ROOT/console/tests/market_ai_review_test.cjs" "$ROOT" > "$LOGDIR/market_ai_review.log" 2>&1 || { tail -40 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test failed"; sub_rc=1; }
-  grep -q '^market_ai_review_test: PASS$' "$LOGDIR/market_ai_review.log" || { tail -20 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/market_ai_review_test.cjs" "$ROOT" > "$LOGDIR/market_ai_review.log" 2>&1 || { show_log 40 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test failed"; sub_rc=1; }
+  grep -q '^market_ai_review_test: PASS$' "$LOGDIR/market_ai_review.log" || { show_log 20 "$LOGDIR/market_ai_review.log"; echo "::error::market_ai_review_test printed no PASS line"; sub_rc=1; }
   # leaderboard_test: Global Leaderboards (character-limited player IDs, server.cjs + Pages Function parity, EP.CartMarket bridge)
-  node "$ROOT/console/tests/leaderboard_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/leaderboard.log" 2>&1 || { tail -40 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test failed"; sub_rc=1; }
-  grep -q '^leaderboard_test: PASS$' "$LOGDIR/leaderboard.log" || { tail -20 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/leaderboard_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/leaderboard.log" 2>&1 || { show_log 40 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test failed"; sub_rc=1; }
+  grep -q '^leaderboard_test: PASS$' "$LOGDIR/leaderboard.log" || { show_log 20 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test printed no PASS line"; sub_rc=1; }
   # market_audit_test: the pinned signing key against the shipped carts, publishing needs a session or an official signature, GET requests write nothing, scoreboard direction and admin delete, ?market= links and the OFFICIAL badge, git ignore and the CI triggers
-  node "$ROOT/console/tests/market_audit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/market_audit.log" 2>&1 || { tail -40 "$LOGDIR/market_audit.log"; echo "::error::market_audit_test failed"; sub_rc=1; }
-  grep -q '^market_audit_test: PASS$' "$LOGDIR/market_audit.log" || { tail -20 "$LOGDIR/market_audit.log"; echo "::error::market_audit_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/market_audit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/market_audit.log" 2>&1 || { show_log 40 "$LOGDIR/market_audit.log"; echo "::error::market_audit_test failed"; sub_rc=1; }
+  grep -q '^market_audit_test: PASS$' "$LOGDIR/market_audit.log" || { show_log 20 "$LOGDIR/market_audit.log"; echo "::error::market_audit_test printed no PASS line"; sub_rc=1; }
   # last_ember_storm_test: LAST EMBER's late game played by bots (identical below 20,000 points, every pattern clearable, the solver to 100,000, a habit-bot that coasts on the old cart dies early); about 50 seconds, from the committed module
   t_ls=$SECONDS
-  node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { tail -40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; sub_rc=1; }
-  grep -q '^last_ember_storm_test: PASS$' "$LOGDIR/last_ember_storm.log" || { tail -20 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { show_log 40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; sub_rc=1; }
+  grep -q '^last_ember_storm_test: PASS$' "$LOGDIR/last_ember_storm.log" || { show_log 20 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test printed no PASS line"; sub_rc=1; }
   echo "== last_ember_storm_test: $((SECONDS - t_ls)) s (time is information only)"
   # mosskeep_test: MOSSKEEP chambers played through the console ABI with real inputs (the Flooded Cloister cleared from a fresh entry, RETRY CHAMBER restores the chamber, the Ember Aqueduct vault is reachable); about 10 seconds, from the committed module
   t0=$SECONDS
-  node "$ROOT/console/tests/mosskeep_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/mosskeep.log" 2>&1 || { tail -40 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test failed"; sub_rc=1; }
-  grep -q '^mosskeep_test: PASS$' "$LOGDIR/mosskeep.log" || { tail -20 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/mosskeep_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/mosskeep.log" 2>&1 || { show_log 40 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test failed"; sub_rc=1; }
+  grep -q '^mosskeep_test: PASS$' "$LOGDIR/mosskeep.log" || { show_log 20 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test printed no PASS line"; sub_rc=1; }
   echo "mosskeep_test: $((SECONDS - t0)) s"
   # steamworks_test: STEAMWORKS (19 chambers): the cart equals the reference step by step, every solution wins and every obvious try loses, the dull players (open everything, dig everything, wait, random) lose, the solution with human hands wins, and the console ABI with real button masks (level select, hints, undo, restart, saves, old-save migration); about a minute from the committed module (--full adds more random players and the spot sweep and is run by hand)
   t0=$SECONDS
-  node "$ROOT/console/tests/steamworks_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/steamworks.log" 2>&1 || { tail -40 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test failed"; sub_rc=1; }
-  grep -q '^steamworks_test: PASS$' "$LOGDIR/steamworks.log" || { tail -20 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/steamworks_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/steamworks.log" 2>&1 || { show_log 40 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test failed"; sub_rc=1; }
+  grep -q '^steamworks_test: PASS$' "$LOGDIR/steamworks.log" || { show_log 20 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test printed no PASS line"; sub_rc=1; }
   echo "steamworks_test: $((SECONDS - t0)) s"
   # glacier_slide_test: Glacier Slide's LV/PAR read from the committed cart, BFS-proved solvable at par, every stage replayed at par and fuzzed against the model through the console ABI; about 20 seconds, from the committed module
   t0=$SECONDS
-  node "$ROOT/console/tests/glacier_slide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glacier_slide.log" 2>&1 || { tail -40 "$LOGDIR/glacier_slide.log"; echo "::error::glacier_slide_test failed"; sub_rc=1; }
-  grep -q '^glacier_slide_test: PASS$' "$LOGDIR/glacier_slide.log" || { tail -20 "$LOGDIR/glacier_slide.log"; echo "::error::glacier_slide_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/glacier_slide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glacier_slide.log" 2>&1 || { show_log 40 "$LOGDIR/glacier_slide.log"; echo "::error::glacier_slide_test failed"; sub_rc=1; }
+  grep -q '^glacier_slide_test: PASS$' "$LOGDIR/glacier_slide.log" || { show_log 20 "$LOGDIR/glacier_slide.log"; echo "::error::glacier_slide_test printed no PASS line"; sub_rc=1; }
   echo "glacier_slide_test: $((SECONDS - t0)) s"
   # docs_ui_test: the Docs panel's pure parts (reference model, terms, search, guide navigation) and the lexer's token form; node only
-  node "$ROOT/console/tests/docs_ui_test.cjs" "$ROOT" > "$LOGDIR/docs_ui.log" 2>&1 || { tail -40 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test failed"; sub_rc=1; }
-  grep -q '^docs_ui_test: PASS$' "$LOGDIR/docs_ui.log" || { tail -20 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/docs_ui_test.cjs" "$ROOT" > "$LOGDIR/docs_ui.log" 2>&1 || { show_log 40 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test failed"; sub_rc=1; }
+  grep -q '^docs_ui_test: PASS$' "$LOGDIR/docs_ui.log" || { show_log 20 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test printed no PASS line"; sub_rc=1; }
   # docs_examples_test: every guide example the Docs offers Insert on, compiled in a fixture cart; the examples no cart can compile are kept out
-  node "$ROOT/console/tests/docs_examples_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_examples.log" 2>&1 || { tail -40 "$LOGDIR/docs_examples.log"; echo "::error::docs_examples_test failed"; sub_rc=1; }
-  grep -q '^docs_examples_test: PASS$' "$LOGDIR/docs_examples.log" || { tail -20 "$LOGDIR/docs_examples.log"; echo "::error::docs_examples_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/docs_examples_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_examples.log" 2>&1 || { show_log 40 "$LOGDIR/docs_examples.log"; echo "::error::docs_examples_test failed"; sub_rc=1; }
+  grep -q '^docs_examples_test: PASS$' "$LOGDIR/docs_examples.log" || { show_log 20 "$LOGDIR/docs_examples.log"; echo "::error::docs_examples_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 
@@ -271,8 +273,8 @@ wave2_warmlings() {
   # runs as ctest console_warmlings on the wasm build (the bot plays 29 houses: 6 to 10 minutes on wasm EH and over an hour on wasm2js under node 20, measured on a loaded machine);
   # plan_CART3_WARMLINGS 6.2
   for m in ember_console ember_console_js; do
-    node "$ROOT/console/tests/warmlings_test.cjs" "$ROOT/web/console/$m.js" "$ROOT" --hashes > "$LOGDIR/warmlings_$m.log" 2>&1 || { tail -40 "$LOGDIR/warmlings_$m.log"; echo "::error::warmlings_test --hashes failed on $m.js"; sub_rc=1; }
-    grep -q '^warmlings_test: PASS$' "$LOGDIR/warmlings_$m.log" || { tail -20 "$LOGDIR/warmlings_$m.log"; echo "::error::warmlings_test printed no PASS line on $m.js"; sub_rc=1; }
+    node "$ROOT/console/tests/warmlings_test.cjs" "$ROOT/web/console/$m.js" "$ROOT" --hashes > "$LOGDIR/warmlings_$m.log" 2>&1 || { show_log 40 "$LOGDIR/warmlings_$m.log"; echo "::error::warmlings_test --hashes failed on $m.js"; sub_rc=1; }
+    grep -q '^warmlings_test: PASS$' "$LOGDIR/warmlings_$m.log" || { show_log 20 "$LOGDIR/warmlings_$m.log"; echo "::error::warmlings_test printed no PASS line on $m.js"; sub_rc=1; }
   done
   [ "$(grep '^ok frame hashes' "$LOGDIR/warmlings_ember_console.log")" = "$(grep '^ok frame hashes' "$LOGDIR/warmlings_ember_console_js.log")" ] || { echo "::error::warmlings_test: the frame hashes of the two modules differ"; sub_rc=1; }
   echo "== warmlings_test: $((SECONDS - t_wl)) s (time is information only)"
@@ -284,8 +286,8 @@ wave2_lantern_wall() {
   # lantern_wall_test: the lint (forbidden words, pronouns, the TIDE colour), a scripted run from NEW GAME through all eight nights to the ending
   # and the scoreboard with real presses for the menus and the cart's own build code for the nights, the save across a restart, and a long
   # random-input run on the real limits (no trap, every tick inside the per-tick budget); about 2 minutes on the committed wasm module
-  node "$ROOT/console/tests/lantern_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/lantern_wall.log" 2>&1 || { tail -40 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test failed"; sub_rc=1; }
-  grep -q '^lantern_wall_test: PASS' "$LOGDIR/lantern_wall.log" || { tail -20 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/lantern_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/lantern_wall.log" 2>&1 || { show_log 40 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test failed"; sub_rc=1; }
+  grep -q '^lantern_wall_test: PASS' "$LOGDIR/lantern_wall.log" || { show_log 20 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test printed no PASS line"; sub_rc=1; }
   echo "== lantern_wall_test: $((SECONDS - t_lw)) s (time is information only)"
   return "$sub_rc"
 }
@@ -296,14 +298,14 @@ wave2_updraft() {
   # speeds, hazards off every route corridor, boost recovery, with planted violations that must be reported), the physics against an
   # independent model, planner bots climbing four seeds with button masks only (300 m and 950 m), pause, game over, the best-height save,
   # a hot swap and an un-instrumented budget replay; about 40 s on the committed wasm module
-  node "$ROOT/console/tests/updraft_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/updraft.log" 2>&1 || { tail -40 "$LOGDIR/updraft.log"; echo "::error::updraft_test failed"; sub_rc=1; }
-  grep -q '^updraft_test: PASS' "$LOGDIR/updraft.log" || { tail -20 "$LOGDIR/updraft.log"; echo "::error::updraft_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/updraft_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/updraft.log" 2>&1 || { show_log 40 "$LOGDIR/updraft.log"; echo "::error::updraft_test failed"; sub_rc=1; }
+  grep -q '^updraft_test: PASS' "$LOGDIR/updraft.log" || { show_log 20 "$LOGDIR/updraft.log"; echo "::error::updraft_test printed no PASS line"; sub_rc=1; }
   echo "== updraft_test: $((SECONDS - t_ud)) s (time is information only)"
 
   # ridge_run_balance_test: Ridge Run's wind-up gyro (no backflip from a small hop at any level, a real jump still flips), MAGWHEELS, the tripling prices, the hard stages' bare start and growing multiplier, old saves, and negative controls; about 10 seconds
   t_rb=$SECONDS
-  node "$ROOT/console/tests/ridge_run_balance_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ridge_run_balance.log" 2>&1 || { tail -40 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test failed"; sub_rc=1; }
-  grep -q '^ridge_run_balance_test: PASS' "$LOGDIR/ridge_run_balance.log" || { tail -20 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/ridge_run_balance_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ridge_run_balance.log" 2>&1 || { show_log 40 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test failed"; sub_rc=1; }
+  grep -q '^ridge_run_balance_test: PASS' "$LOGDIR/ridge_run_balance.log" || { show_log 20 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test printed no PASS line"; sub_rc=1; }
   echo "== ridge_run_balance_test: $((SECONDS - t_rb)) s (time is information only)"
   return "$sub_rc"
 }
@@ -313,8 +315,8 @@ wave2_pinball() {
   # pinball_test: EMBER PINBALL's table model (drag, friction, varied kicks, a leaning table): the cart translated to JavaScript proven
   # exact against both modules, then laps, idle drains, energy, dead spots, shots, launch spread and ball search, each with a
   # control that puts the old fault back and must fail; about 100 s (the exact-match part runs the wasm2js fallback)
-  node "$ROOT/console/tests/pinball_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/pinball.log" 2>&1 || { tail -40 "$LOGDIR/pinball.log"; echo "::error::pinball_test failed"; sub_rc=1; }
-  grep -q '^pinball_test: PASS' "$LOGDIR/pinball.log" || { tail -20 "$LOGDIR/pinball.log"; echo "::error::pinball_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/pinball_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/pinball.log" 2>&1 || { show_log 40 "$LOGDIR/pinball.log"; echo "::error::pinball_test failed"; sub_rc=1; }
+  grep -q '^pinball_test: PASS' "$LOGDIR/pinball.log" || { show_log 20 "$LOGDIR/pinball.log"; echo "::error::pinball_test printed no PASS line"; sub_rc=1; }
   echo "== pinball_test: $((SECONDS - t_pb)) s (time is information only)"
   return "$sub_rc"
 }
@@ -325,8 +327,8 @@ wave3_glasskey_hall() {
   # heard (the lead onsets in the audio record stream at step * tps, with and without a pause), a scripted run from NEW GAME through
   # four songs to the ending, the controls (silence, glass, mashing, one hand), 108,000 random-input ticks, the save across a restart,
   # and the budget replay on the plain cart at the real limits; about 70 s on the committed wasm module
-  node "$ROOT/console/tests/glasskey_hall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glasskey_hall.log" 2>&1 || { tail -40 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test failed"; sub_rc=1; }
-  grep -q '^glasskey_hall_test: PASS' "$LOGDIR/glasskey_hall.log" || { tail -20 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/glasskey_hall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glasskey_hall.log" 2>&1 || { show_log 40 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test failed"; sub_rc=1; }
+  grep -q '^glasskey_hall_test: PASS' "$LOGDIR/glasskey_hall.log" || { show_log 20 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test printed no PASS line"; sub_rc=1; }
   echo "== glasskey_hall_test: $((SECONDS - t_gk)) s (time is information only)"
   return "$sub_rc"
 }
@@ -335,8 +337,8 @@ wave2_spire_flight() {
   local sub_rc=0 t_sf=$SECONDS
   # spire_flight_test: SPIRE FLIGHT end to end (a planner flies NEW GAME to the ending through all three stages and bosses with button masks
   # only), a long random-input run with no trap, the save across a restart, the stick, and an un-instrumented budget replay at the real limits
-  node "$ROOT/console/tests/spire_flight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/spire_flight.log" 2>&1 || { tail -40 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test failed"; sub_rc=1; }
-  grep -q '^spire_flight_test: PASS' "$LOGDIR/spire_flight.log" || { tail -20 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/spire_flight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/spire_flight.log" 2>&1 || { show_log 40 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test failed"; sub_rc=1; }
+  grep -q '^spire_flight_test: PASS' "$LOGDIR/spire_flight.log" || { show_log 20 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test printed no PASS line"; sub_rc=1; }
   echo "== spire_flight_test: $((SECONDS - t_sf)) s (time is information only)"
   return "$sub_rc"
 }
@@ -347,8 +349,8 @@ wave2_showcase_carts() {
   # (start, play, lose, retry, pause and the music, the saved bests across a restart, damaged saves, buttons-only and sticks-only controls,
   # a long random-input run on the real limits); about a minute for all five
   for id in wyrm_grid lantern_cross kiln_stack drift_rock prism_break; do
-    node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { tail -40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
-    grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { tail -20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
+    node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { show_log 40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
+    grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { show_log 20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
   done
   echo "== showcase cart tests: $((SECONDS - t_sc)) s (time is information only)"
   return "$sub_rc"
@@ -361,8 +363,8 @@ wave3_romis_castle() {
   # boot, the legal mash family, seed invariance and the budget replay); the wing tests run in their own CI job (console-romis-castle).
   # ROMI_GATE=1 leaves out the three long controls of the Castle section (about 90 s: the walker margin and the two G0 landing matrices); the console-romis-castle
   # CI job runs the whole file. A third wave, so it adds to no earlier wave's CPU contention (plan_ROMIS_CASTLE 8.9)
-  ROMI_GATE=1 node "$ROOT/console/tests/romis_castle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_castle.log" 2>&1 || { tail -40 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test failed"; sub_rc=1; }
-  grep -q '^romis_castle_test: PASS' "$LOGDIR/romis_castle.log" || { tail -20 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test printed no PASS line"; sub_rc=1; }
+  ROMI_GATE=1 node "$ROOT/console/tests/romis_castle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_castle.log" 2>&1 || { show_log 40 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test failed"; sub_rc=1; }
+  grep -q '^romis_castle_test: PASS' "$LOGDIR/romis_castle.log" || { show_log 20 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test printed no PASS line"; sub_rc=1; }
   echo "== romis_castle_test: $((SECONDS - t_rc)) s (time is information only)"
   return "$sub_rc"
 }
@@ -413,8 +415,8 @@ wave2_cairnlight_play() {
   # a land way and a shorter swimming way to the cave, walk / mine / place, the goal marker, and a bot that finishes the whole goal with real
   # button masks and stick axes, a long random-input run (body never in a block or outside the world, blocks conserved, no trap), and ten
   # controls (a deliberately broken cart per check) that must fail; wave2_cairnlight_hashes compares both modules
-  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_test: PASS' "$LOGDIR/cairnlight.log" || { tail -20 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_test: PASS' "$LOGDIR/cairnlight.log" || { show_log 20 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
@@ -423,13 +425,13 @@ wave2_cairnlight_survive() {
   local sub_rc=0 t_cl=$SECONDS
   # the survival game: warmth, sleep, death and bundles, a night, light keeps them off, saves (and a version 1 save), the sowing, a scripted player, 16 creatures, a long random run
   # cairnlight_gpu_fix_test: the shader renderer's reach (steep rays too), creatures out to that reach, the air meter readable under water
-  node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { tail -30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { tail -20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { show_log 20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
-  node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { tail -30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { tail -20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { tail -20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { show_log 20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_survive_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
@@ -437,21 +439,21 @@ wave2_cairnlight_survive() {
 wave2_cairnlight_wide() {
   local sub_rc=0 t_cl=$SECONDS
   # the wide island (world 1) and the builder: regions, the five cairns with their answers, the long night and the ending, the year, crops, ice, saves per world, a scripted player from a new world to the ending, a random run (6,000 ticks)
-  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { tail -20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { show_log 20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_wide_test: $((SECONDS - t_cl)) s (time is information only)"
   # a touch screen with a mouse beside it (pad_caps 768) keeps the D-pad layout: it walks and A does not jump
-  node "$ROOT/console/tests/cairnlight_caps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_caps.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_caps_test: PASS' "$LOGDIR/cairnlight_caps.log" || { tail -20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_caps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_caps.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_caps_test: PASS' "$LOGDIR/cairnlight_caps.log" || { show_log 20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 
 wave2_cairnlight_hashes() {
   local sub_rc=0 t_cl=$SECONDS whw whj hw hj
-  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
-  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
-  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_wh_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_wasm.log"; echo "::error::cairnlight_wide_test --hashes (wasm) failed"; sub_rc=1; }
-  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_wh_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_js.log"; echo "::error::cairnlight_wide_test --hashes (wasm2js) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_wh_wasm.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_wh_wasm.log"; echo "::error::cairnlight_wide_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_wh_js.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_wh_js.log"; echo "::error::cairnlight_wide_test --hashes (wasm2js) failed"; sub_rc=1; }
   whw=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_wasm.log" || true); whj=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_js.log" || true)
   if [ -z "$whw" ] || [ "$whw" != "$whj" ]; then echo "::error::cairnlight wide hashes differ between wasm and wasm2js ($whw / $whj)"; sub_rc=1; fi
   hw=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_wasm.log" || true); hj=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_js.log" || true)
@@ -463,7 +465,7 @@ wave2_cairnlight_hashes() {
 wave3_vox_wall() {
   local sub_rc=0 t_cl=$SECONDS
   # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
-  node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { tail -20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
+  node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { show_log 20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
   echo "== vox_wall_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
@@ -472,8 +474,8 @@ wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
   # (the overlay is byte-identical in all 11 carts) and one spec per cart with negative controls, on the committed wasm module
-  node "$ROOT/console/tests/scoreboards_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/scoreboards.log" 2>&1 || { tail -40 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test failed"; sub_rc=1; }
-  grep -q '^scoreboards_test: PASS' "$LOGDIR/scoreboards.log" || { tail -20 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/scoreboards_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/scoreboards.log" 2>&1 || { show_log 40 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test failed"; sub_rc=1; }
+  grep -q '^scoreboards_test: PASS' "$LOGDIR/scoreboards.log" || { show_log 20 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test printed no PASS line"; sub_rc=1; }
   echo "== scoreboards_test: $((SECONDS - t_sb)) s (time is information only)"
   return "$sub_rc"
 }
@@ -482,13 +484,13 @@ wave2_cart_bundle_and_files() {
   local sub_rc=0 t_cb=$SECONDS t_cf
   # cart_bundle_test: the cart bundler (imports resolved on the page), its line map through both modules; node only, the
   # differential against the compiler's resolve_imports is a local check (see the test's header)
-  node "$ROOT/console/tests/cart_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_bundle.log" 2>&1 || { tail -40 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test failed"; sub_rc=1; }
-  grep -q '^cart_bundle_test: PASS$' "$LOGDIR/cart_bundle.log" || { tail -20 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_bundle.log" 2>&1 || { show_log 40 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test failed"; sub_rc=1; }
+  grep -q '^cart_bundle_test: PASS$' "$LOGDIR/cart_bundle.log" || { show_log 20 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test printed no PASS line"; sub_rc=1; }
   echo "== cart_bundle_test: $((SECONDS - t_cb)) s (time is information only)"
   # cart_files_test: the project seam in front of ec_load (one file for now): a line map per load result, the live map, byte-identical input
   t_cf=$SECONDS
-  node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { tail -40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; sub_rc=1; }
-  grep -q '^cart_files_test: PASS$' "$LOGDIR/cart_files.log" || { tail -20 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { show_log 40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; sub_rc=1; }
+  grep -q '^cart_files_test: PASS$' "$LOGDIR/cart_files.log" || { show_log 20 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test printed no PASS line"; sub_rc=1; }
   echo "== cart_files_test: $((SECONDS - t_cf)) s (time is information only)"
   return "$sub_rc"
 }
@@ -552,8 +554,8 @@ wave2_cart_wasm() {
   # cart_wasm_test: every bundled and Market cart on the compiled back end against the interpreter, tick by tick (frame, audio, saves, log,
   # traps, units) under the default and low budgets and call-depth limits, the switches, the fallbacks and the loads (plan_WASM_BACKEND.md 12);
   # needs a module with ec_wasm_step and skips itself on an older one; the wasm2js module has no compiled back end
-  node "$ROOT/console/tests/cart_wasm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_wasm.log" 2>&1 || { tail -40 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test failed"; sub_rc=1; }
-  grep -q '^cart_wasm_test: PASS$' "$LOGDIR/cart_wasm.log" || { tail -20 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cart_wasm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_wasm.log" 2>&1 || { show_log 40 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test failed"; sub_rc=1; }
+  grep -q '^cart_wasm_test: PASS$' "$LOGDIR/cart_wasm.log" || { show_log 20 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test printed no PASS line"; sub_rc=1; }
   grep -q 'ok limits: .* compiled' "$LOGDIR/cart_wasm.log" || { echo "::error::cart_wasm_test compiled no cart (every check passes when everything falls back to the interpreter)"; sub_rc=1; }
   echo "== cart_wasm_test: $((SECONDS - t_cw)) s (time is information only)"
   return "$sub_rc"
@@ -608,8 +610,8 @@ if [ -n "${CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ:-}$PART" ]; then
   echo "== docs_insert_fuzz_test: skipped (CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ or CONSOLE_WEB_PART is set)"
 else
   t_df=$SECONDS
-  node "$ROOT/console/tests/docs_insert_fuzz_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_insert_fuzz.log" 2>&1 || { tail -40 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test failed"; rc=1; }
-  grep -q '^docs_insert_fuzz_test: PASS$' "$LOGDIR/docs_insert_fuzz.log" || { tail -20 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test printed no PASS line"; rc=1; }
+  node "$ROOT/console/tests/docs_insert_fuzz_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_insert_fuzz.log" 2>&1 || { show_log 40 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test failed"; rc=1; }
+  grep -q '^docs_insert_fuzz_test: PASS$' "$LOGDIR/docs_insert_fuzz.log" || { show_log 20 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test printed no PASS line"; rc=1; }
   echo "== docs_insert_fuzz_test: $((SECONDS - t_df)) s (time is information only)"
 fi
 

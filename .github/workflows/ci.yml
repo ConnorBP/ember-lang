@@ -752,7 +752,7 @@ jobs:
             ctest: "-R '^(math_semantics_matrix|ember_test_cli)$'"
           - group: rest
             shard: ""
-            ctest: "-E '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds|self_hosted_correctness|lang_suite|sema_fix|filter_lab_selftest|bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch|controls))$' -LE 'soak|backend_conf'"
+            ctest: "-E '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds|self_hosted_correctness|lang_suite|sema_fix|filter_lab_selftest|bench_ember_vs_as|bench_codegen_paths|in_context_threads|list_model(_fault_[0-9]+)?|filter_lab_(howl|cascade|prism|squelch|controls))$' -LE 'soak|backend_conf'"
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 600M

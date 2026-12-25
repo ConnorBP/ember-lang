@@ -13,4 +13,4 @@ fn work() -> i64 {
     for (x in a) { s += x; }
     return s * 1000 + len(b) * 10 + len(c);
 }
-fn main() -> i64 { shared = [1, 2]; push(shared, 3); return work() + len(shared); }
+fn main() -> i64 { shared = [1, 2]; push(shared, 3); return (work() + len(shared)) & 255; }   // an exit code has 8 bits, except on Windows

@@ -1399,7 +1399,7 @@ if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR AND NOT WIN32)
     list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " EMBER_TEST_EMULATOR)
     set(EMBER_TEST_TOOL_DIR "${CMAKE_CURRENT_BINARY_DIR}/emu")
     set(EMBER_TEST_CLI "${EMBER_TEST_TOOL_DIR}/ember_cli")
-    foreach(_tool ember_cli ember_check sema_check vst_dsp_harness game_host)
+    foreach(_tool ember_cli ember_check sema_check vst_dsp_harness game_host backend_conf_runner backend_conf_runner_lf list_store_faults_test)
         file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/emu_in/${_tool}"
              "#!/bin/sh\nexec ${EMBER_TEST_EMULATOR} \"${CMAKE_CURRENT_BINARY_DIR}/${_tool}\" \"$@\"\n")
         file(COPY "${CMAKE_CURRENT_BINARY_DIR}/emu_in/${_tool}" DESTINATION "${EMBER_TEST_TOOL_DIR}"
@@ -1459,16 +1459,16 @@ if(UNIX)
     add_executable(backend_conf_runner_lf tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_list_store_faults>)
     target_link_libraries(backend_conf_runner_lf PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
-    add_test(NAME list_safety COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_safety/run_list_safety.sh ${CMAKE_BINARY_DIR})
+    add_test(NAME list_safety COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_safety/run_list_safety.sh ${EMBER_TEST_TOOL_DIR})
     set_tests_properties(list_safety PROPERTIES TIMEOUT 600 ENVIRONMENT "LIST_SAFETY_NEED_CONTROLS=1")
     # Random programs against a model (tests/list_model): clean run, then each store fault as a control that must be caught.
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
-        add_test(NAME list_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${CMAKE_BINARY_DIR} 1 10 200)
+        add_test(NAME list_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${EMBER_TEST_TOOL_DIR} 1 10 200)
         set_tests_properties(list_model PROPERTIES TIMEOUT 900)
         foreach(f 1 2 3 4 8 9)
             add_test(NAME list_model_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
-                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${CMAKE_BINARY_DIR}\ 1\ 6\ 300
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${EMBER_TEST_TOOL_DIR}\ 1\ 6\ 300
                 -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
             set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
         endforeach()
@@ -3939,7 +3939,7 @@ add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.c
 target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
 target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
 foreach(_lf 1 2 3 4 5 6 7 8 9 10)
-    add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:list_store_faults_test> -DARGS=guard
+    add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/list_store_faults_test -DARGS=guard
         -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)
 endforeach()

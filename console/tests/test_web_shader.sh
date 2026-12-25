@@ -22,14 +22,40 @@ CAIRN="${CAIRN_REPO:-$REPO}"   # the tree whose Cairnlight carts are drawn (the 
 if command -v node >/dev/null && [ -f "$CAIRN/tools/make_cairnlight_bench_carts.cjs" ]; then
     mkdir "$T/root/gen"; node "$CAIRN/tools/make_cairnlight_bench_carts.cjs" "$CAIRN" "$T/root/gen" >/dev/null 2>&1 || true
 fi
-python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$T/root" >"$T/http.log" 2>&1 &
+# The server hands out the files and takes the page's own report. It adds a few lines to every test page: once its log says PASS, FAILED or
+# NO WEBGL2, the page sends it to /__done. Chromium runs in real time: with --virtual-time-budget its clock jumped ahead while the wasm module was
+# still being compiled in the background, and a slow machine gave pages back half done.
+cat > "$T/serve.py" <<'PY'
+import http.server, os, sys
+root, out = sys.argv[2], sys.argv[3]
+TAIL = b"""<script>(function(){var t=setInterval(function(){var e=document.getElementById('log'),x=e?e.textContent:'';
+if(/^(PASS web_shader|FAILED|NO WEBGL2)/m.test(x)){clearInterval(t);fetch('/__done',{method:'POST',body:x});}},200);})();</script>"""
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k): super().__init__(*a, directory=root, **k)
+    def log_message(self, *a): pass
+    def do_GET(self):
+        path = self.translate_path(self.path)
+        if not path.endswith('.html') or not os.path.isfile(path): return super().do_GET()
+        body = open(path, 'rb').read() + TAIL
+        self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        d = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        self.send_response(204); self.end_headers()
+        if self.path == '/__done':
+            with open(out + '.part', 'wb') as f: f.write(d)
+            os.replace(out + '.part', out)
+http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+PY
+python3 -I "$T/serve.py" "$PORT" "$T/root" "$T/log.txt" >"$T/http.log" 2>&1 &
 SRV=$!
 # Never delete through $T/root/web when it is a link: it leads into the repository (this once removed every file of web/console).
 cleanup() {
+    [ -n "${CH:-}" ] && kill "$CH" 2>/dev/null
     kill "$SRV" 2>/dev/null || true
     if [ -L "$T/root/web" ]; then rm -f "$T/root/web"
     else for f in "$T"/root/web/console/*; do if [ -L "$f" ]; then rm -f "$f"; fi; done; fi
-    rm -f "$T/http.log" "$T/out.html" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/web/console" "$T/root/web" "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true
+    rm -f "$T/http.log" "$T/err.log" "$T/log.txt" "$T/serve.py" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/web/console" "$T/root/web" "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true
     if [ "$(ls "$REPO/web/console" | wc -l)" -ne "$REPO_FILES" ]; then echo "FAIL: the cleanup changed the files of $REPO/web/console" >&2; exit 1; fi
 }
 REPO_FILES=$(ls "$REPO/web/console" | wc -l)
@@ -37,21 +63,19 @@ trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
 for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
-    # The page's time is virtual: it runs while the page waits. Ten minutes of it cost nothing on a quick machine and give a slow software GPU
-    # (it builds Cairnlight's big program) the 150 real seconds of `timeout`.
-    # Chromium sometimes gives the page back before its script has ended (its virtual time runs out while a busy machine still loads the module):
-    # the log says "running" then, or nothing. That page is asked again, three times at most; a page that says FAIL is never asked again.
-    for TRY in 1 2 3; do
-        timeout -k 5 "${WEB_SHADER_PAGE_SECONDS:-150}" "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
-            --virtual-time-budget=600000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
-        rm -f "$T/err.log"
-        if sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g' | grep -q -E '^(PASS|FAIL|FAILED|NO WEBGL2|SKIP)'; then break; fi
-        echo "INFO $PAGE was not finished (try $TRY)"
-    done
-    sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g; s/^web_shader_page//' > "$T/log.txt"
-    cat "$T/log.txt"
     rm -f "$T/log.txt"
-    if sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | grep -q '^NO WEBGL2'; then echo "SKIP: this Chromium has no WebGL2"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
-    grep -q "^PASS $PAGE" <(sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g') || { echo "FAIL: $PAGE did not pass"; exit 1; }
+    "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
+        --remote-debugging-port=0 --disable-background-timer-throttling "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/err.log" 2>&1 &
+    CH=$!
+    LEFT=$(( ${WEB_SHADER_PAGE_SECONDS:-240} * 5 ))
+    while [ ! -f "$T/log.txt" ] && [ "$LEFT" -gt 0 ] && kill -0 "$CH" 2>/dev/null; do sleep 0.2; LEFT=$((LEFT - 1)); done
+    kill "$CH" 2>/dev/null || true; wait "$CH" 2>/dev/null || true; CH=""
+    if [ ! -f "$T/log.txt" ]; then
+        if [ "$LEFT" -gt 0 ]; then echo "FAIL: $PAGE: Chromium ended by itself"; tail -5 "$T/err.log"; else echo "FAIL: $PAGE was not finished after ${WEB_SHADER_PAGE_SECONDS:-240} seconds"; fi
+        exit 1
+    fi
+    sed 's/^web_shader_page//' "$T/log.txt"; echo
+    if grep -q '^NO WEBGL2' "$T/log.txt"; then echo "SKIP: this Chromium has no WebGL2"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
+    grep -q "^PASS $PAGE" "$T/log.txt" || { echo "FAIL: $PAGE did not pass"; exit 1; }
 done
 echo "test_web_shader: PASS"

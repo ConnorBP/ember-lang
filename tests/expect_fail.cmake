@@ -4,6 +4,10 @@
 separate_arguments(_args UNIX_COMMAND "${ARGS}")
 set(ENV{${ENVVAR}} "${ENVVAL}")
 execute_process(COMMAND ${EXE} ${_args} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+# A program that could not be started has not failed as a control: 126, 127, qemu's 255, or cmake's own text for it.
+if(rc MATCHES "^(126|127|255)$" OR rc MATCHES "No such file" OR rc MATCHES "[Ee]xec format" OR rc MATCHES "[Pp]ermission denied")
+    message(FATAL_ERROR "the control could not be started (${rc}): ${EXE}: ${err}")
+endif()
 if(rc STREQUAL "0")
     message(FATAL_ERROR "control did not fail: ${ENVVAR}=${ENVVAL} ${EXE} exited 0")
 endif()

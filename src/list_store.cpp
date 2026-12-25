@@ -287,7 +287,7 @@ struct ListStore::Impl {
                 return nullptr;
             }
         }
-        return &pl;
+        return &it->second;
     }
     void publish(Place& pl) {
         uint64_t out[4];
