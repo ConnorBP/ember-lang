@@ -4,7 +4,7 @@
 Each program does a few hundred random list operations on a global list, a local list and a copy, folds the
 state into a checksum after every step, and compares the final length and checksum with what this script's model
 computed. A program returns 0 when they agree. Every program is run on the interpreter and the JIT, with no passes
-and with the default passes, under guard pages (EMBER_LIST_GUARD=1).
+and with the default passes, under guard pages (EMBER_LIST_GUARD=1), and through ember_cli on the JIT at levels 1 and 2.
 
 usage: run_list_model.py BUILD_DIR [SEED [COUNT [OPS [list|map|text|both]]]]
 """
@@ -280,13 +280,39 @@ def gen_text(rng, ops):
             for kk, vv in m: h = wrap(h * 31 + len(kk) * 3 + (kk[0] if kk else 0) + vv)
             lines.append("    for (k in m) { h = h * 31 + len(k) * 3 + (len(k) > 0 ? k[0] as i64 : 0) + m[k]; }")
             continue
+        elif rng.randrange(4) == 0:
+            # two reads of one map in one expression, the second with a read as its default (each must give its own entry)
+            k2, k3 = rkey(), rkey()
+            i, i2, i3 = find(k), find(k2), find(k3)
+            h = wrap(h * 31 + (m[i][1] if i >= 0 else 7) + (m[i2][1] if i2 >= 0 else (m[i3][1] if i3 >= 0 else 9)) * 3)
+            lines.append(f"    h = h * 31 + get(m, {lit(k)}, 7) + get(m, {lit(k2)}, get(m, {lit(k3)}, 9)) * 3;")
+            continue
+        elif rng.randrange(3) == 0:
+            # a key built at run time in a buffer that is used again at once: the map has its own copy of the letters
+            n = rng.randrange(1, 400)
+            kb = b"k" + str(n).encode() + b"_" * (n % 37)
+            i = find(kb)
+            if i >= 0: m[i][1] = v
+            else: m.append([kb, v])
+            lines.append(f"    key({n}); m[buf[..]] = {v}; clear(buf);")
+        elif rng.randrange(2) == 0:
+            # removing the key of the round while walking: the walk goes by position, so the entry that moves up is passed over
+            d = rng.randrange(2, 5)
+            i = 0
+            while i < len(m):
+                if m[i][1] % d == 0: del m[i]
+                i += 1
+            lines.append(f"    for (k in m) {{ if (m[k] % {d} == 0) {{ remove(m, k); }} }}")
         else:
             i = find(k)
             if i >= 0: m[i][1] = v
             else: m.append([k, v])
             lines.append(f"    m[{lit(k)}] = {v};")
         fold()
-    src = ["global m: map[string]i64;", "global mc: map[string]i64;", "global h: i64;", ""]
+    src = ["global m: map[string]i64;", "global mc: map[string]i64;", "global h: i64;", "global buf: u8[..64];",
+           "fn key(n: i64) {", "    clear(buf); push(buf, 'k');", "    let mut d: i64 = 1; while (d * 10 <= n) { d = d * 10; }",
+           "    let mut v: i64 = n; while (d > 0) { push(buf, (48 + v / d) as u8); v = v % d; d = d / 10; }",
+           "    for (let mut j: i64 = 0; j < n % 37; j += 1) { push(buf, '_'); }", "}", ""]
     nparts = (len(lines) + 49) // 50
     for kk in range(nparts):
         src += [f"fn part{kk}() {{"] + lines[kk * 50:(kk + 1) * 50] + ["}", ""]
@@ -341,6 +367,18 @@ def main():
                         keep = os.path.join(tempfile.gettempdir(), f"list_model_fail_{seed}_{p}_{kind}.ember")
                         open(keep, "w").write(src)
                         print(f"FAIL: seed {seed} program {p} {kind} {' '.join(flags)}: exit {r.returncode} {r.stdout.strip()[:300]} (kept {keep})")
+                # the native JIT at its other code generation levels (the runner above compiles at the default one): the program checks
+                # itself against the model and returns 0, which is ember_cli's exit status
+                cli = os.path.join(build, "ember_cli")
+                if not fault and os.path.exists(cli):
+                    for level in ("1", "2"):
+                        r = subprocess.run([cli, "run", f, "--jit-level", level], env=env, capture_output=True, text=True)
+                        runs += 1
+                        if r.returncode != 0:
+                            fails += 1
+                            keep = os.path.join(tempfile.gettempdir(), f"list_model_fail_{seed}_{p}_{kind}.ember")
+                            open(keep, "w").write(src)
+                            print(f"FAIL: seed {seed} program {p} {kind} --jit-level {level}: exit {r.returncode} {(r.stdout + r.stderr).strip()[:300]} (kept {keep})")
     print(f"list_model: {count} programs of {ops} operations, {runs} runs, {fails} failure(s)")
     return 1 if fails else 0
 
