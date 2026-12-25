@@ -5,8 +5,11 @@
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const { spawn } = require('child_process');
 const [bin, repo] = process.argv.slice(2).map((p) => path.resolve(p));
-const GAME = 'cinder_run';
-const text = fs.readFileSync(path.join(repo, 'console', 'carts', GAME + '.ember'));
+// One game that had its board from the start (cinder_run) and the games whose boards came later: each is run the three ways.
+// HANDHELD_SCORES_GAMES=a,b narrows a development run. The title SELECT of each opens its board.
+const GAMES = (process.env.HANDHELD_SCORES_GAMES || 'cinder_run,ember_pong,glasskey_hall').split(',');
+let GAME = GAMES[0];
+let text = null;
 let asked = [];
 const server = http.createServer((q, r) => {
   asked.push(q.method + ' ' + q.url);
@@ -33,9 +36,17 @@ server.listen(0, '127.0.0.1', async () => {
   const check = (ok, what) => { console.log((ok ? '  ok  ' : 'FAIL  ') + what); if (!ok) bad++; };
   try {
     const port = server.address().port;
-    check(await run(port, null) > 0, 'the built-in game asks for its scoreboard');
-    check(await run(port, folder(text)) > 0, 'the same game as a file beside the program asks for its scoreboard');
-    check(await run(port, folder(Buffer.concat([text, Buffer.from('// changed\n')]))) === 0, 'a changed file under the same name has no scoreboard');
+    for (const g of GAMES) {
+      GAME = g;
+      text = fs.readFileSync(path.join(repo, 'console', 'carts', GAME + '.ember'));
+      check(await run(port, null) > 0, GAME + ': the built-in game asks for its scoreboard');
+      check(await run(port, folder(text)) > 0, GAME + ': the same game as a file beside the program asks for its scoreboard');
+      check(await run(port, folder(Buffer.concat([text, Buffer.from('// changed\n')]))) === 0, GAME + ': a changed file under the same name has no scoreboard');
+    }
+    // the control: a game whose board is still dark (the par is not measured) asks for nothing, so the test can tell a board from none
+    GAME = 'tidewatch';
+    text = fs.readFileSync(path.join(repo, 'console', 'carts', GAME + '.ember'));
+    check(await run(port, null) === 0, GAME + ': control: a game with its board dark asks for no scoreboard');
   } catch (e) { console.log('FAIL  ' + e.message); bad++; }
   server.close();
   console.log(bad ? 'handheld_scores_test: FAIL' : 'handheld_scores_test: PASS');

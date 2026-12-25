@@ -20,7 +20,7 @@ const ONLY = process.env.SCOREBOARDS_ONLY || '';
 const PARTIAL = process.env.SCOREBOARDS_PARTIAL === '1';
 
 const CONSOLE_CARTS = ['last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
-  'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'steamworks'];   // the last six set their own palette: overlay v3
+  'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'steamworks', 'glasskey_hall'];   // the six before the last set their own palette: overlay v3; glasskey_hall is Romi's: the overlay without colour 15
 const MARKET_CARTS = ['glacier_slide', 'star_hopper', 'ember_spark'];
 const TAG0 = { homefire: 57, warmlings: 57 };   // slot 63 is their checksum
 const BEGIN = '// ---- BEGIN scoreboard.ember (copy of console/carts/last_ember/scoreboard.ember) ----\n';
@@ -54,11 +54,19 @@ function loadSources(id) {
 // device drop a palette on a hot swap, console_device.cpp), and keeps v2 otherwise, so a cart that does not set colours keeps its
 // text, its hash and its scoreboard entries.
 function usesV3(s) { return /\bpalette(_fade|_set)?\(/.test(s.rest); }
+// Romi's games keep the colour 15 (TIDE, Romi's wings) for Romi: their overlay is the canonical v2 with every use of colour 15
+// turned into colour 14, so a copy that is not exactly that, or still draws a 15, is wrong
+const ROMI_CARTS = ['glasskey_hall'];
+function noTide(t) { return t.replace(/color\(15\)/g, 'color(14)').replace(/is_me \? 15 :/g, 'is_me ? 14 :'); }
+function drawsTide(t) { return /color\(15\)|\? 15 :/.test(t); }
 function copiesProblems(canonical, sources, canonicalV3) {
   const problems = [];
   for (const s of sources) {
     if (s.overlay === null) { problems.push(s.id + ': no overlay copy'); continue; }
-    if (canonicalV3 !== undefined && usesV3(s)) {
+    if (ROMI_CARTS.includes(s.id)) {
+      if (s.overlay !== noTide(canonical)) problems.push(s.id + ': Romi\'s game: the overlay must be the canonical one with colour 15 turned into 14, byte for byte');
+      if (drawsTide(s.overlay)) problems.push(s.id + ': the overlay draws colour 15 (Romi\'s)');
+    } else if (canonicalV3 !== undefined && usesV3(s)) {
       if (s.overlay !== canonicalV3) problems.push(s.id + ': the cart sets its own palette and must carry overlay v3 byte for byte');
     } else if (s.overlay !== canonical) problems.push(s.id + ': the overlay is not byte-identical to the canonical copy' + (canonicalV3 !== undefined && s.overlay === canonicalV3 ? ' (it carries v3 but does not call palette()' + ')' : ''));
     const want = TAG0[s.id] || 58;
@@ -103,6 +111,11 @@ for (const p of problems) console.log('       ' + p);
   check(copiesProblems(canonical, [Object.assign({}, pal, { overlay: canonical })], canonicalV3).length > 0, 'mutation: a cart that calls palette( with overlay v2 fails the copies check');
   check(copiesProblems(canonical, [Object.assign({}, pal, { rest: pal.rest.replace('palette("default")', 'light(3)') })], canonicalV3).length > 0, 'mutation: a cart that does not call palette( with overlay v3 fails the copies check');
   check(copiesProblems(canonical, [Object.assign({}, pal, { rest: pal.rest.replace('palette("default")', 'palette_fade(x, 3)') })], canonicalV3).length === 0, 'control: palette_fade( counts as setting a palette');
+  check(!drawsTide(noTide(canonical)) && drawsTide(canonical), 'Romi: the colour-15 transform removes every colour 15 from the overlay (and the canonical overlay has them)');
+  const romi = { id: 'glasskey_hall', overlay: noTide(canonical), rest: good.rest.replace('= 57', '= 58') };
+  check(copiesProblems(canonical, [romi], canonicalV3).length === 0, 'control: Romi\'s game with the colour-15-free overlay passes the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, romi, { overlay: canonical })], canonicalV3).length > 0, 'mutation: Romi\'s game with the canonical overlay (it draws colour 15) fails the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, romi, { overlay: noTide(canonical).replace('color(14); cursor(48, 28); text("SUBMITTED!")', 'color(15); cursor(48, 28); text("SUBMITTED!")') })], canonicalV3).length > 0, 'mutation: Romi\'s game with one colour 15 put back fails the copies check');
   const flipped = canonical.slice(0, 100) + String.fromCharCode(canonical.charCodeAt(100) ^ 1) + canonical.slice(101);
   check(copiesProblems(canonical, [Object.assign({}, good, { overlay: flipped })]).length > 0, 'mutation: one flipped byte in a copy fails the copies check');
   check(copiesProblems(canonical, [Object.assign({}, good, { rest: good.rest.replace('= 57', '= 58') })]).length > 0, 'mutation: homefire with LB_SAV_TAG0 = 58 fails the copies check');

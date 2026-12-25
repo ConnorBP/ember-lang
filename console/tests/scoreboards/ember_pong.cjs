@@ -11,14 +11,16 @@ const FIELDS = { mode: 'g_mode', t: 'g_t', opt: 'g_opt', s0: 'g_score0', s1: 'g_
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
   const pristine = H.readCart(root, 'ember_pong');
-  // the cart ships with the speed-bonus rule undecided (EP_PAR_MEASURED 0: it posts nothing, see chkUnmeasured); every other
-  // check runs the scoring with the gate switched on, so the formula and the measured pars stay pinned for the day it is chosen
+  // the board is live (EP_PAR_MEASURED 1 since the owner chose the capped speed bonus). The gate stays in the cart as a switch:
+  // `dark` is the cart with it off (a won match scores 0 and posts nothing, see chkUnmeasured), and GATE turns it on again
   const GATE = ['const EP_PAR_MEASURED: i64 = 0;', 'const EP_PAR_MEASURED: i64 = 1;'];
-  const src = H.patchSource(pristine, GATE);
+  const src = pristine;
+  const dark = H.patchSource(pristine, [GATE[1], GATE[0]]);
+  const SPEED_CAP = +/^const EP_SPEED_CAP: i64 = (\d+);/m.exec(src)[1];
   const load = (s, online, inject) => H.loadCart(M, { src: s, online, seed: 7, fields: FIELDS, inject: inject || '' });
   const noReq = (c) => c.takeRequest().type === 0;
   const PARS = /^const LB_TIME_PAR_SECS: i64\[3\] = \[(\d+), (\d+), (\d+)\];/m.exec(src).slice(1).map(Number);
-  const points = (opt, oppScore, ticks) => (opt + 1) * 1000 + (7 - oppScore) * 150 + Math.max(0, PARS[opt] - Math.floor(ticks / 60)) * 5;
+  const points = (opt, oppScore, ticks) => (opt + 1) * 1000 + (7 - oppScore) * 150 + Math.min(SPEED_CAP, Math.max(0, PARS[opt] - Math.floor(ticks / 60)) * 5);
 
   // pick the match choice on the title (RIGHT cycles SPARK, FLAME, INFERNO, 2P), then start the match with A.
   // The inject code ends the match at tick `at`: side 0 scores its 7th point (P1 wins) or side 1 does (P1 loses),
@@ -145,11 +147,17 @@ module.exports = async function run(ctx) {
     say(slowS.s.mt > at - 100, 'the long SPARK match ran past its injected end (' + slowS.s.mt + ' ticks)');
     say(slowS.s.lb.runScore === 1000 + 4 * 150, 'a SPARK match slower than its par earns no speed bonus (' + slowS.s.lb.runScore + ')');
     const slowF = match(s0, { at, opt: 1, other: 3 });
-    say(slowF.s.lb.runScore === 2000 + 4 * 150 + (PARS[1] - Math.floor(slowF.s.mt / 60)) * 5 && slowF.s.lb.runScore > 2000 + 4 * 150, 'the same length on FLAME still earns its speed bonus (' + slowF.s.lb.runScore + ')');
+    say(slowF.s.lb.runScore === 2000 + 4 * 150 + Math.min(SPEED_CAP, (PARS[1] - Math.floor(slowF.s.mt / 60)) * 5) && slowF.s.lb.runScore > 2000 + 4 * 150, 'the same length on FLAME still earns its speed bonus (' + slowF.s.lb.runScore + ')');
     // exact tick count: the cart's counter equals the ticks counted from outside, from the A press to the end screen
     const fast = match(s0, { at: 100, opt: 0, other: 0 });
     say(fast.s.mt === fast.ticksIn, 'g_match_ticks is the number of play ticks from the start to the end (' + fast.s.mt + ' vs ' + fast.ticksIn + ')');
-    say(fast.s.lb.runScore === 1000 + 1050 + (PARS[0] - Math.floor(fast.ticksIn / 60)) * 5, 'a fast shutout earns the speed bonus (' + fast.s.lb.runScore + ')');
+    say(fast.s.lb.runScore === 1000 + 1050 + Math.min(SPEED_CAP, (PARS[0] - Math.floor(fast.ticksIn / 60)) * 5), 'a fast shutout earns the speed bonus (' + fast.s.lb.runScore + ')');
+    // the cap: a FLAME or INFERNO win faster than par - 199 s would earn more than the 1000 between two tiers uncapped
+    for (const opt of [1, 2]) {
+      const quick = match(s0, { at: 100, opt, other: 0 });
+      say(5 * (PARS[opt] - Math.floor(quick.ticksIn / 60)) > 1000, 'tier ' + opt + ': the quick win is far enough under par to earn over 1000 uncapped');
+      say(quick.s.lb.runScore === (opt + 1) * 1000 + 1050 + SPEED_CAP && SPEED_CAP < 1000, 'tier ' + opt + ': a win far under par earns the capped speed bonus (' + quick.s.lb.runScore + ' = ' + ((opt + 1) * 1000 + 1050) + ' + ' + SPEED_CAP + ')');
+    }
     // a loss
     const lost = match(s0, { at: 110, opt: 1, other: 4, lose: true });
     say(lost.s.winner === 1 && !lost.s.lb.runOpen && lost.s.lb.runScore === 0, 'a loss leaves the latch closed');
@@ -246,10 +254,11 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     { name: 'counting paused ticks in g_match_ticks', patches: ['        if (g_paused) {\n            if (btnp(BTN_B)) {', '        if (g_paused) {\n            g_match_ticks += 1;\n            if (btnp(BTN_B)) {'] },
     { name: 'letting 2P submit', patches: [['if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (EP_PAR_MEASURED == 0 || g_winner != 0) { return 0; }'], ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[g_opt > 2 ? 2 : g_opt];']] },
     { name: 'letting a loss submit', patches: ['if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }', 'if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P) { return 0; }\n    if (g_winner != 0) { return 500; }'] },
+    { name: 'no cap on the speed term', patches: ['if (speed > EP_SPEED_CAP) { speed = EP_SPEED_CAP; }', ''] },
     { name: 'dropping the margin term', patches: ['(WIN_SCORE - g_score1) * 150', '150'] },
     { name: 'one par for every tier (LB_TIME_PAR_SECS[0])', patches: ['let par: i64 = LB_TIME_PAR_SECS[g_opt];', 'let par: i64 = LB_TIME_PAR_SECS[0];'] },
   ]);
-  // (z) the shipped cart: the rule is not chosen, so a won match scores 0, opens no latch and posts nothing
+  // (z) the cart with the gate off (EP_PAR_MEASURED 0): a won match scores 0, opens no latch and posts nothing
   function chkUnmeasured(s0, say) {
     const m = match(s0, { at: 120, opt: 1, other: 0 });
     const s = m.s;
@@ -281,7 +290,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     const t = l.tick(SELECT);
     say(t.lb.open && l.takeRequest().type === 1, 'gate on: title SELECT opens the board');
   }
-  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, pristine, [
+  H.verify(check, 'dark: no title hint and no title board', chkTitleDark, dark, [
     { name: 'the title SELECT ignoring the gate', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_browse(0);', 'if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_browse(0);'] },
     { name: 'the title hint ignoring the gate', patches: ['if (EP_PAR_MEASURED != 0) { lb_ui_draw_hint(112); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(112);'] },
   ]);
@@ -303,11 +312,11 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
     say(darkOk, 'dark: end-screen SELECT opens no board and queues nothing');
     say(t.lb.open, 'gate on: end-screen SELECT opens the board');
   }
-  H.verify(check, 'dark: no end-screen hint and no end-screen board', chkEndDark, pristine, [
+  H.verify(check, 'dark: no end-screen hint and no end-screen board', chkEndDark, dark, [
     { name: 'the end-screen SELECT ignoring the gate', patches: ['if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {\n            lb_ui_open_run();', 'if (btnp(SELECT) && lb_available() != 0) {\n            lb_ui_open_run();'] },
     { name: 'the end-screen hint ignoring the gate', patches: ['if (EP_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint', 'lb_end_hint(124);'] },
   ]);
-  H.verify(check, 'the speed-bonus rule is not chosen: no score is posted', chkUnmeasured, pristine, [
+  H.verify(check, 'the gate off: no score is posted', chkUnmeasured, dark, [
     { name: 'the gate switched on', patches: GATE },
   ]);
   require('./pars/pin.cjs').pong({ root, M, H, check, src });

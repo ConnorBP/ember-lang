@@ -94,6 +94,13 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
+    // the Global Scoreboard on screen: the hall stands still under it (no g_t, no step), but the input layer keeps up, so the
+    // press that closes the board is not seen again by the screen under it
+    if (g_lb_open) {
+        in_begin();
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
     g_t += 1;
     in_begin();
     if (g_fade_t > 0) { fade_step(); }

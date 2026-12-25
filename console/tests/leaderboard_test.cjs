@@ -244,6 +244,37 @@ async function main() {
   check(LB.normalizeBoard('../etc') === null, 'traversal board rejected');
   check(LB.normalizeBoard('a'.repeat(17)) === null, '17-char board rejected');
 
+  {   // the highest score of a board (BOARD_MAX_SCORE): the best possible run is accepted, one point more is refused
+    const st = LB.createLeaderboardStore({ rateLimitIpMax: 0, rateLimitTagMax: 0 });
+    const pongSrc = fs.readFileSync(path.join(ROOT, 'console', 'carts', 'ember_pong', 'constants.ember'), 'utf8');
+    const pongCap = Number(/^const EP_SPEED_CAP: i64 = (\d+);/m.exec(pongSrc)[1]);
+    const pongMax = 3000 + 7 * 150 + pongCap;   // INFERNO, a shutout, the capped speed bonus
+    check(LB.boardMaxScore('ember_pong', 'main') === pongMax, 'the ceiling of ember_pong main is the best possible match from the cart (' + pongMax + ')');
+    const at = st.submitScore('1.1.1.1', 'ember_pong', { tag: 'ACE', board: 'main', score: pongMax });
+    const over = st.submitScore('1.1.1.1', 'ember_pong', { tag: 'BEE', board: 'main', score: pongMax + 1 });
+    check(at.ok === true && over.ok === false && over.status === 400 && /not possible/.test(over.error), 'ember_pong main: the best possible score is accepted, one more is refused with 400');
+    check(st.getEntries('ember_pong', 'main', 10).length === 1, 'the refused score is not on the board');
+    for (const [b, m] of [['main', 13950], ['song2', 29900], ['song3', 36550], ['song4', 46900]]) {
+      check(LB.boardMaxScore('glasskey_hall', b) === m, 'the ceiling of glasskey_hall ' + b + ' is ' + m);
+      const a = st.submitScore('1.1.1.1', 'glasskey_hall', { tag: 'ACE', board: b, score: m });
+      const o = st.submitScore('1.1.1.1', 'glasskey_hall', { tag: 'BEE', board: b, score: m + 1 });
+      check(a.ok === true && o.ok === false && o.status === 400, 'glasskey_hall ' + b + ': ' + m + ' accepted, ' + (m + 1) + ' refused');
+    }
+    check(st.submitScore('1.1.1.1', 'ember_spark', { tag: 'ACE', board: 'main', score: 1500000000 }).ok === true, 'a board with no ceiling still takes any score in the range');
+    check(st.submitScore('1.1.1.1', 'ember_pong', { tag: 'ACE', board: 'other', score: 9000 }).ok === true, 'a board of a listed game that is not listed has no ceiling');
+    // the control: without its table entry the same score is accepted, so the refusal is the table's
+    const saved = LB.BOARD_MAX_SCORE.ember_pong;
+    delete LB.BOARD_MAX_SCORE.ember_pong;
+    check(st.submitScore('1.1.1.1', 'ember_pong', { tag: 'CEE', board: 'main', score: pongMax + 1 }).ok === true, 'control: with the table entry removed the over-ceiling score is accepted');
+    LB.BOARD_MAX_SCORE.ember_pong = saved;
+    // the Pages function carries the same table
+    const canon = (t) => JSON.stringify(Object.keys(t).sort().map((k) => [k, Object.keys(t[k]).sort().map((b) => [b, t[k][b]])]));
+    const cfText = fs.readFileSync(path.join(ROOT, 'functions', 'api', 'v1', 'leaderboards', '[[route]].js'), 'utf8');
+    const tbl = /const BOARD_MAX_SCORE = (\{[\s\S]*?\n\});/.exec(cfText);
+    let cfTable = null;
+    try { cfTable = tbl ? new Function('return ' + tbl[1])() : null; } catch (e) { cfTable = null; }
+    check(cfTable !== null && canon(cfTable) === canon(LB.BOARD_MAX_SCORE), 'the Pages function has the same BOARD_MAX_SCORE table');
+  }
   check(LB.validateScore(0) === 0, 'score 0 accepted');
   check(LB.validateScore(-2000000000) === -2000000000, 'min score accepted');
   check(LB.validateScore(2000000000) === 2000000000, 'max score accepted');
@@ -478,9 +509,9 @@ async function main() {
         // (console carts are console/carts/<slug>.ember, market carts market/carts/<slug>/cart.ember)
         const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft', 'spire_flight',
           'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
-          'glacier_slide', 'star_hopper', 'ember_spark', 'lantern_wall', 'romis_castle', 'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break'];
+          'glacier_slide', 'star_hopper', 'ember_spark', 'lantern_wall', 'romis_castle', 'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'glasskey_hall'];
         const shippedBoard = (slug) => (slug === 'ember_pinball' ? 'table2' : 'main');   // pinball moved to a fresh board with its real table model
-        const darkBoards = ['ember_pong', 'tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live
+        const darkBoards = ['tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live
         for (const slug of arcadeCarts) {
           const marketPath = path.join(ROOT, 'market', 'carts', slug, 'cart.ember');
           const raw = fs.readFileSync(fs.existsSync(marketPath) ? marketPath : path.join(ROOT, 'console', 'carts', slug + '.ember'));
@@ -607,6 +638,26 @@ async function main() {
     EMBER_LB_RATE_IP_MAX: '5',
     EMBER_LB_RATE_TAG_MAX: '2',
   };
+
+  {   // the ceiling on the Pages function: the best possible score is accepted, one more is refused (a catalogued slug is a KV meta entry)
+    kvMap.set('meta:ember_pong', JSON.stringify({ slug: 'ember_pong', kind: 'game' }));
+    kvMap.set('meta:glasskey_hall', JSON.stringify({ slug: 'glasskey_hall', kind: 'game' }));
+    const env2 = { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv, EMBER_LB_RATE_IP_MAX: '1000', EMBER_LB_RATE_TAG_MAX: '1000' };
+    const post = (slug, board, score, tag) => cfLb.onRequest({
+      request: new Request('https://ember.segfault.site/api/v1/leaderboards/' + slug, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.9' },
+        body: JSON.stringify({ tag, board, score }),
+      }), env: env2,
+    });
+    const a = await post('ember_pong', 'main', 5045, 'ACE');
+    const o = await post('ember_pong', 'main', 5046, 'BEE');
+    check(a.status === 200 && o.status === 400 && /not possible/.test((await o.json()).error), 'CF Function ember_pong main: 5045 accepted, 5046 refused with 400');
+    const g1 = await post('glasskey_hall', 'song4', 46900, 'ACE');
+    const g2 = await post('glasskey_hall', 'song4', 46901, 'BEE');
+    check(g1.status === 200 && g2.status === 400, 'CF Function glasskey_hall song4: 46900 accepted, 46901 refused with 400');
+    const n = await post('ember_pong', 'other', 9000, 'CEE');
+    check(n.status === 200, 'CF Function: a board with no ceiling takes the score');
+  }
 
   const cfBadTag = await cfLb.onRequest({
     request: new Request('https://ember.segfault.site/api/v1/leaderboards/ember_spark', {
