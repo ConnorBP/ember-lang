@@ -1,0 +1,24 @@
+name: diag-overlap
+on:
+  push:
+    branches: [diag/overlap]
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev libegl1 libgles2 libgl1-mesa-dri libegl-mesa0
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -B b
+          cmake --build b --target ember_pocket_native pocket_display_gl_test -j 4
+      - name: twenty times, four at once
+        run: |
+          B=$(find b -name ember_pocket_native -type f | head -1); G=$(find b -name pocket_display_gl_test -type f | head -1)
+          run() { mode=$1; shift; for i in $(seq 1 20); do echo $i; done | xargs -P 4 -I{} env "$@" sh -c "bash console/linux/test_overlap_native.sh $B $G $PWD > $mode.{}.log 2>&1; echo $mode rc \$?" | sort | uniq -c; grep -h 'FAIL\|DONE\|WINDOW\|window:' $mode.*.log | cut -c1-400 | head -20; }
+          run plain X=1
+          run nocache EMBER_SHADER_CACHE=off
+          run nomesacache MESA_SHADER_CACHE_DISABLE=true
+          run onethread LP_NUM_THREADS=0
+          run noseeskip EMBER_SEE_SKIP=0
