@@ -324,24 +324,29 @@ int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made) {
     return spent;
 }
 
-int64_t ready_radius(int64_t* units) {
+int64_t ready_radius_at(int64_t cam_x, int64_t cam_z, uint32_t gen) {
     State& S = mut();
-    *units = 1;
     if (!S.cells || !S.endless) return 0;
     if (!lit()) return 0;   // a relight is going on: nothing is complete
-    const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
-    const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
+    const int64_t bx = fl_shr(cam_x, 8), bz = fl_shr(cam_z, 8);
+    const int64_t pcx = piece_of_cam(cam_x), pcz = piece_of_cam(cam_z);
     int64_t best = int64_t(1) << 20;
     for (int64_t cx = pcx - 9; cx <= pcx + 8; ++cx)
         for (int64_t cz = pcz - 9; cz <= pcz + 8; ++cz) {
             const int s = slot_of_piece(cx, cz);
-            if (wanted(cx, cz, pcx, pcz) && W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz) continue;
+            if (wanted(cx, cz, pcx, pcz) && W.res[s] && W.rcx[s] == cx && W.rcz[s] == cz && (gen == 0 || W.stamp[s] <= gen)) continue;
             const int64_t d = std::max(gap(bx, cx * 16, cx * 16 + 15), gap(bz, cz * 16, cz * 16 + 15));
             if (d < best) best = d;
         }
-    *units = 1 + 324 / 8;
     // the cells inside are made, and lit with what is there; only the light of the last 14 blocks of the radius can still gain from a piece to come
     return best;
+}
+int64_t ready_radius(int64_t* units) {
+    *units = 1;
+    State& S = mut();
+    if (!S.cells || !S.endless) return 0;
+    *units = 1 + 324 / 8;
+    return ready_radius_at(S.cx, S.cz, 0);
 }
 
 }  // namespace ember::console::vox

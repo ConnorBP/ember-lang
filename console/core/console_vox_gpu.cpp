@@ -37,9 +37,71 @@ void look_changed() { ++g_look_ver; }
 uint32_t look_version() { return g_look_ver; }
 
 // ------------------------------------------------------------------ the cells
+// An endless world's places are counted from home (console_vox_gpu.hpp): while a shader's pixels are worked out the ints of its call say how.
+namespace {
+int g_end[kEndInts];
+bool g_end_set = false;
+}  // namespace
+void window_home(int64_t* hx, int64_t* hz) {
+    const State& S = state();
+    *hx = (fl_shr(S.cx, 12) - 8) * 16;   // 4,096 to a piece in 1/256 block
+    *hz = (fl_shr(S.cz, 12) - 8) * 16;
+}
+void end_frame(int* out) {
+    const State& S = state();
+    for (int i = 0; i < kEndInts; ++i) out[i] = 0;
+    if (!S.cells || !S.endless) return;
+    int64_t hx, hz;
+    window_home(&hx, &hz);
+    out[0] = int(hx & 255); out[1] = int(hz & 255);
+    out[2] = int(int32_t(uint32_t(uint64_t(hx)))); out[3] = int(int32_t(uint32_t(uint64_t(hz))));
+    int64_t u = 0;
+    out[4] = int(std::min<int64_t>(ready_radius(&u), 128));
+    out[5] = int(fl_shr(S.cx, 8) - hx); out[6] = int(fl_shr(S.cz, 8) - hz);
+}
+void end_limit(int* out, uint32_t gen) {
+    const State& S = state();
+    if (!S.cells || !S.endless) return;
+    out[4] = int(std::min<int64_t>(std::min<int64_t>(out[4], ready_radius_at(S.cx, S.cz, gen)), 128));
+}
+void set_frame(const int* ints) {
+    if (ints) { std::memcpy(g_end, ints, sizeof g_end); g_end_set = true; }
+    else g_end_set = false;
+}
+namespace {
+// what the walks read: the call's own ints, or the live camera's (a test that calls the walk by itself)
+inline const int* end_now() {
+    static int live[kEndInts];
+    if (g_end_set) return g_end;
+    end_frame(live);
+    return live;
+}
+}  // namespace
+int64_t column_top(int64_t x, int64_t z) {
+    const State& S = state();
+    if (!S.cells) return -1;
+    if (S.endless) {
+        const int* E = end_now();
+        x = (x + E[0]) & 255;
+        z = (z + E[1]) & 255;
+    } else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return -1;   // the map's rows past the world are never sent to a chip
+    heights_sync();
+    const uint8_t* m = heights_data();
+    return m ? int64_t(m[(size_t(x) * kMapW + size_t(z)) * 4]) - 1 : -1;
+}
+int64_t home_low(int which) {
+    const State& S = state();
+    if (!S.cells || !S.endless) return 0;
+    return end_now()[which == 0 ? 2 : 3];
+}
 int cell_raw(int64_t x, int64_t y, int64_t z) {
     const State& S = state();
-    if (!S.cells || x < 0 || z < 0 || x >= S.sx || z >= S.sz || y < 0) return 0;
+    if (!S.cells || y < 0) return 0;
+    if (S.endless) {
+        const int* E = end_now();
+        if (g_vox_knob[6] & 4) { if (x < 0 || z < 0 || x >= 256 || z >= 256) return 0; }   // the control: a wall, not a wrap
+        else { x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+    } else if (x < 0 || z < 0 || x >= S.sx || z >= S.sz) return 0;
     if (y >= S.sy) return 0x87;
     return S.cells[(x * S.sz + z) * S.sy + y];
 }
@@ -47,7 +109,10 @@ int cell_raw(int64_t x, int64_t y, int64_t z) {
 int cell_lraw(int64_t x, int64_t y, int64_t z) {
     const int r = cell_raw(x, y, z);
     const State& S = state();
-    if (r > 0 && r < 128 && S.xl_on && flags_cross(S.blk[r].flags)) return S.xl[(x * S.sz + z) * S.sy + y] | 0x80;
+    if (r > 0 && r < 128 && S.xl_on && flags_cross(S.blk[r].flags)) {
+        if (S.endless && !(g_vox_knob[6] & 4)) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+        return S.xl[(x * S.sz + z) * S.sy + y] | 0x80;
+    }
     return r;
 }
 int cell_id(int64_t x, int64_t y, int64_t z) {
@@ -243,6 +308,18 @@ struct WalkCtx {
     int64_t padded;   // bytes of cells there are (whole rows)
     int vdx, vdy, vdz, vdt;
     const uint8_t* vh;   // u_vh: 4 bytes a texel
+    bool endless = false;   // the window: places are counted from home, a column is (x + ofx) & 255, a group of 4 x 4 is ((x + ofx) >> 2) & 63; no walls
+    int ofx = 0, ofz = 0, ready = 0, ebx = 0, ebz = 0;
+    // (test knob 6 leaves one wrap out, so a test can show that it notices: 1 the columns, 2 the groups of 4 x 4, 4 the cells the light and vox[] read)
+    inline int colx(int x) const { return endless ? (g_vox_knob[6] & 1 ? x : (x + ofx) & 255) : x; }
+    inline int colz(int z) const { return endless ? (g_vox_knob[6] & 1 ? z : (z + ofz) & 255) : z; }
+    inline int grpx(int g) const { return endless ? (g_vox_knob[6] & 2 ? g : (g + (ofx >> 2)) & 63) : g; }
+    inline int grpz(int g) const { return endless ? (g_vox_knob[6] & 2 ? g : (g + (ofz >> 2)) & 63) : g; }
+    // where the ray leaves the square of the ready cells (eye - ready + 1 .. eye + ready, in each axis), with the walk's own reciprocals: the walks end there
+    inline float square_exit(float fx, float fz, float qx, float qz, float ix, float iz) const {
+        const float px = qx > 0.0f ? float(ebx + ready) : float(ebx - ready + 1), pz = qz > 0.0f ? float(ebz + ready) : float(ebz - ready + 1);
+        return std::min((px - fx) * ix, (pz - fz) * iz) - 0.001f;   // (a little short of it: the first cell beyond the square is entered exactly there and must not be tried)
+    }
     // A read outside the map (the walk may step one column beyond its group, and so beyond the map at the world's edge) gives zeros, as a GL texture read outside does
     inline const uint8_t* texh(int row, int col) const {
         static const uint8_t zero[4] = {0, 0, 0, 0};
@@ -260,7 +337,7 @@ inline bool cross_far_clear(int ti, int row, int col) {
 
 // is the cell a block the ray stops at?
 bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
-    if (cy < 0 || cy >= C.vdy || cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz) { ++g_oob_reads; return false; }
+    if (cy < 0 || cy >= C.vdy || (!C.endless && (cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz))) { ++g_oob_reads; return false; }
     const int id = cell_at(C.S, C.padded, i);
     if (id == 0 || id >= 128) return false;
     const int kind = block_flags(id);
@@ -306,11 +383,12 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
     const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
     const bool up = dy >= 0.0f;
-    const float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
+    float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
+    if (C.endless) far = std::min(far, C.square_exit(fx, fz, qx, qz, ix, iz));
     const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
     int gx = ifl(fx + dx * t0) >> 2, gz = ifl(fz + dz * t0) >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
-    if (gx < 0 || gz < 0 || gx >= gnx || gz >= gnz) return;
+    if (!C.endless && (gx < 0 || gz < 0 || gx >= gnx || gz >= gnz)) return;
     float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
     const float dgx = 4.0f * std::fabs(ix), dgz = 4.0f * std::fabs(iz);
     float t = t0;
@@ -318,11 +396,11 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     for (int i = 0; i < 48; i++) {   // group by group, then column by column, then cell by cell
         ++g_turns;
         const float te = std::min(tgx, tgz);
-        const float hh = C.top(256 + gx, gz);
+        const float hh = C.top(256 + C.grpx(gx), C.grpz(gz));
         const float tH = (hh - fy) * iy;
         bool in4 = up ? (tH > t || (tH == t && t > 0.0f)) : tH <= te;
         if (in4) {
-            const uint8_t* m = C.texh(256 + gx, gz);
+            const uint8_t* m = C.texh(256 + C.grpx(gx), C.grpz(gz));
             const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
             in4 = up ? !(k0 < t && k1 > te) : !(k1 < t && k0 > te);
         }
@@ -335,11 +413,11 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
             for (int j = 0; j < 8; j++) {
                 ++g_turns;
                 const float tn = std::min(txx, txz);
-                const float hc = C.top(px, pz);
+                const float hc = C.top(C.colx(px), C.colz(pz));
                 const float th = (hc - fy) * iy;
                 bool in1 = up ? (th > tc || (th == tc && tc > 0.0f)) : th <= tn;
                 if (in1) {
-                    const uint8_t* m = C.texh(px, pz);
+                    const uint8_t* m = C.texh(C.colx(px), C.colz(pz));
                     const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
                     in1 = up ? !(k0 < tc && k1 > tn) : !(k1 < tc && k0 > tn);
                 }
@@ -350,7 +428,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                     float tt = tc;
                     if (!up && th >= tc && cy0 >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
                     if (s < 0 && t0 == 0.0f) y = cy0;
-                    const int base = (px * C.vdz + pz) * C.vdy;
+                    const int base = (C.colx(px) * C.vdz + C.colz(pz)) * C.vdy;
                     for (int k = 0; k < 64; k++) {   // cell by cell up or down the column
                         ++g_turns;
                         if (tt > far || y < 0) break;   // y < 0: a column without a block (or one beyond the world) with a ray going down: nothing to read
@@ -367,8 +445,8 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
         }
         if (te > far) break;
         t = te;
-        if (tgx < tgz) { gx += stx; tgx += dgx; side = 1; if (gx < 0 || gx >= gnx) break; }
-        else { gz += stz; tgz += dgz; side = 2; if (gz < 0 || gz >= gnz) break; }
+        if (tgx < tgz) { gx += stx; tgx += dgx; side = 1; if (!C.endless && (gx < 0 || gx >= gnx)) break; }
+        else { gz += stz; tgz += dgz; side = 2; if (!C.endless && (gz < 0 || gz >= gnz)) break; }
     }
 }
 
@@ -382,7 +460,9 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
     int gx = cx0 >> 2, gz = cz0 >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
-    const float ivy = 1.0f / std::max(dy, 0.000001f), far = std::min(reach, (float(C.vdt) - fy) * ivy);
+    const float ivy = 1.0f / std::max(dy, 0.000001f);
+    float far = std::min(reach, (float(C.vdt) - fy) * ivy);
+    if (C.endless) far = std::min(far, C.square_exit(fx, fz, qx, qz, ix, iz));
     float t = 0.0f;
     float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
     int side = -1;
@@ -391,9 +471,9 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     for (int i = 0; i < 48; i++) {
         ++g_turns;
         const float te = std::min(tgx, tgz);
-        const float tH = (C.top(256 + gx, gz) - fy) * ivy; bool in4 = tH > t || (tH == t && t > 0.0f);
+        const float tH = (C.top(256 + C.grpx(gx), C.grpz(gz)) - fy) * ivy; bool in4 = tH > t || (tH == t && t > 0.0f);
         if (in4) {
-            const uint8_t* m = C.texh(256 + gx, gz);
+            const uint8_t* m = C.texh(256 + C.grpx(gx), C.grpz(gz));
             const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
             in4 = !(k0 < t && k1 > te);
         }
@@ -404,10 +484,10 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
             float txx = (float(px) + qx - fx) * ix, txz = (float(pz) + qz - fz) * iz;
             for (int j = 0; j < 8; j++) {
                 ++g_turns;
-                const float tn = std::max(std::min(txx, txz), tc), hc = C.top(px, pz);
+                const float tn = std::max(std::min(txx, txz), tc), hc = C.top(C.colx(px), C.colz(pz));
                 const float th = (hc - fy) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0f);
                 if (in1) {
-                    const uint8_t* m = C.texh(px, pz);
+                    const uint8_t* m = C.texh(C.colx(px), C.colz(pz));
                     const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
                     in1 = !(k0 < tc && k1 > tn);
                 }
@@ -415,7 +495,7 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                     int yi = ifl(fy + dy * tc);
                     if (tc > 0.0f && (float(yi) - fy) * ivy == tc && side == 2) yi--;   // as in the walk
                     int y = side < 0 ? cy0 : std::min(yi, int(hc) - 1), s = side;
-                    const int base = (px * C.vdz + pz) * C.vdy;
+                    const int base = (C.colx(px) * C.vdz + C.colz(pz)) * C.vdy;
                     float tt = tc;
                     for (int k = 0; k < 64; k++) {
                         ++g_turns;
@@ -434,8 +514,8 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
         }
         if (te > far) break;
         t = te;
-        if (tgx < tgz) { gx += stx; tgx += 4.0f * ddx; side = 1; if (gx < 0 || gx >= gnx) break; }
-        else { gz += stz; tgz += 4.0f * ddz; side = 2; if (gz < 0 || gz >= gnz) break; }
+        if (tgx < tgz) { gx += stx; tgx += 4.0f * ddx; side = 1; if (!C.endless && (gx < 0 || gx >= gnx)) break; }
+        else { gz += stz; tgz += 4.0f * ddz; side = 2; if (!C.endless && (gz < 0 || gz >= gnz)) break; }
     }
     return 1.0f;
 }
@@ -446,6 +526,10 @@ bool walk_ctx(WalkCtx& store, const State& S) {
     store.padded = ((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow) * kVoxRow;
     store.vdx = S.sx; store.vdy = S.sy; store.vdz = S.sz; store.vdt = world_top();
     store.vh = g_map;
+    if (S.endless) {
+        const int* E = end_now();
+        store.endless = true; store.ofx = E[0]; store.ofz = E[1]; store.ready = E[4]; store.ebx = E[5]; store.ebz = E[6];
+    }
     return true;
 }
 // a ray with broken numbers (the sum of all |from|, |dir| and |reach| not below 1e6: infinity, NaN, huge) finds nothing; the numbers are not repaired
@@ -458,6 +542,7 @@ inline bool numbers_ok(float fx, float fy, float fz, float dx, float dy, float d
 void aim(const float* cam, float* out) {
     for (int i = 0; i < kAimW * kAimH; ++i) out[i] = 0.0f;
     const State& S = state(); WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (S.endless) return;   // the aim reads the groups of a bounded world; an endless one starts every ray at the eye
     if (!walk_ctx(C, S)) return;
     uint8_t m16[16][16][3];   // the map of heights once more, groups of 16 x 16 columns
     for (int a = 0; a < 16; ++a) for (int b = 0; b < 16; ++b) { uint8_t* q = m16[a][b]; q[0] = q[1] = 0; q[2] = 255; for (int x = a * 4; x < a * 4 + 4; ++x) for (int z = b * 4; z < b * 4 + 4; ++z) { const uint8_t* m = C.texh(256 + x, z); q[0] = std::max(q[0], m[0]); q[1] = std::max(q[1], m[1]); q[2] = std::min(q[2], m[2]); } }
@@ -505,7 +590,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     reach = std::min(reach, 1.0e5f);
     if (!numbers_ok(fx, fy, fz, dx, dy, dz, reach)) return;
     const int cx = ifl(fx), cz = ifl(fz);
-    if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
+    if ((!C.endless && (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz)) || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
     go(C, fx, fy, fz, dx, dy, dz, reach, start, v);
     if (v.id == 0) return;
@@ -519,7 +604,7 @@ float clear(float fx, float fy, float fz, float dx, float dy, float dz, float re
     WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
     if (!walk_ctx(C, S)) return 1.0f;
     const int cx = ifl(fx), cz = ifl(fz);
-    if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return 1.0f;
+    if ((!C.endless && (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz)) || fy < 0.0f) return 1.0f;
     return clear_go(C, fx, fy, fz, dx, dy, dz, reach);
 }
 
@@ -586,9 +671,11 @@ void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
 void camera(float* c) {
     const State& S = state();
     for (int i = 0; i < kCamValues; ++i) c[i] = 0.0f;
-    const int64_t ex = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1) : S.cx;
+    int64_t hx = 0, hz = 0;
+    if (S.cells && S.endless) window_home(&hx, &hz);   // an endless world: the eye is counted from home, so these numbers stay small and exact
+    const int64_t ex = S.cells ? (S.endless ? S.cx - hx * 256 : std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1)) : S.cx;
     const int64_t ey = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1) : S.cy;
-    const int64_t ez = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1) : S.cz;
+    const int64_t ez = S.cells ? (S.endless ? S.cz - hz * 256 : std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1)) : S.cz;
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
     const int64_t Fx = fl_shr(sn_y * cs_p, 14), Fy = sn_p, Fz = fl_shr(cs_y * cs_p, 14);
     const int64_t Rx = cs_y, Rz = -sn_y;
@@ -600,7 +687,11 @@ void camera(float* c) {
     c[9] = float(Ux) * k; c[10] = float(Uy) * k; c[11] = float(Uz) * k;
     c[12] = float(S.focal);
     c[13] = float(S.dist);
-    if (S.mark_cell >= 0) {
+    if (S.cells && S.endless) {   // the marked cell, counted from home (-1 for none or outside the window's 512 blocks)
+        const int64_t rx = S.mark_x - hx, rz = S.mark_z - hz;
+        if (S.mark_abs && rx >= 0 && rx < 512 && rz >= 0 && rz < 512 && S.mark_y >= 0 && S.mark_y < 256) { c[14] = float(rx); c[15] = float(S.mark_y); c[16] = float(rz); }
+        else c[14] = c[15] = c[16] = -1.0f;
+    } else if (S.mark_cell >= 0) {
         c[14] = float(S.mark_cell & 255); c[15] = float((S.mark_cell >> 8) & 255); c[16] = float((S.mark_cell >> 16) & 255);
     } else {
         c[14] = c[15] = c[16] = -1.0f;
@@ -614,9 +705,9 @@ void camera(float* c) {
 void latch_frame() {
     State& S = mut();
     if (!S.cells) return;
-    const int64_t ex = std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1);
+    const int64_t ex = S.endless ? S.cx : std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1);   // the window has no wall: sprites are in world places
     const int64_t ey = std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1);
-    const int64_t ez = std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1);
+    const int64_t ez = S.endless ? S.cz : std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1);
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
     S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = S.sprite_dist * 256;
     S.f_fx = fl_shr(sn_y * cs_p, 14); S.f_fy = sn_p; S.f_fz = fl_shr(cs_y * cs_p, 14);
@@ -773,6 +864,7 @@ int gpu_plan(int budget) {
 int gpu_op_count() { return int(P.ops.size()); }
 VoxOp gpu_op(int i) { return (i >= 0 && size_t(i) < P.ops.size()) ? P.ops[size_t(i)] : VoxOp(); }
 int gpu_display() { return P.disp; }
+uint32_t gpu_display_gen() { return P.disp >= 0 ? P.gen[P.disp] : 1; }
 bool gpu_ready() { return P.ready; }
 void gpu_reset() { P.forget(); P.rows = 0; }
 int64_t gpu_stat(int which) {

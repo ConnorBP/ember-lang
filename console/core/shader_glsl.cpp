@@ -409,6 +409,76 @@ float e_vox_l(int i) { return i == 0 ? e_vl.x : (i == 1 ? e_vl.y : e_vl.z); }
     "float e_vox_sky(int cs) { return e_vox_light(cs, 0); }\n"
     "float e_vox_lamp(int cs) { return e_vox_light(cs, 1); }\n";
 
+// The prelude of an endless world (docs/guide/40-console/00-ember-pocket.md, "Endless worlds"): kVoxGlsl, which stays as it is, byte for byte, with the walls of the bounded
+// world turned into wraps. A shader counts places from home, the window's corner: the column (x, z) of the shader is the physical column ((x + u_ve[0]) & 255, (z + u_ve[1]) & 255),
+// its group of 4 x 4 is ((g + (u_ve[0] >> 2)) & 63, ...), and the cells of a piece of 16 x 16 columns lie in the texture as one rectangle of 1,024 x 16 texels (a column's 64
+// cells along x, e_vox_tx). u_ve (the ints of console_vox_gpu.hpp end_frame): 0 and 1 home modulo 256, 2 and 3 home (vox_home), 4 the ready cells round the eye (the walks end at
+// their square), 5 and 6 the eye's cell. CPU twin: the `endless` branches of console_vox_gpu.cpp. Made once, from the text above: a text that a piece no longer finds gives an
+// empty prelude and the shader is refused (shader_endless_test sees that).
+std::string endless_vox_glsl() {
+    static const std::string text = [] {
+        std::string v = kVoxGlsl;
+        bool good = true;
+        auto sub = [&](const std::string& a, const std::string& b) {
+            const size_t i = v.find(a);
+            if (i == std::string::npos || v.find(a, i + 1) != std::string::npos) { good = false; return; }
+            v.replace(i, a.size(), b);
+        };
+        sub("uniform float u_vcam[24];\n", "uniform float u_vcam[24];\nuniform int u_ve[8];                               // an endless world: home modulo 256 (x, z), home (x, z), ready cells, the eye's cell (x, z)\n");
+        sub(R"E(int e_vox_rawo(int x, int y, int z, int lo) {
+  if (x < 0 || z < 0 || x >= u_vdim.x || z >= u_vdim.z || y < 0) return 0;
+  if (y >= u_vdim.y) return 135;
+  int i = (x * u_vdim.z + z) * u_vdim.y + y + lo;
+  return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);
+}
+)E", R"E(ivec2 e_vox_tx(int px, int pz) { return ivec2((pz & 31) << 6, ((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15)); }   // the texel of cell y = 0 of the physical column (px, pz): a piece is a rectangle, y adds to x
+int e_vox_rawo(int x, int y, int z, int lo) {   // lo: the rows of the light plane
+  if (y < 0) return 0;
+  if (y >= 64) return 135;
+  ivec2 t = e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255);
+  return int(texelFetch(u_vox, ivec2(t.x + y, t.y + lo), 0).r);
+}
+)E");
+        sub("int e_vox_lo() { int rn = (u_vdim.x * u_vdim.y * u_vdim.z + 2047) >> 11; return textureSize(u_vox, 0).y > rn ? rn << 11 : 0; }", "int e_vox_lo() { return textureSize(u_vox, 0).y > 2048 ? 2048 : 0; }");
+        sub("int e_vox_cell(int i) {", R"E(float e_vox_sq(vec3 f, vec2 q, vec2 inv) {   // where the ray leaves the square of the ready cells, a little short of it (the first cell beyond is entered exactly there)
+  vec2 p = mix(vec2(u_ve[5] - u_ve[4] + 1, u_ve[6] - u_ve[4] + 1), vec2(u_ve[5] + u_ve[4], u_ve[6] + u_ve[4]), q);
+  vec2 t = (p - f.xz) * inv;
+  return min(t.x, t.y) - 0.001;
+}
+int e_vox_cell(int i) {)E");
+        sub("bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inout VHit h) {\n  int id = int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);",
+            "bool e_vox_try(ivec2 i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inout VHit h) {\n  int id = int(texelFetch(u_vox, ivec2(i.x + c.y, i.y), 0).r);");
+        // the walk
+        sub("  float far = up ? min(reach, (float(u_vdt) - f.y) * inv.y) : reach;\n", "  float far = up ? min(reach, (float(u_vdt) - f.y) * inv.y) : reach;\n  far = min(far, e_vox_sq(f, q.xz, inv.xz));\n");
+        sub("  ivec2 g = c.xz >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;\n  vec2 tg = (vec2(g << 2) + 4.0 * q.xz", "  ivec2 g = c.xz >> 2, ge = ivec2(u_ve[0], u_ve[1]) >> 2;\n  vec2 tg = (vec2(g << 2) + 4.0 * q.xz");
+        sub("    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float hh = float(m4.r);", "    ivec2 gp = (g + ge) & 63; uvec4 m4 = texelFetch(u_vh, ivec2(gp.y, 256 + gp.x), 0); float hh = float(m4.r);");
+        sub("        uvec4 m1 = texelFetch(u_vh, p.yx, 0); float hc = float(m1.r);", "        ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc = float(m1.r);");
+        sub("          int base = (p.x * u_vdz + p.y) * u_vdy;\n", "          ivec2 base = e_vox_tx(pp.x, pp.y);\n");
+        sub("e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)", "e_vox_try(base, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)");
+        sub("if (tg.x < tg.y) { g.x += st.x; tg.x += dg.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += dg.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }",
+            "if (tg.x < tg.y) { g.x += st.x; tg.x += dg.x; side = 1; } else { g.y += st.y; tg.y += dg.y; side = 2; }");
+        // the sun walk
+        sub("  if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) return 1.0;\n", "  if (f.y < 0.0) return 1.0;\n");
+        sub("  ivec2 st = ivec2(q) * 2 - 1, g = p >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;\n", "  ivec2 st = ivec2(q) * 2 - 1, g = p >> 2, ge = ivec2(u_ve[0], u_ve[1]) >> 2;\n");
+        sub("far = min(reach, (float(u_vdt) - f.y) * ivy), t = 0.0;\n", "far = min(reach, (float(u_vdt) - f.y) * ivy), t = 0.0;\n  far = min(far, e_vox_sq(f, q, inv));\n");
+        sub("    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float tH = ", "    ivec2 gp = (g + ge) & 63; uvec4 m4 = texelFetch(u_vh, ivec2(gp.y, 256 + gp.x), 0); float tH = ");
+        sub("        uvec4 m1 = texelFetch(u_vh, p.yx, 0); float tn = max(", "        ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float tn = max(");
+        sub("          int y = side < 0 ? oy : yi, base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;", "          int y = side < 0 ? oy : yi, s = side; float tt = tc; ivec2 base = e_vox_tx(pp.x, pp.y);");
+        sub("e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)", "e_vox_try(base, ivec3(p.x, y, p.y), tt, s, f, d, false, h)");
+        sub("if (tg.x < tg.y) { g.x += st.x; tg.x += 4.0 * dx.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += 4.0 * dx.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }",
+            "if (tg.x < tg.y) { g.x += st.x; tg.x += 4.0 * dx.x; side = 1; } else { g.y += st.y; tg.y += 4.0 * dx.y; side = 2; }");
+        // the staged walk, the corner shade (its neighbours by offsets are bounded-world arithmetic: always by rows of the window), the heights
+        sub("|| p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) { e_vh = h; return 0; }", "|| f.y < 0.0) { e_vh = h; return 0; }");
+        sub("  if (p.x > 0 && p.z > 0 && p.y > 0 && p.x < u_vdx - 1 && p.z < u_vdz - 1 && p.y < u_vdy - 1) {", "  if (false) {");
+        return good ? v : std::string();
+    }();
+    return text;
+}
+const char kVoxTopEndlessGlsl[] =
+    "int e_vtop(int x, int z) { ivec2 p = (ivec2(x, z) + ivec2(u_ve[0], u_ve[1])) & 255; return int(texelFetch(u_vh, ivec2(p.y, p.x), 0).r) - 1; }\n";
+const char kVoxHomeGlsl[] = "int e_vox_home(int i) { return i == 0 ? u_ve[2] : u_ve[3]; }\n";
+const char kVoxHomeBoundedGlsl[] = "int e_vox_home(int i) { return 0; }\n";
+
 std::string fmt_float(double v) {
     std::string s(64, '\0');
     s.resize(size_t(std::snprintf(&s[0], s.size(), "%.9g", double(float(v)))));   // at most 16 characters
@@ -432,7 +502,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
         {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
-        {"__vox_top", {"e_vtop", 30, 2}},
+        {"__vox_top", {"e_vtop", 30, 2}},      {"__vox_home", {"e_vox_home", kCostStep, 1}},
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
         {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_start", {"e_vox_start", 200, 2}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
@@ -505,9 +575,16 @@ public:
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
-        if (out_.uses_vox) g += kVoxGlsl;
+        if (out_.uses_vox) {
+            if (out_.endless) {
+                const std::string& ev = endless_vox_glsl();
+                if (ev.empty()) fail(root.loc, "internal: the endless prelude no longer matches the bounded one");
+                g += ev;
+            } else g += kVoxGlsl;
+        }
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
-        if (uses_vox_top_) g += kVoxTopGlsl;
+        if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
+        if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;
         if (uses_bits_) g += kBitsGlsl;
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
         if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
@@ -576,6 +653,7 @@ private:
     int64_t counted_ = 0;                         // steps of the counted loops of the function being written (plan 10.1)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
     bool uses_vox_top_ = false;                   // vox_top
+    bool uses_vox_home_ = false;                  // vox_home
     bool uses_bits_ = false;                      // bits or low_bit
     bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
     bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
@@ -769,7 +847,7 @@ private:
                "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
                "  e_vdir = e_dir; ivec2 e_p = ivec2(floor(vec2(e_x, e_y) - u_view.xy)); uvec2 w = uvec2(0xffffffffu, 0u); if (e_p.x >= 0 && e_p.y >= 0 && e_p.x < 160 && e_p.y < 144) w = texelFetch(u_hit, e_p, 0).rg;\n"
                "  float t = uintBitsToFloat(w.y); if (w.x == 0xffffffffu || !(t <= e_reach)) return " + st + "(" + miss + ");\n"
-               "  VHit h; h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int(w.x >> 27); h.t = t; h.id = e_vox_cell((h.c.x * u_vdz + h.c.z) * u_vdy + h.c.y);\n"
+               "  VHit h; h.c = ivec3(int(w.x & 1023u), int((w.x >> 20) & 127u), int((w.x >> 10) & 1023u)); h.side = int(w.x >> 27); h.t = t; h.id = " + std::string(out_.endless ? "e_vox_rawo(h.c.x, h.c.y, h.c.z, 0)" : "e_vox_cell((h.c.x * u_vdz + h.c.z) * u_vdy + h.c.y)") + ";\n"
                "  vec3 q = e_from + e_dir * t - vec3(h.c); h.u = clamp(h.side == 1 ? q.z : q.x, 0.0, 0.999); h.v = clamp((h.side == 1 || h.side == 2 || h.side == 4) ? 0.999 - q.y : q.z, 0.0, 0.999);\n"
                "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else if (h.side == 2) n.z = e_dir.z >= 0.0 ? -1.0 : 1.0; else n.y = 1.0;\n"
                "  return " + st + "(" + hit + ");\n";
@@ -777,7 +855,7 @@ private:
         }
         body = "  e_vdir = e_dir;                                     // the paint and the depth of this hit read the direction of the last walk\n"
                "  vec3 e_g = abs(e_from) + abs(e_dir); float e_rc = min(e_reach, 1.0e5); ivec2 e_p = ivec2(floor(e_from.xz));\n"
-               "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || e_from.y < 0.0) return " + st + "(" + miss + ");\n"
+               "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || " + std::string(out_.endless ? "" : "e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || ") + "e_from.y < 0.0) return " + st + "(" + miss + ");\n"
                "  VHit h; e_vox_go(e_from, e_dir, e_rc, h);\n"
                "  if (h.id == 0) return " + st + "(" + miss + ");\n"
                "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else if (h.side == 2) n.z = e_dir.z >= 0.0 ? -1.0 : 1.0; else n.y = 1.0;\n"
@@ -1474,6 +1552,7 @@ private:
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
         if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
         if (bn == "__vox_top") uses_vox_top_ = true;
+        if (bn == "__vox_home") uses_vox_home_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;
         auto it = native_map_all().find(bn);
         if (it == native_map_all().end()) {
@@ -1541,6 +1620,23 @@ std::string see_glsl() {
                "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
          "  vec3 e_g = abs(e_from) + abs(e_dir); ivec2 p = ivec2(floor(e_from.xz)); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || e_from.y < 0.0) return;\n"
          "  if (e_vox_start(e_x, e_y) < 0.0) return;\n  VHit h; e_vox_go(e_from, e_dir, u_reach, h); if (h.id == 0) return;\n"
+         "  o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27, floatBitsToUint(h.t));\n}\n";
+    return g;
+}
+
+std::string see_glsl_endless() {
+    std::string g = kPrelude;
+    auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
+    cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
+    const std::string& v = endless_vox_glsl();
+    if (v.empty()) return std::string();
+    g += v;
+    // (no aim: the walk of an endless world starts at the eye; a place counted from home is below 1,024 in each axis, so it packs as in a bounded world)
+    g += "uniform float u_reach;\nvoid main() {\n  o_hit = uvec2(0xffffffffu, 0u); float e_x = floor(gl_FragCoord.x) + u_view.x, e_y = floor(gl_FragCoord.y) + u_view.y;\n"
+               "  float e_z = 2.0 / u_vcam[12], e_a = ((e_x + 0.5) - 80.0) * e_z, e_b = (71.5 - e_y) * e_z;\n"
+               "  vec3 e_from = vec3(u_vcam[0], u_vcam[1], u_vcam[2]), e_dir = normalize(vec3(((u_vcam[3] + (u_vcam[6] * e_a)) + (u_vcam[9] * e_b)), ((u_vcam[4] + (u_vcam[7] * e_a)) + (u_vcam[10] * e_b)), ((u_vcam[5] + (u_vcam[8] * e_a)) + (u_vcam[11] * e_b))));\n"
+         "  vec3 e_g = abs(e_from) + abs(e_dir); if (!(e_g.x + e_g.y + e_g.z + abs(u_reach) < 1.0e6) || e_from.y < 0.0) return;\n"
+         "  VHit h; e_vox_go(e_from, e_dir, u_reach, h); if (h.id == 0) return;\n"
          "  o_hit = uvec2(uint(h.c.x) | uint(h.c.z) << 10 | uint(h.c.y) << 20 | uint(h.side) << 27, floatBitsToUint(h.t));\n}\n";
     return g;
 }

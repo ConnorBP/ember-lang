@@ -381,6 +381,39 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         }
         out.list.push_back(std::move(e));
     }
+    // A cart that makes an endless world (a call of vox_endless anywhere) gets a second text of each shader that reads `vox`, with the places of the window counted from home
+    // (the prelude of endless_vox_glsl). A shade call takes the one for the world the cart has when it calls `shade`. The first texts stay as they are, byte for byte.
+    bool endless_cart = false;
+    for (const FuncDecl& f : prog.funcs)
+        shaderkit::visit_block(const_cast<Block&>(f.body), [&](Expr& x) {
+            if (auto* c = dynamic_cast<CallExpr*>(&x)) if (c->name == "vox_endless" && c->module_alias.empty() && !c->receiver) endless_cart = true;
+        });
+    if (endless_cart && errs.empty()) {
+        const size_t n = out.list.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (!out.list[i].g.uses_vox) continue;
+            const FuncDecl* fd = nullptr;
+            for (const FuncDecl& f : prog.funcs)
+                if (f.slot == out.list[i].fn_slot) fd = &f;
+            if (!fd) continue;
+            ShaderEntry t = out.list[i];
+            t.g = GlslOut();
+            t.g.pw = t.pw; t.g.ph = t.ph; t.g.turns_pass = prep.turns;
+            t.g.endless = true;
+            t.for_endless = true;
+            t.twin = -1;
+            if (!shader_to_glsl(prog, *fd, gb, layouts, t.g)) {
+                for (const ShaderDiag& d : t.g.errs) errs.push_back(d);
+                if (t.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do in an endless world"});
+                continue;
+            }
+            uint64_t h = 1469598103934665603ull;
+            for (unsigned char ch : t.g.glsl) { h ^= ch; h *= 1099511628211ull; }
+            t.hash = h;
+            out.list[i].twin = int(out.list.size());
+            out.list.push_back(std::move(t));
+        }
+    }
     return errs.empty();
 }
 
@@ -530,13 +563,9 @@ const float* vcam_now() {
 }
 int64_t n_vox_get(int64_t x, int64_t y, int64_t z) { return vox::cell_id(x, y, z); }
 // the y of the highest block of column (x, z), -1 for none or outside the world: one read of the map of heights (plan 10.3)
-int64_t n_vox_top(int64_t x, int64_t z) {
-    const vox::State& S = vox::state();
-    if (!S.cells || x < 0 || z < 0 || x >= S.sx || z >= S.sz) return -1;   // the map's rows past the world are never sent to a chip
-    vox::heights_sync();
-    const uint8_t* m = vox::heights_data();
-    return m ? int64_t(m[(size_t(x) * vox::kMapW + size_t(z)) * 4]) - 1 : -1;
-}
+int64_t n_vox_top(int64_t x, int64_t z) { return vox::column_top(x, z); }
+// the low 32 bits of home's x (0) or z (anything else): an endless world's places are counted from home, a hit's place is its cell + home (wrapping), 0 in a bounded world
+int64_t n_vox_home(int64_t i) { return vox::home_low(int(i)); }
 int64_t n_vox_dim(int64_t i) {
     const vox::State& S = vox::state();
     return i == 0 ? S.sx : (i == 1 ? S.sy : (i == 2 ? S.sz : vox::world_top()));
@@ -609,6 +638,8 @@ struct ShadeCall {
     std::vector<uint8_t> snap_fb, snap_lp;   // the picture at the call, for a shader that reads it
     bool has_vcam = false;                   // the shader reads `vox`: the camera at the call (console_vox_gpu.hpp camera())
     float vcam[vox::kCamValues] = {};
+    bool endless = false;                    // the world was a window at the call: the places are counted from home, vend says how (console_vox_gpu.hpp end_frame)
+    int vend[vox::kEndInts] = {};
     float aim[vox::kAimW * vox::kAimH] = {};
 };
 
@@ -623,7 +654,6 @@ bool g_ready = false;   // g_calls is constructed (device_reset also runs during
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
 bool g_over_logged = false;
-bool g_endless_logged = false;   // the message about an endless world was written
 bool g_picture_coarse = false, g_picture_cut = false, g_cost_logged = false;   // the work limit of one picture drew a call coarser / left one out (the host says so on the screen)
 std::string g_stop_reason; int g_stop_line = 0, g_stop_for_label = 0;   // why the first pixel stopped (shade_note_stop)
 bool g_cpu_stopped = false;   // a shader stopped on the CPU (too heavy for it): the picture says so
@@ -716,6 +746,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     const int64_t save_frame = g_frame;
     g_vcam = c.has_vcam ? c.vcam : nullptr;
     g_vaim = c.has_vcam ? c.aim : nullptr;
+    vox::set_frame(c.has_vcam && c.endless ? c.vend : nullptr);
     g_pic = pic_idx;
     g_pic_cam_x = c.cam_x;
     g_pic_cam_y = c.cam_y;
@@ -758,6 +789,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
         }
     g_vcam = nullptr;
     g_vaim = nullptr;
+    vox::set_frame(nullptr);
     g_pic = save_pic;
     g_pic_cam_x = save_cx;
     g_pic_cam_y = save_cy;
@@ -833,14 +865,8 @@ void n_shade(int64_t rect, int64_t idx) {
             return;
         }
     }
+    if (g_set->list[size_t(idx)].twin >= 0 && vox::state().endless) idx = g_set->list[size_t(idx)].twin;   // the text for a window: its places are counted from home
     const ShaderEntry& se = g_set->list[size_t(idx)];
-    if (se.g.uses_vox && vox::state().endless) {   // its window wraps round and the shader's walk does not know that yet: no picture is better than a wrong one
-        if (!g_endless_logged) {
-            g_endless_logged = true;
-            std::fprintf(stderr, "console: `shade(%s)` draws nothing: a shader cannot see an endless world (`vox_endless`) yet. Draw it with `vox_draw()`\n", se.name.c_str());
-        }
-        return;
-    }
     if (se.g.uses_lit && !d.disp[2]) {   // like the first light(): the plane starts all ambient
         std::memset(d.lp, 255, sizeof d.lp);
         d.disp[2] = 1;
@@ -904,6 +930,8 @@ void n_shade(int64_t rect, int64_t idx) {
     if (se.g.uses_vox) {
         c.has_vcam = true;
         vox::camera(c.vcam);
+        c.endless = vox::state().endless;
+        if (c.endless) vox::end_frame(c.vend);
         if (g_aim_on) vox::aim(c.vcam, c.aim);
     }
     if (se.needs_pic) {
@@ -938,7 +966,6 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_globals = globals;
     g_runner = runner;
     g_over_logged = false;
-    g_endless_logged = false;
     g_cost_logged = false;
 }
 
@@ -947,7 +974,6 @@ void shade_clear() {
     g_calls.clear();
     invalidate();
     g_over_logged = false;
-    g_endless_logged = false;
     g_cost_logged = false;
 }
 
@@ -978,7 +1004,6 @@ void shade_compact() {
     g_calls = std::move(keep);
     if (changed) invalidate();
     g_over_logged = false;
-    g_endless_logged = false;
 }
 
 bool shade_host_draws() { return g_host_draws; }
@@ -1024,6 +1049,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_dim", I, {I}, (void*)&n_vox_dim);
     b.add("__vox_top", I, {I, I}, (void*)&n_vox_top);
     b.add("__vox_cam", F, {I}, (void*)&n_vox_cam);
+    b.add("__vox_home", I, {I}, (void*)&n_vox_home);
     b.add("__vox_dir", F, {F, F, F}, (void*)&n_vox_dir);
     b.add("__vox_from", F, {F, F, F}, (void*)&n_vox_from);
     b.add("__vox_uv", F, {F, F}, (void*)&n_vox_uv);
@@ -1100,6 +1126,7 @@ EC_API int ec_shader_info(int k, int which) {
     case 6: return s->pw;                                          // `@shader(w, h)`: the pixel's width and height in screen pixels
     case 7: return s->ph;
     case 8: return s->g.turn_cost.empty() ? 0 : 1;                 // 1: loops with an exit are counted while they run (the turn budget)
+    case 9: return s->for_endless ? 1 : 0;                         // 1: the text for an endless world (its walk pass is ec_see_glsl_endless, its calls have ec_shade_vend)
     default: return 0;
     }
 }
@@ -1113,6 +1140,7 @@ EC_API int ec_shader_see_info(int k) {
 EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a cart loads: 0 when the host cannot draw the walk pass (the shader then walks itself)
 EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)
 EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); return t.c_str(); }
+EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {
     const ShaderEntry* s = shader_at(k);
     return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].glsl_name.c_str() : "";
@@ -1181,4 +1209,6 @@ EC_API const uint8_t* ec_away_hu() { return device().away_used ? device().hu : n
 EC_API const uint16_t* ec_away_dist() { return device().away_used ? device().dz : nullptr; }
 EC_API const float* ec_shade_aim(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->aim : nullptr; }
 EC_API const float* ec_shade_vcam(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->vcam : nullptr; }
+// the ints of a call in an endless world (console_vox_gpu.hpp end_frame: home modulo 256, home, the ready count, the eye's block), null when the call's world was bounded
+EC_API const int* ec_shade_vend(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam && c->endless ? c->vend : nullptr; }
 EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }

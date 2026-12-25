@@ -59,6 +59,18 @@ int64_t walk_turns();   // all turns of the group, column and cell loops of ever
 int light_cs(int64_t ax, int64_t ay, int64_t az, int side);
 void light3(int cs, int soft1, int soft2, float u, float v, float* out);
 // The frame's camera, for a shader (and its ray): eye, three axes, focal, view distance, mark, sky. 24 floats.
+// In an endless world (docs/guide/40-console/00-ember-pocket.md "Endless worlds") the places a shader sees are counted from `home`, the corner of the
+// window (16 * (the camera's piece - 8), x and z), so they are small whole numbers and f32 stays exact however far the player is: the eye, the cells of a
+// hit and the marked cell are all relative to home. The column of the place (x, z) is (x + home_x) & 255, (z + home_z) & 255 in the cells.
+constexpr int kEndInts = 8;   // the ints a shader of an endless world is given with its camera (end_frame): 0 and 1 home x and z modulo 256, 2 and 3 home x and z (the low 32 bits,
+                              // the number vox_home gives), 4 how many blocks round the eye are ready (a square: the cells from eye - ready + 1 to eye + ready - 1), 5 and 6 the eye's block
+                              // (x and z, counted from home), 7 spare
+void end_frame(int* out);                // the ints of the live camera and window (the ready count is the core's, vox_ready)
+void end_limit(int* out, uint32_t gen);   // the ready count of `out` (as end_frame made it) cut to the pieces a copy made at stamp `gen` holds (the chip draws from a copy that may be behind)
+void set_frame(const int* ints);          // the ints the walks, light reads and cell reads of a shader's pixels use (null: the live ones); the call being worked out sets them
+void window_home(int64_t* hx, int64_t* hz);
+int64_t column_top(int64_t x, int64_t z);   // the y of the highest block of the column (x, z) as the shader counts places, -1 for none or beside a bounded world (vox_top)
+int64_t home_low(int which);                // the low 32 bits of home's x (0) or z (1) as a signed whole number; 0 in a bounded world (vox_home)
 void camera(float* out);
 // vox_view: the camera of this tick is known without a vox_draw (a shader draws the world), so vox_spr and vox_pick work.
 void latch_frame();
@@ -86,6 +98,7 @@ int gpu_plan(int budget);
 int gpu_op_count();
 VoxOp gpu_op(int i);
 int gpu_display();          // the copy to draw from, -1 when none is complete yet
+uint32_t gpu_display_gen();   // the stamp up to which that copy holds every change (1 when there is none)
 bool gpu_ready();           // the copy drawn from holds every change made before the last plan
 void gpu_reset();           // the host lost its textures
 int64_t gpu_stat(int which);   // 0 calls in the last plan, 1 bytes in the last plan, 2 calls in all, 3 bytes in all, 4 plans, 5 rows

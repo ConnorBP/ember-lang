@@ -237,7 +237,7 @@ struct Prep {
                 static const std::unordered_set<std::string> f32s = {"sin", "cos", "tan", "atan", "atan2", "sqrt", "exp", "log", "pow", "floor", "ceil", "round", "fract",
                                                                     "mix", "noise", "perlin", "layers", "dither", "vox_clear", "vox_glow", "vox_glow_sky",
                                                                     "vox_glow_lamp", "vox_depth", "vox_dist"};
-                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "frame", "lit", "deep", "vox_top", "vox_paint"};
+                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "frame", "lit", "deep", "vox_top", "vox_paint", "vox_home"};
                 if (f32s.count(x->name)) return "f32";
                 if (i64s.count(x->name)) return "i64";
                 if ((x->name == "min" || x->name == "max" || x->name == "clamp" || x->name == "abs") && !x->args.empty()) return infer(*x->args[0]);
@@ -707,7 +707,7 @@ bool too_deep_block(Block& b, int d) {
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
-const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top"};
+const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top", "vox_home"};
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
     bool used = false;
@@ -930,6 +930,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
          "fn ember_grid_set_vox(x: i64, y: i64, z: i64, v: u8) { vox_set(x, y, z, v as i64); }\n";   // a write in a shader is refused: vox_set is not available there
     // last, so that no line of the library moves (the generated text of today's shaders is pinned, `#line` numbers included)
     if (!have("vox_top")) t += "fn vox_top(x: i64, z: i64) -> i64 { return __vox_top(x, z); }\n";   // the highest block of a column, -1 for none (plan 10.3)
+    if (!have("vox_home")) t += "fn vox_home(i: i64) -> i64 { return __vox_home(i); }\n";   // an endless world: the low 32 bits of the place the shader counts from (home), x for 0, z for 1; 0 in a bounded one
     return f32_literals(t);
 }
 

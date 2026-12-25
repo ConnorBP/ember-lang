@@ -28,6 +28,8 @@ struct ShaderEntry {
     int pw = 1, ph = 1;    // `@shader(w, h)`: the pixel's size in screen pixels (plan 10.1)
     uint64_t hash = 0;     // FNV-1a 64 of the GLSL, for host caches
     bool needs_pic = false;   // reads the picture or can leave a pixel as it was
+    int twin = -1;            // a cart that calls vox_endless has the text of a shader that reads `vox` twice (the entry after the last shader is the second): the index of the one for an endless world, whose places are counted from home
+    bool for_endless = false; // this entry is that second text (the first stays byte for byte what a bounded world gets)
 };
 
 struct ShaderSet {
