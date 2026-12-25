@@ -8,6 +8,7 @@
 #include <cstring>
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ember;
@@ -17,10 +18,20 @@ static int fails = 0;
 struct Pair { uint64_t p; int64_t n; };
 static Pair pair_at(const std::vector<uint8_t>& b, size_t off) { Pair r; std::memcpy(&r, b.data() + off, 16); return r; }
 
+// The default allocator, but a block that is given back is overwritten and kept until the test ends: reading a block after its release gives wrong
+// values on every system, instead of the old ones where the system happens to leave them alone (Windows did).
+struct SpoilingAllocator : ListBlockAllocator {
+    std::vector<std::pair<void*, size_t>> kept;
+    void* alloc(size_t n) override { return list_default_allocator().alloc(n); }
+    void release(void* p, size_t n) override { if (p) { std::memset(p, 0xDD, n); kept.push_back({p, n}); } }
+    ~SpoilingAllocator() override { for (auto& k : kept) list_default_allocator().release(k.first, k.second); }
+};
+
 int main(int argc, char** argv) {
     if (const char* f = std::getenv("LIST_FAULT")) list_store_set_fault(std::atoi(f));
     const bool guard = argc > 1 && std::strcmp(argv[1], "guard") == 0;
-    ListBlockAllocator& A = guard ? list_guard_allocator() : list_default_allocator();
+    static SpoilingAllocator spoiling;
+    ListBlockAllocator& A = guard ? list_guard_allocator() : static_cast<ListBlockAllocator&>(spoiling);
     std::vector<uint8_t> g(256, 0);
     // two places: a list of 8-byte elements at 16 and a list of 12-byte elements at 64
     {
