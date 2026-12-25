@@ -919,6 +919,29 @@ int main(int argc, char** argv) {
        "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
   }
 
+  {   // a shader that asks the block world draws nothing in an endless one (its walk does not wrap yet); control: the same cart in a bounded world draws
+    auto drawn = [&](const char* make) {
+      const std::string src = std::string(
+          "@shader\n"
+          "fn s(x: f32, y: f32) -> i64 {\n"
+          "    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 8.0);\n"
+          "    return h.id > 0 ? 9 : 9;\n"
+          "}\n"
+          "@entry fn boot() -> i64 { ") + make + "; return 1; }\n"
+          "@land fn land(x0: i64, z0: i64) { }\n"
+          "@on_tick fn tick() { cls(5); vox_cam(2048, 2048, 2048); vox_look(0, 0, 28, 0); vox_view(); shade(s); }\n";
+      if (load(src) < 0) return -1;
+      ec_tick(0);
+      const uint8_t* fb = reinterpret_cast<const uint8_t*>(ec_framebuffer());
+      int n = 0;
+      for (int i = 0; i < 160 * 144; ++i) n += fb[i] == 9;
+      return n;
+    };
+    const int endless = drawn("vox_endless(3)"), bounded = drawn("vox_new(64, 32, 64)");
+    ok(endless == 0, "endless world: a shader that asks vox draws nothing (pixels: " + std::to_string(endless) + ")");
+    ok(bounded == 160 * 144, "endless world, control: in a bounded world it draws every pixel (pixels: " + std::to_string(bounded) + ")");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

@@ -623,6 +623,7 @@ bool g_ready = false;   // g_calls is constructed (device_reset also runs during
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
 bool g_over_logged = false;
+bool g_endless_logged = false;   // the message about an endless world was written
 bool g_picture_coarse = false, g_picture_cut = false, g_cost_logged = false;   // the work limit of one picture drew a call coarser / left one out (the host says so on the screen)
 std::string g_stop_reason; int g_stop_line = 0, g_stop_for_label = 0;   // why the first pixel stopped (shade_note_stop)
 bool g_cpu_stopped = false;   // a shader stopped on the CPU (too heavy for it): the picture says so
@@ -833,6 +834,13 @@ void n_shade(int64_t rect, int64_t idx) {
         }
     }
     const ShaderEntry& se = g_set->list[size_t(idx)];
+    if (se.g.uses_vox && vox::state().endless) {   // its window wraps round and the shader's walk does not know that yet: no picture is better than a wrong one
+        if (!g_endless_logged) {
+            g_endless_logged = true;
+            std::fprintf(stderr, "console: `shade(%s)` draws nothing: a shader cannot see an endless world (`vox_endless`) yet. Draw it with `vox_draw()`\n", se.name.c_str());
+        }
+        return;
+    }
     if (se.g.uses_lit && !d.disp[2]) {   // like the first light(): the plane starts all ambient
         std::memset(d.lp, 255, sizeof d.lp);
         d.disp[2] = 1;
@@ -930,6 +938,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_globals = globals;
     g_runner = runner;
     g_over_logged = false;
+    g_endless_logged = false;
     g_cost_logged = false;
 }
 
@@ -938,6 +947,7 @@ void shade_clear() {
     g_calls.clear();
     invalidate();
     g_over_logged = false;
+    g_endless_logged = false;
     g_cost_logged = false;
 }
 
@@ -968,6 +978,7 @@ void shade_compact() {
     g_calls = std::move(keep);
     if (changed) invalidate();
     g_over_logged = false;
+    g_endless_logged = false;
 }
 
 bool shade_host_draws() { return g_host_draws; }
