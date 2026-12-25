@@ -1466,7 +1466,7 @@ if(UNIX)
     if(Python3_Interpreter_FOUND)
         add_test(NAME list_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${CMAKE_BINARY_DIR} 1 10 200)
         set_tests_properties(list_model PROPERTIES TIMEOUT 900)
-        foreach(f 1 2 3 4)
+        foreach(f 1 2 3 4 8 9)
             add_test(NAME list_model_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
                 -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${CMAKE_BINARY_DIR}\ 1\ 6\ 300
                 -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)

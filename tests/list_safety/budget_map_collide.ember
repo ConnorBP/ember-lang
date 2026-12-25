@@ -1,0 +1,21 @@
+// Keys chosen to collide cost what they take: 30,000 keys whose hash has the same low 16 bits are put into a table of 65,536 slots (the
+// mix is a bijection, so they are computed). Each new key walks the whole run before it; the probes are charged to the budget (a quarter
+// unit each), so the call ends with "budget exceeded" long before the loop does. With the probes not charged (store fault 7) it finishes.
+global m: map[i64]i64;
+fn unmix(x: u64) -> u64 {
+    let mut z = x;
+    z = z ^ (z >> 31) ^ (z >> 62);
+    z = z * 0x319642b2d24d8ec3;
+    z = z ^ (z >> 27) ^ (z >> 54);
+    z = z * 0x96de1b173f119089;
+    z = z ^ (z >> 30) ^ (z >> 60);
+    return z - 0x9E3779B97F4A7C15;
+}
+fn main() -> i64 {
+    reserve(m, 30000);
+    for (let mut j: u64 = 0; j < 30000; j += 1) {
+        let k = unmix((j << 16) | 9) as i64;
+        m[k] = 1;
+    }
+    return len(m);
+}

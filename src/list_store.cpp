@@ -212,7 +212,7 @@ struct ListStore::Impl {
         if (!c || units <= 0 || c->budget_remaining == INT64_MAX) return true;
         if (units > c->budget_remaining) {
             raise_pending_trap(c, TrapReason::BudgetExceeded,
-                               ("budget exceeded in the list '" + pl->p.name + "'").c_str());
+                               (std::string("budget exceeded in the ") + (pl->is_map() ? "map" : "list") + " '" + pl->p.name + "'").c_str());
             return false;
         }
         c->budget_remaining -= units;
