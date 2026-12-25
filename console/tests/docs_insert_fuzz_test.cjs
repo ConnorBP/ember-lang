@@ -36,7 +36,7 @@ const SHIPPED_REFUSALS = {
   'spire_flight.ember': { call: 6130, decl: 111902 },
   'romis_castle.ember': { call: 15340, decl: 227948 },
   'wyrm_grid.ember': { call: 8010, decl: 73032, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'lantern_cross.ember': { call: 4341, decl: 69092, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'lantern_cross.ember': { call: 4531, decl: 71254, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'kiln_stack.ember': { call: 17592, decl: 82647, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'drift_rock.ember': { call: 7157, decl: 73784, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'prism_break.ember': { call: 7104, decl: 82818, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },

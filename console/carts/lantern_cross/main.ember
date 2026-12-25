@@ -14,8 +14,8 @@
 // Engine features showcased:
 //   - Custom 16-color twilight marsh & glowing lantern palette() with *2..*6
 //     glow (called from @entry and @on_reload) + stage-based palette_fade()
-//   - Lightweight @shader river_water with animated caustics, expanding frog
-//     landing ripples, and live lit-shrine lantern reflections (no loops!)
+//   - Clear painted @shader river_water (depth, bank foam in flat steps, light on
+//     the shallow bed, glints), expanding frog ripples and lit-shrine reflections
 //   - Per-pixel light() pools for lanterns, fireflies, shrine flames, dragonfly
 //     and HUD over a gently dimmed backlight() atmosphere
 //   - Hand-crafted sprite() pixel art (4-dir frog idle/hop, lantern carts,

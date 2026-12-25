@@ -43,8 +43,8 @@ romis_castle x64 d8a588cd61a2a79a fns=517 bytes=1757530 hash=c5091c21a0ebf918
 romis_castle arm64 d8a588cd61a2a79a fns=517 bytes=1666941 hash=81747d66f9d14fb5
 wyrm_grid x64 abdbdea2834ea133 fns=138 bytes=609660 hash=4c983fbce26910a8
 wyrm_grid arm64 abdbdea2834ea133 fns=138 bytes=568878 hash=db14f3602a462613
-lantern_cross x64 5b5704d65f4e84b3 fns=120 bytes=598083 hash=1e429e51f26403bb
-lantern_cross arm64 5b5704d65f4e84b3 fns=120 bytes=560865 hash=51d91f4c94c166ed
+lantern_cross x64 d2ff2b1627f0eea4 fns=125 bytes=626200 hash=d3db249c0ad13c02
+lantern_cross arm64 d2ff2b1627f0eea4 fns=125 bytes=580369 hash=29586530ace121f6
 kiln_stack x64 a7bf290e28e88a04 fns=127 bytes=556343 hash=8844cdefdb8f68c3
 kiln_stack arm64 a7bf290e28e88a04 fns=127 bytes=504722 hash=fda16845e567b8e6
 drift_rock x64 449679f4eba03a5b fns=129 bytes=622881 hash=3e8f71446d18d969
