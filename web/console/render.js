@@ -626,8 +626,10 @@
     // other state (WebGL1, 2D, a shader that does not compile, a lost context) takes the core's own CPU picture.
     let pacedKey = '';   // the pace is off while window.EPS_PACE_OFF is set (tests)
     let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '', fuseOn = true, fusedLast = false;
+    let modGen = 0;   // goes up when the module is another one (the app makes a fresh module after a crash): its epochs start again, so the chip's grids and picture before are told apart by both
     function setHost(M, on) {
       if (!M || typeof M._ec_shade_host !== 'function') return;
+      if (shadeM !== M) modGen++;
       if (on !== hostOn || shadeM !== M) { M._ec_shade_host(on ? 1 : 0); hostOn = on; shadeM = M; }
     }
     // before(): a cart that reads the picture of the tick before needs the picture of EVERY tick on the chip (plan_GPU_SHADERS 10.11). The app calls hostBeforeTick
@@ -662,7 +664,7 @@
         if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
         paced = true;
       } else if (n > 0 && pacedKey) { pacedKey = ''; eps.paceStop(); }
-      const each = typeof M._ec_shade_each_tick === 'function' && M._ec_shade_each_tick() !== 0, epoch = typeof M._ec_shade_epoch === 'function' ? M._ec_shade_epoch() : 0;
+      const each = typeof M._ec_shade_each_tick === 'function' && M._ec_shade_each_tick() !== 0, epoch = modGen * 16777216 + (typeof M._ec_shade_epoch === 'function' ? M._ec_shade_epoch() : 0);
       const reads = typeof M._ec_shade_reads_before === 'function' ? M._ec_shade_reads_before() !== 0 : each;   // before() keeps the picture; a grid cart only needs a draw every tick
       // grids a shader fills (plan 10.12): after every tick the fills run in order on the chip, then the picture reads the result. The core counts a fill once
       // (ec_shade_fill_count is 0 until the next tick), so a frame drawn again does not fill twice. If the chip cannot, the core works the grids out itself.

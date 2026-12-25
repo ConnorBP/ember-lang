@@ -133,6 +133,23 @@
         if (ev === 'cart restart' || ev === 'hot swap') ok(nonzero(ref[at - 1].grids) > 40 && nonzero(ref[at].grids) < nonzero(ref[at - 1].grids), 'grids ' + name + ': after a ' + ev + ' the grids start from zero (' + nonzero(ref[at - 1].grids) + ' before, ' + nonzero(ref[at].grids) + ' after)');
       }
     }
+    {   // a fresh module on the same renderer (the app makes one after a crash): its epochs start again, and its cart must not find the grid or the picture of the cart before on the chip
+      const first = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return (g[1, 1] + before(x as i64, y as i64) + 1) & 15; }\n@on_tick fn tick() { fill(g); shade(v); }\n";
+      const second = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) & 15; }\n@on_tick fn tick() { shade(v); }\n";
+      const put = (m, src) => { const b = new TextEncoder().encode(src); const q = m._ec_src_buffer(b.length); m.HEAPU8.set(b, q); return m._ec_load(b.length, 1); };
+      const turn = (m, n) => { for (let t = 0; t < n; t++) { R0.hostBeforeTick(m); m._ec_tick(0); const d = m._ec_display(); R0.draw(m.HEAPU8.subarray(m._ec_framebuffer(), m._ec_framebuffer() + 23040), { level: m.HEAPU8[d + 1], plane: null }, m); } };
+      const M1 = await createEmberConsole(), M2 = await createEmberConsole();
+      R0.setCalm(false);
+      ok(put(M1, first) >= 0 && put(M2, second) >= 0, 'fresh module: the two carts load');
+      turn(M1, 5);
+      const g1 = R0.readGrid(0);
+      turn(M2, 2);
+      const g2 = R0.readGrid(0), rb = R0.readBack();
+      let lit = 0; for (let i = 0; i < 23040; i++) lit += rb.idx[i] !== 0 ? 1 : 0;
+      say('SHADER_WEB grids, a fresh module on the same renderer: the first cart left cell ' + (g1 ? g1[0] : 'none') + ', the second cart (epochs ' + M1._ec_shade_epoch() + ' and ' + M2._ec_shade_epoch() + ') reads cell ' + (g2 ? g2[0] : 'none') + ' and ' + lit + ' pixels of a picture before');
+      ok(!!g1 && g1[0] === 5 && M1._ec_shade_epoch() === M2._ec_shade_epoch(), 'fresh module: the first cart filled its grid, and both modules are at the same epoch');
+      ok(!!g2 && g2[0] === 0 && lit === 0, 'fresh module: its cart starts from an empty grid and an empty picture before on the chip');
+    }
     ok(M.HEAPU8[0] !== undefined, 'module alive');
   } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
   say(fails ? 'FAILED ' + fails : 'PASS web_shader_grid_page');
