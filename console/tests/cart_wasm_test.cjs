@@ -208,7 +208,7 @@ const LIMITS = {
       stats.runs++; stats.traps += ra.filter((r) => r.rc === 1).length;
       if (lname === 'default') base = ra;
     }
-    if (c.kind === 'example' && typeof A._ec_shade_host === 'function') {   // the GPU host's view: the cart draws no shader pixels itself, the calls are handed over
+    if (c.kind === 'example' && c.src.includes('@shader') && typeof A._ec_shade_host === 'function') {   // the GPU host's view: the cart draws no shader pixels itself, the calls are handed over
       const nG = quick ? 40 : 160;
       A._ec_shade_host(1); B._ec_shade_host(1);
       fresh(A, 1, LIMITS.default); load(A, c.src, 1); const ga = run(A, nG);
