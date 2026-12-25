@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_endless_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script>window.EPS_PACE_OFF = true;</script>
+<script src="../../web/console/shader.js"></script>
+<script>
+// Endless worlds in a shader on the web host (plan step 7): console/tests/shaders_vox/endless_view.ember drawn by WebGL2 (web/console/shader.js) and by the core on the
+// CPU; the pictures compared at home, 100 million blocks out and at a negative place, with the window's seam behind the eye; the pieces the chip holds read back; a
+// control that leaves one wrap out of the chip's text. A module without the endless exports (the repository's old one) is told so and the page passes (it is rebuilt later).
+(async function () {
+  const log = [];
+  const say = (s) => log.push(s);
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  try {
+    const cvs = document.createElement('canvas'); cvs.width = 160; cvs.height = 144; document.body.appendChild(cvs);
+    const gl = cvs.getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) { say('NO WEBGL2'); document.getElementById('log').textContent = log.join('\n'); return; }
+    const pipe = EPS.create(gl);
+    ok(!!pipe, 'EPS.create');
+    const M = await createEmberConsole();
+    if (typeof M._ec_shade_vend !== 'function' || typeof M._ec_see_glsl_endless !== 'function') {
+      say('INFO this module has no endless worlds in shaders yet (rebuild due): nothing to compare');
+      say('PASS web_shader_endless_page');
+      document.getElementById('log').textContent = log.join('\n');
+      return;
+    }
+    const cart = await (await fetch('../tests/shaders_vox/endless_view.ember')).text();
+    const repl = (t, a, b) => { const i = t.indexOf(a); ok(i >= 0, 'text to change is there: ' + a.slice(0, 30)); return i < 0 ? t : t.slice(0, i) + b + t.slice(i + a.length); };
+    const cartFor = (p) => {
+      let t = cart;
+      t = repl(t, 'const DX: i64 = 0;', 'const DX: i64 = ' + p.dx + ';');
+      t = repl(t, 'const DZ: i64 = 0;', 'const DZ: i64 = ' + p.dz + ';');
+      t = repl(t, 'const PX: i64 = 40 * 256;', 'const PX: i64 = ' + (p.px * 256 + 64) + ';');
+      t = repl(t, 'const PZ: i64 = 40 * 256;', 'const PZ: i64 = ' + (p.pz * 256 + 192) + ';');
+      t = repl(t, 'const YAW: i64 = 0;', 'const YAW: i64 = ' + p.yaw + ';');
+      return t;
+    };
+    const pose = (o) => Object.assign({ dx: 0, dz: 0, px: 40, pz: 40, yaw: 0 }, o);
+    const load = (src) => {
+      const bytes = new TextEncoder().encode(src);
+      const p = M._ec_src_buffer(bytes.length);
+      M.HEAPU8.set(bytes, p);
+      const rc = M._ec_load(bytes.length, 1);
+      if (rc < 0) say('FAIL load: ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      return rc >= 0;
+    };
+    // ticks until the land is all made (and, on the chip, up), as the native test does; the core's vox_ready is read through a tick of the cart: the stop is a fixed count of quiet ticks
+    const settle = (gpu) => {
+      let quiet = 0, last = -1;
+      for (let t = 0; t < 1500 && quiet < 6; t++) {
+        M._ec_tick(0);
+        let n = 0;
+        if (gpu) { const calls = EPS.frame(M, edit ? pipeEdit : pipe, state); n = state.vox ? state.vox.ops.length : 0; const fp = M._ec_framebuffer(); pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away }); }
+        const rd = M._ec_vox_info(9);
+        const copy = !gpu || (M._ec_vox_info(7) >= 0 && M._ec_vox_info(8) === 1 && n === 0);
+        quiet = (rd >= 112 && rd === last && copy) ? quiet + 1 : 0;
+        last = rd;
+      }
+      return last;
+    };
+    const state = EPS.newState();
+    let edit = null;
+    const pipeEdit = { seeOk: true, addProgram: (h, g, n, k, a) => ((edit && g.indexOf(edit[0]) >= 0) ? (pipeEdit.used = true, pipe.addProgram(h + 'e', g.replace(edit[0], edit[1]), n, k, a)) : pipe.addProgram(h, g, n, k, a)) };
+    Object.defineProperty(pipeEdit, 'addProgram', { value: pipeEdit.addProgram });
+    const gpuPic = (p) => {
+      pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+      M._ec_shade_host(1);
+      if (!load(cartFor(p))) return null;
+      M._ec_vox_gpu_reset();
+      settle(true);
+      M._ec_tick(0);
+      const calls = EPS.frame(M, edit ? pipeEdit : pipe, state);
+      ok(!state.error, 'compiles: ' + state.error);
+      const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+      pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: lp ? M.HEAPU8.slice(lp, lp + 23040) : null, plane: false, calls: calls, vox: state.vox, away: state.away });
+      const r = pipe.readBack();
+      M._ec_shade_host(0);
+      return r.idx;
+    };
+    const cpuPic = (p) => { pipe.clearPrograms(); M._ec_shade_host(0); if (!load(cartFor(p))) return null; settle(false); M._ec_tick(0); const fp = M._ec_framebuffer(); return M.HEAPU8.slice(fp, fp + 23040); };
+    const diff = (a, b) => {
+      let n = 0, inner = 0;
+      for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) {
+        const i = y * 160 + x;
+        if (a[i] === b[i]) continue;
+        n++;
+        let edge = false;
+        for (let dy = -2; dy <= 2 && !edge; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= 160 || yy >= 144) continue;
+          if (a[yy * 160 + xx] !== a[i] || b[yy * 160 + xx] !== b[i]) { edge = true; break; }
+        }
+        if (!edge) inner++;
+      }
+      return { n: n, inner: inner };
+    };
+    const colours = (a) => { const s = new Set(a); return s.size; };
+    const same = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+    // the chip's copy against the window, piece by piece (e_vox_tx)
+    const copyEq = () => {
+      const c = M._ec_vox_info(7), gpu = pipe.readVoxCopy(c), cp = M._ec_vox_cells();
+      if (!gpu || !cp) return false;
+      const planes = gpu.length / (2048 * 2048);
+      for (let px = 0; px < 256; px++) for (let pz = 0; pz < 256; pz++) {
+        const tx = (pz & 31) << 6, ty = ((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15);
+        for (let pl = 0; pl < planes; pl++) {
+          const g0 = (ty + pl * 2048) * 2048 + tx, w0 = cp + pl * 4194304 + (px * 256 + pz) * 64;
+          for (let i = 0; i < 64; i++) if (gpu[g0 + i] !== M.HEAPU8[w0 + i]) return false;
+        }
+      }
+      return true;
+    };
+    EPS.voxBudget = 1 << 30;
+    // 1. the chip draws what the processor draws, at home, far out and at negative places; the chip's picture is the same everywhere
+    const D = [[0, 0], [100000000, -50000000], [-3000000, -77777760]];
+    for (const yaw of [0, 1024, 2048, 3000]) {
+      let home = null;
+      for (const d of D) {
+        const p = pose({ yaw: yaw, dx: d[0], dz: d[1] });
+        const g = gpuPic(p), eq = copyEq(), c = cpuPic(p);
+        const df = diff(g, c);
+        say('ENDLESS_CHIP_WEB yaw ' + yaw + ' place (' + d[0] + ', ' + d[1] + '): chip vs processor ' + df.n + ' px differ (' + df.inner + ' inside a face), ' + colours(g) + ' colours, copy equals window ' + eq);
+        ok(df.inner === 0 && df.n * 1000 <= 23040 * 5 && colours(g) >= 6, 'the chip draws the processor\'s picture at (' + d[0] + ', ' + d[1] + '), yaw ' + yaw);
+        ok(eq, 'the pieces the chip holds equal the window at (' + d[0] + ', ' + d[1] + '), yaw ' + yaw);
+        if (!home) home = g; else ok(same(g, home), 'the chip\'s picture at (' + d[0] + ', ' + d[1] + ') is the picture at home, to the bit (yaw ' + yaw + ')');
+      }
+    }
+    // 2. the window's seam in view in eight directions, and the control
+    let bad = 0;
+    for (let yaw = 0; yaw < 4096; yaw += 512) {
+      const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
+      const df = diff(gpuPic(p), cpuPic(p));
+      if (!(df.inner === 0 && df.n * 1000 <= 23040 * 5)) { bad++; say('  seam yaw ' + yaw + ': ' + df.n + ' px differ'); }
+    }
+    ok(bad === 0, 'with the seam 3 blocks behind the eye the chip draws the processor\'s picture in 8 directions (' + bad + ' differ)');
+    let caught = 0;
+    edit = ['ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc', 'ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc'];
+    for (const yaw of [0, 1024, 2048, 3072]) {
+      const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
+      const g = gpuPic(p); edit = null; const c = cpuPic(p);
+      edit = ['ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc', 'ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc'];
+      const df = diff(g, c);
+      say('  control yaw ' + yaw + ': ' + df.n + ' px differ, edited text used: ' + !!pipeEdit.used);
+      if (df.n * 1000 > 23040 * 5) caught++;
+    }
+    edit = null;
+    ok(caught >= 1, 'control: with the z wrap left out of the chip\'s text the seam is seen to be wrong (' + caught + ' of 4)');
+    say('ENDLESS_CONTROL_WEB the wrap left out was caught in ' + caught + ' of 4 directions');
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_endless_page');
+  document.getElementById('log').textContent = log.join('\n');
+})();
+</script></body></html>

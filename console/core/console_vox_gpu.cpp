@@ -942,6 +942,7 @@ EC_API int ec_vox_info(int which) {
     case 6: return int(vox::look_version());
     case 7: return vox::gpu_display();
     case 8: return vox::gpu_ready() ? 1 : 0;
+    case 9: { int64_t u = 0; return S.cells && S.endless ? int(std::min<int64_t>(vox::ready_radius(&u), 128)) : 0; }
     default: return 0;
     }
 }
