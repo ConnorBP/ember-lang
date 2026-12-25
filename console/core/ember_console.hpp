@@ -282,7 +282,7 @@ EC_API int ec_shade_each_tick(void);                    // 1 when a shader reads
 EC_API void ec_shade_forget(void);                      // the host lost its graphics context: the picture before (and what the live calls saw of it) is empty on both sides
 EC_API int ec_shade_has_last(void);                     // 1 once a tick has ended since the epoch changed: a frame with no shade call then still has a picture before (the cart's own)
 EC_API int ec_shade_epoch(void);                        // goes up whenever the picture before is forgotten: a load, a hot swap, a reset
-EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count, 14 15 pixel size, 16 the call's own number (never used twice in a run)
+EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count, 14 15 pixel size, 16 the call's own number (never used twice in a run), 17 the sun map buffer the call keeps (-1 none)
 EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader
 EC_API const uint8_t* ec_shade_snap_fb(int i);          // the picture at the call (holes of earlier calls inside), or null
 EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or null
@@ -312,6 +312,12 @@ EC_API void ec_shader_see(int on);                      // before a cart loads: 
 EC_API void ec_vox_aim(int on);                         // vox_see's aim table (how far each 8 x 8 squares's rays are free), worked out by the processor at each shade call: default off
 EC_API const float* ec_shade_aim(int i);                // the aim table of shade call i, 20 x 18 floats (all 0 while the aim is off)
 EC_API const float* ec_shade_vcam(int i);               // the camera of shade call i (24 floats: eye, axes, focal, view distance, mark, sky), null when it does not use vox
+EC_API const float* ec_shade_sun(int i);                  // the sun map as the call kept it: 9 floats (on, axis, step, offset, sideways step, climb a row, rows, home dx, home dz), null when the call does not read `vox`; its buffer is ec_shade_info(i, 17)
+EC_API int ec_sun_rows(int buf, int which);               // the sun map's buffer buf (0..2): the rows the host does not have (which 0 the first, 1 how many); 256 rows of 512 R32UI texels in ec_sun_data
+EC_API const uint32_t* ec_sun_data(int buf);
+EC_API void ec_sun_sent(int buf);                         // the host has those rows
+EC_API void ec_sun_resend(void);
+EC_API double ec_sun_ms(void);   // the mean time of one sweep of the sun map in ms on the processor since the start (a measure for EMBER_POCKET_PERF)                          // the host lost its textures: every row of every buffer is owed again
 EC_API const int* ec_shade_vend(int i);                  // an endless world's call: 8 ints (home modulo 256 x z, home x z, ready cells, the eye's cell x z; console_vox_gpu.hpp end_frame), null otherwise
 
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----

@@ -193,6 +193,42 @@ fn glow(x: f32, y: f32) -> i64 {
 - **Where it works.** `before` and `before_light` exist inside a shader (and the functions it calls); the game cannot read the picture (5.2 stays true) and the message says so. The processor's version works the whole picture out after every tick, so a cart that reads `before` and runs without a graphics chip pays for a full picture each tick: keep it light. The fused pass (a single full-screen shader with no `pget`) is not used while a cart reads `before`.
 - **Limits.** The console keeps one picture of 160 x 144 whatever the cart does (and one more for each call a tick that has not been covered), a call that reads `before` costs what any call costs (at most 8 a picture, 800 ms by the console's count for all of them), and `before` is one read of the texture. A cart cannot fill memory or time with it: it never grows, never reaches another cart's picture (every cart starts from nothing), and the pace of the chip and the work limit apply as to any shader.
 
+## 5h. Shadows: `vox_sun` and `vox_sunlit`
+
+```shader
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    let s: f32 = vox_sunlit(h);          // 1 in the sun, 0 in shadow, soft between
+    return lit(9 + (s * 5.99) as i64, 100);
+}
+
+@on_tick
+fn tick() {
+    vox_sun(600, 700, 250);              // the direction toward the light, in thousandths
+    ...
+}
+```
+
+`vox_sun(x, y, z)` (an `i64` direction in thousandths, any length, y up) tells the console where the light is; it returns 1 once a map for that direction is ready. In `tick`, the console sweeps the world once a row at a time and keeps, for every line of the light, the height where its shadow ends and one band (a crown or an arch) that it passes under. The map is a texture of 512 x 256 numbers, three copies like the world, and `vox_sunlit(h)` reads it: one lookup, two lines mixed, whatever the world's size. A cart that never calls `vox_sunlit` pays nothing.
+
+![the same test world lit from four directions](img/sun_map.png)
+
+The test world (`console/tests/shaders_vox/sun_view.ember`) lit from four directions: the shade of every hit in dark red, light ground in cream, as the chip draws it and as the processor draws it (the two are the same pictures).
+
+Rules for an author:
+
+- Call `vox_sun` every tick, with the same direction while the light does not move. A map takes 2 ticks the first time, 8 when the land changed and 16 when only the light moved; a new direction in the middle of a sweep does not throw it away unless the light jumped more than 3 degrees from the tick before (then the map starts again and the old one is shown until the new is ready).
+- Keep the azimuth (the direction around the compass) fixed while a day passes, and let the height of the sun change: a sweep is made along one direction, so a light that turns round the compass starts a new map all the time and the shadows crawl. A sun that rises and sets in one upright plane costs nothing extra.
+- A shadow may climb at most 48 blocks for every block it travels along the light, so a sun higher than about 88.8 degrees (within a degree or so of straight overhead) is treated as if it stood at that slope.
+- Digging and building are seen: the changed rows are swept again within 8 ticks. A block redefined as liquid or as a cross (a plant) counts as a change of land.
+- Water (a liquid block) and plants (a cross block) do not shadow; every other block does. The map says what a point of the face sees; for a face turned away from the light, multiply by your own `dot(h.out, light)` (the tests ask only faces that look toward the light).
+- In an endless world the map keeps the home it was swept from, and each call carries the difference, so a window that slides under a walk does not move the shadows; outside the 256 x 256 window the answer is 1.
+- On the processor and on the chip the same number comes out (the test draws both and compares them); the processor reads the map the call was made with, so two calls in one tick can have two different suns.
+
+Proof: `vox_sun_test` (60 random worlds, 12 directions, 167,000 points against an exact ray walk, controls that sweep from the wrong side, leave the bands out, or move the lines by one), `shader_gl_test --only-sun` (the chip against the processor in 8 directions, after a dig, one picture a tick, a lost context, an endless world at the seam, 100 million blocks out and after a walk of 300 blocks, and four controls), and the same pictures on the web in `web_shader_vox_page` and `web_shader_endless_page`.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.

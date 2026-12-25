@@ -285,8 +285,8 @@
     }
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
-    const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0];
-    let lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
+    const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0], sunTex = [null, null, null], SUN_W = 512, SUN_ROWS = 256, SUN_ZERO = new Float32Array(9);   // the sun map (vox_sunlit): three R32UI textures of 512 x 256, a row of the map a row
+    let sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
     function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -352,6 +352,24 @@
         else { gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, v.lookH || 176, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
         lookVer = v.lookVer; seeGen++;
       }
+      if (v.sun) {   // the sun map: the rows the core says this pipeline does not have (a new pipeline, or a new context, asked for all of them first); the core is told which buffers were taken
+        gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
+        if (!sunTex[0]) for (let i = 0; i < 3; i++) { sunTex[i] = newTex(); gl.bindTexture(gl.TEXTURE_2D, sunTex[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, SUN_W, SUN_ROWS, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null); }
+        for (let b = 0; b < 3; b++) {
+          const r = v.sun.bufs[b];
+          if (r && r.rows > 0 && r.first >= 0 && r.first + r.rows <= SUN_ROWS) {
+            gl.bindTexture(gl.TEXTURE_2D, sunTex[b]);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r.first, SUN_W, r.rows, gl.RED_INTEGER, gl.UNSIGNED_INT, r.data.subarray(r.first * SUN_W, (r.first + r.rows) * SUN_W));
+            sunCalls++; sunBytes += r.rows * SUN_W * 4;
+          }
+          if (r) v.sun.sent(b);
+        }
+      }
+      if (!sunBlank) {   // what a shader sees of the sun map while it has none: a texture of the right kind (the draw is refused without one), and its first number says "no map"
+        gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
+        sunBlank = newTex(); gl.bindTexture(gl.TEXTURE_2D, sunBlank);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, new Uint32Array(1));
+      }
       if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks, and a map without a column (every texel 0, 0, 255, 0)
         blankTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(ROW));
@@ -397,7 +415,7 @@
                   locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
                   vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
-                  vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'),
+                  vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'), sun: loc(p, 'u_sun'), sunp: loc(p, 'u_sunp[0]'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
       if (o.vox) for (let i = 0; i < 24; i++) o.vcam.push(loc(p, 'u_vcam[' + i + ']'));
@@ -464,6 +482,11 @@
         gl.uniform1i(pr.aim, U_AIM);
       }
       if (pr.vh) { bind(U_VH, voxDisplay >= 0 ? vhTex[voxDisplay] : blankVh); gl.uniform1i(pr.vh, U_VH); }
+      if (pr.sun && sunBlank) {                             // the sun map the call kept (the unit of the far map: only the walk pass reads that one)
+        const have = c.sun && c.sunBuf >= 0 && c.sunBuf <= 2 && sunTex[c.sunBuf] && c.sun[0] >= 0.5;
+        bind(U_FAR, have ? sunTex[c.sunBuf] : sunBlank); gl.uniform1i(pr.sun, U_FAR);
+        if (pr.sunp) gl.uniform1fv(pr.sunp, have ? c.sun : SUN_ZERO);
+      }
       for (let a = 0; a < arrTex.length; a++) if (arrTex[a]) { bind(U_ARR + a, arrTex[a].t); gl.uniform1i(arrTex[a].loc, U_ARR + a); }
       if (pr.fuse) {                                        // the fused main: u_fuse 0 draws as before (its other outputs have no attachment)
         const u = pr.fuseOn;
@@ -720,7 +743,7 @@
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
-             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy,
+             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
              seeStat: function () { return { draws: seeDraws, skips: seeSkips, aimUploads: aimUploads }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
@@ -769,6 +792,7 @@
       const ve = M._ec_shade_vend ? M._ec_shade_vend(i) : 0;
       const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(i) : 0;
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(i) : 0;
+      const sp = typeof M._ec_shade_sun === 'function' ? M._ec_shade_sun(i) : 0;   // the sun map the call kept (an older module has none)
       if ((M._ec_shader_info(k, 1) & 16) && !state.vox && M._ec_vox_info(0)) {   // the block world, once a frame
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
@@ -777,6 +801,12 @@
         state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 320 * 1024) : null, display: M._ec_vox_info(7),
                       lookH: M._ec_vox_info(12) || 176, look: M.HEAPU8.subarray(lp2, lp2 + 256 * (M._ec_vox_info(12) || 176)), lookVer: M._ec_vox_info(6),
                       dims: [M._ec_vox_info(1), M._ec_vox_info(2), M._ec_vox_info(3), M._ec_vox_info(4)], far: null };
+        if (typeof M._ec_sun_rows === 'function') {   // the sun map: the rows this pipeline does not have yet
+          if (pipe.sunHas && !pipe.sunHas()) M._ec_sun_resend();
+          const sun = { bufs: [null, null, null], sent: function (b) { M._ec_sun_sent(b); } };
+          for (let b = 0; b < 3; b++) { const n = M._ec_sun_rows(b, 1); if (n > 0) sun.bufs[b] = { first: M._ec_sun_rows(b, 0), rows: n, data: new Uint32Array(M.HEAPU8.buffer, M._ec_sun_data(b), 256 * 512) }; }
+          state.vox.sun = sun;
+        }
         if (M._ec_far_info && M._ec_far_info(0)) {   // the far map: its texels, the stamp and the rows that changed since the stamp the pipeline holds
           const seen = pipe.farSeen ? pipe.farSeen() : 0, fp = M._ec_far_data(), nb = M._ec_far_info(4);
           state.vox.far = { data: M.HEAPU8.subarray(fp, fp + nb), stamp: M._ec_far_info(1), first: M._ec_far_rows(seen, 0), rows: M._ec_far_rows(seen, 1) };
@@ -785,6 +815,7 @@
       calls.push({
         see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
         vcam: vc ? new Float32Array(M.HEAPU8.buffer.slice(vc, vc + 96)) : null,
+        sun: sp ? new Float32Array(M.HEAPU8.buffer.slice(sp, sp + 36)) : null, sunBuf: sp ? M._ec_shade_info(i, 17) : -1,
         arrays: arrays,
         prog: state.prog[k], x0: M._ec_shade_info(i, 1), y0: M._ec_shade_info(i, 2), x1: M._ec_shade_info(i, 3), y1: M._ec_shade_info(i, 4),
         camX: M._ec_shade_info(i, 5), camY: M._ec_shade_info(i, 6), frame: M._ec_shade_info(i, 7), dl: M._ec_shade_info(i, 8),

@@ -4,6 +4,7 @@
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 
 #include <algorithm>
@@ -114,6 +115,14 @@ int64_t column_top(int64_t x, int64_t z) {
     const uint8_t* m = heights_data();
     return m ? int64_t(m[(size_t(x) * kMapW + size_t(z)) * 4]) - 1 : -1;
 }
+int column_over(int64_t x, int64_t z) {
+    const State& S = state();
+    if (!S.cells) return 255;
+    if (S.endless) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+    else { x = x < 0 ? 0 : x > 255 ? 255 : x; z = z < 0 ? 0 : z > 255 ? 255 : z; }
+    heights_sync();
+    return heights_data()[(size_t(x) * kMapW + size_t(z)) * 4 + 2];
+}
 int64_t home_low(int which) {
     const State& S = state();
     if (!S.cells || !S.endless) return 0;
@@ -174,6 +183,7 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
 }  // namespace
 
 void heights_reset() {
+    sun_reset();
     for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
@@ -212,6 +222,7 @@ void heights_sync() {
             const int x = int(col / sz), z = int(col % sz);
             uint8_t b[3];
             column_bytes(S.cells + col * sy, sy, b);
+            sun_column(x, z, S.cells + col * sy, sy);
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2]) {
                 t[0] = b[0]; t[1] = b[1]; t[2] = b[2];
@@ -981,7 +992,7 @@ int gpu_display() { return P.disp; }
 uint32_t gpu_display_gen() { return P.disp >= 0 ? P.gen[P.disp] : 1; }
 bool gpu_ready() { return P.ready; }
 bool gpu_settled() { return P.ready && P.once[0] && P.once[1] && P.once[2]; }
-void gpu_reset() { P.forget(); P.rows = 0; }
+void gpu_reset() { P.forget(); P.rows = 0; sun_resend(); }   // (the sun map's textures died with the rest)
 int64_t gpu_stat(int which) {
     switch (which) {
     case 0: return P.last_calls;

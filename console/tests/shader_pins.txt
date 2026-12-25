@@ -22,6 +22,7 @@ console/examples/shaders/lagoon/lagoon_6.ember 0 13470 d18160670cba7611
 console/examples/shaders/mandel.ember 0 4008 d995a3de65d49517
 console/examples/shaders/mist.ember 0 3757 20097ecfda4ab37e
 console/examples/shaders/plasma.ember 0 3402 943e57ea439d2fe4
+console/examples/shaders/sunlit.ember 0 24339 56567a9241aac4b2
 console/examples/shaders/tunnel.ember 0 4542 c7d351744a803fb7
 console/examples/shaders/voxel.ember 0 6328 a50ace624118eeb1
 console/examples/shaders/warp.ember 0 3503 96dfaa4048d88ad0
@@ -59,5 +60,6 @@ console/tests/shaders_vox/plants.ember 0 24783 8440e103c29d096d
 console/tests/shaders_vox/skin_view.ember 0 24721 6dc7ae00a3f1b2f6
 console/tests/shaders_vox/skin_walk.ember 0 23803 b5ff127beecdd1a3
 console/tests/shaders_vox/sprites.ember 0 23353 e7683af513aa458c
+console/tests/shaders_vox/sun_view.ember 0 24340 c38ba22543a40961
 console/tests/shaders_vox/view.ember 0 22711 80f75773d1e00782
 console/tests/shaders_vox/writes.ember refused

@@ -939,6 +939,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     }
 
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+    if (perf_on) std::fprintf(stderr, "SUN_MS mean=%.3f\n", ec_sun_ms());
     ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); });
                 if (saves_to_write(true)) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {

@@ -15,6 +15,7 @@
 //   * The ray stops before the first crossing whose t is past the view limit, or that would leave the world.
 //   * The view limit is the euclid distance: t <= (dist * 256 * 2^42 / lenq) >> 16, lenq = 256 * sqrt(228^2 + u2^2 + v2^2).
 #include "console_vox.hpp"
+#include "console_vox_sun.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_region.hpp"
 
@@ -548,6 +549,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     look_changed();
     if (flags_cross(b.flags)) g.xl_on = true;   // the texture holds the light of the crosses from here on; stays on until a new world
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
+    if (g.cells && (was_liquid != is_liquid || was_cross != flags_cross(b.flags))) sun_flags_changed();   // what throws a shadow: everything but liquids and plants
     if (g.cells && was_liquid != is_liquid) {
         int64_t scanned = 0;
         rescan_all(&scanned);
