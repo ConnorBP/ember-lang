@@ -182,6 +182,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
     c.vcam = ec_shade_vcam(i); c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { c.see_endless = ec_shader_info(k, 9) == 1; c.see = c.see_endless ? ec_see_glsl_endless() : ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
@@ -1145,7 +1146,7 @@ int glsl_dump(const std::string& repo) {
 // ------------------------------------------------------------------------------------------------------------------------------
 // Endless worlds on the chip (plan step 7): the same cart as shader_endless_test draws on the processor; the chip has to draw the same picture (<= 0.5%, none inside a face)
 std::string g_ecart;
-struct EPose { int64_t dx = 0, dz = 0, px = 40, pz = 40, yaw = 0, pitch = -200, walk = 0; };
+struct EPose { int64_t dx = 0, dz = 0, px = 40, pz = 40, yaw = 0, pitch = -200, walk = 0, stop = 0; bool see = false; };
 std::string ecart_for(const EPose& p) {
   std::string t = g_ecart;
   auto r = [&](const std::string& a, const std::string& b) { bool f = false; t = repl(t, a, b, &f); if (!f) { std::fprintf(stderr, "endless cart: no '%s'\n", a.c_str()); std::exit(2); } };
@@ -1156,7 +1157,8 @@ std::string ecart_for(const EPose& p) {
   r("const YAW: i64 = 0;", "const YAW: i64 = " + std::to_string(p.yaw) + ";");
   r("const PITCH: i64 = -200;", "const PITCH: i64 = " + std::to_string(p.pitch) + ";");
   if (p.walk) r("@on_tick\nfn tick() {\n    cls(0);\n    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);",
-                "global g_t: i64 = 0;\n\n@on_tick\nfn tick() {\n    cls(0);\n    g_t += 1;\n    vox_cam(PX + DX * 256 + g_t * " + std::to_string(p.walk) + ", PY, PZ + DZ * 256);");
+                "global g_t: i64 = 0;\n\n@on_tick\nfn tick() {\n    cls(0);\n    if (g_t < " + std::to_string(p.stop ? p.stop : 1000000) + ") { g_t += 1; }\n    vox_cam(PX + DX * 256 + g_t * " + std::to_string(p.walk) + ", PY, PZ + DZ * 256);");
+  if (p.see) r("walk(vox, eye, d, REACH)", "vox_see(x, y, REACH)");
   return t;
 }
 int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the number of ops
@@ -1187,7 +1189,7 @@ bool endless_copy_equals(ShaderGl& sg, int copy) {
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
   return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
 }
-struct EPic { std::vector<uint8_t> idx; int ready = 0, ticks = 0, copy_equal = -1; bool good = false; };
+struct EPic { std::vector<uint8_t> idx, lvl; int ready = 0, ticks = 0, copy_equal = -1; bool good = false; };
 // the cart loaded and ticked until the land round the eye is all made (and, on the chip, all up and the plan empty), then drawn: how 0 the processor, 1 the chip
 EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::string& err, bool reset = true, double* compile_ms = nullptr) {
   EPic r;
@@ -1208,12 +1210,12 @@ EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::s
   }
   r.ready = last;
   ec_tick(0);
-  if (!how) r.idx.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+  if (!how) { r.idx.assign(ec_framebuffer(), ec_framebuffer() + 23040); const uint8_t* lp = ec_light_plane(); r.lvl.assign(lp ? lp : ec_framebuffer(), (lp ? lp : ec_framebuffer()) + 23040); }
   else {
     std::vector<int> prog_of;
     Compared c;
     if (!draw_gpu(sg, prog_of, c, err, compile_ms)) { ec_shade_host(0); return r; }
-    r.idx = c.gpu_idx;
+    r.idx = c.gpu_idx; r.lvl = c.gpu_lvl;
     r.copy_equal = endless_copy_equals(sg, ec_vox_info(7)) ? 1 : 0;
   }
   ec_shade_host(0);
@@ -1221,11 +1223,21 @@ EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::s
   return r;
 }
 int distinct_colours(const std::vector<uint8_t>& a) { bool seen[256] = {}; int n = 0; for (uint8_t v : a) if (!seen[v]) { seen[v] = true; ++n; } return n; }
+// the picture's light, too: a level is 0..100 (255 ambient); a pixel's level may differ by 2 (float rounding), no more than 0.5% of the pixels may
+bool lvl_matches(const EPic& chip, const EPic& cpu, int* big = nullptr) {
+  int n = 0;
+  if (chip.lvl.size() != 23040 || cpu.lvl.size() != 23040) { if (big) *big = 23040; return false; }
+  for (size_t i = 0; i < 23040; ++i) n += std::abs(int(chip.lvl[i]) - int(cpu.lvl[i])) > 2;
+  if (big) *big = n;
+  return n * 1000 <= 23040 * 5;
+}
 bool chip_matches(const std::vector<uint8_t>& chip, const std::vector<uint8_t>& cpu, Diff* out = nullptr) {
   const Diff d = compare_pics(chip, cpu);
   if (out) *out = d;
   return chip.size() == 23040 && cpu.size() == 23040 && d.interior == 0 && d.total * 1000 <= 23040 * 5;
 }
+
+bool pic_matches(const EPic& g, const EPic& c, Diff* out = nullptr, int* lbig = nullptr) { const bool a = chip_matches(g.idx, c.idx, out); const bool b = lvl_matches(g, c, lbig); return a && b; }
 
 void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
   std::string err;
@@ -1237,19 +1249,19 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     int pairs = 0, bad = 0;
     double compile_ms = 0;
     for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3000)}) {
-      std::vector<uint8_t> chip0;
+      std::vector<uint8_t> chip0, chip0l;
       for (const auto& d : D) {
         EPose p; p.yaw = yaw; p.dx = d[0]; p.dz = d[1];
         const std::string cart = ecart_for(p);
         const EPic g = epicture(sg, 1, cart, 1 << 30, err, true, &compile_ms), c = epicture(sg, 0, cart, 1 << 30, err);
-        Diff df;
-        const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df);
+        Diff df; int lb = 0;
+        const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
         ++pairs; if (!m) ++bad;
-        std::printf("ENDLESS_CHIP yaw %lld place (%lld, %lld): chip vs processor %d px differ (%d inside a face), %d colours, ready %d/%d, copy equals window %d\n", (long long)yaw, (long long)d[0], (long long)d[1], df.total, df.interior, distinct_colours(g.idx), g.ready, c.ready, g.copy_equal);
+        std::printf("ENDLESS_CHIP yaw %lld place (%lld, %lld): chip vs processor %d px differ (%d inside a face), %d colours, light differs in %d px, ready %d/%d, copy equals window %d\n", (long long)yaw, (long long)d[0], (long long)d[1], df.total, df.interior, distinct_colours(g.idx), lb, g.ready, c.ready, g.copy_equal);
         ok(m && distinct_colours(g.idx) >= 6, "endless chip: the chip draws the processor's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + "), yaw " + std::to_string(yaw));
         ok(g.copy_equal == 1, "endless chip: the copy the chip draws from holds the window, piece by piece (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ", yaw " + std::to_string(yaw) + ")");
-        if (d[0] == 0) { chip0 = g.idx; write_ppm(outdir, "endless_chip_yaw" + std::to_string(yaw), g.idx); }
-        else ok(g.idx == chip0, "endless chip: the chip's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ") is the picture at home, to the bit (yaw " + std::to_string(yaw) + ")");
+        if (d[0] == 0) { chip0 = g.idx; chip0l = g.lvl; write_ppm(outdir, "endless_chip_yaw" + std::to_string(yaw), g.idx); }
+        else ok(g.idx == chip0 && g.lvl == chip0l, "endless chip: the chip's picture and light at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ") is the picture at home, to the bit (yaw " + std::to_string(yaw) + ")");
       }
     }
     std::printf("ENDLESS_COMPILE the twin's text compiled on this context %.1f ms for %d pictures' programs\n", compile_ms, pairs);
@@ -1261,8 +1273,8 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
       EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
       const std::string cart = ecart_for(p);
       const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
-      Diff df;
-      const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df);
+      Diff df; int lb = 0;
+      const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
       ++n; if (!m) { ++bad; std::printf("  seam yaw %lld: %d px differ (%d inside a face)\n", (long long)yaw, df.total, df.interior); }
       write_ppm(outdir, "endless_chip_seam_yaw" + std::to_string(yaw), g.idx);
     }
@@ -1276,9 +1288,62 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
       const EPic g = epicture(sg, 1, cart, 1 << 30, err);
       g_glsl_edit = {};
       const EPic c = epicture(sg, 0, cart, 1 << 30, err);
-      if (g.good && c.good && !chip_matches(g.idx, c.idx)) ++caught;
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
     }
     ok(caught >= 1, "endless chip control: with the wrap of the column left out of the chip's text the seam is seen to be wrong (" + std::to_string(caught) + " of 4 directions)");
+  }
+  {   // the same for the wrap of the light's and corner shade's cells (e_vox_rawo): the colours are the same, the light is not
+    int caught = 0, idx_same = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
+      EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      g_glsl_edit = {"e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)", "e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))"};
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
+      if (g.good && c.good && chip_matches(g.idx, c.idx)) ++idx_same;
+    }
+    std::printf("ENDLESS_CONTROL the light's z wrap left out: caught in %d of 4 directions (the colours alone still matched in %d)\n", caught, idx_same);
+    ok(caught >= 1, "endless chip control: with the wrap of the light's cells left out of the chip's text the light at the seam is seen to be wrong (" + std::to_string(caught) + " of 4)");
+  }
+  // ---- 2b. vox_see: the walk pass of its own (a text for an endless world, no aim), at the places and at the seam ----
+  {
+    int bad = 0, n = 0, pass_draws = 0;
+    std::vector<uint8_t> home_idx, home_lvl;
+    const int64_t D[][2] = {{0, 0}, {100000000, -50000000}, {-3000000, -77777760}};
+    for (int64_t yaw : {int64_t(0), int64_t(1024)})
+      for (const auto& d : D) {
+        EPose p; p.see = true; p.yaw = yaw; p.dx = d[0]; p.dz = d[1];
+        const std::string cart = ecart_for(p);
+        const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+        Diff df; int lb = 0;
+        const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+        ++n; if (!m) { ++bad; std::printf("  vox_see place (%lld, %lld) yaw %lld: %d px differ (%d inside a face), light %d; %s\n", (long long)d[0], (long long)d[1], (long long)yaw, df.total, df.interior, lb, err.c_str()); }
+        if (yaw == 0) { if (d[0] == 0) { home_idx = g.idx; home_lvl = g.lvl; } else if (!(g.idx == home_idx && g.lvl == home_lvl)) { ++bad; std::printf("  vox_see: the picture at (%lld, %lld) is not the one at home\n", (long long)d[0], (long long)d[1]); } }
+      }
+    for (int64_t yaw = 0; yaw < 4096; yaw += 1024) {
+      EPose p; p.see = true; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+      ++n; if (!(g.good && c.good && pic_matches(g, c))) ++bad;
+    }
+    pass_draws = int(sg.see_draws());
+    std::printf("ENDLESS_SEE %d pictures with vox_see, %d differ from the processor (the walk pass drew %d times)\n", n, bad, pass_draws);
+    ok(bad == 0 && pass_draws > 0, "endless chip: vox_see (the walk pass of an endless world) draws the processor's picture at three places and at the seam");
+    // control: the wrap left out of the walk pass's own text (it is the one text of kVoxGlsl, shared by the main walk): the picture must be wrong
+    int caught = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(2048)}) {
+      EPose p; p.see = true; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      g_glsl_edit = {"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"};
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
+    }
+    ok(caught >= 1, "endless chip control: with the wrap left out of the walk pass of vox_see the picture is seen to be wrong (" + std::to_string(caught) + " of 2)");
+    std::printf("ENDLESS_SEE_CONTROL (the wrap left out of the walk pass's text) caught %d of 2\n", caught);
   }
   // ---- 3. by pieces: after a lost context, and when the cart starts again ----
   {
@@ -1298,7 +1363,21 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     EPose q; q.yaw = 1024; q.dx = 70000000; q.dz = -123456;
     const std::string cart2 = ecart_for(q);
     const EPic g2 = epicture(sg, 1, cart2, 1 << 30, err, false), c2 = epicture(sg, 0, cart2, 1 << 30, err);
-    ok(g2.good && c2.good && g2.copy_equal == 1 && chip_matches(g2.idx, c2.idx), "endless chip: when the cart starts again the copy equals the new window and the picture is the processor's");
+    ok(g2.good && c2.good && g2.copy_equal == 1 && pic_matches(g2, c2), "endless chip: when the cart starts again the copy equals the new window and the picture is the processor's");
+  }
+  // ---- 3b. the window slid far: a walk of 1 block a tick stops after 300, 700 and 1,100 blocks; the chip equals the processor, its copy equals the window, and its picture is the one of a world made fresh there ----
+  {
+    for (int stop : {300, 700, 1100}) {
+      EPose w; w.walk = 256; w.stop = stop; w.yaw = 700;
+      EPose f; f.px = 40 + stop; f.yaw = 700;
+      const EPic g = epicture(sg, 1, ecart_for(w), 1 << 30, err), c = epicture(sg, 0, ecart_for(w), 1 << 30, err), fr = epicture(sg, 1, ecart_for(f), 1 << 30, err);
+      Diff df; int lb = 0;
+      const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+      const bool fresh = g.good && fr.good && g.idx == fr.idx && g.lvl == fr.lvl;
+      std::printf("ENDLESS_SLID after %d blocks: chip vs processor %d px differ (light %d), copy equals window %d, chip equals a world made fresh there: %s, %d colours\n", stop, df.total, lb, g.copy_equal, fresh ? "yes" : "NO", distinct_colours(g.idx));
+      ok(m && g.copy_equal == 1 && distinct_colours(g.idx) >= 5, "endless chip: after a walk of " + std::to_string(stop) + " blocks the chip draws the processor's picture and its pieces equal the window");
+      ok(fresh, "endless chip: after a walk of " + std::to_string(stop) + " blocks the chip's picture is the one of a world made fresh there, to the bit");
+    }
   }
   // ---- 4. a walk with a small upload budget: the near view ends where the land is ready ----
   {
@@ -1357,7 +1436,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     for (int w = 0; w < 2; ++w) {
       const std::string t = repl(src, "global g_world: i64 = 0;", "global g_world: i64 = " + std::to_string(w) + ";");
       const EPic g = epicture(sg, 1, t, 1 << 30, err, true), c = epicture(sg, 0, t, 1 << 30, err);
-      const bool m = chip_matches(g.idx, c.idx);
+      const bool m = pic_matches(g, c);
       std::printf("ENDLESS_BOTH world %s: chip vs processor %s, %d colours, ready %d\n", w ? "endless" : "bounded", m ? "equal" : "DIFFER", distinct_colours(g.idx), g.ready);
       good += m && distinct_colours(g.idx) >= 3;
     }
@@ -1369,8 +1448,8 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     ok(read_file(repo + "/console/examples/endless.ember", ex), "endless example: read");
     const std::string cpu_shader = repl(ex, "if (gpu() > 0) {", "if (1 == 1) {");
     const EPic g = epicture(sg, 1, ex, 1 << 30, err), c = epicture(sg, 0, cpu_shader, 1 << 30, err), v = epicture(sg, 0, ex, 1 << 30, err);
-    Diff df;
-    const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df);
+    Diff df; int lb = 0;
+    const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
     std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, distinct_colours(g.idx), distinct_colours(v.idx));
     ok(m && distinct_colours(g.idx) >= 4, "endless example: the chip draws what the processor's shader draws");
     ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
