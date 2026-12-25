@@ -1,0 +1,24 @@
+// console_land.hpp - the author's land rule of an endless block world: `@land fn(x0: i64, z0: i64)`, called by the console for the piece of 16 x 16
+// columns whose first column is (x0, z0) (docs/guide/40-console/00-ember-pocket.md "Endless worlds"). Compile time: the function is checked and a
+// driver without parameters is appended (the way a @shader gets its pixel), because the three back ends and the web module call a function without
+// arguments. Run time: console_runtime.cpp calls the driver for each piece vox::land_pump asks for.
+#pragma once
+#include <string>
+#include <unordered_map>
+
+#include "ast.hpp"
+#include "sema.hpp"
+
+namespace ember::console {
+
+struct LandPrep {
+    bool active = false;   // the cart has a @land function
+    std::string name;
+};
+// Finds the @land function. Returns false and fills `err` (and the place) when it is more than one, or has the wrong shape.
+bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* line, uint32_t* col);
+// The two hidden natives the driver reads the piece from: __land_x(), __land_z().
+void register_land_natives(std::unordered_map<std::string, NativeSig>& m);
+extern const char* const kLandDriverName;
+
+}  // namespace ember::console

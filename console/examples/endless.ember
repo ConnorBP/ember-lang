@@ -1,0 +1,289 @@
+// ENDLESS - walk over land that never ends. The world is a window of 256 x 256 columns that follows you; the console asks the @land
+// function for every 16 x 16 piece you come near, and keeps what you changed while you are away.
+//   D-pad up / down   walk       left / right   turn       A   run
+// The land: grass, earth, sand at the shore, rock and snow on the heights, a few trees, tufts and flowers, a sea with a foam line. It is made
+// from the built-in noise (hills) and hash, a few instructions a column, so a piece is made in a fraction of a tick, and none of it cares where you are:
+// the start is 100 million blocks from the origin (a place is at(x, y, z), 28 bits each way).
+// With a graphics chip the view is drawn by the @shader below (light, corner shade, a sun with shadows, warm light and cool shade, haze, moving water);
+// without one vox_draw() draws it from the same blocks. The view ends where the land is ready (vox_ready): the haze hides the edge.
+
+const ROCK: i64 = 1;
+const DIRT: i64 = 2;
+const GRASS: i64 = 3;
+const WATER: i64 = 4;
+const SAND: i64 = 5;
+const SNOW: i64 = 6;
+const LEAF: i64 = 7;
+const TRUNK: i64 = 8;
+const TUFT: i64 = 9;     // a plant: two flat planes (block flag 256)
+const FLOWER: i64 = 10;
+const SEA: i64 = 16;
+const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
+
+global px: i64 = 100000300 * 256;   // where you are, in 1/256 block
+global pz: i64 = (0 - 50000000 + 75) * 256;
+global yaw: i64 = 0;                // 4096 to a turn
+
+// the height of the ground: broad hills (a lattice of 64 blocks) and small ones (16), 5 to 44
+fn height(x: i64, z: i64) -> i64 { return 5 + hills(3, 6, x, z) / 2400 + hills(7, 4, x, z) / 5200; }
+
+// one piece: the 16 x 16 columns from (x0, z0); it may write nowhere else (a tree stands only where its crown stays inside)
+@land
+fn land(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            let h: i64 = height(x, z);
+            let r: i64 = hash(x, z);
+            vox_box(at(x, 0, z), at(x, h - 4, z), ROCK, -1);
+            if (h > 29) {
+                // the heights: rock, and snow on the top, each in patches that grow with the height
+                vox_box(at(x, h - 3, z), at(x, h - 2, z), ROCK, -1);
+                vox_set(x, h - 1, z, h > 36 || (r >> 3) % 8 < h - 33 ? SNOW : ((r & 7) < h - 28 ? ROCK : GRASS));
+            } else {
+                vox_box(at(x, h - 3, z), at(x, h - 2, z), DIRT, -1);
+                if (h <= SEA + 1) {
+                    vox_set(x, h - 1, z, SAND);
+                    if (h <= SEA) { vox_box(at(x, h, z), at(x, SEA, z), WATER, -1); }
+                } else {
+                    vox_set(x, h - 1, z, GRASS);
+                    let q: i64 = hash(z + 7919, x);
+                    let lx: i64 = x & 15;
+                    let lz: i64 = z & 15;
+                    if (r % 120 == 0 && h < 27 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13 && h > SEA + 2) {
+                        vox_box(at(x, h, z), at(x, h + 8, z), TRUNK, -1);   // a tall tree of three tiers, each a flat disc
+                        vox_box(at(x - 2, h + 4, z - 2), at(x + 2, h + 4, z + 2), LEAF, -1);
+                        vox_box(at(x - 1, h + 6, z - 1), at(x + 1, h + 6, z + 1), LEAF, -1);
+                        vox_set(x, h + 9, z, LEAF);
+                    } else if (q % 70 == 0) { vox_set(x, h, z, FLOWER); }
+                    else if (q % 9 == 1) { vox_set(x, h, z, TUFT); }
+                }
+            }
+        }
+    }
+}
+
+// a quarter turn of sine in 16 steps, in 1/256
+fn isin(a: i64) -> i64 {
+    let m: i64 = a & 4095;
+    let f: i64 = (m & 1023) >> 6;
+    let q: i64 = m >> 10;
+    if (q == 0) { return SIN16[f]; }
+    if (q == 1) { return SIN16[16 - f]; }
+    if (q == 2) { return 0 - SIN16[f]; }
+    return 0 - SIN16[16 - f];
+}
+
+global g_reach: f32 = 96.0f;   // how far the shader looks: the view's reach, cut to the land that is ready
+
+// the colour a block shows far away (a texture's grain would shimmer)
+fn flat(id: i64) -> i64 { return id == GRASS ? 5 : (id == SAND ? 7 : (id == SNOW ? 10 : (id == ROCK ? 9 : (id == DIRT || id == TRUNK ? 6 : 4)))); }
+// the colour of a face that the sun does not light: cool (the palette's second tone of each)
+fn cool(c: i64) -> i64 { return c == 5 ? 4 : (c == 9 ? 8 : (c == 7 ? 15 : (c == 10 ? 3 : (c == 12 ? 11 : c)))); }
+
+// The chip's picture. vox_see walks the rays in a pass of its own; then every pixel is one colour of the palette (see start()) and one level of light.
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    let d: vec3 = vox_ray(x, y);
+    let sun: vec3 = normalize(vec3(0.5f, 0.8f, 0.3f));
+    let dth: f32 = dither(x, y);
+    let t: f32 = frame() as f32 * 0.0167f;
+    let h: Hit = vox_see(x, y, g_reach);
+    if (h.id == 0) {
+        if (dot(d, sun) > 0.9935f) { return lit(13, 100); }   // the sun
+        return lit(d.y < 0.05f ? 2 : (d.y < 0.13f ? 3 : 1), 100);   // the sky in three flat bands
+    }
+    // haze: whole steps toward the horizon's colour, the last a solid silhouette of the far hills
+    let fog: f32 = clamp((h.far - g_reach * 0.45f) / (g_reach * 0.55f), 0.0f, 1.0f) * 3.0f;
+    let step: i64 = (floor(fog) as i64) + (fract(fog) > dth * 0.8f + 0.1f ? 1 : 0);
+    if (step >= 3) { return lit(2, 100); }
+    let l: vec3 = vox_light3(h, TUFT, FLOWER);   // the sky's light, the lamps' light, the corner shade (a plant is lit by its own cell)
+    let n: vec3 = h.out;
+    let facing: f32 = max(dot(n, sun), 0.0f);
+    let mut seen: f32 = 0.0f;   // how much of the sun reaches the point: a walk toward it, near the eye only
+    if (facing > 0.02f && l.x > 0.12f && h.id != WATER && h.side != 4 && h.far < 36.0f) { seen = vox_clear(h.at, sun, 40.0f); }
+    else if (facing > 0.02f && l.x > 0.5f) { seen = 1.0f; }
+    let ao: f32 = h.side == 4 ? 1.0f : 1.0f - 0.45f * l.z;
+    let mut b: f32 = 0.34f + 0.36f * l.x * ao + 0.5f * facing * seen * ao + 0.4f * l.y;
+    let mut c: i64 = h.far > 26.0f ? flat(h.id) : vox_paint(h);
+    let warm: bool = facing * seen > 0.2f + 0.25f * dth;
+    // a hash of the true place of the block (the shader counts from the window's corner; vox_home is that corner): a few percent of brightness from block to block, a patchwork
+    let v: i64 = hash((h.x + vox_home(0)) * 31 + h.y, h.z + vox_home(1)) & 7;
+    b = b * (0.95f + 0.007f * v as f32);
+    if (h.id == WATER) {
+        // the sea seen from above: shallow and deep, a foam line where it meets the land, ripples and a glint of the sun
+        let w: f32 = sin(6.2832f * fract(h.x as f32 * 0.21f + h.z as f32 * 0.13f + t * 0.3f)) * sin(6.2832f * fract(h.z as f32 * 0.17f - h.x as f32 * 0.09f - t * 0.2f));   // by the block, the angle kept small (a chip's sine of a big angle is not exact)
+        let eu: f32 = h.u < 0.5f ? h.u : 1.0f - h.u;
+        let ev: f32 = h.v < 0.5f ? h.v : 1.0f - h.v;
+        let nu: i64 = vox[h.x + (h.u < 0.5f ? 0 - 1 : 1), h.y, h.z] as i64;
+        let nv: i64 = vox[h.x, h.y, h.z + (h.v < 0.5f ? 0 - 1 : 1)] as i64;
+        let shore: f32 = min(nu > 0 && nu != WATER && nu != TUFT && nu != FLOWER ? eu : 1.0f, nv > 0 && nv != WATER && nv != TUFT && nv != FLOWER ? ev : 1.0f);
+        c = vox[h.x, h.y - 1, h.z] as i64 == WATER ? 11 : 12;
+        b = 0.62f + 0.3f * l.x + 0.06f * w;
+        if (h.side != 0) { c = 11; }
+        else if (shore < 0.16f + 0.05f * sin(6.2832f * fract(t * 0.2f + h.x as f32 * 0.13f + h.z as f32 * 0.1f))) { c = 10; b = 0.85f + 0.15f * l.x; }
+        else if (w > 0.55f && dot(normalize(vec3(d.x, 0.0f - d.y, d.z)), sun) > 0.97f) { c = 13; b = 1.0f; }
+    } else if (warm) { b = b + 0.1f; } else { c = cool(c); }
+    if (step == 1) { b = b * 0.8f + 0.2f; }
+    if (step == 2) { c = 3; b = 0.85f; }
+    return lit(c, clamp((b * 100.0f) as i64, 0, 100));
+}
+
+@entry
+fn start() {
+    // the 16 colours of this land: 1 sky, 2 haze, 3 far hills, 4/5 meadow in shade and in the sun, 6 clay, 7 sand, 8/9 rock, 10 snow and foam, 11/12 deep and shallow water, 13 the sun, 14 poppy and 15 ochre (clay layers, flowers)
+    palette(r"""
+        10141f:NIGHT 5f9fd0:SKY d3e3ea:HAZE 9fbdd2:FAR
+        2a6468:MOSS 63b39a:MEADOW b5654a:CLAY e5cf93:SAND
+        525a70:CLIFF a39b8f:ROCK f2f7ff:SNOW 24608f:DEEP
+        49aec4:SHALLOW fff0b0:SUN d8453a:POPPY d9a441:OCHRE
+    """);
+    vox_tex(r"""
+        55555555
+        55445555
+        55555545
+        54555555
+        55555445
+        55555555
+        55445555
+        55555555
+    """, 0);
+    vox_tex(r"""
+        55555555
+        66666666
+        66666666
+        ffffffff
+        ffffffff
+        66666666
+        66666666
+        ffffffff
+    """, 1);
+    vox_tex(r"""
+        66666666
+        ffffffff
+        ffffffff
+        66666666
+        66666666
+        ffffffff
+        ffffffff
+        66666666
+    """, 2);
+    vox_tex(r"""
+        99999999
+        99899999
+        98889999
+        99999899
+        99999889
+        99899999
+        98999999
+        99999999
+    """, 3);
+    vox_tex(r"""
+        77777777
+        77777677
+        77677777
+        77777777
+        77777767
+        76777777
+        77777777
+        77767777
+    """, 4);
+    vox_tex(r"""
+        aaaaaaaa
+        aaaaaaaa
+        aaaa3aaa
+        aaaaaaaa
+        aa3aaaaa
+        aaaaaaaa
+        aaaaaa3a
+        aaaaaaaa
+    """, 5);
+    vox_tex(r"""
+        44445444
+        45444444
+        44444454
+        44544444
+        44444544
+        54444444
+        44454444
+        44444445
+    """, 6);
+    vox_tex(r"""
+        68686868
+        66666666
+        68686868
+        66666666
+        68686868
+        66666666
+        68686868
+        66666666
+    """, 7);
+    vox_tex(r"""
+        ....5...
+        ...5.5..
+        .5..5.5.
+        .5.55.5.
+        ..5.5.5.
+        ..5.5...
+        ...55...
+        ..45....
+    """, 8);
+    vox_tex(r"""
+        ........
+        ..e.....
+        .eee....
+        ..e..f..
+        ...4.ff.
+        ...4..f.
+        ...4.4..
+        ..44.4..
+    """, 9);
+    vox_tex(r"""
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+        cccccccc
+    """, 10);
+    vox_block(ROCK, 3, 3, 0);
+    vox_block(DIRT, 2, 2, 0);
+    vox_block(GRASS, 1, 0, 0);
+    vox_block(WATER, 10, 10, 1);
+    vox_block(SAND, 4, 4, 0);
+    vox_block(SNOW, 5, 5, 0);
+    vox_block(LEAF, 6, 6, 0);
+    vox_block(TRUNK, 7, 7, 0);
+    vox_block(TUFT, 8, 8, 256 + 8);
+    vox_block(FLOWER, 9, 9, 256 + 8);
+    vox_sky(1, 2, 0, 0);
+    vox_endless(1);
+}
+
+@on_tick
+fn tick() {
+    if (btn(2)) { yaw = yaw - 24; }
+    if (btn(3)) { yaw = yaw + 24; }
+    let step: i64 = btn(4) ? 180 : 60;
+    let mut nx: i64 = px;
+    let mut nz: i64 = pz;
+    if (btn(0)) { nx = px + (isin(yaw) * step) / 256; nz = pz + (isin(yaw + 1024) * step) / 256; }
+    if (btn(1)) { nx = px - (isin(yaw) * step) / 256; nz = pz - (isin(yaw + 1024) * step) / 256; }
+    if (vox_get(nx >> 8, height(nx >> 8, nz >> 8), nz >> 8) != TRUNK && height(nx >> 8, nz >> 8) >= SEA - 1) { px = nx; pz = nz; }   // a trunk stops you, and so does water deeper than your knees
+    let ground: i64 = max(height(px >> 8, pz >> 8), SEA);
+    vox_cam(px, (ground + 3) * 256, pz);
+    vox_look(yaw, 0 - 100, 28, 0);
+    g_reach = min(vox_ready() as f32, 96.0f);
+    if (gpu() > 0) {
+        cls(0);
+        vox_view();
+        shade(view);
+    } else {
+        vox_draw();
+    }
+    color(7);
+    cursor(2, 2);
+    text("ready ");
+    num(vox_ready());
+}

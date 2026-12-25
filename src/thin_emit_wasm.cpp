@@ -9,6 +9,7 @@
 #include "audio_abi.hpp"
 #include "globals.hpp"
 #include "thin_effects.hpp"
+#include "thin_lower.hpp"
 #include "wasm_writer.hpp"
 
 #include <algorithm>
@@ -650,6 +651,10 @@ struct FnEmit {
     Range* find_range(int32_t off) { for (auto& r : ranges) if (off >= r.off && off < r.off + r.size) return &r; return nullptr; }
     uint32_t range_pos(int32_t off) { Range* r = find_range(off); return r->pos + uint32_t(off - r->off); }
     void raddr(int32_t off) { code.local_get(fp32); code.i32c(int32_t(range_pos(off))); code.op(op::i32_add); }   // i32 address
+    // A Move typed as a plain scalar copies one register, even when its source is the first half of a slice's (pointer, length) pair:
+    // instcombine turns `ptr + 0` into such a Move, and treating it as a pair copy also wrote the vreg after the destination
+    // (its length), which a hoisted constant definition of that vreg (licm) never repairs. Moves with no type or a slice type stay pair copies.
+    static bool scalar_typed_move(const ThinInstr& in) { return in.meta.type && !in.meta.type->is_slice && !in.meta.type->is_lambda; }
     void pair_dst(const ThinInstr& in);
     void lit_addr(const ThinInstr& in);
     void emit_pair_arg(VReg v, uint32_t line) { get_i(v, line); get_i(MUT(21) ? v - 1 : v + 1, line); }   // the pointer, then the length: the next vreg
@@ -1164,7 +1169,7 @@ bool FnEmit::analyse_imp() {
         changed = false;
         for (const auto& b : f.blocks) for (const auto& in : b.instrs) {
             if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
-            const bool pair = thin_defines_pair(in) || (in.op == ThinOp::Move && in.src1 < nv && pairv[in.src1]);
+            const bool pair = thin_defines_pair(in) || (in.op == ThinOp::Move && in.src1 < nv && pairv[in.src1] && !scalar_typed_move(in));
             if (pair) {
                 if (in.meta.type && in.meta.type->is_lambda) { refuse(in.loc.line, "lambda", "a lambda value"); return false; }
                 if (!pairv[in.dst]) { pairv[in.dst] = 1; changed = true; }
@@ -1349,7 +1354,7 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
         code.i32c(int32_t(M.globals_base + in.meta.addend)); get_i(in.src1 + 1, line); code.mem(op::i64_store, 3, 8);
         return true;
     case ThinOp::Move:
-        if (!(pair || (in.src1 < nv && pairv[in.src1]))) return false;
+        if (!(pair || (in.src1 < nv && pairv[in.src1] && !scalar_typed_move(in)))) return false;
         if (!check_def(in.src1, line, "move") || !check_def(in.src1 + 1, line, "move")) return true;
         emit_pair_arg(in.src1, line); pair_dst(in); return true;
     case ThinOp::MakeSlice:
@@ -2004,41 +2009,11 @@ void FnEmit::emit_instr(const ThinInstr& in) {
     }
 }
 
-// call-graph analysis: the longest call chain, or -1 when the graph is cyclic or has a call the module cannot see
+// The longest call chain, or -1 when the graph is cyclic or has a call the module cannot see. A call through a handle counts as a call of
+// every function the handle may reach (imported-memory modules, which check the handle's shape).
 int32_t call_graph_depth(const Module& M) {
-    const size_t n = M.fns.size();
-    std::vector<std::vector<uint32_t>> edges(n);
-    std::vector<uint8_t> has_native(n, 0);
-    for (size_t i = 0; i < n; ++i) {
-        for (const auto& b : M.fns[i]->blocks) for (const auto& in : b.instrs) {
-            if (in.op == ThinOp::CallScript) {
-                auto it = M.slot_to_fn.find(in.meta.slot);
-                if (it == M.slot_to_fn.end()) return -1;
-                edges[i].push_back(it->second);
-            } else if (in.op == ThinOp::CallNative) has_native[i] = 1;
-            else if (in.op == ThinOp::CallIndirect && M.imp) {   // every function the handle may reach
-                for (uint32_t c : indirect_candidates(M.fns, in)) edges[i].push_back(c);
-            }
-            else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return -1;
-        }
-    }
-    // longest chain by DFS with colours; any back edge means recursion
-    std::vector<int32_t> depth(n, -1);
-    std::vector<uint8_t> col(n, 0);
-    std::function<bool(uint32_t)> go = [&](uint32_t u) -> bool {
-        col[u] = 1;
-        int32_t d = has_native[u] ? 1 : 0;
-        for (uint32_t v : edges[u]) {
-            if (col[v] == 1) return false;
-            if (col[v] == 0 && !go(v)) return false;
-            d = std::max(d, depth[v] + 1);
-        }
-        col[u] = 2; depth[u] = d;
-        return true;
-    };
-    int32_t worst = 0;
-    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return -1; worst = std::max(worst, depth[i]); }
-    return worst;
+    if (!M.imp) return thin_call_graph_depth(M.fns);
+    return thin_call_graph_depth(M.fns, [&](const ThinInstr& in) { return indirect_candidates(M.fns, in); });
 }
 // acyclic and shallow enough that no depth check can fire
 bool depth_checks_unneeded(const Module& M) {

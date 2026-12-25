@@ -10,6 +10,117 @@
   const SLEW = 8;                 // Calm: the shown level moves toward the cart's by at most this much per presented frame
   const PAL_STEP = 16;            // Calm: each channel of the shown palette (and glow byte) moves toward the cart's by at most this much per presented frame
   const RISE = 0.015;             // Calm: the shown mean light may rise by at most this per presented frame
+  // ---- Calm: the colour guard (docs/planning/plan_CALM_COLOUR.md) --------------------------------------------------
+  // The brightness limiter below cannot see a screen that flips between two colours of the same light (a red and a green
+  // cls()). The guard watches the mean colour of every 8x8 cell (20 x 18 cells), integers only, and lets the picture reverse
+  // its colour over a large part of the screen (>= 1/8 of the cells) at most BUDGET times in any WINDOW cart frames (three
+  // flashes a second: WCAG 2.3.1), and a reversal that involves a saturated red at most BUDGET_RED times. A picture that
+  // would be one reversal too many is held back: the screen keeps the last allowed picture until a slot is free. The C++
+  // twin is ColourGuard in console/display/display_core.cpp; the numbers and the order of every step must match.
+  const CG = {
+    CELL: 8, CW: 20, CH: 18, N: 360,
+    STEP: 1536, STEP_RED: 768,    // a cell has moved when a channel of its 64-pixel sum (7 bit gamma values, 0..8128) is this far from its anchor (24/127 and 12/127)
+    AREA_DIV: 8,                  // large = at least N / AREA_DIV cells reverse in one picture
+    WINDOW: 60, BUDGET: 6, BUDGET_RED: 4
+  };
+  function createColourGuard(opts) {
+    const measureOnly = !!(opts && opts.measureOnly);       // the scan tool: never holds, only measures
+    const N = CG.N, CW = CG.CW;
+    const sr = new Int32Array(N), sg = new Int32Array(N), sb = new Int32Array(N);       // the candidate picture's cell sums
+    const ar = new Int32Array(N), ag = new Int32Array(N), ab = new Int32Array(N);       // the anchors: each cell's sums when it last moved
+    const dr = new Int32Array(N), dg = new Int32Array(N), db = new Int32Array(N);       // the direction of its last move
+    const fl = new Uint8Array(N);                                                       // this picture: 0 still, 1 moved, 2 reversed, +4 red
+    const lvrow = new Int32Array(256);
+    const pk = new Int32Array(101 * 16), pkPal = new Uint8Array(64);                    // (level, index) -> three 7 bit channels, 10 bits each
+    const evAll = new Int32Array(CG.BUDGET), evRed = new Int32Array(CG.BUDGET_RED);     // the frames of the allowed reversals, newest at the head
+    let hAll = 0, hRed = 0, frame = 0, primed = false, pkOk = false, held = 0;
+    function resetEvents() { evAll.fill(-1000000); evRed.fill(-1000000); hAll = 0; hRed = 0; }
+    resetEvents();
+    function entry(pal, l, i) {
+      const o = i * 4;
+      return ((((pal[o] * l + 50) / 100 | 0) >> 1) << 20) | ((((pal[o + 1] * l + 50) / 100 | 0) >> 1) << 10) | (((pal[o + 2] * l + 50) / 100 | 0) >> 1);
+    }
+    function sums(fb, plane, pal, level) {                  // one pass: the cell sums of this picture
+      if (plane) {
+        let same = pkOk;
+        for (let i = 0; same && i < 64; i++) if (pkPal[i] !== pal[i]) same = false;
+        if (!same) { for (let l = 0; l <= 100; l++) for (let i = 0; i < 16; i++) pk[l * 16 + i] = entry(pal, l, i); pkPal.set(pal); pkOk = true; }
+      } else {
+        for (let i = 0; i < 16; i++) pk[i] = entry(pal, level, i);
+      }
+      if (plane) for (let l = 0; l < 256; l++) lvrow[l] = (l > 100 ? level : l) * 16;   // a plane value's row in pk: 255 (and anything over 100) is the backlight level
+      sr.fill(0); sg.fill(0); sb.fill(0);
+      for (let y = 0; y < 144; y++) {
+        const row = y * 160, c0 = (y >> 3) * CW;
+        for (let cx = 0; cx < CW; cx++) {
+          const b = row + cx * 8;
+          let a = 0;
+          if (plane) {
+            a = pk[lvrow[plane[b]] + (fb[b] & 15)] + pk[lvrow[plane[b + 1]] + (fb[b + 1] & 15)] + pk[lvrow[plane[b + 2]] + (fb[b + 2] & 15)] + pk[lvrow[plane[b + 3]] + (fb[b + 3] & 15)] +
+                pk[lvrow[plane[b + 4]] + (fb[b + 4] & 15)] + pk[lvrow[plane[b + 5]] + (fb[b + 5] & 15)] + pk[lvrow[plane[b + 6]] + (fb[b + 6] & 15)] + pk[lvrow[plane[b + 7]] + (fb[b + 7] & 15)];
+          } else {
+            a = pk[fb[b] & 15] + pk[fb[b + 1] & 15] + pk[fb[b + 2] & 15] + pk[fb[b + 3] & 15] +
+                pk[fb[b + 4] & 15] + pk[fb[b + 5] & 15] + pk[fb[b + 6] & 15] + pk[fb[b + 7] & 15];
+          }
+          const c = c0 + cx;
+          sr[c] += a >> 20; sg[c] += (a >> 10) & 1023; sb[c] += a & 1023;
+        }
+      }
+    }
+    function satRed(r, g, b) { const R = r * r, S = R + g * g + b * b; return S > 0 && 5 * R >= 4 * S; }
+    function plainRed(r, g, b) { const R = r * r, S = R + g * g + b * b; return S > 0 && 5 * R < 3 * S; }   // clearly not red
+    function adopt() {                                      // the picture is shown: anchors and directions follow the cells that moved
+      for (let c = 0; c < N; c++) {
+        if (fl[c] === 0) continue;
+        dr[c] = sr[c] - ar[c]; dg[c] = sg[c] - ag[c]; db[c] = sb[c] - ab[c];
+        ar[c] = sr[c]; ag[c] = sg[c]; ab[c] = sb[c];
+      }
+    }
+    return {
+      // the cart frames run (not display refreshes), presented or not: the clock of the budget
+      tick: function (n) { frame += n === undefined ? 1 : n; },
+      // a launch, Reset, reboot or Calm on: the next picture is the reference and no history is kept
+      reset: function () { primed = false; resetEvents(); held = 0; pkOk = false; fl.fill(0); },
+      // pal: the 16 shown colours (rgba bytes); fb: 23040 index bytes; plane: the light plane or null; level: the backlight 0..100.
+      // true = show it, false = hold the last one back.
+      check: function (fb, plane, pal, level) {
+        sums(fb, plane, pal, level);
+        if (!primed) {
+          ar.set(sr); ag.set(sg); ab.set(sb); dr.fill(0); dg.fill(0); db.fill(0); primed = true; return true;
+        }
+        let rev = 0, redRev = 0;
+        for (let c = 0; c < N; c++) {
+          const ex = sr[c] - ar[c], ey = sg[c] - ag[c], ez = sb[c] - ab[c];
+          const m = Math.max(ex < 0 ? -ex : ex, ey < 0 ? -ey : ey, ez < 0 ? -ez : ez);
+          let f = 0;
+          if (m >= CG.STEP_RED) {
+            const red = (satRed(ar[c], ag[c], ab[c]) && plainRed(sr[c], sg[c], sb[c])) || (satRed(sr[c], sg[c], sb[c]) && plainRed(ar[c], ag[c], ab[c]));
+            if (m >= CG.STEP || red) {
+              f = 1;
+              if (ex * dr[c] + ey * dg[c] + ez * db[c] < 0) { f = 2; rev++; if (red) { f |= 4; redRev++; } }
+            }
+          }
+          fl[c] = f;
+        }
+        const large = rev * CG.AREA_DIV >= N;
+        if (large && !measureOnly) {
+          const needRed = redRev * CG.AREA_DIV >= N;
+          const okAll = frame - evAll[hAll] >= CG.WINDOW;        // the oldest of the last BUDGET allowed reversals has left the window
+          const okRed = !needRed || frame - evRed[hRed] >= CG.WINDOW;
+          if (!(okAll && okRed)) { held++; return false; }
+          evAll[hAll] = frame; hAll = (hAll + 1) % CG.BUDGET;
+          if (needRed) { evRed[hRed] = frame; hRed = (hRed + 1) % CG.BUDGET_RED; }
+        }
+        adopt();
+        return true;
+      },
+      get held() { return held; },
+      // measuring only (the scan tool): the last picture's reversing cells, 0 when nothing was measured
+      get lastReversals() { let n = 0; for (let c = 0; c < N; c++) if (fl[c] & 2) n++; return n; },
+      get lastRedReversals() { let n = 0; for (let c = 0; c < N; c++) if (fl[c] & 4) n++; return n; }
+    };
+  }
+
   // the quality ladder's numbers (spec 8; createLadder says how they are used)
   const LADDER = {
     WINDOW: 30,                     // the watch window, and each measurement (trial, refine, probe), in counted intervals
@@ -221,6 +332,8 @@
     const palT = new Uint8Array(64), glowT = new Uint8Array(EPD.DEFAULT_GLOW);   // what the cart asked for
     palT.set(pal);
     const lastFb = new Uint8Array(W * H);
+    let clocked = false;                                    // clock() was called since the last draw(): a host that never calls it gets one frame a draw()
+    const guard = createColourGuard();                      // Calm: holds back a picture that reverses too much colour
     const lastPlane = new Uint8Array(W * H);                // the light plane (0..100, 255 = ambient) while planeOn
     let planeOn = false;
     const lut32 = new Uint32Array(101 * 16);                // the 2D path with the plane: every level's colours
@@ -233,11 +346,12 @@
     const hist = new Int32Array(16);
     const self = {
       isGL: false, setPalette: setPalette, syncPalette: syncPalette, draw: draw, resize: resize, invalidate: invalidate,
-      setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame, forgive: forgive,
+      setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, clock: function (n) { guard.tick(n); clocked = true; }, frame: frame, forgive: forgive,
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
-      get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
+      get shown() { return shown; }, get held() { return guard.held; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
       get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
-      shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr }; },   // the last shader frame: was it one fused pass (tests, the bench)
+      shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
+      setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
       setFuse: function (on) { fuseOn = !!on; },            // tests: off draws the separate passes, for the comparison
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};
@@ -420,6 +534,7 @@
     // Returns true when the colours differ from the last ones sent.
     function syncPalette(rgba64, glow32, snap) {
       const g = glow32 || EPD.DEFAULT_GLOW;
+      if (snap) guard.reset();                              // a launch, Reset or reboot: no history of the last cart
       if (sameBytes(palT, rgba64, 64) && sameBytes(glowT, g, 32) && (!snap || !palMoving())) return false;
       palT.set(rgba64.subarray ? rgba64.subarray(0, 64) : rgba64);
       glowT.set(g.subarray ? g.subarray(0, 32) : g);
@@ -458,6 +573,7 @@
         if (palMoving()) { pal.set(palT); glow.set(glowT); if (pipe) pipe.setPalette(pal, glow, true); rebuildLut(); }
       }
       prevY = 0; primed = false;
+      guard.reset();
       invalidate();
     }
 
@@ -506,6 +622,7 @@
     // ---- the cart's @shader functions on the GPU (web/console/shader.js, plan_GPU_SHADERS 4.6) ----------
     // With a WebGL2 context the core is told to leave the shader pixels as holes (ec_shade_host) and this draws them. Any
     // other state (WebGL1, 2D, a shader that does not compile, a lost context) takes the core's own CPU picture.
+    let pacedKey = '';   // the pace is off while window.EPS_PACE_OFF is set (tests)
     let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '', fuseOn = true, fusedLast = false;
     function setHost(M, on) {
       if (!M || typeof M._ec_shade_host !== 'function') return;
@@ -522,6 +639,14 @@
       if (!eps) { setHost(M, false); return false; }
       setHost(M, true);
       const n = M._ec_shade_count();
+      // the run time limit (shader.js, plan_GPU_SHADERS 10.1): one record for each set of shaders on this driver; a locked or off cart draws its CPU version
+      if (n > 0 && !(typeof window !== 'undefined' && window.EPS_PACE_OFF)) {
+        const pk = epsState.hash.filter(function (h) { return h !== undefined; }).join('|');
+        if (pk && pk !== pacedKey && epsState.hash.length) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
+        eps.paceFrameStart();
+        if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
+        if (eps.paceSkip() && shadeActive) return true;   // the picture before stays
+      } else if (n > 0 && pacedKey) { pacedKey = ''; eps.paceStop(); }
       if (n <= 0) { if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
       let calls;
       try { calls = EPS.frame(M, eps, epsState); } catch (e) { shadeErr = String(e); calls = null; }
@@ -537,24 +662,37 @@
       shadeActive = true;
       if (calm) {                                           // the limiter and the slew read the picture on the CPU
         const r = eps.readBack();
+        if (haveFb && !guard.check(r.idx, pl ? r.lvl : null, pal, shown)) return HELD;   // the guard holds this picture back (the GPU textures are drawn again by the next one)
         lastFb.set(r.idx); if (pl) { planeOn = true; lastPlane.set(r.lvl); }
       }
       return true;
     }
     let shadeActive = false;
+    const HELD = 2;
     function draw(fb, disp, M) {
-      if (M && shadeDraw(M, disp)) {                        // a shader frame: always presented, the picture moves with `frame`
+      if (!clocked) guard.tick(1);
+      clocked = false;
+      const sd = M ? shadeDraw(M, disp) : false;
+      if (sd === HELD) return false;
+      if (sd) {                        // a shader frame: always presented, the picture moves with `frame`
         if (disp) setLevel(disp.level);
         const pl = !!(disp && disp.plane);
         if (pl !== planeOn) planeOn = pl;
         haveFb = true;
         present(true);
+        if (eps) eps.paceFrameEnd();
         return true;
       }
       if (shadeActive) { shadeActive = false; if (pipe) pipe.setOverride(null, null); dirty = true; }
       if (disp) setLevel(disp.level);                        // the cart's display block (app.js display())
       let changed = false;
       const plane = disp && disp.plane ? disp.plane : null;
+      if (calm && haveFb) {                                  // the colour guard looks at the picture before it is adopted
+        let differs = !!plane !== planeOn;
+        if (!differs && plane && plane !== lastPlane) for (let i = 0; i < W * H; i++) if (lastPlane[i] !== plane[i]) { differs = true; break; }
+        if (!differs && fb !== lastFb) for (let i = 0; i < W * H; i++) if (lastFb[i] !== fb[i]) { differs = true; break; }
+        if (differs && !guard.check(fb, plane, pal, shown)) return false;
+      }
       if (!!plane !== planeOn) { planeOn = !!plane; changed = true; if (!plane) lastPlane.fill(255); }
       if (plane && plane !== lastPlane) {
         for (let i = 0; i < W * H; i++) { const v = plane[i]; if (lastPlane[i] !== v) { lastPlane[i] = v; changed = true; } }
@@ -576,13 +714,14 @@
     function frame(now, drew) {
       const d = now - lastRaf, prev = lastDrew;
       lastRaf = now; lastDrew = drew;
+      if (eps) eps.pacePoll();
       if (mode !== 'gl' || !fxOn()) return;
       if (lad.frame(d, prev)) { rebuildLut(); invalidate(); }
     }
 
     // forgive(reason): the ladder may try again after giving up (see createLadder). The app calls it when a cart is cold
     // loaded or switched; the page calls it when the tab becomes visible again.
-    function forgive(reason) { lad.forgive(reason); }
+    function forgive(reason) { lad.forgive(reason); guard.reset(); }
     if (typeof document !== 'undefined') watchVisibility(document, forgive);
 
     // The programs and textures of a lost context are dead: drop them (a new context makes its own on the next shader frame) and
@@ -635,6 +774,7 @@
     gapEff: function (gap, s) { return EPD.gapEff(gap, s); },
     gauss9: function (sigma) { return EPD.gauss9(sigma); },
     PAL_STEP: PAL_STEP, DEFAULT_GLOW: EPD.DEFAULT_GLOW,
+    CG: CG, createColourGuard: createColourGuard,
     LADDER: LADDER, createLadder: createLadder, ladderLevels: ladderLevels, watchVisibility: watchVisibility,
     presets: function () { return presets(); }
   };

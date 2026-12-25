@@ -329,6 +329,21 @@ console palette.
 - **Calm.** With Calm on, the screen moves each shown colour at most 16 of 255 per frame, so a palette change is a
   16-frame fade and cannot flash. A launch, Reset or reboot never fades in from the previous colours. With Calm off a game
   may cut hard, as it can with `cls`. A palette change costs one draw, like any other change of the picture.
+  Calm also limits flashing in the picture itself, in two ways. The brightness limiter lets the mean light of the screen
+  rise by at most 1.5% a frame. The colour guard looks at the mean colour of every 8 by 8 block: when the colour of at
+  least one eighth of the screen reverses (a red screen, then a green one, then red again), it lets that happen at most
+  6 times in any second (3 flashes), and a reversal to or from a saturated red at most 4 times. A picture that would be
+  one reversal too many is not shown: the screen keeps the last allowed picture, so a game that strobes red and green
+  every frame shows a few changes and then holds still. A game that changes colour a few times a second, fades, scrolls
+  or dithers looks the same with Calm on. What Calm does not cover: a colour cycle of more than two colours (the guard counts
+  only reversals, a change against the area's last change, so a cycle through three or more colours is mostly not
+  counted: measured over one second, a three-colour cycle changes the whole screen 12 times, a six-colour one 23 times
+  and `cls(t % 16)` 33 times, where a plain two-colour flip is cut to 6), a flash on a small part of the screen (under one
+  eighth), a fast change of fine detail with the same mean colour, a palette that a game swings back and forth
+  faster than the 16-frame fade (the fade limits each step, not the swing; the guard only looks at pictures that
+  change), and games on a display that is not the console's own
+  (the guard works on the 160 x 144 picture, not on what the monitor or a capture card does with it). It is a limit, not
+  a medical guarantee; a game should not strobe the screen in the first place.
 - **The launcher, the icons and the Market stay in the console palette.** An `icon.bmp` is drawn in it.
 - **Shared screens.** The scoreboard overlay and other panels that use fixed slot numbers call `palette_ui(slot)` for
   every colour. It returns `slot` unchanged in the console palette. In any other palette it maps slot 0 to the darkest
@@ -458,7 +473,7 @@ if (lb_available() != 0 && lb_status() == 2) {
 }
 ```
 
-**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart; a cart that calls `palette(`, `palette_fade(` or `palette_set(` carries overlay v3 instead, `console/shared/scoreboard_v3.ember`, which draws every colour through `palette_ui` and shows the selected initial dark on light). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
+**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart; a cart that calls `palette(`, `palette_fade(` or `palette_set(` carries overlay v3 instead, `console/shared/scoreboard_v3.ember`, which draws every colour through `palette_ui` and shows the selected initial dark on light). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. When a lower score than the player's own best was sent, the banner reads `YOUR BEST STAYS <best>` instead of `POSTED! RANK #n` (the server keeps the better score per tag; the overlay finds it in the entry that holds `lb_my_rank()`, so it works with any server answer; a player outside the returned list sees `SUBMITTED!`). The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
 
 ### Blocks
 
@@ -560,6 +575,34 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `gpu() -> i64` | 0 when the console itself draws `@shader` functions (headless, no WebGL2, a shader that did not build, a lost context), 1 when a graphics chip does, 2 when it does but the block world is still being sent. A game with its own CPU picture (`vox_draw`) asks this every tick; see the GPU shaders page |
 | `away(d: i64)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): where a shader drew land nearer (it said so with `deep`), the new pixels are hidden. `away(-1)` ends it. Draws that follow with no `away` clear it again |
 | `vox_view() -> i64` | for a world a shader draws: the camera of this tick is known, so `vox_spr` and `vox_pick` work without `vox_draw`. 1 when there is a world |
+| `at(x: i64, y: i64, z: i64) -> i64` | a place for `vox_box`, `vox_ball`, `vox_mark` and `vox_path`: x and z 28 bits each (-134,217,728 to 134,217,727), y 0 to 126. In a world from `vox_new` with all three in 0..255 it is the old number `x + y * 256 + z * 65,536`, so an old cart's saves and pictures do not change; in an endless world it is always a wide place. It looks at the world that exists when it is called, so call it after `vox_new` or `vox_endless` |
+| `vox_endless(seed: i64) -> i64` | an endless world instead of `vox_new` (`@entry` only): see below. Returns 1, or 0 when refused |
+| `vox_ready() -> i64` | in an endless world: how many blocks around the camera have their cells made (up to about 128), 0 while light is owed and in a world from `vox_new`; the light of the last 14 of them can still gain from a piece to come |
+| `vox_face() -> i64` | the face the last `vox_pick` found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z, as in `vox_pick` of a world from `vox_new` (the one way to read it in an endless world, where `vox_pick` returns a wide place) |
+
+#### Endless worlds
+
+`vox_endless(seed)` in `@entry` takes the place of `vox_new`. The world has no edge: x and z run over 134 million blocks each way (28 bits) and y is 0 to 63. The console keeps a window of 256 x 256 columns around the camera (the same 4 MB as any world) and never moves a block when you walk; a column is kept at `x & 255`, `z & 255`. The window is cut in pieces of 16 x 16 columns, and the land of a piece comes from your own function:
+
+```ember
+@land
+fn land(x0: i64, z0: i64) {          // the piece whose lowest corner is (x0, z0)
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            let h: i64 = 12 + ((x >> 3) & 7) + ((z >> 3) & 7);   // any whole-number rule of x and z
+            vox_box(at(x, 0, z), at(x, h, z), 1, -1);
+        }
+    }
+}
+```
+
+The function has exactly two `i64` parameters and no result, and one cart has at most one. While it runs, `vox_set`, `vox_box` and `vox_ball` write only inside its piece (what falls outside is dropped, and the log says so once per piece), `vox_get` outside it returns -1, and nothing else of the game is touched: it must make the same piece whenever it is asked (use `x`, `z` and a seed, never `frame()` or what the player did), because a piece that leaves the window is made again when it returns, and pieces are made in any order. What the player changed in a piece is kept (in memory, up to 262,144 changed cells) and put back when the piece returns.
+
+The console calls it for the nearest missing piece first, and makes a piece in stages that can stop and go on in the next tick: the old piece leaves its slot (its light is taken away in slices), the rule runs (it is the one stage that cannot be cut: at most a tenth of a tick on the handheld for the example), the cells and heights, and the piece's light in slices of its own. A tick spends about 150,000 units on this (`kLandTickBudget`, about a millisecond on the handheld) (what a stage did not use, or went over, is carried to the next tick; always one stage runs if a piece is missing), so a piece that arrives never makes a tick long, and a piece is ready (`vox_ready`) only when its light is made. Pieces are forgotten one at a time, as their slots are needed. A piece should cost under 1,000,000 units; a slower one is named in the log with its cost, and a rule that cannot finish in 3,000,000 units leaves an empty piece and a log line. At 12 blocks a second the console keeps at least 96 blocks around the camera made; `vox_ready()` says how many are, so a cart can wait for the first 64 before it lets the player walk.
+
+An endless world is drawn with `vox_draw()` or by a `@shader` (`walk`, `vox_see`, `vox_light3`, `vox_clear`, `vox_top`, the same words as in a world from `vox_new`); `console/examples/endless.ember` does both (the shader when `gpu()` is above 0). In a shader the places are counted from the window's corner, called home (a multiple of 16 blocks that moves only when the player crosses into another piece of 16): the eye `vox_pos()` and the cell of a `Hit` (`h.x`, `h.y`, `h.z`) are near 128 to 271 whatever the player's place, so the picture is as sharp 100 million blocks out as at the start. `vox_home(i)` is the corner itself, `i` 0 for x and 1 for z, as a whole number of the low 32 bits: the true place of a hit is `h.x + vox_home(0)` in 32-bit wrap arithmetic (compare it with another place the same way, `(a - b)` as a 32-bit difference, and the answer is exact however far out both are). A shader that hashes the true place of a block, as the example's patchwork of brightness does, draws the same land at 0, at 100 million blocks and below zero. The picture is the same to the bit for places that are a multiple of 16 blocks apart; between other places the eye's fraction differs by up to 15 blocks of the window, so the same land is seen a little differently only at the far end. The view ends where the land is ready (`vox_ready()`): a walk stops at the square of that many blocks round the eye, so a piece that is still being made is never seen; the example fades into haze toward that end. `vox_pick` still returns wide places; `vox_mark` is not drawn by the engine in an endless world (compare `h.x + vox_home(0)` with the cart's own mark). `vox_see` has no aim in an endless world (it walks every pixel). A cart may ask both `vox_new` and `vox_endless` (never in the same run): the shader is made twice and the one for the world in use is drawn.
+
+Places in an endless world are wide places made with `at(x, y, z)` (a number below zero), for `vox_box`, `vox_ball`, `vox_mark` and `vox_path`; `vox_pick` and `vox_toward` return them. A bounded world keeps the old numbers, and a number of the wrong kind is a bad argument that does nothing. `vox_set` and `vox_get` take plain x, y, z. Numbers beyond the range are cut to its edge, and a place outside the window reads -1 and writes nothing. The eye, `vox_at` and `vox_mark` work at any distance from the origin. `vox_base`, `vox_tidy`, `vox_pack` and `vox_unpack` do not work in an endless world yet (they log it): saving the changed pieces to files is a later step. A big `vox_box` or `vox_ball` (over 64 cells) relights the window over several ticks, as in any world. The cart `console/examples/endless.ember` walks over hills made by a small integer noise.
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 

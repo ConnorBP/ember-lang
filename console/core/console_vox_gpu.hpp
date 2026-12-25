@@ -27,7 +27,13 @@ int cell_raw(int64_t x, int64_t y, int64_t z);
 int world_top();
 // Walks from `from` along `dir` (one long) for at most `reach` blocks through the world; liquid is passed from inside liquid and a cut-out
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h);
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f);   // start: the ray is known to be free up to here
+// The aim (vox_see): for each 8 x 8 pixels of the screen the view depth up to which every ray of the square is surely free, -1 where all of them see only sky (kAimFar blocks).
+// Worked out from the map of heights, once a shade call; the GPU gets it as a 20 x 18 texture, the CPU reads the same numbers.
+constexpr int kAimW = 20, kAimH = 18;
+constexpr float kAimFar = 176.0f;
+void aim(const float* cam, float* out);
+float aim_start(const float* cam, const float* table, float x, float y);   // the distance along the ray of pixel (x, y); -1 for sky
 // The block's own drawing at a hit: the texel (0..15) at (u, v) of the face; `main` the texture's main colour. 6 for a block without a texture.
 // near: a texture is drawn while a texel looks big enough (the hit's distance is under 9 blocks times the cosine of the angle to the face's normal); beyond
 // that the block is its texture's main colour, as vox_draw draws it. near_face() is the rule.
@@ -53,6 +59,19 @@ int64_t walk_turns();   // all turns of the group, column and cell loops of ever
 int light_cs(int64_t ax, int64_t ay, int64_t az, int side);
 void light3(int cs, int soft1, int soft2, float u, float v, float* out);
 // The frame's camera, for a shader (and its ray): eye, three axes, focal, view distance, mark, sky. 24 floats.
+// In an endless world (docs/guide/40-console/00-ember-pocket.md "Endless worlds") the places a shader sees are counted from `home`, the corner of the
+// window (16 * (the camera's piece - 8), x and z), so they are small whole numbers and f32 stays exact however far the player is: the eye, the cells of a
+// hit and the marked cell are all relative to home. The column of the place (x, z) is (x + home_x) & 255, (z + home_z) & 255 in the cells.
+constexpr int kEndInts = 8;   // the ints a shader of an endless world is given with its camera (end_frame): 0 and 1 home x and z modulo 256, 2 and 3 home x and z (the low 32 bits,
+                              // the number vox_home gives), 4 how many blocks round the eye are ready (a square: the cells from eye - ready + 1 to eye + ready - 1), 5 and 6 the eye's block
+                              // (x and z, counted from home), 7 spare
+void end_frame(int* out);                // the ints of the live camera and window (the ready count is the core's, vox_ready)
+void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen);   // the ready count of `out` (as end_frame made it for the eye at cam_x, cam_z in 1/256 block) cut to the pieces a copy made at stamp `gen` holds (the chip draws from a copy that may be behind)
+void shade_limit_ready(uint32_t gen);   // (console_shader.cpp) every call of an endless world waiting to be drawn gets its ready count cut by end_limit
+void set_frame(const int* ints);          // the ints the walks, light reads and cell reads of a shader's pixels use (null: the live ones); the call being worked out sets them
+void window_home(int64_t* hx, int64_t* hz);
+int64_t column_top(int64_t x, int64_t z);   // the y of the highest block of the column (x, z) as the shader counts places, -1 for none or beside a bounded world (vox_top)
+int64_t home_low(int which);                // the low 32 bits of home's x (0) or z (1) as a signed whole number; 0 in a bounded world (vox_home)
 void camera(float* out);
 // vox_view: the camera of this tick is known without a vox_draw (a shader draws the world), so vox_spr and vox_pick work.
 void latch_frame();
@@ -73,13 +92,18 @@ const uint8_t* heights_data();         // kMapRow * kMapH bytes, after a sync
 uint32_t heights_row_stamp(int row);   // the sync stamp at which a map row last changed
 
 // ---- the planner (3 copies of the world in GPU textures, used in turn) ----
-struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data) and its map, 1: upload cell rows, 2: upload map rows
+struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data) and its map, 1: upload cell rows, 2: upload map rows,
+                                                               // 3: (an endless world only) upload one piece: row = its slot (x >> 4) << 4 | z >> 4 of the physical columns, rows = 0 its cells, 1 their light plane.
+                                                               // A piece is a rectangle of 1,024 x 16 texels at texel x = (z >> 4 & 1) * 1,024, texel row = (x >> 4) * 128 + (z >> 5) * 16 (+ 2,048 in the light plane),
+                                                               // taken from the cells at byte (px0 * 256 + pz0) * 64 (+ the light plane's start, 4,194,304) with 16,384 bytes between rows (UNPACK_ROW_LENGTH).
+                                                               // Row y of the rectangle is the column x = px0 + y, and along it z = pz0 .. + 15 with 64 cells each: texel x = (z & 31) * 64 + cell y
 // Decides what a GPU host must do this frame, at most `budget` bytes of rows. The result stays until the next call.
 int gpu_rows();   // rows of 2,048 bytes of the texture: the cells, and after them the light of the cross blocks when a block is defined as one (State::xl)
 int gpu_plan(int budget);
 int gpu_op_count();
 VoxOp gpu_op(int i);
 int gpu_display();          // the copy to draw from, -1 when none is complete yet
+uint32_t gpu_display_gen();   // the stamp up to which that copy holds every change (1 when there is none)
 bool gpu_ready();           // the copy drawn from holds every change made before the last plan
 void gpu_reset();           // the host lost its textures
 int64_t gpu_stat(int which);   // 0 calls in the last plan, 1 bytes in the last plan, 2 calls in all, 3 bytes in all, 4 plans, 5 rows

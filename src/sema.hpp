@@ -71,7 +71,12 @@ using ModuleExportTable = std::unordered_map<std::string, std::vector<ModuleExpo
 enum class NativeIntrinsic : uint8_t {
     None = 0,
     AudioLoadF32, AudioStoreF32, AudioLoadF64, AudioStoreF64,   // ext_audio's audio_load_sample / audio_store_sample (+_f64)
+    // ext_math's natives that one machine instruction (or two) can replace, with the native's exact result for every input
+    // (CodeGenCtx::audio.mathops; ARM64 only: the other emitters call the native as before)
+    MathSqrtF32, MathSqrtF64, MathAbsF32, MathAbsF64, MathAbsI64, MathFloorF32, MathFloorF64,
+    MathMinF32, MathMaxF32, MathMinF64, MathMaxF64, MathMinI64, MathMaxI64,
 };
+inline bool is_math_intrinsic(NativeIntrinsic k) { return k >= NativeIntrinsic::MathSqrtF32; }
 
 struct NativeSig {
     std::string name;

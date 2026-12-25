@@ -18,6 +18,10 @@ global g_sign_cell: i64 = -1;
 global g_seen_lost: i64 = 0;
 global g_seen_steam: i64 = 0;
 global g_gz_stamp: i64 = -100;
+global g_prog_t: i64 = 0;           // steps without any progress towards a goal (the reason line also comes when a kettle keeps boiling to no end)
+global g_prog_sum: i64 = 0;
+global g_fire_seen: i64 = 0;        // there was fire in this run (oil burns)
+global g_burst_seen: i64 = 0;       // a plug burst in this run (for the reason line when everything stands still)
 global g_info_holds: i64 = 0;
 global g_info_bears: i64 = 0;
 
@@ -30,6 +34,13 @@ fn gauges_reset() {
     g_seen_lost = 0;
     g_seen_steam = 0;
     g_gz_stamp = -100;
+    g_burst_seen = 0;
+    g_boiled = 0;
+    g_boil_last = 0;
+    g_fire_seen = 0;
+    lab_reset();
+    g_prog_t = 0;
+    g_prog_sum = 0;
 }
 
 // one pass over the cells every 6 ticks: the first (top, left) cell of every closed space of 12 cells or more gets a gauge, and every
@@ -100,6 +111,7 @@ fn gauges_scan() {
 // after every step: the facts that become signs
 fn gauges_events() {
     if (g_ev_burst >= 0) {
+        g_burst_seen = 1;
         g_sign_kind = 1;
         g_sign_cell = g_ev_burst;
         g_sign_t = 80;
@@ -113,7 +125,14 @@ fn gauges_events() {
         g_seen_steam = g_lost_s;
         if (g_sign_t < 20) { g_sign_kind = 3; g_sign_t = 70; }
     }
+    if ((g_mask & MB_FIRE) != 0) { g_fire_seen = 1; }
     if (g_dirty != 0) { g_idle_t = 0; } else { g_idle_t += 1; }
+    // progress: the goals' counts, or a move of the player, restart the count
+    let gc: i64[] = gl_cur[..];
+    let mut sum: i64 = 0;
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) { sum += gc[k]; }
+    if (sum > g_prog_sum) { g_prog_t = 0; } else { g_prog_t += 1; }
+    g_prog_sum = sum;
 }
 
 fn gauge_color(p: i64) -> i64 {
@@ -204,18 +223,73 @@ fn plug_info(cx: i64, cy: i64) -> bool {
     return true;
 }
 
+// the reason why nothing moves any more, from facts the simulation keeps (at most 26 letters)
+fn stuck_reason() {
+    let rv: i64[] = r_v[..];
+    let rvent: i64[] = r_vent[..];
+    let rp: i64[] = r_p[..];
+    let gk: i64[] = gl_kind[..];
+    let gc: i64[] = gl_cur[..];
+    let gt: i64[] = gl_tgt[..];
+    if (g_burst_seen != 0) { text("PRESSURE BURST A PLUG"); return; }
+    if (g_lost_o >= 3 && g_lost_o >= g_lost_w) { text("THE OIL LEAKED AWAY"); return; }
+    if (lost_cells() >= 3) { text("THE WATER LEAKED AWAY"); return; }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_OIL && gc[k] < gt[k] && g_fire_seen != 0) { text("THE OIL BURNED UP"); return; }
+    }
+    if (g_lost_s >= 1920) { text("THE STEAM LEAKED AWAY"); return; }
+    let mut suction: bool = false;
+    let mut push: bool = false;
+    for (let mut r: i64 = 0; r < g_rn; r += 1) {
+        if (rvent[r] == 0 && rv[r] >= 12) {
+            if (rp[r] <= -32) { suction = true; }
+            if (rp[r] >= 16) { push = true; }
+        }
+    }
+    if (suction) { text("NO AIR GETS IN: FLOW STOPS"); return; }
+    let mut wheel_done: bool = false;
+    let mut other_open: bool = false;
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_STEAM) { if (gc[k] >= gt[k]) { wheel_done = true; } else { other_open = true; } }
+        else if (gc[k] < gt[k]) { other_open = true; }
+    }
+    if (wheel_done && other_open) { text("THE WHEEL TOOK THE STEAM"); return; }
+    if (push && ll_n > 0) { text("NOT ENOUGH PUSH TO LIFT IT"); return; }
+    // a kettle that boiled and does not any more, while something still heats: it ran dry
+    if (g_boiled != 0 && g_step - g_boil_last >= 60) {
+        let hot: u8[] = g_hot[..];
+        for (let mut k: i64 = 0; k < g_cgn; k += 1) { if ((hot[k] as i64) != 0) { text("THE KETTLE BOILED DRY"); return; } }
+    }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_GAUGE && gc[k] < gt[k]) { text("THE PRESSURE STAYS TOO LOW"); return; }
+    }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_WATER && gc[k] > 0 && gc[k] < gt[k]) { text("THE WATER STOPS SHORT"); return; }
+    }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_WATER && gc[k] == 0) { text("NO WATER REACHED THE BASIN"); return; }
+    }
+    text("THE GOAL IS NOT REACHED");
+}
+
 fn draw_info_bar() {
     if (g_mode != MODE_PLAY) { return; }
+    g_info_p = 0;
     let i: i64 = g_cy * GW + g_cx;
     let m: i64 = g_grid[i] as i64;
     light(-1);
     let mut shown: bool = false;
     let y: i64 = PLAY_Y + (GH - 3) * CS;
-    if (g_idle_t >= 120 && !g_won && g_moves > 0 && g_win_delay == 0) {
-        color(VOID); rect(0, y, 160, 9);
+    if ((g_idle_t >= 120 || (g_burst_seen != 0 && g_prog_t >= 120) || g_prog_t >= 600) && !g_won && g_moves > 0 && g_win_delay == 0 && g_pz < 0) {
+        // everything stands still and the goal is not met: say what the facts are (a reason, never the solution), and how to go back
+        color(VOID); rect(0, y - 9, 160, 18);
+        color(STEEL); rect(0, y - 9, 160, 1);
         color(((g_tick / 10) & 1) == 0 ? FLAME : AMBER);
-        cursor(4, y + 2);
-        text("STUCK  SELECT: BACK  HOLD: AGAIN");
+        cursor(3, y - 6);
+        stuck_reason();
+        color(FOG);
+        cursor(3, y + 3);
+        text("SELECT: BACK  HOLD: AGAIN");
         return;
     }
     if ((m == M_CLAY || m == M_BRICK) && plug_info(g_cx, g_cy)) {
@@ -240,6 +314,7 @@ fn draw_info_bar() {
             cursor(4, y + 2);
             if (vent) { text("OPEN TO THE OUTSIDE  P 0"); }
             else {
+                g_info_p = 1;
                 if (p < 0) { text("SUCTION -"); num(0 - p); } else { text("PRESSURE "); num(p); }
                 color(FOG);
                 text("  SPACE ");

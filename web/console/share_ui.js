@@ -160,6 +160,7 @@
       files.appendChild(row('Download project', nameProblem ? nameProblem + ': rename it to download the project.' : 'Every file, tabs and the cart name, as ' + (st.slug || 'cart') + '.cart.json.', function () { env.act.downloadProject(); }));
       if (nameProblem) files.lastChild.firstChild.disabled = true;
       if (canSendFile()) files.appendChild(row('Send the file', 'Opens the share sheet with the .ember file.', function () { env.act.sendFile(); }));
+      if (env.act.exportHandheld) files.appendChild(row('Export for handheld', 'A zip for ArkOS and EmuELEC handhelds (R36S, RG36, ANS13 and the like): the player program and your games. Unzip it onto the SD card.', function () { close(false); env.act.exportHandheld(); }));
       var mine = h('div', 'share-sec');
       mine.appendChild(h('h3', '', 'This browser'));
       var r1 = h('div', 'share-row share-inline');
@@ -224,9 +225,9 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden && !document.querySelector('.ep-modal')) close(true); });
 
     // ---- dialogs ----
-    // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], buttons: [{ label, value, kind }], dismiss (the label of the last button, default Cancel), notice }
+    // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], checks: [{ value, label, checked }] (checkboxes; requireCheck: a primary button waits for one),  buttons: [{ label, value, kind }], dismiss (the label of the last button, default Cancel), notice }
     // kind 'danger' buttons never take the first focus; a primary button waits for text in the field; notice: one OK button, no Cancel
-    // resolves { value (the button), text (the field), choice } ; { value: 'cancel' } for Escape
+    // resolves { value (the button), text (the field), choice, checked: [the values of the ticked boxes] } ; { value: 'cancel' } for Escape
     var openAsk = null;
     function ask(spec) {
       return new Promise(function (resolve) {
@@ -250,14 +251,24 @@
           r.addEventListener('change', function () { chosen = c.value; });
           l.appendChild(r); l.appendChild(document.createTextNode(' ' + c.label)); card.appendChild(l);
         });
+        var boxes = [];
+        if (spec.checks && spec.checks.length) {
+          var list = h('div', 'ep-modal-list');
+          spec.checks.forEach(function (c) {
+            var l = h('label', 'ep-modal-choice'), cb = h('input'); cb.type = 'checkbox'; cb.checked = !!c.checked; cb.value = c.value;
+            cb.addEventListener('change', function () { syncPrimaries(); });
+            boxes.push(cb); l.appendChild(cb); l.appendChild(document.createTextNode(' ' + c.label)); list.appendChild(l);
+          });
+          card.appendChild(list);
+        }
         var acts = h('div', 'pop-actions');
         var primaries = [];
-        var blank = function () { return !!field && !field.value.trim(); };
+        var blank = function () { return (!!field && !field.value.trim()) || (!!spec.requireCheck && boxes.length > 0 && !boxes.some(function (b) { return b.checked; })); };
         var done = function (value) {
           shade.remove(); openAsk = null;
           document.removeEventListener('keydown', onKey, true);
           try { if (back && back.focus) back.focus(); } catch (e) { /* ignore */ }
-          resolve({ value: value, text: field ? field.value : '', choice: chosen });
+          resolve({ value: value, text: field ? field.value : '', choice: chosen, checked: boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; }) });
         };
         function onKey(e) {
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done('cancel'); }
@@ -276,7 +287,8 @@
           acts.appendChild(one);
         });
         var syncPrimaries = function () { primaries.forEach(function (one) { one.disabled = blank(); }); };
-        if (field) { field.addEventListener('input', syncPrimaries); syncPrimaries(); }
+        if (field) field.addEventListener('input', syncPrimaries);
+        syncPrimaries();
         card.appendChild(acts);
         shade.appendChild(card);
         document.body.appendChild(shade);

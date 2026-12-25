@@ -14,12 +14,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "console_vox.hpp"
+#include "console_vox_gpu.hpp"
+#include "console_vox_internal.hpp"
+namespace vox = ember::console::vox;
 #include "ember_console.hpp"
 #include "display_core.hpp"
 #include "display_gl.hpp"
@@ -127,6 +133,8 @@ struct Compared {
 };
 
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
+std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
+int g_last_vend4 = -1;       // the ready cells of the first call of an endless world in the last draw_gpu (after the plan cut it to the chip's copy)
 int g_fuse_mode = 0;          // 0 as the host draws today; 1 drawn unfused (u_fuse 0), window from the display; 2 fused when the frame allows
 
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
@@ -158,9 +166,10 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
       for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
       std::vector<std::string> anames;
         for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
-        const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+        uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
       const double t0 = now_ms();
       std::string text(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k)));
+      if (!g_glsl_edit.first.empty()) { const size_t at = text.find(g_glsl_edit.first); if (at != std::string::npos) { text.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); h ^= 0xC0FFEEull; } else std::fprintf(stderr, "glsl edit: text not found\n"); }
       prog_of[size_t(k)] = sg.add_program(h, text, names, kinds, err, anames);
       if (compile_ms) *compile_ms += now_ms() - t0;
       if (prog_of[size_t(k)] < 0) return false;
@@ -172,7 +181,8 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
-    c.vcam = ec_shade_vcam(i);
+    c.vcam = ec_shade_vcam(i); c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { c.see_endless = ec_shader_info(k, 9) == 1; c.see = c.see_endless ? ec_see_glsl_endless() : ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
@@ -259,6 +269,20 @@ void write_ppm(const std::string& dir, const std::string& name, const std::vecto
   const uint8_t* pal = ec_palette_rgba();
   std::fprintf(f, "P6\n160 144\n255\n");
   for (uint8_t v : px) { std::fputc(pal[(v & 15) * 4], f); std::fputc(pal[(v & 15) * 4 + 1], f); std::fputc(pal[(v & 15) * 4 + 2], f); }
+  std::fclose(f);
+}
+
+// the same with the light applied (a level 0..100 dims the colour; 255 is full): the display's own dither and bloom are not applied
+void write_ppm_lit(const std::string& dir, const std::string& name, const std::vector<uint8_t>& px, const std::vector<uint8_t>& lvl) {
+  if (dir.empty() || px.size() != 23040 || lvl.size() != 23040) return;
+  std::FILE* f = std::fopen((dir + "/" + name + ".ppm").c_str(), "wb");
+  if (!f) return;
+  const uint8_t* pal = ec_palette_rgba();
+  std::fprintf(f, "P6\n160 144\n255\n");
+  for (size_t i = 0; i < px.size(); ++i) {
+    const double k = lvl[i] > 100 ? 1.0 : 0.2 + 0.8 * lvl[i] / 100.0;
+    for (int c = 0; c < 3; ++c) std::fputc(int(pal[(px[i] & 15) * 4 + size_t(c)] * k + 0.5), f);
+  }
   std::fclose(f);
 }
 
@@ -681,14 +705,18 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
   const std::string sd = repo + "/console/tests/shaders/", vd = repo + "/console/tests/shaders_vox/";
   const std::vector<Case> cases = {
       {sd + "plasma.ember", "", "", "", ""}, {sd + "ints.ember", "", "", "", ""}, {sd + "arrays.ember", "", "", "", ""}, {sd + "water.ember", "", "", "", ""}, {sd + "warp.ember", "", "", "", ""},
-      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""}};
+      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""}, {vd + "view.ember", "let h: Hit = walk(vox, vox_pos(), d, 64.0);", "let h: Hit = vox_see(x, y, 64.0);", "", ""},
+      // one call over a rectangle only (the fused pass takes these, too: outside the rectangle the picture holds plain colours)
+      {sd + "plasma.ember", "shade(plasma);", "shade(20, 30, 100, 80, plasma);", "", ""}, {sd + "plasma.ember", "shade(plasma);", "shade(0, 0, 100, 60, plasma);", "", ""},
+      // sprites with distances that cross the edge of the rectangle (the away planes are used; they never mark a pixel outside the one call)
+      {vd + "sprites.ember", "shade(land);", "shade(30, 20, 100, 90, land);", "", ""}};
   int fused_cases = 0, compared = 0;
   for (const Case& cs : cases) {
     std::string src;
     if (!read_file(cs.file, src)) { ok(false, "fused: read " + cs.file); continue; }
     if (!cs.from.empty()) { bool f = false; src = repl(src, cs.from, cs.to, &f); if (!f) { ok(false, "fused: edit of " + cs.file); continue; } }
     if (!cs.from2.empty()) { bool f = false; src = repl(src, cs.from2, cs.to2, &f); if (!f) { ok(false, "fused: second edit of " + cs.file); continue; } }
-    const std::string tag = cs.file.substr(cs.file.find_last_of('/') + 1) + (cs.from.empty() ? "" : "+hud");
+    const std::string tag = cs.file.substr(cs.file.find_last_of('/') + 1) + (cs.from.empty() ? "" : cs.from.rfind("shade", 0) == 0 ? "+rect " + cs.to.substr(6, 14) : "+hud");
     ec_set_backend(0);
     if (!load_src(src)) { ok(false, "fused: " + tag + " loads"); continue; }
     ec_shade_host(1);
@@ -749,10 +777,762 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
 
 }  // namespace
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// Saved programs (plan_GPU_SHADERS 10.2, B1): a second start builds nothing, a cut or flipped file is refused, another driver/build key
+// does not find the file, and the picture is the same each way.
+void program_cache_tests(gl::Gles2& table, const std::string& repo) {
+  namespace fs = std::filesystem;
+  char tmpl[] = "/tmp/ember_spcache_XXXXXX";
+  if (!mkdtemp(tmpl)) { ok(false, "saved programs: a scratch folder"); return; }
+  const std::string dir = tmpl;
+  auto files = [&]() { std::vector<std::string> v; for (auto& e : fs::directory_iterator(dir)) v.push_back(e.path().string()); std::sort(v.begin(), v.end()); return v; };
+  struct Run { bool good = false; ShaderGl::CacheStats st; std::vector<uint8_t> idx; };
+  auto run_cart = [&](const std::string& path, const std::string& build, const std::string& cache_dir) {
+    Run r;
+    ShaderGl g;
+    std::string err;
+    if (!g.init(table, err)) return r;
+    if (!cache_dir.empty()) g.set_program_cache(cache_dir, build);
+    std::string src;
+    if (!read_file(path, src)) return r;
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) return r;
+    ec_shade_host(1);
+    for (int t = 0; t < 4; ++t) ec_tick(0);
+    std::vector<int> prog_of;
+    Compared c;
+    r.good = draw_gpu(g, prog_of, c, err, nullptr);
+    r.st = g.cache_stats();
+    r.idx = c.gpu_idx;
+    g.destroy();
+    return r;
+  };
+  const std::string cart = repo + "/console/tests/shaders/ints.ember";
+  const Run none = run_cart(cart, "b1", "");
+  const Run first = run_cart(cart, "b1", dir);
+  ok(none.good && first.good, "saved programs: the cart draws");
+  if (first.st.built == 0 && first.st.loaded == 0) { std::printf("SHADER_GL program cache: SKIP (the driver has no program binaries)\n"); }
+  else {
+    ok(first.st.built >= 1 && first.st.stored == first.st.built && first.st.loaded == 0, "saved programs: the first start builds and writes");
+    ok(int(files().size()) == first.st.stored, "saved programs: one file for each program");
+    const Run second = run_cart(cart, "b1", dir);
+    std::printf("SHADER_GL program cache: first built %d in %.1f ms, second loaded %d in %.1f ms (built %d)\n", first.st.built, first.st.build_ms, second.st.loaded, second.st.load_ms, second.st.built);
+    ok(second.st.built == 0 && second.st.loaded == first.st.stored, "saved programs: the second start builds nothing");
+    ok(second.idx == none.idx && first.idx == none.idx, "saved programs: the same picture built, written and loaded");
+    const std::vector<std::string> fl = files();   // before the other build writes its own: which file a folder lists first differs from system to system
+    // the control: another build (or driver) is another key, so nothing is found
+    const Run other = run_cart(cart, "b2", dir);
+    ok(other.st.loaded == 0 && other.st.built >= 1, "saved programs control: a key without the same build finds nothing");
+    ok(other.idx == none.idx, "saved programs: another key, the same picture");
+    // a cut file, then a flipped byte, then a longer file, then an empty one: each refused, built again, same picture
+    const std::string victim = fl[0];
+    std::vector<uint8_t> orig;
+    { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
+    auto put = [&](const std::vector<uint8_t>& d) { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)d.data(), (std::streamsize)d.size()); };
+    std::vector<std::vector<uint8_t>> bad;
+    bad.push_back(std::vector<uint8_t>(orig.begin(), orig.begin() + (std::ptrdiff_t)orig.size() / 2));
+    { auto f = orig; f[f.size() - 5] ^= 0x10; bad.push_back(f); }
+    { auto f = orig; f.push_back(0); bad.push_back(f); }
+    bad.push_back({});
+    int n = 0;
+    for (const auto& b : bad) {
+      put(b);
+      const Run r = run_cart(cart, "b1", dir);
+      ok(r.good && r.st.built >= 1 && r.idx == none.idx, "saved programs: a bad file (" + std::to_string(n) + ") is built again with the same picture");
+      ++n;
+    }
+    // the cap: a small cap keeps the folder under it, oldest first
+    ProgramCache pc;
+    pc.set_dir(dir);
+    pc.set_cap(orig.size() + 100);
+    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, 1, orig.data(), orig.size() / 2);
+    uint64_t total = 0;
+    for (const std::string& f : files()) total += fs::file_size(f);
+    ok(total <= orig.size() + 100, "saved programs: the folder stays under its cap");
+    ok(!fs::exists(dir + "/" + ProgramCache::name_of(ProgramCache::Key{1, 7})) && fs::exists(dir + "/" + ProgramCache::name_of(ProgramCache::Key{4, 7})), "saved programs: the oldest go first");
+  }
+  for (const std::string& f : files()) fs::remove(f);
+  fs::remove(dir);
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// The run time limit (plan_GPU_SHADERS 10.1, B3): hostile shaders of our own. The compile side refuses what cannot be drawn in time (with the
+// line, at once); the run side lets nothing hold the machine: fences tell, the steps are taken, the marker is written and read.
+void hostile_tests(gl::Gles2& table, const std::string& repo) {
+  namespace fs = std::filesystem;
+  const std::string hd = repo + "/console/tests/shaders_hostile/";
+  // 1. refused at load, in plain words with the line, fast
+  for (const char* n : {"endless", "huge_loop", "deep_walk"}) {
+    std::string src;
+    if (!read_file(hd + n + std::string(".ember"), src)) { ok(false, std::string("hostile: read ") + n); continue; }
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    const double t0 = now_ms();
+    const int rc = ec_load(int(src.size()), 1);
+    const double ms = now_ms() - t0;
+    const std::string diag = rc < 0 ? ec_diag_ptr() : "";
+    ok(rc < 0 && diag.find("the limit is") != std::string::npos, std::string("hostile: ") + n + " is refused with the limit named");
+    ok(ms < 1000.0, std::string("hostile: ") + n + " is refused in under a second");
+    std::printf("SHADER_GL hostile %s: refused in %.0f ms: %s", n, ms, diag.substr(0, diag.find('\n') == std::string::npos ? diag.size() : diag.find('\n') + 1).c_str());
+    if (diag.find('\n') == std::string::npos) std::printf("\n");
+  }
+  char tmpl[] = "/tmp/ember_pace_gl_XXXXXX";
+  if (!mkdtemp(tmpl)) { ok(false, "hostile: a scratch folder"); return; }
+  const std::string dir = tmpl;
+  struct Res { double max_ms = 0; int pictures = 0; bool loaded = false; int skipped = 0, level = 0, off = 0, drawn = 0; double max_call_ms = 0; ShaderPace::State st = ShaderPace::kNew; };
+  auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits()) {
+    Res r;
+    ShaderGl g;
+    std::string err;
+    if (!g.init(table, err)) return r;
+    std::string src;
+    if (!read_file(cart, src)) return r;
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) return r;
+    r.loaded = true;
+    if (pace) g.pace_start(dir, key, lim);
+    ec_shade_host(1);
+    std::vector<int> prog_of;
+    const int old_mode = g_fuse_mode;
+    g_fuse_mode = 1;   // no read-back: the host never waits for the chip
+    for (int f = 0; f < frames; ++f) {
+      ec_tick(0);
+      Compared c;
+      std::string e;
+      const double t0 = now_ms();
+      const bool good = draw_gpu(g, prog_of, c, e, nullptr);
+      if (pace) g.pace_frame_end();
+      r.max_call_ms = std::max(r.max_call_ms, now_ms() - t0);
+      if (good) ++r.drawn; else ++r.off;
+      // like the host after the swap: look every millisecond until the chip is done, at most one frame of 17 ms
+      for (int w = 0; w < 17; ++w) { if (pace) g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    }
+    g_fuse_mode = old_mode;
+    if (pace) { r.skipped = g.pace_skipped(); r.level = g.pace().level(); r.st = g.pace().state(); r.max_ms = g.pace().max_ms(); r.pictures = g.pace().pictures(); }
+    g.pace_stop();
+    g.destroy();
+    return r;
+  };
+  // 2. an honest cart is never slowed: 60 pictures make it good, the marker goes, the record stays
+  const std::string honest = repo + "/console/tests/shaders/plasma.ember";
+  const Res h = run(honest, true, "honest", 90);
+  std::printf("SHADER_GL pace honest plasma: state %d level %d skipped %d drawn %d max call %.1f ms\n", int(h.st), h.level, h.skipped, h.drawn, h.max_call_ms);
+  ok(h.loaded && h.skipped == 0 && h.level == 0 && h.off == 0, "pace: an honest shader keeps every picture and every pixel");
+  ok(h.st == ShaderPace::kGood && !fs::exists(dir + "/shader.booting"), "pace: 60 good pictures, the marker is away");
+  { ShaderGuard g; g.init(dir); ok(g.known_good("x") == false, "pace: the record is per key"); }
+  // 3. a heavy cart (eight passes): the pace steps down, no call takes long, the CPU is never waiting for the chip
+  const std::string heavy = hd + "many_passes.ember";
+  const Res base = run(heavy, false, "", 12);
+  // (Mesa's rasteriser on one thread draws this in 25 ms, not in 40: the limits are scaled so that it stands in for a slow chip)
+  ShaderPace::Limits scaled;
+  scaled.slow_ms = 15.0;
+  const Res hv = run(heavy, true, "heavy", 60, scaled);
+  ShaderPace::Limits worse;
+  worse.slow_ms = 10.0; worse.bad_ms = 20.0;
+  const Res bd = run(heavy, true, "bad", 30, worse);
+  std::printf("SHADER_GL pace hostile one picture over the bad limit: %d pictures drawn of 30, then off (%d calls refused), state %d\n", bd.drawn, bd.off, int(bd.st));
+  ok(bd.off > 0 && bd.drawn <= 4, "pace: a picture over the bad limit twice: off for this run, after at most a few pictures");
+  std::printf("SHADER_GL pace hostile many_passes: %d pictures timed, slowest %.0f ms, state %d level %d skipped %d of %d, max call %.1f ms (no pace: skipped %d, max call %.1f ms)\n", hv.pictures, hv.max_ms, int(hv.st), hv.level, hv.skipped, 60, hv.max_call_ms, base.skipped, base.max_call_ms);
+  ok(hv.loaded && hv.skipped > 0 && hv.level >= 1, "pace: a heavy cart is slowed (steps taken, pictures skipped)");
+  ok(base.skipped == 0, "pace control: without the pace nothing is skipped");
+  ok(hv.max_call_ms < 1000.0, "pace: no call of the host took over a second");
+  // 4. the machine stopped in a run with the marker: the next start has the cart locked (the graphics off), TRY AGAIN lifts it
+  { ShaderGuard g; g.init(dir); g.arm("stopped"); }
+  {
+    ShaderGuard g;
+    g.init(dir);
+    ok(g.locked("stopped") && g.stale_key() == "stopped", "pace: a marker left behind locks that key at the next start");
+    g.try_again("stopped");
+    ok(!g.locked("stopped"), "pace: TRY AGAIN lifts it");
+  }
+  for (const auto& e : fs::directory_iterator(dir)) fs::remove(e.path());
+  fs::remove(dir);
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// vox_see (RAYS.md steps 1 and 2): the engine's walk in a pass of its own, then the colours. The same view as vox_tests, each pixel asking
+// `vox_see(x, y, 64.0)` in place of `walk(vox, vox_pos(), vox_ray(x, y), 64.0)`: the chip's picture has to be the walk's picture, the processor's too.
+void see_tests(ShaderGl& sg, const std::string& repo) {
+  std::string err;
+  std::string src;
+  if (!read_file(repo + "/console/tests/shaders_vox/view.ember", src)) { ok(false, "vox_see: read view.ember"); return; }
+  const std::string walk_line = "let h: Hit = walk(vox, vox_pos(), d, 64.0);";
+  bool found = false;
+  const std::string see_src = repl(src, walk_line, "let h: Hit = vox_see(x, y, 64.0);", &found);
+  ok(found, "vox_see: the line to change is in view.ember");
+  struct Pose { const char* name; const char* cam; };
+  const Pose poses[] = {{"as the view", "vox_cam(16 * 256, 7 * 256, 3 * 256);"}, {"outside the world", "vox_cam(0 - 5 * 256, 7 * 256, 3 * 256);"},
+                        {"inside the ground", "vox_cam(16 * 256, 1 * 256, 3 * 256);"}, {"high above", "vox_cam(16 * 256, 20 * 256, 3 * 256);"},
+                        {"beside a pillar", "vox_cam(12 * 256, 6 * 256, 12 * 256);"}};
+  auto with_cam = [&](const std::string& base, const char* cam) { return repl(base, "vox_cam(16 * 256, 7 * 256, 3 * 256);", cam); };
+  for (int aim = 0; aim <= 1; ++aim) {
+    ec_vox_aim(aim);
+    for (const Pose& p : poses) {
+      const std::string a = with_cam(see_src, p.cam), w = with_cam(src, p.cam);
+      const std::vector<uint8_t> G = picture(sg, 1, a, 3, err), C = picture(sg, 0, a, 3, err), Wg = picture(sg, 1, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err), Wc = picture(sg, 0, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err);
+      ok(G.size() == 23040 && C.size() == 23040 && Wg.size() == 23040 && Wc.size() == 23040, std::string("vox_see ") + p.name + ": the pictures were made (" + err + ")");
+      const Diff gc = compare_pics(C, G), gw = compare_pics(Wg, G), cw = compare_pics(Wc, C);
+      std::printf("VOX_SEE aim %d %s: chip vs processor %d px, chip vs the chip's walk %d, processor vs the processor's walk %d\n", aim, p.name, gc.total, gw.total, cw.total);
+      ok(gc.total * 1000 <= 23040 * 5, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the chip's picture is the processor's (<= 0.5%): " + std::to_string(gc.total));
+      ok(aim ? gw.total * 1000 <= 23040 * 5 : gw.total == 0, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the same picture as the chip's own walk" + (aim ? " (<= 0.5%)" : ", to the pixel"));
+      ok(aim ? cw.total * 1000 <= 23040 * 5 : cw.total == 0, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the processor's picture is its walk's" + (aim ? " (<= 0.5%)" : ", to the pixel"));
+    }
+  }
+  ec_vox_aim(0);
+  // two calls in a frame draw the pass twice: the picture stays
+  {
+    const std::string two = repl(see_src, "shade(land);", "shade(land); shade(land);");
+    const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
+    ok(T.size() == 23040 && O.size() == 23040 && compare_pics(O, T).total == 0, "vox_see: two calls in a frame give the picture of one");
+  }
+  // two calls of different shaders with the same camera share one walk pass (the pass is the whole screen's walk, whatever the call's rectangle)
+  {
+    const size_t at = see_src.find("@shader\nfn land(");
+    bool f = at != std::string::npos;
+    std::string two = f ? see_src.substr(0, at) : see_src;
+    if (f) {
+      const size_t end = see_src.find("\n}\n", at);
+      const std::string body = see_src.substr(at, end - at + 3);
+      std::string copy = body; copy.replace(copy.find("fn land("), 8, "fn land2(");
+      two += copy + see_src.substr(at);
+      two = repl(two, "shade(land);", "shade(land); shade(0, 0, 80, 144, land2);");
+    }
+    sg.set_see_skip(true);
+    const long long dr0 = sg.see_draws(), sk0 = sg.see_skips();
+    const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
+    ok(f && ec_shade_count() >= 1, "vox_see sharing: the two-shader cart was made");
+    (void)dr0; (void)sk0;
+    // (picture() draws once: the counters tell how that one picture's two calls went)
+    sg.clear_programs();
+    ec_shade_host(1);
+    if (f && load_src(two, 3)) {
+      std::vector<int> prog_of; Compared c;
+      const long long d1 = sg.see_draws(), s1 = sg.see_skips();
+      const bool drew = draw_gpu(sg, prog_of, c, err, nullptr);
+      ok(drew && ec_shade_count() == 2, "vox_see sharing: the picture has two calls (" + std::to_string(ec_shade_count()) + ")");
+      ok(sg.see_draws() - d1 == 1 && sg.see_skips() - s1 == 1, "vox_see sharing: two calls with the same camera draw the walk pass once (drawn " + std::to_string(sg.see_draws() - d1) + ", shared " + std::to_string(sg.see_skips() - s1) + ")");
+      ok(c.gpu_idx.size() == 23040 && compare_pics(O, c.gpu_idx).total == 0, "vox_see sharing: the picture is the one of a single call");
+    }
+    ec_shade_host(0);
+    (void)T;
+  }
+  // the fallback: where the context cannot draw into RG32UI, the shader walks itself (ec_shader_see(0) before the cart loads): the same picture
+  {
+    const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err);
+    ec_shader_see(0);
+    const std::vector<uint8_t> B = picture(sg, 1, see_src, 3, err);
+    ec_shader_see(1);
+    ok(A.size() == 23040 && B.size() == 23040 && compare_pics(A, B).total == 0, "vox_see: without the walk pass (the one program) the picture is the same");
+    ok(sg.see_ok(), "vox_see: this context can draw the walk pass");
+  }
+  // controls: the comparison can fail. A camera one block aside, and the pass drawn from a world one block moved, are different pictures
+  {
+    const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err), M = picture(sg, 1, with_cam(see_src, "vox_cam(17 * 256, 7 * 256, 3 * 256);"), 3, err);
+    ok(compare_pics(A, M).total > 23040 / 20, "vox_see control: a camera one block aside is seen by the comparison");
+    const std::vector<uint8_t> P = picture(sg, 1, repl(see_src, "vox_box(14 | (4 << 8) | (14 << 16), 16 | (9 << 8) | (16 << 16), 2, 0 - 1);", "vox_box(15 | (4 << 8) | (14 << 16), 17 | (9 << 8) | (16 << 16), 2, 0 - 1);"), 3, err);
+    ok(compare_pics(A, P).total > 100, "vox_see control: a pillar one block aside is seen by the comparison");
+  }
+}
+
+
+// The walk pass is drawn again only when something it reads changed (J14), and costs few driver calls when it is drawn.
+static long long g_n_u1f = 0, g_n_u1fv = 0;
+static void (EMBER_GLAPI* g_real_u1f)(gl::GLint, gl::GLfloat) = nullptr;
+static void (EMBER_GLAPI* g_real_u1fv)(gl::GLint, gl::GLsizei, const gl::GLfloat*) = nullptr;
+static void EMBER_GLAPI count_u1f(gl::GLint l, gl::GLfloat v) { ++g_n_u1f; g_real_u1f(l, v); }
+static void EMBER_GLAPI count_u1fv(gl::GLint l, gl::GLsizei n, const gl::GLfloat* v) { ++g_n_u1fv; g_real_u1fv(l, n, v); }
+void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
+  std::string src, err;
+  if (!read_file(repo + "/console/tests/shaders_vox/view.ember", src)) { ok(false, "vox_see skip: read view.ember"); return; }
+  bool f1 = false, f2 = false, f3 = false;
+  std::string t = repl(src, "let h: Hit = walk(vox, vox_pos(), d, 64.0);", "let h: Hit = vox_see(x, y, 64.0);", &f1);
+  t = repl(t, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 0;\nglobal g_n: i64 = 0;", &f2);
+  t = repl(t, "    vox_cam(16 * 256, 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n",
+           "    g_n += 1;\n    if (g_n == 5) { vox_box(15 | (4 << 8) | (9 << 16), 17 | (8 << 8) | (10 << 16), 3, 0 - 1); }\n"
+           "    vox_cam(16 * 256 + (g_n >= 8 ? 768 : 0), 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n", &f3);
+  ok(f1 && f2 && f3, "vox_see skip: the test cart was made from view.ember");
+  if (!(f1 && f2 && f3)) return;
+  // one run with the skip, one without it: the same pictures, tick by tick; the world changes at tick 5 and the camera at tick 8
+  struct Run { std::vector<std::vector<uint8_t>> pics; long long draws = 0, skips = 0, u1f = 0, u1fv = 0, aim_up = 0; bool ok_ = true; };
+  auto run = [&](bool skip_on) {
+    Run r;
+    ShaderGl& sg = sgm;
+    sg.clear_programs();
+    sg.set_see_skip(skip_on);
+    const long long d0 = sg.see_draws(), s0 = sg.see_skips(), a0 = sg.aim_uploads();
+    ec_shade_host(1);
+    if (!load_src(t, 0)) { r.ok_ = false; return r; }
+    std::vector<int> prog_of;
+    g_n_u1f = g_n_u1fv = 0;
+    for (int tick = 0; tick < 12; ++tick) {
+      ec_tick(0);
+      Compared c;
+      if (!draw_gpu(sg, prog_of, c, err, nullptr)) { r.ok_ = false; break; }
+      r.pics.push_back(c.gpu_idx);
+      if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run (%s): tick %d draws %lld skips %lld shades %d sky %d c1 %d c2 %d cam %d\n", skip_on ? "on" : "off", tick, sg.see_draws(), sg.see_skips(), c.shades, count_of(c.gpu_idx, 0), count_of(c.gpu_idx, 1), count_of(c.gpu_idx, 2), ec_shade_info(0, 5));
+    }
+    r.draws = sg.see_draws() - d0; r.skips = sg.see_skips() - s0; r.aim_up = sg.aim_uploads() - a0; r.u1f = g_n_u1f; r.u1fv = g_n_u1fv;
+    ec_shade_host(0);
+    sg.set_see_skip(true);
+    return r;
+  };
+  const Run on = run(true), off = run(false);
+  ok(on.ok_ && off.ok_ && on.pics.size() == 12 && off.pics.size() == 12, "vox_see skip: both runs drew 12 pictures (" + err + ")");
+  if (!(on.ok_ && off.ok_)) return;
+  bool same = true;
+  for (size_t i = 0; i < 12; ++i) same = same && compare_pics(on.pics[i], off.pics[i]).total == 0;
+  std::printf("VOX_SEE_SKIP with the skip: %lld passes drawn, %lld left out; without: %lld drawn, %lld left out; Uniform1f %lld, Uniform1fv %lld per run\n",
+              on.draws, on.skips, off.draws, off.skips, on.u1f, on.u1fv);
+  ok(same, "vox_see skip: every picture is the same with the pass left out and drawn again");
+  bool moved = false;
+  for (size_t i = 1; i < 12; ++i) { const int d = compare_pics(on.pics[i - 1], on.pics[i]).total; moved = moved || d > 0; if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run: tick %zu differs from the one before in %d px (size %zu)\n", i, d, on.pics[i].size()); }
+  ok(moved, "vox_see skip control: the world's change and the camera's change are seen in the pictures");
+  ok(off.skips == 0 && off.draws == 12, "vox_see skip control: switched off, every picture draws the pass");
+  ok(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, "vox_see skip: a still world and camera leave the pass out, a change draws it (drawn " + std::to_string(on.draws) + ", left out " + std::to_string(on.skips) + ")");
+  ok(off.aim_up <= 1, "vox_see: the aim table (all 0 while the aim is off) is sent once, not with every picture (" + std::to_string(off.aim_up) + " in " + std::to_string(off.draws) + " passes)");
+  ok(on.u1fv > 0 && on.u1f < 24, "vox_see skip: the 24 camera numbers go in one call (Uniform1f " + std::to_string(on.u1f) + " for " + std::to_string(on.draws) + " passes)");
+}
+
+
+// Cairnlight itself (the real shader, the real world after a few ticks): vox_see against the walk, chip and processor
+void cairnlight_see_test(ShaderGl& sg) {
+  std::string src;
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    if (std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))) == "cairnlight") src.assign(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i)));
+  if (src.empty()) { std::printf("SHADER_GL cairnlight: not in this build's catalog, skipped\n"); return; }
+  std::string err;
+  bool found = false;
+  // Whichever of the two the cart has (it is chosen by measurements on the handheld), the test makes the other from a copy: the walk pass is proven on
+  // the real shader and the real world either way.
+  const std::string see_line = "let h: Hit = vox_see(x, y, gl_reach);", walk_line = "let h: Hit = walk(vox, eye, d, gl_reach);";
+  const bool has_see = src.find(see_line) != std::string::npos;
+  const std::string see_src = has_see ? src : repl(src, walk_line, see_line, &found);
+  const std::string walk_src = has_see ? repl(src, see_line, walk_line, &found) : src;
+  ok(found, "cairnlight vox_see: the cart's walk or vox_see line is there to be changed");
+  if (!found) return;
+  const int ticks = 90;
+  const std::vector<uint8_t> A = picture(sg, 1, see_src, ticks, err), B = picture(sg, 1, walk_src, ticks, err), C = picture(sg, 0, see_src, ticks, err);
+  int sky = 0;
+  for (uint8_t v : A) sky += v == 0;
+  ok(A.size() == 23040 && B.size() == 23040 && C.size() == 23040, "cairnlight vox_see: the pictures were made (" + err + ")");
+  const Diff ab = compare_pics(B, A), ac = compare_pics(C, A);
+  std::printf("CAIRNLIGHT_SEE chip with vox_see vs chip with walk: %d px differ; chip vs processor: %d px differ (%d colours of 16 used)\n", ab.total, ac.total, [&] { int n = 0; for (int c = 0; c < 16; ++c) n += count_of(A, c) > 0; return n; }());
+  ok(ab.total == 0, "cairnlight vox_see: the same picture as the walk, to the pixel");
+  ok(ac.total * 1000 <= 23040 * 5, "cairnlight vox_see: the chip's picture is the processor's (<= 0.5%)");
+}
+
+
+// --glsl-dump: the text of every bundled cart's shaders (the catalog) and of the example and test shaders, as "GLSL name k fnv64 length", for comparing two builds
+// (a change to the writer must not change the text of a shader that does not use the new thing; plan_GPU_SHADERS 10, the three rules).
+int glsl_dump(const std::string& repo) {
+  auto fnv = [](const char* p, int n) { uint64_t h = 1469598103934665603ull; for (int i = 0; i < n; ++i) { h ^= (uint8_t)p[i]; h *= 1099511628211ull; } return h; };
+  auto one = [&](const std::string& name, const std::string& src) {
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) { std::printf("GLSL %s LOAD-FAILED\n", name.c_str()); return; }
+    for (int k = 0; k < ec_shader_count(); ++k)
+    {
+      std::printf("GLSL %s %d %016llx %d\n", name.c_str(), k, (unsigned long long)fnv(ec_shader_glsl(k), ec_shader_glsl_len(k)), ec_shader_glsl_len(k));
+      if (const char* dd = std::getenv("GLSL_DUMP_DIR")) {   // the texts themselves, for a diff
+        std::string fn = std::string(dd) + "/" + name + "." + std::to_string(k) + ".frag";
+        for (char& ch : fn) if (ch == '/' && &ch > &fn[std::string(dd).size()]) ch = '_';
+        if (std::FILE* f = std::fopen(fn.c_str(), "wb")) { std::fwrite(ec_shader_glsl(k), 1, size_t(ec_shader_glsl_len(k)), f); std::fclose(f); }
+      }
+    }
+  };
+  ec_set_backend(0);
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    one(std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))), std::string(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i))));
+  for (const char* d : {"/console/tests/shaders/", "/console/examples/shaders/", "/console/tests/shaders_vox/"}) {
+    std::vector<std::string> names;
+    if (DIR* dd = opendir((repo + d).c_str())) { while (dirent* e = readdir(dd)) { std::string n = e->d_name; if (n.size() > 6 && n.substr(n.size() - 6) == ".ember") names.push_back(n); } closedir(dd); }
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) { std::string src; if (read_file(repo + d + n, src)) one(std::string(d + 1) + n, src); }
+  }
+  return 0;
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// Endless worlds on the chip (plan step 7): the same cart as shader_endless_test draws on the processor; the chip has to draw the same picture (<= 0.5%, none inside a face)
+std::string g_ecart;
+struct EPose { int64_t dx = 0, dz = 0, px = 40, pz = 40, yaw = 0, pitch = -200, walk = 0, stop = 0; bool see = false; };
+std::string ecart_for(const EPose& p) {
+  std::string t = g_ecart;
+  auto r = [&](const std::string& a, const std::string& b) { bool f = false; t = repl(t, a, b, &f); if (!f) { std::fprintf(stderr, "endless cart: no '%s'\n", a.c_str()); std::exit(2); } };
+  r("const DX: i64 = 0;", "const DX: i64 = " + std::to_string(p.dx) + ";");
+  r("const DZ: i64 = 0;", "const DZ: i64 = " + std::to_string(p.dz) + ";");
+  r("const PX: i64 = 40 * 256;", "const PX: i64 = " + std::to_string(p.px * 256 + 64) + ";");
+  r("const PZ: i64 = 40 * 256;", "const PZ: i64 = " + std::to_string(p.pz * 256 + 192) + ";");
+  r("const YAW: i64 = 0;", "const YAW: i64 = " + std::to_string(p.yaw) + ";");
+  r("const PITCH: i64 = -200;", "const PITCH: i64 = " + std::to_string(p.pitch) + ";");
+  if (p.walk) r("@on_tick\nfn tick() {\n    cls(0);\n    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);",
+                "global g_t: i64 = 0;\n\n@on_tick\nfn tick() {\n    cls(0);\n    if (g_t < " + std::to_string(p.stop ? p.stop : 1000000) + ") { g_t += 1; }\n    vox_cam(PX + DX * 256 + g_t * " + std::to_string(p.walk) + ", PY, PZ + DZ * 256);");
+  if (p.see) r("walk(vox, eye, d, REACH)", "vox_see(x, y, REACH)");
+  return t;
+}
+int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the number of ops
+  if (!ec_vox_info(0)) return 0;
+  const int nops = ec_vox_plan(budget);
+  std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
+  for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
+  ShaderGl::VoxFrame vf;
+  vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
+  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+  for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
+  vf.dims[3] = ec_vox_info(4);
+  sg.vox_frame(vf);
+  return nops;
+}
+// An endless copy as the chip holds it against the window: every column's 64 cells (and its 64 of light) where e_vox_tx puts them, and the map of heights
+bool endless_copy_equals(ShaderGl& sg, int copy) {
+  std::vector<uint8_t> gpu, map;
+  const uint8_t* cells = ec_vox_cells();
+  if (copy < 0 || !cells || !sg.read_vox_copy(copy, gpu) || (gpu.size() != size_t(2048) * 2048 && gpu.size() != size_t(4096) * 2048)) return false;
+  const int planes = int(gpu.size() / (size_t(2048) * 2048));
+  for (int px = 0; px < 256; ++px)
+    for (int pz = 0; pz < 256; ++pz) {
+      const size_t tx = size_t(pz & 31) << 6, ty = size_t(((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15));
+      for (int pl = 0; pl < planes; ++pl)
+        if (std::memcmp(&gpu[(ty + size_t(pl) * 2048) * 2048 + tx], cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64, 64) != 0) return false;
+    }
+  if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
+  return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
+}
+struct EPic { std::vector<uint8_t> idx, lvl; int ready = 0, ticks = 0, copy_equal = -1; bool good = false; };
+// the cart loaded and ticked until the land round the eye is all made (and, on the chip, all up and the plan empty), then drawn: how 0 the processor, 1 the chip
+EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::string& err, bool reset = true, double* compile_ms = nullptr) {
+  EPic r;
+  sg.clear_programs();
+  ec_shade_host(how);
+  g_vox_budget = budget;
+  if (reset) ec_vox_gpu_reset();
+  if (!load_src(cart)) { err = "load"; ec_shade_host(0); return r; }
+  int64_t u = 0;
+  int quiet = 0, last = -1;
+  for (int t = 0; t < 1500 && quiet < 6; ++t, ++r.ticks) {
+    ec_tick(0);
+    const int n = how ? plan_exec(sg, budget) : 0;
+    const int rd = int(vox::ready_radius(&u));
+    const bool copy = !how || (ec_vox_info(7) >= 0 && ec_vox_info(8) == 1 && n == 0);
+    quiet = ((rd >= 112 || !vox::state().endless) && rd == last && copy) ? quiet + 1 : 0;
+    last = rd;
+  }
+  r.ready = last;
+  ec_tick(0);
+  if (!how) { r.idx.assign(ec_framebuffer(), ec_framebuffer() + 23040); const uint8_t* lp = ec_light_plane(); r.lvl.assign(lp ? lp : ec_framebuffer(), (lp ? lp : ec_framebuffer()) + 23040); }
+  else {
+    std::vector<int> prog_of;
+    Compared c;
+    if (!draw_gpu(sg, prog_of, c, err, compile_ms)) { ec_shade_host(0); return r; }
+    r.idx = c.gpu_idx; r.lvl = c.gpu_lvl;
+    r.copy_equal = endless_copy_equals(sg, ec_vox_info(7)) ? 1 : 0;
+  }
+  ec_shade_host(0);
+  r.good = (r.ready >= 112 || !vox::state().endless) && r.idx.size() == 23040;
+  return r;
+}
+int distinct_colours(const std::vector<uint8_t>& a) { bool seen[256] = {}; int n = 0; for (uint8_t v : a) if (!seen[v]) { seen[v] = true; ++n; } return n; }
+// the picture's light, too: a level is 0..100 (255 ambient); a pixel's level may differ by 2 (float rounding), no more than 0.5% of the pixels may
+bool lvl_matches(const EPic& chip, const EPic& cpu, int* big = nullptr) {
+  int n = 0;
+  if (chip.lvl.size() != 23040 || cpu.lvl.size() != 23040) { if (big) *big = 23040; return false; }
+  for (size_t i = 0; i < 23040; ++i) n += std::abs(int(chip.lvl[i]) - int(cpu.lvl[i])) > 2;
+  if (big) *big = n;
+  return n * 1000 <= 23040 * 5;
+}
+bool chip_matches(const std::vector<uint8_t>& chip, const std::vector<uint8_t>& cpu, Diff* out = nullptr) {
+  const Diff d = compare_pics(chip, cpu);
+  if (out) *out = d;
+  return chip.size() == 23040 && cpu.size() == 23040 && d.interior == 0 && d.total * 1000 <= 23040 * 5;
+}
+
+bool pic_matches(const EPic& g, const EPic& c, Diff* out = nullptr, int* lbig = nullptr) { const bool a = chip_matches(g.idx, c.idx, out); const bool b = lvl_matches(g, c, lbig); return a && b; }
+
+void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
+  std::string err;
+  if (!read_file(repo + "/console/tests/shaders_vox/endless_view.ember", g_ecart)) { ok(false, "read endless_view.ember"); return; }
+  std::printf("== endless worlds on the chip ==\n");
+  // ---- 1. the chip draws what the processor draws, at home, 100 million blocks out and at negative places, and the picture is the same everywhere ----
+  {
+    const int64_t D[][2] = {{0, 0}, {100000000, -50000000}, {-3000000, -77777760}};
+    int pairs = 0, bad = 0;
+    double compile_ms = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3000)}) {
+      std::vector<uint8_t> chip0, chip0l;
+      for (const auto& d : D) {
+        EPose p; p.yaw = yaw; p.dx = d[0]; p.dz = d[1];
+        const std::string cart = ecart_for(p);
+        const EPic g = epicture(sg, 1, cart, 1 << 30, err, true, &compile_ms), c = epicture(sg, 0, cart, 1 << 30, err);
+        Diff df; int lb = 0;
+        const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+        ++pairs; if (!m) ++bad;
+        std::printf("ENDLESS_CHIP yaw %lld place (%lld, %lld): chip vs processor %d px differ (%d inside a face), %d colours, light differs in %d px, ready %d/%d, copy equals window %d\n", (long long)yaw, (long long)d[0], (long long)d[1], df.total, df.interior, distinct_colours(g.idx), lb, g.ready, c.ready, g.copy_equal);
+        ok(m && distinct_colours(g.idx) >= 6, "endless chip: the chip draws the processor's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + "), yaw " + std::to_string(yaw));
+        ok(g.copy_equal == 1, "endless chip: the copy the chip draws from holds the window, piece by piece (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ", yaw " + std::to_string(yaw) + ")");
+        if (d[0] == 0) { chip0 = g.idx; chip0l = g.lvl; write_ppm_lit(outdir, "endless_chip_yaw" + std::to_string(yaw), g.idx, g.lvl); }
+        else ok(g.idx == chip0 && g.lvl == chip0l, "endless chip: the chip's picture and light at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ") is the picture at home, to the bit (yaw " + std::to_string(yaw) + ")");
+      }
+    }
+    std::printf("ENDLESS_COMPILE the twin's text compiled on this context %.1f ms for %d pictures' programs\n", compile_ms, pairs);
+  }
+  // ---- 2. the window's seam in view in every direction ----
+  {
+    int bad = 0, n = 0;
+    for (int64_t yaw = 0; yaw < 4096; yaw += 512) {
+      EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+      Diff df; int lb = 0;
+      const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+      ++n; if (!m) { ++bad; std::printf("  seam yaw %lld: %d px differ (%d inside a face)\n", (long long)yaw, df.total, df.interior); }
+      write_ppm_lit(outdir, "endless_chip_seam_yaw" + std::to_string(yaw), g.idx, g.lvl);
+    }
+    ok(bad == 0, "endless chip: with the window's seam 3 blocks behind the eye the chip draws the processor's picture in 8 directions (" + std::to_string(bad) + " of " + std::to_string(n) + " differ)");
+    // controls: one wrap of the chip's text left out (the wrap of the z column in the walk), the picture must be seen to be wrong at the seam
+    int caught = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
+      EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      g_glsl_edit = {"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"};
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
+    }
+    ok(caught >= 1, "endless chip control: with the wrap of the column left out of the chip's text the seam is seen to be wrong (" + std::to_string(caught) + " of 4 directions)");
+  }
+  {   // the same for the wrap of the light's and corner shade's cells (e_vox_rawo): the colours are the same, the light is not
+    int caught = 0, idx_same = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
+      EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      g_glsl_edit = {"e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)", "e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))"};
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
+      if (g.good && c.good && chip_matches(g.idx, c.idx)) ++idx_same;
+    }
+    std::printf("ENDLESS_CONTROL the light's z wrap left out: caught in %d of 4 directions (the colours alone still matched in %d)\n", caught, idx_same);
+    ok(caught >= 1, "endless chip control: with the wrap of the light's cells left out of the chip's text the light at the seam is seen to be wrong (" + std::to_string(caught) + " of 4)");
+  }
+  // ---- 2b. vox_see: the walk pass of its own (a text for an endless world, no aim), at the places and at the seam ----
+  {
+    int bad = 0, n = 0, pass_draws = 0;
+    std::vector<uint8_t> home_idx, home_lvl;
+    const int64_t D[][2] = {{0, 0}, {100000000, -50000000}, {-3000000, -77777760}};
+    for (int64_t yaw : {int64_t(0), int64_t(1024)})
+      for (const auto& d : D) {
+        EPose p; p.see = true; p.yaw = yaw; p.dx = d[0]; p.dz = d[1];
+        const std::string cart = ecart_for(p);
+        const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+        Diff df; int lb = 0;
+        const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+        ++n; if (!m) { ++bad; std::printf("  vox_see place (%lld, %lld) yaw %lld: %d px differ (%d inside a face), light %d; %s\n", (long long)d[0], (long long)d[1], (long long)yaw, df.total, df.interior, lb, err.c_str()); }
+        if (yaw == 0) { if (d[0] == 0) { home_idx = g.idx; home_lvl = g.lvl; } else if (!(g.idx == home_idx && g.lvl == home_lvl)) { ++bad; std::printf("  vox_see: the picture at (%lld, %lld) is not the one at home\n", (long long)d[0], (long long)d[1]); } }
+      }
+    for (int64_t yaw = 0; yaw < 4096; yaw += 1024) {
+      EPose p; p.see = true; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+      ++n; if (!(g.good && c.good && pic_matches(g, c))) ++bad;
+    }
+    pass_draws = int(sg.see_draws());
+    std::printf("ENDLESS_SEE %d pictures with vox_see, %d differ from the processor (the walk pass drew %d times)\n", n, bad, pass_draws);
+    ok(bad == 0 && pass_draws > 0, "endless chip: vox_see (the walk pass of an endless world) draws the processor's picture at three places and at the seam");
+    // control: the wrap left out of the walk pass's own text (it is the one text of kVoxGlsl, shared by the main walk): the picture must be wrong
+    int caught = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(2048)}) {
+      EPose p; p.see = true; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      g_glsl_edit = {"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"};
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      if (g.good && c.good && !pic_matches(g, c)) ++caught;
+    }
+    ok(caught >= 1, "endless chip control: with the wrap left out of the walk pass of vox_see the picture is seen to be wrong (" + std::to_string(caught) + " of 2)");
+    std::printf("ENDLESS_SEE_CONTROL (the wrap left out of the walk pass's text) caught %d of 2\n", caught);
+  }
+  // ---- 3. by pieces: after a lost context, and when the cart starts again ----
+  {
+    EPose p; p.yaw = 512;
+    const std::string cart = ecart_for(p);
+    const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+    ok(g.good && g.copy_equal == 1, "endless chip: the pieces are all up and the copy equals the window");
+    ec_shade_host(1);
+    ec_vox_gpu_reset();   // the host lost its textures
+    int plans = 0;
+    for (int k = 0; k < 12; ++k) { ec_tick(0); plans += plan_exec(sg, 1 << 30) > 0; }
+    ok(plans >= 1 && endless_copy_equals(sg, ec_vox_info(7)), "endless chip: after a lost context the pieces go up again and the copy equals the window (" + std::to_string(plans) + " plans with ops)");
+    std::vector<int> prog_of; Compared c; std::string e2;
+    ok(draw_gpu(sg, prog_of, c, e2, nullptr) && c.gpu_idx == g.idx, "endless chip: and the picture after it is the one before");
+    ec_shade_host(0);
+    // the cart starts again, in another place, without the host being told: the world is new, the copies must be made again
+    EPose q; q.yaw = 1024; q.dx = 70000000; q.dz = -123456;
+    const std::string cart2 = ecart_for(q);
+    const EPic g2 = epicture(sg, 1, cart2, 1 << 30, err, false), c2 = epicture(sg, 0, cart2, 1 << 30, err);
+    ok(g2.good && c2.good && g2.copy_equal == 1 && pic_matches(g2, c2), "endless chip: when the cart starts again the copy equals the new window and the picture is the processor's");
+  }
+  // ---- 3b. the window slid far: a walk of 1 block a tick stops after 300, 700 and 1,100 blocks; the chip equals the processor, its copy equals the window, and its picture is the one of a world made fresh there ----
+  {
+    for (int stop : {300, 700, 1100}) {
+      EPose w; w.walk = 256; w.stop = stop; w.yaw = 700;
+      EPose f; f.px = 40 + stop; f.yaw = 700;
+      const EPic g = epicture(sg, 1, ecart_for(w), 1 << 30, err), c = epicture(sg, 0, ecart_for(w), 1 << 30, err), fr = epicture(sg, 1, ecart_for(f), 1 << 30, err);
+      Diff df; int lb = 0;
+      const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+      const bool fresh = g.good && fr.good && g.idx == fr.idx && g.lvl == fr.lvl;
+      std::printf("ENDLESS_SLID after %d blocks: chip vs processor %d px differ (light %d), copy equals window %d, chip equals a world made fresh there: %s, %d colours\n", stop, df.total, lb, g.copy_equal, fresh ? "yes" : "NO", distinct_colours(g.idx));
+      ok(m && g.copy_equal == 1 && distinct_colours(g.idx) >= 5, "endless chip: after a walk of " + std::to_string(stop) + " blocks the chip draws the processor's picture and its pieces equal the window");
+      ok(fresh, "endless chip: after a walk of " + std::to_string(stop) + " blocks the chip's picture is the one of a world made fresh there, to the bit");
+    }
+  }
+  // ---- 4. a walk with a small upload budget: the near view ends where the land is ready ----
+  {
+    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 500000;
+    EPose p; p.yaw = 300; p.walk = 128;
+    const std::string cart = ecart_for(p);
+    const int kTicks = 70, kEvery = 5;
+    auto run_chip = [&](std::vector<std::vector<uint8_t>>& pics, std::vector<int>& caps, std::vector<int>& live, int* ops_seen) {
+      sg.clear_programs(); ec_shade_host(1); g_vox_budget = budget; ec_vox_gpu_reset();
+      load_src(cart);
+      std::vector<int> prog_of; int64_t u = 0;
+      for (int t = 1; t <= kTicks; ++t) {
+        ec_tick(0);
+        if (t % kEvery == 0) {
+          Compared c; std::string e;
+          if (!draw_gpu(sg, prog_of, c, e, nullptr)) { ok(false, "endless chip walk: draw " + e); break; }
+          pics.push_back(c.gpu_idx); caps.push_back(g_last_vend4); live.push_back(int(std::min<int64_t>(vox::ready_radius(&u), 128)));
+        } else *ops_seen += plan_exec(sg, budget) > 0;
+      }
+      ec_shade_host(0);
+    };
+    std::vector<std::vector<uint8_t>> chip, chip_live, cpu;
+    std::vector<int> caps, live, caps2, live2;
+    int ops = 0, ops2 = 0;
+    run_chip(chip, caps, live, &ops);
+    vox::test_knob(7, 1);   // the control: the chip's calls keep the live ready count
+    run_chip(chip_live, caps2, live2, &ops2);
+    vox::test_knob(7, 0);
+    // the processor, frame for frame, with the ready count the chip's call had
+    ec_shade_host(0); sg.clear_programs(); load_src(cart);
+    int idx = 0;
+    for (int t = 1; t <= kTicks; ++t) {
+      vox::g_test_ready_cap = (t % kEvery == 0 && idx < int(caps.size())) ? (caps[size_t(idx)] > 0 ? caps[size_t(idx)] : -1) : 0;
+      ec_tick(0);
+      if (t % kEvery == 0) { cpu.push_back(std::vector<uint8_t>(ec_framebuffer(), ec_framebuffer() + 23040)); ++idx; }
+    }
+    vox::g_test_ready_cap = 0;
+    int lag = 0, bad = 0, badc = 0, worst = 0;
+    for (size_t i = 0; i < chip.size() && i < cpu.size(); ++i) {
+      lag += caps[i] < live[i];
+      if (!chip_matches(chip[i], cpu[i])) { ++bad; const Diff dd = compare_pics(chip[i], cpu[i]); std::printf("  walk picture %zu: cap %d live %d: %d px differ (%d inside a face)\n", i, caps[i], live[i], dd.total, dd.interior); }
+      if (i < chip_live.size() && caps[i] < live[i]) { const Diff d = compare_pics(chip_live[i], cpu[i]); if (d.total >= 10) ++badc; worst = std::max(worst, d.total); }
+    }
+    std::printf("ENDLESS_LAG budget %d: %zu pictures, the copy lagged the land in %d of them (ready cells %d..%d of the chip's calls, live %d..%d); %d differ from the processor; control (live count): %d differ, up to %d px\n",
+                budget, chip.size(), lag, caps.empty() ? 0 : *std::min_element(caps.begin(), caps.end()), caps.empty() ? 0 : *std::max_element(caps.begin(), caps.end()),
+                live.empty() ? 0 : *std::min_element(live.begin(), live.end()), live.empty() ? 0 : *std::max_element(live.begin(), live.end()), bad, badc, worst);
+    ok(chip.size() == size_t(kTicks / kEvery) && lag >= 2, "endless chip walk: the upload budget made the copy lag the land (" + std::to_string(lag) + " pictures)");
+    ok(bad == 0, "endless chip walk: with a small budget the chip's picture ends where its land is ready and equals the processor's (" + std::to_string(bad) + " differ)");
+    ok(badc >= 1, "endless chip walk control: with the live ready count the unfinished pieces are seen (" + std::to_string(badc) + " pictures)");
+  }
+  // ---- 4b. a cart that asks both worlds (one a run): the bounded run draws with the text of a bounded world, and the chip and the processor agree in both ----
+  {
+    const std::string both = repl(g_ecart, "    vox_endless(1);", "    if (g_world == 1) { vox_endless(1); } else { vox_new(64, 32, 64); vox_box(at(0, 0, 0), at(63, 10, 63), STONE, -1); }");
+    const std::string src = repl(both, "const STONE: i64 = 1;", "global g_world: i64 = 0;\nconst STONE: i64 = 1;");
+    int good = 0;
+    for (int w = 0; w < 2; ++w) {
+      const std::string t = repl(src, "global g_world: i64 = 0;", "global g_world: i64 = " + std::to_string(w) + ";");
+      const EPic g = epicture(sg, 1, t, 1 << 30, err, true), c = epicture(sg, 0, t, 1 << 30, err);
+      const bool m = pic_matches(g, c);
+      std::printf("ENDLESS_BOTH world %s: chip vs processor %s, %d colours, ready %d\n", w ? "endless" : "bounded", m ? "equal" : "DIFFER", distinct_colours(g.idx), g.ready);
+      good += m && distinct_colours(g.idx) >= 3;
+    }
+    ok(good == 2, "endless chip: a cart that asks vox_new in one run and vox_endless in another is drawn right by the chip in both");
+  }
+  // ---- 5a. the example: console/examples/endless.ember draws with its shader on the chip, the same as the processor's shader, and with vox_draw where there is no chip ----
+  {
+    std::string ex;
+    ok(read_file(repo + "/console/examples/endless.ember", ex), "endless example: read");
+    // the water moves with frame(), and the chip's run and the processor's run draw at different frames (the chip waits for its upload): both are drawn at one time
+    const std::string still = repl(ex, "frame() as f32 * 0.0167f", "5.0f");
+    const std::string cpu_shader = repl(still, "if (gpu() > 0) {", "if (1 == 1) {");
+    const EPic g = epicture(sg, 1, still, 1 << 30, err), c = epicture(sg, 0, cpu_shader, 1 << 30, err), v = epicture(sg, 0, ex, 1 << 30, err);
+    Diff df; int lb = 0;
+    if (!g.good || !c.good) std::printf("ENDLESS_EXAMPLE not drawn (chip %d, processor %d): %s\n", g.good ? 1 : 0, c.good ? 1 : 0, err.c_str());
+    const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
+    if (std::getenv("SHADER_GL_VERBOSE") && g.lvl.size() == 23040 && c.lvl.size() == 23040) { int sh = 0; for (size_t i = 0; i < 23040; ++i) if (std::abs(int(g.lvl[i]) - int(c.lvl[i])) > 2 && sh++ < 12) std::printf("  lvl diff at (%zu,%zu): chip idx %d lvl %d, cpu idx %d lvl %d\n", i % 160, i / 160, g.idx[i], g.lvl[i], c.idx[i], c.lvl[i]); }
+    std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), light differs in %d px, %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, lb, distinct_colours(g.idx), distinct_colours(v.idx));
+    ok(m && distinct_colours(g.idx) >= 4, "endless example: the chip draws what the processor's shader draws");
+    ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
+    write_ppm_lit(outdir, "endless_example_chip", g.idx, g.lvl); write_ppm_lit(outdir, "endless_example_cpu", c.idx, c.lvl); write_ppm_lit(outdir, "endless_example_voxdraw", v.idx, v.lvl);
+    if (!outdir.empty()) {   // vox_draw (no chip) at four places of the land: the start, a snow top, a shore, a forest
+      const int64_t PZ[][3] = {{300, 75, 0}, {188, 150, 0}, {196, 0, 1024}, {172, -10, 0}};
+      for (int k = 0; k < 4; ++k) {
+        std::string t = repl(ex, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(100000000 + PZ[k][0]) + " * 256;");
+        t = repl(t, "(0 - 50000000 + 75) * 256", "(0 - 50000000 + " + std::to_string(PZ[k][1]) + ") * 256");
+        t = repl(t, "global yaw: i64 = 0;", "global yaw: i64 = " + std::to_string(PZ[k][2]) + ";");
+        const EPic vv = epicture(sg, 0, t, 1 << 30, err);
+        write_ppm_lit(outdir, "vd_" + std::to_string(k), vv.idx, vv.lvl);
+      }
+    }
+  }
+  // ---- 5b. pictures of a walk with the example (only with --out): the eye walks on, turning a little, the chip draws a picture every 6 ticks ----
+  if (!outdir.empty()) {
+    std::string ex;
+    read_file(repo + "/console/examples/endless.ember", ex);
+    ex = repl_all(repl_all(ex, "if (btn(0)) {", "if (frame() > 330) {"), "if (btn(3)) { yaw = yaw + 24; }", "if (frame() > 330) { yaw = yaw + 2; }");   // the land is made first (the first 330 ticks stand still), then the walk
+    sg.clear_programs(); ec_shade_host(1); g_vox_budget = 500000; ec_vox_gpu_reset();
+    if (load_src(ex)) {
+      std::vector<int> prog_of; int n = 0;
+      for (int t = 1; t <= 900; ++t) {
+        ec_tick(0);
+        if (t >= 330 && t % 6 == 0) {
+          Compared c; std::string e;
+          if (!draw_gpu(sg, prog_of, c, e, nullptr)) break;
+          char nm[32];
+          if (t % 24 == 0) { std::snprintf(nm, sizeof nm, "gpu_walk_%02d", n++); write_ppm_lit(outdir, nm, c.gpu_idx, c.gpu_lvl); }   // the sheet: every 24 ticks
+          if (t <= 690) { std::snprintf(nm, sizeof nm, "gpu_gif_%02d", (t - 330) / 6); write_ppm_lit(outdir, nm, c.gpu_idx, c.gpu_lvl); }   // the animation: 60 pictures, 6 seconds at 10 a second
+        } else plan_exec(sg, 500000);
+      }
+      std::printf("ENDLESS_WALK_PICTURES %d pictures written\n", n);
+    }
+    ec_shade_host(0);
+  }
+  // ---- 5. what it costs: the text of a bounded world against the twin, on this context ----
+  {
+    EPose p;
+    const std::string cart = ecart_for(p);
+    sg.clear_programs(); ec_shade_host(0);
+    if (load_src(cart)) {
+      const int n = ec_shader_count();
+      for (int k = 0; k < n; ++k) {
+        std::vector<std::string> names; std::vector<int> kinds; std::string e;
+        const int nu = ec_shader_info(k, 0);
+        for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
+        const std::string text(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k)));
+        double best = 1e9;
+        for (int rep = 0; rep < 3; ++rep) { sg.clear_programs(); const double t0 = now_ms(); const int id = sg.add_program(0xABC000ull + uint64_t(k), text, names, kinds, e, {}); best = std::min(best, now_ms() - t0); if (id < 0) { std::printf("  compile failed: %s\n", e.c_str()); break; } }
+        std::printf("ENDLESS_SIZE shader %d (%s): %zu bytes of GLSL, compiled in %.1f ms (best of 3)\n", k, ec_shader_info(k, 9) == 1 ? "twin for an endless world" : "bounded world", text.size(), best);
+      }
+      ok(n == 2, "endless chip: a cart that asks vox_endless has the shader twice (bounded text and twin)");
+    }
+  }
+}
+
 int main(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--glsl-dump") { std::string repo = "."; for (int j = 1; j + 1 < argc; ++j) if (std::string(argv[j]) == "--repo") repo = argv[j + 1]; return glsl_dump(repo); }
+  setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
-  int ticks = 6, bench = 0;
+  int ticks = 6, bench = 0, press = 0;
+  bool only_endless = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
@@ -760,6 +1540,8 @@ int main(int argc, char** argv) {
     else if (a == "--out" && i + 1 < argc) outdir = argv[++i];
     else if (a == "--cart" && i + 1 < argc) carts.push_back(argv[++i]);
     else if (a == "--bench" && i + 1 < argc) bench = std::atoi(argv[++i]);
+    else if (a == "--only-endless") only_endless = true;
+    else if (a == "--press" && i + 1 < argc) press = std::atoi(argv[++i]);   // a button mask, pressed on every 16th tick (a cart that shades only in play)
   }
   if (carts.empty()) {
     const std::string dir = repo + "/console/tests/shaders";
@@ -783,6 +1565,8 @@ int main(int argc, char** argv) {
   gl::Gles2 table;
   std::string missing;
   if (!table.load(&egl_loader, &egl, missing)) { std::printf("shader_gl_test: FAIL: missing GL entry points: %s\n", missing.c_str()); return 1; }
+  g_real_u1f = table.Uniform1f; g_real_u1fv = table.Uniform1fv;
+  table.Uniform1f = count_u1f; table.Uniform1fv = count_u1fv;   // (the table counts the calls the walk pass makes; see_skip_tests)
   ShaderGl sg;
   std::string err;
   if (!sg.init(table, err)) {
@@ -791,6 +1575,7 @@ int main(int argc, char** argv) {
     return (req && req[0] == '1') ? 1 : 77;
   }
   std::printf("GL %s\n", sg.version().c_str());
+  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
   for (const std::string& path : carts) {
@@ -808,7 +1593,7 @@ int main(int argc, char** argv) {
     ec_shade_host(1);
     int t = 0;
     double compile_ms = 0;
-    for (; t < ticks; ++t) ec_tick(0);
+    for (; t < ticks; ++t) ec_tick((press && t % 16 == 8) ? press : 0);
     Compared r;
     err.clear();
     if (!draw_gpu(sg, prog_of, r, err, &compile_ms)) { ok(false, path + ": GPU draw: " + err); continue; }
@@ -911,7 +1696,13 @@ int main(int argc, char** argv) {
       }
     }
   }
+  program_cache_tests(table, repo);
+  hostile_tests(table, repo);
   vox_tests(sg, repo, outdir);
+  see_tests(sg, repo);
+  see_skip_tests(sg, repo);
+  cairnlight_see_test(sg);
+  endless_gpu_tests(sg, repo, outdir);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

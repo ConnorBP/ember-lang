@@ -1477,7 +1477,15 @@ if(UNIX)
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
         add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
-        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS "backend_conf")
+        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2700 LABELS "backend_conf")
+    endforeach()
+
+    # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
+    # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
+    # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
+    foreach(mode fixed controls shrink)
+        add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
+        set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()
 endif()
 
@@ -3320,6 +3328,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox_pack.cpp
         console/core/console_vox_gpu.cpp
         console/core/console_vox_path.cpp
+        console/core/console_vox_window.cpp
+        console/core/console_land.cpp
         console/core/console_body.cpp
         console/core/console_blob.cpp
         console/core/console_jit.cpp
@@ -3417,6 +3427,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
+        # Hostile programs (plan_ARM_SPEED.md 4.3): the interpreter and the JIT levels on generated nasty programs, in one process.
+        add_executable(hostile_run tests/hostile/hostile_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(hostile_run PRIVATE ember_console_core ember_console_carts)
+        target_include_directories(hostile_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+
         # The console JIT (docs/planning/plan_CONSOLE_JIT.md): Linux x86-64 and AArch64, Apple AArch64. Elsewhere the core
         # is built without it and ec_stat(16) is always 0.
         set(EMBER_CONSOLE_JIT_HOST OFF)
@@ -3440,6 +3455,26 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME prof_symbolize_names
                 COMMAND ${EMBER_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
+        endif()
+        if(EMBER_PYTHON3)
+            # A fixed set of generated hostile programs (seed 1), interpreter against JIT levels 0 and 2 (native) or the same under the
+            # emulator (a smaller set: qemu runs about two programs a second).
+            if(CMAKE_CROSSCOMPILING)
+                set(EMBER_HOSTILE_COUNT 60)
+            else()
+                set(EMBER_HOSTILE_COUNT 400)
+            endif()
+            add_test(NAME hostile_programs_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 1 --count ${EMBER_HOSTILE_COUNT} --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs_gen PROPERTIES FIXTURES_SETUP hostile_fixed)
+            set(EMBER_HOSTILE_ARGS --strict --quiet)
+            if(EMBER_CONSOLE_JIT_HOST)
+                list(APPEND EMBER_HOSTILE_ARGS --min-jit 80)
+            endif()
+            add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+            # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
+            add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
         endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)
@@ -3556,7 +3591,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
-                console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                console/native/pocket_jit_guard.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp
+                console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts ember_pocket_filters)
             # Sound and screen code of the program: no fused multiply-add (plan_ARM_SPEED.md rule 3, F5); the ARM sound code had some.
             target_compile_options(ember_pocket_native PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
@@ -3607,6 +3643,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_market_live PROPERTIES TIMEOUT 120)
 
+            # The message screens (stop, pause, any other message): text, layout, the pad, with no SDL and no game.
+            add_executable(pocket_message_test console/tests/pocket_message_test.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp)
+            target_include_directories(pocket_message_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME pocket_message COMMAND pocket_message_test)
+            set_tests_properties(pocket_message PROPERTIES TIMEOUT 60)
+
             add_executable(pocket_shell_test console/tests/pocket_shell_test.cpp)
             target_include_directories(pocket_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -3651,6 +3693,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(pocket_perf_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
             add_test(NAME pocket_perf COMMAND pocket_perf_test)
             set_tests_properties(pocket_perf PROPERTIES TIMEOUT 60)
+            add_executable(pocket_overlap_test console/tests/pocket_overlap_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(pocket_overlap_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            add_test(NAME pocket_overlap COMMAND pocket_overlap_test)
+            set_tests_properties(pocket_overlap PROPERTIES TIMEOUT 60)
+            add_executable(shader_pace_test console/tests/shader_pace_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(shader_pace_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+            add_test(NAME shader_pace COMMAND shader_pace_test)
+            set_tests_properties(shader_pace PROPERTIES TIMEOUT 60)
             add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
             target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
@@ -3675,11 +3725,37 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(shader_core_test console/tests/shader_core_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(shader_core_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
-            add_test(NAME shader_core COMMAND shader_core_test)
+            add_test(NAME shader_core COMMAND shader_core_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_core PROPERTIES TIMEOUT 300)
+            # The generated GLSL of every bundled shader is pinned by hash (plan_GPU_SHADERS 10, rule 1).
+            add_executable(shader_pins_test console/tests/shader_pins_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(shader_pins_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(shader_pins_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME shader_pins COMMAND shader_pins_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(shader_pins PROPERTIES TIMEOUT 300)
+            # the endless block world: wide places, the moving window, @land; every rule with a control that must fail (block worlds plan steps 4 to 6)
+            add_executable(vox_endless_test console/tests/vox_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_endless_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_endless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME vox_endless COMMAND vox_endless_test)
+            set_tests_properties(vox_endless PROPERTIES TIMEOUT 900)
+            # an endless block world as a shader sees it on the processor: the reads of the walk, the light and the heights against a bounded world of the same cells, the same picture at any place
+            add_executable(shader_endless_test console/tests/shader_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(shader_endless_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(shader_endless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_compile_options(shader_endless_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME shader_endless COMMAND shader_endless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            add_executable(vox_walk_bench console/tests/vox_walk_bench.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_walk_bench PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_walk_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            set_tests_properties(shader_endless PROPERTIES TIMEOUT 900)
             add_executable(shader_core_vox_test console/tests/shader_core_vox_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_vox_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(shader_core_vox_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            # The tests' own reference arithmetic (vox_light's corner shade, the noise twin) must not be fused to multiply-adds when the compiler may use
+            # FMA (-march=native, GCC 15 on a newer chip): the engine is built with -ffp-contract=off, so the references are too (TODO gap 7: it was the test).
+            target_compile_options(shader_core_vox_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            target_compile_options(shader_core_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME shader_core_vox COMMAND shader_core_vox_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_core_vox PROPERTIES TIMEOUT 600)
             # The @shader carts drawn on the CPU and on a real OpenGL ES 3.0 context (Mesa llvmpipe), compared (plan_GPU_SHADERS 5.4, 7).
@@ -3689,7 +3765,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(shader_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
             add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(web_shader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            set_tests_properties(web_shader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             add_test(NAME shader_gl COMMAND shader_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
@@ -3704,6 +3780,16 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                # The program's own message screens (a game that stopped, the pause screen, lifecycle events, quit signals) through the real
+                # binary: flat pictures on SDL's dummy driver, then the screen shaders on a software EGL device (those cases skip without one).
+                add_test(NAME pocket_messages_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_messages.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
+                set_tests_properties(pocket_messages_e2e PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+                add_test(NAME pocket_overlap_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_overlap_native.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_overlap_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             endif()
             if(NOT CMAKE_CROSSCOMPILING)
                 # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and
@@ -3736,7 +3822,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_audio_mix,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_audio_mix,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_limits,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_shade_vend,_ec_see_glsl_endless,_ec_shade_aim,_ec_see_glsl,_ec_shader_see_info,_ec_shader_see,_ec_vox_aim,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

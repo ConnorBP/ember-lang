@@ -336,7 +336,7 @@ class Sim {
     if (be) this.swap(i, i + be);
   }
   // ---- 6. plugs: clay and brick burst when the pressure difference is more than their thickness holds ----
-  pAt(i) { const m = this.g[i]; if (m === 0) return this.rg[i] < 0 ? 0 : this.P[this.rg[i]]; if (m === M.GRATE) return 0; if (LIQ[m]) { const b = this.bd[i]; return this.phi[b] - (m === M.LAVA ? 32 : 16) * (GH - ((i / GW) | 0)); } return null; }
+  pAt(i) { const m = this.g[i]; if (m === 0) return this.rg[i] < 0 ? 0 : this.P[this.rg[i]]; if (m === M.GRATE) return 0; if (LIQ[m]) { const b = this.bd[i]; if (b < 0) return null; return this.phi[b] - (m === M.LAVA ? 32 : 16) * (GH - ((i / GW) | 0)); } return null; }
   plugs() {
     const g = this.g, seen = this._seen || (this._seen = new Uint8Array(GN)); seen.fill(0); const kill = []; this.tremble = 0;
     for (let i = GW; i < GN - GW; i++) {
@@ -391,8 +391,19 @@ class Sim {
     this.lost[m === M.FIRE ? M.OIL : m]++;
   }
   gateAt(x, y) { for (const q of this.gates) if (x >= q.x - 1 && x <= q.x + q.w && y >= q.y - 1 && y <= q.y + q.h) return q; return null; }
+  // how many dirt or clay cells the 3x3 cut centred on (cx, cy) takes
+  cutCount(cx, cy) { let n = 0; const g = this.g; for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) { if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) continue; const m = g[y * GW + x]; if (m === M.DIRT || m === M.CLAY) n++; } return n; }
+  // honest cut (only in a chamber with a limited number of cuts): when the frame at (cx, cy) touches something, the cut goes to the
+  // position within one cell of it that takes the most; the nearest one wins a tie, then the first in scan order (up before down, left before right)
+  aimCut(cx, cy) {
+    if (this.cutCount(cx, cy) === 0) return -1;
+    let best = -1, bn = 0, bd = 99;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const n = this.cutCount(cx + dx, cy + dy), d = dx * dx + dy * dy; if (n > bn || (n === bn && d < bd)) { best = (cy + dy) * GW + cx + dx; bn = n; bd = d; } }
+    return best;
+  }
   dig(cx, cy) {
     if (this.digs === 0) return 0; let n = 0; const g = this.g;
+    if (this.digs > 0) { const a = this.aimCut(cx, cy); if (a < 0) return 0; cx = a % GW; cy = (a / GW) | 0; }
     for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) { if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) continue; const i = y * GW + x; if (g[i] === M.DIRT || g[i] === M.CLAY) { if (g[i] === M.CLAY) this.clay++; g[i] = 0; this.a[i] = ATM; this.s[i] = 0; n++; } }
     if (n) { this.digUsed++; if (this.digs > 0) this.digs--; } return n;
   }

@@ -2,6 +2,7 @@
 <html><head><meta charset="utf-8"><title>web_shader_fuse_page</title></head><body><pre id="log">running</pre>
 <script src="../../web/console/display.js"></script>
 <script src="../../web/console/display_presets.js"></script>
+<script>window.EPS_PACE_OFF = true;   // the run time limit is tested in web_shader_pace_page, not here</script>
 <script src="../../web/console/shader.js"></script>
 <script src="../../web/console/render.js"></script>
 <script>
@@ -49,11 +50,11 @@ void main() {
     // the stand-in module
     const heap = new Uint8Array(1 << 20), enc = new TextEncoder();
     const FB = 0x1000, LP = 0x8000, HU = 0xE000, DZ = 0x14000, GL = 0x30000;
-    const st = { glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0, count: 1 };
+    const st = { glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0, count: 1, rx0: 0, ry0: 0, rx1: 160, ry1: 144 };
     const M = {
       HEAPU8: heap, UTF8ToString: (p, n) => new TextDecoder().decode(heap.subarray(p, p + (n === undefined ? heap.indexOf(0, p) - p : n))),
       _ec_shade_host: (on) => { st.hostOn = on; }, _ec_shade_count: () => st.count,
-      _ec_shade_info: (i, w) => [0, 0, 0, 160, 144, st.camX, st.camY, 0, 50, st.plane, 0, 0x76543210 | 0, 0xFEDCBA98 | 0, 0][w],
+      _ec_shade_info: (i, w) => [0, st.rx0, st.ry0, st.rx1, st.ry1, st.camX, st.camY, 0, 50, st.plane, 0, 0x76543210 | 0, 0xFEDCBA98 | 0, 0][w],
       _ec_shader_info: (k, w) => w === 0 ? 0 : w === 1 ? st.flags : w === 2 ? st.hash : 0,
       _ec_shader_uniform_name: () => 0, _ec_shader_uniform_kind: () => 0, _ec_shader_array_count: () => 0,
       _ec_shader_glsl: () => { const b = enc.encode(st.glsl); heap.set(b, GL); heap[GL + b.length] = 0; st.glslLen = b.length; return GL; }, _ec_shader_glsl_len: () => enc.encode(st.glsl).length,
@@ -81,12 +82,13 @@ void main() {
     const fill = (o) => {                                  // the cart's drawing: holes (16) with HUD boxes, the light plane, the away planes (the same pictures for the same options)
       seed = 777;
       heap.fill(16, FB, FB + 23040); heap.fill(255, LP, LP + 23040); heap.fill(0, HU, HU + 23040); heap.fill(0, DZ, DZ + 46080);
+      if (o.rect) for (let i = 0; i < 23040; i++) { const x = i % 160, y = (i / 160) | 0; if (x < st.rx0 || x >= st.rx1 || y < st.ry0 || y >= st.ry1) { heap[FB + i] = (i * 7 + y) & 15; heap[LP + i] = (i % 5 === 0) ? 255 : (i * 3) % 101; } }   // outside the rectangle the picture holds plain colours
       if (o.hud) for (let b = 0; b < 40; b++) { const x0 = rnd(150), y0 = rnd(134), w = 1 + rnd(14), h = 1 + rnd(10), c = rnd(16);
         for (let y = y0; y < y0 + h && y < 144; y++) for (let x = x0; x < x0 + w && x < 160; x++) { heap[FB + y * 160 + x] = c; heap[LP + y * 160 + x] = rnd(4) === 0 ? 255 : rnd(101); } }
       if (o.sprites) for (let b = 0; b < 30; b++) { const x0 = rnd(150), y0 = rnd(134), w = 2 + rnd(12), h = 2 + rnd(10), c = rnd(16), d = rnd(2) ? 20 : 3900 + rnd(100);
         for (let y = y0; y < y0 + h && y < 144; y++) for (let x = x0; x < x0 + w && x < 160; x++) {
           const i = y * 160 + x; heap[FB + i] = c; heap[LP + i] = rnd(101);
-          heap[HU + i] = rnd(3) ? 16 : 0; heap[DZ + i * 2] = d & 255; heap[DZ + i * 2 + 1] = d >> 8; } }
+          heap[HU + i] = (rnd(3) && !(o.rect && (x < st.rx0 || x >= st.rx1 || y < st.ry0 || y >= st.ry1))) ? 16 : 0; heap[DZ + i * 2] = d & 255; heap[DZ + i * 2 + 1] = d >> 8; } }
     };
     const disp = (o) => ({ level: o.level, plane: o.plane ? heap.subarray(LP, LP + 23040) : null });
     const frame = (o) => { st.plane = o.plane ? 1 : 0; st.away = o.sprites ? 1 : 0; R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp(o), M); return grab(); };
@@ -113,6 +115,11 @@ void main() {
     R.setPalette(pal(1));
     const s6 = scene('palette_change', { level: 80, hud: true, plane: true, sprites: true }, true);
     ok(same(s5, s6) > 1000, 'control: the palette change shows');
+    // one shade call over a rectangle fuses, too: the window is the separate passes'
+    st.rx0 = 20; st.ry0 = 30; st.rx1 = 120; st.ry1 = 110;
+    scene('rect', { level: 85, hud: true, plane: true, rect: true }, true);
+    scene('rect_sprites', { level: 85, hud: true, plane: true, sprites: true, rect: true }, true);
+    st.rx0 = 0; st.ry0 = 0; st.rx1 = 160; st.ry1 = 144;
     // controls: the pass given a wrong level, and one that reads the table before the palette is taken over, must not be equal
     fill({ level: 80, hud: true, plane: true }); seed = 777;
     R.setFuse(false); const ref = frame({ level: 80, hud: true, plane: true });

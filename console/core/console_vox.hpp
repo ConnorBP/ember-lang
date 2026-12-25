@@ -7,7 +7,8 @@
 // no framebuffer, no budget, no log. console_device.cpp registers the 16 natives (91 to 106) and calls these functions.
 //
 // Units: positions and sizes are 1/256 block, angles 4,096 to a turn (yaw 0 looks along +z, 1,024 along +x, positive
-// pitch looks up), y is up. A cell is x | y << 8 | z << 16.
+// pitch looks up), y is up. A cell is x | y << 8 | z << 16 (a world made by vox_new) or a wide place (a world made by vox_endless, see
+// "places" below).
 #pragma once
 #include <cstdint>
 
@@ -27,6 +28,19 @@ constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF;
 constexpr int kShapeCross = 1;
 inline bool flags_cross(int flags) { return ((flags >> kFlagShapeShift) & 63) == kShapeCross; }
 constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
+// Places. vox_new worlds: x | y << 8 | z << 16, each 0..255, so a place is 0 .. 2^24 - 1 and a negative number is a misuse. vox_endless worlds
+// (the window of 256 x 256 columns, see "the endless window" below): a WIDE place, the sign bit set as the mark, then x in bits 0..27 and z
+// in bits 35..62 (each a 28 bit whole number with a sign: -134,217,728 .. 134,217,727) and y in bits 28..34 (0..126; 127 is never made, so
+// no place equals -1, which means "none"). The native at(x, y, z) makes the right one for the world there is. The two never meet: the
+// old form is never negative, the wide form always is, and a world takes one of them.
+constexpr int64_t kWideMin = -(int64_t(1) << 27), kWideMax = (int64_t(1) << 27) - 1;   // a wide place's x and z
+constexpr int64_t kWinCols = 256;                // the window: columns each way (= pieces of 16 x 16 columns, 16 each way)
+constexpr int64_t kPieceCols = 16;
+constexpr int64_t kCamLimit = int64_t(1) << 36;  // the camera and the sprite anchor in 1/256 block: 2^28 blocks, the edge of the wide place
+// The wide place of (x, y, z): x and z are clamped to the wide range, y to 0..126.
+int64_t wide_place(int64_t x, int64_t y, int64_t z);
+// Decodes a wide place (negative, not -1) into world coordinates; false for anything else.
+bool wide_decode(int64_t v, int64_t* x, int64_t* y, int64_t* z);
 constexpr int64_t kSky = 65535;             // depth16 of a pixel that shows sky or the far layer
 constexpr int kFocal = 228;                 // focal length in half pixels: a 70 degree field of view across 160 (the default)
 constexpr int kFocals[3] = {228, 305, 173};   // field of view 70, 55 and 85 degrees (vox_look flags bits 4..5)
@@ -35,7 +49,7 @@ constexpr int kSkyRange = 96;               // the same for the sky at the darke
 constexpr int kTexRange = 8 * 256;          // textures within this euclid distance (1/256 block); beyond it the main colour
 
 // Which native misused its arguments first (one log line each, reset with the device).
-enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMCount };
+enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMLand, kMWindow, kMCount };
 
 struct Block {
     uint8_t side = kNoTex, top = kNoTex;
@@ -71,7 +85,9 @@ struct State {
     int sky_high = 6, sky_low = 7, night = 0;   // night 0 (day) .. 15 (darkest)
     int focal = kFocal;
     int64_t lamp = 0;
-    int64_t mark_cell = -1;
+    int64_t mark_cell = -1;             // the marked cell as the graphics side reads it: x | y << 8 | z << 16 of the PHYSICAL column (the window's), -1 for none
+    int64_t mark_x = 0, mark_y = 0, mark_z = 0;   // the same in world places (set when the world is endless)
+    bool mark_abs = false;              // an endless world has a mark (mark_cell is -1 while that place is outside the window)
     int mark_crack = 0, mark_col = 7;
     // the last vox_draw (vox_spr and vox_pick read it)
     bool drawn = false;                 // a vox_draw ran this tick
@@ -83,6 +99,11 @@ struct State {
     uint16_t depth[kRays];              // view depth (1/256 block) of what each ray hit, kSky for none
     // the sprite anchor
     int64_t at_x = 0, at_y = 0, at_z = 0;
+    // the endless window (vox_endless): the world is 256 x 64 x 256 cells laid out as any 256 x 64 x 256 world, and the cell of the world place (x, y, z)
+    // lives at (x & 255, y, z & 255); console_vox_window.cpp keeps which pieces of 16 x 16 columns are in it
+    bool endless = false;
+    int64_t seed = 0;                   // what the cart gave vox_endless
+    int last_face = 0;                  // the face the last vox_pick found (vox_face)
     bool misused[kMCount];
 };
 
@@ -130,6 +151,47 @@ int64_t unpack(const uint8_t* src, int64_t len, int64_t at, int64_t* units);
 // closer, or -1. Returns the places reached and charges its units.
 int64_t path(int64_t cell, int64_t r, int64_t* units);
 int64_t toward(int64_t x, int64_t y, int64_t z, int64_t* units);
+
+// ---- the endless window (console_vox_window.cpp; docs/guide/40-console/00-ember-pocket.md "Endless worlds") ----
+// vox_endless(seed): a world without edges. Returns the cell count (always 256 x 64 x 256), 0 if memory is short. The camera chooses the 16 x 16
+// pieces that are wanted (the piece of the eye and 8 each way west and north, 7 east and south); a piece is made when it is the nearest missing
+// one, by the land rule, and forgotten when it leaves; the player's changes to it are kept (in memory) and put back when it returns.
+int64_t endless_new(int64_t seed, int64_t* units);
+// The land rule: called for a piece whose first column is (x0, z0); it writes with vox_set, vox_box, vox_ball inside that piece only. Returns
+// false when the rule failed (the piece stays empty). *units is what it cost.
+typedef bool (*LandRule)(void* ctx, int64_t x0, int64_t z0, int64_t* units);
+// One tick's work: forgets the pieces that left, then makes the nearest missing wanted pieces until `budget` units are spent (at least one when
+// any is missing). Returns the units spent; *made the pieces made. The caller's rule names a piece that costs over kLandSlow in the log.
+constexpr int64_t kLandSlow = 1000000;
+int64_t land_pump(int64_t budget, LandRule rule, void* ctx, int* made);
+int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made);
+constexpr int64_t kLandTickBudget = 150000;   // units a tick for making pieces: about 1 ms on the handheld (a sprint of 0.7 blocks a tick needs 0.7 pieces a tick at about 147,000 units for the example); one stage always runs when a piece is missing
+int64_t land_step_worst_ns_take();   // the longest land_step call since the last call of this, in ns
+bool land_busy();   // land_step is in the middle of a piece   // the same in stages (see console_vox_window.cpp): what the tick runs
+// Where the time of making pieces goes (nanoseconds, summed since prof_reset; the worst piece's too): 0 the land rule, 1 the stored changes and the heights, 2 light, 3 evictions,
+// 4 pieces made, 5 the worst piece in all (rule + heights + light)
+struct Prof { int64_t ns[4] = {0, 0, 0, 0}, pieces = 0, worst_piece_ns = 0, worst_ns[3] = {0, 0, 0}, evict_worst = 0, evicted = 0, rule_units = 0, spent = 0, ev_visits = 0, add_visits = 0; double est[4] = {0, 0, 0, 0}; };
+const Prof& prof();
+struct LightSeeds;
+LightSeeds* light_piece_seeds(int slot);
+void light_piece_drop(LightSeeds* sd);
+bool light_piece_remove_run(LightSeeds* sd, bool first, int64_t visits, int64_t* used);   // the removal of a leaving piece's light, in slices
+bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used);   // console_vox_light.cpp: a piece's light, `visits` cells at most a call; true when whole
+extern int64_t g_light_prof_ns[8];   // light_piece_add: 0 resetting the columns, 1 the sky's seeds, 2 the sky's spread, 3 the lamps' seeds and borders, 4 the lamps' spread, 5 cells visited
+void prof_reset();
+bool land_active(int64_t* x0, int64_t* z0);   // a land rule is running: the piece it makes
+int64_t land_strays();                        // cells the last rule tried to write outside its piece (they are dropped)
+// How many blocks round the camera are complete: every piece within it is in the window (and lit). 0 when the piece of the eye is missing.
+int64_t ready_radius(int64_t* units);
+int64_t ready_radius_at(int64_t cam_x, int64_t cam_z, uint32_t gen);   // as ready_radius for an eye at (cam_x, cam_z) in 1/256 block; gen > 0: a piece changed after stamp gen is not ready (a GPU copy made then does not hold it)
+int64_t pick_face();                              // the face of the last vox_pick, numbered as in the bounded world's pick (0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z)
+// For the tests and the graphics side: the pieces in the window now, which piece is in a slot, and the slots changed since a stamp.
+int win_pieces();
+bool win_piece_at(int slot, int64_t* cx, int64_t* cz);   // slot = (x >> 4 & 15) << 4 | (z >> 4 & 15) of the physical column
+uint32_t win_piece_stamp(int slot);                      // g_stamp when the piece's cells last changed as a whole (a piece made or forgotten, or a changed row)
+int64_t win_edit_count();
+void test_knob(int which, int value);                    // TESTS ONLY: breaks one rule on purpose so a test can show that it notices (see console_vox_window.cpp)                                // the player's changes kept for pieces that are not in the window
+int64_t world_cell(int64_t x, int64_t y, int64_t z);     // the raw cell byte at a world place, -1 outside the world (or outside the pieces in the window)
 
 // ---- looks ----
 // art8x8: 64 values, 0..15 or 255 for '.'.

@@ -23,13 +23,14 @@
 
 namespace ember::console::vox {
 
+State g_vox_state;
 namespace {
 
 const int16_t kQuarter[1025] = {
 #include "console_vox_sin.inc"
 };
 
-State g;
+State& g = g_vox_state;
 
 constexpr int64_t kBig = int64_t(1) << 40;
 constexpr int kElevHigh = 5200, kElevMid = 3600;   // sin of the elevation, Q14: about 18.5 and 12.7 degrees
@@ -37,6 +38,9 @@ constexpr int kEdge = 14;                          // outline width in 1/256 blo
 
 bool liquid(int id) { return (g.blk[id].flags & kFlagLiquid) != 0; }
 inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
+// the cell index of a world place in the endless window (sy is 64 there): the column of (x & 255, z & 255), x-major as in any 256 x 64 x 256 world
+inline int64_t widx(int64_t x, int64_t y, int64_t z) { return (((x & 255) * 256 + (z & 255)) << 6) + y; }
+constexpr int64_t kNoExit = int64_t(1) << 61;   // the endless window has no wall for a ray to stop at
 
 // ---- ray tables (built once, from integers only) ----
 // One set per field of view (kFocals), built the first time it is used.
@@ -59,6 +63,7 @@ void build_tables(int fi) {
 }
 
 void free_world() {
+    win_free();
     std::free(g.cells);
     std::free(g.top);
     std::free(g.cover);
@@ -89,11 +94,11 @@ void rescan_all(int64_t* scanned) {
 // Fills the region, keeping the column heights and the covers. `inside(x, y, z)` is the shape test (always true for a box).
 // A small region goes cell by cell through write_cell (the light is repaired); a big one is written raw and the world is lit again.
 template <class Inside>
-int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int over, Inside inside, int64_t* units) {
+int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int over, Inside inside, int64_t* units, int small_mode = -1) {
     int64_t changed = 0, visited = 0, columns = 0, scanned = 0;
     const bool solid_new = id != 0 && !liquid(id);
     const int64_t volume = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-    const bool small = volume <= 64;
+    const bool small = small_mode >= 0 ? small_mode != 0 : volume <= 64;   // an endless box over several pieces decides once for all of them
     int64_t extra = 0;
     for (int x = x0; x <= x1; ++x)
         for (int z = z0; z <= z1; ++z) {
@@ -108,7 +113,7 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
                 if (id == 0 ? is_air(cur) : cur == id) continue;
                 if (small) {
                     int64_t u = 0;
-                    write_cell(x, y, z, id, &u);
+                    write_cell_phys(x, y, z, id, &u);
                     extra += u;
                 } else {
                     c[y] = id == 0 ? uint8_t(0x80) : uint8_t(id);
@@ -135,7 +140,24 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
 
 }  // namespace
 
-State& mut() { return g; }
+int rescan_col(int64_t col, int from, int64_t* scanned) { return rescan(col, from, scanned); }
+
+int64_t wide_place(int64_t x, int64_t y, int64_t z) {
+    const uint64_t ux = uint64_t(clampi(x, kWideMin, kWideMax)) & 0xFFFFFFFull, uz = uint64_t(clampi(z, kWideMin, kWideMax)) & 0xFFFFFFFull;
+    const uint64_t uy = uint64_t(clampi(y, 0, 126));
+    return int64_t(ux | (uy << 28) | (uz << 35) | (uint64_t(1) << 63));
+}
+bool wide_decode(int64_t v, int64_t* x, int64_t* y, int64_t* z) {
+    if (v >= 0 || v == -1) return false;
+    const uint64_t u = uint64_t(v);
+    const int64_t y7 = int64_t((u >> 28) & 127);
+    if (y7 > 126) return false;
+    const int64_t bx = int64_t(u & 0xFFFFFFFull), bz = int64_t((u >> 35) & 0xFFFFFFFull);
+    *x = (bx ^ (int64_t(1) << 27)) - (int64_t(1) << 27);   // sign-extend 28 bits without shifting a negative value
+    *z = (bz ^ (int64_t(1) << 27)) - (int64_t(1) << 27);
+    *y = y7;
+    return true;
+}
 
 void rebuild_columns(int64_t* units) {
     int64_t scanned = 0;
@@ -246,6 +268,7 @@ int64_t world_hash() {
 // ------------------------------------------------------------------ world
 int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     *units = 1;
+    if (land_mode()) return 0;   // a land rule makes land; it does not make worlds
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
     const int64_t n = sx * sy * sz;
     const size_t padded = (size_t(n) + 2047) & ~size_t(2047);   // whole rows of 2,048 for a GPU host (console_vox_gpu.cpp)
@@ -272,6 +295,8 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     g.sy = int(sy);
     g.sz = int(sz);
     g.mark_cell = -1;
+    g.mark_abs = false;
+    g.endless = false;
     g.drawn = false;
     light_new_world();
     pack_reset();
@@ -280,15 +305,44 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     return n;
 }
 
+int64_t endless_new(int64_t seed, int64_t* units) {
+    const int64_t n = new_world(kWinCols, 64, kWinCols, units);
+    if (n == 0) return 0;
+    g.endless = true;
+    g.seed = seed;
+    g.last_face = 0;
+    light_mark_fresh();   // nothing is in the window yet: all air, all sky, nothing to light
+    return n;
+}
+
 int64_t get(int64_t x, int64_t y, int64_t z) {
     if (!g.cells) return -1;
+    if (g.endless) {
+        if (land_mode()) return land_get(x, y, z);
+        int px, pz;
+        if (y < 0 || !win_locate(x, z, &px, &pz)) return -1;
+        if (y >= g.sy) return 0;
+        const int v = g.cells[(int64_t(px) * g.sz + pz) * g.sy + y];
+        return is_air(v) ? 0 : v;
+    }
     if (x < 0 || x >= g.sx || z < 0 || z >= g.sz || y < 0) return -1;
     if (y >= g.sy) return 0;
     const int v = g.cells[(x * g.sz + z) * g.sy + y];
     return is_air(v) ? 0 : v;
 }
 
-int64_t write_cell(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units) {
+int64_t world_cell(int64_t x, int64_t y, int64_t z) {
+    if (!g.cells || y < 0 || y >= g.sy) return -1;
+    if (g.endless) {
+        int px, pz;
+        if (!win_locate(x, z, &px, &pz)) return -1;
+        return g.cells[(int64_t(px) * g.sz + pz) * g.sy + y];
+    }
+    if (x < 0 || x >= g.sx || z < 0 || z >= g.sz) return -1;
+    return g.cells[(x * g.sz + z) * g.sy + y];
+}
+
+int64_t write_cell_phys(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units) {
     *units = 1;
     if (!g.cells || x < 0 || x >= g.sx || y < 0 || y >= g.sy || z < 0 || z >= g.sz) return -1;
     const int64_t col = x * g.sz + z;
@@ -308,10 +362,33 @@ int64_t write_cell(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units) 
     return oldid;
 }
 
+int64_t write_cell(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units) {
+    *units = 1;
+    if (g.endless) {
+        int px, pz;
+        if (!g.cells || y < 0 || y >= g.sy || !win_locate(x, z, &px, &pz)) return -1;
+        return write_cell_phys(px, y, pz, id, units);
+    }
+    return write_cell_phys(x, y, z, id, units);
+}
+
 int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad) {
     *units = 1;
     *bad = false;
     if (!g.cells) return -1;
+    if (g.endless) {
+        if (id < 0 || id >= kBlocks) {
+            *bad = true;
+            return -1;
+        }
+        if (land_mode()) return land_set(x, y, z, id, bad);
+        int px, pz;
+        if (y < 0 || y >= g.sy || !win_locate(x, z, &px, &pz)) {
+            *bad = true;
+            return -1;
+        }
+        return write_cell_phys(px, y, pz, id, units);
+    }
     if (id < 0 || id >= kBlocks || x < 0 || x >= g.sx || y < 0 || y >= g.sy || z < 0 || z >= g.sz) {
         *bad = true;
         return -1;
@@ -319,20 +396,56 @@ int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* b
     return write_cell(x, y, z, id, units);
 }
 
+namespace {
+// A place of the world there is (see kWideMin): false when it is not one.
+bool decode_place(int64_t p, int64_t out[3]) {
+    if (g.endless) return wide_decode(p, &out[0], &out[1], &out[2]);
+    if (p < 0 || p >= (int64_t(1) << 24)) return false;
+    out[0] = p & 255; out[1] = (p >> 8) & 255; out[2] = (p >> 16) & 255;
+    return true;
+}
+}  // namespace
+
 int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad) {
     *units = 1;
     *bad = false;
     if (!g.cells) return 0;
-    if (id < 0 || id >= kBlocks || over < -1 || over >= kBlocks || a < 0 || b < 0 || a >= (int64_t(1) << 24) || b >= (int64_t(1) << 24)) {
+    int64_t pa[3] = {0, 0, 0}, pb[3] = {0, 0, 0};
+    if (id < 0 || id >= kBlocks || over < -1 || over >= kBlocks || !decode_place(a, pa) || !decode_place(b, pb)) {
         *bad = true;
         return 0;
     }
     int64_t lo[3], hi[3];
+    for (int i = 0; i < 3; ++i) {
+        lo[i] = pa[i] < pb[i] ? pa[i] : pb[i];
+        hi[i] = pa[i] < pb[i] ? pb[i] : pa[i];
+    }
+    if (g.endless) {
+        if (land_mode()) return land_fill(lo, hi, int(id), int(over), false, nullptr, 0, units);
+        if (lo[1] < 0) lo[1] = 0;
+        if (hi[1] >= g.sy) hi[1] = g.sy - 1;
+        if (lo[1] > hi[1]) return 0;
+        // one decision for the whole box: a small one repairs the light cell by cell, a big one writes raw and lights the window again
+        auto span = [](int64_t l, int64_t h) { return std::min<int64_t>(h - l + 1, kWinCols); };
+        const bool small = span(lo[0], hi[0]) * span(lo[1], hi[1]) * span(lo[2], hi[2]) <= 64;
+        int64_t changed = 0, total = 1;
+        for (int slot = 0; slot < 256; ++slot) {
+            int64_t cx, cz;
+            if (!win_piece_at(slot, &cx, &cz)) continue;
+            const int64_t wx0 = std::max(lo[0], cx * 16), wx1 = std::min(hi[0], cx * 16 + 15);
+            const int64_t wz0 = std::max(lo[2], cz * 16), wz1 = std::min(hi[2], cz * 16 + 15);
+            if (wx0 > wx1 || wz0 > wz1) continue;
+            const int ox = (slot >> 4) * 16 - int(cx * 16), oz = (slot & 15) * 16 - int(cz * 16);   // world -> physical, inside this piece
+            int64_t u = 0;
+            changed += fill_region(int(wx0 + ox), int(wx1 + ox), int(lo[1]), int(hi[1]), int(wz0 + oz), int(wz1 + oz), int(id), int(over),
+                                   [](int, int, int) { return true; }, &u, small ? 1 : 0);
+            total += u;
+        }
+        *units = total;
+        return changed;
+    }
     const int64_t lim[3] = {g.sx, g.sy, g.sz};
     for (int i = 0; i < 3; ++i) {
-        const int64_t p = (a >> (8 * i)) & 255, q = (b >> (8 * i)) & 255;
-        lo[i] = p < q ? p : q;
-        hi[i] = p < q ? q : p;
         if (hi[i] >= lim[i]) hi[i] = lim[i] - 1;
         if (lo[i] > hi[i]) return 0;
     }
@@ -344,13 +457,41 @@ int64_t ball(int64_t c, int64_t r, int64_t id, int64_t over, int64_t* units, boo
     *units = 1;
     *bad = false;
     if (!g.cells) return 0;
-    if (id < 0 || id >= kBlocks || over < -1 || over >= kBlocks || c < 0 || c >= (int64_t(1) << 24) || r < 0) {
+    int64_t pc[3] = {0, 0, 0};
+    if (id < 0 || id >= kBlocks || over < -1 || over >= kBlocks || !decode_place(c, pc) || r < 0) {
         *bad = true;
         return 0;
     }
     if (r > 64) r = 64;
-    const int64_t cx = c & 255, cy = (c >> 8) & 255, cz = (c >> 16) & 255;
+    const int64_t cx = pc[0], cy = pc[1], cz = pc[2];
     const int64_t rb = (r + 3) >> 2;   // the radius in whole blocks, rounded up
+    if (g.endless) {
+        int64_t lo[3] = {cx - rb, cy - rb, cz - rb}, hi[3] = {cx + rb, cy + rb, cz + rb};
+        if (land_mode()) return land_fill(lo, hi, int(id), int(over), true, pc, r, units);
+        if (lo[1] < 0) lo[1] = 0;
+        if (hi[1] >= g.sy) hi[1] = g.sy - 1;
+        if (lo[1] > hi[1]) return 0;
+        const bool small = (2 * rb + 1) * (hi[1] - lo[1] + 1) * (2 * rb + 1) <= 64;
+        int64_t changed = 0, total = 1;
+        for (int slot = 0; slot < 256; ++slot) {
+            int64_t pcx, pcz;
+            if (!win_piece_at(slot, &pcx, &pcz)) continue;
+            const int64_t wx0 = std::max(lo[0], pcx * 16), wx1 = std::min(hi[0], pcx * 16 + 15);
+            const int64_t wz0 = std::max(lo[2], pcz * 16), wz1 = std::min(hi[2], pcz * 16 + 15);
+            if (wx0 > wx1 || wz0 > wz1) continue;
+            const int64_t ox = (slot >> 4) * 16 - pcx * 16, oz = (slot & 15) * 16 - pcz * 16;
+            int64_t u = 0;
+            changed += fill_region(int(wx0 + ox), int(wx1 + ox), int(lo[1]), int(hi[1]), int(wz0 + oz), int(wz1 + oz), int(id), int(over),
+                                   [&](int x, int y, int z) {
+                                       const int64_t dx = x - ox - cx, dy = y - cy, dz = z - oz - cz;
+                                       return 16 * (dx * dx + dy * dy + dz * dz) <= r * r;
+                                   },
+                                   &u, small ? 1 : 0);
+            total += u;
+        }
+        *units = total;
+        return changed;
+    }
     const int64_t x0 = cx - rb < 0 ? 0 : cx - rb, x1 = cx + rb >= g.sx ? g.sx - 1 : cx + rb;
     const int64_t y0 = cy - rb < 0 ? 0 : cy - rb, y1 = cy + rb >= g.sy ? g.sy - 1 : cy + rb;
     const int64_t z0 = cz - rb < 0 ? 0 : cz - rb, z1 = cz + rb >= g.sz ? g.sz - 1 : cz + rb;
@@ -408,9 +549,10 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
 }
 
 void set_cam(int64_t x, int64_t y, int64_t z) {
-    g.cx = clampi(x, -(int64_t(1) << 22), int64_t(1) << 22);
+    const int64_t lim = g.endless ? kCamLimit : int64_t(1) << 22;   // the window follows the camera as far as a wide place goes
+    g.cx = clampi(x, -lim, lim);
     g.cy = clampi(y, -(int64_t(1) << 22), int64_t(1) << 22);
-    g.cz = clampi(z, -(int64_t(1) << 22), int64_t(1) << 22);
+    g.cz = clampi(z, -lim, lim);
 }
 void set_look(int64_t yaw, int64_t pitch, int64_t dist, int64_t flags) {
     g.yaw = yaw & 4095;
@@ -431,6 +573,18 @@ void set_sky(int64_t high, int64_t low, int64_t night, int64_t lamp) {
 bool set_mark(int64_t cell, int64_t crack, int64_t c) {
     if (cell == -1) {
         g.mark_cell = -1;
+        g.mark_abs = false;
+        return true;
+    }
+    if (g.endless) {   // a wide place: kept in world places for the processor's walk, and in the window's own columns for the chip
+        int64_t p[3];
+        if (!wide_decode(cell, &p[0], &p[1], &p[2])) return false;
+        g.mark_x = p[0]; g.mark_y = p[1]; g.mark_z = p[2];
+        int px, pz;
+        g.mark_cell = (p[1] < g.sy && win_locate(p[0], p[2], &px, &pz)) ? (int64_t(px) | (p[1] << 8) | (int64_t(pz) << 16)) : -1;   // far away: the chip shows no cell
+        g.mark_abs = true;
+        g.mark_crack = int(clampi(crack, 0, 8));
+        g.mark_col = int(c & 15);
         return true;
     }
     if (cell < 0 || cell >= (int64_t(1) << 24)) return false;
@@ -440,9 +594,10 @@ bool set_mark(int64_t cell, int64_t crack, int64_t c) {
     return true;
 }
 void set_at(int64_t x, int64_t y, int64_t z) {
-    g.at_x = clampi(x, -(int64_t(1) << 22), int64_t(1) << 22);
+    const int64_t lim = g.endless ? kCamLimit : int64_t(1) << 22;
+    g.at_x = clampi(x, -lim, lim);
     g.at_y = clampi(y, -(int64_t(1) << 22), int64_t(1) << 22);
-    g.at_z = clampi(z, -(int64_t(1) << 22), int64_t(1) << 22);
+    g.at_z = clampi(z, -lim, lim);
 }
 
 // ------------------------------------------------------------------ drawing
@@ -463,6 +618,7 @@ constexpr int64_t kApp = 9 * 256;                     // a texture shows while a
 
 // The far layer (plan 1.8): the steepest column height seen along 169 directions from the view distance out to 56
 // blocks, painted as `high` onto the sky pixels below that line.
+template <bool Wr>
 void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups) {
     const State& S = g;
     const int64_t focal = S.f_focal;
@@ -477,9 +633,16 @@ void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups
         bool any = false;
         for (int64_t d = S.dist - 1; d <= 56; d += 2) {
             const int64_t x = fl_shr(ex + fl_shr(dx * d, 6), 8), z = fl_shr(ez + fl_shr(dz * d, 6), 8);
-            if (x < 0 || x >= S.sx || z < 0 || z >= S.sz) break;
+            int64_t col = x * S.sz + z;
+            if constexpr (Wr) {
+                int px, pz;
+                if (!win_locate(x, z, &px, &pz)) break;   // the piece is not in the window
+                col = col_index(px, pz);
+            } else {
+                if (x < 0 || x >= S.sx || z < 0 || z >= S.sz) break;
+            }
             ++*lookups;
-            const int64_t h = S.top[x * S.sz + z];
+            const int64_t h = S.top[col];
             const int64_t e = ((h * 256 - ey) * 256) / d;
             if (!any || e > best) { best = e; any = true; }
         }
@@ -510,7 +673,8 @@ void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups
 
 }  // namespace
 
-void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
+template <bool Wr>
+void draw_impl(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     State& S = g;
     r->ok = false;
     r->steps = r->lookups = r->units = 0;
@@ -523,7 +687,7 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const uint32_t* g_inv = g_inv_t[fi];
     const int64_t focal = kFocals[fi];
     const int64_t sxm = S.sx, sym = S.sy, szm = S.sz;
-    const int64_t ex = clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = clampi(S.cz, 0, szm * 256 - 1);
+    const int64_t ex = Wr ? S.cx : clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = Wr ? S.cz : clampi(S.cz, 0, szm * 256 - 1);   // the window has no wall: the eye is anywhere
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
     const int64_t Fx = fl_shr(sn_y * cs_p, 14), Fy = sn_p, Fz = fl_shr(cs_y * cs_p, 14);
     const int64_t Rx = cs_y, Rz = -sn_y;
@@ -540,17 +704,19 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const int64_t x0 = ex >> 8, y0 = ey >> 8, z0 = ez >> 8;
     const int64_t fx8 = ex & 255, fy8 = ey & 255, fz8 = ez & 255;
     const int64_t strideX = szm * sym, strideZ = sym;
-    const int64_t idx0 = x0 * strideX + z0 * strideZ + y0;
+    const int64_t idx0 = Wr ? widx(x0, y0, z0) : x0 * strideX + z0 * strideZ + y0;
     const uint8_t* cells = S.cells;
     const int m0 = cells[idx0];
     const bool eye_wet = !is_air(m0) && liquid(m0);
     const int m0l = cell_lb(idx0);   // a plant's cell has its light as an air cell has
     const int la0 = is_air(m0l) ? m0l : 0x87;   // the light seen from the eye while no air cell has been passed (water: sky)
     int64_t mark_idx = -1;
-    if (S.mark_cell >= 0) {
+    if (!Wr && S.mark_cell >= 0) {
         const int64_t mx = S.mark_cell & 255, my = (S.mark_cell >> 8) & 255, mz = (S.mark_cell >> 16) & 255;
         if (mx < sxm && my < sym && mz < szm) mark_idx = mx * strideX + mz * strideZ + my;
     }
+    const bool mark_on = Wr && S.mark_abs;
+    const int64_t mkx = S.mark_x, mky = S.mark_y, mkz = S.mark_z;   // the endless window marks a world place
     const int64_t crack = S.mark_crack;
     const int mark_col = S.mark_col;
     int64_t steps = 0, hits = 0;
@@ -576,8 +742,8 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
             const int64_t tx0 = (((sgnx > 0 ? 256 - fx8 : fx8)) * tdx) >> 8;
             const int64_t tz0 = (((sgnz > 0 ? 256 - fz8 : fz8)) * tdz) >> 8;
             int64_t kx = (tx0 << 2) | 2, ky = ky0, kz = (tz0 << 2);
-            const int64_t kx_exit = ((tx0 + (sgnx > 0 ? sxm - 1 - x0 : x0) * tdx) << 2) | 2;
-            const int64_t kz_exit = ((tz0 + (sgnz > 0 ? szm - 1 - z0 : z0) * tdz) << 2);
+            const int64_t kx_exit = Wr ? kNoExit : ((tx0 + (sgnx > 0 ? sxm - 1 - x0 : x0) * tdx) << 2) | 2;
+            const int64_t kz_exit = Wr ? kNoExit : ((tz0 + (sgnz > 0 ? szm - 1 - z0 : z0) * tdz) << 2);
             const int64_t tlim = (D256 * int64_t(g_inv[p])) >> 16;
             int64_t LK = (tlim + 1) << 2;
             if (kx_exit < LK) LK = kx_exit;
@@ -597,18 +763,21 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                     if (kk >= LK) break;
                     kx += stx;
                     idx += idxx; last = idxx; xx += sgnx;
+                    if constexpr (Wr) idx = widx(xx, yy, zz);
                     face = sgnx > 0 ? 0 : 1;
                 } else if (ky < kz) {
                     kk = ky;
                     if (kk >= LK) break;
                     ky += sty;
                     idx += idy; last = idy; yy += idy;
+                    if constexpr (Wr) idx = widx(xx, yy, zz);
                     face = sgny > 0 ? 2 : 3;
                 } else {
                     kk = kz;
                     if (kk >= LK) break;
                     kz += stz;
                     idx += idxz; last = idxz; zz += sgnz;
+                    if constexpr (Wr) idx = widx(xx, yy, zz);
                     face = sgnz > 0 ? 4 : 5;
                 }
                 ++steps;
@@ -622,7 +791,7 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                     const int64_t t0 = kk >> 2, kexit = std::min(std::min(kx, ky), std::min(kz, LK));
                     const int64_t cxn = xx * 256, czn = zz * 256, cyn = yy * 256;
                     const int64_t den[2] = {dx - dz, dx + dz};
-                    const int64_t num[2] = {cxn - czn - ex + ez, 256 + cxn + czn - ex - ez};
+                    const int64_t num[2] = {(cxn - ex) - (czn - ez), 256 + (cxn - ex) + (czn - ez)};   // differences first: the numbers stay small far from home
                     int64_t tq[2];
                     for (int k = 0; k < 2; ++k) {
                         tq[k] = -1;
@@ -666,7 +835,7 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                         }
                         c = tc;
                         level = level_of(dk);
-                        if (idx == mark_idx && textured) {
+                        if ((Wr ? (mark_on && xx == mkx && yy == mky && zz == mkz) : idx == mark_idx) && textured) {
                             const int64_t eu = cu - 51 < 0 ? 51 - cu : cu - 51, ev = cu - 205 < 0 ? 205 - cu : cu - 205;
                             if (eu < 8 || ev < 8 || (cu >= 51 && cu <= 205 && (cv < kEdge || cv > 255 - kEdge))) { c = mark_col; level = 100; }
                             else if (crack > 0 && kCrackRank[(7 - int(cv >> 5)) * 8 + int(cu >> 5)] < crack * 4) { c = 0; }
@@ -685,7 +854,7 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 const bool textured = B.set && ti != kNoTex && S.texset[ti];
                 const int64_t dax = face < 2 ? adx : (face < 4 ? ady : adz);
                 const bool near = dist256 * int64_t(g_lenq[p]) * 64 < kApp * dax;   // distance over the cosine of the view angle
-                const bool marked = idx == mark_idx;
+                const bool marked = Wr ? (mark_on && xx == mkx && yy == mky && zz == mkz) : idx == mark_idx;
                 int tc = 6;
                 int64_t fa = 0, fb = 0;   // the hit's place on the face, 0..255 on its two axes
                 int u = 0, v = 0;
@@ -714,7 +883,8 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 ++hits;
                 // the light of the air cell in front, blended with its three neighbours in the face's plane when the hit is close
                 const int fv = la;
-                const int64_t pi = idx - last;
+                int64_t pi = idx - last;
+                if constexpr (Wr) pi = widx(face < 2 ? xx - sgnx : xx, (face == 2 || face == 3) ? yy - sgny : yy, face >= 4 ? zz - sgnz : zz);
                 int dk = dark_of(fv);
                 if (B.flags & kFlagGlow) {
                     c = tc;
@@ -722,12 +892,23 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 } else {
                     if (textured && near && is_air(cell_lb(pi))) {
                         const int64_t fx_ = face < 2 ? xx - sgnx : xx, fy_ = (face == 2 || face == 3) ? yy - sgny : yy, fz_ = face >= 4 ? zz - sgnz : zz;
-                        if (fx_ >= 1 && fx_ <= sxm - 2 && fy_ >= 1 && fy_ <= sym - 2 && fz_ >= 1 && fz_ <= szm - 2) {
+                        if ((Wr || (fx_ >= 1 && fx_ <= sxm - 2 && fz_ >= 1 && fz_ <= szm - 2)) && fy_ >= 1 && fy_ <= sym - 2) {
                             const int ga = int(fa), gb = int(fb);
                             const int64_t sa = face < 2 ? strideZ : strideX;
                             const int64_t sb = face < 2 ? 1 : (face < 4 ? strideZ : 1);
                             const int64_t da = ga < 128 ? -sa : sa, db = gb < 128 ? -sb : sb;
-                            const int a = cell_lb(pi + da), b = cell_lb(pi + db), d = cell_lb(pi + da + db);   // a plant is air to the light
+                            int a, b, d;
+                            if constexpr (Wr) {   // the neighbours by place: the physical columns wrap
+                                const int64_t sga = ga < 128 ? -1 : 1, sgb = gb < 128 ? -1 : 1;
+                                int64_t ao[3] = {0, 0, 0}, bo[3] = {0, 0, 0};
+                                if (face < 2) { ao[2] = sga; bo[1] = sgb; } else if (face < 4) { ao[0] = sga; bo[2] = sgb; } else { ao[0] = sga; bo[1] = sgb; }
+                                auto at3 = [&](int64_t ox, int64_t oy, int64_t oz) { return cell_lb(widx(fx_ + ox, fy_ + oy, fz_ + oz)); };
+                                a = at3(ao[0], ao[1], ao[2]);
+                                b = at3(bo[0], bo[1], bo[2]);
+                                d = at3(ao[0] + bo[0], ao[1] + bo[1], ao[2] + bo[2]);
+                            } else {
+                                a = cell_lb(pi + da); b = cell_lb(pi + db); d = cell_lb(pi + da + db);   // a plant is air to the light
+                            }
                             if (a != fv || b != fv || d != fv) {
                                 const int wa = ga < 128 ? 128 - ga : ga - 127, wb = gb < 128 ? 128 - gb : gb - 127;   // 1..128 of 256
                                 auto val = [&](int w) { return is_air(w) ? dark_of(w) : dk + kCorner; };
@@ -767,7 +948,7 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
         }
     }
     int64_t lookups = 0;
-    if ((S.look_flags & 1) != 0 && S.pitch <= 600 && S.pitch >= -600) far_layer(cb, ex, ey, ez, &lookups);
+    if ((S.look_flags & 1) != 0 && S.pitch <= 600 && S.pitch >= -600) far_layer<Wr>(cb, ex, ey, ez, &lookups);
     S.drawn = true;
     r->steps = steps;
     r->lookups = lookups;
@@ -775,14 +956,20 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     r->ok = true;
 }
 
+void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
+    if (g.endless) draw_impl<true>(cb, lv, r);
+    else draw_impl<false>(cb, lv, r);
+}
+
 // ------------------------------------------------------------------ pick
-int64_t pick(int64_t reach, int64_t* units) {
+template <bool Wr>
+int64_t pick_impl(int64_t reach, int64_t* units) {
     *units = 1;
     State& S = g;
     if (!S.cells) return -1;
     const int64_t focal = S.focal;
     const int64_t sxm = S.sx, sym = S.sy, szm = S.sz;
-    const int64_t ex = clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = clampi(S.cz, 0, szm * 256 - 1);
+    const int64_t ex = Wr ? S.cx : clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = Wr ? S.cz : clampi(S.cz, 0, szm * 256 - 1);
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
     const int64_t dx = fl_shr(sn_y * cs_p, 14) * focal, dy = sn_p * focal, dz = fl_shr(cs_y * cs_p, 14) * focal;
     reach = clampi(reach, 0, 32 * 256);
@@ -798,9 +985,9 @@ int64_t pick(int64_t reach, int64_t* units) {
     const int64_t tz0 = ((sgnz > 0 ? 256 - fz8 : fz8) * tdz) >> 8;
     int64_t kx = (tx0 << 2) | 2, ky = (ty0 << 2) | 1, kz = tz0 << 2;
     int64_t LK = (tlim + 1) << 2;
-    const int64_t ex_k = ((tx0 + (sgnx > 0 ? sxm - 1 - x0 : x0) * tdx) << 2) | 2;
+    const int64_t ex_k = Wr ? kNoExit : ((tx0 + (sgnx > 0 ? sxm - 1 - x0 : x0) * tdx) << 2) | 2;
     const int64_t ey_k = ((ty0 + (sgny > 0 ? sym - 1 - y0 : y0) * tdy) << 2) | 1;
-    const int64_t ez_k = (tz0 + (sgnz > 0 ? szm - 1 - z0 : z0) * tdz) << 2;
+    const int64_t ez_k = Wr ? kNoExit : (tz0 + (sgnz > 0 ? szm - 1 - z0 : z0) * tdz) << 2;
     if (ex_k < LK) LK = ex_k;
     if (ey_k < LK) LK = ey_k;
     if (ez_k < LK) LK = ez_k;
@@ -818,7 +1005,7 @@ int64_t pick(int64_t reach, int64_t* units) {
             kz += tdz << 2; z += sgnz; face = sgnz > 0 ? 4 : 5;
         }
         ++steps;
-        const int m = S.cells[(x * szm + z) * sym + y];
+        const int m = Wr ? S.cells[widx(x, y, z)] : S.cells[(x * szm + z) * sym + y];
         if (is_air(m)) continue;
         if (S.blk[m].flags & (kFlagLiquid | kFlagNoTarget)) continue;
         if (flags_cross(S.blk[m].flags)) {
@@ -836,11 +1023,16 @@ int64_t pick(int64_t reach, int64_t* units) {
             if (!inside || tin > tout || (tin << 2) >= LK) continue;
         }
         *units = 1 + steps;
+        S.last_face = face;
+        if (Wr) return wide_place(x, y, z);
         return x | (y << 8) | (z << 16) | (int64_t(face) << 24);
     }
     *units = 1 + steps;
     return -1;
 }
+
+int64_t pick(int64_t reach, int64_t* units) { return g.endless ? pick_impl<true>(reach, units) : pick_impl<false>(reach, units); }
+int64_t pick_face() { return g.last_face; }
 
 // ------------------------------------------------------------------ sprites
 int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units) {
@@ -853,6 +1045,7 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
     if (w == 0 || h == 0) return 0;
     const int64_t focal = S.f_focal;
     const int64_t rx = S.at_x - S.f_ex, ry = S.at_y - S.f_ey, rz = S.at_z - S.f_ez;
+    if (S.endless && (rx > (int64_t(1) << 30) || rx < -(int64_t(1) << 30) || rz > (int64_t(1) << 30) || rz < -(int64_t(1) << 30) || ry > (int64_t(1) << 30) || ry < -(int64_t(1) << 30))) return 0;   // keeps the squares below inside 64 bits
     const int64_t z = fl_shr(rx * S.f_fx + ry * S.f_fy + rz * S.f_fz, 14);
     if (z < 16) return 0;
     const bool sky_only = (flags & 4) != 0, bright = (flags & 2) != 0, mirror = (flags & 1) != 0;
@@ -879,8 +1072,10 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
     if (!bright && !sky_only) {
         const int64_t ax = fl_shr(S.at_x, 8), ay = fl_shr(S.at_y, 8), az = fl_shr(S.at_z, 8);
         int fv = 0x87;
-        if (ax >= 0 && ax < S.sx && az >= 0 && az < S.sz && ay >= 0 && ay < S.sy) {
-            const int v = cell_lb((ax * S.sz + az) * S.sy + ay);
+        int pxc = int(ax), pzc = int(az);
+        const bool inside = S.endless ? win_locate(ax, az, &pxc, &pzc) : (ax >= 0 && ax < S.sx && az >= 0 && az < S.sz);
+        if (inside && ay >= 0 && ay < S.sy) {
+            const int v = cell_lb((int64_t(pxc) * S.sz + pzc) * S.sy + ay);
             if (is_air(v)) fv = v;
         }
         int dk = dark_of(fv);

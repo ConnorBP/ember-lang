@@ -1,0 +1,10 @@
+// bits(m): how many of the low 32 bits are set; low_bit(m): the lowest set one, -1 for none. GLSL ES 3.00 has neither: the same numbers on both sides (plan_GPU_SHADERS 10.6).
+@shader
+fn masks(x: f32, y: f32) -> i64 {
+    let m: i64 = hash(x as i64, y as i64) * 65537 + ((x as i64 & 1) << 31);
+    let a: i64 = bits(m) % 8;
+    let b: i64 = low_bit(m * (y as i64 % 5 == 0 ? 0 : 1) << (x as i64 % 7)) + 1;
+    return 1 + (a * 2 + b) % 14;
+}
+@on_tick
+fn tick() { shade(masks); }

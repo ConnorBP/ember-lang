@@ -47,6 +47,7 @@ struct Opts {
     int mutant = 0;
     bool interp = true, jit = true;
     int depth = 0;           // --depth N: run every back end at this call-depth limit (the module was emitted for the default)
+    bool debug = false;      // --debug: checked arithmetic (a signed overflow traps), as ember_cli --debug; the wasm emitter refuses it
     bool imported = false;   // --wasm-out gets the imported-memory module (a host with its own memory and natives), not the self-contained one
 };
 
@@ -258,6 +259,7 @@ static int runner_main(int argc, char** argv) {
         else if (a == "--wasm-out" && i + 1 < argc) o.wasm_out = argv[++i];
         else if (a == "--cases" && i + 1 < argc) o.cases_arg = argv[++i];
         else if (a == "--imported") o.imported = true;
+        else if (a == "--debug") o.debug = true;
         else if (a == "--depth" && i + 1 < argc) o.depth = std::atoi(argv[++i]);
         else if (a == "--no-interp") o.interp = false;
         else if (a == "--no-jit") o.jit = false;
@@ -276,6 +278,7 @@ static int runner_main(int argc, char** argv) {
     }
     bi.passes = o.passes;
     bi.mutant = o.mutant;
+    bi.debug = o.debug;
     bi.depth_elision = true;
     bi.allow_imports = false;   // library functions are not compared bit for bit (docs 1.4)
     // The corpus scripts use the whole standard extension set at the front end; the wasm emitter then refuses what it cannot do.

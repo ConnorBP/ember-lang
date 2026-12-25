@@ -25,6 +25,8 @@ typedef uint8_t GLboolean;
 typedef uint8_t GLubyte;
 typedef char GLchar;
 typedef std::ptrdiff_t GLsizeiptr;
+typedef void* GLsync;
+typedef uint64_t GLuint64;
 
 enum : GLenum {
   NO_ERROR_ = 0,
@@ -44,6 +46,7 @@ enum : GLenum {
   LUMINANCE = 0x1909,
   RGBA = 0x1908,
   UNPACK_ALIGNMENT = 0x0CF5,
+  UNPACK_ROW_LENGTH = 0x0CF2,
   PACK_ALIGNMENT = 0x0D05,
   FRAMEBUFFER = 0x8D40,
   COLOR_ATTACHMENT0 = 0x8CE0,
@@ -67,6 +70,13 @@ enum : GLenum {
   SCISSOR_TEST = 0x0C11,
   CULL_FACE = 0x0B44,
   MAX_TEXTURE_SIZE = 0x0D33,
+  PROGRAM_BINARY_RETRIEVABLE_HINT = 0x8257,
+  PROGRAM_BINARY_LENGTH = 0x8741,
+  NUM_PROGRAM_BINARY_FORMATS = 0x87FE,
+  VENDOR = 0x1F00,
+  SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
+  ALREADY_SIGNALED = 0x911A,
+  CONDITION_SATISFIED = 0x911C,
 };
 
 // Every entry point is listed once, here: the struct members, load() and Gles2::complete() are all generated from this list.
@@ -120,10 +130,28 @@ enum : GLenum {
   X(VertexAttribPointer, void, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void*))                                        \
   X(Viewport, void, (GLint, GLint, GLsizei, GLsizei))
 
+// Entry points that are good to have but not needed (ES 3.0 has them, a table made by hand may not): a missing one is not an error.
+#define EMBER_GLES2_OPT_FUNCS(X)                                                                                                \
+  X(GetProgramBinary, void, (GLuint, GLsizei, GLsizei*, GLenum*, void*))                                                        \
+  X(ProgramBinary, void, (GLuint, GLenum, const void*, GLsizei))                                                                \
+  X(ProgramParameteri, void, (GLuint, GLenum, GLint))                                                                           \
+  X(FenceSync, GLsync, (GLenum, GLbitfield))                                                                                    \
+  X(ClientWaitSync, GLenum, (GLsync, GLbitfield, GLuint64))                                                                     \
+  X(DeleteSync, void, (GLsync))                                                                                                 \
+  X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))                                                                       \
+  X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))                                                                         \
+  X(Uniform1iv, void, (GLint, GLsizei, const GLint*))
+
 struct Gles2 {
 #define EMBER_GLES2_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   EMBER_GLES2_FUNCS(EMBER_GLES2_MEMBER)
 #undef EMBER_GLES2_MEMBER
+#define EMBER_GLES2_OPT_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
+  EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_MEMBER)
+#undef EMBER_GLES2_OPT_MEMBER
+  bool can_clear_uint() const { return ClearBufferuiv != nullptr; }
+  bool can_fence() const { return FenceSync && ClientWaitSync && DeleteSync; }
+  bool can_save_programs() const { return GetProgramBinary && ProgramBinary && ProgramParameteri; }
 
   // get(name, user) resolves a C symbol ("glDrawArrays"); load() fills the table and returns true when every entry resolved.
   // `missing` receives the names that did not (space separated). The caller owns the context: GL 2.0 core entry points of an
@@ -138,6 +166,9 @@ struct Gles2 {
   }
     EMBER_GLES2_FUNCS(EMBER_GLES2_LOAD)
 #undef EMBER_GLES2_LOAD
+#define EMBER_GLES2_OPT_LOAD(name, ret, args) name = reinterpret_cast<ret(EMBER_GLAPI*) args>(get("gl" #name, user));
+    EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_LOAD)
+#undef EMBER_GLES2_OPT_LOAD
     return missing.empty();
   }
 

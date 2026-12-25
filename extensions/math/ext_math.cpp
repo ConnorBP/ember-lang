@@ -129,6 +129,17 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("lerp_f32", type_f32(), {type_f32(),type_f32(),type_f32()}, (void*)&n_lerp_f32);
     NativeTable t = b.build();
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
+    // The JIT may replace these by machine instructions (CodeGenCtx::audio.mathops); the inline code gives the same result
+    // for every input as the function above (including NaN and -0).
+    struct { const char* name; NativeIntrinsic k; } marks[] = {
+        {"sqrt", NativeIntrinsic::MathSqrtF32}, {"sqrt_f64", NativeIntrinsic::MathSqrtF64},
+        {"abs", NativeIntrinsic::MathAbsF32}, {"abs_f64", NativeIntrinsic::MathAbsF64}, {"abs_i64", NativeIntrinsic::MathAbsI64},
+        {"floor", NativeIntrinsic::MathFloorF32}, {"floor_f64", NativeIntrinsic::MathFloorF64},
+        {"min_f32", NativeIntrinsic::MathMinF32}, {"max_f32", NativeIntrinsic::MathMaxF32},
+        {"min_f64", NativeIntrinsic::MathMinF64}, {"max_f64", NativeIntrinsic::MathMaxF64},
+        {"min_i64", NativeIntrinsic::MathMinI64}, {"max_i64", NativeIntrinsic::MathMaxI64},
+    };
+    for (const auto& mk : marks) { auto it = m.find(mk.name); if (it != m.end()) it->second.intrinsic = mk.k; }
 }
 
 } // namespace ember::ext_math

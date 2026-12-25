@@ -5,12 +5,15 @@
 // caller keeps the core's CPU version. The result of render() is two textures with the colour index and the light of every
 // pixel (RGBA8, the value in the red channel), exactly what DisplayGl reads for the cart's own picture (DisplayGl::set_override).
 #pragma once
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "gles2_lite.hpp"
+#include "program_cache.hpp"
+#include "shader_pace.hpp"
 
 namespace ember::display {
 
@@ -37,14 +40,19 @@ class ShaderGl {
     int arr_id[kMaxArrays] = {};
     const uint8_t* arr_data[kMaxArrays] = {};
     int arr_len[kMaxArrays] = {};
+    const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
+    const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
+    const int* vend = nullptr;              // ec_shade_vend: the 8 ints of an endless world's call (null: a bounded world)
+    bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9))
     bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
   };
 
   // The block world (ec_vox_*; plan_GPU_SHADERS stage 5). The core plans what to upload (ec_vox_plan); the host carries the ops out here, once
   // a frame before render(), and the shaders that read `vox` draw from copy `display`.
   // kind 0 make the copy's textures (the cells: 2,048 x rows R8UI, no data; the map of heights, 256 x 320 RGBA8UI, blank) and, 1 upload cell rows,
-  // 2 upload rows of the map of heights (1,024 bytes a row of ec_vox_heights())
+  // 2 upload rows of the map of heights (1,024 bytes a row of ec_vox_heights()), 3 (an endless world) upload a piece of 16 x 16 columns as one
+  // rectangle of 1,024 x 16 texels: `row` is the piece (qx * 16 + qz), `rows` the plane (0 the cells, 1 their light), its bytes `cells` + (qx * 4096 + qz * 16) * 64 (+ 4,194,304 for the light)
   struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };
   struct VoxFrame {
     const VoxOp* ops = nullptr;
@@ -57,6 +65,12 @@ class ShaderGl {
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
   };
   void vox_frame(const VoxFrame& f);
+  // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
+  long long see_draws() const { return see_draws_; }
+  long long see_skips() const { return see_skips_; }
+  long long aim_uploads() const { return aim_uploads_; }   // how many times the aim table went up (it is sent when it changed)
+  void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
+  void set_see_clear(bool on) { see_clear_ = on; }   // measuring: the walk pass clears its target before the draw (default on)
   long long vox_calls() const { return vox_calls_; }    // TexSubImage2D calls made for the world so far (the ops of the plans)
   long long vox_bytes() const { return vox_bytes_; }    // and the bytes in them
   // The bytes of a world copy as the GPU holds them (a synchronous read, for tests): rows x 2048, empty when there is no such copy.
@@ -72,12 +86,34 @@ class ShaderGl {
   bool init(const gl::Gles2& gl, std::string& err);
   void destroy();
   bool ready() const { return ready_; }
+  // The walk pass of vox_see needs a whole number target (RG32UI) and glClearBufferuiv: true when this context has both. When false the host calls
+  // ec_shader_see(0) before a cart loads and vox_see walks inside the shader (today's single program).
+  bool see_ok() const { return see_ok_; }
   const std::string& version() const { return version_; }
 
   // Compile a generated fragment shader. Returns its number, -1 with err on failure (the driver's log, with the cart's lines).
   // The same hash is never compiled twice. `uniform_names` and `kinds` (0 float, 1 int/bool) are the shader's own uniforms.
   int add_program(uint64_t hash, const std::string& glsl, const std::vector<std::string>& uniform_names, const std::vector<int>& kinds,
                   std::string& err, const std::vector<std::string>& array_names = {});
+  // Saved programs (plan_GPU_SHADERS 10.2): linked programs are kept as files in `dir` and loaded again by the next start. The key is the
+  // text, the driver's name and version and `build_id` (the console's build); a file that does not match, or does not link, is ignored and
+  // the program is built again. Does nothing when the driver has no program binaries. Call before add_program.
+  void set_program_cache(const std::string& dir, const std::string& build_id);
+  struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
+  const CacheStats& cache_stats() const { return cstats_; }
+  // The run time limit (plan_GPU_SHADERS 10.1): off until pace_start. A fence after each picture (never waited for) tells how long the chip
+  // took; ShaderPace turns that into a step (coarser, every other picture, off). `dir` holds the marker, the record and the quarantine, `key`
+  // names this cart on this driver and build. render() then answers false with err "locked" / "off" and the caller draws the CPU version.
+  // coarse pixels (B6) are not built yet: a step goes straight to every other picture.
+  void pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim = ShaderPace::Limits());
+  void pace_stop();                  // a clean end of the cart: the marker goes
+  void pace_frame_end();             // after render() (before the swap): the fence
+  void pace_poll();                  // after the swap, and at the start of render(): reads a fence that is done
+  bool pace_active() const { return pace_on_; }
+  const ShaderPace& pace() const { return pace_; }
+  ShaderGuard& guard() { return guard_; }
+  const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
+  int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
   void clear_programs();
 
@@ -87,7 +123,7 @@ class ShaderGl {
   // The sprites that wait on the shaders' depth (ec_away_hu / ec_away_dist): set before render(), null for none.
   void set_away(const uint8_t* hu, const uint16_t* dz) { away_hu_ = hu; away_dz_ = dz; }
   // The fused pass (plan_GPU_SHADERS 7.3 D): one pass of 160 x 144 with three attachments (the display's cells, the colour index, the light) draws the one
-  // full-screen shader, merges the cart's picture and does the display's first pass. It is used for a frame of exactly one `shade` call with fuse_ok,
+  // shader (over the whole screen or a rectangle), merges the cart's picture and does the display's first pass. It is used for a frame of exactly one `shade` call with fuse_ok,
   // whose program has `u_fuse` (a generated shader with the new main), when set_draw_buffers() was given the function; every other frame is drawn as
   // before. render() then only prepares (the uploads); the display draws the pass from where it draws its P0 (DisplayGl::set_p0_hook), because the pass
   // needs the table and the level of this frame: draw_fused() does and returns the cells texture, 0 when this frame is not fused.
@@ -110,7 +146,8 @@ class ShaderGl {
     std::vector<int> aloc;   // the samplers of the u8 arrays
     int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
-    int u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
+    int u_aim = -1, u_hit = -1, u_reach = -1;
+    int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
     // Three copies, used in turn: a frame draws from one and sub-uploads into the next one, which the GPU finished drawing from two frames ago.
@@ -128,7 +165,8 @@ class ShaderGl {
     int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1;
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
-  bool link(const std::string& fs, unsigned& id, std::string& err);
+  bool link(const std::string& fs, unsigned& id, std::string& err, bool cacheable = false);
+  ProgramCache::Key cache_key(const std::string& fs) const;
   unsigned make_tex(int w, int h, unsigned fmt, const void* data);
   bool make_target(Target& t);
   void bind(int unit, unsigned tex);
@@ -137,9 +175,34 @@ class ShaderGl {
   void free_all();
   void make_map(int copy);
   bool make_fused_target();
+  // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
+  unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
+  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
+  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1;
+  bool see_ok_ = false;
+  // The walk pass is drawn again only when its input changed (J14): the same camera, aim, reach, rectangle origin, program and world as the pass drawn last
+  // (one see call in the picture; with more the passes share the ring and are always drawn). `see_gen_` counts everything that changes what the walk reads.
+  struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}, ve[8] = {}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
+    bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(ve, o.ve, sizeof ve) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
+  SeeKey see_key_;
+  bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
+  unsigned long long see_gen_ = 1;
+  long long see_draws_ = 0, see_skips_ = 0;
+  bool see_pass(const CallDesc& c, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;
+  ShaderPace pace_;
+  ShaderGuard guard_;
+  bool pace_on_ = false;
+  std::string pace_key_;
+  void* fence_ = nullptr;
+  double fence_t_ = 0, render_t0_ = 0;
+  unsigned long long fence_n_ = 0;
+  int pace_skipped_ = 0;
+  ProgramCache cache_;
+  std::string cache_build_;
+  CacheStats cstats_;
   bool ready_ = false;
   std::string version_;
   unsigned quad_ = 0, vs_ = 0;

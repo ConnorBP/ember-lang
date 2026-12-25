@@ -1,0 +1,13 @@
+// smoothstep(a, b, x): a word of the shader system, written in plain Ember when the cart uses it. The CPU and the GPU must agree.
+global t: f32 = 0.0;
+
+@shader
+fn soft(x: f32, y: f32) -> i64 {
+    let s: f32 = smoothstep(20.0, 140.0, x);          // an edge across the screen
+    let r: f32 = smoothstep(100.0, 140.0, y);
+    let band: f32 = smoothstep(0.0, 1.0, fract(x * 0.05 + t)) * (1.0 - smoothstep(0.7, 1.0, fract(x * 0.05 + t)));
+    return 1 + (s * 7.0) as i64 + (band * 6.0) as i64 + (y > 100.0 ? (r * 2.0) as i64 : 0);
+}
+
+@on_tick
+fn tick() { t += 0.01; shade(soft); }

@@ -31,6 +31,7 @@
 #include "binding_builder.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
+#include "thin_lower.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -239,6 +240,26 @@ bool build(const std::string& src, int variant, Built& out, std::string& err) {
         ctx.enable_regalloc = true;
         ctx.audio.inline_samples = ctx.audio.forward = ctx.audio.operands = ctx.audio.cmp_branch = true;
         ctx.audio.index = ctx.audio.layout = ctx.audio.frame_sp = true;
+        // level 2 of the generator (plan_ARM_SPEED 4): the words of kDefaultAudioJitSpec. EMBER_AOT_JIT (a spec as EMBER_JIT_LEVEL takes:
+        // 0, 1, 2 or a list of option words) makes a build with other words, to measure or to hunt a fault.
+        std::string aerr;
+        const char* spec = std::getenv("EMBER_AOT_JIT");
+        if (!ember::apply_codegen_spec(ctx, spec && *spec ? spec : "2", nullptr, &aerr)) { err = "EMBER_AOT_JIT: " + aerr; return false; }
+    }
+    // Nothing in the module calls itself, no call is indirect and the chain is far below the limit: the depth count (about 9
+    // instructions a call) can never fire, so the code leaves it out. aot_instance runs the code at the default limit.
+    if (ctx.audio.nodepth) {
+        ember::CodeGenCtx lc = ctx;
+        lc.pass_manager = nullptr; lc.analysis_manager = nullptr; lc.inline_funcs = nullptr; lc.enable_regalloc = false;
+        std::vector<ember::ThinFunction> lowered;
+        lowered.reserve(program.funcs.size());
+        for (const auto& fn : program.funcs) lowered.push_back(ember::lower_function(fn, lc));
+        std::vector<const ember::ThinFunction*> view;
+        for (const auto& t : lowered) view.push_back(&t);
+        const int worst = ember::thin_call_graph_depth(view);
+        bool whole = true;
+        for (const auto& t : lowered) whole = whole && !t.blocks.empty();   // a function that did not lower is a call the graph cannot see
+        if (whole && worst >= 0 && worst + 3 <= ember::DEFAULT_MAX_CALL_DEPTH) ctx.emit_depth_checks = false;
     }
 #if defined(__APPLE__) && defined(__x86_64__)
     ctx.target_arch = ember::TargetArch::X64_SysV;

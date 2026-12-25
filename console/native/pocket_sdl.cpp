@@ -9,6 +9,9 @@
 #include "pocket_filters.hpp"
 #include "pocket_backend.hpp"
 #include "pocket_jit_guard.hpp"
+#include "pocket_message.hpp"
+#include "pocket_stop.hpp"
+#include "pocket_overlap.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_sdl_gl.hpp"
 #include "pocket_status.hpp"
@@ -36,6 +39,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -224,6 +228,8 @@ struct AudioSynth {
     }
 
     void clear_voices() { if (sched) { sched->clear_voices(); } }
+    // The device stops (a message screen is up, or the system sent the program to the background) and goes on from the same sample.
+    void pause(bool on) { if (dev != 0) SDL_PauseAudioDevice(dev, on ? 1 : 0); }
 
     // The tune text's filter lines (docs/planning/plan_FILTER_LAB.md 6.1): the Ember filter scripts, made into machine
     // code at build time (nothing is compiled at start), called from the audio thread. The handheld (aarch64) takes Quality 0 and
@@ -568,6 +574,18 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (use_gl) {
             win = glp.win;
+            // vox_see (plan_GPU_SHADERS, RAYS.md): the walk in a pass of its own where the context can draw it (RG32UI), else inside the shader. Before any cart loads.
+            if (glp.sg.ready() && std::getenv("EMBER_SEE_CLEAR") && std::string(std::getenv("EMBER_SEE_CLEAR")) == "0") glp.sg.set_see_clear(false);   // (measuring)
+            if (glp.sg.ready() && std::getenv("EMBER_SEE_SKIP") && std::string(std::getenv("EMBER_SEE_SKIP")) == "0") glp.sg.set_see_skip(false);   // (measuring: the walk pass drawn in every picture)
+            if (glp.sg.ready() && (!glp.sg.see_ok() || std::getenv("EMBER_NO_SEE_PASS"))) {   // no RG32UI target: vox_see walks inside the shader; the first cart was loaded with the default, so it loads again
+                ec_shader_see(0);
+                if (ec_shader_count() > 0) load_cart_into_core(current, opt.saves_dir, true, &market);
+            }
+            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0); }   // the processor's aim table: off unless measured better
+            // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
+            const char* sc = std::getenv("EMBER_SHADER_CACHE");
+            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
+                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
@@ -624,8 +642,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // The cart's own 16 colours and their glow (ec_palette_rgba / ec_palette_glow), read each frame just before the model's
     // draw(). The model only marks the frame; the draw that follows shows it (no second draw). A new build, a Reset or a frame
     // counter that went back is a cold start (launch, return to the launcher): the colours snap instead of fading with Calm.
+    // The program's own message screens (pocket_message.hpp): while one is up it is the picture, with its own 16 colours at full
+    // backlight and no light plane; the game's picture and palette are not read.
+    MessageScreen mscreen;
+    const bool messages_on = opt.messages && (!opt.explicit_ticks || opt.messages_explicit);
+    // post_message(m, cb): ask for a message screen from anywhere (the shader code above, which is declared before the screens' own
+    // lambdas, included). The next tick of the main loop shows it and later calls cb(id); with the screens off, cb(kMsgNone) at once.
+    struct PendingMessage { bool set = false; Message m; std::function<void(int)> cb; } pending_msg;
+    auto post_message = [&](const Message& m, std::function<void(int)> cb) {
+        if (!messages_on) { if (cb) cb(kMsgNone); return; }
+        pending_msg.set = true; pending_msg.m = m; pending_msg.cb = std::move(cb);
+    };
+    (void)post_message;
     int pal_build = -1, pal_reset = -1, pal_frame = 0;
     auto sync_palette = [&](bool force_snap = false) {
+        if (mscreen.active()) { model.sync_palette(mscreen.palette(), MessageScreen::glow(), true); return; }
         const uint8_t* p = ec_palette_rgba();
         if (!p) return;
         const int bid = ec_stat(10), rn = ec_stat(9), fr = ec_stat(0);
@@ -634,6 +665,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         model.sync_palette(p, ec_palette_glow(), snap);
     };
     sync_palette();
+    // The picture the display shows: a message screen's, or the game's.
+    auto cur_fb = [&]() -> const uint8_t* { return mscreen.active() ? mscreen.indices() : ec_framebuffer(); };
+    auto cur_level = [&](const uint8_t* d) { return mscreen.active() ? 100 : (d ? int(d[1]) : 100); };
+    auto cur_plane = [&](const uint8_t* d) -> const uint8_t* { return (!mscreen.active() && d && d[2]) ? ec_light_plane() : nullptr; };
     if (use_gl && !opt.quiet) {
         const auto& gi = glp.dg.info();
         auto tok = [](std::string v) { for (char& c : v) if (c == ' ') c = '_'; return v; };
@@ -691,6 +726,24 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     sh::PointerSet ps;  // mouse (id -1) and fingers; acts in full mode only
     bool hints_on = (SDL_GetNumTouchDevices() == 0);
     border_state.hints_on = hints_on;
+    struct LifeEvent { int tick; Uint32 type; };
+    std::vector<LifeEvent> life_events;   // --lifecycle-script "t:bg|fg|term;..."
+    {
+        const std::string& ls = opt.lifecycle_script;
+        size_t i = 0;
+        while (i < ls.size()) {
+            size_t e = ls.find(';', i);
+            if (e == std::string::npos) e = ls.size();
+            const std::string item = ls.substr(i, e - i);
+            i = e + 1;
+            const size_t c = item.find(':');
+            if (c == std::string::npos) continue;
+            const std::string w = item.substr(c + 1);
+            life_events.push_back({std::atoi(item.substr(0, c).c_str()),
+                                   w == "bg" ? Uint32(SDL_APP_WILLENTERBACKGROUND) : w == "fg" ? Uint32(SDL_APP_DIDENTERFOREGROUND) : Uint32(SDL_APP_TERMINATING)});
+        }
+    }
+    size_t next_life_event = 0;
     std::vector<PointerEvent> pointer_events;
     if (!parse_pointer_script(opt.pointer_script, pointer_events)) {
         std::fprintf(stderr, "error: invalid --pointer-script specification '%s'\n", opt.pointer_script.c_str());
@@ -779,15 +832,27 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (present) SDL_RenderPresent(ren);
     };
     // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
+    // Tick while the GPU draws (plan_ARM_SPEED round two, item 1). A game that cannot hold 60 frames a second spends its frame as tick + draw + the wait
+    // for the GPU in the swap, one after the other. With this on, the frame's draw calls are only flushed (the GPU starts), the next tick runs on this
+    // same thread while it works, and the swap comes after it. EMBER_OVERLAP=0 never, =1 always, unset: from the second second in a row in which the game
+    // showed under 59.3 frames a second (it stays on until the next cart). The price: the buttons are read one tick earlier relative to what the picture shows.
+    ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
+    bool overlap_pending = false;   // a frame is drawn and flushed, not swapped yet
+    void (*gl_flush)() = nullptr;
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
-        if (swap) SDL_GL_SwapWindow(win);
+        if (swap && overlap.on()) {
+            if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
+            if (gl_flush) { gl_flush(); overlap_pending = true; return; }
+        }
+        if (swap) { SDL_GL_SwapWindow(win); glp.sg.pace_poll(); }
     };
     // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
     // false when the CPU picture is to be used: no shader on the screen, an ES 2.0 context, a program that did not compile.
     // Once a shader fails the core is told to draw it itself again (ec_shade_host(0)) for the rest of the run.
     bool shade_off = false, shade_active = false, shade_on_logged = false;
+    std::string shade_pace_key;
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
     std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
@@ -814,9 +879,57 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
+    // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
+    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: the chip would not build them.
+    std::string notice_key;
+    auto shader_notice = [&](int kind, const std::string& key) {
+        if (key == notice_key) return;
+        notice_key = key;
+        Message m;
+        m.title = "NO GRAPHICS";
+        m.add(kind == 0 ? "This game is drawn without its graphics, because they stopped the device last time."
+              : kind == 1 ? "This game is drawn without its graphics, because they ran too slowly on this device."
+                          : "This game is drawn without its graphics, because the graphics chip would not build them.");
+        if (kind == 0) m.add("Try again to switch them on, or carry on without them.", Tone::Dim);
+        else m.add("The game itself plays as before.", Tone::Dim);
+        if (kind == 0) m.choices.push_back({"TRY AGAIN", kMsgUserBase});
+        m.choices.push_back({"CARRY ON", kMsgUserBase + 1});
+        m.cancel_id = kMsgUserBase + 1;
+        post_message(m, [&, key](int id) {
+            if (id != kMsgUserBase) return;
+            glp.sg.guard().try_again(glp.sg.pace_key());   // the guard's own way back: the record is forgotten...
+            shade_pace_key.clear();                        // ...and the next frame starts the cart's shaders afresh (marker and all)
+            shade_off = false;
+        });
+    };
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         const double tf0 = draw_trace ? tnow() : 0.0;
         glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
+        // The run time limit (plan_GPU_SHADERS 10.1): one record for each cart on this driver and build. A new cart starts again (also after a run that
+        // switched the shaders off); EMBER_SHADER_PACE=off turns it off (tests). A cart whose key is locked draws its CPU version.
+        if (glp.sg.ready() && ec_shader_count() > 0) {
+            static const bool pace_env_off = [] { const char* e = std::getenv("EMBER_SHADER_PACE"); return e && std::string(e) == "off"; }();
+            // the key is a sha256 of the whole cart (380 KB for Cairnlight): worked out when the cart changes, not every frame (measured: +12 ms a frame on the handheld)
+            static std::string pk_cached; static std::string pk_id; static size_t pk_len = 0; static const char* pk_ptr = nullptr;
+            if (pk_cached.empty() || pk_id != current.id || pk_len != current.src.size() || pk_ptr != current.src.data()) {
+                pk_cached = ember::pocket::jit_key(current.id, current.src); pk_id = current.id; pk_len = current.src.size(); pk_ptr = current.src.data();
+            }
+            const std::string& pk = pk_cached;
+            if (pk != shade_pace_key) {
+                glp.sg.pace_stop();
+                shade_pace_key = pk;
+                shade_off = false;
+                if (!pace_env_off && !opt.saves_dir.empty()) {
+                    ember::display::ShaderPace::Limits lim;   // EMBER_SHADER_PACE_SLOW_MS / _BAD_MS: tests make the limits small, so a slow machine is not needed
+                    if (const char* e = std::getenv("EMBER_SHADER_PACE_SLOW_MS")) lim.slow_ms = std::atof(e);
+                    if (const char* e = std::getenv("EMBER_SHADER_PACE_BAD_MS")) lim.bad_ms = std::atof(e);
+                    glp.sg.pace_start((std::filesystem::path(opt.saves_dir).parent_path() / "shader_pace").string(), pk, lim);
+                    if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked && !opt.quiet)
+                        std::fprintf(stderr, "shader: THE GRAPHICS OF THIS CART STOPPED THE MACHINE LAST TIME: DRAWN WITHOUT THEM\n");
+                    if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked) shader_notice(0, pk);
+                }
+            }
+        }
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
@@ -847,9 +960,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
                 const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
+                const int loaded0 = glp.sg.cache_stats().loaded;
                 shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
-                if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
+                if (!opt.quiet) std::printf("SHADER %d %s in %.1f ms (%d bytes of GLSL)\n", k, glp.sg.cache_stats().loaded > loaded0 ? "loaded from its saved program" : "compiled on the GPU", double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
             }
             if (shade_prog[size_t(k)] < 0) { err = "shader did not compile"; break; }
             auto& c = calls[size_t(i)];
@@ -867,7 +981,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox) vox_gpu_frame();
-        for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
+        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { calls[size_t(i)].see_endless = ec_shader_info(ec_shade_info(i, 0), 9) == 1; calls[size_t(i)].see = calls[size_t(i)].see_endless ? ec_see_glsl_endless() : ec_see_glsl(); calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;
@@ -875,12 +989,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (draw_trace) dtr.render += tnow() - tr0;
         if (!err.empty()) {
             std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", err.c_str());
+            shader_notice(err.compare(0, 7, "locked:") == 0 ? 0 : err.compare(0, 4, "off:") == 0 ? 1 : 2, shade_pace_key);
             shade_off = true;
             ec_shade_host(0);
             if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); }
             model.invalidate();
             return false;
         }
+        glp.sg.pace_frame_end();
         if (!shade_on_logged && !opt.quiet) { shade_on_logged = true; std::printf("SHADER gpu on (%s)\n", glp.sg.version().c_str()); }
         glp.dg.set_override(glp.sg.idx_tex(), glp.sg.lvl_tex());
         shade_active = true;
@@ -908,11 +1024,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // The flat presenter's pixels. Calm off: today's bytes. Calm on: the model's shown level and flash gain through its LUT
     // (render.js draw2d).
     auto fill_flat = [&](uint32_t* dst) {
+        if (mscreen.active()) { mscreen.render_rgba(dst); return; }
         if (!opt.calm) { render_fb_rgba(dst, fb_w, fb_h); return; }
-        const uint8_t* fbp = ec_framebuffer();
+        // The last picture the model adopted: the colour guard may be holding back the live one (before the first draw, the live one).
+        const uint8_t* fbp = model.shown_fb() ? model.shown_fb() : ec_framebuffer();
         const uint8_t* d = ec_display();
         if (!fbp || !d) return;
-        const uint8_t* plane = d[2] ? ec_light_plane() : nullptr;
+        const uint8_t* plane = model.shown_fb() ? model.shown_plane() : (d[2] ? ec_light_plane() : nullptr);
         const int shown = model.shown();
         const double gain = model.gain();
         static thread_local uint32_t row_px[101][16];
@@ -948,6 +1066,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     double accum = 0.0;
 
     bool request_menu_return = false;
+    bool request_pause = false;    // the pause key, a tap of the menu chord or the system: consumed by the tick loop
     bool exposed = false;          // an EXPOSED / SIZE_CHANGED / SHOWN / RESTORED window event: GL re-presents
     bool was_hidden = false;
     bool warned_look = false;
@@ -976,27 +1095,131 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
     // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
+    int last_start_tick = 0, quick_stops = 0;   // the tick the game was loaded at; how many times in a row it stopped within seconds
     auto cart_loaded = [&]() {
+        last_start_tick = total_ticks;
         if (status) status->set_title(ember::pocket::cart_display_title(current));
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
+        overlap.reset();   // each cart starts at today's timing
     };
     // A cart would not start. The core already holds its saves (load_cart_into_core dropped what was waiting), so going on with
     // `current` would write them under the wrong name: start the launcher afresh instead, and end the program when that fails too.
     auto back_to_launcher = [&](const std::string& failed) {
         std::fprintf(stderr, "error: cart '%s' did not start; back to the launcher\n", failed.c_str());
+        const std::string why(ec_diag_ptr() ? ec_diag_ptr() : "", size_t(std::max(0, ec_diag_len())));   // the launcher's load clears it
         CartSource boot;
         synth.clear_voices();
         if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), boot, opt.quiet) && boot.is_bootloader &&
             load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
             current = std::move(boot);
             cart_loaded();
+            post_message(start_failed_message(failed, why.data(), int(why.size())), nullptr);   // the player is told, over the launcher
         } else {
             exit_code = 2;
             running = false;
         }
     };
+    // ---- the program's own message screens (pocket_message.hpp) ----
+    // show_message(m, cb, kind) puts a screen over the game's last picture, stops the game's ticks and the sound, and calls cb(id) with the
+    // choice (the screen is closed first, so cb may show the next one). This is the one door for every message of the program: the stop and
+    // pause screens below use it, and so can the shader system ("drawn without its graphics", "try again": ids from kMsgUserBase up).
+    int msg_kind = 0;                     // 0 none, 1 the stop screen, 2 the pause screen, 3 any other
+    std::function<void(int)> msg_cb;
+    int64_t overlay_ticks = 0;            // ticks that passed with a screen up: the audio clock does not count them
+    std::string quick_id;
+    bool bg_audio_paused = false;
+    int held_mask = 0;                    // buttons that were down when a screen answered: the game (or the launcher) does not see them until they are up
+    auto save_now = [&]() {   // no blob_host().leave(): that closes the game (it runs up to 30 ticks with leaving() set), and these screens only wait
+        ember::linux_save::blob_host().poll();
+        if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+    };
+    auto show_message = [&](const Message& m, std::function<void(int)> cb, int kind) {
+        const uint8_t* fb = ec_framebuffer();
+        if (use_gl && shade_active) {   // the GPU's picture is the one the player saw; the display must stop reading the shader textures
+            if (glp.sg.read_back(shade_idx.data(), shade_lvl.data())) fb = shade_idx.data();
+            ec_shade_host(0);
+            glp.dg.set_override(0, 0);
+            shade_active = false;
+        }
+        mscreen.open(m, fb, ec_palette_rgba(), last_buttons);
+        msg_kind = kind;
+        msg_cb = std::move(cb);
+        synth.pause(true);
+        model.mark_dirty();
+    };
+    auto hide_message = [&]() {
+        if (!mscreen.active()) return;
+        mscreen.close();
+        msg_kind = 0;
+        msg_cb = nullptr;
+        pal_build = -1;   // the game's own colours snap back
+        synth.pause(false);
+        if (use_gl && !shade_off && glp.sg.ready()) ec_shade_host(1);
+        model.mark_dirty();
+        model.forgive("message");
+        prev_counter = SDL_GetPerformanceCounter();   // no catch-up for the time the screen was up
+        accum = 0.0;
+        overlap.reset();
+    };
+    auto answer_message = [&](int id) {
+        std::function<void(int)> cb = std::move(msg_cb);
+        held_mask = last_buttons;
+        hide_message();
+        if (cb) cb(id);
+    };
+    // Start again: the game is loaded afresh (its saves are kept: they are written first and read by the load).
+    auto start_again = [&]() {
+        save_now();
+        CartSource again = current;
+        synth.clear_voices();
+        if (load_cart_with_watchdog(again, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
+            current = std::move(again);
+            cart_loaded();
+            last_start_tick = total_ticks;
+        } else {
+            back_to_launcher(again.id);
+        }
+    };
+    auto show_stop = [&]() {
+        const TrapInfo ti = parse_trap(ec_diag_ptr(), ec_diag_len(), ec_stat(11));
+        if (current.id != quick_id) { quick_id = current.id; quick_stops = 0; }
+        if (total_ticks - last_start_tick < 180) ++quick_stops; else quick_stops = 1;   // stopped within 3 seconds of starting: again and again
+        StopOptions so;
+        so.can_menu = !current.is_bootloader;
+        so.quick_stops = quick_stops;
+        jit_guard().disarm();   // a trap is a mistake of the game, not a crash of the program
+        synth.clear_voices();
+        save_now();
+        show_message(stop_message(ti, so), [&](int id) {
+            if (id == kMsgAgain) start_again();
+            else if (id == kMsgMenu) request_menu_return = true;
+            else if (id == kMsgQuit) running = false;
+        }, 1);
+    };
+    auto show_pause = [&]() {
+        if (!messages_on || current.is_bootloader || mscreen.active()) return;
+        save_now();
+        show_message(pause_message(true), [&](int id) {
+            if (id == kMsgAgain) start_again();
+            else if (id == kMsgMenu) request_menu_return = true;
+        }, 2);
+    };
+    // The system's own events (SDL_APP_*: a phone's home button, a closed lid on a platform that tells us): the save is written, the sound
+    // stops, and on return the game waits on its pause screen (no jump in time: the clock restarts when the screen closes).
+    auto lifecycle_background = [&]() {
+        save_now();
+        if (messages_on && !current.is_bootloader && !mscreen.active()) show_pause();
+        else if (!mscreen.active()) { synth.pause(true); bg_audio_paused = true; }
+    };
+    auto lifecycle_foreground = [&]() {
+        if (bg_audio_paused) { synth.pause(false); bg_audio_paused = false; }
+        prev_counter = SDL_GetPerformanceCounter();
+        accum = 0.0;
+        model.forgive("foreground");
+    };
+
     // One handler serves the poll loop and --pointer-script (which feeds it synthetic mouse events).
     auto handle_event = [&](const SDL_Event& ev) {
         // Window pixels -> renderer output pixels (HiDPI-safe).
@@ -1016,6 +1239,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         };
         switch (ev.type) {
             case SDL_QUIT:
+                running = false;
+                break;
+            case SDL_APP_WILLENTERBACKGROUND:
+                lifecycle_background();
+                break;
+            case SDL_APP_DIDENTERFOREGROUND:
+                lifecycle_foreground();
+                break;
+            case SDL_APP_TERMINATING:
+                save_now();
                 running = false;
                 break;
             case SDL_WINDOWEVENT:
@@ -1048,6 +1281,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         running = false;
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F1) {
                         request_menu_return = true;
+                    } else if (ev.key.keysym.scancode == SDL_SCANCODE_P) {
+                        request_pause = true;
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F11) {
                         Uint32 f = SDL_GetWindowFlags(win);
                         const bool now_fs = (f & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
@@ -1156,6 +1391,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         perf_last_ms = t;
         ++perf_sec;
         std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+        std::fprintf(stderr, "LAND t=%d worst_step_ms=%.2f\n", perf_sec, ec_vox_info(10) / 1000.0);   // the land work of the worst tick of this second (making pieces, apart from the cart and the upload)
         backlog_peak_ms = 0.0;
         if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     };
@@ -1175,10 +1411,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         const uint64_t now = SDL_GetPerformanceCounter();
         double dt = double(now - prev_counter) / freq;
         prev_counter = now;
+        if (dt > 0.5) { dt = 0.0; model.forgive("gap"); overlap.reset(); }   // the system slept (a closed lid, SIGSTOP) or the program stood still: the game goes on from where it was, no catch-up
         if (dt > 0.1) dt = 0.1;
         accum += dt;
 
         int steps = 0;
+        bool borrowed = false;
+        if (overlap_pending && accum < tick_sec) {   // the GPU is drawing the last frame: run the next tick now instead of waiting for it
+            accum += tick_sec;
+            borrowed = true;
+        }
         while (accum >= tick_sec && steps < 4 && running && !g_quit_requested) {
             if (opt.explicit_ticks && total_ticks >= opt.ticks) {
                 running = false;
@@ -1211,6 +1453,28 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 handle_event(se);
             }
 
+            for (; next_life_event < life_events.size() && life_events[next_life_event].tick <= total_ticks; ++next_life_event) {
+                SDL_Event le;
+                std::memset(&le, 0, sizeof(le));
+                le.type = life_events[next_life_event].type;
+                handle_event(le);
+            }
+
+            if (pending_msg.set && !mscreen.active()) {
+                pending_msg.set = false;
+                show_message(pending_msg.m, std::move(pending_msg.cb), 3);
+            }
+            if (opt.test_message_tick >= 0 && total_ticks == opt.test_message_tick) {
+                // The example of the interface (the shader system's message): ids from kMsgUserBase up come back to the caller's function.
+                Message m;
+                m.title = "NO GRAPHICS";
+                m.add("This game is drawn without its graphics.");
+                m.add("Try again with the graphics on?", Tone::Dim);
+                m.choices = {{"TRY AGAIN", kMsgUserBase}, {"CARRY ON", kMsgUserBase + 1}};
+                m.cancel_id = kMsgUserBase + 1;
+                post_message(m, [&](int id) { std::printf("MESSAGE choice=%d\n", id); std::fflush(stdout); });
+            }
+
             // Raw buttons (what the pressed art shows) vs the cart's buttons, which add MENU's chord outside the bootloader.
             input.log_tick();
             const PadFrame padf = input.poll_pad();
@@ -1221,6 +1485,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const int raw_buttons = frame.bits | ps.game_bits() | ps.take_latched();
             const int buttons = raw_buttons | ((ps.menu_held() && !current.is_bootloader) ? kBtnMenuChord : 0);
             last_buttons = raw_buttons & 0xFF;   // the shell art has no X, Y, shoulder or trigger parts
+            held_mask &= raw_buttons;
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
                 if (!chord_held && (buttons & kBtnMenuChord) == 0) {
@@ -1231,11 +1496,32 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 ++chord_ticks;
                 if (chord_ticks == kChordHoldTicks) request_menu_return = true;
             } else {
+                // let go before the hold was complete: a tap of the chord (Select+Start, Guide or the MENU button) is the pause
+                if (chord_ticks > 0 && chord_ticks < kChordHoldTicks) request_pause = true;
                 chord_ticks = 0;
+            }
+
+            // A message screen is up: the game does not tick, the pad works the screen. A tap of the chord or the pause key while
+            // the pause screen shows is "resume".
+            if (request_pause) {
+                request_pause = false;
+                if (msg_kind == 2) answer_message(kMsgResume);
+                else show_pause();
+            }
+            if (mscreen.active() && !request_menu_return) {
+                const int id = mscreen.step(raw_buttons & 0xFF & ~kBtnMenuChord);
+                if (id != kMsgNone) answer_message(id);
+                if (mscreen.take_changed()) model.mark_dirty();
+                if (!request_menu_return) {
+                    ++total_ticks;
+                    ++overlay_ticks;
+                    continue;
+                }
             }
 
             if (request_menu_return) {
                 request_menu_return = false;
+                hide_message();
                 chord_ticks = 0;
                 wait_chord_release = true;
                 { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
@@ -1266,6 +1552,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             int cart_buttons = (wait_chord_release || chord_held)
                 ? (buttons & ~kBtnMenuChord)
                 : buttons;
+            cart_buttons &= ~held_mask;
             {   // L1 + R1 on the pad: the screen-look chord (5.4); the cart does not see the shoulders once it fires
                 bool cycle = false;
                 cart_buttons = look_chord.filter(padf.bits, cart_buttons, &cycle);
@@ -1286,7 +1573,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
-                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks,
+                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks - overlay_ticks,
                                    int(std::clamp(accum / tick_sec, 0.0, 8.0)));
             }
             if (ec_saves_dirty()) {
@@ -1309,11 +1596,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
                 std::fprintf(stderr, "trap in cart '%s': %.*s\n",
                              current.id.c_str(), ec_diag_len(), ec_diag_ptr());
-                if (opt.explicit_ticks) {
+                if (opt.explicit_ticks && !messages_on) {
                     exit_code = 70;
                     running = false;
                     break;
                 }
+                if (messages_on && trc == 1 && ec_stat(12) != 0) show_stop();   // a real trap (not a cart without a tick function): the player is told
             } else {
                 jit_guard().tick_clean();   // only a tick that returned 0 counts toward the 300 clean ticks
                 if (watchdog_armed) clear_bootloader_watchdog(current, watchdog_armed);
@@ -1361,10 +1649,27 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
             ++total_ticks;
         }
+        if (borrowed) accum -= tick_sec;   // paid back below: the swap's wait (or a sleep) brings the clock level again
+        double swap_ms = 0.0;
+        if (overlap_pending) {   // show the frame the GPU was working on (this waits for it)
+            overlap_pending = false;
+            const uint64_t s0 = SDL_GetPerformanceCounter();
+            SDL_GL_SwapWindow(win);
+            glp.sg.pace_poll();
+            const uint64_t s1 = SDL_GetPerformanceCounter();
+            swap_ms = double(s1 - s0) * 1000.0 / freq;
+            double dd = double(s1 - prev_counter) / freq;
+            if (dd > 0.1) dd = 0.1;
+            prev_counter = s1;
+            accum += dd;
+            if (accum < -tick_sec) accum = -tick_sec;
+            if (accum < -0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(-accum));   // ahead of the clock: wait for the tick's own time
+        }
         // D7: drop the catch-up backlog beyond one tick. At most 4 ticks run per frame and dt is capped at 0.1 s, but the rest of a
         // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
         backlog_peak_ms = std::max(backlog_peak_ms, accum * 1000.0);
         clamp_backlog(accum, tick_sec);
+        model.clock(steps);   // the cart frames run this turn (also 0): the clock of Calm's colour guard, before any draw() below
         const double perf_draw0 = perf_on ? perf_now_ms() : 0.0;
         f_draw_ms = f_present_ms = 0.0;
 
@@ -1378,7 +1683,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (opt.calm) {   // Calm: the model slews the shown level and limits flashes; the flat picture follows it
                 sync_palette();
                 const uint8_t* d = ec_display();
-                if (ec_framebuffer()) model.draw(ec_framebuffer(), d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+                if (cur_fb()) model.draw(cur_fb(), cur_level(d), cur_plane(d));
             }
             fill_flat(rgba.data());
             SDL_UpdateTexture(tex, nullptr, rgba.data(), fb_w * int(sizeof(uint32_t)));
@@ -1432,12 +1737,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         {
             const uint8_t* d = ec_display();
             const double ts0 = draw_trace ? tnow() : 0.0;
-            const bool shaded = use_gl && shade_gpu_frame(d);
+            const bool shaded = use_gl && !mscreen.active() && shade_gpu_frame(d);
             const double ts1 = draw_trace ? tnow() : 0.0;
             if (!shaded) {
-                const uint8_t* fbp = ec_framebuffer();
+                const uint8_t* fbp = cur_fb();
                 // F1b: only a tick changes the game's picture, so a turn without one has nothing new to compare (the palette, look, size and the like mark the model)
-                if (fbp && !(steps == 0 && model.idle_ok())) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+                if (fbp && !(steps == 0 && model.idle_ok())) model.draw(fbp, cur_level(d), cur_plane(d));
             }
             if (draw_trace) {
                 dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;
@@ -1463,13 +1768,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
-        if (steps > 0) model.frame(t_top_ms, present_now);
+        // EMBER_DISPLAY_LADDER=off (tests that compare two windows): a busy machine must not get a simpler glow in one of them.
+        static const bool ladder_off = [] { const char* e = std::getenv("EMBER_DISPLAY_LADDER"); return e && std::string(e) == "off"; }();
+        if (steps > 0 && !ladder_off) model.frame(t_top_ms, present_now);
         present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
             const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
             present_gl(true);
             if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
+        }
+        if (perf_on) f_present_ms += swap_ms;
+        if (overlap.turn(steps, double(SDL_GetPerformanceCounter()) / freq) && !opt.quiet) {
+            std::printf("DISPLAY overlap=on\n");
+            std::fflush(stdout);
         }
         perf_frame(steps);
         {
@@ -1555,9 +1867,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (use_gl) {
                 // The final state through the real shaders: draw it again, present without a swap, read the back buffer.
                 sync_palette(true);
-                if (const uint8_t* fbp = ec_framebuffer()) {
+                if (const uint8_t* fbp = cur_fb()) {
                     const uint8_t* d = ec_display();
-                    model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+                    model.draw(fbp, cur_level(d), cur_plane(d));
                 }
                 model.invalidate();
                 present_gl(false);
@@ -1613,6 +1925,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     synth.filters->dead_count(), synth.sched->filters_cut() ? 1 : 0, synth.sched->filter_trips(), synth.sched->first_trip_seconds());
     }
     if (use_gl) {
+        glp.sg.pace_stop();   // a clean end: the marker goes (before the context does)
         glp.close();   // DisplayGl::destroy, the context, the window: before SDL_Quit (radeonsi crashed at exit without it)
     } else {
         if (tex_border) SDL_DestroyTexture(tex_border);

@@ -1,0 +1,152 @@
+// An endless world seen by a shader: the land is made round (DX, DZ), so the same land stands at any place, the eye is at (PX, PY, PZ) in 1/256 block
+// from there, and the picture is what the engine's walk, light, corner shade and sun walk make of it. The tests (console/tests/shader_endless_test.cpp,
+// shader_gl_test.cpp, web_shader_endless_page.html) put the cart at 0, at 100 million blocks and at negative places and compare the pictures.
+const DX: i64 = 0;
+const DZ: i64 = 0;
+const PX: i64 = 40 * 256;
+const PY: i64 = 36 * 256;
+const PZ: i64 = 40 * 256;
+const YAW: i64 = 0;
+const PITCH: i64 = -200;
+const REACH: f32 = 112.0f;
+
+const STONE: i64 = 1;
+const DIRT: i64 = 2;
+const GRASS: i64 = 3;
+const LAMP: i64 = 4;
+const WATER: i64 = 5;
+const PLANT: i64 = 6;
+
+fn height(x: i64, z: i64) -> i64 { return 20 + hills(7, 5, x, z) / 4096 + hills(8, 2, x, z) / 16384; }
+
+@land
+fn make(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            let lx: i64 = x - DX;
+            let lz: i64 = z - DZ;
+            let h: i64 = height(lx, lz);
+            vox_box(at(x, 0, z), at(x, h - 4, z), STONE, -1);
+            vox_box(at(x, h - 3, z), at(x, h - 2, z), DIRT, -1);
+            if (h <= 21) {
+                vox_set(x, h - 1, z, DIRT);
+                vox_box(at(x, h, z), at(x, 21, z), WATER, -1);
+            } else {
+                vox_set(x, h - 1, z, GRASS);
+                let m: i64 = hash(lx, lz);
+                if (m % 29 == 0) { vox_set(x, h, z, PLANT); }
+            }
+            let tx: i64 = (lx + 2) & 31;
+            let tz: i64 = (lz + 2) & 31;
+            if (tx < 5 && tz < 5 && h > 21) {   // a hollow tower across the border of two pieces, a lamp in it
+                let ring: bool = tx == 0 || tx == 4 || tz == 0 || tz == 4;
+                if (ring && !(tx == 0 && tz == 2)) { vox_box(at(x, h, z), at(x, h + 9, z), STONE, -1); }
+                if (tx == 2 && tz == 2) { vox_set(x, h + 3, z, LAMP); }
+            }
+            if ((lx & 63) == 11 && (lz & 63) < 40 && h > 21) { vox_box(at(x, h, z), at(x, h + 3, z), STONE, -1); }   // a wall, east to west, with the seam of the window in its way
+        }
+    }
+}
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let eye: vec3 = vox_pos();
+    let d: vec3 = vox_ray(x, y);
+    let h: Hit = walk(vox, eye, d, REACH);
+    let haze: f32 = 0.0f;
+    if (h.id == 0) { return lit(d.y > 0.0f ? 1 : 10, 100); }
+    let c: i64 = vox_paint(h);
+    let l: vec3 = vox_light3(h, 0, 0);
+    let sun: vec3 = normalize(vec3(0.5f, 0.8f, 0.3f));
+    let s: f32 = vox_clear(h.at, sun, 64.0f);
+    // a speckle that depends on the true place of the cell (home + its place, counted in whole numbers of 32 bits: exact however far the player is)
+    let wx: i64 = h.x + vox_home(0) - DX;
+    let wz: i64 = h.z + vox_home(1) - DZ;
+    let sp: i64 = hash(wx * 31 + h.y, wz) & 15;
+    let mut b: f32 = 8.0f + 60.0f * max(l.x, l.y) + 24.0f * s - 30.0f * l.z;
+    if (sp == 0 && h.side == 0) { b = b + 10.0f; }
+    if (h.id == WATER) { b = b - 6.0f; }
+    return lit(c, clamp(b as i64, 0, 100));
+}
+
+@entry
+fn boot() -> i64 {
+    vox_tex(r"""
+        33333333
+        33373333
+        33333373
+        37333333
+        33333733
+        33333333
+        33733333
+        33333337
+    """, 0);
+    vox_tex(r"""
+        88888888
+        888b8888
+        888888b8
+        8b888888
+        88888b88
+        88888888
+        88b88888
+        8888888b
+    """, 1);
+    vox_tex(r"""
+        44444444
+        444e4444
+        444444e4
+        4e444444
+        44444e44
+        44444444
+        44e44444
+        4444444e
+    """, 2);
+    vox_tex(r"""
+        ffffffff
+        fff7ffff
+        ffffff7f
+        f7ffffff
+        fffff7ff
+        ffffffff
+        ff7fffff
+        fffffff7
+    """, 3);
+    vox_tex(r"""
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+        bbbbbbbb
+    """, 4);
+    vox_tex(r"""
+        ........
+        ...22...
+        ..2222..
+        ...22...
+        ....2...
+        ...22...
+        ....2...
+        ....2...
+    """, 5);
+    vox_block(STONE, 0, 0, 0);
+    vox_block(DIRT, 1, 1, 0);
+    vox_block(GRASS, 2, 2, 0);
+    vox_block(LAMP, 3, 3, 13 * 16 + 2);
+    vox_block(WATER, 4, 4, 1);
+    vox_block(PLANT, 5, 5, 256);
+    vox_sky(6, 7, 0, 0);
+    vox_endless(1);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(0);
+    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);
+    vox_look(YAW, PITCH, 28, 0);
+    vox_view();
+    shade(land);
+}

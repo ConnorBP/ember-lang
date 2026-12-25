@@ -148,7 +148,6 @@ Ember distinguishes explicit narrowing casts from implicit safe widening.
 - Narrowing an integer type (`i64 as i32`, `u32 as u16`)
 - Converting between signed and unsigned, same or different width (`i32 as u32`, `u8 as i64`)
 - Converting between integer and float (`i32 as f64`, `u64 as f64`, `f64 as i32`, `f64 as u8`)
-- Converting integer to `bool` or `bool` to integer
 
 ```ember
 let big: i64 = 300;
@@ -157,9 +156,11 @@ let small: i32 = big as i32;
 let signed: i32 = -1;
 let unsigned: u32 = signed as u32;
 
-let flag: bool = (1 as bool);
-let as_int: i32 = flag as i32;
+let flag: bool = signed != 0;      // there is no `as bool` and no `bool as i32`: say what you mean
+let as_int: i32 = flag ? 1 : 0;
 ```
+
+`bool` takes part in no cast except to itself (`invalid cast from 'bool' to 'i32'`); write the comparison or the ternary.
 
 **Float to integer is saturating**, the same in debug and release on every platform (x64, ARM64, the interpreter, and constant folding): the value is truncated toward zero, `NaN` becomes 0, and anything out of range clamps to the TARGET type's MIN or MAX (to 0 for an unsigned target). There is no trap and no undefined result.
 

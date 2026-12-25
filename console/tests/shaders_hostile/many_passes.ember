@@ -1,0 +1,15 @@
+// hostile: eight full-screen passes of a heavy shader in one picture
+global t: f32 = 0.0;
+
+@shader
+fn pass_a(x: f32, y: f32) -> i64 {
+    let mut s: f32 = x * 0.01 + y * 0.013;
+    for (let mut i: i64 = 0; i < 480; i += 1) { s = sin(s * 1.7 + t) + cos(s * 0.3 + x * 0.001); }
+    return 1 + (s * 3.0 + 6.0) as i64 % 15;
+}
+
+@on_tick
+fn tick() {
+    t += 0.05;
+    for (let mut k: i64 = 0; k < 8; k += 1) { shade(pass_a); }
+}

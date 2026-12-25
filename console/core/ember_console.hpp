@@ -252,6 +252,7 @@ EC_API void ec_shade_host(int on);
 EC_API int ec_shader_count(void);                       // the @shader functions of the current module
 EC_API const char* ec_shader_glsl(int k);               // GLSL ES 3.00 fragment shader of shader k (NUL ended)
 EC_API int ec_shader_glsl_len(int k);
+EC_API int ec_shade_limits(void);                       // what the picture's work limit did since the last call: 1 a call drawn in 2 x 2, 2 a call left out; clears (plan 10.1)
 EC_API int ec_shader_info(int k, int which);            // 0 uniform count, 1 flags (1 reads the picture, 2 may leave a pixel, 4 lit, 8 frame), 2 3 hash low high, 4 worst case ns a pixel
 EC_API const char* ec_shader_uniform_name(int k, int u);
 EC_API int ec_shader_uniform_kind(int k, int u);        // 0 float, 1 int, 2 bool (sent as int 0 or 1)
@@ -267,7 +268,7 @@ EC_API const uint8_t* ec_shade_snap_fb(int i);          // the picture at the ca
 EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or null
 // The block world in a shader (plan_GPU_SHADERS stage 5; console_vox_gpu.cpp). A host calls ec_vox_plan once a frame before it draws a shader that
 // uses `vox` (ec_shader_info flag 16), carries out the ops it returns on three textures of its own, and draws from copy ec_vox_info(7).
-EC_API int ec_vox_info(int which);                      // 0 a world exists, 1 2 3 its sides, 4 highest block (y + 1), 5 rows of 2,048 bytes, 6 look version, 7 copy to draw from (-1 none), 8 drawn copy is current
+EC_API int ec_vox_info(int which);                      // 0 a world exists, 1 2 3 its sides, 4 highest block (y + 1), 5 rows of 2,048 bytes, 6 look version, 7 copy to draw from (-1 none), 8 drawn copy is current, 9 an endless world's ready cells round the eye (vox_ready, at most 128; 0 otherwise)
 EC_API const uint8_t* ec_vox_cells(void);               // the cells, whole rows of 2,048 bytes: (x * sz + z) * sy + y, an air cell carries its light
 EC_API const uint8_t* ec_vox_heights(void);             // the map of heights, 256 x 320 RGBA8UI texels = 327,680 bytes (console_vox_gpu.hpp); upload with the plan's kind 2 ops
 EC_API const uint8_t* ec_vox_look(void);                // 256 x 176 bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
@@ -279,7 +280,14 @@ EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the cal
 EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
 EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
 EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
+EC_API const char* ec_see_glsl(void);                    // the walk pass of vox_see (the same text for every cart); empty when the writer's text changed under it
+EC_API const char* ec_see_glsl_endless(void);            // the same for a shader whose text is the one for an endless world (ec_shader_info(k, 9) is 1): no aim, places counted from home
+EC_API int ec_shader_see_info(int k);                   // vox_see of shader k: 0 not used, 1 used (the walk goes as far as the aim), else 2 + the uniform that holds its reach
+EC_API void ec_shader_see(int on);                      // before a cart loads: 0 = the host cannot draw the walk pass into an RG32UI target; vox_see then walks inside the shader (1 is the default)
+EC_API void ec_vox_aim(int on);                         // vox_see's aim table (how far each 8 x 8 squares's rays are free), worked out by the processor at each shade call: default off
+EC_API const float* ec_shade_aim(int i);                // the aim table of shade call i, 20 x 18 floats (all 0 while the aim is off)
 EC_API const float* ec_shade_vcam(int i);               // the camera of shade call i (24 floats: eye, axes, focal, view distance, mark, sky), null when it does not use vox
+EC_API const int* ec_shade_vend(int i);                  // an endless world's call: 8 ints (home modulo 256 x z, home x z, ready cells, the eye's cell x z; console_vox_gpu.hpp end_frame), null otherwise
 
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----
 EC_API int ec_set_scripts_dir(const char* path);

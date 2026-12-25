@@ -5,7 +5,8 @@
 
 namespace ember::console::vox {
 
-State& mut();                                  // the one State
+extern State g_vox_state;
+inline State& mut() { return g_vox_state; }   // the one State (inline: the light's inner loops use it a dozen times a cell)
 inline bool is_air(int v) { return (v & 0x80) != 0; }
 inline bool cross_id(int id) { return id > 0 && id < kBlocks && flags_cross(mut().blk[id].flags); }
 inline int emit_of(int id) { const uint16_t f = mut().blk[id].flags; return flags_cross(f) ? 0 : (f >> kFlagEmitShift) & 15; }   // a plant gives no light
@@ -23,15 +24,37 @@ inline int64_t cell_index(int64_t x, int64_t y, int64_t z) { return (x * mut().s
 // Every writer of a cell calls touch_*: a 2,048 byte row of the cell array (one texture row) gets the current stamp. The stamp of a
 // sync point is handed out by gpu_plan() and then raised, so a row is "changed since" a copy when its stamp is above that copy's.
 extern uint32_t g_row_stamp[4096];
+extern uint32_t g_piece_stamp[256];   // an endless world: the stamp of the last change of each piece of 16 x 16 columns (slot = (x >> 4) << 4 | z >> 4 of its physical columns); what the chip's copy is owed is sent a piece at a time
+inline int piece_of_index(int64_t i) { return int((((i >> 14) & 255) >> 4) << 4 | (((i >> 6) & 255) >> 4)); }   // the piece of cell index i = (x * 256 + z) * 64 + y of the 256 x 64 x 256 window
 extern uint32_t g_stamp;
 extern bool g_world_moved;   // some cell changed since the last look at the highest block
 extern bool g_heights_dirty;   // some cell changed since heights_sync() (the map of heights, console_vox_gpu.cpp)
-inline void touch_idx(int64_t i) { g_row_stamp[(i >> 11) & 4095] = g_stamp; if (mut().xl_on) g_row_stamp[((i >> 11) + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the same row of the light plane
+inline void touch_idx(int64_t i) { if (mut().endless) g_piece_stamp[piece_of_index(i)] = g_stamp; g_row_stamp[(i >> 11) & 4095] = g_stamp; if (mut().xl_on) g_row_stamp[((i >> 11) + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the same row of the light plane
     g_world_moved = true; g_heights_dirty = true; }
 inline void touch_ptr(const uint8_t* p) { const State& S = mut(); touch_idx(S.xl && p >= S.xl && p < S.xl + S.xl_off ? p - S.xl : p - S.cells); }   // a cell, or a cross cell's light (xl)
 void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
 void touch_all();                         // a new world, a load: every row
 void look_changed();                      // a texture or a block look changed
+
+// ---- the endless window (console_vox_window.cpp) ----
+// The window keeps 256 pieces of 16 x 16 columns; the piece in the slot of a physical column (x, z) is world piece (rcx, rcz). g_win_nbr[slot] has bit d
+// set when the piece across side d (0 +x, 1 -x, 2 +z, 3 -z) is in the window and is the world's neighbour (not a piece of another age in the next slot).
+// The light and the walks cross a piece's border only when that bit is set; inside a piece nothing is asked.
+extern uint8_t g_win_nbr[256];
+extern int g_test_ready_cap;   // tests only: the most ready cells a call of an endless world is given (0: no cap, -1: none ready); knob 7 = 1: the chip's calls keep the live ready count (not cut to its copy)
+extern int g_vox_knob[8];   // tests only
+inline int win_slot(int px, int pz) { return ((px >> 4) << 4) | (pz >> 4); }
+// the world column (x, z) -> its physical column, false when its piece is not in the window
+bool win_locate(int64_t x, int64_t z, int* px, int* pz);
+bool win_resident_slot(int slot);
+// A cart's write while a land rule runs: only the piece being made may be written, raw (the light is made when the piece is whole).
+bool land_mode();
+int64_t land_set(int64_t x, int64_t y, int64_t z, int64_t id, bool* bad);
+int64_t land_get(int64_t x, int64_t y, int64_t z);
+int64_t land_fill(const int64_t lo[3], const int64_t hi[3], int id, int over, bool ball, int64_t bc[3], int64_t r, int64_t* units);
+// a cell was written by the cart (physical column): kept for the piece it is in
+void win_note(int px, int y, int pz);
+void win_free();
 
 // ---- light (console_vox_light.cpp) ----
 void light_new_world();                        // everything is sky, the world needs a relight
@@ -40,6 +63,15 @@ bool light_fresh();
 // Writes block `id` (0 = air) at the cell, repairing the light and the column covers when the world is lit. Returns the cells
 // the repair visited (the caller charges 2 each).
 int64_t light_change(int x, int y, int z, int id);
+// The window's light (console_vox_light.cpp): a piece that came in (its columns hold cells and nothing else), a piece that goes (the light it gave
+// to its neighbours is taken out first), and the whole window again.
+void light_piece_add(int slot, int64_t* units);
+struct LightSeeds;                              // the light a leaving piece gave across its borders
+LightSeeds* light_piece_seeds(int slot);        // call while the piece is still in the window; free with light_piece_drop
+void light_piece_remove(LightSeeds* s, int64_t* units);   // after the piece is gone from g_win_nbr
+void light_piece_drop(LightSeeds* s);
+void light_mark_fresh();                        // the (empty) window needs no relight
+void light_column_cover(int64_t col);           // the cover of one column (recover_col)
 void light_recover(int64_t col);               // recompute the cover of one column
 void light_rebuild_covers();                   // recompute every cover
 void light_free();
@@ -55,6 +87,10 @@ void note_change(int x, int y, int z);         // a cell was written by the cart
 // the cell writer the natives and unpack share: sets block `id`, keeps the column heights and the light. Returns the old
 // block (0 for air), or -1 if the cell is outside the world. `*units` gets the charge.
 void rebuild_columns(int64_t* units);          // after raw writes: every column height and cover again
-int64_t write_cell(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units);
+int64_t write_cell(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units);   // world place
+int64_t write_cell_phys(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units);   // physical column (the same in a vox_new world)
+// the first byte of a column in the cell array, and the column's number for top[] and cover[]
+inline int64_t col_index(int64_t x, int64_t z) { return x * mut().sz + z; }
+int rescan_col(int64_t col, int from, int64_t* scanned);   // the highest block that is not liquid at or below `from`, as y + 1
 
 }  // namespace ember::console::vox
