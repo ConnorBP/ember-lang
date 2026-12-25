@@ -6035,6 +6035,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             if (!tc::is_pure_path(*c->args[i])) {
                                 sema_err("pass the list itself, by name (`trail`, `world.walls`), to '" + c->name + "'",
                                     c->args[i]->loc.line, c->args[i]->loc.col);
+                                got = want;   // said: no second message about the type
                             } else {
                                 const Loc al = c->args[i]->loc;
                                 c->args[i] = tc_glist_place(std::move(c->args[i]), got, al);
@@ -7019,6 +7020,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 auto fit = layout->fields.find(fname);
                 if (fit != layout->fields.end() && fit->second.ty && fit->second.ty->is_slice)
                     found = true;
+            }
+            if (!found && !unknown_field_named) {
+                auto lf = layout->fields.find(fname);
+                if (lf != layout->fields.end() && lf->second.ty && tc_holds_list(lf->second.ty)) {
+                    // the copy of such a struct is refused by its own message: nothing to add about the field
+                    found = true;
+                }
             }
             if (!found && !unknown_field_named) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "' (write `" + fname +
                             ": value`, or give the field a default in the struct: `" + fname + ": T = 0;`)",
@@ -10714,6 +10722,10 @@ SemaResult sema(Program& prog,
     // a fixed-array ArrayLit ONLY as a direct init, so set it to the init expr
     // for the duration of this check (mirrors LetStmt's own setting, c2/c3).
     for (auto& g : prog.globals) {
+        // GA-LANG-14: a const is deeply immutable, and a list or map inside it could never be filled
+        if (g.is_const && c.tc_holds_list(c.globals[g.key()].ty) && !tc::is_growable(c.globals[g.key()].ty))
+            c.sema_err("const '" + g.name + "' holds a list or map, which could never be filled: write `global " + g.name + ": " +
+                c.globals[g.key()].ty->to_string() + " = ...;`", g.loc.line, g.loc.col);
         if (!g.init) {
             // K1 (as for locals): a zero-filled fn handle is slot 0 - a forged handle.
             const Type* gt = c.globals[g.key()].ty;
@@ -10884,6 +10896,12 @@ SemaResult sema(Program& prog,
     c.tc_check_list_reentry();   // GA-LANG-14 phase 2: a local list is one hidden global: no re-entry, no yield
     for (auto& hg : c.tc_hidden_globals) prog.globals.push_back(std::move(hg));   // the hosts size the globals block from these
     c.tc_hidden_globals.clear();
+    {   // A host without lists or maps: say that once per type, and drop what only follows from it (the natives the rewrites call
+        // are unknown there, by names no author wrote).
+        const auto unavailable = [](const SemaError& e) { return e.msg.find("are not available here") != std::string::npos; };
+        if (std::any_of(c.errs.begin(), c.errs.end(), unavailable))
+            c.errs.erase(std::remove_if(c.errs.begin(), c.errs.end(), [&](const SemaError& e) { return !unavailable(e); }), c.errs.end());
+    }
 
     // GA-DIAG-06: a misspelled annotation (`@on_tik`) silently dropped the contract it named.
     // A name close to a known one is an error that says which; a far-off name stays a warning

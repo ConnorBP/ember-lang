@@ -398,6 +398,7 @@ valid_list_local_copy.ember	refused:aggregate_param,aggregate_slot
 valid_list_local_empty.ember	refused:aggregate_slot
 valid_list_local_hot_loop.ember	refused:aggregate_slot
 valid_list_assign_local_first.ember	refused:aggregate_slot
+valid_list_struct_global_init.ember	refused:aggregate_slot
 runtime_trap_map_compound_missing.ember	refused:aggregate_slot
 runtime_trap_map_field_missing.ember	refused:aggregate_slot
 runtime_trap_map_missing_key.ember	refused:aggregate_slot

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -313,6 +314,10 @@ struct ListStore::Impl {
         if (ncap > uint64_t(kMaxElems)) ncap = uint64_t(kMaxElems);
         const uint64_t esz = pl.p.esz;
         const uint64_t bytes = ncap * esz;   // ncap <= 2^31, esz < 2^32: fits
+        if (bytes > uint64_t(PTRDIFF_MAX)) {   // more than this machine can address (a 32-bit host): refused whatever the quota says
+            refuse(&pl, TrapReason::OutOfMemory, "the list '" + pl.p.name + "' cannot hold " + std::to_string(need) + " elements");
+            return false;
+        }
         const int64_t moved = int64_t(uint64_t(pl.len) * esz / 16);
         if (!charge_work(&pl, moved)) return false;   // docs: growth charges the bytes moved, bytes / 16
         uint64_t extra = bytes + (pl.started ? 0 : kPlaceBytes);
@@ -433,6 +438,10 @@ struct ListStore::Impl {
         const uint64_t esz = pl.p.esz, ksz = pl.p.ksz;
         const uint64_t vbytes = ncap * esz, kbytes = ncap * ksz;
         const uint64_t ntab = table_slots_for(ncap), tbytes = ntab * 4;
+        if (vbytes > uint64_t(PTRDIFF_MAX) || kbytes > uint64_t(PTRDIFF_MAX) || tbytes > uint64_t(PTRDIFF_MAX)) {   // a 32-bit host
+            refuse(&pl, TrapReason::OutOfMemory, "the map '" + pl.p.name + "' cannot hold " + std::to_string(need) + " entries");
+            return false;
+        }
         // work: the bytes moved / 16, and half a unit per entry put into the new table
         if (!charge_work(&pl, int64_t(uint64_t(pl.len) * (esz + ksz) / 16 + uint64_t(pl.len) / 2))) return false;
         const uint64_t oldt = pl.tcap * 4;
