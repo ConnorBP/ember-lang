@@ -39,8 +39,8 @@ lantern_wall x64 dbc193020160b2ab fns=277 bytes=1134194 hash=4117a168808f21b8
 lantern_wall arm64 dbc193020160b2ab fns=277 bytes=1061538 hash=6ece934fe966d7f0
 spire_flight x64 8addfedad13bf2fa fns=217 bytes=1045946 hash=bed2c54b46d307e0
 spire_flight arm64 8addfedad13bf2fa fns=217 bytes=987517 hash=44fe4212155fede3
-romis_castle x64 cf67c811de42247b fns=546 bytes=1793517 hash=1bd085dc99399f2c
-romis_castle arm64 cf67c811de42247b fns=546 bytes=1689677 hash=c527c8d031513d80
+romis_castle x64 7f1dae953af549d9 fns=551 bytes=1815288 hash=66396ffc163f519d
+romis_castle arm64 7f1dae953af549d9 fns=551 bytes=1707821 hash=967ab674df8f61d2
 wyrm_grid x64 abdbdea2834ea133 fns=138 bytes=609660 hash=4c983fbce26910a8
 wyrm_grid arm64 abdbdea2834ea133 fns=138 bytes=568878 hash=db14f3602a462613
 lantern_cross x64 dcab1da2c2fa9afb fns=125 bytes=627737 hash=971ed54cb4948847
