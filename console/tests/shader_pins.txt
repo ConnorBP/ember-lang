@@ -22,6 +22,7 @@ console/examples/shaders/lagoon/lagoon_6.ember 0 13470 d18160670cba7611
 console/examples/shaders/mandel.ember 0 4008 d995a3de65d49517
 console/examples/shaders/mist.ember 0 3757 20097ecfda4ab37e
 console/examples/shaders/plasma.ember 0 3402 943e57ea439d2fe4
+console/examples/shaders/sunlit.ember 0 24339 56567a9241aac4b2
 console/examples/shaders/tunnel.ember 0 4542 c7d351744a803fb7
 console/examples/shaders/voxel.ember 0 6328 a50ace624118eeb1
 console/examples/shaders/warp.ember 0 3503 96dfaa4048d88ad0
