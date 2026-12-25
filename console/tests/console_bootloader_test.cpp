@@ -1223,7 +1223,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") g_repo = argv[i + 1];
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 140, "140 console natives registered");
+    check(debug::console_native_names().size() == 141, "141 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();

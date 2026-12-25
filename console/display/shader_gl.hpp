@@ -42,6 +42,8 @@ class ShaderGl {
     int arr_len[kMaxArrays] = {};
     const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
     const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
+    const float* sun = nullptr;             // ec_shade_sun: the 9 floats of the sun map the call kept (null: none); its buffer is ec_shade_info(i, 17)
+    int sun_buf = -1;
     const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
     const int* vend = nullptr;              // ec_shade_vend: the 8 ints of an endless world's call (null: a bounded world)
     bool see_endless = false;               // the walk pass is the one for an endless world (ec_see_glsl_endless; ec_shader_info(k, 9) is 1 or 2)
@@ -83,8 +85,9 @@ class ShaderGl {
     const uint8_t* cells = nullptr;   // ec_vox_cells (whole rows)
     const uint8_t* heights = nullptr; // ec_vox_heights (256 x 320 RGBA8UI texels), taken after ec_vox_plan
     int display = -1;                 // ec_vox_info(7)
-    const uint8_t* look = nullptr;    // ec_vox_look (256 x 176)
+    const uint8_t* look = nullptr;    // ec_vox_look (256 x look_h)
     int look_ver = 0;
+    int look_h = 176;                 // rows of the look table (ec_vox_info(12); 176 for a core that does not say)
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
     // the far map of an endless world (ec_far_*): its texels (256 x 288 RG8UI, ec_far_data), the stamp (ec_far_info(1)) and the rows that changed since far_seen() (ec_far_rows); null: none
     const uint8_t* far_data = nullptr;
@@ -94,6 +97,12 @@ class ShaderGl {
   uint32_t far_seen() const { return far_seen_; }   // the stamp of the far map as this host holds it (ask ec_far_rows with it)
   bool read_far(std::vector<uint8_t>& out);         // the far texture as the GPU holds it (for tests): 256 x 288 x 2 bytes
   void vox_frame(const VoxFrame& f);
+  // The sun map (console_vox_sun.hpp): rows of buffer buf (kSunRows x kSunW R32UI texels) the chip does not have; sun_has() is false until the first upload and after a lost context (then ask the core for every row: ec_sun_resend)
+  static constexpr int kSunRows = 256, kSunW = 512;
+  void sun_upload(int buf, const uint32_t* data, int row, int rows);
+  bool sun_has() const { return sun_tex_[0] != 0; }
+  long long sun_uploads() const { return sun_uploads_; }
+  long long sun_bytes() const { return sun_bytes_; }
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
   long long see_skips() const { return see_skips_; }
@@ -182,6 +191,7 @@ class ShaderGl {
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
     int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
+    int u_sun = -1, u_sunp = -1;   // the sun map (vox_sunlit)
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
@@ -222,6 +232,7 @@ class ShaderGl {
   struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}, ve[8] = {}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
     bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(ve, o.ve, sizeof ve) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
   SeeKey see_key_;
+  unsigned sun_tex_[3] = {}, blank_sun_ = 0; long long sun_uploads_ = 0, sun_bytes_ = 0;
   bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;

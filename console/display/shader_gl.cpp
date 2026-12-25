@@ -433,10 +433,10 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
       g_.GenTextures(1, &look_tex_);
       g_.BindTexture(TEXTURE_2D, look_tex_);
       set_params();
-      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, 256, 176, 0, kRedInteger, UNSIGNED_BYTE, f.look);
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, 256, f.look_h, 0, kRedInteger, UNSIGNED_BYTE, f.look);
     } else {
       bind(10, look_tex_);
-      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, 176, kRedInteger, UNSIGNED_BYTE, f.look);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, f.look_h, kRedInteger, UNSIGNED_BYTE, f.look);
     }
     look_ver_ = f.look_ver;
     ++see_gen_;
@@ -467,6 +467,17 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
   if (old_display != vox_display_ || std::memcmp(old_dims, vox_dims_, sizeof old_dims) != 0) ++see_gen_;
 }
 
+// The sun map (vox_sunlit): three R32UI textures of 512 x 256 texels, one row of the map a texture row. A host sends the rows the core says it does not have (ec_sun_rows); when sun_has()
+// is false (a new context) it asks for every row first (ec_sun_resend). A call reads the buffer it kept at its call (CallDesc::sun_buf), so a sweep going on in another buffer does not show.
+void ShaderGl::sun_upload(int buf, const uint32_t* data, int row, int rows) {
+  if (!ready_ || buf < 0 || buf > 2 || rows <= 0 || row < 0 || row + rows > kSunRows) return;
+  if (!sun_tex_[0]) for (unsigned& t : sun_tex_) { g_.ActiveTexture(TEXTURE0 + 10); g_.GenTextures(1, &t); g_.BindTexture(TEXTURE_2D, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, 0x8236 /*R32UI*/, kSunW, kSunRows, 0, kRedInteger, 0x1405 /*UNSIGNED_INT*/, nullptr); }
+  g_.PixelStorei(UNPACK_ALIGNMENT, 4);
+  bind(10, sun_tex_[buf]);
+  g_.TexSubImage2D(TEXTURE_2D, 0, 0, row, kSunW, rows, kRedInteger, 0x1405, data + size_t(row) * size_t(kSunW));
+  ++sun_uploads_; sun_bytes_ += (long long)rows * kSunW * 4;
+}
 bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
   out.clear();
   if (!ready_ || copy < 0 || copy > 2 || !vox_tex_[copy] || vox_rows_[copy] <= 0) return false;
@@ -552,6 +563,8 @@ void ShaderGl::free_all() {
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (HitT& h : hit_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
   for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  for (unsigned& t : sun_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  if (blank_sun_) { g_.DeleteTextures(1, &blank_sun_); blank_sun_ = 0; }
   aim_have_ = false;
   see_ok_ = false;
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
@@ -604,6 +617,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_grid[0] = U("u_grid0"); p.u_grid[1] = U("u_grid1"); p.u_grid[2] = U("u_grid2"); p.u_grid[3] = U("u_grid3");
   p.u_ve = U("u_ve[0]");
   p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
+  p.u_sun = U("u_sun"); p.u_sunp = U("u_sunp[0]");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
     for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
@@ -662,6 +676,14 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
       if (pr.u_vcam[0] >= 0 && g_.Uniform1fv) g_.Uniform1fv(pr.u_vcam[0], 24, c.vcam);
       else for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);   // (element 0 unused: the others one by one)
     }
+  }
+  if (pr.u_sun >= 0) {   // the map the call kept (unit 15 is the far map's, which only the walk pass reads: no program has both)
+    const bool have = c.sun && c.sun_buf >= 0 && c.sun_buf <= 2 && sun_tex_[c.sun_buf] && c.sun[0] >= 0.5f;
+    if (!blank_sun_) { g_.ActiveTexture(TEXTURE0 + 10); g_.GenTextures(1, &blank_sun_); g_.BindTexture(TEXTURE_2D, blank_sun_); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, 0x8236, 1, 1, 0, kRedInteger, 0x1405, nullptr); }
+    bind(15, have ? sun_tex_[c.sun_buf] : blank_sun_);
+    g_.Uniform1i(pr.u_sun, 15);
+    if (pr.u_sunp >= 0) { static const float off[9] = {}; g_.Uniform1fv(pr.u_sunp, 9, have ? c.sun : off); }
   }
   {   // vox_see: the walk pass's result (the colour pass) and the aim table (the walk pass); neither needs the block world's other names
     if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }

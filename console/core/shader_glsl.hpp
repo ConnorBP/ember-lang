@@ -53,6 +53,7 @@ struct GlslOut {
     bool uses_lit = false;
     bool uses_frame = false;
     bool uses_vox = false;                 // reads the console's block world (`vox`): the host supplies u_vox, u_vlook, u_vdim and u_vcam
+    bool uses_skin = false;                // calls vox_skin: the look table must carry the smaller pictures (rows 176 and on)
     bool uses_see = false;                 // calls vox_see: the host draws the engine's walk (see_glsl()) into u_hit first
     std::string see_reach;                 // the f32 global given as its reach ("" : a number or something worked out: the walk then goes as far as the aim)
     bool uses_deep = false;                // returns deep(): a distance for sprites to hide behind

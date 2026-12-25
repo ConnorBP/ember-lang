@@ -91,6 +91,8 @@ What a shader may use:
 | `walk(vox, from, dir, reach)` | the first block along `dir` (one long), as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 x faces, 2 z faces, 3 underside), `u v`, `at`, `out`. At most 192 cells, and it stops at the world's edge and above its highest block. Water is passed from inside water; a block with holes lets the ray through its clear texels |
 | `vox_see(x, y, reach)` | the first block this pixel sees, as the same `Hit`: `walk(vox, vox_pos(), vox_ray(x, y), reach)` with the walk drawn by the console in a pass of its own before your colours (a smaller program for the chip; the same picture). The pass is drawn for the whole screen once for each `shade` call that uses it, and is counted so: keep it to one or two calls a picture. It saves the chip's time and costs the processor a little for every picture: measure. CAIRNLIGHT's land uses it (a third less time on the handheld's chip) |
 | `vox_paint(h)` | the colour of the block's own picture at the hit (0 to 15), the same textures as `vox_draw`. Far away, or looking along a face, it is the texture's main colour, as in `vox_draw`. Call it before the next `walk` |
+| `vox_skin(h, calm)` | the block's own picture at every distance, as one number: `s & 15` is the colour, the rest its light (use `vox_skin_light(s)` for it, 0.5 to 1.875, and multiply your brightness by it). Near, it is the texel of the 8 x 8 picture; farther, the picture is replaced by smaller ones made by the console, sizes 8, 4, 2 and 1 along u and along v separately (the most frequent colour of the texels it stands for, with the light that keeps the picture as bright as it is), chosen by how wide a texel is on the screen: `calm` is the least width of a texel in pixels (1.2 is calm; 0.4 shimmers when you walk). Each block changes size at a distance of its own (a hash of its place), so there is no ring. A block with the shape 2 (`vox_block(id, side, top, flags + 512)`: turf, loam, sand, snow and the like, loose stuff) also shifts its picture from block to block, so the small pictures do not join into lines; built things, leaves and crosses do not. `vox_paint` stays as it was; a cart that does not call `vox_skin` costs nothing and looks as before. Call it before the next `walk`. The console makes the smaller pictures only for a cart that calls it (the look table is 256 x 336 bytes, `ec_vox_info(12)` rows) and remakes them when a texture, a block or the palette changes |
+| `vox_skin_light(s)` | the light of a `vox_skin` number (or of a byte of your own table in its format: colour in bits 0 to 3, light in bits 4 to 7, `(8 + (n & 7)) << (n >> 3)` sixteenths, so you can pick a neighbour colour with the same brightness from a `u8` array). A float, 0.5 to 1.875 |
 | `vox_glow(h)` | the light there, 0 to 1. `vox_glow_sky(h)` and `vox_glow_lamp(h)` give sky light and lamp light apart |
 | `vox_clear(p, d, reach)` | 1.0 when nothing stands between `p` and `reach` blocks away along the climbing ray `d` (the sun), 0.0 when a block does or `d` does not climb. It is exact: a pillar throws its whole shadow. From inside liquid, liquid does not block. Call it after the pixel's `walk` has been read (it costs about as much as a second walk; its declared cost is 12,000) |
 | `vox_light3(h, soft1, soft2)` | light and corner shade of the hit's face from four reads, as a `vec3`: `x` the sky's light, `y` the lamps' light (as `vox_glow_sky` and `vox_glow_lamp`), `z` the corner shade 0 to 1 (how much of the cells beside the face are blocks). Liquid and the two block ids `soft1` and `soft2` (0 for none) cast no shade. Declared cost 2,500. |
@@ -211,6 +213,42 @@ fn height(x: i64, y: i64) -> i64 {                 // one call for every cell
 - **Limits** (a cart that goes beyond them is refused when it loads, with the number in the message): sides from 1 to 1024, at most 4 grids, 4 MB of cells together (1024 x 1024 is exactly one grid), at most 8 fills in a tick (the others do nothing, and the log says so). The work of all fills counts against the same 800 ms a picture may take by the console's count; a fill that would take more on the chip is left out, and on the processor the fills and the picture share one budget of 1,500 million units, each cell of a fill costing a fixed 256 units on top of its work (so 8 fills of a 1024 x 1024 grid are over it at once, while the pond, the sand and a 160 x 144 grid stay far below): over it, the log says the picture is too heavy and the fills and shaders stop for the rest of the cart. The 800 ms is the same for fills and `shade` together. Each grid is two textures of `w * h * 4` bytes on the chip.
 - **Same everywhere.** A grid of whole numbers is the same, cell by cell, on the chip, in the browser and on the processor, for as long as the cart runs. With `f32` cells a `sin` or a division can differ in the last bit between chips, and a grid carries that difference on (a shader that reads such a grid should not decide a whole number on it unless it rounds).
 - **In the examples.** `pond` (two grids, `height` and `speed`; arrows and A throw a stone in) and `sand` (one grid of types; A pours sand, B builds rock) are at the top of the shader examples. Note that `@grid(w, h, d)` on a global array (section 3) reads the game's own array; `@grid(w, h)` on a shader function makes a grid the shader fills.
+
+## 5i. Shadows: `vox_sun` and `vox_sunlit`
+
+```shader
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    let s: f32 = vox_sunlit(h);          // 1 in the sun, 0 in shadow, soft between
+    return lit(9 + (s * 5.99) as i64, 100);
+}
+
+@on_tick
+fn tick() {
+    vox_sun(600, 700, 250);              // the direction toward the light, in thousandths
+    ...
+}
+```
+
+`vox_sun(x, y, z)` (an `i64` direction in thousandths, any length, y up) tells the console where the light is; it returns 1 once a map for that direction is ready. In `tick`, the console sweeps the world once a row at a time and keeps, for every line of the light, the height where its shadow ends and one band (a crown or an arch) that it passes under. The map is a texture of 512 x 256 numbers, three copies like the world, and `vox_sunlit(h)` reads it: one lookup, two lines mixed, whatever the world's size. A cart that never calls `vox_sunlit` pays nothing.
+
+![the same test world lit from four directions](img/sun_map.png)
+
+The test world (`console/tests/shaders_vox/sun_view.ember`) lit from four directions: the shade of every hit in dark red, light ground in cream, as the chip draws it and as the processor draws it (the two are the same pictures).
+
+Rules for an author:
+
+- Call `vox_sun` every tick, with the same direction while the light does not move. A map takes 2 ticks the first time, 8 when the land changed and 16 when only the light moved; a new direction in the middle of a sweep does not throw it away unless the light jumped more than 3 degrees from the tick before (then the map starts again and the old one is shown until the new is ready).
+- Keep the azimuth (the direction around the compass) fixed while a day passes, and let the height of the sun change: a sweep is made along one direction, so a light that turns round the compass starts a new map all the time and the shadows crawl. A sun that rises and sets in one upright plane costs nothing extra. Give that plane as fixed whole numbers and move the height alone (`vox_sun(1000, h, 420)`, with the sign of both turned for the other half of the day): two numbers that are each rounded by themselves (`sx * 1000`, `sx * 420`) let the plane swing by a thousandth from sweep to sweep, and every shadow's edge goes there and back several times a second.
+- A shadow may climb at most 48 blocks for every block it travels along the light, so a sun higher than about 88.8 degrees (within a degree or so of straight overhead) is treated as if it stood at that slope.
+- Digging and building are seen: the changed rows are swept again within 8 ticks. A block redefined as liquid or as a cross (a plant) counts as a change of land.
+- Water (a liquid block) and plants (a cross block) do not shadow; every other block does. The map says what a point of the face sees; for a face turned away from the light, multiply by your own `dot(h.out, light)` (the tests ask only faces that look toward the light).
+- In an endless world the map keeps the home it was swept from, and each call carries the difference, so a window that slides under a walk does not move the shadows; outside the 256 x 256 window the answer is 1.
+- On the processor and on the chip the same number comes out (the test draws both and compares them); the processor reads the map the call was made with, so two calls in one tick can have two different suns.
+
+Proof: `vox_sun_test` (60 random worlds, 12 directions, 167,000 points against an exact ray walk, controls that sweep from the wrong side, leave the bands out, or move the lines by one), `shader_gl_test --only-sun` (the chip against the processor in 8 directions, after a dig, one picture a tick, a lost context, an endless world at the seam, 100 million blocks out and after a walk of 300 blocks, and four controls), and the same pictures on the web in `web_shader_vox_page` and `web_shader_endless_page`.
 
 ## 5. Limits
 

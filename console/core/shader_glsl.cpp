@@ -1,5 +1,6 @@
 // shader_glsl.cpp - see shader_glsl.hpp. The checker and the writer are one pass over the checked AST: every construct a
 // shader may use has a GLSL spelling here, every other one stops with a message in the cart's own words and line.
+#include "console_vox_sun.hpp"
 #include "shader_glsl.hpp"
 #include "shader_ast.hpp"
 
@@ -81,6 +82,66 @@ const char kLastGlsl[] =
 // vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
+
+// vox_skin: the block's picture at every distance. Rows 176 .. 335 of the look table: a sheet of 15 x 15 texels for each texture, sizes 8, 4, 2, 1 along u and along v
+const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) {
+  int id = pk & 127, side = (pk >> 8) & 7, y = (pk >> 16) & 65535;
+  float calm = float(cm) * 0.001;
+  int ti = e_vox_tex(id, side);
+  if (ti >= 160) return 134;
+  if (side == 4) return e_vox_paint(id, side) | 128;
+  vec3 a = abs(e_vdir);
+  float c = max(side == 1 ? a.x : (side == 2 ? a.z : a.y), 0.0001);
+  vec2 w = side == 1 ? a.zy : (side == 2 ? a.xy : a.xz);
+  uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
+  vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * calm * (0.8 + float(int(r & 15u)) * 0.025) / c);
+  ivec2 l = ivec2(step(vec2(1.0), k) + step(vec2(2.0), k) + step(vec2(4.0), k));
+  ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  if ((e_vox_kind(id) & 32) != 0) q = (q + (side == 0 || side == 3 ? ivec2((r >> 4) & 7u, (r >> 8) & 7u) : ivec2((r >> 4) & 7u, 0u))) & 7;
+  q = 16 - (ivec2(16) >> l) + (q >> l);
+  return e_vlook(176 + ti, q.y * 16 + q.x);
+}
+)GLSL";
+// vox_sunlit: the sun map (console_vox_sun.cpp sunlit is the C++ twin: keep every expression equal). u_sun: row = the row of blocks counted towards the light, texel = line id modulo 512; bits 20.. the
+// shadow's height (1/64 block), 10.. and 0.. a band (1/16). u_sunp: on, axis, step, offset, sideways step a row, climb a row, rows, and (endless worlds) the call's home minus the map's home, x and z.
+const char kVoxSunGlsl[] = R"GLSL(uniform highp usampler2D u_sun;
+uniform float u_sunp[9];
+vec3 e_sunn = vec3(0.0, 1.0, 0.0);
+float e_vox_sunn(float nx, float ny, float nz) { e_sunn = vec3(nx, ny, nz); return 0.0; }   // the face's normal first (the processor's natives take three numbers at most), then the point
+float e_vox_sunlit(float x, float y, float z) {
+  float nx = e_sunn.x, ny = e_sunn.y, nz = e_sunn.z;
+  if (u_sunp[0] < 0.5) return 1.0;
+  vec2 q = vec2(x, z) SUNHOME, m = vec2(nx, nz);
+  if (u_sunp[1] >= 0.5) { q = q.yx; m = m.yx; }
+  q += m * vec2(0.01, SUNOFF);
+  float a = u_sunp[2] * q.x + u_sunp[3], k = floor(a), h = y + ny * 0.01 + u_sunp[5] * (k + 1.0 - a);
+  if (!(a >= 0.0 && a < u_sunp[6])) return 1.0;SUNSIDE
+  float w = (q.y - u_sunp[4] * a) * SUNLINES - 0.5, wi = floor(w);
+  int i = int(wi), j = i + 1, r = int(k);
+  uvec2 t = uvec2(texelFetch(u_sun, ivec2(SUNTEX(i), r), 0).r, texelFetch(u_sun, ivec2(SUNTEX(j), r), 0).r);
+  vec2 s = vec2(t >> 20u) * 0.015625, b0 = vec2((t >> 10u) & 1023u) * 0.0625, b1 = vec2(t & 1023u) * 0.0625;
+  vec2 l = clamp((h - s) * SUNSOFT + 1.0, 0.0, 1.0) * (1.0 - clamp(min(h - b0, b1 - h) * SUNSOFT, 0.0, 1.0));
+  float e = clamp((w - wi - 0.5) * SUNSHARP + 0.5, 0.0, 1.0);
+  float o = float(texelFetch(u_vh, SUNOVER, 0).b);   // what hangs over this very column: a steep ray meets it before it leaves
+  float under = y + ny * 0.01 < o ? clamp((h - o) * SUNSOFT, 0.0, 1.0) : 0.0;
+  return (l.x * (1.0 - e) + l.y * e) * (1.0 - under);
+}
+)GLSL";
+std::string sun_glsl(bool endless) {
+    std::string s; s.append(kVoxSunGlsl); auto r = [&](const std::string& a, const std::string& b) { for (size_t p; (p = s.find(a)) != std::string::npos;) s.replace(p, a.size(), b); };
+    auto f = [](float v) { char b[32]; std::snprintf(b, sizeof b, "%.6f", double(v)); return std::string(b); };
+    r("SUNOFF", f(0.5f / float(vox::kSunLines))); r("SUNLINES", f(float(vox::kSunLines))); r("SUNSOFT", f(vox::kSunSoft)); r("SUNSHARP", f(vox::kSunSharp));
+    r("SUNTEX(i)", vox::kSunLines == 2 ? "((i & 1) << 8) | ((i >> 1) & 255)" : "i & 255"); r("SUNTEX(j)", vox::kSunLines == 2 ? "((j & 1) << 8) | ((j >> 1) & 255)" : "j & 255");
+    if (endless) {   // the map was swept from another home: places are moved by the difference, and the column over the point is the physical one
+        r("SUNHOME", " + vec2(u_sunp[7], u_sunp[8])");
+        r("SUNSIDE", "\n  if (!(q.y >= 0.0 && q.y < 256.0)) return 1.0;");
+        r("SUNOVER", "ivec2((int(floor(z + nz * 0.01)) + u_ve[1]) & 255, (int(floor(x + nx * 0.01)) + u_ve[0]) & 255)");
+    } else {
+        r("SUNHOME", ""); r("SUNSIDE", "");
+        r("SUNOVER", "ivec2(clamp(int(floor(z + nz * 0.01)), 0, 255), clamp(int(floor(x + nx * 0.01)), 0, 255))");
+    }
+    return s;
+}
 
 // Counting bits (plan 10.6): GLSL ES 3.00 has no bit count, so it is written out. The C++ twin is n_bits / n_low_bit in console_shader.cpp.
 const char kBitsGlsl[] =
@@ -536,8 +597,9 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
         {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_start", {"e_vox_start", 200, 2}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
         {"__vox_hi", {"e_vox_hi", kCostStep, 1}}, {"__vox_clear", {"e_vox_clearr", 12000, 1}}, {"__vox_cfrom", {"e_vox_cfrom", kCostStep, 3}}, {"__vox_cdir", {"e_vox_cdir", kCostStep, 3}}, {"__vox_l3", {"e_vox_l3", 2500, 3}}, {"__vox_l", {"e_vox_l", kCostStep, 1}},
-        {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
+        {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}}, {"__vox_skin", {"e_vox_skin", 200, 4}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
+        {"__vox_sunlit", {"e_vox_sunlit", 300, 3}}, {"__vox_sunn", {"e_vox_sunn", 5, 3}},
         // whole-number noise and hashes (plan 10.4; console_noise.hpp is the CPU twin). Measured on the G31: noise 11 ns, 3D and perlin 19, a layer more each time
         {"__hash2", {"e_hash2", 20, 2}},       {"__hash3", {"e_hash3", 25, 3}},
         {"__noise2", {"e_noise2", 110, 2}},    {"__noise3", {"e_noise3", 190, 3}},   {"__perlin2", {"e_perlin2", 190, 2}}, {"__perlin3", {"e_perlin3", 330, 3}},
@@ -616,6 +678,8 @@ public:
             } else g += kVoxGlsl;
         }
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
+        if (uses_skin_) g += kVoxSkinGlsl;
+        if (uses_sun_) g += sun_glsl(out_.endless);
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
         for (unsigned k = 0; k < 8; ++k)
@@ -704,6 +768,8 @@ private:
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     int64_t counted_ = 0;                         // steps of the counted loops of the function being written (plan 10.1)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool uses_skin_ = false;
+    bool uses_sun_ = false;
     bool uses_vox_top_ = false;                   // vox_top
     bool uses_vox_home_ = false;                  // vox_home
     bool uses_bits_ = false;                      // bits or low_bit
@@ -1655,6 +1721,8 @@ private:
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
         if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
+        if (bn == "__vox_skin") { uses_skin_ = true; out_.uses_skin = true; }
+        if (bn == "__vox_sunlit" || bn == "__vox_sunn") uses_sun_ = true;
         if (bn == "__vox_top") uses_vox_top_ = true;
         if (bn == "__vox_home") uses_vox_home_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;

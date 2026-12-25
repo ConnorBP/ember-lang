@@ -1,0 +1,57 @@
+// SUNLIT - shadows from the sun map (vox_sun, vox_sunlit; the guide, GPU shaders 5i). A hill, a pillar, a wall, an arch and a tree stand in a world of
+// 128 x 48 x 128; the sun rises and sets in ONE upright plane (the compass direction of the light never changes, which is what keeps the map still), and the
+// shadows move with it. Press A to put a pillar in front of you: its shadow appears within a few ticks. The shade of every hit comes in six levels (colours 9 to 14).
+global g_t: i64 = 0;
+global g_cx: i64 = 64;
+global g_cz: i64 = 38;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let yy: f32 = ((y as i64) / 2 * 2) as f32 + 0.5;
+    let d: vec3 = vox_ray(x, yy);
+    let h: Hit = walk(vox, vox_pos(), d, 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    let s: f32 = vox_sunlit(h);
+    return lit(9 + ((s * 5.99) as i64), 100);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(128, 48, 128);
+    vox_tex(r"""
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+    """, 0);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 0);
+    vox_box(0 | (0 << 8) | (0 << 16), 127 | (4 << 8) | (127 << 16), 1, 0 - 1);
+    vox_box(52 | (5 << 8) | (56 << 16), 64 | (6 << 8) | (68 << 16), 1, 0 - 1);
+    vox_box(70 | (5 << 8) | (58 << 16), 71 | (12 << 8) | (59 << 16), 2, 0 - 1);
+    vox_box(50 | (5 << 8) | (74 << 16), 66 | (10 << 8) | (74 << 16), 2, 0 - 1);
+    vox_box(72 | (5 << 8) | (70 << 16), 72 | (9 << 8) | (70 << 16), 2, 0 - 1);
+    vox_box(78 | (5 << 8) | (70 << 16), 78 | (9 << 8) | (70 << 16), 2, 0 - 1);
+    vox_box(72 | (10 << 8) | (70 << 16), 78 | (10 << 8) | (70 << 16), 2, 0 - 1);
+    vox_box(58 | (5 << 8) | (52 << 16), 58 | (9 << 8) | (52 << 16), 2, 0 - 1);
+    vox_box(55 | (10 << 8) | (50 << 16), 61 | (11 << 8) | (54 << 16), 2, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_t = g_t + 1;
+    let a: f32 = 0.2 + 0.0115 * ((g_t % 240) as f32);         // the sun's height in radians, from low in the east over the top to low in the west, in one plane
+    let c: f32 = cos(a);
+    vox_sun((c * 920.0) as i64, (sin(a) * 1000.0) as i64, (c * 380.0) as i64);   // the compass direction stays: (920, 380)
+    if (btnp(4)) { vox_box(62 | (5 << 8) | (50 << 16), 63 | (14 << 8) | (51 << 16), 2, 0 - 1); }
+    vox_cam(g_cx * 256, 26 * 256, g_cz * 256);
+    vox_look(0, 0 - 450, 32, 0);
+    vox_view();
+    shade(land);
+}

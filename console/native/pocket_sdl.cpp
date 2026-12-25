@@ -971,11 +971,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
         ember::display::ShaderGl::VoxFrame vf;
         vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
-        vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+        vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
         for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
         vf.dims[3] = ec_vox_info(4);
         if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_first = ec_far_rows(int(glp.sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(glp.sg.far_seen()), 1); }
         glp.sg.vox_frame(vf);
+        if (!glp.sg.sun_has()) ec_sun_resend();   // the textures are new (the first picture, or a lost context): every row is owed
+        for (int b = 0; b < 3; ++b) { const int n = ec_sun_rows(b, 1); if (n > 0) { glp.sg.sun_upload(b, ec_sun_data(b), ec_sun_rows(b, 0), n); ec_sun_sent(b); } }
         if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
@@ -1131,7 +1133,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox) vox_gpu_frame();
-        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
+        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].sun = ec_shade_sun(i); calls[size_t(i)].sun_buf = ec_shade_info(i, 17); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;
@@ -2002,6 +2004,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // EMBER_DUMP_WINDOW_GPU=1 keeps the GPU's shader pictures for --dump-window-ppm (a cart the CPU cannot draw, the block world, is then seen).
     if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+    if (perf_on) std::fprintf(stderr, "SUN_MS mean=%.3f\n", ec_sun_ms());
     { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
                 if (saves_to_write(true)) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {

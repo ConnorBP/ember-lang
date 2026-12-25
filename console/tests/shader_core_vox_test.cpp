@@ -1005,6 +1005,140 @@ void cross_tests() {
 }
 }  // namespace
 
+
+// ---- vox_skin: the smaller pictures of a texture and the pick of one of them ----
+// The sheet of a texture (a 15 x 15 patch in rows of 16: size s starts at 16 - 2 s, along u and along v) is checked against a plain version of the rules written here:
+// size 8 is the texture itself, a smaller texel has the most frequent colour of the texels it stands for (a tie goes to the colour that is rarer in the whole picture), and
+// the pictures are as bright as the texture except where a light reached its limit. `shift` reads the texels one row down (the control: it must be seen).
+double lum_of(int c) { const uint8_t* p = ec_palette_rgba(); return 77.0 * p[c * 4] + 150.0 * p[c * 4 + 1] + 29.0 * p[c * 4 + 2] + 256.0; }
+double skin_gain(int n) { return double((8 + (n & 7)) << (n >> 3)) / 16.0; }
+// returns the number of sheets with a wrong colour or a size-8 texel that is not the texture; `dim` counts the pictures more than 12 % off in brightness, `dim_free` of them with a light at its limit
+int check_sheets(const uint8_t* look, int shift, int* dim, int* dim_free, int* pictures) {
+  int bad = 0;
+  *dim = *dim_free = *pictures = 0;
+  for (int t = 0; t < 160; ++t) {
+    if (!look[165 * 256 + t]) continue;
+    const vox::State& S = vox::state();
+    int f[64], n[16] = {};
+    for (int i = 0; i < 64; ++i) { f[i] = S.tex[t][i] < 16 ? S.tex[t][i] : S.texmain[t]; ++n[f[i]]; }
+    const uint8_t* sh = look + size_t(176 + t) * 256;
+    double mean = 0;
+    for (int i = 0; i < 64; ++i) mean += lum_of(f[i]) / 64.0;
+    for (int h = 8; h; h >>= 1) for (int w = 8; w; w >>= 1) {
+      double got = 0; bool at_limit = false, wrong = false;
+      for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        const int cw = 8 / w, ch = 8 / h;
+        int v[16] = {}, top = 0;
+        for (int j = 0; j < ch; ++j) for (int i = 0; i < cw; ++i) ++v[f[(y * ch + j) * 8 + x * cw + i]];
+        for (int c = 0; c < 16; ++c) top = std::max(top, v[c]);
+        std::vector<int> cand;
+        for (int c = 0; c < 16; ++c) if (v[c] == top) cand.push_back(c);
+        int best = cand[0];
+        for (int c : cand) if (n[c] < n[best]) best = c;
+        const int yy = std::min(y + shift, h - 1);
+        const int b = sh[(16 - 2 * h + yy) * 16 + 16 - 2 * w + x];
+        if ((b & 15) != best) wrong = true;
+        if (h == 8 && w == 8 && skin_gain(b >> 4) != 1.0) wrong = true;
+        const double g = skin_gain(b >> 4);
+        if (g >= 1.8 || (cand.size() > 1 && g >= 1.1)) at_limit = true;
+        got += lum_of(b & 15) * g / double(w * h);
+      }
+      if (wrong) ++bad;
+      ++*pictures;
+      if (std::fabs(got - mean) > 0.12 * mean) { ++*dim; if (at_limit) ++*dim_free; }
+    }
+  }
+  return bad;
+}
+
+// the pick, written plainly from the rules (the console's vox::skin is the engine's version): sizes by the width of a texel in pixels, a hash of the block's place, loose blocks shifted
+int plain_skin(const uint8_t* look, int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm, bool swap_uv) {
+  const vox::State& S = vox::state();
+  const int ti = side == 0 || side == 3 ? S.blk[id].top : S.blk[id].side;
+  const int tex = side == 3 ? S.blk[id].side : ti;
+  const float a[3] = {std::fabs(d[0]), std::fabs(d[1]), std::fabs(d[2])};
+  const int axis = side == 1 ? 0 : (side == 2 ? 2 : 1);
+  const float c = std::max(a[axis], 0.0001f);
+  const int ua = side == 1 ? 2 : 0, va = side == 1 || side == 2 ? 1 : 2;
+  uint32_t r = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u;
+  r ^= r >> 13;
+  const float jitter = 0.8f + 0.025f * float(r & 15u);
+  const float k = far * 16.0f / focal * calm * jitter / c;
+  auto level = [&](float w) { const float q = std::max(w, c) * k; return q < 1.0f ? 0 : (q < 2.0f ? 1 : (q < 4.0f ? 2 : 3)); };
+  int lu = level(a[ua]), lv = level(a[va]);
+  int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+  if (S.blk[id].flags >> vox::kFlagShapeShift == 2) {
+    uu = (uu + int((r >> 4) & 7u)) & 7;
+    if (side == 0 || side == 3) vv = (vv + int((r >> 8) & 7u)) & 7;
+  }
+  if (swap_uv) { std::swap(uu, vv); std::swap(lu, lv); }
+  const int cu = uu >> lu, cv = vv >> lv;
+  return look[size_t(176 + tex) * 256 + size_t(16 - (16 >> lv) + cv) * 16 + 16 - (16 >> lu) + cu];
+}
+
+void skin_tests(const std::string& repo) {
+  // 200 random textures (with holes) and the sheets
+  {
+    vox::reset();
+    ec_vox_gpu_reset();
+    vox::want_skin();
+    for (int t = 0; t < 160; ++t) {
+      uint8_t art[64];
+      const int kind = t % 4, ncol = 1 + rnd(6);
+      for (int i = 0; i < 64; ++i) art[i] = kind == 3 && rnd(8) == 0 ? 255 : (kind == 0 ? uint8_t(1 + rnd(ncol)) : (kind == 1 ? uint8_t(1 + ((i / 8 + i % 8) & 1) * 3 + (rnd(9) == 0)) : uint8_t((i % 8 == 3 || i / 8 == 5) ? 7 : 2 + rnd(ncol))));
+      vox::set_texture(t, art);
+    }
+    const uint8_t* look = ec_vox_look();
+    int dim, dim_free, pics;
+    const int bad = check_sheets(look, 0, &dim, &dim_free, &pics);
+    ok(bad == 0, "vox_skin sheets: size 8 is the texture and every small texel has the colour the rule gives (160 random textures, " + std::to_string(bad) + " wrong)");
+    ok(pics == 160 * 16, "vox_skin sheets: 16 pictures of each texture");
+    ok(dim == dim_free, "vox_skin sheets: a small picture more than 12 % off in brightness has a light at its limit (" + std::to_string(dim) + " off, " + std::to_string(dim_free) + " at a limit)");
+    const int bad_ctl = check_sheets(look, 1, &dim, &dim_free, &pics);
+    ok(bad_ctl > 100, "vox_skin sheets control: texels read one row down are seen (" + std::to_string(bad_ctl) + " sheets wrong)");
+  }
+  // all of Cairnlight's textures
+  if (!repo.empty()) {
+    std::string cart;
+    FILE* f = std::fopen((repo + "/console/carts/cairnlight.ember").c_str(), "rb");
+    if (f) {
+      char buf[65536]; size_t n;
+      while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) cart.append(buf, n);
+      std::fclose(f);
+      ok(load_src(cart), "vox_skin: Cairnlight loads");
+      for (int t = 0; t < 4; ++t) ec_tick(0);
+      vox::want_skin();   // the cart's shade call does this once it draws; the core is asked here
+      const uint8_t* look = ec_vox_look();
+      int dim, dim_free, pics;
+      const int bad = check_sheets(look, 0, &dim, &dim_free, &pics);
+      std::printf("  vox_skin: Cairnlight's %d small pictures, %d wrong, %d more than 12 %% off (%d of them at a light limit)\n", pics, bad, dim, dim_free);
+      ok(pics > 1000 && bad == 0, "vox_skin sheets: all of Cairnlight's textures follow the rules");
+      ok(dim == dim_free && dim < pics / 8, "vox_skin sheets: Cairnlight's pictures keep their brightness except at a light limit");
+      ok(check_sheets(look, 1, &dim, &dim_free, &pics) > 50, "vox_skin sheets control: Cairnlight's texels read one row down are seen");
+      // the pick against the plain version
+      long diff = 0, diff_swapped = 0, total = 0;
+      const vox::State& S = vox::state();
+      std::vector<int> ids;
+      for (int id = 1; id < 128; ++id) if (S.blk[id].set && !(S.blk[id].flags & (vox::kFlagLiquid)) && !vox::flags_cross(S.blk[id].flags)) ids.push_back(id);
+      for (int i = 0; i < 20000; ++i) {
+        const int id = ids[size_t(rnd(int(ids.size())))], side = rnd(4);
+        float d[3]; for (float& q : d) q = float(rnd(2001)) / 1000.0f - 1.0f;
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (len < 0.05f) continue;
+        for (float& q : d) q /= len;
+        const int px = rnd(400) - 100, py = rnd(40), pz = rnd(400) - 100;
+        const float u = float(rnd(4096)) / 4096.0f, v = float(rnd(4096)) / 4096.0f, far = 1.0f + float(rnd(8000)) / 100.0f, focal = 60.0f + float(rnd(60)), calm = 0.3f + float(rnd(250)) / 100.0f;
+        const int a = vox::skin(id, side, px, py, pz, u, v, far, d, focal, calm);
+        ++total;
+        diff += a != plain_skin(look, id, side, px, py, pz, u, v, far, d, focal, calm, false);
+        diff_swapped += a != plain_skin(look, id, side, px, py, pz, u, v, far, d, focal, calm, true);
+      }
+      ok(diff == 0, "vox_skin: the engine's pick equals the plain version on 20,000 random hits (" + std::to_string(diff) + " differ)");
+      ok(diff_swapped > total / 40, "vox_skin control: u and v swapped in the plain version are seen (" + std::to_string(diff_swapped) + " differ)");
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   std::string repo;
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
@@ -1017,6 +1151,7 @@ int main(int argc, char** argv) {
   light_tests();
   map_tests();
   cross_tests();
+  skin_tests(repo);
   if (g_fails) { std::fprintf(stderr, "shader_core_vox_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("shader_core_vox_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

@@ -1072,6 +1072,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #131: limits while a cart loads and runs, paced saves and network calls, stricter Market rules (merged 2026-12-25).
 - [x] #132: shaders read the picture of the tick before, Calm holds longer colour cycles, the Undercroft walk test (merged 2026-12-25).
 - [x] #133: maps with words as keys, games load faster on the handheld (merged 2026-12-25).
+- [x] #134: shaders with memory (filled grids), a lost graphics context comes back (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
@@ -1110,6 +1111,28 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [x] Calm: cycles of three or more colours (each cell remembers 8 anchors, a return counts as a reversal; web, native, shader paths; 10 games unchanged, `display_lut_test` and 7 new `colour_cycle_*` vector sessions; no web module rebuild due). Open: the cost on the handheld; a test with shader frames on a GPU.
 - [x] LAGOON in Calm: 57 a second (60 without), decided to leave it, measured parts in `docs/ROADMAP.md` ("LAGOON in Calm"): shader 11 ms, submit 2, model 0.8, display 3 ms in one serial chain. Decision for the owner: take the read-back off the critical path with a one-frame-late limiter and guard (or a one-frame display delay in Calm), or move the guard's sums and the mean light to the GPU. `EMBER_DRAW_TRACE` now also reports the Calm branch.
 - [ ] A picture dumped with `--dump-window-ppm` while the graphics chip draws shows a cart that uses `before(x, y)` without its history (the processor keeps none then); `EMBER_DUMP_WINDOW_GPU=1` dumps the chip's picture. Nothing a player sees reads it that way.
+
+## Cairnlight look joined: sun-map shadows, far textures, deeper shading (2026-12-25, branch `feat/cairnlight-look`, not pushed)
+
+(`docs/ROADMAP.md`, "Cairnlight Look: Sun-Map Shadows, Far Textures, Deeper Shading")
+
+- [x] `feat/vox-sun-map` merged; `gpu.ember` uses `vox_sun` / `vox_sunlit`; shader pin, level-0 record and the cart bundle renewed; native, shader, kern, sun-map and web tests pass (web with a module built in a scratch folder).
+- [ ] Web modules are due (core files changed; `console/web_module_inputs.txt`), and the ide docs were renewed by `tools/embed_console_docs.cjs`.
+- [ ] The owner looks at an evening: stone and brick turn sandy-gold in the low sun; plants beyond 9 blocks stay solid boxes.
+- [ ] Every handheld tour has one slow second (a 30 ms tick) about 10 seconds in, also with the display ladder off and with today's cart; find the cause (a one-time job at second 10?).
+- [ ] The sweep of the sun map takes 3.1 ms on the handheld (target under 3); a land change spreads it over 8 ticks.
+
+## Cairnlight look: the review (2026-12-25, branch `feat/cairnlight-look`, not pushed)
+
+(`docs/ROADMAP.md`, "Cairnlight Look: The Review")
+
+- [x] Shadow edges no longer go there and back with a still camera (`vox_sun` gets the plane as fixed whole numbers); the evening gold fades in over four blocks instead of changing a plain in one tick; the shade is deepened while the sun is low, so the long shadows stay readable until it is nearly down. Bundle, shader pin and level-0 record renewed.
+- [ ] Web modules are due (the cart's text changed again).
+- [ ] About one forest tour in six at view 112 is slow as a whole on the handheld (56.7 to 57.1 pictures a second, 20 to 33 seconds under 59), with the cart of before, the joined and the repaired one alike (one of six each on 2026-12-25). Find what slows the handheld (heat, the clock governor, another process) before the 60 pictures are promised without exception.
+- [ ] Older than this work: in the small world's real game five or six single pixels of a picture (edges of blocks) have another colour on the chip than on the processor.
+- [ ] The owner judges the evening: the gold on stone and brick, and how dark the shade may be in the last half minute.
+- [ ] The hue of the shade changes at a hard half of the soft shadow edge; at the tick of sunset a few hundred pixels change their shade hue at once. Both small; a fade by the ordered dither would end them.
+
 
 ## Loading at level 2 (2026-12-25, branch `feat/jit-load-time`, details in `docs/ROADMAP.md`, "Loading at level 2 no slower than level 0")
 - [x] Loading at level 2 no slower than level 0 on the handheld (emit and map equal within 7 ms in six games, three runs each; before 34 to 210 ms more): the emitter's VReg tables are pooled arrays, one analysis walk, no IR copy per function, the RSS check once per megabyte of code pages. Code that comes out unchanged (digests of all carts at levels 0, 1, 2, both emitters).

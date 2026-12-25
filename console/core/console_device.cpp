@@ -12,6 +12,7 @@
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "console_vox.hpp"
+#include "console_vox_sun.hpp"
 #include "console_vox_region.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_gpu.hpp"
@@ -155,7 +156,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
-        "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase"};
+        "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -1534,6 +1535,17 @@ int64_t n_vox_ready() {
     Work wk;
     return vox::ready_radius(&wk.extra);
 }
+// vox_sun(x, y, z): the direction towards the light that throws shadows (only the ratios count: whole numbers, 1000 to a unit). Call it once a tick: it works one slice of the sun map's
+// sweep (2, 8 or 16 ticks for a whole map). 1 once a map is ready, 0 before. Needs a world.
+int64_t n_vox_sun(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 40;
+    if (!vox::state().cells) return 0;
+    const double d = 0.001;
+    const int r = vox::sun_want(float(double(x) * d), float(double(y) * d), float(double(z) * d));
+    wk.extra += int64_t(vox::state().sx > 0 ? vox::state().sx : 0) * 2;
+    return r;
+}
 int64_t n_vox_face() {
     Work wk;
     wk.extra = 1;
@@ -1943,6 +1955,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_vox_saved>(m, "vox_saved", I, {});                    // 138
     reg<&n_vox_world>(m, "vox_world", I, {I});                   // 139
     reg<&n_vox_world_erase>(m, "vox_world_erase", I, {I});       // 140
+    reg<&n_vox_sun>(m, "vox_sun", I, {I, I, I});                 // 141 (the sun map: the light's direction in thousandths)
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it
