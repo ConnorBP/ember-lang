@@ -862,8 +862,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // The core draws the shaders itself (ec_shade_host(0)) until the new context is up, and forgets what only the chip held, the way the web host does.
     // No context at all: the program ends with a message and the code 3 (nothing can be shown; the window has no other way to draw).
     bool gl_dead = false;
+    std::string lost_cart;                 // the cart that ran when the context was lost, and how often that happened to it: the second time its shaders go to
+    int lost_n = 0;                        // the processor (as the web host's pace does), so a cart whose shader makes the driver drop the context cannot do it over and over
     auto recover_gl = [&](const char* why) {
         if (!use_gl || gl_dead) return;
+        if (lost_cart != current.id) { lost_cart = current.id; lost_n = 0; }
+        ++lost_n;
         if (!opt.quiet) { std::printf("DISPLAY context lost (%s): making a new one\n", why); std::fflush(stdout); }
         glp.sg.pace_stop();
         ec_shade_host(0);
@@ -889,13 +893,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         std::fill(shade_prog.begin(), shade_prog.end(), -1);
         std::fill(shade_hash.begin(), shade_hash.end(), uint64_t(0));
-        shade_off = false; shade_active = false; shade_pace_key.clear(); shade_on_logged = false;
+        shade_off = lost_n >= 2; shade_active = false; shade_pace_key.clear(); shade_on_logged = false;
+        if (shade_off && ec_shader_count() > 0) { std::printf("DISPLAY context lost %d times while this cart ran: the CPU draws its shaders\n", lost_n); std::fflush(stdout); }
         overlap_pending = false;
         glp.dg.set_override(0, 0);
         { std::string st2, r2; const ScreenFit f = fit_screen(lay); glp.finish(f.s, f.nearest, st2, r2); }
         relayout(lay_w, lay_h);
         model.invalidate();
-        if (glp.sg.ready() && !mscreen.active() && ec_shader_count() > 0) ec_shade_host(1);
+        if (glp.sg.ready() && !shade_off && !mscreen.active() && ec_shader_count() > 0) ec_shade_host(1);
         if (!opt.quiet) { std::printf("DISPLAY context back (%s, shaders %s)\n", glp.dg.info().version.c_str(), glp.sg.ready() ? "on the chip" : "on the processor"); std::fflush(stdout); }
     };
     // Has the driver dropped the context? glGetGraphicsResetStatus (ES 3.2 / KHR_robustness) says so; a context lost the plain way answers GL_CONTEXT_LOST to glGetError.
@@ -910,7 +915,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (reset_status && reset_status() != 0) return true;
         return get_error && get_error() == 0x0507;
     };
-    const int test_lose_tick = std::getenv("EMBER_TEST_LOSE_CONTEXT") ? std::atoi(std::getenv("EMBER_TEST_LOSE_CONTEXT")) : -1;   // tests: lose the context at this tick (the CPU run forgets what the chip would have lost)
+    std::vector<int> test_lose_ticks;   // EMBER_TEST_LOSE_CONTEXT=N or N,M,...
+    if (const char* e = std::getenv("EMBER_TEST_LOSE_CONTEXT")) for (const char* q = e; *q;) { test_lose_ticks.push_back(std::atoi(q)); while (*q && *q != ',') ++q; if (*q) ++q; }   // tests: lose the context at this tick (the CPU run forgets what the chip would have lost)
     int vox_budget = 512 * 1024;           // bytes of the block world a frame may send to the GPU (the planner in the core spreads a big change over frames)
     if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
     // EMBER_DRAW_TRACE=1: where the CPU time of a frame goes (printed once per 120 frames to stderr as DRAWTRACE, mean ms per frame)
@@ -974,7 +980,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (pk != shade_pace_key) {
                 glp.sg.pace_stop();
                 shade_pace_key = pk;
-                shade_off = false;
+                shade_off = lost_n >= 2 && lost_cart == current.id;   // (a cart that lost the context twice stays on the processor)
                 if (!pace_env_off && !opt.saves_dir.empty()) {
                     ember::display::ShaderPace::Limits lim;   // EMBER_SHADER_PACE_SLOW_MS / _BAD_MS: tests make the limits small, so a slow machine is not needed
                     if (const char* e = std::getenv("EMBER_SHADER_PACE_SLOW_MS")) lim.slow_ms = std::atof(e);
@@ -1576,7 +1582,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 pending_msg.set = false;
                 show_message(pending_msg.m, std::move(pending_msg.cb), 3);
             }
-            if (test_lose_tick >= 0 && total_ticks == test_lose_tick) { if (use_gl) recover_gl("test"); else ec_shade_forget(); }
+            if (std::find(test_lose_ticks.begin(), test_lose_ticks.end(), int(total_ticks)) != test_lose_ticks.end()) { if (use_gl) recover_gl("test"); else ec_shade_forget(); }
             if (opt.test_message_tick >= 0 && total_ticks == opt.test_message_tick) {
                 // The example of the interface (the shader system's message): ids from kMsgUserBase up come back to the caller's function.
                 Message m;

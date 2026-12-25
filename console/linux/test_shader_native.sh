@@ -78,5 +78,15 @@ for c in grid_water last_halves last_drift; do
     fi
     echo "  [ok] $c: a lost context at tick $L of $NT, then the chip == the CPU"
 done
+# The context lost twice while one cart runs: the second time the cart's shaders go to the processor for the rest of its run (a cart whose shader makes the
+# driver drop the context must not make the program get one new context after another). The window still equals the CPU's.
+NT=40
+g="$(run last_drift "$T/twice.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1 EMBER_TEST_LOSE_CONTEXT=12,20)" || fail "lost twice: the run failed: $g"
+[ "$(echo "$g" | grep -c '^DISPLAY context back')" = 2 ] || fail "lost twice: want two new contexts: $g"
+echo "$g" | grep -q '^DISPLAY context lost 2 times while this cart ran: the CPU draws its shaders' || fail "lost twice: the cart's shaders stayed on the chip: $g"
+echo "$g" | grep -q 'shaders on the processor\|shaders on the chip' || fail "lost twice: no line about the new context: $g"
+p="$(run last_drift "$T/twice.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=12,20)" || fail "lost twice: the CPU run failed: $p"
+cmp -s "$T/twice.gpu.ppm" "$T/twice.cpu.ppm" || fail "lost twice: the window differs from the CPU's"
+echo "  [ok] a context lost twice in one cart: its shaders are drawn by the processor from then on, the window == the CPU's"
 unset NT
 echo "test_shader_native: PASS ($n carts)"
