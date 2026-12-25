@@ -677,6 +677,7 @@ struct ShadeCall {
     int vend[vox::kEndInts] = {}, vend0[vox::kEndInts] = {};   // what the chip is given, and what the world was at the call (vend is cut to what the chip's copy holds)
     int64_t eye_x = 0, eye_z = 0;            // the eye at the call, 1/256 block (the chip's copy of the world may be behind: the ready count is cut at the plan)
     float aim[vox::kAimW * vox::kAimH] = {};
+    vox::SunView sun;                        // the sun map as it was at the call (vox_sunlit): the 9 floats and the buffer; the buffer is not written again before the call is drawn
 };
 
 const ShaderSet* g_set = nullptr;
@@ -797,6 +798,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     g_vcam = c.has_vcam ? c.vcam : nullptr;
     g_vaim = c.has_vcam ? c.aim : nullptr;
     vox::set_frame(c.has_vcam && c.endless ? c.vend : nullptr);
+    vox::sun_set_view(c.has_vcam ? &c.sun : nullptr);
     const LastPic* save_last = g_last_cur;
     g_last_cur = c.last.get();
     g_pic = pic_idx;
@@ -848,6 +850,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     g_vcam = nullptr;
     g_vaim = nullptr;
     vox::set_frame(nullptr);
+    vox::sun_set_view(nullptr);
     g_last_cur = save_last;
     g_pic = save_pic;
     g_pic_cam_x = save_cx;
@@ -993,6 +996,7 @@ void n_shade(int64_t rect, int64_t idx) {
         c.endless = vox::state().endless;
         if (c.endless) { vox::end_frame(c.vend); std::memcpy(c.vend0, c.vend, sizeof c.vend); c.eye_x = vox::state().cx; c.eye_z = vox::state().cz; }
         if (g_aim_on) vox::aim(c.vcam, c.aim);
+        c.sun = vox::sun_view();
     }
     c.serial = ++g_next_serial;
     if (se.g.reads_last) c.last = g_last;
@@ -1175,7 +1179,6 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
     b.add("__vox_paint", I, {I, I}, (void*)&n_vox_paint);
     b.add("__vox_main", I, {I, I}, (void*)&n_vox_main);
-    b.add("__vox_sun", I, {F, F, F}, (void*)&n_vox_sun);
     b.add("__vox_sunlit", F, {F, F, F, F, F, F}, (void*)&n_vox_sunlit);
     b.add("__vox_sky", F, {I}, (void*)&n_vox_sky);
     b.add("__vox_lamp", F, {I}, (void*)&n_vox_lamp);
@@ -1320,6 +1323,7 @@ EC_API int ec_shade_info(int i, int which) {
     case 14: return c->pw;   // the drawn pixel's size: the shader's own, or 2 x 2 when the picture was too heavy
     case 15: return c->ph;
     case 16: return c->serial;   // never used twice in a run; a host keeps what a before() call drew by it (plan 10.11)
+    case 17: return c->has_vcam ? c->sun.buf : -1;   // the sun map's buffer the call keeps (-1 none: vox_sunlit answers 1)
     default: return 0;
     }
 }
@@ -1331,4 +1335,11 @@ EC_API const float* ec_shade_aim(int i) { const ShadeCall* c = call_at(i); retur
 EC_API const float* ec_shade_vcam(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->vcam : nullptr; }
 // the ints of a call in an endless world (console_vox_gpu.hpp end_frame: home modulo 256, home, the ready count, the eye's block), null when the call's world was bounded
 EC_API const int* ec_shade_vend(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam && c->endless ? c->vend : nullptr; }
+// the sun map as the call kept it (console_vox_sun.hpp SunView): 0 on, 1 axis, 2 step, 3 offset, 4 sideways step a row, 5 climb a row, 6 rows, 7 8 the call's home minus the home the map was swept from; null when the call does not read `vox`
+EC_API const float* ec_shade_sun(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->sun.p : nullptr; }
+// the sun map's buffers (three; ec_shade_info(i, 17) says which one a call reads): 256 rows of 512 R32UI texels. Rows the host does not have yet: which 0 the first, 1 how many; ec_sun_sent after the upload
+EC_API int ec_sun_rows(int buf, int which) { return vox::sun_rows(buf, which); }
+EC_API const uint32_t* ec_sun_data(int buf) { return vox::sun_data(buf); }
+EC_API void ec_sun_sent(int buf) { vox::sun_sent(buf); }
+EC_API void ec_sun_resend(void) { vox::sun_resend(); }   // the host lost its textures: every row of every buffer is owed again
 EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }

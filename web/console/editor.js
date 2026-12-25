@@ -127,7 +127,8 @@
     ['far', 'far(h: i64, block: i64) -> i64', 'what an @far function returns for a cell of 4 x 4 blocks: h is 1 plus the y of its highest block, block its id'],
     ['vox_saved', 'vox_saved() -> i64', 'in an endless world: 0 when everything the player changed is safely stored, else bits: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory and are tried again), 4 a stored region is damaged and not overwritten, 8 some changes could not be kept'],
     ['vox_world', 'vox_world(id: i64) -> i64', 'the number the next vox_endless world is stored under (default: its seed); call it before vox_endless. Returns 1'],
-    ['vox_world_erase', 'vox_world_erase(id: i64) -> i64', 'forgets everything stored for world id (the world in play starts again from the land rule); returns 1']
+    ['vox_world_erase', 'vox_world_erase(id: i64) -> i64', 'forgets everything stored for world id (the world in play starts again from the land rule); returns 1'],
+    ['vox_sun', 'vox_sun(x: i64, y: i64, z: i64) -> i64', 'the direction towards the light that throws shadows, in thousandths of a unit (only the ratios count); call it once a tick: it works one slice of the sun map and returns 1 once a map is ready, 0 before. A shader reads the map with vox_sunlit(h)']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

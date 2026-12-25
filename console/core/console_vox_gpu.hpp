@@ -76,6 +76,7 @@ void shade_limit_ready(uint32_t gen);   // (console_shader.cpp) every call of an
 void set_frame(const int* ints);          // the ints the walks, light reads and cell reads of a shader's pixels use (null: the live ones); the call being worked out sets them
 void window_home(int64_t* hx, int64_t* hz);
 int64_t column_top(int64_t x, int64_t z);   // the y of the highest block of the column (x, z) as the shader counts places, -1 for none or beside a bounded world (vox_top)
+int column_over(int64_t x, int64_t z);      // the map of heights' byte b of the column (x, z) as the shader counts places: the y of the block over its largest free run, 255 none (vox_sunlit; outside a world with edges the nearest column of the map)
 int64_t home_low(int which);                // the low 32 bits of home's x (0) or z (1) as a signed whole number; 0 in a bounded world (vox_home)
 void camera(float* out);
 // vox_view: the camera of this tick is known without a vox_draw (a shader draws the world), so vox_spr and vox_pick work.

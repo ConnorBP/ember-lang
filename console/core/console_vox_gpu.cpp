@@ -103,6 +103,14 @@ int64_t column_top(int64_t x, int64_t z) {
     const uint8_t* m = heights_data();
     return m ? int64_t(m[(size_t(x) * kMapW + size_t(z)) * 4]) - 1 : -1;
 }
+int column_over(int64_t x, int64_t z) {
+    const State& S = state();
+    if (!S.cells) return 255;
+    if (S.endless) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+    else { x = x < 0 ? 0 : x > 255 ? 255 : x; z = z < 0 ? 0 : z > 255 ? 255 : z; }
+    heights_sync();
+    return heights_data()[(size_t(x) * kMapW + size_t(z)) * 4 + 2];
+}
 int64_t home_low(int which) {
     const State& S = state();
     if (!S.cells || !S.endless) return 0;

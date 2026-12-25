@@ -82,32 +82,41 @@ const char kLastGlsl[] =
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
 
-// vox_sunlit: the sun map (console_vox_sun.cpp sunlit is the C++ twin). u_sun: row = the row of blocks counted towards the sun, texel = line; bits 20.. the shadow's height (1/64), 10.. and 0.. a band (1/16)
+// vox_sunlit: the sun map (console_vox_sun.cpp sunlit is the C++ twin: keep every expression equal). u_sun: row = the row of blocks counted towards the light, texel = line id modulo 512; bits 20.. the
+// shadow's height (1/64 block), 10.. and 0.. a band (1/16). u_sunp: on, axis, step, offset, sideways step a row, climb a row, rows, and (endless worlds) the call's home minus the map's home, x and z.
 const char kVoxSunGlsl[] = R"GLSL(uniform highp usampler2D u_sun;
-uniform float u_sunp[8];
+uniform float u_sunp[9];
 float e_vox_sunlit(float x, float y, float z, float nx, float ny, float nz) {
   if (u_sunp[0] < 0.5) return 1.0;
-  vec2 q = vec2(x, z), m = vec2(nx, nz);
+  vec2 q = vec2(x, z) SUNHOME, m = vec2(nx, nz);
   if (u_sunp[1] >= 0.5) { q = q.yx; m = m.yx; }
   q += m * vec2(0.01, SUNOFF);
   float a = u_sunp[2] * q.x + u_sunp[3], k = floor(a), h = y + ny * 0.01 + u_sunp[5] * (k + 1.0 - a);
-  if (!(a >= 0.0 && a < u_sunp[6])) return 1.0;
+  if (!(a >= 0.0 && a < u_sunp[6])) return 1.0;SUNSIDE
   float w = (q.y - u_sunp[4] * a) * SUNLINES - 0.5, wi = floor(w);
   int i = int(wi), j = i + 1, r = int(k);
   uvec2 t = uvec2(texelFetch(u_sun, ivec2(SUNTEX(i), r), 0).r, texelFetch(u_sun, ivec2(SUNTEX(j), r), 0).r);
   vec2 s = vec2(t >> 20u) * 0.015625, b0 = vec2((t >> 10u) & 1023u) * 0.0625, b1 = vec2(t & 1023u) * 0.0625;
   vec2 l = clamp((h - s) * SUNSOFT + 1.0, 0.0, 1.0) * (1.0 - clamp(min(h - b0, b1 - h) * SUNSOFT, 0.0, 1.0));
   float e = clamp((w - wi - 0.5) * SUNSHARP + 0.5, 0.0, 1.0);
-  float o = float(texelFetch(u_vh, ivec2(clamp(int(floor(z + nz * 0.01)), 0, 255), clamp(int(floor(x + nx * 0.01)), 0, 255)), 0).b);   // what hangs over this very column: a steep ray meets it before it leaves
+  float o = float(texelFetch(u_vh, SUNOVER, 0).b);   // what hangs over this very column: a steep ray meets it before it leaves
   float under = y + ny * 0.01 < o ? clamp((h - o) * SUNSOFT, 0.0, 1.0) : 0.0;
   return (l.x * (1.0 - e) + l.y * e) * (1.0 - under);
 }
 )GLSL";
-std::string sun_glsl() {
+std::string sun_glsl(bool endless) {
     std::string s = kVoxSunGlsl; auto r = [&](const std::string& a, const std::string& b) { for (size_t p; (p = s.find(a)) != std::string::npos;) s.replace(p, a.size(), b); };
     auto f = [](float v) { char b[32]; std::snprintf(b, sizeof b, "%.6f", double(v)); return std::string(b); };
     r("SUNOFF", f(0.5f / float(vox::kSunLines))); r("SUNLINES", f(float(vox::kSunLines))); r("SUNSOFT", f(vox::kSunSoft)); r("SUNSHARP", f(vox::kSunSharp));
     r("SUNTEX(i)", vox::kSunLines == 2 ? "((i & 1) << 8) | ((i >> 1) & 255)" : "i & 255"); r("SUNTEX(j)", vox::kSunLines == 2 ? "((j & 1) << 8) | ((j >> 1) & 255)" : "j & 255");
+    if (endless) {   // the map was swept from another home: places are moved by the difference, and the column over the point is the physical one
+        r("SUNHOME", " + vec2(u_sunp[7], u_sunp[8])");
+        r("SUNSIDE", "\n  if (!(q.y >= 0.0 && q.y < 256.0)) return 1.0;");
+        r("SUNOVER", "ivec2((int(floor(z + nz * 0.01)) + u_ve[1]) & 255, (int(floor(x + nx * 0.01)) + u_ve[0]) & 255)");
+    } else {
+        r("SUNHOME", ""); r("SUNSIDE", "");
+        r("SUNOVER", "ivec2(clamp(int(floor(z + nz * 0.01)), 0, 255), clamp(int(floor(x + nx * 0.01)), 0, 255))");
+    }
     return s;
 }
 
@@ -629,7 +638,7 @@ public:
             } else g += kVoxGlsl;
         }
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
-        if (uses_sun_) g += sun_glsl();
+        if (uses_sun_) g += sun_glsl(out_.endless);
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
         if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;

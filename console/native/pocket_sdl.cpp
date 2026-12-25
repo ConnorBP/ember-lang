@@ -12,7 +12,6 @@
 #include "pocket_message.hpp"
 #include "pocket_stop.hpp"
 #include "pocket_overlap.hpp"
-#include "../core/console_vox_sun.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_sdl_gl.hpp"
 #include "pocket_status.hpp"
@@ -879,7 +878,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         vf.dims[3] = ec_vox_info(4);
         if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_first = ec_far_rows(int(glp.sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(glp.sg.far_seen()), 1); }
         glp.sg.vox_frame(vf);
-        { namespace V = ember::console::vox; int r, n; for (int b = 0; b < 3; ++b) if (V::sun_take(b, &r, &n)) glp.sg.sun_frame(V::sun_data(b), 256 * V::kSunLines, b, r, n, V::sun_front(), V::sun_params()); glp.sg.sun_frame(nullptr, 0, 0, 0, 0, V::sun_front(), V::sun_params()); }
+        if (!glp.sg.sun_has()) ec_sun_resend();   // the textures are new (the first picture, or a lost context): every row is owed
+        for (int b = 0; b < 3; ++b) { const int n = ec_sun_rows(b, 1); if (n > 0) { glp.sg.sun_upload(b, ec_sun_data(b), ec_sun_rows(b, 0), n); ec_sun_sent(b); } }
         if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
@@ -988,7 +988,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox) vox_gpu_frame();
-        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
+        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].sun = ec_shade_sun(i); calls[size_t(i)].sun_buf = ec_shade_info(i, 17); calls[size_t(i)].vend = ec_shade_vend(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { { const int sk = ec_shader_info(ec_shade_info(i, 0), 9); calls[size_t(i)].see_endless = sk >= 1; calls[size_t(i)].see_far = sk == 2; calls[size_t(i)].see = sk == 2 ? ec_see_glsl_far() : (sk == 1 ? ec_see_glsl_endless() : ec_see_glsl()); } calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;
