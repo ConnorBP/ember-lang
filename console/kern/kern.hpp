@@ -91,6 +91,16 @@ inline void sun_cell(int16_t& S, int16_t& B0, int16_t& B1, int16_t g0, int16_t k
 inline void sun_step_plain(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) {
     for (int j = 0; j < M; ++j) sun_cell(s[j], b0[j], b1[j], g[j], k[j], t[j], g[j + dj], k[j + dj], t[j + dj], dj != 0, d1, d2);
 }
+// The columns of one row as the sun sees them: `row` holds 256 columns of 4 bytes (the ground's top, the band's underside, the band's top, a spare), read from column
+// `first` on and round at 256; for j in [0, M) (M at most 256): g[j] = ground << 8, k[j] = underside << 8 and t[j] = top << 8 (all as the 16-bit numbers they wrap to), the band
+// being none (kSunNone0, kSunNone1) where its top is 0 or `bands` is false.
+inline void sun_gather_plain(const uint8_t* row, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) {
+    for (int j = 0; j < M; ++j) {
+        const uint8_t* q = row + 4 * ((j + first) & 255);
+        const bool no = q[2] == 0 || !bands;
+        g[j] = int16_t(q[0] << 8); k[j] = no ? kSunNone0 : int16_t(q[1] << 8); t[j] = no ? kSunNone1 : int16_t(q[2] << 8);
+    }
+}
 // n words of a row of the map: shadow top (1/64 block, at most 4095) in bits 20..31, the band's underside and top (1/16 block, 0 to 1023) in bits 10..19 and 0..9.
 // s must not be negative (it never is: the step keeps it at 0 or more).
 inline void sun_pack_plain(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) {
@@ -222,6 +232,25 @@ inline void sun_step_neon(const int16_t* g, const int16_t* k, const int16_t* t, 
     }
     for (; j < M; ++j) sun_cell(s[j], b0[j], b1[j], g[j], k[j], t[j], g[j + dj], k[j + dj], t[j + dj], dj != 0, d1, d2);
 }
+inline void sun_gather_neon(const uint8_t* row, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) {
+    const int16x8_t none0 = vdupq_n_s16(kSunNone0), none1 = vdupq_n_s16(kSunNone1);
+    int j = 0;
+    while (j < M) {   // runs that do not wrap round at 256 columns: whole blocks of 8 by vld4 (the four bytes of each column apart), the rest by the twin
+        const int at = (j + first) & 255, run = (M - j < 256 - at) ? M - j : 256 - at;
+        int i = 0;
+        for (; i + 8 <= run; i += 8) {
+            const uint8x8x4_t c = vld4_u8(row + 4 * (at + i));
+            const int16x8_t a = vreinterpretq_s16_u16(vshll_n_u8(c.val[0], 8));
+            int16x8_t lo = vreinterpretq_s16_u16(vshll_n_u8(c.val[1], 8)), hi = vreinterpretq_s16_u16(vshll_n_u8(c.val[2], 8));
+            const uint8x8_t none8 = bands ? vceq_u8(c.val[2], vdup_n_u8(0)) : vdup_n_u8(255);
+            const uint16x8_t mask = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(none8)));   // 0xff of a byte becomes 0xffff
+            lo = vbslq_s16(mask, none0, lo); hi = vbslq_s16(mask, none1, hi);
+            vst1q_s16(g + j + i, a); vst1q_s16(k + j + i, lo); vst1q_s16(t + j + i, hi);
+        }
+        sun_gather_plain(row, at + i, run - i, bands, g + j + i, k + j + i, t + j + i);
+        j += run;
+    }
+}
 inline void sun_pack_neon(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) {
     const int16x8_t zero = vdupq_n_s16(0), m1023 = vdupq_n_s16(1023), m4095 = vdupq_n_s16(4095);
     int j = 0;
@@ -242,6 +271,7 @@ inline void pal_rgba(const uint8_t* fb, uint32_t* dst, int n, const uint32_t col
 inline void pal_rgba_plane(const uint8_t* fb, const uint8_t* plane, uint32_t* dst, int n, int shown, const uint32_t rows[101][16]) { pal_rgba_plane_neon(fb, plane, dst, n, shown, rows); }
 inline void sun_step(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) { sun_step_neon(g, k, t, dj, d1, d2, M, s, b0, b1); }
 inline void sun_pack(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) { sun_pack_neon(s, b0, b1, n, out); }
+inline void sun_gather(const uint8_t* row, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) { sun_gather_neon(row, first, M, bands, g, k, t); }
 #else
 inline int spr_row(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) { return spr_row_plain(fb, lp, src, n, rev, pal, level); }
 inline int spr_row2(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) { return spr_row2_plain(fb, lp, src, n, rev, pal, level); }
@@ -249,6 +279,7 @@ inline void pal_rgba(const uint8_t* fb, uint32_t* dst, int n, const uint32_t col
 inline void pal_rgba_plane(const uint8_t* fb, const uint8_t* plane, uint32_t* dst, int n, int shown, const uint32_t rows[101][16]) { pal_rgba_plane_plain(fb, plane, dst, n, shown, rows); }
 inline void sun_step(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) { sun_step_plain(g, k, t, dj, d1, d2, M, s, b0, b1); }
 inline void sun_pack(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) { sun_pack_plain(s, b0, b1, n, out); }
+inline void sun_gather(const uint8_t* row, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) { sun_gather_plain(row, first, M, bands, g, k, t); }
 #endif
 
 }  // namespace kern

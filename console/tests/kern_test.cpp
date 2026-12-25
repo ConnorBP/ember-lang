@@ -282,6 +282,30 @@ static void check_sun_pack(const char* name, SunPackFn fn) {
     }
 }
 
+using SunGatherFn = void (*)(const uint8_t*, int, int, bool, int16_t*, int16_t*, int16_t*);
+static void check_sun_gather(const char* name, SunGatherFn fn) {
+    for (int M : kLens) {
+        if (M > 256) continue;
+        for (int round = 0; round < (M <= 40 ? 24 : 10); ++round) {
+            const bool flush = (round & 1) != 0, bands = (round % 5) != 4;
+            const int first = round < 8 ? (M * 7 + round * 31) & 255 : int(rnd() & 255);
+            const size_t nb = size_t(M) * 2, un = size_t(M);
+            Buf row(1024, (round >> 1) & 15, flush), g(nb, 0, flush), k(nb, 2, flush), t(nb, 4, flush);
+            for (int i = 0; i < 1024; ++i) { const uint32_t r = rnd() % 9; row.data[i] = uint8_t((i & 3) == 2 && r < 3 ? 0 : (r == 3 ? 255 : (r == 4 ? 128 : rnd()))); }
+            fn(row.data, first, M, bands, reinterpret_cast<int16_t*>(g.data), reinterpret_cast<int16_t*>(k.data), reinterpret_cast<int16_t*>(t.data));
+            bool same = true;
+            for (size_t j = 0; j < un; ++j) {
+                const uint8_t* q = row.data + 4 * ((j + size_t(first)) & 255);
+                const bool no = q[2] == 0 || !bands;
+                int16_t gg, kk, tt;
+                std::memcpy(&gg, g.data + 2 * j, 2); std::memcpy(&kk, k.data + 2 * j, 2); std::memcpy(&tt, t.data + 2 * j, 2);
+                same = same && gg == int16_t(q[0] << 8) && kk == (no ? kern::kSunNone0 : int16_t(q[1] << 8)) && tt == (no ? kern::kSunNone1 : int16_t(q[2] << 8));
+            }
+            ok(same && row.guards_ok() && g.guards_ok() && k.guards_ok() && t.guards_ok(), std::string(name) + ": M=" + std::to_string(M) + " round=" + std::to_string(round));
+        }
+    }
+}
+
 int main() {
     check_spr("spr_row_plain", kern::spr_row_plain, 0);
     check_spr("spr_row2_plain", kern::spr_row2_plain, 1);
@@ -295,6 +319,8 @@ int main() {
     check_sun_step("sun_step", kern::sun_step);
     check_sun_pack("sun_pack_plain", kern::sun_pack_plain);
     check_sun_pack("sun_pack", kern::sun_pack);
+    check_sun_gather("sun_gather_plain", kern::sun_gather_plain);
+    check_sun_gather("sun_gather", kern::sun_gather);
 #ifdef KERN_NEON
     check_spr("spr_row_neon", kern::spr_row_neon, 0);
     check_spr("spr_row2_neon", kern::spr_row2_neon, 1);
@@ -302,6 +328,7 @@ int main() {
     check_plane("pal_rgba_plane_neon", kern::pal_rgba_plane_neon);
     check_sun_step("sun_step_neon", kern::sun_step_neon);
     check_sun_pack("sun_pack_neon", kern::sun_pack_neon);
+    check_sun_gather("sun_gather_neon", kern::sun_gather_neon);
 #endif
     std::printf("kern_test: %s (%d checks, %s)\n", g_fails ? "FAIL" : "PASS", g_checks,
 #ifdef KERN_NEON

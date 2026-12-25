@@ -122,7 +122,7 @@ int sun_want(float x, float y, float z) {
         if (kr + 1 < G.N) {
             const int real = (G.st > 0) != ((g_knob & 1) != 0) ? kr + 1 : G.N - 2 - kr;
             const uint8_t(*c)[4] = &g_col[G.ax ? 0 : 1][size_t((real + G.rowh) & 255) * W];
-            for (int j = 0; j < G.M; ++j) { const uint8_t* q = c[(j + G.lineh) & 255]; const int16_t a = int16_t(q[0] << 8), b = int16_t(q[1] << 8), d = int16_t(q[2] << 8); const bool no = d == 0 || (g_knob & 2) != 0; g[j + 1] = a; k[j + 1] = no ? kNone0 : b; t[j + 1] = no ? kNone1 : d; }
+            kern::sun_gather(&c[0][0], G.lineh, G.M, (g_knob & 2) == 0, g + 1, k + 1, t + 1);
             g[0] = g[G.M + 1] = 0; k[0] = k[G.M + 1] = kNone0; t[0] = t[G.M + 1] = kNone1;
             const int fall = int(std::floor(G.rise * 256.0f * float(G.N - kr))) - int(std::floor(G.rise * 256.0f * float(G.N - kr - 1)));   // whole steps that add up to the true slope
             for (int r = 0; r < kSunLines; ++r) {
