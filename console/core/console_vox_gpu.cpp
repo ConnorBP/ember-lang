@@ -13,6 +13,7 @@
 namespace ember::console::vox {
 
 uint32_t g_row_stamp[4096];   // the rows of the cells, then (when a cross is defined) the rows of their light
+uint32_t g_piece_stamp[256];
 uint32_t g_stamp = 1;
 bool g_world_moved = true;
 bool g_heights_dirty = true;
@@ -20,6 +21,11 @@ static uint32_t g_look_ver = 1;
 
 void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
+    if (mut().endless) {   // the pieces the range runs through: a column is 64 cells, a piece's columns are 16 in z
+        const int64_t c1 = (i + n - 1) >> 6;
+        for (int64_t c = i >> 6; c <= c1; c += 16 - (c & 15)) g_piece_stamp[piece_of_index(c << 6)] = g_stamp;
+        g_piece_stamp[piece_of_index(c1 << 6)] = g_stamp;
+    }
     for (int64_t r = (i >> 11) & 4095, e = ((i + n - 1) >> 11) & 4095; r <= e; ++r) {
         g_row_stamp[r] = g_stamp;
         if (mut().xl_on) g_row_stamp[(r + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the rows of the light plane
@@ -29,6 +35,7 @@ void touch_range(int64_t i, int64_t n) {
 }
 void touch_all() {
     for (uint32_t& s : g_row_stamp) s = g_stamp;
+    for (uint32_t& s : g_piece_stamp) s = g_stamp;
     g_world_moved = true;
     g_heights_dirty = true;
     heights_reset();
@@ -59,10 +66,10 @@ void end_frame(int* out) {
     out[4] = int(std::min<int64_t>(ready_radius(&u), 128));
     out[5] = int(fl_shr(S.cx, 8) - hx); out[6] = int(fl_shr(S.cz, 8) - hz);
 }
-void end_limit(int* out, uint32_t gen) {
+void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen) {
     const State& S = state();
     if (!S.cells || !S.endless) return;
-    out[4] = int(std::min<int64_t>(std::min<int64_t>(out[4], ready_radius_at(S.cx, S.cz, gen)), 128));
+    out[4] = int(std::min<int64_t>(std::min<int64_t>(out[4], ready_radius_at(cam_x, cam_z, gen)), 128));
 }
 void set_frame(const int* ints) {
     if (ints) { std::memcpy(g_end, ints, sizeof g_end); g_end_set = true; }
@@ -724,15 +731,16 @@ int gpu_rows() {
     const int rows = int((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow);
     return S.xl_on ? 2 * rows : rows;
 }
-// Row r of the texture, when it is in the light plane (after the cells): the cells as the light sees them, a cross cell as the air it is with its light.
-void fill_light_row(int r) {
+// The bytes `first` .. `first` + `width` of the light plane (after the cells): the cells as the light sees them, a cross cell as the air it is with its light. A row of the
+// texture is 2,048 of them; a piece of an endless world's 16 stripes are 1,024 each.
+void fill_light_range(int64_t first, int64_t width) {
     State& S = mut();
-    const int64_t n = int64_t(S.sx) * S.sy * S.sz, base = S.xl_off, first = int64_t(r) * kVoxRow - base;
+    const int64_t n = int64_t(S.sx) * S.sy * S.sz, base = S.xl_off;
     if (!S.xl_on || first < 0) return;
     uint8_t* out = S.cells + base + first;
-    const int64_t len = std::min<int64_t>(kVoxRow, std::max<int64_t>(0, n - first));
+    const int64_t len = std::min<int64_t>(width, std::max<int64_t>(0, n - first));
     if (len > 0) std::memcpy(out, S.cells + first, size_t(len));
-    if (len < kVoxRow) std::memset(out + len, 0, size_t(kVoxRow - len));
+    if (len < width) std::memset(out + len, 0, size_t(width - len));
     bool cr[128];
     bool any = false;
     for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && flags_cross(S.blk[v].flags));
@@ -742,6 +750,12 @@ void fill_light_row(int r) {
         const uint8_t v = src[k];
         if (!(v & 0x80) && cr[v]) out[k] = uint8_t(S.xl[first + k] | 0x80);
     }
+}
+void fill_light_row(int r) { fill_light_range(int64_t(r) * kVoxRow - mut().xl_off, kVoxRow); }
+// The 16 stripes of piece `slot` in the light plane (an endless world), each 1,024 bytes at a stride of 16,384
+void fill_light_piece(int slot) {
+    const int64_t px0 = (slot >> 4) * 16, pz0 = (slot & 15) * 16;
+    for (int i = 0; i < 16; ++i) fill_light_range(((px0 + i) * 256 + pz0) * 64, 1024);
 }
 namespace {
 struct Planner {
@@ -773,8 +787,12 @@ bool map_row_used(int r) {
 
 bool behind(int c) {
     if (!P.made[c] || P.need_n[c] > 0 || P.mneed_n[c] > 0) return true;
-    for (int r = 0; r < P.rows; ++r)
-        if (g_row_stamp[r] > P.gen[c]) return true;
+    if (state().endless) {
+        for (int u = 0; u < 256; ++u)
+            if (g_piece_stamp[u] > P.gen[c]) return true;
+    } else
+        for (int r = 0; r < P.rows; ++r)
+            if (g_row_stamp[r] > P.gen[c]) return true;
     for (int r = 0; r < kMapH; ++r)
         if (g_map_stamp[r] > P.gen[c] && map_row_used(r)) return true;
     return false;
@@ -790,6 +808,7 @@ int gpu_plan(int budget) {
     const int rows = gpu_rows();
     if (P.need[0].empty()) P.forget();
     if (rows != P.rows) { P.forget(); P.rows = rows; }
+    const bool E = S.endless;
     const uint32_t V = g_stamp++;
     ++P.plans;
     if (P.fill < 0) {   // start on the copy that is behind and that no frame in flight can still be reading
@@ -807,18 +826,40 @@ int gpu_plan(int budget) {
             P.made[c] = true;
             P.gen[c] = 0;
             std::fill(P.need[c].begin(), P.need[c].end(), uint8_t(0));
-            for (int r = 0; r < rows; ++r) P.need[c][size_t(r)] = 1;
-            P.need_n[c] = rows;
+            for (int r = 0; r < (E ? 256 : rows); ++r) P.need[c][size_t(r)] = 1;
+            P.need_n[c] = E ? 256 : rows;
+            if (E) for (int u = 256; u < 4096; ++u) P.need[c][size_t(u)] = 0;
             P.mneed_n[c] = 0;
             for (int r = 0; r < kMapH; ++r) { P.mneed[c][size_t(r)] = map_row_used(r) ? 1 : 0; P.mneed_n[c] += P.mneed[c][size_t(r)]; }
         }
-        for (int r = 0; r < rows; ++r)
-            if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
+        if (E) {
+            for (int u = 0; u < 256; ++u)
+                if (g_piece_stamp[u] > P.gen[c] && !P.need[c][size_t(u)]) { P.need[c][size_t(u)] = 1; ++P.need_n[c]; }
+        } else
+            for (int r = 0; r < rows; ++r)
+                if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
         for (int r = 0; r < kMapH; ++r)
             if (g_map_stamp[r] > P.gen[c] && !P.mneed[c][size_t(r)] && map_row_used(r)) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; }
         P.gen[c] = V;
         int64_t room = budget < kVoxRow ? kVoxRow : budget;   // at least one row a frame, or a big change never ends
         int r = 0;
+        if (E) {   // an endless world goes up by pieces: a rectangle of 1,024 x 16 texels each (and the same of the light plane), one op each
+            for (int u = 0; u < 256 && P.need_n[c] > 0 && room > 0; ++u) {
+                if (!P.need[c][size_t(u)]) continue;
+                P.ops.push_back({3, c, u, 0});
+                room -= 16384;
+                P.last_bytes += 16384;
+                if (S.xl_on) {
+                    fill_light_piece(u);
+                    P.ops.push_back({3, c, u, 1});
+                    room -= 16384;
+                    P.last_bytes += 16384;
+                }
+                P.need[c][size_t(u)] = 0;
+                --P.need_n[c];
+            }
+            r = rows;   // (the loop for rows below is for the bounded worlds)
+        }
         while (r < rows && P.need_n[c] > 0 && room > 0) {
             if (!P.need[c][size_t(r)]) { ++r; continue; }
             int e = r;   // the run: needed rows, joined over a gap of one row (fewer calls)
@@ -859,6 +900,7 @@ int gpu_plan(int budget) {
     P.calls += P.last_calls;
     P.bytes += P.last_bytes;
     P.ready = P.disp >= 0 && !behind(P.disp);
+    shade_limit_ready(P.disp >= 0 ? P.gen[P.disp] : 1);   // the chip draws from that copy: what it holds is what the calls of an endless world may see
     return int(P.ops.size());
 }
 int gpu_op_count() { return int(P.ops.size()); }

@@ -66,7 +66,8 @@ constexpr int kEndInts = 8;   // the ints a shader of an endless world is given 
                               // the number vox_home gives), 4 how many blocks round the eye are ready (a square: the cells from eye - ready + 1 to eye + ready - 1), 5 and 6 the eye's block
                               // (x and z, counted from home), 7 spare
 void end_frame(int* out);                // the ints of the live camera and window (the ready count is the core's, vox_ready)
-void end_limit(int* out, uint32_t gen);   // the ready count of `out` (as end_frame made it) cut to the pieces a copy made at stamp `gen` holds (the chip draws from a copy that may be behind)
+void end_limit(int* out, int64_t cam_x, int64_t cam_z, uint32_t gen);   // the ready count of `out` (as end_frame made it for the eye at cam_x, cam_z in 1/256 block) cut to the pieces a copy made at stamp `gen` holds (the chip draws from a copy that may be behind)
+void shade_limit_ready(uint32_t gen);   // (console_shader.cpp) every call of an endless world waiting to be drawn gets its ready count cut by end_limit
 void set_frame(const int* ints);          // the ints the walks, light reads and cell reads of a shader's pixels use (null: the live ones); the call being worked out sets them
 void window_home(int64_t* hx, int64_t* hz);
 int64_t column_top(int64_t x, int64_t z);   // the y of the highest block of the column (x, z) as the shader counts places, -1 for none or beside a bounded world (vox_top)
@@ -91,7 +92,11 @@ const uint8_t* heights_data();         // kMapRow * kMapH bytes, after a sync
 uint32_t heights_row_stamp(int row);   // the sync stamp at which a map row last changed
 
 // ---- the planner (3 copies of the world in GPU textures, used in turn) ----
-struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data) and its map, 1: upload cell rows, 2: upload map rows
+struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data) and its map, 1: upload cell rows, 2: upload map rows,
+                                                               // 3: (an endless world only) upload one piece: row = its slot (x >> 4) << 4 | z >> 4 of the physical columns, rows = 0 its cells, 1 their light plane.
+                                                               // A piece is a rectangle of 1,024 x 16 texels at texel x = (z >> 4 & 1) * 1,024, texel row = (x >> 4) * 128 + (z >> 5) * 16 (+ 2,048 in the light plane),
+                                                               // taken from the cells at byte (px0 * 256 + pz0) * 64 (+ the light plane's start, 4,194,304) with 16,384 bytes between rows (UNPACK_ROW_LENGTH).
+                                                               // Row y of the rectangle is the column x = px0 + y, and along it z = pz0 .. + 15 with 64 cells each: texel x = (z & 31) * 64 + cell y
 // Decides what a GPU host must do this frame, at most `budget` bytes of rows. The result stays until the next call.
 int gpu_rows();   // rows of 2,048 bytes of the texture: the cells, and after them the light of the cross blocks when a block is defined as one (State::xl)
 int gpu_plan(int budget);

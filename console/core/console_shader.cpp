@@ -639,7 +639,8 @@ struct ShadeCall {
     bool has_vcam = false;                   // the shader reads `vox`: the camera at the call (console_vox_gpu.hpp camera())
     float vcam[vox::kCamValues] = {};
     bool endless = false;                    // the world was a window at the call: the places are counted from home, vend says how (console_vox_gpu.hpp end_frame)
-    int vend[vox::kEndInts] = {};
+    int vend[vox::kEndInts] = {}, vend0[vox::kEndInts] = {};   // what the chip is given, and what the world was at the call (vend is cut to what the chip's copy holds)
+    int64_t eye_x = 0, eye_z = 0;            // the eye at the call, 1/256 block (the chip's copy of the world may be behind: the ready count is cut at the plan)
     float aim[vox::kAimW * vox::kAimH] = {};
 };
 
@@ -931,7 +932,7 @@ void n_shade(int64_t rect, int64_t idx) {
         c.has_vcam = true;
         vox::camera(c.vcam);
         c.endless = vox::state().endless;
-        if (c.endless) vox::end_frame(c.vend);
+        if (c.endless) { vox::end_frame(c.vend); std::memcpy(c.vend0, c.vend, sizeof c.vend); c.eye_x = vox::state().cx; c.eye_z = vox::state().cz; }
         if (g_aim_on) vox::aim(c.vcam, c.aim);
     }
     if (se.needs_pic) {
@@ -1007,6 +1008,14 @@ void shade_compact() {
 }
 
 bool shade_host_draws() { return g_host_draws; }
+
+namespace vox {
+void shade_limit_ready(uint32_t gen) {
+    if (!g_ready) return;
+    for (ShadeCall& c : g_calls)
+        if (c.has_vcam && c.endless) { std::memcpy(c.vend, c.vend0, sizeof c.vend); end_limit(c.vend, c.eye_x, c.eye_z, gen); }
+}
+}  // namespace vox
 
 const uint8_t* shade_visible_fb() {
     if (g_calls.empty() || g_host_draws || !g_set) return device().fb;
