@@ -40,6 +40,24 @@ const SCENES = {
   nightstand: { world: 1, cx: 60, cz: 70, r: 0, time: 31000, lamps: true, sway: 350, pitch: 0 },
   reedsnight: { world: 1, cx: 60, cz: 70, r: 11, time: 31000, lamps: true, plants: 'reeds' },
 };
+// the stills of the view sheet (names vs_<scene>_v<40|80|112>): a fixed place, direction and clock, nothing moves; render them with the real binary and --dump-window-ppm
+const DAY_LEN = 43200;
+const STILLS = {
+  lookout: { world: 1, cx: 89, cz: 62, y: 30, yaw: 200, pitch: -4, time: 9000 },
+  lake: { world: 1, cx: 75, cz: 76, yaw: 75, pitch: -3, time: 12000 },
+  fen: { world: 1, cx: 172, cz: 64, yaw: 90, pitch: 3, time: 9000 },
+  teeth: { world: 1, cx: 62, cz: 128, yaw: 0, pitch: 8, time: 9000 },
+  teeth_dusk: { world: 1, cx: 62, cz: 128, yaw: 0, pitch: 8, time: 26500 },
+  teeth_night: { world: 1, cx: 62, cz: 128, yaw: 0, pitch: 8, time: 33000 },
+  lookout_dusk: { world: 1, cx: 89, cz: 62, y: 30, yaw: 200, pitch: -4, time: 26500 },
+  lookout_night: { world: 1, cx: 89, cz: 62, y: 30, yaw: 200, pitch: -4, time: 33000 },
+  frost: { world: 1, cx: 192, cz: 172, yaw: 0, pitch: 5, time: 8 * DAY_LEN + 9000 },
+  ash: { world: 1, cx: 172, cz: 64, yaw: 90, pitch: 3, time: 4 * DAY_LEN + 9000 },
+  dawn: { world: 1, cx: 62, cz: 128, yaw: 0, pitch: 8, time: 41000 },
+  hill: { world: 1, cx: 76, cz: 160, yaw: 0, pitch: 12, time: 9000 },
+  forest: { world: 1, cx: 114, cz: 98, yaw: 225, pitch: 3, time: 9000 },
+  cave: { world: 0, cx: 106, cz: 84, y: 17, yaw: 90, pitch: 0, time: 9000 },
+};
 // the tour: where the legs go (x, z), the whole island by day
 const TOUR = [[60, 70], [66, 60], [75, 76], [100, 100], [132, 84], [172, 64], [172, 110], [192, 172], [150, 190], [100, 188], [76, 172], [62, 128], [70, 72], [60, 70]];
 
@@ -122,7 +140,7 @@ const make = (name, sp, view, light, body) => {
   rep('global g_set_light: i64 = 0;', 'global g_set_light: i64 = ' + light + ';');
   rep(HEAD, 'fn cl_inner_bench() {');
   s += head(sp) + body;
-  const file = 'cl_' + name + '_v' + [40, 80, 112][view] + '_' + (light ? 'plain' : 'full') + '.ember';
+  const file = (name.startsWith('vs_') ? name : 'cl_' + name) + '_v' + [40, 80, 112][view] + '_' + (light ? 'plain' : 'full') + '.ember';
   fs.writeFileSync(path.join(OUT, file), s);
   made.push(file);
 };
@@ -136,6 +154,15 @@ for (const [name, sp] of Object.entries(SCENES)) {
 for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false], ['night', 31000, true]]) {
   for (const view of name === 'day' ? [0, 1, 2] : [1]) make('tour_' + name, { world: 1, time, lamps }, view, 0, tour());
 }
+const still = (sp) => `
+        g_time = ${sp.time};
+        g_vy = 0; g_lag = 0; g_ground = 0;
+        g_px = ${sp.cx} * 256 + 128; g_pz = ${sp.cz} * 256 + 128; g_py = ${sp.y !== undefined ? sp.y * 256 : '(top_cell(' + sp.cx + ', ' + sp.cz + ', 46) + 1) * 256'};
+        g_yaw16 = ${Math.round(sp.yaw * 4096 / 360) * 16}; g_pitch16 = ${Math.round(sp.pitch * 1000 / 88) * 16};
+    }
+}
+`;
+for (const [name, sp] of Object.entries(STILLS)) for (const view of [0, 1, 2]) make('vs_' + name, { world: sp.world, time: sp.time }, view, 0, still(sp));
 // the dig tours: the same start, a steady flight over the island, a block set or taken away beside the player every 20 ticks, the clock held
 const digTour = (time) => `
         g_time = ${time};
