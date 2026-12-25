@@ -12,13 +12,13 @@ namespace ember {
 
 enum class LtPhase : int {
     Lex, Parse, Prep, LandPrep, Prep2, GlobInit, Sema, Layouts, Lower, Nodepth, Verify, CopyFn, Counts, PlanFrame, PfScan, PfIndex, PfDefs, PfRegOnly, PfOut, PlanRegs, Prologue, PreSeed, Body, Finish,
-    Fixups, Emit, EmitDtor, NativeCheck, ImageCopy, MapPage, MemCheck, AllocRw, Seal, DbgLocs, Other, kCount
+    Fixups, Emit, EmitDtor, NativeCheck, ImageCopy, MapPage, MemCheck, AllocRw, Seal, DbgLocs, EcLoad, Other, kCount
 };
 
 inline const char* lt_name(LtPhase p) {
     static const char* const n[] = {"lex", "parse", "prep", "land_prep", "prep2", "glob_init", "sema", "layouts", "lower", "nodepth", "verify", "copy_fn", "counts", "plan_frame", "pf_scan", "pf_index", "pf_defs", "pf_regonly", "pf_out",
                                     "plan_regs", "prologue", "preseed", "body", "finish", "fixups", "emit_total", "emit_dtor", "native_check", "image_copy",
-                                    "map_page", "mem_check", "alloc_rw", "seal", "dbg_locs", "other"};
+                                    "map_page", "mem_check", "alloc_rw", "seal", "dbg_locs", "ec_load", "other"};
     return n[int(p)];
 }
 

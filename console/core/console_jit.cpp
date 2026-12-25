@@ -72,8 +72,13 @@ std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeG
                 return nullptr;
             }
             lt.to(LtPhase::Verify);
-            ThinFunction thf = src;      // the emitter works on a copy; the interpreter's IR stays untouched
-            thf.ra = RegAllocResult{};   // no register allocation in v1
+            // The emitter reads the function and never writes it, so the interpreter's own IR is used as it is. A function that carries a
+            // register allocation (the lowering never makes one) is copied and cleared: no register allocation in v1.
+            ThinFunction cleared;
+            const bool has_ra = src.ra.enabled || !src.ra.map.empty() || !src.ra.frame_reg_map.empty() || !src.ra.used_reg_ids.empty() ||
+                                !src.ra.save_offsets.empty() || src.ra.num_regs != 0;
+            if (has_ra) { cleared = src; cleared.ra = RegAllocResult{}; }
+            const ThinFunction& thf = has_ra ? cleared : src;
             lt.to(LtPhase::CopyFn);
 #if defined(__aarch64__)
             CompiledFn cf = emit_arm64(thf, j);
