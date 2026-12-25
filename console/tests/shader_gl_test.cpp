@@ -1349,6 +1349,19 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     ok(bad == 0, "endless chip walk: with a small budget the chip's picture ends where its land is ready and equals the processor's (" + std::to_string(bad) + " differ)");
     ok(badc >= 1, "endless chip walk control: with the live ready count the unfinished pieces are seen (" + std::to_string(badc) + " pictures)");
   }
+  // ---- 5a. the example: console/examples/endless.ember draws with its shader on the chip, the same as the processor's shader, and with vox_draw where there is no chip ----
+  {
+    std::string ex;
+    ok(read_file(repo + "/console/examples/endless.ember", ex), "endless example: read");
+    const std::string cpu_shader = repl(ex, "if (gpu() > 0) {", "if (1 == 1) {");
+    const EPic g = epicture(sg, 1, ex, 1 << 30, err), c = epicture(sg, 0, cpu_shader, 1 << 30, err), v = epicture(sg, 0, ex, 1 << 30, err);
+    Diff df;
+    const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df);
+    std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, distinct_colours(g.idx), distinct_colours(v.idx));
+    ok(m && distinct_colours(g.idx) >= 4, "endless example: the chip draws what the processor's shader draws");
+    ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
+    write_ppm(outdir, "endless_example_chip", g.idx); write_ppm(outdir, "endless_example_voxdraw", v.idx);
+  }
   // ---- 5. what it costs: the text of a bounded world against the twin, on this context ----
   {
     EPose p;

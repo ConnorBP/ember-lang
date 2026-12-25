@@ -1,38 +1,23 @@
 // ENDLESS - walk over land that never ends. The world is a window of 256 x 256 columns that follows you; the console asks the @land
-// function for every 16 x 16 piece you come near, and keeps what you changed while you are away. Hills come from a small integer noise.
+// function for every 16 x 16 piece you come near, and keeps what you changed while you are away. Hills come from the built-in integer noise.
 //   D-pad up / down   walk       left / right   turn       A   run
 // The start is 100 million blocks from the origin: a place is at(x, y, z), 28 bits each way, and nothing here cares how far you are.
+// With a graphics chip the view is drawn by the @shader below (light, corner shade, a sun with shadows, haze); without one vox_draw() draws it.
+// The view ends where the land is ready (vox_ready): the haze hides the edge, so a piece that is still being made is never seen.
 
 const STONE: i64 = 1;
 const DIRT: i64 = 2;
 const GRASS: i64 = 3;
 const WATER: i64 = 4;
 const SAND: i64 = 5;
-const SEA: i64 = 20;
+const SEA: i64 = 17;
 const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
 
 global px: i64 = 100000000 * 256;   // where you are, in 1/256 block
 global pz: i64 = 0 - 50000000 * 256;
 global yaw: i64 = 0;                // 4096 to a turn
 
-// a number 0..255 for a lattice point: only whole numbers, so every machine makes the same land
-fn lattice(x: i64, z: i64) -> i64 {
-    let mut h: i64 = ((x & 0xFFFFFF) * 374761393 + (z & 0xFFFFFF) * 668265263 + 12345) & 0xFFFFFFFF;
-    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF;
-    return (h ^ (h >> 16)) & 255;
-}
-// smooth value noise over a lattice of 2^sh blocks, 0..255
-fn noise(x: i64, z: i64, sh: i64) -> i64 {
-    let s: i64 = 1 << sh;
-    let gx: i64 = x >> sh;
-    let gz: i64 = z >> sh;
-    let fx: i64 = x & (s - 1);
-    let fz: i64 = z & (s - 1);
-    let top: i64 = lattice(gx, gz) * (s - fx) + lattice(gx + 1, gz) * fx;
-    let bot: i64 = lattice(gx, gz + 1) * (s - fx) + lattice(gx + 1, gz + 1) * fx;
-    return (top * (s - fz) + bot * fz) >> (2 * sh);
-}
-fn height(x: i64, z: i64) -> i64 { return 12 + (noise(x, z, 5) * 16) / 255 + (noise(x, z, 2) * 4) / 255; }
+fn height(x: i64, z: i64) -> i64 { return 12 + hills(7, 5, x, z) / 4096 + hills(8, 2, x, z) / 16384; }
 
 // one piece: the 16 x 16 columns from (x0, z0); it may write nowhere else
 @land
@@ -61,6 +46,35 @@ fn isin(a: i64) -> i64 {
     if (q == 1) { return SIN16[16 - f]; }
     if (q == 2) { return 0 - SIN16[f]; }
     return 0 - SIN16[16 - f];
+}
+
+global g_reach: f32 = 96.0f;   // how far the shader looks: the view's reach, cut to the land that is ready
+
+// The chip's picture: the engine's walk, its light and corner shade, the sun's shadow walk, and a haze toward the sky that is thickest at the end of the view.
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    let eye: vec3 = vox_pos();
+    let d: vec3 = vox_ray(x, y);
+    let sky: i64 = d.y > 0.12f ? 6 : 7;
+    let h: Hit = walk(vox, eye, d, g_reach);
+    if (h.id == 0) { return lit(sky, 100); }
+    let fog: f32 = clamp((h.far - g_reach * 0.55f) / (g_reach * 0.45f), 0.0f, 1.0f);
+    if (fog >= 0.97f) { return lit(7, 100); }
+    let c: i64 = vox_paint(h);
+    let l: vec3 = vox_light3(h, 0, 0);   // the sky's light, the lamps' light, the corner shade
+    let n: vec3 = h.out;
+    let sun: vec3 = normalize(vec3(0.5f, 0.8f, 0.3f));
+    let facing: f32 = max(dot(n, sun), 0.0f);
+    let mut lit_by_sun: f32 = 0.0f;
+    if (facing > 0.02f && l.x > 0.12f && h.id != WATER && fog < 0.8f) { lit_by_sun = vox_clear(h.at, sun, 48.0f); }
+    let face: f32 = h.side == 0 ? 1.0f : (h.side == 3 ? 0.55f : (h.side == 1 ? 0.84f : 0.72f));
+    let ao: f32 = 1.0f - 0.5f * l.z;
+    let mut b: f32 = 0.10f + l.x * 0.42f * face * ao + facing * lit_by_sun * 0.48f * ao + l.y * 0.5f;
+    // a speckle that depends on the true place of the cell (the shader counts places from the window's corner: vox_home is that corner, in whole numbers of 32 bits)
+    let sp: i64 = hash((h.x + vox_home(0)) * 31 + h.y, h.z + vox_home(1)) & 15;
+    if (sp == 0 && h.side == 0) { b = b + 0.06f; }
+    b = b * (1.0f - fog * 0.75f);
+    return lit(c, clamp((b * 100.0f) as i64, 0, 100));
 }
 
 @entry
@@ -134,7 +148,14 @@ fn tick() {
     let ground: i64 = height(px >> 8, pz >> 8);
     vox_cam(px, (ground + 3) * 256, pz);
     vox_look(yaw, 0 - 100, 28, 0);
-    vox_draw();
+    g_reach = min(vox_ready() as f32, 96.0f);
+    if (gpu() > 0) {
+        cls(0);
+        vox_view();
+        shade(view);
+    } else {
+        vox_draw();
+    }
     color(7);
     cursor(2, 2);
     text("ready ");
