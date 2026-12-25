@@ -256,6 +256,7 @@ class ShaderGl {
   int grid_epoch_ = -1;
   bool grid_swap_ = true;
   void grid_free(GridT& g);
+  bool reads_grid(const Prog& p) const;
   void draw_setup();
   std::vector<Prog> progs_;
   std::unordered_map<uint64_t, int> by_hash_;

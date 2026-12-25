@@ -942,7 +942,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 std::string gerr;
                 int gw[ember::display::ShaderGl::kMaxGrids] = {}, gh[ember::display::ShaderGl::kMaxGrids] = {};
                 for (int g = 0; g < ng && g < ember::display::ShaderGl::kMaxGrids; ++g) { gw[g] = ec_shade_grid_info(g, 0); gh[g] = ec_shade_grid_info(g, 1); }
-                bool gok = glp.sg.grid_frame(ec_shade_epoch(), ng, gw, gh, gerr);
+                bool gok = glp.sg.grid_frame(ec_shade_epoch(), ng, gw, gh, gerr); if (std::getenv("EMBER_GRID_DEBUG")) std::fprintf(stderr, "GRIDDBG ng=%d ok=%d nf=%d epoch=%d\n", ng, gok ? 1 : 0, ec_shade_fill_count(), ec_shade_epoch());
                 const int nf = ec_shade_fill_count();
                 const int ns0 = ec_shader_count();
                 if (int(shade_prog.size()) != ns0) { shade_prog.assign(size_t(ns0), -1); shade_hash.assign(size_t(ns0), 0); }
@@ -965,6 +965,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     fc.uniforms = ec_shade_uniforms(fi); fc.n_uniforms = ec_shade_info(fi, 13);
                     gok = glp.sg.fill_grid(ec_shader_info(k, 10), fc, gerr);
                 }
+                if (gok && std::getenv("EMBER_GRID_DEBUG") && nf > 0) { std::vector<uint32_t> cells; glp.sg.read_grid(1, cells); size_t nz = 0; for (uint32_t v : cells) nz += v != 0; std::fprintf(stderr, "GRIDDBG after fills: %zu of %zu cells non-zero\n", nz, cells.size()); }
                 if (gok) ec_shade_fills_done();
                 else {   // the chip cannot make or fill a grid: the core works the grids out itself (from zero) for the rest of the run
                     std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", gerr.c_str());

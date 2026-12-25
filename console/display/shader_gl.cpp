@@ -821,7 +821,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     for (int j = n_calls, sl = 0; j < kMaxCalls; ++j) { while (sl < kMaxCalls && used[sl]) ++sl; slot_of_[j] = sl < kMaxCalls ? sl : 0; if (sl < kMaxCalls) used[sl] = true; }
   }
   if (n_calls == 1 && draw_buffers_ && !keep_last_ && calls[0].fuse_ok && !calls[0].snap_fb && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
-      progs_[size_t(calls[0].prog)].u_fuse >= 0 && make_fused_target()) {
+      progs_[size_t(calls[0].prog)].u_fuse >= 0 && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
@@ -919,6 +919,8 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
 }
 
 // ---- grids a shader fills (plan 10.12) ----
+// (the fused pass binds its own tables on units 0 to 4, where the grids go: a shader that reads a grid is drawn unfused)
+bool ShaderGl::reads_grid(const Prog& p) const { return p.u_grid[0] >= 0 || p.u_grid[1] >= 0 || p.u_grid[2] >= 0 || p.u_grid[3] >= 0; }
 namespace { constexpr unsigned kR32UI = 0x8236; }
 void ShaderGl::grid_free(GridT& gt) {
   for (int i = 0; i < 2; ++i) {
