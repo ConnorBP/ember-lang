@@ -74,7 +74,7 @@ struct Options {
     bool messages = true;          // --messages on|off: the program's own message screens (a game that stopped, the pause screen). Off: a stopped game keeps its last picture and only stderr says why
     bool messages_explicit = false;   // --messages was given (with --ticks the screens are off by default: a stopped game ends the run with exit code 70)
     int test_message_tick = -1;    // testing: --test-message TICK shows the interface's example message (see pocket_message.hpp) at that tick
-    std::string lifecycle_script;  // testing: "t:bg|fg|term|low;..." the system's own lifecycle events (SDL_APP_*) at tick t
+    std::string lifecycle_script;  // testing: "t:bg|fg|term|low;..." the system's own lifecycle events (background, foreground, low memory) at tick t
 };
 
 // ---- Cart lookup & loading ----

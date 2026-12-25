@@ -417,7 +417,7 @@ float e_vox_l(int i) { return i == 0 ? e_vl.x : (i == 1 ? e_vl.y : e_vl.z); }
 // empty prelude and the shader is refused (shader_endless_test sees that).
 std::string endless_vox_glsl() {
     static const std::string text = [] {
-        std::string v = kVoxGlsl;
+        std::string v; v += kVoxGlsl;
         bool good = true;
         auto sub = [&](const std::string& a, const std::string& b) {
             const size_t i = v.find(a);
@@ -574,7 +574,7 @@ public:
         if (ns > kShaderPixelCostHint && !out_.uses_vox)   // a block-world shader is a ray walk (1,200 ns before anything else): the hint would fire for every one
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
-        std::string g = kPrelude;
+        std::string g; g += kPrelude;
         if (out_.uses_vox) {
             if (out_.endless) {
                 const std::string& ev = endless_vox_glsl();
@@ -1625,7 +1625,7 @@ std::string see_glsl() {
 }
 
 std::string see_glsl_endless() {
-    std::string g = kPrelude;
+    std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     const std::string& v = endless_vox_glsl();
