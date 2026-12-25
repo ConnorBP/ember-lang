@@ -3696,3 +3696,14 @@ Open (queued, also in TODO.md):
 - The dip of 3 to 4 pictures in one second of a sprint (56 to 58 instead of 60): found to depend on the place, not on an event (open water in view costs about 1.3 ms more a frame; no ladder change, no pace change, no save); to be reduced only by a cheaper far water look.
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
 - A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.
+
+## Clear Water in Ember Pocket: LAGOON, the River and the Moat (2026-12-25, branch `feat/clear-water`)
+
+Done: the wish of 2026-12-23 (see "Game Art and Water") is built. LAGOON is an example (`console/examples/shaders/lagoon.ember`, written with `noise`, `layers`, `smoothstep` and a loop with a way out) with a guide section (GPU Shaders, section 6) that builds it in six steps, each a program of its own in `console/examples/shaders/lagoon/` with a picture: depth decides the colour, two waves that bend each other, foam in flat steps, light on the shallow ground, the ground seen bent through the waves, glints on the crests. The river of LANTERN CROSS and the moat of ROMI'S CASTLE use the same ideas in their own palettes (the Castle had no shader; the moat is a 112 x 24 shader drawn in room G0 only, behind every tile, thorn, mote and Romi, never returning colour 15).
+
+Calls made: the river keeps the cart's palette (no palette change); floating logs and turtles throw a shadow and a bow wave, a dived turtle is a dark shape with a ring under the surface, so what floats, what sinks and where the bank is read at least as clearly as before. The guide's web copy budget went from 368 KB to 376 KB for the six steps. The Castle bundle bound went from 360,000 to 364,000 bytes. `shader_gl_test` plays both games (A and START every 16th tick, 600 ticks) and compares chip and processor; `shader_pins.txt` pins the Castle's shader too.
+
+Numbers (ANS13, JIT level 2): LAGOON 61 pictures a second, 3.4 ms of drawing, 0.21 ms of game tick. The river: 61 a second before and after, drawing 4.0 and 3.9 ms. The moat: ticks 60 a second before and after; display frames 121 a second before (no shader in the frame) and 61 after, drawing 1.4 and 7.3 ms (room G0 only). A shader costs about 0.8 s of one-off compiling at start.
+
+Open (also in TODO.md): rebuild the web modules and re-stamp `console/web_module_inputs.txt`; a look by the owner; water in G2's well and the Undercroft.
+
