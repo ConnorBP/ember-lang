@@ -1094,3 +1094,14 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] The launcher script's `sleep 1` after stopping the menu and its `--help` check (12 ms) were not changed; the first is not measured.
 - [ ] Thread safety of the overlap rests on: nothing before the join touches the console core, the loader thread has its own alternate signal stack, a failed load closes the window and exits 2. Not run on Mac or Windows.
 - [ ] Web modules: `src/` changed (front end type tests); the modules need a rebuild and a new `console/web_module_inputs.txt` (not done here).
+
+## Review of the fast start (2026-12-25, branch `review/fast-start`, details in `docs/ROADMAP.md`, "Review of the fast start")
+- [x] The loader thread had the default stack size: under `ulimit -s unlimited` (2 MiB with glibc) a large game went to the interpreter for the whole run (seen on the PC and on the ANS13). It now follows the main thread's room; test `pocket_start_thread`.
+- [x] The GLSL's numbers follow the C locale, and SDL's X11 start switches the locale for a moment while the first cart loads: they now always have a point; test in `shader_core_test` (skips where no comma locale is installed).
+- [x] `ast_as`: the 43 node classes are `final` and `ast_as` refuses to build for a listed class that is not.
+- [ ] The loader thread leaves its alternate signal stack switched on when it ends; a build with AddressSanitizer stops there unless `ASAN_OPTIONS=use_sigaltstack=0`. Switch it off (`SS_DISABLE`) at the end of the thread's work.
+- [ ] `getenv` on the loader thread against `setenv` in the window library: SDL 2.26's start (X11, offscreen, dummy) calls none; the window and the GL context, and the handhelds' SDL, were not logged. Reading the switches before the thread starts would close it.
+- [ ] "Tap to first picture" in the section above is the time from the process start. From the tap the launcher script (220 ms), its `sleep 1` and stopping the menu come on top, on both sides: on the ANS13 about 1.8 times as fast for a small game and 2.0 for a large one (stopping the menu not counted, it lowers both), not 2.4.
+- [ ] A first cart that does not load together with a window that cannot be made ends with status 1, not 2 as before.
+- [ ] Not run: Windows and Mac builds (the `dynamic_cast` macro, the exact type test across libraries, a 512 KiB thread default on Mac), the handheld's GPU driver with a damaged program file, ArkOS's stack limit for games.
+- [ ] Web modules: `src/ast.hpp`, `src/ast_cast.hpp` and `console/core/shader_glsl.cpp` changed again; the rebuild named in the section above covers them.
