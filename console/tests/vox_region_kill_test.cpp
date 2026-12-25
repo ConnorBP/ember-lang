@@ -1,0 +1,260 @@
+// vox_region_kill_test: a program that is killed (SIGKILL) at 200 moments of a run of saves of an endless block world loses at most the save it was making.
+// A child process builds a world step by step (step n: block n of two columns, in two pieces of one region, so a region that is half of one save and half of another is
+// seen), writes each step as a save of its region through the native store and says "ack n" once the store has it. The parent kills the child at a random time, or the child
+// kills itself at a point INSIDE the store's write (before the temporary file exists, half written, whole but not renamed, just renamed), and then checks, from the files alone
+// and from a fresh start of the core: the region holds step n for an n between the last step acknowledged and the next one, with exactly the blocks of step n (never a mixture,
+// never a damaged file). The next child goes on from what it finds, so the 200 kills run in one chain. Control: a store that writes its single copy in place (no temporary
+// file, no second copy) must be caught by the same check. POSIX only (fork, SIGKILL).
+// Prints "vox_region_kill_test: PASS" on success.
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "../native/region_store.hpp"
+#include "console_vox.hpp"
+#include "console_vox_region.hpp"
+#include "region_test_cart.hpp"
+
+namespace ls = ember::linux_save;
+namespace vox = ember::console::vox;
+namespace fs = std::filesystem;
+using namespace region_cart;
+
+namespace {
+int g_fails = 0, g_checks = 0;
+void ok(bool c, const std::string& what) { ++g_checks; if (!c) { ++g_fails; std::fprintf(stderr, "FAIL %s\n", what.c_str()); } }
+
+constexpr int kAx = 5, kAz = 5, kBx = 100, kBz = 100, kMaxStep = 40;
+
+// ---- the child
+int g_kill_at = 0, g_kill_stage = 0, g_write_no = 0;   // die in the store's `g_kill_at`th write, at stage 1..4
+bool g_naive = false;
+void die_if(int stage) {
+  if (g_kill_at > 0 && g_write_no == g_kill_at && g_kill_stage == stage) { std::fflush(stdout); raise(SIGKILL); }
+}
+bool write_all(int fd, const uint8_t* d, size_t n) {
+  while (n > 0) { const ssize_t k = ::write(fd, d, n); if (k < 0) { if (errno == EINTR) continue; return false; } d += k; n -= size_t(k); }
+  return true;
+}
+// the store's write with the kill points; `naive`: the control (one file, in place)
+bool staged_writer(const fs::path& dest, const uint8_t* d, size_t n) {
+  ++g_write_no;
+  if (g_naive) {
+    const fs::path a = ls::region_path(dest.parent_path() / "world.epsav", kSeed, 0, 0, 'a');
+    die_if(1);
+    const int fd = ::open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+    write_all(fd, d, n / 2);
+    die_if(2);
+    write_all(fd, d + n / 2, n - n / 2);
+    ::fsync(fd);
+    die_if(3);
+    ::close(fd);
+    die_if(4);
+    return true;
+  }
+  die_if(1);
+  const std::string tmp = dest.string() + ".tmp";
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0) return false;
+  write_all(fd, d, n / 2);
+  die_if(2);
+  write_all(fd, d + n / 2, n - n / 2);
+  ::fsync(fd);
+  die_if(3);
+  ::close(fd);
+  if (::rename(tmp.c_str(), dest.c_str()) != 0) return false;
+  die_if(4);
+  return true;
+}
+int column_height(int x, int z) { int h = 0; for (int y = 20; y < 20 + kMaxStep + 2; ++y) if (vox::get(x, y, z) == 7) h = y - 19; return h; }
+
+int child(const std::string& dir, int out_fd) {
+  FILE* o = fdopen(out_fd, "w");
+  setvbuf(o, nullptr, _IOLBF, 0);
+  if (!std::freopen("/dev/null", "w", stdout)) return 7;   // (the cart's own prints stay out of the pipe)
+  if (!load_cart()) return 5;
+  for (int i = 0; i < 64; ++i) S()[i] = 0;
+  ls::RegionHost host;
+  host.writer = staged_writer;
+  host.bind(fs::path(dir) / "world.epsav");
+  cam(kAx, kAz);
+  S()[11] = 0;
+  auto tick = [&] { ec_tick(0); host.poll(); host.wait_idle(8000); host.drain_done(); };
+  auto settle = [&](int bx, int bz) { cam(bx, bz); for (int t = 0; t < 4000; ++t) { tick(); if (ec_vox_info(9) >= 100) return true; } return false; };
+  if (!settle(kAx, kAz)) return 6;
+  const int ha = column_height(kAx, kAz);
+  if (!settle(kBx, kBz)) return 6;
+  const int hb = column_height(kBx, kBz);
+  std::fprintf(o, "start %d %d\n", ha, hb);
+  int seq = 0;
+  for (int n = std::min(ha, hb) + 1; n <= kMaxStep; ++n) {
+    std::fprintf(o, "begin %d\n", n);
+    for (int k = 0; k < 2; ++k) {
+      const int bx = k ? kBx : kAx, bz = k ? kBz : kAz;
+      S()[12] = 2; S()[4] = bx; S()[5] = 19 + n; S()[6] = bz; S()[7] = 7; S()[11] = ++seq;
+      cam(bx, bz);
+      tick(); tick();
+    }
+    std::fprintf(o, "flush %d\n", n);
+    host.flush();
+    if (!ec_reg_busy()) std::fprintf(o, "ack %d\n", n);
+  }
+  host.flush();
+  std::fprintf(o, "done\n");
+  host.unbind();
+  return 0;
+}
+
+// ---- the parent's check: the region as the files hold it
+struct Seen { bool ok = false; int n = -1; int state = 0; };
+Seen look(const fs::path& base, int max_expected) {
+  Seen s;
+  const ls::RegionRead r = ls::region_read_best(base, kSeed, 0, 0);
+  s.state = r.state;
+  if (r.state == 0) { s.ok = true; s.n = 0; return s; }   // nothing was stored yet
+  if (r.state != 2) return s;
+  std::vector<std::pair<int, vox::Edits>> pcs;
+  if (!vox::reg_parse_for_test(r.data.data(), r.data.size(), kSeed, 0, 0, &pcs)) return s;
+  // the pieces of the two columns: A is piece (0, 0) = index 0, B is piece (6, 6) = index 198
+  int na = 0, nb = 0;
+  bool exact = true;
+  for (const auto& p : pcs) {
+    const bool a = p.first == 0, b = p.first == 198;
+    if (!a && !b) { exact = false; continue; }
+    const int col = a ? (kAx * 16 + kAz) : ((kBx & 15) * 16 + (kBz & 15));
+    int cnt = 0;
+    for (const auto& e : p.second) {
+      if (e.first != uint16_t((col << 6) | (20 + cnt)) || e.second != 7) exact = false;
+      ++cnt;
+    }
+    (a ? na : nb) = cnt;
+  }
+  // a save may come between the two columns of a step (the first change after a pause is saved at once): A one block ahead of B is a whole save of a step half done
+  s.n = nb;
+  s.ok = exact && (na == nb || na == nb + 1) && na <= max_expected;
+  return s;
+}
+}  // namespace
+
+int main(int, char**) {
+  std::srand(1234567);
+  char t[] = "/tmp/vox_region_kill.XXXXXX";
+  const char* dir0 = mkdtemp(t);
+  if (!dir0) { std::fprintf(stderr, "no temp dir\n"); return 2; }
+  const std::string root = dir0;
+  int total_bad = 0, total_mid = 0, by_hook = 0, by_time = 0, naive_bad = 0;
+  std::vector<std::string> made;
+  for (int pass = 0; pass < 2; ++pass) {   // pass 0 the store as it is, pass 1 the control (the single copy written in place)
+    const bool naive = pass == 1;
+    const int kills = naive ? 60 : 200;
+    const std::string dir = root + (naive ? "/naive" : "/real");
+    ::mkdir(dir.c_str(), 0755);
+    int last_ack = 0, prev_n = 0, bad = 0, mid = 0, hook_kills = 0, time_kills = 0, reached_max = 0;
+    for (int it = 0; it < kills * 3 && hook_kills + time_kills < kills; ++it) {
+      // a kill point inside a write (half the runs), or a random time
+      const bool hook = it % 2 == 1;
+      int pfd[2];
+      if (pipe(pfd) != 0) return 2;
+      const int kill_at = hook ? 1 + std::rand() % 6 : 0, stage = 1 + std::rand() % 4;
+      const pid_t pid = fork();
+      if (pid == 0) {
+        close(pfd[0]);
+        g_kill_at = kill_at; g_kill_stage = stage; g_naive = naive;
+        _exit(child(dir, pfd[1]));
+      }
+      close(pfd[1]);
+      std::string text;
+      const long usec = hook ? 8000000 : 20000 + std::rand() % 400000;   // (a hook kill comes from inside; the long timer is only a net)
+      long waited = 0;
+      bool killed_by_us = false;
+      for (;;) {
+        pollfd p{pfd[0], POLLIN, 0};
+        const int r = ::poll(&p, 1, 2);
+        if (r > 0) {
+          char buf[512];
+          const ssize_t k = ::read(pfd[0], buf, sizeof buf);
+          if (k <= 0) break;   // the child is gone
+          text.append(buf, size_t(k));
+        }
+        waited += 2000;
+        if (!killed_by_us && waited >= usec) { kill(pid, SIGKILL); killed_by_us = true; }
+      }
+      int st = 0;
+      waitpid(pid, &st, 0);
+      close(pfd[0]);
+      // what the child said
+      int started = 0, acked = last_ack, begun = 0;
+      bool saw_start = false, in_flush = false, done = false;
+      size_t at = 0;
+      while (at < text.size()) {
+        size_t e = text.find('\n', at);
+        if (e == std::string::npos) break;   // a line cut by the kill
+        const std::string line = text.substr(at, e - at);
+        at = e + 1;
+        int a = 0, b = 0;
+        if (std::sscanf(line.c_str(), "start %d %d", &a, &b) == 2) { saw_start = true; started = a; if (std::abs(a - b) > 1 || std::min(a, b) < std::max(last_ack, prev_n)) { ++bad; if (!naive) std::fprintf(stderr, "start %d %d but the store held %d\n", a, b, std::max(last_ack, prev_n)); } }
+        else if (std::sscanf(line.c_str(), "begin %d", &a) == 1) { begun = a; in_flush = false; }
+        else if (std::sscanf(line.c_str(), "flush %d", &a) == 1) in_flush = true;
+        else if (std::sscanf(line.c_str(), "ack %d", &a) == 1) { acked = std::max(acked, a); in_flush = false; }
+        else if (line == "done") done = true;
+      }
+      (void)started;
+      const bool by_signal = WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL;
+      if (!by_signal && !done) ++bad;   // the child failed in some other way
+      if (done) ++reached_max;
+      if (by_signal && (in_flush || (hook && kill_at > 0))) ++mid;
+      if (by_signal) (hook ? hook_kills : time_kills)++;
+      // the oracle: the store holds step n with acked <= n <= begun (the step being saved may or may not have got in), the exact blocks of step n
+      const Seen s = look(fs::path(dir) / "world.epsav", kMaxStep);
+      // the store never goes back below what was acknowledged or what an earlier look found (a save that landed is durable), and never beyond the step begun
+      const int floor_n = std::max(acked, prev_n), hi = std::max(begun, floor_n);
+      const bool fine = s.ok && s.n >= floor_n && s.n <= hi;
+      if (!fine) ++bad;
+      if (!fine && !naive) std::fprintf(stderr, "kill %d (%s, write %d stage %d): store n=%d state=%d ok=%d, acked %d begun %d earlier %d\n", it, hook ? "hook" : "time", kill_at, stage, s.n, s.state, s.ok, acked, begun, prev_n);
+      if (fine) prev_n = s.n;
+      last_ack = std::max(last_ack, acked);
+      if (done || last_ack >= kMaxStep - 2) {   // the world is complete: start a fresh one (a new chain)
+        for (const fs::path& f : [&] { std::vector<fs::path> v; std::error_code ec; for (fs::directory_iterator d(dir, ec), end; !ec && d != end; d.increment(ec)) v.push_back(d->path()); return v; }()) { std::error_code ec; fs::remove(f, ec); }
+        last_ack = 0;
+        prev_n = 0;
+      }
+    }
+    std::printf("KILLS %s: %d kills wanted, %d done (%d by a point inside the store's write, %d by the clock), %d of them while a save was being made, %d runs reached the end, %d checks failed\n",
+                naive ? "control (one copy written in place)" : "store", kills, hook_kills + time_kills, hook_kills, time_kills, mid, reached_max, bad);
+    if (!naive) { total_bad = bad; total_mid = mid; by_hook = hook_kills; by_time = time_kills; made.push_back("real"); }
+    else naive_bad = bad;
+  }
+  (void)by_hook; (void)by_time;
+  ok(total_bad == 0, "200 kills at random moments of a run of saves: the region always holds the last acknowledged step or the one being saved, with exactly its blocks");
+  ok(by_hook + by_time >= 200 && total_mid >= 60, "at least 60 of the 200 kills came while a save was being made (inside or around the store's write)");
+  ok(naive_bad > 0, "control: a store with one copy written in place is caught by the same check");
+  // clean up the folders by name (no wildcard, no recursion)
+  for (const char* sub : {"/real", "/naive"}) {
+    const std::string d = root + sub;
+    std::error_code ec;
+    std::vector<fs::path> v;
+    for (fs::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) v.push_back(it->path());
+    for (const fs::path& f : v) { std::error_code e2; fs::remove(f, e2); }
+    fs::remove(d, ec);
+  }
+  { std::error_code ec; fs::remove(root, ec); }
+  if (g_fails) { std::fprintf(stderr, "vox_region_kill_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
+  std::printf("vox_region_kill_test: PASS (%d checks, 0 failed)\n", g_checks);
+  return 0;
+}
+#else
+int main() { std::printf("vox_region_kill_test: skipped (no fork on this platform)\n"); return 0; }
+#endif

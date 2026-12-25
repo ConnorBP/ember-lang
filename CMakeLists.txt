@@ -3747,6 +3747,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(vox_region_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME vox_region COMMAND vox_region_test)
             set_tests_properties(vox_region PROPERTIES TIMEOUT 1500)
+            # 200 kills (SIGKILL) at random moments and inside the store's writes: the region holds the last saved step or the one being saved; a one-copy in-place store is the control
+            add_executable(vox_region_kill_test console/tests/vox_region_kill_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_region_kill_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_region_kill_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME vox_region_kill COMMAND vox_region_kill_test)
+            set_tests_properties(vox_region_kill PROPERTIES TIMEOUT 1500)
             # the far map of an endless world (@far): the fill, the heights against the real land, one step, the controls
             add_executable(vox_far_test console/tests/vox_far_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_far_test PRIVATE ember_console_core ember_console_carts)
