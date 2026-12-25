@@ -85,6 +85,23 @@
     const hv = await run('../../console/tests/shaders_hostile/many_passes.ember', 36, 90);
     say('hostile many_passes (90 ms a picture): ' + JSON.stringify(hv.last) + ' frames on the CPU version ' + hv.off);
     ck(hv.last && hv.last.level === 3, 'a hostile shader is slowed to every other picture');
+    {   // grids a shader fills belong to the tick: a cart slowed to every other picture still has every fill made (six a tick here: two ticks' fills are more than one picture holds)
+      const src = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return g[1, 1] & 15; }\n@on_tick fn tick() { fill(g); fill(g); fill(g); fill(g); fill(g); fill(g); shade(v); }\n";
+      const b = new TextEncoder().encode(src), q = M._ec_src_buffer(b.length); M.HEAPU8.set(b, q);
+      ck(M._ec_load(b.length, 1) >= 0, 'the cart with six fills a tick loads');
+      let lvl = 0, offF = 0;
+      for (let f = 0; f < 60; f++) {
+        R.hostBeforeTick(M);
+        M._ec_tick(0);
+        R.draw(fbv(), dp(), M);
+        const pi = R.shadeInfo().pace; if (pi) { lvl = Math.max(lvl, pi.level); if (pi.off) offF++; }
+        fake += 90; R.frame(fake, true); fake += 1;
+      }
+      const cells = R.readGrid(0);
+      say('six fills a tick at 90 ms a picture, 60 ticks: pace level ' + lvl + ', chip cell ' + (cells ? cells[0] : 'none') + ' (360 fills were called)');
+      ck(lvl === 3 && offF === 0, 'the cart with six fills a tick is slowed to every other picture');
+      ck(!!cells && cells[0] === 360, 'every fill of every tick is made while pictures are left out');
+    }
     const bad = await run('../../console/tests/shaders_hostile/heavy_loop.ember', 14, 1500);
     say('hostile heavy_loop (1.5 s a picture): ' + JSON.stringify(bad.last) + ' frames on the CPU version ' + bad.off);
     ck(bad.off > 10, 'a picture over a second twice: the cart is drawn by the CPU version');

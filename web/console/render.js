@@ -653,13 +653,14 @@
       if (!eps) { setHost(M, false); return false; }
       setHost(M, true);
       const n = M._ec_shade_count();
+      let paced = false;
       // the run time limit (shader.js, plan_GPU_SHADERS 10.1): one record for each set of shaders on this driver; a locked or off cart draws its CPU version
       if (n > 0 && !(typeof window !== 'undefined' && window.EPS_PACE_OFF)) {
         const pk = epsState.hash.filter(function (h) { return h !== undefined; }).join('|');
         if (pk && pk !== pacedKey && epsState.hash.length) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
         eps.paceFrameStart();
         if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
-        if (eps.paceSkip() && shadeActive) return true;   // the picture before stays
+        paced = true;
       } else if (n > 0 && pacedKey) { pacedKey = ''; eps.paceStop(); }
       const each = typeof M._ec_shade_each_tick === 'function' && M._ec_shade_each_tick() !== 0, epoch = typeof M._ec_shade_epoch === 'function' ? M._ec_shade_epoch() : 0;
       const reads = typeof M._ec_shade_reads_before === 'function' ? M._ec_shade_reads_before() !== 0 : each;   // before() keeps the picture; a grid cart only needs a draw every tick
@@ -683,6 +684,8 @@
         } catch (e) { gerr = String(e); }
         if (gerr) { shadeErr = gerr; eps = null; setHost(M, false); pipe.setOverride(null, null); shadeActive = false; dirty = true; return false; }
       }
+      // (asked after the fills: a picture the run time limit leaves out must not leave out the tick's fills, or the grids would depend on the frame rate)
+      if (paced && eps.paceSkip() && shadeActive) return true;   // the picture before stays
       if (n <= 0) {
         if (reads && M._ec_shade_has_last()) { const fp0 = M._ec_framebuffer(), lp0 = M._ec_light_plane(); eps.keepPlain({ fb: M.HEAPU8.subarray(fp0, fp0 + W * H), lp: disp && disp.plane ? M.HEAPU8.subarray(lp0, lp0 + W * H) : null, plane: !!(disp && disp.plane), keepLast: true, epoch: epoch }); }
         else if (!reads) eps.keepPlain({ keepLast: false });
