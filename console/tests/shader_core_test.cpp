@@ -1078,7 +1078,7 @@ int main(int argc, char** argv) {
     const size_t at = src.find(rain);
     ok(at != std::string::npos, "pond: the rain line is where the test expects it");
     if (at != std::string::npos) src.replace(at, rain.size(), "frame() == 2");
-    ok(load(src) >= 0, "pond: loads (" + diag().substr(0, 160) + ")");
+    ok(load(src, 0) >= 0, "pond: loads (" + diag().substr(0, 160) + ")");   // (the JIT where there is one: 1,200 ticks of two 160 x 144 grids take minutes on the interpreter)
     ec_shade_host(0);
     int64_t peak = 0, last_nonzero = -1;
     for (int t = 0; t < 1200; ++t) {
