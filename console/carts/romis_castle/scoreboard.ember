@@ -274,7 +274,7 @@ fn lb_ui_draw() {
             if (best > g_lb_score) {
                 let mut nd: i64 = 1;
                 for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
-                color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+                color(14); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
             } else {
                 color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
             }
