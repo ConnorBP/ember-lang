@@ -4308,7 +4308,13 @@ struct Checker {
                             br_tick();
                             const Expr* a = call_arg_for_param(*c, j);
                             if (!a || !expr_refs_alias(*a, set, wi.env)) continue;
-                            if (!callee) mw = true;                       // native / opaque / unresolved
+                            if (!callee) {                                // native / opaque / unresolved
+                                const auto nt = natives ? natives->find(c->name) : decltype(natives->end()){};
+                                const bool known = natives && nt != natives->end() && !script_slots->count(c->name);
+                                if (known && nt->second.slice_written) { w = true; break; }
+                                if (known && nt->second.slice_readonly) continue;   // it only reads: no warning for a helper that hands a key or const text on
+                                mw = true;
+                            }
                             else if (callee->written_params.count(j)) { w = true; break; }
                             else if (callee->may_write_params.count(j) || callee->borrowed_params.count(j) ||
                                      callee->retained_params.count(j)) mw = true;
@@ -5939,7 +5945,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             "the frame. Materialize it to a `string` handle or a "
                             "rodata/global-backed slice first.",
                             c->args[i]->loc.line, c->args[i]->loc.col);
-                    if (!nit->second.slice_readonly)   // a native that never writes its slices (the list and map natives) is no write
+                    if (nit->second.slice_written && got && got->is_slice && !const_view_source(*c->args[i]).empty())
+                        // the host says this native writes its slice: const data and the key of a map walk cannot go there (a changed key
+                        // would stay in the map under its old hash)
+                        sema_err("'" + c->name + "' writes through parameter " + std::to_string(i + 1) + "; '" + const_view_source(*c->args[i]) +
+                            "' is const (copy it into a buffer of your own first)", c->args[i]->loc.line, c->args[i]->loc.col);
+                    else if (!nit->second.slice_readonly)   // a native that never writes its slices (the list and map natives) is no write
                         check_const_view_arg(*c->args[i], "'" + c->name + "'", i + 1, nullptr);   // GA-SAFE-01b
                     if (nit->second.retains && got && got->is_lambda)
                         report_lambda_env_escape(*c->args[i],

@@ -908,6 +908,23 @@ static void sec_migration() {
             check(contains(msg, "the map 'ages' has no key \"Romy\": test with has(ages, k) or read with get(ages, k, d)"),
                   "text maps: a key that is not there stops with its name (got: " + msg.substr(0, 160) + ")");
         }
+        // the key of a walk cannot be written: a native that writes its slice (blob_load) refuses it, directly and through a helper, and a
+        // helper that only hands it to a reading native (text) is neither refused nor warned about
+        {
+            cold_start_defaults();
+            check(load(mk("ages[\"ab\"] = 1; for (k in ages) { hit = blob_load(k, 0); }"), 1) == -1, "text maps: blob_load into the key of a walk is refused");
+            const std::string d1(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(d1, "'blob_load' writes through parameter 1; 'a key of a map' is const"), "text maps: the refusal names blob_load and the key (got: " + d1.substr(0, 160) + ")");
+            const std::string head = "global ages: map[string]i64;\nglobal hit: i64;\n";
+            check(load(head + "fn fill(s: u8[]) { hit = blob_load(s, 0); }\n@on_tick\nfn tick() { ages[\"ab\"] = 1; for (k in ages) { fill(k); } }\n", 1) == -1,
+                  "text maps: a helper that hands the key to blob_load is refused");
+            const std::string d2(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(d2, "'fill' writes through parameter 1"), "text maps: the refusal names the helper (got: " + d2.substr(0, 160) + ")");
+            check(load(head + "global buf: u8[16];\nfn show(s: u8[]) { text(s); }\n@on_tick\nfn tick() { ages[\"ab\"] = 1; hit = blob_load(buf[..], 0); for (k in ages) { show(k); } }\n", 1) == 0,
+                  "text maps: a helper that only draws the key loads, and blob_load into the cart's own buffer too");
+            const std::string d3(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(!contains(d3, "may write"), "text maps: no warning for a helper that only reads the key (got: " + d3.substr(0, 160) + ")");
+        }
         // the 16 MiB: keys of 255 bytes each; a cart that never stops adding them ends with a message that names the map
         check(load(std::string("global ages: map[string]i64;\nglobal buf: u8[..300];\nglobal total: i64;\n@on_tick\nfn tick() {\n"
                                "  for (let mut i: i64 = 0; i < 40; i += 1) {\n    clear(buf);\n    for (let mut j: i64 = 0; j < 255; j += 1) { push(buf, 'a'); }\n"

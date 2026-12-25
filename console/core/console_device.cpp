@@ -1700,7 +1700,7 @@ void finish_reg(std::unordered_map<std::string, NativeSig>& m, const char* name,
     NativeSig& s = m[name];
     s.fn_ptr = shim;
     for (const Type& t : s.params)
-        if (t.is_slice) s.slice_readonly = !writes_its_slice(name);
+        if (t.is_slice) { s.slice_readonly = !writes_its_slice(name); s.slice_written = writes_its_slice(name); }
     shim_registry().insert(shim);
 }
 
