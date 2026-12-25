@@ -101,6 +101,20 @@ fn plasma(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 
 @on_tick
 fn tick() { t += 0.05; n += 1; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); if (n % 10 == 0) { trace("T"); tracen(n); } }
 CART
+    cat > "$d/blobby.ember" << 'CART'
+global t: i64 = 0;
+global buf: u8[16];
+@entry
+fn start() { trace("START"); }
+@on_tick
+fn tick() {
+    cls(3); color(11); rect(10 + t % 100, 20, 24, 24);
+    t += 1;
+    if (t == 5) { buf[0] = 7 as u8; blob_save(buf[..], 0 + 16 * 16); }
+    if (leaving() != 0) { trace("LEAVING"); }
+    if (t % 10 == 0) { trace("T"); tracen(t); }
+}
+CART
     cat > "$d/runner.ember" << 'CART'
 global t: i64 = 0;
 @entry
@@ -226,6 +240,20 @@ run "pause" dummy runner --ticks 80 "${ARGS[@]}" --input "20:192,25:0,45:192,50:
 [ "$(traced)" = "0 10 20 30 40 50 " ] || fail "pause: the ticks of the game are '$(traced)', want '0 10 20 30 40 50 ' (stopped after 20, went on at 30 without a jump)"
 [ "$(count EDGE)" = 0 ] || fail "pause: the game saw START or SELECT during the chord tap"
 echo "  [ok] pause: the game stops after tick 20 and goes on with 30 (no jump); START and SELECT stayed with the console"
+# a pause is not a close: a game that saves big blobs is not asked to leave, and no extra tick runs
+run "pause blob" dummy blobby --ticks 80 "${ARGS[@]}" --input "20:192,25:0,45:192,50:0" --lifecycle-script "30:bg;35:fg"
+[ "$(count LEAVING)" = 0 ] || fail "pause: the game was told it is leaving ($(count LEAVING) times)"
+[ "$(traced)" = "10 20 30 40 50 " ] || fail "pause with blob saves: the ticks '$(traced)'"
+echo "  [ok] pause and background do not ask a blob-saving game to leave (no extra ticks)"
+# real thumbs: Start a little before Select, or Select before Start, then both, then let go. The chord is the pause; one lone press of the
+# first button reaches the game before the chord is seen (known, in the docs); nothing else does
+run "stagger start first" dummy runner --ticks 60 "${ARGS[@]}" --input "20:64,22:192,26:0"
+panel_shown || fail "staggered Start then Select: no pause screen"
+[ "$(count EDGE)" = 1 ] || fail "staggered Start first: the game saw $(count EDGE) START/SELECT edges, want exactly the one lone press"
+run "stagger select first" dummy runner --ticks 60 "${ARGS[@]}" --input "20:128,22:192,26:0"
+panel_shown || fail "staggered Select then Start: no pause screen"
+[ "$(count EDGE)" = 1 ] || fail "staggered Select first: the game saw $(count EDGE) edges, want exactly the one lone press"
+echo "  [ok] staggered presses pause too; the game saw only the one lone press that came before the chord (documented leak)"
 run "pause shown" dummy runner --ticks 40 "${ARGS[@]}" --input "20:192,25:0"
 panel_shown || fail "pause: the pause screen is not in the window"
 grep -q '^DONE cart=runner' <<< "$OUT" || fail "pause: wrong cart"
@@ -301,6 +329,18 @@ OUT="$( ( export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 first="$(traced | awk '{print $1}')"
 [ "${first:-0}" -ge 5 ] || fail "SIGTERM: the save holds '$first', want a value the first run wrote (>= 5)"
 echo "  [ok] SIGTERM: exit 0, the save is whole (a restart reads $first)"
+
+# SIGHUP (a closed terminal or ssh session): the same orderly end
+N=$((N + 1)); DIR="$TMP/c$N"; mkdir -p "$DIR/scripts" "$DIR/saves"; CASES+=("$DIR"); write_carts "$DIR/scripts"
+( export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+  exec "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --cart runner --seed 42 --status off "${ARGS[@]}" > "$DIR/hup.out" 2>&1 ) &
+PID=$!
+for _ in $(seq 1 100); do [ -f "$DIR/scripts/runner.epsav" ] && break; sleep 0.1; done
+sleep 0.5
+kill -HUP "$PID"
+RC=0; wait "$PID" || RC=$?
+[ "$RC" = 0 ] || fail "SIGHUP: exit code $RC, want 0 (it was 129 before the handler)"
+echo "  [ok] SIGHUP: exit 0"
 
 # ---- 6. every border, Calm, and OpenGL ------------------------------------------------------------------------------------------------------
 shown_in() {   # shown_in LABEL DRIVER CART TICKS ARGS...

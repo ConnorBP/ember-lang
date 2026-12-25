@@ -74,7 +74,7 @@ public:
     void open(const Message& m, const uint8_t* fb, const uint8_t* pal_rgba, int held_bits = 0);
     void close();
     bool active() const { return active_; }
-    // One tick of the pad. Returns the chosen id, or kMsgNone. Up and Down move, A or Start choose, B chooses cancel_id.
+    // One tick of the pad. Returns the chosen id, or kMsgNone. Up and Down move, A chooses, B chooses cancel_id (Start does not: it belongs to the menu chord, and a Start pressed a moment before Select would choose by accident).
     int step(int bits);
     int selected() const { return sel_; }
     int choice_count() const { return int(msg_.choices.size()); }

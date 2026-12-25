@@ -148,7 +148,7 @@ int MessageScreen::step(int bits) {
     const int n = int(msg_.choices.size());
     if (down & kMsgBtnUp) { sel_ = (sel_ + n - 1) % n; draw(); changed_ = true; }
     else if (down & kMsgBtnDown) { sel_ = (sel_ + 1) % n; draw(); changed_ = true; }
-    else if (down & (kMsgBtnA | kMsgBtnStart)) return msg_.choices[size_t(sel_)].id;
+    else if (down & kMsgBtnA) return msg_.choices[size_t(sel_)].id;
     else if ((down & kMsgBtnB) && msg_.cancel_id != kMsgNone) return msg_.cancel_id;
     return kMsgNone;
 }

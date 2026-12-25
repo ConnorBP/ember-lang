@@ -634,6 +634,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // backlight and no light plane; the game's picture and palette are not read.
     MessageScreen mscreen;
     const bool messages_on = opt.messages && (!opt.explicit_ticks || opt.messages_explicit);
+    // post_message(m, cb): ask for a message screen from anywhere (the shader code above, which is declared before the screens' own
+    // lambdas, included). The next tick of the main loop shows it and later calls cb(id); with the screens off, cb(kMsgNone) at once.
+    struct PendingMessage { bool set = false; Message m; std::function<void(int)> cb; } pending_msg;
+    auto post_message = [&](const Message& m, std::function<void(int)> cb) {
+        if (!messages_on) { if (cb) cb(kMsgNone); return; }
+        pending_msg.set = true; pending_msg.m = m; pending_msg.cb = std::move(cb);
+    };
+    (void)post_message;
     int pal_build = -1, pal_reset = -1, pal_frame = 0;
     auto sync_palette = [&](bool force_snap = false) {
         if (mscreen.active()) { model.sync_palette(mscreen.palette(), MessageScreen::glow(), true); return; }
@@ -1056,8 +1064,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::string quick_id;
     bool bg_audio_paused = false;
     int held_mask = 0;                    // buttons that were down when a screen answered: the game (or the launcher) does not see them until they are up
-    auto save_now = [&]() {
-        { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
+    auto save_now = [&]() {   // no blob_host().leave(): that closes the game (it runs up to 30 ticks with leaving() set), and these screens only wait
+        ember::linux_save::blob_host().poll();
         if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     };
     auto show_message = [&](const Message& m, std::function<void(int)> cb, int kind) {
@@ -1384,7 +1392,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 handle_event(le);
             }
 
-            if (opt.test_message_tick >= 0 && total_ticks == opt.test_message_tick && messages_on && !mscreen.active()) {
+            if (pending_msg.set && !mscreen.active()) {
+                pending_msg.set = false;
+                show_message(pending_msg.m, std::move(pending_msg.cb), 3);
+            }
+            if (opt.test_message_tick >= 0 && total_ticks == opt.test_message_tick) {
                 // The example of the interface (the shader system's message): ids from kMsgUserBase up come back to the caller's function.
                 Message m;
                 m.title = "NO GRAPHICS";
@@ -1392,7 +1404,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 m.add("Try again with the graphics on?", Tone::Dim);
                 m.choices = {{"TRY AGAIN", kMsgUserBase}, {"CARRY ON", kMsgUserBase + 1}};
                 m.cancel_id = kMsgUserBase + 1;
-                show_message(m, [&](int id) { std::printf("MESSAGE choice=%d\n", id); std::fflush(stdout); }, 3);
+                post_message(m, [&](int id) { std::printf("MESSAGE choice=%d\n", id); std::fflush(stdout); });
             }
 
             // Raw buttons (what the pressed art shows) vs the cart's buttons, which add MENU's chord outside the bootloader.

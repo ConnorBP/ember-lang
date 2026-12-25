@@ -65,7 +65,7 @@ int main() {
         CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnDown) == kMsgNone && s.selected() == 1 && s.take_changed(), "down moves");
         CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnDown) == kMsgNone && s.selected() == 0, "down wraps");
         CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnUp) == kMsgNone && s.selected() == 1, "up wraps");
-        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnStart) == kMsgMenu, "START chooses the selected one");
+        CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnStart) == kMsgNone && s.step(0) == kMsgNone && s.step(kMsgBtnA) == kMsgMenu, "START does not choose, A chooses the selected one");
         CHECK(s.step(0) == kMsgNone && s.step(kMsgBtnB) == kMsgNone, "B does nothing on the stop screen");
         // colours: the picture is dimmed (no bright colour but the panel's), the panel's text is bright
         const uint8_t* P = s.palette();
