@@ -55,6 +55,21 @@ int ed25519_verify(const unsigned char *signature, const unsigned char *message,
         return 0;
     }
 
+    /* The scalar half of the signature must be below the group order L (RFC 8032, 5.1.7), so a
+       signature has one encoding only. Compared from the top byte down, in variable time (public data). */
+    {
+        static const unsigned char order[32] = {
+            0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10
+        };
+        int i;
+        for (i = 31; i >= 0; i--) {
+            if (signature[32 + i] < order[i]) break;
+            if (signature[32 + i] > order[i]) return 0;
+            if (i == 0) return 0;   /* equal to L */
+        }
+    }
+
     if (ge_frombytes_negate_vartime(&A, public_key) != 0) {
         return 0;
     }

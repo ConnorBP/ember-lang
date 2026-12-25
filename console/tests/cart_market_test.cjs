@@ -415,9 +415,9 @@ async function main() {
       source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
       icon_bmp_base64: bmp24.toString('base64'), icon_sha256: MC.sha256Hex(bmp24),
     };
-    const offSig = MC.signCartMeta(offMeta, officialKp.seedHex);
+    const offSig = MC.signCartMetaFull(offMeta, officialKp.seedHex);
     const rOff = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify(Object.assign({}, offMeta, {
-      pubkey: offSig.pubkey, signature: offSig.signature,
+      pubkey: offSig.pubkey, signature: offSig.signature, meta_signature: offSig.meta_signature,
     })), { 'Content-Type': 'application/json' });
     check(rOff.status === 201 && rOff.json.cart.official === true, 'official signed cart gets official=true');
 
@@ -451,9 +451,9 @@ async function main() {
       version: '1.3.0', version_code: 130, min_runtime_version: 10200,
       source: trapBootSrc, sha256: MC.sha256Hex(trapBootSrc), icon_sha256: 'none',
     };
-    const goodBootSig = MC.signCartMeta(goodBootMeta, officialKp.seedHex);
+    const goodBootSig = MC.signCartMetaFull(goodBootMeta, officialKp.seedHex);
     const rGoodBoot = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify(Object.assign({}, goodBootMeta, {
-      pubkey: goodBootSig.pubkey, signature: goodBootSig.signature,
+      pubkey: goodBootSig.pubkey, signature: goodBootSig.signature, meta_signature: goodBootSig.meta_signature,
     })), { 'Content-Type': 'application/json' });
     check(rGoodBoot.status === 201 && rGoodBoot.json.cart.kind === 'bootloader' && rGoodBoot.json.cart.official === true,
       'official signed bootloader release accepted (201)');

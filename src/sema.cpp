@@ -923,6 +923,16 @@ struct Checker {
         return intern(std::move(t));
     }
     static bool is_err_ty(const Type* t) { return t && t->is_error; }
+    // The program has copied more path nodes than one program may (tc::kMaxClonedPathNodes): said once, and every later access is refused unchecked.
+    bool tc_path_budget_said = false;
+    bool tc_path_budget_spent(Loc loc) {
+        if (tc::cloned_path_nodes() <= tc::kMaxClonedPathNodes) return false;
+        if (!tc_path_budget_said) {
+            tc_path_budget_said = true;
+            sema_err("this program has too many list or array accesses with other accesses inside their indexes; compute the inner indexes into locals first", loc.line, loc.col);
+        }
+        return true;
+    }
     // Non-fatal deprecation notice (the CLI prints these to stderr but still runs).
     void sema_warn(const std::string& m, uint32_t l, uint32_t c) {
         warns.push_back({m, l, c});
@@ -2714,10 +2724,10 @@ struct Checker {
     bool len_user_definition_visible(const std::string& ns) const {
         if (natives->count("len") || script_slots->count("len")) return true;
         if (!ns.empty() && (natives->count(ns + "::len") || script_slots->count(ns + "::len"))) return true;
-        for (auto& g : prog->globals)
-            if (g.name == "len" && (g.ns.empty() || g.ns == ns) && len_callable_type(g.ty.get())) return true;
-        return false;
+        return len_callable_global_root || len_callable_global_ns.count(ns) != 0;   // (collected once by lower_len_calls: a walk over every global per question made loading quadratic)
     }
+    bool len_callable_global_root = false;                  // a fn-typed global named len outside every namespace
+    std::unordered_set<std::string> len_callable_global_ns;   // ... and the namespaces that hold one
     void rewrite_len_slot(ExprPtr& slot) {
         auto* c = dynamic_cast<CallExpr*>(slot.get());
         if (!c || c->name != "len" || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
@@ -6688,6 +6698,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // (codegen Section index-expr - CG::eval's IndexExpr case).
         // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
         // the view `base.items[..base.len]` (len read through the pristine copy) and indexed as a slice.
+        if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
         ExprPtr tc_pristine = tc::is_pure_path(*ix->base) ? tc::clone_pure(*ix->base) : nullptr;
         // A BOUNDED view that is indexed at once is exempt: ThinIR roots the base (durable) for any view with
         // lo/hi, so `p.a[..n][f()]` survives a collection in f. The plain `[..]` view is not rooted, so it is
@@ -6799,6 +6810,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // integers checked like an index, with a runtime 0 <= lo <= hi <= len
         // check (BoundsCheck) unless both fold in range on a fixed array.
         // a string literal base is a u8[] (not an implicit string handle)
+        if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
         ExprPtr tc_pristine = tc::is_pure_path(*v->base) ? tc::clone_pure(*v->base) : nullptr;   // GA-LANG-14
         const Type* bt = dynamic_cast<StringLit*>(v->base.get())
             ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
@@ -9729,6 +9741,13 @@ void Checker::lower_len_calls() {
     for (auto& sd : prog->structs)
         for (auto& fd : sd.fields)
             if (fd.name == "len" && len_callable_type(fd.ty.get())) len_struct_callable = true;
+    len_callable_global_root = false;
+    len_callable_global_ns.clear();
+    for (auto& g : prog->globals)
+        if (g.name == "len" && len_callable_type(g.ty.get())) {
+            if (g.ns.empty()) len_callable_global_root = true;
+            else len_callable_global_ns.insert(g.ns);
+        }
     std::vector<char> callable(prog->funcs.size(), 0);
     bool any_callable = false;
     for (size_t i = 0; i < prog->funcs.size(); ++i) {
@@ -10435,6 +10454,7 @@ SemaResult sema(Program& prog,
                 const ModuleExportTable* module_exports,
                 const SemaLimits* limits) {
     Checker c;
+    tc::cloned_path_nodes() = 0;
     if (limits) {
         c.br_budget_override = limits->borrow_retain_steps;
         c.gc_env_enabled = limits->gc_env;

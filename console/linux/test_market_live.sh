@@ -181,8 +181,8 @@ if (mode === 'v1') {
     source: src, sha256: MC.sha256Hex(src),
     icon_bmp_base64: bmp.toString('base64'), icon_sha256: MC.sha256Hex(bmp),
   };
-  const s = MC.signCartMeta(meta, seed);
-  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
+  const s = MC.signCartMetaFull(meta, seed);
+  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature, meta_signature: s.meta_signature }));
 } else if (mode === 'v2') {
   const src =
     '// @cart.version: 2.0.0\n// @cart.version_code: 200\n' +
@@ -194,8 +194,8 @@ if (mode === 'v1') {
     source: src, sha256: MC.sha256Hex(src),
     icon_bmp_base64: bmp.toString('base64'), icon_sha256: MC.sha256Hex(bmp),
   };
-  const s = MC.signCartMeta(meta, seed);
-  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
+  const s = MC.signCartMetaFull(meta, seed);
+  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature, meta_signature: s.meta_signature }));
 } else if (mode === 'v3') {
   const src =
     '// @cart.version: 3.0.0\n// @cart.version_code: 300\n' +
@@ -207,8 +207,8 @@ if (mode === 'v1') {
     source: src, sha256: MC.sha256Hex(src),
     icon_bmp_base64: bmp.toString('base64'), icon_sha256: MC.sha256Hex(bmp),
   };
-  const s = MC.signCartMeta(meta, seed);
-  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
+  const s = MC.signCartMetaFull(meta, seed);
+  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature, meta_signature: s.meta_signature }));
 } else if (mode === 'v4_lb') {
   const src =
     '// @cart.version: 4.0.0\n// @cart.version_code: 400\n' +
@@ -236,8 +236,8 @@ if (mode === 'v1') {
     source: src, sha256: MC.sha256Hex(src),
     icon_bmp_base64: bmp.toString('base64'), icon_sha256: MC.sha256Hex(bmp),
   };
-  const s = MC.signCartMeta(meta, seed);
-  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
+  const s = MC.signCartMetaFull(meta, seed);
+  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature, meta_signature: s.meta_signature }));
 } else if (mode === 'launcher_v130') {
   const src =
     '// @cart.version: 1.3.0\n// @cart.version_code: 130\n' +
@@ -248,8 +248,8 @@ if (mode === 'v1') {
     version: '1.3.0', version_code: 130, min_runtime_version: 10200,
     source: src, sha256: MC.sha256Hex(src), icon_sha256: 'none',
   };
-  const s = MC.signCartMeta(meta, seed);
-  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature }));
+  const s = MC.signCartMetaFull(meta, seed);
+  body = JSON.stringify(Object.assign(meta, { pubkey: s.pubkey, signature: s.signature, meta_signature: s.meta_signature }));
 }
 
 const req = http.request({

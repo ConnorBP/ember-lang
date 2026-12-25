@@ -445,6 +445,28 @@ int main(int argc, char** argv) {
     ok(fb[100 * 160 + 80] == 0, "and the rest of its pixels stay colour 0");
   }
 
+  // ---- the work of one picture on the CPU has a limit: eight calls over the whole screen with a long loop in each stop with the same line on the screen ----
+  {
+    std::string heavy =
+        "@shader fn slow(x: f32, y: f32) -> i64 { let mut a: f32 = x; for (let mut i: i64 = 0; i < 700; i += 1) { a = a * 0.99 + 0.5; } return dither(a, y) > 0.5 ? 3 : 4; }\n"
+        "@on_tick fn tick() { cls(2); shade(slow);";
+    for (int i = 0; i < 7; ++i) heavy += " shade(0, 0, 160, " + std::to_string(143 - i) + ", slow);";
+    heavy += " }\n";
+    ok(load(heavy, 0) >= 0, "a picture of eight heavy calls loads (got: " + diag().substr(0, 160) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int white = 0, dark = 0;
+    for (int yy = 3; yy < 10; ++yy) for (int xx = 3; xx < 40; ++xx) { white += fb[yy * 160 + xx] == 7; dark += fb[yy * 160 + xx] == 0; }
+    ok(white > 10 && dark > 10, "its picture stops at the work limit with a line on the screen (" + std::to_string(white) + " text pixels, " + std::to_string(dark) + " strip pixels)");
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 3; ++i) { ec_tick(0); (void)ec_framebuffer(); }
+    const double later = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    fb = ec_framebuffer();
+    white = 0;
+    for (int yy = 3; yy < 10; ++yy) for (int xx = 3; xx < 40; ++xx) white += fb[yy * 160 + xx] == 7;
+    ok(white > 10 && later < 1.0, "its later pictures keep the line and cost no more work (" + std::to_string(later) + " s for three)");
+  }
+
   // ---- the CPU picture: the same on the interpreter and the JIT, and pinned ----
   const uint32_t p_interp = run_ticks(kPlasma, 5, 1), p_jit = run_ticks(kPlasma, 5, 0);
   ok(p_interp != 0 && p_interp == p_jit, "plasma: the interpreter and the JIT draw the same picture");
@@ -904,8 +926,10 @@ int main(int argc, char** argv) {
       const int keep = dup(2);
       dup2(fd, 2);
       ok(load(src) >= 0, "stopped pixel: the cart loads");
-      ec_tick(0);
-      (void)ec_framebuffer();   // (the processor's picture is made when it is asked for)
+      for (int i = 0; i < 60; ++i) {
+        ec_tick(0);
+        (void)ec_framebuffer();   // (the processor's picture is made when it is asked for)
+      }
       std::fflush(stderr);
       dup2(keep, 2);
       close(keep);
@@ -917,6 +941,9 @@ int main(int argc, char** argv) {
     }
     ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("index out of range") != std::string::npos,
        "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
+    size_t lines = 0;
+    for (size_t at = said.find("stopped on the CPU"); at != std::string::npos; at = said.find("stopped on the CPU", at + 1)) ++lines;
+    ok(lines >= 1 && lines <= 16, "stopped pixel: sixty pictures of it put a few lines into the log, not sixty (" + std::to_string(lines) + ")");
   }
 
   {   // a shader that asks the block world draws in an endless one as in a bounded one (the pictures themselves: shader_endless_test)

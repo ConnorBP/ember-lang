@@ -144,7 +144,7 @@ async function runNodeServerTests(scratch) {
   const pendingProfiles = {
     'code_alice': { sub: '101', handle: 'alice', name: 'Alice Dev', email: 'alice@example.com' },
     'code_bob': { sub: '202', handle: 'bob', name: 'Bob Dev', email: 'bob@example.com' },
-    'code_admin': { sub: '999', handle: 'boss', name: 'Boss Admin', email: 'boss@ember.dev' },
+    'code_admin': { sub: '999', handle: 'boss', name: 'Boss Admin', email: 'boss@ember.dev', email_verified: true },
   };
   let lastPkceVerifier = '';
 
@@ -553,7 +553,7 @@ async function runCfPagesParityTests() {
   const profiles = {
     'gh_u1': { sub: 'u1', handle: 'cf_alice', name: 'CF Alice', email: 'cf_alice@example.com' },
     'gh_u2': { sub: 'u2', handle: 'cf_bob', name: 'CF Bob', email: 'cf_bob@example.com' },
-    'gh_adm': { sub: 'adm', handle: 'cf_admin', name: 'CF Admin', email: 'cf_admin@ember.dev' },
+    'gh_adm': { sub: 'adm', handle: 'cf_admin', name: 'CF Admin', email: 'cf_admin@ember.dev', email_verified: true },
   };
   const env = {
     EMBER_MARKET_KV: mockKv,

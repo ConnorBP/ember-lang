@@ -157,6 +157,13 @@ function atomicWriteJson(destPath, obj) {
   fs.renameSync(tmp, destPath);
 }
 
+// The development sign-in (no password, any name, any role) is offered to a loopback peer only, whatever the settings say.
+// The peer is the socket's address; a Host header is the sender's own word and does not count.
+function isLoopbackPeer(req) {
+  const a = String((req && req.socket && req.socket.remoteAddress) || '').toLowerCase();
+  return a === '::1' || a === '127.0.0.1' || a.startsWith('127.') || a.startsWith('::ffff:127.');
+}
+
 function createAuthAdmin(opts) {
   const options = opts || {};
   const env = options.env || process.env;
@@ -178,6 +185,7 @@ function createAuthAdmin(opts) {
     sessions: {},
     cart_overrides: {},
     deleted_slugs: [],
+    tombstones: {},   // slug -> { deleted_at, by_admin, owner_id, version_code }: who held a removed name
     leaderboards: {},
     stars: {}, // slug -> [user_id, ...] (one star per user per cart)
     stats: {
@@ -199,6 +207,7 @@ function createAuthAdmin(opts) {
         if (raw.sessions && typeof raw.sessions === 'object') state.sessions = raw.sessions;
         if (raw.cart_overrides && typeof raw.cart_overrides === 'object') state.cart_overrides = raw.cart_overrides;
         if (Array.isArray(raw.deleted_slugs)) state.deleted_slugs = raw.deleted_slugs;
+        if (raw.tombstones && typeof raw.tombstones === 'object') state.tombstones = raw.tombstones;
         if (raw.leaderboards && typeof raw.leaderboards === 'object') state.leaderboards = raw.leaderboards;
         if (raw.stars && typeof raw.stars === 'object') {
           const clean = {};
@@ -236,7 +245,7 @@ function createAuthAdmin(opts) {
 
   loadState();
 
-  function getConfiguredProviders() {
+  function getConfiguredProviders(req) {
     const list = [];
     if (env.EMBER_OAUTH_GITHUB_CLIENT_ID && env.EMBER_OAUTH_GITHUB_CLIENT_SECRET) {
       list.push({ id: 'github', name: 'GitHub', type: 'oauth2' });
@@ -252,7 +261,7 @@ function createAuthAdmin(opts) {
         type: 'oidc',
       });
     }
-    if (allowDevAuth) {
+    if (allowDevAuth && isLoopbackPeer(req)) {
       list.push({ id: 'dev', name: 'Dev SSO (Local)', type: 'dev' });
     }
     return list;
@@ -333,9 +342,10 @@ function createAuthAdmin(opts) {
     saveState();
   }
 
-  function isAdminIdentity(provider, sub, email) {
-    if (email && adminEmails.has(String(email).toLowerCase())) return true;
-    if (sub && (adminSubs.has(String(sub)) || adminSubs.has(provider + ':' + String(sub)))) return true;
+  // Who the settings name as an administrator: a verified address, or an exact account (provider:id).
+  function isAdminIdentity(provider, sub, email, emailVerified) {
+    if (email && emailVerified === true && adminEmails.has(String(email).toLowerCase())) return true;
+    if (sub && adminSubs.has(provider + ':' + String(sub))) return true;
     return false;
   }
 
@@ -346,9 +356,12 @@ function createAuthAdmin(opts) {
     const nowIso = new Date().toISOString();
     const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase().slice(0, 120) : '';
     const existing = state.users[id];
-    const bootstrappedAdmin = isAdminIdentity(provider, sub, email);
+    const emailVerified = profile.email_verified === true;
+    const bootstrappedAdmin = isAdminIdentity(provider, sub, email, emailVerified);
 
     let role = existing ? existing.role : 'author';
+    // the right the list gave ends when the list no longer names the person
+    if (existing && existing.boot_admin && !bootstrappedAdmin && role === 'admin') role = 'author';
     if (bootstrappedAdmin) role = 'admin';
     if (!existing && provider === 'dev' && allowDevAuth && profile.role === 'admin') {
       role = 'admin';
@@ -358,9 +371,11 @@ function createAuthAdmin(opts) {
       id,
       provider,
       sub,
-      handle: sanitizeHandle(profile.handle || profile.name || (email ? email.split('@')[0] : sub), sub),
-      display_name: sanitizeDisplayName(profile.name || profile.handle || sub, 'Author'),
+      handle: sanitizeHandle(profile.handle, 'author-' + crypto.createHash('sha256').update(id).digest('hex').slice(0, 6)),
+      display_name: sanitizeDisplayName(profile.name || profile.handle || '', 'Author'),
       email,
+      email_verified: emailVerified,
+      boot_admin: bootstrappedAdmin || !!(existing && existing.boot_admin && role === 'admin'),
       avatar: (typeof profile.avatar === 'string' && /^https?:\/\//i.test(profile.avatar)) ? profile.avatar.slice(0, 256) : '',
       role,
       banned: existing ? !!existing.banned : false,
@@ -399,7 +414,12 @@ function createAuthAdmin(opts) {
     if (!user) {
       return { hasCookie: true, authenticated: false, user: null, session: null, error: 'user not found' };
     }
-    return { hasCookie: true, authenticated: true, user, session: sess, cookies };
+    // a right that came from the settings' list ends with the list, without waiting for the next sign-in
+    let effective = user;
+    if (user.boot_admin && user.role === 'admin' && !isAdminIdentity(user.provider, user.sub, user.email, user.email_verified)) {
+      effective = Object.assign({}, user, { role: 'author' });
+    }
+    return { hasCookie: true, authenticated: true, user: effective, session: sess, cookies };
   }
 
   function verifyCsrf(req, auth) {
@@ -463,7 +483,7 @@ function createAuthAdmin(opts) {
 
   function buildLoginRedirect(req, urlObj) {
     const provider = urlObj.searchParams.get('provider') || '';
-    const configured = getConfiguredProviders();
+    const configured = getConfiguredProviders(req);
     if (!configured.some((p) => p.id === provider)) {
       return { ok: false, status: 400, error: 'SSO provider not configured or disabled' };
     }
@@ -499,7 +519,7 @@ function createAuthAdmin(opts) {
       const handle = sanitizeHandle(urlObj.searchParams.get('handle') || (asRole === 'admin' ? 'dev_admin' : 'dev_author'), 'dev_user');
       const sub = sanitizeHandle(urlObj.searchParams.get('sub') || handle, handle);
       const email = (urlObj.searchParams.get('email') || (sub + '@dev.local')).toLowerCase().slice(0, 120);
-      tx.dev_profile = { sub, handle, name: handle, email, role: asRole };
+      tx.dev_profile = { sub, handle, name: handle, email, email_verified: true, role: asRole };
     }
 
     oauthStates.set(stateId, tx);
@@ -600,28 +620,34 @@ function createAuthAdmin(opts) {
       });
       if (!uRes.ok) throw new Error('GitHub userinfo failed');
       const u = await uRes.json();
+      // An address counts as verified only when GitHub says so: an entry of /user/emails that is verified. The public address of
+      // the profile is shown as the contact but never makes anybody an admin.
       let email = u.email || '';
-      if (!email) {
-        try {
-          const eRes = await fetchFn('https://api.github.com/user/emails', {
-            headers: {
-              Authorization: 'Bearer ' + tok.access_token,
-              Accept: 'application/vnd.github+json',
-              'User-Agent': 'EmberPocket-Market',
-            },
-          });
-          if (eRes.ok) {
-            const emails = await eRes.json();
-            const primary = Array.isArray(emails) && (emails.find((x) => x.primary && x.verified) || emails.find((x) => x.verified));
-            if (primary && primary.email) email = primary.email;
+      let emailVerified = false;
+      try {
+        const eRes = await fetchFn('https://api.github.com/user/emails', {
+          headers: {
+            Authorization: 'Bearer ' + tok.access_token,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'EmberPocket-Market',
+          },
+        });
+        if (eRes.ok) {
+          const emails = await eRes.json();
+          const vlist = Array.isArray(emails) ? emails.filter((x) => x && x.verified === true && typeof x.email === 'string') : [];
+          const primary = vlist.find((x) => x.primary) || vlist[0];
+          if (primary) {
+            if (!email) email = primary.email;
+            emailVerified = vlist.some((x) => x.email.toLowerCase() === String(email).toLowerCase());
           }
-        } catch (e) { /* optional */ }
-      }
+        }
+      } catch (e) { /* optional */ }
       return {
         sub: String(u.id),
         handle: u.login,
         name: u.name || u.login,
         email,
+        email_verified: emailVerified,
         avatar: u.avatar_url || '',
       };
     }
@@ -654,9 +680,11 @@ function createAuthAdmin(opts) {
     const u = await uRes.json();
     return {
       sub: String(u.sub || ''),
-      handle: u.preferred_username || u.nickname || (u.email ? String(u.email).split('@')[0] : u.sub),
-      name: u.name || u.preferred_username || u.sub,
+      // never the part of the e-mail address before the @: a handle is shown to everybody
+      handle: u.preferred_username || u.nickname || '',
+      name: u.name || u.preferred_username || '',
       email: u.email || '',
+      email_verified: u.email_verified === true,
       avatar: u.picture || '',
     };
   }
@@ -708,6 +736,9 @@ function createAuthAdmin(opts) {
       return { ok: false, status: 400, error: 'expired or unknown OAuth state' };
     }
 
+    if (tx.provider === 'dev' && !isLoopbackPeer(req)) {
+      return { ok: false, status: 400, error: 'SSO provider not configured or disabled' };
+    }
     const callbackUri = requestOrigin(req) + '/api/v1/auth/callback';
     let profile;
     try {
@@ -755,16 +786,25 @@ function createAuthAdmin(opts) {
     return state.cart_overrides[slug];
   }
 
-  function markCartDeleted(slug) {
+  // A removed name goes back only to the one who held it, to an admin or to an official release. A state file of an earlier version
+  // lists removed names without a holder: those count as removed by an admin.
+  function getTombstone(slug) {
+    if (state.tombstones[slug]) return state.tombstones[slug];
+    return state.deleted_slugs.includes(slug) ? { by_admin: true, owner_id: '', version_code: 0 } : null;
+  }
+
+  function markCartDeleted(slug, tomb) {
     if (!state.deleted_slugs.includes(slug)) state.deleted_slugs.push(slug);
+    state.tombstones[slug] = Object.assign({ deleted_at: new Date().toISOString(), by_admin: true, owner_id: '', version_code: 0 }, tomb || {});
     delete state.cart_overrides[slug];
     delete state.stars[slug];
     saveState();
   }
 
   function unmarkCartDeleted(slug) {
-    if (state.deleted_slugs.includes(slug)) {
+    if (state.deleted_slugs.includes(slug) || state.tombstones[slug]) {
       state.deleted_slugs = state.deleted_slugs.filter((s) => s !== slug);
+      delete state.tombstones[slug];
       saveState();
     }
   }
@@ -838,6 +878,7 @@ function createAuthAdmin(opts) {
     isCartDeleted,
     markCartDeleted,
     unmarkCartDeleted,
+    getTombstone,
     deleteLeaderboardEntry,
     starCount,
     isStarredBy,

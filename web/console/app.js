@@ -220,7 +220,7 @@
     M.HEAPU8.set(bytes, p);
     markCompiling(cartId, bytes);
     applyBackend();
-    if (flags & 1) regionFlush();   // a cold load ends the cart that ran: what it built is handed to the store first
+    if (flags & 1) { if (!crashed) safe(function () { blobPoll(true); }); regionFlush(); }   // a cold load ends the cart that ran: what it saved and built is handed to the store first
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
       const rc = M._ec_load(bytes.length, flags);
@@ -448,13 +448,19 @@
     const gen = ++blobGen;
     blobWait = true;
     blobDamaged = [false, false, false, false];
+    blobId = id;
+    blobKnown = [null, null, null, null];
+    const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
     const go = typeof M._ec_blob_provide === 'function';
     if (!go) { blobWait = false; return; }
     blobOpen().then(async function (db) {
+      await Promise.all(before);
+      if (gen === blobGen) blobAtOnce = [null, null, null, null];   // every older write has ended; the counters start again from what the store holds
       for (let s = 0; s < 4 && gen === blobGen; s++) {
         let len = 0, state = 0, counter = 0;
         if (db) {
           const r = await blobReadSlot(db, id, s);
+          if (gen === blobGen) blobKnown[s] = blobCopies(r);
           if (r.best) {
             const p = M._ec_blob_buffer(s);
             if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
@@ -466,36 +472,75 @@
     }).catch(function () { if (gen === blobGen) blobWait = false; });
   }
   // After each tick: take what the cart saved and store it.
-  function blobPoll() {
+  // One waiting write per slot (a newer save replaces the bytes the core still holds), a gap between starts of one slot, and the writes of a slot in order.
+  // The page leaving (force) takes at once.
+  const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = [null, null, null, null];
+  let blobTimer = 0;
+  let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
+  let blobKnown = [null, null, null, null];      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
+  let blobAtOnce = [null, null, null, null];     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
+  function blobCopies(r) { return { a: r.a ? r.a.counter : -1, b: r.b ? r.b.counter : -1, damaged: r.damaged }; }
+  function blobLater() {   // a paused cart runs no ticks: look again when the gap is over
+    if (blobTimer) return;
+    blobTimer = setTimeout(function () { blobTimer = 0; safe(function () { blobPoll(false); }); }, 1100);
+  }
+  function blobPoll(force) {
     if (!M || typeof M._ec_blob_pending !== 'function') return;
+    const now = Date.now();
     for (let s = 0; s < 4; s++) {
       if (!M._ec_blob_pending(s)) continue;
+      if (blobPace && !blobPace.mayStart(s, now, force)) { blobLater(); continue; }   // stays pending in the core; a newer save of the cart replaces it
       const n = M._ec_blob_len(s), counter = M._ec_blob_counter(s) >>> 0, p = M._ec_blob_data(s);
       const bytes = n > 0 ? M.HEAPU8.slice(p, p + n) : new Uint8Array(0);
       M._ec_blob_taken(s);
-      const id = cartId, gen = blobGen;
+      const id = blobId === null ? cartId : blobId, gen = blobGen;
       blobBusy++;
-      blobStore(id, s, counter, bytes).then(function (ok) {
+      if (blobPace) blobPace.started(s, now);
+      const fin = function (ok) {
         blobBusy--;
+        if (blobPace) blobPace.finished(s);
         if (gen === blobGen && M) M._ec_blob_done(s, counter, ok ? 1 : 0);
-      });
+      };
+      const run = function () { return blobStore(id, s, counter, bytes); };
+      // A page that goes away has no time to read first or to wait for the write before: its last save goes to the store in this very call.
+      const w = (force && blobStoreNow(id, s, counter, bytes)) || (blobTail[s] || Promise.resolve()).then(run, run);
+      blobTail[s] = Promise.all([blobTail[s], w.then(function () {}, function () {})]);
+      w.then(fin, function () { fin(false); });
     }
   }
   async function blobStore(id, slot, counter, bytes) {
     const db = await blobOpen();
     if (!db) return false;
-    const r = await blobReadSlot(db, id, slot);
-    if (r.damaged && bytes.length > 0) return false;   // never over a damaged world
+    const known = blobCopies(await blobReadSlot(db, id, slot));
+    const later = blobAtOnce[slot];
+    if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past this one
+    return blobPut(db, id, slot, counter, bytes, known);
+  }
+  // The save of a page that goes away: with the copies known from the start of the cart and the writes since. null when that is not known (then the slower way).
+  function blobStoreNow(id, slot, counter, bytes) {
+    const known = blobKnown[slot];
+    if (!blobDb || !known || id !== blobId) return null;
+    blobAtOnce[slot] = { id: id, counter: counter };
+    return blobPut(blobDb, id, slot, counter, bytes, known);
+  }
+  function blobPut(db, id, slot, counter, bytes, known) {
+    if (known.damaged && bytes.length > 0) return Promise.resolve(false);   // never over a damaged world
     const base = blobKeyBase(id) + slot;
     let put;
-    if (r.damaged) put = ['a', 'b'];                   // an explicit delete of a damaged slot
-    else put = [!r.a ? 'a' : (!r.b ? 'b' : (r.a.counter < r.b.counter ? 'a' : 'b'))];
+    if (known.damaged) put = ['a', 'b'];               // an explicit delete of a damaged slot
+    else put = [known.a < 0 ? 'a' : (known.b < 0 ? 'b' : (known.a < known.b ? 'a' : 'b'))];
     return new Promise(function (resolve) {
       try {
         const tx = db.transaction('b', 'readwrite');
         const os = tx.objectStore('b');
         put.forEach(function (c) { os.put({ counter: counter, crc: crc32(bytes), bytes: bytes }, base + c); });
-        tx.oncomplete = function () { resolve(true); };
+        if (typeof tx.commit === 'function') tx.commit();   // do not wait for the answers: a page that is being closed never gets them, and the browser would drop the write
+        tx.oncomplete = function () {
+          const k = { a: known.a, b: known.b, damaged: false };
+          put.forEach(function (c) { k[c] = counter; });
+          if (id === blobId) blobKnown[slot] = k;
+          resolve(true);
+        };
         tx.onerror = tx.onabort = function () { resolve(false); };
       } catch (e) { resolve(false); }
     });
@@ -569,7 +614,7 @@
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
-        blobPoll();
+        blobPoll(true);
         let writing = false;
         for (let s = 0; s < 4; s++) writing = writing || !!M._ec_blob_pending(s);
         if (i >= 1 && !writing) break;
@@ -2434,7 +2479,7 @@
         const rc = safe(function () { return tickCore(b, sf.axes); });
         // a cart that reads before() needs the picture of EVERY tick on the chip: a tick that another follows before the frame is drawn is drawn now
         if (rc === 0 && steps < 3 && acc >= 2 * TICK_MS && renderer.shadeTick && !crashed) safe(function () { renderer.shadeTick(M, display()); });
-        safe(blobPoll);
+        safe(function () { blobPoll(false); });
         safe(regionPoll);
         latched = 0;
         if (rc !== ABORT) {

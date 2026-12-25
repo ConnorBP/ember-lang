@@ -244,6 +244,8 @@ uint8_t* mut_cells_for_test() { touch_all(); return g.cells; }
 void reset() {
     free_world();
     reg_attach(false);
+    reg_cold_start();
+    path_reset();
     g = State();
     for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
     touch_all();
@@ -302,6 +304,7 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     g.mark_abs = false;
     g.endless = false;
     g.drawn = false;
+    path_reset();
     light_new_world();
     pack_reset();
     touch_all();

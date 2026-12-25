@@ -431,6 +431,7 @@ void reg_attach(bool on) {
     g_att = on;
 }
 bool reg_attached() { return g_att; }
+void reg_cold_start() { g_world_set = false; g_world_over = 0; }
 void reg_set_world(int64_t id) { g_world_over = id; g_world_set = true; }
 void reg_open_world(int64_t seed) {
     g_world = g_world_set ? g_world_over : seed;

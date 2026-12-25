@@ -1062,6 +1062,61 @@ static void sec_errors() {
         check(ec_tick(0) == 0, "the previous program keeps ticking");
         check(ec_stat(14) == ops_before && ec_stat(15) == literal_before, "a refused load keeps the running build's compiled size");
     }
+    {   // a small source must not use memory and time out of proportion to its size while it loads
+        auto nested = [](int n) {
+            std::string x = "0";
+            for (int i = 0; i < n; ++i) x = "LL[" + x + "][0]";
+            return "global LL: i64[..4][4];\n@on_tick fn tick() { let v = " + x + "; }\n";
+        };
+        auto defers = [](int n) {
+            std::string body;
+            for (int i = 0; i < n; ++i) body += "defer h(); if (g == 5) { return; }\n";
+            return "global g: i64 = 0;\nfn h() { g += 1; }\n@on_tick fn tick() {\n" + body + "}\n";
+        };
+        cold_start_defaults();
+        check(load_raw(nested(4), 1) == 0, "four nested list indexes load");
+        check(load_raw(defers(20), 1) == 0, "twenty defers with early returns load");
+        const auto t0 = std::chrono::steady_clock::now();
+        const int rn = load_raw(nested(18), 1);
+        auto d = diag();
+        check(rn == -1 && !d.empty() && contains(d[0].msg, "compute the index into a local first"),
+              "eighteen nested list indexes are refused with a plain message");
+        const int rd = load_raw(defers(700), 1);
+        d = diag();
+        check(rd == -1 && !d.empty() && contains(d[0].msg, "IR instructions"), "seven hundred defers with early returns are refused for their size before the function is written out");
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        check(secs < 3.0, "both are refused within moments (" + std::to_string(secs) + " s)");
+        // the limits of one expression and one function hold for the whole program, too
+        auto many_nested = [](int n) {
+            std::string x = "0";
+            for (int i = 0; i < 6; ++i) x = "LL[" + x + "][0]";
+            std::string body;
+            for (int i = 0; i < n; ++i) body += "let v" + std::to_string(i) + " = " + x + ";\n";
+            return "global LL: i64[..4][4];\n@on_tick fn tick() {\n" + body + "}\n";
+        };
+        auto many_defer_fns = [](int n) {
+            std::string body, fns;
+            for (int i = 0; i < 85; ++i) body += "defer h(); if (g == 5) { return; }\n";
+            for (int i = 0; i < n; ++i) fns += "fn q" + std::to_string(i) + "() {\n" + body + "}\n";
+            return "global g: i64 = 0;\nfn h() { g += 1; }\n" + fns + "@on_tick fn tick() { }\n";
+        };
+        check(load_raw(many_nested(8), 1) == 0, "eight statements with six nested list indexes load");
+        check(load_raw(many_defer_fns(8), 1) == 0, "eight functions of 85 defers with early returns load");
+        const int rmn = load_raw(many_nested(300), 1);
+        d = diag();
+        check(rmn == -1 && !d.empty() && contains(d[0].msg, "compute the inner indexes into locals first"),
+              "three hundred statements with six nested list indexes are refused with a plain message");
+        const int rmd = load_raw(many_defer_fns(100), 1);
+        d = diag();
+        check(rmd == -1 && !d.empty() && contains(d[0].msg, "IR instructions in all"), "a hundred functions of 85 defers with early returns are refused for the size of the whole cart");
+        // thirty thousand globals: loading time grows with their number, not with its square
+        std::string many = "@on_tick fn tick() { }\n";
+        for (int i = 0; i < 30000; ++i) many += "global g" + std::to_string(i) + ": i64 = " + std::to_string(i) + ";\n";
+        const auto t1 = std::chrono::steady_clock::now();
+        check(load_raw(many, 1) == 0, "thirty thousand globals load");
+        const double secs2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+        check(secs2 < 2.0, "and in moments (" + std::to_string(secs2) + " s)");
+    }
     {
         const std::string tick_only = "@on_tick\nfn tick() {\n}\n";
         check(load(tick_only, 1) == 0, "the tick-only cart loads");
