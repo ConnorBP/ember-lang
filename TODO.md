@@ -1071,6 +1071,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #130: clear water (LAGOON, the Lantern Cross river, the Castle's moat) and an endless example that builds (merged 2026-12-25).
 - [x] #131: limits while a cart loads and runs, paced saves and network calls, stricter Market rules (merged 2026-12-25).
 - [x] #132: shaders read the picture of the tick before, Calm holds longer colour cycles, the Undercroft walk test (merged 2026-12-25).
+- [x] #133: maps with words as keys, games load faster on the handheld (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
