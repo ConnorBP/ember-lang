@@ -133,5 +133,6 @@ fn kd_result_card() {
     ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 100, g_k_row == 0);
     ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 110, g_k_row == 1);
     ui_text_c("B: SONG LIST", 120, STEEL);
+    if (clear) { lb_ui_draw_hint(129); }
 }
 

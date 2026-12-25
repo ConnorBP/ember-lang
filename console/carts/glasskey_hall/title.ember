@@ -55,6 +55,10 @@ fn title_menu_tick() {
         g_title_row = (g_title_row + n + dy) % n;
         ui_sfx_move();
     }
+    if (in_press(SELECT) && lb_available() != 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
     if (!in_ok()) { return; }
     let id: i64 = title_row_id(g_title_row);
     ui_sfx_ok();
@@ -97,6 +101,7 @@ fn title_menu_draw() {
         else if (id == 1) { ui_menu_row("CONTINUE", y, sel); }
         else { ui_menu_row("OPTIONS", y, sel); }
     }
+    lb_ui_draw_hint(89 + 9 * n);
     if (sv_has_progress()) {
         ui_panel(48, 125, 64, 13, DUSK);
         ui_star(53, 128, true);
