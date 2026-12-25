@@ -491,7 +491,7 @@ A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays,
 | `vox_tex(art: u8[], t: i64) -> i64` | texture `t` (0 to 159): exactly 8 x 8, in the `sprite()` text format; `.` is a hole. Returns 1, or 0 with one log line |
 | `vox_block(id: i64, side: i64, top: i64, flags: i64)` | how block `id` (1 to 127) looks: the texture of its four sides, of its top (the bottom uses the side texture), and flags |
 | `vox_cam(x: i64, y: i64, z: i64)` | the eye, kept inside the world |
-| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks (when a shader draws the world, `vox_spr` shows sprites out to what you ask, up to 64); flag 1 turns on the far hills; flags 16 and 32 together are the field of view: 0 normal (70 degrees), 16 narrow (55), 32 wide (85) |
+| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks (when a shader draws the world, `vox_spr` shows sprites out to what you ask, up to 128); flag 1 turns on the far hills; flags 16 and 32 together are the field of view: 0 normal (70 degrees), 16 narrow (55), 32 wide (85) |
 | `vox_sky(high: i64, low: i64, night: i64, lamp: i64)` | the sky colour overhead, the colour at the horizon (also the fog), the night, 0 (day) to 15 (deepest), and the radius of the light you carry |
 | `vox_mark(cell: i64, crack: i64, c: i64)` | outline one cell in colour `c` and draw cracks at stage 0 to 8 on it; cell -1 clears the mark |
 | `vox_draw() -> i64` | draw the view over the whole screen. Returns 1, or 0 when there is no world |
