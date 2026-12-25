@@ -53,7 +53,7 @@ console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
 console/tests/shaders/nan_cast.ember 0 3698 c8cf5065579d89dc
 console/tests/shaders/noise.ember 0 11098 ae543c69adf502c8
 console/tests/shaders/plasma.ember 0 3402 943e57ea439d2fe4
-console/tests/shaders/return_neg.ember 0 3404 2e5907bff4507723
+console/tests/shaders/return_neg.ember 0 3377 92ad5d4cad280dcf
 console/tests/shaders/smoothstep.ember 0 4059 ceb51948dfb76dc5
 console/tests/shaders/turns.ember 0 9744 fcb992519b533740
 console/tests/shaders/vectors.ember 0 5541 83a465dcfe2442ca

@@ -11,6 +11,9 @@
 // the tick, shadeTick for a tick another follows, draw). After every draw the cells of every grid as the chip holds them (R.readGrid) and the picture (R.readBack) are compared
 // with the processor's (the core's own run of the same cart, cell by cell) over 80 to 130 ticks; controls: a chip that never swaps its two copies; and the same run through a
 // cart restart, a hot swap, a resize, Calm mode and a lost WebGL context.
+// This file is the template of three pages made by the same text with PART set (runs, events water, events sand: each takes about a third of the time):
+// web_shader_grid_page.html, web_shader_grid_water_page.html, web_shader_grid_sand_page.html. Change them together.
+const PART = 'runs';
 (async function () {
   const log = [];
   const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
@@ -86,7 +89,7 @@
     };
     const nonzero = (g) => { let n = 0; for (const a of g) for (let i = 0; i < a.length; i++) n += a[i] !== 0 ? 1 : 0; return n; };
     const runs = [['heat', 60], ['water', 100], ['pond', 70], ['sand', 100]];   // heat: a grid whose shader reads an array of the game
-    for (const [name, ticks] of runs) {
+    for (const [name, ticks] of (PART === 'runs' ? runs : [])) {
       const cpu = cpuRun(carts[name], ticks);
       const t0 = performance.now();
       const gpu = await gpuRun(carts[name], ticks);
@@ -109,7 +112,7 @@
     }
     // events in the middle of a run
     const at = 51;
-    for (const name of ['water', 'sand']) {
+    for (const name of (PART === 'runs' ? [] : [PART])) {
       for (const ev of ['cart restart', 'hot swap', 'resize', 'lost context']) {
         const cpuHook = (t) => { if (t !== at) return; if (ev === 'cart restart') load(carts[name], 1); else if (ev === 'hot swap') load(carts[name], 0); else if (ev === 'lost context') M._ec_shade_forget(); };
         const cpu = cpuRun(carts[name], 70, cpuHook);
@@ -133,7 +136,7 @@
         if (ev === 'cart restart' || ev === 'hot swap') ok(nonzero(ref[at - 1].grids) > 40 && nonzero(ref[at].grids) < nonzero(ref[at - 1].grids), 'grids ' + name + ': after a ' + ev + ' the grids start from zero (' + nonzero(ref[at - 1].grids) + ' before, ' + nonzero(ref[at].grids) + ' after)');
       }
     }
-    {   // a fresh module on the same renderer (the app makes one after a crash): its epochs start again, and its cart must not find the grid or the picture of the cart before on the chip
+    if (PART === 'water') {   // a fresh module on the same renderer (the app makes one after a crash): its epochs start again, and its cart must not find the grid or the picture of the cart before on the chip
       const first = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }\n@shader fn v(x: f32, y: f32) -> i64 { return (g[1, 1] + before(x as i64, y as i64) + 1) & 15; }\n@on_tick fn tick() { fill(g); shade(v); }\n";
       const second = "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y]; }\n@shader fn v(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) & 15; }\n@on_tick fn tick() { shade(v); }\n";
       const put = (m, src) => { const b = new TextEncoder().encode(src); const q = m._ec_src_buffer(b.length); m.HEAPU8.set(b, q); return m._ec_load(b.length, 1); };

@@ -1054,7 +1054,7 @@ private:
             if (!x->value) return line + ind(d) + "return;\n";
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
-                else if (!non_negative(x->value.get())) out_.ret_dyn = true;
+                else if (may_be_negative(x->value.get())) out_.ret_dyn = true;
             }
             add_cost(kCostStep);
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
@@ -1099,13 +1099,13 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
-    // a value that cannot be negative: a literal of 0 or more, `lit(..)` and the console's own colour words, or a choice between such
-    static bool non_negative(const Expr* e) {
-        if (!e) return true;
-        if (auto* c = dynamic_cast<const CastExpr*>(e)) return non_negative(c->operand.get());
-        if (auto* i = dynamic_cast<const IntLit*>(e)) return i->v >= 0;
-        if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return non_negative(t->then_e.get()) && non_negative(t->else_e.get());
-        if (auto* c = dynamic_cast<const CallExpr*>(e)) return c->name == "__lit" || c->name == "__dither";
+    // a returned value that is worked out with a subtraction or a minus (`0 - 1`, `a - b`, `-n`) and so may be below 0: the chip leaves the pixel for any negative number, written as a literal or not
+    static bool may_be_negative(const Expr* e) {
+        if (!e) return false;
+        if (auto* c = dynamic_cast<const CastExpr*>(e)) return may_be_negative(c->operand.get());
+        if (auto* u = dynamic_cast<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg || may_be_negative(u->operand.get());
+        if (auto* b = dynamic_cast<const BinExpr*>(e)) return b->op == BinExpr::Op::Sub || may_be_negative(b->lhs.get()) || may_be_negative(b->rhs.get());
+        if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return may_be_negative(t->then_e.get()) || may_be_negative(t->else_e.get());
         return false;
     }
 

@@ -1,9 +1,8 @@
-// A value that is below 0 leaves the pixel to what the game drew, whether it is written `-1` or worked out (`0 - 1`, a variable): the chip and the processor must keep the same pixels.
+// A value that is below 0 leaves the pixel to what the game drew, whether it is written `-1` or worked out (`0 - 1` as the returned value): the chip and the processor must keep the same pixels.
 @shader
 fn half(x: f32, y: f32) -> i64 {
     let k: i64 = (x as i64) / 40;
-    let c: i64 = (k & 1) == 0 ? 0 - 1 : 3 + k;
-    return c;
+    return (k & 1) == 0 ? 0 - 1 : 3 + k;
 }
 
 @on_tick
