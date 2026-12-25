@@ -473,8 +473,9 @@ bool damaged_never_overwritten(bool naive) {
   bool same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a && slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b')) == before_b;
   if (naive) {   // the control: a store that overwrites whatever is there
     h2.files.bind(d.base());
-    std::vector<uint8_t> junk(100, 1);
-    ls::region_encode(kSeed, 0, 0, 9, junk.data(), junk.size(), junk);
+    const std::vector<uint8_t> payload(100, 1);
+    std::vector<uint8_t> junk;
+    ls::region_encode(kSeed, 0, 0, 9, payload.data(), payload.size(), junk);
     spit(ls::region_path(d.base(), kSeed, 0, 0, 'a'), junk);
     h2.files.unbind();
     same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a;
