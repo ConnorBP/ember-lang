@@ -77,6 +77,9 @@ static constexpr int64_t MAX_LOWERED_FRAME_BYTES = THIN_MAX_FRAME_BYTES;
 // against the same 32 KiB budget sema applies to named locals, so a script
 // cannot build a multi-MB frame out of (default-arg cloned) literals.
 static constexpr int64_t MAX_STR_DECRYPT_BYTES = int64_t(32) * 1024;
+// The most IR instructions one function may lower to: cleanups (defers) are written out again at every early exit, so the size of the
+// result is not the size of the source. The largest function of the bundled games lowers to about 3,000.
+static constexpr int64_t MAX_LOWERED_INSTRS = int64_t(1) << 17;
 
 // Checked cast: int64 -> int32, clamped to MAX_FRAME_SIZE. Returns false
 // (leaving *out = 0) if `v` exceeds the supported frame-size ceiling or the
@@ -147,6 +150,7 @@ struct ThinLowerer {
     // --- frame layout (mirrors CG) ---
     int32_t rbx_save_offset = -8;
     int32_t next_local_off = 0;          // grows downward
+    int64_t instr_total = 0;             // instructions emitted for this function so far (see MAX_LOWERED_INSTRS)
     std::unordered_map<std::string, int32_t> locals;
     std::unordered_map<std::string, const Type*> local_types;
     int32_t struct_ret_ptr_offset = 0;
@@ -544,6 +548,8 @@ struct ThinLowerer {
     ThinInstr& emit(ThinOp op, VReg dst = 0, VReg src1 = 0, VReg src2 = 0, Loc loc = {}) {
         ThinInstr in;
         in.op = op; in.dst = dst; in.src1 = src1; in.src2 = src2; in.loc = loc;
+        if (++instr_total == MAX_LOWERED_INSTRS + 1)
+            fail("the function needs more than " + std::to_string(MAX_LOWERED_INSTRS) + " IR instructions; split the function");
         cur_block().instrs.push_back(std::move(in));
         return cur_block().instrs.back();
     }
@@ -1962,6 +1968,7 @@ struct ThinLowerer {
         return false;
     }
     void emit_defer_site(size_t index, Loc loc) {
+        if (lowering_failed) return;   // the function is refused already; more copies of its cleanups would only use memory
         DeferSite& site = defer_sites[index];
         // load flag; if !=0, clear it, eval the defer expr in the saved binding env.
         VReg flag = new_vreg(&type_i64());

@@ -657,6 +657,15 @@ struct ShadeCall {
 
 const ShaderSet* g_set = nullptr;
 std::vector<int> g_turn_cost;   // loop id -> steps a turn takes off the budget (the set's table)
+// The work one picture may cost the processor when it has to draw the shaders itself (no graphics chip, or one that cannot): the units of all pixels
+// of all calls together. The bundled games need 15 million at most, the block world example 280 million, and the test shader built to be the worst a pixel
+// may be (120 turns of 310 steps over the whole screen) 1,300 million. Past the limit the rest of the picture stays colour 0 and says
+// THIS CART NEEDS A GRAPHICS CHIP, and the module's later pictures are not worked out at all (the label stays).
+constexpr int64_t kShaderPictureUnits = 1500000000;
+int64_t g_picture_units_left = 0;
+constexpr int kStopLinesPerModule = 16;
+int g_stop_lines_logged = 0;   // lines about stopped pixels this module has put into the log
+bool g_picture_limit_hit = false;   // a picture of this module passed the limit: its later pictures are not tried again (they would cost the same every time)
 int64_t g_turn_left = 0;        // the steps this pixel's loops with an exit may still take
 bool g_turn_active = false;     // a pixel of a shader is being worked out (the budget counts only then)
 uint8_t* g_globals = nullptr;
@@ -767,14 +776,14 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     int fails_in_a_row = 0;
     std::vector<int64_t> row_v(size_t(w), 0);   // the value of each column in the last row worked out (a pixel of w x h takes the value at its corner)
     int64_t last_v = 0;
-    for (int y = c.y0; y < c.y1 && fails_in_a_row < 8; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
-        for (int x = c.x0; x < c.x1 && fails_in_a_row < 8; ++x) {
+    for (int y = c.y0; y < c.y1 && fails_in_a_row < 8 && g_picture_units_left > 0; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
+        for (int x = c.x0; x < c.x1 && fails_in_a_row < 8 && g_picture_units_left > 0; ++x) {
             const bool new_row = y == c.y0 || y % c.ph == 0, new_col = x == c.x0 || x % c.pw == 0;
             g_px_x = float(x - x % c.pw + c.cam_x);
             g_px_y = float(y - y % c.ph + c.cam_y);
             int64_t v = 0;
             bool ok = true;
-            if (new_row && new_col) { g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true; ok = g_runner && g_runner(se.drv_slot, &v); g_turn_active = false; last_v = v; }
+            if (new_row && new_col) { g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true; int64_t used = 0; ok = g_runner && g_runner(se.drv_slot, &v, &used); g_turn_active = false; last_v = v; g_picture_units_left -= used; }
             else if (new_row) v = last_v;
             else v = row_v[size_t(x - c.x0)];
             if (new_row) row_v[size_t(x - c.x0)] = v;
@@ -785,6 +794,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
                 g_cpu_stopped = true;
                 if (!reported) {
                     reported = true;
+                    if (g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)   // the screen says it in every picture, the log a few times
                     std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d%s%s%s: its pixel is colour 0\n", se.name.c_str(), x, y,
                                  g_stop_line > 0 ? (" (line " + std::to_string(g_stop_line) + ": ").c_str() : "", g_stop_reason.c_str(), g_stop_line > 0 ? ")" : "");
                     g_stop_for_label = g_stop_reason.find("budget") == std::string::npos && g_stop_line > 0 ? g_stop_line : 0;
@@ -799,6 +809,11 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             const int lb = int((v >> 8) & 127);
             e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
         }
+    if (g_picture_units_left <= 0) {   // the work limit of the picture: what is left of it is colour 0
+        if (!g_picture_limit_hit) std::fprintf(stderr, "console: shader '%s' and the others of this picture are too heavy for the processor: the rest of the picture is colour 0, and the cart's later pictures are drawn without shaders\n", se.name.c_str());
+        g_picture_limit_hit = true;
+        g_cpu_stopped = true;
+    }
     g_vcam = nullptr;
     g_vaim = nullptr;
     vox::set_frame(nullptr);
@@ -820,6 +835,7 @@ void resolve_cpu() {
     Device& d = device();
     g_eff.assign(g_calls.size(), Effective{});
     g_cpu_stopped = false; g_stop_for_label = 0;
+    g_picture_units_left = g_picture_limit_hit ? 0 : kShaderPictureUnits;
     std::vector<uint8_t> pic_idx(kFbBytes), pic_lvl(kFbBytes);
     for (size_t j = 0; j < g_calls.size(); ++j) {
         const ShadeCall& c = g_calls[j];
@@ -978,6 +994,8 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_globals = globals;
     g_runner = runner;
     g_over_logged = false;
+    g_picture_limit_hit = false;
+    g_stop_lines_logged = 0;
     g_cost_logged = false;
 }
 

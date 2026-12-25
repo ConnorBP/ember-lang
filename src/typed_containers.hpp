@@ -127,30 +127,39 @@ inline bool zero_literal_matches(const Expr& v, const Type& elem) {
 // A pure path is a chain of Ident / FieldExpr / IndexExpr / DerefExpr whose index sub-expressions
 // contain only side-effect-free syntax. Evaluating it twice is observably the same as once, so sema may
 // clone it (`len` of a list next to the list itself) without changing meaning.
-inline bool is_pure_index_expr(const Expr& e) {
+// An index inside an index inside an index ...: sema re-reads a pure path next to itself (a list and its length), so a path whose index holds
+// another such path is copied about twice per level. Past this many levels the path is not pure and the cart must compute the inner index
+// into a local first (the message of an impure list access says so). Honest code nests two or three levels.
+inline constexpr int kMaxPureIndexNest = 6;
+inline bool is_pure_index_expr(const Expr& e, int nest = 0) {
     if (dynamic_cast<const Ident*>(&e) || dynamic_cast<const IntLit*>(&e) || dynamic_cast<const BoolLit*>(&e))
         return true;
-    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_index_expr(*f->base);
+    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_index_expr(*f->base, nest);
     if (auto* i = dynamic_cast<const IndexExpr*>(&e))
-        return i->base && i->index && is_pure_index_expr(*i->base) && is_pure_index_expr(*i->index);
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_index_expr(*d->operand);
+        return nest < kMaxPureIndexNest && i->base && i->index && is_pure_index_expr(*i->base, nest) && is_pure_index_expr(*i->index, nest + 1);
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_index_expr(*d->operand, nest);
     if (auto* b = dynamic_cast<const BinExpr*>(&e))
-        return b->lhs && b->rhs && is_pure_index_expr(*b->lhs) && is_pure_index_expr(*b->rhs);
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return u->operand && is_pure_index_expr(*u->operand);
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) return c->operand && is_pure_index_expr(*c->operand);
+        return b->lhs && b->rhs && is_pure_index_expr(*b->lhs, nest) && is_pure_index_expr(*b->rhs, nest);
+    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return u->operand && is_pure_index_expr(*u->operand, nest);
+    if (auto* c = dynamic_cast<const CastExpr*>(&e)) return c->operand && is_pure_index_expr(*c->operand, nest);
     return false;
 }
-inline bool is_pure_path(const Expr& e) {
+inline bool is_pure_path(const Expr& e, int nest = 0) {
     if (dynamic_cast<const Ident*>(&e)) return true;
-    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_path(*f->base);
+    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && is_pure_path(*f->base, nest);
     if (auto* i = dynamic_cast<const IndexExpr*>(&e))
-        return i->base && i->index && is_pure_path(*i->base) && is_pure_index_expr(*i->index);
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_path(*d->operand);
+        return i->base && i->index && is_pure_path(*i->base, nest) && is_pure_index_expr(*i->index, nest + 1);
+    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) return d->operand && is_pure_path(*d->operand, nest);
     return false;
 }
+// The nodes clone_pure has copied for the program being checked (sema() starts it at 0). A list access copies its path, and a path inside an
+// index is copied again by the access around it, so many deep paths in one program add up; sema refuses the program past kMaxClonedPathNodes.
+inline int64_t& cloned_path_nodes() { thread_local int64_t n = 0; return n; }
+inline constexpr int64_t kMaxClonedPathNodes = int64_t(1) << 16;
 // Syntax-only copy of a pure path (names, ops, literal values, field names, loc, the cast target).
 // Never copies `ty` or any checker-set flag, so the clone is checked from scratch.
 inline ExprPtr clone_pure(const Expr& e) {
+    ++cloned_path_nodes();
     ExprPtr out;
     if (auto* x = dynamic_cast<const Ident*>(&e)) {
         auto n = std::make_unique<Ident>(); n->name = x->name; out = std::move(n);

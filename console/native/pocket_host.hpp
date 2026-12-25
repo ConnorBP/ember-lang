@@ -121,6 +121,36 @@ std::string cart_display_title(const CartSource& cart);
 // EMBER_POCKET_STATUS_ROOT (tests): the directory that replaces every status source; empty when unset.
 std::string status_root_from_env();
 void flush_console_log(bool quiet);
+// The small saves (.epsav) are written through a temporary file and fsync: a cart that saves every tick would do that 60 times a second. A save
+// waits for its turn when the last write was less than kSaveGapMs ago; leaving, a launch, a pause and a stopped cart write at once.
+inline constexpr int64_t kSaveGapMs = 1000;
+struct SaveThrottle {
+    bool pending = false;
+    int64_t next_ms = 0;
+    bool take(bool dirty, bool force, int64_t now_ms) {   // true: write now
+        pending = pending || dirty;
+        if (!pending) return false;
+        if (!force && now_ms < next_ms) return false;
+        pending = false;
+        next_ms = now_ms + kSaveGapMs;
+        return true;
+    }
+};
+SaveThrottle& save_throttle();
+bool saves_to_write(bool force);   // asks the core whether the cart changed its slots, and the throttle whether it is time
+// A game may start another game (cart_launch): each such start writes the saves at once and loads a cart, so a game's own starts are taken at
+// most once in kCartLaunchGapTicks ticks of the program (the request waits and the game goes on until then); starts from the launcher are
+// taken at once. The game that was started by a game goes on with that game's log limit. cart_launch_over(): the start was dealt with.
+inline constexpr int64_t kCartLaunchGapTicks = 60;
+bool cart_launch_due(bool from_launcher, int64_t tick);
+void cart_launch_over();
+// What a cart may write into the program's log in one run: console_log_allow(n) answers how many of the next n bytes may go on (all of them
+// until the limit, then none; the first refusal is the moment to say so once). console_log_reset() starts a new run (a cart is loaded).
+inline constexpr size_t kConsoleLogBudgetBytes = size_t(1) << 20;
+size_t console_log_allow(size_t n);
+void console_log_reset();
+// A stopped cart is reported once per message and run, not on every tick (the same cart reports the same words 60 times a second).
+bool trap_report_due(const std::string& what);
 bool write_lit_ppm_3x(const std::string& path);
 uint32_t fnv1a_32(const uint8_t* data, size_t len);
 void render_fb_rgba(uint32_t* dst_rgba, int w, int h);

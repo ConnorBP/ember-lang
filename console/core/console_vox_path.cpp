@@ -65,6 +65,11 @@ const int kDx[4] = {1, -1, 0, 0}, kDz[4] = {0, 0, 1, -1};
 
 }  // namespace
 
+void path_reset() {
+    F.valid = false;
+    std::vector<uint8_t>().swap(F.dist);
+}
+
 int64_t path(int64_t cell, int64_t r, int64_t* units) {
     *units = 1;
     const State& S = mut();

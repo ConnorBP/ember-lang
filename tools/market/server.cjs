@@ -122,15 +122,24 @@ function createMarketServer(opts) {
       : !!openaiApiKey);
   const aiFetchFn = options.aiFetchFn || options.fetchFn;
   const aiVerdictCache = new Map();
-  const aiDailyQuota = new Map(); // user_id:YYYY-MM-DD -> count
+  const aiDailyQuota = new Map(); // sender:YYYY-MM-DD -> count
+  const aiDailyAllMax = Number.isInteger(Number(envCfg.EMBER_AI_DAILY_MAX)) && Number(envCfg.EMBER_AI_DAILY_MAX) > 0
+    ? Number(envCfg.EMBER_AI_DAILY_MAX) : M.AI_DAILY_ALL_DEFAULT;
+  const maxCommunityCarts = Number.isInteger(Number(envCfg.EMBER_MAX_COMMUNITY_CARTS)) && Number(envCfg.EMBER_MAX_COMMUNITY_CARTS) > 0
+    ? Math.min(1000, Number(envCfg.EMBER_MAX_COMMUNITY_CARTS)) : M.MAX_COMMUNITY_CARTS_DEFAULT;
 
+  // Paid reviews per day: a sender (account or address) and the whole Market each have a count.
   function checkAiDailyQuota(uid) {
     if (!uid) return true;
     const day = new Date().toISOString().slice(0, 10);
+    for (const k of Array.from(aiDailyQuota.keys())) if (!k.endsWith(':' + day)) aiDailyQuota.delete(k);
     const k = uid + ':' + day;
+    const allKey = '*all*:' + day;
     const cnt = aiDailyQuota.get(k) || 0;
-    if (cnt >= 20) return false;
+    const all = aiDailyQuota.get(allKey) || 0;
+    if (cnt >= M.AI_DAILY_PER_SENDER || all >= aiDailyAllMax) return false;
     aiDailyQuota.set(k, cnt + 1);
+    aiDailyQuota.set(allKey, all + 1);
     return true;
   }
 
@@ -250,6 +259,14 @@ function createMarketServer(opts) {
     return target;
   }
 
+  // The files of one cart, by name (a cart folder holds nothing else), and then the empty folder.
+  function removeSlugFiles(slugDir) {
+    for (const f of ['cart.ember', 'icon.bmp', 'meta.json', '.publish_auth.json']) {
+      try { fs.unlinkSync(path.join(slugDir, f)); } catch (e) { /* not there */ }
+    }
+    try { fs.rmdirSync(slugDir); } catch (e) { /* not empty or gone */ }
+  }
+
   function readAuthMeta(slugDir) {
     const p = path.join(slugDir, '.publish_auth.json');
     if (!fs.existsSync(p)) return {};
@@ -273,6 +290,7 @@ function createMarketServer(opts) {
       star_count: aa.starCount(entry.slug),
       owner_id: ownerId,
       owner_handle: ownerHandle,
+      decided_by: ovr.decided_by || '',
       signed: !!(entry.pubkey && entry.signature),
       review_status: ovr.review_status || (status === 'active' ? 'approved' : status),
       review_note: ovr.review_note || '',
@@ -325,7 +343,7 @@ function createMarketServer(opts) {
   }
 
   function loadCatalogPublic() {
-    return loadCatalogAll().filter((x) => x.entry.status === 'active');
+    return loadCatalogAll().filter((x) => x.entry.status === 'active').map((x) => Object.assign({}, x, { entry: M.publicCart(x.entry) }));
   }
 
   function serveStatic(req, res, pathname) {
@@ -456,6 +474,14 @@ function createMarketServer(opts) {
     if (!auth.authenticated && !allowAnonPublish && !entry.official) {
       return sendJson(req, res, 401, { ok: false, error: 'sign in to publish' });
     }
+    // An official signature alone covers the cart and its numbers, not the words around it: without an administrator's session the
+    // release must also carry the second signature over title, author, tag, summary, changelog and shell.
+    if (entry.official && !(auth.authenticated && auth.user.role === 'admin')) {
+      const withWords = Object.assign({}, entry, { meta_signature: typeof payload.meta_signature === 'string' ? payload.meta_signature : '' });
+      if (!M.verifyMetaSignature(withWords)) {
+        return sendJson(req, res, 400, { ok: false, error: 'an official release must also be signed over its title, author, tag, summary, changelog and shell (meta_signature)' });
+      }
+    }
     // the same rule as in functions/api/v1/[[route]].js: only official carts may bring a shader for now
     if (!entry.official && payload.source.includes('@shader')) {
       return sendJson(req, res, 400, { ok: false, error: 'carts with @shader are not accepted yet' });
@@ -468,6 +494,12 @@ function createMarketServer(opts) {
     }
     if (entry.kind === 'bootloader' && auth.authenticated && auth.user.role !== 'admin') {
       return sendJson(req, res, 403, { ok: false, error: 'bootloader releases require admin role and official signature' });
+    }
+
+    const isAdminSession = auth.authenticated && auth.user.role === 'admin';
+    // Names that read as the Market's own are for official carts and admins only.
+    if (M.isReservedAuthorName(entry.author) && !entry.official && !isAdminSession) {
+      return sendJson(req, res, 403, { ok: false, error: 'this author name is reserved' });
     }
 
     const slugDir = safeSlugDir(entry.slug);
@@ -497,8 +529,6 @@ function createMarketServer(opts) {
         });
       }
 
-      const isAdminSession = auth.authenticated && auth.user.role === 'admin';
-
       // Anti-hijack & author ownership enforcement
       if (existing.official) {
         if (!entry.official || (auth.authenticated && !isAdminSession)) {
@@ -513,6 +543,51 @@ function createMarketServer(opts) {
         // a cart that has no owner on record is handled by an admin; no other sender may replace it
         return sendJson(req, res, 403, { ok: false, error: 'cart has no owner on record; ask an admin' });
       }
+    } else {
+      // A removed name goes back only to the one who held it, to an admin or to an official release.
+      const tomb = aa.getTombstone(entry.slug);
+      if (tomb) {
+        const holder = !tomb.by_admin && tomb.owner_id && auth.authenticated && auth.user.id === tomb.owner_id;
+        if (!entry.official && !isAdminSession && !holder) {
+          return sendJson(req, res, 403, { ok: false, error: 'this name was used by another cart; ask an admin' });
+        }
+      }
+      // The number of carts is bounded, so the public list always fits what the clients accept.
+      if (!entry.official && !isAdminSession) {
+        const all = loadCatalogAll().map((x) => x.entry);
+        if (all.filter((c) => !c.official).length >= maxCommunityCarts) {
+          return sendJson(req, res, 503, { ok: false, error: 'the Market has no room for another community cart right now' });
+        }
+        if (auth.authenticated && all.filter((c) => c.owner_id === auth.user.id).length >= M.MAX_CARTS_PER_AUTHOR) {
+          return sendJson(req, res, 429, { ok: false, error: 'an author may keep at most ' + M.MAX_CARTS_PER_AUTHOR + ' carts' });
+        }
+      }
+    }
+
+    // The state is written before the cart is: a request that stops half way leaves the cart hidden, not public.
+    const startIso = new Date().toISOString();
+    aa.unmarkCartDeleted(entry.slug);
+    const prevOvr = aa.getCartOverride(entry.slug);
+    const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
+      (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
+    // What a moderator decided stays: rejected and delisted carts, and a cart an admin put on hold, are changed by an admin only.
+    const heldByModerator = prevOvr.status === 'rejected' || prevOvr.status === 'delisted' ||
+      (prevOvr.status === 'pending' && prevOvr.decided_by === 'admin');
+    const reviewing = approvalQueueEnabled && !bypassQueue && !heldByModerator;
+    const ownerIdNow = existingAuth.owner_id || (auth.authenticated ? auth.user.id : '') || prevOvr.owner_id || '';
+    const ownerHandleNow = existingAuth.owner_handle || (auth.authenticated ? auth.user.handle : '') || prevOvr.owner_handle || '';
+    if (heldByModerator) {
+      aa.setCartOverride(entry.slug, { owner_id: ownerIdNow, owner_handle: ownerHandleNow });
+    } else if (reviewing) {
+      aa.setCartOverride(entry.slug, {
+        status: 'pending', featured: !!prevOvr.featured, owner_id: ownerIdNow, owner_handle: ownerHandleNow,
+        review_status: 'in_review', review_note: '', ai_review: null, decided_by: '',
+      });
+    } else {
+      aa.setCartOverride(entry.slug, {
+        status: 'active', featured: !!prevOvr.featured, owner_id: ownerIdNow, owner_handle: ownerHandleNow,
+        review_status: bypassQueue ? 'trusted_bypass' : 'approved', review_note: '', ai_review: null, decided_by: '',
+      });
     }
 
     fs.mkdirSync(slugDir, { recursive: true });
@@ -540,17 +615,11 @@ function createMarketServer(opts) {
       atomicWriteFile(path.join(slugDir, '.publish_auth.json'), JSON.stringify(newAuthMeta, null, 2) + '\n');
     }
 
-    aa.unmarkCartDeleted(entry.slug);
-    const prevOvr = aa.getCartOverride(entry.slug);
-    const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
-      (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
-
-    let nextStatus = prevOvr.status === 'delisted' ? 'delisted' : 'active';
-    let reviewStatus = bypassQueue ? 'trusted_bypass' : 'approved';
-    let reviewNote = '';
-    let aiReport = null;
-
-    if (approvalQueueEnabled && !bypassQueue) {
+    if (reviewing) {
+      const nowIso = new Date().toISOString();
+      let nextStatus = 'pending';
+      let reviewStatus = 'pending_human';
+      let aiReport = null;
       if (openaiApiKey && aiReviewMode !== 'off') {
         const withinQuota = checkAiDailyQuota(auth.authenticated ? auth.user.id : ip);
         if (!withinQuota) {
@@ -563,7 +632,7 @@ function createMarketServer(opts) {
             decision: 'pending',
             review_status: 'needs_human_review',
             auto_approved: false,
-            reasons: ['daily AI review quota reached; queued for human review'],
+            reasons: ['daily AI review limit reached; queued for human review'],
             pre_gate: { passed: true, hard_flags: [], advisory_flags: [], notes: [] },
             moderation: null,
             llm: null,
@@ -580,8 +649,6 @@ function createMarketServer(opts) {
           (aiReport.reasons || []).join('; ').slice(0, 140)
         );
       } else {
-        nextStatus = 'pending';
-        reviewStatus = 'pending_human';
         const san = aiReviewer.sanitizeEmberSource(payload.source);
         const pre = aiReviewer.runDeterministicPreGate(entry, san);
         aiReport = {
@@ -600,17 +667,23 @@ function createMarketServer(opts) {
         };
         aa.appendAudit(auth.authenticated ? auth.user : null, 'cart.pending_review', entry.slug, 'queued for approval');
       }
+      // a newer version may have come while the review ran: this answer is about the older source and decides nothing
+      let stored = null;
+      try { stored = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch (e) { stored = null; }
+      if (stored && (stored.version_code !== entry.version_code || stored.sha256 !== entry.sha256)) {
+        return sendJson(req, res, 409, { ok: false, error: 'a newer version of this cart was published while this one was being reviewed' });
+      }
+      // an admin may have decided while the review ran: the moderator's word stands
+      const now = aa.getCartOverride(entry.slug);
+      if (now.decided_by === 'admin' && String(now.updated_at || '') > startIso) {
+        // keep it
+      } else if (aa.getTombstone(entry.slug)) {
+        removeSlugFiles(slugDir);   // removed while the review ran
+        return sendJson(req, res, 409, { ok: false, error: 'the cart was removed while it was being reviewed' });
+      } else {
+        aa.setCartOverride(entry.slug, { status: nextStatus, review_status: reviewStatus, ai_review: aiReport });
+      }
     }
-
-    aa.setCartOverride(entry.slug, {
-      status: nextStatus,
-      featured: !!prevOvr.featured,
-      owner_id: newAuthMeta.owner_id || prevOvr.owner_id || '',
-      owner_handle: newAuthMeta.owner_handle || prevOvr.owner_handle || '',
-      review_status: reviewStatus,
-      review_note: reviewNote,
-      ai_review: aiReport,
-    });
 
     aa.recordPublish(auth.authenticated ? auth.user : null, entry.slug, entry.version);
     const enriched = enrichCartEntry(entry);
@@ -657,7 +730,7 @@ function createMarketServer(opts) {
           runtime_versions: Object.assign({}, aa.state.stats.runtime_versions || {}),
           top_carts: topCarts,
           recent_audit: (aa.state.stats.audit_log || []).slice(0, 50),
-          providers: aa.getConfiguredProviders(),
+          providers: aa.getConfiguredProviders(req),
           review_policy: {
             approval_queue: approvalQueueEnabled,
             ai_enabled: !!openaiApiKey && aiReviewMode !== 'off',
@@ -717,13 +790,13 @@ function createMarketServer(opts) {
       const action = body && body.action;
       if (action === 'approve') {
         const note = typeof body.note === 'string' ? body.note.replace(/[^\x20-\x7e]/g, '').slice(0, 200) : '';
-        aa.setCartOverride(slug, { status: 'active', review_status: 'approved', review_note: note });
+        aa.setCartOverride(slug, { status: 'active', review_status: 'approved', review_note: note, decided_by: 'admin' });
         aa.appendAudit(auth.user, 'admin.review.approve', slug, note || 'approved by admin');
         return sendJson(req, res, 200, { ok: true, cart: enrichCartEntry(hit.entry) });
       }
       if (action === 'reject') {
         const note = typeof body.note === 'string' ? body.note.replace(/[^\x20-\x7e]/g, '').slice(0, 200) : 'Rejected by moderator';
-        aa.setCartOverride(slug, { status: 'rejected', review_status: 'rejected', review_note: note });
+        aa.setCartOverride(slug, { status: 'rejected', review_status: 'rejected', review_note: note, decided_by: 'admin' });
         aa.appendAudit(auth.user, 'admin.review.reject', slug, note);
         return sendJson(req, res, 200, { ok: true, cart: enrichCartEntry(hit.entry) });
       }
@@ -739,6 +812,7 @@ function createMarketServer(opts) {
           status: nextStatus,
           review_status: report.review_status,
           ai_review: report,
+          decided_by: '',
         });
         aa.appendAudit(auth.user, 'admin.review.rerun_ai', slug, 'decision=' + nextStatus);
         return sendJson(req, res, 200, { ok: true, cart: enrichCartEntry(hit.entry), ai_review: report });
@@ -758,7 +832,7 @@ function createMarketServer(opts) {
         if (slugDir && fs.existsSync(slugDir)) {
           fs.rmSync(slugDir, { recursive: true, force: true });
         }
-        aa.markCartDeleted(slug);
+        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
         aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
         return sendJson(req, res, 200, { ok: true, deleted: slug });
       }
@@ -772,7 +846,7 @@ function createMarketServer(opts) {
         if (body.action === 'delete') {
           const slugDir = safeSlugDir(slug);
           if (slugDir && fs.existsSync(slugDir)) fs.rmSync(slugDir, { recursive: true, force: true });
-          aa.markCartDeleted(slug);
+          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
           aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
           return sendJson(req, res, 200, { ok: true, deleted: slug });
         }
@@ -783,6 +857,7 @@ function createMarketServer(opts) {
             return sendJson(req, res, 400, { ok: false, error: 'invalid status' });
           }
           patch.status = body.status;
+          patch.decided_by = 'admin';
           changes.push('status=' + body.status);
         }
         if (body.featured !== undefined) {
@@ -849,6 +924,7 @@ function createMarketServer(opts) {
           return sendJson(req, res, 400, { ok: false, error: 'cannot demote yourself' });
         }
         target.role = body.role;
+        target.boot_admin = false;   // an admin's own decision now, not the list's
         changes.push('role=' + body.role);
       }
       if (body.banned !== undefined) {
@@ -936,8 +1012,8 @@ function createMarketServer(opts) {
       if (req.method !== 'GET') return sendJson(req, res, 405, { ok: false, error: 'method not allowed' });
       return sendJson(req, res, 200, {
         ok: true,
-        providers: aa.getConfiguredProviders(),
-        dev_auth_enabled: aa.allowDevAuth,
+        providers: aa.getConfiguredProviders(req),
+        dev_auth_enabled: aa.allowDevAuth && aa.getConfiguredProviders(req).some((p) => p.id === 'dev'),
       });
     }
 
@@ -1030,7 +1106,7 @@ function createMarketServer(opts) {
       if (slugDir && fs.existsSync(slugDir)) {
         fs.rmSync(slugDir, { recursive: true, force: true });
       }
-      aa.markCartDeleted(slug);
+      aa.markCartDeleted(slug, { by_admin: hit.entry.owner_id !== auth.user.id, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
       aa.appendAudit(auth.user, 'author.cart.delete', slug, 'removed by owner');
       return sendJson(req, res, 200, { ok: true, deleted: slug });
     }

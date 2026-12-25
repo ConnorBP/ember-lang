@@ -167,9 +167,9 @@ async function sectionPublish() {
   const post = (body, h, e) => route.onRequest({ request: rq('POST', '/api/v1/carts', body, Object.assign({ 'cf-connecting-ip': '5.5.5.' + (ipn++) }, h || {})), env: e || env });
 
   function signed(slug, vc, kp) {
-    const b = cartBody(slug, vc, { author: 'Ember Team' });
+    const b = cartBody(slug, vc, { author: 'Ember Team', tag: 'ARCADE' });
     const meta = { kind: 'game', slug, version: b.version, version_code: vc, min_runtime_version: 10000, sha256: MC.sha256Hex(SRC), icon_sha256: 'none' };
-    return Object.assign(b, MC.signCartMeta(meta, kp.seedHex));
+    return Object.assign(b, MC.signCartMetaFull(Object.assign({}, b, meta), kp.seedHex));
   }
 
   check((await post(cartBody('anon_one', 1))).status === 401, 'Pages: an anonymous publish is refused');
@@ -190,9 +190,9 @@ async function sectionPublish() {
   const SHADER = '@shader\nfn s(x: f32, y: f32) -> i64 { return 1; }\n' + SRC;
   const withShader = (b) => Object.assign(b, { source: SHADER });
   const signedShader = (slug, vc, kp) => {
-    const b = withShader(cartBody(slug, vc, { author: 'Ember Team' }));
+    const b = withShader(cartBody(slug, vc, { author: 'Ember Team', tag: 'ARCADE' }));
     const meta = { kind: 'game', slug, version: b.version, version_code: vc, min_runtime_version: 10000, sha256: MC.sha256Hex(SHADER), icon_sha256: 'none' };
-    return Object.assign(b, MC.signCartMeta(meta, kp.seedHex));
+    return Object.assign(b, MC.signCartMetaFull(Object.assign({}, b, meta), kp.seedHex));
   };
   const sh1 = await post(withShader(cartBody('alice_shader', 1)), asUser(u1));
   check(sh1.status === 400 && /@shader/.test((await sh1.json()).error), 'Pages: a cart with @shader from a signed-in author is refused, and the answer says why');
