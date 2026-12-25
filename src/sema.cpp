@@ -2492,8 +2492,8 @@ struct Checker {
                 auto& p = f.params[pi];
                 if (p.ty) tc_reject_by_value(*p.ty, false, p.name, p.loc);   // GA-LANG-14 D4
                 if (p.ty && tc_holds_list(p.ty.get()))
-                    sema_err("parameter '" + p.name + "' has type " + p.ty->to_string() + ", which holds a list: a list is never "
-                        "copied along with a struct, so such a struct cannot be passed; pass the list itself (`fn f(l: T[..])`)",
+                    sema_err("parameter '" + p.name + "' has type " + p.ty->to_string() + ", which holds a list or map: a list is never "
+                        "copied along with a struct, so such a struct cannot be passed; pass the list or map itself (`fn f(l: T[..])`)",
                         p.loc.line, p.loc.col);
                 if (p.ty && p.ty->list_ref && f.is_lambda)
                     sema_err("a lambda cannot take the list parameter '" + p.name + "': use a function, or make the list a global",
@@ -6433,10 +6433,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         const Type* lt = check_expr(*a->target);
         if (!a->tc_init_store && lt && tc_holds_list(lt)) {   // GA-LANG-14 phase 2: copying lists comes with the next step
-            check_expr(*a->value);
+            const Type* vt = check_expr(*a->value);
+            const std::string w = tc::is_map(lt) ? "map" : "list";
             sema_err(tc::is_growable(lt)
-                         ? std::string("assigning to a list copies it, and that comes with the next step; copy with a loop (`for (x in b) { push(a, x); }`)")
-                         : "cannot copy a " + lt->to_string() + ": it holds a list, and a list is never copied along with a struct; "
+                         ? "cannot assign " + (vt ? vt->to_string() : std::string("this value")) + " to the " + w + " " + lt->to_string() + ": a " + w +
+                           " takes the entries of another " + w + " of the same type (`ys = xs;` copies them" + (w == "list" ? ", `ys = [a, b];` replaces them" : "") + ")"
+                         : "cannot copy a " + lt->to_string() + ": it holds a list or map, and those are never copied along with a struct; "
                            "copy the fields you need", a->loc.line, a->loc.col);
             e.ty = lt;
             return e.ty;
@@ -11073,6 +11075,8 @@ void Checker::tc_validate_synth_decls() {
     if (!prog || !structs) return;
     for (auto& sd : prog->structs) {
         if (!sd.synthesized || sd.fields.size() != 2 || !sd.fields[1].ty || !sd.fields[1].ty->elem) continue;
+        if (tc::is_map_name(sd.name) || tc::is_map_name(sd.name.substr(0, sd.name.size() >= 2 && sd.name.compare(sd.name.size() - 2, 2, "$c") == 0 ? sd.name.size() - 2 : sd.name.size())))
+            continue;   // a map (or its core): tc_validate_glists checks it
         const Type& elem = *sd.fields[1].ty->elem;
         if (!structs->count(sd.name)) {
             // A user struct (or nested list) the element names that has no layout reports its own error.
@@ -11601,7 +11605,7 @@ void Checker::tc_reject_list_holder(const Type* t, const std::string& what, cons
             loc.line, loc.col);
         return;
     }
-    sema_err(what + " has type " + sname + ", which holds a list: a list is never copied along with a struct, so such a "
+    sema_err(what + " has type " + sname + ", which holds a list or map: a list is never copied along with a struct, so such a "
         "struct can only be a global; copy the fields you need", loc.line, loc.col);
 }
 
@@ -11673,10 +11677,10 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     const char* usage;
     if (c.name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
     else if (c.name == "insert") { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
-    else if (c.name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
+    else if (c.name == "remove") { kind = Remove; want = 1; usage = tc_is_map(lt) ? "remove expects (map, key)" : "remove expects (list, index)"; }
     else if (c.name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
-    else if (c.name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
-    else if (c.name == "reserve") { kind = Reserve; want = 1; usage = "reserve expects (list, count)"; }
+    else if (c.name == "clear") { kind = Clear; want = 0; usage = tc_is_map(lt) ? "clear expects (map)" : "clear expects (list)"; }
+    else if (c.name == "reserve") { kind = Reserve; want = 1; usage = tc_is_map(lt) ? "reserve expects (map, count)" : "reserve expects (list, count)"; }
     else return false;
     const Type* elem = tc_glist_elem(lt);
     if (!elem) return false;
