@@ -3,6 +3,7 @@ console/carts/drift_rock.ember 0 7352 85908d9d8afe3667
 console/carts/kiln_stack.ember 0 5108 64fcd4f73f819a92
 console/carts/lantern_cross.ember 0 15331 eb2ddc9ef8d3871a
 console/carts/prism_break.ember 0 4218 c7ece4ae8863de6d
+console/carts/romis_castle.ember 0 12198 05f7aed21523b2c0
 console/carts/room_404.ember 0 5927 ec8c88b4b0d858ba
 console/carts/wyrm_grid.ember 0 5324 83773deca20d3693
 console/examples/shaders/bitfield.ember 0 4037 25cfb7ed7713be45

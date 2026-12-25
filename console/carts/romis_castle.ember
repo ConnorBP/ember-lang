@@ -3072,6 +3072,7 @@ fn hub_draw_world() {
     light(72);
     hub_draw_mid();
     light(-1);
+    if (g_hub_room == 0) { hub_moat_draw(); }       // the moat's water: over the far wall, under everything else
     hub_draw_seg(0, cur[1], di, dx, dy, df);
     light(100);
     hub_draw_seg(DL_LIT, cur[2], di, dx, dy, df);
@@ -9909,6 +9910,56 @@ fn hub_draw() {
     }
 }
 // --- end import: hub_render.ember ---
+// --- begin import: hub_moat.ember ---
+// ROMI'S CASTLE - the moat of the Moat Garden (G0): clear, painted water in a small shader, drawn under the terrace between the surface line (screen y 112) and the
+// floor (136), from the west edge to the stair (x 104; 112 where the stair is still low). It is drawn right after the far wall, behind every tile, decor, the thorns, the mote and Romi, so what the player
+// reads (floor, thorns, stair, the star) is as clear as before and the water only fills the gap. The look is the one of the guide (GPU Shaders, section 6) in the console's
+// cool greys: depth decides the colour (4 near the surface down to 1 on the floor), the surface and the bank have foam in two flat steps (7 and 6), light lines crawl over the
+// water and are read through the waves (bent), a few glints sit on crests. Colour 15 is Romi's and is never returned; a pixel above the surface returns -1 (left as it was).
+// Every edge is worked out from the exact position of the pixel, so nothing jumps. Without a graphics chip the same function runs on the CPU, pixel by pixel.
+const MOAT_X: i64 = 0;
+const MOAT_Y: i64 = 112;
+const MOAT_W: i64 = 112;
+const MOAT_H: i64 = 24;
+
+@shader
+fn moat_water(x: f32, y: f32) -> i64 {
+    let t: f32 = g_hub_anim as f32 * 0.0167;                                               // the room's own animation count
+    let wave: f32 = sin(x * 0.19 + t * 1.7) * 0.8 + sin(x * 0.47 - t * 1.1) * 0.5;           // the surface breathes by a pixel
+    let d: f32 = y - 112.0 - wave;                                                           // the depth under the surface, exactly here
+    if (d < 0.0) { return -1; }
+    let bank: f32 = (y < 120.0 ? 112.0 : 104.0) - x;                                         // pixels to the stair
+    if (bank < 0.0) { return -1; }
+
+    // foam on the surface and along the stair, cut into two flat steps
+    let n: f32 = noise(x * 0.22 + t * 0.5, y * 0.3 - t * 0.2);
+    let foam: f32 = max(1.0 - d * 0.45, 1.0 - bank * 0.4) * 1.25 - n * 0.75;
+    if (foam > 0.55) { return 7; }
+    if (foam > 0.3) { return 6; }
+
+    // the waves bend what is under them: the look is pushed sideways by the slope, more the deeper it is
+    let w: f32 = noise(x * 0.12 - t * 0.35, y * 0.2 + t * 0.15);
+    let sl: f32 = noise(x * 0.12 - t * 0.35 + 0.1, y * 0.2 + t * 0.15) - w;
+    let gx: f32 = x + sl * d * 14.0;
+
+    // glints on crests only, sparse and near the surface
+    if (d < 5.0 && w > 0.62 && (((gx as i64) + (y as i64) * 2) % 5 == 0)) { return 7; }
+
+    // light lines on the ground and the water: where two noises cross; fewer the deeper
+    let la: f32 = abs(noise(gx * 0.11 + t * 0.4, y * 0.17 + t * 0.15) - 0.5);
+    let lb: f32 = abs(noise(gx * 0.15 - t * 0.3, y * 0.2 + t * 0.3 + 7.0) - 0.5);
+    let glow: f32 = clamp(1.0 - (la + lb) * 5.0, 0.0, 1.0) * smoothstep(30.0, 6.0, d);
+
+    // depth decides the colour: 4 shallow ... 1 on the floor; the bank side is shallower
+    let tone: f32 = 4.4 - (d + (w - 0.5) * 3.0) * 0.15 + glow * 1.6;
+    return clamp(floor(tone), 1.0, 4.0) as i64;
+}
+
+// the moat is drawn between the far wall and the tiles of the Moat Garden only
+fn hub_moat_draw() {
+    shade(MOAT_X, MOAT_Y, MOAT_W, MOAT_H, moat_water);
+}
+// --- end import: hub_moat.ember ---
 
 // --- begin import: hub_keys.ember ---
 // ROMI'S CASTLE - the keys layer: the Banner Hall key and door, arch toasts, end-of-build notices and the pause goal. State: SAV_PROGRESS bits 19-22.

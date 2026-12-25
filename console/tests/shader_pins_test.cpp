@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
   list_dir(repo, "console/examples/shaders/lagoon", files);
   list_dir(repo, "console/tests/shaders", files);
   list_dir(repo, "console/tests/shaders_vox", files);
-  for (const char* c : {"wyrm_grid", "lantern_cross", "drift_rock", "cairnlight", "kiln_stack", "prism_break", "room_404"}) files.push_back(std::string("console/carts/") + c + ".ember");
+  for (const char* c : {"wyrm_grid", "lantern_cross", "drift_rock", "cairnlight", "kiln_stack", "prism_break", "room_404", "romis_castle"}) files.push_back(std::string("console/carts/") + c + ".ember");
   files.push_back("console/examples/voxel.ember");
   std::sort(files.begin(), files.end());
 

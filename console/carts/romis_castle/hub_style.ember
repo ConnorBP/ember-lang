@@ -213,6 +213,7 @@ fn hub_draw_world() {
     light(72);
     hub_draw_mid();
     light(-1);
+    if (g_hub_room == 0) { hub_moat_draw(); }       // the moat's water: over the far wall, under everything else
     hub_draw_seg(0, cur[1], di, dx, dy, df);
     light(100);
     hub_draw_seg(DL_LIT, cur[2], di, dx, dy, df);

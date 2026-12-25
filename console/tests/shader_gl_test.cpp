@@ -1760,6 +1760,8 @@ int main(int argc, char** argv) {
       }
       closedir(d);
     }
+    carts.push_back(repo + "/console/carts/romis_castle.ember");
+    carts.push_back(repo + "/console/carts/lantern_cross.ember");
     // the clear-water example and its six steps are compared too (chip against processor)
     for (const std::string sub : {"/console/examples/shaders/lagoon", "/console/examples/shaders"})
       if (DIR* d = opendir((repo + sub).c_str())) {
@@ -1811,7 +1813,10 @@ int main(int argc, char** argv) {
     ec_shade_host(1);
     int t = 0;
     double compile_ms = 0;
-    for (; t < ticks; ++t) ec_tick((press && t % 16 == 8) ? press : 0);
+    // two games that shade only in play (the moat of ROMI'S CASTLE, the river of LANTERN CROSS): A and START every 16th tick, 600 ticks, so the room or the lane is drawn
+    const bool game = path.size() > 20 && (path.compare(path.size() - 19, 19, "/romis_castle.ember") == 0 || path.compare(path.size() - 20, 20, "/lantern_cross.ember") == 0);
+    const int tk = (game && ticks == 6) ? 600 : ticks, pr = (game && !press) ? 80 : press;
+    for (; t < tk; ++t) ec_tick((pr && t % 16 == 8) ? pr : 0);
     Compared r;
     err.clear();
     if (!draw_gpu(sg, prog_of, r, err, &compile_ms)) { ok(false, path + ": GPU draw: " + err); continue; }
