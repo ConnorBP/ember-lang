@@ -146,24 +146,28 @@ std::string shader_plain_message(const std::string& msg) {
         return true;
     };
     std::string a, b;
+    // The language says what to write for most of these by now ("...; write `x as i64`"): then nothing is added, except for a whole array.
+    const bool advised = msg.find("; write `") != std::string::npos || msg.find("; an integer literal") != std::string::npos;
     if (msg.rfind("let type mismatch (", 0) == 0 && between("(", " = ", ")", a, b)) {
-        if (numeric(a) && numeric(b))
+        if (!advised && numeric(a) && numeric(b))
             return msg + ": the value is a " + b + " and the name is a " + a + ". Write `as " + a + "` after the value" +
                    (b == "u8" ? " (a cell of an array is a u8)" : "");
         if (b.size() > 2 && b.back() == ']' && a.find('[') == std::string::npos)
             return msg + ": that is a whole array. A shader reads one cell at a time: `name[i]`, or `name[x, y]` for a grid";
         return msg;
     }
-    if (msg.rfind("return type mismatch (got ", 0) == 0 && between("(got ", ", fn returns ", ")", a, b) && numeric(a) && numeric(b))
+    if (!advised && msg.rfind("return type mismatch (got ", 0) == 0 && between("(got ", ", fn returns ", ")", a, b) && numeric(a) && numeric(b))
         return msg + ": write `as " + b + "` after the value";
-    if (msg.rfind("operator requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
+    if (!advised && msg.rfind("operator requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
         return msg + ": a number of one kind does not mix with another. Write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
-    if (msg.rfind("comparison requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
+    if (!advised && msg.rfind("comparison requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
         return msg + ": write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
-    if (msg == "unknown function 'sget'")
-        return msg + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
-    if (msg == "unknown function 'walk'")
-        return msg + ": `walk` takes four things, `walk(vox, from, direction, reach)`. To see what a pixel hits, write `let h: Hit = vox_see(x, y, reach);`";
+    // The language may add a guess of its own ("; did you mean 'pget'?"); here the shader's advice is the better one.
+    auto unknown = [&](const char* name) { const std::string m = std::string("unknown function '") + name + "'"; return msg == m || msg.rfind(m + ";", 0) == 0; };
+    if (unknown("sget"))
+        return msg.substr(0, msg.find(';')) + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
+    if (unknown("walk"))
+        return msg.substr(0, msg.find(';')) + ": `walk` takes four things, `walk(vox, from, direction, reach)`. To see what a pixel hits, write `let h: Hit = vox_see(x, y, reach);`";
     return msg;
 }
 

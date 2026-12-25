@@ -310,7 +310,12 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
     for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
     if (!sr.ok) {
-        for (const auto& e : sr.errors) d.add("sema", e.line, e.col, sprep.active ? shader_plain_message(e.msg) : e.msg);
+        const SemaError* before = nullptr;   // a shader's text is checked twice (the picture's and the processor's): say a mistake once
+        for (const auto& e : sr.errors) {
+            if (!before || before->line != e.line || before->col != e.col || before->msg != e.msg)
+                d.add("sema", e.line, e.col, sprep.active ? shader_plain_message(e.msg) : e.msg);
+            before = &e;
+        }
         if (!d.failed()) d.add("sema", 0, 0, "semantic error");
         return nullptr;
     }

@@ -146,7 +146,7 @@ const Bad kBad[] = {
      "    return t;\n"
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
-     4, "Write `as i64` after the value (a cell of an array is a u8)"},
+     4, "write `cells[...] as i64` to convert"},
     {"two kinds of number in one sum",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
@@ -155,14 +155,14 @@ const Bad kBad[] = {
      "    return 1;\n"
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
-     4, "Write `as f32` after the i64, or `as i64` after the f32"},
+     4, "write `k as f32` to convert"},
     {"a number of the wrong kind returned",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
      "    return x * 2.0;\n"
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
-     3, "write `as i64` after the value"},
+     3, "write `(the value) as i64` to convert"},
     {"a whole array as a value",
      "global cells: u8[16];\n"
      "@shader\n"
