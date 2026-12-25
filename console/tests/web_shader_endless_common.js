@@ -114,7 +114,8 @@ const EPART = window.EPART, PAGE = window.EPAGE;
     const D = [[0, 0], [100000000, -50000000], [-3000000, -77777760]];
     if (EPART === 1) {
     // 1. the chip draws what the processor draws, at home, far out and at negative places; the chip's picture is the same everywhere
-    for (const yaw of [0, 1024, 2048, 3000]) {
+    // (half the poses of shader_gl_test --only-endless: a runner without a graphics card needs seconds for each)
+    for (const yaw of [0, 3000]) {
       let home = null;
       for (const d of D) {
         const p = pose({ yaw: yaw, dx: d[0], dz: d[1] });
@@ -126,17 +127,17 @@ const EPART = window.EPART, PAGE = window.EPAGE;
         if (!home) home = g; else ok(same(g, home), 'the chip\'s picture at (' + d[0] + ', ' + d[1] + ') is the picture at home, to the bit (yaw ' + yaw + ')');
       }
     }
-    // 2. the window's seam in view in eight directions, and the control
+    // 2. the window's seam in view in four directions, and the control
     let bad = 0;
-    for (let yaw = 0; yaw < 4096; yaw += 512) {
+    for (let yaw = 0; yaw < 4096; yaw += 1024) {
       const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
       const df = cmp(gpuPic(p), cpuPic(p));
       if (!df.ok) { bad++; say('  seam yaw ' + yaw + ': ' + df.n + ' px differ'); }
     }
-    ok(bad === 0, 'with the seam 3 blocks behind the eye the chip draws the processor\'s picture in 8 directions (' + bad + ' differ)');
+    ok(bad === 0, 'with the seam 3 blocks behind the eye the chip draws the processor\'s picture in 4 directions (' + bad + ' differ)');
     let caught = 0;
     edit = ['ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc', 'ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc'];
-    for (const yaw of [0, 1024, 2048, 3072]) {
+    for (const yaw of [0, 3072]) {
       const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
       const g = gpuPic(p); edit = null; const c = cpuPic(p);
       edit = ['ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc', 'ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc'];
@@ -146,17 +147,17 @@ const EPART = window.EPART, PAGE = window.EPAGE;
     }
     edit = ['e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)', 'e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))'];   // the light's and corner shade's cells
     let lcaught = 0;
-    for (const yaw of [0, 1024, 2048, 3072]) {
+    for (const yaw of [0, 1024]) {
       const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
       const g = gpuPic(p); edit = null; const c = cpuPic(p);
       edit = ['e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)', 'e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))'];
       if (!cmp(g, c).ok) lcaught++;
     }
-    ok(lcaught >= 1, 'control: with the wrap of the light\'s cells left out of the chip\'s text the seam is seen to be wrong (' + lcaught + ' of 4)');
-    say('ENDLESS_LIGHT_CONTROL_WEB caught in ' + lcaught + ' of 4 directions');
+    ok(lcaught >= 1, 'control: with the wrap of the light\'s cells left out of the chip\'s text the seam is seen to be wrong (' + lcaught + ' of 2)');
+    say('ENDLESS_LIGHT_CONTROL_WEB caught in ' + lcaught + ' of 2 directions');
     edit = null;
-    ok(caught >= 1, 'control: with the z wrap left out of the chip\'s text the seam is seen to be wrong (' + caught + ' of 4)');
-    say('ENDLESS_CONTROL_WEB the wrap left out was caught in ' + caught + ' of 4 directions');
+    ok(caught >= 1, 'control: with the z wrap left out of the chip\'s text the seam is seen to be wrong (' + caught + ' of 2)');
+    say('ENDLESS_CONTROL_WEB the wrap left out was caught in ' + caught + ' of 2 directions');
     }
     if (EPART === 2) {
     // 3. vox_see: the walk pass of its own, at the places and at the seam
@@ -168,7 +169,7 @@ const EPART = window.EPART, PAGE = window.EPAGE;
         sn++; if (!df.ok) { sb++; say('  vox_see place (' + d[0] + ', ' + d[1] + ') yaw ' + yaw + ': ' + df.n + ' px differ, light ' + df.light); }
         if (yaw === 0) { if (d[0] === 0) homeSee = g; else if (!same(g, homeSee)) { sb++; say('  vox_see: the picture at (' + d[0] + ', ' + d[1] + ') is not the one at home'); } }
       }
-      for (let yaw = 0; yaw < 4096; yaw += 1024) { const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3, see: true }); sn++; if (!cmp(gpuPic(p), cpuPic(p)).ok) sb++; }
+      for (let yaw = 0; yaw < 4096; yaw += 2048) { const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3, see: true }); sn++; if (!cmp(gpuPic(p), cpuPic(p)).ok) sb++; }
       say('ENDLESS_SEE_WEB ' + sn + ' pictures with vox_see, ' + sb + ' differ');
       ok(sb === 0, 'vox_see draws the processor\'s picture at three places and at the seam (' + sb + ' of ' + sn + ' differ)');
     }
