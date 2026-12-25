@@ -90,5 +90,7 @@ private:
 // async-signal-safe) then re-raise with the default action, so the exit status and core dumps are unchanged. Runs on a
 // sigaltstack (a JIT stack overflow is the likeliest crash). Call once (install_signal_handlers does).
 void install_crash_handler();
+// The alternate signal stack of the calling thread (a thread other than the main one that may run cart code: the loader thread of a windowed start).
+void install_thread_altstack();
 
 }  // namespace ember::pocket

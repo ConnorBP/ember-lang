@@ -1,4 +1,5 @@
 // console/native/pocket_sdl_gl.cpp - see pocket_sdl_gl.hpp.
+#include "load_timing.hpp"
 #include "pocket_sdl_gl.hpp"
 
 #include <cstdlib>
@@ -60,6 +61,7 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
       return false;
     }
   }
+  ember::lt_event("gl_context_up");
   int r = 0, g = 0, b = 0;
   SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r);
   SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &g);
@@ -72,6 +74,7 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
     close();
     return false;
   }
+  ember::lt_event("gl_entry_points");
   std::string err;
   if (!dg.init(gl, err)) {
     stage = "init";
@@ -79,6 +82,7 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
     close();
     return false;
   }
+  ember::lt_event("gl_display_init");
   if (es_major >= 3) {
     std::string e2;
     if (!sg.init(gl, e2)) sg_note = e2;
@@ -89,6 +93,7 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
   } else {
     sg_note = "the context is OpenGL ES 2.0";
   }
+  ember::lt_event("gl_shader_init");
   return true;
 }
 

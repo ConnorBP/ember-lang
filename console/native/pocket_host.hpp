@@ -6,6 +6,7 @@
 #pragma once
 
 #include <csignal>
+#include <functional>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -53,6 +54,9 @@ struct Options {
     bool no_audio = false;
     bool interp = false;        // --interp: every cart on the interpreter
     bool jit_retry = false;     // --jit-retry: ignore the JIT quarantine
+    // Windowed start only: the first cart loads on a thread of its own while the window and the GPU come up (EMBER_LOAD_OVERLAP=0: not). The
+    // windowed frontend calls this before it touches the console core; true = loaded, false = the load failed (the error is printed already).
+    std::function<bool()> wait_load;
     std::string jit_level;      // --jit-level: the JIT's code generation level (empty: EMBER_JIT_LEVEL, then the build's default)
     bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
     int ticks = 120;

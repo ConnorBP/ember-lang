@@ -220,6 +220,26 @@ new_env probe emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 1000
 check "probe.txt written next to the data" '[ -s $GD/probe.txt ]'
 check "probe: the safety timer would be OFF for play_joystick" 'grep -q "verdict: the safety timer would be OFF" $GD/probe.txt'
 
+echo "== 11. the mapping text is kept (sdlmap.cache) and used again; a changed db, a cut cache or another inherited mapping builds it again =="
+new_env mapc ark; make_fwdb "$T/fwdb.txt" 260000
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+cp "$T/out.log.map" "$T/map1.txt"
+check "first start builds it (no cache used) and writes sdlmap.cache" '! LOGF | grep -q "from sdlmap.cache" && [ -s $GD/sdlmap.cache ]'
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "second start uses the cache and exports the same text" 'LOGF | grep -q "pad mappings: .* (from sdlmap.cache)" && cmp -s "$T/out.log.map" "$T/map1.txt"'
+printf '%s\n' "19000000aa00000000000000000000aa,Added Pad,a:b0,b:b1,platform:Linux," >> "$T/fwdb.txt"
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a changed firmware db is built again, with the new line" '! LOGF | grep -q "from sdlmap.cache" && grep -q "Added Pad" "$T/out.log.map"'
+head -c 3000 "$GD/sdlmap.cache" > "$GD/sdlmap.cut" && cp "$GD/sdlmap.cut" "$GD/sdlmap.cache"
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a cut cache is refused and built again, with the full text" '! LOGF | grep -q "from sdlmap.cache" && grep -q "Added Pad" "$T/out.log.map" && [ "$(wc -c < "$T/out.log.map")" -gt 3000 ]'
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 SDL_GAMECONTROLLERCONFIG="19000000bb00000000000000000000bb,Inherited Pad,a:b0,platform:Linux,"
+check "another inherited mapping is another key: built again, with that line" '! LOGF | grep -q "from sdlmap.cache" && grep -q "Inherited Pad" "$T/out.log.map"'
+chmod 555 "$GD" 2>/dev/null
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a folder that cannot be written still starts the game" '[ "$(grep -c "^args:" $T/out.log)" -ge 1 ]'
+chmod 755 "$GD" 2>/dev/null
+
 echo
 echo "launcher test: $PASS passed, $FAIL failed (files kept under $ROOT)"
 [ "$FAIL" = 0 ]

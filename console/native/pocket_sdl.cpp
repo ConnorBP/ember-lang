@@ -576,6 +576,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_Window* win = nullptr;
     if (opt.look != ember::display::kLookOff) {
         std::string stage, reason;
+        {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
+            const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
+            if (!(sc0 && std::string(sc0) == "off") && !opt.saves_dir.empty()) {
+                const std::string dir = (std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string();
+                const std::string build = std::string("pocket ") + __DATE__ + " " + __TIME__;
+                glp.dg.set_program_cache(dir, build);
+                glp.sg.preset_program_cache(dir, build);
+            }
+        }
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
         if (use_gl) {
             int dw = 0, dh = 0;
@@ -583,10 +592,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
             const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
             ember::lt_event("gl_window_open");
+            if (ember::lt_on()) std::fprintf(stderr, "LTCACHE display loaded=%d built=%d stored=%d refused=%d load_ms=%.1f build_ms=%.1f; shader init loaded=%d built=%d\n", glp.dg.cache_stats().loaded, glp.dg.cache_stats().built, glp.dg.cache_stats().stored, glp.dg.cache_stats().refused, glp.dg.cache_stats().load_ms, glp.dg.cache_stats().build_ms, glp.sg.cache_stats().loaded, glp.sg.cache_stats().built);
             use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
             ember::lt_event("gl_finish_done");
             if (!use_gl) glp.close();
         }
+        if (opt.wait_load && !opt.wait_load()) {   // the first cart did not load (the error is printed): nothing of the window is wanted
+            if (use_gl) glp.close();
+            SDL_Quit();
+            return 2;
+        }
+        ember::lt_event("load_joined");
         if (use_gl) {
             win = glp.win;
             // vox_see (plan_GPU_SHADERS, RAYS.md): the walk in a pass of its own where the context can draw it (RG32UI), else inside the shader. Before any cart loads.
@@ -620,6 +636,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     SDL_Renderer* ren = nullptr;
     SDL_Texture* tex = nullptr;
+    if (opt.wait_load && !opt.wait_load()) {   // (the look-off path, which has no GL block above)
+        if (use_gl) glp.close();
+        else if (win) SDL_DestroyWindow(win);
+        SDL_Quit();
+        return 2;
+    }
     const int fb_w = ec_width();
     const int fb_h = ec_height();
     if (!use_gl) {
@@ -695,6 +717,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     ember::lt_event("model_ready");
+    // (Not before the load has joined: the lane filters compile Ember scripts and read the code generation level the load sets.)
     AudioSynth synth;
     if (!opt.no_audio) {
         if (synth.init(opt.quiet)) {
@@ -724,6 +747,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    ember::lt_event("audio_done");
     InputState input;
     input.init_from_env();
     input.quiet = opt.quiet;
@@ -1070,6 +1094,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             dst[i] = row(l)[fbp[i] & 15];
         }
     };
+    ember::lt_event("loop_begin");
     bool running = true;
     int chord_ticks = 0;
     bool wait_chord_release = false;
@@ -1394,6 +1419,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (ow > 0 && oh > 0) relayout(ow, oh);
     }
 
+    ember::lt_event("relayout_done");
     int shown_ladder_level = 0;
     // EMBER_POCKET_PERF=1: PERF per wall second and PERF_SUMMARY per minute and at exit, on stderr.
     const char* perf_env = std::getenv("EMBER_POCKET_PERF");
@@ -1420,6 +1446,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
+        { static bool once = false; ember::lt_event_once("loop_top", once); }
 
         // The loop time the ladder sees: taken at the top of the iteration (rAF's timestamp).
         const double t_top_ms = double(SDL_GetPerformanceCounter()) * 1000.0 / freq;
@@ -1592,6 +1619,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             ec_set_pad_caps(input.pad_caps());
             const double tk0 = draw_trace ? tnow() : 0.0;
             const int trc = ec_tick_ex(cart_buttons & 0xFFFFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
+            { static bool once = false; ember::lt_event_once("first_tick_done", once); }
             if (draw_trace) { const double tk = tnow() - tk0; dtr.tick += tk; dtr.tick_max = std::max(dtr.tick_max, tk); ++dtr.ticks; }
             ember::linux_save::blob_host().poll();
             if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }

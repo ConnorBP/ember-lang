@@ -1082,3 +1082,15 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is met for the emitting part.
 - [ ] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
 - [ ] `tools/ci/check_ci_coverage.py` prints 12 problems about scripts of other jobs (`filter_lane_test.sh`, `handheld_scores_test.cjs`, ...); this branch added no test name and no script.
+
+## What the player waits for (2026-12-25, branch `feat/load-time-2`, details in `docs/ROADMAP.md`, "What the player waits for")
+- [x] Tap to first picture on the handheld (windowed start, five runs, ms, medians): Cairnlight 5,099 to 2,159, Steamworks 3,720 to 1,416, Romi's Castle 3,572 to 1,433, ember_pong 1,973 to 796.
+- [x] `EMBER_LOAD_TIMING=1` also prints `LTEVENT name epoch_ms` for the points of a start (process start, scripts, cart resolved, SDL in three steps, GL, load joined, audio, first tick, first picture), `LTCACHE` for the saved GPU programs.
+- [x] The front end asked `dynamic_cast` hundreds of thousands of times (half of the whole Cairnlight load on the handheld): `ast_as<T*>` (`src/ast_cast.hpp`) gives the same answer with one pointer compare for the AST node classes. `ec_load` of Cairnlight 3,404 to 1,540 ms, Steamworks 2,191 to 975, Castle 2,030 to 931, ember_pong 540 to 250. Same machine code (digests of all carts at all levels), same diagnostics (the whole suite, also in a build that compares every answer with `dynamic_cast`).
+- [x] The display's seven GPU programs and the shader pipeline's two are saved as program binaries (the same `shader_programs` folder and key rules as the cart shaders) and loaded in 5 ms instead of 670 ms; the first start after an update builds them as before.
+- [x] The first cart loads on a thread while the window and the GPU come up (`EMBER_LOAD_OVERLAP=0` loads first, as before): 280 to 650 ms less.
+- [x] The launcher script (`tools/ans13/Ember Pocket.sh`) took 600 ms before the program started, 400 of them building the controller mapping text from the 257 KB firmware db; the text is kept in `sdlmap.cache` (key = hash of the files and the inherited strings): 220 ms.
+- [ ] Left in the start (ember_pong, ms): SDL pads 215 (joystick init), audio device 140 (lane filters compile Ember: not before the load joined, they read the code generation level the load sets), border and status bar raster 90, first picture 40, script 220. The pads could open on a thread of their own.
+- [ ] The launcher script's `sleep 1` after stopping the menu and its `--help` check (12 ms) were not changed; the first is not measured.
+- [ ] Thread safety of the overlap rests on: nothing before the join touches the console core, the loader thread has its own alternate signal stack, a failed load closes the window and exits 2. Not run on Mac or Windows.
+- [ ] Web modules: `src/` changed (front end type tests); the modules need a rebuild and a new `console/web_module_inputs.txt` (not done here).

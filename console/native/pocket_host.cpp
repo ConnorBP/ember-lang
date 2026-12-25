@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -1269,11 +1270,34 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
 
     lt_event("cart_resolved");
     bool watchdog_armed = false;
-    if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
+    // A windowed start loads the first cart on a thread of its own while the window, the GL context and the display's programs come up: the two
+    // do not touch each other (the frontend waits for the load before its first use of the console core). EMBER_LOAD_OVERLAP=0 loads first.
+    struct Preload {
+        std::thread th;
+        bool ok = false;
+        bool joined = false;
+        bool wait() { if (!joined) { joined = true; if (th.joinable()) th.join(); } return ok; }
+        ~Preload() { wait(); }
+    } pre;
+    const char* ov = std::getenv("EMBER_LOAD_OVERLAP");
+    if (!opt.headless && defaults.run_windowed && !(ov && std::strcmp(ov, "0") == 0)) {
+        pre.th = std::thread([&]() {
+            install_thread_altstack();
+            pre.ok = load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market);
+            lt_event("cart_loaded");
+        });
+        opt.wait_load = [&pre]() { return pre.wait(); };
+    } else if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
+        return 2;
+    }
 
-    lt_event("cart_loaded");
+    if (!pre.th.joinable()) lt_event("cart_loaded");
     if (!opt.headless) {
-        if (defaults.run_windowed) return defaults.run_windowed(opt, initial, market, watchdog_armed);
+        if (defaults.run_windowed) {
+            const int rc = defaults.run_windowed(opt, initial, market, watchdog_armed);
+            pre.wait();
+            return rc;
+        }
         std::fprintf(stderr,
             "error: ember_pocket_native was built without SDL2; pass --headless or rebuild with SDL2\n");
         return 2;

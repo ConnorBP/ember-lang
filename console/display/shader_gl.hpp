@@ -106,6 +106,8 @@ class ShaderGl {
   // text, the driver's name and version and `build_id` (the console's build); a file that does not match, or does not link, is ignored and
   // the program is built again. Does nothing when the driver has no program binaries. Call before add_program.
   void set_program_cache(const std::string& dir, const std::string& build_id);
+  // The same, but before init: init then loads its own two programs from the cache too (nothing here touches GL until init).
+  void preset_program_cache(const std::string& dir, const std::string& build_id) { want_cache_dir_ = dir; cache_build_ = build_id; }
   struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
   const CacheStats& cache_stats() const { return cstats_; }
   // The run time limit (plan_GPU_SHADERS 10.1): off until pace_start. A fence after each picture (never waited for) tells how long the chip
@@ -211,6 +213,7 @@ class ShaderGl {
   int pace_skipped_ = 0;
   ProgramCache cache_;
   std::string cache_build_;
+  std::string want_cache_dir_;
   CacheStats cstats_;
   bool ready_ = false;
   std::string version_;

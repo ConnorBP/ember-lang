@@ -224,8 +224,9 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   g_.GetIntegerv(MAX_TEXTURE_SIZE, &mt);
   if (mt < kW || mt < kH) { err = "GL_MAX_TEXTURE_SIZE is " + std::to_string(mt); return false; }
   std::string e;
+  if (!want_cache_dir_.empty()) set_program_cache(want_cache_dir_, cache_build_);
   if (!compile(VERTEX_SHADER, kVS, vs_, e)) { err = e; return false; }
-  if (!link(kResolveFS, resolve_.id, e) || !link(kFixupFS, fixup_.id, e)) {
+  if (!link(kResolveFS, resolve_.id, e, true) || !link(kFixupFS, fixup_.id, e, true)) {
     err = e;
     g_.DeleteShader(vs_);
     vs_ = 0;

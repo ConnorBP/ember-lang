@@ -42,27 +42,83 @@ bool DisplayGl::compile(unsigned type, const std::string& src, unsigned& out, st
   return true;
 }
 
-bool DisplayGl::make_prog(const char* what, const std::string& vs, const std::string& fs, Prog& p, std::string& err) {
+ProgramCache::Key DisplayGl::cache_key(const std::string& vs, const std::string& fs) const {
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  return ProgramCache::KeyBuilder().add("display").add(vs).add(fs).add(str(VERSION)).add(str(RENDERER)).add(str(VENDOR))
+      .add(str(SHADING_LANGUAGE_VERSION)).add(cache_build_).done();
+}
+
+// One program: from a saved binary when the cache has one that fits and the driver takes it, else compiled and linked (and then saved).
+bool DisplayGl::link_cached(const std::string& vs, const std::string& fs, unsigned& id, std::string& err, const char* what) {
+  using Clock = std::chrono::steady_clock;
+  const auto t0 = Clock::now();
+  auto ms = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  const bool save = cache_.enabled();
+  ProgramCache::Key key;
+  if (save) {
+    key = cache_key(vs, fs);
+    uint32_t format = 0;
+    std::vector<uint8_t> bin;
+    if (cache_.load(key, format, bin)) {
+      const unsigned p = g_.CreateProgram();
+      g_.GetError();
+      g_.ProgramBinary(p, format, bin.data(), (GLsizei)bin.size());
+      GLint ok = 0;
+      g_.GetProgramiv(p, LINK_STATUS, &ok);
+      if (ok && g_.GetError() == NO_ERROR_) {
+        id = p;
+        ++cstats_.loaded;
+        cstats_.load_ms += ms();
+        return true;
+      }
+      g_.GetError();
+      g_.DeleteProgram(p);
+      ++cstats_.refused;   // the driver would not take it: built again below
+    }
+  }
+  const auto t1 = Clock::now();
   unsigned v = 0, f = 0;
   if (!compile(VERTEX_SHADER, vs, v, err)) { err = std::string(what) + ": " + err; return false; }
   if (!compile(FRAGMENT_SHADER, fs, f, err)) { g_.DeleteShader(v); err = std::string(what) + ": " + err; return false; }
-  const unsigned id = g_.CreateProgram();
-  g_.AttachShader(id, v);
-  g_.AttachShader(id, f);
-  g_.BindAttribLocation(id, 0, "a_pos");
-  g_.BindAttribLocation(id, 1, "a_loc");
-  g_.LinkProgram(id);
+  const unsigned p = g_.CreateProgram();
+  g_.AttachShader(p, v);
+  g_.AttachShader(p, f);
+  g_.BindAttribLocation(p, 0, "a_pos");
+  g_.BindAttribLocation(p, 1, "a_loc");
+  if (save) g_.ProgramParameteri(p, PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
+  g_.LinkProgram(p);
   g_.DeleteShader(v);
   g_.DeleteShader(f);
   GLint ok = 0;
-  g_.GetProgramiv(id, LINK_STATUS, &ok);
+  g_.GetProgramiv(p, LINK_STATUS, &ok);
   if (!ok) {
     GLchar log[1024] = {};
-    g_.GetProgramInfoLog(id, (GLsizei)sizeof log - 1, nullptr, log);
+    g_.GetProgramInfoLog(p, (GLsizei)sizeof log - 1, nullptr, log);
     err = std::string(what) + ": link: " + log;
-    g_.DeleteProgram(id);
+    g_.DeleteProgram(p);
     return false;
   }
+  if (save) {
+    ++cstats_.built;
+    cstats_.build_ms += std::chrono::duration<double, std::milli>(Clock::now() - t1).count();
+    GLint len = 0;
+    g_.GetProgramiv(p, PROGRAM_BINARY_LENGTH, &len);
+    if (len > 0 && g_.GetError() == NO_ERROR_) {
+      std::vector<uint8_t> bin((size_t)len);
+      GLsizei got = 0;
+      GLenum format = 0;
+      g_.GetProgramBinary(p, len, &got, &format, bin.data());
+      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
+    }
+    g_.GetError();
+  }
+  id = p;
+  return true;
+}
+
+bool DisplayGl::make_prog(const char* what, const std::string& vs, const std::string& fs, Prog& p, std::string& err) {
+  unsigned id = 0;
+  if (!link_cached(vs, fs, id, err, what)) return false;
   p.id = id;
   return true;
 }
@@ -120,6 +176,14 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   g_ = gl;
   if (!g_.complete()) { err = "the GL function table is incomplete"; return false; }
   g_.GetError();   // drop whatever the frontend left behind
+  cstats_ = CacheStats();
+  cache_.set_dir(g_.can_save_programs() ? want_cache_dir_ : std::string());
+  if (cache_.enabled()) {
+    GLint nfmt = 0;
+    g_.GetIntegerv(NUM_PROGRAM_BINARY_FORMATS, &nfmt);
+    if (nfmt <= 0) cache_.set_dir(std::string());
+    g_.GetError();
+  }
   const GLubyte* r = g_.GetString(RENDERER);
   const GLubyte* v = g_.GetString(VERSION);
   info_ = Info();

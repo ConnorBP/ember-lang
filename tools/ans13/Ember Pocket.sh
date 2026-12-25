@@ -206,6 +206,34 @@ map_take() {
     }'
 }
 nlines() { if [ -n "$1" ]; then printf '%s\n' "$1" | grep -c .; else echo 0; fi; }
+# The mapping text depends only on the db files (name and content), the strings the environment brings and the budget, and building it costs about
+# 0.4 s on the handheld (awk and grep over 260 KB, several times). So the result is kept beside the program (sdlmap.cache: key = a hash of all of that, hash of the text,
+# the two log lines, the text) and used again while the key is the same. A cut or changed file does not match its checksum and is built again;
+# a folder that cannot be written just builds every time, as before.
+MAP_CACHE="$GAMEDIR/sdlmap.cache"
+MAP_CACHED=0
+MAP_CK=""; for t in sha256sum md5sum cksum; do command -v "$t" >/dev/null 2>&1 && { MAP_CK="$t"; break; }; done   # the handheld's busybox has no cksum
+MAP_KEYV=""
+if [ -n "$MAP_CK" ]; then
+  MAP_KEYV="$( { for f in "$GAMEDIR/gamecontrollerdb.txt" /opt/inttools/gamecontrollerdb.txt "${EMBER_POCKET_FWDB:-/storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt}" \
+                   "${PMDIRS[@]/%//gamecontrollerdb.txt}"; do
+                   [ -r "$f" ] && { echo "$f"; cat "$f"; }
+                 done
+                 printf '%s\n%s\n%s\n%s\n' "${SDL_GAMECONTROLLERCONFIG:-}" "${sdl_controllerconfig:-}" "$SDL_MAP_BUDGET" "v1"; } 2>/dev/null | "$MAP_CK" 2>/dev/null )"
+fi
+if [ -n "$MAP_KEYV" ] && [ -r "$MAP_CACHE" ]; then
+  { IFS= read -r c_key; IFS= read -r c_sum; IFS= read -r c_i1; IFS= read -r c_i2; c_body="$(cat)"; } < "$MAP_CACHE" 2>/dev/null
+  if [ "$c_key" = "$MAP_KEYV" ] && [ -n "$c_body" ] && [ "$(printf '%s\n' "$c_body" | "$MAP_CK" 2>/dev/null)" = "$c_sum" ]; then
+    SDLMAP="$c_body"
+    MAP_INFO1="$c_i1 (from sdlmap.cache)"; MAP_INFO2="$c_i2"
+    export SDL_GAMECONTROLLERCONFIG="$SDLMAP"
+    echo "$MAP_INFO1"
+    [ -n "$MAP_INFO2" ] && echo "$MAP_INFO2"
+    MAP_CACHED=1
+  fi
+fi
+if [ "$MAP_CACHED" = 0 ]; then
+MAP_INFO1=""; MAP_INFO2=""
 MAP_SHIPPED_RAW=""
 [ -f "$GAMEDIR/gamecontrollerdb.txt" ] && MAP_SHIPPED_RAW="$(map_clean "$GAMEDIR/gamecontrollerdb.txt")"
 MAP_ENV_RAW="${SDL_GAMECONTROLLERCONFIG:-}"
@@ -234,10 +262,17 @@ done
 if [ -n "$SDLMAP" ]; then
   export SDL_GAMECONTROLLERCONFIG="$SDLMAP"
 fi
-echo "  pad mappings: $(nlines "$SDLMAP") lines, ${#SDLMAP} bytes exported (cap $SDL_MAP_BUDGET); kept/offered: shipped $(nlines "$MAP_SHIPPED")/$(nlines "$MAP_SHIPPED_RAW"), firmware $(nlines "$MAP_FW")/$(nlines "$MAP_FW_RAW")${MAP_FW_FILES:+ ($MAP_FW_FILES )}, inherited SDL_GAMECONTROLLERCONFIG $(nlines "$MAP_ENV")/$(nlines "$MAP_ENV_RAW"), PortMaster sdl_controllerconfig $(nlines "$MAP_PM")/$(nlines "$MAP_PM_RAW")"
+MAP_INFO1="  pad mappings: $(nlines "$SDLMAP") lines, ${#SDLMAP} bytes exported (cap $SDL_MAP_BUDGET); kept/offered: shipped $(nlines "$MAP_SHIPPED")/$(nlines "$MAP_SHIPPED_RAW"), firmware $(nlines "$MAP_FW")/$(nlines "$MAP_FW_RAW")${MAP_FW_FILES:+ ($MAP_FW_FILES )}, inherited SDL_GAMECONTROLLERCONFIG $(nlines "$MAP_ENV")/$(nlines "$MAP_ENV_RAW"), PortMaster sdl_controllerconfig $(nlines "$MAP_PM")/$(nlines "$MAP_PM_RAW")"
+echo "$MAP_INFO1"
 [ -n "$SDLMAP" ] && [ "$(nlines "$SDLMAP")" -lt $(( $(nlines "$MAP_SHIPPED_RAW") + $(nlines "$MAP_FW_RAW") + $(nlines "$MAP_ENV_RAW") + $(nlines "$MAP_PM_RAW") )) ] && \
-  echo "  (lines dropped: other platforms than Linux, and whatever did not fit under the cap)"
+  MAP_INFO2="  (lines dropped: other platforms than Linux, and whatever did not fit under the cap)"
+[ -n "$MAP_INFO2" ] && echo "$MAP_INFO2"
 unset MAP_SHIPPED_RAW MAP_ENV_RAW MAP_PM_RAW MAP_FW_RAW
+  if [ -n "$MAP_KEYV" ] && [ -n "$SDLMAP" ]; then
+    { printf '%s\n%s\n%s\n%s\n%s\n' "$MAP_KEYV" "$(printf '%s\n' "$SDLMAP" | "$MAP_CK" 2>/dev/null)" "$MAP_INFO1" "$MAP_INFO2" "$SDLMAP"; } > "$MAP_CACHE.$$" 2>/dev/null \
+      && mv -f "$MAP_CACHE.$$" "$MAP_CACHE" 2>/dev/null || rm -f "$MAP_CACHE.$$" 2>/dev/null
+  fi
+fi
 
 # Is any connected joystick covered by a mapping? Decides the safety timer (section 6). GUIDs from /proc/bus/input/devices (only devices with a
 # jsN handler), compared without the name CRC (characters 5-8), against the exported text and any file named by SDL_GAMECONTROLLERCONFIG_FILE.
