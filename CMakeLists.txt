@@ -3921,6 +3921,7 @@ if(NOT EMBER_WASM_INTERP AND EMBER_BUILD_VST3)
     add_subdirectory(examples/music_plugin)
 endif()
 
+if(NOT EMBER_WASM_INTERP)   # (the wasm builds have no Threads::Threads and run no host tests)
 # list_store_faults_test: the same unit test with the store's built-in faults compiled in; each fault must make it fail
 # (a control that must fail: docs/planning/plan_TYPED_CONTAINERS.md 9.3).
 add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
@@ -3931,3 +3932,4 @@ foreach(_lf 1 2 3 4 5 6 7 8 9 10)
         -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)
 endforeach()
+endif()
