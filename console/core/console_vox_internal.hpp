@@ -39,6 +39,7 @@ inline void touch_ptr(const uint8_t* p) { const State& S = mut(); touch_idx(S.xl
 void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
 void touch_all();                         // a new world, a load: every row
 void look_changed();                      // a texture or a block look changed
+void unwant_skin();                       // a new world: the look table carries no smaller pictures until a shader asks again (want_skin)
 
 // ---- the endless window (console_vox_window.cpp) ----
 // The window keeps 256 pieces of 16 x 16 columns; the piece in the slot of a physical column (x, z) is world piece (rcx, rcz). g_win_nbr[slot] has bit d

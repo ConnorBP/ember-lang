@@ -620,6 +620,9 @@ int64_t n_vox_kind(int64_t id) { return vox::block_flags(int(id & 127)); }
 int64_t n_vox_paint(int64_t id, int64_t side) {
     return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1], vox::near_face(g_vfar, g_vdir[0], g_vdir[1], g_vdir[2], int(side)));
 }
+int64_t n_vox_skin(int64_t id, int64_t side, int64_t x, int64_t y, int64_t z, float calm) {
+    return vox::skin(int(id & 127), int(side), int(x), int(y), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), calm);
+}
 int64_t n_vox_main(int64_t id, int64_t side) { return vox::paint_main(int(id & 127), int(side)); }
 float vox_light_cs(int64_t cs, int which) {
     return vox::light((cs & 511) - 1, ((cs >> 9) & 511) - 1, ((cs >> 18) & 511) - 1, int((cs >> 27) & 7), g_vuv[0], g_vuv[1], which);
@@ -985,6 +988,7 @@ void n_shade(int64_t rect, int64_t idx) {
         c.raw.insert(c.raw.end(), p, p + u.size);
         c.u32.push_back(gpu_view(u, p));
     }
+    if (se.g.uses_skin) vox::want_skin();
     if (se.g.uses_vox) {
         c.has_vcam = true;
         vox::camera(c.vcam);
@@ -1173,6 +1177,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
     b.add("__vox_paint", I, {I, I}, (void*)&n_vox_paint);
     b.add("__vox_main", I, {I, I}, (void*)&n_vox_main);
+    b.add("__vox_skin", I, {I, I, I, I, I, F}, (void*)&n_vox_skin);
     b.add("__vox_sky", F, {I}, (void*)&n_vox_sky);
     b.add("__vox_lamp", F, {I}, (void*)&n_vox_lamp);
     b.add("__frame", I, {}, (void*)&n_frame);

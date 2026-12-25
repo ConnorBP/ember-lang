@@ -161,7 +161,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
     ShaderGl::VoxFrame vf;
     vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
-    vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+    vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
     for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
     vf.dims[3] = ec_vox_info(4);
     far_fill(sg, vf);
@@ -311,7 +311,7 @@ bool exec_plan(ShaderGl& sg, int budget) {
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
   ShaderGl::VoxFrame vf;
   vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
-  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
   for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
   vf.dims[3] = ec_vox_info(4);
   sg.vox_frame(vf);
@@ -1282,7 +1282,7 @@ int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
   ShaderGl::VoxFrame vf;
   vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
-  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
   for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
   vf.dims[3] = ec_vox_info(4);
   far_fill(sg, vf);

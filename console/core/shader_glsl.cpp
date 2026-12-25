@@ -81,6 +81,24 @@ const char kLastGlsl[] =
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
 
+// vox_skin: the block's picture at every distance. Rows 176 .. 335 of the look table: a sheet of 15 x 15 texels for each texture, sizes 8, 4, 2, 1 along u and along v
+const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int id, int side, int x, int y, int z, float calm) {
+  int ti = e_vox_tex(id, side);
+  if (ti >= 160) return 134;
+  if (side == 4) return e_vox_paint(id, side) | 128;
+  vec3 a = abs(e_vdir);
+  float c = max(side == 1 ? a.x : (side == 2 ? a.z : a.y), 0.0001);
+  vec2 w = side == 1 ? a.zy : (side == 2 ? a.xy : a.xz);
+  uint r = uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u; r ^= r >> 13;
+  vec2 k = max(w, vec2(c)) * (e_vfar * 16.0 / u_vcam[12] * calm * (0.8 + float(int(r & 15u)) * 0.025) / c);
+  ivec2 l = ivec2(step(vec2(1.0), k) + step(vec2(2.0), k) + step(vec2(4.0), k));
+  ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
+  if ((e_vox_kind(id) & 32) != 0) q = (q + (side == 0 || side == 3 ? ivec2((r >> 4) & 7u, (r >> 8) & 7u) : ivec2((r >> 4) & 7u, 0u))) & 7;
+  q = 16 - (ivec2(16) >> l) + (q >> l);
+  return e_vlook(176 + ti, q.y * 16 + q.x);
+}
+)GLSL";
+
 // Counting bits (plan 10.6): GLSL ES 3.00 has no bit count, so it is written out. The C++ twin is n_bits / n_low_bit in console_shader.cpp.
 const char kBitsGlsl[] =
     "int e_bits(int a) { uint v = uint(a); v -= (v >> 1) & 0x55555555u; v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u); return int((((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24); }\n"
@@ -522,7 +540,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
         {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_start", {"e_vox_start", 200, 2}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
         {"__vox_hi", {"e_vox_hi", kCostStep, 1}}, {"__vox_clear", {"e_vox_clearr", 12000, 1}}, {"__vox_cfrom", {"e_vox_cfrom", kCostStep, 3}}, {"__vox_cdir", {"e_vox_cdir", kCostStep, 3}}, {"__vox_l3", {"e_vox_l3", 2500, 3}}, {"__vox_l", {"e_vox_l", kCostStep, 1}},
-        {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
+        {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}}, {"__vox_skin", {"e_vox_skin", 200, 6}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
         // whole-number noise and hashes (plan 10.4; console_noise.hpp is the CPU twin). Measured on the G31: noise 11 ns, 3D and perlin 19, a layer more each time
         {"__hash2", {"e_hash2", 20, 2}},       {"__hash3", {"e_hash3", 25, 3}},
@@ -598,6 +616,7 @@ public:
             } else g += kVoxGlsl;
         }
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
+        if (uses_skin_) g += kVoxSkinGlsl;
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
         if (out_.reads_last) g += kLastGlsl;
         if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;
@@ -668,6 +687,7 @@ private:
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     int64_t counted_ = 0;                         // steps of the counted loops of the function being written (plan 10.1)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool uses_skin_ = false;
     bool uses_vox_top_ = false;                   // vox_top
     bool uses_vox_home_ = false;                  // vox_home
     bool uses_bits_ = false;                      // bits or low_bit
@@ -1585,6 +1605,7 @@ private:
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
         if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
+        if (bn == "__vox_skin") { uses_skin_ = true; out_.uses_skin = true; }
         if (bn == "__vox_top") uses_vox_top_ = true;
         if (bn == "__vox_home") uses_vox_home_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;

@@ -288,10 +288,10 @@ EC_API const uint8_t* ec_shade_snap_fb(int i);          // the picture at the ca
 EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or null
 // The block world in a shader (plan_GPU_SHADERS stage 5; console_vox_gpu.cpp). A host calls ec_vox_plan once a frame before it draws a shader that
 // uses `vox` (ec_shader_info flag 16), carries out the ops it returns on three textures of its own, and draws from copy ec_vox_info(7).
-EC_API int ec_vox_info(int which);                      // 0 a world exists, 1 2 3 its sides, 4 highest block (y + 1), 5 rows of 2,048 bytes, 6 look version, 7 copy to draw from (-1 none), 8 drawn copy is current, 11 every one of the three copies has been complete once (what gpu() waits for), 9 an endless world's ready cells round the eye (vox_ready, at most 128; 0 otherwise)
+EC_API int ec_vox_info(int which);                      // 0 a world exists, 1 2 3 its sides, 4 highest block (y + 1), 5 rows of 2,048 bytes, 6 look version, 7 copy to draw from (-1 none), 8 drawn copy is current, 12 rows of the look table (its width is 256), 11 every one of the three copies has been complete once (what gpu() waits for), 9 an endless world's ready cells round the eye (vox_ready, at most 128; 0 otherwise)
 EC_API const uint8_t* ec_vox_cells(void);               // the cells, whole rows of 2,048 bytes: (x * sz + z) * sy + y, an air cell carries its light
 EC_API const uint8_t* ec_vox_heights(void);             // the map of heights, 256 x 320 RGBA8UI texels = 327,680 bytes (console_vox_gpu.hpp); upload with the plan's kind 2 ops
-EC_API const uint8_t* ec_vox_look(void);                // 256 x 176 bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
+EC_API const uint8_t* ec_vox_look(void);                // 256 x ec_vox_info(12) bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
 EC_API int ec_vox_plan(int budget);                     // what to upload this frame, at most `budget` bytes; returns the number of ops
 EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's textures: 2,048 x rows R8UI and the maps 256 x 320 RGBA8UI, no data; 1 upload cell rows; 2 upload rows of ec_vox_heights(), 1,024 bytes a row), 1 copy 0..2, 2 first row, 3 rows
 EC_API void ec_vox_gpu_reset(void);                     // the host lost its textures (context loss): every copy is made again

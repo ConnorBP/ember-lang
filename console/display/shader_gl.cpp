@@ -432,10 +432,10 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
       g_.GenTextures(1, &look_tex_);
       g_.BindTexture(TEXTURE_2D, look_tex_);
       set_params();
-      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, 256, 176, 0, kRedInteger, UNSIGNED_BYTE, f.look);
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, 256, f.look_h, 0, kRedInteger, UNSIGNED_BYTE, f.look);
     } else {
       bind(10, look_tex_);
-      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, 176, kRedInteger, UNSIGNED_BYTE, f.look);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, f.look_h, kRedInteger, UNSIGNED_BYTE, f.look);
     }
     look_ver_ = f.look_ver;
     ++see_gen_;

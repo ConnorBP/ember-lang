@@ -873,7 +873,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
         ember::display::ShaderGl::VoxFrame vf;
         vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
-        vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+        vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
         for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
         vf.dims[3] = ec_vox_info(4);
         if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_first = ec_far_rows(int(glp.sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(glp.sg.far_seen()), 1); }

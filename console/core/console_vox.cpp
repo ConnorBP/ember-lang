@@ -247,6 +247,7 @@ void reset() {
     reg_cold_start();
     path_reset();
     g = State();
+    unwant_skin();
     for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
     touch_all();
     look_changed();

@@ -348,8 +348,8 @@
         }
       }
       if (v.look && v.lookVer !== lookVer) {
-        if (!lookTex) { lookTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 256, 176, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
-        else { gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 176, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
+        if (!lookTex) { lookTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 256, v.lookH || 176, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
+        else { gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, v.lookH || 176, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
         lookVer = v.lookVer; seeGen++;
       }
       if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks, and a map without a column (every texel 0, 0, 255, 0)
@@ -775,7 +775,7 @@
         const cp = M._ec_vox_cells(), lp2 = M._ec_vox_look(), rows = M._ec_vox_info(5);
         const hp2 = typeof M._ec_vox_heights === 'function' ? M._ec_vox_heights() : 0;   // the map of heights (7.3 A): 320 rows of 1,024 bytes; an older module has none
         state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 320 * 1024) : null, display: M._ec_vox_info(7),
-                      look: M.HEAPU8.subarray(lp2, lp2 + 256 * 176), lookVer: M._ec_vox_info(6),
+                      lookH: M._ec_vox_info(12) || 176, look: M.HEAPU8.subarray(lp2, lp2 + 256 * (M._ec_vox_info(12) || 176)), lookVer: M._ec_vox_info(6),
                       dims: [M._ec_vox_info(1), M._ec_vox_info(2), M._ec_vox_info(3), M._ec_vox_info(4)], far: null };
         if (M._ec_far_info && M._ec_far_info(0)) {   // the far map: its texels, the stamp and the rows that changed since the stamp the pipeline holds
           const seen = pipe.farSeen ? pipe.farSeen() : 0, fp = M._ec_far_data(), nb = M._ec_far_info(4);

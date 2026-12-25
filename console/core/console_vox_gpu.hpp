@@ -7,8 +7,10 @@
 
 namespace ember::console::vox {
 
-constexpr int kLookW = 256, kLookH = 176;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
+constexpr int kLookW = 256, kLookH = 336;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
                                             // 163 its kind (block_flags), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made (see look_pack)
+constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block)
+int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row
@@ -83,6 +85,8 @@ void latch_frame();
 // Fills the 256 x 176 look table.
 void look_pack(uint8_t* out);
 uint32_t look_version();
+void want_skin();     // a cart's shader calls vox_skin: the look table carries the smaller pictures from now on
+void unwant_skin();
 
 // ---- the map of heights (plan_GPU_SHADERS 7.3 A) ----
 // Texel (z, x), x and z 0..255: the column (x, z). Texel (gz, 256 + gx), 0..63: the group of 4 x 4 columns gx = x >> 2, gz = z >> 2. Bytes r g b a (a is 0):

@@ -74,8 +74,9 @@ class ShaderGl {
     const uint8_t* cells = nullptr;   // ec_vox_cells (whole rows)
     const uint8_t* heights = nullptr; // ec_vox_heights (256 x 320 RGBA8UI texels), taken after ec_vox_plan
     int display = -1;                 // ec_vox_info(7)
-    const uint8_t* look = nullptr;    // ec_vox_look (256 x 176)
+    const uint8_t* look = nullptr;    // ec_vox_look (256 x look_h)
     int look_ver = 0;
+    int look_h = 176;                 // rows of the look table (ec_vox_info(12); 176 for a core that does not say)
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
     // the far map of an endless world (ec_far_*): its texels (256 x 288 RG8UI, ec_far_data), the stamp (ec_far_info(1)) and the rows that changed since far_seen() (ec_far_rows); null: none
     const uint8_t* far_data = nullptr;
