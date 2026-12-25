@@ -1102,7 +1102,8 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 
 - [x] Shadow edges no longer go there and back with a still camera (`vox_sun` gets the plane as fixed whole numbers); the evening gold fades in over four blocks instead of changing a plain in one tick; the shade is deepened while the sun is low, so the long shadows stay readable until it is nearly down. Bundle, shader pin and level-0 record renewed.
 - [ ] Web modules are due (the cart's text changed again).
-- [ ] The handheld is now and then slow for a whole forest tour at view 112 (one run in about four, with every cart: each unit of the cart's work takes twice as long from some second on). Find what slows it (heat, the clock governor, another process) before the 60 pictures are promised without exception.
+- [ ] About one forest tour in six at view 112 is slow as a whole on the handheld (56.7 to 57.1 pictures a second, 20 to 33 seconds under 59), with the cart of before, the joined and the repaired one alike (one of six each on 2026-12-25). Find what slows the handheld (heat, the clock governor, another process) before the 60 pictures are promised without exception.
+- [ ] Older than this work: in the small world's real game five or six single pixels of a picture (edges of blocks) have another colour on the chip than on the processor.
 - [ ] The owner judges the evening: the gold on stone and brick, and how dark the shade may be in the last half minute.
 - [ ] The hue of the shade changes at a hard half of the soft shadow edge; at the tick of sunset a few hundred pixels change their shade hue at once. Both small; a fade by the ordered dither would end them.
 
