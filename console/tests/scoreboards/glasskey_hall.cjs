@@ -130,7 +130,7 @@ module.exports = async function run(ctx) {
     { name: 'every song posting to board 0', patches: ['lb_ui_run_end(g_k_score, g_song);', 'lb_ui_run_end(g_k_score, 0);'] },
     { name: 'a new attempt leaving the latch open', patches: ['fn kp_reset_run() {\n    lb_ui_run_begin();\n', 'fn kp_reset_run() {\n'] },
     { name: 'no SELECT on the clear card', patches: ['in_press(SELECT) && lb_available() != 0) {\n        lb_ui_open_run();', 'false) {\n        lb_ui_open_run();'] },
-    { name: 'no hint on the clear card', patches: ['    if (clear) { lb_ui_draw_hint(133); }\n', ''] },
+    { name: 'no hint on the clear card', patches: ['    if (clear) { lb_ui_draw_hint(129); }\n', ''] },
     { name: 'song 3 posting to the board of song 2', patches: ['if (i == 2) { return lb_board("song3"); }', 'if (i == 2) { return lb_board("song2"); }'] },
   ]);
 
