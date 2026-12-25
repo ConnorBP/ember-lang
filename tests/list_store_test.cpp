@@ -551,7 +551,7 @@ int main(int argc, char** argv) {
             for (int j = 0; j < 1000; ++j) {
                 const uint64_t w1 = uint64_t(j) + 1000, w2 = unmix(0x7777ull) ^ mixf(16 ^ w1);
                 std::string k(16, 0); std::memcpy(&k[0], &w1, 8); std::memcpy(&k[8], &w2, 8);
-                CHECK(put(s, M, k) == j + 1 + 0 || j == 0 || true);
+                CHECK(put(s, M, k) == j + 1);
             }
             const int64_t used = (int64_t(1) << 40) - ctx.budget_remaining;
             CHECK(used > 500000);
@@ -582,6 +582,25 @@ int main(int argc, char** argv) {
             clr();
             for (int i = 0; i < ok; ++i) CHECK(find(s, M, "key" + std::to_string(i)) == i);
             CHECK(find(s, M, "key" + std::to_string(ok)) == -1);
+        }
+        // 6b. a put that grows the entries and then cannot make room for the letters leaves the map whole and usable
+        {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            ListStore probe(g.data(), g.size(), {{16, 8, 16, "m", 1}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            // 255-byte keys: the 9th put grows the entries (8 to 16) and the letters (2048 to 4096)
+            auto key = [](int i) { std::string k(255, 'a'); k[0] = char('A' + i); return k; };
+            for (int i = 0; i < 8; ++i) CHECK(put(probe, M, key(i)) == i);
+            q->bytes_limit = q->bytes_used.load() + 1000;   // room for the grown entries (512 bytes), not for 4096 bytes of letters
+            CHECK(put(probe, M, key(8)) == -1);
+            clr();
+            CHECK(tp(g, 16).kn == 8);
+            for (int i = 0; i < 8; ++i) CHECK(find(probe, M, key(i)) == i);   // the place and the store agree
+            CHECK(probe.text_remove(M, 1, K(key(0)), 255) == 0 && find(probe, M, key(1)) == 0);
+            CHECK(put(probe, M, key(0)) == -1);   // still no room for 4096 bytes of letters: refused again, nothing is lost
+            clr();
+            CHECK(tp(g, 16).kn == 7 && find(probe, M, key(1)) == 0 && find(probe, M, key(7)) == 6);
         }
         // 7. hot swap: the letters follow (fault 15 leaves them behind)
         {

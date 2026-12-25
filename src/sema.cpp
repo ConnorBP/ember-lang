@@ -2790,7 +2790,7 @@ struct Checker {
     // maps with words as keys (`map[string]V`): the key entries are `map$key { a, e, h }` and the core has a third slice `b` (the letters)
     static bool tc_is_textkey(const Type* K) { return K && K->prim == Prim::Void && K->struct_name == "map$key"; }
     bool tc_check_map_key(ExprPtr& key, const Type* K);   // the key against the key type (a text key is a u8[]); false after reporting
-    ExprPtr tc_text_key_at(ExprPtr letters, ExprPtr entries, std::function<ExprPtr()> idx, Loc l);   // letters[entries[i].a .. entries[i].e]
+    ExprPtr tc_text_key_at(ExprPtr letters, std::function<ExprPtr()> entries, std::function<ExprPtr()> idx, Loc l);   // letters[entries[i].a .. entries[i].e]
     ExprPtr tc_gmap_text_key(const Expr& pure_path, const Type* mt, std::function<ExprPtr()> idx, Loc l);   // the key at an index of a map
     ExprPtr tc_gmap_letters_view(const Expr& pure_path, const Type* mt, Loc l);   // P.s[0].b, unchecked
     std::string tc_word(const Type* t) const { return tc_is_map(t) ? "map" : "list"; }
@@ -11917,8 +11917,9 @@ static ExprPtr tc_map_core_field(const Expr& path, bool isref, const char* field
 ExprPtr Checker::tc_gmap_keys_view(const Expr& path, const Type* mt, Loc l) { return tc_map_core_field(path, tc_is_mapref(mt), "k", l); }
 ExprPtr Checker::tc_gmap_values_view(const Expr& path, const Type* mt, Loc l) { return tc_map_core_field(path, tc_is_mapref(mt), "v", l); }
 ExprPtr Checker::tc_gmap_letters_view(const Expr& path, const Type* mt, Loc l) { return tc_map_core_field(path, tc_is_mapref(mt), "b", l); }
-ExprPtr Checker::tc_text_key_at(ExprPtr letters, ExprPtr entries, std::function<ExprPtr()> idx, Loc l) {
-    auto ent = [&]() { return tc::index(tc::clone_pure(*entries), idx(), l); };   // entries[i]
+ExprPtr Checker::tc_text_key_at(ExprPtr letters, std::function<ExprPtr()> entries, std::function<ExprPtr()> idx, Loc l) {
+    // the entries view is built fresh for each use: a clone of it would lose the mark of a list access (`tc_list`)
+    auto ent = [&]() { return tc::index(entries(), idx(), l); };   // entries[i]
     auto vw = std::make_unique<ViewExpr>();
     vw->loc = l;
     vw->base = std::move(letters);
@@ -11927,7 +11928,7 @@ ExprPtr Checker::tc_text_key_at(ExprPtr letters, ExprPtr entries, std::function<
     return vw;
 }
 ExprPtr Checker::tc_gmap_text_key(const Expr& path, const Type* mt, std::function<ExprPtr()> idx, Loc l) {
-    return tc_text_key_at(tc_gmap_letters_view(path, mt, l), tc_gmap_keys_view(path, mt, l), std::move(idx), l);
+    return tc_text_key_at(tc_gmap_letters_view(path, mt, l), [&]() { return tc_gmap_keys_view(path, mt, l); }, std::move(idx), l);
 }
 // The key of a map against its key type. A text key is a u8[]: a literal, a view of a bounded list, a parameter, the key of another map.
 bool Checker::tc_check_map_key(ExprPtr& key, const Type* K) {
@@ -12288,7 +12289,7 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
             if (tc_is_textkey(tc_gmap_key(st))) {   // the letters too are read through a view taken before the clear
                 const std::string bname = tc::temp_name("b", K);
                 out.push_back(tc::let(bname, nullptr, tc_gmap_letters_view(*a->value, st, l), false, l));
-                keyx = tc_text_key_at(tc::ident(bname, l), tc::ident(kname, l), [&]() { return tc::ident(iname, l); }, l);
+                keyx = tc_text_key_at(tc::ident(bname, l), [&]() { return tc::ident(kname, l); }, [&]() { return tc::ident(iname, l); }, l);
             } else keyx = tc::index(tc::ident(kname, l), tc::ident(iname, l), l);
             body.stmts.push_back(tc::expr_stmt(tc::assign(
                 tc::index(tc::clone_pure(*a->target), std::move(keyx), l),

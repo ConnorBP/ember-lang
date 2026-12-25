@@ -599,7 +599,7 @@ struct ListStore::Impl {
         const bool need_block = !compact || !pl.bspare;
         if (need_block) {
             if (!charge_bytes(&pl, ncap)) return false;
-            void* nb = alloc->alloc(size_t(ncap));
+            void* nb = alloc->alloc(size_t(LIST_FAULT(LF_HalfBlock) ? ncap / 2 : ncap));
             if (!nb) {
                 store_charge_delta(quota_for_charge(), -int64_t(ncap));
                 charged -= ncap;
@@ -621,8 +621,14 @@ struct ListStore::Impl {
                     if (!LIST_FAULT(LF_TextMoveStale)) { t.a = uint32_t(pos); t.e = uint32_t(pos + len); std::memcpy(pl.kblk + uint64_t(i) * 16, &t, 16); }
                     pos += len;
                 }
-                if (pl.bblk) pl.old.emplace_back(pl.bblk, pl.bcap);
-                if (pl.bspare) { pl.old.emplace_back(pl.bspare, pl.bcap); pl.bspare = nullptr; }
+                if (LIST_FAULT(LF_FreeOldBlock)) {   // the control: the old letters are freed at once
+                    if (pl.bblk) { alloc->release(pl.bblk, size_t(pl.bcap)); held -= pl.bcap; }
+                    if (pl.bspare) { alloc->release(pl.bspare, size_t(pl.bcap)); held -= pl.bcap; }
+                    pl.bspare = nullptr;
+                } else {
+                    if (pl.bblk) pl.old.emplace_back(pl.bblk, pl.bcap);
+                    if (pl.bspare) { pl.old.emplace_back(pl.bspare, pl.bcap); pl.bspare = nullptr; }
+                }
                 pl.bblk = static_cast<uint8_t*>(nb);
                 pl.bcap = ncap;
                 pl.blen = pos;
@@ -969,7 +975,10 @@ int64_t ListStore::text_put(const uint8_t* place, int64_t plen, const uint8_t* k
     if (!impl_->charge16(pl, cost + uint64_t(n))) return -1;   // the lookup and the letters stored
     const bool grows = uint64_t(pl->len + 1) > pl->cap;
     if (!impl_->ensure_map(*pl, pl->len + 1, false)) return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
-    if (!impl_->ensure_letters(*pl, uint64_t(n))) return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
+    if (!impl_->ensure_letters(*pl, uint64_t(n))) {
+        impl_->publish(*pl);   // the entries may have grown already: what the place shows must be what the store holds
+        return LIST_FAULT(LF_QuotaReturnsZero) ? 0 : -1;
+    }
     if (grows) {   // the table is new: where the key goes is looked up there
         uint64_t c2 = 0;
         impl_->text_lookup(*pl, k, uint64_t(n), h, UINT64_MAX, &c2, &slot);
@@ -987,6 +996,7 @@ int64_t ListStore::text_put(const uint8_t* place, int64_t plen, const uint8_t* k
     std::memset(pl->blk + uint64_t(at) * esz, 0, size_t(esz));
     pl->table[slot] = uint32_t(at + 1);
     pl->len += 1;
+    if (LIST_FAULT(LF_LenTooLarge) && pl->len == int64_t(pl->cap)) pl->len += 1;
     pl->found = at;
     impl_->publish(*pl);
     return at;
