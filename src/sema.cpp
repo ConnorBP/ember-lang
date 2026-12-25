@@ -3462,6 +3462,7 @@ struct Checker {
         struct Let { std::string name; const Type* ty; const Expr* init; bool is_const = false; };
         std::vector<Let> lets;
         std::vector<std::pair<std::string, const Expr*>> binds;
+        std::vector<bool> bind_is_foreach;   // parallel to binds: a for-each variable (its element type is that of the iterable)
         std::vector<const CallExpr*> script_calls;
         std::vector<const Expr*> write_targets;   // every assignment target (plain, compound, ++/--)
         std::vector<std::string> names;
@@ -3541,6 +3542,7 @@ struct Checker {
             if (fe->iter) {
                 scan_expr_for_escapes(*fe->iter, out);
                 out.binds.push_back({fe->var, fe->iter.get()});
+                out.bind_is_foreach.push_back(true);
             }
             out.names.push_back(fe->var);
             scan_body_for_escapes(fe->body, out);
@@ -3559,7 +3561,7 @@ struct Checker {
                     for (const auto& pf : arm.struct_pat.fields) {
                         if (pf.literal) continue;   // a literal field is matched, not bound
                         out.names.push_back(pf.name);
-                        if (ms->subject) out.binds.push_back({pf.name, ms->subject.get()});
+                        if (ms->subject) { out.binds.push_back({pf.name, ms->subject.get()}); out.bind_is_foreach.push_back(false); }
                     }
                 if (arm.guard) scan_expr_for_escapes(*arm.guard, out);
                 scan_body_for_escapes(arm.body, out);
@@ -3673,7 +3675,24 @@ struct Checker {
         for (int pass = 0; pass < 2; ++pass)
             for (const auto& l : scan.lets)
                 env.bind(l.name, l.ty ? l.ty : (l.init ? prepass_path_type(*l.init, env) : nullptr));
-        for (const auto& b : scan.binds) env.bind(b.first, nullptr);
+        // A for-each variable over a slice or array has the element type: `for (c in text)` binds a u8, which holds no slice, so it can
+        // never carry the borrowed data of `text` (a false alarm for every copy loop). Only when every binding of the name is of that
+        // kind and no let reuses it (the analysis is flow-insensitive).
+        std::unordered_map<std::string, const Type*> fe_elem;
+        std::unordered_set<std::string> fe_bad;
+        for (const auto& l : scan.lets) fe_bad.insert(l.name);
+        for (size_t i = 0; i < scan.binds.size(); ++i) {
+            const auto& b = scan.binds[i];
+            const Type* et = nullptr;
+            if (i < scan.bind_is_foreach.size() && scan.bind_is_foreach[i] && b.second) {
+                const Type* it = prepass_path_type(*b.second, env);
+                if (it && (it->is_slice || (it->array_len > 0 && !it->is_gc_ref)) && it->elem && !prepass_may_hold_slice(it->elem.get())) et = it->elem.get();
+            }
+            auto f = fe_elem.find(b.first);
+            if (!et || (f != fe_elem.end() && f->second != et && !f->second->same(*et)) || (f == fe_elem.end() && fe_bad.count(b.first))) fe_bad.insert(b.first);
+            else if (f == fe_elem.end()) fe_elem[b.first] = et;
+        }
+        for (const auto& b : scan.binds) env.bind(b.first, (!fe_bad.count(b.first) && fe_elem.count(b.first)) ? fe_elem[b.first] : nullptr);
         return env;
     }
     // Flow-insensitive closure machinery shared by the alias pre-pass and the
