@@ -3858,3 +3858,18 @@ A second pair of eyes on "What the player waits for". What was run: the windowed
 3. `ast_as` rested on "nothing derives from these classes". They are `final` now and the build checks it.
 
 **Open.** The alternate signal stack of the ended loader thread (AddressSanitizer builds); `getenv` against `setenv`; the wording "tap to first picture" (it is the process start; from the tap, with the script and its `sleep 1`, about 1.8 to 2.0 times as fast on the ANS13); status 1 instead of 2 when both the cart and the window fail; Windows, Mac, ArkOS and the handheld's GPU driver were not run.
+
+## Fix round after the review of the fast start (2026-12-25, branch `feat/load-time-2`)
+
+The review (branch `review/fast-start`) was merged first; then:
+
+1. **Loader thread:** `SS_DISABLE` at the end of its work; the switches it reads are read before it starts. A `getenv` interposer over a windowed start (dummy video) showed that the loader thread reads no variable; the new SDL side threads read `SDL_*` ones, and no code of ours calls `setenv`.
+2. **Status 2:** a cart that does not load is 2 whatever became of the window.
+3. **The tap.** From the first line of the script, ember_pong, the menu running when the script starts (handheld, three runs of each alternating, medians): first picture 5,630 ms before, 4,383 ms after. The `sleep 1` waited for the menu to let go of the screen. `systemctl stop` is synchronous and no process holds `/dev/dri` when it returns (probe on the handheld: the menu is the only holder; stop takes 1.6 s), so the wait is now a poll of `fuser` (or a scan of `/proc/*/fd` without it), every 20 ms, one second at most; it was over at the first look (13 ms) in all runs. ArkOS: the script stops no menu there and never slept.
+4. **Saved GPU programs:** the key no longer holds the date of the build. It is the text of the program(s), the driver's vendor, renderer, version and GLSL version, and `ProgramCache::kFormat`. Tests (`shader_gl_test`): same picture built, written, loaded; a changed text, another driver and a flipped or cut file are refused and built again.
+5. **Rename:** `dynamic_cast` to `ast_as` by script in the front end; CMake option `EMBER_AST_CAST_CHECK` for the comparing build. Digests of all carts (levels 0, 1, 2; arm64 and x64) equal the reference, in both builds.
+6. **`emit_dtor`:** a mislabelled phase, the whole emit; no destructor cost (see TODO).
+7. **Shader pre-pass:** templates and one census; `sh_prepass` 217 to 185 ms (Cairnlight, handheld).
+8. **Pads and audio device** on two side threads: ember_pong first picture 778 to 678 ms; Cairnlight unchanged.
+
+Open: the rest of the 4.4 s (the script twice, the menu's 1.6 s stop), the audio filters' 130 ms, the old key's files in the folder.
