@@ -798,12 +798,12 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
     std::printf("SHADER_GL program cache: first built %d in %.1f ms, second loaded %d in %.1f ms (built %d)\n", first.st.built, first.st.build_ms, second.st.loaded, second.st.load_ms, second.st.built);
     ok(second.st.built == 0 && second.st.loaded == first.st.stored, "saved programs: the second start builds nothing");
     ok(second.idx == none.idx && first.idx == none.idx, "saved programs: the same picture built, written and loaded");
+    const std::vector<std::string> fl = files();   // before the other build writes its own: which file a folder lists first differs from system to system
     // the control: another build (or driver) is another key, so nothing is found
     const Run other = run_cart(cart, "b2", dir);
     ok(other.st.loaded == 0 && other.st.built >= 1, "saved programs control: a key without the same build finds nothing");
     ok(other.idx == none.idx, "saved programs: another key, the same picture");
     // a cut file, then a flipped byte, then a longer file, then an empty one: each refused, built again, same picture
-    const std::vector<std::string> fl = files();
     const std::string victim = fl[0];
     std::vector<uint8_t> orig;
     { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
