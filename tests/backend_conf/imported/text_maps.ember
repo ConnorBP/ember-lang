@@ -1,0 +1,109 @@
+// Maps with words as keys (plan_MAP_STRING_KEYS.md): the interpreter, the JITs and the module with imported memory must agree on the
+// result, the stop, its position, the work charged and the contents of the map (the letters too: GHASH). The JavaScript store of
+// run_wasm.cjs is the twin of src/list_store.cpp for the hash, the probing, the letters block, its compaction and every charge.
+// conf-case: basics
+// conf-case: growth_and_compaction
+// conf-case: long_keys
+// conf-case: clear_and_reuse
+// conf-case: walk
+// conf-case: eq_texts
+// conf-case: missing_key
+// conf-case: key_too_long
+// conf-case: budget_in_lookups
+// conf-case: budget_in_letters
+global ages: map[string]i64;
+global buf: u8[..300];
+global z: i64 = 0;
+fn word(n: i64, len: i64) {
+    clear(buf);
+    let mut i: i64 = 0;
+    while (i < len) { push(buf, 'a' + ((n * 7 + i * 3) % 26) as u8); i += 1; }
+    push(buf, '0' + ((n / 100) % 10) as u8);
+    push(buf, '0' + ((n / 10) % 10) as u8);
+    push(buf, '0' + (n % 10) as u8);
+}
+fn basics() -> i64 {
+    let mut s: i64 = 0;
+    word(1, 3); ages[buf[..]] = 10;
+    word(2, 9); ages[buf[..]] = 20;
+    word(3, 0); ages[buf[..]] = 30;
+    word(2, 9); ages[buf[..]] += 5;
+    word(1, 3); s += ages[buf[..]];
+    word(2, 9); s += ages[buf[..]] * 100;
+    word(4, 5); s += get(ages, buf[..], -7) * 10000;
+    word(3, 0); if (has(ages, buf[..])) { s += 1000000; }
+    word(1, 3); remove(ages, buf[..]);
+    if (!has(ages, buf[..])) { s += 5000000; }
+    return s + len(ages) * 100000000;
+}
+fn growth_and_compaction() -> i64 {
+    let mut s: i64 = 0;
+    let mut round: i64 = 0;
+    while (round < 6) {
+        let mut i: i64 = 0;
+        while (i < 80) { word(i, 11 + round % 3); ages[buf[..]] = i + round; i += 1; }
+        i = 0;
+        while (i < 80) { if ((i + round) % 3 != 0) { word(i, 11 + round % 3); remove(ages, buf[..]); } i += 1; }
+        round += 1;
+    }
+    for (k in ages) { s += len(k) * 3 + (k[0] as i64); }
+    return s * 1000 + len(ages);
+}
+fn long_keys() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 40) { word(i, 252); ages[buf[..]] = i * i; i += 1; }
+    i = 0;
+    while (i < 40) { word(i, 252); s += ages[buf[..]]; i += 1; }
+    return s + len(ages);
+}
+fn clear_and_reuse() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 30) { word(i, 20); ages[buf[..]] = i; i += 1; }
+    clear(ages);
+    let mut s: i64 = len(ages);
+    i = 0;
+    while (i < 30) { word(i + 100, 20); ages[buf[..]] = i + 1; i += 1; }
+    word(105, 20);
+    s += ages[buf[..]] * 10;
+    word(5, 20);
+    if (has(ages, buf[..])) { s += 1000; }
+    return s + len(ages) * 100000;
+}
+fn walk() -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 12) { word(i * 5, 4 + i); ages[buf[..]] = i; i += 1; }
+    word(15, 7); remove(ages, buf[..]);
+    word(60, 1); ages[buf[..]] = 99;
+    let mut pos: i64 = 1;
+    for (k in ages) { s += (len(k) + ages[k]) * pos; pos += 1; }
+    return s;
+}
+fn eq_texts() -> i64 {
+    let mut s: i64 = 0;
+    word(5, 8); ages[buf[..]] = 1;
+    word(6, 8);
+    let mut other: u8[..300];
+    for (k in ages) { let mut j: i64 = 0; while (j < len(k)) { push(other, k[j]); j += 1; } }
+    if (other[..] == buf[..]) { s += 1; }
+    word(5, 8);
+    if (other[..] == buf[..]) { s += 10; }
+    if (other[..] != buf[..]) { s += 100; }
+    return s;
+}
+fn missing_key() -> i64 { word(1, 3); ages[buf[..]] = 5; word(2, 3); return ages[buf[..]]; }
+fn key_too_long() -> i64 { word(1, 290); ages[buf[..]] = 5; return 1; }
+fn budget_in_lookups() -> i64 {
+    word(1, 250); ages[buf[..]] = 5;
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i >= 0) { s += ages[buf[..]]; i += 1; }
+    return s;
+}
+fn budget_in_letters() -> i64 {
+    let mut i: i64 = 0;
+    while (i >= 0) { word(i % 997, 200); ages[buf[..]] = i; i += 1; if (i % 50 == 0) { clear(ages); } }
+    return i;
+}
+fn main() -> i64 { return basics(); }

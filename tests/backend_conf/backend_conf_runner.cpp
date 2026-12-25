@@ -305,7 +305,8 @@ static int runner_main(int argc, char** argv) {
     register_list_natives(natives);   // growable lists T[..]: the imported-memory module imports them like the test natives
     for (const char* n : {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap",
                           "__ember_list_set_len", "__ember_list_reserve", "__ember_map_find", "__ember_map_at", "__ember_map_put",
-                          "__ember_map_remove"}) g_test_native_names.push_back(n);
+                          "__ember_map_remove", "__ember_map_find_text", "__ember_map_at_text", "__ember_map_put_text", "__ember_map_remove_text",
+                          "__ember_map_found", "__ember_text_eq"}) g_test_native_names.push_back(n);
     bi.natives = &natives;
     bi.profile = WasmEmitOptions::Profile::Script;
 
@@ -437,7 +438,7 @@ static int runner_main(int argc, char** argv) {
                 std::ofstream pj(o.wasm_out + ".lists.json", std::ios::trunc);
                 pj << "[";
                 for (size_t i = 0; i < g_list_places.size(); ++i)
-                    pj << (i ? "," : "") << "{\"off\":" << g_list_places[i].off << ",\"esz\":" << g_list_places[i].esz << ",\"ksz\":" << g_list_places[i].ksz << "}";
+                    pj << (i ? "," : "") << "{\"off\":" << g_list_places[i].off << ",\"esz\":" << g_list_places[i].esz << ",\"ksz\":" << g_list_places[i].ksz << ",\"text\":" << int(g_list_places[i].text) << "}";
                 pj << "]";
             }
         }

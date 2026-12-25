@@ -281,7 +281,7 @@ jobs:
       - name: Configure + build the runners
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
-          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref math_matrix_runner
+          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_lf backend_conf_runner_mut filter_ref math_matrix_runner
       - name: ctest -L backend_conf
         env:
           NO_WORKLET: "1"   # no AudioWorklet render in CI whatever browser the image ships; it is run locally
