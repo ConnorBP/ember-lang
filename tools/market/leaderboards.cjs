@@ -49,6 +49,19 @@ function validateScore(raw) {
   return raw;
 }
 
+// The highest score a board can give: the best possible run of the game, read from its own rules (a game's spec or test pins
+// each number, see console/tests/leaderboard_test.cjs and glasskey_hall_test.cjs). A score above it is refused. A board that is not
+// listed is limited by the range above only. The same table is in tools/market/leaderboards.cjs (parity is tested).
+const BOARD_MAX_SCORE = {
+  ember_pong: { main: 5045 },
+  glasskey_hall: { main: 13950, song2: 29900, song3: 36550, song4: 46900 },
+};
+function boardMaxScore(slug, board) {
+  const t = Object.prototype.hasOwnProperty.call(BOARD_MAX_SCORE, slug) ? BOARD_MAX_SCORE[slug] : null;
+  if (!t || !Object.prototype.hasOwnProperty.call(t, board)) return null;
+  return t[board];
+}
+
 function isValidSha256Hex(s) {
   return typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 }
@@ -252,6 +265,10 @@ function createLeaderboardStore(opts) {
     if (score === null) {
       return { ok: false, status: 400, error: 'invalid score (must be integer in [-2000000000, 2000000000])' };
     }
+    const cap = boardMaxScore(slug, board);
+    if (cap !== null && score > cap) {
+      return { ok: false, status: 400, error: 'score is not possible on this board (at most ' + cap + ')' };
+    }
     if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') {
       return { ok: false, status: 400, error: 'higher_is_better must be boolean' };
     }
@@ -414,6 +431,8 @@ module.exports = {
   normalizePlayerTag,
   normalizeBoard,
   validateScore,
+  BOARD_MAX_SCORE,
+  boardMaxScore,
   clampLimit,
   sortAndRankEntries,
   upsertLeaderboardEntry,

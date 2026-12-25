@@ -3713,3 +3713,25 @@ Step 12 (first half) of the block-world plan: an endless world remembers what th
 - `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack` still refuse in an endless world (they are for worlds from `vox_new`).
 
 Round 2 (2026-12-25) of the regions: the real page is tested in Chromium (`tools/page_check/regions_check.mjs`; the controls are the leave events removed, and two tabs without the lock). Findings that changed the design: a browser drops an IndexedDB transaction started in `pagehide` at a reload (the records stayed as they were), so each region write goes into a localStorage journal first and is taken from it by the next read; two tabs with one world would overwrite each other (the second tab's region is not the newest), so a Web Lock per world makes one window the writer and the other is told (core status 4); a browser without IndexedDB is told (status 5). The periodic save is read in slices; the far map's hurry budget is twice, not four times, the normal one.
+
+## More Scoreboards: Ember Pong Live, Glasskey Hall, and the Three Left Out (2026-12-25, `feat/more-scoreboards`)
+
+Plan and reasons: `docs/planning/plan_MORE_SCOREBOARDS.md`. This section supersedes what "Global Scoreboards for Every Game" says about
+Ember Pong shipping dark.
+
+- **Ember Pong is live** (`EP_PAR_MEASURED` 1). A won 1P match scores 1000 / 2000 / 3000 for SPARK / FLAME / INFERNO + 150 per point the AI
+  did not score + 5 per second under the tier's par, with the speed term capped at `EP_SPEED_CAP` 995 in `lb_match_points`
+  (so the bonus alone never lifts a win over the next tier's base, for any real player). Best possible: 3000 + 1050 + 995 = 5045. The
+  pars are the plain P75 of the practiced simulated wins (rule C in `pars.json`; `PONG_WINS=72 node console/tests/scoreboards/pars/calibrate.cjs
+  <root> <module.js> ember_pong`): 72 wins per tier from 72, 139 and 262 seeds. SPARK P50 79, P75 97, fastest 36; FLAME P50 415, P75 538,
+  fastest 191; INFERNO P50 423, P75 529, fastest 218; pars `LB_TIME_PAR_SECS = [100, 540, 530]` (P75 rounded up to 5 s). 57, 54 and 54 of the 72
+  wins earn a speed bonus; 0, 19 and 18 are held to the cap. The median practiced win scores 2050, 3060 and 3760. FLAME's par is above INFERNO's
+  because the model wins both in about the same time; whether people do is not known (the check on real players is still open). The
+  spec has a control for the cap, one for each pin (par and cap off by a step) and the gate-off case.
+- **Glasskey Hall** has four boards, one per song (`main` = song 1, `song2`, `song3`, `song4`); the number is the song's score at its clear
+  (the perfect-timing bot scores 13,950 / 29,900 / 36,550 / 46,900); a fall posts nothing. Title SELECT opens the board in browse mode, SELECT on a
+  cleared song's card opens the initials entry. Overlay: the shared one with each colour 15 turned into 14 (Romi keeps 15).
+- **ROOM 404 and Cairnlight: no board**, with reasons in the plan.
+- **Tidewatch and Mosskeep stay dark**: there are no campaign bots, so no honest par.
+- The web modules were not rebuilt on this branch; both carts changed, so the rebuild is due. No Market cart changed (no signing due).
+- **The server refuses a score above the best possible run of a board** (`BOARD_MAX_SCORE`, both server implementations; before this it refused only scores outside the 2,000,000,000 range). Ember Pong `main` 5045; Glasskey Hall 13,950, 29,900, 36,550, 46,900. Other boards have no row yet. Not deployed by this branch.

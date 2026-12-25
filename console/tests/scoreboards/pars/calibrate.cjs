@@ -64,20 +64,21 @@ function pool(n, tasks, onResult) {
   });
 }
 
+const WINS = +(process.env.PONG_WINS || 36), MAXSEEDS = 5 * WINS;
 const fmt = (x) => (x === null || x === undefined ? '-' : String(x));
 
 async function pongMain() {
   const bot = require('./pong_bot.cjs');
   const rows = { practiced: [], first: [] };
   const log = (s) => console.log(s);
-  // practiced: seeds in order until 36 wins per tier (at most 180 seeds); a prefix rule, so worker count never matters
+  // practiced: seeds in order until WINS wins per tier (at most 5 x WINS seeds); a prefix rule, so worker count never matters
   for (const tier of [0, 1, 2]) {
     const got = new Map();
     let from = 1;
-    const winsOfPrefix = () => { let w = 0, last = 0; for (let s = 1; got.has(s); s++) { last = s; if (got.get(s).win) w++; if (w >= 36) return { w, last, full: true }; } return { w, last, full: false }; };
-    while (from <= 180) {
+    const winsOfPrefix = () => { let w = 0, last = 0; for (let s = 1; got.has(s); s++) { last = s; if (got.get(s).win) w++; if (w >= WINS) return { w, last, full: true }; } return { w, last, full: false }; };
+    while (from <= MAXSEEDS) {
       const tasks = [];
-      for (let s = from; s < from + 30 && s <= 180; s++) tasks.push({ model: 'practiced', tier, seed: s });
+      for (let s = from; s < from + 30 && s <= MAXSEEDS; s++) tasks.push({ model: 'practiced', tier, seed: s });
       await pool(WORKERS, tasks, (t, r) => { if (r.error) { console.error(r.error); process.exit(1); } got.set(t.seed, r); });
       from += 30;
       if (winsOfPrefix().full) break;
@@ -94,45 +95,50 @@ async function pongMain() {
   await pool(WORKERS, tasks, (t, r) => { if (r.error) { console.error(r.error); process.exit(1); } gotF.set(t.tier + ':' + t.seed, r); });
   for (const tier of [0, 1, 2]) for (let s = 1; s <= 32; s++) { const r = gotF.get(tier + ':' + s); rows.first.push([tier, s, r.lat, r.win, r.ticks, r.s0, r.s1]); }
 
-  const out = { rule: 'B', tiers: [] };
+  const out = { rule: 'C', tiers: [] };
   const stat = (tier) => Hm.pongTierStats(rows.practiced, tier);
-  const score = (tier, secs, s1, par) => (tier + 1) * 1000 + (7 - s1) * 150 + 5 * Math.max(0, par - secs);
+  // rule C (owner's choice 2026-12-21): the par is the plain P75 and the cart caps the speed term below the tier step
+  const SPEED_CAP = 995;
+  const score = (tier, secs, s1, par) => (tier + 1) * 1000 + (7 - s1) * 150 + Math.min(SPEED_CAP, 5 * Math.max(0, par - secs));
   const parB = [0, 1, 2].map((t) => (stat(t).n >= 24 ? Hm.pongPar(rows.practiced, t, 'B') : null));
   const parA = [0, 1, 2].map((t) => (stat(t).n >= 24 ? Hm.pongPar(rows.practiced, t, 'A') : null));
-  log('tier  n   wins  P10  P50  P75  P90  fastest  slowest  parA  parB  first-time wins');
+  const parC = parA;
+  log('tier  n   wins  P10  P50  P75  P90  fastest  slowest  parC(=A)  parB  first-time wins');
   for (const tier of [0, 1, 2]) {
     const st = stat(tier), w = st.wins;
     const fw = rows.first.filter((x) => x[0] === tier && x[3] === 1).map((x) => Math.floor(x[4] / 60)).sort((a, b) => a - b);
     const p = (q) => Hm.nearestRank(w, q);
     log([tier, rows.practiced.filter((x) => x[0] === tier).length, st.n, p(0.1), p(0.5), p(0.75), p(0.9), w[0], w[w.length - 1], parA[tier], parB[tier], fw.length + '/32'].join('  '));
-    out.tiers.push({ tier, n: st.n, p10: p(0.1), p50: p(0.5), p75: p(0.75), p90: p(0.9), fastest: w[0], slowest: w[w.length - 1], parA: parA[tier], parB: parB[tier], firstWins: fw.length, firstP50: fw.length ? Hm.nearestRank(fw, 0.5) : null });
+    const earn = w.filter((x) => x < parC[tier]).length;
+    const capped = w.filter((x) => 5 * (parC[tier] - x) > SPEED_CAP).length;
+    log('  tier ' + tier + ': ' + earn + ' of ' + st.n + ' wins earn a speed bonus, ' + capped + ' are held to the cap');
+    out.tiers.push({ tier, n: st.n, p10: p(0.1), p50: p(0.5), p75: p(0.75), p90: p(0.9), fastest: w[0], slowest: w[w.length - 1], parA: parA[tier], parB: parB[tier], winsEarningBonus: earn, winsAtCap: capped, firstWins: fw.length, firstP50: fw.length ? Hm.nearestRank(fw, 0.5) : null });
   }
-  // guard (ii): the median practiced win score rises strictly with the tier; guard (i): 5 * (par - fastest) < 1000
+  // guard: the median practiced win score (cap applied) rises strictly with the tier
   const medScore = [0, 1, 2].map((t) => {
-    const ws = rows.practiced.filter((x) => x[0] === t && x[3] === 1).map((x) => score(t, Math.floor(x[4] / 60), x[6], parB[t])).sort((a, b) => a - b);
+    const ws = rows.practiced.filter((x) => x[0] === t && x[3] === 1).map((x) => score(t, Math.floor(x[4] / 60), x[6], parC[t])).sort((a, b) => a - b);
     return ws.length ? Hm.nearestRank(ws, 0.5) : null;
   });
-  log('median practiced win score per tier at parB: ' + medScore.join(', '));
-  const g1 = [0, 1, 2].every((t) => parB[t] !== null && 5 * (parB[t] - stat(t).fastest) < 1000);
+  log('median practiced win score per tier at parC: ' + medScore.join(', '));
   const g2 = medScore[0] < medScore[1] && medScore[1] < medScore[2];
-  log('guards: fastest earns under 1000 = ' + g1 + ', medians rise strictly = ' + g2);
+  log('guard: medians rise strictly = ' + g2);
   const replay = [0, 1, 2].map((t) => {
     const w = rows.practiced.filter((x) => x[0] === t && x[3] === 1).sort((a, b) => a[4] - b[4] || a[1] - b[1])[0];
     return w ? { tier: t, seed: w[1], ticks: w[4], s0: w[5], s1: w[6] } : null;
   });
-  if (!g1 || !g2 || parB.some((x) => x === null)) { log('STOP: a guard failed or a tier has too few wins: no par is written'); process.exitCode = 3; return; }
+  if (!g2 || parC.some((x) => x === null)) { log('STOP: a guard failed or a tier has too few wins: no par is written'); process.exitCode = 3; return; }
   const store = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
   store.ember_pong = {
     constant: 'LB_TIME_PAR_SECS', file: 'console/carts/ember_pong/constants.ember',
-    rule: 'practiced wins only: par_t = min(ceilTo(P75_t, 5), floorTo(fastest_t + 199, 5)); P75 is nearest rank over the win times in whole seconds (g_match_ticks / 60)',
-    ruleId: 'B', alternatives: { A: parA },
+    rule: 'practiced wins only: par_t = ceilTo(P75_t, 5), the plain P75; P75 is nearest rank over the win times in whole seconds (g_match_ticks / 60); the cart caps the speed term at speedCap (below the 1000 step between tiers)',
+    ruleId: 'C', speedCap: SPEED_CAP, alternatives: { B: parB },
     PARAMS: bot.PARAMS, MODELS: Hm.MODELS, date: new Date().toISOString().slice(0, 10),
     module: path.relative(root, modulePath), moduleShaInformational: require('crypto').createHash('sha256').update(fs.readFileSync(modulePath)).digest('hex'),
-    stats: out.tiers, medianWinScore: medScore, replay, par: parB,
+    stats: out.tiers, medianWinScore: medScore, replay, par: parC,
     rowsFormat: '[tier, seed, lat, win, ticks, s0, s1]', rows: rows.practiced, firstRows: rows.first,
   };
   fs.writeFileSync(OUT, JSON.stringify(store, null, 1) + '\n');
-  log('wrote ' + path.relative(root, OUT) + ' (ember_pong par ' + JSON.stringify(parB) + ')');
+  log('wrote ' + path.relative(root, OUT) + ' (ember_pong par ' + JSON.stringify(parC) + ')');
 }
 
 (async () => {
