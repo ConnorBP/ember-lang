@@ -909,7 +909,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "}\n";
     auto called = [&](const char* nm) {
         bool yes = false;
-        for (FuncDecl& f : prog.funcs) walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) { if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == nm) yes = true; });
+        for (FuncDecl& f : prog.funcs) walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) { if (auto* c = ast_as<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == nm) yes = true; });
         return yes;
     };
     // vox_see is written only into a cart that calls it: the prelude's lines shift every other cart's `#line` numbers, and a shader that does not use it keeps its text byte for byte

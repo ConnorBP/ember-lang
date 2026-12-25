@@ -1141,7 +1141,7 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [x] Constants filter for call arguments: counted (109 of 8,640 constants in Cairnlight, 0 to 20 elsewhere), no gain to be had, not built.
 - [ ] Loading at every level: `sema` 1.0 s, lowering 0.95 s, `shader_prepare` 0.4 s (about ten whole-program walks through `std::function`), one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at; web load times not measured. The load totals at level 2 vary by 20 to 220 ms from the front end between runs: more runs per cell would tell if level 2 is really slower in Cairnlight (+188 ms in the last bench, not in the emit part).
 - [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is met for the emitting part.
-- [ ] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
+- [x] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
 - [ ] `tools/ci/check_ci_coverage.py` prints 12 problems about scripts of other jobs (`filter_lane_test.sh`, `handheld_scores_test.cjs`, ...); this branch added no test name and no script.
 
 ## What the player waits for (2026-12-25, branch `feat/load-time-2`, details in `docs/ROADMAP.md`, "What the player waits for")
@@ -1166,7 +1166,6 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [ ] `ember test --in-process` fails 16 files on exit codes above 255 (the same on the PC at every level; the normal mode passes): make `--in-process` compare the exit code the way the spawned mode does.
 - [ ] Still open for 4.3: a Mac, a week of play.
 
-- [x] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
 
 ## Review of the fast start (2026-12-25, branch `review/fast-start`, details in `docs/ROADMAP.md`, "Review of the fast start")
 - [x] The loader thread had the default stack size: under `ulimit -s unlimited` (2 MiB with glibc) a large game went to the interpreter for the whole run (seen on the PC and on the ANS13). It now follows the main thread's room; test `pocket_start_thread`.
