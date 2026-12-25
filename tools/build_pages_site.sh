@@ -21,7 +21,8 @@
 #   2b. tools/stage_handheld.sh: OUT_DIR/handheld/ (kit.json, and ember_pocket_arkos + runtime.json when the latest release has them and they
 #      match their checksum), for "Export for handheld" in the Share menu. Added after staging: not in the content hash, not precached.
 #   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
-#      no CSP (the page loads Google Fonts and its inline handlers are not audited for one). The page and code
+#      no CSP for the main page (it loads Google Fonts and its inline handlers are not audited for one); the admin pages (own scripts
+#      only, no inline handlers) get a CSP and may not be framed. The page and code
 #      files are always revalidated; the stamp (not these headers) keeps a new page from loading cached old scripts
 #      on a host whose cache TTL overrides max-age. sw.js is covered by the /*.js rule (Pages joins the values of every
 #      matching rule with a comma, so it gets no rule of its own); the manifest gets its type and the same revalidation.
@@ -66,5 +67,11 @@ cat > "$out/_headers" <<'HEADERS'
 /api/*
   Access-Control-Allow-Origin: *
   Cache-Control: no-store
+/admin
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+/admin/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 HEADERS
 echo "built the site in $out (with _headers)"

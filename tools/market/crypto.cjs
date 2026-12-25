@@ -147,6 +147,35 @@ function signCartMeta(meta, seedHexOrBuf) {
   return { pubkey: res.pubkey, signature: res.signature, payload };
 }
 
+// A second signature, over the words a release shows (title, author, tag, summary, changelog) and its shell, besides the
+// fields the first one covers. A release signed with an official key and published without an administrator's session carries it.
+function metaPayload(meta) {
+  const q = (v) => JSON.stringify(typeof v === 'string' ? v : '');
+  return (
+    'ember-market-meta-v1\n' + canonicalPayload(meta) +
+    'title:' + q(meta.title) + '\n' +
+    'author:' + q(meta.author) + '\n' +
+    'tag:' + q(typeof meta.tag === 'string' ? meta.tag : (meta.kind === 'bootloader' ? 'SYSTEM' : 'GAME')) + '\n' +   // the default a release gets when it names none
+    'summary:' + q(meta.summary) + '\n' +
+    'changelog:' + q(meta.changelog) + '\n' +
+    'shell:' + (meta.shell === 'plus' ? 'plus' : 'pocket') + '\n'
+  );
+}
+
+function signCartMetaFull(meta, seedHexOrBuf) {
+  const first = signCartMeta(meta, seedHexOrBuf);
+  const second = signPayload(metaPayload(meta), seedHexOrBuf);
+  return { pubkey: first.pubkey, signature: first.signature, meta_signature: second.signature, payload: first.payload };
+}
+
+function verifyMetaSignature(meta) {
+  try {
+    return verifyPayload(metaPayload(meta), meta.meta_signature, meta.pubkey);
+  } catch (e) {
+    return false;
+  }
+}
+
 function verifyCartMeta(meta) {
   try {
     if (!meta || !meta.pubkey || !meta.signature) return false;
@@ -337,7 +366,41 @@ function validateAndNormalizeEntry(raw, sourceBuf, iconBuf, officialPubKeys) {
   return { ok: true, entry, sigVerified };
 }
 
+// Limits that keep the public list inside what the store and the clients accept (the Pages Function has the same numbers).
+const MAX_COMMUNITY_CARTS_DEFAULT = 300;
+const MAX_CARTS_PER_AUTHOR = 20;
+const AI_DAILY_PER_SENDER = 20;
+const AI_DAILY_ALL_DEFAULT = 300;
+const AI_STRING_MAX_CHARS = 4000;   // what the AI reviewer is shown of strings (the Pages Function has the same numbers)
+const AI_STRINGS_MAX = 1024;
+const AI_STRINGS_TOTAL_MAX = 60000;
+
+// Author names that read as the Market itself: for official carts and admins only.
+const RESERVED_AUTHOR_NAMES = new Set(['emberteam', 'ember', 'emberpocket', 'emberlang', 'emberofficial', 'official', 'embermarket']);
+function isReservedAuthorName(name) {
+  return RESERVED_AUTHOR_NAMES.has(String(name || '').toLowerCase().replace(/[^a-z0-9]/g, ''));
+}
+
+// Fields only the owner and the moderators may see: the account behind a cart, the reviewer's report and the moderator's note.
+const PRIVATE_CART_FIELDS = ['owner_id', 'owner_handle', 'ai_review', 'review_note', 'decided_by'];
+function publicCart(cart) {
+  const out = Object.assign({}, cart);
+  for (const k of PRIVATE_CART_FIELDS) delete out[k];
+  return out;
+}
+
 module.exports = {
+  MAX_COMMUNITY_CARTS_DEFAULT,
+  MAX_CARTS_PER_AUTHOR,
+  AI_DAILY_PER_SENDER,
+  AI_DAILY_ALL_DEFAULT,
+  AI_STRING_MAX_CHARS,
+  AI_STRINGS_MAX,
+  AI_STRINGS_TOTAL_MAX,
+  RESERVED_AUTHOR_NAMES,
+  isReservedAuthorName,
+  PRIVATE_CART_FIELDS,
+  publicCart,
   OFFICIAL_PUBKEY_HEX,
   OFFICIAL_PUBKEYS,
   MAX_SOURCE_BYTES,
@@ -359,6 +422,9 @@ module.exports = {
   signPayload,
   verifyPayload,
   signCartMeta,
+  signCartMetaFull,
+  metaPayload,
+  verifyMetaSignature,
   verifyCartMeta,
   parseCartHeaders,
   validateCartSource,

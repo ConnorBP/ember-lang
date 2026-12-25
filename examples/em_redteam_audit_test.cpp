@@ -2573,6 +2573,17 @@ static bool test_tc71_tc72_checked_sign() {
         bool ok = ed25519::sign(&none, 0, pub, priv, sig);
         check(ok && sig == want_sig, "KAT: sign(empty message) == RFC 8032 TEST 1 signature (TC72 wipe kept output)");
         check(ed25519::verify(sig, &none, 0, pub), "KAT: the signature verifies");
+        // A signature has one encoding: a scalar half at or above the group order is not accepted.
+        static const uint8_t order_l[32] = {0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+                                            0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0x10};
+        ed25519::Sig longer = sig;
+        unsigned carry = 0;
+        for (int i = 0; i < 32; ++i) { carry += unsigned(longer[32 + i]) + order_l[i]; longer[32 + i] = uint8_t(carry); carry >>= 8; }
+        check(longer != sig && (longer[63] & 0xE0) == 0, "(setup) the changed scalar half still fits in 253 bits, so only a range check can refuse it");
+        check(!ed25519::verify(longer, &none, 0, pub), "a signature whose scalar half is above the group order is refused");
+        ed25519::Sig equal_l = sig;
+        std::memcpy(equal_l.data() + 32, order_l, 32);
+        check(!ed25519::verify(equal_l, &none, 0, pub), "a signature whose scalar half equals the group order is refused");
     }
     const std::string msg = "ember .em payload";
     const uint8_t* m = reinterpret_cast<const uint8_t*>(msg.data());

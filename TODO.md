@@ -1047,6 +1047,9 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] **Ember Pong's pars against real players** (still open from the 2026-12-21 list): the practiced model is not a person; the FLAME par (540) is above INFERNO's (530) because the model wins both in about 415 to 425 s, which a real player may not; a handheld check of 3 matches per tier would show it. Changing a par after the board is live rescales posted scores.
 - [x] **The server has a ceiling per board now** (`BOARD_MAX_SCORE` in `tools/market/leaderboards.cjs` and the Pages function, same table, parity tested): Ember Pong `main` 5045, Glasskey Hall 13,950 / 29,900 / 36,550 / 46,900. Not deployed by this branch (a live-site change: the owner's call when it ships); other games' boards have no ceiling yet and need their own rows.
 - [x] The far map makes at most 64 cells (or coarse calls) a tick, whatever the rule costs (`kFarStepCells`). Handheld with the compiler: a trivial far rule, worst tick after a 3,000 block jump 52.6 ms before, 2.1 ms after; the endless example itself (without the software renderer, `vox_region_test --example`): start 4.04 to 3.20 ms, after the jump 4.20 to 3.79 ms, mean 0.7 ms. `vox_ready` reaches 100 after the same 281 and 276 ticks. Open: a few ticks of 3 to 4 ms remain (6 and 17 of 1,800 over 3 ms); they are not the far map (land stages and light).
+- [x] **Market server hardening (branch fix/robust-web):** a cart under review stays hidden, moderator decisions survive publishing again, the AI reviewer is shown whole strings and the whole source, public lists carry no account fields, admin rights need a verified address or an exact `provider:id`, the list and the paid reviews are bounded, per-cart state has its own keys (`status:<slug>`, `mod:static`, `deleted:<slug>`, `audit:v1`), an official release carries a second signature over its words, ed25519 verify takes one encoding per signature, `/admin/` has a CSP. Test: `console/tests/market_robust_test.cjs`. Notes in `docs/guide/40-console/12-cart-market.md`.
+- [x] **Rebuild both web modules and re-stamp `console/web_module_inputs.txt`** after `thirdparty/ed25519/verify.c` changed (the inputs hash moved); then the deploy check passes again.
+
 
 ## Merge records and small open points (2026-12-25)
 
@@ -1061,9 +1064,11 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #127: scoreboards for Ember Pong and Glasskey Hall (merged 2026-12-25).
 - [x] #128: Cairnlight: VIEW DISTANCE 40, 80 or 112 blocks (merged 2026-12-25).
 - [x] #129: endless worlds remember what the player built (merged 2026-12-25).
+- [x] #130: clear water (LAGOON, the Lantern Cross river, the Castle's moat) and an endless example that builds (merged 2026-12-25).
+- [x] #131: limits while a cart loads and runs, paced saves and network calls, stricter Market rules (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
-- [ ] `pocket_display_e2e`, check "flat presenter, Calm on", runs against the wall clock and can fail on a busy machine: give it fixed timing.
+- [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
 - [ ] `steamworks_test` was red once on a very slow runner, the check is unknown; the gate prints the failing lines now. Look when it happens again.
 - [ ] LAGOON in Calm mode draws 56 pictures a second on the RK3326 handheld (60 without Calm); the Castle's shallow moat in Calm is not measured there yet.
 
@@ -1075,3 +1080,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] The walk bot needs about 28,000 ticks and ends the Cellar Stair leg on one heart (Candlesnail windows: "no exact leap"); a bot that shoots the snails first would make the test faster and less fragile.
 - [x] Calm: cycles of three or more colours (each cell remembers 8 anchors, a return counts as a reversal; web, native, shader paths; 10 games unchanged, `display_lut_test` and 7 new `colour_cycle_*` vector sessions; no web module rebuild due). Open: the cost on the handheld; a test with shader frames on a GPU.
 - [ ] LAGOON in Calm: 56.7 a second (60.7 without), measured parts in `docs/ROADMAP.md` ("LAGOON in Calm"): shader 11 ms, submit 2, model 0.8, display 3 ms in one serial chain. Decision for the owner: take the read-back off the critical path with a one-frame-late limiter and guard (or a one-frame display delay in Calm), or move the guard's sums and the mean light to the GPU. `EMBER_DRAW_TRACE` now also reports the Calm branch.
+
+- [x] The Castle's shallow moat holds 60 pictures a second on the RK3326 handheld with Calm on and off (24 seconds of wading).
+- [x] LAGOON in Calm mode draws 57 pictures a second there (60 without Calm). Decided: it stays; the cure would show shader pictures one frame late in Calm.
+- [x] The page stores the newest big save (`blob_save`) however the player leaves (reload, closing the tab, another cart, a restart): `tools/page_check/blobs_check.mjs`, in CI.

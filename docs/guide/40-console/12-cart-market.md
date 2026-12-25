@@ -88,6 +88,8 @@ sha256:<64-char-hex-of-cart.ember>
 icon_sha256:<64-char-hex-of-icon.bmp-or-none>
 ```
 
+A release that is signed with an official key and published without an administrator's session also carries a second signature, `meta_signature`, over the words a release shows and its shell (`sign_cart.cjs --sign --words` makes it). Its payload is `ember-market-meta-v1`, then the lines above, then `title:`, `author:`, `tag:`, `summary:`, `changelog:` (each as a JSON string) and `shell:<pocket|plus>`. Releases already in the list and their `meta.json` files are unchanged.
+
 Use `tools/market/sign_cart.cjs` (Node built-in crypto, zero external packages) to manage keys and sign releases:
 
 ```bash
@@ -152,7 +154,7 @@ node tools/market/server.cjs \
 
 Point any Ember Pocket instance at a local server via `?market=http://127.0.0.1:8787/api/v1`. A link that names any other `https://` host is asked about first (the host is shown, the answer is kept for that visit only); `/admin/` always talks to the server that served it.
 
-Publishing (`POST /api/v1/carts`) needs a signed-in session or a valid official Ed25519 signature. For a private test host only, `EMBER_ALLOW_ANON_PUBLISH=1` (or the `allowAnonPublish` option) lifts that.
+Sign-in without a provider (the development login of the local server and the Pages Function) is offered only to a loopback address. Publishing (`POST /api/v1/carts`) needs a signed-in session or a valid official Ed25519 signature. For a private test host only, `EMBER_ALLOW_ANON_PUBLISH=1` (or the `allowAnonPublish` option) lifts that.
 
 ### Cloudflare Pages Functions & Environment Variables
 
@@ -165,7 +167,10 @@ Publishing (`POST /api/v1/carts`) needs a signed-in session or a valid official 
   - **GitHub SSO:** `EMBER_OAUTH_GITHUB_CLIENT_ID` and `EMBER_OAUTH_GITHUB_CLIENT_SECRET` (register callback URL `https://<your-domain>/api/v1/auth/callback`).
   - **Google SSO:** `EMBER_OAUTH_GOOGLE_CLIENT_ID` and `EMBER_OAUTH_GOOGLE_CLIENT_SECRET` (same callback URL).
   - **Generic OIDC SSO:** `EMBER_OIDC_CLIENT_ID`, `EMBER_OIDC_CLIENT_SECRET`, `EMBER_OIDC_AUTH_URL`, `EMBER_OIDC_TOKEN_URL`, `EMBER_OIDC_USERINFO_URL`, and optional `EMBER_OIDC_NAME`.
-  - **Admin Panel (`/admin/`):** `EMBER_ADMIN_EMAILS` and/or `EMBER_ADMIN_SUBS` (comma-separated bootstrap admin identities). Signed-in admins get the **Admin** link in the header and full catalog moderation, **Review Queue**, user role (`admin` / `trusted` / `author`) & ban management, leaderboard moderation, and backend telemetry at `/admin/`.
+  - **Admin Panel (`/admin/`):** `EMBER_ADMIN_EMAILS` (an address counts only when the provider says it is verified) and/or `EMBER_ADMIN_SUBS` (comma-separated exact accounts written `provider:id`, for example `github:12345`; a bare number matches nothing). A right that comes from these lists ends when the entry leaves the list. Signed-in admins get the **Admin** link in the header and full catalog moderation, **Review Queue**, user role (`admin` / `trusted` / `author`) & ban management, leaderboard moderation, and backend telemetry at `/admin/`.
+  - **Limits:** `EMBER_MAX_COMMUNITY_CARTS` (default 300, 1 to 1000) bounds the community carts in the list; one author may hold 20. The list costs two store reads per community cart plus three: a plan that allows fewer operations per request needs a lower number. `EMBER_AI_DAILY_MAX` (default 300) bounds the paid review calls of a day for the whole Market, on top of 20 per sender; a cart past a limit waits for a person. `EMBER_AI_TIMEOUT_MS` (default 10000) bounds one review call.
+  - **Where records live:** `stats:v1` holds counters only. A community cart's moderation state is `status:<slug>`, the state of shipped carts is `mod:static`, a removed cart leaves `deleted:<slug>`, the audit log is `audit:v1`, review quotas are `aiq:<day>:<sender>` and `aiq:<day>:all`. Records an earlier version kept inside `stats:v1` (`cart_overrides`, `deleted_slugs`, `audit_log`) are read as long as the new key is absent and are never moved by a program; an admin action writes the new key, which then takes precedence.
+  - **Moderator decisions:** a cart an admin rejected, delisted or set to pending stays so when its author publishes again; an admin can approve it. The name of a removed cart goes back only to the one who held it, to an admin or to an official release. Author names that read as the Market's own (Ember Team and the like) are for official releases and admins.
   - **Policy & Signing:** publishing always requires SSO login or a valid official signature (a made-up key or header does not count; a cart with no owner on record is replaced by an admin only), and optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.
 
 ## 7. Approval Queue & Prompt-Injection-Resistant AI Auto-Reviewer
@@ -188,7 +193,7 @@ Configure these in either the Node server (`tools/market/server.cjs`) or Cloudfl
 ### Prompt-Injection-Resistant Review Pipeline
 
 1. **Lexer-accurate comment stripping & Channel A/B separation:** Every `//` and `/* ... */` comment is stripped before any model sees the cart (while preserving string literals and `r"""..."""` raw strings). For **Channel A** (code analysis), string literals are replaced with `"__STR_N__"` placeholders and long (`> 24` chars) or instruction-like non-native identifiers are alpha-renamed (`id_0`, `id_1`, ...) so prompt injections hidden in comments, strings, or variable names never reach the code analyzer.
-2. **Deterministic Pre-Gate (zero LLM calls on hard blocks):** Rejects auto-approval and flags for human review if source exceeds 64 KB, contains prompt-injection signatures, contains external phishing/scam URLs, or calls `lb_submit()` unconditionally inside `@on_tick`. Rapid frame-alternating `cls()` calls are attached as a `strobe_risk` advisory.
+2. **Deterministic Pre-Gate (zero LLM calls on hard blocks):** The reviewer is shown the whole stripped source and the string literals (a string up to 4000 characters, 1024 strings, 60000 characters in all); where a string is cut or dropped the cart goes to a person (`partial_view`), and the checks for addresses and instructions run on the whole string first. Rejects auto-approval and flags for human review if source exceeds 64 KB, contains prompt-injection signatures, contains external phishing/scam URLs, or calls `lb_submit()` unconditionally inside `@on_tick`. Rapid frame-alternating `cls()` calls are attached as a `strobe_risk` advisory.
 3. **Quarantined zero-tool LLM triage:** Untrusted code and extracted text are wrapped in per-request randomized XML nonce tags (`<UNTRUSTED_CODE_<hex>>` / `<UNTRUSTED_TEXT_<hex>>`) with `tools` disabled and a strict `json_schema` response (`code_risk`, `ux_hazards`, `content_flags`, `confidence`, `summary`).
 4. **Fail-closed deterministic policy engine:** The LLM never approves or deletes a cart directly. In default `balanced` mode, a cart is auto-approved ONLY when pre-gate passes, moderation is clean, the LLM succeeds with valid schema JSON, `code_risk == "low"`, `ux_hazards` and `content_flags` are empty, and `confidence >= 0.80`. Any API error, timeout, malformed JSON, low confidence, or flag holds the cart in `pending` for human moderators in `/admin/` (**Review Queue** tab), where admins can inspect the AI report and source preview, **Approve**, **Reject** with a `review_note` shown in the author's **My Carts** modal, or **Re-run AI Review**.
 

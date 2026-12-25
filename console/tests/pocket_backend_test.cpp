@@ -4,12 +4,17 @@
 #include "pocket_host.hpp"
 #include "pocket_jit_guard.hpp"
 #include "market_client.hpp"
+#include "blob_store.hpp"
+#include "console_blob.hpp"
 #include "ember_console.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <fcntl.h>
 #include <string>
 #include <vector>
 
@@ -75,6 +80,80 @@ static CartSource disk_cart(const std::string& dir, const std::string& name) {
     return c;
 }
 
+// ---- a Market on loopback that answers as the test says (nothing leaves this machine) ----
+#if defined(__unix__)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+struct FakeMarket {
+    int lfd = -1, port = 0;
+    bool stall_icons = false;
+    std::atomic<bool> stop{false};
+    std::atomic<int> icon_requests{0};
+    std::vector<int> held;
+    std::thread th;
+    explicit FakeMarket(bool stall) : stall_icons(stall) {
+        lfd = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = 0;
+        if (bind(lfd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(lfd, 16) != 0) { std::printf("FAIL fake market cannot listen\n"); std::exit(2); }
+        socklen_t l = sizeof a;
+        getsockname(lfd, reinterpret_cast<sockaddr*>(&a), &l);
+        port = ntohs(a.sin_port);
+        th = std::thread([this] { run(); });
+    }
+    ~FakeMarket() {
+        stop = true;
+        th.join();
+        for (int fd : held) close(fd);
+        close(lfd);
+    }
+    void run() {
+        while (!stop) {
+            pollfd p{lfd, POLLIN, 0};
+            if (::poll(&p, 1, 50) <= 0) continue;
+            const int fd = accept(lfd, nullptr, nullptr);
+            if (fd < 0) continue;
+            std::string req;
+            char buf[1024];
+            for (int i = 0; i < 100 && req.find("\r\n\r\n") == std::string::npos; ++i) {
+                pollfd q{fd, POLLIN, 0};
+                if (::poll(&q, 1, 50) <= 0) continue;
+                const ssize_t n = recv(fd, buf, sizeof buf, 0);
+                if (n <= 0) break;
+                req.append(buf, size_t(n));
+            }
+            std::string body, status = "200 OK";
+            if (req.find("GET /index.json") == 0) {
+                body = "{\"latest_runtime\":{\"version_code\":10000},\"carts\":[";
+                for (int i = 0; i < 6; ++i)
+                    body += std::string(i ? "," : "") + "{\"slug\":\"cart" + std::to_string(i) + "\",\"kind\":\"game\",\"title\":\"T\",\"version\":\"1.0.0\",\"version_code\":1,\"has_icon\":true}";
+                body += "]}";
+            } else if (req.find("/icon.bmp") != std::string::npos) {
+                ++icon_requests;
+                if (stall_icons) { held.push_back(fd); continue; }   // no answer, and the connection stays open
+                status = "404 Not Found";
+                body = "no";
+            } else { status = "404 Not Found"; body = "no"; }
+            const std::string resp = "HTTP/1.1 " + status + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+            (void)!send(fd, resp.data(), resp.size(), MSG_NOSIGNAL);
+            close(fd);
+        }
+    }
+};
+
+static double since_ms(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+#endif
+
 int main() {
 #if defined(__unix__)
     status_tests::check_worker();   // the handheld status bar's worker, one pass at a time
@@ -106,8 +185,26 @@ int main() {
         direct.id = "comm";
         direct.src = kHelloSrc;
         direct.from_direct_file = true;
-        direct.market_record = MarketRecord::Community;   // even a stray record cannot affect a file named on the command line
-        check(choose_backend(direct, p).jit, "direct file -> jit");
+        check(choose_backend(direct, p).jit, "direct file without a record beside it -> jit");
+        direct.market_record = MarketRecord::Official;
+        check(choose_backend(direct, p).jit, "direct file with an official record beside it -> jit");
+        direct.market_record = MarketRecord::Community;   // a file named on the command line is judged by the record beside it, like a cart picked from the menu
+        c = choose_backend(direct, p);
+        check(!c.jit && c.reason == "community market cart", "direct file with a community record beside it -> interpreter");
+        {
+            CartSource viaReq;
+            check(resolve_cart_request(scripts + "/comm.ember", scripts, "", viaReq, true) && viaReq.from_direct_file && viaReq.market_record == MarketRecord::Community,
+                  "--cart FILE in the games folder takes the record of that folder");
+            check(!choose_backend(viaReq, p).jit, "and runs on the interpreter");
+            const std::string link = (fs::path(scripts).parent_path() / "link_to_comm.ember").string();
+            std::error_code lec;
+            fs::remove(link, lec);
+            fs::create_symlink(scripts + "/comm.ember", link, lec);
+            CartSource viaLink;
+            if (!lec) check(resolve_cart_request(link, scripts, "", viaLink, true) && !choose_backend(viaLink, p).jit, "a link to that file from another folder takes the same record");
+            CartSource viaPlain;
+            check(resolve_cart_request(scripts + "/plain.ember", scripts, "", viaPlain, true) && choose_backend(viaPlain, p).jit, "a file without a record runs on the JIT");
+        }
 
         check(choose_backend(disk_cart(scripts, "plain"), p).jit, "scripts-dir cart without a record -> jit");
         check(disk_cart(scripts, "plain").market_record == MarketRecord::None, "a cart without a record has MarketRecord::None");
@@ -355,6 +452,148 @@ int main() {
             check(market_record_for(dir, "game") == MarketRecord::Official, "and the record still describes those bytes");
         }
     }
+
+    // ---- big saves: a cart that saves every tick holds at most one waiting write per slot, and the pause between two writes of a slot ----
+    {
+        Tmp t;
+        const std::string dir = t.mkdir("saves");
+        ember::linux_save::BlobHost h;
+        h.min_gap_ms = 60000;   // nothing after the first write starts by itself during this test
+        ember::linux_save::SaveTarget target;
+        target.cart_id = "often";
+        target.script_path = dir + "/often.ember";
+        h.bind(target);
+        const fs::path base = ember::linux_save::resolve_save_paths(target).primary;
+        std::vector<uint8_t> bytes(60000, 7);
+        size_t most_waiting = 0;
+        const int rounds = 300;
+        for (int i = 1; i <= rounds; ++i) {
+            bytes[0] = uint8_t(i); bytes[1] = uint8_t(i >> 8);
+            int64_t units = 0;
+            const int64_t n = ember::console::blob::save(bytes.data(), int64_t(bytes.size()), 0 + 16 * int64_t(bytes.size()), &units);
+            check(n == i, "save " + std::to_string(i) + " is numbered");
+            h.poll();
+            most_waiting = std::max(most_waiting, h.waiting());
+        }
+        check(most_waiting <= 1, "300 saves of one slot leave at most one write waiting (most: " + std::to_string(most_waiting) + ")");
+        const ember::linux_save::BlobRead mid = ember::linux_save::blob_read_best(base, 0);
+        check(mid.counter < 50, "the card does not see a write for every save (counter on the card: " + std::to_string(mid.counter) + ")");
+        check(h.wait_idle(20000), "the waiting write goes at once when the program has to leave");
+        h.drain_done();
+        const ember::linux_save::BlobRead end = ember::linux_save::blob_read_best(base, 0);
+        check(end.state == 2 && end.counter == uint32_t(rounds) && end.data.size() == bytes.size() && end.data[0] == uint8_t(rounds & 255),
+              "the last save is the one on the card");
+        check(ember::console::blob::info(0, 0) == 2 && ember::console::blob::info(0, 2) == rounds, "and the cart is told it is stored");
+        t.files.push_back(ember::linux_save::blob_path(base, 0, 'a').string());
+        t.files.push_back(ember::linux_save::blob_path(base, 0, 'b').string());
+        t.files.push_back(ember::linux_save::blob_path(base, 0, 'a').string() + ".tmp");
+        t.files.push_back(ember::linux_save::blob_path(base, 0, 'b').string() + ".tmp");
+    }
+
+    // ---- the small saves: written at most once a second, at once when the program has to leave ----
+    {
+        SaveThrottle th;
+        int writes = 0;
+        for (int tick = 0; tick < 600; ++tick) writes += th.take(true, false, int64_t(tick) * 16) ? 1 : 0;   // a cart that saves every tick for ten seconds
+        check(writes >= 9 && writes <= 11, "a cart that saves every tick has about one write a second (" + std::to_string(writes) + " in ten seconds)");
+        { SaveThrottle quiet; check(!quiet.take(false, false, 100000) && !quiet.take(false, true, 100001), "nothing is written when nothing changed, not even when the program leaves"); }
+        SaveThrottle t2;
+        check(t2.take(true, false, 5000), "the first save goes at once");
+        check(!t2.take(true, false, 5100), "a second one 100 ms later waits");
+        check(!t2.take(false, false, 5200), "and keeps waiting while nothing new comes");
+        check(t2.take(false, true, 5300), "but is written when the program has to leave, though nothing new came");
+        check(!t2.take(false, true, 5400), "and only once");
+        check(t2.take(true, false, 5300 + kSaveGapMs), "after the pause the next save goes");
+    }
+
+    // ---- the log: a cart may write about 1 MB per run, a stopped cart is reported once ----
+    {
+        console_log_reset();
+        size_t sent = 0;
+        for (int i = 0; i < 100000; ++i) sent += console_log_allow(480);   // 48 MB of text
+        check(sent == kConsoleLogBudgetBytes, "a run passes on exactly the log budget (" + std::to_string(sent) + ")");
+        check(console_log_allow(1) == 0, "and nothing after it");
+        console_log_reset();
+        check(console_log_allow(100) == 100, "a new run starts again");
+        check(trap_report_due("division by zero") && !trap_report_due("division by zero") && trap_report_due("out of range") && trap_report_due("division by zero"),
+              "a trap message is reported when it changes, not every tick");
+        console_log_reset();
+        check(trap_report_due("division by zero"), "a new run reports it again");
+        // a game's own starts of games are taken at most once in sixty ticks; the launcher's are taken at once
+        int taken = 0;
+        for (int64_t tick = 100000; tick < 100600; ++tick) taken += cart_launch_due(false, tick) ? 1 : 0;   // ten seconds of asking in every tick
+        check(taken == 10, "a game that asks to start a game in every tick is heard once in sixty ticks (" + std::to_string(taken) + " in six hundred)");
+        check(cart_launch_due(true, 100601) && cart_launch_due(true, 100602), "the launcher's starts never wait");
+        cart_launch_over();
+    }
+
+    // ---- the Market client: a slow server holds up neither the exit nor the next request; a picture that is not the signed one is not written ----
+#if defined(__unix__)
+    {
+        Tmp t;
+        const std::string dir = t.mkdir("scripts");
+        ec_set_bootloader_mode(1);
+        // pictures that never come: leaving the program does not wait for each of them (their own limit is 8 seconds each)
+        {
+            FakeMarket srv(true);
+            auto host = std::make_unique<ember::linux_market::MarketHost>();
+            check(host->init("http://127.0.0.1:" + std::to_string(srv.port), "", dir, false, true), "the Market client starts against the local server");
+            check(ember::console::market_request_refresh() == 1, "a refresh is asked for");
+            host->poll();
+            const auto t0 = std::chrono::steady_clock::now();
+            while (srv.icon_requests.load() < 1 && since_ms(t0) < 5000) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+            check(srv.icon_requests.load() >= 1 && host->busy(), "the refresh is waiting for a picture");
+            const auto t1 = std::chrono::steady_clock::now();
+            host.reset();
+            const double ms = since_ms(t1);
+            check(ms < 2000, "leaving does not wait for the picture that never comes (" + std::to_string(int(ms)) + " ms)");
+        }
+        // pictures that are refused: the refresh stops asking after two
+        {
+            FakeMarket srv(false);
+            ember::linux_market::MarketHost host;
+            check(host.init("http://127.0.0.1:" + std::to_string(srv.port), "", dir, false, true), "the Market client starts again");
+            check(ember::console::market_request_refresh() == 1, "another refresh is asked for");
+            host.poll();
+            const auto t0 = std::chrono::steady_clock::now();
+            while (host.busy() && since_ms(t0) < 8000) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            check(!host.busy() && srv.icon_requests.load() == 2, "six pictures that are refused: the refresh asked for " + std::to_string(srv.icon_requests.load()) + " (two)");
+            host.poll();
+        }
+        ec_set_bootloader_mode(0);
+        std::vector<uint8_t> bmp(54 + 72 * 24, 0);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        const uint32_t total = uint32_t(bmp.size()), off = 54, hdr = 40, wh = 24, planes = 1, bpp = 24;
+        std::memcpy(&bmp[2], &total, 4); std::memcpy(&bmp[10], &off, 4); std::memcpy(&bmp[14], &hdr, 4);
+        std::memcpy(&bmp[18], &wh, 4); std::memcpy(&bmp[22], &wh, 4); std::memcpy(&bmp[26], &planes, 2); std::memcpy(&bmp[28], &bpp, 2);
+        for (size_t i = 54; i < bmp.size(); ++i) bmp[i] = uint8_t(i * 7);
+        const std::string good = ember::console::sha256_hex(bmp.data(), bmp.size());
+        check(ember::linux_market::market_icon_writable(bmp, good), "a picture with the signed checksum is written");
+        check(!ember::linux_market::market_icon_writable(bmp, std::string(64, 'a')), "a picture with another checksum is not");
+        check(!ember::linux_market::market_icon_writable(bmp, "none"), "a picture without a signed checksum is not");
+        std::vector<uint8_t> junk(300, 'x');
+        check(!ember::linux_market::market_icon_writable(junk, ember::console::sha256_hex(junk.data(), junk.size())), "bytes that are no picture are not, whatever their checksum");
+    }
+    // a post to a curl that is not there does not end the program, however much is written to it
+    {
+        const char* old = std::getenv("PATH");
+        const std::string saved = old ? old : "";
+        Tmp t;
+        const std::string empty = t.mkdir("nopath");
+        setenv("PATH", empty.c_str(), 1);
+        ember::linux_market::MarketUrl u;
+        check(ember::linux_market::parse_market_base_url("https://example.invalid/api", u), "a https address parses");
+        std::vector<uint8_t> out;
+        const std::string body(400000, 'q');
+        check(!ember::linux_market::http_post_json_https_curl(u, "/x", body, 1000, out), "a post with no curl fails");
+        setenv("PATH", saved.c_str(), 1);
+        int fds[2] = {-1, -1};
+        check(ember::linux_market::pipe_cloexec(fds) == 0 && (fcntl(fds[0], F_GETFD) & FD_CLOEXEC) && (fcntl(fds[1], F_GETFD) & FD_CLOEXEC),
+              "the pipes of the curl helpers do not pass to other programs");
+        close(fds[0]); close(fds[1]);
+    }
+#endif
 
     std::printf("pocket_backend_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

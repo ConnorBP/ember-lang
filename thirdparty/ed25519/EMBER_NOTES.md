@@ -18,8 +18,8 @@ collides with it, so these ember notes live in `EMBER_NOTES.md`).
 
 ## Local patches
 
-Both are in `sign.c` (plus their declarations in `ed25519.h`); every other file
-is as vendored.
+Patches 1 and 2 are in `sign.c` (plus their declarations in `ed25519.h`), patch 3 is in
+`verify.c`; every other file is as vendored.
 
 1. **Secret wipe in `ed25519_sign` (F142 / TC72).** Before returning,
    `ed25519_sign` zeroes its secret temporaries with a volatile byte loop
@@ -40,6 +40,9 @@ is as vendored.
    `seed||pk` buffer passed as priv) would reveal the private scalar.
    `ember::ed25519::sign` (in `ed25519_ember.hpp`) calls the checked signer and
    returns `bool`.
+3. **Canonical signatures in `ed25519_verify`.** The scalar half of a signature (bytes
+   32..63) must be below the group order L (RFC 8032 section 5.1.7), so a signature has
+   one encoding. `examples/em_redteam_audit_test.cpp` checks it.
 
 ## Key layout (orlp expanded private key)
 

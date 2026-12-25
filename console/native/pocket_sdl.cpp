@@ -1064,6 +1064,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     int exit_code = 0;
 
     const double tick_sec = 1.0 / double(kTargetFps);
+    constexpr int kFixedTurnsPerTick = 16;   // a machine with no vertical sync shows many pictures per tick, and the Calm slew moves by picture, not by tick
+    int fixed_turn = 0;
+    const bool fixed_step = opt.explicit_ticks && [] { const char* e = std::getenv("EMBER_POCKET_FIXED_STEP"); return e && std::string(e) == "1"; }();
     const uint64_t raw_freq = SDL_GetPerformanceFrequency();
     const double freq = (raw_freq > 0) ? double(raw_freq) : 1000000.0;
     uint64_t prev_counter = SDL_GetPerformanceCounter();
@@ -1137,7 +1140,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     int held_mask = 0;                    // buttons that were down when a screen answered: the game (or the launcher) does not see them until they are up
     auto save_now = [&]() {   // no blob_host().leave(): that closes the game (it runs up to 30 ticks with leaving() set), and these screens only wait
         ember::linux_save::blob_host().save_now();   // the blobs are polled, and the changes of an endless block world are written
-        if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+        if (saves_to_write(true)) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     };
     auto show_message = [&](const Message& m, std::function<void(int)> cb, int kind) {
         const uint8_t* fb = ec_framebuffer();
@@ -1416,7 +1419,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         const uint64_t now = SDL_GetPerformanceCounter();
         double dt = double(now - prev_counter) / freq;
         prev_counter = now;
-        if (dt > 0.5) { dt = 0.0; model.forgive("gap"); overlap.reset(); }   // the system slept (a closed lid, SIGSTOP) or the program stood still: the game goes on from where it was, no catch-up
+        if (fixed_step) dt = (++fixed_turn % kFixedTurnsPerTick == 0) ? tick_sec : 0.0;   // tests (EMBER_POCKET_FIXED_STEP=1 with --ticks): a tick in every 16th turn of the loop and none in between, whatever the machine's load
+        else if (dt > 0.5) { dt = 0.0; model.forgive("gap"); overlap.reset(); }   // the system slept (a closed lid, SIGSTOP) or the program stood still: the game goes on from where it was, no catch-up
         if (dt > 0.1) dt = 0.1;
         accum += dt;
 
@@ -1530,7 +1534,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 chord_ticks = 0;
                 wait_chord_release = true;
                 { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
-                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+                if (saves_to_write(true)) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                 if (current.is_bootloader) {
                     running = false;
                     break;
@@ -1581,7 +1585,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks - overlay_ticks,
                                    int(std::clamp(accum / tick_sec, 0.0, 8.0)));
             }
-            if (ec_saves_dirty()) {
+            if (saves_to_write(trc != 0)) {
                 { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
             }
             if (trc != 0) {
@@ -1599,8 +1603,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         }
                     }
                 }
-                std::fprintf(stderr, "trap in cart '%s': %.*s\n",
-                             current.id.c_str(), ec_diag_len(), ec_diag_ptr());
+                if (trap_report_due(std::string(ec_diag_ptr() ? ec_diag_ptr() : "", size_t(std::max(0, ec_diag_len())))))
+                    std::fprintf(stderr, "trap in cart '%s': %.*s\n",
+                                 current.id.c_str(), ec_diag_len(), ec_diag_ptr());
                 if (opt.explicit_ticks && !messages_on) {
                     exit_code = 70;
                     running = false;
@@ -1626,12 +1631,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
             }
 
-            if (ec_has_pending_launch()) {
+            if (ec_has_pending_launch() && cart_launch_due(current.is_bootloader, total_ticks)) {
                 char name_buf[128] = {};
                 const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
                 if (idx >= 0) {
                     { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
-                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+                if (saves_to_write(true)) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                     CartSource next;
                     if (find_scripts_dir_file(opt.scripts_dir, name_buf, next) ||
                         (!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
@@ -1651,6 +1656,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         }
                     }
                 }
+                cart_launch_over();
             }
             ++total_ticks;
         }
@@ -1834,7 +1840,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
-                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+                if (saves_to_write(true)) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         exit_code = 1;

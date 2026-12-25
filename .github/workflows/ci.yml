@@ -261,6 +261,7 @@ jobs:
           HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           echo "browser: $HS"
           OUT="$RUNNER_TEMP/regions_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/regions_check.mjs .
+          OUT="$RUNNER_TEMP/blobs_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/blobs_check.mjs .   # the big saves: their pace, and the newest one after every way of leaving
 
   # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
   # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md

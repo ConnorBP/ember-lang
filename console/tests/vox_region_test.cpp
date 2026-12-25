@@ -254,6 +254,18 @@ bool hostile_ok(bool control_mode) {
 }
 
 // a hostile file delivered the way a host delivers it: the core's checks come first, the land is made, the world is whole
+// a world number that the cart before named (vox_world) and never used does not reach the next cart's world
+bool world_number_ok() {
+  Host h;
+  h.bind_mem();
+  vox::reg_set_world(kSeed + 77);
+  if (!start(h, 0, 0)) return false;
+  build(h, Plan{4, 4, 16, 16});
+  stop(h);
+  if (h.mem.empty()) return false;
+  for (const auto& e : h.mem) if (std::get<0>(e.first) != kSeed) return false;
+  return true;
+}
 bool hostile_load_ok() {
   Host h;
   h.bind_mem();
@@ -760,6 +772,7 @@ int main(int argc, char** argv) {
   // ---- a stranger's file
   ok(hostile_ok(false), "a stranger's region file is refused on every wrong number (the key, the format, a block that does not exist, a run past the piece, the end), and 30,000 damaged ones do nothing");
   control("hostile file: the loader without its checks takes a file with a block that does not exist and a run past the piece", !hostile_ok(true));
+  ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");
 
   // ---- a tower, a pit, 5,000 blocks, the program again
