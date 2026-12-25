@@ -81,6 +81,7 @@ fn kp_enter(song: i64) {
 
 // the per-attempt state (a retry keeps the chart)
 fn kp_reset_run() {
+    lb_ui_run_begin();
     g_k_score = 0;
     g_k_combo = 0;
     g_k_maxc = 0;
@@ -367,6 +368,7 @@ fn kp_finish() {
     if (g_k_acc >= 95 && g_k_crack == 0 && g_k_drop == 0) { st = 3; }
     g_k_stars = st;
     kp_save_result();
+    lb_ui_run_end(g_k_score, g_song);
     tune_keys_fanfare();
 }
 
@@ -494,6 +496,10 @@ fn kp_pause_tick() {
 // the result or fall card: A is the first choice, B goes back to the list
 fn kp_result_tick() {
     g_k_res_t += 1;
+    if (g_k_ph == KP_CLEAR && g_k_res_t >= 20 && in_press(SELECT) && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
     let rows: i64 = 2;
     let dy: i64 = in_menu_dy();
     if (dy != 0) {

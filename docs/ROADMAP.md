@@ -3697,6 +3697,41 @@ Open (queued, also in TODO.md):
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
 - A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.
 
+## Cairnlight View Distance (2026-12-25, `feat/cairnlight-view`)
+
+What the player sees: the options screen has the row VIEW DISTANCE with 40, 80 and 112 BLOCKS (default 80, remembered in the save; slot 7 holds 100 + blocks, old saves read as before: the old NEAR becomes 40, NORMAL and the unknown 80, FARTHEST 80). Without a graphics chip the row stays and the hint line says "NO GRAPHICS CHIP: SEES 20 HERE". The shader's reach is a global read at run time, so switching builds no new program and nothing is saved or compiled at the switch.
+
+What follows the view: the haze (a fixed start at 24.8 blocks and three whole steps up to the reach at 80 and 112; at 40 the old formula, picture byte for byte as before), creatures and sprites (the core's sprite reach goes from 64 to 128 blocks: `vox_look` dist), lamps, the marked block and the title picture (they draw inside the same pass). Underwater the reach stays 14 at every setting.
+
+Measured on the ANS13 (dig tour, 3 jobs per folder, two orders, by day, dusk and night, `EMBER_JIT_LEVEL=2`): after the load second every second is 60 pictures; the draw cost is 5.8 to 6.4 ms at all three distances. The one second of 45 to 49 pictures per run is the island loading (the bench cart starts in the small isle and picks the island).
+
+Slow ticks: the island generator's last passes and the relight change nearly every world row; the chip's three world copies (8 MB each) go up at 512 KB a picture; `gpu()` now answers 2 until each copy has been complete once (`ec_vox_info(11)`). Not spread out.
+
+Open (also in TODO.md): rebuild and re-stamp the web modules; a far sprite end to end test; the first start's shader compile (2.4 s on the handheld, once per game or console update).
+
+
+## More Scoreboards: Ember Pong Live, Glasskey Hall, and the Three Left Out (2026-12-25, `feat/more-scoreboards`)
+
+Plan and reasons: `docs/planning/plan_MORE_SCOREBOARDS.md`. This section supersedes what "Global Scoreboards for Every Game" says about
+Ember Pong shipping dark.
+
+- **Ember Pong is live** (`EP_PAR_MEASURED` 1). A won 1P match scores 1000 / 2000 / 3000 for SPARK / FLAME / INFERNO + 150 per point the AI
+  did not score + 5 per second under the tier's par, with the speed term capped at `EP_SPEED_CAP` 995 in `lb_match_points`
+  (so the bonus alone never lifts a win over the next tier's base, for any real player). Best possible: 3000 + 1050 + 995 = 5045. The
+  pars are the plain P75 of the practiced simulated wins (rule C in `pars.json`; `PONG_WINS=72 node console/tests/scoreboards/pars/calibrate.cjs
+  <root> <module.js> ember_pong`): 72 wins per tier from 72, 139 and 262 seeds. SPARK P50 79, P75 97, fastest 36; FLAME P50 415, P75 538,
+  fastest 191; INFERNO P50 423, P75 529, fastest 218; pars `LB_TIME_PAR_SECS = [100, 540, 530]` (P75 rounded up to 5 s). 57, 54 and 54 of the 72
+  wins earn a speed bonus; 0, 19 and 18 are held to the cap. The median practiced win scores 2050, 3060 and 3760. FLAME's par is above INFERNO's
+  because the model wins both in about the same time; whether people do is not known (the check on real players is still open). The
+  spec has a control for the cap, one for each pin (par and cap off by a step) and the gate-off case.
+- **Glasskey Hall** has four boards, one per song (`main` = song 1, `song2`, `song3`, `song4`); the number is the song's score at its clear
+  (the perfect-timing bot scores 13,950 / 29,900 / 36,550 / 46,900); a fall posts nothing. Title SELECT opens the board in browse mode, SELECT on a
+  cleared song's card opens the initials entry. Overlay: the shared one with each colour 15 turned into 14 (Romi keeps 15).
+- **ROOM 404 and Cairnlight: no board**, with reasons in the plan.
+- **Tidewatch and Mosskeep stay dark**: there are no campaign bots, so no honest par.
+- The web modules were not rebuilt on this branch; both carts changed, so the rebuild is due. No Market cart changed (no signing due).
+- **The server refuses a score above the best possible run of a board** (`BOARD_MAX_SCORE`, both server implementations; before this it refused only scores outside the 2,000,000,000 range). Ember Pong `main` 5045; Glasskey Hall 13,950, 29,900, 36,550, 46,900. Other boards have no row yet. Not deployed by this branch.
+
 ## Clear Water in Ember Pocket: LAGOON, the River and the Moat (2026-12-25, branch `feat/clear-water`)
 
 Done: the wish of 2026-12-23 (see "Game Art and Water") is built. LAGOON is an example (`console/examples/shaders/lagoon.ember`, written with `noise`, `layers`, `smoothstep` and a loop with a way out) with a guide section (GPU Shaders, section 6) that builds it in six steps, each a program of its own in `console/examples/shaders/lagoon/` with a picture: depth decides the colour, two waves that bend each other, foam in flat steps, light on the shallow ground, the ground seen bent through the waves, glints on the crests. The river of LANTERN CROSS and the moat of ROMI'S CASTLE use the same ideas in their own palettes (the Castle had no shader; the moat is a 112 x 24 shader drawn in room G0 only, behind every tile, thorn, mote and Romi, never returning colour 15).

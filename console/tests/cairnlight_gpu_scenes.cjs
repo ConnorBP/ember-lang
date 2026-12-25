@@ -21,17 +21,18 @@ module.exports = [
   { name: 'g17_dawn_far', world: 1, at: [62.5, 'g', 128.5], yaw: 0, pitch: 8, time: 41000 },
   { name: 'g18_under_water_day', world: 1, at: [92.5, 'g', 78.5], dy: -2, yaw: 180, pitch: 5, time: 9000 },
 ];
+// (the view: field is the setting's index: 0, 1, 2 = 40, 80, 112 blocks)
 // the places of the handheld's bench carts (tools/make_cairnlight_bench_carts.cjs), for picture pairs: the same view, light, clock and 48 lamps in a ring
 const lamps = [];
 for (let k = 0; k < 48; k++) { const a = k * 2 * Math.PI / 48, r = 7 + (k % 3) * 4; lamps.push([Math.trunc(Math.sin(a) * r), Math.trunc(Math.cos(a) * r) - 2, 30]); }
 const bench = [
-  { name: 'b_day_v24', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 9000, view: 0 },
-  { name: 'b_day_v40', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 9000, view: 1 },
-  { name: 'b_day_v56', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 9000, view: 2 },
-  { name: 'b_night_lamps48', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 31000, view: 1, put: lamps },
-  { name: 'b_dusk', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 26500, view: 1 },
-  { name: 'b_forest', world: 1, at: [114.5, 'g', 98.5], yaw: 225, pitch: 3, time: 9000, view: 1 },
-  { name: 'b_cave', world: 0, at: [106.5, 17, 84.5], yaw: 90, pitch: 0, time: 9000, view: 1 },
-  { name: 'b_steep', world: 1, at: [76.5, 'g', 160.5], yaw: 0, pitch: 12, time: 9000, view: 1 },
+  { name: 'b_day_v40', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 9000, view: 0 },
+  { name: 'b_day_v80', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 9000, view: 1 },
+  { name: 'b_day_v112', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 9000, view: 2 },
+  { name: 'b_night_lamps48', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 31000, view: 0, put: lamps },
+  { name: 'b_dusk', world: 1, at: [60.5, 'g', 68.5], yaw: 0, pitch: 4, time: 26500, view: 0 },
+  { name: 'b_forest', world: 1, at: [114.5, 'g', 98.5], yaw: 225, pitch: 3, time: 9000, view: 0 },
+  { name: 'b_cave', world: 0, at: [106.5, 17, 84.5], yaw: 90, pitch: 0, time: 9000, view: 0 },
+  { name: 'b_steep', world: 1, at: [76.5, 'g', 160.5], yaw: 0, pitch: 12, time: 9000, view: 0 },
 ];
 module.exports.push(...bench);

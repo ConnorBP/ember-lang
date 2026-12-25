@@ -32,24 +32,28 @@ async function open(view, o) {
 }
 const fb = (M) => M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
 const settle = (s, n) => { for (let i = 0; i < n; i++) s.tick(0); };
+// pixels that differ inside the middle of the picture (x 68..92, y 56..88): where a creature straight ahead stands, and not the edge marks of the HUD
+const diffMid = (a, b) => { let n = 0; for (let y = 56; y < 88; y++) for (let x = 68; x < 92; x++) if (a[y * 160 + x] !== b[y * 160 + x]) n++; return n; };
 const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
 
 (async () => {
-  // reach: a 7 x 7 wall of cairnstone on the ray through the middle of the picture, `t` blocks along it
-  for (const [view, reach, t, pitch] of [[1, 40, 36, 40], [0, 24, 22, 40], [1, 40, 38, 60]]) {
-    const o = { x: 70.5, z: 150.5, yaw: 0, pitch };
+  // reach: a wall of cairnstone (7 x 7 blocks, larger the farther) on the ray through the middle of the picture, `t` blocks along it
+  for (const [view, reach, t, pitch] of [[0, 40, 36, 40], [0, 40, 38, 60], [1, 80, 76, 25], [2, 112, 106, 15]]) {
+    const o = { x: 70.5, z: t > 60 ? 40.5 : 150.5, yaw: 0, pitch };
     let base;
     { const a = await open(view, o); settle(a.s, 8); base = fb(a.M); }
     const a = await open(view, o);
     const ey = a.y, p = pitch * Math.PI / 180;
     const wz = Math.round(o.z + t * Math.cos(p)), wy = Math.round(ey + t * Math.sin(p));
-    for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) { a.s.cmd(16, Math.floor(o.x) + dx, wy + dy, wz, 9); a.s.tick(0); }
+    const hw = Math.max(3, Math.round(t / 11));   // the wall grows with the distance, so it covers about the same part of the picture
+    for (let dx = -hw; dx <= hw; dx++) for (let dy = -hw; dy <= hw; dy++) { a.s.cmd(16, Math.floor(o.x) + dx, wy + dy, wz, 9); a.s.tick(0); }
     settle(a.s, 8);
     const n = diff(base, fb(a.M));
     check(n > 150, 'reach: a wall ' + t + ' blocks away on a ray ' + pitch + ' degrees up shows at reach ' + reach + ' (' + n + ' pixels changed)');
   }
   // creatures: one on open ground straight ahead, changed pixels against none
-  for (const [view, ds] of [[1, [8, 22, 30, 36]], [2, [26, 40, 50]]]) {
+  for (const [view, ds] of [[0, [8, 22, 30]], [1, [26, 30]], [2, [30]]]) {
+    // the game removes a creature beyond 48 blocks, and one past about 34 is under a pixel wide at this size (the pictures do not change): so only the near ones are compared here; the sprite reach itself (up to 128 blocks) is checked in the core (console_vox_checks.inc)) {
     const o = { x: 45.5, z: 66.5, yaw: 90, pitch: 2 };   // along +x over open turf (the land is flat for 100 blocks)
     let base;
     { const a = await open(view, o); settle(a.s, 6); base = fb(a.M); }
@@ -58,7 +62,7 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
       a.s.cmd(8, 45 + D, 0, 66); const cy = a.s.tick(0).extra[1] + 1;
       a.s.cmd(22, 1, 45 + D, cy, 66); a.s.tick(0);
       settle(a.s, 6);
-      const n = diff(base, fb(a.M));
+      const n = diffMid(base, fb(a.M));
       check(n > 0, 'creature: one ' + D + ' blocks away is drawn at VIEW ' + view + ' (' + n + ' pixels changed)');
     }
   }

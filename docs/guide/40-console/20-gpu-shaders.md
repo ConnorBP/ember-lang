@@ -102,7 +102,7 @@ In the game:
 
 | Write | Meaning |
 |---|---|
-| `gpu()` | 0: nothing draws shaders but the console itself (headless, a browser without WebGL2, a shader that did not build, a lost context): use `vox_draw`. 1: a graphics chip draws. 2: it does, but the world is still being sent: show a loading picture. Ask every tick; the answer can change |
+| `gpu()` | 0: nothing draws shaders but the console itself (headless, a browser without WebGL2, a shader that did not build, a lost context): use `vox_draw`. 1: a graphics chip draws. 2: it does, but the world is still being sent (the first start sends it to each of the chip's three copies, about 8 MB each; 2 lasts until all three are complete): show a loading picture. Ask every tick; the answer can change |
 | `vox_view()` | the camera of this tick is known, so `vox_spr` and `vox_pick` work without a `vox_draw`. Returns 1 when there is a world |
 | `away(d)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): land nearer than that covers it. `away(-1)` ends it. After `vox_view()`, `vox_spr` does this by itself. Among draws that carry a distance the nearer one stays, whatever the order they were drawn in |
 
