@@ -772,12 +772,14 @@ struct Planner {
     int need_n[3] = {0, 0, 0};
     std::vector<uint8_t> mneed[3];   // map rows owed to a copy
     int mneed_n[3] = {0, 0, 0};
+    bool once[3] = {false, false, false};   // the copy has been complete once (every row it owed was sent)
     int disp = -1, prev = -1, fill = -1;
     bool ready = false;
     std::vector<VoxOp> ops;
     int64_t last_calls = 0, last_bytes = 0, calls = 0, bytes = 0, plans = 0;
     void forget() {
         for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(4096, 0); need_n[c] = 0; mneed[c].assign(kMapH, 0); mneed_n[c] = 0; }
+        for (int c = 0; c < 3; ++c) once[c] = false;
         disp = prev = fill = -1;
         ready = false;
     }
@@ -897,6 +899,7 @@ int gpu_plan(int budget) {
             r += len;
         }
         if (P.need_n[c] == 0 && P.mneed_n[c] == 0) {
+            P.once[c] = true;
             if (P.disp != c) P.prev = P.disp;
             P.disp = c;
             P.fill = -1;
@@ -914,6 +917,7 @@ VoxOp gpu_op(int i) { return (i >= 0 && size_t(i) < P.ops.size()) ? P.ops[size_t
 int gpu_display() { return P.disp; }
 uint32_t gpu_display_gen() { return P.disp >= 0 ? P.gen[P.disp] : 1; }
 bool gpu_ready() { return P.ready; }
+bool gpu_settled() { return P.ready && P.once[0] && P.once[1] && P.once[2]; }
 void gpu_reset() { P.forget(); P.rows = 0; }
 int64_t gpu_stat(int which) {
     switch (which) {
@@ -946,6 +950,7 @@ EC_API int ec_vox_info(int which) {
     case 6: return int(vox::look_version());
     case 7: return vox::gpu_display();
     case 8: return vox::gpu_ready() ? 1 : 0;
+    case 11: return vox::gpu_settled() ? 1 : 0;
     case 10: return int(vox::land_step_worst_ns_take() / 1000);   // the longest land_step call since the last look, in microseconds
     case 9: { int64_t u = 0; return S.cells && S.endless ? int(std::min<int64_t>(vox::ready_radius(&u), 128)) : 0; }
     default: return 0;
