@@ -1055,6 +1055,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     int64_t overlay_ticks = 0;            // ticks that passed with a screen up: the audio clock does not count them
     std::string quick_id;
     bool bg_audio_paused = false;
+    int held_mask = 0;                    // buttons that were down when a screen answered: the game (or the launcher) does not see them until they are up
     auto save_now = [&]() {
         { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
         if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
@@ -1089,6 +1090,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     auto answer_message = [&](int id) {
         std::function<void(int)> cb = std::move(msg_cb);
+        held_mask = last_buttons;
         hide_message();
         if (cb) cb(id);
     };
@@ -1392,6 +1394,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const int raw_buttons = frame.bits | ps.game_bits() | ps.take_latched();
             const int buttons = raw_buttons | ((ps.menu_held() && !current.is_bootloader) ? kBtnMenuChord : 0);
             last_buttons = raw_buttons & 0xFF;   // the shell art has no X, Y, shoulder or trigger parts
+            held_mask &= raw_buttons;
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
                 if (!chord_held && (buttons & kBtnMenuChord) == 0) {
@@ -1458,6 +1461,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             int cart_buttons = (wait_chord_release || chord_held)
                 ? (buttons & ~kBtnMenuChord)
                 : buttons;
+            cart_buttons &= ~held_mask;
             {   // L1 + R1 on the pad: the screen-look chord (5.4); the cart does not see the shoulders once it fires
                 bool cycle = false;
                 cart_buttons = look_chord.filter(padf.bits, cart_buttons, &cycle);
