@@ -729,6 +729,9 @@ jobs:
       - name: Run the fixed set
         run: |
           bash tests/hostile/run_hostile.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
+      - name: The night run's script (a short run; a runner that reports a difference must stop it)
+        run: |
+          bash tests/hostile/test_night.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
 
   # ---- Linux AArch64 (glibc) native JIT under qemu-user ----
   # It took 63 minutes in one piece, and math_semantics_matrix alone took 57 of them. Seven machines now (matrix `group`): the groups g1 to g6 run the two
