@@ -977,7 +977,7 @@ int runtime_reset() {
 
 // ------------------------------------------------------------------ the land of an endless block world
 namespace {
-constexpr int64_t kLandTickBudget = 225000;     // units a tick for making pieces (about 1.7 ms on the handheld, 7 ns a unit; a sprint needs a piece a block: 0.7 a tick at 323,000 units; at least one stage of a piece is always run when one is missing)
+constexpr int64_t kLandTickBudget = 150000;     // units a tick for making pieces (about 1 ms on the handheld; a sprint needs 0.7 pieces a tick at 147,000 units a piece for the example; at least one stage of a piece is always run when one is missing)
 constexpr int64_t kLandPieceBudget = 3000000;   // one piece at most: a rule that needs more is stopped and the piece stays empty
 bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
     Module& m = *static_cast<Module*>(ctx);

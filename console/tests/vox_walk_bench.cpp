@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
   std::printf("BUDGET %.0f units spent a piece in all; the stages cost (evict, rule, cells, light) %.0f %.0f %.0f %.0f units\n", p.pieces ? double(p.spent) / p.pieces : 0.0, p.est[0], p.est[1], p.est[2], p.est[3]);
   std::printf("EVICT %lld pieces left the window in %.3f ms each (worst burst %.3f ms)\n", (long long)p.evicted, p.evicted ? p.ns[3] / 1e6 / p.evicted : 0.0, p.evict_worst / 1e6);
   const int64_t* lp = vox::g_light_prof_ns;
+  std::printf("VISITS a piece: light removal %.0f cells, light add %.0f cells\n", double(p.ev_visits) / std::max<int64_t>(1, p.pieces), double(p.add_visits) / std::max<int64_t>(1, p.pieces));
   std::printf("EVICT parts: seeds+clear %.3f ms, light removal %.3f ms\n", vox::g_light_prof_ns[6] / 1e6 / std::max<int64_t>(1, p.evicted), vox::g_light_prof_ns[7] / 1e6 / std::max<int64_t>(1, p.evicted));
   std::printf("LIGHT per piece: columns %.3f ms, sky seeds %.3f, sky spread %.3f, lamp seeds+borders %.3f, lamp spread %.3f; %.0f cells visited\n", lp[0] / 1e6 / p.pieces, lp[1] / 1e6 / p.pieces, lp[2] / 1e6 / p.pieces, lp[3] / 1e6 / p.pieces, lp[4] / 1e6 / p.pieces, double(lp[5]) / p.pieces);
   return 0;

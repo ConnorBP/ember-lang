@@ -168,7 +168,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made);
 bool land_busy();   // land_step is in the middle of a piece   // the same in stages (see console_vox_window.cpp): what the tick runs
 // Where the time of making pieces goes (nanoseconds, summed since prof_reset; the worst piece's too): 0 the land rule, 1 the stored changes and the heights, 2 light, 3 evictions,
 // 4 pieces made, 5 the worst piece in all (rule + heights + light)
-struct Prof { int64_t ns[4] = {0, 0, 0, 0}, pieces = 0, worst_piece_ns = 0, worst_ns[3] = {0, 0, 0}, evict_worst = 0, evicted = 0, rule_units = 0, spent = 0; double est[4] = {0, 0, 0, 0}; };
+struct Prof { int64_t ns[4] = {0, 0, 0, 0}, pieces = 0, worst_piece_ns = 0, worst_ns[3] = {0, 0, 0}, evict_worst = 0, evicted = 0, rule_units = 0, spent = 0, ev_visits = 0, add_visits = 0; double est[4] = {0, 0, 0, 0}; };
 const Prof& prof();
 struct LightSeeds;
 LightSeeds* light_piece_seeds(int slot);

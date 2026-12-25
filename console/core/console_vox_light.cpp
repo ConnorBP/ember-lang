@@ -109,7 +109,8 @@ bool spread(int ch, int64_t* budget) {
 }
 
 // a cell next to one that lost light el: its light goes when it is lower (it came through that cell), else it is a source that spreads back
-void darken_look(int ch, int nx, int ny, int nz, int el, bool down, std::vector<uint32_t>& lamps) {
+// seed: the cell that gave the light is in a piece that has left the window, so nothing refills it and a neighbour that keeps its light need not spread back into it
+void darken_look(int ch, int nx, int ny, int nz, int el, bool down, std::vector<uint32_t>& lamps, bool seed = false) {
     uint8_t& v = slot(idx(nx, ny, nz));
     if (!(v & 0x80)) {
         if (ch == 1 && emit_of(v & 127)) lamps.push_back(pack(nx, ny, nz, emit_of(v & 127)));
@@ -120,7 +121,7 @@ void darken_look(int ch, int nx, int ny, int nz, int el, bool down, std::vector<
     if (nl < el || (ch == 0 && down && el == 7 && nl == 7)) {
         put(v, ch, 0);
         g_remq->push_back(pack(nx, ny, nz, nl));
-    } else {
+    } else if (!seed) {
         g_addq->push_back(pack(nx, ny, nz, 0));
     }
 }
@@ -477,7 +478,7 @@ void light_piece_add(int sl, int64_t* units) {
             border(sd, i, &qx, &qz, &nx, &nz);
             for (int y = 0; y < sy; ++y) {
                 const uint8_t v = slot(idx(nx, y, nz));
-                if ((v & 0x80) && (v & 7) > 1) L.add.push_back(pack(nx, y, nz, 0));
+                if ((v & 0x80) && (v & 7) > 1) raise(0, qx, y, qz, (v & 7) - 1);   // what a visit of the old cell would do: the new piece's cell beside it
             }
         }
     }
@@ -497,7 +498,7 @@ void light_piece_add(int sl, int64_t* units) {
             for (int y = 0; y < sy; ++y) {
                 const uint8_t v = slot(idx(nx, y, nz));
                 if (v & 0x80) {
-                    if (((v >> 3) & 15) > 1) L.add.push_back(pack(nx, y, nz, 0));
+                    if (((v >> 3) & 15) > 1) raise(1, qx, y, qz, ((v >> 3) & 15) - 1);
                 } else if (emit_of(v & 127) > 1) {   // a lamp block of the old piece: its light goes into the new one
                     const int e0 = emit_of(v & 127);
                     raise(1, qx, y, qz, e0 - 1);
@@ -554,7 +555,7 @@ bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used) {
                     border(sd, i, &qx, &qz, &nx, &nz);
                     for (int y = 0; y < sy; ++y) {
                         const uint8_t v = slot(idx(nx, y, nz));
-                        if ((v & 0x80) && (v & 7) > 1) PJ.add.push_back(pack(nx, y, nz, 0));
+                        if ((v & 0x80) && (v & 7) > 1) raise(0, qx, y, qz, (v & 7) - 1);
                     }
                 }
             }
@@ -575,7 +576,7 @@ bool light_piece_run(int sl, bool first, int64_t visits, int64_t* used) {
                     for (int y = 0; y < sy; ++y) {
                         const uint8_t v = slot(idx(nx, y, nz));
                         if (v & 0x80) {
-                            if (((v >> 3) & 15) > 1) PJ.add.push_back(pack(nx, y, nz, 0));
+                            if (((v >> 3) & 15) > 1) raise(1, qx, y, qz, ((v >> 3) & 15) - 1);
                         } else if (emit_of(v & 127) > 1) {
                             const int e0 = emit_of(v & 127);
                             raise(1, qx, y, qz, e0 - 1);
@@ -633,7 +634,7 @@ void light_piece_remove(LightSeeds* sd, int64_t* units) {
         const std::vector<uint32_t>& list = ch == 0 ? sd->sky : sd->lamp;
         std::vector<uint32_t> lamps;
         for (const uint32_t e : list)
-            darken_look(ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, lamps);
+            darken_look(ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, lamps, true);
         darken_run(ch, lamps);
     }
     *units += L.visited;
@@ -658,7 +659,7 @@ bool light_piece_remove_run(LightSeeds* sd, bool first, int64_t visits, int64_t*
         if (RJ.phase == 0) {
             for (; RJ.si < list.size() && budget > 0; ++RJ.si, --budget) {
                 const uint32_t e = list[RJ.si];
-                darken_look(RJ.ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, RJ.lamps);
+                darken_look(RJ.ch, int(e & 255), int((e >> 8) & 255), int((e >> 16) & 255), int(e >> 24), false, RJ.lamps, true);
             }
             if (RJ.si >= list.size()) RJ.phase = 1;
         } else if (RJ.phase == 1) {

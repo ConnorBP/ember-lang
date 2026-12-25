@@ -1460,30 +1460,35 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
   {
     std::string ex;
     ok(read_file(repo + "/console/examples/endless.ember", ex), "endless example: read");
-    const std::string cpu_shader = repl(ex, "if (gpu() > 0) {", "if (1 == 1) {");
-    const EPic g = epicture(sg, 1, ex, 1 << 30, err), c = epicture(sg, 0, cpu_shader, 1 << 30, err), v = epicture(sg, 0, ex, 1 << 30, err);
+    // the water moves with frame(), and the chip's run and the processor's run draw at different frames (the chip waits for its upload): both are drawn at one time
+    const std::string still = repl(ex, "frame() as f32 * 0.0167f", "5.0f");
+    const std::string cpu_shader = repl(still, "if (gpu() > 0) {", "if (1 == 1) {");
+    const EPic g = epicture(sg, 1, still, 1 << 30, err), c = epicture(sg, 0, cpu_shader, 1 << 30, err), v = epicture(sg, 0, ex, 1 << 30, err);
     Diff df; int lb = 0;
+    if (!g.good || !c.good) std::printf("ENDLESS_EXAMPLE not drawn (chip %d, processor %d): %s\n", g.good ? 1 : 0, c.good ? 1 : 0, err.c_str());
     const bool m = g.good && c.good && pic_matches(g, c, &df, &lb);
-    std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, distinct_colours(g.idx), distinct_colours(v.idx));
+    if (std::getenv("SHADER_GL_VERBOSE") && g.lvl.size() == 23040 && c.lvl.size() == 23040) { int sh = 0; for (size_t i = 0; i < 23040; ++i) if (std::abs(int(g.lvl[i]) - int(c.lvl[i])) > 2 && sh++ < 12) std::printf("  lvl diff at (%zu,%zu): chip idx %d lvl %d, cpu idx %d lvl %d\n", i % 160, i / 160, g.idx[i], g.lvl[i], c.idx[i], c.lvl[i]); }
+    std::printf("ENDLESS_EXAMPLE chip vs processor's shader: %d px differ (%d inside a face), light differs in %d px, %d colours; vox_draw's picture has %d colours\n", df.total, df.interior, lb, distinct_colours(g.idx), distinct_colours(v.idx));
     ok(m && distinct_colours(g.idx) >= 4, "endless example: the chip draws what the processor's shader draws");
     ok(v.good && distinct_colours(v.idx) >= 3 && compare_pics(v.idx, g.idx).total > 1000, "endless example: without a chip vox_draw draws it (another picture)");
-    write_ppm_lit(outdir, "endless_example_chip", g.idx, g.lvl); write_ppm(outdir, "endless_example_voxdraw", v.idx);
+    write_ppm_lit(outdir, "endless_example_chip", g.idx, g.lvl); write_ppm_lit(outdir, "endless_example_cpu", c.idx, c.lvl); write_ppm(outdir, "endless_example_voxdraw", v.idx);
   }
   // ---- 5b. pictures of a walk with the example (only with --out): the eye walks on, turning a little, the chip draws a picture every 6 ticks ----
   if (!outdir.empty()) {
     std::string ex;
     read_file(repo + "/console/examples/endless.ember", ex);
-    ex = repl_all(repl_all(ex, "if (btn(0)) {", "if (1 == 1) {"), "if (btn(3)) { yaw = yaw + 24; }", "if (1 == 1) { yaw = yaw + 10; }");
+    ex = repl_all(repl_all(ex, "if (btn(0)) {", "if (frame() > 330) {"), "if (btn(3)) { yaw = yaw + 24; }", "if (frame() > 330) { yaw = yaw + 2; }");   // the land is made first (the first 330 ticks stand still), then the walk
     sg.clear_programs(); ec_shade_host(1); g_vox_budget = 500000; ec_vox_gpu_reset();
     if (load_src(ex)) {
       std::vector<int> prog_of; int n = 0;
-      for (int t = 1; t <= 420; ++t) {
+      for (int t = 1; t <= 900; ++t) {
         ec_tick(0);
-        if (t >= 60 && t % 24 == 0) {
+        if (t >= 330 && t % 6 == 0) {
           Compared c; std::string e;
           if (!draw_gpu(sg, prog_of, c, e, nullptr)) break;
-          char nm[32]; std::snprintf(nm, sizeof nm, "gpu_walk_%02d", n++);
-          write_ppm_lit(outdir, nm, c.gpu_idx, c.gpu_lvl);
+          char nm[32];
+          if (t % 24 == 0) { std::snprintf(nm, sizeof nm, "gpu_walk_%02d", n++); write_ppm_lit(outdir, nm, c.gpu_idx, c.gpu_lvl); }   // the sheet: every 24 ticks
+          if (t <= 690) { std::snprintf(nm, sizeof nm, "gpu_gif_%02d", (t - 330) / 6); write_ppm_lit(outdir, nm, c.gpu_idx, c.gpu_lvl); }   // the animation: 60 pictures, 6 seconds at 10 a second
         } else plan_exec(sg, 500000);
       }
       std::printf("ENDLESS_WALK_PICTURES %d pictures written\n", n);

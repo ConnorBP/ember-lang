@@ -396,7 +396,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
         }
         // the piece the camera has left behind while this one was being made: start again with the nearest
         if (J.stage == 0 && !(J.cx >= pcx - 8 && J.cx <= pcx + 7 && J.cz >= pcz - 8 && J.cz <= pcz + 7)) { J.on = false; continue; }
-        if (stages > 0 && (J.stage == 3 || J.stage == 5 ? budget - spent < 20000 : double(spent) + g_est[J.stage] > double(budget))) break;   // it would pass the budget: the next call
+        if (stages > 0 && (J.stage == 3 || J.stage == 5 ? budget - spent < 20000 : double(spent) + g_est[J.stage] * 1.4 > double(budget))) break;   // it would pass the budget: the next call
         const int s = J.s;
         ++stages;
         switch (J.stage) {
@@ -417,6 +417,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
             int64_t used = 0;
             const bool done = light_piece_remove_run(J.seeds, first, std::max<int64_t>(200, std::max<int64_t>(budget - spent, 20000) / kCostEvictVisit), &used);
             spent += kCostEvictVisit * used;
+            g_prof.ev_visits += used;
             if (done) { light_piece_drop(J.seeds); J.seeds = nullptr; touch_piece(s); W.busy[s] = false; J.stage = 1; J.lit_started = false; ++g_prof.evicted; }
             const int64_t t1 = now_ns();
             g_prof.ns[3] += t1 - t0; g_prof.evict_worst = std::max(g_prof.evict_worst, t1 - t0);
@@ -433,6 +434,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
             g_prof.ns[0] += tr1 - tr0; g_prof.worst_ns[0] = std::max(g_prof.worst_ns[0], tr1 - tr0);
             if (!ok) clear_cells(s);
             g_prof.rule_units += lu;
+            lu = lu / 2;   // a rule's units are charged at half: its natives (hills, hash) take about 3.5 ns a unit on the handheld, the console's own work about 7
             learn(1, lu);
             spent += lu; J.stage = 2;
             break;
@@ -450,6 +452,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
             const int64_t t1 = now_ns();
             const bool done = light_piece_run(s, first, std::max<int64_t>(200, remain / kCostLightVisit), &used);
             const int64_t u = (first ? kCostLight : 0) + kCostLightVisit * used;
+            g_prof.add_visits += used;
             spent += u;
             if (done) {
                 touch_piece(s);
