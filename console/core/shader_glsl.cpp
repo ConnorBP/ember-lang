@@ -86,7 +86,10 @@ const char kVoxTopGlsl[] =
 // shadow's height (1/64 block), 10.. and 0.. a band (1/16). u_sunp: on, axis, step, offset, sideways step a row, climb a row, rows, and (endless worlds) the call's home minus the map's home, x and z.
 const char kVoxSunGlsl[] = R"GLSL(uniform highp usampler2D u_sun;
 uniform float u_sunp[9];
-float e_vox_sunlit(float x, float y, float z, float nx, float ny, float nz) {
+vec3 e_sunn = vec3(0.0, 1.0, 0.0);
+float e_vox_sunn(float nx, float ny, float nz) { e_sunn = vec3(nx, ny, nz); return 0.0; }   // the face's normal first (the processor's natives take three numbers at most), then the point
+float e_vox_sunlit(float x, float y, float z) {
+  float nx = e_sunn.x, ny = e_sunn.y, nz = e_sunn.z;
   if (u_sunp[0] < 0.5) return 1.0;
   vec2 q = vec2(x, z) SUNHOME, m = vec2(nx, nz);
   if (u_sunp[1] >= 0.5) { q = q.yx; m = m.yx; }
@@ -563,7 +566,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__vox_hi", {"e_vox_hi", kCostStep, 1}}, {"__vox_clear", {"e_vox_clearr", 12000, 1}}, {"__vox_cfrom", {"e_vox_cfrom", kCostStep, 3}}, {"__vox_cdir", {"e_vox_cdir", kCostStep, 3}}, {"__vox_l3", {"e_vox_l3", 2500, 3}}, {"__vox_l", {"e_vox_l", kCostStep, 1}},
         {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
-        {"__vox_sunlit", {"e_vox_sunlit", 300, 6}},
+        {"__vox_sunlit", {"e_vox_sunlit", 300, 3}}, {"__vox_sunn", {"e_vox_sunn", 5, 3}},
         // whole-number noise and hashes (plan 10.4; console_noise.hpp is the CPU twin). Measured on the G31: noise 11 ns, 3D and perlin 19, a layer more each time
         {"__hash2", {"e_hash2", 20, 2}},       {"__hash3", {"e_hash3", 25, 3}},
         {"__noise2", {"e_noise2", 110, 2}},    {"__noise3", {"e_noise3", 190, 3}},   {"__perlin2", {"e_perlin2", 190, 2}}, {"__perlin3", {"e_perlin3", 330, 3}},
@@ -1627,7 +1630,7 @@ private:
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
         if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
-        if (bn == "__vox_sunlit") uses_sun_ = true;
+        if (bn == "__vox_sunlit" || bn == "__vox_sunn") uses_sun_ = true;
         if (bn == "__vox_top") uses_vox_top_ = true;
         if (bn == "__vox_home") uses_vox_home_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;

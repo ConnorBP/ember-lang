@@ -917,7 +917,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    __vox_far(h.far);\n"
              "    return __vox_paint(h.id as i64, h.side as i64);\n"
              "}\n";
-    if (called("vox_sunlit") && !have("vox_sunlit")) t += "fn vox_sunlit(h: Hit) -> f32 { return __vox_sunlit(h.at.x, h.at.y, h.at.z, h.out.x, h.out.y, h.out.z); }\n";
+    if (called("vox_sunlit") && !have("vox_sunlit")) t += "fn vox_sunlit(h: Hit) -> f32 { __vox_sunn(h.out.x, h.out.y, h.out.z); return __vox_sunlit(h.at.x, h.at.y, h.at.z); }\n";
     if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";
     if (!have("vox_depth"))
         t += "fn vox_depth(h: Hit) -> f32 { return h.far * (__vox_dirc(0) * __vox_cam(3) + __vox_dirc(1) * __vox_cam(4) + __vox_dirc(2) * __vox_cam(5)); }\n";   // view depth: along the look axis, of the last walk

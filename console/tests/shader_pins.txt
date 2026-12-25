@@ -57,5 +57,6 @@ console/tests/shaders_vox/hostile.ember 0 23359 08917115df1ba45d
 console/tests/shaders_vox/looktable.ember 0 22568 e12c6655cc225f4f
 console/tests/shaders_vox/plants.ember 0 24783 8440e103c29d096d
 console/tests/shaders_vox/sprites.ember 0 23353 e7683af513aa458c
+console/tests/shaders_vox/sun_view.ember 0 24340 c38ba22543a40961
 console/tests/shaders_vox/view.ember 0 22711 80f75773d1e00782
 console/tests/shaders_vox/writes.ember refused

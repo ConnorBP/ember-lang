@@ -201,6 +201,78 @@
       ok(d.n * 1000 <= 23040 * 5, SX + ': the GPU picture is the CPU picture (<= 0.5%)');
       ok(count(G, 11) + count(G, 10) > 500, SX + ': the picture shows ground and hills');
     }
+    // 4b. the sun map (vox_sun, vox_sunlit): console/tests/shaders_vox/sun_view.ember drawn by WebGL2 and by the core; a dig; a picture a tick; the controls
+    if (typeof M._ec_sun_rows === 'function') {
+      const base = await get('sun_view.ember');
+      const cart = (x, y, z, dig) => {
+        let t = repl(base, 'global g_sx: i64 = 600;', 'global g_sx: i64 = ' + x + ';');
+        t = repl(t, 'global g_sy: i64 = 700;', 'global g_sy: i64 = ' + y + ';');
+        t = repl(t, 'global g_sz: i64 = 250;', 'global g_sz: i64 = ' + z + ';');
+        return dig ? repl(t, 'global g_dig: i64 = 0;', 'global g_dig: i64 = ' + dig + ';') : t;
+      };
+      // like gpuPic, with a hook between the frame's calls and the render (the controls change what the host sends or tells)
+      const sunPic = (src, ticks, hook) => {
+        pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+        M._ec_shade_host(1);
+        if (!load(src, ticks)) return null;
+        const calls = EPS.frame(M, pipe, state);
+        ok(!state.error, 'compiles: ' + state.error);
+        if (hook) hook(calls);
+        const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+        pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
+        const r = pipe.readBack();
+        M._ec_shade_host(0);
+        return r.idx;
+      };
+      EPS.voxBudget = 1 << 30;
+      M._ec_set_limits(2000000000, 2000000000, 0);
+      const dirs = [[600, 700, 250], [-500, 800, 300], [200, 600, -700], [-900, 450, 100]];
+      let shaded = 0;
+      for (let i = 0; i < dirs.length; i++) {
+        const src = cart(dirs[i][0], dirs[i][1], dirs[i][2]);
+        const C = cpuPic(src, 6), G = sunPic(src, 6);
+        const d = diff(C, G, false);
+        const dark = count(C, 9) + count(C, 10) + count(C, 11);
+        shaded += dark > 150 ? 1 : 0;
+        say('SUN_VIEW_WEB direction ' + i + ': gpu vs cpu ' + d.n + ' px differ, ' + dark + ' px in shade');
+        ok(d.n * 1000 <= 23040 * 5, 'sun view ' + i + ': the GPU draws the processor\'s picture (<= 0.5%)');
+      }
+      ok(shaded >= 3, 'sun view: shadows are in the pictures (' + shaded + ' of ' + dirs.length + ')');
+      {   // the dig
+        const a = cart(600, 700, 250), b = cart(600, 700, 250, 3);
+        const A = cpuPic(a, 40), CB = cpuPic(b, 40), GB = sunPic(b, 40);
+        ok(diff(A, CB, false).n > 150, 'sun dig: the pillar and its shadow are in the picture');
+        ok(diff(CB, GB, false).n * 1000 <= 23040 * 5, 'sun dig: the GPU draws the processor\'s picture after the dig');
+        // control: the rows of the picture are taken by the core but not sent
+        const GS = sunPic(b, 40, () => { if (state.vox && state.vox.sun) { state.vox.sun.bufs = [null, null, null]; } });
+        const rowsOwed = [0, 1, 2].reduce((n, k) => n + M._ec_sun_rows(k, 1), 0);
+        say('SUN_CONTROL_WEB rows not sent: ' + diff(CB, GS, false).n + ' px differ, rows still owed ' + rowsOwed);
+        ok(diff(CB, GS, false).n * 1000 > 23040 * 5, 'control: a picture whose rows were not sent is not the processor\'s picture');
+        // control: the numbers of the picture before with the new texture
+        let held = null;
+        const keep = (use) => (calls) => { for (const c of calls) if (c.sun) { const before = held; held = c.sun.slice(); if (use && before) c.sun = before; } };
+        sunPic(cart(600, 700, 250), 6, keep(false));
+        const GO = sunPic(cart(-500, 800, 300), 6, keep(true)), CO = cpuPic(cart(-500, 800, 300), 6);
+        ok(diff(CO, GO, false).n * 1000 > 23040 * 5, 'control: the numbers of the picture before with the new texture are not the processor\'s picture');
+      }
+      {   // one picture a tick, then the same picture
+        const src = cart(600, 700, 250);
+        pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+        M._ec_shade_host(1);
+        load(src, 0);
+        let r = null;
+        for (let t = 0; t < 40; t++) {
+          M._ec_tick(0);
+          const calls = EPS.frame(M, pipe, state);
+          const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+          pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
+          r = pipe.readBack();
+        }
+        M._ec_shade_host(0);
+        const C = cpuPic(src, 40);
+        ok(r && diff(C, r.idx, false).n * 1000 <= 23040 * 5, 'sun ticks: a picture every tick gives the processor\'s picture');
+      }
+    } else say('INFO the module has no sun map');
     // 5. a lost and restored context: the world is sent again (the core is told with ec_vox_gpu_reset, as render.js does)
     {
       const src = await get('view.ember');
