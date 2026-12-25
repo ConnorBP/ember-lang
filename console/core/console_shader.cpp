@@ -7,6 +7,7 @@
 #include "binding_builder.hpp"
 #include "console_internal.hpp"
 #include "console_vox.hpp"
+#include "console_vox_internal.hpp"
 #include "console_vox_gpu.hpp"
 #include "ember_console.hpp"
 #include "lexer.hpp"
@@ -1011,7 +1012,7 @@ bool shade_host_draws() { return g_host_draws; }
 
 namespace vox {
 void shade_limit_ready(uint32_t gen) {
-    if (!g_ready) return;
+    if (!g_ready || g_vox_knob[7] == 1) return;
     for (ShadeCall& c : g_calls)
         if (c.has_vcam && c.endless) { std::memcpy(c.vend, c.vend0, sizeof c.vend); end_limit(c.vend, c.eye_x, c.eye_z, gen); }
 }

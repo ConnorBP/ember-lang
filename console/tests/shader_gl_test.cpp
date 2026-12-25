@@ -22,6 +22,10 @@
 #include <thread>
 #include <vector>
 
+#include "console_vox.hpp"
+#include "console_vox_gpu.hpp"
+#include "console_vox_internal.hpp"
+namespace vox = ember::console::vox;
 #include "ember_console.hpp"
 #include "display_core.hpp"
 #include "display_gl.hpp"
@@ -129,6 +133,7 @@ struct Compared {
 };
 
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
+std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
 int g_fuse_mode = 0;          // 0 as the host draws today; 1 drawn unfused (u_fuse 0), window from the display; 2 fused when the frame allows
 
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
@@ -160,9 +165,10 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
       for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
       std::vector<std::string> anames;
         for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
-        const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+        uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
       const double t0 = now_ms();
       std::string text(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k)));
+      if (!g_glsl_edit.first.empty()) { const size_t at = text.find(g_glsl_edit.first); if (at != std::string::npos) { text.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); h ^= 0xC0FFEEull; } }
       prog_of[size_t(k)] = sg.add_program(h, text, names, kinds, err, anames);
       if (compile_ms) *compile_ms += now_ms() - t0;
       if (prog_of[size_t(k)] < 0) return false;
@@ -174,7 +180,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
-    c.vcam = ec_shade_vcam(i); c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { c.see = ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    c.vcam = ec_shade_vcam(i); c.vend = ec_shade_vend(i); c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { c.see_endless = ec_shader_info(k, 9) == 1; c.see = c.see_endless ? ec_see_glsl_endless() : ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
@@ -1135,12 +1141,242 @@ int glsl_dump(const std::string& repo) {
 }
 
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// Endless worlds on the chip (plan step 7): the same cart as shader_endless_test draws on the processor; the chip has to draw the same picture (<= 0.5%, none inside a face)
+std::string g_ecart;
+struct EPose { int64_t dx = 0, dz = 0, px = 40, pz = 40, yaw = 0, pitch = -200, walk = 0; };
+std::string ecart_for(const EPose& p) {
+  std::string t = g_ecart;
+  auto r = [&](const std::string& a, const std::string& b) { bool f = false; t = repl(t, a, b, &f); if (!f) { std::fprintf(stderr, "endless cart: no '%s'\n", a.c_str()); std::exit(2); } };
+  r("const DX: i64 = 0;", "const DX: i64 = " + std::to_string(p.dx) + ";");
+  r("const DZ: i64 = 0;", "const DZ: i64 = " + std::to_string(p.dz) + ";");
+  r("const PX: i64 = 40 * 256;", "const PX: i64 = " + std::to_string(p.px * 256 + 64) + ";");
+  r("const PZ: i64 = 40 * 256;", "const PZ: i64 = " + std::to_string(p.pz * 256 + 192) + ";");
+  r("const YAW: i64 = 0;", "const YAW: i64 = " + std::to_string(p.yaw) + ";");
+  r("const PITCH: i64 = -200;", "const PITCH: i64 = " + std::to_string(p.pitch) + ";");
+  if (p.walk) r("@on_tick\nfn tick() {\n    cls(0);\n    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);",
+                "global g_t: i64 = 0;\n\n@on_tick\nfn tick() {\n    cls(0);\n    g_t += 1;\n    vox_cam(PX + DX * 256 + g_t * " + std::to_string(p.walk) + ", PY, PZ + DZ * 256);");
+  return t;
+}
+int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the number of ops
+  if (!ec_vox_info(0)) return 0;
+  const int nops = ec_vox_plan(budget);
+  std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
+  for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
+  ShaderGl::VoxFrame vf;
+  vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
+  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+  for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
+  vf.dims[3] = ec_vox_info(4);
+  sg.vox_frame(vf);
+  return nops;
+}
+// An endless copy as the chip holds it against the window: every column's 64 cells (and its 64 of light) where e_vox_tx puts them, and the map of heights
+bool endless_copy_equals(ShaderGl& sg, int copy) {
+  std::vector<uint8_t> gpu, map;
+  const uint8_t* cells = ec_vox_cells();
+  if (copy < 0 || !cells || !sg.read_vox_copy(copy, gpu) || (gpu.size() != size_t(2048) * 2048 && gpu.size() != size_t(4096) * 2048)) return false;
+  const int planes = int(gpu.size() / (size_t(2048) * 2048));
+  for (int px = 0; px < 256; ++px)
+    for (int pz = 0; pz < 256; ++pz) {
+      const size_t tx = size_t(pz & 31) << 6, ty = size_t(((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15));
+      for (int pl = 0; pl < planes; ++pl)
+        if (std::memcmp(&gpu[(ty + size_t(pl) * 2048) * 2048 + tx], cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64, 64) != 0) return false;
+    }
+  if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
+  return map.size() == 256u * 320u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
+}
+struct EPic { std::vector<uint8_t> idx; int ready = 0, ticks = 0, copy_equal = -1; bool good = false; };
+// the cart loaded and ticked until the land round the eye is all made (and, on the chip, all up and the plan empty), then drawn: how 0 the processor, 1 the chip
+EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::string& err, bool reset = true, double* compile_ms = nullptr) {
+  EPic r;
+  sg.clear_programs();
+  ec_shade_host(how);
+  g_vox_budget = budget;
+  if (reset) ec_vox_gpu_reset();
+  if (!load_src(cart)) { err = "load"; ec_shade_host(0); return r; }
+  int64_t u = 0;
+  int quiet = 0, last = -1;
+  for (int t = 0; t < 1500 && quiet < 6; ++t, ++r.ticks) {
+    ec_tick(0);
+    const int n = how ? plan_exec(sg, budget) : 0;
+    const int rd = int(vox::ready_radius(&u));
+    const bool copy = !how || (ec_vox_info(7) >= 0 && ec_vox_info(8) == 1 && n == 0);
+    quiet = (rd >= 112 && rd == last && copy) ? quiet + 1 : 0;
+    last = rd;
+  }
+  r.ready = last;
+  ec_tick(0);
+  if (!how) r.idx.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+  else {
+    std::vector<int> prog_of;
+    Compared c;
+    if (!draw_gpu(sg, prog_of, c, err, compile_ms)) { ec_shade_host(0); return r; }
+    r.idx = c.gpu_idx;
+    r.copy_equal = endless_copy_equals(sg, ec_vox_info(7)) ? 1 : 0;
+  }
+  ec_shade_host(0);
+  r.good = r.ready >= 112 && r.idx.size() == 23040;
+  return r;
+}
+int distinct_colours(const std::vector<uint8_t>& a) { bool seen[256] = {}; int n = 0; for (uint8_t v : a) if (!seen[v]) { seen[v] = true; ++n; } return n; }
+bool chip_matches(const std::vector<uint8_t>& chip, const std::vector<uint8_t>& cpu, Diff* out = nullptr) {
+  const Diff d = compare_pics(chip, cpu);
+  if (out) *out = d;
+  return chip.size() == 23040 && cpu.size() == 23040 && d.interior == 0 && d.total * 1000 <= 23040 * 5;
+}
+
+void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
+  std::string err;
+  if (!read_file(repo + "/console/tests/shaders_vox/endless_view.ember", g_ecart)) { ok(false, "read endless_view.ember"); return; }
+  std::printf("== endless worlds on the chip ==\n");
+  // ---- 1. the chip draws what the processor draws, at home, 100 million blocks out and at negative places, and the picture is the same everywhere ----
+  {
+    const int64_t D[][2] = {{0, 0}, {100000000, -50000000}, {-3000000, -77777760}};
+    int pairs = 0, bad = 0;
+    double compile_ms = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3000)}) {
+      std::vector<uint8_t> chip0;
+      for (const auto& d : D) {
+        EPose p; p.yaw = yaw; p.dx = d[0]; p.dz = d[1];
+        const std::string cart = ecart_for(p);
+        const EPic g = epicture(sg, 1, cart, 1 << 30, err, true, &compile_ms), c = epicture(sg, 0, cart, 1 << 30, err);
+        Diff df;
+        const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df);
+        ++pairs; if (!m) ++bad;
+        std::printf("ENDLESS_CHIP yaw %lld place (%lld, %lld): chip vs processor %d px differ (%d inside a face), %d colours, ready %d/%d, copy equals window %d\n", (long long)yaw, (long long)d[0], (long long)d[1], df.total, df.interior, distinct_colours(g.idx), g.ready, c.ready, g.copy_equal);
+        ok(m && distinct_colours(g.idx) >= 6, "endless chip: the chip draws the processor's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + "), yaw " + std::to_string(yaw));
+        ok(g.copy_equal == 1, "endless chip: the copy the chip draws from holds the window, piece by piece (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ", yaw " + std::to_string(yaw) + ")");
+        if (d[0] == 0) { chip0 = g.idx; write_ppm(outdir, "endless_chip_yaw" + std::to_string(yaw), g.idx); }
+        else ok(g.idx == chip0, "endless chip: the chip's picture at (" + std::to_string(d[0]) + ", " + std::to_string(d[1]) + ") is the picture at home, to the bit (yaw " + std::to_string(yaw) + ")");
+      }
+    }
+    std::printf("ENDLESS_COMPILE the twin's text compiled on this context %.1f ms for %d pictures' programs\n", compile_ms, pairs);
+  }
+  // ---- 2. the window's seam in view in every direction ----
+  {
+    int bad = 0, n = 0;
+    for (int64_t yaw = 0; yaw < 4096; yaw += 512) {
+      EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err), c = epicture(sg, 0, cart, 1 << 30, err);
+      Diff df;
+      const bool m = g.good && c.good && chip_matches(g.idx, c.idx, &df);
+      ++n; if (!m) { ++bad; std::printf("  seam yaw %lld: %d px differ (%d inside a face)\n", (long long)yaw, df.total, df.interior); }
+      write_ppm(outdir, "endless_chip_seam_yaw" + std::to_string(yaw), g.idx);
+    }
+    ok(bad == 0, "endless chip: with the window's seam 3 blocks behind the eye the chip draws the processor's picture in 8 directions (" + std::to_string(bad) + " of " + std::to_string(n) + " differ)");
+    // controls: one wrap of the chip's text left out (the wrap of the z column), the picture must be seen to be wrong at the seam
+    int caught = 0;
+    for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
+      EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
+      const std::string cart = ecart_for(p);
+      g_glsl_edit = {"(z + u_ve[1]) & 255", "(z + u_ve[1])"};
+      const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+      g_glsl_edit = {};
+      const EPic c = epicture(sg, 0, cart, 1 << 30, err);
+      if (g.good && c.good && !chip_matches(g.idx, c.idx)) ++caught;
+    }
+    ok(caught >= 1, "endless chip control: with the wrap of the column left out of the chip's text the seam is seen to be wrong (" + std::to_string(caught) + " of 4 directions)");
+  }
+  // ---- 3. by pieces: after a lost context, and when the cart starts again ----
+  {
+    EPose p; p.yaw = 512;
+    const std::string cart = ecart_for(p);
+    const EPic g = epicture(sg, 1, cart, 1 << 30, err);
+    ok(g.good && g.copy_equal == 1, "endless chip: the pieces are all up and the copy equals the window");
+    ec_shade_host(1);
+    ec_vox_gpu_reset();   // the host lost its textures
+    int plans = 0;
+    for (int k = 0; k < 12; ++k) { ec_tick(0); plans += plan_exec(sg, 1 << 30) > 0; }
+    ok(plans >= 1 && endless_copy_equals(sg, ec_vox_info(7)), "endless chip: after a lost context the pieces go up again and the copy equals the window (" + std::to_string(plans) + " plans with ops)");
+    std::vector<int> prog_of; Compared c; std::string e2;
+    ok(draw_gpu(sg, prog_of, c, e2, nullptr) && c.gpu_idx == g.idx, "endless chip: and the picture after it is the one before");
+    ec_shade_host(0);
+    // the cart starts again, in another place, without the host being told: the world is new, the copies must be made again
+    EPose q; q.yaw = 1024; q.dx = 70000000; q.dz = -123456;
+    const std::string cart2 = ecart_for(q);
+    const EPic g2 = epicture(sg, 1, cart2, 1 << 30, err, false), c2 = epicture(sg, 0, cart2, 1 << 30, err);
+    ok(g2.good && c2.good && g2.copy_equal == 1 && chip_matches(g2.idx, c2.idx), "endless chip: when the cart starts again the copy equals the new window and the picture is the processor's");
+  }
+  // ---- 4. a walk with a small upload budget: the near view ends where the land is ready ----
+  {
+    const int budget = 120000;
+    EPose p; p.yaw = 300; p.walk = 128;
+    const std::string cart = ecart_for(p);
+    const int kTicks = 70, kEvery = 5;
+    auto run_chip = [&](std::vector<std::vector<uint8_t>>& pics, std::vector<int>& caps, std::vector<int>& live, int* ops_seen) {
+      sg.clear_programs(); ec_shade_host(1); g_vox_budget = budget; ec_vox_gpu_reset();
+      load_src(cart);
+      std::vector<int> prog_of; int64_t u = 0;
+      for (int t = 1; t <= kTicks; ++t) {
+        ec_tick(0);
+        if (t % kEvery == 0) {
+          Compared c; std::string e;
+          if (!draw_gpu(sg, prog_of, c, e, nullptr)) { ok(false, "endless chip walk: draw " + e); break; }
+          const int* v = ec_shade_vend(0);
+          pics.push_back(c.gpu_idx); caps.push_back(v ? v[4] : 0); live.push_back(int(std::min<int64_t>(vox::ready_radius(&u), 128)));
+        } else *ops_seen += plan_exec(sg, budget) > 0;
+      }
+      ec_shade_host(0);
+    };
+    std::vector<std::vector<uint8_t>> chip, chip_live, cpu;
+    std::vector<int> caps, live, caps2, live2;
+    int ops = 0, ops2 = 0;
+    run_chip(chip, caps, live, &ops);
+    vox::test_knob(7, 1);   // the control: the chip's calls keep the live ready count
+    run_chip(chip_live, caps2, live2, &ops2);
+    vox::test_knob(7, 0);
+    // the processor, frame for frame, with the ready count the chip's call had
+    ec_shade_host(0); sg.clear_programs(); load_src(cart);
+    int idx = 0;
+    for (int t = 1; t <= kTicks; ++t) {
+      vox::g_test_ready_cap = (t % kEvery == 0 && idx < int(caps.size())) ? caps[size_t(idx)] : 0;
+      ec_tick(0);
+      if (t % kEvery == 0) { cpu.push_back(std::vector<uint8_t>(ec_framebuffer(), ec_framebuffer() + 23040)); ++idx; }
+    }
+    vox::g_test_ready_cap = 0;
+    int lag = 0, bad = 0, badc = 0, worst = 0;
+    for (size_t i = 0; i < chip.size() && i < cpu.size(); ++i) {
+      lag += caps[i] < live[i];
+      if (!chip_matches(chip[i], cpu[i])) ++bad;
+      if (i < chip_live.size() && caps[i] < live[i]) { const Diff d = compare_pics(chip_live[i], cpu[i]); if (d.total >= 10) ++badc; worst = std::max(worst, d.total); }
+    }
+    std::printf("ENDLESS_LAG budget %d: %zu pictures, the copy lagged the land in %d of them (ready cells %d..%d of the chip's calls, live %d..%d); %d differ from the processor; control (live count): %d differ, up to %d px\n",
+                budget, chip.size(), lag, caps.empty() ? 0 : *std::min_element(caps.begin(), caps.end()), caps.empty() ? 0 : *std::max_element(caps.begin(), caps.end()),
+                live.empty() ? 0 : *std::min_element(live.begin(), live.end()), live.empty() ? 0 : *std::max_element(live.begin(), live.end()), bad, badc, worst);
+    ok(chip.size() == size_t(kTicks / kEvery) && lag >= 2, "endless chip walk: the upload budget made the copy lag the land (" + std::to_string(lag) + " pictures)");
+    ok(bad == 0, "endless chip walk: with a small budget the chip's picture ends where its land is ready and equals the processor's (" + std::to_string(bad) + " differ)");
+    ok(badc >= 1, "endless chip walk control: with the live ready count the unfinished pieces are seen (" + std::to_string(badc) + " pictures)");
+  }
+  // ---- 5. what it costs: the text of a bounded world against the twin, on this context ----
+  {
+    EPose p;
+    const std::string cart = ecart_for(p);
+    sg.clear_programs(); ec_shade_host(0);
+    if (load_src(cart)) {
+      const int n = ec_shader_count();
+      for (int k = 0; k < n; ++k) {
+        std::vector<std::string> names; std::vector<int> kinds; std::string e;
+        const int nu = ec_shader_info(k, 0);
+        for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
+        const std::string text(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k)));
+        double best = 1e9;
+        for (int rep = 0; rep < 3; ++rep) { sg.clear_programs(); const double t0 = now_ms(); const int id = sg.add_program(0xABC000ull + uint64_t(k), text, names, kinds, e, {}); best = std::min(best, now_ms() - t0); if (id < 0) { std::printf("  compile failed: %s\n", e.c_str()); break; } }
+        std::printf("ENDLESS_SIZE shader %d (%s): %zu bytes of GLSL, compiled in %.1f ms (best of 3)\n", k, ec_shader_info(k, 9) == 1 ? "twin for an endless world" : "bounded world", text.size(), best);
+      }
+      ok(n == 2, "endless chip: a cart that asks vox_endless has the shader twice (bounded text and twin)");
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--glsl-dump") { std::string repo = "."; for (int j = 1; j + 1 < argc; ++j) if (std::string(argv[j]) == "--repo") repo = argv[j + 1]; return glsl_dump(repo); }
   setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
   int ticks = 6, bench = 0, press = 0;
+  bool only_endless = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
@@ -1148,6 +1384,7 @@ int main(int argc, char** argv) {
     else if (a == "--out" && i + 1 < argc) outdir = argv[++i];
     else if (a == "--cart" && i + 1 < argc) carts.push_back(argv[++i]);
     else if (a == "--bench" && i + 1 < argc) bench = std::atoi(argv[++i]);
+    else if (a == "--only-endless") only_endless = true;
     else if (a == "--press" && i + 1 < argc) press = std::atoi(argv[++i]);   // a button mask, pressed on every 16th tick (a cart that shades only in play)
   }
   if (carts.empty()) {
@@ -1182,6 +1419,7 @@ int main(int argc, char** argv) {
     return (req && req[0] == '1') ? 1 : 77;
   }
   std::printf("GL %s\n", sg.version().c_str());
+  if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
   for (const std::string& path : carts) {
@@ -1308,6 +1546,7 @@ int main(int argc, char** argv) {
   see_tests(sg, repo);
   see_skip_tests(sg, repo);
   cairnlight_see_test(sg);
+  endless_gpu_tests(sg, repo, outdir);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

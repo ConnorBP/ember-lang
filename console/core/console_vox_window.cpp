@@ -20,7 +20,7 @@ namespace ember::console::vox {
 
 uint8_t g_win_nbr[256];
 static uint64_t g_order_rng = 0;   // the shuffled order of the control
-int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten, 5 the most pieces with kept changes
+int g_vox_knob[8];   // tests only (vox::test_knob): 1 no light exchange over a border, 2 no removal of light at a leaving piece, 3 the order of pieces (1 farthest first, 2 and up random), 4 changes are forgotten, 5 the most pieces with kept changes, 6 an endless world's wraps left out (1 columns, 2 groups, 4 cells; the chip is a text edit), 7 (1) the chip's ready count is not cut to its copy
 
 namespace {
 
