@@ -12,6 +12,7 @@
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "console_vox.hpp"
+#include "console_vox_region.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_gpu.hpp"
 #include "console_body.hpp"
@@ -154,7 +155,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
-        "vox_face", "far"};
+        "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -1507,6 +1508,28 @@ int64_t n_vox_endless(int64_t seed) {
 }
 // far(h, block): the answer of an @far function (console_vox_far.hpp): h is 1 + the y of the top block of the cell (0 for none), block its id
 int64_t n_far(int64_t h, int64_t block) { return vox::far_pack(h, block); }
+// vox_saved(): 0 when everything the player changed is safely stored; else bits: 1 changes are waiting or being written, 2 the store is full or refused them (they stay
+// in memory and are tried again), 4 a stored region is damaged (the land there is made new, the region is not overwritten), 8 some changes could not be kept at all
+int64_t n_vox_saved() {
+    Work wk;
+    wk.extra = 1;
+    return vox::reg_saved();
+}
+// vox_world(id): the number of the next vox_endless world (its changes are stored under it; without this call it is the seed)
+int64_t n_vox_world(int64_t id) {
+    Work wk;
+    wk.extra = 1;
+    { int64_t a = 0, b = 0; if (vox::land_active(&a, &b)) return 0; }
+    vox::reg_set_world(id);
+    return 1;
+}
+// vox_world_erase(id): forgets everything stored for world id; the current world (if it is id) starts again from the land rule
+int64_t n_vox_world_erase(int64_t id) {
+    Work wk;
+    wk.extra = 1000;
+    { int64_t a = 0, b = 0; if (vox::land_active(&a, &b)) return 0; }
+    return vox::reg_erase_world(id);
+}
 int64_t n_vox_ready() {
     Work wk;
     return vox::ready_radius(&wk.extra);
@@ -1917,6 +1940,9 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_vox_ready>(m, "vox_ready", I, {});                    // 135
     reg<&n_vox_face>(m, "vox_face", I, {});                      // 136
     reg<&n_far>(m, "far", I, {I, I});                            // 137 (what an @far function returns: the height of the cell's top and its block)
+    reg<&n_vox_saved>(m, "vox_saved", I, {});                    // 138
+    reg<&n_vox_world>(m, "vox_world", I, {I});                   // 139
+    reg<&n_vox_world_erase>(m, "vox_world_erase", I, {I});       // 140
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

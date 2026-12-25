@@ -1,6 +1,9 @@
 // console_vox_internal.hpp - what the files of the block renderer share (console_vox.cpp, console_vox_light.cpp,
 // console_vox_pack.cpp, console_vox_path.cpp, console_body.cpp). Not for the natives or the tests.
 #pragma once
+#include <utility>
+#include <vector>
+
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 
@@ -57,7 +60,7 @@ int64_t land_fill(const int64_t lo[3], const int64_t hi[3], int id, int over, bo
 // a cell was written by the cart (physical column): kept for the piece it is in
 void win_note(int px, int y, int pz);
 void win_free();
-bool win_store_top(int64_t cx, int64_t cz, int* h, int* id);   // the player's highest block kept in far cell (cx, cz) of a piece that is not in the window
+bool win_collect_edits(int slot, std::vector<std::pair<uint16_t, uint8_t>>* v);   // the cells the cart wrote in the piece in a slot, with what they hold (false when none)
 
 // ---- light (console_vox_light.cpp) ----
 void light_new_world();                        // everything is sky, the world needs a relight

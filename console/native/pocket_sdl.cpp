@@ -1134,7 +1134,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     bool bg_audio_paused = false;
     int held_mask = 0;                    // buttons that were down when a screen answered: the game (or the launcher) does not see them until they are up
     auto save_now = [&]() {   // no blob_host().leave(): that closes the game (it runs up to 30 ticks with leaving() set), and these screens only wait
-        ember::linux_save::blob_host().poll();
+        ember::linux_save::blob_host().save_now();   // the blobs are polled, and the changes of an endless block world are written
         if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     };
     auto show_message = [&](const Message& m, std::function<void(int)> cb, int kind) {

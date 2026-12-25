@@ -16,6 +16,7 @@
 //   * The view limit is the euclid distance: t <= (dist * 256 * 2^42 / lenq) >> 16, lenq = 256 * sqrt(228^2 + u2^2 + v2^2).
 #include "console_vox.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_region.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -63,6 +64,7 @@ void build_tables(int fi) {
 }
 
 void free_world() {
+    reg_close_world();   // the changes of an endless world that are not saved yet are handed to the host before the window goes
     far_free();
     win_free();
     std::free(g.cells);
@@ -241,6 +243,7 @@ uint8_t* mut_cells_for_test() { touch_all(); return g.cells; }
 
 void reset() {
     free_world();
+    reg_attach(false);
     g = State();
     for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
     touch_all();
@@ -311,6 +314,7 @@ int64_t endless_new(int64_t seed, int64_t* units) {
     if (n == 0) return 0;
     g.endless = true;
     g.seed = seed;
+    reg_open_world(seed);
     g.last_face = 0;
     light_mark_fresh();   // nothing is in the window yet: all air, all sky, nothing to light
     return n;

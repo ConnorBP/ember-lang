@@ -9,6 +9,7 @@
 #include "console_shader.hpp"
 #include "ember_console.hpp"
 #include "console_blob.hpp"
+#include "console_vox_region.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -97,6 +98,30 @@ EC_API void ec_blob_done(int slot, int counter, int ok) { ember::console::blob::
 EC_API int ec_blob_used(void) { return ember::console::blob::used() ? 1 : 0; }
 EC_API void ec_set_leaving(int on) { ember::console::blob::set_leaving(on != 0); }
 EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits); }
+// ---- the regions of an endless block world (console_vox_region.hpp): a world is a 64 bit number, handed over as two halves
+inline int64_t reg_world64(int lo, int hi) { return int64_t(uint64_t(uint32_t(lo)) | (uint64_t(uint32_t(hi)) << 32)); }
+EC_API void ec_reg_attach(int on) { ember::console::vox::reg_attach(on != 0); }
+EC_API int ec_reg_next(int* out) {
+    int64_t o[6] = {0, 0, 0, 0, 0, 0};
+    const int k = ember::console::vox::reg_next(o);
+    if (k != 0 && out) {
+        out[0] = int(uint32_t(uint64_t(o[0]))); out[1] = int(uint32_t(uint64_t(o[0]) >> 32));
+        out[2] = int(o[1]); out[3] = int(o[2]); out[4] = int(o[3]); out[5] = int(o[4]);
+    }
+    return k;
+}
+// for a host that cannot pass a pointer to int (the web): the request is kept here
+static int g_reg_req[6] = {0, 0, 0, 0, 0, 0};
+EC_API int ec_reg_pull(void) { return ec_reg_next(&g_reg_req[0]); }
+EC_API const int* ec_reg_req(void) { return &g_reg_req[0]; }
+EC_API const uint8_t* ec_reg_data(void) { return ember::console::vox::reg_req_data(); }
+EC_API uint8_t* ec_reg_buffer(void) { return ember::console::vox::reg_buffer(); }
+EC_API void ec_reg_loaded(int wlo, int whi, int rx, int rz, int status, int len) { ember::console::vox::reg_loaded(reg_world64(wlo, whi), rx, rz, status, len); }
+EC_API void ec_reg_written(int wlo, int whi, int rx, int rz, int counter, int status) { ember::console::vox::reg_written(reg_world64(wlo, whi), rx, rz, counter, status); }
+EC_API void ec_reg_erased(int wlo, int whi, int ok) { ember::console::vox::reg_erased(reg_world64(wlo, whi), ok); }
+EC_API void ec_reg_flush(void) { ember::console::vox::reg_flush(); }
+EC_API int ec_reg_busy(void) { return ember::console::vox::reg_busy() ? 1 : 0; }
+EC_API int ec_reg_saved(void) { return int(ember::console::vox::reg_saved()); }
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::shade_visible_lp(); }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
 EC_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }

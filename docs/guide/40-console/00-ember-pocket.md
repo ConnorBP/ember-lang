@@ -580,6 +580,9 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_ready() -> i64` | in an endless world: how many blocks around the camera have their cells made (up to about 128), 0 while light is owed and in a world from `vox_new`; the light of the last 14 of them can still gain from a piece to come |
 | `vox_face() -> i64` | the face the last `vox_pick` found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z, as in `vox_pick` of a world from `vox_new` (the one way to read it in an endless world, where `vox_pick` returns a wide place) |
 | `far(h: i64, block: i64) -> i64` | what an `@far` function returns for a cell: `h` is 1 plus the y of its highest block (0 for none, up to 127), `block` its id (1..255). It only packs the two numbers (`h \| block << 8`); see Endless worlds, the far map |
+| `vox_saved() -> i64` | in an endless world: 0 when everything the player changed is safely stored, else the sum of: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory), 4 a stored region is damaged (the land there is made new and the region is never overwritten), 8 some changes could not be kept. See Remembering what the player built |
+| `vox_world(id: i64) -> i64` | the number the next `vox_endless` world is stored under (without it: the seed). Call it before `vox_endless` |
+| `vox_world_erase(id: i64) -> i64` | forgets everything stored for world `id`; the world in play starts again from the land rule |
 
 #### Endless worlds
 
@@ -620,7 +623,19 @@ The console keeps a far map of 256 x 256 cells of 4 x 4 blocks round the camera 
 
 What the player builds stays on the horizon: a made piece gives the far map its real blocks, and when the piece is left behind and its changes are kept, a far cell that is filled again takes the highest block the player kept in it if that is higher than your function says (a block the player took away is not remembered by the far map, so a hole is not a landmark). A block id that you give `far` need not be a block of your world: the far map may use one of its own (a darker ground under a forest, say) and your shader colours it.
 
-Places in an endless world are wide places made with `at(x, y, z)` (a number below zero), for `vox_box`, `vox_ball`, `vox_mark` and `vox_path`; `vox_pick` and `vox_toward` return them. A bounded world keeps the old numbers, and a number of the wrong kind is a bad argument that does nothing. `vox_set` and `vox_get` take plain x, y, z. Numbers beyond the range are cut to its edge, and a place outside the window reads -1 and writes nothing. The eye, `vox_at` and `vox_mark` work at any distance from the origin. `vox_base`, `vox_tidy`, `vox_pack` and `vox_unpack` do not work in an endless world yet (they log it): saving the changed pieces to files is a later step. A big `vox_box` or `vox_ball` (over 64 cells) relights the window over several ticks, as in any world. The cart `console/examples/endless.ember` walks over hills made by a small integer noise.
+Places in an endless world are wide places made with `at(x, y, z)` (a number below zero), for `vox_box`, `vox_ball`, `vox_mark` and `vox_path`; `vox_pick` and `vox_toward` return them. A bounded world keeps the old numbers, and a number of the wrong kind is a bad argument that does nothing. `vox_set` and `vox_get` take plain x, y, z. Numbers beyond the range are cut to its edge, and a place outside the window reads -1 and writes nothing. The eye, `vox_at` and `vox_mark` work at any distance from the origin. `vox_base`, `vox_tidy`, `vox_pack` and `vox_unpack` are not used in an endless world (they log it): the console itself remembers what the player built, see below. A big `vox_box` or `vox_ball` (over 64 cells) relights the window over several ticks, as in any world. The cart `console/examples/endless.ember` walks over hills made by a small integer noise.
+
+
+##### Remembering what the player built
+
+A cart that calls `vox_endless` has to do nothing to keep the player's work: every block the cart writes with `vox_set`, `vox_box` and `vox_ball` outside the land rule is remembered, across sessions and at any distance from home. Land only looked at is made again from the seed and costs nothing.
+
+- The changes are kept by region of 512 x 512 blocks (32 x 32 pieces), each region a file of its own in two copies with a check sum (the web keeps the same bytes in the browser). Only a region that changed is written, at most every 30 seconds (1,800 ticks) and when the game stops, pauses or goes to the background. A kill in the middle of a save loses at most that save.
+- A region is loaded before the window needs a piece in it; until then the land there is not made and `vox_ready()` is small, so a piece never shows without the changes. A dug hole counts as much as a built block, also in the far map.
+- `vox_saved()` says when it is all safe (0) or what is wrong: bit 2 when the store (card or browser) is full or refuses a write (what was saved before is not touched, the changes stay in memory and are tried again), bit 4 for a region that is damaged (both copies; it is never overwritten), bit 8 when too many changes are held in memory to keep them all.
+- Several worlds: a world is stored under its seed, or the number given to `vox_world(id)` before `vox_endless(seed)`. To start over, `vox_world_erase(id)`; keep the list of worlds in the cart's own save.
+- In a browser one window writes a world: a second window with it plays on and is told (bit 2, a line in the log); so is a browser that keeps nothing for the page.
+- Costs: a lone block is about 3 bytes: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing.
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 

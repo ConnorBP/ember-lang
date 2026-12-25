@@ -43,8 +43,9 @@ const PAGE = window.EPAGE;
     // ticks until the land is all made (and, on the chip, up), as the native test does; the core's vox_ready is read through a tick of the cart: the stop is a fixed count of quiet ticks
     const settle = (gpu) => {
       let quiet = 0, last = -1;
-      for (let t = 0; t < 6000 && quiet < 6; t++) {
+      for (let t = 0; t < 6000 && quiet < 2; t++) {
         M._ec_tick(0);
+        if (t % 24 !== 23) continue;   // the far map fills over a thousand ticks: drawing each of them on a software GPU takes minutes; what changed goes up with the next look
         let n = 0;
         if (gpu) { const calls = framesCalls(); n = state.vox ? state.vox.ops.length : 0; const fp = M._ec_framebuffer(); pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away }); }
         const rd = M._ec_vox_info(9);
