@@ -927,9 +927,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (glp.sg.ready()) {
             if (std::getenv("EMBER_SEE_CLEAR") && std::string(std::getenv("EMBER_SEE_CLEAR")) == "0") glp.sg.set_see_clear(false);
             if (std::getenv("EMBER_SEE_SKIP") && std::string(std::getenv("EMBER_SEE_SKIP")) == "0") glp.sg.set_see_skip(false);
-            const char* sc = std::getenv("EMBER_SHADER_CACHE");
-            if (!(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
-                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
+            // (the saved programs of the display and of the shader pipeline: loaded again from their files by bring_up, which recover() runs)
         }
         std::fill(shade_prog.begin(), shade_prog.end(), -1);
         std::fill(shade_hash.begin(), shade_hash.end(), uint64_t(0));
