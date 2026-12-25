@@ -879,6 +879,29 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
+    // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
+    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: the chip would not build them.
+    std::string notice_key;
+    auto shader_notice = [&](int kind, const std::string& key) {
+        if (key == notice_key) return;
+        notice_key = key;
+        Message m;
+        m.title = "NO GRAPHICS";
+        m.add(kind == 0 ? "This game is drawn without its graphics, because they stopped the device last time."
+              : kind == 1 ? "This game is drawn without its graphics, because they ran too slowly on this device."
+                          : "This game is drawn without its graphics, because the graphics chip would not build them.");
+        if (kind == 0) m.add("Try again to switch them on, or carry on without them.", Tone::Dim);
+        else m.add("The game itself plays as before.", Tone::Dim);
+        if (kind == 0) m.choices.push_back({"TRY AGAIN", kMsgUserBase});
+        m.choices.push_back({"CARRY ON", kMsgUserBase + 1});
+        m.cancel_id = kMsgUserBase + 1;
+        post_message(m, [&, key](int id) {
+            if (id != kMsgUserBase) return;
+            glp.sg.guard().try_again(glp.sg.pace_key());   // the guard's own way back: the record is forgotten...
+            shade_pace_key.clear();                        // ...and the next frame starts the cart's shaders afresh (marker and all)
+            shade_off = false;
+        });
+    };
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         const double tf0 = draw_trace ? tnow() : 0.0;
         glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
@@ -897,9 +920,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 shade_pace_key = pk;
                 shade_off = false;
                 if (!pace_env_off && !opt.saves_dir.empty()) {
-                    glp.sg.pace_start((std::filesystem::path(opt.saves_dir).parent_path() / "shader_pace").string(), pk);
+                    ember::display::ShaderPace::Limits lim;   // EMBER_SHADER_PACE_SLOW_MS / _BAD_MS: tests make the limits small, so a slow machine is not needed
+                    if (const char* e = std::getenv("EMBER_SHADER_PACE_SLOW_MS")) lim.slow_ms = std::atof(e);
+                    if (const char* e = std::getenv("EMBER_SHADER_PACE_BAD_MS")) lim.bad_ms = std::atof(e);
+                    glp.sg.pace_start((std::filesystem::path(opt.saves_dir).parent_path() / "shader_pace").string(), pk, lim);
                     if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked && !opt.quiet)
                         std::fprintf(stderr, "shader: THE GRAPHICS OF THIS CART STOPPED THE MACHINE LAST TIME: DRAWN WITHOUT THEM\n");
+                    if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked) shader_notice(0, pk);
                 }
             }
         }
@@ -962,6 +989,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (draw_trace) dtr.render += tnow() - tr0;
         if (!err.empty()) {
             std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", err.c_str());
+            shader_notice(err.compare(0, 7, "locked:") == 0 ? 0 : err.compare(0, 4, "off:") == 0 ? 1 : 2, shade_pace_key);
             shade_off = true;
             ec_shade_host(0);
             if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); }
@@ -1080,12 +1108,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // `current` would write them under the wrong name: start the launcher afresh instead, and end the program when that fails too.
     auto back_to_launcher = [&](const std::string& failed) {
         std::fprintf(stderr, "error: cart '%s' did not start; back to the launcher\n", failed.c_str());
+        const std::string why(ec_diag_ptr() ? ec_diag_ptr() : "", size_t(std::max(0, ec_diag_len())));   // the launcher's load clears it
         CartSource boot;
         synth.clear_voices();
         if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), boot, opt.quiet) && boot.is_bootloader &&
             load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
             current = std::move(boot);
             cart_loaded();
+            post_message(start_failed_message(failed, why.data(), int(why.size())), nullptr);   // the player is told, over the launcher
         } else {
             exit_code = 2;
             running = false;

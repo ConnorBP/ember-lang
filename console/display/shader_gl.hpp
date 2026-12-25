@@ -109,6 +109,7 @@ class ShaderGl {
   bool pace_active() const { return pace_on_; }
   const ShaderPace& pace() const { return pace_; }
   ShaderGuard& guard() { return guard_; }
+  const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
   int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
   void clear_programs();

@@ -26,6 +26,9 @@ struct StopOptions {
     int quick_stops = 0;         // how many times in a row the game stopped within a few seconds of starting
 };
 Message stop_message(const TrapInfo& t, const StopOptions& o);
+// A game that did not start (a trap in @entry, a compile or load error): `diag` is the core's report (the trap record if there is one, else
+// the first error record). The launcher is already running; the message has one choice, OK.
+Message start_failed_message(const std::string& cart_id, const char* diag, int len);
 // Resume, start again, menu. `can_menu` false: no menu choice.
 Message pause_message(bool can_menu);
 

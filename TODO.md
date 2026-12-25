@@ -972,7 +972,8 @@ One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 fr
 - [ ] Not proven: 60 frames with horizon, creatures and water together; the browser with the far map.
 
 ### Native message screens: open points (feat/handheld-messages, 2026-12-24)
-- [ ] A game that does not start at all (a trap in `@entry`, a load error) still only prints to stderr and lands in the launcher (`back_to_launcher`); give it a message screen ("COULD NOT START <name>", the reason, OK) over the launcher.
+- [x] A game that does not start at all (a trap in `@entry`, a load error) now gets a "DID NOT START" screen over the launcher (done on `feat/handheld-messages`, `back_to_launcher`); a game started with `--cart` that does not load still ends the program with exit code 2 and a line on stderr (a command line case, not a player's).
+- [ ] The shader guard's news (stopped the device last time, too slow, chip refused to build) reaches the player on the native program through `post_message` ("NO GRAPHICS"; TRY AGAIN lifts a lock). Not proven: the "chip refused to build" message (no cart makes the software GL driver refuse); the web shell (`web/console/shader.js`, same guard) has no place for such messages and still says nothing to the player.
 - [ ] The pause screen on focus loss and the settings overlay on MENU long-press (GA-POCKET-06) are not built: a lost window focus does not pause today.
 - [ ] A trap inside a CPU-drawn `@shader` function is dropped by the core without a trap record (`shader_driver_runner`), so no stop screen opens and the pixels stay as they were; decide with the shader system whether that should be a message ("drawn without its graphics").
 - [ ] Only a real handheld can show: the click or pop when the sound stops at a pause or a stop (the device is paused, not faded), what a closed lid really does (Linux sends no event; only signals and the lifecycle script are proven), and how readable the 3x5 font is at 3.5 inch for each owner.

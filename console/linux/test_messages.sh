@@ -34,10 +34,10 @@ CASES=()
 cleanup() {   # files by name, one level of directories: nothing is deleted recursively
     local d f
     for d in ${CASES[@]+"${CASES[@]}"}; do
-        for f in "$d"/scripts/* "$d"/saves/* "$d"/scripts/.[!.]* "$d"/saves/.[!.]* "$d"/*.ppm "$d"/*.out; do
+        for f in "$d"/shader_pace/* "$d"/scripts/* "$d"/saves/* "$d"/scripts/.[!.]* "$d"/saves/.[!.]* "$d"/*.ppm "$d"/*.out; do
             if [ -f "$f" ]; then rm -f "$f"; fi
         done
-        rmdir "$d/scripts" "$d/saves" "$d" 2>/dev/null || true
+        rmdir "$d/shader_pace" "$d/scripts" "$d/saves" "$d" 2>/dev/null || true
     done
     rmdir "$TMP" 2>/dev/null || true
 }
@@ -101,6 +101,20 @@ fn plasma(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 
 @on_tick
 fn tick() { t += 0.05; n += 1; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); if (n % 10 == 0) { trace("T"); tracen(n); } }
 CART
+    cat > "$d/slowgpu.ember" << 'CART'
+global t: f32 = 0.0;
+global n: i64 = 0;
+@entry
+fn start() { trace("START"); }
+@shader
+fn heavy(x: f32, y: f32) -> i64 {
+    let mut s: f32 = x * 0.01 + y * 0.013;
+    for (let mut i: i64 = 0; i < 500; i += 1) { s = sin(s * 1.7 + t) + cos(s * 0.3 + x * 0.001); }
+    return 1 + (s * 3.0 + 6.0) as i64 % 15;
+}
+@on_tick
+fn tick() { t += 0.05; n += 1; shade(heavy); if (n % 10 == 0) { trace("T"); tracen(n); } }
+CART
     cat > "$d/blobby.ember" << 'CART'
 global t: i64 = 0;
 global buf: u8[16];
@@ -141,6 +155,7 @@ run() {
     mkdir -p "$DIR/scripts" "$DIR/saves"
     CASES+=("$DIR")
     write_carts "$DIR/scripts"
+    if [ -n "${HOSTILE:-}" ]; then cp "$HERE/../tests/shaders_hostile/$HOSTILE.ember" "$DIR/scripts/aaa_$HOSTILE.ember"; fi   # sorts first in the launcher
     PPM="$DIR/win.ppm"
     RC=0
     OUT="$( ( export SDL_VIDEODRIVER="$drv" SDL_AUDIODRIVER=dummy
@@ -164,6 +179,8 @@ panel_shown() {
     [ "$a" -ge 250 ] && [ "$w" -ge 250 ]
 }
 no_panel() { ! panel_shown; }
+# big_panel: over the launcher, whose own amber and white text would pass panel_shown: the panel's text alone is well over 8000 white pixels
+big_panel() { local a w; read -r a w <<< "$(amber_white)"; [ "$w" -ge 8000 ]; }
 # control NAME CHECK...: the check must hold with the feature on (the caller ran it) and FAIL in the run that follows with it off
 MSG=(--messages on)
 BASE_ARGS=(--display off --border handheld --width 640 --height 480)
@@ -295,6 +312,30 @@ run "custom message control" dummy runner --ticks 40 "${BASE_ARGS[@]}" --message
 no_panel || fail "control: the example message shows with --messages off"
 echo "  [ok] the message interface: title, lines, two choices with the caller's ids; the choice comes back, the game goes on"
 
+# a game that does not start (launched from the launcher): the player is told over the launcher, not only in the log. A cart that does not
+# load (a hostile shader of the shader branch: a loop that never ends) and one whose @entry traps
+HOSTILE=endless run "did not load" dummy launcher --ticks 60 "${ARGS[@]}" --input "10:16,12:0"
+grep -q "cart 'aaa_endless' did not start" <<< "$OUT" || fail "the hostile cart was not launched: $OUT"
+big_panel || fail "a game that does not load: no message in the window"
+HOSTILE=endless run "did not load ok" dummy launcher --ticks 90 "${ARGS[@]}" --input "10:16,12:0,40:16,42:0"
+! big_panel && grep -q '^DONE cart=launcher' <<< "$OUT" || fail "OK did not close the message over the launcher"
+HOSTILE=endless run "did not load control" dummy launcher --ticks 60 "${BASE_ARGS[@]}" --messages off --input "10:16,12:0"
+! big_panel || fail "control: the message is there with --messages off"
+cat > "$TMP/bad_entry.ember" << 'CART'
+global a: i64[4];
+@entry
+fn start() { let i: i64 = 9; a[i] = 1; }
+@on_tick
+fn tick() { cls(2); }
+CART
+N=$((N + 1)); DIR="$TMP/c$N"; mkdir -p "$DIR/scripts" "$DIR/saves"; CASES+=("$DIR"); cp "$TMP/bad_entry.ember" "$DIR/scripts/aaa_bad_entry.ember"; rm -f "$TMP/bad_entry.ember"
+OUT="$( ( export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+          timeout -k 5 60 "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --seed 42 --status off --dump-window-ppm "$DIR/win.ppm" --ticks 60 "${ARGS[@]}" --input "10:16,12:0" 2>&1 ) )" || fail "bad @entry run: $OUT"
+PPM="$DIR/win.ppm"
+grep -q "cart 'aaa_bad_entry' did not start" <<< "$OUT" || fail "the @entry cart was not launched: $OUT"
+big_panel || fail "a game whose @entry stops: no message in the window"
+echo "  [ok] a game that does not load, or whose @entry stops, shows 'DID NOT START' over the launcher; OK closes it; --messages off shows nothing"
+
 # ---- 4. the system's lifecycle events --------------------------------------------------------------------------------------------------
 run "background" dummy runner --ticks 60 "${ARGS[@]}" --lifecycle-script "25:bg;40:fg"
 [ "$(traced)" = "0 10 20 " ] || fail "background: the game kept ticking: '$(traced)'"
@@ -397,6 +438,47 @@ else
             else
                 skip "the context has no OpenGL ES 3.0 for the @shader cases"
             fi
+            # The shader guard (console/display/shader_pace.hpp) speaks to the player: too slow (the limits made tiny by the test variables), and
+            # "stopped the device last time" (a marker left by a run that was killed)
+            PACE=(EMBER_SHADER_PACE_SLOW_MS=0.0001 EMBER_SHADER_PACE_BAD_MS=0.0002)
+            GLA=(--display soft --border handheld --width 640 --height 480)
+            N=$((N + 1)); DIR="$TMP/c$N"; mkdir -p "$DIR/scripts" "$DIR/saves"; CASES+=("$DIR"); write_carts "$DIR/scripts"; PPM="$DIR/win.ppm"
+            slow() { OUT="$( ( export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy ${PACE[@]+"${PACE[@]}"}
+                timeout -k 5 120 "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --cart slowgpu --seed 42 --status off --dump-window-ppm "$PPM" "$@" 2>&1 ) )" || fail "guard slow: $OUT"; }
+            slow --ticks 60 "${GLA[@]}" --messages on
+            grep -q 'the GPU path is off (off:' <<< "$OUT" || fail "guard slow: the guard did not switch the shaders off: $OUT"
+            panel_shown || fail "guard slow: no NO GRAPHICS message in the window"
+            slow --ticks 90 "${GLA[@]}" --messages on --input "40:16,42:0"      # CARRY ON is the only choice
+            no_panel || fail "guard slow: CARRY ON did not close the message"
+            [ "$(traced)" = "10 20 30 40 50 " ] || fail "guard slow: the game stopped or the message came again: '$(traced)'"
+            slow --ticks 60 "${GLA[@]}" --messages off
+            no_panel || fail "guard slow control: the message is there with --messages off"
+            grep -q 'the GPU path is off' <<< "$OUT" || fail "guard slow control: the stderr line is gone"
+            echo "  [ok] the guard switched the graphics off for being too slow: NO GRAPHICS over the game, CARRY ON goes on (shown once), the control shows nothing but the log line"
+            # stopped the device last time: kill the program while its shaders are unproven, then start again
+            N=$((N + 1)); DIR="$TMP/c$N"; mkdir -p "$DIR/scripts" "$DIR/saves"; CASES+=("$DIR"); write_carts "$DIR/scripts"; PPM="$DIR/win.ppm"
+            ( export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
+              exec "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --cart slowgpu --seed 42 --status off "${GLA[@]}" > "$DIR/kill.out" 2>&1 ) &
+            PID=$!
+            for _ in $(seq 1 500); do [ -f "$DIR/shader_pace/shader.booting" ] && break; sleep 0.02; done
+            [ -f "$DIR/shader_pace/shader.booting" ] || { kill -KILL "$PID" 2>/dev/null || true; fail "guard locked: no marker was written"; }
+            sleep 0.15; kill -KILL "$PID"; wait "$PID" 2>/dev/null || true
+            PACE=()
+            slow --ticks 60 "${GLA[@]}" --messages on
+            grep -q 'STOPPED THE MACHINE LAST TIME' <<< "$OUT" || fail "guard locked: the guard did not find the marker: $OUT"
+            panel_shown || fail "guard locked: no message in the window"
+            grep -q '^SHADER gpu on' <<< "$OUT" && fail "guard locked: the shaders ran although the guard locked them"
+            echo "  [ok] the graphics stopped the device last time: NO GRAPHICS with TRY AGAIN, the game drawn without them"
+            # the same marker again (a second kill) is the lasting lock; TRY AGAIN is the guard's way back
+            ( export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
+              exec "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --cart slowgpu --seed 42 --status off "${GLA[@]}" > "$DIR/kill.out" 2>&1 ) &
+            PID=$!
+            for _ in $(seq 1 500); do [ -f "$DIR/shader_pace/shader.booting" ] && break; sleep 0.02; done
+            sleep 0.15; kill -KILL "$PID"; wait "$PID" 2>/dev/null || true
+            slow --ticks 90 "${GLA[@]}" --messages on --input "40:16,42:0"      # A on TRY AGAIN
+            grep -q '^SHADER gpu on' <<< "$OUT" || fail "TRY AGAIN: the shaders did not come back: $OUT"
+            no_panel || fail "TRY AGAIN: the message is still there"
+            echo "  [ok] TRY AGAIN lifts the guard's lock and the graphics run again"
             run "gl control" offscreen stop_save --ticks 60 --display soft --border handheld --width 640 --height 480 --messages off
             no_panel || fail "GL control: the panel is there with --messages off"
             echo "  [ok] GL: pause, START AGAIN (the panel is gone), and the control"

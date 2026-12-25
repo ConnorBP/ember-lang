@@ -69,6 +69,46 @@ Message stop_message(const TrapInfo& t, const StopOptions& o) {
     return m;
 }
 
+Message start_failed_message(const std::string& cart_id, const char* diag, int len) {
+    TrapInfo t = parse_trap(diag, len, 0);
+    std::string kind;
+    if (t.reason.empty() && diag && len > 0) {   // no trap record: the first error record ("sema<TAB>line<TAB>col<TAB>message")
+        const std::string d(diag, size_t(len));
+        size_t i = 0;
+        while (i < d.size()) {
+            size_t e = d.find('\n', i);
+            if (e == std::string::npos) e = d.size();
+            const std::string rec = d.substr(i, e - i);
+            i = e + 1;
+            const size_t a = rec.find('\t');
+            if (a == std::string::npos) continue;
+            const std::string k = rec.substr(0, a);
+            if (k == "warn" || k == "reset" || k == "trap") continue;
+            const size_t b = rec.find('\t', a + 1), c = b == std::string::npos ? b : rec.find('\t', b + 1);
+            if (c == std::string::npos) continue;
+            t.line = std::atoi(rec.substr(a + 1, b - a - 1).c_str());
+            t.reason = k + ": " + rec.substr(c + 1);
+            break;
+        }
+    }
+    Message m;
+    m.title = "DID NOT START";
+    std::string name = cart_id.empty() ? std::string("The game") : cart_id;
+    m.add(name + " could not start.");
+    const bool in_code = t.phase.empty() && !t.reason.empty();   // a compile or load error, not a trap
+    m.add(t.reason.empty() ? std::string("It hit a mistake before it began.")
+          : in_code ? std::string("Its code has a mistake that stops it from starting.") : plain_trap_words(t.reason));
+    m.add("You are back in the menu.", Tone::Dim);
+    m.add("");
+    std::string where = t.line > 0 ? "LINE " + std::to_string(t.line) : "LINE UNKNOWN";
+    if (!t.phase.empty()) where += " IN " + (t.phase[0] == '@' ? t.phase.substr(1) : t.phase);
+    m.add(where, Tone::Accent);
+    m.add(t.reason.empty() ? std::string("No reason was reported.") : t.reason, Tone::Dim);
+    m.choices.push_back({"OK", kMsgResume});
+    m.cancel_id = kMsgResume;
+    return m;
+}
+
 Message pause_message(bool can_menu) {
     Message m;
     m.title = "PAUSED";
