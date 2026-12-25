@@ -210,6 +210,8 @@ EC_API int ec_blob_used(void);              // 1 once the cart has called blob_s
 // ec_reg_erased. ec_reg_flush() asks for all changes to be written at once (the game stops, pauses, goes to the background); ec_reg_busy() is 1 until they are safe.
 EC_API void ec_reg_attach(int on);
 EC_API int ec_reg_next(int* out);
+EC_API int ec_reg_pull(void);                        // as ec_reg_next, the six ints are then at ec_reg_req()
+EC_API const int* ec_reg_req(void);
 EC_API const uint8_t* ec_reg_data(void);
 EC_API uint8_t* ec_reg_buffer(void);
 EC_API void ec_reg_loaded(int wlo, int whi, int rx, int rz, int status, int len);

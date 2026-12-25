@@ -110,6 +110,10 @@ EC_API int ec_reg_next(int* out) {
     }
     return k;
 }
+// for a host that cannot pass a pointer to int (the web): the request is kept here
+static int g_reg_req[6] = {0, 0, 0, 0, 0, 0};
+EC_API int ec_reg_pull(void) { return ec_reg_next(&g_reg_req[0]); }
+EC_API const int* ec_reg_req(void) { return &g_reg_req[0]; }
 EC_API const uint8_t* ec_reg_data(void) { return ember::console::vox::reg_req_data(); }
 EC_API uint8_t* ec_reg_buffer(void) { return ember::console::vox::reg_buffer(); }
 EC_API void ec_reg_loaded(int wlo, int whi, int rx, int rz, int status, int len) { ember::console::vox::reg_loaded(reg_world64(wlo, whi), rx, rz, status, len); }
