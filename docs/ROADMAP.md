@@ -3696,3 +3696,18 @@ Open (queued, also in TODO.md):
 - The dip of 3 to 4 pictures in one second of a sprint (56 to 58 instead of 60): found to depend on the place, not on an event (open water in view costs about 1.3 ms more a frame; no ladder change, no pace change, no save); to be reduced only by a cheaper far water look.
 - The guide's web copy was already over its `MAX_BYTES` budget before this work (361,692 bytes against 352,256); the far pages add about 4 KB. The budget needs a decision.
 - A separate far pass (pass B, near and far in two draws) was built and measured on the handheld; it was slower than the far walk inside the engine's pass (draw 5.2 ms against 4.6 ms in the sprint) and was dropped; its picture on the handheld was not confirmed equal to pass A's, so it is not a proven alternative.
+
+## Regions For Endless Block Worlds (2026-12-25, `feat/region-files`, not pushed)
+
+Step 12 (first half) of the block-world plan: an endless world remembers what the player built, across sessions and at any distance.
+
+**What an author writes.** Nothing. A cart that calls `vox_endless(seed)` is remembered. `vox_saved()` is 0 when everything is stored (bit 1 changes are waiting or being written, 2 the store is full or refuses, 4 a stored region is damaged and left alone, 8 changes could not be kept). `vox_world(id)` before `vox_endless` names the world (default: the seed); `vox_world_erase(id)` forgets one. Listing the worlds is the cart's job.
+
+**The file.** One region (32 x 32 pieces) is one record under (world, rx, rz), in two copies "a" and "b" with a counter and a check sum: the core writes the payload `"ER" 1, world, rx, rz, then for each piece with changes: piece number delta, runs of (gap, block, length) over the 14 bit cell number, a far mask`; the host stores the opaque bytes (native: `<stem>.epr<world>_<rx>_<rz><a|b>` files via tmp, fsync, rename, header "EPR1" 40 bytes; web: IndexedDB records). The older copy is overwritten; a region whose copies exist but none is valid is never overwritten. The core validates a file in one pass (key, ranges, ascending order, exact end, 2 MiB) before it keeps anything.
+
+**Proofs (each with a control that must fail).** `vox_region` (34 checks): hostile files (30,000 fuzzed), tower and pit at home and 100 million blocks out after 5,000 blocks of walking and a restart, a walk of ten minutes writes nothing, at most one write in 30 s, a damaged copy falls back, a region damaged in both copies is never overwritten, a full store loses nothing and says so, a memory cap, worlds side by side with erase, the native bytes pinned as `console/tests/fixtures/region_tower.bin`. `vox_region_kill`: 200 kills of a saving child (SIGKILL by the clock and inside the store's write: before the temp file, half, whole, after rename), about half while a save was under way; the single-copy control is caught. `console_region_store` (node, web module): records, the module writes byte for byte what the native core wrote, loading the native file gives the native world hash, 200 cuts of the store between its steps, a half written single record is caught.
+
+**Open.**
+- The web modules in the repository and `console/web_module_inputs.txt` are not rebuilt (rule: not in this branch); `web/console/app.js` feature-detects `_ec_reg_pull`.
+- Creatures, crates and crops: design only (`docs/planning/design_SLEEPING_THINGS.md`).
+- `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack` still refuse in an endless world (they are for worlds from `vox_new`).

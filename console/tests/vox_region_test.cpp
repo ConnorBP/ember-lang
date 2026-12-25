@@ -685,9 +685,10 @@ void fixture_test(const std::string& repo, bool write) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string repo; bool write_fixture = false;
-  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; }
+  std::string repo; bool write_fixture = false, bench = false;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; }
   std::printf("region test\n");
+  if (bench) { timing(8); timing(24); timing(64); return 0; }   // only the costs (the handheld)
   if (write_fixture) { fixture_test(repo, true); return g_fails ? 1 : 0; }
   if (!repo.empty()) fixture_test(repo, false);
   // ---- a stranger's file
