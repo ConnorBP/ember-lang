@@ -368,6 +368,14 @@ static void sec_scenes() {
     check(v70 != v55 && v70 != v85 && v55 != v85 && vx::state().focal == vx::kFocals[2], "vox: vox_look flags bits 4 and 5 choose the field of view (70, 55, 85)");
     vx::set_look(0, 0, 16, 3 << 4);
     check(vx::state().focal == vx::kFocals[0], "vox: field of view 3 is not one: back to 70");
+    // a shader frame's sprites reach as far as the game asks, up to 128 blocks (Cairnlight's view of 112 shows a creature at 100); the CPU renderer keeps its own 32
+    vx::set_look(0, 0, 112, 0);
+    check(vx::state().sprite_dist == 112, "vox: vox_look's distance 112 is kept for the sprites of a shader frame");
+    vx::set_look(0, 0, 4000, 0);
+    check(vx::state().sprite_dist == 128, "vox: a sprite distance past 128 is cut to 128");
+    vx::set_look(0, 0, 1, 0);
+    check(vx::state().sprite_dist == 4, "vox: a sprite distance under 4 is raised to 4");
+    vx::set_look(0, 0, 16, 0);
 }
 
 // ---- 5. vox_pick ----

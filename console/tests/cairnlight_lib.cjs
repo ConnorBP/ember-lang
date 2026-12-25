@@ -128,7 +128,7 @@ fn tick() {
     if (op == 75) { tracen(g_hd_ox); tracen(g_hd_oy); tracen(g_lab_t); tracen(g_hd_show); tracen(g_hd_dip); tracen(g_hd_sw); tracen(g_hd_k); tracen(g_hd_st); tracen(g_hd_lv); tracen(g_hd_tool); tracen(g_hd_push); tracen(g_hd_amp); tracen(g_mprog); }
     if (op == 76) { say(load(51)); }
     if (op == 77) { g_set_row = load(51); }
-    if (op == 78) { load_settings(); tracen(g_set_hand); }
+    if (op == 78) { load_settings(); tracen(g_set_hand); tracen(g_set_view); }
     if (op == 80) { g_lab_t = load(51); }
     if (op == 79) { g_msg_t = 0; }
     if (op == 73) { g_mcell = 0 - 1; mine_forget(); g_hit = 0 - 1; }

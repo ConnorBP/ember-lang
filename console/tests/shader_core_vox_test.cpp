@@ -770,6 +770,25 @@ void map_tests() {
   vox::box(0, 255 | (9 << 8) | (255 << 16), 2, -1, &U, &B);
   { int64_t u; while (!vox::relight(&u)) {} }
   settle(cp, "a flat full world");
+  {   // the first start sends the world three times (one copy to draw from, two behind it): gpu() answers 2 until all three are complete, so the two refills do not fall into the first seconds of play
+    ec_vox_gpu_reset();
+    Copies fs;
+    int ready_at = -1, settled_at = -1;
+    for (int i = 0; i < 4000 && settled_at < 0; ++i) {
+      fs.run(65536);
+      if (ready_at < 0 && ec_vox_info(8) == 1) { ready_at = i; ok(ec_vox_info(11) == 0, "first start: the drawn copy is ready before the world is settled"); }
+      if (ec_vox_info(11) == 1) settled_at = i;
+    }
+    ok(ready_at >= 0 && settled_at > ready_at + 10, "first start: settled (" + std::to_string(settled_at) + ") comes long after the drawn copy is ready (" + std::to_string(ready_at) + " plans of 64 KB)");
+    ok(fs.complete(0) && fs.complete(1) && fs.complete(2), "first start: when it is settled all three copies equal the core's world");
+    vox::set(100, 9, 100, 0, &U, &B);
+    fs.run(65536);
+    ok(ec_vox_info(11) == 0 || ec_vox_info(8) == 1, "settled never says yes while the drawn copy is behind");
+    settle(fs, "after the first start");
+    ec_vox_gpu_reset();   // the planner forgets its copies: the harness's own start again
+    cp = Copies();
+    settle(cp, "a flat full world, again");
+  }
   for (int c = 0; c < 3; ++c) { cp.run(65536); }
   vox::set(100, 9, 100, 0, &U, &B);   // dig the top of a flat field: its column loses 1 of h
   cp.map_calls = cp.map_bytes = 0;

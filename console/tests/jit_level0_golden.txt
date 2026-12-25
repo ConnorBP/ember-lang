@@ -31,8 +31,8 @@ sunward x64 63cf8176e8554824 fns=138 bytes=913045 hash=2ce93386294b1c83
 sunward arm64 63cf8176e8554824 fns=138 bytes=846513 hash=289c152388356ef9
 updraft x64 159e15c10ba5bf0a fns=114 bytes=568797 hash=6404cfdca894013c
 updraft arm64 159e15c10ba5bf0a fns=114 bytes=529130 hash=583a6a138603b64a
-cairnlight x64 c83aadf22275ca72 fns=578 bytes=2884435 hash=e974ddb90c4f643e
-cairnlight arm64 c83aadf22275ca72 fns=578 bytes=2766025 hash=93f9ddedac6aa59f
+cairnlight x64 5c82ff1f128026e7 fns=579 bytes=2882122 hash=e190010e390eae5a
+cairnlight arm64 5c82ff1f128026e7 fns=579 bytes=2763566 hash=be55c328f93e5f27
 glasskey_hall x64 5070dc42edb8f14e fns=187 bytes=969244 hash=f7c13a73f13f2fde
 glasskey_hall arm64 5070dc42edb8f14e fns=187 bytes=987487 hash=7c26be5e9f7eb158
 lantern_wall x64 dbc193020160b2ab fns=277 bytes=1134194 hash=4117a168808f21b8

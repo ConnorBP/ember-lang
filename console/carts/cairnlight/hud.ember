@@ -67,8 +67,8 @@ fn check_under() {
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
-// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
-fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
+// the processor's renderer (no graphics chip) draws 20 blocks whatever VIEW DISTANCE says (the setting is kept for a chip: save.ember). There is no automatic step down: the cart cannot see the wall time of a tick
+fn view_dist() -> i64 { return 20; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     gl_decide();
     vox_cam(x, y, z);

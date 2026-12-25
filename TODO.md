@@ -606,7 +606,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
     - [ ] The CPU version in slices (A3): the heaviest picture the count allows takes 1.7 s on a PC's processor. With the two points above it is what keeps strangers' `@shader` carts out of the Market.
     - [ ] One walk for all `vox_see` calls of a picture that share a camera; a lost context with `vox_see` on the web has no test.
     - [ ] `@land` (branch `feat/endless-window`) must be named in the list of the "unknown annotation" warning when that branch lands.
-    - [ ] VIEW DISTANCE 40, 80 and 112 in Cairnlight's options: a job of its own after this branch (the walk pass carries 112 at 9.9 ms).
+    - [x] VIEW DISTANCE 40, 80 and 112 in Cairnlight's options (done 2026-12-25, `feat/cairnlight-view`; see "Cairnlight view distance" at the end of this file).
     - [ ] At landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt` (the modules in the repo still have the old `frame()` and Cairnlight with `walk`); `kiln_stack_test.cjs`, `wyrm_grid_test.cjs`, `cairnlight_gpu_fix_test.cjs` and all web shader pages pass on a module built from this branch outside the repo.
 
   - [ ] Stage 4: `@grid`, three copies of each array, `view`, `ray`, `walk`, `soft`, `deep` and `away`; the voxel example at 60 frames a second on the ANS13 while a block changes every tick.
@@ -967,7 +967,7 @@ Open, found on the way:
 ## Block worlds: faster rays, then land without an edge (two studies, 2026-12-24)
 One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 frames a second on the engine of that morning, 61.0 with the walk drawn in a pass of its own, at view 40 and at view 112. The finished version did not repeat the gain at view 40 on the faster engine of the same evening (both about 60); view 112 is to be measured again on one build. Rays stay, no meshes. Everything an author writes is Ember.
 - [ ] `vox_see(x, y, reach)`: the engine draws "what does this pixel see" first, the cart's shader only colours it; native and web; Cairnlight's picture at view 40 unchanged; measured by night, at dusk, in dense reeds and in a cave too.
-- [ ] Cairnlight: VIEW DISTANCE 40, 80, 112 (after `vox_see`).
+- [x] Cairnlight: VIEW DISTANCE 40, 80, 112 (after `vox_see`). (done 2026-12-25, `feat/cairnlight-view`)
 - [ ] The sun as a map: whole evening shadows at any distance, 0.8 to 1.1 ms cheaper; the user looks at the pictures first.
 - [ ] The walk, the sun walk and the light read wrap in the shader too, so an endless world can be drawn on the graphics chip.
 - [ ] The far map and `@far`: a horizon at 480 blocks. Then the user plays it.
@@ -1009,6 +1009,18 @@ One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 fr
 - [ ] **Joined work queue (2026-12-24, `feat/todos-joined`)** (`docs/ROADMAP.md`, "Joined Work Queue: CI Hygiene, Handheld Export, Calm and Moderation"): the three branches are joined; host build, ctest and the five-part web gate ran through `full_round.sh`. Still unproven until it runs on GitHub: the new jobs `handheld-export` (Debian container, pinned sysroot), `ci-coverage`, the seven `linux-arm64-qemu` groups, the five gate parts, `hostile-programs` and `linux-x64` together on one branch, and the `release.yml` runtime job. Push the branch, watch the PR, rerun failed jobs; merge when green.
 
 - [ ] **Far map follow-ups (2026-12-24, `feat/far-map`)** (`docs/ROADMAP.md`, "The Far Map"): rebuild the web modules and re-stamp `console/web_module_inputs.txt`; far cells for blocks the player took away (built blocks are done); decide the guide embed budget (already over before the far pages); push and merge the branch (not pushed by the agent).
+
+## Cairnlight view distance (2026-12-25, branch `feat/cairnlight-view`, not pushed)
+
+Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIEW DISTANCE 40 / 80 / 112 BLOCKS (default 80, saved in slot 7 as 100 + blocks; old codes read as before), haze steps that follow the view, the core's sprite reach to 128 blocks, `gpu()` waits for all three world copies, tests (`cairnlight_view_test.cjs`, `cairnlight_views_test` in `shader_gl_test`, core checks), handheld benches at 40, 80, 112 by day, dusk and night.
+
+- [ ] Rebuild the web modules in the repository and re-stamp `console/web_module_inputs.txt` (the core changed: sprite reach 128, `ec_vox_info(11)`, `gpu()`), then run `tools/check_console_web.sh` (it now also runs `cairnlight_view_test`). Nothing was run from there on this branch.
+- [ ] Market signing: not due (Cairnlight is not a Market cart).
+- [ ] The processor's picture (no graphics chip) stays at 20 blocks whatever is chosen; the options screen says so on the row.
+- [ ] A creature more than about 34 blocks away is under a pixel wide in the shader frame and so no end-to-end check shows it; the game removes creatures beyond 48 blocks anyway. Only the far beacon smoke and other sprites reach beyond 48. A check of a far sprite end to end (a lit cairn's smoke at 100 blocks) is not written.
+- [ ] The handheld's first start compiles the land shader in about 2.4 s (behind the loading picture); every later start loads it from the saved programs in about 3 ms. A game or console update changes the key and costs one more cold start.
+- [ ] The slow ticks "five ticks of up to 33 ms and 34 uploads a picture": they are the island's loading (last generator passes and the relight change nearly every row, the chip's three world copies of about 8 MB each go up behind the loading picture). The bench cart picks the island from the title of the small isle, so its second 9 or 10 is that loading; a player sees the loading picture. Not spread out (cost not small); `gpu()` now waits until all three copies are complete, so none of it falls into the first second of play.
+
 
 ## More scoreboards (2026-12-25, branch `feat/more-scoreboards`, not pushed)
 

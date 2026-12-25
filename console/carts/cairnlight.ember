@@ -125,7 +125,7 @@ global g_set_look: i64 = 3;     // 1..5 look speed
 global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
-global g_set_view: i64 = 1;     // CPU renderer: 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks; the shaders (gpu.ember): 0 NEAR 24, 1 FAR 40, 2 FARTHEST 56
+global g_set_view: i64 = 1;     // VIEW DISTANCE: 0, 1, 2 = 40, 80, 112 blocks on the graphics chip (gpu.ember gl_reach_of); the processor's renderer always draws 20 (hud.ember view_dist)
 global g_set_light: i64 = 0;    // 0 FULL, 1 PLAIN: the light of the shader renderer (gpu.ember)
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
@@ -6441,23 +6441,17 @@ fn apply_save() {
 fn save_world_pick() { save(8, g_world + 1); }
 
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
-// VIEW DISTANCE is saved as a distance (slot 7 = 10 + blocks), so a save that moves between a console with a graphics chip and one without keeps what the player
-// chose: the shaders see 24, 40 or 56 blocks, the CPU renderer 16, 20 or 24. Saves of the CPU era hold 1 to 3 (NEAR, NORMAL, FAR by the CPU's index): NEAR and FAR (24 blocks)
-// become NEAR (24) on the shaders, NORMAL, the default, stays the default (FAR, 40), never FARTHEST.
-fn view_blocks(v: i64) -> i64 {
-    if (gpu() > 0 || gl_force != 0) { return v == 0 ? 24 : (v == 1 ? 40 : 56); }
-    return 16 + 4 * v;
-}
+// VIEW DISTANCE is saved as the distance the player chose (slot 7 = 100 + blocks: 140, 180 or 212), whatever the console draws, so a save that moves between a console
+// with a graphics chip and one without keeps the choice: the chip sees 40, 80 or 112 blocks, the processor's renderer always 20 (view_dist). Older saves hold the old
+// choices as 10 + blocks (26 30 34 for the processor's 16 20 24, 34 50 66 for the chip's 24 40 56) or 1 to 3: the old default (50, 30, 1 to 3: written by any change of any
+// setting) takes the new default, the shortest old views (24 and below) take the shortest, 56 (the old FARTHEST) takes 80.
+const VIEW_DEFAULT: i64 = 1;
+fn view_blocks(v: i64) -> i64 { return v == 0 ? 40 : (v == 1 ? 80 : 112); }
 fn view_from_save(code: i64) -> i64 {
-    let gpu_on: bool = gpu() > 0 || gl_force != 0;
-    if (code == 0) { return 1; }
-    if (code < 10) {
-        if (!gpu_on) { return clamp_i64(code - 1, 0, 2); }
-        return code == 2 ? 1 : 0;
-    }
-    let b: i64 = code - 10;
-    if (gpu_on) { return b <= 24 ? 0 : (b <= 40 ? 1 : 2); }
-    return b <= 16 ? 0 : (b <= 20 ? 1 : 2);
+    if (code >= 100) { return code <= 140 ? 0 : (code <= 180 ? 1 : 2); }
+    if (code == 10 + 16 || code == 10 + 24) { return 0; }       // 26 and 34: NEAR on the processor, NEAR (24) on the chip: the shortest we offer
+    if (code == 10 + 56) { return 1; }                          // 66: the old FARTHEST
+    return VIEW_DEFAULT;                                        // none, 1 to 3, 30, 50 and anything unknown: the default
 }
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
@@ -6474,7 +6468,7 @@ fn load_settings() {
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -6485,8 +6479,8 @@ fn set_value_text(row: i64) -> i64 {
     if (row == 4) { return text(g_set_hints != 0 ? "ON" : "OFF"); }
     if (row == 5) { return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH")); }
     if (row == 6) {
-        if (gl_on != 0) { return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "FAR" : "FARTHEST")); }
-        return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
+        num(view_blocks(g_set_view));
+        return text(" BLOCKS");
     }
     if (row == 7) { return text(g_set_light == 0 ? "FULL" : "PLAIN"); }
     return text(g_set_hand != 0 ? "ON" : "OFF");
@@ -6511,7 +6505,7 @@ fn draw_settings() {
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }
     }
-    ctext(113, C_DIM, "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
+    ctext(113, C_DIM, (gl_on == 0 && g_set_row == 6) ? "NO GRAPHICS CHIP: SEES 20 HERE" : "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
     ctext(120, C_DIM, "A OR START  BACK");
 }
 fn settings_tick() {
@@ -6702,8 +6696,8 @@ fn check_under() {
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
-// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
-fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
+// the processor's renderer (no graphics chip) draws 20 blocks whatever VIEW DISTANCE says (the setting is kept for a chip: save.ember). There is no automatic step down: the cart cannot see the wall time of a tick
+fn view_dist() -> i64 { return 20; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     gl_decide();
     vox_cam(x, y, z);
@@ -8292,6 +8286,8 @@ global gl_force: i64 = 0;           // tests: draw by the shaders even where the
 global gl_warm: i64 = 0;            // loading: the shaders draw one pixel of the loading picture's own colour, so the host builds them behind it
 global gl_light: i64 = 0;           // 0 FULL, 1 PLAIN (the setting LIGHT)
 global gl_reach: f32 = 40.0;        // how far you see, in blocks
+global gl_fog0: f32 = 24.8;         // where the fog begins, in blocks, and how far from there to the end of the view (gl_fog_setup)
+global gl_fogw: f32 = 15.2;
 global gl_sun: vec3;                // the direction to the sun, one long
 global gl_moon: vec3;
 global gl_day: f32 = 1.0;           // how much daylight there is: 1 noon, 0 night
@@ -8352,16 +8348,25 @@ fn gl_sky_setup() {
     gl_lantern = 6.0f + 5.0f * n;
 }
 
-// how far you see by the setting VIEW DISTANCE: the shaders 24, 40 or 56 blocks; the CPU renderer 16, 20 or 24
-fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 24.0f : (v == 1 ? 40.0f : 56.0f); }
+// how far you see by the setting VIEW DISTANCE: the shaders 40, 80 or 112 blocks (the CPU renderer always 20, hud.ember view_dist)
+fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 40.0f : (v == 1 ? 80.0f : 112.0f); }
 
 // how far you see this tick: shorter under water
 fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view); }
+
+// the fog's three whole steps (a lighter land, a paler colour, the solid silhouette) lie between gl_fog0 and the end of the view. Up to 40 blocks (and under water) it begins
+// at 62 of 100 of the view, as it always did; in a longer view it begins where the 40 blocks' fog does, so the near land (about 25 blocks) is clear, the middle is lightened
+// and paled in two steps, and only the last third of the view is a silhouette: near, middle and far read as three depths at 80 and 112 as they do at 40.
+fn gl_fog_setup() {
+    if (gl_reach <= 40.0f) { gl_fog0 = gl_reach * 0.62f; gl_fogw = gl_reach * 0.38f; }
+    else { gl_fog0 = 24.8f; gl_fogw = gl_reach - 24.8f; }
+}
 
 // the camera, the pointed-at block and the great flame, for this tick
 fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
     gl_reach = gl_reach_now();
+    gl_fog_setup();
     gl_wet = g_wet >= 2 ? 1 : 0;
     let mc: i64 = mark_cell();
     if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
@@ -8597,7 +8602,7 @@ fn land(x: f32, y: f32) -> i64 {
     let mut col: i64 = col0;
     let mut b: f32 = 0.6;
     // the fog, which begins late: whole steps toward the horizon's colour, the last a solid pale silhouette
-    let mut fogf: f32 = clamp((h.far - gl_reach * 0.62) / (gl_reach * 0.38), 0.0, 1.0);
+    let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
     if ((kind & 2) != 0) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = 1.0;

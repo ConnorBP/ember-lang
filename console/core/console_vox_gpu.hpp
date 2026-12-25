@@ -110,6 +110,7 @@ VoxOp gpu_op(int i);
 int gpu_display();          // the copy to draw from, -1 when none is complete yet
 uint32_t gpu_display_gen();   // the stamp up to which that copy holds every change (1 when there is none)
 bool gpu_ready();           // the copy drawn from holds every change made before the last plan
+bool gpu_settled();         // gpu_ready and each of the three copies has been complete once: the first start has sent the world three times, so no frame after it carries that load (gpu() answers 2 until then)
 void gpu_reset();           // the host lost its textures
 int64_t gpu_stat(int which);   // 0 calls in the last plan, 1 bytes in the last plan, 2 calls in all, 3 bytes in all, 4 plans, 5 rows
 }  // namespace ember::console::vox

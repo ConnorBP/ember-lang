@@ -539,7 +539,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(count_of(G[10], 9) < 100 && count_of(G[16], 13) < 100, "vox look table control: the old look is gone once the table changed (" + std::to_string(count_of(G[10], 9)) + ", " + std::to_string(count_of(G[16], 13)) + ")");
     }
     // gpu(): 0 with no GPU drawing, 2 while the world is still being sent, 1 once it is there, 0 again with the host off
-    int g_off = -1, g_fill = -1, g_ready = -1, g_after = -1, frames_to_ready = 0;
+    int g_off = -1, g_fill = -1, g_ready = -1, g_after = -1, g_mid = -1, frames_to_ready = 0, frames_to_copy = -1;
     {
       sg.clear_programs();
       ec_vox_gpu_reset();
@@ -555,15 +555,16 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
         if (t == 0) g_fill = int(ec_saves()[40]) - 100;
         Compared r;
         if (!draw_gpu(sg, prog_of, r, err, nullptr)) break;
-        if (ec_vox_info(8) == 1) { ec_tick(0); g_ready = int(ec_saves()[40]) - 100; frames_to_ready = t; break; }
+        if (ec_vox_info(8) == 1 && ec_vox_info(11) == 0 && g_mid < 0) { ec_tick(0); g_mid = int(ec_saves()[40]) - 100; frames_to_copy = t; }   // the drawn copy is complete, the other two are not
+        if (ec_vox_info(11) == 1) { ec_tick(0); g_ready = int(ec_saves()[40]) - 100; frames_to_ready = t; break; }
       }
       ec_shade_host(0);
       ec_tick(0);
       g_after = int(ec_saves()[40]) - 100;
       g_vox_budget = 1 << 30;
     }
-    std::printf("VOX_GPU_STATE gpu() host off %d, while filling %d, ready %d (after %d frames), host off again %d\n", g_off, g_fill, g_ready, frames_to_ready, g_after);
-    ok(g_off == 0 && g_fill == 2 && g_ready == 1 && g_after == 0, "vox gpu(): 0 with the host off, 2 while the world is sent, 1 when it is there, 0 with the host off again");
+    std::printf("VOX_GPU_STATE gpu() host off %d, while filling %d, drawn copy complete %d (after %d frames), settled %d (after %d frames), host off again %d\n", g_off, g_fill, g_mid, frames_to_copy, g_ready, frames_to_ready, g_after);
+    ok(g_off == 0 && g_fill == 2 && g_mid == 2 && g_ready == 1 && g_after == 0 && frames_to_copy >= 0 && frames_to_ready > frames_to_copy, "vox gpu(): 0 with the host off, 2 while the world is sent (also once the drawn copy is complete: the other two copies are still owed), 1 when all three are there, 0 with the host off again");
     ok(frames_to_ready > 2, "vox gpu() control: the fill took more than a couple of frames at a budget of 6000 (" + std::to_string(frames_to_ready) + ")");
   }
   // ---- 3b. crosses: random rays through a world full of plants, the GPU against the CPU shader (the walk's block, side, distance, u, v, paint, light) ----
@@ -1133,6 +1134,92 @@ void cairnlight_see_test(ShaderGl& sg) {
   std::printf("CAIRNLIGHT_SEE chip with vox_see vs chip with walk: %d px differ; chip vs processor: %d px differ (%d colours of 16 used)\n", ab.total, ac.total, [&] { int n = 0; for (int c = 0; c < 16; ++c) n += count_of(A, c) > 0; return n; }());
   ok(ab.total == 0, "cairnlight vox_see: the same picture as the walk, to the pixel");
   ok(ac.total * 1000 <= 23040 * 5, "cairnlight vox_see: the chip's picture is the processor's (<= 0.5%)");
+}
+
+
+// Cairnlight at its three view distances (40, 80 and 112 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
+// whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water, the far teeth. The cart is the bundled one with a small driver that starts the
+// world by itself and stands the player at a place (the way tools/make_cairnlight_bench_carts.cjs does), drawn by the shaders on the processor (gl_force) and by the chip.
+struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; };
+void cairnlight_views_test(ShaderGl& sg) {
+  std::string src;
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    if (std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))) == "cairnlight") src.assign(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i)));
+  if (src.empty()) { std::printf("SHADER_GL cairnlight views: not in this build's catalog, skipped\n"); return; }
+  const ClScene scenes[] = {
+    {"meadow_day", 1, 60.5, 68.5, -1, 0, 0, 4, 9000, false, false},
+    {"lookout_day", 1, 89.5, 62.5, 30, 0, 200, -4, 9000, false, false},
+    {"lake_dusk", 1, 75.5, 76.5, -1, 0, 75, -3, 26500, false, false},
+    {"night_lamps", 1, 60.5, 68.5, -1, 0, 0, 4, 31000, true, false},
+    {"cave", 0, 106.5, 84.5, 17, 0, 90, 0, 9000, false, false},
+    {"dense_reeds", 1, 60.5, 68.5, -1, 0, 0, 2, 9000, false, true},
+    {"under_water", 1, 92.5, 78.5, -1, -2, 180, 5, 9000, false, false},
+    {"teeth_far", 1, 62.5, 128.5, -1, 0, 0, 6, 9000, false, false},
+  };
+  const char* only = std::getenv("CL_VIEW_ONLY");
+  const int views[3] = {40, 80, 112};
+  auto text_for = [&](const ClScene& sc, int vi, bool* good) {
+    bool f1 = false, f2 = false, f3 = false;
+    std::string t = repl(src, "global g_set_view: i64 = 1;", "global g_set_view: i64 = " + std::to_string(vi) + ";", &f1);
+    t = repl(t, "global gl_force: i64 = 0;", "global gl_force: i64 = 1;", &f2);
+    t = repl(t, "@on_tick\nfn tick() {", "fn cl_inner_bench() {", &f3);
+    *good = f1 && f2 && f3;
+    std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\n";
+    if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
+    if (sc.reeds) d += "fn bv_plants(c: i64) {\n let x: i64 = 46 + c;\n for (let mut z: i64 = 56; z < 86; z += 1) {\n  let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;\n  let y: i64 = top_cell(x, z, 46) + 1;\n  if (h < 50 && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) { vox_set(x, y, z, B_REEDS); }\n }\n}\n";
+    d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
+    if (sc.lamps) d += "  if (bv_play == 2) { bv_lamps(); }\n";
+    if (sc.reeds) d += "  if (bv_play >= 3 && bv_play < 33) { bv_plants(bv_play - 3); }\n";
+    const int px = int(std::floor(sc.x)), pz = int(std::floor(sc.z));
+    d += "  g_vy = 0; g_lag = 0; g_ground = 0;\n  g_px = " + std::to_string(int(sc.x * 256)) + "; g_pz = " + std::to_string(int(sc.z * 256)) + ";\n  g_py = " + (sc.y >= 0 ? std::to_string(int(sc.y * 256)) : "(top_cell(" + std::to_string(px) + ", " + std::to_string(pz) + ", 46) + 1 + (" + std::to_string(int(sc.dy)) + ")) * 256") + ";\n";
+    d += "  g_yaw16 = " + std::to_string(int(std::lround(sc.yaw * 4096 / 360)) * 16) + "; g_pitch16 = " + std::to_string(int(std::lround(sc.pitch * 1000 / 88)) * 16) + ";\n }\n}\n";
+    return t + d;
+  };
+  const int ticks = 720;
+  auto one = [&](const ClScene& sc, int vi, int how, std::string& err) {
+    std::vector<uint8_t> out;
+    bool good = false;
+    const std::string t = text_for(sc, vi, &good);
+    if (!good) { err = "the cart's lines to change were not found"; return out; }
+    ec_shade_host(0);
+    if (!load_src(t, 0)) { err = "load"; return out; }
+    for (int k = 0; k < ticks - 1; ++k) ec_tick(0);
+    if (how == 1) ec_shade_host(1);
+    ec_tick(0);
+    if (how == 0) out.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+    else {
+      std::vector<int> prog_of;
+      Compared r;
+      if (draw_gpu(sg, prog_of, r, err, nullptr)) out = r.gpu_idx;
+    }
+    ec_shade_host(0);
+    return out;
+  };
+  sg.clear_programs();
+  for (const ClScene& sc : scenes) {
+    if (only && std::string(only).find(sc.name) == std::string::npos) continue;
+    std::vector<uint8_t> cpu_by[3], chip_by[3];
+    for (int vi = 0; vi < 3; ++vi) {
+      std::string err;
+      const std::vector<uint8_t> cpu = one(sc, vi, 0, err), chip = one(sc, vi, 1, err);
+      cpu_by[vi] = cpu; chip_by[vi] = chip;
+      ok(cpu.size() == 23040 && chip.size() == 23040, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the pictures were made (" + err + ")");
+      if (cpu.size() != 23040 || chip.size() != 23040) continue;
+      const Diff d = compare_pics(cpu, chip);
+      int colours = 0;
+      for (int c = 0; c < 16; ++c) colours += count_of(cpu, c) > 0;
+      std::printf("CAIRNLIGHT_VIEW %-12s view %3d: chip vs processor %d px differ (%d at an edge-free place), %d colours of 16\n", sc.name, views[vi], d.total, d.interior, colours);
+      ok(colours >= 4, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the picture is a world, not a loading screen");
+      ok(d.total * 1000 <= 23040 * 5, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the chip's picture is the processor's (<= 0.5%)");
+    }
+    // the control: the setting is seen. Where the land reaches beyond 40 blocks, the picture at 112 is not the one at 40, on the chip and on the processor, and the chip at 112 is
+    // not the processor at 40 (so a chip that ignored the setting would fail the comparison above)
+    if (cpu_by[0].size() == 23040 && cpu_by[2].size() == 23040 && chip_by[2].size() == 23040 && sc.world == 1 && !sc.reeds && sc.dy == 0 && !sc.lamps) {
+      const int a = compare_pics(cpu_by[0], cpu_by[2]).total, b = compare_pics(chip_by[0], chip_by[2]).total, c = compare_pics(cpu_by[0], chip_by[2]).total;
+      std::printf("CAIRNLIGHT_VIEW %-12s the view setting changes %d px on the processor, %d on the chip; the chip at 112 against the processor at 40: %d\n", sc.name, a, b, c);
+      ok(a > 20 && b > 20 && c > 20, std::string("cairnlight view ") + sc.name + ": 112 blocks show more than 40 (a control: the comparison above can fail)");
+    }
+  }
 }
 
 
@@ -1911,6 +1998,7 @@ int main(int argc, char** argv) {
   see_tests(sg, repo);
   see_skip_tests(sg, repo);
   cairnlight_see_test(sg);
+  cairnlight_views_test(sg);
   endless_gpu_tests(sg, repo, outdir);
   far_gpu_tests(sg, repo);
   fuse_tests(table, egl, sg, repo);
