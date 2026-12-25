@@ -1265,8 +1265,7 @@ Tier 1 (Typed enums entry).
 Design: `../planning/plan_TYPED_CONTAINERS.md`. Phase 1 adds the bounded list
 `T[..N]` (a fixed-capacity, variable-length list), zero-default globals of every
 type (§12.2) and the repeat literal `[v; N]` (§12.1). Growable lists `T[..]` are §17.
-Maps `map[K]V` are **planned** and are rejected with a clear "planned"
-error ("typed maps ... are planned"). User
+Maps `map[K]V` are §18. User
 generics remain a non-goal: `T[..N]` is a compiler-known closed type, not a
 generic.
 
@@ -1412,7 +1411,7 @@ again, a seeded list is back to its literal.
 - A local repeat literal cannot hold fn handles or lambdas.
 - `sizeof(T[..N])` is a plain run-time-foldable expression; `static_assert`
   with `sizeof` is not accepted on this base (a pre-existing limit).
-- `T[..]` (growable) is §17; `map[K]V` is a planned error.
+- `T[..]` (growable) is §17; `map[K]V` is §18.
 
 ### 16.9 Named-const sizes
 
@@ -1494,6 +1493,68 @@ register the natives rejects a program with a list ("growable lists are not avai
 program with a list; `bundle` and `link` do. Hot swap (console): a global of the same list type keeps its elements (the new module
 adopts the old blocks); a struct that holds a list starts over. On the WebAssembly back end the self-contained form
 refuses lists (`aggregate_slot`) and the imported-memory form runs them with host natives that behave the same.
+
+## 18. Maps `map[K]V` (typed containers phase 3, 2026-12)
+
+Design: `../planning/plan_TYPED_CONTAINERS.md` §4.2 to §4.14. A map is a growable place like a list (§17): a fixed place in the
+globals block, memory owned by the module's `ListStore`, freed with the module. It is a compiler-known closed type, not a generic.
+
+### 18.1 Representation
+
+- The place is **32 bytes**: two slice pairs, the keys `{ptr, len}` then the values `{ptr, len}` (both always of the same length).
+  Internally the type is `struct { s: Core[1] }` with `Core = struct { k: K[]; v: V[] }`; the parser names it `map[K]V`
+  (no user struct name can start with `map[`; every predicate in `typed_containers.hpp` asks for the map name first, so
+  `map[u32]Part[..8]` is a map to bounded lists, never a bounded list).
+- Keys and values lie in two **dense arrays in insertion order**. The store keeps a hash index (`uint32` slots, a power of two of at
+  least twice the capacity, linear probing, no tombstones, rebuilt in index order on growth and on `remove`). The index answers
+  "where is this key" and is **never walked**: iteration reads the key array, so the order and the work are the same on every machine.
+  The hash is splitmix64's finalizer, with no seed and no address in it.
+- Every operation is an ordinary index of the values slice plus one of four natives `__ember_map_find` (silent), `_at` (traps
+  with the message), `_put` (finds or adds), `_remove`; shape `(u8[] place, i64 key) -> i64`; `clear` and `reserve` go through the
+  list natives `_set_len` (0) and `_reserve`, which take a map place too. A refusal returns -1 and raises a pending trap; the
+  bounds check after the call stops the program on every back end. A list native on a map place (and the other way round) is refused.
+  The key is passed as an `i64` (a cast, a bool as 0 or 1); the store keeps the low `sizeof(K)` bytes.
+
+### 18.2 Types and rules
+
+- **Keys:** integers, `bool`, typed enums (`a map key must be an integer, bool or enum (got f32)`).
+  **Values:** the element rule of §17.1 (plain data; no list or map inside a map).
+  In `map[K]V` every suffix after `V` belongs to `V`: `map[u32]i64[4]` maps to arrays.
+- Where a map may be declared, parameters (`m: map[K]V` is a reference to the caller's map), copies (`ys = xs;` copies keys and
+  values in order; `let c: map[K]V = xs;`), locals (a hidden global that the declaration empties) and every refusal are the rules of §17.2.
+  A map starts empty; a literal initializer (`[]` included) is an error.
+- **Order:** `for (k in m)` gives the keys in the order they were **first put in**. Writing a known key keeps its place;
+  `remove` keeps the order of the others; a key removed and put in again goes to the end. The length is re-read every round and
+  changing the map while walking it never traps (a key added in the body is visited; a removed one makes the next move into its place).
+- No views: `m[..]` is an error (`a map cannot be viewed as a slice`).
+
+### 18.3 Operations and costs
+
+| Operation | Meaning | Traps | Units (statement incl.) |
+|---|---|---|---|
+| `m[k]` | the value; the key must be there | unknown key: `the map 'loot' has no key 17: test with has(loot, k) or read with get(loot, k, d)` | 22 for `s += m[k]` |
+| `m[k] = v;` | adds the key when new (value first, then the key) | quota | 32 |
+| `m[k] += v`, `m[k].f = v` | the key must be there | as `m[k]` | 22 |
+| `has(m, k)` | `bool` | | 21 in an `if` |
+| `get(m, k, d)` | the value, or `d` (worked out only when the key is missing) | | 38 (the key is looked up twice) |
+| `remove(m, k)` | statement; an unknown key is no error; O(n), keeps the order | | 22 for a miss |
+| `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` | as for lists | | 10, 18, |
+
+Work charged on top (budget units, before anything changes): a lookup `probes / 4`; a growth `moved bytes / 16 + entries / 2`; `remove`
+`shifted bytes / 16 + index slots / 16`; clearing a map with entries `index slots / 4`. Keys chosen to collide therefore cost what they take
+(`tests/list_safety/budget_map_collide.ember`: 30,000 colliding keys end with `budget exceeded`).
+A map holds at most 2^28 entries; growth doubles from 8 (`reserve` on an empty map gives exactly `n`); the quota is the lists' quota
+(16 MiB on the console).
+
+`m[k] = v` is a statement (`write a map entry as a statement on its own line`); a key that calls a script function in a read is an
+error (compute it into a local first), as are `m[k] op= f()` and `get(m, f(), d)`.
+
+### 18.4 Hosts
+
+As §17.5: the console, `ember run` and the conformance runners provide the store; a host without the natives rejects a program with a
+map ("maps are not available here"); `emit-em`, `bundle` and `link` refuse. Hot swap: a map global of the same type and the same
+key and value sizes keeps its entries. The self-contained WebAssembly form refuses maps (`aggregate_slot`); the imported-memory form
+runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cjs`), the same result, trap and units.
 
 ### 13.6 f-string format specs (GA-LANG-16)
 

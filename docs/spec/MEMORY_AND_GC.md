@@ -160,6 +160,10 @@ into the current frame. This is safe **only** because:
   empty list, any other change is refused with a trap). Blocks are charged to the module's quota (16 MiB on the console).
   A list local is a hidden global of the module, emptied by its declaration, so a loop that fills a list each tick allocates nothing
   after the list has grown.
+- **Maps `map[K]V` (2026-12, TYPE_SYSTEM.md §18).** A map global occupies a 32-byte place in this block: the keys `{ptr, len}` and the
+  values `{ptr, len}`, both published together by the store. The key and value blocks are kept like list blocks (old ones until the module
+  goes); the hash index is private to the store (a script never holds a pointer into it, so it is freed on growth). Everything above
+  about a place, a zeroed pair and the quota holds for a map, with the pair check applied to both pairs.
 
 ## 5. Arena allocator (reserved design, not built until needed)
 

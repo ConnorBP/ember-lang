@@ -1005,3 +1005,29 @@ with an integer const is an array of map handles, as `map[4]` is. Fixtures: `val
 - extend the GC-view rule to fixed arrays inside GC objects;
 - ARM64 JIT coverage of the new fixtures is macOS CI only (Linux aarch64 is not a JIT host here);
 - a `static_assert` over `sizeof` (pre-existing limit; named-const sizes themselves are done, D9).
+
+## Phase 3 status (2026-12-24): maps built
+
+Built on `feat/growable-lists-maps` after the lists (see TODO.md for the open points).
+
+**As designed:** the 32-byte place, dense key and value arrays in insertion order, a private index that is never walked, the four natives,
+`clear`/`reserve` through the list natives, `m[k]` as `C.v[map_at(R, k)]`, `m[k] = v;` in the push shape (value into a temporary, then the
+native, then the store, so the block is looked up after the native ran), `has`, `remove`, `for (k in m)` over the key array, all rules of 4.3.
+
+**Deviations, decided while building:**
+
+- `get(m, k, d)` is `find(m, k) >= 0 ? v[at(m, k)] : d`: two lookups, 38 units for the statement `s += get(m, k, 0)` (the table said 26 for the
+  form with a hidden temporary). The key of `get` must be a pure expression (it appears twice). A single lookup needs a hidden temporary in
+  an expression, which sema has no place for.
+- `m[k] = v` is only a statement (nested in an expression it is an error); a key that calls a script function is refused in a read or in
+  `get`, but allowed in the statement `m[f()] = g();` (the key and the value go into temporaries first).
+- Measured units (x64, same on every back end, statement included): `s += m[k]` 22, `m[k] = v;` 32, `m[k] += v;` 22, `if (has(m, k))` 21,
+  `get` 38, `remove` of a missing key 22, `len(m)` as a statement `s += len(m)` 10, `clear` of an empty map 18, an empty statement `s += 0` 5.
+- The index table is sized at the smallest power of two that is at least twice the capacity (at least 4) and rebuilt on growth and on `remove`;
+  its slots are charged: growth `bytes moved / 16 + entries / 2`, `remove` `bytes shifted / 16 + slots / 16`, a lookup `probes / 4`,
+  clearing a map that has entries `slots / 4`. The probes of the insertion that follows a growth belong to the growth charge.
+- A map holds at most 2^28 entries.
+- The key in the trap text is printed as the `i64` the native got (a `u64` key above 2^63 prints negative).
+- Fault 1 (an old block freed) cannot be seen by a script that only uses maps, because a script never holds a map's pair across a native;
+  `list_store_test` reads old map blocks after growth instead. Faults 7 to 9 are the map faults.
+

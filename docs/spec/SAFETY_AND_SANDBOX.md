@@ -886,3 +886,18 @@ Design and rules: TYPE_SYSTEM.md §17. What a script can and cannot do with a li
 - Tests: `tests/list_safety` runs hostile programs under guard pages (every block ends at an unreadable page, a freed block is never
   reused) on the interpreter and the JIT, and four fault controls (an old block freed, a half block, a length published one
   too large, an insert that moves one element too many) must each kill a program on both back ends.
+
+### 8b.1 Maps `map[K]V` (2026-12)
+
+Rules: TYPE_SYSTEM.md §18. In addition to the list properties above:
+
+- A map native acts only on a **map** place, a list native only on a list place; either refuses the other kind. Both pairs of a map place
+  must be the pairs the store published, or the call is refused ("was changed by the host"); all 32 bytes zero is a host reset and an empty map.
+- The key is compared by its own width (low `sizeof(K)` bytes), so a key can never read outside the key array; the index is never handed to a
+  script and is checked only by natives, under the store's lock. A growth is all or nothing (three blocks charged and made, then committed).
+- Work is bounded: probes, bytes moved and rebuilt index slots are charged to the budget before anything changes, so keys chosen to collide
+  cost what they take (`tests/list_safety/budget_map_collide.ember`; control: store fault 7, probes not charged).
+- Tests: the hostile programs `h_map_*` under guard pages with maps of unequal key and value sizes (faults 2 and 3 must kill a map program on
+  the interpreter and the JIT; fault 1 cannot be seen by a script, a map has no views, and `list_store_test` reads old map blocks instead),
+  `list_model` (random programs against a vector of pairs; faults 8, growth loses an entry, and 9, `remove` fills the hole with the last
+  entry, must be found), `list_store_test` (wrong kind of native, two pairs, quota with three blocks, hot swap).

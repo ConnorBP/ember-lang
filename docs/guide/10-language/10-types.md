@@ -199,7 +199,7 @@ Elements are plain data (numbers, `bool`, enums, structs, fixed arrays, other li
 `len`, `len(c)`, `c.len()` give the length, `cap(c)` the capacity (a compile-time constant), `c[i]` reads
 and writes an element (checked against `len`), `c[..]` and `c[a..b]` give a `T[]` slice view, and
 `for (p in parts)` iterates the live elements. See [Arrays](../20-api/50-arrays.md) for the full
-builtin list. `T[..]` (growable, next section) is the list that has no fixed capacity; `map[K]V` is planned and gives an error for now.
+builtin list. `T[..]` (growable, next section) is the list that has no fixed capacity; `map[K]V` (a map, after that) is the same idea for lookups by key.
 
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.
@@ -250,6 +250,44 @@ A few things work differently from a bounded list, and each has a message that t
   the same way, with the list's name and the numbers.
 - **Not everywhere.** A growable list needs a host that provides the list memory: the console, `ember run`
   and the web editor do; a `.em` file, `bundle` and `link` do not, and refuse with a message.
+
+## Maps `map[K]V`
+
+A map finds a value by a key: loot by item kind, a sparse level by its cell number, scores by player. Write
+`map[K]V`, with an integer, `bool` or enum type as the key and plain data as the value (numbers, `bool`, enums,
+structs, arrays, bounded lists; not strings, and not lists or maps). It starts empty and grows when you add keys.
+
+```ember
+enum Kind : u8 { Coin, Gem, Key }
+global loot: map[Kind]i64;
+
+@on_tick
+fn tick() {
+    loot[Kind::Coin] = 3;                          // adds the key, or changes its value
+    loot[Kind::Coin] += 2;                         // the key must be there
+    if (has(loot, Kind::Gem)) { /* ... */ }
+    let gems = get(loot, Kind::Gem, 0);            // the value, or 0 when there is no such key
+    remove(loot, Kind::Key);                       // no error when the key is not there
+    for (k in loot) { /* k is a Kind, in the order you first added them */ }
+}
+```
+
+`m[k]` reads a value and traps when the key is missing, with a message that names the map and the key
+(`the map 'loot' has no key 17: test with has(loot, k) or read with get(loot, k, d)`). `m[k] = v;` adds the key when it
+is new, and is written as a statement on its own line. `len(m)`, `clear(m)` and `reserve(m, n)` work as for lists.
+
+A map is a place of the program, like a growable list: declare it as a global, a field of a global struct, or a local;
+a parameter `m: map[u32]i64` is *your* map, not a copy; `ys = xs;` copies the entries; a function cannot return a
+map; a local map is emptied every time its `let` runs and is refused in a function that can run again before it ends.
+The memory is shared with the lists of the program (16 MiB on the console) and a map that grows past it stops the
+program with a message that names it.
+
+`for (k in m)` visits the keys in the order they were **first added**: changing the value of a key keeps its place,
+`remove` keeps the order of the others, and a key that is removed and added again goes to the end. The order is the
+same on every device and on the web. A map has no view (`m[..]` is an error): walk the keys, or read with `m[k]`.
+
+Compared with a list: a map costs a few more budget units per access (about 17 for `m[k]`, 27 for `m[k] = v`) because it
+looks the key up; a list index is a plain array access. Use a list when the key is just a counter.
 
 ## Slices
 
@@ -436,6 +474,7 @@ Exact constructor and accessor names are listed in [Arrays](../20-api/50-arrays.
 | Fixed array | `T[N]` | value | none (contiguous inline storage) |
 | Bounded list | `T[..N]` | value (`len` + `N` inline slots) | none (inline, never grows past `N`) |
 | Growable list | `T[..]` | a fixed place (`ptr` + `len`) in the globals block | module-owned, freed with the module, 16 MiB on the console |
+| Map | `map[K]V` | a fixed place (keys and values, `ptr` + `len` each) in the globals block | module-owned like a growable list, insertion-ordered keys |
 | Slice | `T[]` | value (pointer + length) | one level, the only indirection in Ember |
 | String literal | `"..."`, `f"...{}..."` | converts to slice or handle by context | n/a |
 | String handle | `string` | opaque handle | host-owned |
