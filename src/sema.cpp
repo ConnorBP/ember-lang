@@ -3424,7 +3424,7 @@ struct Checker {
             // borrows that position, or - target set unknown - if any
             // argument refers to the alias set at all.
             br_tick(br_call_name_bytes(*c, prepass_ns) >> 6);
-            if (call_body_is_opaque(*c, prepass_ns)) {
+            if (call_body_is_opaque(*c, prepass_ns, &env)) {
                 const ArityFacts* cands = nullptr;
                 const bool precise = opaque_call_facts(*c, env, cands);
                 const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
@@ -3681,6 +3681,8 @@ struct Checker {
         std::unordered_map<std::string, const Type*> fe_elem;
         std::unordered_set<std::string> fe_bad;
         for (const auto& l : scan.lets) fe_bad.insert(l.name);
+        for (const auto& p : f.params) fe_bad.insert(p.name);
+        for (const auto& c : f.lambda_captures) fe_bad.insert(c);
         for (size_t i = 0; i < scan.binds.size(); ++i) {
             const auto& b = scan.binds[i];
             const Type* et = nullptr;
@@ -3814,7 +3816,7 @@ struct Checker {
     // retains its arguments, or a bare name that is neither a native nor a
     // script fn (a call through a fn-handle or lambda local / param; an
     // unknown name is a sema error later anyway).
-    bool call_body_is_opaque(const CallExpr& c, const std::string& ns) const {
+    bool call_body_is_opaque(const CallExpr& c, const std::string& ns, const PrepassEnv* env = nullptr) const {
         if (c.indirect_target || c.lambda_target || c.is_indirect || c.is_lambda_call) return true;
         if (!c.module_alias.empty()) return !namespace_names.count(c.module_alias);
         if (c.is_native || c.name.empty()) return false;
@@ -3834,7 +3836,13 @@ struct Checker {
         }
         // the container builtins (`has(m, key)`, `get(m, key, d)`, `remove(m, key)`, ...) only read their arguments: a text key is
         // copied into the map, nothing is kept (they are lowered to natives that copy, in check_expr)
-        if (c.name == "has" || c.name == "get" || c.name == "remove" || c.name == "len" || c.name == "clear" || c.name == "reserve") return false;
+        // Only when the first argument is a list or a map (a place or a reference), so a fn handle that happens to be called `remove` stays opaque.
+        if (env && (c.name == "has" || c.name == "get" || c.name == "remove" || c.name == "len" || c.name == "clear" || c.name == "reserve") &&
+            !env->locals.count(c.name) && !env->captures.count(c.name) && !is_global_in(c.name, ns)) {
+            const Expr* a0 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
+            const Type* t0 = a0 ? prepass_path_type(*a0, *env) : nullptr;
+            if (t0 && (tc::is_growable(t0) || (t0->is_slice && t0->list_ref))) return false;
+        }
         return true;
     }
     // RV1 (round 3): the borrow/retain facts of the possible targets of a
@@ -4019,7 +4027,7 @@ struct Checker {
             const BorrowRetainInfo& fi = infos[k];
             prepass_ns = gns_of(*fi.f); prepass_gns = gns_of(*fi.f);
             for (const CallExpr* c : fi.scan.script_calls) {
-                if (call_body_is_opaque(*c, gns_of(*fi.f))) continue;
+                if (call_body_is_opaque(*c, gns_of(*fi.f), &fi.env)) continue;
                 auto it = script_sigs.find(resolve_script_call_key(*c, gns_of(*fi.f)));
                 if (it == script_sigs.end()) continue;
                 auto o = sig_id.find(&it->second);
@@ -4180,7 +4188,7 @@ struct Checker {
                 // param is RETAINED and callers may not pass a stack-
                 // backed slice for it (`apply(f, a[..])` with
                 // `fn apply(f, s) { return f(s); }` and f storing s).
-                if (call_body_is_opaque(*c, gns_of(f))) {
+                if (call_body_is_opaque(*c, gns_of(f), &fi.env)) {
                     const ArityFacts* cands = nullptr;
                     const bool precise = opaque_call_facts(*c, fi.env, cands);
                     const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
@@ -4286,7 +4294,7 @@ struct Checker {
                         if (w) break;
                         br_tick();
                         const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                        const ScriptSig* callee = call_body_is_opaque(*c, gns_of(f)) ? nullptr : prepass_find_sig(*c, gns_of(f));
+                        const ScriptSig* callee = call_body_is_opaque(*c, gns_of(f), &wi.env) ? nullptr : prepass_find_sig(*c, gns_of(f));
                         for (size_t j = 0; j < nargs; ++j) {
                             br_tick();
                             const Expr* a = call_arg_for_param(*c, j);
