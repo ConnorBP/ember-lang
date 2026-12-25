@@ -3540,3 +3540,22 @@ A reviewer played the game: the frame is good (title, story, gift, stage card sa
 Measured (planner that is never hit, boss clock from the door): Lamplighter 2493 ticks (41 s; was 57 s), Kitebinder 33 s. A planner that re-decides every 0.3 s clears stage 3; "track its height and hold A" loses stage 2.
 
 Open (not done): the golden of the level-0 machine code (`jit_level0_golden.txt`) and the QEMU launch pins want taking again on a host build (the cart source changed; the web modules and the pins that move with them are for the joiner); the title still says "GOAL: STOP THE GREY LAMPLIGHTER" after the ending and shows no finished mark; the Hush Cloud bursts into six shots without a hint; the Kitebinder and Lamplighter hit flash is a white block; a tell for the Bellfly; the stage select already plays a deny sound on a locked stage (listen on a handheld, the reviewer heard nothing); a human playtest of the new balance (the Lamplighter fight is still about 40 to 50 s).
+
+## 2026-12 section N: review of growable lists and maps (`feat/growable-lists-maps`, 2026-12-24)
+
+A hostile review of `T[..]` and `map[K]V` (GA-LANG-14 phases 2 and 3). Repaired on the branch:
+
+- **Budget.** A map with many colliding keys paid for the rebuild of its index only by size, so one `remove` could run for seconds inside a tick's budget. Growth and `remove` now charge the probes of the rebuild (`probes / 4`), in the store and in the JavaScript twin alike.
+- **Copies.** `rows[1] = rows[2]` and other copies between two lists reached through an index copied nothing, and a copy through two names of one list emptied it. The source is read through a view taken before the target is cleared.
+- **Hot swap.** A list is kept across a swap only when the layout of its element (and key) is the same, not just the size.
+- **Refused at compile time now:** an index, count or key that resumes a coroutine or joins a thread; a list or map of a struct without fields; a local list in a function that reaches a `yield` through a call (two coroutines shared it); a `const` struct that holds a list.
+- **Messages:** one message on a host without lists; `delete m[k]`, `for (k, v in m)`, comparing lists, returning a list, a struct literal for a struct with a list field.
+
+Open:
+
+- **The web modules are not rebuilt.** The store has been compiled for 32-bit WebAssembly but has never run there; the console tests for lists and maps must pass in the web gate before this is merged.
+- The JavaScript twin of the store (test harness) has no memory allowance, so a `reserve` past the allowance differs between the native runner and the twin.
+- `xs[i]` out of range does not name the list; `@realtime` and `@shader` refusals name the native (`__ember_list_push`) and not `push`.
+- The natives are callable by their names (`__ember_list_push`); the place check refuses everything that is not a list.
+- No spelling for an array of maps; no warning for removing from a list or map while walking it; the console `--watch` shows `?` for a list; more than 100,000 list places in one program are not registered.
+- The Win64 tree-walker has not been run with lists.
