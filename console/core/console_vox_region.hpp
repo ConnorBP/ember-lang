@@ -35,6 +35,7 @@ typedef std::vector<std::pair<uint16_t, uint8_t>> Edits;   // cell number in the
 // the core's side
 void reg_attach(bool on);
 bool reg_attached();
+void reg_cold_start();                                     // a cart starts: a world number the cart before named and never used is not this cart's
 void reg_tick();                                           // every tick: loads, saves, unloads
 void reg_set_world(int64_t id);                            // the world number the next vox_endless uses (default: the seed)
 void reg_open_world(int64_t seed);                         // an endless world was made

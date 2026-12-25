@@ -22,7 +22,7 @@ fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 - `shade(name)` fills the screen. `shade(x, y, w, h, name)` fills a rectangle. Draw with `rect`, `text` and the rest **before** it, and the shader can read what you drew with `pget(x, y)`; draw **after** it for a HUD (`light(100)` keeps it bright).
 - The shader reads your **globals** (`t` above) as they were when you called `shade`. A shader never changes anything: it only returns a colour.
 - `frame()` in a shader is the tick of its `shade` call, so a pattern can move without a global of its own (`hash(x as i64, y as i64, frame() / 8)`).
-- Draw the picture a shader reads with `pget` again every tick (`cls`, then your drawing, then `shade`). A shader cannot read its own picture of the tick before: without the `cls` each tick's call would need the one before it, and after 8 ticks the newest calls draw nothing (the log says `more than 8 shade calls in one picture`). A glow that lingers has to be kept by the game, in a `@grid` it fades in `@on_tick`.
+- Draw the picture a shader reads with `pget` again every tick (`cls`, then your drawing, then `shade`). `pget` is the picture **as you have drawn it so far this tick**; without the `cls` each tick's call would need the one before it, and after 8 ticks the newest calls draw nothing (the log says `more than 8 shade calls in one picture`). To read **the picture of the tick before**, a glow that lingers, a trail, ripples or fire, use `before(x, y)` and `before_light(x, y)` (section 5g): no `cls` and no `@grid` needed.
 
 ## 2. What a shader may use
 
@@ -170,12 +170,33 @@ Two cautions from writing `endless.ember`'s look. A function of yours named like
 A cart with an `@far` function (see Endless worlds on the Ember Pocket page) keeps a far map of 256 x 256 cells of 4 x 4 blocks, and `vox_see(x, y, g_view)` (the reach in a global `f32`, up to 480) shows it after the real blocks. The map goes to the chip as a texture of 256 x 288 texels of two bytes (the height and the block of each cell, then the highest height of each 8 x 8 cells to jump over); only the rows that changed go up, and a lost context sends it all again. The walk pass for such a cart is a text of its own (`ec_see_glsl_far`): the near walk to a distance of 96 blocks (a pixel's dither moves the end by up to 12, so the join is a sprinkle), then a walk over the cells (a height field, 160 steps at most). On the processor the same code runs in C++ (`__vox_seefar`), and the pictures are equal as for any pass. `h.land` is 1 for a point of the far map; see the Ember Pocket page for what `h` holds then.
 
 
+## 5g. The picture of the tick before: `before` and `before_light`
+
+```shader
+@shader
+fn glow(x: f32, y: f32) -> i64 {
+    let lamp: f32 = 120.0 - dist(vec2(x, y), vec2(80.0 + 60.0 * sin(t), 72.0 + 40.0 * sin(t * 1.7))) * 7.0;
+    let kept: i64 = before_light(x as i64, y as i64) * 94 / 100;     // what this pixel had last tick, a little dimmer
+    let b: i64 = max(lamp as i64, kept);
+    return lit(9 + b / 20, b);
+}
+```
+
+`before(x, y)` is the **colour** (0 to 15) and `before_light(x, y)` the **light** (0 to 100) that the pixel at `x, y` had in the picture the player was shown at the end of the tick before, with everything drawn on it: other shaders, sprites, text and the HUD. It takes the same coordinates as `pget` (so a camera moves both alike); outside the screen it gives 0 and 0. A pixel that had no light of its own (a plain `rect`, `spr` or `text` drawn without `light`) has light 100. The shader of a lingering glow keeps part of it and adds the new light; a trail copies a pixel from beside it; fire passes heat from pixel to pixel, and a tunnel (video feedback: every pixel takes what was a little nearer the middle, turned a little, so two bright dots spiral outwards) reads the picture at a moved place (`console/examples/shaders/glow_trail.ember`, `fire.ember` and `tunnel.ember`, each under 20 lines).
+
+- **The first tick is empty**: before the cart has shown anything (the first tick, after a cart starts again, after a hot swap, a reset or a lost graphics context) every pixel was colour 0 at light 0, whatever was on the screen. A glow therefore starts dark; a fire starts from its embers.
+- **It is what was shown, not what this shader drew.** A sprite or a line of text drawn over the glow is in the picture before, so a moving sprite leaves a trail in the glow: draw the HUD after `shade` and let the shader write the colour you want to keep, or read a pixel that the HUD never touches. A tick in which you left `shade` out shows the plain picture, and that is the picture before.
+- **Every tick counts.** A cart that reads `before` is drawn after every tick, also when the game is slow and catches up with two ticks for one frame; the chip and the processor then show the same pictures. `cls` first is not needed (the shader makes every pixel it covers), and a call that covers only a rectangle is drawn once, in its own tick, and keeps its pixels while they show (it does not run again on later ticks with a new picture before).
+- **Whole numbers decide.** The colour and the light are whole numbers, so a shader made of whole numbers (`fire`) gives the same picture, cell by cell, on the chip, in the browser and on the processor, for as long as it runs. A shader that decides a pixel with `sin` or a distance can differ in the last bit between a chip and the processor in a few cells; the glow of a feedback shader does not grow from it.
+- **Where it works.** `before` and `before_light` exist inside a shader (and the functions it calls); the game cannot read the picture (5.2 stays true) and the message says so. The processor's version works the whole picture out after every tick, so a cart that reads `before` and runs without a graphics chip pays for a full picture each tick: keep it light. The fused pass (a single full-screen shader with no `pget`) is not used while a cart reads `before`.
+- **Limits.** The console keeps one picture of 160 x 144 whatever the cart does (and one more for each call a tick that has not been covered), a call that reads `before` costs what any call costs (at most 8 a picture, 800 ms by the console's count for all of them), and `before` is one read of the texture. A cart cannot fill memory or time with it: it never grows, never reaches another cart's picture (every cart starts from nothing), and the pace of the chip and the work limit apply as to any shader.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
 - Shaders read numbers only: no strings, no `u8[]` parameters except through `@grid`, and no writing to arrays or globals.
 - Read a plain array (`cells[i]`) only inside it: on the chip an index outside gives 0, on the CPU it stops the pixel. The log then names the line and the reason (`console: shader 's' stopped on the CPU at pixel 16,0 (line 5: ... index out of range)`) and the screen says `A SHADER STOPPED AT LINE 5`; only a shader that really is too heavy for the CPU says `THIS CART NEEDS A GRAPHICS CHIP`. A `@grid` read outside gives 0 on both.
-- A shader has no `sget` (reading sprites); keep the colours in a global array of `u8` and read it with `name[i]`. Mixing `f32` and `i64` in a sum, or giving a `u8` cell to an `i64`, says where to write `as f32` or `as i64`.
+- A shader has no `sget` (reading sprites); `before(x, y)` and `before_light(x, y)` read the picture of the tick before (5g); keep the colours in a global array of `u8` and read it with `name[i]`. Mixing `f32` and `i64` in a sum, or giving a `u8` cell to an `i64`, says where to write `as f32` or `as i64`.
 - A cart with a very heavy shader (the block world) needs the GPU. Without one (a browser with no WebGL2, a lost context, a chip that cannot build the shader) the CPU gives up after the first few pixels that run over their budget, draws those pixels in colour 0 and writes `THIS CART NEEDS A GRAPHICS CHIP` at the top left of the screen.
 
 The pictures of this page are in `docs/guide/40-console/img/` (the Docs panel shows their names).

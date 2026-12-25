@@ -331,14 +331,12 @@ console palette.
   may cut hard, as it can with `cls`. A palette change costs one draw, like any other change of the picture.
   Calm also limits flashing in the picture itself, in two ways. The brightness limiter lets the mean light of the screen
   rise by at most 1.5% a frame. The colour guard looks at the mean colour of every 8 by 8 block: when the colour of at
-  least one eighth of the screen reverses (a red screen, then a green one, then red again), it lets that happen at most
+  least one eighth of the screen reverses or comes back to a colour it had a few changes ago (a red screen, then a green
+  one, then red again; or a cycle through three, six or sixteen colours), it lets that happen at most
   6 times in any second (3 flashes), and a reversal to or from a saturated red at most 4 times. A picture that would be
   one reversal too many is not shown: the screen keeps the last allowed picture, so a game that strobes red and green
   every frame shows a few changes and then holds still. A game that changes colour a few times a second, fades, scrolls
-  or dithers looks the same with Calm on. What Calm does not cover: a colour cycle of more than two colours (the guard counts
-  only reversals, a change against the area's last change, so a cycle through three or more colours is mostly not
-  counted: measured over one second, a three-colour cycle changes the whole screen 12 times, a six-colour one 23 times
-  and `cls(t % 16)` 33 times, where a plain two-colour flip is cut to 6), a flash on a small part of the screen (under one
+  or dithers looks the same with Calm on. What Calm does not cover: a flash on a small part of the screen (under one
   eighth), a fast change of fine detail with the same mean colour, a palette that a game swings back and forth
   faster than the 16-frame fade (the fade limits each step, not the swing; the guard only looks at pictures that
   change), and games on a display that is not the console's own

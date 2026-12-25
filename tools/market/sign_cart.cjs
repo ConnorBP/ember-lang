@@ -2,7 +2,7 @@
 // tools/market/sign_cart.cjs - CLI Ed25519 keygen, signer, and verifier for Ember Pocket Cart Market releases.
 // Usage:
 //   node tools/market/sign_cart.cjs --keygen
-//   node tools/market/sign_cart.cjs --sign --meta meta.json --cart cart.ember [--icon icon.bmp] --seed <hex|@file> [--out meta.json]
+//   node tools/market/sign_cart.cjs --sign --meta meta.json --cart cart.ember [--icon icon.bmp] --seed <hex|@file> [--words] [--out meta.json]
 //   node tools/market/sign_cart.cjs --verify --meta meta.json --cart cart.ember [--icon icon.bmp] [--pubkey <hex>]
 'use strict';
 
@@ -41,6 +41,7 @@ function parseArgs(argv) {
     else if (a === '--icon') out.icon = argv[++i];
     else if (a === '--seed') out.seed = argv[++i];
     else if (a === '--pubkey') out.pubkey = argv[++i];
+    else if (a === '--words') out.words = true;
     else if (a === '--out') out.out = argv[++i];
     else if (a === '--help' || a === '-h') out.mode = 'help';
     else throw new Error('unknown argument: ' + a);
@@ -54,7 +55,8 @@ function main() {
     console.log(
       'Ember Pocket Cart Market Signer\n' +
       '  --keygen\n' +
-      '  --sign   --meta <json> --cart <.ember> [--icon <.bmp>] --seed <hex|@file> [--out <json>]\n' +
+      '  --sign   --meta <json> --cart <.ember> [--icon <.bmp>] --seed <hex|@file> [--words] [--out <json>]\n' +
+      '           --words also signs the title, author, tag, summary, changelog and shell (meta_signature)\n' +
       '  --verify --meta <json> --cart <.ember> [--icon <.bmp>] [--pubkey <hex>]'
     );
     return 0;
@@ -103,6 +105,12 @@ function main() {
     const signed = M.signCartMeta(meta, seed);
     meta.pubkey = signed.pubkey;
     meta.signature = signed.signature;
+    if (args.words) {
+      // the words as the Market will read them: the shell resolved, the text fields present
+      for (const f of ['title', 'author', 'summary', 'changelog']) if (typeof meta[f] !== 'string') meta[f] = '';
+      meta.shell = meta.shell === 'plus' ? 'plus' : 'pocket';
+      meta.meta_signature = M.signCartMetaFull(meta, seed).meta_signature;
+    }
     const outPath = args.out || args.meta;
     fs.writeFileSync(outPath, JSON.stringify(meta, null, 2) + '\n', 'utf8');
     console.log('SIGNED ' + meta.slug + ' v' + meta.version + ' pubkey=' + meta.pubkey);
@@ -126,6 +134,10 @@ function main() {
     }
     if (!M.verifyCartMeta(meta)) {
       console.error('FAIL invalid Ed25519 signature');
+      return 1;
+    }
+    if (meta.meta_signature !== undefined && !M.verifyMetaSignature(meta)) {
+      console.error('FAIL invalid meta_signature');
       return 1;
     }
     console.log('VERIFIED ' + meta.slug + ' v' + meta.version + ' pubkey=' + meta.pubkey);

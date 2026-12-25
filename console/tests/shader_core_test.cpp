@@ -445,6 +445,28 @@ int main(int argc, char** argv) {
     ok(fb[100 * 160 + 80] == 0, "and the rest of its pixels stay colour 0");
   }
 
+  // ---- the work of one picture on the CPU has a limit: eight calls over the whole screen with a long loop in each stop with the same line on the screen ----
+  {
+    std::string heavy =
+        "@shader fn slow(x: f32, y: f32) -> i64 { let mut a: f32 = x; for (let mut i: i64 = 0; i < 700; i += 1) { a = a * 0.99 + 0.5; } return dither(a, y) > 0.5 ? 3 : 4; }\n"
+        "@on_tick fn tick() { cls(2); shade(slow);";
+    for (int i = 0; i < 7; ++i) heavy += " shade(0, 0, 160, " + std::to_string(143 - i) + ", slow);";
+    heavy += " }\n";
+    ok(load(heavy, 0) >= 0, "a picture of eight heavy calls loads (got: " + diag().substr(0, 160) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int white = 0, dark = 0;
+    for (int yy = 3; yy < 10; ++yy) for (int xx = 3; xx < 40; ++xx) { white += fb[yy * 160 + xx] == 7; dark += fb[yy * 160 + xx] == 0; }
+    ok(white > 10 && dark > 10, "its picture stops at the work limit with a line on the screen (" + std::to_string(white) + " text pixels, " + std::to_string(dark) + " strip pixels)");
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 3; ++i) { ec_tick(0); (void)ec_framebuffer(); }
+    const double later = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    fb = ec_framebuffer();
+    white = 0;
+    for (int yy = 3; yy < 10; ++yy) for (int xx = 3; xx < 40; ++xx) white += fb[yy * 160 + xx] == 7;
+    ok(white > 10 && later < 1.0, "its later pictures keep the line and cost no more work (" + std::to_string(later) + " s for three)");
+  }
+
   // ---- the CPU picture: the same on the interpreter and the JIT, and pinned ----
   const uint32_t p_interp = run_ticks(kPlasma, 5, 1), p_jit = run_ticks(kPlasma, 5, 0);
   ok(p_interp != 0 && p_interp == p_jit, "plasma: the interpreter and the JIT draw the same picture");
@@ -904,8 +926,10 @@ int main(int argc, char** argv) {
       const int keep = dup(2);
       dup2(fd, 2);
       ok(load(src) >= 0, "stopped pixel: the cart loads");
-      ec_tick(0);
-      (void)ec_framebuffer();   // (the processor's picture is made when it is asked for)
+      for (int i = 0; i < 60; ++i) {
+        ec_tick(0);
+        (void)ec_framebuffer();   // (the processor's picture is made when it is asked for)
+      }
       std::fflush(stderr);
       dup2(keep, 2);
       close(keep);
@@ -917,6 +941,9 @@ int main(int argc, char** argv) {
     }
     ok(said.find("stopped on the CPU at pixel 16,0 (line 5: ") != std::string::npos && said.find("index out of range") != std::string::npos,
        "stopped pixel: the log names the line and the reason (got: " + said.substr(0, 200) + ")");
+    size_t lines = 0;
+    for (size_t at = said.find("stopped on the CPU"); at != std::string::npos; at = said.find("stopped on the CPU", at + 1)) ++lines;
+    ok(lines >= 1 && lines <= 16, "stopped pixel: sixty pictures of it put a few lines into the log, not sixty (" + std::to_string(lines) + ")");
   }
 
   {   // a shader that asks the block world draws in an endless one as in a bounded one (the pictures themselves: shader_endless_test)
@@ -940,6 +967,82 @@ int main(int argc, char** argv) {
     const int endless = drawn("vox_endless(3)"), bounded = drawn("vox_new(64, 32, 64)");
     ok(endless == 160 * 144, "endless world: a shader that asks vox draws every pixel (pixels: " + std::to_string(endless) + ")");
     ok(bounded == 160 * 144, "endless world, control: in a bounded world it draws every pixel (pixels: " + std::to_string(bounded) + ")");
+  }
+
+  // ---- before(), before_light(): the picture of the tick before (plan 10.11) ----
+  {
+    auto read_cart = [&](const char* rel) {
+      std::string src;
+      FILE* f = std::fopen((std::string(kRepo) + rel).c_str(), "rb");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+      return src;
+    };
+    const std::string src = read_cart("/console/tests/shaders/last_drift.ember");
+    ok(!src.empty() && load(src) >= 0, "before: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ok(ec_shade_each_tick() == 1, "before: the host is told to draw after every tick");
+    ec_tick(0);
+    ok(ec_framebuffer()[4 * 160 + 3] == 7 && ec_light_plane()[4 * 160 + 3] == 90, "before: tick 0 draws its seed");
+    ok(ec_framebuffer()[10 * 160 + 10] == 0 && ec_light_plane()[10 * 160 + 10] == 0, "before: the first tick sees nothing (colour 0, light 0)");
+    bool all = true;
+    for (int n = 1; n <= 70; ++n) {
+      ec_tick(0);
+      const uint8_t* fb = ec_framebuffer();
+      const uint8_t* lp = ec_light_plane();
+      all = all && fb[4 * 160 + 3 + n] == 7 && lp[4 * 160 + 3 + n] == 90 && fb[4 * 160 + 2 + n] == 0 && lp[4 * 160 + 2 + n] == 0;
+      if (n == 1) ok(fb[60 * 160 + 61] == 5, "before: what the game drew after the shader (the dot) is in the picture before");
+    }
+    ok(all, "before: a pixel moves one place a tick for 70 ticks (no 8-call stand-still)");
+    const int epoch = ec_shade_epoch();
+    ec_tick(0);
+    ok(load(src) >= 0, "before: the cart loads again");
+    ok(ec_shade_epoch() != epoch, "before: a load is a new epoch (a host forgets the picture before)");
+    ec_tick(0);
+    ok(ec_framebuffer()[4 * 160 + 3] == 7 && ec_framebuffer()[4 * 160 + 4] == 0 && ec_framebuffer()[60 * 160 + 61] == 0, "before: after a load the first tick sees nothing again");
+    ec_tick(0);
+    ec_tick(0);
+    const int e2 = ec_shade_epoch();
+    ec_reset();
+    ok(ec_shade_epoch() != e2, "before: a reset is a new epoch");
+    ec_tick(0);
+    ok(ec_framebuffer()[4 * 160 + 3] == 7 && ec_framebuffer()[4 * 160 + 6] == 0, "before: after a reset the first tick sees nothing again");
+    // the game cannot read it, and a cart that never reads it is not asked to draw every tick
+    ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 1; } @on_tick fn tick() { shade(s); }\n") >= 0 && ec_shade_each_tick() == 0, "before: a cart that does not read it needs no extra pictures");
+    ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 1; } @on_tick fn tick() { let c: i64 = before(1, 2); shade(s); }\n") < 0, "before: the game cannot call it");
+    ok(diag().find("only a shader can read the picture of the tick before") != std::string::npos, "before: the message for the game says why (got: " + diag().substr(0, 160) + ")");
+    // hostile carts: a stranger's cart that leans on before() cannot fill memory or time (plan 10.11): every cart keeps one 160 x 144 picture, whatever it does
+    {
+      // 8 calls in one picture that all read it, then 40 ticks: the work stays inside the console's limits and the log says so
+      std::string many = "@shader fn s(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) + 1; }\n@on_tick fn tick() {\n";
+      for (int i = 0; i < 20; ++i) many += "  shade(s);\n";
+      many += "}\n";
+      ok(load(many) >= 0, "before hostile: 20 shade calls that read it load (the picture holds 8: " + diag().substr(0, 120) + ")");
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 40; ++t) ec_tick(0);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      ok(ms < 20000, "before hostile: 40 ticks of 20 calls that read it end in time (" + std::to_string(int(ms)) + " ms)");
+      ok(ec_shade_count() <= 8, "before hostile: no more than 8 calls are kept (" + std::to_string(ec_shade_count()) + ")");
+      // a read far outside the screen, with huge and negative numbers, gives 0 and does not touch memory
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { return before(2000000000, 0 - 2000000000) + before(-1, -1) + before(160, 144) + before_light(1000000000, 3) + before_light(0 - 5, 70); }\n"
+              "@on_tick fn tick() { cls(3); shade(s); }\n") >= 0, "before hostile: far reads load (" + diag().substr(0, 200) + ")");
+      bool allzero = true;
+      for (int t = 0; t < 5; ++t) { ec_tick(0); for (int i = 0; i < 160 * 144; ++i) allzero = allzero && ec_framebuffer()[i] == 0; }
+      ok(allzero, "before hostile: reads outside the screen give 0");
+      // reads in a loop: the step limit of a pixel refuses the cart that is too long, and one inside it ends in time
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut a: i64 = 0; for (let mut i: i64 = 0; i < 100000; i += 1) { a += before(i, i); } return a; }\n"
+              "@on_tick fn tick() { shade(s); }\n") < 0 && diag().find("the limit is") != std::string::npos, "before hostile: a loop of 100,000 reads a pixel is refused by the step limit (" + diag().substr(0, 120) + ")");
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut a: i64 = 0; for (let mut i: i64 = 0; i < 100; i += 1) { a += before(i, i); } return a % 16; }\n"
+              "@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: a loop of 100 reads loads");
+      const auto t1 = std::chrono::steady_clock::now();
+      for (int t = 0; t < 3; ++t) { ec_tick(0); (void)ec_framebuffer()[0]; }
+      const double ms2 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+      ok(ms2 < 15000, "before hostile: a loop of 100 reads a pixel, drawn after every tick, ends in time (" + std::to_string(int(ms2)) + " ms for 3 ticks)");
+      // a load, a switch of cart and a reset all drop the picture: no cart sees another's
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 9; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: the next cart loads");
+      ec_tick(0);
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { return before(x as i64, y as i64) + 1; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: a reader loads after another cart");
+      ec_tick(0);
+      ok(ec_framebuffer()[100] == 1, "before hostile: a cart does not see the picture of the cart before (first tick sees 0, so the colour is 1)");
+    }
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

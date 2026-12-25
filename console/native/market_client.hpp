@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <csignal>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -126,6 +128,69 @@ inline bool parse_hex32(const std::string& hex, uint8_t out[32]) {
     return true;
 }
 
+// The picture of a cart goes to the card only when it is the one the signed entry names and it decodes (an entry without a checksum has no
+// signed picture: its picture is then only shown in the menu, never written).
+inline bool market_icon_writable(const std::vector<uint8_t>& bmp, const std::string& signed_sha256) {
+    if (signed_sha256.empty() || signed_sha256 == "none") return false;
+    if (bmp.size() < 54 || bmp.size() > ember::console::kMaxBmpBytes) return false;
+    if (ember::console::sha256_hex(bmp.data(), bmp.size()) != signed_sha256) return false;
+    ember::console::DecodedIcon dec;
+    return ember::console::decode_bmp_to_palette(bmp.data(), bmp.size(), dec) && dec.valid();
+}
+
+// ------------------------------------------------------------------ waiting on the network
+// A worker thread names a flag (the program is leaving, or the request is replaced) and a deadline for all it does; every wait below looks at
+// both in slices of 100 ms, so a slow server or a dropped connection holds up neither the exit nor the next request. Outside a worker (the
+// main thread, tests) there is no flag and no deadline: only the per-wait timeouts count.
+struct NetLimits {
+    const std::atomic<bool>* cancel = nullptr;
+    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
+};
+inline NetLimits& net_limits() { thread_local NetLimits l; return l; }
+struct NetScope {
+    NetLimits saved;
+    NetScope(const std::atomic<bool>* cancel, int deadline_ms) : saved(net_limits()) {
+        NetLimits& l = net_limits();
+        if (cancel) l.cancel = cancel;
+        if (deadline_ms > 0) l.deadline = std::min(l.deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(deadline_ms));
+    }
+    ~NetScope() { net_limits() = saved; }
+    NetScope(const NetScope&) = delete;
+    NetScope& operator=(const NetScope&) = delete;
+};
+inline bool net_cancelled() {
+    const NetLimits& l = net_limits();
+    return (l.cancel && l.cancel->load()) || std::chrono::steady_clock::now() >= l.deadline;
+}
+// poll() on one descriptor that gives up (-1) when the thread's flag is set or its deadline has passed; 0 on timeout.
+inline int net_poll(struct pollfd* pfd, int, int timeout_ms) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        if (net_cancelled()) return -1;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
+        const int r = ::poll(pfd, 1, int(std::max<long long>(0, std::min<long long>(100, left))));
+        if (r > 0) return r;
+        if (r < 0 && errno != EINTR) return -1;
+        if (std::chrono::steady_clock::now() >= end) return 0;
+    }
+}
+// A pipe that no program started later inherits (two threads start curl at once: a child that held the other's pipe made that request wait for it).
+inline int pipe_cloexec(int fds[2]) {
+#if defined(__linux__)
+    return pipe2(fds, O_CLOEXEC);
+#else
+    if (pipe(fds) != 0) return -1;
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#endif
+}
+// Writing to curl's input when curl is missing or has died must not end the program.
+inline void ignore_sigpipe_once() {
+    static const bool done = (std::signal(SIGPIPE, SIG_IGN) != SIG_ERR);
+    (void)done;
+}
+
 // ------------------------------------------------------------------ HTTP transport
 inline bool decode_chunked_body(const std::string& raw, size_t max_bytes, std::vector<uint8_t>& out) {
     out.clear();
@@ -172,7 +237,7 @@ inline bool http_get_loopback(const MarketUrl& base, const std::string& rel_path
         if (rc == 0) break;
         if (errno == EINPROGRESS) {
             struct pollfd pfd{fd, POLLOUT, 0};
-            if (poll(&pfd, 1, timeout_ms) > 0) {
+            if (net_poll(&pfd, 1, timeout_ms) > 0) {
                 int err = 0;
                 socklen_t len = sizeof(err);
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) break;
@@ -198,7 +263,7 @@ inline bool http_get_loopback(const MarketUrl& base, const std::string& rel_path
     size_t sent = 0;
     while (sent < req.size()) {
         struct pollfd pfd{fd, POLLOUT, 0};
-        if (poll(&pfd, 1, timeout_ms) <= 0) { close(fd); return false; }
+        if (net_poll(&pfd, 1, timeout_ms) <= 0) { close(fd); return false; }
         ssize_t n = send(fd, req.data() + sent, req.size() - sent, MSG_NOSIGNAL);
         if (n <= 0) { close(fd); return false; }
         sent += size_t(n);
@@ -209,7 +274,7 @@ inline bool http_get_loopback(const MarketUrl& base, const std::string& rel_path
     char buf[8192];
     while (true) {
         struct pollfd pfd{fd, POLLIN, 0};
-        int pr = poll(&pfd, 1, timeout_ms);
+        int pr = net_poll(&pfd, 1, timeout_ms);
         if (pr <= 0) { close(fd); return false; }
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n < 0) {
@@ -252,7 +317,8 @@ inline bool http_get_https_curl(const MarketUrl& base, const std::string& rel_pa
                                 size_t max_bytes, std::vector<uint8_t>& out) {
     out.clear();
     int pipefd[2];
-    if (pipe(pipefd) != 0) return false;
+    ignore_sigpipe_once();
+    if (pipe_cloexec(pipefd) != 0) return false;
 
     const std::string url = base.raw_base + rel_path;
     const std::string max_sz = std::to_string(max_bytes);
@@ -295,6 +361,8 @@ inline bool http_get_https_curl(const MarketUrl& base, const std::string& rel_pa
     uint8_t buf[8192];
     bool overflow = false;
     while (true) {
+        struct pollfd pf{pipefd[0], POLLIN, 0};
+        if (net_poll(&pf, 1, 20000) <= 0) { kill(pid, SIGKILL); overflow = true; break; }   // cancelled, past its deadline, or silent for 20 s (curl's own limit is 15)
         ssize_t n = read(pipefd[0], buf, sizeof(buf));
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -347,7 +415,7 @@ inline bool http_post_json_loopback(const MarketUrl& base, const std::string& re
         if (rc == 0) break;
         if (errno == EINPROGRESS) {
             struct pollfd pfd{fd, POLLOUT, 0};
-            if (poll(&pfd, 1, timeout_ms) > 0) {
+            if (net_poll(&pfd, 1, timeout_ms) > 0) {
                 int err = 0;
                 socklen_t len = sizeof(err);
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) break;
@@ -375,7 +443,7 @@ inline bool http_post_json_loopback(const MarketUrl& base, const std::string& re
     size_t sent = 0;
     while (sent < req.size()) {
         struct pollfd pfd{fd, POLLOUT, 0};
-        if (poll(&pfd, 1, timeout_ms) <= 0) { close(fd); return false; }
+        if (net_poll(&pfd, 1, timeout_ms) <= 0) { close(fd); return false; }
         ssize_t n = send(fd, req.data() + sent, req.size() - sent, MSG_NOSIGNAL);
         if (n <= 0) { close(fd); return false; }
         sent += size_t(n);
@@ -386,7 +454,7 @@ inline bool http_post_json_loopback(const MarketUrl& base, const std::string& re
     char buf[8192];
     while (true) {
         struct pollfd pfd{fd, POLLIN, 0};
-        int pr = poll(&pfd, 1, timeout_ms);
+        int pr = net_poll(&pfd, 1, timeout_ms);
         if (pr <= 0) { close(fd); return false; }
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n < 0) {
@@ -429,8 +497,9 @@ inline bool http_post_json_https_curl(const MarketUrl& base, const std::string& 
     out.clear();
     int in_pipe[2];
     int out_pipe[2];
-    if (pipe(in_pipe) != 0) return false;
-    if (pipe(out_pipe) != 0) {
+    ignore_sigpipe_once();
+    if (pipe_cloexec(in_pipe) != 0) return false;
+    if (pipe_cloexec(out_pipe) != 0) {
         close(in_pipe[0]);
         close(in_pipe[1]);
         return false;
@@ -486,10 +555,14 @@ inline bool http_post_json_https_curl(const MarketUrl& base, const std::string& 
     close(out_pipe[1]);
 
     size_t written = 0;
+    bool overflow = false;
+    fcntl(in_pipe[1], F_SETFL, fcntl(in_pipe[1], F_GETFL, 0) | O_NONBLOCK);
     while (written < json_body.size()) {
+        struct pollfd pw{in_pipe[1], POLLOUT, 0};
+        if (net_poll(&pw, 1, 20000) <= 0) { kill(pid, SIGKILL); overflow = true; break; }
         ssize_t n = write(in_pipe[1], json_body.data() + written, json_body.size() - written);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || errno == EAGAIN) continue;
             break;
         }
         written += size_t(n);
@@ -497,8 +570,9 @@ inline bool http_post_json_https_curl(const MarketUrl& base, const std::string& 
     close(in_pipe[1]);
 
     uint8_t buf[8192];
-    bool overflow = false;
-    while (true) {
+    while (!overflow) {
+        struct pollfd pf{out_pipe[0], POLLIN, 0};
+        if (net_poll(&pf, 1, 20000) <= 0) { kill(pid, SIGKILL); overflow = true; break; }
         ssize_t n = read(out_pipe[0], buf, sizeof(buf));
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -918,6 +992,8 @@ struct LbAsyncResult {
 class MarketHost {
 public:
     ~MarketHost() {
+        worker_cancel_.store(true);   // the program is leaving: the requests in flight end at once, not after their own timeouts
+        lb_cancel_.store(true);
         join_worker();
         join_lb_worker();
     }
@@ -1022,6 +1098,7 @@ public:
                 MarketUrl u = url_;
                 busy_.store(true);
                 worker_ = std::thread([this, u]() {
+                    NetScope scope(&worker_cancel_, 0);
                     RefreshResult r = do_refresh_work(u);
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
@@ -1056,6 +1133,7 @@ public:
                 MarketUrl u = url_;
                 busy_.store(true);
                 worker_ = std::thread([this, u, inst_idx, slug, want_icon]() {
+                    NetScope scope(&worker_cancel_, 0);
                     InstallResult r = do_install_work(u, inst_idx, slug, want_icon);
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
@@ -1083,6 +1161,8 @@ private:
     std::mutex mtx_;
     std::thread worker_;
     std::atomic<bool> busy_{false};
+    std::atomic<bool> worker_cancel_{false};
+    std::atomic<bool> lb_cancel_{false};
     RefreshResult pending_refresh_;
     InstallResult pending_install_;
 
@@ -1092,9 +1172,20 @@ private:
     uint64_t lb_epoch_ = 0;
     LbAsyncResult pending_lb_;
 
+    // A refresh or install that is still running is cancelled (it ends within 100 ms) and its answer dropped: the request that comes now replaces it.
     void join_worker() {
-        if (worker_.joinable()) worker_.join();
+        if (!worker_.joinable()) return;
+        const bool was_busy = busy_.load();
+        if (was_busy) worker_cancel_.store(true);
+        worker_.join();
+        if (was_busy) {
+            std::lock_guard<std::mutex> lk(mtx_);
+            pending_refresh_ = RefreshResult{};
+            pending_install_ = InstallResult{};
+        }
+        if (!destructing()) worker_cancel_.store(false);
     }
+    bool destructing() const { return lb_cancel_.load(); }
 
     void join_lb_worker() {
         if (lb_worker_.joinable()) lb_worker_.join();
@@ -1226,6 +1317,7 @@ private:
             lb_busy_.store(true);
             MarketUrl u = url_;
             lb_worker_ = std::thread([this, u, req_type, epoch, slug, board, tag, score, sha, vc]() {
+                NetScope scope(&lb_cancel_, 0);
                 LbAsyncResult r = do_lb_work(u, req_type, epoch, slug, board, tag, score, sha, vc);
                 {
                     std::lock_guard<std::mutex> lk(lb_mtx_);
@@ -1236,7 +1328,11 @@ private:
         }
     }
 
+    // The whole refresh (the index and every picture) may take 30 seconds, and it stops asking for pictures after two that did not come.
+    static constexpr int kRefreshDeadlineMs = 30000;
+    static constexpr int kInstallDeadlineMs = 60000;
     static RefreshResult do_refresh_work(const MarketUrl& u) {
+        NetScope scope(nullptr, kRefreshDeadlineMs);
         RefreshResult res;
         res.done = true;
         std::vector<uint8_t> body;
@@ -1259,6 +1355,7 @@ private:
             res.err = ember::console::kMarketErrBadJson;
             return res;
         }
+        int icon_failures = 0;
         for (const JsonVal& item : arr->aval) {
             if (item.type != JsonVal::Obj) continue;
             FetchedEntry fe;
@@ -1277,10 +1374,13 @@ private:
             fe.signature = item.str_or("signature");
             fe.has_icon = item.bool_or("has_icon", false);
             if (!ember::console::is_safe_cart_name(fe.slug.c_str(), fe.slug.size())) continue;
-            if (fe.has_icon) {
+            if (fe.has_icon && icon_failures < 2) {
                 std::vector<uint8_t> ibuf;
                 if (http_get_bounded(u, "/carts/" + fe.slug + "/icon.bmp", ember::console::kMaxBmpBytes, ibuf)) {
                     fe.icon_bytes = std::move(ibuf);
+                    icon_failures = 0;
+                } else {
+                    ++icon_failures;
                 }
             }
             res.entries.push_back(std::move(fe));
@@ -1290,6 +1390,7 @@ private:
     }
 
     static InstallResult do_install_work(const MarketUrl& u, int idx, const std::string& slug, bool want_icon) {
+        NetScope scope(nullptr, kInstallDeadlineMs);
         InstallResult res;
         res.done = true;
         res.idx = idx;
@@ -1390,7 +1491,9 @@ private:
         // Record, cart, real flag (install_cart_files): the JIT trust rule reads the record, so it must never say official
         // while the new source is absent, nor stay official over community bytes.
         const std::vector<uint8_t> no_icon;
-        if (!install_cart_files(dest_dir, slug, r.src_bytes, kind == 0 ? r.icon_bytes : no_icon, ver, vc, is_official)) {
+        const std::string icon_sha = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].icon_sha256 : std::string("none");
+        const bool icon_ok = kind == 0 && market_icon_writable(r.icon_bytes, icon_sha);
+        if (!install_cart_files(dest_dir, slug, r.src_bytes, icon_ok ? r.icon_bytes : no_icon, ver, vc, is_official)) {
             ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrStorage);
             return;
         }
@@ -1405,8 +1508,8 @@ private:
             if (use_scripts_dir_) {
                 ec_set_scripts_dir(install_dir_.c_str());
             } else {
-                const uint8_t* ip = r.icon_bytes.empty() ? nullptr : r.icon_bytes.data();
-                const int il = int(r.icon_bytes.size());
+                const uint8_t* ip = icon_ok ? r.icon_bytes.data() : nullptr;
+                const int il = icon_ok ? int(r.icon_bytes.size()) : 0;
                 ec_catalog_upsert_cart(slug.c_str(), title.c_str(),
                                        reinterpret_cast<const char*>(r.src_bytes.data()),
                                        int(r.src_bytes.size()), vc, ip, il);

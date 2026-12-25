@@ -67,7 +67,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
 
 // ---- run time ----
 // Calls a CPU driver (a no-argument function returning i64) on the current module. False when it trapped.
-using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value);
+using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value, int64_t* used);   // used: the units the pixel took
 // A module with shaders was installed (or none: set == nullptr). Clears the frame list. `globals` is its globals block.
 void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner);
 // The runner says why a pixel stopped (the trap's reason and the cart's line, 0 when unknown); the screen and the log then say the real reason.
@@ -76,6 +76,10 @@ void shade_note_stop(const std::string& reason, int line);
 void shade_clear();
 // After a tick: drops the calls no pixel shows any more and renumbers the rest.
 void shade_compact();
+// After shade_compact: keeps the picture of this tick for before() in the next one (plan_GPU_SHADERS 10.11); nothing for a cart that never reads it.
+void shade_end_tick();
+// The picture before and what the live calls saw of it are forgotten (a host lost its graphics context).
+void shade_forget_last();
 // What ec_framebuffer / ec_light_plane give: the pictures with the shaders' pixels resolved, or the raw ones for a host that
 // draws shaders itself (ec_shade_host(1)).
 const uint8_t* shade_visible_fb();

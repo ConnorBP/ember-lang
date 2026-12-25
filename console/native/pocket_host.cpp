@@ -252,12 +252,18 @@ ember::linux_save::SaveTarget make_save_target(const CartSource& cart, const std
 }
 
 // ---- Per-cart binary .epsav saves (sibling to disk scripts, builtin/ for embedded carts, legacy .sav migration) ----
+namespace {
+int64_t g_next_cart_launch_tick = 0;   // cart_launch_due
+bool g_keep_log_budget = false;
+}  // namespace
+
 bool load_cart_saves(const std::string& saves_dir, const CartSource& cart) {
     int32_t* slots = ec_saves();
     const int nslots = ec_save_count();
     if (!slots || nslots <= 0) return false;
     const bool ok = ember::linux_save::load_save_slots(make_save_target(cart, saves_dir), slots, nslots);
     (void)ec_saves_dirty();  // clear dirty flag after loading from disk
+    save_throttle().pending = false;
     return ok;
 }
 
@@ -466,6 +472,12 @@ bool resolve_cart_request(const std::string& req, const std::string& scripts_dir
             const fs::path abs_p = fs::weakly_canonical(p, canon_ec);
             out.script_path = (!canon_ec ? abs_p : p).string();
             out.from_direct_file = true;
+            // a file that lies beside a Market record (the games folder) is judged by that record like any other cart of the Market
+            out.market_record = market_record_for(p.parent_path().empty() ? fs::path(".") : p.parent_path(), p.stem().string());
+            if (!canon_ec && out.market_record != MarketRecord::Community && out.market_record != MarketRecord::Unreadable) {   // a link: the record beside the file it names counts as well
+                const MarketRecord there = market_record_for(abs_p.parent_path(), abs_p.stem().string());
+                if (there != MarketRecord::None) out.market_record = there;
+            }
             return true;
         }
     }
@@ -526,6 +538,8 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         return false;
     }
     if (len > 0) std::memcpy(buf, cart.src.data(), size_t(len));
+    if (!g_keep_log_budget) console_log_reset();   // a game started by a game goes on with that game's log limit
+    g_keep_log_budget = false;
     ec_set_bootloader_mode(cart.is_bootloader ? 1 : 0);
     if (cart.is_bootloader) {
         const auto hm = ember::console::parse_cart_header_meta(cart.src.data(), cart.src.size());
@@ -568,6 +582,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         // The core already holds this cart's save slots (and, after a failed @entry, its module), while the host still names the cart
         // before it: drop what would be written under that name. The caller loads another cart (the launcher) next.
         (void)ec_saves_dirty();
+        save_throttle().pending = false;
         ember::linux_save::blob_host().unbind();
         return false;
     }
@@ -612,12 +627,60 @@ void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed) {
     }
 }
 
+namespace {
+size_t g_log_sent = 0;
+bool g_log_noted = false;
+std::string g_last_trap;
+}  // namespace
+
+size_t console_log_allow(size_t n) {
+    const size_t room = g_log_sent >= kConsoleLogBudgetBytes ? 0 : kConsoleLogBudgetBytes - g_log_sent;
+    const size_t take = std::min(n, room);
+    g_log_sent += take;
+    return take;
+}
+void console_log_reset() {
+    g_log_sent = 0;
+    g_log_noted = false;
+    g_last_trap.clear();
+}
+bool trap_report_due(const std::string& what) {
+    if (what == g_last_trap) return false;
+    g_last_trap = what;
+    return true;
+}
+
+bool cart_launch_due(bool from_launcher, int64_t tick) {
+    if (from_launcher) { g_keep_log_budget = false; return true; }
+    if (tick < g_next_cart_launch_tick) return false;
+    g_next_cart_launch_tick = tick + kCartLaunchGapTicks;
+    g_keep_log_budget = true;
+    return true;
+}
+void cart_launch_over() { g_keep_log_budget = false; }
+
+SaveThrottle& save_throttle() {
+    static SaveThrottle t;
+    return t;
+}
+bool saves_to_write(bool force) {
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return save_throttle().take(ec_saves_dirty() != 0, force, now);
+}
+
 void flush_console_log(bool quiet) {
     const int n = ec_log_len();
     const char* ptr = ec_log_ptr();
     if (ptr && n > 0 && !quiet) {
-        std::fwrite(ptr, 1, size_t(n), stdout);
-        if (ptr[n - 1] != '\n') std::fputc('\n', stdout);
+        const size_t ok = console_log_allow(size_t(n));
+        if (ok > 0) {
+            std::fwrite(ptr, 1, ok, stdout);
+            if (ptr[ok - 1] != '\n') std::fputc('\n', stdout);
+        }
+        if (ok < size_t(n) && !g_log_noted) {
+            g_log_noted = true;
+            std::fputs("log: the cart wrote more than 1 MB this run; the rest is dropped\n", stdout);
+        }
     }
     ec_log_clear();
 }
@@ -813,7 +876,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             }
         }
         flush_console_log(opt.quiet);
-        if (ec_saves_dirty()) {
+        if (saves_to_write(trc != 0)) {
             save_cart_saves(opt.saves_dir, current);
         }
         if (trc != 0) {
@@ -847,12 +910,12 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             }
         }
 
-        if (ec_has_pending_launch()) {
+        if (ec_has_pending_launch() && cart_launch_due(current.is_bootloader, t)) {
             char name_buf[128] = {};
             const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
             if (idx >= 0) {
                 ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); });
-                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                if (saves_to_write(true)) save_cart_saves(opt.saves_dir, current);
                 CartSource next;
                 if (!find_scripts_dir_file(opt.scripts_dir, name_buf, next) &&
                     !(!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
@@ -870,13 +933,14 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                 if (!load_cart_with_watchdog(next, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
                 current = std::move(next);
             }
+            cart_launch_over();
         }
         completed_ticks = t + 1;
     }
 
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); });
-                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                if (saves_to_write(true)) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         return 1;

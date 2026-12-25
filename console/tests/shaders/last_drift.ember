@@ -1,0 +1,18 @@
+// before(): every pixel is the pixel to its left in the picture of the tick before. A lit pixel is put at (3, 4) in the first tick and moves one pixel
+// right every tick; the dot the game draws after the shader at (60, 60) is in the picture too, so it drifts as well (sprites and the HUD are part of what was shown).
+global t: i64 = 0;
+
+@shader
+fn drift(x: f32, y: f32) -> i64 {
+    let xi: i64 = x as i64;
+    let yi: i64 = y as i64;
+    if (t == 0 && xi == 3 && yi == 4) { return lit(7, 90); }
+    return lit(before(xi - 1, yi), before_light(xi - 1, yi));
+}
+
+@on_tick
+fn tick() {
+    shade(drift);
+    pset(60, 60, 5);
+    t += 1;
+}

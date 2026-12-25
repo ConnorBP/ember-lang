@@ -83,6 +83,29 @@ int main() {
     ls::read_bounded_bytes(ls::blob_path(base, 1, 'a'), raw_a, 100);
     check(raw_a.size() == 3 && raw_a[0] == 'x', "the damaged files are as they were");
     check(ls::blob_write(base, 1, 10, std::vector<uint8_t>(), &damaged) && ls::blob_read_best(base, 1).state == 2 && ls::blob_read_best(base, 1).data.empty(), "a delete clears a damaged slot");
+    // a counter above the limit does not hold the slot: that copy counts as bad, the other one loads
+    {
+        const fs::path hb = fs::path(dir) / "high.epsav";
+        check(ls::blob_write(hb, 2, 5, payload(5), &damaged) && ls::blob_write(hb, 2, 6, payload(6), &damaged), "two saves before the high counter");
+        std::vector<uint8_t> hi;
+        ls::blob_encode(2, 0xFFFFFFFFu, payload(1).data(), payload(1).size(), hi);
+        const fs::path older = ls::blob_read_best(hb, 2).ctr_a < ls::blob_read_best(hb, 2).ctr_b ? ls::blob_path(hb, 2, 'a') : ls::blob_path(hb, 2, 'b');
+        ls::atomic_write_file(older, hi.data(), hi.size());
+        const ls::BlobRead r = ls::blob_read_best(hb, 2);
+        check(r.state == 2 && r.counter == 6 && r.data == payload(6), "a copy with a counter of 2^32-1 does not win over the real newest save");
+        check(ls::blob_write(hb, 2, 7, payload(7), &damaged) && ls::blob_read_best(hb, 2).counter == 7, "a later save is the newest again");
+        // a slot that stands exactly at the limit: the counting starts again and the next saves are the ones that load
+        const fs::path eb = fs::path(dir) / "edge.epsav";
+        check(ls::blob_write(eb, 2, ls::kBlobMaxCounter - 1, payload(8), &damaged) && ls::blob_write(eb, 2, ls::kBlobMaxCounter, payload(9), &damaged) &&
+              ls::blob_read_best(eb, 2).data == payload(9), "a save with the counter at the limit loads");
+        uint32_t next = ls::blob_counter_to_continue(ls::blob_read_best(eb, 2).counter);
+        for (int i = 0; i < 3; ++i) {
+            ++next;
+            check(ls::blob_write(eb, 2, next, payload(20 + uint32_t(i)), &damaged) && ls::blob_read_best(eb, 2).state == 2 && ls::blob_read_best(eb, 2).data == payload(20 + uint32_t(i)),
+                  "save " + std::to_string(i + 1) + " after the limit is the one that loads");
+        }
+        check(next == 3 && ls::blob_read_best(eb, 2).counter == 3, "and the counting went on from 1");
+    }
     // another slot, another cart: untouched
     const fs::path other = fs::path(dir) / "other.epsav";
     check(ls::blob_read_best(other, 1).state == 0 && ls::blob_read_best(base, 2).state == 0, "other slots and other carts' saves are not touched");

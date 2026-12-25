@@ -1,0 +1,21 @@
+// Ripples. Each pixel is at rest (0), a crest (15), a wake (6) or tired (3); before(x, y) says what it was in the picture of the tick before.
+// A crest wakes its resting neighbours, so a ring spreads one pixel a tick, rings pass round each other and fade. Change the colours or the drop.
+global dx: i64 = 80;
+global dy: i64 = 72;
+global age: i64 = 0;
+
+@shader
+fn ripple(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64;
+    let py: i64 = y as i64;
+    let me: i64 = before(px, py);
+    if (me == 15) { return 6; }
+    if (me == 6) { return 3; }
+    if (me == 3) { return 0; }
+    if (age % 50 == 0 && (px - dx) * (px - dx) + (py - dy) * (py - dy) < 5) { return 15; }
+    let wake: bool = before(px - 1, py) == 15 || before(px + 1, py) == 15 || before(px, py - 1) == 15 || before(px, py + 1) == 15;
+    return wake ? 15 : 0;
+}
+
+@on_tick
+fn tick() { age += 1; if (age % 50 == 0) { dx = rnd(160); dy = rnd(144); } shade(ripple); }

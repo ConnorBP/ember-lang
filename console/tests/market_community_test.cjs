@@ -224,7 +224,7 @@ const PROFILES = {
   code_carol: { sub: '303', handle: 'carol', name: 'Carol Dev', email: 'carol@example.com' },
   code_erin: { sub: '505', handle: 'erin', name: 'Erin Dev', email: 'erin@example.com' },
   code_dave: { sub: '404', handle: 'dave', name: 'Dave Dev', email: 'dave@example.com' },
-  code_admin: { sub: '999', handle: 'boss', name: 'Boss Admin', email: 'boss@ember.dev' },
+  code_admin: { sub: '999', handle: 'boss', name: 'Boss Admin', email: 'boss@ember.dev', email_verified: true },
 };
 
 async function makeNodeAdapter(scratch, name, carol) {

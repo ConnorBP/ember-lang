@@ -27,6 +27,12 @@ namespace ember::linux_save {
 inline constexpr size_t kBlobHeadBytes = 32;
 inline constexpr size_t kBlobMaxBytes = 131072;
 inline constexpr int kBlobSlots = 4;
+// A counter this high cannot come from a cart that saves a few times a second for years: a copy above it is treated as damaged. A slot whose
+// newest copy stands in the upper half of the range starts counting from 1 again when it is loaded (blob_counter_to_continue; one run cannot
+// count through the other half), and a write whose counter is not above the stored one replaces both copies (blob_write), so every later
+// save is still the one that loads.
+inline constexpr uint32_t kBlobMaxCounter = 1u << 30;
+inline uint32_t blob_counter_to_continue(uint32_t stored) { return stored >= kBlobMaxCounter / 2 ? 0 : stored; }
 
 inline fs::path blob_path(const fs::path& base, int slot, char copy) {
     fs::path p = base;
@@ -54,6 +60,7 @@ inline bool blob_decode(const std::vector<uint8_t>& f, int slot, uint32_t* count
     if (len > kBlobMaxBytes || f.size() != kBlobHeadBytes + size_t(len)) return false;
     if (read_u32_le(&f[20]) != (crc32_update(0xFFFFFFFFu, f.data(), 20) ^ 0xFFFFFFFFu)) return false;
     if (read_u32_le(&f[16]) != (crc32_update(0xFFFFFFFFu, f.data() + kBlobHeadBytes, len) ^ 0xFFFFFFFFu)) return false;
+    if (read_u32_le(&f[8]) > kBlobMaxCounter) return false;
     *counter = read_u32_le(&f[8]);
     if (data) data->assign(f.begin() + kBlobHeadBytes, f.end());
     return true;
@@ -103,7 +110,10 @@ inline bool blob_write(const fs::path& base, int slot, uint32_t counter, const s
     }
     std::vector<uint8_t> file;
     blob_encode(slot, counter, data.data(), data.size(), file);
-    return atomic_write_file(blob_path(base, slot, target), file.data(), file.size());
+    if (!atomic_write_file(blob_path(base, slot, target), file.data(), file.size())) return false;
+    // the counting started again below the stored copy: that copy would still load first, so it is replaced as well
+    if (cur.state == 2 && counter <= cur.counter) return atomic_write_file(blob_path(base, slot, target == 'a' ? 'b' : 'a'), file.data(), file.size());
+    return true;
 }
 
 // The host: one per process.
@@ -126,7 +136,7 @@ public:
             uint8_t* buf = ec_blob_buffer(s);
             const int len = (r.state == 2 && buf) ? int(r.data.size()) : 0;
             if (len > 0) std::memcpy(buf, r.data.data(), size_t(len));
-            ec_blob_provide(s, len, len > 0 ? 2 : (r.state == 4 ? 4 : 0), int(r.counter));
+            ec_blob_provide(s, len, len > 0 ? 2 : (r.state == 4 ? 4 : 0), int(blob_counter_to_continue(r.counter)));
             damaged_[s] = r.state == 4;
         }
     }
@@ -154,6 +164,11 @@ public:
             ec_blob_taken(s);
             std::lock_guard<std::mutex> lk(m_);
             j.base = base_;
+            // at most one waiting write per slot: a newer save takes the place of one that has not started (done() ignores the old counter)
+            bool merged = false;
+            for (Job& w : q_)
+                if (w.slot == j.slot && w.base == j.base) { w = std::move(j); merged = true; break; }
+            if (merged) continue;
             q_.push_back(std::move(j));
             ++outstanding_;
             ensure_thread();
@@ -165,6 +180,7 @@ public:
     // The program pauses or goes to the background: the changes of an endless block world are written now (the screen waits, the game does not end).
     void save_now() {
         poll();
+        hurry();
         regions.flush();
     }
     RegionHost regions;
@@ -173,7 +189,21 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         return outstanding_ == 0;
     }
+    // Writes that wait for their turn (tests).
+    size_t waiting() {
+        std::lock_guard<std::mutex> lk(m_);
+        return q_.size();
+    }
+    // Writes that wait out their pause between two writes of a slot go now.
+    void hurry() {
+        std::lock_guard<std::mutex> lk(m_);
+        if (outstanding_ > 0) hurry_ = true;
+        cv_.notify_all();
+    }
+    // The least time between the starts of two writes of one slot (a cart that saves every tick wears the card by this, not by its own pace).
+    int min_gap_ms = 1000;
     bool wait_idle(int ms) {
+        hurry();
         const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
         while (!idle()) {
             if (std::chrono::steady_clock::now() > end) return false;
@@ -220,10 +250,25 @@ private:
             Job j;
             {
                 std::unique_lock<std::mutex> lk(m_);
-                cv_.wait(lk, [&] { return stop_ || !q_.empty(); });
-                if (q_.empty()) return;
-                j = std::move(q_.front());
-                q_.pop_front();
+                for (;;) {
+                    cv_.wait(lk, [&] { return stop_ || !q_.empty(); });
+                    if (q_.empty()) return;
+                    const auto now = std::chrono::steady_clock::now();
+                    auto it = q_.end();
+                    auto soonest = std::chrono::steady_clock::time_point::max();
+                    for (auto k = q_.begin(); k != q_.end(); ++k) {
+                        const auto due = last_write_[k->slot] + std::chrono::milliseconds(min_gap_ms);
+                        if (hurry_ || stop_ || due <= now) { it = k; break; }
+                        soonest = std::min(soonest, due);
+                    }
+                    if (it != q_.end()) {
+                        j = std::move(*it);
+                        q_.erase(it);
+                        last_write_[j.slot] = now;
+                        break;
+                    }
+                    cv_.wait_until(lk, soonest, [&] { return stop_ || hurry_; });
+                }
             }
             bool damaged = false;
             const bool ok = !j.base.empty() && blob_write(j.base, j.slot, j.counter, j.data, &damaged);
@@ -231,6 +276,7 @@ private:
                 std::lock_guard<std::mutex> lk(m_);
                 done_.push_back(Done{j.slot, j.counter, ok});
                 --outstanding_;
+                if (q_.empty()) hurry_ = false;
             }
         }
     }
@@ -248,8 +294,9 @@ private:
     std::deque<Job> q_;
     std::deque<Done> done_;
     std::thread th_;
-    bool stop_ = false;
+    bool stop_ = false, hurry_ = false;
     int outstanding_ = 0;
+    std::chrono::steady_clock::time_point last_write_[kBlobSlots] = {};
     fs::path base_;
     bool damaged_[kBlobSlots] = {};
 };

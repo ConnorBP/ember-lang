@@ -167,6 +167,7 @@ class ColourGuard {
   static constexpr int kCellsX = 20, kCellsY = 18, kCells = kCellsX * kCellsY;
   static constexpr int kStep = 1536, kStepRed = 768;    // a channel of a cell's 64-pixel sum of 7 bit values (0..8128) must move this far
   static constexpr int kAreaDiv = 8;
+  static constexpr int kHist = 8, kTol = 768;           // a cell remembers its last kHist anchors; a move that lands within kTol of one of them on every channel is a RETURN (a cycle of 3 to kHist + 1 colours)
   static constexpr int kWindow = 60, kBudget = 6, kBudgetRed = 4;
   ColourGuard() { reset(); }
   void tick(int n) { frame_ += n; }                     // cart frames (not display refreshes), also those that are not presented
@@ -182,6 +183,8 @@ class ColourGuard {
   int32_t sr_[kCells], sg_[kCells], sb_[kCells];
   int32_t ar_[kCells], ag_[kCells], ab_[kCells];
   int32_t dr_[kCells], dg_[kCells], db_[kCells];
+  int32_t hr_[kCells * kHist], hg_[kCells * kHist], hb_[kCells * kHist];   // each cell's earlier anchors (a ring: hp_ the next slot, hc_ how many are valid)
+  uint8_t hp_[kCells], hc_[kCells];
   uint8_t fl_[kCells];
   int32_t pk_[101 * 16];
   uint8_t pkPal_[64];

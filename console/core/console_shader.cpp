@@ -168,6 +168,8 @@ std::string shader_plain_message(const std::string& msg) {
     auto unknown = [&](const char* name) { const std::string m = std::string("unknown function '") + name + "'"; return msg == m || msg.rfind(m + ";", 0) == 0; };
     if (unknown("sget"))
         return msg.substr(0, msg.find(';')) + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
+    if (unknown("before") || unknown("before_light"))
+        return msg.substr(0, msg.find(';')) + ": only a shader can read the picture of the tick before (the game cannot). Write it inside an `@shader` function, or read the screen with `pget` while you draw";
     if (unknown("walk"))
         return msg.substr(0, msg.find(';')) + ": `walk` takes four things, `walk(vox, from, direction, reach)`. To see what a pixel hits, write `let h: Hit = vox_see(x, y, reach);`";
     return msg;
@@ -241,6 +243,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         {"sin", {"__sin", true}},      {"cos", {"__cos", true}},        {"tan", {"__tan", true}},
         {"atan2", {"__atan2", true}},  {"exp", {"__exp", true}},        {"log", {"__log", true}},
         {"pow", {"__pow", true}},      {"pget", {"__spget", true}},
+        {"before", {"__before", true}}, {"before_light", {"__before_light", true}},
         {"hills", {"__hills", false}}, {"bits", {"__bits", false}}, {"low_bit", {"__low_bit", false}},
     };
     std::unordered_map<std::string, int> shader_index;
@@ -371,7 +374,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
                 });
             if (!clears)
                 warns.push_back({fd->loc.line, fd->loc.col, "`" + e.name + "` reads the picture with `pget`, and nothing in this cart calls `cls`: each tick's picture is built on the one before, only 8 of them can be kept, "
-                                 "and after 8 ticks the picture stands still. Call `cls(c)` before `shade` every tick. (A glow that lingers from the tick before cannot be written yet: a shader cannot read the last picture of its own.)"});
+                                 "and after 8 ticks the picture stands still. Call `cls(c)` before `shade` every tick. (To read the picture of the tick before, a glow that lingers, use `before(x, y)` and `before_light(x, y)`.)"});
         }
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }
@@ -517,6 +520,8 @@ float g_px_x = 0, g_px_y = 0;
 int64_t g_frame = -1;   // the tick of the shade call being worked out; -1 outside one (the game's own `frame()` is then the device's)
 const uint8_t* g_pic = nullptr;      // the picture as it was at `shade`: palette index per pixel, or null
 int g_pic_cam_x = 0, g_pic_cam_y = 0;
+struct LastPic { uint8_t idx[kFbBytes]; uint8_t lvl[kFbBytes]; };   // a picture as shown: colour and light (255 = no light of its own)
+const LastPic* g_last_cur = nullptr;   // the picture before, for the call being drawn (before / before_light)
 
 extern "C" {
 float n_px_x() { return g_px_x; }
@@ -621,6 +626,21 @@ float vox_light_cs(int64_t cs, int which) {
 }
 float n_vox_sky(int64_t cs) { return vox_light_cs(cs, 0); }
 float n_vox_lamp(int64_t cs) { return vox_light_cs(cs, 1); }
+// before / before_light (plan 10.11): the picture shown at the end of the tick before, as the call being drawn has it (its own `last`; null = nothing was shown:
+// colour 0 at light 0). The same coordinates as pget.
+int64_t n_before(int64_t x, int64_t y) {
+    x -= g_pic_cam_x;
+    y -= g_pic_cam_y;
+    if (!g_last_cur || uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
+    return g_last_cur->idx[y * kScreenW + x];
+}
+int64_t n_before_light(int64_t x, int64_t y) {
+    x -= g_pic_cam_x;
+    y -= g_pic_cam_y;
+    if (!g_last_cur || uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
+    const int l = g_last_cur->lvl[y * kScreenW + x];
+    return l > 100 ? 100 : l;
+}
 int64_t n_spget(int64_t x, int64_t y) {
     if (!g_pic) return 0;
     x -= g_pic_cam_x;
@@ -647,6 +667,8 @@ struct ShadeCall {
     std::vector<uint8_t> raw;                // the exact bytes of every uniform
     std::vector<uint32_t> u32;               // the same as one 32-bit value each (what a GPU gets)
     std::vector<uint8_t> snap_fb, snap_lp;   // the picture at the call, for a shader that reads it
+    std::shared_ptr<const LastPic> last;     // before(): the picture shown at the end of the tick before this call was made (null: an empty screen); shared by the calls of one tick
+    int serial = 0;                          // the call's own number, never used twice in a run: a host that keeps what a call drew asks for it by this
     bool has_vcam = false;                   // the shader reads `vox`: the camera at the call (console_vox_gpu.hpp camera())
     float vcam[vox::kCamValues] = {};
     bool endless = false;                    // the world was a window at the call: the places are counted from home, vend says how (console_vox_gpu.hpp end_frame)
@@ -657,6 +679,15 @@ struct ShadeCall {
 
 const ShaderSet* g_set = nullptr;
 std::vector<int> g_turn_cost;   // loop id -> steps a turn takes off the budget (the set's table)
+// The work one picture may cost the processor when it has to draw the shaders itself (no graphics chip, or one that cannot): the units of all pixels
+// of all calls together. The bundled games need 15 million at most, the block world example 280 million, and the test shader built to be the worst a pixel
+// may be (120 turns of 310 steps over the whole screen) 1,300 million. Past the limit the rest of the picture stays colour 0 and says
+// THIS CART NEEDS A GRAPHICS CHIP, and the module's later pictures are not worked out at all (the label stays).
+constexpr int64_t kShaderPictureUnits = 1500000000;
+int64_t g_picture_units_left = 0;
+constexpr int kStopLinesPerModule = 16;
+int g_stop_lines_logged = 0;   // lines about stopped pixels this module has put into the log
+bool g_picture_limit_hit = false;   // a picture of this module passed the limit: its later pictures are not tried again (they would cost the same every time)
 int64_t g_turn_left = 0;        // the steps this pixel's loops with an exit may still take
 bool g_turn_active = false;     // a pixel of a shader is being worked out (the budget counts only then)
 uint8_t* g_globals = nullptr;
@@ -665,6 +696,11 @@ std::vector<ShadeCall> g_calls;
 bool g_ready = false;   // g_calls is constructed (device_reset also runs during static initialisation, in another TU)
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
+std::shared_ptr<const LastPic> g_last;   // the picture shown at the end of the last tick (kept here only while the processor draws; a host that draws keeps it on the chip)
+int g_last_epoch = 1;                    // goes up whenever the picture before is forgotten (a load, a hot swap, a reset): a host clears what it holds
+bool g_any_last = false;                 // some shader of the set reads before()
+int g_next_serial = 0;
+int g_last_ticks = 0;                    // ticks that ended since the picture before was last forgotten (while the cart reads before())
 bool g_over_logged = false;
 bool g_picture_coarse = false, g_picture_cut = false, g_cost_logged = false;   // the work limit of one picture drew a call coarser / left one out (the host says so on the screen)
 std::string g_stop_reason; int g_stop_line = 0, g_stop_for_label = 0;   // why the first pixel stopped (shade_note_stop)
@@ -759,6 +795,8 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     g_vcam = c.has_vcam ? c.vcam : nullptr;
     g_vaim = c.has_vcam ? c.aim : nullptr;
     vox::set_frame(c.has_vcam && c.endless ? c.vend : nullptr);
+    const LastPic* save_last = g_last_cur;
+    g_last_cur = c.last.get();
     g_pic = pic_idx;
     g_pic_cam_x = c.cam_x;
     g_pic_cam_y = c.cam_y;
@@ -767,14 +805,14 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     int fails_in_a_row = 0;
     std::vector<int64_t> row_v(size_t(w), 0);   // the value of each column in the last row worked out (a pixel of w x h takes the value at its corner)
     int64_t last_v = 0;
-    for (int y = c.y0; y < c.y1 && fails_in_a_row < 8; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
-        for (int x = c.x0; x < c.x1 && fails_in_a_row < 8; ++x) {
+    for (int y = c.y0; y < c.y1 && fails_in_a_row < 8 && g_picture_units_left > 0; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
+        for (int x = c.x0; x < c.x1 && fails_in_a_row < 8 && g_picture_units_left > 0; ++x) {
             const bool new_row = y == c.y0 || y % c.ph == 0, new_col = x == c.x0 || x % c.pw == 0;
             g_px_x = float(x - x % c.pw + c.cam_x);
             g_px_y = float(y - y % c.ph + c.cam_y);
             int64_t v = 0;
             bool ok = true;
-            if (new_row && new_col) { g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true; ok = g_runner && g_runner(se.drv_slot, &v); g_turn_active = false; last_v = v; }
+            if (new_row && new_col) { g_stop_reason.clear(); g_stop_line = 0; g_turn_left = kShaderTurnBudget; g_turn_active = true; int64_t used = 0; ok = g_runner && g_runner(se.drv_slot, &v, &used); g_turn_active = false; last_v = v; g_picture_units_left -= used; }
             else if (new_row) v = last_v;
             else v = row_v[size_t(x - c.x0)];
             if (new_row) row_v[size_t(x - c.x0)] = v;
@@ -785,6 +823,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
                 g_cpu_stopped = true;
                 if (!reported) {
                     reported = true;
+                    if (g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)   // the screen says it in every picture, the log a few times
                     std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d%s%s%s: its pixel is colour 0\n", se.name.c_str(), x, y,
                                  g_stop_line > 0 ? (" (line " + std::to_string(g_stop_line) + ": ").c_str() : "", g_stop_reason.c_str(), g_stop_line > 0 ? ")" : "");
                     g_stop_for_label = g_stop_reason.find("budget") == std::string::npos && g_stop_line > 0 ? g_stop_line : 0;
@@ -799,9 +838,15 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             const int lb = int((v >> 8) & 127);
             e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
         }
+    if (g_picture_units_left <= 0) {   // the work limit of the picture: what is left of it is colour 0
+        if (!g_picture_limit_hit) std::fprintf(stderr, "console: shader '%s' and the others of this picture are too heavy for the processor: the rest of the picture is colour 0, and the cart's later pictures are drawn without shaders\n", se.name.c_str());
+        g_picture_limit_hit = true;
+        g_cpu_stopped = true;
+    }
     g_vcam = nullptr;
     g_vaim = nullptr;
     vox::set_frame(nullptr);
+    g_last_cur = save_last;
     g_pic = save_pic;
     g_pic_cam_x = save_cx;
     g_pic_cam_y = save_cy;
@@ -820,6 +865,7 @@ void resolve_cpu() {
     Device& d = device();
     g_eff.assign(g_calls.size(), Effective{});
     g_cpu_stopped = false; g_stop_for_label = 0;
+    g_picture_units_left = g_picture_limit_hit ? 0 : kShaderPictureUnits;
     std::vector<uint8_t> pic_idx(kFbBytes), pic_lvl(kFbBytes);
     for (size_t j = 0; j < g_calls.size(); ++j) {
         const ShadeCall& c = g_calls[j];
@@ -946,6 +992,8 @@ void n_shade(int64_t rect, int64_t idx) {
         if (c.endless) { vox::end_frame(c.vend); std::memcpy(c.vend0, c.vend, sizeof c.vend); c.eye_x = vox::state().cx; c.eye_z = vox::state().cz; }
         if (g_aim_on) vox::aim(c.vcam, c.aim);
     }
+    c.serial = ++g_next_serial;
+    if (se.g.reads_last) c.last = g_last;
     if (se.needs_pic) {
         c.snap_fb.assign(d.fb, d.fb + kFbBytes);
         if (c.plane) c.snap_lp.assign(d.lp, d.lp + kFbBytes);
@@ -974,15 +1022,36 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_calls.clear();
     invalidate();
     g_set = (set && !set->list.empty()) ? set : nullptr;
+    g_last.reset();
+    ++g_last_epoch;
+    g_last_ticks = 0;
+    g_any_last = false;
+    if (g_set) for (const ShaderEntry& e : g_set->list) g_any_last = g_any_last || e.g.reads_last;
     g_turn_cost = g_set ? g_set->turn_cost : std::vector<int>();
     g_globals = globals;
     g_runner = runner;
     g_over_logged = false;
+    g_picture_limit_hit = false;
+    g_stop_lines_logged = 0;
     g_cost_logged = false;
+}
+
+// The picture before is forgotten, and so is what the live calls saw of it: they are drawn again from an empty picture (a host that lost its graphics context
+// does this, so that the chip and the processor go on from the same nothing).
+void shade_forget_last() {
+    g_last.reset();
+    ++g_last_epoch;
+    g_last_ticks = 0;
+    if (!g_ready) return;
+    for (ShadeCall& c : g_calls) c.last.reset();
+    invalidate();
 }
 
 void shade_clear() {
     if (!g_ready) return;
+    g_last.reset();
+    ++g_last_epoch;
+    g_last_ticks = 0;
     g_calls.clear();
     invalidate();
     g_over_logged = false;
@@ -1016,6 +1085,22 @@ void shade_compact() {
     g_calls = std::move(keep);
     if (changed) invalidate();
     g_over_logged = false;
+}
+
+// After a tick (and shade_compact): a cart that reads before() has the picture of this tick kept for the next. On the processor it is worked out now (every tick,
+// whether or not it is asked for); a host that draws keeps it on the chip.
+void shade_end_tick() {
+    if (!g_set || !g_any_last) return;
+    ++g_last_ticks;
+    if (g_host_draws) { g_last.reset(); return; }
+    Device& d = device();
+    auto p = std::make_shared<LastPic>();
+    const uint8_t* fb = shade_visible_fb();
+    const uint8_t* lp = shade_visible_lp();
+    std::memcpy(p->idx, fb, kFbBytes);
+    if (d.disp[2]) std::memcpy(p->lvl, lp, kFbBytes);
+    else std::memset(p->lvl, 255, kFbBytes);
+    g_last = std::move(p);
 }
 
 bool shade_host_draws() { return g_host_draws; }
@@ -1093,6 +1178,8 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__frame", I, {}, (void*)&n_frame);
     b.add("__dither", F, {F, F}, (void*)&n_dither);
     b.add("__spget", I, {I, I}, (void*)&n_spget);
+    b.add("__before", I, {I, I}, (void*)&n_before);
+    b.add("__before_light", I, {I, I}, (void*)&n_before_light);
     b.add("__px_x", F, {}, (void*)&n_px_x);
     b.add("__px_y", F, {}, (void*)&n_px_y);
     b.add("__sin", F, {F}, (void*)&n_sin);
@@ -1132,14 +1219,14 @@ EC_API void ec_shade_host(int on) { g_host_draws = on != 0; }
 EC_API int ec_shader_count(void) { return g_set ? int(g_set->list.size()) : 0; }
 EC_API const char* ec_shader_glsl(int k) { const ShaderEntry* s = shader_at(k); return s ? s->g.glsl.c_str() : ""; }
 EC_API int ec_shader_glsl_len(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.glsl.size()) : 0; }
-// 0 uniform count, 1 flags (1 reads the picture, 2 can leave a pixel, 4 uses lit, 8 uses frame), 2 and 3 the hash (low, high 32 bits), 4 cost ns,
+// 0 uniform count, 1 flags (1 reads the picture, 2 can leave a pixel, 4 uses lit, 8 uses frame, 16 reads `vox`, 32 deep, 64 reads before(): the picture of the tick before), 2 and 3 the hash (low, high 32 bits), 4 cost ns,
 // 5 size (steps, written out in full), 6 7 the pixel's width and height (`@shader(w, h)`)
 EC_API int ec_shader_info(int k, int which) {
     const ShaderEntry* s = shader_at(k);
     if (!s) return 0;
     switch (which) {
     case 0: return int(s->g.uniforms.size());
-    case 1: return (s->g.reads_pict ? 1 : 0) | (s->g.can_leave ? 2 : 0) | (s->g.uses_lit ? 4 : 0) | (s->g.uses_frame ? 8 : 0) | (s->g.uses_vox ? 16 : 0) | (s->g.uses_deep ? 32 : 0);
+    case 1: return (s->g.reads_pict ? 1 : 0) | (s->g.can_leave ? 2 : 0) | (s->g.uses_lit ? 4 : 0) | (s->g.uses_frame ? 8 : 0) | (s->g.uses_vox ? 16 : 0) | (s->g.uses_deep ? 32 : 0) | (s->g.reads_last ? 64 : 0);
     case 2: return int(uint32_t(s->hash));
     case 3: return int(uint32_t(s->hash >> 32));
     case 4: return int(s->g.cost);
@@ -1197,6 +1284,12 @@ EC_API int ec_shade_limits(void) {
     return v;
 }
 EC_API int ec_shade_count(void) { return int(g_calls.size()); }
+// before() (plan_GPU_SHADERS 10.11). 1 when some shader of the cart reads the picture of the tick before: a host that draws then has to draw (and keep) the
+// picture after every tick, and call ec_shade_epoch to know when to forget it. The epoch goes up when the picture before is forgotten (a load, a hot swap, a reset).
+EC_API int ec_shade_each_tick(void) { return g_any_last ? 1 : 0; }
+EC_API int ec_shade_epoch(void) { return g_last_epoch; }
+EC_API int ec_shade_has_last(void) { return g_last_ticks > 0 ? 1 : 0; }   // a tick has ended since the picture before was forgotten: what the cart shows is "the picture before", even with no shade call in it
+EC_API void ec_shade_forget(void) { shade_forget_last(); }   // the host lost its graphics context: the picture before is empty on both sides
 // 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
 // 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count
 EC_API int ec_shade_info(int i, int which) {
@@ -1222,6 +1315,7 @@ EC_API int ec_shade_info(int i, int which) {
     case 13: return int(c->u32.size());
     case 14: return c->pw;   // the drawn pixel's size: the shader's own, or 2 x 2 when the picture was too heavy
     case 15: return c->ph;
+    case 16: return c->serial;   // never used twice in a run; a host keeps what a before() call drew by it (plan 10.11)
     default: return 0;
     }
 }

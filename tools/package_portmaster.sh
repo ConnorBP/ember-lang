@@ -214,7 +214,8 @@ Adding Games:
   into emberpocket/scripts/. It appears automatically in the bootloader.
 
 Saves:
-  Stored in emberpocket/saves/<cart_id>.sav (compatible with the Web PWA).
+  Stored beside the games in emberpocket/scripts/: <game>.epsav, and for the block games <game>.epw* and <game>.epr* files.
+  Saves of the games built into the program lie in emberpocket/saves/builtin/. Keep these folders when you replace or back up.
 EOF
 
 if [ "$STAGE_ONLY" -eq 1 ]; then

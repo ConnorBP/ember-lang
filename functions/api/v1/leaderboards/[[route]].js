@@ -148,12 +148,17 @@ async function marketGameSlugExists(env, requestUrl, slug) {
   const kv = env && env.EMBER_MARKET_KV;
   if (kv && typeof kv.get === 'function') {
     // a cart that was delisted or deleted by a moderator has no scoreboard any more (same rule as the catalog)
-    const st = await kv.get('stats:v1', 'json');
-    if (st && typeof st === 'object') {
-      if (Array.isArray(st.deleted_slugs) && st.deleted_slugs.includes(slug)) return false;
-      const ovr = st.cart_overrides && typeof st.cart_overrides === 'object' ? st.cart_overrides[slug] : null;
-      if (ovr && ovr.status && ovr.status !== 'active') return false;
+    // the state of a community cart has its own key; a shipped cart's lives in mod:static; records of an earlier version are in stats:v1
+    const own = await kv.get('status:' + slug, 'json');
+    let ovr = own && typeof own === 'object' ? own : null;
+    if (!ovr) {
+      const mod = await kv.get('mod:static', 'json');
+      const st = await kv.get('stats:v1', 'json');
+      ovr = (mod && mod.overrides && mod.overrides[slug]) || (st && st.cart_overrides && typeof st.cart_overrides === 'object' ? st.cart_overrides[slug] : null);
+      if (mod && mod.deleted && mod.deleted[slug]) return false;
+      if (st && Array.isArray(st.deleted_slugs) && st.deleted_slugs.includes(slug) && !(ovr && ovr.status)) return false;
     }
+    if (ovr && ovr.status && ovr.status !== 'active') return false;
     const meta = await kv.get('meta:' + slug, 'json');
     if (meta && typeof meta === 'object' && meta.slug === slug && meta.kind !== 'bootloader') {
       return true;

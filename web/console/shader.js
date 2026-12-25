@@ -216,10 +216,15 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const tFb = tex(gl.LUMINANCE), tLp = tex(gl.LUMINANCE), tHu = tex(gl.LUMINANCE), tDz = tex(gl.LUMINANCE_ALPHA);
     let awayOn = false;
-    const E = [], pTmp = target(), sT = target(), oIdx = target(), oLvl = target();
+    const E = [], pTmp = target(), sT = target(), oIdx = target(), oLvl = target(), lastT = target();
     for (let i = 0; i < MAXCALLS; i++) E.push(target());
-    if (!pTmp.ok || !sT.ok || !oIdx.ok || !oLvl.ok || E.some(function (e) { return !e.ok; })) return null;
+    if (!pTmp.ok || !sT.ok || !oIdx.ok || !oLvl.ok || !lastT.ok || E.some(function (e) { return !e.ok; })) return null;
     const progs = [], byHash = {};
+    // before(): the picture shown after the last render (r colour, g light) and what the calls that read it drew, kept under their numbers (slotSerial[s] holds E[s]);
+    // a call that reads the picture of the tick before is drawn once and stays (plan_GPU_SHADERS 10.11, as ShaderGl does)
+    const U_LAST = U_LUT;                       // a unit the unfused call does not use (bound after the fused block of setupCall)
+    let keepLast = false, lastUpdate = true, lastEpoch = -1;
+    const slotSerial = new Array(MAXCALLS).fill(0), slotFrozen = new Array(MAXCALLS).fill(false), slotOf = [0, 1, 2, 3, 4, 5, 6, 7];
     const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer), i32 = new Int32Array(f32.buffer);
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
@@ -392,7 +397,7 @@
                   locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
                   vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
-                  vh: loc(p, 'u_vh'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'),
+                  vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
       if (o.vox) for (let i = 0; i < 24; i++) o.vcam.push(loc(p, 'u_vcam[' + i + ']'));
@@ -408,7 +413,7 @@
       bind(10, tHu); gl.uniform1i(uR.hu, 10);
       bind(11, tDz); gl.uniform1i(uR.dz, 11);
       gl.uniform1i(uR.away, away && awayOn ? 1 : 0);
-      for (let i = 0; i < MAXCALLS; i++) { bind(2 + i, E[i].t); gl.uniform1i(uR.e[i], 2 + i); }
+      for (let i = 0; i < MAXCALLS; i++) { bind(2 + i, E[slotOf[i]].t); gl.uniform1i(uR.e[i], 2 + i); }
       gl.uniform1i(uR.plane, plane ? 1 : 0); gl.uniform1i(uR.chan, chan);
       into(dst, 0, 0, W, H);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -473,6 +478,7 @@
         if (u.away) gl.uniform1i(u.away, fz && fz.away ? 1 : 0);
         if (u.level) gl.uniform1f(u.level, fz ? fz.level : 0);
       }
+      if (pr.last) { bind(U_LAST, lastT.t); gl.uniform1i(pr.last, U_LAST); }   // the picture of the tick before (before / before_light)
       const m = Math.min(pr.locs.length, c.uniforms.length);
       for (let i = 0; i < m; i++) {
         if (!pr.locs[i]) continue;
@@ -549,7 +555,24 @@
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       const calls = frame.calls, n = Math.min(calls.length, MAXCALLS);
       const pl = !!(frame.plane && frame.lp);
-      if (frame.defer && n === 1 && calls.length === 1) {   // the fused pass?
+      lastFrame(!!frame.keepLast, frame.epoch | 0);
+      for (let j = 0; j < MAXCALLS; j++) slotOf[j] = j;
+      if (keepLast) {   // a call that reads the picture before keeps the slot of its number while it shows; the others take any slot
+        const used = new Array(MAXCALLS).fill(false), known = new Array(MAXCALLS).fill(false);
+        for (let j = 0; j < n; j++)
+          for (let sl = 0; sl < MAXCALLS; sl++)
+            if (calls[j].readsLast && calls[j].serial && slotSerial[sl] === calls[j].serial && !used[sl]) { slotOf[j] = sl; used[sl] = known[j] = true; break; }
+        for (let j = 0; j < n; j++) {
+          if (known[j]) continue;
+          let sl = 0;
+          while (sl < MAXCALLS - 1 && used[sl]) sl++;
+          used[sl] = true; slotOf[j] = sl;
+          slotSerial[sl] = calls[j].readsLast ? calls[j].serial : 0; slotFrozen[sl] = false;
+        }
+        for (let sl = 0; sl < MAXCALLS; sl++) if (!used[sl]) { slotSerial[sl] = 0; slotFrozen[sl] = false; }
+        for (let j = n, sl = 0; j < MAXCALLS; j++) { while (sl < MAXCALLS && used[sl]) sl++; slotOf[j] = sl < MAXCALLS ? sl : 0; if (sl < MAXCALLS) used[sl] = true; }
+      }
+      if (frame.defer && n === 1 && calls.length === 1 && !keepLast) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
         if (ft && c.fusable && !c.snapFb && frame.defer.lut) {
           if (c.see) seePass(c);
@@ -570,7 +593,8 @@
       for (let j = 0; j < n; j++) {
         const c = calls[j];
         if (c.prog < 0 || c.prog >= progs.length) continue;
-        const pr = progs[c.prog], leaves = !!c.snapFb;
+        const pr = progs[c.prog], leaves = !!c.snapFb, sj = slotOf[j];
+        if (keepLast && c.readsLast && slotFrozen[sj]) continue;   // drawn in its own tick: what it drew stays
         if (leaves) {
           bind(0, tFb); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapFb);
           if (c.plane && c.snapLp) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapLp); }
@@ -582,21 +606,56 @@
         if (pr.pic) { bind(0, sT.t); gl.uniform1i(pr.pic, 0); }
         const w = c.x1 - c.x0, h = c.y1 - c.y0;
         if (w <= 0 || h <= 0) continue;
-        into(leaves ? pTmp : E[j], c.x0, c.y0, w, h);
+        into(leaves ? pTmp : E[sj], c.x0, c.y0, w, h);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (keepLast && c.readsLast) slotFrozen[sj] = true;
         if (leaves) {
           gl.useProgram(pFixup);
           bind(0, pTmp.t); gl.uniform1i(uF.p, 0);
           bind(1, sT.t); gl.uniform1i(uF.s, 1);
-          into(E[j], c.x0, c.y0, w, h);
+          into(E[sj], c.x0, c.y0, w, h);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
       }
       uploadPlanes(frame, pl);
       resolve(pl, 0, oIdx, true);
       resolve(pl, 1, oLvl, true);
+      if (keepLast && lastUpdate) resolve(pl, 2, lastT, true);   // this picture is the one before for the next tick
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { idx: oIdx.t, lvl: oLvl.t };
+    }
+    // ---- the picture of the tick before (plan 10.11): lastFrame(keep, epoch) before every render, keepPlain(frame) for a frame with no shade call ----
+    function lastReset() {
+      gl.clearColor(0, 0, 0, 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lastT.f); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (let s = 0; s < MAXCALLS; s++) { slotSerial[s] = 0; slotFrozen[s] = false; }
+    }
+    function lastFrame(keep, epoch) {
+      keepLast = keep;
+      if (!keep) { lastEpoch = -1; return; }
+      if (epoch !== lastEpoch) { lastEpoch = epoch; lastReset(); }
+    }
+    function keepPlain(frame) {   // a frame with no shade call: the cart's own picture is the one shown
+      lastFrame(!!frame.keepLast, frame.epoch | 0);
+      if (!keepLast || !lastUpdate || !frame.fb) return;
+      drawState();
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      bind(0, tFb); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.fb);
+      const pl = !!(frame.plane && frame.lp);
+      if (pl) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.lp); }
+      for (let j = 0; j < MAXCALLS; j++) slotOf[j] = j;
+      resolve(pl, 2, lastT, false);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    function readLast() {   // tests: the picture before as the chip holds it
+      const px = new Uint8Array(W * H * 4), idx = new Uint8Array(W * H), lvl = new Uint8Array(W * H);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lastT.f);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let i = 0; i < W * H; i++) { idx[i] = px[i * 4]; lvl[i] = px[i * 4 + 1]; }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { idx: idx, lvl: lvl };
     }
     // the merged picture as two 23040 byte arrays (Calm, the pixel tests): a synchronous read of the GPU's result
     function readBack() {
@@ -657,7 +716,7 @@
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       fenceT = frameT0;
     }
-    return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render,
+    return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, setLastControl: function (on) { lastUpdate = !!on; },
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
@@ -729,6 +788,7 @@
         arrays: arrays,
         prog: state.prog[k], x0: M._ec_shade_info(i, 1), y0: M._ec_shade_info(i, 2), x1: M._ec_shade_info(i, 3), y1: M._ec_shade_info(i, 4),
         camX: M._ec_shade_info(i, 5), camY: M._ec_shade_info(i, 6), frame: M._ec_shade_info(i, 7), dl: M._ec_shade_info(i, 8),
+        serial: M._ec_shade_info(i, 16), readsLast: (M._ec_shader_info(k, 1) & 64) !== 0,
         fusable: (M._ec_shader_info(k, 1) & 3) === 0,       // neither reads the picture nor may leave a pixel: the fused pass may draw it
         plane: M._ec_shade_info(i, 9) !== 0, pal0: M._ec_shade_info(i, 11), pal1: M._ec_shade_info(i, 12),
         uniforms: nu ? new Uint32Array(M.HEAPU8.buffer.slice(up, up + 4 * nu)) : new Uint32Array(0),

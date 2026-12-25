@@ -62,6 +62,21 @@ std::string noise_layers3_glsl() {
     return r;
 }
 
+// before / before_light (plan 10.11): the picture that was shown at the end of the tick before, one texel a pixel (r colour, g light; the same orientation as u_pic).
+// Only in a shader that asks (the text of the others is pinned). Nothing shown yet (the first tick) is colour 0 at light 0.
+const char kLastGlsl[] =
+    "uniform sampler2D u_last;\n"
+    "int e_before(int x, int y) {\n"
+    "  x -= int(u_view.x); y -= int(u_view.y);\n"
+    "  if (x < 0 || y < 0 || x >= 160 || y >= 144) return 0;\n"
+    "  return int(texelFetch(u_last, ivec2(x, y), 0).r * 255.0 + 0.5);\n"
+    "}\n"
+    "int e_before_light(int x, int y) {\n"
+    "  x -= int(u_view.x); y -= int(u_view.y);\n"
+    "  if (x < 0 || y < 0 || x >= 160 || y >= 144) return 0;\n"
+    "  return min(int(texelFetch(u_last, ivec2(x, y), 0).g * 255.0 + 0.5), 100);\n"
+    "}\n";
+
 // vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
 const char kVoxTopGlsl[] =
     "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
@@ -584,6 +599,7 @@ public:
         }
         if (out_.uses_see) g += "uniform highp usampler2D u_hit;                   // vox_see: where each ray ended, from the walk pass (see_glsl)\n";
         if (uses_vox_top_) g += out_.endless ? kVoxTopEndlessGlsl : kVoxTopGlsl;
+        if (out_.reads_last) g += kLastGlsl;
         if (uses_vox_home_) g += out_.endless ? kVoxHomeGlsl : kVoxHomeBoundedGlsl;
         if (uses_bits_) g += kBitsGlsl;
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
@@ -1558,6 +1574,11 @@ private:
             out_.reads_pict = true;
             add_cost(kCostRead);
             return "e_pget(" + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
+        }
+        if (bn == "__before" || bn == "__before_light") {
+            out_.reads_last = true;
+            add_cost(kCostRead);
+            return std::string(bn == "__before" ? "e_before(" : "e_before_light(") + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
         }
         if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }

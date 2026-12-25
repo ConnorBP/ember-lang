@@ -58,6 +58,9 @@
 
 namespace ember::console {
 namespace {
+// All functions of one cart together may lower to this many IR instructions (each function has its own, smaller limit in the lowering): the
+// lowered program stays in memory while the cart runs.
+constexpr size_t kMaxCartInstrs = size_t(1) << 19;
 
 enum Status { kRunning = 0, kTrapped = 1, kIdle = 2 };
 
@@ -439,11 +442,17 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
     m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
     m->ctx.fn_slot_count = int64_t(m->slots.size());
+    size_t cart_instrs = 0;
     for (FuncDecl& fn : m->prog.funcs) {
         ThinFunction thf = lower_function(fn, m->ctx);
         if (thf.blocks.empty()) {
             d.add("lower", fn.loc.line, fn.loc.col, "cannot lower " + fn.name + ": " + thf.non_serializable_reason);
             continue;
+        }
+        for (const ThinBlock& b : thf.blocks) cart_instrs += b.instrs.size();
+        if (cart_instrs > kMaxCartInstrs) {   // every function is within its own limit, all of them together are not
+            d.add("lower", fn.loc.line, fn.loc.col, "the cart needs more than " + std::to_string(kMaxCartInstrs) + " IR instructions in all; make it smaller");
+            break;
         }
         const size_t idx = m->thfs.size();
         m->thfs.push_back(std::move(thf));
@@ -929,10 +938,11 @@ void record_trap(const CallOutcome& o, int phase) {
 }
 
 // The CPU version of `shade`: one pixel of a shader is a call of its generated driver, with its own budget. The cart is not charged.
-bool shader_driver_runner(int drv_slot, int64_t* value) {
+bool shader_driver_runner(int drv_slot, int64_t* value, int64_t* used) {
     if (!g_rt.mod) return false;
     const CallOutcome o = run_slot(*g_rt.mod, drv_slot, 200000, "shader");
     *value = o.value;
+    *used = o.used;
     if (o.trapped) shade_note_stop(o.message, int(o.loc.line));
     return !o.trapped;
 }
@@ -1131,6 +1141,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     }
     device_music_tick();
     shade_compact();   // calls whose pixels no longer show are dropped
+    shade_end_tick();  // a cart that reads before() has this picture kept for the next tick
     land_tick(*R.mod);   // the pieces of an endless block world that the camera has come near
     far_tick(*R.mod);    // the far map of an endless block world (the horizon)
     return 0;
