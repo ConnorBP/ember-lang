@@ -639,6 +639,7 @@ bool example_cost(const std::string& file) {
   if (src.find(a) == std::string::npos || src.find(b) == std::string::npos) { std::printf("the example changed\n"); return false; }
   src.replace(src.find(a), a.size(), a + "\nglobal tn: i64 = 0;");
   src.replace(src.find(b), b.size(), b + "\n    tn += 1;\n    if (tn == 1800) { px = px + 3000 * 256; }");
+  { const size_t d = src.find("vox_draw();"); if (d != std::string::npos) src.replace(d, 11, "vox_view();"); }   // (the handheld draws on the chip: the engine's own work is what is measured, not the software renderer)
   vox::reg_test_knob(0, 0);
   Host h;
   h.bind_mem();
