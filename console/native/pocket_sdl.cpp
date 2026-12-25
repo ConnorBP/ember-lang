@@ -1010,8 +1010,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         const double tp0 = draw_trace ? tnow() : 0.0;
         if (opt.calm || readback) {
             glp.sg.read_back(shade_idx.data(), shade_lvl.data());
+            const double tp1 = draw_trace ? tnow() : 0.0;                              // DRAWTRACE: [ec_framebuffer=] is the read-back (the wait for the GPU), [model.draw=] the model
             model.mark_dirty();
             model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
+            if (draw_trace) { dtr.fbp += tp1 - tp0; dtr.mdraw += tnow() - tp1; }
         } else {
             model.mark_dirty();   // not invalidate(): that draws the display's passes at once, and draw() below draws them again
             const uint8_t* fbq = ec_framebuffer();
