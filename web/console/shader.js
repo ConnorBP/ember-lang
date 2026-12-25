@@ -222,11 +222,13 @@
     const progs = [], byHash = {};
     // before(): the picture shown after the last render (r colour, g light) and what the calls that read it drew, kept under their numbers (slotSerial[s] holds E[s]);
     // a call that reads the picture of the tick before is drawn once and stays (plan_GPU_SHADERS 10.11, as ShaderGl does)
-    const U_LAST = U_LUT;                       // a unit the unfused call does not use (bound after the fused block of setupCall)
+    const U_LAST = U_HU;                        // a unit the unfused call does not use (before() programs are never fused); units 1..4 hold the grids (plan 10.12)
     let keepLast = false, lastUpdate = true, lastEpoch = -1;
     const slotSerial = new Array(MAXCALLS).fill(0), slotFrozen = new Array(MAXCALLS).fill(false), slotOf = [0, 1, 2, 3, 4, 5, 6, 7];
     const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer), i32 = new Int32Array(f32.buffer);
 
+    const grids = [null, null, null, null];     // { w, h, t: [tex, tex], f: [fbo, fbo], cur } (plan 10.12: two R32UI textures each, a fill draws into the one not read)
+    let gridEpoch = -1, gridSwap = true;
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
     function into(tg, x, y, w, h) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, tg.f); gl.viewport(x, y, w, h); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -397,9 +399,13 @@
                   locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
                   vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
-                  vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'),
+                  grid: [0, 1, 2, 3].map(function (k) { return loc(p, 'u_grid' + k); }), vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
+      o.readsGrid = o.grid.some(function (g) { return !!g; });
+      if (o.readsGrid && (o.vh || o.hit || o.far || o.aim)) {   // the units 3 to 6 of the block world's tables are the grids' (the chip's host has other numbers): say so, the processor draws it
+        gl.deleteProgram(p); addProgram.error = 'a shader that reads a grid and the block world together is not on the chip yet'; return -1;
+      }
       if (o.vox) for (let i = 0; i < 24; i++) o.vcam.push(loc(p, 'u_vcam[' + i + ']'));
       progs.push(o);
       byHash[hash] = progs.length - 1;
@@ -478,6 +484,7 @@
         if (u.away) gl.uniform1i(u.away, fz && fz.away ? 1 : 0);
         if (u.level) gl.uniform1f(u.level, fz ? fz.level : 0);
       }
+      for (let k = 0; k < 4; k++) if (pr.grid[k] && grids[k] && grids[k].t[0]) { bind(1 + k, grids[k].t[grids[k].cur]); gl.uniform1i(pr.grid[k], 1 + k); }   // the cells every grid holds now
       if (pr.last) { bind(U_LAST, lastT.t); gl.uniform1i(pr.last, U_LAST); }   // the picture of the tick before (before / before_light)
       const m = Math.min(pr.locs.length, c.uniforms.length);
       for (let i = 0; i < m; i++) {
@@ -574,7 +581,7 @@
       }
       if (frame.defer && n === 1 && calls.length === 1 && !keepLast) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
-        if (ft && c.fusable && !c.snapFb && frame.defer.lut) {
+        if (ft && c.fusable && !pr.readsGrid && !c.snapFb && frame.defer.lut) {
           if (c.see) seePass(c);
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
@@ -648,6 +655,61 @@
       resolve(pl, 2, lastT, false);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    // ---- grids a shader fills (plan 10.12): gridFrame(epoch, ws, hs) once a tick, fillGrid(k, call) for each fill in order, then the picture ----
+    function gridFree(k) {
+      const g = grids[k]; if (!g) return;
+      g.t.forEach(function (t) { gl.deleteTexture(t); }); g.f.forEach(function (f) { gl.deleteFramebuffer(f); });
+      grids[k] = null;
+    }
+    function gridFrame(epoch, ws, hs) {          // true, or an error text
+      const fresh = epoch !== gridEpoch;
+      gridEpoch = epoch;
+      gl.getError();
+      for (let k = 0; k < 4; k++) {
+        if (k >= ws.length) { gridFree(k); continue; }
+        const g = grids[k];
+        if (g && !fresh && g.w === ws[k] && g.h === hs[k]) continue;
+        gridFree(k);
+        const zero = new Uint32Array(ws[k] * hs[k]), n = { w: ws[k], h: hs[k], t: [], f: [], cur: 0 };
+        for (let i = 0; i < 2; i++) {
+          gl.activeTexture(gl.TEXTURE0); const t = newTex(); gl.bindTexture(gl.TEXTURE_2D, t);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, n.w, n.h, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, zero);
+          const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+          n.t.push(t); n.f.push(f);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); grids[k] = n; gridFree(k); return 'this context cannot draw into a whole number target (grids)'; }
+        }
+        grids[k] = n;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (gl.getError() !== gl.NO_ERROR) return 'GL error while making a grid';
+      }
+      return true;
+    }
+    function fillGrid(k, c) {                     // true, or an error text
+      const g = grids[k];
+      if (!g) return 'a fill without a grid';
+      if (c.prog < 0 || c.prog >= progs.length) return 'a fill without a program';
+      gl.getError();
+      drawState();
+      setupCall(progs[c.prog], c, [], null);     // binds every grid (this one too: its current cells are what the shader reads of its own) and the globals
+      gl.bindFramebuffer(gl.FRAMEBUFFER, g.f[1 - g.cur]); gl.viewport(0, 0, g.w, g.h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (gridSwap) g.cur = 1 - g.cur;
+      const e = gl.getError();
+      return e === gl.NO_ERROR ? true : 'GL error 0x' + e.toString(16) + ' while filling a grid';
+    }
+    function readGrid(k) {                        // tests: the cells as the chip holds them (Uint32Array) or null
+      const g = grids[k]; if (!g) return null;
+      const px = new Uint32Array(g.w * g.h * 4), out = new Uint32Array(g.w * g.h);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, g.f[g.cur]);
+      gl.readPixels(0, 0, g.w, g.h, gl.RGBA_INTEGER, gl.UNSIGNED_INT, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (let i = 0; i < out.length; i++) out[i] = px[i * 4];
+      return out;
+    }
     function readLast() {   // tests: the picture before as the chip holds it
       const px = new Uint8Array(W * H * 4), idx = new Uint8Array(W * H), lvl = new Uint8Array(W * H);
       gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
@@ -716,7 +778,7 @@
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       fenceT = frameT0;
     }
-    return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, setLastControl: function (on) { lastUpdate = !!on; },
+    return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
@@ -729,12 +791,19 @@
   // The core's side, read through the module's ec_shade_* exports into the objects EPS.create(...).render takes.
   // M = the Emscripten module. Programs are added on first use and kept by hash; `pipe` is an EPS pipeline.
   EPS.voxBudget = 512 * 1024;   // bytes of the block world a frame may send (the core's planner spreads a big change over frames)
-  EPS.frame = function (M, pipe, state) {
-    const n = M._ec_shade_count();
+  EPS.grids = function (M) {   // the sizes of the grids this cart has: { w: [...], h: [...] }
+    const n = typeof M._ec_shade_grid_count === 'function' ? M._ec_shade_grid_count() : 0, w = [], h = [];
+    for (let k = 0; k < n; k++) { w.push(M._ec_shade_grid_info(k, 0)); h.push(M._ec_shade_grid_info(k, 1)); }
+    return { w: w, h: h };
+  };
+  // opts.fills: the fills of this tick (their numbers are 1048576 + i for the per-call accessors) instead of the picture's calls
+  EPS.frame = function (M, pipe, state, opts) {
+    const fills = !!(opts && opts.fills), base = fills ? 1048576 : 0;
+    const n = fills ? M._ec_shade_fill_count() : M._ec_shade_count();
     const calls = [];
     state.vox = null; state.away = null;
     for (let i = 0; i < n; i++) {
-      const k = M._ec_shade_info(i, 0);
+      const ci = base + i, k = M._ec_shade_info(ci, 0);
       const hash = (M._ec_shader_info(k, 3) >>> 0).toString(16) + ':' + (M._ec_shader_info(k, 2) >>> 0).toString(16);
       if (state.prog[k] === undefined || state.hash[k] !== hash) {      // a new cart (or a hot swap) reuses the numbers 0, 1, ...
         state.hash[k] = hash;
@@ -749,8 +818,8 @@
         state.prog[k] = pipe.addProgram(hash, glsl, names, kinds, anames);
         if (state.prog[k] < 0) state.error = 'shader ' + k + ': ' + (pipe.addProgram.error || 'did not compile');
       }
-      const up = M._ec_shade_uniforms(i), nu = M._ec_shade_info(i, 13);
-      const sf = M._ec_shade_snap_fb(i), sl = M._ec_shade_snap_lp(i);
+      const up = M._ec_shade_uniforms(ci), nu = M._ec_shade_info(ci, 13);
+      const sf = M._ec_shade_snap_fb(ci), sl = M._ec_shade_snap_lp(ci);
       const arrays = [];
       for (let a = 0; a < M._ec_shader_array_count(k); a++) {
         const ap = M._ec_shader_array_data(k, a), al = M._ec_shader_array_len(k, a);
@@ -766,9 +835,9 @@
       if (sr && !seeE && !seeF && !state.seeGlsl) state.seeGlsl = M.UTF8ToString(M._ec_see_glsl());
       if (seeE && !state.seeGlslE) state.seeGlslE = M.UTF8ToString(M._ec_see_glsl_endless());
       if (seeF && !state.seeGlslF) state.seeGlslF = M.UTF8ToString(M._ec_see_glsl_far());
-      const ve = M._ec_shade_vend ? M._ec_shade_vend(i) : 0;
-      const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(i) : 0;
-      const vc = M._ec_shade_vcam ? M._ec_shade_vcam(i) : 0;
+      const ve = M._ec_shade_vend ? M._ec_shade_vend(ci) : 0;
+      const ap2 = sr && M._ec_shade_aim ? M._ec_shade_aim(ci) : 0;
+      const vc = M._ec_shade_vcam ? M._ec_shade_vcam(ci) : 0;
       if ((M._ec_shader_info(k, 1) & 16) && !state.vox && M._ec_vox_info(0)) {   // the block world, once a frame
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
@@ -786,11 +855,11 @@
         see: sr ? (seeF ? state.seeGlslF : (seeE ? state.seeGlslE : state.seeGlsl)) : null, seeEndless: !!(seeE || seeF), seeFar: !!seeF, vend: ve ? new Int32Array(M.HEAPU8.buffer.slice(ve, ve + 32)) : null, seeReach: seeReach, aim: ap2 ? new Float32Array(M.HEAPU8.buffer.slice(ap2, ap2 + 20 * 18 * 4)) : null,
         vcam: vc ? new Float32Array(M.HEAPU8.buffer.slice(vc, vc + 96)) : null,
         arrays: arrays,
-        prog: state.prog[k], x0: M._ec_shade_info(i, 1), y0: M._ec_shade_info(i, 2), x1: M._ec_shade_info(i, 3), y1: M._ec_shade_info(i, 4),
-        camX: M._ec_shade_info(i, 5), camY: M._ec_shade_info(i, 6), frame: M._ec_shade_info(i, 7), dl: M._ec_shade_info(i, 8),
-        serial: M._ec_shade_info(i, 16), readsLast: (M._ec_shader_info(k, 1) & 64) !== 0,
+        prog: state.prog[k], x0: M._ec_shade_info(ci, 1), y0: M._ec_shade_info(ci, 2), x1: M._ec_shade_info(ci, 3), y1: M._ec_shade_info(ci, 4),
+        camX: M._ec_shade_info(ci, 5), camY: M._ec_shade_info(ci, 6), frame: M._ec_shade_info(ci, 7), dl: M._ec_shade_info(ci, 8),
+        serial: M._ec_shade_info(ci, 16), readsLast: (M._ec_shader_info(k, 1) & 64) !== 0,
         fusable: (M._ec_shader_info(k, 1) & 3) === 0,       // neither reads the picture nor may leave a pixel: the fused pass may draw it
-        plane: M._ec_shade_info(i, 9) !== 0, pal0: M._ec_shade_info(i, 11), pal1: M._ec_shade_info(i, 12),
+        plane: M._ec_shade_info(ci, 9) !== 0, pal0: M._ec_shade_info(ci, 11), pal1: M._ec_shade_info(ci, 12),
         uniforms: nu ? new Uint32Array(M.HEAPU8.buffer.slice(up, up + 4 * nu)) : new Uint32Array(0),
         snapFb: sf ? M.HEAPU8.slice(sf, sf + W * H) : null, snapLp: sl ? M.HEAPU8.slice(sl, sl + W * H) : null });
     }
