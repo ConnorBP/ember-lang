@@ -1539,7 +1539,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
-        if (steps > 0) model.frame(t_top_ms, present_now);
+        // EMBER_DISPLAY_LADDER=off (tests that compare two windows): a busy machine must not get a simpler glow in one of them.
+        static const bool ladder_off = [] { const char* e = std::getenv("EMBER_DISPLAY_LADDER"); return e && std::string(e) == "off"; }();
+        if (steps > 0 && !ladder_off) model.frame(t_top_ms, present_now);
         present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
