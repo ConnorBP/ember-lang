@@ -15,7 +15,7 @@
 namespace ember::console::vox {
 namespace {
 constexpr int W = 256;
-uint8_t g_col[2][W * W][4];    // the column as the sun sees it: 0 the ground's top, 1 the band's underside (255 none), 2 its top (0 none); [0] row x, [1] row z
+uint8_t g_col[2][W][3][W];     // the column as the sun sees it, by planes so that a row is three runs of bytes: [.][.][0] the ground's top, [1] the band's underside (255 none), [2] its top (0 none); [0] indexed row x then z, [1] row z then x
 uint32_t g_tex[3][W * W * kSunLines];
 float g_par[3][8];
 int g_front = -1, g_back = 0, g_row = -1;     // g_row: the next row of the sweep, -1 none running
@@ -78,8 +78,11 @@ void read_column(int x, int z, const uint8_t* c, int sy) {
     for (int y = sy - 1; y >= 0; --y) if (solid(y)) { h = y + 1; break; }
     g = h;
     for (int y = 0; y < h;) { if (solid(y)) { ++y; continue; } int e = y; while (e < h && !solid(e)) ++e; if (e - y > best) { best = e - y; g = y; k = e; } y = e; }
-    const uint8_t v[4] = {uint8_t(g), uint8_t(k), uint8_t(k == 255 ? 0 : h), 0};
-    if (std::memcmp(g_col[0][x * W + z], v, 4) != 0) { std::memcpy(g_col[0][x * W + z], v, 4); std::memcpy(g_col[1][z * W + x], v, 4); ++g_gen; }
+    const uint8_t v[3] = {uint8_t(g), uint8_t(k), uint8_t(k == 255 ? 0 : h)};
+    if (g_col[0][x][0][z] != v[0] || g_col[0][x][1][z] != v[1] || g_col[0][x][2][z] != v[2]) {
+        for (int i = 0; i < 3; ++i) { g_col[0][x][i][z] = v[i]; g_col[1][z][i][x] = v[i]; }
+        ++g_gen;
+    }
 }
 float angle_between(const float* a, const float* b) {   // degrees
     const double la = std::sqrt(double(a[0]) * a[0] + double(a[1]) * a[1] + double(a[2]) * a[2]), lb = std::sqrt(double(b[0]) * b[0] + double(b[1]) * b[1] + double(b[2]) * b[2]);
@@ -121,8 +124,8 @@ int sun_want(float x, float y, float z) {
         const int kr = g_row;   // the row whose sun side is worked out: what stands in row kr + 1 is in the way
         if (kr + 1 < G.N) {
             const int real = (G.st > 0) != ((g_knob & 1) != 0) ? kr + 1 : G.N - 2 - kr;
-            const uint8_t(*c)[4] = &g_col[G.ax ? 0 : 1][size_t((real + G.rowh) & 255) * W];
-            kern::sun_gather(&c[0][0], G.lineh, G.M, (g_knob & 2) == 0, g + 1, k + 1, t + 1);
+            const uint8_t(*c)[W] = g_col[G.ax ? 0 : 1][(real + G.rowh) & 255];
+            kern::sun_gather(c[0], c[1], c[2], G.lineh, G.M, (g_knob & 2) == 0, g + 1, k + 1, t + 1);
             g[0] = g[G.M + 1] = 0; k[0] = k[G.M + 1] = kNone0; t[0] = t[G.M + 1] = kNone1;
             const int fall = int(std::floor(G.rise * 256.0f * float(G.N - kr))) - int(std::floor(G.rise * 256.0f * float(G.N - kr - 1)));   // whole steps that add up to the true slope
             for (int r = 0; r < kSunLines; ++r) {

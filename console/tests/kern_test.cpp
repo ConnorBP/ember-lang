@@ -282,7 +282,7 @@ static void check_sun_pack(const char* name, SunPackFn fn) {
     }
 }
 
-using SunGatherFn = void (*)(const uint8_t*, int, int, bool, int16_t*, int16_t*, int16_t*);
+using SunGatherFn = void (*)(const uint8_t*, const uint8_t*, const uint8_t*, int, int, bool, int16_t*, int16_t*, int16_t*);
 static void check_sun_gather(const char* name, SunGatherFn fn) {
     for (int M : kLens) {
         if (M > 256) continue;
@@ -290,12 +290,12 @@ static void check_sun_gather(const char* name, SunGatherFn fn) {
             const bool flush = (round & 1) != 0, bands = (round % 5) != 4;
             const int first = round < 8 ? (M * 7 + round * 31) & 255 : int(rnd() & 255);
             const size_t nb = size_t(M) * 2, un = size_t(M);
-            Buf row(1024, (round >> 1) & 15, flush), g(nb, 0, flush), k(nb, 2, flush), t(nb, 4, flush);
-            for (int i = 0; i < 1024; ++i) { const uint32_t r = rnd() % 9; row.data[i] = uint8_t((i & 3) == 2 && r < 3 ? 0 : (r == 3 ? 255 : (r == 4 ? 128 : rnd()))); }
-            fn(row.data, first, M, bands, reinterpret_cast<int16_t*>(g.data), reinterpret_cast<int16_t*>(k.data), reinterpret_cast<int16_t*>(t.data));
+            Buf row(768, (round >> 1) & 15, flush), g(nb, 0, flush), k(nb, 2, flush), t(nb, 4, flush);
+            for (int i = 0; i < 768; ++i) { const uint32_t r = rnd() % 9; row.data[i] = uint8_t(i >= 512 && r < 3 ? 0 : (r == 3 ? 255 : (r == 4 ? 128 : rnd()))); }
+            fn(row.data, row.data + 256, row.data + 512, first, M, bands, reinterpret_cast<int16_t*>(g.data), reinterpret_cast<int16_t*>(k.data), reinterpret_cast<int16_t*>(t.data));
             bool same = true;
             for (size_t j = 0; j < un; ++j) {
-                const uint8_t* q = row.data + 4 * ((j + size_t(first)) & 255);
+                const size_t c = (j + size_t(first)) & 255; const uint8_t q[3] = {row.data[c], row.data[256 + c], row.data[512 + c]};
                 const bool no = q[2] == 0 || !bands;
                 int16_t gg, kk, tt;
                 std::memcpy(&gg, g.data + 2 * j, 2); std::memcpy(&kk, k.data + 2 * j, 2); std::memcpy(&tt, t.data + 2 * j, 2);
