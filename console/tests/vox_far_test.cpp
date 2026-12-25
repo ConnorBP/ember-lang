@@ -152,7 +152,7 @@ void height_tests() {
 // the example's own rule (console/examples/endless.ember): trees by the cell, the sea's face, a tower: the same measure against the real land
 void example_tests() {
   std::string ex;
-  ok(read_file(std::string(std::getenv("EMBER_REPO")) + "/console/examples/endless.ember", ex), "read the example");
+  ok(read_file(std::getenv("FAR_EXAMPLE_FILE") ? std::string(std::getenv("FAR_EXAMPLE_FILE")) : std::string(std::getenv("EMBER_REPO")) + "/console/examples/endless.ember", ex), "read the example");
   const int64_t X0 = 100005300, Z0 = -50002225;
   auto cart_at = [&](int64_t bx, int64_t bz) {
     std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
@@ -164,6 +164,7 @@ void example_tests() {
   for (const auto& sp : spots) {
     // A: the eye here; B: the eye 400 blocks to the east. The cells round B + 0 that A kept as far cells are made from real blocks at B
     ok(settle(cart_at(sp.first, sp.second)), "example: the map and the land settle at A");
+    { const vox::FarProf& pf = vox::far_prof(); std::printf("FAR_COST example: the first fill of the map took %lld units in %lld calls of the rule (%lld units a call), %lld ticks, %.1f ms of the processor in all\n", (long long)pf.units, (long long)pf.calls, (long long)(pf.units / std::max<int64_t>(pf.calls, 1)), (long long)pf.steps, double(pf.ns) / 1.0e6); }
     const std::vector<uint8_t> A = far_bytes();
     ok(settle(cart_at(sp.first + 400, sp.second)), "example: the map and the land settle at B");
     const std::vector<uint8_t> B = far_bytes();

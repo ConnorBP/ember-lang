@@ -34,16 +34,25 @@ fn height(x: i64, z: i64) -> i64 { return 5 + hills(3, 6, x, z) / 2400 + hills(7
 // where the forests are (a broad noise: about two fifths of the land)
 fn forest(x: i64, z: i64) -> bool { return hills(11, 6, x, z) > 34000; }
 
-// The landmark: a tower of 4 x 4 blocks, 28 high with a spire, one in every 64 x 64 cells (256 blocks). Three candidate cells a region (tcx, tcz), the first on dry, not too high land.
-fn tcx(rx: i64, rz: i64, k: i64) -> i64 { return rx * 64 + 4 + hash(rx * 3 + k, rz + 99) % 56; }
-fn tcz(rx: i64, rz: i64, k: i64) -> i64 { return rz * 64 + 4 + hash(rz * 5 + k, rx + 77) % 56; }
-fn tower_ok(rx: i64, rz: i64, k: i64) -> bool { let h: i64 = height(tcx(rx, rz, k) * 4 + 2, tcz(rx, rz, k) * 4 + 2); return h > SEA + 3 && h < 26; }
+// The landmark: a tower of 4 x 4 blocks, 28 high with a spire, about one in every 64 x 64 cells (256 blocks). A region of 64 x 64 cells has 64 places for it (the cells at 3 and 5
+// of every 8, number 0..63), and three of them are candidates (a hash of the region); the first candidate on dry, not too high land has the tower. Only a cell on that lattice
+// is ever looked at, so the far map asks one cell in 64 anything.
+fn cand(rx: i64, rz: i64, k: i64) -> i64 {
+    return k == 0 ? hash(rx, rz + 99) & 63 : (k == 1 ? (hash(rx, rz + 99) >> 6) & 63 : hash(rz, rx + 77) & 63);
+}
+fn tower_ok(rx: i64, rz: i64, k: i64) -> bool {
+    let i: i64 = cand(rx, rz, k);
+    let h: i64 = height((rx * 64 + (i & 7) * 8 + 3) * 4 + 2, (rz * 64 + (i >> 3) * 8 + 5) * 4 + 2);
+    return h > SEA + 3 && h < 26;
+}
 // the ground the tower of the cell stands on (0: no tower in this cell)
 fn tower_at(cx: i64, cz: i64) -> i64 {
+    if ((cx & 7) != 3 || (cz & 7) != 5) { return 0; }
     let rx: i64 = cx >> 6;
     let rz: i64 = cz >> 6;
+    let me: i64 = ((cx >> 3) & 7) + (((cz >> 3) & 7) << 3);
     for (let mut k: i64 = 0; k < 3; k += 1) {
-        if (tcx(rx, rz, k) == cx && tcz(rx, rz, k) == cz) {
+        if (cand(rx, rz, k) == me) {
             for (let mut j: i64 = 0; j < k; j += 1) { if (tower_ok(rx, rz, j)) { return 0; } }
             return tower_ok(rx, rz, k) ? height(cx * 4 + 2, cz * 4 + 2) : 0;
         }
@@ -55,7 +64,9 @@ fn tower_at(cx: i64, cz: i64) -> i64 {
 // cell of a piece (its crown would leave the piece), more in a forest, and never where its crown would touch a tower's cell. (x, z) is the trunk's column, h its ground.
 fn tree_here(cx: i64, cz: i64, x: i64, z: i64, h: i64) -> bool {
     if ((cx & 3) == 3 || (cz & 3) == 3 || h >= 27 || h <= SEA + 2) { return false; }
-    if (hash(cx * 7 + 1, cz) % (forest(x, z) ? 5 : 60) != 0) { return false; }
+    let q: i64 = hash(cx * 7 + 1, cz);
+    if (q % 5 != 0 || (q % 60 != 0 && !forest(x, z))) { return false; }   // (a fifth of the cells in a forest, a sixtieth elsewhere; the cheap test first)
+    if (((cx & 7) | 1) != 3 || ((cz & 7) | 1) != 5) { return true; }   // (a tower's cell is one of the 64 of a region: only the cells next to those are asked)
     return tower_at(cx, cz) + tower_at(cx + 1, cz) + tower_at(cx, cz + 1) + tower_at(cx + 1, cz + 1) == 0;
 }
 
@@ -114,14 +125,23 @@ fn spill_from(tx: i64, tz: i64) -> i64 {
     let h: i64 = height(x, z);
     return tree_here(tx, tz, x, z, h) ? h + 5 : 0;
 }
-fn spill(cx: i64, cz: i64) -> i64 { return max(spill_from(cx - 1, cz), max(spill_from(cx, cz - 1), spill_from(cx - 1, cz - 1))); }
+fn spill(cx: i64, cz: i64) -> i64 {
+    let mut sp: i64 = 0;
+    // (only the cells that can have a tree at all are asked: the same first tests as spill_from, written out here to save the calls)
+    if ((cx & 3) != 0 && (cz & 3) != 3 && hash(cx * 7 - 6, cz) % 5 == 0) { sp = spill_from(cx - 1, cz); }
+    if ((cx & 3) != 3 && (cz & 3) != 0 && hash(cx * 7 + 1, cz - 1) % 5 == 0) { sp = max(sp, spill_from(cx, cz - 1)); }
+    if ((cx & 3) != 0 && (cz & 3) != 0 && hash(cx * 7 - 6, cz - 1) % 5 == 0) { sp = max(sp, spill_from(cx - 1, cz - 1)); }
+    return sp;
+}
 
 @far
 fn horizon(x: i64, z: i64) -> i64 {
     let cx: i64 = x >> 2;
     let cz: i64 = z >> 2;
-    let tw: i64 = tower_at(cx, cz);
-    if (tw > 0) { return far(tw + 34, TOWER); }
+    if ((cx & 7) == 3 && (cz & 7) == 5) {
+        let tw: i64 = tower_at(cx, cz);
+        if (tw > 0) { return far(tw + 34, TOWER); }
+    }
     let h: i64 = height(x, z);
     let mut top: i64 = h;
     let mut id: i64 = GRASS;
@@ -130,7 +150,7 @@ fn horizon(x: i64, z: i64) -> i64 {
     else if (h > 29) {
         let r: i64 = hash(x, z);
         id = h > 36 || (r >> 3) % 8 < h - 33 ? SNOW : ((r & 7) < h - 28 ? ROCK : GRASS);
-    } else if ((x & 3) == 2 && (z & 3) == 2 && tree_here(cx, cz, x, z, h)) { top = h + 10; id = LEAF; }
+    } else if ((x & 3) == 2 && (z & 3) == 2 && hash(cx * 7 + 1, cz) % 5 == 0 && tree_here(cx, cz, x, z, h)) { top = h + 10; id = LEAF; }
     let sp: i64 = spill(cx, cz);
     if (sp > top) { return far(sp, LEAF); }
     return far(top, id);

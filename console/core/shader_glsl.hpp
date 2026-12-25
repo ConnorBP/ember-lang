@@ -80,6 +80,7 @@ std::string see_glsl();
 std::string see_glsl_endless();
 // And for a cart with a far map: the walk of the endless pass, then the walk over the far map (u_far, console_vox_far.hpp), the seam sprinkled by the pixel's dither.
 std::string see_glsl_far();
+std::string see_glsl_far2(int which);   // EXPERIMENT: pass variant B (0 the near pass, 1 the far pass)
 // True and `out.glsl` filled when the shader is inside the subset; otherwise false and out.errs says why.
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out);
 
