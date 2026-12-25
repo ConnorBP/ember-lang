@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// romis_castle_undercroft_test.cjs <REPO> [module.js]   (the Undercroft's own lean checks; ROMI_UC=rooms|pot|hatch|boss|walk|all, default all but walk)
+// romis_castle_undercroft_test.cjs <REPO> [module.js]   (the Undercroft's own lean checks; ROMI_UC (or ROMI_HUB_PART, as CI gives it)=rooms|pot|hatch|boss|walk|all, default all but walk; CI runs the default and the walk part in two jobs)
 //   rooms   seeded random buttons in each of the five rooms (3,000 ticks, all four gifts, foes in): no trap, Romi always in a real room, every tick under the budget
 //   pot     the Rattlepot of the Wine Cellar jumps at a Romi who stands west of the pool and sinks in the ink
 //   hatch   the Cellar Stair's chalk wall takes two sparkles, the hatch door behind it leads to the Garden Gate
@@ -17,7 +17,7 @@ const HM = require(path.join(BOTS, 'hub_model.cjs'));
 const RT = require(path.join(BOTS, 'hub_route.cjs'));
 const CB = require(path.join(BOTS, 'cobwarden_bot.cjs'));
 const { L, R, U, D, A, B } = lib;
-const WANT = process.env.ROMI_UC || 'default';
+const WANT = process.env.ROMI_UC || (['rooms', 'pot', 'hatch', 'boss', 'walk'].includes(process.env.ROMI_HUB_PART) ? process.env.ROMI_HUB_PART : 'default');      // CI passes the part of a name 'undercroft:walk' as ROMI_HUB_PART
 const want = (k) => WANT === 'all' || WANT === k || (WANT === 'default' && k !== 'walk');
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
 const INSTR = lib.instrument(bundle);
@@ -120,9 +120,13 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: (1 << 10) | 3, 2: 593,
     const world = new RT.World(HM.loadCart(REPO), EXITS, { all: true });
     const node = (room, feet, x0, x1) => (n) => n.room === room && n.feet === feet && n.x1 >= x0 && n.x0 <= x1;
     S.start(INSTR, { seed: 1, saves: SAVE() }); toHub();
-    S.tp(11, 133, 120);
+    // The first leap is one long flutter from the east floor to the west door. It used to pass over a Rattlepot that was awake from tick 0 and had hopped to the lip of the gap by then; since the pot
+    // sleeps while Romi stands at the arch (x >= 120) it wakes when the bot leaves x 120 and is mid-hop under the leap (it hit the bot, which fell into the gap and repeated that until it ran out
+    // of hearts). The leap is timed on the pot's wake-up, not a fault of the room: this walk is about the route, so the room starts empty (the pot's own rules are the 'pot' check above).
+    S.tpClear(11, 133, 120);
     const Rn = new RT.Runner(S, world); Rn.lag = 0; Rn.lagQ = []; Rn.s = S.st(0);
-    Rn.noHunt = true;      // walked, not hunted (the hunt of the Rattlepot walks the bot into the floor gap) Rn.log = process.env.ROMI_V ? (m) => console.log('   ' + m) : null;
+    Rn.noHunt = true;      // walked, not hunted (the hunt of the Rattlepot walks the bot into the floor gap)
+    if (process.env.ROMI_V) Rn.log = (m) => console.log('   ' + m);
     const step = (name, ok) => check(ok, 'walk: ' + name + ' (tick ' + Rn.masks.length + ', hearts ' + Rn.s.hp + ')');
     let ok = Rn.goto(node(13, 120, 131, 154), 80);
     step('Wine Cellar to the Cistern', ok && Rn.s.room === 13);

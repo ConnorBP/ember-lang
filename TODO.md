@@ -1066,3 +1066,10 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [ ] `pocket_display_e2e`, check "flat presenter, Calm on", runs against the wall clock and can fail on a busy machine: give it fixed timing.
 - [ ] `steamworks_test` was red once on a very slow runner, the check is unknown; the gate prints the failing lines now. Look when it happens again.
 - [ ] LAGOON in Calm mode draws 56 pictures a second on the RK3326 handheld (60 without Calm); the Castle's shallow moat in Calm is not measured there yet.
+
+## Small fixes: Undercroft walk, Calm cycles, LAGOON in Calm (2026-12-25, branch `fix/undercroft-walk-calm`, not pushed)
+
+(`docs/ROADMAP.md`, "Small Fixes: the Undercroft Walk, Calm Cycles, LAGOON in Calm")
+
+- [x] The Undercroft `walk` part of `romis_castle_undercroft_test.cjs` was red (3 checks) since the Rattlepot sleeps at the arch (`2846db24`); the test was wrong (the leap is timed on the pot's wake-up), repaired with an emptied start room; the part runs in CI as `undercroft:walk` (group seven). `check_ci_coverage.py`: 0 problems.
+- [ ] The walk bot needs about 28,000 ticks and ends the Cellar Stair leg on one heart (Candlesnail windows: "no exact leap"); a bot that shoots the snails first would make the test faster and less fragile.
