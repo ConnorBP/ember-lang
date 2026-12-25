@@ -1,0 +1,16 @@
+// expect: 301
+// A text map goes into a function as a reference; the key is any u8[]: a literal, a parameter, a view of a bounded list.
+global stock: map[string]i64;
+global buf: u8[..24];
+fn put_in(m: map[string]i64, name: u8[], n: i64) {
+    if (has(m, name)) { m[name] = m[name] + n; } else { m[name] = n; }
+}
+fn main() -> i64 {
+    put_in(stock, "bolt", 100);
+    put_in(stock, "bolt", 20);
+    put_in(stock, "nut", 300);
+    clear(buf);
+    push(buf, 'n'); push(buf, 'u'); push(buf, 't');
+    put_in(stock, buf[..], 1);
+    return stock["bolt"] + get(stock, buf[..], 0) - 120 + (get(stock, "washer", 0) == 0 ? 0 : 1000);
+}

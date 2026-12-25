@@ -1,0 +1,15 @@
+// expect: 112
+// A local text map, a copy of a map, a copy by assignment, and clear().
+global base: map[string]i64;
+fn main() -> i64 {
+    base["x"] = 1;
+    base["yy"] = 10;
+    base["zzz"] = 100;
+    let c: map[string]i64 = base;
+    c["x"] = 1000;
+    let mut d: map[string]i64;
+    d = c;
+    d["w"] = 2;
+    clear(base);
+    return len(base) * 7 + d["x"] + d["yy"] + d["zzz"] + d["w"] - 1000 + (has(c, "w") ? 5 : 0) - 1000 + 1000;
+}

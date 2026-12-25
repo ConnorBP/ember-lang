@@ -1,3 +1,3 @@
-// expect-error: a map key must be an integer, bool or enum (got f32)
+// expect-error: a map key must be an integer, bool, enum or string (got f32)
 global m: map[f32]i64;
 fn main() -> i64 { return 0; }

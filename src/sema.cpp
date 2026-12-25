@@ -3813,6 +3813,9 @@ struct Checker {
             if (natives->count(q)) return native_retains(q);
             if (script_slots->count(q)) return false;
         }
+        // the container builtins (`has(m, key)`, `get(m, key, d)`, `remove(m, key)`, ...) only read their arguments: a text key is
+        // copied into the map, nothing is kept (they are lowered to natives that copy, in check_expr)
+        if (c.name == "has" || c.name == "get" || c.name == "remove" || c.name == "len" || c.name == "clear" || c.name == "reserve") return false;
         return true;
     }
     // RV1 (round 3): the borrow/retain facts of the possible targets of a
@@ -7360,7 +7363,13 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                     ls->loc.line, ls->loc.col);
         } else {
             decl_ty = expected_ty;
-            if (!types_compatible(decl_ty, init_ty))
+            if (tc_tmp && (ls->name[5] == 'k' || ls->name[5] == 'x') && decl_ty && decl_ty->is_slice && ls->init) {
+                if (auto* sl = dynamic_cast<const StringLit*>(ls->init.get()); sl && sl->s.size() > 255)
+                    sema_err("a key of a map can have 255 bytes, this literal has " + std::to_string(sl->s.size()), ls->init->loc.line, ls->init->loc.col);
+            }
+            if (!types_compatible(decl_ty, init_ty) && tc_tmp && (ls->name[5] == 'k' || ls->name[5] == 'x') && decl_ty && decl_ty->is_slice && init_ty)
+                sema_err("the key of this map is a text (u8[]), got " + init_ty->to_string(), ls->loc.line, ls->loc.col);
+            else if (!types_compatible(decl_ty, init_ty))
                 sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" :
                           (tc_tmp && ls->name[5] == 'x') ? "the index, count or key here has the wrong type (" : "let type mismatch (") + decl_ty->to_string() +
                     " = " + init_ty->to_string() + ")" + mismatch_hint(decl_ty, init_ty, ls->init.get()),
@@ -11906,6 +11915,10 @@ bool Checker::tc_check_map_key(ExprPtr& key, const Type* K) {
     if (!K) return true;
     if (tc_is_textkey(K)) {
         const Type* u8s = intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
+        if (auto* sl = dynamic_cast<const StringLit*>(key.get()); sl && sl->s.size() > 255) {
+            sema_err("a key of a map can have 255 bytes, this literal has " + std::to_string(sl->s.size()), key->loc.line, key->loc.col);
+            return false;
+        }
         const Type* kt = check_value(key, u8s);
         if (!kt || is_err_ty(kt)) return false;
         if (!(kt->is_slice && !kt->list_ref && kt->elem && kt->elem->prim == Prim::U8 && kt->elem->struct_name.empty() && kt->elem->array_len == 0 && !kt->elem->is_slice)) {
