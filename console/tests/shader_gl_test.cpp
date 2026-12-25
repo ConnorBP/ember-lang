@@ -669,6 +669,15 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       for (size_t i = 0; i < std::min(A.size(), Bc.size()); ++i) diff += A[i] != Bc[i];
       ok(diff > 800, "skin control: another calm is seen by the comparison (" + std::to_string(diff) + " differ)");
     }
+    // the processor's two ways to run the shader (the native JIT, and the interpreter the web module uses) draw the same picture (a native of more than four ints would trap in the interpreter)
+    {
+      const std::string m = repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;");
+      ec_set_backend(1); ec_vox_gpu_reset();
+      const std::vector<uint8_t> interp = picture(sg, 0, m, 46, err);
+      ec_set_backend(0); ec_vox_gpu_reset();
+      const std::vector<uint8_t> jit = picture(sg, 0, m, 46, err);
+      ok(interp.size() == 23040 && interp == jit, "skin: the interpreter and the native JIT draw the same vox_skin picture (" + err + ")");
+    }
   }
   // ---- 3d. calm: a walk over a meadow of loose blocks, 24 pictures an 18/256 block apart. Pixels that go A, B, A in three pictures are blinking: the smaller pictures
   // of vox_skin (CALM 1.2, the game's) must not make the land blink more than 1.2 % of the pixels (measured on Cairnlight's meadow 0.92 %, today's single colour 0.42 %). Control: CALM 0.25.
@@ -1645,7 +1654,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
       t = repl(t, "vox_block(GRASS, 2, 2, 0);", "vox_block(GRASS, 2, 2, 512);", &f3);
       if (!(f1 && f2 && f3)) { std::fprintf(stderr, "endless skin cart: a line was not found\n"); std::exit(2); }
       if (raw_place)   // the author's own vox_skin, with the window's place and no home
-        t += "\nfn vox_skin(h: Hit, calm: f32) -> i64 {\n    if (h.id == 0) { return 0; }\n    __vox_uv(h.u, h.v);\n    __vox_far(h.far);\n    return __vox_skin(h.id as i64, h.side as i64, h.x as i64, h.y as i64, h.z as i64, calm);\n}\n"
+        t += "\nfn vox_skin(h: Hit, calm: f32) -> i64 {\n    if (h.id == 0) { return 0; }\n    __vox_uv(h.u, h.v);\n    __vox_far(h.far);\n    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | ((h.y as i64) << 16), h.x as i64, h.z as i64, (calm * 1000.0 + 0.5) as i64);\n}\n"
              "fn vox_skin_light(s: i64) -> f32 { return ((8 + ((s >> 4) & 7)) << (s >> 7)) as f32 * 0.0625; }\n";
       return t;
     };

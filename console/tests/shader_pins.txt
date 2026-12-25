@@ -1,4 +1,4 @@
-console/carts/cairnlight.ember 0 58375 d7976caca6a8ce07
+console/carts/cairnlight.ember 0 58597 db28751b282ef687
 console/carts/drift_rock.ember 0 7352 85908d9d8afe3667
 console/carts/kiln_stack.ember 0 5108 64fcd4f73f819a92
 console/carts/lantern_cross.ember 0 15331 fe3228599ac35dc5
@@ -56,8 +56,8 @@ console/tests/shaders_vox/far_view.ember 1 33097 eac8601848b88dbf
 console/tests/shaders_vox/hostile.ember 0 23359 08917115df1ba45d
 console/tests/shaders_vox/looktable.ember 0 22568 e12c6655cc225f4f
 console/tests/shaders_vox/plants.ember 0 24783 8440e103c29d096d
-console/tests/shaders_vox/skin_view.ember 0 24499 c540b1f2252fe922
-console/tests/shaders_vox/skin_walk.ember 0 23581 091d0be19f838853
+console/tests/shaders_vox/skin_view.ember 0 24721 6dc7ae00a3f1b2f6
+console/tests/shaders_vox/skin_walk.ember 0 23803 b5ff127beecdd1a3
 console/tests/shaders_vox/sprites.ember 0 23353 e7683af513aa458c
 console/tests/shaders_vox/view.ember 0 22711 80f75773d1e00782
 console/tests/shaders_vox/writes.ember refused

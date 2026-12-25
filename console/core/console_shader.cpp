@@ -620,8 +620,9 @@ int64_t n_vox_kind(int64_t id) { return vox::block_flags(int(id & 127)); }
 int64_t n_vox_paint(int64_t id, int64_t side) {
     return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1], vox::near_face(g_vfar, g_vdir[0], g_vdir[1], g_vdir[2], int(side)));
 }
-int64_t n_vox_skin(int64_t id, int64_t side, int64_t x, int64_t y, int64_t z, float calm) {
-    return vox::skin(int(id & 127), int(side), int(x), int(y), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), calm);
+// four whole numbers: the interpreters (ThinIR, the web module's) call natives of at most four ints; `pk` is the block id, the side << 8 and y << 16, calm in thousandths
+int64_t n_vox_skin(int64_t pk, int64_t x, int64_t z, int64_t calm_milli) {
+    return vox::skin(int(pk & 127), int((pk >> 8) & 7), int(x), int((pk >> 16) & 0xFFFF), int(z), g_vuv[0], g_vuv[1], g_vfar, g_vdir, n_vox_cam(12), float(calm_milli) * 0.001f);
 }
 int64_t n_vox_main(int64_t id, int64_t side) { return vox::paint_main(int(id & 127), int(side)); }
 float vox_light_cs(int64_t cs, int which) {
@@ -1177,7 +1178,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
     b.add("__vox_paint", I, {I, I}, (void*)&n_vox_paint);
     b.add("__vox_main", I, {I, I}, (void*)&n_vox_main);
-    b.add("__vox_skin", I, {I, I, I, I, I, F}, (void*)&n_vox_skin);
+    b.add("__vox_skin", I, {I, I, I, I}, (void*)&n_vox_skin);
     b.add("__vox_sky", F, {I}, (void*)&n_vox_sky);
     b.add("__vox_lamp", F, {I}, (void*)&n_vox_lamp);
     b.add("__frame", I, {}, (void*)&n_frame);

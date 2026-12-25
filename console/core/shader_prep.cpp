@@ -922,7 +922,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    if (h.id == 0) { return 0; }\n"
              "    __vox_uv(h.u, h.v);\n"
              "    __vox_far(h.far);\n"
-             "    return __vox_skin(h.id as i64, h.side as i64, h.x as i64 + __vox_home(0), h.y as i64, h.z as i64 + __vox_home(1), calm);\n"
+             "    return __vox_skin(h.id as i64 | ((h.side as i64) << 8) | ((h.y as i64) << 16), h.x as i64 + __vox_home(0), h.z as i64 + __vox_home(1), (calm * 1000.0 + 0.5) as i64);\n"
              "}\n";
     if ((called("vox_skin") || called("vox_skin_light")) && !have("vox_skin_light"))   // also for a cart's own table of skin bytes (vox_skin's format)
         t += "fn vox_skin_light(s: i64) -> f32 {\n"
