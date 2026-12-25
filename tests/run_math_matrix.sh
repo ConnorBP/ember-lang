@@ -17,6 +17,8 @@
 # MBA obfuscation, overflow fixtures only),
 # a64, a64-full (math_matrix_runner --backend a64-emit: emits ARM64, never runs).
 # MATH_MATRIX_EMULATOR (e.g. "qemu-aarch64 -cpu cortex-a35") prefixes every run.
+# MATH_MATRIX_SHARD=K/N (1-based) runs the K-th of N interleaved parts of the fixture list, so that CI can run the parts as parallel
+# ctests (math_semantics_matrix_shard_K); a shard without a fixture fails.
 set -u
 
 if [ $# -ne 4 ]; then
@@ -41,6 +43,23 @@ done
 if [ ${#FILES[@]} -eq 0 ]; then
     echo "math_semantics_matrix: no fixtures found in $LANGDIR" >&2
     exit 1
+fi
+if [ -n "${MATH_MATRIX_SHARD:-}" ]; then
+    case "$MATH_MATRIX_SHARD" in
+        [1-9]*/[1-9]*) ;;
+        *) echo "math_semantics_matrix: MATH_MATRIX_SHARD wants K/N, not '$MATH_MATRIX_SHARD'" >&2; exit 2 ;;
+    esac
+    SH_K=${MATH_MATRIX_SHARD%/*}; SH_N=${MATH_MATRIX_SHARD#*/}
+    if [ "$SH_K" -lt 1 ] || [ "$SH_K" -gt "$SH_N" ]; then echo "math_semantics_matrix: bad MATH_MATRIX_SHARD '$MATH_MATRIX_SHARD'" >&2; exit 2; fi
+    ALL_FILES=("${FILES[@]}"); FILES=()
+    for ((i = 0; i < ${#ALL_FILES[@]}; i++)); do
+        [ $((i % SH_N)) -eq $((SH_K - 1)) ] && FILES+=("${ALL_FILES[$i]}")
+    done
+    if [ ${#FILES[@]} -eq 0 ]; then
+        echo "math_semantics_matrix: shard $MATH_MATRIX_SHARD has no fixture (of ${#ALL_FILES[@]})" >&2
+        exit 1
+    fi
+    echo "math_semantics_matrix: shard $MATH_MATRIX_SHARD runs ${#FILES[@]} of ${#ALL_FILES[@]} fixtures"
 fi
 
 # Portable timeout: macOS has no GNU `timeout` unless coreutils is installed

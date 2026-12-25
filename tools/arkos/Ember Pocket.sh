@@ -1,0 +1,55 @@
+#!/bin/bash
+# Ember Pocket on ArkOS (R36S, RG36 and other RK3326 handhelds, 640x480). Needs nothing but ArkOS itself.
+# On EmuELEC (the Ports menu is ports_scripts) the script hands over to the EmuELEC launcher that sits there.
+# Log: emberpocket/log.txt. Settings, one NAME=value a line, in emberpocket/ember.conf (see README.txt there).
+# The games and the saves are never touched by this script.
+SELF="${BASH_SOURCE[0]:-$0}"
+HERE="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)"
+GAMEDIR="$HERE/emberpocket"
+if [ ! -f "$GAMEDIR/ember_pocket_native" ]; then
+  # the script may sit in another folder than emberpocket/ (ports_scripts next to ports)
+  for d in "$HERE/../ports" /roms/ports /roms2/ports /storage/roms/ports; do
+    [ -f "$d/emberpocket/ember_pocket_native" ] && { GAMEDIR="$(cd "$d/emberpocket" && pwd)"; break; }
+  done
+fi
+if [ ! -f "$GAMEDIR/ember_pocket_native" ]; then
+  echo "Ember Pocket: the folder emberpocket is missing next to this script. Copy it to the same folder as 'Ember Pocket.sh'."
+  sleep 5
+  exit 1
+fi
+# EmuELEC keeps its Ports scripts in ports_scripts and has to stop its menu while a game runs: its own launcher does that.
+if [ -z "${EMBER_POCKET_NO_HANDOVER:-}" ] && [ -d "${EMBER_POCKET_ES_CFG_DIR:-/storage/.config/emulationstation}" ]; then
+  for l in "$HERE/../ports_scripts/Ember Pocket.sh" /storage/roms/ports_scripts/"Ember Pocket.sh"; do
+    if [ -f "$l" ] && [ "$(cd "$(dirname "$l")" && pwd)/$(basename "$l")" != "$HERE/$(basename "$SELF")" ]; then
+      exec bash "$l" "$@"
+    fi
+  done
+fi
+cd "$GAMEDIR" || exit 1
+LOG="$GAMEDIR/log.txt"
+: > "$LOG" 2>/dev/null || LOG=/tmp/emberpocket-log.txt
+exec > "$LOG" 2>&1
+echo "== $(date) $(uname -r) game folder: $GAMEDIR"
+# The buttons and sticks, from the system's own list (GO-Super Gamepad is ArkOS's name for the built-in pad).
+for db in /opt/inttools/gamecontrollerdb.txt /opt/system/Tools/PortMaster/gamecontrollerdb.txt; do
+  if [ -f "$db" ]; then
+    MAP="$(grep -h -E '^190000004b4800000011000000010000,' "$db" | head -1)"
+    [ -n "$MAP" ] && export SDL_GAMECONTROLLERCONFIG="$MAP"
+    break
+  fi
+done
+# emberpocket/ember.conf may change these (a file written on a PC may have CR line ends)
+EMBER_POCKET_BORDER=handheld; EMBER_POCKET_DISPLAY=soft; EMBER_POCKET_STATUS=on
+if [ -f ember.conf ]; then
+  CONF="$(tr -d '\r' < ember.conf)"
+  CONF="${CONF#$'\xef\xbb\xbf'}"
+  eval "$CONF"
+fi
+export EMBER_POCKET_CLOCK
+chmod 755 ./ember_pocket_native 2>/dev/null
+# EMBER_POCKET_RUNNER is a hook for the tests (a program that starts the binary, such as qemu-aarch64); it is empty on a handheld.
+# shellcheck disable=SC2086
+${EMBER_POCKET_RUNNER:-} ./ember_pocket_native --fullscreen --border "$EMBER_POCKET_BORDER" --display "$EMBER_POCKET_DISPLAY" --status "$EMBER_POCKET_STATUS" \
+  --scripts-dir "$GAMEDIR/scripts" --saves-dir "$GAMEDIR/saves" --market-url "${EMBER_MARKET_URL:-__DEFAULT_MARKET_URL__}" $EMBER_POCKET_EXTRA_ARGS
+echo "exit rc=$?"
+sync

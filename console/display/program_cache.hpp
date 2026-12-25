@@ -57,7 +57,7 @@ class ProgramCache {
   static std::string name_of(const Key& k) {
     char b[48];
     std::snprintf(b, sizeof b, "sp_%016llx%016llx.bin", (unsigned long long)k.a, (unsigned long long)k.b);
-    return b;
+    return std::string(b);
   }
   std::string path_of(const Key& k) const { return dir_ + "/" + name_of(k); }
 

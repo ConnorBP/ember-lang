@@ -1,0 +1,6 @@
+# How many games ship with the console. This is the ONE place the number is written; every test that needs it reads it:
+#   node tests:  require('./bundled_games.cjs').games   (console/tests/bundled_games.cjs)
+#   shell tests: GAMES=$(sed -n 's/^games //p' console/tests/bundled_games.txt)
+# cart_bundle_test.cjs checks the number against the files in console/carts/ (the games plus launcher.ember), so a new game fails
+# there first, with a message that names this file. Change the number here and nowhere else.
+games 26

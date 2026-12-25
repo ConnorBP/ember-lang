@@ -235,6 +235,8 @@ echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9][0-9
 
 # 12. Verify repo console/carts/ resolves flat bundled carts over unbundled source directories.
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+GAMES="$(sed -n 's/^games //p' "$REPO_ROOT/console/tests/bundled_games.txt")"   # the number of bundled games: one place
+case "$GAMES" in ''|*[!0-9]*) echo "error: console/tests/bundled_games.txt has no games line" >&2; exit 1 ;; esac
 if [ -f "$REPO_ROOT/console/carts/homefire.ember" ]; then
     OUT7="$(run_bin "$BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" --saves-dir "$SAVES_DIR2" \
         --cart homefire --seed 42 --ticks 10)"
@@ -385,7 +387,7 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"
     echo "$OUT_PM" | grep -q "BOOT launcher"
-    echo "$OUT_PM" | grep -q "catalog=26"
+    echo "$OUT_PM" | grep -q "catalog=$GAMES"
 fi
 
 # SDL-free gate: the host layer and the shell library must never name SDL.

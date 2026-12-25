@@ -716,6 +716,65 @@ const m = mock.match(/const PALETTE = \[([^\]]*)\]/);
 const mp = m ? m[1].match(/[0-9a-f]{6}/g) : [];
 ok(mp.length === 16 && mp.every((h, i) => [0, 1, 2].every((k) => parseInt(h.slice(k * 2, k * 2 + 2), 16) === pal[i * 4 + k])), 'the mock palette equals the vectors palette');
 
+
+// ---- Calm's colour guard (render.js createColourGuard; docs/planning/plan_CALM_COLOUR.md): the meaning, not only the numbers ----
+{
+  const CGd = R.CG, mk = R.createColourGuard;
+  const gp = new Uint8Array(64);                           // 1 saturated red, 2 green of the same light, 3 blue, 4 green of the same light, 5 white, 6 black
+  [[0, 0, 0], [255, 0, 0], [0, 139, 0], [0, 0, 255], [0, 81, 0], [255, 255, 255], [0, 0, 0]].forEach((c, i) => gp.set([c[0], c[1], c[2], 255], i * 4));
+  const pic = (fn) => { const a = new Uint8Array(160 * 144); for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) a[y * 160 + x] = fn(x, y); return a; };
+  const P = (i) => pic(() => i);
+  // runs a flip between pictures a and b, one per cart frame (every = cart frames between pictures); returns { shown, held } counts after n pictures
+  function flip(a, b, n, every, plane) {
+    const g = mk();
+    g.check(a, plane || null, gp, 100);
+    let adopted = 0, last = a;
+    for (let i = 0; i < n; i++) { g.tick(every || 1); if (g.check(i & 1 ? a : b, plane || null, gp, 100)) adopted++; }
+    return { adopted, held: g.held };
+  }
+  const rg = flip(P(1), P(2), 100), bg = flip(P(3), P(4), 100);
+  ok(rg.held >= 40 && rg.held < 60, 'guard: a red and a green of the same light flipped every frame is held back after the red budget (held ' + rg.held + ' of 100: every picture that would reverse)');
+  ok(bg.held >= 40 && bg.held < 60 && bg.held < rg.held, 'guard: blue and green (no saturated red) get the larger general budget (held ' + bg.held + ' < ' + rg.held + ')');
+  ok(flip(P(1), P(2), 40, 15).held === 0, 'guard: four flips a second (a flip every 15 cart frames) are never held');
+  ok(flip(P(3), P(4), 11, 10).held === 0 && flip(P(1), P(2), 4, 1).held === 0, 'guard: six reversals a second (every 10 cart frames; a red burst of four) are not held');
+  ok(flip(P(5), P(6), 100).held >= 40, 'guard: white and black flipped every frame is held too');
+  ok(flip(pic((x, y) => ((x + y) & 1 ? 1 : 2)), pic((x, y) => ((x + y) & 1 ? 2 : 1)), 100).held === 0, 'guard: a fine dither whose cells keep their mean colour is never held');
+  ok(flip(P(1), pic((x) => (x < 16 ? 2 : 1)), 100).held === 0, 'guard: a change over 36 of 360 cells (under 1/8) is never held');
+  ok(flip(P(1), pic((x) => (x < 24 ? 2 : 1)), 100).held >= 40, 'guard: a change over 54 of 360 cells (over 1/8) is held');
+  ok(flip(P(1), P(2), 100, 1, new Uint8Array(160 * 144).fill(255)).held >= 40, 'guard: the same with a light plane');
+  {                                                       // a fade (same direction every frame) is one transition, never a reversal
+    const g = mk(); let held = 0;
+    g.check(P(6), null, gp, 100);
+    for (let k = 0; k <= 100; k++) { const fadePal = new Uint8Array(gp); fadePal.set([k * 2, 0, 0, 255], 6 * 4); g.tick(1); if (!g.check(P(6), null, fadePal, 100)) held++; }
+    ok(held === 0, 'guard: a black to red fade over 100 frames is never held');
+  }
+  {                                                       // a launch or Calm switch forgets the history: the next picture is adopted
+    const g = mk(); g.check(P(1), null, gp, 100);
+    for (let i = 0; i < 20; i++) { g.tick(1); g.check(i & 1 ? P(1) : P(2), null, gp, 100); }
+    ok(g.held > 0, 'guard: (setup) the flip was held');
+    g.reset(); ok(g.check(P(2), null, gp, 100) === true, 'guard: the first picture after reset() is adopted');
+  }
+  {                                                       // the clock counts cart frames: pictures that arrive far apart in cart frames are never held, however many are drawn
+    const g = mk(); g.check(P(1), null, gp, 100); let held = 0;
+    for (let i = 0; i < 30; i++) { g.tick(30); if (!g.check(i & 1 ? P(1) : P(2), null, gp, 100)) held++; }
+    ok(held === 0, 'guard: two flips a second are never held');
+  }
+  // the Render object: Calm off never holds, and a held draw returns false and keeps the old picture
+  const calls = [];
+  const savedCreate = window.EPD.create;
+  window.EPD.create = function () { return { gl: { isContextLost: () => false }, setPalette() {}, setLook() {}, draw: (st) => calls.push(st.fb.slice(0, 1)[0]), status: () => ({}) }; };
+  const fe = () => ({ parentNode: { insertBefore() {} }, addEventListener() {}, style: { setProperty() {} }, classList: { toggle() {} }, getAttribute: () => null, setAttribute() {}, className: '', width: 160, height: 144 });
+  for (const calmOn of [false, true]) {
+    calls.length = 0;
+    const r = R.create(fe(), fe());
+    r.setPalette(gp); r.resize(480, 432); r.setCalm(calmOn);
+    let shownCount = 0;
+    for (let i = 0; i < 100; i++) { r.clock(1); if (r.draw(i & 1 ? P(1) : P(2), { level: 100, plane: null })) shownCount++; }
+    ok(calmOn ? (r.held >= 40 && shownCount < 60) : (r.held === 0 && shownCount === 100), 'guard: EP.Render with Calm ' + (calmOn ? 'on holds the flip (' + shownCount + ' shown, ' + r.held + ' held)' : 'off shows every picture (' + shownCount + ')'));
+  }
+  window.EPD.create = savedCreate;
+}
+
 console.log('display_lut_test: ' + checks + ' checks, ' + failed + ' failed');
 console.log(failed ? 'display_lut_test: FAIL' : 'display_lut_test: PASS');
 process.exit(failed ? 1 : 0);

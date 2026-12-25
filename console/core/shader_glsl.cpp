@@ -1586,13 +1586,13 @@ private:
 }  // namespace
 
 std::string see_glsl() {
-    std::string g = kPrelude;
+    std::string g; g += kPrelude;
     auto cut = [&](const std::string& a, const std::string& b) { const size_t i = g.find(a); if (i != std::string::npos) g.replace(i, a.size(), b); };
     cut("layout(location = 0) out vec4 o_col;\n", "layout(location = 0) out highp uvec2 o_hit;\n"); cut("layout(location = 1) out mediump vec4 o_idx;\n", ""); cut("layout(location = 2) out mediump vec4 o_lvl;\n", "");
     // The walk of the block world, started later: from the text every other shader gets (kVoxGlsl stays as it is, byte for byte), with the aim
     // table (u_aim: how far all rays of an 8 x 8 square are surely free) as the start. If the text ever changes so that a piece is not found,
     // the pass is empty and the host falls back to the one program.
-    std::string v = kVoxGlsl;
+    std::string v; v += kVoxGlsl;
     auto sub = [&](const std::string& a, const std::string& b) { const size_t i = v.find(a); if (i == std::string::npos) { v.clear(); return false; } v.replace(i, a.size(), b); return true; };
     const bool ok =
         sub("void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {",
