@@ -156,13 +156,14 @@ int main(int, char**) {
   if (!dir0) { std::fprintf(stderr, "no temp dir\n"); return 2; }
   const std::string root = dir0;
   int total_bad = 0, total_mid = 0, by_hook = 0, by_time = 0, naive_bad = 0;
+  bool started_ok = true;
   std::vector<std::string> made;
   for (int pass = 0; pass < 2; ++pass) {   // pass 0 the store as it is, pass 1 the control (the single copy written in place)
     const bool naive = pass == 1;
     const int kills = naive ? 60 : 200;
     const std::string dir = root + (naive ? "/naive" : "/real");
     ::mkdir(dir.c_str(), 0755);
-    int last_ack = 0, prev_n = 0, bad = 0, mid = 0, hook_kills = 0, time_kills = 0, reached_max = 0;
+    int last_ack = 0, prev_n = 0, bad = 0, harness_bad = 0, started_runs = 0, mid = 0, hook_kills = 0, time_kills = 0, reached_max = 0;
     for (int it = 0; it < kills * 3 && hook_kills + time_kills < kills; ++it) {
       // a kill point inside a write (half the runs), or a random time
       const bool hook = it % 2 == 1;
@@ -213,7 +214,8 @@ int main(int, char**) {
       }
       (void)started;
       const bool by_signal = WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL;
-      if (!by_signal && !done) ++bad;   // the child failed in some other way
+      if (!by_signal && !done) ++harness_bad;   // the child failed in some other way (it did not start, or stopped): that is the test's fault, never a catch
+      if (saw_start) ++started_runs;
       if (done) ++reached_max;
       if (by_signal && (in_flush || (hook && kill_at > 0))) ++mid;
       if (by_signal) (hook ? hook_kills : time_kills)++;
@@ -232,15 +234,17 @@ int main(int, char**) {
         prev_n = 0;
       }
     }
-    std::printf("KILLS %s: %d kills wanted, %d done (%d by a point inside the store's write, %d by the clock), %d of them while a save was being made, %d runs reached the end, %d checks failed\n",
-                naive ? "control (one copy written in place)" : "store", kills, hook_kills + time_kills, hook_kills, time_kills, mid, reached_max, bad);
+    std::printf("KILLS %s: %d kills wanted, %d done (%d by a point inside the store's write, %d by the clock), %d of them while a save was being made, %d runs reached the end, %d checks failed, %d children began their work, %d children failed to run\n",
+                naive ? "control (one copy written in place)" : "store", kills, hook_kills + time_kills, hook_kills, time_kills, mid, reached_max, bad, started_runs, harness_bad);
+    started_ok = started_ok && started_runs >= kills / 3 && harness_bad == 0;
     if (!naive) { total_bad = bad; total_mid = mid; by_hook = hook_kills; by_time = time_kills; made.push_back("real"); }
     else naive_bad = bad;
   }
   (void)by_hook; (void)by_time;
   ok(total_bad == 0, "200 kills at random moments of a run of saves: the region always holds the last acknowledged step or the one being saved, with exactly its blocks");
   ok(by_hook + by_time >= 200 && total_mid >= 60, "at least 60 of the 200 kills came while a save was being made (inside or around the store's write)");
-  ok(naive_bad > 0, "control: a store with one copy written in place is caught by the same check");
+  ok(started_ok, "every child program started and did its work (at least a third of the runs of each pass printed their first line, and none stopped in another way): a catch can never be a program that failed to run");
+  ok(naive_bad > 0 && started_ok, "control: a store with one copy written in place is caught by the same check");
   // clean up the folders by name (no wildcard, no recursion)
   for (const char* sub : {"/real", "/naive"}) {
     const std::string d = root + sub;
