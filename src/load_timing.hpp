@@ -64,6 +64,15 @@ inline void lt_report(const char* label) {
     for (int i = 0; i < int(LtPhase::kCount); ++i) { s.ns[i] = 0; s.calls[i] = 0; }
 }
 
+// A point on the timeline of a start: "LTEVENT name epoch_ms" (milliseconds since the Unix epoch, to be compared with the time a script took
+// before it started the program). One-shot variant for places in a loop.
+inline void lt_event(const char* name) {
+    if (!lt_on()) return;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::fprintf(stderr, "LTEVENT %s %lld\n", name, (long long)ms);
+}
+inline void lt_event_once(const char* name, bool& done) { if (!done) { done = true; lt_event(name); } }
+
 }  // namespace ember
 #define EMBER_LT_CAT2(a, b) a##b
 #define EMBER_LT_CAT(a, b) EMBER_LT_CAT2(a, b)

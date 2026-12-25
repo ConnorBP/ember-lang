@@ -1,6 +1,7 @@
 // console/native/pocket_sdl.cpp - SDL2 windowed frontend of the native Ember Pocket runtime.
 // Moved verbatim from console/linux/main.cpp (GA-POCKET-01).
 
+#include "load_timing.hpp"
 #include "pocket_sdl.hpp"
 
 #include "display_core.hpp"
@@ -531,10 +532,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     Uint32 init_flags = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
     if (!opt.no_audio) init_flags |= SDL_INIT_AUDIO;
-    if (SDL_Init(init_flags) != 0) {
+    ember::lt_event("sdl_init_begin");
+    if (SDL_Init(init_flags & SDL_INIT_VIDEO) != 0) {
         std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    ember::lt_event("sdl_video_done");
+    if (SDL_InitSubSystem(init_flags & (SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK)) != 0) {
+        std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    ember::lt_event("sdl_pads_done");
+    if ((init_flags & SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    ember::lt_event("sdl_init_done");
     install_signal_handlers();
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
@@ -569,7 +582,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
             const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
+            ember::lt_event("gl_window_open");
             use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
+            ember::lt_event("gl_finish_done");
             if (!use_gl) glp.close();
         }
         if (use_gl) {
@@ -679,6 +694,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::fflush(stdout);
     }
 
+    ember::lt_event("model_ready");
     AudioSynth synth;
     if (!opt.no_audio) {
         if (synth.init(opt.quiet)) {
@@ -847,7 +863,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
         }
-        if (swap) { SDL_GL_SwapWindow(win); glp.sg.pace_poll(); }
+        if (swap) { SDL_GL_SwapWindow(win); { static bool once = false; ember::lt_event_once("first_swap", once); } glp.sg.pace_poll(); }
     };
     // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
     // false when the CPU picture is to be used: no shader on the screen, an ES 2.0 context, a program that did not compile.
@@ -964,6 +980,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
                 const int loaded0 = glp.sg.cache_stats().loaded;
                 shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+                ember::lt_event("shader_program_added");
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
                 if (!opt.quiet) std::printf("SHADER %d %s in %.1f ms (%d bytes of GLSL)\n", k, glp.sg.cache_stats().loaded > loaded0 ? "loaded from its saved program" : "compiled on the GPU", double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
             }
@@ -1664,6 +1681,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();
             SDL_GL_SwapWindow(win);
+            { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();
             const uint64_t s1 = SDL_GetPerformanceCounter();
             swap_ms = double(s1 - s0) * 1000.0 / freq;

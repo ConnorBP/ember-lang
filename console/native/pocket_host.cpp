@@ -1003,6 +1003,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
 }
 
 int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
+    lt_event("main_start");
     install_signal_handlers();
 
     Options opt;
@@ -1256,6 +1257,7 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         }
     }
 
+    lt_event("scripts_and_market_ready");
     policy.scripts_dir = opt.scripts_dir;
     policy.market_install_dir = market.install_dir();
     CartSource initial;
@@ -1265,9 +1267,11 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         return 2;
     }
 
+    lt_event("cart_resolved");
     bool watchdog_armed = false;
     if (!load_cart_with_watchdog(initial, opt.saves_dir, opt.quiet, watchdog_armed, &market)) return 2;
 
+    lt_event("cart_loaded");
     if (!opt.headless) {
         if (defaults.run_windowed) return defaults.run_windowed(opt, initial, market, watchdog_armed);
         std::fprintf(stderr,
