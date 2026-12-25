@@ -13,7 +13,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 devs="$("$GLTEST" --list-egl-devices 2>&1 || true)"
 idx="$(echo "$devs" | sed -n 's/^software=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
 [ -n "$idx" ] || skip "no software EGL device"
-export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
+export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 EMBER_SHADER_PACE=off EMBER_DISPLAY_LADDER=off SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
 T="$(mktemp -d "${TMPDIR:-/tmp}/ember_shader_e2e.XXXXXX")"
 mkdir "$T/scripts" "$T/saves"
 FILES=()

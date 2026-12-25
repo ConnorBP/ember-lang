@@ -19,6 +19,7 @@ FILES=()
 cleanup() { for f in "${FILES[@]}"; do rm -f "$f"; done; rmdir "$T/scripts" "$T" 2>/dev/null || true; }
 trap cleanup EXIT
 # EMBER_SHADER_PACE=off: on a slow or busy machine the pace draws coarser pictures, at another moment in each run.
+# EMBER_DISPLAY_LADDER=off: a machine that shows 90 pictures a little too slowly gets a simpler glow (one step of 255 in some pixels).
 # where two pictures differ: how many pixels, in which rectangle, by how much
 ppm_diff() {
     command -v python3 >/dev/null || return 0
@@ -47,7 +48,7 @@ for c in cairnlight kiln_stack mosskeep; do
     cp "$REPO/console/carts/$c.ember" "$T/scripts/"; FILES+=("$T/scripts/$c.ember")
     for m in 0 1; do
         S="$T/saves$m"; mkdir "$S"
-        o="$(EMBER_OVERLAP=$m EMBER_SHADER_PACE=off timeout -k 5 150 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$S" --cart "$c" --seed 7 --ticks 120 --no-audio \
+        o="$(EMBER_OVERLAP=$m EMBER_SHADER_PACE=off EMBER_DISPLAY_LADDER=off timeout -k 5 150 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$S" --cart "$c" --seed 7 --ticks 120 --no-audio \
             --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$T/$c.$m.ppm" 2>&1)" || fail "$c: run $m failed: $o"
         FILES+=("$T/$c.$m.ppm"); rmdir "$S" 2>/dev/null || true
         echo "$o" | grep -q 'OpenGL ES 2.0 unavailable' && skip "no offscreen OpenGL ES context"
