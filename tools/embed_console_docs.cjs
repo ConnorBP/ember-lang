@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const REL_OUT = 'web/console/ide_docs_data.js';
-const MAX_BYTES = 368 * 1024;
+const MAX_BYTES = 376 * 1024;
 const GATE3 = /alert\(|confirm\(|prompt\(|window\.open\(|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function/;
 
 // ---- the tables (spec 2.13.8; ASCII only) --------------------------------------------------------------------------
@@ -258,7 +258,7 @@ function build(repo) {
     data.pages.map(aj).join(',\n') + '\n]\n}; })();\n';
   if (/[^\n\x20-\x7e]/.test(out)) throw new Error('embed_console_docs: the output holds a character that is not printable ASCII');
   const bytes = Buffer.byteLength(out);
-  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (368 KB, raised from 344 KB for the shader page and endless worlds)');
+  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (376 KB, raised from 368 KB for the LAGOON guide section, from 344 KB for the shader page and endless worlds)');
   return { out, data, notes };
 }
 

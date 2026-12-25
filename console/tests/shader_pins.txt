@@ -8,6 +8,13 @@ console/carts/wyrm_grid.ember 0 5324 83773deca20d3693
 console/examples/shaders/bitfield.ember 0 4037 25cfb7ed7713be45
 console/examples/shaders/cave.ember 0 4006 f11316e3e458b37e
 console/examples/shaders/clouds.ember 0 10777 25f2699027931815
+console/examples/shaders/lagoon.ember 0 16049 fdd923c4e74d4552
+console/examples/shaders/lagoon/lagoon_1.ember 0 10605 e0ae494fb51c3f5f
+console/examples/shaders/lagoon/lagoon_2.ember 0 11208 470ea42ae49cd51d
+console/examples/shaders/lagoon/lagoon_3.ember 0 11769 5dc1b9cd287dd392
+console/examples/shaders/lagoon/lagoon_4.ember 0 12583 d926f3f8596167f9
+console/examples/shaders/lagoon/lagoon_5.ember 0 12974 f2bd8a4ac68f6ba1
+console/examples/shaders/lagoon/lagoon_6.ember 0 13470 d18160670cba7611
 console/examples/shaders/mandel.ember 0 4008 d995a3de65d49517
 console/examples/shaders/mist.ember 0 3757 20097ecfda4ab37e
 console/examples/shaders/plasma.ember 0 3402 943e57ea439d2fe4

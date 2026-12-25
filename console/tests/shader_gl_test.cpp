@@ -1157,7 +1157,7 @@ int glsl_dump(const std::string& repo) {
   ec_set_backend(0);
   for (int i = 0; i < ec_catalog_count(); ++i)
     one(std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))), std::string(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i))));
-  for (const char* d : {"/console/tests/shaders/", "/console/examples/shaders/", "/console/tests/shaders_vox/"}) {
+  for (const char* d : {"/console/tests/shaders/", "/console/examples/shaders/", "/console/examples/shaders/lagoon/", "/console/tests/shaders_vox/"}) {
     std::vector<std::string> names;
     if (DIR* dd = opendir((repo + d).c_str())) { while (dirent* e = readdir(dd)) { std::string n = e->d_name; if (n.size() > 6 && n.substr(n.size() - 6) == ".ember") names.push_back(n); } closedir(dd); }
     std::sort(names.begin(), names.end());
@@ -1760,6 +1760,15 @@ int main(int argc, char** argv) {
       }
       closedir(d);
     }
+    // the clear-water example and its six steps are compared too (chip against processor)
+    for (const std::string sub : {"/console/examples/shaders/lagoon", "/console/examples/shaders"})
+      if (DIR* d = opendir((repo + sub).c_str())) {
+        while (dirent* e = readdir(d)) {
+          const std::string n = e->d_name;
+          if (n.compare(0, 6, "lagoon") == 0 && n.size() > 6 && n.compare(n.size() - 6, 6, ".ember") == 0) carts.push_back(repo + sub + "/" + n);
+        }
+        closedir(d);
+      }
     std::sort(carts.begin(), carts.end());
   }
   Egl egl;

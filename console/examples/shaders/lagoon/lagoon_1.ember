@@ -1,0 +1,37 @@
+// LAGOON, step 1 of 6: depth decides the colour.
+// A map from above. The ground is a formula; the water over it is bluer the deeper it is, in flat steps of the palette.
+global t: f32 = 0.0;
+
+// the ground: above 0 it is land, below 0 it lies under water (a map seen from above, 12 pixels to a unit)
+fn ground(x: f32, z: f32) -> f32 {
+    let beach: f32 = -(x + 1.6 + sin(z * 0.8) * 0.8) * 0.55;                         // the shore swings in and out
+    let isle: f32 = noise(x * 0.3 + 5.0, z * 0.3) * 8.0 - 5.6;                       // islands further out
+    return max(max(beach, isle), -3.2);
+}
+
+@shader
+fn lagoon(x: f32, y: f32) -> i64 {
+    let wx: f32 = (x - 80.0) / 12.0;
+    let wz: f32 = (72.0 - y) / 12.0;
+    let g: f32 = ground(wx, wz);
+    if (g > 0.0) { return g > 1.2 ? (noise(wx * 4.0, wz * 4.0) > 0.5 ? 13 : 12) : 11; }   // sand, and speckled grass higher up
+    let depth: f32 = -g;
+    return clamp(floor(6.5 - min(depth, 2.1) * 2.5), 0.0, 6.0) as i64;               // 6 light and shallow ... 0 dark and deep
+}
+
+@entry
+fn boot() -> i64 {
+    palette(r"""
+        0b1f4b:ABYSS   10356f:DEEP    14528f:BLUE    1878ab:SEA
+        1f9fbf:REEF    3cc4c6:TEAL    7fe3cd:MINT    c4f7e2*2:FROTH
+        fbfff4*3:FOAM  c79f6b:WETSAND e6c98d:SAND    fbe9b7:DRYSAND
+        3f8f63:LEAF    7cc46c:GRASS   a9e0f2:HAZE    6fbfe8:SKY
+    """);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    shade(lagoon);
+    color(0); cursor(5, 5); text("STEP 1"); color(8); cursor(4, 4); text("STEP 1");
+}

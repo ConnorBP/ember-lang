@@ -1,0 +1,59 @@
+// LAGOON, step 4 of 6: light on the shallow ground.
+// Where the water is shallow the sun makes thin bright lines on the sand beneath it. They fade out as the water gets deep.
+global t: f32 = 0.0;
+
+// the ground: above 0 it is land, below 0 it lies under water (a map seen from above, 12 pixels to a unit)
+fn ground(x: f32, z: f32) -> f32 {
+    let beach: f32 = -(x + 1.6 + sin(z * 0.8) * 0.8) * 0.55;                         // the shore swings in and out
+    let isle: f32 = noise(x * 0.3 + 5.0, z * 0.3) * 8.0 - 5.6;                       // islands further out
+    return max(max(beach, isle), -3.2);
+}
+
+// the waves, 0 (trough) to 1 (crest): two noises that bend each other and drift the same way
+fn swell(x: f32, z: f32) -> f32 {
+    let bend: f32 = noise(x * 0.5 + t * 0.25, z * 0.5) * 1.6;
+    return noise(x * 0.9 + bend + t * 0.7, z * 1.3 + t * 0.35) * 0.6 + noise(x * 2.1 + t * 0.9, z * 2.6 - bend + t * 0.5) * 0.4;
+}
+
+// light on the ground under shallow water: thin bright lines where two noises cross
+fn dance(x: f32, z: f32) -> f32 {
+    let a: f32 = abs(noise(x * 1.9 + t * 0.6, z * 1.9 + t * 0.2) - 0.5);
+    let b: f32 = abs(noise(x * 2.3 - t * 0.4, z * 2.1 + t * 0.5 + 7.0) - 0.5);
+    return clamp(1.0 - (a + b) * 5.0, 0.0, 1.0);
+}
+
+@shader
+fn lagoon(x: f32, y: f32) -> i64 {
+    let wx: f32 = (x - 80.0) / 12.0;
+    let wz: f32 = (72.0 - y) / 12.0;
+    let g: f32 = ground(wx, wz);
+    let wet: f32 = 0.09 + 0.04 * sin(t * 1.4 + wx * 0.7);
+    if (g > 0.0) { return g < wet ? 10 : (g > 1.2 ? (noise(wx * 4.0, wz * 4.0) > 0.5 ? 13 : 12) : 11); }
+    let w: f32 = swell(wx, wz);
+    let first: f32 = -g;
+    let edge: f32 = 1.0 - clamp(first * 1.7, 0.0, 1.0);
+    let foam: f32 = edge * 1.15 - noise(wx * 3.0 + t * 0.5, wz * 3.4 - t * 0.3) * 0.75 + 0.1 * sin(t * 1.4 + wx * 0.7);
+    if (foam > 0.42) { return 8; }
+    if (foam > 0.24) { return 7; }
+    let depth: f32 = first + (w - 0.5) * 0.25;
+    let glow: f32 = dance(wx, wz) * smoothstep(1.6, 0.4, depth);                     // full where it is shallow, none past 1.6
+    return clamp(floor(6.5 - min(depth, 2.1) * 2.5 + glow * 2.4 + (w - 0.5) * 2.1 + 0.5), 0.0, 6.0) as i64;
+}
+
+@entry
+fn boot() -> i64 {
+    palette(r"""
+        0b1f4b:ABYSS   10356f:DEEP    14528f:BLUE    1878ab:SEA
+        1f9fbf:REEF    3cc4c6:TEAL    7fe3cd:MINT    c4f7e2*2:FROTH
+        fbfff4*3:FOAM  c79f6b:WETSAND e6c98d:SAND    fbe9b7:DRYSAND
+        3f8f63:LEAF    7cc46c:GRASS   a9e0f2:HAZE    6fbfe8:SKY
+    """);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    t += 0.0167;
+    shade(lagoon);
+    color(0); cursor(5, 5); text("STEP 4"); color(8); cursor(4, 4); text("STEP 4");
+}

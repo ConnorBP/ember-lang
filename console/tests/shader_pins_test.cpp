@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
   }
   std::vector<std::string> files;
   list_dir(repo, "console/examples/shaders", files);
+  list_dir(repo, "console/examples/shaders/lagoon", files);
   list_dir(repo, "console/tests/shaders", files);
   list_dir(repo, "console/tests/shaders_vox", files);
   for (const char* c : {"wyrm_grid", "lantern_cross", "drift_rock", "cairnlight", "kiln_stack", "prism_break", "room_404"}) files.push_back(std::string("console/carts/") + c + ".ember");
