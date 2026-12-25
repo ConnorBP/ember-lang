@@ -8291,6 +8291,7 @@ global gl_fogw: f32 = 15.2;
 global gl_sun: vec3;                // the direction to the sun, one long
 global gl_moon: vec3;
 global gl_day: f32 = 1.0;           // how much daylight there is: 1 noon, 0 night
+global gl_sun_ok: i64 = 0;          // 1 once the map of the shadows is ready for the sun's direction
 global gl_sunk: f32 = 1.0;          // how strongly the sun lights things: 0 at the horizon
 global gl_beam: vec3;               // the light that throws the shadows: the sun, or the moon at night; gl_beams how strong it is
 global gl_beams: f32 = 1.0;
@@ -8307,8 +8308,6 @@ global gl_mz: i64 = 0 - 1;
 global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
-const GL_SUN_EXACT: i64 = 0;        // 0: the sun by sample points (fast); 1: the exact shadow walk, vox_clear
-const GL_SHADOW: f32 = 24.0;        // how far a shadow ray looks for the sun, in blocks
 
 const GL_PI: f32 = 3.14159265;
 
@@ -8349,8 +8348,15 @@ fn gl_sky_setup() {
     // the light that throws the shadows: the sun, or the moon (it stands opposite); they change over at the horizon, where both are dark. What a face gets of it is counted from a
     // place a little to the south when it stands high, so that at noon the south sides are lit and not only the tops
     // The shadows never grow longer than two and a half times what throws them: a lower sun would lay the whole valley in the shade of its hills for a third of the day
-    if (sy >= 0.0f) { gl_beam = normalize(vec3(sx, sy * 1.1f, sx * 0.42f + 0.34f * sy * sy)); }
-    else { gl_beam = normalize(vec3(0.0f - sx, 0.0f - sy * 1.1f, 0.34f * sy * sy - sx * 0.42f)); }
+    // the sun map (vox_sun) is swept along one fixed azimuth: the light stays in the plane x : z = 1 : 0.42 and only its height changes, so the map is swept once and never again
+    // while the day passes. The lowest height is 0.4 of the way along x (the shadows never grow longer than two and a half times what throws them).
+    if (sy >= 0.0f) {
+        gl_sun_ok = vox_sun((sx * 1000.0f) as i64, (max(sy * 1.1f, 0.4f * abs(sx)) * 1000.0f) as i64, (sx * 420.0f) as i64);
+        gl_beam = normalize(vec3(sx, sy * 1.1f, sx * 0.42f + 0.34f * sy * sy));
+    } else {
+        gl_sun_ok = vox_sun(((0.0f - sx) * 1000.0f) as i64, (max(0.0f - sy * 1.1f, 0.4f * abs(sx)) * 1000.0f) as i64, ((0.0f - sx) * 420.0f) as i64);
+        gl_beam = normalize(vec3(0.0f - sx, 0.0f - sy * 1.1f, 0.34f * sy * sy - sx * 0.42f));
+    }
     gl_sunk = clamp(gl_sun.y * 4.0f, 0.0f, 1.0f) * (1.0f - 0.6f * n);
     gl_beams = sy >= 0.0f ? 0.66f * gl_sunk : 0.2f * n * clamp(0.0f - gl_sun.y * 4.0f, 0.0f, 1.0f);
     gl_dusk = clamp(1.0f - abs(gl_sun.y) * 4.5f, 0.0f, 1.0f);
@@ -8414,6 +8420,7 @@ fn gl_loading() {
     if (gl_on == 0) { return; }
     gl_wait += 1;
     vox_view();
+    gl_sky_setup();
     gl_warm = 1;
     shade(158, 142, 2, 2, land);
     gl_warm = 0;
@@ -8545,15 +8552,6 @@ fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
-// the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block
-fn gl_sun_ray(p: vec3, d: vec3, o: f32, n: i64, step: f32) -> f32 {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (i >= n) { return 1.0; }
-        let q: vec3 = p + d * (o + i as f32 * step);
-        if (gl_solid(floor(q.x) as i64, floor(q.y) as i64, floor(q.z) as i64) > 0.5) { return 0.0; }
-    }
-    return 1.0;
-}
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
 fn far_c(c: i64) -> i64 {
     if (gl_wet != 0 || gl_dusk < 0.2) { return C_MIST; }
@@ -8640,7 +8638,7 @@ fn land(x: f32, y: f32) -> i64 {
         // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit)
         let mut seen: f32 = 0.0;
         let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
-        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = gl_sun_ray(h.at + n * 0.5, gl_beam, 0.6 + 0.9 * dth * 2.0 / 1.5, 8, 2.0); }   // water never uses it
+        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = vox_sunlit(h); }   // water never uses it
         let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
         // and a little fill in the day's shade (a shaded face is never black)
         let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
