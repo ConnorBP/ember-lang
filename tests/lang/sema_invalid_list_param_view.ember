@@ -1,0 +1,4 @@
+// expect-error: expected i64[..], got i64[]; pass the list itself, not a view of it
+global xs: i64[..];
+fn add(l: i64[..]) { push(l, 1); }
+fn main() -> i64 { add(xs[..]); return 0; }

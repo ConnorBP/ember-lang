@@ -1,0 +1,4 @@
+// expect-error: the value of this assignment calls a function, and the list may move while it runs
+global xs: i64[..];
+fn grow() -> i64 { push(xs, 1); return 5; }
+fn main() -> i64 { push(xs, 100); xs[0] += grow(); return xs[0]; }

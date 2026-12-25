@@ -22,6 +22,9 @@
 #include "codegen.hpp"
 #include "context.hpp"
 #include "globals.hpp"
+#include "list_store.hpp"
+#include "typed_containers.hpp"
+#include "store_context.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 #include "parser.hpp"
@@ -64,6 +67,10 @@ struct Module {
     GlobalsBlock gb;
     std::vector<uint8_t> gb_store;
     std::vector<uint8_t> initial_image;   // the store right after eval_global_initializers (for ec_reset)
+    // Growable lists `T[..]`: the memory of every list global, freed with the module. 16 MiB for all of them (the console's
+    // own limit, GA-LANG-14 4.9); null when the cart declares no list. Declared after gb_store so it goes first.
+    std::shared_ptr<StoreQuota> list_quota;
+    std::unique_ptr<ListStore> lists;
     StructLayoutTable layouts;
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
@@ -295,6 +302,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
     if (sprep.active) register_shader_natives(m->natives);
     if (lprep.active || lprep.far_active) register_land_natives(m->natives);
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
@@ -403,6 +411,14 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         eval_global_initializers(m->prog, gic);
     }
     m->initial_image = m->gb_store;
+    {
+        auto places = list_places(m->prog, m->gb.offsets, m->layouts);
+        if (!places.empty()) {
+            m->list_quota = std::make_shared<StoreQuota>();
+            m->list_quota->set_mem_limit(uint64_t(16) << 20);   // the console: 16 MiB of list memory in all
+            m->lists = std::make_unique<ListStore>(m->gb_store.data(), m->gb_store.size(), std::move(places), m->list_quota);
+        }
+    }
 
     m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
@@ -648,6 +664,47 @@ MigrateStats migrate(const Module& old_m, Module& new_m, std::string& diag) {
         const auto ot_it = old_m.gb.types.find(key);
         const auto ns_it = new_m.gb.sizes.find(key);
         const auto os_it = old_m.gb.sizes.find(key);
+        // A growable list global of the same type keeps its elements: the new module takes over the old blocks (GA-LANG-14 4.8).
+        // A global struct that holds a list is not plain data, so it starts over like any other changed global.
+        // "The same type" is what it is for a plain global: the element (and a map's key) must have the same layout, not only the
+        // same name and size, or old bytes would be read as another type (a bounded list's length, an enum, a bool).
+        auto same_layout = [&](const Type* a, const Type* b) {
+            if (!a || !b || a->to_string() != b->to_string()) return false;
+            if (!plain_type(a, new_m.layouts, new_memo, 0) || !plain_type(b, old_m.layouts, old_memo, 0)) return false;
+            while (a->array_len > 0 && a->elem && b->array_len > 0 && b->elem) {
+                if (a->array_len != b->array_len) return false;
+                a = a->elem.get();
+                b = b->elem.get();
+            }
+            if (a->array_len != b->array_len || a->prim != b->prim || a->enum_name != b->enum_name || a->struct_name != b->struct_name)
+                return false;
+            return a->struct_name.empty() || plain_fingerprint(a->struct_name, new_m.layouts, new_memo) ==
+                                             plain_fingerprint(b->struct_name, old_m.layouts, old_memo);
+        };
+        auto part = [](const Type* t, const StructLayoutTable& L, const char* field) -> const Type* {   // the element or key type of a list or map
+            const auto st = L.find(t->struct_name);
+            if (st == L.end()) return nullptr;
+            const auto sf = st->second.fields.find("s");
+            if (sf == st->second.fields.end() || !sf->second.ty || !sf->second.ty->elem) return nullptr;
+            const auto core = L.find(sf->second.ty->elem->struct_name);
+            if (core == L.end()) return nullptr;
+            const auto f = core->second.fields.find(field);
+            if (f == core->second.fields.end() || !f->second.ty || !f->second.ty->elem) return nullptr;
+            return &*f->second.ty->elem;
+        };
+        auto same_list_type = [&](const Type* a, const Type* b) {
+            if (!same_layout(part(a, new_m.layouts, "v"), part(b, old_m.layouts, "v"))) return false;
+            const Type* ka = part(a, new_m.layouts, "k");
+            const Type* kb = part(b, old_m.layouts, "k");
+            return (!ka && !kb) || same_layout(ka, kb);
+        };
+        if (nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() && nt_it->second && ot_it->second &&
+            tc::is_growable(nt_it->second) && nt_it->second->to_string() == ot_it->second->to_string() &&
+            new_m.lists && old_m.lists && same_list_type(nt_it->second, ot_it->second) &&
+            new_m.lists->adopt(const_cast<ListStore&>(*old_m.lists), oo->second, no->second)) {
+            ++st.kept;
+            continue;
+        }
         bool ok = nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() &&
                   ns_it != new_m.gb.sizes.end() && os_it != old_m.gb.sizes.end();
         if (ok) {

@@ -1,0 +1,14 @@
+// Hostile: a view survives clear, shrink and refill; its length stays, what it shows is whatever lies there.
+global xs: i64[..];
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 20; i += 1) { push(xs, i); }
+    let v = xs[..];
+    clear(xs);
+    for (let mut i: i64 = 0; i < 5; i += 1) { push(xs, 1000 + i); }
+    let mut s: i64 = 0;
+    for (x in v) { s += x; }
+    reserve(xs, 5000);
+    for (x in v) { s += x; }
+    v[19] = 4;
+    return s + len(v);
+}

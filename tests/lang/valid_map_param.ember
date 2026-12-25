@@ -1,0 +1,24 @@
+// expect: 86247
+// GA-LANG-14 phase 3: a parameter `m: map[K]V` is a reference to the caller's map: what the callee does, the caller sees; also for a
+// map that is a struct field or an element of a global array, through a second call, and with recursion.
+struct World { loot: map[u32]i64; n: i64; }
+global w: World;
+global tab: map[u8]i64;
+global grid: map[u8]i64[2];
+
+fn bump(m: map[u32]i64, k: u32, by: i64) { if (has(m, k)) { m[k] += by; } else { m[k] = by; } }
+fn bump2(m: map[u32]i64, k: u32) { bump(m, k, 1); bump(m, k + 1, 2); }
+fn total(m: map[u32]i64) -> i64 { let mut s: i64 = 0; for (k in m) { s += m[k] * (k as i64 + 1); } return s + len(m) * 1000 + get(m, 77, 5); }
+fn deep(m: map[u8]i64, n: i64) { if (n > 0) { m[n as u8] = n * n; deep(m, n - 1); } }
+fn rowsum(g: map[u8]i64[2], k: u8) -> i64 { return g[k][0] + g[k][1]; }
+fn first(m: map[u8]i64) -> i64 { for (k in m) { return k as i64; } return -1; }
+
+fn main() -> i64 {
+    bump2(w.loot, 10);
+    bump2(w.loot, 10);
+    bump(w.loot, 11, 100);
+    deep(tab, 6);
+    grid[3] = [4, 5];
+    grid[3][1] += 1;
+    return total(w.loot) + total(w.loot) * 7 + tab[6] + tab[1] + rowsum(grid, 3) + first(tab) * 10000;
+}

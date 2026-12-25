@@ -1,0 +1,10 @@
+// expect: 10124
+// GA-LANG-14 phase 3: `has` and `get` are type-directed, so user functions of the same names keep working next to a map.
+global m: map[u32]i64;
+fn has(a: i64, b: i64) -> i64 { return a + b; }
+fn get(a: i64, b: i64, c: i64) -> i64 { return a * b + c; }
+
+fn main() -> i64 {
+    m[1] = 10;
+    return has(3, 4) + get(2, 3, 4) + (has(m, 1) ? 100 : 0) + get(m, 1, 0) * 1000 + get(m, 2, 7);
+}

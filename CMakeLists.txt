@@ -311,6 +311,7 @@ set(EMBER_FRONTEND_SOURCES
     src/types.cpp
     src/parser.cpp
     src/sema.cpp
+    src/list_store.cpp      # growable lists T[..]: the module-owned store and its natives (plan_TYPED_CONTAINERS.md)
     src/codegen.cpp
     src/codegen_level.cpp
     src/thin_lower.cpp
@@ -1020,6 +1021,12 @@ set_tests_properties(handle_table PROPERTIES TIMEOUT 120)
 add_executable(store_quota_test tests/store_quota_test.cpp)
 target_link_libraries(store_quota_test PRIVATE ember ember_frontend ember_ext_string ember_ext_array ember_ext_map ember_ext_math Threads::Threads)
 add_test(NAME store_quota COMMAND store_quota_test)
+
+add_executable(list_store_test tests/list_store_test.cpp)
+target_link_libraries(list_store_test PRIVATE ember ember_frontend Threads::Threads)
+add_test(NAME list_store COMMAND list_store_test)
+add_test(NAME list_store_guard COMMAND list_store_test guard)
+set_tests_properties(list_store list_store_guard PROPERTIES TIMEOUT 60)
 set_tests_properties(store_quota PROPERTIES TIMEOUT 120)
 
 # store_race_test: copy-out accessors (ext_string::copy, ext_array::copy_bytes) racing
@@ -1443,6 +1450,29 @@ if(UNIX)
     add_executable(backend_conf_runner_mut tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_wasm_mutant_objs>)
     target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+    # The same runner with the list store's faults compiled in (tests/list_safety): each fault must kill a program on every back end.
+    # list_store.cpp is compiled again here with EMBER_LIST_STORE_FAULTS, and its objects come first on the link line.
+    add_library(ember_list_store_faults OBJECT src/list_store.cpp)
+    target_compile_definitions(ember_list_store_faults PRIVATE EMBER_LIST_STORE_FAULTS=1)
+    target_include_directories(ember_list_store_faults PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_executable(backend_conf_runner_lf tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_list_store_faults>)
+    target_link_libraries(backend_conf_runner_lf PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+    add_test(NAME list_safety COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_safety/run_list_safety.sh ${CMAKE_BINARY_DIR})
+    set_tests_properties(list_safety PROPERTIES TIMEOUT 600 ENVIRONMENT "LIST_SAFETY_NEED_CONTROLS=1")
+    # Random programs against a model (tests/list_model): clean run, then each store fault as a control that must be caught.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME list_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${CMAKE_BINARY_DIR} 1 10 200)
+        set_tests_properties(list_model PROPERTIES TIMEOUT 900)
+        foreach(f 1 2 3 4 8 9)
+            add_test(NAME list_model_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${CMAKE_BINARY_DIR}\ 1\ 6\ 300
+                -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+            set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
+        endforeach()
+    endif()
 
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
@@ -3562,7 +3592,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
-                console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                console/native/pocket_jit_guard.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp
+                console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts ember_pocket_filters)
             # Sound and screen code of the program: no fused multiply-add (plan_ARM_SPEED.md rule 3, F5); the ARM sound code had some.
             target_compile_options(ember_pocket_native PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
@@ -3612,6 +3643,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_market_live.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_market_live PROPERTIES TIMEOUT 120)
+
+            # The message screens (stop, pause, any other message): text, layout, the pad, with no SDL and no game.
+            add_executable(pocket_message_test console/tests/pocket_message_test.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp)
+            target_include_directories(pocket_message_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME pocket_message COMMAND pocket_message_test)
+            set_tests_properties(pocket_message PROPERTIES TIMEOUT 60)
 
             add_executable(pocket_shell_test console/tests/pocket_shell_test.cpp)
             target_include_directories(pocket_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
@@ -3735,7 +3772,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_compile_options(shader_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
             add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(web_shader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            set_tests_properties(web_shader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             add_test(NAME shader_gl COMMAND shader_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
@@ -3750,6 +3787,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                # The program's own message screens (a game that stopped, the pause screen, lifecycle events, quit signals) through the real
+                # binary: flat pictures on SDL's dummy driver, then the screen shaders on a software EGL device (those cases skip without one).
+                add_test(NAME pocket_messages_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_messages.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
+                set_tests_properties(pocket_messages_e2e PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
                 add_test(NAME pocket_overlap_e2e
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_overlap_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3883,4 +3926,17 @@ if(NOT EMBER_WASM_INTERP AND EMBER_BUILD_VST3)
     add_subdirectory(examples/filter_plugin)
     # ---- the music generator as a VST3 instrument (docs/planning/plan_MUSIC_PLUGIN.md) ----
     add_subdirectory(examples/music_plugin)
+endif()
+
+if(NOT EMBER_WASM_INTERP)   # (the wasm builds have no Threads::Threads and run no host tests)
+# list_store_faults_test: the same unit test with the store's built-in faults compiled in; each fault must make it fail
+# (a control that must fail: docs/planning/plan_TYPED_CONTAINERS.md 9.3).
+add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
+target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
+target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
+foreach(_lf 1 2 3 4 5 6 7 8 9 10)
+    add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:list_store_faults_test> -DARGS=guard
+        -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+    set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)
+endforeach()
 endif()

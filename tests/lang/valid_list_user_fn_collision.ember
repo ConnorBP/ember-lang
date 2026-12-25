@@ -1,0 +1,10 @@
+// expect: 15
+// GA-LANG-14 phase 2: the list builtins are type-directed, so user functions of the same names keep working.
+global xs: i64[..];
+fn push(a: i64, b: i64) -> i64 { return a + b; }
+fn len(a: i64, b: i64) -> i64 { return a * b; }
+
+fn main() -> i64 {
+    push(xs, 1);
+    return push(3, 4) + len(2, 3) + len(xs) + 1;
+}

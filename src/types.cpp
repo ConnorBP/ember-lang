@@ -84,6 +84,7 @@ bool Type::same(const Type& o) const {
     if (struct_name != o.struct_name) return false;
     if (enum_name != o.enum_name) return false;
     if (is_slice != o.is_slice) return false;
+    if (list_ref != o.list_ref) return false;
     if (array_len != o.array_len) return false;
     if (elem && o.elem) { if (!elem->same(*o.elem)) return false; }
     else if (elem || o.elem) return false;
@@ -135,6 +136,8 @@ std::string Type::to_string() const {
         return s;
     }
     if (is_gc_ref) return elem ? ("*" + elem->to_string()) : "null";
+    if (is_slice && list_ref && elem && elem->struct_name.size() > 2 && elem->struct_name.compare(elem->struct_name.size() - 2, 2, "$c") == 0)
+        return elem->struct_name.substr(0, elem->struct_name.size() - 2);   // a reference to a list: `Vec2[..]`
     if (is_slice) return (elem?elem->to_string():std::string("?")) + "[]";
     if (array_len) return (elem?elem->to_string():std::string("?")) + "[" + std::to_string(array_len) + "]";
     if (!enum_name.empty()) return enum_name;   // typed enum type (enum E : T)

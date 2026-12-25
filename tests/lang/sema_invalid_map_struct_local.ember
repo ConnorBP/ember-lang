@@ -1,0 +1,3 @@
+// expect-error: holds a list
+struct Lv { m: map[u32]i64; }
+fn main() -> i64 { let l: Lv; return 0; }

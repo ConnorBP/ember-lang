@@ -1,0 +1,3 @@
+// expect-error: a list has no field 's'
+global xs: i64[..];
+fn main() -> i64 { return xs.s[0].v.len; }

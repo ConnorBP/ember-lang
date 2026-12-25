@@ -1,0 +1,9 @@
+// Hostile: negative and huge indices and counts reach the natives through variables.
+global xs: i64[..];
+fn main() -> i64 {
+    push(xs, 1);
+    let big: i64 = 9223372036854775807;
+    let neg: i64 = -9223372036854775807;
+    remove(xs, neg);
+    return big;
+}

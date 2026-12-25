@@ -9,14 +9,40 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ember::tc {
 
 // A bounded list type `T[..N]` is a named-struct Type whose struct_name is the canonical
 // spelling `<elem>[..N]` (see parser parse_type). No user struct name can contain `[..`.
-inline bool is_bounded_name(const std::string& n) {
-    return n.size() >= 6 && n.back() == ']' && n.find("[..") != std::string::npos;
+// A map `map[K]V` is a synthesized struct named `map[<key>]<value>` (the same shape as a growable list, with two slices in its core:
+// `k` and `v`). No user struct name can start with `map[`; the value type may itself end in `[..N]` or `[..]`, so the map names are told
+// apart FIRST by every predicate below.
+inline bool is_map_name(const std::string& n) {
+    return n.size() >= 7 && n.compare(0, 4, "map[") == 0 && n.find('$') == std::string::npos;
 }
+inline bool is_bounded_name(const std::string& n) {
+    if (is_map_name(n)) return false;
+    if (n.size() < 6 || n.back() != ']') return false;
+    const size_t p = n.rfind("[..");
+    if (p == std::string::npos || p + 4 >= n.size()) return false;   // `[..]` (a growable list) has no digits
+    for (size_t i = p + 3; i + 1 < n.size(); ++i)
+        if (n[i] < '0' || n[i] > '9') return false;
+    return true;
+}
+// A growable list `T[..]` is a synthesized struct named `<elem>[..]`; its one field `s` is a one-element
+// array of the core struct `<elem>[..]$c` that holds the {ptr, len} pair (names no user can write).
+inline bool is_growable_name(const std::string& n) {
+    if (is_map_name(n)) return true;   // a map is a place of the same kind as a list: a fixed spot with memory owned by the module's store
+    return n.size() >= 5 && n.compare(n.size() - 4, 4, "[..]") == 0 && n.find('$') == std::string::npos;
+}
+// A growable PLACE: a list `T[..]` or a map `map[K]V`.
+inline bool is_growable(const Type* t) {
+    return t && !t->is_gc_ref && !t->is_slice && t->array_len == 0 && t->prim == Prim::Void &&
+           is_growable_name(t->struct_name);
+}
+inline bool is_map(const Type* t) { return is_growable(t) && is_map_name(t->struct_name); }
+inline bool is_list(const Type* t) { return is_growable(t) && !is_map_name(t->struct_name); }
 inline bool is_bounded(const Type* t) {
     return t && !t->is_gc_ref && !t->is_slice && t->array_len == 0 && t->prim == Prim::Void &&
            is_bounded_name(t->struct_name);
@@ -39,6 +65,13 @@ inline ExprPtr field(ExprPtr base, const std::string& name, Loc l) {
 inline ExprPtr internal_field(ExprPtr base, const std::string& name, Loc l) {
     auto e = std::make_unique<FieldExpr>(); e->loc = l; e->base = std::move(base); e->field = name;
     e->tc_internal = true; return e;
+}
+inline ExprPtr call(const std::string& name, std::vector<ExprPtr> args, Loc l) {
+    auto e = std::make_unique<CallExpr>(); e->loc = l; e->name = name; e->args = std::move(args); return e;
+}
+// `base[..]` with no bounds.
+inline ExprPtr view(ExprPtr base, Loc l) {
+    auto e = std::make_unique<ViewExpr>(); e->loc = l; e->base = std::move(base); return e;
 }
 inline ExprPtr index(ExprPtr base, ExprPtr idx, Loc l) {
     auto e = std::make_unique<IndexExpr>(); e->loc = l; e->base = std::move(base); e->index = std::move(idx); return e;

@@ -1,0 +1,18 @@
+// expect: 65
+// GA-LANG-14 phase 3: a map as a field of a global struct, as a field of the elements of a global array, and as an element of a
+// global array of maps held in a struct; each is its own map.
+struct Room { items: map[u16]i64; name: u8; }
+struct Level { rooms: Room[3]; extra: map[u8]u8; }
+global lv: Level;
+
+fn main() -> i64 {
+    lv.rooms[0].items[7] = 1;
+    lv.rooms[1].items[7] = 20;
+    lv.rooms[1].items[8] = 21;
+    lv.rooms[2].items[9] = 30;
+    lv.extra[1] = 2;
+    let i = 1;
+    lv.rooms[i].items[8] += 3;
+    let n = len(lv.rooms[0].items) + len(lv.rooms[1].items) * 2 + len(lv.rooms[2].items) * 4 + len(lv.extra) * 8;
+    return n + lv.rooms[i].items[8] + lv.rooms[0].items[7] + lv.rooms[1].items[7] + get(lv.rooms[2].items, 7, 3);
+}

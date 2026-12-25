@@ -1,0 +1,12 @@
+// Hostile: insert into a list whose block is full to the last slot (7 elements, room for 8), at the front and in the middle.
+global xs: i64[..];
+global ys: u8[..];
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 7; i += 1) { push(xs, i + 1); push(ys, i as u8); }
+    insert(xs, 0, 100);
+    insert(ys, 3, 7);
+    let mut s: i64 = 0;
+    for (x in xs) { s += x; }
+    for (y in ys) { s += y as i64; }
+    return s;
+}

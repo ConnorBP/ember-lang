@@ -1,0 +1,4 @@
+// expect-error: cannot return a slice/view derived from a stack local
+global xs: i64[..];
+fn view() -> i64[] { return xs[..]; }
+fn main() -> i64 { push(xs, 1); let v = view(); return v[0]; }

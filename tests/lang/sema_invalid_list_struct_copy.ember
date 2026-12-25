@@ -1,0 +1,5 @@
+// expect-error: cannot copy a Level: it holds a list
+struct Level { walls: i64[..]; }
+global a: Level;
+global b: Level;
+fn main() -> i64 { a = b; return 0; }

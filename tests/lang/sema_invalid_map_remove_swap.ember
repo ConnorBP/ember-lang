@@ -1,0 +1,3 @@
+// expect-error: a map has no remove_swap: use remove(m, k), which keeps the order of the others
+global m: map[u32]i64;
+fn main() -> i64 { remove_swap(m, 1); return 0; }

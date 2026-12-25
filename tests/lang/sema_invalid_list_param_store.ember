@@ -1,0 +1,4 @@
+// expect-error: a list parameter cannot be stored in 'r'
+fn add(l: i64[..]) { let r = l; push(r, 1); }
+global xs: i64[..];
+fn main() -> i64 { add(xs); return 0; }

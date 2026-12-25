@@ -1,0 +1,3 @@
+// expect-error: a map has no pop: remove an entry with remove(m, k)
+global m: map[u32]i64;
+fn main() -> i64 { return pop(m); }

@@ -1,0 +1,3 @@
+// expect-error: a list cannot hold string: elements are numbers, bool, enums, and structs, arrays or bounded lists of those
+global xs: string[..];
+fn main() -> i64 { return 0; }

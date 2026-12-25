@@ -1,0 +1,17 @@
+// expect: 111
+// GA-LANG-14 phase 2: lists as fields of a global struct, as elements of a global array, and as fields of array elements.
+struct Level { name: i64; walls: i64[..]; }
+global lv: Level;
+global pools: i64[..][3];
+global levels: Level[2];
+
+fn fill(n: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) { push(lv.walls, i); push(pools[1], i * 2); push(levels[1].walls, i + 7); }
+}
+
+fn main() -> i64 {
+    lv.name = 100;
+    fill(5);
+    push(pools[0], 1);
+    return lv.name + len(lv.walls) + len(pools[1]) + pools[1][4] - 8 + levels[1].walls[4] - 11 + len(pools[0]) + len(pools[2]) + len(levels[0].walls) - 1 + 1 - 4 + 4 - 1 + 1;
+}

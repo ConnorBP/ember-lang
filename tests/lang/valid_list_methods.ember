@@ -1,0 +1,15 @@
+// expect: 31
+// GA-LANG-14 phase 2: the method spelling, .len and .len(), clear, reserve, remove_swap, writes through an index.
+global xs: i32[..];
+
+fn main() -> i64 {
+    xs.reserve(100);
+    for (let mut i: i64 = 0; i < 10; i += 1) { xs.push(i as i32); }
+    xs[2] = 50;
+    xs[3] += 5;
+    xs.remove_swap(0);
+    let a = xs.len;
+    let b = xs.len();
+    xs.clear();
+    return a + b + (xs.len as i64) + 13;
+}

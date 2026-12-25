@@ -1,0 +1,12 @@
+// Hostile: remove, remove_swap, clear and refill in loops that move the length around the block boundary.
+global xs: i64[..];
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut round: i64 = 0; round < 40; round += 1) {
+        for (let mut i: i64 = 0; i < 9 + round; i += 1) { push(xs, i * round); }
+        while (len(xs) > 3) { if (len(xs) % 2 == 0) { remove(xs, 0); } else { remove_swap(xs, len(xs) - 2); } }
+        t += xs[0] + xs[2];
+        clear(xs);
+    }
+    return t;
+}

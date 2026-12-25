@@ -1,0 +1,2 @@
+// expect-error: a growable list has no `[v; n]` form
+fn main() -> i64 { let xs: i64[..] = [0; 4]; return 0; }

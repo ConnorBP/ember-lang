@@ -1,0 +1,22 @@
+// expect: 125
+// GA-LANG-14 phase 2: `=` between two elements of one array of lists, between list fields, and between two reference parameters that
+// name the same list. The compiler cannot tell whether the two sides are one list, so the copy must come out right either way.
+struct Bag { id: i64; items: i64[..]; }
+global rows: i64[..][4];
+global bags: Bag[3];
+global xs: i64[..];
+fn same(a: i64[..], b: i64[..]) -> i64 { a = b; return len(a) * 10 + a[len(a) - 1]; }
+fn main() -> i64 {
+    push(xs, 5); push(xs, 6);
+    rows[2] = xs;
+    rows[1] = rows[2];                       // two lists of one array
+    let mut i: i64 = 1;
+    rows[i + 2] = rows[i];                   // computed indexes
+    rows[i] = rows[i];                       // the same list, which only the run knows
+    push(bags[1].items, 7);
+    bags[2].items = bags[1].items;
+    bags[1].items = bags[1].items;
+    let r = same(xs, xs);                    // 26: xs keeps both elements
+    return r + len(rows[1]) * 10 + len(rows[3]) * 10 + rows[3][1] * 5 + len(bags[2].items) * 10 + len(bags[1].items) * 10
+         + bags[2].items[0] + len(xs) + same(rows[0], rows[1]) - 26;
+}

@@ -1,0 +1,3 @@
+// expect-trap: bounds check
+global xs: i64[..];
+fn main() -> i64 { push(xs, 1); let i: i64 = -1; return xs[i]; }

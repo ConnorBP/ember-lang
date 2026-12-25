@@ -1,0 +1,4 @@
+// expect-trap: the map 'm' has no key 3
+// GA-LANG-14 phase 3: `m[k] = m[k] + 1` on a missing key traps: the value is worked out before the key is added.
+global m: map[u32]i64;
+fn main() -> i64 { m[3] = m[3] + 1; return 0; }

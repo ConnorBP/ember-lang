@@ -1,0 +1,4 @@
+// expect-error: a function cannot return a list: take it as a parameter and fill it
+global m: map[u32]i64;
+fn f() -> map[u32]i64 { return m; }
+fn main() -> i64 { return 0; }

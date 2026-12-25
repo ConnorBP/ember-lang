@@ -1,0 +1,2 @@
+// expect-error: a map starts empty or is a copy of another map
+fn main() -> i64 { let m: map[u32]i64 = [1, 2]; return 0; }

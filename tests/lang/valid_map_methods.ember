@@ -1,0 +1,4 @@
+// expect: 7
+// GA-LANG-14 phase 3: `m.len` and the method spellings `m.has(k)`, `m.get(k, d)`, `m.len()` work like the function forms.
+global m: map[u32]i64;
+fn main() -> i64 { m[1] = 1; m[2] = 2; return m.len + m.get(1, 0) + (m.has(2) ? 1 : 0) + m.len() + m.get(9, 1); }

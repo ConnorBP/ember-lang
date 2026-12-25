@@ -1,0 +1,16 @@
+// expect: 103
+// GA-LANG-14 phase 2: a local list, filled from a literal or copied from another list; `ys = xs` copies the elements.
+global shared: i64[..];
+fn fill(l: i64[..], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { push(l, i); } }
+fn work() -> i64 {
+    let a: i64[..] = [5, 6, 7];
+    let b: i64[..] = a;
+    push(b, 100);
+    fill(a, 2);
+    let c: i64[..];
+    c = b;
+    let mut s: i64 = 0;
+    for (x in a) { s += x; }
+    return s * 1000 + len(b) * 10 + len(c);
+}
+fn main() -> i64 { shared = [1, 2]; push(shared, 3); return work() + len(shared); }

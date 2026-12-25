@@ -787,6 +787,90 @@ static void sec_migration() {
         check(load(mk(part4, "32", "31"), 0) == 1 && ec_stat(9) >= 1 && fld("parts", 0) == 0, "pool: swap with Part gaining a field resets parts (nested fingerprint)");
         check(ec_reset() == 0 && fld("parts", 0) == 0 && fld("seeded", 0) == 2, "pool: ec_reset empties parts and restores the baked seeded list");
     }
+    {   // typed containers phase 2: growable lists grow in a cart, survive a hot swap, empty on Reset, and stop at the quota
+        const std::string kStruct = "struct Dot { x: i64; y: i64; }\n";
+        auto mk = [&](const char* body) {
+            return kStruct +
+                "global dots: Dot[..];\nglobal total: i64;\n"
+                "@on_tick\nfn tick() {\n" + std::string(body) + "\n}\n";
+        };
+        auto fld = [&](const char* name, int64_t off) {
+            int64_t v = -777;
+            if (!dbg::read_global_field_i64(name, off, &v)) return int64_t(-777);
+            return v;
+        };
+        cold_start_defaults();
+        int lrc = load(mk("push(dots, Dot { x: len(dots), y: 2 }); total = dots[len(dots) - 1].x;"), 1);
+        check(lrc == 0,
+              "lists: the cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        for (int i = 0; i < 20; ++i) ec_tick(0);
+        check(gi("total") == 19 && fld("dots", 8) == 20, "lists: 20 ticks grow the list to 20 elements");
+        // a changed tick body, the same declarations: the elements stay
+        check(load(mk("push(dots, Dot { x: len(dots), y: 3 }); total = dots[len(dots) - 1].x;"), 0) == 1 && ec_stat(9) == 0,
+              "lists: a swap with the same declarations resets nothing");
+        check(fld("dots", 8) == 20 && gi("total") == 19, "lists: the swap kept all 20 elements");
+        ec_tick(0);
+        check(gi("total") == 20 && fld("dots", 8) == 21, "lists: the list goes on growing after the swap");
+        check(ec_reset() == 0 && fld("dots", 8) == 0, "lists: ec_reset empties the list");
+        ec_tick(0);
+        check(gi("total") == 0 && fld("dots", 8) == 1, "lists: the emptied list is usable");
+        // the quota: 16 MiB of list memory in all. A cart that never stops pushing ends with a message that names the list
+        check(load(mk("for (let mut i: i64 = 0; i < 4000; i += 1) { push(dots, Dot { x: 1, y: 1 }); }"), 0) >= 0, "lists: the quota cart loads");
+        int trapped = 0;
+        for (int i = 0; i < 4000 && !trapped; ++i) trapped = ec_tick(0) != 0;
+        const std::string msg(ec_diag_ptr(), size_t(ec_diag_len()));
+        check(trapped && contains(msg, "dots"), "lists: at the quota the cart stops, and the message names the list");
+        // the example cart: a path that grows past what a bounded list of 256 could keep
+        std::string trail;
+        check(read_file(g_repo + "/console/examples/trail.ember", &trail), "lists: read the trail example");
+        cold_start_defaults();
+        check(load(trail, 1) == 0, "lists: the trail example loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        bool tok = true;
+        for (int i = 0; i < 700 && tok; ++i) tok = ec_tick((i / 100) % 2 ? 2 : 8) == 0;   // 100 steps down, 100 steps right, ...
+        check(tok && fld("path", 8) > 256, "lists: the trail example ran 700 ticks and its path holds more than a bounded list of 256");
+    }
+    {   // typed containers phase 3: maps grow in a cart, survive a hot swap, empty on Reset, and stop at the quota
+        auto mk = [&](const char* body) {
+            return std::string("global stock: map[u32]i64;\nglobal total: i64;\n@on_tick\nfn tick() {\n") + body + "\n}\n";
+        };
+        auto fld = [&](const char* name, int64_t off) {
+            int64_t v = -777;
+            if (!dbg::read_global_field_i64(name, off, &v)) return int64_t(-777);
+            return v;
+        };
+        cold_start_defaults();
+        int mrc = load(mk("stock[(total * 7) as u32] = total; total += 1;"), 1);
+        check(mrc == 0, "maps: the cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        for (int i = 0; i < 20; ++i) ec_tick(0);
+        check(gi("total") == 20 && fld("stock", 8) == 20 && fld("stock", 24) == 20, "maps: 20 ticks put 20 keys into the map (keys and values)");
+        // a changed tick body, the same declarations: the entries stay
+        check(load(mk("stock[(total * 7) as u32] = total + 100; total += 1;"), 0) == 1 && ec_stat(9) == 0,
+              "maps: a swap with the same declarations resets nothing");
+        check(fld("stock", 8) == 20 && gi("total") == 20, "maps: the swap kept all 20 entries");
+        ec_tick(0);
+        check(gi("total") == 21 && fld("stock", 8) == 21, "maps: the map goes on growing after the swap");
+        check(ec_reset() == 0 && fld("stock", 8) == 0 && fld("stock", 24) == 0, "maps: ec_reset empties the map");
+        ec_tick(0);
+        check(gi("total") == 1 && fld("stock", 8) == 1, "maps: the emptied map is usable");
+        // a changed value type resets the map (the layout is not the same)
+        check(load(std::string("global stock: map[u32]i32;\nglobal total: i64;\n@on_tick\nfn tick() { stock[(total * 7) as u32] = 1; total += 1; }\n"), 0) >= 0,
+              "maps: a swap that changes the value type loads");
+        check(fld("stock", 8) == 0, "maps: the map of another value type starts empty");
+        // the quota: 16 MiB of list memory in all; a cart that never stops adding keys ends with a message that names the map
+        check(load(mk("for (let mut i: i64 = 0; i < 4000; i += 1) { stock[(total * 4000 + i) as u32] = 1; } total += 1;"), 0) >= 0, "maps: the quota cart loads");
+        int mtrapped = 0;
+        for (int i = 0; i < 4000 && !mtrapped; ++i) mtrapped = ec_tick(0) != 0;
+        const std::string mmsg(ec_diag_ptr(), size_t(ec_diag_len()));
+        check(mtrapped && contains(mmsg, "stock"), "maps: at the quota the cart stops, and the message names the map");
+        // the example cart: a sparse canvas
+        std::string paint;
+        check(read_file(g_repo + "/console/examples/paint.ember", &paint), "maps: read the paint example");
+        cold_start_defaults();
+        check(load(paint, 1) == 0, "maps: the paint example loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        bool pok = true;
+        for (int i = 0; i < 300 && pok; ++i) pok = ec_tick(((i / 3) % 2) ? 8 : 1 + ((i / 40) % 2) * 15) == 0;   // wander, painting (the A button, mask 16, is part of it)
+        check(pok, "maps: the paint example ran 300 ticks");
+    }
     {   // struct
         start_base();
         const int rc = load(fixture("swap_struct.ember"), 0);

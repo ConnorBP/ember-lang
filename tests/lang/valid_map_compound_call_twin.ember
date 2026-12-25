@@ -1,0 +1,5 @@
+// expect: 5
+// GA-LANG-14 phase 3: the twin of sema_invalid_map_compound_call: the value is computed into a local first, so the map may move while it runs.
+global m: map[u32]i64;
+fn f() -> i64 { for (let mut i: u32 = 0; i < 100; i += 1) { m[i + 10] = 1; } return 1; }
+fn main() -> i64 { m[1] = 2; let v = f(); m[1] += v; return m[1] + len(m) / 50; }
