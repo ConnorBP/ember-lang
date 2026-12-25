@@ -983,6 +983,7 @@ struct Checker {
             return expr_chain_text(*fe->base) + "." + fe->field;
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
+        if (auto* ca = dynamic_cast<const CallExpr*>(&e)) if (ca->name.compare(0, 14, "ember_arr_get_") == 0) return ca->name.substr(14) + "[...]";   // the console's zero-outside read of `name[i]` in shader code
         if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
             auto* bf = v->base ? dynamic_cast<const FieldExpr*>(v->base.get()) : nullptr;
             if (bf && bf->tc_internal && !v->lo) return expr_chain_text(*v->base);   // list element / view desugar

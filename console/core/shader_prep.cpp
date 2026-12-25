@@ -1032,6 +1032,53 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
             });
     }
 
+    // J6 (plan 10.13): a plain read `cells[i]` of a global u8 array inside shader code reads 0 outside the array on the chip. The processor stopped the pixel there;
+    // it now calls the console's own `ember_arr_get_NAME(i)` (0 outside), which the GLSL writer turns back into the very text of today, so the chip's text is unchanged.
+    std::set<std::string> arr_used;
+    {
+        std::unordered_map<std::string, FuncDecl*> byn;
+        for (FuncDecl& f : prog.funcs) byn[f.name] = &f;
+        std::set<std::string> reach, arrs;
+        std::vector<std::string> work;
+        for (const FuncDecl& f : prog.funcs) for (const Annotation& an : f.annotations) if (an.name == "shader") work.push_back(f.name);
+        while (!work.empty()) {
+            const std::string n = work.back();
+            work.pop_back();
+            if (!reach.insert(n).second) continue;
+            auto it = byn.find(n);
+            if (it == byn.end()) continue;
+            walk_block(it->second->body, [](Stmt&) {}, [&](ExprPtr& slot) {
+                if (auto* c = dynamic_cast<CallExpr*>(slot.get())) if (byn.count(c->name) && !reach.count(c->name)) work.push_back(c->name);
+            });
+        }
+        for (const GlobalDecl& g : prog.globals) {
+            const Type* t = g.ty.get();
+            if (t && t->array_len > 0 && t->struct_name.empty() && !t->is_slice && t->elem && t->elem->prim == Prim::U8 && t->elem->struct_name.empty() && !t->elem->array_len && !t->elem->is_slice)
+                arrs.insert(g.name);
+        }
+        for (const std::string& n : reach) {
+            auto it = byn.find(n);
+            if (it == byn.end() || arrs.empty()) continue;
+            FuncDecl& f = *it->second;
+            std::set<std::string> locals;
+            for (const Param& pm : f.params) locals.insert(pm.name);
+            walk_block(f.body, [&](Stmt& st) {
+                if (auto* l = dynamic_cast<LetStmt*>(&st)) locals.insert(l->name);
+                if (auto* fs = dynamic_cast<ForStmt*>(&st)) if (fs->init) locals.insert(fs->init->name);
+            }, [](ExprPtr&) {});
+            walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
+                auto* ix = dynamic_cast<IndexExpr*>(slot.get());
+                if (!ix || !ix->more.empty()) return;
+                auto* id = dynamic_cast<Ident*>(ix->base.get());
+                if (!id || locals.count(id->name) || !arrs.count(id->name)) return;
+                arr_used.insert(id->name);
+                std::vector<ExprPtr> a;
+                a.push_back(std::move(ix->index));
+                slot = call("ember_arr_get_" + id->name, std::move(a), ix->loc);
+            });
+        }
+    }
+
     // generated text: the vector prelude and one pair of grid functions for each @grid global
     std::string gen;
     if (P.vec_on) gen += kVecPrelude;
@@ -1094,6 +1141,10 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                                 "}\n");
     }
     if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
+    // (last: the lines the other generated functions report stay what they were)
+    for (const GlobalDecl& g : prog.globals)
+        if (arr_used.count(g.name))
+            gen += "fn ember_arr_get_" + g.name + "(i: i64) -> u8 { if (i < 0 || i >= " + std::to_string(g.ty->array_len) + ") { return 0 as u8; } return " + g.name + "[i]; }\n";
     if (!errs.empty()) return false;
     if (!gen.empty()) {
         LexResult lr = tokenize(gen, "<shader-prelude>");
@@ -1178,7 +1229,11 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
                 args.push_back(std::move(c->operand));
                 args.push_back(float_lit(-2147483648.0, l));
                 args.push_back(float_lit(2147483520.0, l));
-                c->operand = call("__clamp", std::move(args), l);
+                {   // J7: the chip's cast of a NaN is the lowest whole number (measured on Mesa and on the handheld's Mali): the processor's `__sat` says the same; the writer leaves it out
+                    std::vector<ExprPtr> sa;
+                    sa.push_back(call("__clamp", std::move(args), l));
+                    c->operand = call("__sat", std::move(sa), l);
+                }
             } else if (is_int_type(c->to.get()) && Q.infer_wide(*c->operand) == "f32") {
                 // a float from one of the console's own words (`floor(x * 1.0e9) as i64`, `(exp(x) * 2.0) as i64`): the chip's cast clamps it (e_f2i),
                 // the processor's did not. `__sat` is the same clamp for the processor alone: the writer leaves it out, so the chip's text stays.

@@ -32,6 +32,7 @@ console/examples/shaders/voxel.ember 0 6328 a50ace624118eeb1
 console/examples/shaders/warp.ember 0 3503 96dfaa4048d88ad0
 console/examples/shaders/water.ember 0 3757 2b5ad9352ac2fd09
 console/examples/voxel.ember 0 16156 7f5c55e7f16f2abb
+console/tests/shaders/array_far.ember 0 3801 0b9655b3b6474035
 console/tests/shaders/arrays.ember 0 4204 c4f9ff86d7159b46
 console/tests/shaders/bits.ember 0 10680 1312fbfe34608129
 console/tests/shaders/coarse.ember 0 3491 50957d3099eeee4b
@@ -45,6 +46,7 @@ console/tests/shaders/last_halves.ember 0 10571 d6db9fad598ee958
 console/tests/shaders/last_ripples.ember 0 4488 69263b083a6db5cc
 console/tests/shaders/layers.ember 0 3490 a0b55212bc4f25f1
 console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
+console/tests/shaders/nan_cast.ember 0 3698 c8cf5065579d89dc
 console/tests/shaders/noise.ember 0 11098 ae543c69adf502c8
 console/tests/shaders/plasma.ember 0 3402 943e57ea439d2fe4
 console/tests/shaders/smoothstep.ember 0 4059 ceb51948dfb76dc5

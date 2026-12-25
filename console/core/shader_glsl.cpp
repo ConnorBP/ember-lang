@@ -1338,19 +1338,27 @@ private:
     // `world[i]` on a global `u8[N]`: a texture read. Outside the array it reads 0.
     std::string array_read(IndexExpr& x) {
         auto* id = dynamic_cast<Ident*>(x.base.get());
+        return array_read_of(id ? id->name : std::string(), *x.index, x.loc, id != nullptr);
+    }
+    // the same for `ember_arr_get_NAME(i)`, the console's helper that the processor's version reads with (0 outside the array, as the chip does; plan 10.13): this text is today's
+    std::string array_read_of(const std::string& aname, Expr& index, const Loc& loc, bool named) {
+        struct Id { std::string name; } idv{aname};
+        Id* id = named ? &idv : nullptr;
+        struct X { Loc loc; Expr* index_; } xv{loc, &index};
+        X* xp = &xv;
         const GlobalDecl* g = (id && !is_local(id->name)) ? find_global(id->name) : nullptr;
         if (!g || !g->ty || g->ty->array_len == 0 || !g->ty->struct_name.empty() || g->ty->is_slice)
-            fail(x.loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
-        if (!g->ty->elem || g->ty->elem->prim != Prim::U8 || !g->ty->elem->struct_name.empty() || g->ty->elem->array_len || g->ty->elem->is_slice) fail(x.loc, "`" + id->name + "` is not a `u8` array: a shader reads arrays of `u8` only for now");
+            fail(xp->loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
+        if (!g->ty->elem || g->ty->elem->prim != Prim::U8 || !g->ty->elem->struct_name.empty() || g->ty->elem->array_len || g->ty->elem->is_slice) fail(xp->loc, "`" + id->name + "` is not a `u8` array: a shader reads arrays of `u8` only for now");
         const std::string key = g->key();
         auto oi = gb_.offsets.find(key);
-        if (oi == gb_.offsets.end()) fail(x.loc, "`" + id->name + "` has no place in the globals");
+        if (oi == gb_.offsets.end()) fail(xp->loc, "`" + id->name + "` has no place in the globals");
         bool seen = false;
         for (const ShaderArray& a : out_.arrays) seen = seen || a.key == key;
         if (!seen) {
             if (int(out_.arrays.size()) >= kMaxShaderArrays)
-                fail(x.loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays; `" + id->name + "` is one more");
-            if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(x.loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
+                fail(xp->loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays; `" + id->name + "` is one more");
+            if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(xp->loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
             ShaderArray a;
             a.key = key;
             a.glsl_name = "u_a_" + sanitize(key);
@@ -1359,7 +1367,7 @@ private:
             out_.arrays.push_back(a);
         }
         add_cost(kCostArray);
-        return "e_a_" + sanitize(key) + "(" + expr(*x.index) + ")";
+        return "e_a_" + sanitize(key) + "(" + expr(*xp->index_) + ")";
     }
 
     // a global struct, sent as one uniform for each number in it, built back into the struct where it is read
@@ -1564,6 +1572,8 @@ private:
     std::string call(CallExpr& c) {
         if (c.is_lambda_call || c.is_indirect || c.receiver || !c.module_alias.empty())
             fail(c.loc, "a shader can only call plain functions");
+        if (!c.is_native && c.name.compare(0, 14, "ember_arr_get_") == 0 && c.args.size() == 1)
+            return array_read_of(c.name.substr(14), *c.args[0], c.loc, true);
         if (!c.is_native && c.name.compare(0, 6, "ember_") == 0) {
             std::string r;
             if (vec_call(c, r)) return r;
