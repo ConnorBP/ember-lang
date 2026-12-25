@@ -24,9 +24,9 @@ const TOWER: i64 = 11;   // the landmark's stone
 const SEA: i64 = 16;
 const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
 
-global px: i64 = 100000300 * 256;   // where you are, in 1/256 block
-global pz: i64 = (0 - 50000000 + 75) * 256;
-global yaw: i64 = 0;                // 4096 to a turn
+global px: i64 = 100005300 * 256;   // where you are, in 1/256 block
+global pz: i64 = (0 - 50002225) * 256;
+global yaw: i64 = 3500;             // 4096 to a turn: the first view has the lake to the right and a striped tower above the forest ahead
 
 // the height of the ground: broad hills (a lattice of 64 blocks) and small ones (16), 5 to 44
 fn height(x: i64, z: i64) -> i64 { return 5 + hills(3, 6, x, z) / 2400 + hills(7, 4, x, z) / 5200; }
@@ -55,7 +55,7 @@ fn tower_at(cx: i64, cz: i64) -> i64 {
 // cell of a piece (its crown would leave the piece), more in a forest, and never where its crown would touch a tower's cell. (x, z) is the trunk's column, h its ground.
 fn tree_here(cx: i64, cz: i64, x: i64, z: i64, h: i64) -> bool {
     if ((cx & 3) == 3 || (cz & 3) == 3 || h >= 27 || h <= SEA + 2) { return false; }
-    if (hash(cx * 7 + 1, cz) % (forest(x, z) ? 3 : 45) != 0) { return false; }
+    if (hash(cx * 7 + 1, cz) % (forest(x, z) ? 5 : 60) != 0) { return false; }
     return tower_at(cx, cz) + tower_at(cx + 1, cz) + tower_at(cx, cz + 1) + tower_at(cx + 1, cz + 1) == 0;
 }
 
@@ -108,7 +108,7 @@ fn land(x0: i64, z0: i64) {
 // or the middle of 4 x 4 cells for the first rough pass. The same land as land() above says, a point at a time: the trees and the tower stand here, too.
 // the top of a tree's lowest disc that spills over into the cell (cx, cz) from the cells to its west and north (the disc is 5 wide: the trunk's cell and one column of the next), 0 if none
 fn spill_from(tx: i64, tz: i64) -> i64 {
-    if ((tx & 3) == 3 || (tz & 3) == 3 || hash(tx * 7 + 1, tz) % 3 != 0) { return 0; }   // (the cheap part of tree_here first: most cells have no tree)
+    if ((tx & 3) == 3 || (tz & 3) == 3 || hash(tx * 7 + 1, tz) % 5 != 0) { return 0; }   // (the cheap part of tree_here first: most cells have no tree)
     let x: i64 = tx * 4 + 2;
     let z: i64 = tz * 4 + 2;
     let h: i64 = height(x, z);

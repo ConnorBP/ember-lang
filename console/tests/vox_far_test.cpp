@@ -153,10 +153,10 @@ void height_tests() {
 void example_tests() {
   std::string ex;
   ok(read_file(std::string(std::getenv("EMBER_REPO")) + "/console/examples/endless.ember", ex), "read the example");
-  const int64_t X0 = 100000300, Z0 = -50000000 + 75;
+  const int64_t X0 = 100005300, Z0 = -50002225;
   auto cart_at = [&](int64_t bx, int64_t bz) {
-    std::string t = repl(ex, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
-    return repl(t, "global pz: i64 = (0 - 50000000 + 75) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
+    std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
+    return repl(t, "global pz: i64 = (0 - 50002225) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
   };
   int64_t total = 0, within = 0, same = 0, cells_n = 0;
   int hist[8] = {};
@@ -187,8 +187,8 @@ void example_tests() {
   {
     const std::string broken = repl(ex, "if (sp > top) { return far(sp, LEAF); }", "if (sp > top + 1000) { return far(sp, LEAF); }");
     auto cart_b = [&](int64_t bx, int64_t bz) {
-      std::string t = repl(broken, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
-      return repl(t, "global pz: i64 = (0 - 50000000 + 75) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
+      std::string t = repl(broken, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(bx * 256) + ";");
+      return repl(t, "global pz: i64 = (0 - 50002225) * 256;", "global pz: i64 = " + std::to_string(bz * 256) + ";");
     };
     ok(settle(cart_b(X0, Z0)), "example control: settle at A");
     const std::vector<uint8_t> A = far_bytes();

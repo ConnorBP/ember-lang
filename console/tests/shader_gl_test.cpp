@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "console_vox.hpp"
+#include "console_vox_far.hpp"
 #include "console_vox_gpu.hpp"
 #include "console_vox_internal.hpp"
 namespace vox = ember::console::vox;
@@ -1318,6 +1319,102 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
   }
 }
 
+// Pictures of the example for a person to look at (not a test): poses of the example's land and a run along the ground, as P6 files of 160 x 144 through the display's own light
+// (lit.hpp: shown = colour * level / 100). `--far-pictures DIR [--far-near N] [--far-view N]`.
+void write_ppm_shown(const std::string& path, const std::vector<uint8_t>& px, const std::vector<uint8_t>& lvl) {
+  if (px.size() != 23040 || lvl.size() != 23040) return;
+  std::FILE* f = std::fopen(path.c_str(), "wb");
+  if (!f) return;
+  const uint8_t* pal = ec_palette_rgba();
+  std::fprintf(f, "P6\n160 144\n255\n");
+  for (size_t i = 0; i < px.size(); ++i) {
+    const int r = lvl[i] > 100 ? 100 : lvl[i];
+    for (int c = 0; c < 3; ++c) std::fputc((pal[(px[i] & 15) * 4 + size_t(c)] * r + 50) / 100, f);
+  }
+  std::fclose(f);
+}
+void far_pictures(ShaderGl& sg, const std::string& repo, const std::string& dir, int far_near, int view, int frames, int run_every) {
+  std::string ex, err;
+  if (!read_file(repo + "/console/examples/endless.ember", ex)) { std::fprintf(stderr, "no example\n"); return; }
+  if (far_near > 0) ec_far_set(0, far_near);
+  auto cart = [&](int64_t px, int64_t pz, int64_t yaw, bool walk) {
+    std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(px * 256) + ";");
+    t = repl(t, "global pz: i64 = (0 - 50002225) * 256;", "global pz: i64 = " + std::to_string(pz * 256) + ";");
+    t = repl(t, "global yaw: i64 = 3500;", "global yaw: i64 = " + std::to_string(yaw) + ";");
+    if (view > 0) t = repl(t, "global g_view: f32 = 480.0f;", "global g_view: f32 = " + std::to_string(view) + ".0f;");
+    if (walk) { t = repl(t, "if (btn(0)) {", "if (frame() > 899) {"); t = repl(t, "btn(4) ? 180 : 60", "180"); }
+    return t;
+  };
+  const int64_t X0 = 100005300, Z0 = -50002225;
+  struct P { const char* name; int64_t dx, dz, yaw; };
+  const P poses[] = {{"home0", 0, 0, 0}, {"home1", 0, 0, 1024}, {"home2", 0, 0, 2048}, {"home3", 0, 0, 3072}, {"a0", 900, -700, 0}, {"a1", 900, -700, 1024}, {"a2", 900, -700, 2048}, {"a3", 900, -700, 3072},
+                     {"b0", -2600, 1300, 512}, {"b1", -2600, 1300, 1536}, {"b2", -2600, 1300, 2560}, {"b3", -2600, 1300, 3584}};
+  std::vector<P> scan;
+  std::vector<std::string> scan_names;
+  if (std::getenv("FAR_SCAN")) {   // a grid of places and four directions each: to choose where the example starts
+    for (int i = 0; i < 6; ++i) for (int y = 0; y < 4; ++y) { scan_names.push_back("scan" + std::to_string(i) + "_" + std::to_string(y)); scan.push_back({nullptr, 0, 0, 0}); }
+    for (int i = 0; i < 6; ++i) for (int y = 0; y < 4; ++y) {
+      P& q = scan[size_t(i * 4 + y)]; q.name = scan_names[size_t(i * 4 + y)].c_str();
+      q.dx = int64_t(std::atoi(std::getenv("FAR_SCAN")) + 5000 * (i % 3) - 4000 * (i / 3)); q.dz = int64_t(1500 * (i / 3) + 700 * (i % 3) - 3000); q.yaw = y * 1024 + 256;
+    }
+  }
+  if (std::getenv("FAR_YAWS")) { scan.clear(); scan_names.clear(); for (int i = 0; i < 16; ++i) scan_names.push_back("yaw" + std::to_string(i)); for (int i = 0; i < 16; ++i) scan.push_back({scan_names[size_t(i)].c_str(), 0, 0, int64_t(std::atoi(std::getenv("FAR_YAWS")) + (std::getenv("FAR_YSTEP") ? std::atoi(std::getenv("FAR_YSTEP")) : 30) * i)}); }
+  for (const P& p : scan.empty() ? std::vector<P>(poses, poses + 12) : scan) {
+    const EPic g = epicture(sg, 1, cart(X0 + p.dx, Z0 + p.dz, p.yaw, false), 1 << 30, err);
+    std::printf("far picture %s: %s, ready %d, far ok %d\n", p.name, g.good ? "ok" : "NOT ready", g.ready, ec_far_info(2));
+    write_ppm_shown(dir + "/pic_" + p.name + ".ppm", g.idx, g.lvl);
+    if (std::getenv("FAR_TOWERS")) {   // where the towers of the far map are, in blocks from the eye (east, south)
+      const uint8_t* D = vox::far_data();
+      int64_t cx_eye = 0, cz_eye = 0; { int64_t hx, hz; vox::window_home(&hx, &hz); cx_eye = (hx + ec_vox_info(9 - 9) * 0) >> 2; cz_eye = hz >> 2; }
+      std::printf("  towers from home:");
+      for (int sx = 0; sx < 256; ++sx) for (int sz = 0; sz < 256; ++sz) if (D[(size_t(sx) * 256 + size_t(sz)) * 2 + 1] == 11 && D[(size_t(sx) * 256 + size_t(sz)) * 2] > 40) {
+        int64_t ex = ((int64_t(sx) - (cx_eye & 255) + 128) & 255) - 128, ez = ((int64_t(sz) - (cz_eye & 255) + 128) & 255) - 128;
+        std::printf(" (%lld,%lld)", (long long)ex * 4, (long long)ez * 4);
+      }
+      std::printf("\n");
+    }
+  }
+  if (std::getenv("FAR_WALKYAWS")) {   // which directions a run from the start is free to go: the picture after 120 ticks against the first
+    std::string ys = std::getenv("FAR_WALKYAWS");
+    for (size_t at = 0; at < ys.size();) {
+      const int yw = std::atoi(ys.c_str() + at);
+      at = ys.find(',', at); at = at == std::string::npos ? ys.size() : at + 1;
+      ec_shade_host(1); g_vox_budget = 1 << 20; ec_vox_gpu_reset(); sg.clear_programs();
+      if (!load_src(cart(X0, Z0, yw, true))) return;
+      std::vector<int> pof; std::vector<uint8_t> first, last; int moved = 0;
+      for (int t = 0; t < 1400; ++t) {
+        ec_tick(0); plan_exec(sg, g_vox_budget);
+        if (t == 1319 || t == 1399) { Compared c; if (!draw_gpu(sg, pof, c, err, nullptr)) return; (t == 1319 ? first : last) = c.gpu_idx; }
+      }
+      for (size_t i = 0; i < first.size(); ++i) moved += first[i] != last[i];
+      std::printf("walk yaw %d: %d pixels differ between ticks 420 and 500 of the run\n", yw, moved);
+    }
+    ec_shade_host(0);
+    return;
+  }
+  if (frames > 0) {   // a run: the cart's tick walks forward at a run; a picture every `run_every` ticks
+    ec_shade_host(1);
+    g_vox_budget = 1 << 20;
+    ec_vox_gpu_reset();
+    sg.clear_programs();
+    if (!load_src(cart(X0, Z0, 3200, true))) { std::fprintf(stderr, "load failed\n"); return; }
+    std::vector<int> prog_of;
+    int shot = 0;
+    for (int t = 0; t < frames * run_every + 900; ++t) {
+      ec_tick(0);
+      plan_exec(sg, g_vox_budget);
+      if (t >= 900 && (t - 900) % run_every == 0) {
+        Compared c;
+        if (!draw_gpu(sg, prog_of, c, err, nullptr)) { std::fprintf(stderr, "draw: %s\n", err.c_str()); break; }
+        char nm[64]; std::snprintf(nm, sizeof nm, "/walk_%04d.ppm", shot++);
+        write_ppm_shown(dir + nm, c.gpu_idx, c.gpu_lvl);
+      }
+    }
+    ec_shade_host(0);
+    std::printf("far walk: %d pictures\n", shot);
+  }
+}
+
 void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
   std::string err;
   if (!read_file(repo + "/console/tests/shaders_vox/endless_view.ember", g_ecart)) { ok(false, "read endless_view.ember"); return; }
@@ -1540,9 +1637,9 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     if (!outdir.empty()) {   // vox_draw (no chip) at four places of the land: the start, a snow top, a shore, a forest
       const int64_t PZ[][3] = {{300, 75, 0}, {188, 150, 0}, {196, 0, 1024}, {172, -10, 0}};
       for (int k = 0; k < 4; ++k) {
-        std::string t = repl(ex, "global px: i64 = 100000300 * 256;", "global px: i64 = " + std::to_string(100000000 + PZ[k][0]) + " * 256;");
-        t = repl(t, "(0 - 50000000 + 75) * 256", "(0 - 50000000 + " + std::to_string(PZ[k][1]) + ") * 256");
-        t = repl(t, "global yaw: i64 = 0;", "global yaw: i64 = " + std::to_string(PZ[k][2]) + ";");
+        std::string t = repl(ex, "global px: i64 = 100005300 * 256;", "global px: i64 = " + std::to_string(100000000 + PZ[k][0]) + " * 256;");
+        t = repl(t, "(0 - 50002225) * 256", "(0 - 50000000 + " + std::to_string(PZ[k][1]) + ") * 256");
+        t = repl(t, "global yaw: i64 = 3500;", "global yaw: i64 = " + std::to_string(PZ[k][2]) + ";");
         const EPic vv = epicture(sg, 0, t, 1 << 30, err);
         write_ppm_lit(outdir, "vd_" + std::to_string(k), vv.idx, vv.lvl);
       }
@@ -1598,6 +1695,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> carts;
   int ticks = 6, bench = 0, press = 0;
   bool only_endless = false;
+  std::string far_pics; int far_near = 0, far_view = 0, far_frames = 0, far_every = 2;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
@@ -1606,6 +1704,11 @@ int main(int argc, char** argv) {
     else if (a == "--cart" && i + 1 < argc) carts.push_back(argv[++i]);
     else if (a == "--bench" && i + 1 < argc) bench = std::atoi(argv[++i]);
     else if (a == "--only-endless") only_endless = true;
+    else if (a == "--far-pictures" && i + 1 < argc) far_pics = argv[++i];
+    else if (a == "--far-near" && i + 1 < argc) far_near = std::atoi(argv[++i]);
+    else if (a == "--far-view" && i + 1 < argc) far_view = std::atoi(argv[++i]);
+    else if (a == "--far-frames" && i + 1 < argc) far_frames = std::atoi(argv[++i]);
+    else if (a == "--far-every" && i + 1 < argc) far_every = std::atoi(argv[++i]);
     else if (a == "--press" && i + 1 < argc) press = std::atoi(argv[++i]);   // a button mask, pressed on every 16th tick (a cart that shades only in play)
   }
   if (carts.empty()) {
@@ -1640,6 +1743,7 @@ int main(int argc, char** argv) {
     return (req && req[0] == '1') ? 1 : 77;
   }
   std::printf("GL %s\n", sg.version().c_str());
+  if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
   if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);

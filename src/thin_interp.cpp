@@ -638,6 +638,7 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
             if (ret_is_void())  { using F=void(*)(float,float); ((F)fn_ptr)(ARG_F(0),ARG_F(1)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 3) {
             if (ret_is_float()) {using F=float(*)(float,float,float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0),ARG_F(1),ARG_F(2))); return r; }
+            if (ret_is_int())   {using F=int64_t(*)(float,float,float); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_F(0),ARG_F(1),ARG_F(2)); return r; }   // __vox_seefar
         }
     }
     // Mixed paths (array_set_f32: I,I,F->void; array_get_f32: I,I->F;
