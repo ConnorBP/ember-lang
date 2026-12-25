@@ -557,7 +557,7 @@ async function runPagesFunctionsTests() {
   };
 
   async function cfReq(method, urlPath, body, headers) {
-    const req = new Request('https://ember.example.test' + urlPath, {
+    const req = new Request('http://localhost' + urlPath, {
       method,
       headers: headers || {},
       body: body !== undefined ? body : undefined,
@@ -573,7 +573,7 @@ async function runPagesFunctionsTests() {
     const r1 = await cfReq('GET',
       '/api/v1/auth/login?provider=dev&handle=' + encodeURIComponent(handle) + '&email=' + encodeURIComponent(email));
     const stCk = extractCookies(getSetCookiesFromHeaders(r1.headers));
-    const cbUrl = new URL(r1.headers.get('location'), 'https://ember.example.test');
+    const cbUrl = new URL(r1.headers.get('location'), 'http://localhost');
     const r2 = await cfReq('GET', cbUrl.pathname + cbUrl.search, undefined, {
       Cookie: cookieHeaderFrom(stCk.map),
     });

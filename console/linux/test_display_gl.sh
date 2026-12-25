@@ -110,7 +110,8 @@ echo "  [ok] SDL dummy driver, default look: warning + renderer=software + win_f
 # Ticks 40 to 43 lie inside the phase where the guard holds. Calm off: the window alternates every tick. Calm on: it stands still.
 flip_fnv() {  # flip_fnv <ticks> [--calm]
     local o
-    o="$(sdl_run dummy flip_cart --ticks "$1" --display off ${2:+"$2"} --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/flip.ppm")" \
+    # EMBER_POCKET_FIXED_STEP=1: one tick per turn of the loop, not as many as the clock allows (a busy machine ran two ticks in one picture)
+    o="$(EMBER_POCKET_FIXED_STEP=1 sdl_run dummy flip_cart --ticks "$1" --display off ${2:+"$2"} --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/flip.ppm")" \
         || fail "flip_cart run ($1 ticks $2) exited non-zero: $o"
     field "$o" win_fnv
 }

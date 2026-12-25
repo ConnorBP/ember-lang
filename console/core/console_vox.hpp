@@ -150,6 +150,7 @@ int64_t unpack(const uint8_t* src, int64_t len, int64_t at, int64_t* units);
 // r: lamp light at or above which a cell is a wall, 0 for none). toward(): the cell to step to from (x, y, z) to come
 // closer, or -1. Returns the places reached and charges its units.
 int64_t path(int64_t cell, int64_t r, int64_t* units);
+void path_reset();   // the walk field belongs to one world: a new world or cart starts without one
 int64_t toward(int64_t x, int64_t y, int64_t z, int64_t* units);
 
 // ---- the endless window (console_vox_window.cpp; docs/guide/40-console/00-ember-pocket.md "Endless worlds") ----

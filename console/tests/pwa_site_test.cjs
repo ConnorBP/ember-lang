@@ -172,6 +172,17 @@ console.log('-- _headers');
   check(!('/sw.js' in rules), 'sw.js has no rule of its own (Pages would join it with the /*.js value)');
   check((rules['/manifest.webmanifest'] || []).includes('Content-Type: application/manifest+json') && (rules['/manifest.webmanifest'] || []).includes(REVALIDATE), 'the manifest is application/manifest+json and revalidated');
   for (const k of ['/', '/index.html', '/*.css']) check((rules[k] || []).includes(REVALIDATE), 'the rule for ' + k + ' is kept');
+  for (const k of ['/admin', '/admin/*']) {
+    const r = rules[k] || [];
+    const csp = (r.find((l) => l.startsWith('Content-Security-Policy: ')) || '');
+    check(r.includes('X-Frame-Options: DENY') && /frame-ancestors 'none'/.test(csp), 'the rule for ' + k + ' forbids framing');
+    check(/script-src 'self'(;|$)/.test(csp) && /default-src 'self'/.test(csp) && !/script-src[^;]*unsafe-inline/.test(csp), 'the rule for ' + k + ' lets only the page\'s own scripts run');
+  }
+  // the admin page has no inline script or handler for that policy to break
+  {
+    const page = read(path.join(ROOT, 'web', 'console', 'admin', 'index.html'));
+    check(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(page) && !/\son[a-z]+\s*=/i.test(page) && !/\sstyle\s*=/i.test(page), 'the admin page has no inline script, handler or style attribute');
+  }
   check((rules['/*'] || []).length === 3 && (rules['/*'] || []).includes('X-Content-Type-Options: nosniff'), 'the /* security headers are kept');
 }
 

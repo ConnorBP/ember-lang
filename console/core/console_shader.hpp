@@ -67,7 +67,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
 
 // ---- run time ----
 // Calls a CPU driver (a no-argument function returning i64) on the current module. False when it trapped.
-using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value);
+using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value, int64_t* used);   // used: the units the pixel took
 // A module with shaders was installed (or none: set == nullptr). Clears the frame list. `globals` is its globals block.
 void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner);
 // The runner says why a pixel stopped (the trap's reason and the cart's line, 0 when unknown); the screen and the log then say the real reason.

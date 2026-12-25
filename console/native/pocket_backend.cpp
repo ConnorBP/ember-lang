@@ -80,8 +80,9 @@ BackendChoice choose_backend(const CartSource& cart, const BackendPolicy& p) {
     BackendChoice c;
     if (p.force_interp) { c.reason = p.force_reason.empty() ? "--interp" : p.force_reason; return c; }
     if (cart.from_embedded) return jit_choice(cart, p);            // our own binary: checked before any record
-    if (cart.from_direct_file) return jit_choice(cart, p);         // a file the user named on the command line
-    const MarketRecord r = effective_record(cart, p);
+    // a file the user named on the command line: the record beside it (resolve_cart_request) is the only one that counts
+    const MarketRecord r = cart.from_direct_file ? cart.market_record : effective_record(cart, p);
+    if (cart.from_direct_file && r != MarketRecord::Community && r != MarketRecord::Unreadable) return jit_choice(cart, p);
     if (r == MarketRecord::Community) { c.reason = "community market cart"; return c; }
     if (r == MarketRecord::Unreadable) { c.reason = "market record unreadable"; return c; }
     if (p.guard && !p.jit_retry) {

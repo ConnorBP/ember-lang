@@ -1056,7 +1056,24 @@ void step_tests() {
   }
 }
 
+// The walk field of one cart is not there for the next: a new world, or a cold start, answers vox_toward like a fresh program.
+static void path_field_tests() {
+  int64_t u = 0; bool bad = false;
+  vox::reset(); vox::new_world(16, 16, 16, &u);
+  const int64_t fresh = vox::toward(8, 1, 8, &u);
+  vox::box(0, 15 | (0 << 8) | (15 << 16), 1, -1, &u, &bad);
+  vox::path(5 | (1 << 8) | (5 << 16), 10, &u);
+  ok(vox::toward(8, 1, 8, &u) != fresh, "a walk field answers vox_toward while its world is there");
+  vox::reset(); vox::new_world(16, 16, 16, &u);
+  ok(vox::toward(8, 1, 8, &u) == fresh, "after a cold start vox_toward answers like a fresh program (" + std::to_string(vox::toward(8, 1, 8, &u)) + ")");
+  vox::box(0, 15 | (0 << 8) | (15 << 16), 1, -1, &u, &bad);
+  vox::path(5 | (1 << 8) | (5 << 16), 10, &u);
+  vox::new_world(16, 16, 16, &u);   // another world made by the same cart
+  ok(vox::toward(8, 1, 8, &u) == fresh, "a new world starts without the walk field of the one before");
+}
+
 int main(int, char**) {
+  path_field_tests();
   places_tests();
   ok(far_blocks_ok(0), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
   control("step 4 places cut to the 8 bit fields of the old form", !far_blocks_ok(1));

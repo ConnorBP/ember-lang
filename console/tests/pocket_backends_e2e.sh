@@ -218,5 +218,31 @@ echo "$e" | grep -qE '^PERF_SUMMARY t=[0-9]+ ticks=120 .* backend=interp$' && ok
 e="$(run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 20 2>&1 >/dev/null)"
 case "$e" in *PERF*) bad "PERF lines without EMBER_POCKET_PERF=1: $e" ;; *) ok "no PERF lines unless EMBER_POCKET_PERF=1" ;; esac
 
+# ---- 6. a game that starts a game that starts a game ---------------------------------------------------------------------------
+# Two games ask for each other in every tick, save and write to the log: the starts are taken once in sixty ticks (the same on every
+# machine: counted in ticks), every one of them writes the save, and the log of the whole chain stays inside one run's limit.
+mkdir -p "$T/ch"
+LINE="$(printf 'x%.0s' $(seq 1 180))"
+for pair in "ping pong" "pong ping"; do
+    set -- $pair
+    cat > "$T/ch/$1.ember" <<EOF2
+global t: i64 = 0;
+@on_tick
+fn tick() {
+    t += 1;
+    save(0, load(0) + 1);
+    for (let mut i: i64 = 0; i < 40; i += 1) { trace("$LINE"); }
+    let n: u8[] = "$2"; cart_launch_name(n);
+}
+EOF2
+done
+run --scripts-dir "$T/ch" --saves-dir "$T/ch_sv" --cart ping --seed 42 --ticks 400 >"$T/ch.out" 2>"$T/ch.err"; rc=$?
+n="$(grep -c '^LAUNCH t=' "$T/ch.out")"
+[ "$rc" = 0 ] && [ "$n" = 7 ] && grep -q '^LAUNCH t=0 target=pong' "$T/ch.out" && grep -q '^LAUNCH t=60 target=ping' "$T/ch.out" && grep -q '^LAUNCH t=360 target=pong' "$T/ch.out" \
+    && ok "two games that start each other in every tick: 7 starts in 400 ticks, at ticks 0, 60, ... 360" || bad "game chain: exit $rc, $n starts: $(grep '^LAUNCH' "$T/ch.out" | head -3 | tr '\n' ' ')"
+sz="$(wc -c < "$T/ch.out")"
+[ "$sz" -gt 1000000 ] && [ "$sz" -lt 1200000 ] && grep -q 'the rest is dropped' "$T/ch.out" && ok "the chain's log stays inside one run's limit ($sz bytes)" || bad "game chain: the log has $sz bytes"
+[ -s "$T/ch/ping.epsav" ] && [ -s "$T/ch/pong.epsav" ] && ok "both games of the chain have their saves" || bad "game chain: a save is missing: $(ls "$T/ch")"
+
 [ "$fail" = 0 ] && echo "pocket_backends_e2e: all ok" || echo "pocket_backends_e2e: FAILED"
 exit "$fail"

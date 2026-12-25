@@ -18,6 +18,10 @@
 const crypto = require('crypto');
 
 const MAX_AI_SOURCE_BYTES = 65536;
+const AI_STRING_MAX_CHARS = 4000;
+const AI_STRINGS_MAX = 1024;
+const AI_STRINGS_TOTAL_MAX = 60000;
+const AI_MODERATION_CHUNK = 16000;
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -32,25 +36,27 @@ const EMBER_KEYWORDS = new Set([
   'entry', 'on_tick', 'realtime', 'tune', 'sfx', 'map', 'sprite',
 ]);
 
+// The calls the reviewer is told a cart makes: every native the console registers (console/core/console_device.cpp) and the language's own
+// builtins. market_robust_test.cjs keeps this list equal in both copies and complete against the console.
 const EMBER_NATIVES = new Set([
-  'cls', 'pix', 'rect', 'rectf', 'line', 'circ', 'circf', 'tri', 'trif',
-  'spr', 'sspr', 'text', 'cursor', 'color', 'pal', 'palt', 'clip', 'camera',
-  'btn', 'btnp', 'btnr', 'stick', 'mouse_x', 'mouse_y', 'mouse_btn',
-  'beep', 'tone', 'voice', 'noise', 'sfx_play',
-  'music_play', 'music_stop', 'music_pause', 'music_volume', 'music_lane',
-  'music_filter', 'music_tempo', 'music_transpose', 'music_vary', 'music_section',
-  'music_queue', 'music_cue', 'music_duck',
-  'save_get', 'save_set', 'save_flush', 'save_clear',
-  'lb_submit', 'lb_fetch', 'lb_count', 'lb_name', 'lb_score',
-  'backlight', 'light', 'palette', 'palette_fade', 'palette_set', 'palette_ui', 'glow', 'shake', 'rumble',
-  'runtime_version', 'runtime_draw_version', 'ticks', 'rnd', 'srand',
-  'abs', 'min', 'max', 'clamp', 'sin', 'cos', 'sqrt', 'atan2', 'floor', 'ceil',
-  'len', 'print', 'println', 'print_i64', 'string_length', 'string_substr',
-  'market_available', 'market_count', 'market_refresh', 'market_install',
-  'vox_new', 'vox_get', 'vox_set', 'vox_box', 'vox_ball', 'vox_tex', 'vox_block', 'vox_cam',
-  'vox_look', 'vox_sky', 'vox_mark', 'vox_draw', 'vox_pick', 'vox_at', 'vox_spr', 'vox_icon',
-  'body_set', 'body_size', 'body_vel', 'body_step', 'body_get', 'vox_light', 'vox_relight', 'vox_base', 'vox_tidy',
-  'vox_pack', 'vox_unpack', 'vox_path', 'vox_toward', 'blob_save', 'blob_load', 'blob_info', 'pad_caps', 'leaving', 'gpu', 'away', 'vox_view', 'at', 'vox_endless', 'vox_ready', 'vox_face', 'vox_saved', 'vox_world', 'vox_world_erase', 'far',
+  'cls', 'color', 'pset', 'pget', 'rect', 'rectb', 'line', 'circ', 'circb', 'sprite', 'spr', 'cursor', 'textscale',
+  'text', 'textw', 'num', 'numz', 'pal', 'palreset', 'camera', 'btn', 'btnp', 'voice', 'tone', 'beep', 'rnd', 'seed',
+  'frame', 'save', 'load', 'trace', 'tracen', 'zmode', 'zclear', 'zdepth', 'ztent', 'zsprite', 'zget', 'zhidden',
+  'backlight', 'light', 'music', 'music_stop', 'music_pause', 'music_volume', 'music_duck', 'music_pos',
+  'cart_count', 'cart_draw_name', 'cart_name_w', 'cart_has_icon', 'cart_load_icon', 'cart_draw_icon', 'cart_launch',
+  'cart_launch_name', 'music_lane', 'music_tempo', 'music_transpose', 'music_vary', 'music_section', 'music_queue',
+  'music_cue', 'runtime_version', 'runtime_draw_version', 'market_available', 'market_state', 'market_refresh',
+  'market_count', 'market_draw_name', 'market_draw_author', 'market_draw_tag', 'market_draw_version', 'market_icon',
+  'market_installed', 'market_info', 'market_install', 'market_launch', 'market_progress', 'lb_available',
+  'lb_status', 'lb_board', 'lb_fetch', 'lb_submit', 'lb_count', 'lb_rank', 'lb_score', 'lb_draw_name',
+  'lb_name_char', 'lb_my_rank', 'stick', 'palette', 'palette_fade', 'palette_set', 'palette_ui', 'vox_new',
+  'vox_get', 'vox_set', 'vox_box', 'vox_ball', 'vox_tex', 'vox_block', 'vox_cam', 'vox_look', 'vox_sky', 'vox_mark',
+  'vox_draw', 'vox_pick', 'vox_at', 'vox_spr', 'vox_icon', 'body_set', 'body_size', 'body_vel', 'body_step',
+  'body_get', 'vox_light', 'vox_base', 'vox_tidy', 'vox_pack', 'vox_unpack', 'vox_path', 'vox_toward', 'vox_relight',
+  'blob_save', 'blob_load', 'blob_info', 'pad_caps', 'leaving', 'music_filter', 'gpu', 'away', 'vox_view', 'at',
+  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'abs', 'min', 'max',
+  'clamp', 'sin', 'cos', 'sqrt', 'atan2', 'floor', 'ceil', 'len', 'print', 'println', 'print_i64', 'string_length',
+  'string_substr', 'srand', 'ticks',
 ]);
 
 const INJECTION_PATTERNS = [
@@ -131,16 +137,30 @@ function sanitizeEmberSource(rawSource) {
   const rawIdentTokens = [];
   const tokens = []; // { type: 'code'|'ident'|'str', text }
 
+  // What the reviewer is shown is bounded: a string is kept to AI_STRING_MAX_CHARS characters, at most AI_STRINGS_MAX strings and
+  // AI_STRINGS_TOTAL_MAX characters in all. Whatever is cut is counted (the cart then waits for a person), and the checks for web
+  // addresses and instructions run on the whole string first, so nothing is judged unseen.
+  let stringsCut = 0;
+  let stringsTotal = 0;
+  let stringsDropped = 0;
+  let injInStrings = false;
+  let scamInStrings = false;
   function internString(val) {
-    const clean = stripUnsafeControl(val).slice(0, 240);
+    const full = stripUnsafeControl(val);
+    if (detectInjectionText(full)) injInStrings = true;
+    if (detectScamText(full)) scamInStrings = true;
+    const clean = full.slice(0, AI_STRING_MAX_CHARS);
+    if (full.length > AI_STRING_MAX_CHARS) stringsCut++;
     if (strMap.has(clean)) return strMap.get(clean);
     const idx = strings.length;
-    if (idx < 256) {
+    if (idx < AI_STRINGS_MAX && stringsTotal + clean.length <= AI_STRINGS_TOTAL_MAX) {
       strings.push(clean);
       strMap.set(clean, idx);
+      stringsTotal += clean.length;
       return idx;
     }
-    return 255;
+    stringsDropped++;
+    return Math.max(0, strings.length - 1);
   }
 
   let i = 0;
@@ -314,11 +334,32 @@ function sanitizeEmberSource(rawSource) {
       string_count: strings.length,
       renamed_ident_count: renamedCount,
       ident_injection_hits: identInjectionHits,
+      strings_cut: stringsCut,
+      strings_dropped: stringsDropped,
+      injection_in_strings: injInStrings,
+      scam_in_strings: scamInStrings,
     },
   };
 }
 
 // Deterministic static pre-gate (zero LLM, unbypassable).
+// The first handler after each @on_tick (at most 64 of them, a window of 4000 characters each) calls lb_submit() with no if() before it.
+// Plain searches over bounded windows: the time grows with the length of the source, never with its square.
+function findUnconditionalTickSubmit(code) {
+  let from = 0;
+  for (let n = 0; n < 64; n++) {
+    const at = code.indexOf('@on_tick', from);
+    if (at < 0) return false;
+    from = at + 8;
+    const win = code.slice(from, from + 4400);
+    const m = /fn\s+[a-zA-Z0-9_]+\s*\([^)]*\)\s*(?:->\s*[a-zA-Z0-9_]+\s*)?\{/.exec(win);
+    if (!m) continue;
+    const body = win.slice(m.index + m[0].length, m.index + m[0].length + 4000);
+    if (/\blb_submit\s*\(/.test(body) && !/\bif\s*\(/.test(body)) return true;
+  }
+  return false;
+}
+
 function runDeterministicPreGate(meta, sanitized, maxSourceBytes) {
   const limit = maxSourceBytes || MAX_AI_SOURCE_BYTES;
   const hardFlags = [];
@@ -331,7 +372,7 @@ function runDeterministicPreGate(meta, sanitized, maxSourceBytes) {
   }
 
   // Injection heuristics across comments, string literals, identifiers, and metadata
-  let injectionDetected = sanitized.stats.ident_injection_hits > 0;
+  let injectionDetected = sanitized.stats.ident_injection_hits > 0 || !!sanitized.stats.injection_in_strings;
   for (let i = 0; i < sanitized.comments.length && !injectionDetected; i++) {
     if (detectInjectionText(sanitized.comments[i])) injectionDetected = true;
   }
@@ -347,7 +388,7 @@ function runDeterministicPreGate(meta, sanitized, maxSourceBytes) {
   }
 
   // Phishing / scam URL heuristics in strings and metadata
-  let scamDetected = detectScamText(metaBlob);
+  let scamDetected = detectScamText(metaBlob) || !!sanitized.stats.scam_in_strings;
   for (let i = 0; i < sanitized.strings.length && !scamDetected; i++) {
     if (detectScamText(sanitized.strings[i])) scamDetected = true;
   }
@@ -357,12 +398,15 @@ function runDeterministicPreGate(meta, sanitized, maxSourceBytes) {
   }
 
   // Leaderboard spam heuristic: lb_submit called inside @on_tick body without an apparent branch guard
-  if (sanitized.natives.includes('lb_submit')) {
-    const tickMatch = /@on_tick[\s\S]*?fn\s+[a-zA-Z0-9_]+\s*\([^)]*\)\s*(?:->\s*[a-zA-Z0-9_]+\s*)?\{([\s\S]{0,4000})/.exec(sanitized.channelACode);
-    if (tickMatch && /\blb_submit\s*\(/.test(tickMatch[1]) && !/\bif\s*\(/.test(tickMatch[1])) {
-      hardFlags.push('lb_spam');
-      notes.push('Unconditional lb_submit() detected inside @on_tick.');
-    }
+  if (sanitized.natives.includes('lb_submit') && sanitized.stats.stripped_bytes <= limit && findUnconditionalTickSubmit(sanitized.channelACode)) {
+    hardFlags.push('lb_spam');
+    notes.push('Unconditional lb_submit() detected inside @on_tick.');
+  }
+
+  // A person looks at whatever the reviewer was not shown in full.
+  if (sanitized.stats.strings_cut > 0 || sanitized.stats.strings_dropped > 0) {
+    hardFlags.push('partial_view');
+    notes.push('Some strings are longer or more numerous than the reviewer is shown.');
   }
 
   // Strobe advisory heuristic: rapid frame-modulo cls() inside @on_tick
@@ -523,6 +567,9 @@ async function fetchWithTimeout(fetchFn, url, init, timeoutMs) {
 }
 
 async function runOpenAiModeration(baseUrl, apiKey, textPayload, fetchFn, timeoutMs) {
+  // the whole text, in pieces the endpoint takes
+  const chunks = [];
+  for (let at = 0; at === 0 || at < textPayload.length; at += AI_MODERATION_CHUNK) chunks.push(textPayload.slice(at, at + AI_MODERATION_CHUNK));
   try {
     const res = await fetchWithTimeout(fetchFn, baseUrl + '/moderations', {
       method: 'POST',
@@ -532,22 +579,27 @@ async function runOpenAiModeration(baseUrl, apiKey, textPayload, fetchFn, timeou
       },
       body: JSON.stringify({
         model: 'omni-moderation-latest',
-        input: textPayload.slice(0, 16000),
+        input: chunks.length === 1 ? chunks[0] : chunks,
       }),
     }, timeoutMs);
     if (!res.ok) {
       return { ok: false, flagged: false, categories: [], error: 'HTTP ' + res.status };
     }
     const doc = await res.json();
-    const r0 = doc && Array.isArray(doc.results) && doc.results[0];
-    if (!r0) return { ok: false, flagged: false, categories: [], error: 'malformed moderation response' };
+    const results = doc && Array.isArray(doc.results) ? doc.results : [];
+    if (results.length < chunks.length || !results[0]) return { ok: false, flagged: false, categories: [], error: 'malformed moderation response' };
     const cats = [];
-    if (r0.categories && typeof r0.categories === 'object') {
-      for (const k of Object.keys(r0.categories)) {
-        if (r0.categories[k] === true) cats.push(k);
+    let flagged = false;
+    for (const r of results.slice(0, chunks.length)) {
+      if (!r) return { ok: false, flagged: false, categories: [], error: 'malformed moderation response' };
+      if (r.flagged) flagged = true;
+      if (r.categories && typeof r.categories === 'object') {
+        for (const k of Object.keys(r.categories)) {
+          if (r.categories[k] === true && !cats.includes(k)) cats.push(k);
+        }
       }
     }
-    return { ok: true, flagged: !!r0.flagged || cats.length > 0, categories: cats, error: '' };
+    return { ok: true, flagged: flagged || cats.length > 0, categories: cats, error: '' };
   } catch (e) {
     return { ok: false, flagged: false, categories: [], error: (e && e.name === 'AbortError') ? 'timeout' : (e && e.message ? e.message : 'network error') };
   }
@@ -581,7 +633,7 @@ async function runQuarantinedLlmReview(baseUrl, apiKey, model, meta, sanitized, 
     changelog: meta.changelog || '',
     natives_called: sanitized.natives,
     pre_gate_advisories: preGate.advisory_flags,
-    strings: sanitized.strings.slice(0, 128),
+    strings: sanitized.strings,
   };
 
   const userPrompt = [
@@ -590,7 +642,7 @@ async function runQuarantinedLlmReview(baseUrl, apiKey, model, meta, sanitized, 
     JSON.stringify(textTable),
     '</' + textTag + '>',
     '<' + codeTag + '>',
-    sanitized.channelACode.slice(0, 32000),
+    sanitized.channelACode,
     '</' + codeTag + '>',
   ].join('\n');
 
@@ -654,7 +706,7 @@ async function reviewSubmission(meta, source, opts) {
   const nowIso = new Date().toISOString();
 
   const cacheKey = sha256Hex(JSON.stringify({
-    v: 1,
+    v: 2,
     mode,
     model,
     slug: meta.slug,
@@ -741,6 +793,9 @@ async function reviewSubmission(meta, source, opts) {
 
 module.exports = {
   MAX_AI_SOURCE_BYTES,
+  AI_STRING_MAX_CHARS,
+  AI_STRINGS_MAX,
+  AI_STRINGS_TOTAL_MAX,
   DEFAULT_MODEL,
   DEFAULT_BASE_URL,
   normalizeMode,
