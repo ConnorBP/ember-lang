@@ -412,9 +412,33 @@ void day_tests() {
 
 }  // namespace
 
+// ---- the bytes of the map: the same on every target (x64, AArch64 with the NEON rows of console/kern, AArch64 with EMBER_KERN_PLAIN) ----
+// A world made of whole numbers only (no sine), four lights; the whole map of each is hashed (FNV-1a over its words). The numbers below were worked out on x64 with the plain
+// twins and on AArch64 under QEMU with NEON; a target that disagrees draws shadows another target does not.
+uint64_t map_hash() {
+  const uint32_t* d = vox::sun_data(vox::sun_front());
+  uint64_t h = 1469598103934665603ull;
+  for (size_t i = 0; i < size_t(256) * 512; ++i) { h ^= d[i]; h *= 1099511628211ull; }
+  return h;
+}
+void bytes_test() {
+  flat_world();
+  for (int i = 0; i < 40; ++i) { const int x = (i * 37) % 120 + 4, z = (i * 53) % 120 + 4, hgt = 3 + (i * 7) % 12; for (int y = 8; y < 8 + hgt; ++y) put(x, y, z, 2); }
+  for (int x = 40; x < 60; ++x) { put(x, 14, 90, 2); put(x, 15, 90, 2); }                                   // a wall with an arch under it
+  for (int y = 8; y < 14; ++y) { put(40, y, 90, 2); put(59, y, 90, 2); }
+  for (int x = 70; x < 78; ++x) for (int z = 20; z < 28; ++z) put(x, 20, z, 2);                              // a roof on nothing
+  const float L[4][3] = {{0.8f, 0.5f, 0.3f}, {-0.6f, 0.7f, 0.4f}, {0.2f, 0.9f, -0.7f}, {0.05f, 0.3f, 0.95f}};
+  uint64_t hs[4];
+  for (int i = 0; i < 4; ++i) { ok(sweep_ticks(L[i]) > 0, "a map is made for the light " + std::to_string(i)); hs[i] = map_hash(); }
+  std::printf("SUN_BYTES %016llx %016llx %016llx %016llx\n", (unsigned long long)hs[0], (unsigned long long)hs[1], (unsigned long long)hs[2], (unsigned long long)hs[3]);
+  static const uint64_t want[4] = {0x825a62b2b38f4b83ull, 0x3519cfadf90d0383ull, 0x163ff96cc913f383ull, 0x28957688b52b0b83ull};
+  for (int i = 0; i < 4; ++i) ok(hs[i] == want[i], "the map of the light " + std::to_string(i) + " is the same on every target");
+}
+
 int main(int argc, char** argv) {
   (void)argc; (void)argv;
   ec_set_limits(2000000000, 2000000000, 0);
+  bytes_test();   // first: the buffers of the map are still clean (the other tests make worlds with sines, which differ a little between targets)
   reference_test();
   shade_tests();
   tick_tests();

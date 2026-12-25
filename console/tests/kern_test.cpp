@@ -206,6 +206,82 @@ static void check_plane(const char* name, PlaneFn fn) {
     }
 }
 
+// ---- the sun map: the step and the packing against the passes as they were first written (one loop for each stage, read and written through the arrays) --------------------
+static void ref_sun_step(const int16_t* __restrict g, const int16_t* __restrict k, const int16_t* __restrict t, int dj, int16_t d1, int16_t d2, int M, int16_t* __restrict s, int16_t* __restrict b0, int16_t* __restrict b1) {
+    auto one = [&](const int16_t* __restrict G1, const int16_t* __restrict K1, const int16_t* __restrict T1, int16_t up, int16_t low) {   // what stands in a column: the ground up to G - up, a band K - low .. T - up
+        for (int j = 0; j < M; ++j) {
+            const int16_t c = s[j], p = b0[j], q = b1[j], g2 = int16_t(G1[j] - up), n0 = int16_t(K1[j] - low), n1 = int16_t(T1[j] - up);
+            const bool apart = (n0 > q) | (n1 < p), more = int16_t(n1 - n0) > int16_t(q - p);
+            const int16_t lo = p < n0 ? p : n0, hi = q > n1 ? q : n1, wp = more ? n0 : p, wq = more ? n1 : q;
+            s[j] = c > g2 ? c : g2; b0[j] = apart ? wp : lo; b1[j] = apart ? wq : hi;
+        }
+    };
+    for (int j = 0; j < M; ++j) {
+        const int16_t c = int16_t(s[j] - d2), q = int16_t(b1[j] - d2), p = int16_t(b0[j] - d2); const bool no = q <= 0;
+        s[j] = c > 0 ? c : int16_t(0); b0[j] = no ? kern::kSunNone0 : p; b1[j] = no ? kern::kSunNone1 : q;
+    }
+    if (dj != 0) one(g + dj, k + dj, t + dj, d1, d2);
+    one(g, k, t, 0, dj != 0 ? d1 : d2);
+    for (int j = 0; j < M; ++j) {   // a band that has come down to the ground's shadow is part of it
+        const int16_t c = s[j], p = b0[j], q = b1[j]; const bool in = p <= c, up = in & (q > c);
+        s[j] = up ? q : c; b0[j] = in ? kern::kSunNone0 : p; b1[j] = in ? kern::kSunNone1 : q;
+    }
+}
+
+using SunStepFn = void (*)(const int16_t*, const int16_t*, const int16_t*, int, int16_t, int16_t, int, int16_t*, int16_t*, int16_t*);
+using SunPackFn = void (*)(const int16_t*, const int16_t*, const int16_t*, int, uint32_t*);
+
+static int16_t sun_val(int mode, int pos) {   // mode: 0 heights, 1 band values with the "none" ones, 2 the full range
+    if (mode == 2) return int16_t(rnd());
+    if (mode == 1) { const uint32_t r = rnd() % 8; return r == 0 ? kern::kSunNone0 : r == 1 ? kern::kSunNone1 : int16_t(int(rnd() % 14000) - 1500); }
+    return int16_t(((pos & 7) == 3 ? 0 : int(rnd() % 12000)));
+}
+
+static void check_sun_step(const char* name, SunStepFn fn) {
+    for (int M : kLens) {
+        for (int round = 0; round < (M <= 40 ? 36 : 12); ++round) {
+            const bool flush = (round & 1) != 0;
+            const int dj = round % 3 - 1, mode = (round / 3) % 3;
+            const int16_t d2 = int16_t(mode == 2 ? int(rnd()) : int(rnd() % 4000)), d1 = int16_t(mode == 2 ? int(rnd()) : int(rnd() % (unsigned(d2) + 1u)));
+            const size_t nb = size_t(M) * 2, ng = size_t(M + 2) * 2;
+            Buf g(ng, ((round >> 1) & 3) * 2, flush), k(ng, 0, flush), t(ng, 2, flush), s(nb, 0, flush), b0(nb, 4, flush), b1(nb, 6, flush);
+            const size_t um = size_t(M), um2 = um + 2; std::vector<int16_t> rg(um2), rk(um2), rt(um2), rs(um), rb0(um), rb1(um);
+            for (int j = 0; j < M + 2; ++j) { rg[size_t(j)] = sun_val(mode == 2 ? 2 : 0, j); rk[size_t(j)] = sun_val(mode == 2 ? 2 : 1, j); rt[size_t(j)] = sun_val(mode == 2 ? 2 : 1, j); }
+            for (int j = 0; j < M; ++j) { rs[size_t(j)] = sun_val(mode == 2 ? 2 : 0, j); rb0[size_t(j)] = sun_val(mode == 2 ? 2 : 1, j); rb1[size_t(j)] = sun_val(mode == 2 ? 2 : 1, j); }
+            std::memcpy(g.data, rg.data(), ng); std::memcpy(k.data, rk.data(), ng); std::memcpy(t.data, rt.data(), ng);
+            if (M > 0) { std::memcpy(s.data, rs.data(), nb); std::memcpy(b0.data, rb0.data(), nb); std::memcpy(b1.data, rb1.data(), nb); }
+            fn(reinterpret_cast<const int16_t*>(g.data) + 1, reinterpret_cast<const int16_t*>(k.data) + 1, reinterpret_cast<const int16_t*>(t.data) + 1, dj, d1, d2, M,
+               reinterpret_cast<int16_t*>(s.data), reinterpret_cast<int16_t*>(b0.data), reinterpret_cast<int16_t*>(b1.data));
+            if (M > 0) ref_sun_step(rg.data() + 1, rk.data() + 1, rt.data() + 1, dj, d1, d2, M, rs.data(), rb0.data(), rb1.data());
+            const bool same = M == 0 || (std::memcmp(s.data, rs.data(), nb) == 0 && std::memcmp(b0.data, rb0.data(), nb) == 0 && std::memcmp(b1.data, rb1.data(), nb) == 0);
+            ok(same && g.guards_ok() && k.guards_ok() && t.guards_ok() && s.guards_ok() && b0.guards_ok() && b1.guards_ok(),
+               std::string(name) + ": M=" + std::to_string(M) + " round=" + std::to_string(round));
+        }
+    }
+}
+
+static void check_sun_pack(const char* name, SunPackFn fn) {
+    for (int n : kLens) {
+        for (int round = 0; round < (n <= 40 ? 24 : 8); ++round) {
+            const bool flush = (round & 1) != 0;
+            const size_t nb = size_t(n) * 2;
+            Buf s(nb, ((round >> 1) & 3) * 2, flush), b0(nb, 0, flush), b1(nb, 2, flush), out(size_t(n) * 4, 0, flush);
+            const size_t un = size_t(n); std::vector<int16_t> rs(un), rb0(un), rb1(un);
+            for (int j = 0; j < n; ++j) { rs[size_t(j)] = int16_t(rnd() & 0x7fff); rb0[size_t(j)] = sun_val(round % 3, j); rb1[size_t(j)] = sun_val((round + 1) % 3, j); }
+            if (n > 0) { std::memcpy(s.data, rs.data(), nb); std::memcpy(b0.data, rb0.data(), nb); std::memcpy(b1.data, rb1.data(), nb); }
+            fn(reinterpret_cast<const int16_t*>(s.data), reinterpret_cast<const int16_t*>(b0.data), reinterpret_cast<const int16_t*>(b1.data), n, reinterpret_cast<uint32_t*>(out.data));
+            bool same = true;
+            for (int j = 0; j < n; ++j) {
+                const int a = rs[size_t(j)] >> 2, p = rb0[size_t(j)] >> 4, q = rb1[size_t(j)] >> 4;
+                const uint32_t want = (uint32_t(a > 4095 ? 4095 : a) << 20) | (uint32_t(p < 0 ? 0 : p > 1023 ? 1023 : p) << 10) | uint32_t(q < 0 ? 0 : q > 1023 ? 1023 : q);
+                uint32_t got; std::memcpy(&got, out.data + 4 * j, 4);
+                same = same && got == want;
+            }
+            ok(same && s.guards_ok() && b0.guards_ok() && b1.guards_ok() && out.guards_ok(), std::string(name) + ": n=" + std::to_string(n) + " round=" + std::to_string(round));
+        }
+    }
+}
+
 int main() {
     check_spr("spr_row_plain", kern::spr_row_plain, 0);
     check_spr("spr_row2_plain", kern::spr_row2_plain, 1);
@@ -215,11 +291,17 @@ int main() {
     check_pal("pal_rgba", kern::pal_rgba);
     check_plane("pal_rgba_plane_plain", kern::pal_rgba_plane_plain);
     check_plane("pal_rgba_plane", kern::pal_rgba_plane);
+    check_sun_step("sun_step_plain", kern::sun_step_plain);
+    check_sun_step("sun_step", kern::sun_step);
+    check_sun_pack("sun_pack_plain", kern::sun_pack_plain);
+    check_sun_pack("sun_pack", kern::sun_pack);
 #ifdef KERN_NEON
     check_spr("spr_row_neon", kern::spr_row_neon, 0);
     check_spr("spr_row2_neon", kern::spr_row2_neon, 1);
     check_pal("pal_rgba_neon", kern::pal_rgba_neon);
     check_plane("pal_rgba_plane_neon", kern::pal_rgba_plane_neon);
+    check_sun_step("sun_step_neon", kern::sun_step_neon);
+    check_sun_pack("sun_pack_neon", kern::sun_pack_neon);
 #endif
     std::printf("kern_test: %s (%d checks, %s)\n", g_fails ? "FAIL" : "PASS", g_checks,
 #ifdef KERN_NEON

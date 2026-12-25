@@ -4,6 +4,7 @@
 #include "console_vox.hpp"
 #include "console_vox_internal.hpp"
 #include "console_vox_sun.hpp"
+#include "kern.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -22,7 +23,6 @@ float g_want[3] = {0, 1, 0}, g_prev[3] = {0, 1, 0};
 bool g_have_prev = false;
 uint32_t g_done_gen = 0, g_gen = 1; float g_done_dir[3] = {9, 9, 9};
 uint32_t g_row_gen = 0;
-constexpr int16_t kNone0 = 20000, kNone1 = -12000;   // no band: it joins with nothing and is smaller than any
 struct St { int16_t s[3 * W], b0[3 * W], b1[3 * W]; } g_st[kSunLines];   // 1/256 block
 int g_owed[3][2] = {};   // rows [0] .. [1] - 1 of each buffer that the chip does not have yet
 int64_t g_home[3][2] = {};   // the corner of the window (home x, z) each buffer was swept from; 0 in a world with edges
@@ -34,28 +34,8 @@ const SunView* g_cur = nullptr;   // the call being worked out on the processor 
 
 struct Sweep { bool ax; int st, N, M; float sl, rise; uint32_t gen; float dir[3]; int slices; int rowh, lineh; int64_t hx, hz; } G;
 
-// one step along one class of lines through a row of occluders. All heights 1/256 block, whole numbers of 16 bits: the loops are made for 8 lanes. d2: how far the light falls over the
-// whole row, d1 up to where the line crosses into the next column (dj, 0: it does not). The columns g k t have one more on either side.
-void step_row(const int16_t* __restrict g, const int16_t* __restrict k, const int16_t* __restrict t, int dj, int16_t d1, int16_t d2, int M, int16_t* __restrict s, int16_t* __restrict b0, int16_t* __restrict b1) {
-    auto one = [&](const int16_t* __restrict G1, const int16_t* __restrict K1, const int16_t* __restrict T1, int16_t up, int16_t low) {   // what stands in a column: the ground up to G - up, a band K - low .. T - up
-        for (int j = 0; j < M; ++j) {
-            const int16_t c = s[j], p = b0[j], q = b1[j], g2 = int16_t(G1[j] - up), n0 = int16_t(K1[j] - low), n1 = int16_t(T1[j] - up);
-            const bool apart = (n0 > q) | (n1 < p), more = int16_t(n1 - n0) > int16_t(q - p);
-            const int16_t lo = p < n0 ? p : n0, hi = q > n1 ? q : n1, wp = more ? n0 : p, wq = more ? n1 : q;
-            s[j] = c > g2 ? c : g2; b0[j] = apart ? wp : lo; b1[j] = apart ? wq : hi;
-        }
-    };
-    for (int j = 0; j < M; ++j) {
-        const int16_t c = int16_t(s[j] - d2), q = int16_t(b1[j] - d2), p = int16_t(b0[j] - d2); const bool no = q <= 0;
-        s[j] = c > 0 ? c : int16_t(0); b0[j] = no ? kNone0 : p; b1[j] = no ? kNone1 : q;
-    }
-    if (dj != 0) one(g + dj, k + dj, t + dj, d1, d2);
-    one(g, k, t, 0, dj != 0 ? d1 : d2);
-    for (int j = 0; j < M; ++j) {   // a band that has come down to the ground's shadow is part of it
-        const int16_t c = s[j], p = b0[j], q = b1[j]; const bool in = p <= c, up = in & (q > c);
-        s[j] = up ? q : c; b0[j] = in ? kNone0 : p; b1[j] = in ? kNone1 : q;
-    }
-}
+// the step along a class of lines through a row (kern::sun_step: whole numbers of 16 bits, eight lanes at a time on the handheld) is in console/kern/kern.hpp
+constexpr int16_t kNone0 = kern::kSunNone0, kNone1 = kern::kSunNone1;
 void out_row(int k, const Sweep& S0) {
     uint32_t* out = &g_tex[g_back][size_t(k) * W * kSunLines];
     for (int r = 0; r < kSunLines; ++r) {
@@ -63,11 +43,7 @@ void out_row(int k, const Sweep& S0) {
         const int fo = int(std::floor(o));
         const int16_t* __restrict s = g_st[r].s + W - fo; const int16_t* __restrict b0 = g_st[r].b0 + W - fo; const int16_t* __restrict b1 = g_st[r].b1 + W - fo;
         uint32_t line[W];
-        for (int j = 0; j < S0.M; ++j) {
-            const int a = s[j] >> 2, p = b0[j] >> 4, q = b1[j] >> 4;
-            const uint32_t a1 = uint32_t(a > 4095 ? 4095 : a), q1 = uint32_t(q < 0 ? 0 : q > 1023 ? 1023 : q), p1 = uint32_t(p < 0 ? 0 : p > 1023 ? 1023 : p);
-            line[j] = (a1 << 20) | (p1 << 10) | q1;
-        }
+        kern::sun_pack(s, b0, b1, S0.M, line);
         uint32_t* ro = out + r * W; const int a0 = (0 - fo) & (W - 1), n0 = std::min(S0.M, W - a0);
         std::memcpy(ro + a0, line, size_t(n0) * 4); std::memcpy(ro, line + n0, size_t(S0.M - n0) * 4);
     }
@@ -153,7 +129,7 @@ int sun_want(float x, float y, float z) {
                 const float o = (float(r) + 0.5f) / float(kSunLines) + G.sl * float(kr + 1); const int fo = int(std::floor(o)); const float fr = o - float(fo);
                 float tc = 1.0f; int dj = 0;
                 if (G.sl > 0.0f && fr + G.sl > 1.0f) { tc = (1.0f - fr) / G.sl; dj = 1; } else if (G.sl < 0.0f && fr + G.sl < 0.0f) { tc = fr / -G.sl; dj = -1; }
-                step_row(g + 1, k + 1, t + 1, dj, int16_t(float(fall) * tc), int16_t(fall), G.M, g_st[r].s + W - fo, g_st[r].b0 + W - fo, g_st[r].b1 + W - fo);
+                kern::sun_step(g + 1, k + 1, t + 1, dj, int16_t(float(fall) * tc), int16_t(fall), G.M, g_st[r].s + W - fo, g_st[r].b0 + W - fo, g_st[r].b1 + W - fo);
             }
         }
         out_row(kr, G);
