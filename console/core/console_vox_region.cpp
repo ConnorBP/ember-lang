@@ -26,6 +26,7 @@ constexpr int64_t kMaxPackedBytes = 24 * 1024 * 1024;   // with a host: the pack
 constexpr int kRetryTicks = 300;                    // a write that failed is tried again after this many ticks
 constexpr int kLoadMargin = 576;                    // regions this many blocks round the camera are loaded (the far map reaches 512)
 constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
+constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save
 constexpr int kMaxLoads = 2;
 
 struct PieceRec {
@@ -34,7 +35,16 @@ struct PieceRec {
     uint16_t farmask = 0;
     uint8_t far[32] = {};   // per set bit of farmask: h, block
 };
+// a periodic save in slices: the pieces of the window are read in a few ticks (a region full of changes took 24 ms in one tick on the handheld)
+struct Slice {
+    bool on = false;
+    uint64_t gen = 0;
+    size_t next = 0;
+    std::map<int, PieceRec> all;
+    std::vector<std::pair<int, std::pair<int64_t, int64_t>>> todo;   // (window slot, piece) as they were when the save began
+};
 struct Reg {
+    Slice sl;
     int state = 0;   // 0 not asked, 1 asked, 2 here
     bool dirty = false, damaged = false, on_disk = false, wr_busy = false, ld_busy = false, too_big = false;
     uint64_t gen = 0, sent_gen = 0;
@@ -273,25 +283,81 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
     ++g_stats.writes;
 }
 
-// Saves one changed region (unless it is already as it is on the store). `orphan`: the world is going away, nothing will report back to the region.
-void save_region(const Key& k, Reg& r, bool orphan) {
-    std::map<int, PieceRec> all;
-    gather(k, r, &all);
+// The end of a save: the bytes of `all` as they were at generation `gen` are queued, unless they are what the store holds.
+// `orphan`: the world is going away, nothing will report back to the region.
+void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, uint64_t gen, bool orphan) {
     std::vector<uint8_t> bytes;
     encode(g_world, k.rx, k.rz, all, &bytes);
     bool empty = true;
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
-    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { r.dirty = false; r.sent_gen = r.gen; return; }   // nothing differs from the store
+    if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
         r.too_big = true;
         g_lost = true;
         say("saving: a region of the world has more changes than can be kept (" + std::to_string(bytes.size()) + " bytes); its newest changes are not saved");
-        r.dirty = false;
-        r.sent_gen = r.gen;
+        if (r.gen == gen) r.dirty = false;
+        r.sent_gen = gen;
         return;
     }
     r.too_big = false;
     queue_write(r, k, std::move(bytes), orphan);
+    if (!orphan) r.sent_gen = gen;
+}
+
+// Saves one changed region at once (unless it is already as it is on the store).
+void save_region(const Key& k, Reg& r, bool orphan) {
+    r.sl = Slice();   // a save in slices that was under way is replaced by this one
+    std::map<int, PieceRec> all;
+    const uint64_t gen = r.gen;
+    gather(k, r, &all);
+    finish_save(k, r, all, gen, orphan);
+}
+
+void begin_slice(const Key& k, Reg& r) {
+    Slice& sl = r.sl;
+    sl = Slice();
+    sl.on = true;
+    sl.gen = r.gen;
+    sl.all = r.pieces;
+    for (int s = 0; s < 256; ++s) {
+        int64_t cx, cz;
+        if (!win_piece_at(s, &cx, &cz)) continue;
+        const Key pk = key_of_piece(cx, cz);
+        if (pk.rx == k.rx && pk.rz == k.rz) sl.todo.emplace_back(s, std::make_pair(cx, cz));
+    }
+}
+
+// Reads pieces of the window until about kSliceEdits changes are collected; at the end the bytes are made and queued. A piece that left the window meanwhile is in the
+// region's own pieces by then (reg_put); a change made after the save began keeps the region dirty (the generation), so it is written by the next save.
+void step_slice(const Key& k, Reg& r) {
+    Slice& sl = r.sl;
+    int64_t work = 0;
+    while (sl.next < sl.todo.size() && work < kSliceEdits) {
+        const int s = sl.todo[sl.next].first;
+        const int64_t cx = sl.todo[sl.next].second.first, cz = sl.todo[sl.next].second.second;
+        ++sl.next;
+        int64_t ax, az;
+        const int idx = idx_of_piece(cx, cz);
+        if (win_piece_at(s, &ax, &az) && ax == cx && az == cz) {
+            Edits e;
+            if (!win_collect_edits(s, &e) || e.empty()) { sl.all.erase(idx); continue; }
+            PieceRec rec;
+            pack_runs(e, rec.runs);
+            rec.ncells = uint32_t(e.size());
+            far_summary(s, e, &rec);
+            work += int64_t(e.size());
+            sl.all[idx] = std::move(rec);
+        } else {
+            const auto q = r.pieces.find(idx);
+            if (q != r.pieces.end()) { work += int64_t(q->second.ncells); sl.all[idx] = q->second; }
+            else sl.all.erase(idx);
+        }
+    }
+    if (sl.next < sl.todo.size()) return;
+    std::map<int, PieceRec> all = std::move(sl.all);
+    const uint64_t gen = sl.gen;
+    sl = Slice();
+    finish_save(k, r, all, gen, false);
 }
 
 void save_dirty(bool all) {
@@ -302,7 +368,8 @@ void save_dirty(bool all) {
         const bool want = r.dirty || (g_knob[4] && r.state == 2);
         if (!want || r.wr_busy || r.state != 2) continue;
         if (!all && r.retry_at > g_tick) continue;
-        save_region(e.first, r, false);
+        if (all) save_region(e.first, r, false);
+        else if (!r.sl.on) begin_slice(e.first, r);   // the periodic save: read in slices, one region at a time (step_slice)
     }
     g_last_save = g_tick;
 }
@@ -553,6 +620,13 @@ void reg_tick() {
         }
     }
     // the saves
+    for (auto& e : g_regs)
+        if (e.second.sl.on) {
+            const int64_t t1 = now_ns();
+            step_slice(e.first, e.second);
+            g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
+            break;
+        }
     if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
     for (auto it = g_regs.begin(); it != g_regs.end();) {

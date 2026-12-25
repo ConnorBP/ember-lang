@@ -2,6 +2,7 @@
 // helpers that talk to it. Shared by vox_region_test.cpp and vox_region_kill_test.cpp.
 #pragma once
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -54,7 +55,7 @@ constexpr int64_t kSeed = 777;
 inline bool load_cart() {
   const std::string src = kCart;
   ec_log_clear();
-  ec_set_backend(1);
+  ec_set_backend(std::getenv("REGION_BACKEND") ? std::atoi(std::getenv("REGION_BACKEND")) : 1);   // (1: the interpreter, 0: the compiler; the costs are printed with either)
   char* sb = ec_src_buffer(int(src.size()));
   std::memcpy(sb, src.data(), src.size());
   return ec_load(int(src.size()), 1) >= 0;

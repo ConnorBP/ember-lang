@@ -297,6 +297,7 @@ Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   vox::reg_test_knob(0, 0);
   vox::test_knob(4, mode == 1 ? 1 : 0);
   if (mode == 1) vox::reg_test_knob(3, 1000000);   // (the saves wait, so that they come after the pieces have left)
+  if (mode == 4) vox::reg_test_knob(3, 2);   // a save is begun every 2 ticks: the slices run while the player builds and while the pieces leave the window
   vox::far_test_knob(mode == 2 ? 8 : 0);
   Dir d;
   Host h;
@@ -578,6 +579,7 @@ void timing(int64_t edits_box) {
   Host h;
   h.bind_mem();
   if (!start(h, 0, 0)) return;
+  if (std::getenv("REGION_NOATTACH")) ec_reg_attach(0);
   // a build of edits_box^3 blocks of varied blocks (a worst kind of region: every column differs)
   const int64_t n = edits_box;
   for (int64_t y = 20; y < 20 + std::min<int64_t>(n, 40); y += 1) { cmd(1, 10, y, 10, 10 + n - 1, y, 10 + n - 1, 1 + int(y % 5) + 1); tick(h, 2); }
@@ -598,9 +600,33 @@ void timing(int64_t edits_box) {
     const double b = now_ms();
     h.poll();
     worst = std::max(worst, b - a); sum += b - a; ++cnt;
+    if (std::getenv("REGION_TICKS") && b - a > 1.0) std::printf("  slow tick %d: %.2f ms\n", t, b - a);
   }
   const vox::RegStats rs = vox::reg_stats();
   std::printf("REGION_COST edits %lld cells: region bytes %lld; flush (serialize + queue) %.3f ms; worst save %.3f ms, worst decode (a load) %.3f ms, worst whole reg_tick %.3f ms; a whole tick while the region comes back: worst %.3f ms (the land and the light included), mean %.3f ms\n", (long long)(n * n * std::min<int64_t>(n, 40)), (long long)bytes, t1 - t0, rs.worst_save_ns / 1e6, rs.worst_decode_ns / 1e6, rs.worst_tick_ns / 1e6, worst, sum / cnt);
+  vox::reg_test_knob(0, 0);
+}
+
+// the periodic save of a very full region: read in slices, so no tick of the save is long (worst whole tick over the ticks of the save, and how many ticks it takes)
+void slice_cost(int64_t n) {
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  if (!start(h, 0, 0)) return;
+  for (int64_t y = 20; y < 20 + std::min<int64_t>(n, 40); y += 1) { cmd(1, 10, y, 10, 10 + n - 1, y, 10 + n - 1, 1 + int(y % 5) + 1); tick(h, 2); }
+  const int w0 = h.writes;
+  double worst = 0;
+  int ticks_to_write = -1;
+  for (int t = 0; t < 2100; ++t) {
+    const double a = now_ms();
+    ec_tick(0);
+    const double b = now_ms();
+    h.poll();
+    if (t > 0) worst = std::max(worst, b - a);   // (the first ticks of the build are not the save)
+    if (ticks_to_write < 0 && h.writes > w0) ticks_to_write = t;
+  }
+  const vox::RegStats rs = vox::reg_stats();
+  std::printf("REGION_SLICE %lld cells: the save was queued after %d ticks; worst save step %.3f ms; worst whole tick after the build %.3f ms\n", (long long)(n * n * std::min<int64_t>(n, 40)), ticks_to_write, rs.worst_save_ns / 1e6, worst);
   vox::reg_test_knob(0, 0);
 }
 
@@ -688,8 +714,9 @@ void fixture_test(const std::string& repo, bool write) {
 int main(int argc, char** argv) {
   std::string repo; bool write_fixture = false, bench = false;
   for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; }
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
   std::printf("region test\n");
-  if (bench) { timing(8); timing(24); timing(64); return 0; }   // only the costs (the handheld)
+  if (bench) { timing(8); timing(24); timing(64); slice_cost(24); slice_cost(64); return 0; }   // only the costs (the handheld)
   if (write_fixture) { fixture_test(repo, true); return g_fails ? 1 : 0; }
   if (!repo.empty()) fixture_test(repo, false);
   // ---- a stranger's file
@@ -716,6 +743,11 @@ int main(int argc, char** argv) {
     control("restart: the far map that keeps only a higher block (a hole is forgotten)", !o2.pit_far);
     const Outcome o3 = restart_run(100, 100, 3);
     control("restart: the store loses every write", o3.bad_after != 0);
+  }
+
+  {
+    const Outcome o4 = restart_run(100, 100, 4);
+    ok(o4.bad_after == 0 && o4.bad_before == 0 && o4.files > 0, "saves in slices begun every 2 ticks while the player builds and walks away: after the restart every block is there (wrong blocks " + std::to_string(o4.bad_after) + ")");
   }
 
   // ---- walking alone

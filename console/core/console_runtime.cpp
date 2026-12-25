@@ -1090,8 +1090,8 @@ bool far_rule(void* ctx, int64_t x, int64_t z, int64_t* units, int64_t* out) {
 void far_tick(Module& m) {
     if (m.far_slot < 0 || !vox::state().endless) return;
     vox::far_set_active(true);
-    const bool hurry = vox::far_ok_cells() < 24;   // the first rings: the horizon is wanted whole at once
-    vox::far_step(hurry ? vox::kFarTickBudget * 4 : vox::kFarTickBudget, &far_rule, &m);
+    const bool hurry = vox::far_ok_cells() < 24;   // the first rings: the horizon is wanted soon (twice the budget; four times made a tick of 7 ms on the interpreter at a start and after a long jump)
+    vox::far_step(hurry ? vox::kFarTickBudget * 2 : vox::kFarTickBudget, &far_rule, &m);
 }
 }  // namespace
 
