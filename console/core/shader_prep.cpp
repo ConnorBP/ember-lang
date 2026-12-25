@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -26,52 +27,57 @@ namespace {
 
 using Slot = std::function<void(ExprPtr&)>;
 
+// The node types are never derived from one another, so "is it exactly this type" is the same question as dynamic_cast's here and costs a
+// type comparison instead of a walk of the class hierarchy (these walkers run over the whole program several times at load).
+template <class T, class B> inline T* exact_as(B& n) { return typeid(n) == typeid(T) ? static_cast<T*>(&n) : nullptr; }
+
 // every expression slot directly below `e` (not `e` itself)
 void each_child(Expr& e, const Slot& f) {
     auto go = [&](ExprPtr& p) { if (p) f(p); };
-    if (auto* x = dynamic_cast<BinExpr*>(&e)) { go(x->lhs); go(x->rhs); return; }
-    if (auto* x = dynamic_cast<UnaryExpr*>(&e)) { go(x->operand); return; }
-    if (auto* x = dynamic_cast<CastExpr*>(&e)) { go(x->operand); return; }
-    if (auto* x = dynamic_cast<FnHandleExpr*>(&e)) { go(x->operand); return; }
-    if (auto* x = dynamic_cast<CallExpr*>(&e)) {
+    if (exact_as<Ident>(e) || exact_as<IntLit>(e) || exact_as<FloatLit>(e) || exact_as<BoolLit>(e) || exact_as<StringLit>(e)) return;   // leaves
+    if (auto* x = exact_as<BinExpr>(e)) { go(x->lhs); go(x->rhs); return; }
+    if (auto* x = exact_as<UnaryExpr>(e)) { go(x->operand); return; }
+    if (auto* x = exact_as<CastExpr>(e)) { go(x->operand); return; }
+    if (auto* x = exact_as<FnHandleExpr>(e)) { go(x->operand); return; }
+    if (auto* x = exact_as<CallExpr>(e)) {
         for (auto& a : x->args) go(a);
         go(x->receiver); go(x->indirect_target); go(x->lambda_target);
         return;
     }
-    if (auto* x = dynamic_cast<IndexExpr*>(&e)) { go(x->base); go(x->index); for (auto& m : x->more) go(m); return; }
-    if (auto* x = dynamic_cast<FieldExpr*>(&e)) { go(x->base); return; }
-    if (auto* x = dynamic_cast<ViewExpr*>(&e)) { go(x->base); go(x->lo); go(x->hi); return; }
-    if (auto* x = dynamic_cast<AssignExpr*>(&e)) { go(x->target); go(x->value); return; }
-    if (auto* x = dynamic_cast<TernaryExpr*>(&e)) { go(x->cond); go(x->then_e); go(x->else_e); return; }
-    if (auto* x = dynamic_cast<StructLit*>(&e)) { for (auto& p : x->fields) go(p.second); return; }
-    if (auto* x = dynamic_cast<ArrayLit*>(&e)) { for (auto& p : x->elements) go(p); return; }
-    if (auto* x = dynamic_cast<NewExpr*>(&e)) { for (auto& p : x->fields) go(p.second); for (auto& p : x->args) go(p); return; }
-    if (auto* x = dynamic_cast<DerefExpr*>(&e)) { go(x->operand); return; }
+    if (auto* x = exact_as<IndexExpr>(e)) { go(x->base); go(x->index); for (auto& m : x->more) go(m); return; }
+    if (auto* x = exact_as<FieldExpr>(e)) { go(x->base); return; }
+    if (auto* x = exact_as<ViewExpr>(e)) { go(x->base); go(x->lo); go(x->hi); return; }
+    if (auto* x = exact_as<AssignExpr>(e)) { go(x->target); go(x->value); return; }
+    if (auto* x = exact_as<TernaryExpr>(e)) { go(x->cond); go(x->then_e); go(x->else_e); return; }
+    if (auto* x = exact_as<StructLit>(e)) { for (auto& p : x->fields) go(p.second); return; }
+    if (auto* x = exact_as<ArrayLit>(e)) { for (auto& p : x->elements) go(p); return; }
+    if (auto* x = exact_as<NewExpr>(e)) { for (auto& p : x->fields) go(p.second); for (auto& p : x->args) go(p); return; }
+    if (auto* x = exact_as<DerefExpr>(e)) { go(x->operand); return; }
 }
 
 // the statement's expression slots, in source order, and `blk` for every nested block
 void each_stmt(Stmt& s, const Slot& f, const std::function<void(Block&)>& blk) {
     auto go = [&](ExprPtr& p) { if (p) f(p); };
-    if (auto* x = dynamic_cast<ExprStmt*>(&s)) { go(x->expr); return; }
-    if (auto* x = dynamic_cast<LetStmt*>(&s)) { go(x->init); return; }
-    if (auto* x = dynamic_cast<DeleteStmt*>(&s)) { go(x->expr); return; }
-    if (auto* x = dynamic_cast<IfStmt*>(&s)) { go(x->cond); blk(x->then_b); if (x->has_else) blk(x->else_b); return; }
-    if (auto* x = dynamic_cast<WhileStmt*>(&s)) { go(x->cond); blk(x->body); return; }
-    if (auto* x = dynamic_cast<ForStmt*>(&s)) {
+    if (auto* x = exact_as<ExprStmt>(s)) { go(x->expr); return; }
+    if (auto* x = exact_as<LetStmt>(s)) { go(x->init); return; }
+    if (auto* x = exact_as<DeleteStmt>(s)) { go(x->expr); return; }
+    if (auto* x = exact_as<IfStmt>(s)) { go(x->cond); blk(x->then_b); if (x->has_else) blk(x->else_b); return; }
+    if (auto* x = exact_as<WhileStmt>(s)) { go(x->cond); blk(x->body); return; }
+    if (auto* x = exact_as<ForStmt>(s)) {
         if (x->init) go(x->init->init);
         go(x->cond); go(x->step); blk(x->body);
         return;
     }
-    if (auto* x = dynamic_cast<DoWhileStmt*>(&s)) { blk(x->body); go(x->cond); return; }
-    if (auto* x = dynamic_cast<ForEachStmt*>(&s)) { go(x->iter); blk(x->body); return; }
-    if (auto* x = dynamic_cast<ReturnStmt*>(&s)) { go(x->value); return; }
-    if (auto* x = dynamic_cast<DeferStmt*>(&s)) { go(x->expr); return; }
-    if (auto* x = dynamic_cast<BlockStmt*>(&s)) { blk(x->block); return; }
-    if (auto* x = dynamic_cast<SwitchStmt*>(&s)) { go(x->subject); for (auto& c : x->cases) { go(c.value); blk(c.body); } return; }
-    if (auto* x = dynamic_cast<MatchStmt*>(&s)) { go(x->subject); for (auto& a : x->arms) { go(a.pattern); go(a.guard); blk(a.body); } return; }
-    if (auto* x = dynamic_cast<TryCatchStmt*>(&s)) { blk(x->try_body); blk(x->catch_body); return; }
-    if (auto* x = dynamic_cast<ThrowStmt*>(&s)) { go(x->value); return; }
-    if (auto* x = dynamic_cast<YieldStmt*>(&s)) { go(x->value); return; }
+    if (auto* x = exact_as<DoWhileStmt>(s)) { blk(x->body); go(x->cond); return; }
+    if (auto* x = exact_as<ForEachStmt>(s)) { go(x->iter); blk(x->body); return; }
+    if (auto* x = exact_as<ReturnStmt>(s)) { go(x->value); return; }
+    if (auto* x = exact_as<DeferStmt>(s)) { go(x->expr); return; }
+    if (auto* x = exact_as<BlockStmt>(s)) { blk(x->block); return; }
+    if (auto* x = exact_as<SwitchStmt>(s)) { go(x->subject); for (auto& c : x->cases) { go(c.value); blk(c.body); } return; }
+    if (auto* x = exact_as<MatchStmt>(s)) { go(x->subject); for (auto& a : x->arms) { go(a.pattern); go(a.guard); blk(a.body); } return; }
+    if (auto* x = exact_as<TryCatchStmt>(s)) { blk(x->try_body); blk(x->catch_body); return; }
+    if (auto* x = exact_as<ThrowStmt>(s)) { go(x->value); return; }
+    if (auto* x = exact_as<YieldStmt>(s)) { go(x->value); return; }
 }
 
 // post-order over every expression slot of a block (children first), statements in source order; `pre` runs on each statement first

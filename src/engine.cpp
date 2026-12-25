@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "load_timing.hpp"
 #include "module_instance.hpp"
 #include "trap_locs.hpp"         // GA-DIAG-04: debug_locs_register
 #include "lifecycle.hpp"          // kHostScriptFrameBoundBytes, kHostNativeReserveBytes (stack_limit)
@@ -186,7 +187,7 @@ bool native_fixups_bound(const CompiledFn& fn) {
 bool finalize(CompiledFn& fn) {
     // A native call whose target cell holds 0 would call address 0 (a crash, not an error): the host never bound the
     // native. Refuse before anything is mapped. The cell is the 8-byte immediate at the fixup's code offset.
-    if (!native_fixups_bound(fn)) return false;
+    { EMBER_LT(NativeCheck); if (!native_fixups_bound(fn)) return false; }
     std::vector<uint8_t> image = fn.bytes;
     image.insert(image.end(), fn.rodata.begin(), fn.rodata.end());
     if (!fn.rodata.empty()) {
@@ -207,12 +208,12 @@ bool finalize(CompiledFn& fn) {
         }
         if(!page.seal()) return false;
         fn.exec=fn.entry=page.release();
-        if (fn.debug_locs) debug_locs_register(fn.exec, fn.bytes.size(), fn.debug_locs);
+        if (fn.debug_locs) { EMBER_LT(DbgLocs); debug_locs_register(fn.exec, fn.bytes.size(), fn.debug_locs); }
         return true;
     }
     fn.exec = alloc_executable(fn.bytes);
     fn.entry = fn.exec;
-    if (fn.exec && fn.debug_locs) debug_locs_register(fn.exec, fn.bytes.size(), fn.debug_locs);
+    if (fn.exec && fn.debug_locs) { EMBER_LT(DbgLocs); debug_locs_register(fn.exec, fn.bytes.size(), fn.debug_locs); }
     return fn.exec != nullptr;
 }
 
