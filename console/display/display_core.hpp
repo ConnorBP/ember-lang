@@ -159,6 +159,38 @@ class Sink {
   virtual void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) = 0;
 };
 
+// Calm: the colour guard. The integer twin of createColourGuard in web/console/render.js (docs/planning/plan_CALM_COLOUR.md): the mean colour of each
+// 8x8 cell (20 x 18 cells); a picture that reverses the colour of >= 1/8 of the cells more often than kBudget times in kWindow cart frames (kBudgetRed for
+// reversals that involve a saturated red) is held back. Same numbers and same order of steps as the JS.
+class ColourGuard {
+ public:
+  static constexpr int kCellsX = 20, kCellsY = 18, kCells = kCellsX * kCellsY;
+  static constexpr int kStep = 1536, kStepRed = 768;    // a channel of a cell's 64-pixel sum of 7 bit values (0..8128) must move this far
+  static constexpr int kAreaDiv = 8;
+  static constexpr int kWindow = 60, kBudget = 6, kBudgetRed = 4;
+  ColourGuard() { reset(); }
+  void tick(int n) { frame_ += n; }                     // cart frames (not display refreshes), also those that are not presented
+  void reset();                                         // a launch, Reset, reboot or Calm on/off: the next picture is the reference
+  // pal = the 16 shown colours (rgba), fb = 23040 index bytes, plane = the light plane or nullptr, level = the backlight 0..100.
+  // measure_only: never holds (the tests and the scan tool). True = show the picture, false = hold the last one back.
+  bool check(const uint8_t* fb, const uint8_t* plane, const uint8_t pal[64], int level, bool measure_only = false);
+  int held() const { return held_; }
+  int last_reversals() const;
+  int last_red_reversals() const;
+ private:
+  void sums(const uint8_t* fb, const uint8_t* plane, const uint8_t pal[64], int level);
+  int32_t sr_[kCells], sg_[kCells], sb_[kCells];
+  int32_t ar_[kCells], ag_[kCells], ab_[kCells];
+  int32_t dr_[kCells], dg_[kCells], db_[kCells];
+  uint8_t fl_[kCells];
+  int32_t pk_[101 * 16];
+  uint8_t pkPal_[64];
+  bool pkOk_ = false, primed_ = false;
+  int64_t frame_ = 0;
+  int64_t evAll_[kBudget], evRed_[kBudgetRed];
+  int hAll_ = 0, hRed_ = 0, held_ = 0;
+};
+
 class ScreenModel {
  public:
   static constexpr int W = 160, H = 144;
@@ -180,6 +212,10 @@ class ScreenModel {
   void set_floor(int n);
   void set_level(int n);
   void set_calm(bool on);
+  // The cart frames run since the last call (the web loop's `steps`): the clock of the colour guard's budget. Call before draw().
+  // A host that never calls it still gets one frame a draw() (see draw()), so the guard cannot hold for ever.
+  void clock(int steps) { guard_.tick(steps); clocked_ = true; }
+  ColourGuard& colour_guard() { return guard_; }
   // s = the integer scale, w/h = the canvas size the ladder keys on (CSS px in the web; any consistent unit natively)
   void resize(int s, double w, double h);
   void invalidate();
@@ -194,7 +230,7 @@ class ScreenModel {
   bool draw(const uint8_t* fb, int level, const uint8_t* plane);
   // render.js frame(): now = the loop's time in ms, drew = draw() returned true. The caller decides which iterations call it.
   void frame(double now, bool drew);
-  void forgive(const char* reason) { lad_.forgive(reason); }
+  void forgive(const char* reason) { lad_.forgive(reason); guard_.reset(); }
   // the GL context was recreated: the ladder starts over and the sink gets the palette and look again (webglcontextrestored)
   void context_restored();
 
@@ -203,6 +239,10 @@ class ScreenModel {
   int target() const { return target_; }
   bool plane() const { return planeOn_; }
   double gain() const { return gain_; }
+  // The picture the model last adopted (a picture the colour guard held back never gets here): a flat presenter paints these, not the
+  // live framebuffer. nullptr before the first draw(); the plane is nullptr when the last picture had none.
+  const uint8_t* shown_fb() const { return haveFb_ ? lastFb_ : nullptr; }
+  const uint8_t* shown_plane() const { return haveFb_ && planeOn_ ? lastPlane_ : nullptr; }
   int ladder_level() const { return lad_.level(); }
   LadderStatus ladder_status() const { return lad_.status(); }
   PresetDef effective_look() const;
@@ -220,6 +260,8 @@ class ScreenModel {
   void limiter();
   Sink& sink_;
   Ladder lad_;
+  ColourGuard guard_;
+  bool clocked_ = false;                    // clock() was called since the last draw()
   int look_ = kDefaultPreset, floor_ = 0;
   bool calm_ = false;
   int target_ = 100, shown_ = 100;

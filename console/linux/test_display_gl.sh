@@ -36,7 +36,8 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_display_e2e.XXXXXX")"
 # Cleanup deletes only the files this script creates, by name, then rmdirs the known directories. Nothing is deleted recursively;
 # a directory that still holds a file nobody listed (e.g. a save written by the binary) is simply left in place.
 TMP_FILES=("$TMP_DIR/dummy.ppm" "$TMP_DIR/off_dummy.ppm" "$TMP_DIR/off_offscreen.ppm"
-           "$TMP_DIR/scripts/win_cart.ember" "$TMP_DIR/scripts/gl_cart.ember")
+           "$TMP_DIR/scripts/win_cart.ember" "$TMP_DIR/scripts/gl_cart.ember" "$TMP_DIR/scripts/flip_cart.ember"
+           "$TMP_DIR/flip.ppm")
 TMP_DIRS=()   # directories made by the status-bar cases, deepest first
 cleanup() {
     local f
@@ -80,6 +81,12 @@ fn tick() {
     color(13); rect(110, 100, 30, 20);
 }
 CART
+# A cart that flips the whole screen between two colours every tick: Calm must hold the picture (the colour guard).
+cat > "$SCRIPTS/flip_cart.ember" << 'CART'
+global t: i64 = 0;
+@on_tick
+fn tick() { t = t + 1; if (t % 2 == 0) { cls(8); } else { cls(11); } }
+CART
 GOLDEN_HH640="160184cc"
 
 sdl_run() {  # sdl_run <driver> <cart> <args...>  (stdout+stderr)
@@ -98,6 +105,22 @@ echo "$out" | grep -q '^warning: display: OpenGL ES 2.0 unavailable (' || fail "
 [ "$(field "$out" renderer)" = "software" ] || fail "dummy driver default look: renderer=$(field "$out" renderer), want software"
 [ "$(field "$out" win_fnv)" = "$GOLDEN_HH640" ] || fail "dummy driver default look: win_fnv=$(field "$out" win_fnv), want $GOLDEN_HH640"
 echo "  [ok] SDL dummy driver, default look: warning + renderer=software + win_fnv $GOLDEN_HH640"
+
+# ---- 1b. Calm on the flat presenter: the window shows the last allowed picture, not the live framebuffer -----------------------------------
+# Ticks 40 to 43 lie inside the phase where the guard holds. Calm off: the window alternates every tick. Calm on: it stands still.
+flip_fnv() {  # flip_fnv <ticks> [--calm]
+    local o
+    o="$(sdl_run dummy flip_cart --ticks "$1" --display off ${2:+"$2"} --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/flip.ppm")" \
+        || fail "flip_cart run ($1 ticks $2) exited non-zero: $o"
+    field "$o" win_fnv
+}
+off40="$(flip_fnv 40)"; off41="$(flip_fnv 41)"
+[ -n "$off40" ] && [ "$off40" != "$off41" ] || fail "flip_cart without Calm should alternate every tick: $off40 $off41"
+calm40="$(flip_fnv 40 --calm)"
+for n in 41 42 43; do
+    [ "$(flip_fnv "$n" --calm)" = "$calm40" ] || fail "flat presenter, Calm on: the window changed at tick $n inside the hold (the guard has no effect on the flat path)"
+done
+echo "  [ok] flat presenter, Calm on: ticks 40..43 show one picture ($calm40), Calm off alternates ($off40 / $off41)"
 
 # ---- 2. the GL path needs a software EGL device ---------------------------------------------------------------------------------
 devs="$(run_bin "$GLTEST" --list-egl-devices 2>&1 || true)"

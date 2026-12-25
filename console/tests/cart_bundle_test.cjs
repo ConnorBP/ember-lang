@@ -47,7 +47,8 @@ const errRows = (r) => r.rows.filter((x) => x.kind === 'import');
 section('identity: the shipped carts come out byte for byte', () => {
   const dir = path.join(REPO, 'console', 'carts');
   const names = fs.readdirSync(dir).filter((n) => n.endsWith('.ember')).sort();
-  assert(names.length === 27, 'expected 27 shipped carts, found ' + names.length);
+  const BUNDLED = require('./bundled_games.cjs');
+  assert(names.length === BUNDLED.carts, 'console/carts has ' + names.length + ' carts, console/tests/bundled_games.txt says ' + BUNDLED.games + ' games + launcher: change the number in that file');
   for (const n of names) {
     const buf = fs.readFileSync(path.join(dir, n));
     const r = bun({ 'main.ember': buf.toString('utf8') });

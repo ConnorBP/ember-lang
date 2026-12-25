@@ -1428,9 +1428,10 @@ html:not(.ph) .preview-bar-more { display: none; }
 .pv-msg { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .ep-modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(0,0,0,.5); }
 .ep-modal-card { box-sizing: border-box; width: min(420px, 100%); max-height: 92vh; overflow: auto; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--page); color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
-.ep-modal-text { margin: 0 0 10px; font: 500 14px/1.4 var(--sans); overflow-wrap: anywhere; }
+.ep-modal-text { white-space: pre-line; margin: 0 0 10px; font: 500 14px/1.4 var(--sans); overflow-wrap: anywhere; }
 .ep-modal-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; font: 700 12px var(--sans); color: var(--muted); }
 .ep-modal-input { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--text) 30%, transparent); border-radius: 6px; background: var(--ed-bg); color: var(--ed-text); font: 500 14px var(--mono); }
+.ep-modal-list { max-height: 34vh; overflow: auto; margin: 4px 0 8px; padding: 2px 0; border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--text) 15%, transparent); }
 .ep-modal-choice { display: flex; align-items: center; gap: 6px; min-height: 32px; font: 600 13px var(--sans); }
 .ep-modal .pop-actions { flex-wrap: wrap; margin-top: 8px; }
 html.previewing .tb-revert, html.no-original .tb-revert { display: none; }

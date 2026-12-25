@@ -815,25 +815,35 @@
     var lbCard = h('div', 'adm-card');
     lbCard.style.marginBottom = '16px';
     lbCard.appendChild(h('h3', '', 'Leaderboard Moderation'));
-    lbCard.appendChild(h('p', 'adm-muted', 'Remove an abusive or cheated leaderboard entry by cart slug and player tag (all boards).'));
+    lbCard.appendChild(h('p', 'adm-muted', 'Remove an abusive or cheated player from a cart\'s leaderboards by cart slug and player tag. Leave the board empty to remove the player from every board of the cart.'));
     var lbForm = h('div', 'adm-lb-form');
     var inSlug = h('input', 'adm-input mono');
     inSlug.placeholder = 'cart slug (e.g. ember_spark)';
     var inEntry = h('input', 'adm-input mono');
-    inEntry.placeholder = 'player tag (e.g. ABC)';
+    inEntry.placeholder = 'player tag (e.g. CHEATER)';
+    var inBoard = h('input', 'adm-input mono');
+    inBoard.placeholder = 'board (empty = all boards)';
     var lbBtn = btn('Remove Entry', 'adm-btn-danger', async function () {
       var s = inSlug.value.trim(), eid = inEntry.value.trim();
       if (!s || !eid) { showToast('Enter both cart slug and player tag.', 'err'); return; }
-      var yes = await askConfirm('Remove Leaderboard Entry?', 'Delete entry ' + eid + ' from ' + s + '?', 'Remove', true);
+      var bd = inBoard.value.trim();
+      var yes = await askConfirm('Remove Leaderboard Entry?', 'Delete ' + eid + ' from ' + (bd ? ('board ' + bd + ' of ') : 'every board of ') + s + '?', 'Remove', true);
       if (!yes) return;
-      var r = await apiRequest('DELETE', '/admin/leaderboards/' + encodeURIComponent(s) + '/' + encodeURIComponent(eid));
+      var base = '/admin/leaderboards/' + encodeURIComponent(s) + '/' + encodeURIComponent(eid);
+      var r = await apiRequest('DELETE', base + (bd ? '?board=' + encodeURIComponent(bd) : ''));
+      var gone = r.ok && r.data && r.data.boards ? r.data.boards.slice() : [];
+      for (var guard = 0; r.ok && r.data && r.data.truncated && r.data.next_after && guard < 100; guard++) {   // a cart with many boards: one call handles 15 keys
+        r = await apiRequest('DELETE', base + '?after=' + encodeURIComponent(r.data.next_after));
+        if (r.ok && r.data && r.data.boards) gone = gone.concat(r.data.boards);
+      }
       if (!r.ok) { showToast((r.data && r.data.error) || 'Delete failed', 'err'); return; }
-      showToast(r.data && r.data.removed ? ('Removed entry ' + eid) : ('Entry ' + eid + ' not found (logged)'), 'ok');
+      showToast(gone.length ? ('Removed ' + eid + ' from ' + gone.join(', ')) : ('Entry ' + eid + ' not found (logged)'), 'ok');
       inEntry.value = '';
       await loadAllData();
     });
     lbForm.appendChild(inSlug);
     lbForm.appendChild(inEntry);
+    lbForm.appendChild(inBoard);
     lbForm.appendChild(lbBtn);
     lbCard.appendChild(lbForm);
     pane.appendChild(lbCard);

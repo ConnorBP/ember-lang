@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # console/linux/test_live_run.sh - Live end-to-end run harness for Ember Pocket on Linux.
 #
-# Exercises the real shipped bootloader cart (launcher.ember) and all 26 shipped games across:
+# Exercises the real shipped bootloader cart (launcher.ember) and every shipped game (the number is in console/tests/bundled_games.txt) across:
 #   1. Default boot into launcher (embedded catalog & scripts/ catalog) + visual frame validation
 #   2. Real D-pad + A/START navigation launching every single shipped game for 60 ticks
 #   3. Full SDL2 handheld lifecycle (R36S 640x480 & ANS13 720x720):
@@ -57,6 +57,8 @@ run_bin() {
 }
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+GAMES="$(sed -n 's/^games //p' "$REPO_ROOT/console/tests/bundled_games.txt")"   # the number of bundled games: one place
+case "$GAMES" in ''|*[!0-9]*) echo "error: console/tests/bundled_games.txt has no games line" >&2; exit 1 ;; esac
 CARTS_DIR="$REPO_ROOT/console/carts"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_live_run.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -109,16 +111,16 @@ echo "== [1/5] Default boot into Ember Bootloader (launcher.ember)"
 OUT_EMB="$(run_bin "$BIN" --headless --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
     --dump-ppm "$FRAME_DIR/launcher_embedded.ppm")"
 echo "$OUT_EMB" | grep -q "BOOT launcher"
-echo "$OUT_EMB" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=26"
+echo "$OUT_EMB" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=$GAMES"
 check_ppm "$FRAME_DIR/launcher_embedded.ppm" 8 "launcher (embedded catalog)"
 
 OUT_DIR="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
     --dump-ppm "$FRAME_DIR/launcher_scripts.ppm")"
 echo "$OUT_DIR" | grep -q "BOOT launcher"
-echo "$OUT_DIR" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=26"
+echo "$OUT_DIR" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=$GAMES"
 check_ppm "$FRAME_DIR/launcher_scripts.ppm" 8 "launcher (scripts/ catalog)"
 
-echo "== [2/5] Live D-Pad + A/START navigation launching all 26 shipped games from launcher"
+echo "== [2/5] Live D-Pad + A/START navigation launching all $GAMES shipped games from launcher"
 # Sorted host scripts/ catalog order (4-column grid, 7 rows with vertical scroll):
 #   0: blaze_maze    (-, A)
 #   1: cairnlight    (Right, A)
@@ -186,7 +188,7 @@ for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; 
     echo "$out" | grep -q "BOOT launcher"
     echo "$out" | grep -q "LAUNCH t=.* target=${cart} idx=${idx}"
     echo "$out" | grep -q "BOOT ${cart}"
-    echo "$out" | grep -q "DONE cart=${cart} ticks=85 launches=1 catalog=26"
+    echo "$out" | grep -q "DONE cart=${cart} ticks=85 launches=1 catalog=$GAMES"
     check_ppm "$FRAME_DIR/game_${cart}.ppm" 3 "launched ${cart} (idx=${idx})"
 done
 
@@ -264,7 +266,7 @@ PM_OUT="$(run_bin "$PM_UNPACK/emberpocket/ember_pocket_native" --headless \
 echo "$PM_OUT" | grep -q "BOOT launcher"
 echo "$PM_OUT" | grep -q "LAUNCH t=28 target=last_ember idx=13"
 echo "$PM_OUT" | grep -q "BOOT last_ember"
-echo "$PM_OUT" | grep -q "DONE cart=last_ember ticks=55 launches=1 catalog=26"
+echo "$PM_OUT" | grep -q "DONE cart=last_ember ticks=55 launches=1 catalog=$GAMES"
 echo "  [portmaster ok] zip unpacked and ran launcher -> last_ember cleanly"
 
 echo "== [5/5] Online web runtime default-cart & bootloader ABI sanity check"

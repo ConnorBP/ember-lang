@@ -339,6 +339,7 @@ void ScreenModel::set_palette(const uint8_t pal64[64], const uint8_t glow32[32])
 bool ScreenModel::palette_moving() const { return std::memcmp(pal_, palT_, 64) != 0 || std::memcmp(glow_, glowT_, 32) != 0; }
 bool ScreenModel::sync_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool snap) {
   const uint8_t* g = glow32 ? glow32 : kDefaultGlow;
+  if (snap) guard_.reset();                              // a launch, Reset or reboot: no history of the last cart
   if (!std::memcmp(palT_, pal64, 64) && !std::memcmp(glowT_, g, 32) && (!snap || !palette_moving())) return false;
   std::memcpy(palT_, pal64, 64);
   std::memcpy(glowT_, g, 32);
@@ -387,6 +388,7 @@ void ScreenModel::set_calm(bool on) {
     }
   }
   prevY_ = 0; primed_ = false;
+  guard_.reset();
   invalidate();
 }
 void ScreenModel::context_restored() {
@@ -396,6 +398,89 @@ void ScreenModel::context_restored() {
   sink_.set_look(effective_look(), floor_, lut_);
   invalidate();
 }
+
+// ---- Calm: the colour guard (the twin of createColourGuard in web/console/render.js) ----------------------------------------------
+void ColourGuard::reset() {
+  primed_ = false; pkOk_ = false; held_ = 0; hAll_ = 0; hRed_ = 0;
+  std::memset(fl_, 0, sizeof fl_);
+  for (auto& e : evAll_) e = -1000000;
+  for (auto& e : evRed_) e = -1000000;
+}
+static int32_t cg_entry(const uint8_t pal[64], int l, int i) {
+  const int o = i * 4;
+  return (int32_t)(((((pal[o] * l + 50) / 100) >> 1) << 20) | ((((pal[o + 1] * l + 50) / 100) >> 1) << 10) | (((pal[o + 2] * l + 50) / 100) >> 1));
+}
+void ColourGuard::sums(const uint8_t* fb, const uint8_t* plane, const uint8_t pal[64], int level) {
+  if (plane) {
+    if (!pkOk_ || std::memcmp(pkPal_, pal, 64) != 0) {
+      for (int l = 0; l <= 100; ++l) for (int i = 0; i < 16; ++i) pk_[l * 16 + i] = cg_entry(pal, l, i);
+      std::memcpy(pkPal_, pal, 64); pkOk_ = true;
+    }
+  } else {
+    for (int i = 0; i < 16; ++i) pk_[i] = cg_entry(pal, level, i);
+  }
+  int lvrow[256];                                       // a plane value's row in pk_: 255 (and anything over 100) is the backlight level
+  for (int l = 0; l < 256; ++l) lvrow[l] = (l > 100 ? level : l) * 16;
+  std::memset(sr_, 0, sizeof sr_); std::memset(sg_, 0, sizeof sg_); std::memset(sb_, 0, sizeof sb_);
+  for (int y = 0; y < 144; ++y) {
+    const int row = y * 160, c0 = (y >> 3) * kCellsX;
+    for (int cx = 0; cx < kCellsX; ++cx) {
+      const uint8_t* p = fb + row + cx * 8;
+      int32_t a = 0;
+      if (plane) {
+        const uint8_t* q = plane + row + cx * 8;
+        a = pk_[lvrow[q[0]] + (p[0] & 15)] + pk_[lvrow[q[1]] + (p[1] & 15)] + pk_[lvrow[q[2]] + (p[2] & 15)] + pk_[lvrow[q[3]] + (p[3] & 15)] +
+            pk_[lvrow[q[4]] + (p[4] & 15)] + pk_[lvrow[q[5]] + (p[5] & 15)] + pk_[lvrow[q[6]] + (p[6] & 15)] + pk_[lvrow[q[7]] + (p[7] & 15)];
+      } else {
+        a = pk_[p[0] & 15] + pk_[p[1] & 15] + pk_[p[2] & 15] + pk_[p[3] & 15] + pk_[p[4] & 15] + pk_[p[5] & 15] + pk_[p[6] & 15] + pk_[p[7] & 15];
+      }
+      const int c = c0 + cx;
+      sr_[c] += a >> 20; sg_[c] += (a >> 10) & 1023; sb_[c] += a & 1023;
+    }
+  }
+}
+static bool cg_sat_red(int64_t r, int64_t g, int64_t b) { const int64_t R = r * r, S = R + g * g + b * b; return S > 0 && 5 * R >= 4 * S; }
+static bool cg_plain_red(int64_t r, int64_t g, int64_t b) { const int64_t R = r * r, S = R + g * g + b * b; return S > 0 && 5 * R < 3 * S; }
+bool ColourGuard::check(const uint8_t* fb, const uint8_t* plane, const uint8_t pal[64], int level, bool measure_only) {
+  sums(fb, plane, pal, level);
+  if (!primed_) {
+    std::memcpy(ar_, sr_, sizeof ar_); std::memcpy(ag_, sg_, sizeof ag_); std::memcpy(ab_, sb_, sizeof ab_);
+    std::memset(dr_, 0, sizeof dr_); std::memset(dg_, 0, sizeof dg_); std::memset(db_, 0, sizeof db_);
+    primed_ = true;
+    return true;
+  }
+  int rev = 0, red_rev = 0;
+  for (int c = 0; c < kCells; ++c) {
+    const int ex = sr_[c] - ar_[c], ey = sg_[c] - ag_[c], ez = sb_[c] - ab_[c];
+    const int m = std::max(std::max(ex < 0 ? -ex : ex, ey < 0 ? -ey : ey), ez < 0 ? -ez : ez);
+    uint8_t f = 0;
+    if (m >= kStepRed) {
+      const bool red = (cg_sat_red(ar_[c], ag_[c], ab_[c]) && cg_plain_red(sr_[c], sg_[c], sb_[c])) ||
+                       (cg_sat_red(sr_[c], sg_[c], sb_[c]) && cg_plain_red(ar_[c], ag_[c], ab_[c]));
+      if (m >= kStep || red) {
+        f = 1;
+        if ((int64_t)ex * dr_[c] + (int64_t)ey * dg_[c] + (int64_t)ez * db_[c] < 0) { f = 2; ++rev; if (red) { f |= 4; ++red_rev; } }
+      }
+    }
+    fl_[c] = f;
+  }
+  if (rev * kAreaDiv >= kCells && !measure_only) {
+    const bool need_red = red_rev * kAreaDiv >= kCells;
+    const bool ok_all = frame_ - evAll_[hAll_] >= kWindow;
+    const bool ok_red = !need_red || frame_ - evRed_[hRed_] >= kWindow;
+    if (!(ok_all && ok_red)) { ++held_; return false; }
+    evAll_[hAll_] = frame_; hAll_ = (hAll_ + 1) % kBudget;
+    if (need_red) { evRed_[hRed_] = frame_; hRed_ = (hRed_ + 1) % kBudgetRed; }
+  }
+  for (int c = 0; c < kCells; ++c) {
+    if (fl_[c] == 0) continue;
+    dr_[c] = sr_[c] - ar_[c]; dg_[c] = sg_[c] - ag_[c]; db_[c] = sb_[c] - ab_[c];
+    ar_[c] = sr_[c]; ag_[c] = sg_[c]; ab_[c] = sb_[c];
+  }
+  return true;
+}
+int ColourGuard::last_reversals() const { int n = 0; for (int c = 0; c < kCells; ++c) if (fl_[c] & 2) ++n; return n; }
+int ColourGuard::last_red_reversals() const { int n = 0; for (int c = 0; c < kCells; ++c) if (fl_[c] & 4) ++n; return n; }
 
 // Calm: the mean light Y of the frame (16-bin histogram x the shown colours, or each pixel at its own plane level; gamma-2
 // light); the gain keeps the shown Y from rising more than kRise per presented frame and recovers at the same rate.
@@ -446,19 +531,22 @@ void ScreenModel::present(bool advance) {               // advance: a draw() fra
 // Draws only when something changed (spec 7.4): the framebuffer bytes, the level, the prefs or the size; Calm keeps drawing
 // while its slew or gain is moving. Returns true when a frame was presented.
 bool ScreenModel::draw(const uint8_t* fb, int level, const uint8_t* plane) {
+  if (!clocked_) guard_.tick(1);                        // no clock() since the last draw: this call is one cart frame
+  clocked_ = false;
   set_level(level);
+  const bool plane_flip = (plane != nullptr) != planeOn_;
+  const bool d_plane = plane && plane != lastPlane_ && std::memcmp(lastPlane_, plane, W * H) != 0;   // the C library's compare is far faster than a byte loop
+  const bool d_fb = fb != lastFb_ && std::memcmp(lastFb_, fb, W * H) != 0;
+  // Calm's colour guard looks at a picture before it is adopted: one that reverses too much colour is held back (the screen keeps the last one).
+  if (calm_ && haveFb_ && (plane_flip || d_plane || d_fb) && !guard_.check(fb, plane, pal_, shown_)) return false;
   bool changed = false;
-  if ((plane != nullptr) != planeOn_) {
+  if (plane_flip) {
     planeOn_ = plane != nullptr;
     changed = true;
     if (!plane) std::memset(lastPlane_, 255, sizeof lastPlane_);
   }
-  if (plane && plane != lastPlane_) {
-    if (std::memcmp(lastPlane_, plane, W * H) != 0) { std::memcpy(lastPlane_, plane, W * H); changed = true; }   // the C library's compare is far faster than a byte loop
-  }
-  if (fb != lastFb_) {
-    if (std::memcmp(lastFb_, fb, W * H) != 0) { std::memcpy(lastFb_, fb, W * H); changed = true; }
-  }
+  if (d_plane) { std::memcpy(lastPlane_, plane, W * H); changed = true; }
+  if (d_fb) { std::memcpy(lastFb_, fb, W * H); changed = true; }
   const bool first = !haveFb_;
   haveFb_ = true;
   if (!(changed || first || dirty_ || (calm_ && (shown_ != target_ || gain_ < 1 || palette_moving())))) return false;

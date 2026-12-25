@@ -451,6 +451,42 @@ async function runNodeServerTests(scratch) {
     });
     check(bobPostAfter.status === 401 || bobPostAfter.status === 403, 'banned user rejected on publish');
 
+    // Leaderboard moderation reaches the per-board data the posts write (lb/<slug>/<board>.json), not only the old list
+    const lbPost = (board, tag, score) => httpReq(port, 'POST', '/api/v1/leaderboards/alpha_game',
+      JSON.stringify({ tag, board, score }), { 'Content-Type': 'application/json' });
+    check((await lbPost('main', 'CHEATER', 999999)).status === 200 && (await lbPost('table2', 'CHEATER', 888888)).status === 200 &&
+      (await lbPost('main', 'LEGIT', 1200)).status === 200 && (await lbPost('table2', 'LEGIT', 1100)).status === 200 &&
+      (await lbPost('extra', 'CHEATER', 5)).status === 200, 'moderation test: scores posted to three boards');
+    const lbTags = async (board) => (await httpReq(port, 'GET', '/api/v1/leaderboards/alpha_game?board=' + board)).json.entries.map((e) => e.tag).join(',');
+    check((await lbTags('main')) === 'CHEATER,LEGIT' && (await lbTags('table2')) === 'CHEATER,LEGIT', 'moderation test: both boards list the cheater first');
+    const lbTarget = '/api/v1/admin/leaderboards/alpha_game/CHEATER';
+    check((await httpReq(port, 'DELETE', lbTarget)).status === 401, 'leaderboard delete without a session is refused (401)');
+    check((await httpReq(port, 'DELETE', lbTarget, '', { Cookie: alice.cookieHdr, 'X-CSRF-Token': alice.csrf })).status === 403,
+      'leaderboard delete by a non-admin is refused (403)');
+    check((await httpReq(port, 'DELETE', lbTarget, '', { Cookie: admin.cookieHdr })).status === 403, 'leaderboard delete without CSRF is refused (403)');
+    check((await httpReq(port, 'GET', lbTarget, '', { Cookie: admin.cookieHdr })).status === 405, 'leaderboard moderation only accepts DELETE (405)');
+    check((await lbTags('main')) === 'CHEATER,LEGIT' && (await lbTags('table2')) === 'CHEATER,LEGIT' && (await lbTags('extra')) === 'CHEATER',
+      'refused leaderboard deletes changed nothing');
+    const admH = { Cookie: admin.cookieHdr, 'X-CSRF-Token': admin.csrf };
+    check((await httpReq(port, 'DELETE', lbTarget + '?board=Bad%20Board', '', admH)).status === 400, 'leaderboard delete with an invalid board is refused (400)');
+    check((await httpReq(port, 'DELETE', lbTarget + '?board=', '', admH)).status === 400, 'leaderboard delete with an empty board is refused (400)');
+    const one = await httpReq(port, 'DELETE', lbTarget + '?board=main', '', admH);
+    check(one.status === 200 && one.json.removed === true && one.json.removed_count === 1 && one.json.boards.join() === 'main',
+      'admin removes the cheater from the one named board');
+    check((await lbTags('main')) === 'LEGIT' && (await lbTags('table2')) === 'CHEATER,LEGIT', 'the other board kept the entry');
+    const all = await httpReq(port, 'DELETE', '/api/v1/admin/leaderboards/alpha_game/cheater', '', admH);   // any case
+    check(all.status === 200 && all.json.removed === true && all.json.removed_count === 2 && all.json.boards.join() === 'extra,table2',
+      'admin removes the cheater from every remaining board (tag in any case)');
+    check((await lbTags('table2')) === 'LEGIT' && (await lbTags('extra')) === '' && (await lbTags('main')) === 'LEGIT',
+      'the honest player stays on every board');
+    const again = await httpReq(port, 'DELETE', lbTarget, '', admH);
+    check(again.status === 200 && again.json.removed === false && again.json.removed_count === 0, 'removing a second time reports not_found');
+    check((await httpReq(port, 'DELETE', '/api/v1/admin/leaderboards/alpha_game/undefined', '', admH)).json.removed === false &&
+      (await lbTags('main')) === 'LEGIT', 'a target named "undefined" does not match rows without that field');
+    const audit = await httpReq(port, 'GET', '/api/v1/admin/stats', null, { Cookie: admin.cookieHdr });
+    check(audit.json.stats.recent_audit.some((a) => a.action === 'admin.leaderboard.delete' && /removed 2 from extra,table2/.test(a.detail || '')),
+      'the audit log names the boards a removal reached');
+
     // Leaderboard entry moderation
     await httpReq(port, 'POST', '/api/v1/leaderboards/alpha_game', JSON.stringify({ tag: 'CHEAT', score: 999999 }), { 'Content-Type': 'application/json' });
     await httpReq(port, 'POST', '/api/v1/leaderboards/alpha_game', JSON.stringify({ tag: 'LEGIT', score: 1200 }), { 'Content-Type': 'application/json' });
@@ -495,9 +531,24 @@ async function runCfPagesParityTests() {
     },
     put: async (k, v) => { kvMap.set(k, v); },
     delete: async (k) => { kvMap.delete(k); },
+    list: async (opts) => {                      // Cloudflare KV list: sorted names, 2 per page so the cursor loop is exercised
+      const pre = (opts && opts.prefix) || '';
+      const names = Array.from(kvMap.keys()).filter((k) => k.startsWith(pre)).sort();
+      const from = opts && opts.cursor ? Number(opts.cursor) : 0;
+      const page = names.slice(from, from + 2);
+      const more = from + 2 < names.length;
+      return { keys: page.map((name) => ({ name })), list_complete: !more, cursor: more ? String(from + 2) : undefined };
+    },
   };
 
-  kvMap.set('lb:cf_game:main', JSON.stringify({ higher_is_better: true, entries: [{ tag: 'SCORE99', score: 999, updated_at: '2026-01-01T00:00:00.000Z' }] }));
+  kvMap.set('lb:cf_game', JSON.stringify([{ id: 'score_99', score: 999 }]));
+  const lbRec = (board, rows) => JSON.stringify({ slug: 'cf_game', board, higher_is_better: true, entries: rows });
+  kvMap.set('lb:cf_game:main', lbRec('main', [{ tag: 'CHEATER', score: 9, updated_at: 'x' }, { tag: 'LEGIT', score: 5, updated_at: 'x' }]));
+  kvMap.set('lb:cf_game:table2', lbRec('table2', [{ tag: 'CHEATER', score: 8, updated_at: 'x' }, { tag: 'LEGIT', score: 4, updated_at: 'x' }]));
+  kvMap.set('lb:cf_game:extra', lbRec('extra', [{ tag: 'CHEATER', score: 7, updated_at: 'x' }]));
+  kvMap.set('lb:cf_game2:main', lbRec('main', [{ tag: 'CHEATER', score: 7, updated_at: 'x' }]));   // another cart: never touched
+  kvMap.set('lb:cf_game', JSON.stringify([{ id: 'score_99', score: 999 }]));
+  kvMap.set('lb:cf_game:hardening', JSON.stringify({ higher_is_better: true, entries: [{ tag: 'SCORE99', score: 999, updated_at: '2026-01-01T00:00:00.000Z' }] }));   // a board of its own for the tag removal check by tag
 
   const profiles = {
     'gh_u1': { sub: 'u1', handle: 'cf_alice', name: 'CF Alice', email: 'cf_alice@example.com' },
@@ -645,6 +696,34 @@ async function runCfPagesParityTests() {
     cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,
   })).json();
   check(lbRes.ok && lbRes.removed === true, 'CF Functions admin deletes leaderboard entry');
+
+  // Per-board keys (lb:<slug>:<board>), same rules as server.cjs
+  const cfTags = (key) => JSON.parse(kvMap.get(key)).entries.map((e) => e.tag).join(',');
+  const cfT = '/api/v1/admin/leaderboards/cf_game/CHEATER';
+  const admHdr = { cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf };
+  check((await call('DELETE', cfT)).status === 401, 'CF Functions leaderboard delete without a session is refused (401)');
+  check((await call('DELETE', cfT, undefined, { cookie: u1.cookieHdr, 'x-csrf-token': u1.csrf })).status === 403,
+    'CF Functions leaderboard delete by a non-admin is refused (403)');
+  check((await call('DELETE', cfT, undefined, { cookie: adm.cookieHdr })).status === 403, 'CF Functions leaderboard delete without CSRF is refused (403)');
+  check(cfTags('lb:cf_game:main') === 'CHEATER,LEGIT' && cfTags('lb:cf_game:extra') === 'CHEATER', 'CF Functions refused deletes changed nothing');
+  check((await call('DELETE', cfT + '?board=Bad%20Board', undefined, admHdr)).status === 400, 'CF Functions leaderboard delete with an invalid board is refused (400)');
+  const cfOne = await (await call('DELETE', cfT + '?board=main', undefined, admHdr)).json();
+  check(cfOne.removed === true && cfOne.removed_count === 1 && cfOne.boards.join() === 'main' && cfOne.board === 'main',
+    'CF Functions removes the cheater from the one named board');
+  check(cfTags('lb:cf_game:main') === 'LEGIT' && cfTags('lb:cf_game:table2') === 'CHEATER,LEGIT', 'CF Functions: the other board kept the entry');
+  const cfAll = await (await call('DELETE', '/api/v1/admin/leaderboards/cf_game/cheater', undefined, admHdr)).json();
+  check(cfAll.removed === true && cfAll.removed_count === 2 && cfAll.boards.join() === 'extra,table2',
+    'CF Functions removes the cheater from every remaining board across KV list pages');
+  check(cfTags('lb:cf_game:table2') === 'LEGIT' && cfTags('lb:cf_game:extra') === '' && cfTags('lb:cf_game:main') === 'LEGIT',
+    'CF Functions: the honest player stays on every board');
+  for (let i = 0; i < 20; i++) kvMap.set('lb:cf_many:b' + i, lbRec('b' + i, [{ tag: 'CHEATER', score: 1, updated_at: 'x' }]));
+  const cfMany = await (await call('DELETE', '/api/v1/admin/leaderboards/cf_many/CHEATER', undefined, admHdr)).json();
+  check(cfMany.removed_count === 14 && cfMany.truncated === true && typeof cfMany.next_after === 'string', 'CF Functions: a cart with many boards is handled 15 keys per call (KV call limit)');
+  check((await (await call('DELETE', '/api/v1/admin/leaderboards/cf_many/CHEATER?after=' + cfMany.next_after, undefined, admHdr)).json()).removed_count === 6, 'CF Functions: the second call (?after=) finishes the rest');
+  check(cfTags('lb:cf_game2:main') === 'CHEATER', 'CF Functions: another cart whose slug starts the same is untouched');
+  check((await (await call('DELETE', cfT, undefined, admHdr)).json()).removed === false, 'CF Functions: a second removal reports not_found');
+  check((await (await call('DELETE', '/api/v1/admin/leaderboards/cf_game/undefined', undefined, admHdr)).json()).removed === false &&
+    cfTags('lb:cf_game:main') === 'LEGIT', 'CF Functions: a target named "undefined" does not match rows without that field');
 
   check((await call('POST', '/api/v1/auth/logout', undefined, {
     cookie: adm.cookieHdr, 'x-csrf-token': adm.csrf,

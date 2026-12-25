@@ -53,16 +53,17 @@ node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::id
 
 # Run the independent Node test suites in two 4-way parallel waves (bash 3.2+ portable, buffered output per job)
 # so CI and Cloudflare Pages builds stay well within their time limits as the cart library grows.
-# CONSOLE_WEB_PART=K/4 runs one of four parts (ci.yml runs all four, each on a machine of its own); without it everything runs here. Every group
+# CONSOLE_WEB_PART=K/5 runs one of five parts (ci.yml runs all five, each on a machine of its own); without it everything runs here. Every group
 # has its part in this one table. A group without one, or one that no run_wave line names, fails the gate, so that no test can be left out unseen.
 PART="${CONSOLE_WEB_PART:-}"
-case "$PART" in ''|1/4|2/4|3/4|4/4) ;; *) echo "::error::CONSOLE_WEB_PART: expected K/4 with K from 1 to 4, not '$PART'"; exit 2 ;; esac
+case "$PART" in ''|1/5|2/5|3/5|4/5|5/5) ;; *) echo "::error::CONSOLE_WEB_PART: expected K/5 with K from 1 to 5, not '$PART'"; exit 2 ;; esac
 wave_part() {
   case "$1" in
-    wave1_*) echo 1/4 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_showcase_carts|wave2_scoreboards) echo 2/4 ;;
-    wave2_cart_*|wave3_glasskey_hall|wave3_romis_castle|wave4_romis_sweeps) echo 3/4 ;;
-    wave2_cairnlight_*|wave3_vox_wall) echo 4/4 ;;
+    wave1_*) echo 1/5 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_showcase_carts|wave2_scoreboards) echo 2/5 ;;
+    wave2_cart_*|wave3_glasskey_hall) echo 3/5 ;;
+    wave2_cairnlight_*|wave3_vox_wall) echo 4/5 ;;
+    wave3_romis_castle|wave4_romis_sweeps) echo 5/5 ;;
     *) echo none ;;
   esac
 }
@@ -181,6 +182,11 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { tail -40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }
   grep -q '^cart_share_test: PASS$' "$LOGDIR/cart_share.log" || { tail -20 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test printed no PASS line"; sub_rc=1; }
   echo "== cart_share_test: $((SECONDS - t_sh)) s (time is information only)"
+  # handheld_export_test: "Export for handheld" (the zip and its layout, a second export keeps the saves, a damaged program is refused, a hostile kit); node, bash, python3 and unzip
+  t_he=$SECONDS
+  node "$ROOT/console/tests/handheld_export_test.cjs" "$ROOT" > "$LOGDIR/handheld_export.log" 2>&1 || { tail -40 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test failed"; sub_rc=1; }
+  grep -q '^handheld_export_test: PASS$' "$LOGDIR/handheld_export.log" || { tail -20 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test printed no PASS line"; sub_rc=1; }
+  echo "== handheld_export_test: $((SECONDS - t_he)) s (time is information only)"
   # my_carts_test: the registry of the visitor's own carts (ids, a broken registry, write order, delete with trash and put back); node only
   node "$ROOT/console/tests/my_carts_test.cjs" "$ROOT" > "$LOGDIR/my_carts.log" 2>&1 || { tail -40 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test failed"; sub_rc=1; }
   grep -q '^my_carts_test: PASS$' "$LOGDIR/my_carts.log" || { tail -20 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test printed no PASS line"; sub_rc=1; }
