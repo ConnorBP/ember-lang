@@ -1472,6 +1472,14 @@ if(UNIX)
                 -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
             set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
         endforeach()
+        # the faults that only the maps with words as keys have: an equal hash taken for an equal text (12), a move of the letters that leaves
+        # the old positions in the entries (13). Only the programs of that kind are run.
+        foreach(f 12 13)
+            add_test(NAME list_model_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${EMBER_TEST_TOOL_DIR}\ 1\ 6\ 300\ text
+                -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+            set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
+        endforeach()
     endif()
 
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.

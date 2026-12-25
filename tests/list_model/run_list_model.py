@@ -6,7 +6,7 @@ state into a checksum after every step, and compares the final length and checks
 computed. A program returns 0 when they agree. Every program is run on the interpreter and the JIT, with no passes
 and with the default passes, under guard pages (EMBER_LIST_GUARD=1).
 
-usage: run_list_model.py BUILD_DIR [SEED [COUNT [OPS [list|map|both]]]]
+usage: run_list_model.py BUILD_DIR [SEED [COUNT [OPS [list|map|text|both]]]]
 """
 import os, random, subprocess, sys, tempfile
 
@@ -189,6 +189,124 @@ def gen_map(rng, ops):
             "    return 0;", "}", "", "fn main() -> i64 { return run(); }", ""]
     return "\n".join(src)
 
+def _mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def _unmix(z):
+    z ^= (z >> 31) ^ (z >> 62)
+    z = (z * 0x319642b2d24d8ec3) & MASK
+    z ^= (z >> 27) ^ (z >> 54)
+    z = (z * 0x96de1b173f119089) & MASK
+    z ^= (z >> 30) ^ (z >> 60)
+    return (z - 0x9E3779B97F4A7C15) & MASK
+
+def full_collisions(rng, n, target):
+    """n texts of 16 bytes with the same 64-bit hash `target`: the second word is chosen to bring the second round of the mix to it."""
+    out = []
+    for _ in range(n):
+        w1 = rng.getrandbits(64)
+        w2 = _unmix(target) ^ _mix(16 ^ w1)
+        out.append(w1.to_bytes(8, "little") + w2.to_bytes(8, "little"))
+    return out
+
+def text_hash(b):
+    """The hash of the store for a text: n, then every 8 bytes (little end first, the last filled with zeros) through mix."""
+    h = len(b)
+    for i in range(0, len(b), 8):
+        h = _mix(h ^ int.from_bytes(b[i:i + 8], "little"))
+    if not b: h = _mix(h)
+    return h
+
+def gen_text(rng, ops):
+    """Random operations on a global map with words as keys (map[string]i64) and a copy of it, against a vector of [key, value] pairs in
+    insertion order. The keys are short, empty, of 8 and 9 bytes, long (up to 255), and 24 of them share the low 5 bits of their hash."""
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    pool = [b"", b"a", b"abcdefgh", b"abcdefghi", b"Romi", b"romi", b"x" * 255, b"y" * 200, b"z" * 17]
+    pool += [bytes(rng.choice(letters.encode()) for _ in range(rng.randrange(1, 30))) for _ in range(30)]
+    clus = []
+    while len(clus) < 24:
+        cand = bytes(rng.choice(letters.encode()) for _ in range(rng.randrange(3, 12)))
+        if text_hash(cand) & 31 == 5 and cand not in clus: clus.append(cand)
+    pool += clus
+    pool += full_collisions(rng, 6, rng.getrandbits(64))    # one 64-bit hash, 16 bytes each, arbitrary bytes: an equal hash is not an equal text
+    m, mc = [], []
+    h = 0
+    lines = []
+    def lit(k):   # letters as they are, every other byte as \\xNN
+        return '"' + "".join(chr(c) if 97 <= c <= 122 or 65 <= c <= 90 else "\\x%02x" % c for c in k) + '"'
+    def find(k):
+        for i, kv in enumerate(m):
+            if kv[0] == k: return i
+        return -1
+    def rkey(): return rng.choice(pool) if rng.randrange(5) else bytes(rng.choice(letters.encode()) for _ in range(rng.randrange(0, 6)))
+    def fold():
+        nonlocal h
+        h = wrap(h * 31 + len(m) * 7 + len(mc))
+        lines.append("    h = h * 31 + len(m) * 7 + len(mc);")
+    for step in range(ops):
+        c = rng.randrange(16)
+        k = rkey()
+        v = rng.randrange(-1000, 1000)
+        if c <= 5:
+            i = find(k)
+            if i >= 0: m[i][1] = v
+            else: m.append([k, v])
+            lines.append(f"    m[{lit(k)}] = {v};")
+        elif c == 6:
+            i = find(k)
+            if i >= 0: m[i][1] = wrap(m[i][1] + v)
+            lines.append(f"    if (has(m, {lit(k)})) {{ m[{lit(k)}] += {v}; }}")
+        elif c in (7, 8):
+            i = find(k)
+            if i >= 0: del m[i]
+            lines.append(f"    remove(m, {lit(k)});")
+        elif c == 9:
+            i = find(k)
+            h = wrap(h * 31 + (m[i][1] if i >= 0 else 77))
+            lines.append(f"    h = h * 31 + get(m, {lit(k)}, 77);")
+        elif c == 10:
+            h = wrap(h * 31 + (1 if find(k) >= 0 else 0))
+            lines.append(f"    h = h * 31 + (has(m, {lit(k)}) ? 1 : 0);")
+        elif c == 11:
+            mc = [[kk, vv] for kk, vv in m]; lines.append("    mc = m;")
+        elif c == 12 and rng.randrange(8) == 0:
+            m = []; lines.append("    clear(m);")
+        elif c == 13:
+            lines.append(f"    reserve(m, {rng.randrange(0, 150)});")
+        elif c == 14:
+            for kk, vv in m: h = wrap(h * 31 + len(kk) * 3 + (kk[0] if kk else 0) + vv)
+            lines.append("    for (k in m) { h = h * 31 + len(k) * 3 + (len(k) > 0 ? k[0] as i64 : 0) + m[k]; }")
+            continue
+        else:
+            i = find(k)
+            if i >= 0: m[i][1] = v
+            else: m.append([k, v])
+            lines.append(f"    m[{lit(k)}] = {v};")
+        fold()
+    src = ["global m: map[string]i64;", "global mc: map[string]i64;", "global h: i64;", ""]
+    nparts = (len(lines) + 49) // 50
+    for kk in range(nparts):
+        src += [f"fn part{kk}() {{"] + lines[kk * 50:(kk + 1) * 50] + ["}", ""]
+    ordh = 0
+    for kk, vv in m: ordh = wrap(ordh * 31 + len(kk) + (kk[0] if kk else 0) + vv * 3)
+    mcs = 0
+    for kk, vv in mc: mcs = wrap(mcs * 17 + len(kk) - vv)
+    src += ["fn run() -> i64 {", "    let loc: map[string]i64;", "    loc[\"one\"] = 1;"]
+    src += [f"    part{kk}();" for kk in range(nparts)]
+    src += ["    let mut ord: i64 = 0;", "    for (k in m) { ord = ord * 31 + len(k) + (len(k) > 0 ? k[0] as i64 : 0) + m[k] * 3; }",
+            "    let mut cs: i64 = 0;", "    for (k in mc) { cs = cs * 17 + len(k) - mc[k]; }",
+            f"    if (len(m) != {len(m)}) {{ return 1; }}",
+            f"    if (len(mc) != {len(mc)}) {{ return 2; }}",
+            f"    if (h != {h}) {{ return 3; }}",
+            f"    if (ord != {ordh}) {{ return 4; }}",
+            f"    if (cs != {mcs}) {{ return 5; }}",
+            "    if (len(loc) != 1) { return 7; }",
+            "    return 0;", "}", "", "fn main() -> i64 { return run(); }", ""]
+    return "\n".join(src)
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__); return 2
@@ -196,7 +314,7 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     count = int(sys.argv[3]) if len(sys.argv) > 3 else 40
     ops = int(sys.argv[4]) if len(sys.argv) > 4 else 300
-    kinds = (sys.argv[5] if len(sys.argv) > 5 else "both").split(",")   # list, map, or both
+    kinds = (sys.argv[5] if len(sys.argv) > 5 else "both").split(",")   # list, map, text, or both (all three)
     fault = os.environ.get("LIST_MODEL_FAULT")      # a control: the runner with the store's fault compiled in; the run must fail
     runner = os.path.join(build, "backend_conf_runner_lf" if fault else "backend_conf_runner")
     env = dict(os.environ, EMBER_LIST_GUARD="1")
@@ -205,10 +323,10 @@ def main():
     runs = 0
     with tempfile.TemporaryDirectory() as td:
         for p in range(count):
-            for kind in ("list", "map"):
+            for kind in ("list", "map", "text"):
                 if "both" not in kinds and kind not in kinds: continue
-                rng = random.Random(seed * 100003 + p + (0 if kind == "list" else 7919))
-                src = (gen if kind == "list" else gen_map)(rng, ops)
+                rng = random.Random(seed * 100003 + p + {"list": 0, "map": 7919, "text": 15877}[kind])
+                src = {"list": gen, "map": gen_map, "text": gen_text}[kind](rng, ops)
                 f = os.path.join(td, f"m{p}{kind}.ember")
                 open(f, "w").write(src)
                 for flags in ([], ["--passes", "none"], ["--passes", "default"], ["--passes", "constprop,cse,dce,licm"]):

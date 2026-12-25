@@ -1018,7 +1018,12 @@ int64_t ListStore::text_remove(const uint8_t* place, int64_t plen, const uint8_t
     const uint64_t rebuild_units = LIST_FAULT(LF_ProbesFree) ? 0 : pl->build_probes / 4;
     if (!impl_->charge_work(pl, int64_t(after * (esz + ksz) / 16 + pl->tcap / 16 + rebuild_units))) return -1;
     const Impl::TKey gone = Impl::tkey_at(*pl, uint64_t(at));
-    if (after) {
+    if (LIST_FAULT(LF_MapRemoveSwaps)) {   // the control: the last entry fills the hole (the order is lost)
+        if (after) {
+            std::memmove(pl->kblk + uint64_t(at) * ksz, pl->kblk + uint64_t(pl->len - 1) * ksz, size_t(ksz));
+            std::memmove(pl->blk + uint64_t(at) * esz, pl->blk + uint64_t(pl->len - 1) * esz, size_t(esz));
+        }
+    } else if (after) {
         std::memmove(pl->kblk + uint64_t(at) * ksz, pl->kblk + uint64_t(at + 1) * ksz, size_t(after * ksz));
         std::memmove(pl->blk + uint64_t(at) * esz, pl->blk + uint64_t(at + 1) * esz, size_t(after * esz));
     }
