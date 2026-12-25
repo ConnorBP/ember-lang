@@ -361,6 +361,8 @@
       get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
       shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
       setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
+      hostBeforeTick: hostBeforeTick, shadeTick: shadeTick,   // before(): the app tells the renderer about each tick (see shadeDraw)
+      readLast: function () { return eps ? eps.readLast() : null; }, setLastControl: function (on) { if (eps) eps.setLastControl(on); },   // tests
       setFuse: function (on) { fuseOn = !!on; },            // tests: off draws the separate passes, for the comparison
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};
@@ -637,7 +639,19 @@
       if (!M || typeof M._ec_shade_host !== 'function') return;
       if (on !== hostOn || shadeM !== M) { M._ec_shade_host(on ? 1 : 0); hostOn = on; shadeM = M; }
     }
-    function shadeDraw(M, disp) {                           // true when it drew the shader frame
+    // before(): a cart that reads the picture of the tick before needs the picture of EVERY tick on the chip (plan_GPU_SHADERS 10.11). The app calls hostBeforeTick
+    // before a tick, so that the core does not work the picture out on the processor, and shadeTick after a tick that another tick follows before the frame is drawn.
+    function hostBeforeTick(M) {
+      if (!M || typeof M._ec_shade_host !== 'function') return;
+      const ok = mode === 'gl' && pipe && pipe.gl2 && !pipe.gl.isContextLost() && window.EPS && typeof M._ec_shade_count === 'function';
+      if (ok && !eps && !epsTried) { epsTried = true; try { eps = EPS.create(pipe.gl); } catch (e) { eps = null; } epsState = EPS.newState(); }
+      if (ok && eps && !shadeErr && typeof M._ec_shader_count === 'function' && M._ec_shader_count() > 0) setHost(M, true);
+    }
+    function shadeTick(M, disp) {
+      if (typeof M._ec_shade_each_tick !== 'function' || !M._ec_shade_each_tick() || !eps || !hostOn) return false;
+      return shadeDraw(M, disp, true);
+    }
+    function shadeDraw(M, disp, offscreen) {                // true when it drew the shader frame (offscreen: drawn and kept, not presented)
       const ok = mode === 'gl' && pipe && pipe.gl2 && !pipe.gl.isContextLost() && window.EPS && typeof M._ec_shade_count === 'function';
       if (!ok) { setHost(M, false); return false; }
       if (!eps && !epsTried) {
@@ -656,7 +670,13 @@
         if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
         if (eps.paceSkip() && shadeActive) return true;   // the picture before stays
       } else if (n > 0 && pacedKey) { pacedKey = ''; eps.paceStop(); }
-      if (n <= 0) { if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
+      const each = typeof M._ec_shade_each_tick === 'function' && M._ec_shade_each_tick() !== 0, epoch = typeof M._ec_shade_epoch === 'function' ? M._ec_shade_epoch() : 0;
+      if (n <= 0) {
+        if (each && M._ec_shade_has_last()) { const fp0 = M._ec_framebuffer(), lp0 = M._ec_light_plane(); eps.keepPlain({ fb: M.HEAPU8.subarray(fp0, fp0 + W * H), lp: disp && disp.plane ? M.HEAPU8.subarray(lp0, lp0 + W * H) : null, plane: !!(disp && disp.plane), keepLast: true, epoch: epoch }); }
+        else if (!each) eps.keepPlain({ keepLast: false });
+        if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; }
+        return false;
+      }
       let calls;
       try { calls = EPS.frame(M, eps, epsState); } catch (e) { shadeErr = String(e); calls = null; }
       if (!calls || epsState.error) { shadeErr = shadeErr || epsState.error; eps = null; setHost(M, false); pipe.setOverride(null, null); return false; }
@@ -664,8 +684,9 @@
       const fb = M.HEAPU8.subarray(fp, fp + W * H), pl = disp && disp.plane ? M.HEAPU8.subarray(lp, lp + W * H) : null;
       // The fused pass (plan_GPU_SHADERS 7.3 D): the display draws it where it would draw its first pass, so the palette and the table of this
       // frame are settled. Calm reads the merged picture back before the level is known, so it takes the separate passes.
-      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls, vox: epsState.vox, away: epsState.away,
+      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls, vox: epsState.vox, away: epsState.away, keepLast: each, epoch: epoch,
                              defer: fuseOn && !calm && typeof pipe.fuseTargets === 'function' ? pipe.fuseTargets() : null });
+      if (offscreen) return true;
       fusedLast = typeof t.fuse === 'function';
       pipe.setOverride(t.idx, t.lvl, t.fuse);
       shadeActive = true;
@@ -738,6 +759,7 @@
     function resetShade() {
       eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false;
       if (shadeM && typeof shadeM._ec_shade_host === 'function') shadeM._ec_shade_host(0);
+      if (shadeM && typeof shadeM._ec_shade_forget === 'function') shadeM._ec_shade_forget();       // before(): the picture before died with the context, on both sides
       if (shadeM && typeof shadeM._ec_vox_gpu_reset === 'function') shadeM._ec_vox_gpu_reset();   // the copies of the block world died with the context: send them again
       hostOn = false;
     }

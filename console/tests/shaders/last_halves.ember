@@ -1,0 +1,17 @@
+// before() with calls that stay on the screen: the left half is drawn on even ticks, the right half on odd ticks, a strip across the bottom on every tick.
+// Each pixel is a whole-number function of itself in the picture before, so the chip and the processor have to agree cell by cell for as long as it runs.
+global t: i64 = 0;
+
+@shader
+fn s(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64;
+    let py: i64 = y as i64;
+    return (before(px, py) * 3 + before(px + 1, py) + 1 + t + hash(px, py) % 5) % 16;
+}
+
+@on_tick
+fn tick() {
+    if (t % 2 == 0) { shade(0, 0, 80, 140, s); } else { shade(80, 0, 80, 140, s); }
+    shade(0, 140, 160, 4, s);
+    t += 1;
+}

@@ -10,6 +10,8 @@ console/carts/wyrm_grid.ember 0 5324 83773deca20d3693
 console/examples/shaders/bitfield.ember 0 4037 25cfb7ed7713be45
 console/examples/shaders/cave.ember 0 4006 f11316e3e458b37e
 console/examples/shaders/clouds.ember 0 10777 25f2699027931815
+console/examples/shaders/fire.ember 0 10976 322b6b774d24b639
+console/examples/shaders/glow_trail.ember 0 4144 c061875c70b545ab
 console/examples/shaders/lagoon.ember 0 16049 fdd923c4e74d4552
 console/examples/shaders/lagoon/lagoon_1.ember 0 10605 e0ae494fb51c3f5f
 console/examples/shaders/lagoon/lagoon_2.ember 0 11208 470ea42ae49cd51d
@@ -20,6 +22,7 @@ console/examples/shaders/lagoon/lagoon_6.ember 0 13470 d18160670cba7611
 console/examples/shaders/mandel.ember 0 4008 d995a3de65d49517
 console/examples/shaders/mist.ember 0 3757 20097ecfda4ab37e
 console/examples/shaders/plasma.ember 0 3402 943e57ea439d2fe4
+console/examples/shaders/tunnel.ember 0 4542 c7d351744a803fb7
 console/examples/shaders/voxel.ember 0 6328 a50ace624118eeb1
 console/examples/shaders/warp.ember 0 3503 96dfaa4048d88ad0
 console/examples/shaders/water.ember 0 3757 2b5ad9352ac2fd09
@@ -28,6 +31,10 @@ console/tests/shaders/arrays.ember 0 4204 c4f9ff86d7159b46
 console/tests/shaders/bits.ember 0 10680 1312fbfe34608129
 console/tests/shaders/coarse.ember 0 3491 50957d3099eeee4b
 console/tests/shaders/ints.ember 0 3965 a6158cedcb46f944
+console/tests/shaders/last_drift.ember 0 4027 b3bed35588ba61b2
+console/tests/shaders/last_gap.ember 0 10633 691a9aa3adee9d00
+console/tests/shaders/last_halves.ember 0 10571 d6db9fad598ee958
+console/tests/shaders/last_ripples.ember 0 4488 69263b083a6db5cc
 console/tests/shaders/layers.ember 0 3490 a0b55212bc4f25f1
 console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
 console/tests/shaders/noise.ember 0 11098 ae543c69adf502c8
