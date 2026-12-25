@@ -1045,6 +1045,33 @@ int main(int argc, char** argv) {
     }
   }
 
+  {   // the pond example: after one drop and no rain, still water comes back to exactly flat (whole-number rounding must not leave stains)
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/examples/shaders/pond.ember").c_str(), "rb");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    const std::string rain = "frame() % 120 == 2";
+    const size_t at = src.find(rain);
+    ok(at != std::string::npos, "pond: the rain line is where the test expects it");
+    if (at != std::string::npos) src.replace(at, rain.size(), "frame() == 2");
+    ok(load(src) >= 0, "pond: loads (" + diag().substr(0, 160) + ")");
+    ec_shade_host(0);
+    int64_t peak = 0, last_nonzero = -1;
+    for (int t = 0; t < 1200; ++t) {
+      ec_tick(0);
+      int64_t m = 0, mh = 0;
+      for (int k = 0; k < 2; ++k) {
+        const uint32_t* c = ec_shade_grid_cells(k);
+        const int n = ec_shade_grid_info(k, 0) * ec_shade_grid_info(k, 1);
+        for (int i = 0; i < n; ++i) m = std::max<int64_t>(m, std::llabs(int64_t(int32_t(c[i]))));
+        if (k == 1) mh = m;
+      }
+      peak = std::max(peak, mh);
+      if (m != 0) last_nonzero = t;
+    }
+    ok(peak > 5000, "pond: the drop makes a wave (peak height " + std::to_string(peak) + ")");
+    ok(last_nonzero >= 0 && last_nonzero < 1100, "pond: after one drop every cell of both grids is exactly 0 again within 1100 ticks (last tick with a nonzero cell: " + std::to_string(last_nonzero) + ")");
+  }
+
   {   // grids a shader fills (plan 10.12): the processor's copy against a model written here, cell by cell
     std::string src;
     {
