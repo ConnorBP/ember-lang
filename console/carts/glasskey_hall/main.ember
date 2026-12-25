@@ -16,6 +16,8 @@ import "input.ember";
 import "save.ember";
 // shared UI helpers
 import "ui.ember";
+// the Global Scoreboard overlay and its initials entry (the shared overlay without Romi's colour 15)
+import "scoreboard.ember";
 // Romi's sprite bank (ids 0..15)
 import "romi_art.ember";
 // the tunes and the sound effects

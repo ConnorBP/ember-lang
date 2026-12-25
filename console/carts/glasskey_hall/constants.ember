@@ -74,6 +74,22 @@ const HOLD_SLACK: i64 = 4;
 const HARM_N: i64 = 20;
 const PANES: i64 = 3;
 const SCORE_CAP: i64 = 999999;
+
+// ---- the Global Scoreboard (the overlay is scoreboard.ember: the shared overlay without the colour TIDE, which is Romi's) ----
+// four boards, one per song: board 0 "main" is the first song, then "song2", "song3", "song4". A board takes the song's score
+// when the song is cleared (the score of a failed song posts nothing); the server keeps the better score of a name.
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
+const LB_BOARDS: i64 = 4;
+fn lb_cart_board(i: i64) -> i64 {
+    if (i == 1) { return lb_board("song2"); }
+    if (i == 2) { return lb_board("song3"); }
+    if (i == 3) { return lb_board("song4"); }
+    return lb_board("main");
+}
+fn lb_cart_board_label(i: i64) {
+    text("SONG ");
+    num(i + 1);
+}
 const OFFSET_MAX: i64 = 12;
 const POP_LIFE: i64 = 12;       // ticks a judgement label stays on its lane's socket
 
