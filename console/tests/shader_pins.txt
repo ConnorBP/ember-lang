@@ -22,7 +22,7 @@ console/examples/shaders/lagoon/lagoon_6.ember 0 13470 d18160670cba7611
 console/examples/shaders/mandel.ember 0 4008 d995a3de65d49517
 console/examples/shaders/mist.ember 0 3757 20097ecfda4ab37e
 console/examples/shaders/plasma.ember 0 3402 943e57ea439d2fe4
-console/examples/shaders/ripples.ember 0 4488 69263b083a6db5cc
+console/examples/shaders/tunnel.ember 0 4596 b24af77fac9a0b4d
 console/examples/shaders/voxel.ember 0 6328 a50ace624118eeb1
 console/examples/shaders/warp.ember 0 3503 96dfaa4048d88ad0
 console/examples/shaders/water.ember 0 3757 2b5ad9352ac2fd09
@@ -34,6 +34,7 @@ console/tests/shaders/ints.ember 0 3965 a6158cedcb46f944
 console/tests/shaders/last_drift.ember 0 4027 b3bed35588ba61b2
 console/tests/shaders/last_gap.ember 0 10633 691a9aa3adee9d00
 console/tests/shaders/last_halves.ember 0 10571 d6db9fad598ee958
+console/tests/shaders/last_ripples.ember 0 4488 69263b083a6db5cc
 console/tests/shaders/layers.ember 0 3490 a0b55212bc4f25f1
 console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
 console/tests/shaders/noise.ember 0 11098 ae543c69adf502c8

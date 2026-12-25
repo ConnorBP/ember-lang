@@ -1892,15 +1892,15 @@ LastCmp last_compare(const std::vector<LastTick>& a, const std::vector<LastTick>
 int last_lit(const LastTick& f) { int n = 0; for (uint8_t v : f.idx) n += v != 0; return n; }
 
 void last_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, const std::string& outdir) {
-  std::string drift, halves, gap, glow, ripples, fire;
+  std::string drift, halves, gap, glow, ripples, fire, tunnel;
   ok(read_file(repo + "/console/tests/shaders/last_drift.ember", drift) && read_file(repo + "/console/tests/shaders/last_halves.ember", halves) && read_file(repo + "/console/tests/shaders/last_gap.ember", gap) &&
-     read_file(repo + "/console/examples/shaders/glow_trail.ember", glow) && read_file(repo + "/console/examples/shaders/ripples.ember", ripples) &&
-     read_file(repo + "/console/examples/shaders/fire.ember", fire), "before: the carts are readable");
+     read_file(repo + "/console/examples/shaders/glow_trail.ember", glow) && read_file(repo + "/console/tests/shaders/last_ripples.ember", ripples) &&
+     read_file(repo + "/console/examples/shaders/fire.ember", fire) && read_file(repo + "/console/examples/shaders/tunnel.ember", tunnel), "before: the carts are readable");
   auto line = [&](const char* what, const LastCmp& c, int ticks) {
     std::printf("SHADER_GL before %s: %d pictures compared of %d ticks, %d cells differ in %d pictures (first at tick %d)\n", what, c.compared, ticks, c.cells, c.ticks_bad, c.first);
   };
   struct Run { const char* name; const std::string* src; int ticks; int tol; int cells; };   // cells: how many differing cells are allowed in all pictures (0 where whole numbers decide; the lamp of glow_trail is made of sin and dist, which differ in the last bit between a chip and the processor: 3 cells of 1.6 million)
-  const Run runs[] = {{"drift", &drift, 70, 0, 0}, {"halves", &halves, 70, 0, 0}, {"gap", &gap, 70, 0, 0}, {"ripples", &ripples, 130, 0, 0}, {"fire", &fire, 70, 0, 0}, {"glow_trail", &glow, 70, 1, 50}};
+  const Run runs[] = {{"drift", &drift, 70, 0, 0}, {"halves", &halves, 70, 0, 0}, {"gap", &gap, 70, 0, 0}, {"ripples", &ripples, 130, 0, 0}, {"fire", &fire, 70, 0, 0}, {"glow_trail", &glow, 70, 1, 50}, {"tunnel", &tunnel, 70, 1, 200}};
   for (const Run& r : runs) {
     std::string why;
     const auto cpu = last_cpu(*r.src, r.ticks);
