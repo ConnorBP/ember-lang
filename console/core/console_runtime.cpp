@@ -301,6 +301,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             return nullptr;
         }
     }
+    lt.to(LtPhase::Prep);
     LandPrep lprep;
     {
         std::string why;
@@ -310,7 +311,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
             return nullptr;
         }
     }
-    lt.to(LtPhase::Prep);
+    lt.to(LtPhase::LandPrep);
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
