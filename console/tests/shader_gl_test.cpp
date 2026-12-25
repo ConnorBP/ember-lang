@@ -1203,7 +1203,7 @@ EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::s
     const int n = how ? plan_exec(sg, budget) : 0;
     const int rd = int(vox::ready_radius(&u));
     const bool copy = !how || (ec_vox_info(7) >= 0 && ec_vox_info(8) == 1 && n == 0);
-    quiet = (rd >= 112 && rd == last && copy) ? quiet + 1 : 0;
+    quiet = ((rd >= 112 || !vox::state().endless) && rd == last && copy) ? quiet + 1 : 0;
     last = rd;
   }
   r.ready = last;
@@ -1217,7 +1217,7 @@ EPic epicture(ShaderGl& sg, int how, const std::string& cart, int budget, std::s
     r.copy_equal = endless_copy_equals(sg, ec_vox_info(7)) ? 1 : 0;
   }
   ec_shade_host(0);
-  r.good = r.ready >= 112 && r.idx.size() == 23040;
+  r.good = (r.ready >= 112 || !vox::state().endless) && r.idx.size() == 23040;
   return r;
 }
 int distinct_colours(const std::vector<uint8_t>& a) { bool seen[256] = {}; int n = 0; for (uint8_t v : a) if (!seen[v]) { seen[v] = true; ++n; } return n; }
@@ -1348,6 +1348,20 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     ok(chip.size() == size_t(kTicks / kEvery) && lag >= 2, "endless chip walk: the upload budget made the copy lag the land (" + std::to_string(lag) + " pictures)");
     ok(bad == 0, "endless chip walk: with a small budget the chip's picture ends where its land is ready and equals the processor's (" + std::to_string(bad) + " differ)");
     ok(badc >= 1, "endless chip walk control: with the live ready count the unfinished pieces are seen (" + std::to_string(badc) + " pictures)");
+  }
+  // ---- 4b. a cart that asks both worlds (one a run): the bounded run draws with the text of a bounded world, and the chip and the processor agree in both ----
+  {
+    const std::string both = repl(g_ecart, "    vox_endless(1);", "    if (g_world == 1) { vox_endless(1); } else { vox_new(64, 32, 64); vox_box(at(0, 0, 0), at(63, 10, 63), STONE, -1); }");
+    const std::string src = repl(both, "const STONE: i64 = 1;", "global g_world: i64 = 0;\nconst STONE: i64 = 1;");
+    int good = 0;
+    for (int w = 0; w < 2; ++w) {
+      const std::string t = repl(src, "global g_world: i64 = 0;", "global g_world: i64 = " + std::to_string(w) + ";");
+      const EPic g = epicture(sg, 1, t, 1 << 30, err, true), c = epicture(sg, 0, t, 1 << 30, err);
+      const bool m = chip_matches(g.idx, c.idx);
+      std::printf("ENDLESS_BOTH world %s: chip vs processor %s, %d colours, ready %d\n", w ? "endless" : "bounded", m ? "equal" : "DIFFER", distinct_colours(g.idx), g.ready);
+      good += m && distinct_colours(g.idx) >= 3;
+    }
+    ok(good == 2, "endless chip: a cart that asks vox_new in one run and vox_endless in another is drawn right by the chip in both");
   }
   // ---- 5a. the example: console/examples/endless.ember draws with its shader on the chip, the same as the processor's shader, and with vox_draw where there is no chip ----
   {
