@@ -61,4 +61,24 @@ for ov in 0 1; do
 done
 out="$(VIDEO=no-such-driver run - 1 cairnlight)"; rc=$?
 [ $rc -ne 0 ] && [ $rc -ne 2 ] || fail "a good cart and no window exited $rc, want a failure that is not 2 (the window's): $out"
+# --display-gate FIFO: the first cart loads while the display waits for a word on the pipe (or its own time limit); a pipe that cannot be used is no wait
+if command -v mkfifo >/dev/null 2>&1 && mkfifo "$TMP/gate" 2>/dev/null; then
+  gate_run() { SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout -k 5 60 ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --scripts-dir "$REPO/console/carts" \
+      --saves-dir "$TMP/saves" --cart cairnlight --no-audio --ticks 3 --seed 42 "$@" 2>&1; }
+  t0=$(date +%s%N)
+  out="$( ( sleep 0.7; echo go > "$TMP/gate" ) & gate_run --display-gate "$TMP/gate" --display-gate-ms 20000 )"; rc=$?
+  ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+  [ $rc -eq 0 ] || fail "a start with a gate and a word exited $rc: $out"
+  case "$out" in *"DISPLAY gate=word"*) ;; *) fail "the word on the pipe was not seen: $out" ;; esac
+  [ "$ms" -lt 15000 ] || fail "the word came after 0.7 s but the start took $ms ms (it waited for the time limit)"
+  [ "$(backend "$out")" = "$want" ] || fail "with a gate: backend '$(backend "$out")', want '$want'"
+  out="$(gate_run --display-gate "$TMP/gate" --display-gate-ms 600)"; rc=$?
+  [ $rc -eq 0 ] || fail "a start with a gate nobody opens exited $rc: $out"
+  case "$out" in *"DISPLAY gate=timeout"*) ;; *) fail "no word: expected the time limit to open the display: $out" ;; esac
+  out="$(gate_run --display-gate "$TMP/saves" --display-gate-ms 5000)"; rc=$?
+  [ $rc -eq 0 ] || fail "a gate that is no pipe exited $rc: $out"
+  case "$out" in *"DISPLAY gate=unusable"*) ;; *) fail "a gate that is no pipe must not wait: $out" ;; esac
+else
+  echo "(no mkfifo: the display gate is not tested)"
+fi
 echo "PASS: the loader thread gives the first cart the main thread's backend ($want; unlimited stack: $want_u); a broken cart ends with 2, also without a window"

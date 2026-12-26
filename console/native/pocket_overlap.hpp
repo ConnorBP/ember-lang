@@ -1,16 +1,30 @@
 // When the main loop ticks while the GPU draws (plan_ARM_SPEED round two, item 1; used by pocket_sdl.cpp, tested by pocket_overlap_test).
-// A game that cannot hold 60 frames a second still runs about 60 ticks a second (up to 4 a turn catch up), so the switch counts the turns
-// that ticked, not the ticks: two seconds in a row under kMinTurnsPerSecond turns of a window that ran at least kMinTicks ticks.
+// A game that cannot hold the panel's rate still runs about 60 ticks a second (up to 4 a turn catch up), so the switch counts the turns
+// that ticked, not the ticks: two seconds in a row under kRateFraction (98.8 percent) of the PANEL's rate of a window that ran at least
+// kMinTicks ticks switch it on. The panel's rate is measured from the swaps (the intervals between two returns of the buffer swap, which
+// waits for the vertical sync), clamped to what the system names for the display (a 59.1 Hz panel is named 60); without a measurement the
+// named rate stands; without either the switch never comes on by itself (a 50 Hz panel must not trip it). It switches off again after
+// kGoodSecondsToOff good seconds in a row (the rate kept, and the busy time of a turn at most kRoomFraction of the panel's period: room to
+// spare), and changes at most kMaxChangesPerMinute times a minute (a switch-off only when no change happened in the last minute, so the
+// second change of the minute is always left for a switch-on).
 #pragma once
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace ember::pocket {
 
 class OverlapSwitch {
 public:
-    static constexpr double kMinTurnsPerSecond = 59.3;   // a frame period of 16.9 ms (Cairnlight by day showed 59.2 on the handheld)
+    static constexpr double kRateFraction = 0.988;       // of the panel's own rate (Cairnlight by day showed 58.7 to 59.2 on a panel that names 60)
     static constexpr int kMinTicks = 30;                 // a window with fewer ticks (a menu, a pause) says nothing
     static constexpr int kSecondsInARow = 2;             // one hitch does not switch it on
+    static constexpr int kGoodSecondsToOff = 10;         // so long the game has to keep the rate, with room to spare, before it switches off
+    static constexpr double kRoomFraction = 0.5;         // the mean busy time of a turn (all but the waits) at most this part of the panel's period
+    static constexpr int kMaxChangesPerMinute = 2;
+    static constexpr int kMinSwaps = 30;                 // intervals needed before the measured rate is believed
+    static constexpr double kClampLow = 0.97;            // the measured rate lies in [kClampLow, kClampHigh] of the named one
+    static constexpr double kClampHigh = 1.003;
 
     // mode: 0 never, 1 always, 2 automatic (from a text such as the environment's; null or empty = automatic)
     static int mode_from(const char* text) {
@@ -22,30 +36,71 @@ public:
     explicit OverlapSwitch(int mode = 2) : mode_(mode), on_(mode == 1) {}
     bool on() const { return on_; }
     int mode() const { return mode_; }
-    // A new cart starts at today's timing (the forced mode stays).
-    void reset() { on_ = mode_ == 1; started_ = false; ticks_ = turns_ = bad_ = 0; }
-    // One turn of the main loop that finished its frame: `steps` ticks ran in it, `now_s` is a monotonic clock in seconds.
-    // Returns true in the turn that switches it on.
-    bool turn(int steps, double now_s) {
-        if (mode_ != 2 || on_) return false;
+    // The rate the system names for the display (0 = unknown).
+    void set_named_hz(double hz) { named_hz_ = hz > 0.0 ? hz : 0.0; }
+    // A buffer swap returned at `now_s` (monotonic seconds). The swap waits for the vertical sync, so two returns are a whole number of panel periods apart.
+    void swapped(double now_s) {
+        if (last_swap_ > 0.0) {
+            const double d = now_s - last_swap_;
+            if (d > 0.002 && d < 0.1) { gaps_[next_gap_ % kGapRing] = d; ++next_gap_; }
+        }
+        last_swap_ = now_s;
+    }
+    // The panel's rate: the 10th percentile of the swap intervals (the one-period ones), clamped to the named rate; the named rate before
+    // enough swaps are seen; 0 when neither is known.
+    double panel_hz() const {
+        const int n = int(std::min<uint64_t>(next_gap_, kGapRing));
+        if (n < kMinSwaps) return named_hz_;
+        std::vector<double> v(gaps_, gaps_ + n);
+        std::nth_element(v.begin(), v.begin() + n / 10, v.end());
+        double hz = 1.0 / v[size_t(n / 10)];
+        if (named_hz_ > 0.0) hz = std::min(std::max(hz, named_hz_ * kClampLow), named_hz_ * kClampHigh);
+        return hz;
+    }
+    // A new cart starts at today's timing (the forced mode stays; the panel's measurement stays, it belongs to the panel).
+    void reset() { on_ = mode_ == 1; started_ = false; ticks_ = turns_ = bad_ = good_ = 0; busy_sum_ = 0.0; busy_n_ = 0; changes_.clear(); }
+    // One turn of the main loop that finished its frame: `steps` ticks ran in it, `now_s` is a monotonic clock in seconds, `busy_s` the time of
+    // this turn that was not a wait (the swap, a sleep for the next tick), or negative when unknown. Returns true in the turn that changes the state.
+    bool turn(int steps, double now_s, double busy_s = -1.0) {
+        if (mode_ != 2) return false;
         if (!started_) { started_ = true; t0_ = now_s; }
         ticks_ += steps;
         turns_ += steps > 0 ? 1 : 0;
+        if (steps > 0 && busy_s >= 0.0) { busy_sum_ += busy_s; ++busy_n_; }
         const double span = now_s - t0_;
         if (span < 1.0) return false;
-        if (ticks_ >= kMinTicks && double(turns_) / span < kMinTurnsPerSecond) ++bad_; else bad_ = 0;
+        const double hz = panel_hz();
+        const double rate = double(turns_) / span;
+        const bool judged = hz > 0.0 && ticks_ >= kMinTicks;
+        const bool fast = judged && rate >= kRateFraction * hz;
+        const bool room = fast && busy_n_ > 0 && busy_sum_ / busy_n_ <= kRoomFraction / hz;
         t0_ = now_s;
         ticks_ = turns_ = 0;
-        if (bad_ >= kSecondsInARow) { on_ = true; return true; }
+        busy_sum_ = 0.0; busy_n_ = 0;
+        while (!changes_.empty() && now_s - changes_.front() >= 60.0) changes_.erase(changes_.begin());
+        if (!on_) {
+            if (judged && !fast) ++bad_; else bad_ = 0;
+            if (bad_ >= kSecondsInARow && int(changes_.size()) < kMaxChangesPerMinute) { on_ = true; bad_ = good_ = 0; changes_.push_back(now_s); return true; }
+        } else {
+            if (room) ++good_; else if (judged) good_ = 0;   // a window that says nothing (a pause) neither counts nor breaks
+            if (good_ >= kGoodSecondsToOff && changes_.empty()) { on_ = false; bad_ = good_ = 0; changes_.push_back(now_s); return true; }
+        }
         return false;
     }
 
 private:
+    static constexpr uint64_t kGapRing = 128;
     int mode_;
     bool on_;
     bool started_ = false;
     double t0_ = 0.0;
-    int ticks_ = 0, turns_ = 0, bad_ = 0;
+    int ticks_ = 0, turns_ = 0, bad_ = 0, good_ = 0;
+    double busy_sum_ = 0.0;
+    int busy_n_ = 0;
+    double named_hz_ = 0.0, last_swap_ = 0.0;
+    double gaps_[kGapRing] = {};
+    uint64_t next_gap_ = 0;
+    std::vector<double> changes_;   // the times of the changes in the last minute
 };
 
 }  // namespace ember::pocket
