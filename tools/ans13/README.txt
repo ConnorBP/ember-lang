@@ -84,3 +84,5 @@ Settings         emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|
                  EMBER_POCKET_CLOCK (12|24: the bar's clock; default 24, or 12 when EmulationStation's 12-hour setting is on),
                  EMBER_MARKET_URL (cart market), EMBER_POCKET_TRIAL_SECS (safety timer, 0 = off),
                  EMBER_POCKET_STOP_ES (auto|0|1: stop EmulationStation while the game runs; default auto = on EmuELEC only).
+                 EMBER_POCKET_EARLY_START (1|0: on EmuELEC the program starts first, loads and compiles the game while the menu lets go of
+                 the screen, and opens the display when the launcher says so or after 3 s; default 1; 0 = stop the menu first, as before).

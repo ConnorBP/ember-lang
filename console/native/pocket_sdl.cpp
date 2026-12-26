@@ -263,6 +263,7 @@ struct AudioSynth {
         int rate = 0, quality = 0;
         bool filters_ok = false;
         void start() {
+            if (const char* w = std::getenv("EMBER_POCKET_AUDIO_WARM"); w && std::strcmp(w, "0") == 0) return;   // off: the audio is made after the join, as before (for comparing)
             int lanes = 0;
             filter_plan(quality, lanes);
             rate = 48000;   // what pick_audio_rate gives where SDL cannot name the device's rate (ALSA), the usual case on the handhelds
