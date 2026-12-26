@@ -2833,7 +2833,7 @@ struct Checker {
             len_scan_block(fs->body, hit);
         } else if (auto* dw = ast_as<DoWhileStmt*>(&s)) { len_scan_block(dw->body, hit);
         } else if (auto* fe = ast_as<ForEachStmt*>(&s)) {
-            if (fe->var == "len") hit = true;       // element type unknown here: assume callable
+            if (fe->var == "len" || fe->var2 == "len") hit = true;       // element type unknown here: assume callable
             len_scan_block(fe->body, hit);
         } else if (auto* sw = ast_as<SwitchStmt*>(&s)) {
             for (auto& c : sw->cases) len_scan_block(c.body, hit);
@@ -3714,6 +3714,7 @@ struct Checker {
                 out.bind_is_foreach.push_back(true);
             }
             out.names.push_back(fe->var);
+            if (!fe->var2.empty()) out.names.push_back(fe->var2);
             scan_body_for_escapes(fe->body, out);
             return;
         }
@@ -7910,7 +7911,12 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         //      handle is rejected so a typo like `for (x in 42)` stays an error.
         const Type* iter_ty = check_expr(*fe->iter);
         const Type* elem_ty = nullptr;
-        if (iter_ty && iter_ty->is_slice) {
+        if (!fe->var2.empty()) {   // `for (a, b in x)`: a list or a map named by a variable path was rewritten before this point
+            sema_err("a loop with two variables, `for (" + fe->var + ", " + fe->var2 + " in ...)`, walks a map (key, value) or a list "
+                "(index, element) that is named by a variable path, like `for (k, v in table)`; for this iterable write `for (" + fe->var2 + " in ...)`",
+                fe->iter->loc.line, fe->iter->loc.col);
+            elem_ty = &type_i64();
+        } else if (iter_ty && iter_ty->is_slice) {
             elem_ty = iter_ty->elem.get();
             if (!elem_ty) elem_ty = &type_i64();  // fallback
         } else if (iter_ty && iter_ty->prim == Prim::I64 && !iter_ty->is_fn_handle && iter_ty->struct_name.empty()) {
@@ -7948,6 +7954,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // F7: an element of a stack-backed iterable that itself holds a
         // slice (a slice/struct element) may point at this frame.
         declare(fe->var, elem_ty, false, is_local_view_value(elem_ty, *fe->iter), fe->loc);
+        if (!fe->var2.empty()) declare(fe->var2, elem_ty, false, false, fe->loc);
         bool r = false;
         check_block(fe->body, ret_ty, r);
         pop_scope();
@@ -8879,6 +8886,7 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
         collect_captures_expr(*fe->iter, lambda_scope_start, out);
         cap_shadow.emplace_back();
         cap_declare(fe->var);
+        if (!fe->var2.empty()) cap_declare(fe->var2);
         collect_captures_block(fe->body, lambda_scope_start, out);
         cap_shadow.pop_back();
         return;
@@ -11839,12 +11847,27 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     ExprPtr cond = tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), std::move(limit), l);
     ExprPtr step = tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add);
     Block body;
+    const bool two = !fe.var2.empty();
+    auto u8s = [&]() { return std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))); };
+    if (two && !gmap) {   // `for (i, x in xs)`: the index first, then the element
+        body.stmts.push_back(tc::let(fe.var, i64t(), tc::ident(iname, l), true, l));
+        body.stmts.push_back(tc::let(fe.var2, std::make_shared<Type>(*elem), tc::index(tc::clone_pure(*path), tc::ident(iname, l), l), true, l));
+    } else {
     if (gmap && tc_is_textkey(elem)) {   // k is a u8[] that looks into the letters of the map: no copy, no handle
-        body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))),
-                                     tc_gmap_text_key(*path, t, [&]() { return tc::ident(iname, l); }, l), true, l));
+        body.stmts.push_back(tc::let(fe.var, u8s(), tc_gmap_text_key(*path, t, [&]() { return tc::ident(iname, l); }, l), true, l));
     } else
     body.stmts.push_back(tc::let(fe.var, std::make_shared<Type>(*elem),
                                  tc::index(gmap ? tc_gmap_keys_view(*path, t, l) : tc::clone_pure(*path), tc::ident(iname, l), l), true, l));
+    if (two) {   // `for (k, v in m)`: v is a copy of the value of the entry (a text: a u8[] that looks into the letters, like a text key)
+        const Type* V = tc_glist_elem(t);
+        if (tc_is_textval(V))
+            body.stmts.push_back(tc::let(fe.var2, u8s(),
+                tc_text_key_at(tc_gmap_letters_view(*path, t, l), [&]() { return tc_gmap_values_view(*path, t, l); }, [&]() { return tc::ident(iname, l); }, l), true, l));
+        else
+            body.stmts.push_back(tc::let(fe.var2, std::make_shared<Type>(*V),
+                tc::index(tc_gmap_values_view(*path, t, l), tc::ident(iname, l), l), true, l));
+    }
+    }
     auto inner = std::make_unique<BlockStmt>();
     inner->loc = fe.body.stmts.empty() ? l : fe.body.stmts[0]->loc;
     inner->block = std::move(fe.body);
