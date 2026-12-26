@@ -39,8 +39,8 @@ lantern_wall x64 dbc193020160b2ab fns=277 bytes=1134194 hash=4117a168808f21b8
 lantern_wall arm64 dbc193020160b2ab fns=277 bytes=1061538 hash=6ece934fe966d7f0
 spire_flight x64 8addfedad13bf2fa fns=217 bytes=1045946 hash=bed2c54b46d307e0
 spire_flight arm64 8addfedad13bf2fa fns=217 bytes=987517 hash=44fe4212155fede3
-romis_castle x64 3bee120bfc12a986 fns=551 bytes=1817510 hash=0d1d21f759be0c87
-romis_castle arm64 3bee120bfc12a986 fns=551 bytes=1709757 hash=00b84e9e2780b34d
+romis_castle x64 f50e502a9ad2ea9d fns=554 bytes=1834815 hash=37cc252eb32f54c8
+romis_castle arm64 f50e502a9ad2ea9d fns=554 bytes=1726167 hash=657659f743652698
 wyrm_grid x64 abdbdea2834ea133 fns=138 bytes=611145 hash=d3d89dfdb864c734
 wyrm_grid arm64 abdbdea2834ea133 fns=138 bytes=569886 hash=753408b0cf65befb
 lantern_cross x64 dcab1da2c2fa9afb fns=125 bytes=631433 hash=7902fc4c5d0721e4
@@ -53,7 +53,7 @@ prism_break x64 e78b2830f6c226ac fns=125 bytes=654538 hash=547a8b8013bc1000
 prism_break arm64 e78b2830f6c226ac fns=125 bytes=620979 hash=d7d5b9050d2cfebc
 room_404 x64 8c401f6049c2f286 fns=124 bytes=1218335 hash=aefce032fe3f5697
 room_404 arm64 8c401f6049c2f286 fns=124 bytes=1242118 hash=93f8412a5891801a
-wildfire_karts x64 fb68d817887fe59f fns=197 bytes=1293956 hash=6261bd7c97a956de
-wildfire_karts arm64 fb68d817887fe59f fns=197 bytes=1225795 hash=7dde7aad8a03e5d1
+wildfire_karts x64 32a6933c53d7829a fns=197 bytes=1294863 hash=31917bd7a927bf5b
+wildfire_karts arm64 32a6933c53d7829a fns=197 bytes=1226579 hash=6c991e4e8e433ea1
 launcher x64 11070e419e67e4d4 fns=44 bytes=309502 hash=92ec28630dc61456
 launcher arm64 11070e419e67e4d4 fns=44 bytes=283223 hash=9418697007040e37

@@ -10395,7 +10395,7 @@ fn hub_draw_next2(n: i64) {
     if (n == NX_ROOF_W) { hub_text_at("NEXT: HOVER. WEST ALONG THE ROOF", 105, GLOW); }
     else if (n == NX_HOVER_SHRINE) { hub_text_at("NEXT: KNEEL AT THE HOVER SHRINE", 105, GLOW); }
     else if (n == NX_VEIL) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
-    else if (n == NX_ROOF_E) { hub_text_at("NEXT: EAST ALONG THE ROOF, THEN UP", 105, GLOW); }
+    else if (n == NX_ROOF_E) { hub_text_at("NEXT: EAST ALONG ROOF TO THE BELFRY", 105, GLOW); }
     else if (n == NX_BELFRY) { hub_text_at("NEXT: BELFRY, UP FROM BELL CROWN", 105, GLOW); }
     else if (n == NX_ROPE) { hub_text_at("NEXT: BELLMAW. UP AT THE ROPE", 105, GLOW); }
     else if (n == NX_CLAPPER) { hub_text_at("NEXT: STRIKE THE CLAPPER TWICE", 105, GLOW); }

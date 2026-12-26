@@ -29,7 +29,7 @@ fn draw_backdrop(t: i64) {
 
 fn title_tick() {
     card_title(g_sel, g_resume && !g_newcup, sv_wild_open(), g_t);
-    if (sv_wild_open()) { color(g_heat == 0 ? 11 : 10); cursor(118, 70); text(g_heat == 0 ? "WARM" : "WILD"); }
+    if (sv_wild_open()) { color(0); rect(115, 68, 21, 9); color(g_heat == 0 ? 11 : 10); cursor(118, 70); text(g_heat == 0 ? "WARM" : "WILD"); }
     if (g_resume && g_sel == 0) { foot(g_newcup ? "LEFT RIGHT: GO ON   A: NEW CUP" : "LEFT RIGHT: NEW CUP  A: GO ON"); }
     if (btnp(2)) { g_sel = (g_sel + 3) % 4; sfx_click(); }
     if (btnp(3)) { g_sel = (g_sel + 1) % 4; sfx_click(); }
@@ -101,7 +101,7 @@ fn cup_tick() {
     card_table(true, g_cup_race + 1, 8, g_t);
     color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7);
     if (g_cup_race < 3) { next_line(g_cup_race + 1, 6, 124); foot("A: NEXT RACE"); }
-    else { cursor(6, 124); text("THE CUP IS OVER."); cursor(6, 131); text("EIGHT DRIVERS, FOUR TRACKS."); foot("A: THE PODIUM"); }
+    else { cursor(6, 124); text("THE CUP IS OVER."); cursor(6, 130); text("EIGHT DRIVERS, FOUR TRACKS."); foot("A: THE PODIUM"); }
     if (btnp(4)) {
         if (g_cup_race < 3) { g_cup_race += 1; g_trk = g_cup_race; grid_from_result(); open_mode(M_NEXT); }
         else { g_order = g_cord; open_mode(M_PODIUM); }
