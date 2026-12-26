@@ -226,7 +226,7 @@ fn hub_kite_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[]) 
     et[i] += 1;
     ex[i] += ev[i] * KITE_V;
     let px: i64 = ex[i] >> 8;
-    if (ev[i] > 0 && px >= 160) { ex[i] = -10 * FP; }
+    if (ev[i] > 0 && px >= (g_hub_room == 7 ? 110 : 160)) { ex[i] = -10 * FP; }      // Bell Crown: the upper Kite turns back at the Hush veil (x 120), so it never crosses the alcove plank behind it
     if (ev[i] < 0 && px <= -10) { ex[i] = 160 * FP; }
     let ph: i64 = et[i] % KITE_PERIOD;
     let q: i64 = ph / 30;

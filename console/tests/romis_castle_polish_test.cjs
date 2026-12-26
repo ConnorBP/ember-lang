@@ -166,6 +166,14 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check(cis === 90 && gut === 150, 'spout: the Cistern spout drips every ' + cis + ' ticks (90 as before), a Gutter Walk spout every ' + gut + ' (150)');
   }
 
+  if (want('alcove')) {
+    // Bell Crown's alcove plank (behind the Hush veil, under the ceiling gap to the Belfry): a Romi who falls back onto it from the Belfry gap is never reached by a Paper Kite, however long they wait
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+    let s = S.tp(7, 140, 16), minhp = s.hp, y0 = s.y;
+    for (let i = 0; i < 1200; i++) { s = S.st(0); minhp = Math.min(minhp, s.hp); }
+    check(s.room === 7 && (s.y >> 8) < 24 && minhp === s.maxhp, 'alcove: 1200 ticks on the alcove plank cost no heart (room ' + s.room + ', y ' + (s.y >> 8) + ', hearts ' + minhp + '/' + s.maxhp + ')');
+  }
+
   if (want('text')) {
     // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
     const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };
