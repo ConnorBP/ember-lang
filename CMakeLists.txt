@@ -1224,6 +1224,12 @@ target_link_libraries(interp_native_shapes_test PRIVATE ember ember_frontend emb
 add_test(NAME interp_native_shapes COMMAND interp_native_shapes_test)
 set_tests_properties(interp_native_shapes PROPERTIES TIMEOUT 60)
 
+# interp_side_table_test: the interpreter's per-function tables die with the function (hot swap), with a control that keeps one.
+add_executable(interp_side_table_test tests/interp_side_table_test.cpp)
+target_link_libraries(interp_side_table_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME interp_side_table COMMAND interp_side_table_test)
+set_tests_properties(interp_side_table PROPERTIES TIMEOUT 60)
+
 # stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
 if(NOT WIN32)
     add_executable(stack_limit_test examples/stack_limit_test.cpp)
