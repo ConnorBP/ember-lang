@@ -8930,6 +8930,9 @@ fn land(x: f32, y: f32) -> i64 {
     if (b > (gl_tone[2048 + col] as i64) as f32) { col = gl_tone[2064 + col] as i64; }
     return deep(col, clamp(b * 100.0 / (gl_tone[2048 + col] as i64) as f32, 6.0, 100.0) as i64, dep);
 }
+// --- end import: gpu.ember ---
+// --- begin import: gpu_sea.ember ---
+// CAIRNLIGHT - the picture while the eye is under water, a shader of its own beside `sky` and `land` (gpu.ember holds what they share).
 
 // ---- under water ----
 // the light the waves throw down: 1 in the bright lines of the net, 0 between them (x, z: where the beam came through the surface)
@@ -9043,7 +9046,7 @@ fn sea(x: f32, y: f32) -> i64 {
     }
     return deep(c, clamp(bb, 4.0, 100.0) as i64, dep);
 }
-// --- end import: gpu.ember ---
+// --- end import: gpu_sea.ember ---
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {

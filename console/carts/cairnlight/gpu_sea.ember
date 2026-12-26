@@ -1,0 +1,114 @@
+// CAIRNLIGHT - the picture while the eye is under water, a shader of its own beside `sky` and `land` (gpu.ember holds what they share).
+
+// ---- under water ----
+// the light the waves throw down: 1 in the bright lines of the net, 0 between them (x, z: where the beam came through the surface)
+fn sea_net(x: f32, z: f32, t: f32) -> f32 {
+    let a: f32 = x * 1.7 + 1.3 * sin(z * 1.1 + t * 0.7);
+    let b: f32 = z * 1.9 + 1.3 * sin(x * 1.3 - t * 0.6);
+    return 1.0 - 0.5 * (abs(sin(a + t * 0.5)) + abs(sin(b - t * 0.4)));
+}
+// the whole picture while the eye is under water: one pass, a program of its own. The walk's result is read at a place a pixel or two beside this one (the water bends the look),
+// so the picture sways, the crosshair's middle does not, and what is drawn afterwards (the hand, the bars) stays still
+@shader
+fn sea(x: f32, y: f32) -> i64 {
+    if (gl_warm != 0) { return lit(C_NIGHT, 100); }
+    let t: f32 = (frame() % 60000) as f32 * 0.0167;
+    let mx: f32 = (x - 79.5) * 0.0125;
+    let my: f32 = (y - 71.5) * 0.0139;
+    let amp: f32 = gl_bend * smoothstep(0.02, 0.55, mx * mx + my * my);
+    let bx: f32 = clamp(floor(x + amp * sin(y * 0.11 + t * 1.5) + 0.5), 0.0, 159.0);
+    let by: f32 = clamp(floor(y + amp * 0.7 * sin(x * 0.085 + t * 1.2) + 0.5), 0.0, 143.0);
+    let eye: vec3 = vox_pos();
+    let d: vec3 = vox_ray(bx, by);
+    let h: Hit = vox_see(bx, by, gl_reach);
+    let dth: f32 = dither(x, y);
+    let up: f32 = max(gl_surf - eye.y, 0.2);
+    // the water itself along this look: lighter up, darker down
+    let deepb: f32 = (0.3 + 0.7 * gl_day) * (0.50 + 0.30 * d.y - 0.012 * up);
+    let mut c: i64 = C_TIDE;
+    let mut l: f32 = 0.0;          // how light the pixel is (of 255), before it is put into a palette colour
+    let mut f: f32 = 1.0;          // how much of it is water
+    let mut far: f32 = gl_reach;
+    let mut dep: f32 = gl_reach;
+    let tl: f32 = d.y > 0.02 ? up / d.y : 1000.0;    // along the look to the surface
+    if (h.id != 0 && h.far < tl + 0.2) {
+        far = h.far; dep = vox_depth(h);
+        let skin: i64 = vox_skin(h, 1.2);
+        c = skin & 15;
+        let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
+        let below: f32 = max(gl_surf - h.at.y, 0.0);
+        let face: f32 = h.side == 0 ? 1.0 : (h.side == 3 ? 0.55 : (h.side == 1 ? 0.84 : 0.72));
+        let ao: f32 = 1.0 - 0.5 * lt.z;
+        let facing: f32 = clamp(dot(h.out, gl_beam) * 1.7, 0.0, 1.0);
+        let seen: f32 = facing > 0.02 ? vox_sunlit(h) : 0.0;
+        let lp: f32 = lt.y;
+        let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
+        // the net of light on what the sun reaches, softer with depth and distance
+        let net: f32 = sea_net(h.at.x + gl_shx * below, h.at.z + gl_shz * below, t);
+        let nk: f32 = gl_rays * clamp(1.0 - h.far * 0.07, 0.0, 1.0);
+        let sun: f32 = facing * seen * gl_beams * (1.0 + nk * (smoothstep(0.35, 0.85, net) * 1.3 - 0.35));
+        let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day);
+        if ((vox_kind(h) & 2) != 0) { b = 1.0; }
+        b = min(b, 1.0) * vox_skin_light(skin);
+        f = clamp(0.06 + 0.015 * below + h.far * 0.072, 0.0, 1.0);
+        l = b * (gl_tone[2048 + c] as i64) as f32;
+    } else if (tl < gl_reach * 1.6) {
+        // the surface from below: straight up the sky shines through (a round window), farther out it mirrors the dark water; slow swells bend the rim, nothing is cut into tiles
+        let px: f32 = eye.x + d.x * tl;
+        let pz: f32 = eye.z + d.z * tl;
+        let w: f32 = sin(px * 0.9 + t * 0.9 + 1.2 * sin(pz * 0.7 - t * 0.4)) + sin(pz * 1.1 - t * 0.7 + 1.1 * sin(px * 0.6 + t * 0.5));
+        let fade: f32 = clamp(1.1 - tl * 0.08, 0.0, 1.0);
+        let s: f32 = smoothstep(0.42, 0.80, d.y + 0.06 * w * fade);
+        // the sun through the window: a bright spot that the swell pulls about
+        let sp: f32 = smoothstep(0.965, 1.0, dot(d, gl_wsun) + 0.012 * w);
+        l = (0.28 + 0.72 * gl_day) * clamp(1.05 - 0.07 * up, 0.4, 1.0) * (60.0 + 74.0 * s + 12.0 * w * fade + 14.0 * max(w - 1.0, 0.0) * s + 90.0 * sp * gl_rays);
+        far = tl;
+        f = clamp(tl * 0.055, 0.0, 1.0) * (1.0 - sp);
+    }
+    // the beams of the sun: three sheets of them round the eye, each at a fixed distance from the line eye to sun, so a beam is a straight line on the screen (no steps to hide,
+    // no dither); a sheet counts as far as it lies before what is seen, and only where the sun map says that the sun reaches it
+    let mut ray: f32 = 0.0;
+    if (gl_rays > 0.0) {
+        let mut q: Hit = h;
+        q.out = vec3(0.0, 0.0, 0.0);
+        let vx: f32 = d.x - gl_shx * d.y;
+        let vz: f32 = d.z - gl_shz * d.y;
+        let im: f32 = 1.0 / sqrt(vx * vx + vz * vz + 0.0001);
+        let ux: f32 = eye.x + gl_shx * up;
+        let uz: f32 = eye.z + gl_shz * up;
+        let mut rr: f32 = 2.2;
+        for (let mut i: i64 = 0; i < 3; i += 1) {
+            let s: f32 = rr * im;
+            let w: f32 = clamp((far - s) * 0.8, 0.0, 1.0) * clamp((tl - s) * 0.3, 0.0, 1.0);
+            if (w > 0.0) {
+                let px: f32 = ux + vx * s;
+                let pz: f32 = uz + vz * s;
+                q.at = eye + d * s;
+                let g: f32 = sin(px * 1.5 + t * 0.35 + 1.4 * sin(pz * 0.45 + t * 0.1)) + sin(pz * 1.7 - t * 0.28);
+                ray = ray + w * smoothstep(0.6, 1.9, g) * vox_sunlit(q) * clamp(1.05 - 0.10 * (gl_surf - q.at.y), 0.2, 1.0);
+            }
+            rr = rr * 1.75;
+        }
+        ray = ray * gl_rays;
+    }
+    if (h.id == 0) {   // a few motes drift where nothing else is
+        let hh: i64 = (floor(d.x * 84.0 + t * 1.8) as i64 * 7919 + floor(d.y * 84.0 - t * 0.9) as i64 * 104729 + floor(d.z * 84.0) as i64 * 15485863) & 1023;
+        if (hh < 3) { ray = ray + 1.6 * (0.3 + 0.7 * gl_day); }
+    }
+    // what is seen and the water, mixed by how light they are; the hue comes from the table at that very brightness
+    l = mix(l, deepb * 137.0, f) + ray * 26.0;
+    let sq: f32 = h.far < 6.0 ? 8.0 : 4.0;
+    // (a texel or a quarter of a block at a time, by a hash of its place: the spots lie still on the bed)
+    if (h.id != 0) { c = gl_tone[1920 + clamp(floor(f * 7.0 + gl_spot(floor(h.at.x * sq) as i64, floor(h.at.y * sq) as i64, floor(h.at.z * sq) as i64)), 0.0, 7.0) as i64 * 16 + c] as i64; }
+    if (l > (gl_tone[2048 + c] as i64) as f32) { c = l > 172.0 ? C_FROST : C_MIST; }
+    let mut bb: f32 = l * 100.0 / (gl_tone[2048 + c] as i64) as f32;
+    if (h.id != 0 && h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
+        if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
+        if (gl_crack > 0) {
+            let tx: i64 = min((h.u * 8.0) as i64, 7);
+            let ty: i64 = min((h.v * 8.0) as i64, 7);
+            if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return deep(C_VOID, 100, dep); }
+        }
+    }
+    return deep(c, clamp(bb, 4.0, 100.0) as i64, dep);
+}
