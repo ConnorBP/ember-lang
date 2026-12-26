@@ -35,6 +35,7 @@ const char kPrelude[] =
     "layout(location = 1) out mediump vec4 o_idx;\n"
     "layout(location = 2) out mediump vec4 o_lvl;\n"
     "uniform sampler2D u_fb, u_lp, u_hu, u_dz;      // the core's picture, its light plane, and the two away planes, as the merge pass has them\n"
+    "uniform sampler2D u_snap;                      // the fused pass of a call that has a picture beneath it: r the game's colour at the call, a its light (a shader's negative number leaves that pixel)\n"
     "uniform mediump sampler2D u_lut;               // the display's 16 x 256 table\n"
     "uniform int u_fuse, u_plane, u_away;\n"
     "uniform float u_level;                         // the backlight level the display's first pass would get\n"
@@ -727,11 +728,16 @@ public:
             g += "    float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
                  std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
         g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
-        g += "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // leave the pixel: red 16 (colours are 0..15), no distance; never in a fused call\n";
+        g += "    if (v < 0) {                                 // leave the pixel: the game's own, whatever it drew beneath the call\n";
+        g += "      if (u_fuse == 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // the long way: red 16 (colours are 0..15), and the fix-up pass puts the pixel back\n";
+        g += "      vec4 sn = texelFetch(u_snap, p, 0);          // the fused pass reads it from the snapshot (no distance: 65535, as the fix-up pass leaves it)\n";
+        g += "      sidx = int(sn.r * 255.0 + 0.5); slvl = floor(sn.a * 255.0 + 0.5);\n";
+        g += "    } else {\n";
         // blue and alpha: the pixel's distance for deep() (1/128 block, 16 bits; 65535 for none), so that sprites can hide behind it
         g += "    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n";
         g += "    d16 = dp == 0 ? 65535 : dp - 1;\n";
         g += "    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
+        g += "    }\n";
         g += "    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }   // the sprite stands behind the land\n";
         g += "  }\n";
         g += "  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }\n";

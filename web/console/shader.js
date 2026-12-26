@@ -4,11 +4,11 @@
    n's) and leaves two textures, colour index and light in the red channel, that EPD.create(...).setOverride gives the display
    pipeline. Nothing is read back unless asked (Calm, tests).
    The block world (plan_GPU_SHADERS 7.3): three copies of the cells beside three copies of the map of heights (u_vh, RGBA8UI 256 x 320).
-   The fused pass (7.3 D): a frame with one shade call (the whole screen or a rectangle) that neither reads the picture nor may leave a pixel is drawn in place of the
+   The fused pass (7.3 D): a frame with one shade call (the whole screen or a rectangle) is drawn in place of the
    display's first pass, with three attachments: the display's cells, the colour index and the light. The caller asks for it with
    frame.defer = pipe.fuseTargets() of the display; render then only prepares and returns { idx, lvl, fuse(level) }, and the display calls
    fuse(level) where it would draw P0. Without WebGL2 (EPS.create gives null), without three colour attachments, with a program that has no
-   u_fuse (an older module), with Calm, a second call or a picture under the call, everything runs as before. */
+   u_fuse or no u_snap (an older module), with Calm or a second call, everything runs as before. A call with a picture under it (a shader that may leave a pixel, or reads one with pget) fuses too: the program reads the game's pixel from a snapshot texture (u_snap) where it returns a negative number. */
 (function () {
   'use strict';
   const EPS = (window.EPS = window.EPS || {});
@@ -214,7 +214,7 @@
     const quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const tFb = tex(gl.LUMINANCE), tLp = tex(gl.LUMINANCE), tHu = tex(gl.LUMINANCE), tDz = tex(gl.LUMINANCE_ALPHA);
+    const tFb = tex(gl.LUMINANCE), tLp = tex(gl.LUMINANCE), tHu = tex(gl.LUMINANCE), tDz = tex(gl.LUMINANCE_ALPHA), tSnap = tex(gl.LUMINANCE_ALPHA);   // tSnap: the game's colour (r) and light (a) at a call with a picture beneath it
     let awayOn = false;
     const E = [], pTmp = target(), sT = target(), oIdx = target(), oLvl = target(), lastT = target();
     for (let i = 0; i < MAXCALLS; i++) E.push(target());
@@ -418,7 +418,7 @@
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
                   vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
                   grid: [0, 1, 2, 3].map(function (k) { return loc(p, 'u_grid' + k); }), vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'), sun: loc(p, 'u_sun'), sunp: loc(p, 'u_sunp[0]'),
-                  fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
+                  fuse: loc(p, 'u_fuse'), fuseOn: { snap: loc(p, 'u_snap'), fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
       o.readsGrid = o.grid.some(function (g) { return !!g; });
       if (o.readsGrid && (o.vh || o.hit || o.far || o.aim)) {   // the units 3 to 6 of the block world's tables are the grids' (the chip's host has other numbers): say so, the processor draws it
@@ -503,9 +503,11 @@
           if (u.hu) gl.uniform1i(u.hu, U_HU);
           if (u.dz) gl.uniform1i(u.dz, U_DZ);
           if (u.lut) gl.uniform1i(u.lut, U_LUT);
+          if (fz.snap) { bind(U_SCRATCH, tSnap); if (u.snap) gl.uniform1i(u.snap, U_SCRATCH); if (pr.pic) gl.uniform1i(pr.pic, U_SCRATCH); }   // the picture beneath the call (pget reads it, too)
+          else if (u.snap) gl.uniform1i(u.snap, U_FB);
         } else {   // not fused: the fused pass's samplers all look at one plain texture on unit 0, so units 1 to 4 can hold the grids (whole number textures: a float sampler there would make the draw fail)
           bind(U_FB, tFb);
-          [u.fb, u.lp, u.hu, u.dz, u.lut].forEach(function (l) { if (l) gl.uniform1i(l, U_FB); });
+          [u.fb, u.lp, u.hu, u.dz, u.lut, u.snap].forEach(function (l) { if (l) gl.uniform1i(l, U_FB); });
         }
         gl.uniform1i(pr.fuse, fz ? 1 : 0);
         if (u.plane) gl.uniform1i(u.plane, fz && fz.plane ? 1 : 0);
@@ -609,14 +611,19 @@
       }
       if (frame.defer && n === 1 && calls.length === 1 && !keepLast) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
-        if (ft && c.fusable && !pr.readsGrid && !c.snapFb && frame.defer.lut) {
+        if (ft && c.fusable && !pr.readsGrid && (!c.snapFb || pr.fuseOn.snap) && frame.defer.lut) {   // (a picture beneath the call: a program of an older module has no u_snap and is drawn the long way)
           if (c.see) seePass(c);
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
+          if (c.snapFb) {   // the picture as it was at the call: colour and light in one texture, one upload
+            const il = new Uint8Array(W * H * 2), lpOn = c.plane && c.snapLp;
+            for (let i = 0, n = W * H; i < n; i++) { il[2 * i] = c.snapFb[i]; il[2 * i + 1] = lpOn ? c.snapLp[i] : 255; }
+            bind(U_SCRATCH, tSnap); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE, il);
+          }
           lastFused = true;
           return { idx: oIdx.t, lvl: oLvl.t, fuse: function (level) {
             drawState();
-            setupCall(pr, c, arrTex, { lut: frame.defer.lut, plane: pl, away: awayOn, level: level });
+            setupCall(pr, c, arrTex, { lut: frame.defer.lut, plane: pl, away: awayOn, level: level, snap: !!c.snapFb });
             gl.bindFramebuffer(gl.FRAMEBUFFER, ft.f); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -895,7 +902,7 @@
         prog: state.prog[k], x0: M._ec_shade_info(ci, 1), y0: M._ec_shade_info(ci, 2), x1: M._ec_shade_info(ci, 3), y1: M._ec_shade_info(ci, 4),
         camX: M._ec_shade_info(ci, 5), camY: M._ec_shade_info(ci, 6), frame: M._ec_shade_info(ci, 7), dl: M._ec_shade_info(ci, 8),
         serial: M._ec_shade_info(ci, 16), readsLast: (M._ec_shader_info(k, 1) & 64) !== 0,
-        fusable: (M._ec_shader_info(k, 1) & 3) === 0,       // neither reads the picture nor may leave a pixel: the fused pass may draw it
+        fusable: (M._ec_shader_info(k, 1) & 3) === 0 || !!sf,   // the fused pass may draw it: it neither reads the picture nor may leave a pixel, or the call has the picture beneath it (the fused main takes it from u_snap)
         plane: M._ec_shade_info(ci, 9) !== 0, pal0: M._ec_shade_info(ci, 11), pal1: M._ec_shade_info(ci, 12),
         uniforms: nu ? new Uint32Array(M.HEAPU8.buffer.slice(up, up + 4 * nu)) : new Uint32Array(0),
         snapFb: sf ? M.HEAPU8.slice(sf, sf + W * H) : null, snapLp: sl ? M.HEAPU8.slice(sl, sl + W * H) : null });

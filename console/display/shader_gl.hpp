@@ -173,6 +173,7 @@ class ShaderGl {
   unsigned draw_fused(unsigned lut_tex, double level);
   bool fused_pending() const { return pend_valid_; }
   long long fused_frames() const { return fused_frames_; }
+  long long renders() const { return (long long)frame_no_; }   // the pictures with shader calls drawn so far (render() calls)
   unsigned idx_tex() const { return o_idx_.tex; }
   unsigned lvl_tex() const { return o_lvl_.tex; }
   // The merged picture, 160x144 each, for the Calm model and tests (a synchronous read of the GPU's result).
@@ -186,7 +187,7 @@ class ShaderGl {
     std::vector<int> locs;
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
-    int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
@@ -285,7 +286,8 @@ class ShaderGl {
   void (*draw_buffers_)(int, const unsigned*) = nullptr;
   Target f_cells_;                 // the fused pass's first attachment (the display's cells); its framebuffer carries o_idx_ and o_lvl_ too
   unsigned f_fbo_ = 0;
-  bool pend_valid_ = false, pend_plane_ = false, pend_away_ = false;
+  bool pend_valid_ = false, pend_plane_ = false, pend_away_ = false, pend_snap_ = false;
+  std::vector<uint8_t> snap_il_;   // the snapshot's colour and light, interleaved for one upload (t_sfb_)
   CallDesc pend_;
   long long fused_frames_ = 0;
   bool fuse_failed_ = false;

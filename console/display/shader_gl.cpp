@@ -185,17 +185,17 @@ unsigned ShaderGl::make_tex(int w, int h, unsigned fmt, const void* data) {
   g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
   g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-  g_.TexImage2D(TEXTURE_2D, 0, (GLint)fmt, w, h, 0, fmt, UNSIGNED_BYTE, data);
+  g_.tex_image(TEXTURE_2D, 0, (GLint)fmt, w, h, 0, fmt, UNSIGNED_BYTE, data);
   return t;
 }
 
 bool ShaderGl::make_target(Target& t) {
   t.tex = make_tex(kW, kH, RGBA, nullptr);
   g_.GenFramebuffers(1, &t.fbo);
-  g_.BindFramebuffer(FRAMEBUFFER, t.fbo);
+  g_.bind_fbo(FRAMEBUFFER, t.fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, t.tex, 0);
   const bool ok = g_.CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   return ok;
 }
 
@@ -206,7 +206,7 @@ void ShaderGl::bind(int unit, unsigned tex) {
 
 // Rendering into a target: the viewport is the rectangle drawn; the clear tells a tile-based GPU not to load the old contents.
 void ShaderGl::into(const Target& t, int x, int y, int w, int h) {
-  g_.BindFramebuffer(FRAMEBUFFER, t.fbo);
+  g_.bind_fbo(FRAMEBUFFER, t.fbo);
   g_.Viewport(x, y, w, h);
   g_.Clear(COLOR_BUFFER_BIT);
 }
@@ -249,7 +249,7 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)sizeof quad, quad, STATIC_DRAW);
   t_fb_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_lp_ = make_tex(kW, kH, LUMINANCE, nullptr);
-  t_sfb_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  t_sfb_ = make_tex(kW, kH, kLumAlpha, nullptr);   // r the game's colour at the call, a its light
   t_slp_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_hu_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_dz_ = make_tex(kW, kH, kLumAlpha, nullptr);
@@ -273,12 +273,12 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
     bind(5, h.tex);
     g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
     g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
-    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
+    g_.tex_image(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
     g_.GenFramebuffers(1, &h.fbo);
-    g_.BindFramebuffer(FRAMEBUFFER, h.fbo);
+    g_.bind_fbo(FRAMEBUFFER, h.fbo);
     g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
     see_ok_ = g_.CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE && g_.GetError() == NO_ERROR_;
-    g_.BindFramebuffer(FRAMEBUFFER, 0);
+    g_.bind_fbo(FRAMEBUFFER, 0);
     if (!see_ok_) { g_.DeleteFramebuffers(1, &h.fbo); g_.DeleteTextures(1, &h.tex); h = HitT(); }
     g_.GetError();
   }
@@ -307,7 +307,7 @@ void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
       g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
       a.shadow[k].assign(size_t(rows) * kRow, 0);
       std::memcpy(a.shadow[k].data(), data, size_t(len));
-      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, rows, 0, kRedInteger, UNSIGNED_BYTE, a.shadow[k].data());
+      g_.tex_image(TEXTURE_2D, 0, (GLint)kR8UI, kRow, rows, 0, kRedInteger, UNSIGNED_BYTE, a.shadow[k].data());
     }
     a.rows = rows;
     a.len = len;
@@ -334,7 +334,7 @@ void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
     const int cnt = last - r + 1;
     const size_t bytes = std::min(size_t(cnt) * kRow, size_t(len) - size_t(r) * kRow);
     std::memcpy(sh.data() + size_t(r) * kRow, data + size_t(r) * kRow, bytes);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, sh.data() + size_t(r) * kRow);
+    g_.tex_sub(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, sh.data() + size_t(r) * kRow);
     r = last + 1;
   }
 }
@@ -484,7 +484,7 @@ bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
   // an integer colour buffer is read as RGBA_INTEGER / UNSIGNED_INT, a few rows at a time
   unsigned fbo = 0;
   g_.GenFramebuffers(1, &fbo);
-  g_.BindFramebuffer(FRAMEBUFFER, fbo);
+  g_.bind_fbo(FRAMEBUFFER, fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, vox_tex_[copy], 0);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
   out.resize(size_t(kRow) * size_t(vox_rows_[copy]));
@@ -496,7 +496,7 @@ bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
     ok = g_.GetError() == NO_ERROR_;
     for (int i = 0; ok && i < kRow * n; ++i) out[size_t(r) * kRow + size_t(i)] = uint8_t(px[size_t(i) * 4]);
   }
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   g_.DeleteFramebuffers(1, &fbo);
   if (!ok) { out.clear(); return false; }
   return true;
@@ -507,7 +507,7 @@ bool ShaderGl::read_far(std::vector<uint8_t>& out) {
   if (!ready_ || !far_tex_) return false;
   unsigned fbo = 0;
   g_.GenFramebuffers(1, &fbo);
-  g_.BindFramebuffer(FRAMEBUFFER, fbo);
+  g_.bind_fbo(FRAMEBUFFER, fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, far_tex_, 0);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
   out.resize(size_t(kFarW) * kFarRows * 2);
@@ -519,7 +519,7 @@ bool ShaderGl::read_far(std::vector<uint8_t>& out) {
     ok = g_.GetError() == NO_ERROR_;
     for (int i = 0; ok && i < kFarW * n; ++i) { out[(size_t(r) * kFarW + size_t(i)) * 2] = uint8_t(px[size_t(i) * 4]); out[(size_t(r) * kFarW + size_t(i)) * 2 + 1] = uint8_t(px[size_t(i) * 4 + 1]); }
   }
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   g_.DeleteFramebuffers(1, &fbo);
   if (!ok) { out.clear(); return false; }
   return true;
@@ -531,13 +531,13 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
   if (!ready_ || !tex) return false;
   unsigned fbo = 0;
   g_.GenFramebuffers(1, &fbo);
-  g_.BindFramebuffer(FRAMEBUFFER, fbo);
+  g_.bind_fbo(FRAMEBUFFER, fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex, 0);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
   std::vector<uint32_t> px(size_t(kMapW) * kMapH * 4);
   g_.ReadPixels(0, 0, kMapW, kMapH, 0x8D99 /* RGBA_INTEGER */, 0x1405 /* UNSIGNED_INT */, px.data());
   const bool ok = g_.GetError() == NO_ERROR_;
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   g_.DeleteFramebuffers(1, &fbo);
   if (!ok) return false;
   out.resize(px.size());
@@ -610,7 +610,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
   p.u_vox = U("u_vox");
-  p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
+  p.u_fuse = U("u_fuse"); p.u_snap = U("u_snap"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
   p.u_last = U("u_last");
@@ -649,7 +649,7 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   bind(11, t_dz_);
   g_.Uniform1i(resolve_.u_dz, 11);
   into(dst, 0, 0, kW, kH);
-  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
   (void)lp;
 }
 
@@ -680,7 +680,7 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
   if (pr.u_sun >= 0) {   // the map the call kept (unit 15 is the far map's, which only the walk pass reads: no program has both)
     const bool have = c.sun && c.sun_buf >= 0 && c.sun_buf <= 2 && sun_tex_[c.sun_buf] && c.sun[0] >= 0.5f;
     if (!blank_sun_) { g_.ActiveTexture(TEXTURE0 + 10); g_.GenTextures(1, &blank_sun_); g_.BindTexture(TEXTURE_2D, blank_sun_); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
-      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, 0x8236, 1, 1, 0, kRedInteger, 0x1405, nullptr); }
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.tex_image(TEXTURE_2D, 0, 0x8236, 1, 1, 0, kRedInteger, 0x1405, nullptr); }
     bind(15, have ? sun_tex_[c.sun_buf] : blank_sun_);
     g_.Uniform1i(pr.u_sun, 15);
     if (pr.u_sunp >= 0) { static const float off[9] = {}; g_.Uniform1fv(pr.u_sunp, 9, have ? c.sun : off); }
@@ -689,10 +689,10 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }
     if (pr.u_far >= 0 && far_tex_) { bind(15, far_tex_); g_.Uniform1i(pr.u_far, 15); }   // the far map (an endless world with an @far function)
     if (pr.u_aim >= 0 && c.aim) {   // the aim table (an R32F texture of 20 x 18, four copies in turn)
-      if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
+      if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.tex_image(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
       // the table is sent only when it changed (it is all 0 while the aim is off, and a picture's 360 numbers went up every time): the copy in the ring stays
       if (!aim_have_ || std::memcmp(aim_last_, c.aim, sizeof aim_last_) != 0) {
-        aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim);
+        aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.tex_sub(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim);
         std::memcpy(aim_last_, c.aim, sizeof aim_last_); aim_have_ = true; ++aim_uploads_;
       } else bind(7, aim_tex_[aim_at_]);
       g_.Uniform1i(pr.u_aim, 7);
@@ -787,8 +787,8 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   if (!h.tex) {
     g_.GenTextures(1, &h.tex); bind(5, h.tex);
     g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
-    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
-    g_.GenFramebuffers(1, &h.fbo); g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    g_.tex_image(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
+    g_.GenFramebuffers(1, &h.fbo); g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
     if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
   }
   const Prog& pr = progs_[size_t(see_prog)];
@@ -796,11 +796,11 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   bind(5, 0);
   set_call_state(pr, d);
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
-  g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
+  g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};
   if (see_clear_ && g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff; the pass writes every pixel itself, so the clear is for measuring only)
-  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   return true;
 }
 
@@ -843,8 +843,9 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     // the slots of calls j >= n_calls: whatever is left, so that every sampler of the merge has a texture
     for (int j = n_calls, sl = 0; j < kMaxCalls; ++j) { while (sl < kMaxCalls && used[sl]) ++sl; slot_of_[j] = sl < kMaxCalls ? sl : 0; if (sl < kMaxCalls) used[sl] = true; }
   }
-  if (n_calls == 1 && draw_buffers_ && !keep_last_ && calls[0].fuse_ok && !calls[0].snap_fb && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
-      progs_[size_t(calls[0].prog)].u_fuse >= 0 && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
+  // (a call with a picture beneath it fuses, too: the fused main reads the game's pixel from the snapshot where the shader returns a negative number)
+  if (n_calls == 1 && draw_buffers_ && !keep_last_ && calls[0].fuse_ok && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
+      progs_[size_t(calls[0].prog)].u_fuse >= 0 && (!calls[0].snap_fb || progs_[size_t(calls[0].prog)].u_snap >= 0) && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
@@ -853,18 +854,27 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
       if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
     bind(0, t_fb_);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
+    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
     pend_plane_ = plane && lp;
     if (pend_plane_) {
       bind(1, t_lp_);
-      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
+      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
     }
     pend_away_ = away_hu_ && away_dz_;
     if (pend_away_) {
       bind(2, t_hu_);
-      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
+      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
       bind(3, t_dz_);
-      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+    }
+    pend_snap_ = c.snap_fb != nullptr;
+    if (pend_snap_) {   // the picture as it was at the call: colour and light in one texture, one upload
+      const size_t n = size_t(kW) * size_t(kH);
+      snap_il_.resize(n * 2);
+      const bool lp = c.plane && c.snap_lp;
+      for (size_t i = 0; i < n; ++i) { snap_il_[2 * i] = c.snap_fb[i]; snap_il_[2 * i + 1] = lp ? c.snap_lp[i] : uint8_t(255); }
+      bind(10, t_sfb_);
+      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, snap_il_.data());
     }
     pend_ = c;
     pend_valid_ = true;
@@ -884,10 +894,10 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     if (leaves) {
       // the picture as it was at this call: the snapshot, with the earlier calls' pixels in it merged in
       bind(0, t_fb_);
-      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_fb);
+      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_fb);
       if (c.plane && c.snap_lp) {
         bind(1, t_lp_);
-        g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_lp);
+        g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_lp);
       }
       resolve(c.snap_fb, c.snap_lp, c.plane && c.snap_lp, j, 2, s_);
     }
@@ -902,7 +912,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     const int w = c.x1 - c.x0, h = c.y1 - c.y0;
     if (w <= 0 || h <= 0) continue;
     into(leaves ? p_tmp_ : e_[sj], c.x0, c.y0, w, h);
-    g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+    g_.draw(TRIANGLE_STRIP, 0, 4);
     if (keep_last_ && c.reads_last) slot_frozen_[sj] = true;
     if (leaves) {
       g_.UseProgram(fixup_.id);
@@ -911,26 +921,26 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
       bind(1, s_.tex);
       g_.Uniform1i(fixup_.u_s, 1);
       into(e_[sj], c.x0, c.y0, w, h);
-      g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+      g_.draw(TRIANGLE_STRIP, 0, 4);
     }
   }
   // the final merge, once for the colour and once for the light
   bind(0, t_fb_);
-  g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
   if (plane && lp) {
     bind(1, t_lp_);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
+    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
   }
   if (away_hu_ && away_dz_) {
     bind(10, t_hu_);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
+    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
     bind(11, t_dz_);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
   }
   resolve(fb, lp, plane && lp, n_calls, 0, o_idx_, true);
   resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_, true);
   if (keep_last_ && last_update_) resolve(fb, lp, plane && lp, n_calls, 2, last_, true);   // this picture is the one before for the next tick
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   const unsigned e = g_.GetError();
   if (e != NO_ERROR_) {
     char b[64];
@@ -983,13 +993,13 @@ bool ShaderGl::grid_frame(int epoch, int n, const int* w, const int* h, std::str
       g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
       g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
       g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR32UI, gt.w, gt.h, 0, kRedInteger, kUnsignedInt, zero.data());
+      g_.tex_image(TEXTURE_2D, 0, (GLint)kR32UI, gt.w, gt.h, 0, kRedInteger, kUnsignedInt, zero.data());
       g_.GenFramebuffers(1, &gt.fbo[i]);
-      g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[i]);
+      g_.bind_fbo(FRAMEBUFFER, gt.fbo[i]);
       g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, gt.tex[i], 0);
-      if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { g_.BindFramebuffer(FRAMEBUFFER, 0); err = "this context cannot draw into a whole number target (grids)"; return false; }
+      if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { g_.bind_fbo(FRAMEBUFFER, 0); err = "this context cannot draw into a whole number target (grids)"; return false; }
     }
-    g_.BindFramebuffer(FRAMEBUFFER, 0);
+    g_.bind_fbo(FRAMEBUFFER, 0);
     if (g_.GetError() != NO_ERROR_) { err = "GL error while making a grid"; return false; }
   }
   return true;
@@ -1007,10 +1017,10 @@ bool ShaderGl::fill_grid(int k, const CallDesc& c, std::string& err) {
   }
   draw_setup();
   set_call_state(progs_[size_t(c.prog)], c);   // binds every grid (this one too: its current cells, which are what the shader reads of its own) and the globals
-  g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[1 - gt.cur]);
+  g_.bind_fbo(FRAMEBUFFER, gt.fbo[1 - gt.cur]);
   g_.Viewport(0, 0, gt.w, gt.h);
-  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   if (grid_swap_) gt.cur = 1 - gt.cur;
   const unsigned e = g_.GetError();
   if (e != NO_ERROR_) { char b[64]; std::snprintf(b, sizeof b, "GL error 0x%x while filling a grid", e); err = b; return false; }
@@ -1021,10 +1031,10 @@ bool ShaderGl::read_grid(int k, std::vector<uint32_t>& out) {
   if (!ready_ || k < 0 || k >= kMaxGrids || !grids_[k].tex[0]) return false;
   const GridT& gt = grids_[k];
   std::vector<uint32_t> px(size_t(gt.w) * size_t(gt.h) * 4, 0u);   // (ES 3.0 always reads an unsigned integer target as RGBA_INTEGER)
-  g_.BindFramebuffer(FRAMEBUFFER, gt.fbo[gt.cur]);
+  g_.bind_fbo(FRAMEBUFFER, gt.fbo[gt.cur]);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
   g_.ReadPixels(0, 0, gt.w, gt.h, kRGBAInteger, kUnsignedInt, px.data());
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   out.resize(size_t(gt.w) * size_t(gt.h));
   for (size_t i = 0; i < out.size(); ++i) out[i] = px[i * 4];
   return g_.GetError() == NO_ERROR_;
@@ -1034,10 +1044,10 @@ bool ShaderGl::read_grid(int k, std::vector<uint32_t>& out) {
 void ShaderGl::last_reset() {
   g_.GetError();
   g_.ClearColor(0, 0, 0, 1);
-  g_.BindFramebuffer(FRAMEBUFFER, last_.fbo);
+  g_.bind_fbo(FRAMEBUFFER, last_.fbo);
   g_.Viewport(0, 0, kW, kH);
   g_.Clear(COLOR_BUFFER_BIT);
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   for (int s = 0; s < kMaxCalls; ++s) { slot_serial_[s] = 0; slot_frozen_[s] = false; }
 }
 
@@ -1058,11 +1068,11 @@ void ShaderGl::keep_plain(const uint8_t* fb, const uint8_t* lp, bool plane) {
   g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
   g_.ClearColor(0, 0, 0, 1);
   bind(0, t_fb_);
-  g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
-  if (plane && lp) { bind(1, t_lp_); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp); }
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
+  if (plane && lp) { bind(1, t_lp_); g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp); }
   for (int j = 0; j < kMaxCalls; ++j) slot_of_[j] = j;
   resolve(fb, lp, plane && lp, 0, 2, last_, false);
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   g_.GetError();
 }
 
@@ -1070,10 +1080,10 @@ bool ShaderGl::last_read_back(uint8_t* idx, uint8_t* lvl) {
   if (!ready_) return false;
   rb_.resize(size_t(kW) * kH * 4);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
-  g_.BindFramebuffer(FRAMEBUFFER, last_.fbo);
+  g_.bind_fbo(FRAMEBUFFER, last_.fbo);
   g_.ReadPixels(0, 0, kW, kH, RGBA, UNSIGNED_BYTE, rb_.data());
   for (int i = 0; i < kW * kH; ++i) { idx[i] = rb_[size_t(i) * 4]; lvl[i] = rb_[size_t(i) * 4 + 1]; }
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   return g_.GetError() == NO_ERROR_;
 }
 
@@ -1083,14 +1093,14 @@ bool ShaderGl::make_fused_target() {
   if (fuse_failed_) return false;
   f_cells_.tex = make_tex(kW, kH, RGBA, nullptr);
   g_.GenFramebuffers(1, &f_fbo_);
-  g_.BindFramebuffer(FRAMEBUFFER, f_fbo_);
+  g_.bind_fbo(FRAMEBUFFER, f_fbo_);
   g_.FramebufferTexture2D(FRAMEBUFFER, 0x8CE0 /* COLOR_ATTACHMENT0 */, TEXTURE_2D, f_cells_.tex, 0);
   g_.FramebufferTexture2D(FRAMEBUFFER, 0x8CE1, TEXTURE_2D, o_idx_.tex, 0);
   g_.FramebufferTexture2D(FRAMEBUFFER, 0x8CE2, TEXTURE_2D, o_lvl_.tex, 0);
   const unsigned bufs[3] = {0x8CE0, 0x8CE1, 0x8CE2};
   draw_buffers_(3, bufs);
   const bool ok = g_.CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE && g_.GetError() == NO_ERROR_;
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   if (!ok) {
     fuse_failed_ = true;
     g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0;
@@ -1117,14 +1127,19 @@ unsigned ShaderGl::draw_fused(unsigned lut_tex, double level) {
   bind(3, t_dz_);  if (pr.u_dz >= 0) g_.Uniform1i(pr.u_dz, 3);
   bind(4, lut_tex); if (pr.u_lut >= 0) g_.Uniform1i(pr.u_lut, 4);
   g_.Uniform1i(pr.u_fuse, 1);
+  if (pend_snap_) {   // (unit 10: the one nothing else of a fused pass uses; set after set_call_state, which may bind others there)
+    bind(10, t_sfb_);
+    if (pr.u_snap >= 0) g_.Uniform1i(pr.u_snap, 10);
+    if (pr.u_pic >= 0) g_.Uniform1i(pr.u_pic, 10);   // pget reads the same picture (its red is the game's colour)
+  }
   if (pr.u_plane >= 0) g_.Uniform1i(pr.u_plane, pend_plane_ ? 1 : 0);
   if (pr.u_away >= 0) g_.Uniform1i(pr.u_away, pend_away_ ? 1 : 0);
   if (pr.u_level >= 0) g_.Uniform1f(pr.u_level, (float)level);
-  g_.BindFramebuffer(FRAMEBUFFER, f_fbo_);
+  g_.bind_fbo(FRAMEBUFFER, f_fbo_);
   g_.Viewport(0, 0, kW, kH);
   g_.Clear(COLOR_BUFFER_BIT);
-  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   if (g_.GetError() != NO_ERROR_) return 0;
   ++fused_frames_;
   return f_cells_.tex;
@@ -1135,12 +1150,12 @@ bool ShaderGl::read_back(uint8_t* idx, uint8_t* lvl) {
   rb_.resize(size_t(kW) * kH * 4);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
   for (int k = 0; k < 2; ++k) {
-    g_.BindFramebuffer(FRAMEBUFFER, (k == 0 ? o_idx_ : o_lvl_).fbo);
+    g_.bind_fbo(FRAMEBUFFER, (k == 0 ? o_idx_ : o_lvl_).fbo);
     g_.ReadPixels(0, 0, kW, kH, RGBA, UNSIGNED_BYTE, rb_.data());
     uint8_t* o = k == 0 ? idx : lvl;
     for (int i = 0; i < kW * kH; ++i) o[i] = rb_[size_t(i) * 4];
   }
-  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.bind_fbo(FRAMEBUFFER, 0);
   return g_.GetError() == NO_ERROR_;
 }
 
