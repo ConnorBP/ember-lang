@@ -28,7 +28,7 @@
     const R = EP.Render.create(cv, null);
     ok(R.isGL, 'the page renderer is on WebGL');
     ok(R.gl && R.gl.getParameter(R.gl.VERSION).indexOf('WebGL 2') === 0, 'the page renderer got a WebGL2 context');
-    const names = ['plasma', 'water', 'warp', 'layers', 'ints', 'arrays', 'vectors'];
+    const names = ['plasma', 'water', 'warp', 'return_neg', 'layers', 'ints', 'arrays', 'vectors'];   // water and warp read the picture beneath the call, return_neg leaves pixels of it
     for (const n of names) {
       const src = await (await fetch('../tests/shaders/' + n + '.ember')).text();
       const bytes = new TextEncoder().encode(src);
@@ -60,6 +60,15 @@
         const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
         R.draw(fbv(), dp(), M);                         // the GPU path: ec_shade_host(1) is set by the renderer
         const a = grab();
+        // the same window by the separate passes; and a call with a picture beneath it (a module whose programs read u_snap) takes the one pass
+        const fz = R.shadeInfo().fused, snap = M._ec_shade_count() === 1 && M._ec_shade_snap_fb(0) !== 0;
+        const hasSnap = M._ec_shader_count() > 0 && M.UTF8ToString(M._ec_shader_glsl(0), M._ec_shader_glsl_len(0)).indexOf('texelFetch(u_snap') >= 0;
+        R.setFuse(false); R.invalidate(); R.draw(fbv(), dp(), M); const a2 = grab(), fz2 = R.shadeInfo().fused; R.setFuse(true);
+        let dsep = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== a2[i] || a[i + 1] !== a2[i + 1] || a[i + 2] !== a2[i + 2]) dsep++;
+        say('SHADER_WEB_FUSE cart=' + n + ' fused=' + fz + '/' + fz2 + ' picture_beneath=' + snap + ' program_reads_u_snap=' + hasSnap + ' window_pixels_differing_from_separate_passes=' + dsep);
+        ok(fz2 === false && dsep === 0, n + ': the one-pass window differs from the separate passes in ' + dsep + ' pixels (fused ' + fz + ' / ' + fz2 + ')');
+        if (snap && hasSnap) ok(fz === true, n + ': a call with a picture beneath it was not drawn in one pass');
+        if (snap && !hasSnap) { ok(fz === false, n + ': an older program without the snapshot read was fused'); say('INFO ' + n + ': the module is older than the one-pass path for a picture beneath the call'); }
         const hostOn = M._ec_shader_count() > 0;
         M._ec_shade_host(0);                            // the core draws the shaders itself again: the resolved CPU picture
         R.draw(fbv(), dp());                            // no module given: the renderer goes back to the override-free pipeline
