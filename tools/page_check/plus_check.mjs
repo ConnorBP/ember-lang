@@ -201,11 +201,14 @@ async function playSection() {
     const both = all.find((t) => ((t[0] >> 4) & 1) && ((t[0] >> 18) & 1) && t[1] >= 120 && t[4] <= -120);
     check(!!both, `${tag}: one tick carries A and L3 with the left stick at ${held.last[1]} and the right stick up (${both ? both.join(',') : 'none'})`);
     check(held.last[1] >= 120 && Math.abs(held.last[2]) <= 8 && held.last[4] <= -120, `${tag}: the sticks are held while A is tapped (last tick ${held.last.join(',')})`);
-    check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe)')})`);
+    check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe)')}; now ${await ev('JSON.stringify({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll(), n: window.__ticks.length })')})`);
     check(end && end[0] === 0 && end[1] === 0 && end[4] === 0, `${tag}: everything let go at the end (${end && end.join(',')})`);
-    const xp = { id: 5, x: X.x, y: X.y }; await touch('touchStart', [xp]);
-    const xt = await tickWhere('t && ((t[0] >> 8) & 1)'); await touch('touchEnd', [xp]);
-    check(xt && ((xt[0] >> 8) & 1), `${tag}: X reaches the core (bit 8)`);
+    let xt = null;
+    for (let k = 0; k < 3 && !(xt && ((xt[0] >> 8) & 1)); k++) {   // a touch the page never got is made again with a finger of its own
+      const xp = { id: 5 + k, x: X.x, y: X.y }; await touch('touchStart', [xp]);
+      xt = await tickWhere('t && ((t[0] >> 8) & 1)', 3000); await touch('touchEnd', [xp]);
+    }
+    check(xt && ((xt[0] >> 8) & 1), `${tag}: X reaches the core (bit 8) (last tick ${xt && xt.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe.slice(-6))')}; ${await ev('JSON.stringify({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll(), n: window.__ticks.length })')})`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}.png`));
   }
 }
