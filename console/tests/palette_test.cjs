@@ -87,11 +87,48 @@ function apply(src, e) { return src.slice(0, e.from) + e.text + src.slice(e.to);
   check((r.text.match(/load_palette\(\);/g) || []).length === 2, 'it is called at the start of @entry and of @on_reload');
   check(r.text.indexOf('fn load_palette') < r.text.indexOf('@entry'), 'the function stands before @entry');
   const e = P.minimalEdit(plain, r.text);
-  check(e && e.from <= plain.indexOf('@entry') + 1 || true, 'the change is one edit');
+  check(!!e && plain.slice(0, e.from) + e.text + plain.slice(e.to) === r.text, 'the change is one edit that gives the new text');
   check(P.addTo(r.text, CONSOLE, NAMES).error && /already/.test(P.addTo(r.text, CONSOLE, NAMES).error), 'a cart with a palette is refused');
   check(/no @entry/.test(P.addTo('fn a() {}', CONSOLE, NAMES).error), 'a cart without @entry is refused with a reason');
   check(/load_palette/.test(P.addTo('fn load_palette() {}\n@entry fn b() -> i64 { return 1; }', CONSOLE, NAMES).error || ''), 'a cart with its own load_palette is refused');
   check(!!P.addTo('@entry fn boot() -> i64 { return 1; }', CONSOLE, NAMES).text, 'an @entry on one line works');
+  // only an annotation in the code counts: the word in a comment or in a text is a word (seven shipped games name @entry in a comment above another function)
+  const told = '// Sprites. Defined in @entry and @on_reload.\nfn art() {\n    text("@entry fn x() {");\n}\n\n/* @on_reload\nfn old() { } */\n@entry\nfn boot() -> i64 {\n    art();\n    return 1;\n}\n';
+  const rt = P.addTo(told, CONSOLE, NAMES);
+  check(!!rt.text && rt.text.indexOf('fn boot() -> i64 {\n    load_palette();\n    art();') > 0 && (rt.text.match(/load_palette\(\);/g) || []).length === 1 && rt.text.indexOf('fn art() {\n    text(') > 0 && rt.text.indexOf('fn old() { } */') > 0,
+    'the call goes into the function @entry marks, not into one a comment about @entry stands above');
+  // the place of the call, for every game and example that has no palette: straight after the `{` of the function a real @entry marks
+  const callPlace = (text) => { const code = P.mask(text), at = code.indexOf('\n    load_palette();'); return at < 0 ? 'no call' : /(^|\n)[ \t]*@entry\b[^{;]*\bfn\s+\w+\s*\([^)]*\)[^{;]*\{$/.test(code.slice(Math.max(0, at - 600), at).replace(/^[\s\S]*\n(?=[ \t]*@entry)/, '')) ? 'entry' : 'elsewhere: ' + JSON.stringify(text.slice(Math.max(0, at - 60), at)); };
+  let given = 0;
+  for (const dir of ['console/carts', 'console/examples', 'console/examples/shaders', 'console/examples/shaders/lagoon']) {
+    for (const n of fs.readdirSync(path.join(REPO, dir)).filter((x) => /\.ember$/.test(x)).sort()) {
+      const src = fs.readFileSync(path.join(REPO, dir, n), 'utf8');
+      if (P.find(src)) continue;
+      const a = P.addTo(src, CONSOLE, NAMES);
+      given++;
+      check(!!a.text && !!P.find(a.text) && callPlace(a.text) === 'entry', dir + '/' + n + ' gets a palette that @entry sets (' + (a.error || callPlace(a.text)) + ')');
+      const ed = a.text ? P.minimalEdit(src, a.text) : null;
+      check(!!ed && src.slice(0, ed.from) + ed.text + src.slice(ed.to) === a.text && src.slice(0, ed.from) === a.text.slice(0, ed.from), dir + '/' + n + ': one edit, nothing before it moves');
+    }
+  }
+  check(given >= 30, 'the games and examples without a palette were all tried (' + given + ')');
+  // a cart with @on_tick only (most short examples): it gets an @entry and an @on_reload of its own, so the hot swap shows a change
+  const small = 'global t: i64 = 0;\n\n@on_tick\nfn tick() { t += 1; cls(1); }\n';
+  const rs = P.addTo(small, CONSOLE, NAMES);
+  check(!!rs.text && /\n@entry\nfn palette_boot\(\) -> i64 \{\n    load_palette\(\);\n    return 1;\n\}\n\n@on_reload\nfn palette_reloaded\(\) \{\n    load_palette\(\);\n\}\n\n@on_tick\nfn tick/.test(rs.text) && rs.text.indexOf(small.slice(0, small.indexOf('@on_tick'))) === 0,
+    'a cart with @on_tick only gets an @entry and an @on_reload that set the palette, before its @on_tick');
+  const rr = P.addTo('@on_reload\nfn again() {\n}\n@on_tick\nfn tick() { }\n', CONSOLE, NAMES);
+  check(!!rr.text && rr.text.indexOf('fn again() {\n    load_palette();') > 0 && !/palette_reloaded/.test(rr.text) && /fn palette_boot/.test(rr.text), 'its own @on_reload is used when it has one');
+  check(/palette_boot/.test(P.addTo('fn palette_boot() {}\n@on_tick\nfn tick() { }\n', CONSOLE, NAMES).error || ''), 'a cart with its own palette_boot is refused');
+  // a palette text in a comment is not the cart's palette
+  const sixteen = Array(16).fill('101010').join(' ');
+  check(P.find('/* palette("' + sixteen + '"); */\nfn a() { }') === null && P.find('// palette("' + sixteen + '");\nfn a() { palette("' + sixteen.replace('101010', '202020') + '"); }').tokens[0].hex === '202020', 'a palette call in a comment is passed over');
+  eq(P.mask('a "b//c" d // e\nr"x\\" f \'"\' g /* h\ni */ j r"""k\nl""" m "n\\"o" p'), 'a        d     \nr     f     g     \n     j r    \n     m        p', 'mask blanks comments, texts, raw texts and a quote character, and keeps the length and the lines');
+  // a text made to be slow (a stranger's cart is opened and the button pressed): each stays far under a second
+  for (const [what, big] of [['@entry lines', '@entry\n'.repeat(37000) + ' fn'], ['@entry words', '@entry '.repeat(37000)], ['open texts', 'palette("'.repeat(29000)], ['open comments', '/*'.repeat(130000)], ['quotes', '"'.repeat(262144)]]) {
+    const t0 = Date.now(); P.addTo(big, CONSOLE, NAMES); P.find(big); const ms = Date.now() - t0;
+    check(ms < 800, 'a 256 KB text of ' + what + ' is answered quickly (' + ms + ' ms)');
+  }
 }
 
 // ---- judging ----

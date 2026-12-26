@@ -40,13 +40,15 @@
   // of the function the call stands in ('' at the top level), found by a plain scan for the line of the nearest `fn`.
   function find(src) {
     src = String(src || '');
-    var re = /(^|[^A-Za-z0-9_])palette\s*\(\s*/g, m;
+    var re = /(^|[^A-Za-z0-9_])palette\s*\(\s*/g, m, code = null;
     while ((m = re.exec(src))) {
       var at = m.index + m[0].length, lit = literalAt(src, at);
       if (!lit) continue;
       var toks = tokensOf(src, lit.start, lit.end);
       if (!toks) continue;
-      var before = src.slice(0, m.index + m[1].length), fm = null, rf = /(^|\n)[ \t]*(?:@\w+\s+)*fn\s+([A-Za-z_]\w*)/g, x;
+      if (code === null) code = mask(src);
+      if (code.charCodeAt(m.index + m[1].length) !== 112) continue;       // the word stands in a comment or in a text: not a call
+      var before = code.slice(0, m.index + m[1].length), fm = null, rf = /(^|\n)[ \t]*(?:@\w+\s+)*fn\s+([A-Za-z_]\w*)/g, x;
       while ((x = rf.exec(before))) fm = x[2];
       return { call: m.index + m[1].length, start: lit.start, end: lit.end, tokens: toks, fn: fm || '' };
     }
@@ -93,20 +95,59 @@
     return rows.join('\n');
   }
 
+  // The text with every comment and every string blanked (the same length, line ends kept), so that a word in a comment or in a text is not taken for code.
+  function mask(src) {
+    var out = [], i = 0, n = src.length, plain = 0, j, c;
+    function blank(to) { out.push(src.slice(plain, i), src.slice(i, to).replace(/[^\n]/g, ' ')); i = plain = to; }
+    while (i < n) {
+      c = src.charCodeAt(i);
+      if (c === 47 && src.charCodeAt(i + 1) === 47) { j = src.indexOf('\n', i); blank(j < 0 ? n : j); }
+      else if (c === 47 && src.charCodeAt(i + 1) === 42) { j = src.indexOf('*/', i + 2); blank(j < 0 ? n : j + 2); }
+      else if (c === 34) {
+        if (src.substr(i, 3) === '"""') { j = src.indexOf('"""', i + 3); blank(j < 0 ? n : j + 3); }
+        else {
+          var raw = i > 0 && src[i - 1] === 'r' && !(i > 1 && /[A-Za-z0-9_]/.test(src[i - 2]));
+          for (j = i + 1; j < n && src[j] !== '"' && src[j] !== '\n'; j++) if (src[j] === '\\' && !raw) j++;
+          blank(Math.min(n, j + 1));
+        }
+      }
+      else if (c === 39 && (src[i + 2] === "'" || (src[i + 1] === '\\' && src[i + 3] === "'"))) blank(i + (src[i + 2] === "'" ? 3 : 4));   // a character: '"' is no string
+      else i++;
+    }
+    out.push(src.slice(plain));
+    return out.join('');
+  }
+  // an annotation that stands in the code at the start of a line, and the function it marks: index 2 is the opening `{` and all before it
+  function annotated(masked, word) {
+    var m = new RegExp('(^|\\n)([ \\t]*@' + word + '\\b[^{;]{0,400}?\\bfn\\s+[A-Za-z_]\\w*\\s*\\([^)]{0,2000}\\)[^{;]{0,200}\\{)').exec(masked);
+    return m ? { at: m.index + m[1].length, bodyAt: m.index + m[0].length } : null;
+  }
+
   // The text of a cart with a palette added: a `fn load_palette()` before the @entry function, called first in @entry and in
-  // @on_reload (so the hot swap shows a change). { text } or { error }.
+  // @on_reload (so the hot swap shows a change). A cart that has no @entry (a short example with @on_tick only) gets one, and an
+  // @on_reload when it has none. Only annotations in the code count: `@entry` in a comment is a word. { text } or { error }.
   function addTo(src, rgb, names) {
     src = String(src || '');
     if (find(src)) return { error: 'This cart already has a palette.' };
-    if (/\bfn\s+load_palette\b/.test(src)) return { error: 'The cart has a function called load_palette already: give its palette text 16 colours or rename it.' };
-    var e = /@entry\b[^{]*?\bfn\s+[A-Za-z_]\w*\s*\([^)]*\)[^{]*\{/.exec(src);
-    if (!e) return { error: 'The cart has no @entry function to set a palette in.' };
+    var code = mask(src);
+    if (/\bfn\s+load_palette\b/.test(code)) return { error: 'The cart has a function called load_palette already: give its palette text 16 colours or rename it.' };
+    var e = annotated(code, 'entry'), r = annotated(code, 'on_reload'), tick = /(^|\n)[ \t]*@on_tick\b/.exec(code);
+    if (!e && !tick) return { error: 'The cart has no @entry and no @on_tick function to set a palette beside (is this the main file?).' };
     var body = defaultBody(rgb, names, '        ');
     var fnText = 'fn load_palette() {\n    palette(r"""\n' + body + '\n    """);\n}\n\n';
-    var lineStart = src.lastIndexOf('\n', e.index) + 1;
-    var out = src, edits = [{ at: lineStart, text: fnText }, { at: e.index + e[0].length, text: '\n    load_palette();' }];
-    var r = /@on_reload\b[^{]*?\bfn\s+[A-Za-z_]\w*\s*\([^)]*\)[^{]*\{/.exec(src);
-    if (r) edits.push({ at: r.index + r[0].length, text: '\n    load_palette();' });
+    var call = '\n    load_palette();', edits = [];
+    if (e) {
+      edits.push({ at: e.at, text: fnText }, { at: e.bodyAt, text: call });
+      if (r) edits.push({ at: r.bodyAt, text: call });
+    } else {
+      if (/\bfn\s+palette_(boot|reloaded)\b/.test(code)) return { error: 'The cart has a function called palette_boot or palette_reloaded already: rename it.' };
+      var at = tick.index + tick[1].length;
+      fnText += '@entry\nfn palette_boot() -> i64 {\n    load_palette();\n    return 1;\n}\n\n';
+      if (r) edits.push({ at: r.bodyAt, text: call });
+      else fnText += '@on_reload\nfn palette_reloaded() {\n    load_palette();\n}\n\n';
+      edits.push({ at: at, text: fnText });
+    }
+    var out = src;
     edits.sort(function (x, y) { return y.at - x.at; });
     edits.forEach(function (d) { out = out.slice(0, d.at) + d.text + out.slice(d.at); });
     return { text: out };
@@ -158,7 +199,7 @@
     return out;
   }
 
-  var pure = { find: find, setColour: setColour, minimalEdit: minimalEdit, addTo: addTo, defaultBody: defaultBody, judge: judge, parseHex: parseHex, hex6: hex6,
+  var pure = { find: find, mask: mask, setColour: setColour, minimalEdit: minimalEdit, addTo: addTo, defaultBody: defaultBody, judge: judge, parseHex: parseHex, hex6: hex6,
     contrast: contrast, nameOk: nameOk, SAME: SAME, SAME_CB: SAME_CB };
 
   // ---- the panel -------------------------------------------------------------------------------------------------------
