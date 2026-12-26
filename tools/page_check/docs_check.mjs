@@ -534,6 +534,7 @@ async function desktop(label) {
     const placed = await editorText();
     check(placed.indexOf('fn jingle_start') > 0 && placed.indexOf('fn jingle_start') < placed.indexOf('@entry') && placed.indexOf('@entry\nfn boot') > 0 && !/cannot be called by the host/.test(await logText()), T('a caret on @entry and a declaration: it goes above the annotation, not between it and its function'));
     check(/Inserted at line/.test((await toast()) || ''), T('the message says where'));
+    await showTab('ref'); await sleep(300);
     await reset();
     await showTab('start'); await sleep(300);
     await caretAt('global x', 3);
