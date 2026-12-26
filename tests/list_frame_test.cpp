@@ -95,15 +95,16 @@ static std::string prog(const std::string& globals, const std::string& pre, cons
 }
 
 // The home of every vreg that lives in the area below the locals: {offset, bytes, vreg, scope of its definition}.
-struct Home { int32_t off; int32_t bytes; VReg v; uint32_t scope; };
+struct Home { int32_t off; int32_t bytes; VReg v; uint32_t scope; int op; };
 static std::vector<Home> homes_of(const ThinFunction& f) {
     std::vector<Home> hs;
     for (const auto& b : f.blocks)
         for (const auto& in : b.instrs) {
+            if (in.op == ThinOp::LoadFrame && in.src1 == 0) continue;   // a read of a variable (or of a pair home): its "home" is the slot it reads
             if (in.dst == 0 || in.meta.frame_off == 0 || -int64_t(in.meta.frame_off) <= int64_t(f.frame.spill_base)) continue;
             const Type* t = (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript || in.op == ThinOp::CallIndirect ||
                              in.op == ThinOp::CallCrossModule) ? in.ret_type : in.meta.type;
-            hs.push_back({in.meta.frame_off, (t && (t->is_slice || t->is_lambda)) ? 16 : 8, in.dst, in.tc_scope});
+            hs.push_back({in.meta.frame_off, (t && (t->is_slice || t->is_lambda)) ? 16 : 8, in.dst, in.tc_scope, int(in.op)});
         }
     return hs;
 }
@@ -127,7 +128,7 @@ static int audit(const std::vector<ThinFunction>& fns) {
                 const bool ok = a.scope != 0 && b.scope != 0 && a.scope != b.scope &&
                                 !encloses(f.frame.tc_scope_parent, a.scope, b.scope) &&
                                 !encloses(f.frame.tc_scope_parent, b.scope, a.scope);
-                if (!ok) ++bad;
+                if (!ok) { if (bad < 3) std::printf("  overlap in %s: v%u at %d (%d bytes, scope %u, op %d) and v%u at %d (%d bytes, scope %u, op %d)\n", f.name.c_str(), a.v, a.off, a.bytes, a.scope, a.op, b.v, b.off, b.bytes, b.scope, b.op); ++bad; }
             }
     }
     return bad;

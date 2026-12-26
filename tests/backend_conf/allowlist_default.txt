@@ -433,4 +433,4 @@ valid_scope_break_continue_return.ember	refused:aggregate_slot
 valid_scope_copy_in_loop.ember	refused:aggregate_slot
 valid_scope_nested_walks.ember	refused:aggregate_slot
 valid_scope_coroutine_walk.ember	frontend
-valid_scope_many_text_walks.ember	frontend
+valid_scope_many_text_walks.ember	refused:aggregate_slot
