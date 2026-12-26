@@ -130,13 +130,26 @@ static bool is_plain_bool(const Type* t) {
     return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
            t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
 }
-static int64_t normalize_int(int64_t v, const Type* t) {
-    if (is_plain_bool(t)) return int64_t(uint64_t(v) & 0xFF);
-    if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return v;
-    int bits = int_bits(t);
-    if (bits >= 64) return v;
-    if (t->is_uint()) return int64_t(zero_extend(v, bits));
-    return sign_extend(v, bits);
+// Type::is_int() and friends live in another file and cost a call each: the switch below is the same decision made on the
+// type's own fields, so the hot path (every register write and read) stays inline.
+static inline int64_t normalize_int(int64_t v, const Type* t) {
+    if (!t) return v;
+    int bits;
+    bool is_unsigned;
+    switch (t->prim) {
+    case Prim::I8:  bits = 8;  is_unsigned = false; break;
+    case Prim::I16: bits = 16; is_unsigned = false; break;
+    case Prim::I32: bits = 32; is_unsigned = false; break;
+    case Prim::U8:  bits = 8;  is_unsigned = true;  break;
+    case Prim::U16: bits = 16; is_unsigned = true;  break;
+    case Prim::U32: bits = 32; is_unsigned = true;  break;
+    case Prim::Bool:
+        if (is_plain_bool(t)) return int64_t(uint64_t(v) & 0xFF);
+        return v;
+    default: return v;   // 64-bit integers, floats, void: nothing to narrow
+    }
+    if (t->is_fn_handle || t->is_slice || t->is_lambda || t->array_len != 0 || !t->struct_name.empty()) return v;
+    return is_unsigned ? int64_t(zero_extend(v, bits)) : sign_extend(v, bits);
 }
 
 // ─── the interpreter frame + vreg state ───
@@ -320,6 +333,8 @@ struct ThinFunction::InterpSide {
     size_t n_instrs = 0;                     // fingerprint of the function the tables were made for
     int32_t frame_size = 0;
     std::shared_ptr<gc::GcFrameMap> gc_map;  // null when the function has no GC roots
+    bool entry_has_budget_check = false;     // block 0 holds an explicit BudgetCheck
+    int64_t entry_cost = 0;                  // the coarse entry charge: instructions + blocks
 };
 namespace {
 const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
@@ -340,6 +355,10 @@ const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
         see(b.term.cond); see(b.term.ret);
     }
     ns->nv = mx + 2;
+    if (!f.blocks.empty())
+        for (const ThinInstr& in : f.blocks[0].instrs)
+            if (in.op == ThinOp::BudgetCheck) { ns->entry_has_budget_check = true; break; }
+    for (const ThinBlock& b : f.blocks) ns->entry_cost += int64_t(b.instrs.size()) + 1;
     if (!f.frame.gc_ptr_frame_offs.empty()) {
         ns->gc_map = std::make_shared<gc::GcFrameMap>();
         ns->gc_map->offs = f.frame.gc_ptr_frame_offs;
@@ -390,6 +409,8 @@ struct InterpCtx {
     // survives recursive calls (built once per function). For simplicity +
     // thread-safety in the native single-threaded test, we build it fresh per
     // invocation when needed (cheap: a vector of int32_t).
+    bool entry_has_budget_check = false;
+    int64_t entry_cost = 0;
     gc::GcFrameMap* side_gc_map = nullptr;   // the function's map, kept in its side table
     InterpArena::Mark arena_mark{};
 
@@ -415,6 +436,8 @@ struct InterpCtx {
         vinfo = static_cast<VRegInfo*>(t_interp_arena.alloc_zero(sizeof(VRegInfo) * nv));
         vval = static_cast<VRegValue*>(t_interp_arena.alloc_zero(sizeof(VRegValue) * nv));
         side_gc_map = sd.gc_map.get();
+        entry_has_budget_check = sd.entry_has_budget_check;
+        entry_cost = sd.entry_cost;
         // (in the body: a throwing member init never leaves depth bumped)
         lits = t_lit_arena;
         if (lits) lit_depth = lits->depth++;
@@ -962,9 +985,35 @@ struct CallWord {
     const Type* t = nullptr;  // SlicePtr / Agg: the full type (element / layout identity)
 };
 
+// A vector that keeps its first N elements inline: a call's argument words and layout classes almost always fit, so a
+// call does not allocate. (Only what the interpreter uses: push_back, size, [], data, reserve.)
+template <class T, size_t N> class SmallVec {
+public:
+    SmallVec() = default;
+    SmallVec(const SmallVec&) = delete;
+    SmallVec& operator=(const SmallVec&) = delete;
+    ~SmallVec() { if (p_ != inl_) delete[] p_; }
+    void push_back(const T& v) { if (n_ == cap_) grow(cap_ * 2); p_[n_++] = v; }
+    void reserve(size_t n) { if (n > cap_) grow(n); }
+    size_t size() const { return n_; }
+    const T& operator[](size_t i) const { return p_[i]; }
+    T* data() { return p_; }
+    const T* data() const { return p_; }
+private:
+    void grow(size_t c) {
+        T* np = new T[c];
+        for (size_t i = 0; i < n_; ++i) np[i] = p_[i];
+        if (p_ != inl_) delete[] p_;
+        p_ = np; cap_ = c;
+    }
+    T inl_[N];
+    T* p_ = inl_;
+    size_t n_ = 0, cap_ = N;
+};
+
 // Classify one declared param (callee side). Mirrors place_params' order.
-static void push_param_words(const Type* pt, const StructLayoutTable* structs,
-                             std::vector<CallWord>& out) {
+template <class Out>
+static void push_param_words(const Type* pt, const StructLayoutTable* structs, Out& out) {
     if (is_registered_struct(pt, structs) || (pt && pt->array_len > 0)) {
         out.push_back({WordKind::Agg, pt});
     } else if (pt && pt->is_slice) {
@@ -1132,14 +1181,13 @@ static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
 // hidden dest encoding). The dest ptr is extracted + written to
 // *out_struct_ret_dest.
 struct MarshaledCall {
-    std::vector<int64_t> words;
-    std::vector<CallWord> kinds;      // parallel to words: the call site's layout (K1)
+    SmallVec<int64_t, 16> words;
+    SmallVec<CallWord, 16> kinds;      // parallel to words: the call site's layout (K1)
     void* struct_ret_dest = nullptr;  // the hidden dest for a struct-return callee
 };
 
-static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
-                                       bool ret_struct) {
-    MarshaledCall mc;
+static void marshal_call_args(InterpCtx& ic, const ThinInstr& in,
+                              bool ret_struct, MarshaledCall& mc) {
     size_t arg_start = 0;
     if (ret_struct) {
         // Decode the hidden dest (args[0]). Mirrors emit_arm64's marshal.
@@ -1208,7 +1256,6 @@ static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
         mc.words.push_back(ic.read_int_vreg(v));
         mc.kinds.push_back({WordKind::Int, ty});
     }
-    return mc;
 }
 
 // ─── the main interpreter loop ───
@@ -1222,12 +1269,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     // budget check). Charges the fn's total instr+block count unless block 0
     // has an explicit BudgetCheck.
     if (ic.ectx && ic.ctx.emit_budget_checks) {
-        bool has_explicit = false;
-        for (const ThinInstr& in : thf.blocks[0].instrs)
-            if (in.op == ThinOp::BudgetCheck) { has_explicit = true; break; }
-        if (!has_explicit) {
-            int64_t cost = 0;
-            for (const auto& b : thf.blocks) cost += int64_t(b.instrs.size()) + 1;
+        if (!ic.entry_has_budget_check) {
+            const int64_t cost = ic.entry_cost;
             if (cost > 0 && ic.ectx->budget_remaining <= cost) {
                 ic.gc_unlink_frame();
                 EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
@@ -1848,7 +1891,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // ret_struct check — registered struct or fixed-array return.)
                 bool ret_struct = is_registered_struct(in.ret_type, ic.structs()) ||
                                   (in.ret_type && in.ret_type->array_len > 0);
-                MarshaledCall mc = marshal_call_args(ic, in, ret_struct);
+                MarshaledCall mc;
+                marshal_call_args(ic, in, ret_struct, mc);
 
                 if (in.op == ThinOp::CallNative) {
                     // Resolve by native_name from ctx.natives.
@@ -1865,7 +1909,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     }
                     const NativeSig& sig = *sigp;
                     // Build the typed arg vals from the word array.
-                    std::vector<NativeArgVal> avals;
+                    SmallVec<NativeArgVal, 16> avals;
                     size_t wi = 0;
                     for (const Type& pte : sig.params) {
                         const Type* pt = &pte;
@@ -2018,7 +2062,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // target has another signature (or a malformed module); placing
                 // the words anyway forges slices / struct pointers / env ptrs.
                 {
-                    std::vector<CallWord> want;
+                    SmallVec<CallWord, 16> want;
                     want.reserve(mc.kinds.size());
                     for (const auto& p : callee->frame.params)
                         if (p.ty) push_param_words(p.ty, ic.structs(), want);
