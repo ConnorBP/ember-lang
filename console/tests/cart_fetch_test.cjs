@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// cart_fetch_test.cjs [REPO]: web/console/cart_fetch.js, the page's way to the games the web module does not hold, against the files of
+// web/console/carts (tools/build_web_carts.cjs). A text is used only when its length and SHA-256 match the list, so a half-updated site can never
+// mix versions: one changed byte, a cut text, a text of another version and a list of another version are all refused, and the page's next try
+// fetches again.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
+const CF = require(path.join(REPO, 'web', 'console', 'cart_fetch.js'));
+const { sha256Hex } = require(path.join(REPO, 'web', 'console', 'cart_market.js'));
+const WC = path.join(REPO, 'web', 'console', 'carts');
+let fails = 0, checks = 0;
+function check(c, m) { checks++; console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; }
+async function refused(p) { try { await p; return null; } catch (e) { return String((e && e.message) || e); } }
+
+// a fake site: files maps a path below carts/ to bytes; every request is counted
+function site(files, log) {
+  return (url) => {
+    const u = String(url).replace(/\?.*$/, ''), name = u.replace(/^carts\//, '');
+    log.push(String(url));
+    if (!files.has(name)) return Promise.resolve({ ok: false, status: 404 });
+    const b = files.get(name);
+    return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)) });
+  };
+}
+function realFiles() { const m = new Map(); for (const n of fs.readdirSync(WC)) m.set(n, new Uint8Array(fs.readFileSync(path.join(WC, n)))); return m; }
+const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
+
+(async () => {
+  check(idx.format === 1 && idx.carts.length >= 20 && idx.carts.every((c) => /^[0-9a-f]{64}$/.test(c.sha256) && c.len > 0), 'the list has a format, and a length and a SHA-256 for each of ' + idx.carts.length + ' games');
+  check(!idx.carts.some((c) => c.id === 'launcher'), 'the launcher is not in the list: the module holds it');
+  { // every game arrives as the file it is
+    const log = [], f = CF.create({ fetch: site(realFiles(), log), sha256Hex });
+    let ok = 0;
+    for (const c of idx.carts) { const t = await f.text(c.id); if (Buffer.from(t, 'utf8').equals(fs.readFileSync(path.join(REPO, 'console', 'carts', c.id + '.ember')))) ok++; }
+    check(ok === idx.carts.length, 'all ' + idx.carts.length + ' games arrive equal to console/carts/NAME.ember');
+    check(log.filter((u) => /index\.json/.test(u)).length === 1, 'the list is asked for once');
+    const n = log.length; await f.text(idx.carts[0].id);
+    check(log.length === n && f.loaded(idx.carts[0].id), 'a game that is in is not fetched again');
+    check(log.every((u) => /index\.json$/.test(u) || /\.ember\?v=[0-9a-f]{16}$/.test(u)), 'a game is asked for with the start of its hash in the address (a new version is a new address)');
+  }
+  const id = 'hello';
+  { // one changed byte (same length)
+    const files = realFiles(), b = Uint8Array.from(files.get(id + '.ember')); b[10] ^= 1; files.set(id + '.ember', b);
+    const f = CF.create({ fetch: site(files, []), sha256Hex });
+    const why = await refused(f.text(id));
+    check(why && /SHA-256/.test(why), 'one changed byte in a fetched game is refused (' + why + ')');
+    check(!f.loaded(id), 'a refused game is not kept');
+    files.set(id + '.ember', new Uint8Array(fs.readFileSync(path.join(WC, id + '.ember'))));
+    check((await f.text(id)).length > 0, 'and the right file is taken at the next try');
+  }
+  { // a cut text
+    const files = realFiles(); files.set(id + '.ember', files.get(id + '.ember').slice(0, 100));
+    const why = await refused(CF.create({ fetch: site(files, []), sha256Hex }).text(id));
+    check(why && /100 bytes/.test(why), 'a cut text is refused by its length (' + why + ')');
+  }
+  { // half-updated site: a new list, an old file, and the other way round
+    const files = realFiles(), other = Uint8Array.from(files.get('homefire.ember'));
+    files.set(id + '.ember', other);
+    check(!!(await refused(CF.create({ fetch: site(files, []), sha256Hex }).text(id))), 'a file of another game (or version) behind the list is refused');
+    const files2 = realFiles(), j = JSON.parse(Buffer.from(files2.get('index.json')).toString());
+    j.carts.find((c) => c.id === id).sha256 = '0'.repeat(64); files2.set('index.json', new Uint8Array(Buffer.from(JSON.stringify(j))));
+    check(!!(await refused(CF.create({ fetch: site(files2, []), sha256Hex }).text(id))), 'a list of another version over the old file is refused');
+  }
+  { // a missing game, a missing list, a list in a form the page does not know
+    const files = realFiles(); files.delete(id + '.ember');
+    check(/404/.test(await refused(CF.create({ fetch: site(files, []), sha256Hex }).text(id)) || ''), 'a game the server lacks is an error, not an empty game');
+    const none = realFiles(); none.delete('index.json');
+    const f = CF.create({ fetch: site(none, []), sha256Hex });
+    check(!!(await refused(f.text(id))), 'no list: no game');
+    none.set('index.json', realFiles().get('index.json'));
+    check((await f.text(id)).length > 0, 'the list is asked for again after a failure');
+    const bad = realFiles(); bad.set('index.json', new Uint8Array(Buffer.from('{"format":2,"carts":[]}')));
+    check(!!(await refused(CF.create({ fetch: site(bad, []), sha256Hex }).text(id))), 'a list of an unknown format is refused');
+    check(/does not hold/.test(await refused(CF.create({ fetch: site(realFiles(), []), sha256Hex }).text('nosuchgame')) || ''), 'a game that is not in the list is refused');
+  }
+  console.log(checks + ' checks, ' + fails + ' failed');
+  console.log('cart_fetch_test: ' + (fails ? 'FAIL' : 'PASS'));
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

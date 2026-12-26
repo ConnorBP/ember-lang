@@ -621,7 +621,7 @@ const std::string& catalog_source(int idx) {
         if (!e.src_loaded) {
             if (e.embedded_index >= 0 && e.embedded_index < kEmbeddedCartCount) {
                 const EmbeddedCart& ec = kEmbeddedCarts[e.embedded_index];
-                if (ec.src && ec.len > 0) e.src_cache.assign(ec.src, size_t(ec.len));
+                if (ec.src && ec.len > 0 && ec.full_len == 0) e.src_cache.assign(ec.src, size_t(ec.len));   // a text kept outside the program is not here
             }
             e.src_loaded = true;
         }
@@ -749,8 +749,9 @@ bool catalog_builtin_baseline(const char* name, size_t len,
                 const CartHeaderMeta hm = parse_cart_header_meta(ec.src, size_t(ec.len));
                 if (hm.version_code > 0) vc = hm.version_code;
             }
-            if (out_src) *out_src = ec.src;
-            if (out_src_len) *out_src_len = ec.len > 0 ? size_t(ec.len) : 0;
+            const bool whole = ec.full_len == 0;   // only the head of the text is here otherwise: no baseline to hash
+            if (out_src) *out_src = whole ? ec.src : nullptr;
+            if (out_src_len) *out_src_len = whole && ec.len > 0 ? size_t(ec.len) : 0;
             if (out_version_code) *out_version_code = vc;
             return true;
         }

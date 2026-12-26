@@ -29,6 +29,8 @@ try {
   for (const cart of CARTS) {
     await g.send('Network.enable'); await g.send('Network.setCacheDisabled', { cacheDisabled: true });
     await g.send('Network.emulateNetworkConditions', { offline: false, latency: RTT, downloadThroughput: KBPS * 1000 / 8, uploadThroughput: KBPS * 1000 / 8 });
+    await g.send('Network.setBypassServiceWorker', { bypass: true });
+    await g.send('Storage.clearDataForOrigin', { origin: 'http://127.0.0.1:' + PORT, storageTypes: 'all' });
     await g.send('Page.navigate', { url: 'about:blank' }); await sleep(300);
     g.events.length = 0;
     const t0 = Date.now();

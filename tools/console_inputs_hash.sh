@@ -54,11 +54,21 @@ list="$(mktemp)"; trap 'rm -f "$list" "$list.blobs"' EXIT
 while IFS= read -r f; do
   [ -f "$f" ] || { echo "console_inputs_hash.sh: missing build input $f" >&2; exit 1; }
   # Capture first: a failure inside printf's argument substitution would not trip set -e.
+  case "$f" in
+    console/carts/launcher.ember) ;;
+    console/carts/*.ember)
+      # a game other than the launcher: the module holds only the head of its text (console/embed_carts.cmake KEEP, 4096 bytes: the @cart.*
+      # header), the rest is a file the page fetches (tools/build_web_carts.cjs), so only the head is an input
+      blob="$(head -c 4096 -- "$f" | git hash-object --path="$f" --stdin)" || { echo "console_inputs_hash.sh: git hash-object failed for the head of $f" >&2; exit 1; }
+      [ -n "$blob" ] || { echo "console_inputs_hash.sh: empty blob id for the head of $f" >&2; exit 1; }
+      printf '%s %s\n' "$f#head" "$blob" >> "$list.blobs"
+      continue ;;
+  esac
   blob="$(git hash-object --path="$f" -- "$f")" || { echo "console_inputs_hash.sh: git hash-object failed for $f" >&2; exit 1; }
   [ -n "$blob" ] || { echo "console_inputs_hash.sh: empty blob id for $f" >&2; exit 1; }
   printf '%s %s\n' "$f" "$blob" >> "$list.blobs"
 done < "$list"
-digest="$({ echo "inputs-v1 mode=$MODE $FLAGS"; cat "$list.blobs"; } | {
+digest="$({ echo "inputs-v2 mode=$MODE $FLAGS"; cat "$list.blobs"; } | {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 } | cut -d' ' -f1)"
 printf '%s\n' "$digest" | grep -Eq '^[0-9a-f]{64}$' || { echo "console_inputs_hash.sh: sha256 produced '$digest'" >&2; exit 1; }

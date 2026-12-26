@@ -146,13 +146,14 @@ EC_API int ec_cart_name_len(int i) {
     const auto* c = cart_at(i);
     return c ? int(std::strlen(c->name)) : 0;
 }
+// A cart whose text the page fetches (the web module) answers an empty text here.
 EC_API const char* ec_cart_src_ptr(int i) {
     const auto* c = cart_at(i);
-    return c ? c->src : kEmpty;
+    return c && c->full_len == 0 ? c->src : kEmpty;
 }
 EC_API int ec_cart_src_len(int i) {
     const auto* c = cart_at(i);
-    return c ? c->len : 0;
+    return c && c->full_len == 0 ? c->len : 0;
 }
 
 EC_API int ec_set_scripts_dir(const char* path) {

@@ -182,6 +182,26 @@
     c.orig = c.origFiles[EP.CartFiles.ENTRY];
     return c;
   }
+  // The web module holds the text of the launcher only; the other games are files the page fetches (cart_fetch.js: carts/index.json lists them with
+  // length and SHA-256, and a text is used only when both match). Such a cart is { lazy: true, orig: '' } until its text is in; nothing reads orig
+  // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
+  let cartFetch = null;
+  function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true }; }
+  function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
+    if (!c.lazy) return;
+    const f = shippedCart(c.id, text);
+    c.orig = f.orig;
+    if (f.origFiles) c.origFiles = f.origFiles;
+    c.lazy = false;
+  }
+  function cartTextReady(c) {                           // a Promise that settles when the text of c is in (rejects with a reason when it cannot be had)
+    if (!c || !c.lazy) return Promise.resolve(c);
+    if (!cartFetch) return Promise.reject(new Error('the games cannot be fetched here'));
+    return cartFetch.text(c.id).then(function (text) { fillShipped(c, text); return c; });
+  }
+  function allCartTexts() {                             // every shipped game's text, for what walks all of them (export, a new cart from Hello)
+    return Promise.all(carts.filter(function (c) { return c.lazy; }).map(function (c) { return cartTextReady(c).catch(function (e) { addLog('the text of ' + c.id + ' could not be fetched: ' + ((e && e.message) || e), 'warn'); }); }));
+  }
   const PREVIEW_READ_ONLY = 'a shared preview. Save as my cart to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'launcher';
@@ -1505,7 +1525,15 @@
     compile('reset');
     if (kept === 'kept') offerKeptProjects(cartId, 'the project the revert replaced is kept in browser storage');
   }
+  // a restore into a game that is not open and whose text is not here yet waits for the text and then goes on
+  function afterText(id, again) {
+    const lc = cartById(id);
+    if (!lc || !lc.lazy) return false;
+    cartTextReady(lc).then(again, function (e) { setStatus(['that game could not be loaded: ' + String((e && e.message) || e)]); });
+    return true;
+  }
   function restoreProject(id, key, bound) {
+    if (afterText(id, function () { restoreProject(id, key, bound); })) return;
     const entry = cartStore.keptProjects(id).find(function (e) { return e.key === key; });
     if (!entry) { setStatus(['that project is no longer in browser storage']); return; }
     if (entry.raw !== bound) { outOfDate(); return; }
@@ -1734,7 +1762,24 @@
 
   const heldBack = new Set();           // carts whose stored project hung the compiler but could not be set aside: the original runs once
   // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
+  // Opens a cart. A game whose text is not here yet is fetched first (a newer request, or a failure that sends the player to the launcher, ends the wait).
+  let coldSeq = 0;
   function coldLoadCart(id) {
+    const seq = ++coldSeq, c = cartById(id);
+    if (!c || !c.lazy) { coldLoadCartNow(id); return; }
+    say2('Loading ' + c.title + ' ...');
+    cartTextReady(c).then(function () {
+      if (seq !== coldSeq) return;
+      coldLoadCartNow(id); rebuildPicker();
+    }, function (e) {
+      if (seq !== coldSeq) return;
+      const why = String((e && e.message) || e);
+      addLog('could not load ' + id + ': ' + why, 'err');
+      say2('Could not load ' + c.title + ': ' + why + (carts.some(function (x) { return x.id === 'launcher'; }) ? ' Back at the launcher.' : ''), 'err');
+      if (id !== 'launcher' && carts.some(function (x) { return x.id === 'launcher'; })) { prefs.cart = 'launcher'; el.cart.value = 'launcher'; coldLoadCartNow('launcher'); rebuildPicker(); }
+    });
+  }
+  function coldLoadCartNow(id) {
     if (shareUi) shareUi.closePop(false);
     if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
     const c = cartById(id) || carts[0];
@@ -1818,6 +1863,20 @@
     const m = 'that Log line is out of date: the kept text has changed since it was written, so nothing was changed';
     addLog(m, 'warn'); setStatus([m]);
   }
+  // After the first picture the other games are fetched one by one, so that a page that stays open still plays without a network. Not on a
+  // connection that asked to save data (then a game is fetched when it is opened); a game that fails now is tried again when it is opened.
+  function fetchRestQuietly() {
+    if (!cartFetch) return;
+    try { if (navigator.connection && navigator.connection.saveData) return; } catch (e) { /* unknown */ }
+    const todo = carts.filter(function (c) { return c.lazy; });
+    let n = 0;
+    const next = function () {
+      const c = todo.shift();
+      if (!c) { if (n) rebuildPicker(); return; }
+      cartTextReady(c).then(function () { n++; }, function () { /* tried again when opened */ }).then(function () { setTimeout(next, 150); });
+    };
+    setTimeout(next, 1200);
+  }
   function enterCart(id) {
     if (cartId === id) return;
     if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
@@ -1899,6 +1958,7 @@
     addLog('restored ' + added.join(', ') + ' from the stuck project', 'ok');
   }
   function restoreStuck(id, bound) {
+    if (afterText(id, function () { restoreStuck(id, bound); })) return;
     const t = store.get(keyStuck(id));
     if (typeof t !== 'string') { setStatus(['the stuck draft is no longer in browser storage']); return; }
     if (t !== bound) { outOfDate(); return; }
@@ -3601,7 +3661,7 @@
     if (!H) { refuse('Export for handheld', 'The export is not loaded in this page. Reload it and try again.'); return; }
     const io = H.browserIo(new URL('handheld/', document.baseURI).href);
     say2('Handheld export: checking the player program...');
-    Promise.all([H.loadManifest(io), H.loadKit(io)]).then(function (r) {
+    Promise.all([H.loadManifest(io), H.loadKit(io), allCartTexts()]).then(function (r) {
       if (!r[1].ok) { refuse('Export for handheld', r[1].reason); return null; }
       const games = handheldGames();
       if (!games.length) { refuse('Export for handheld', 'There is no game to export.'); return null; }
@@ -3668,14 +3728,21 @@
     },
     newCart: function () {
       const hello = carts.filter(function (c) { return c.id === 'hello'; })[0] || carts[0];
-      shareUi.ask({ title: 'New cart', input: { label: 'Name', value: 'My cart', max: 48 },
-        choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
-        buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
-        if (res.value !== 'create') return;
+      const make = function (res) {
         const title = freeTitle(res.text), p = screenProject();
         const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? (compiledOrigin(cartById(cartId)) ? 'copy' : 'remix') : 'new' });
         if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
+      };
+      shareUi.ask({ title: 'New cart', input: { label: 'Name', value: 'My cart', max: 48 },
+        choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
+        buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'create') return;
+        if (res.choice !== 'screen' && hello.lazy) {      // Hello's text is fetched first
+          cartTextReady(hello).then(function () { make(res); }, function (e) { say2('Hello could not be loaded: ' + String((e && e.message) || e), 'err'); });
+          return;
+        }
+        make(res);
       });
     },
     pasteImport: function () {
@@ -4065,7 +4132,11 @@
       const n = M._ec_cart_count();
       for (let i = 0; i < n; i++) {
         const id = M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i));
-        carts.push(shippedCart(id, M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i))));
+        const text = M._ec_cart_src_len(i) > 0 ? M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)) : '';
+        carts.push(text ? shippedCart(id, text) : lazyCart(id));
+      }
+      if (carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
+        cartFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex });
       }
       // Keep the bootloader first so it sits at the top of the cart picker and acts as the default embed cart.
       const li = carts.findIndex(function (c) { return c.id === 'launcher'; });
@@ -4094,6 +4165,7 @@
           }
         }
         if (targetCart) {
+          if (targetCart.lazy && targetCart.orig === rec.src) targetCart.lazy = false;   // the Market's text came first: the shipped one must not replace it
           targetCart.market = true;
           targetCart.marketSlug = rec.slug || targetCart.slug || targetCart.id;
           targetCart.marketSha256 = rec.sha256 || '';
@@ -4125,7 +4197,21 @@
     // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
     // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.
     if (carts.some(function (c) { return c.id === 'launcher'; })) prefs.cart = 'launcher';
-    let stuck = takeStuckDraft(cartById);
+    // the games the first screen may need are fetched before anything reads their text: the cart a hung compile left a marker for (its stuck
+    // draft is set aside against the original), the cart asked for in the address, and the embedded one
+    let bootFetchFailed = null;
+    if (cartFetch) {
+      const ids = [];
+      try { const mk = JSON.parse(store.get(K_COMPILING) || 'null'); if (mk && typeof mk.cart === 'string') ids.push(mk.cart); } catch (e) { /* no marker */ }
+      const ask = EMBED ? EMBED.cart : QS.get('cart');
+      if (ask && EP.Embed) ids.push(EP.Embed.resolveCart(ask, carts.map(function (c) { return c.id; })).id);
+      for (const id of ids) {
+        const bc = cartById(id);
+        if (!bc || !bc.lazy) continue;
+        try { await cartTextReady(bc); } catch (e) { bootFetchFailed = id; addLog('could not load ' + id + ': ' + String((e && e.message) || e), 'err'); }
+      }
+    }
+    let stuck = bootFetchFailed && cartById(bootFetchFailed) && cartById(bootFetchFailed).lazy ? null : takeStuckDraft(cartById);
     let linkStuck = null;
     if (stuck && stuck.link) { linkStuck = stuck; stuck = null; }
     const shared = Share ? Share.decodeHash(location.hash) : { none: true };
@@ -4160,6 +4246,7 @@
     if (stuck && stuck.badKey) logBadManifest();
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
+    fetchRestQuietly();
     handleMarketDeepLinks();
     last = performance.now(); acc = 0;
     if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
