@@ -5,6 +5,7 @@
 //   1. the records: two copies, a damaged region is never written over, a full store loses nothing, erase takes the exact keys of one world only
 //   2. the same world on native and web: the module builds the tower and the pit of console/tests/fixtures/region_tower.* and must write the very bytes the
 //      native core wrote (byte for byte); loading the native file must give the native world hash
+//   2b. the same for a region with things (a field of crops, a crate, a cow): console/tests/fixtures/region_things.bin is what the native core wrote
 //   3. 200 cuts of the store between its steps (a read, a read, a put) during a run of saves: what is stored is always the last acknowledged step
 //      or the one being saved, with exactly its blocks (the world hash of that step); the control writes one record in place and is caught
 // A module built before the regions (no _ec_reg_pull) skips with a line; the web module in the repository is rebuilt at landing.
@@ -196,6 +197,11 @@ class Session {
   async tick(n = 1) { for (let i = 0; i < n; i++) { this.M._ec_tick(0); this.driver.poll(); await tick(); } }
   async settle(want = 100, max = 4000) { for (let t = 0; t < max; t++) { await this.tick(); if (this.M._ec_vox_info(9) >= want) return t; } return -1; }
   hash() { return this.M._ec_stat(17); }
+  async put(k, x, y, z, a, b, c, d) { this.setSlot(13, d); this.cmd(3, k, x, y, z, a, b, c); await this.tick(); }
+  // the hash of the things (order free) and how many: the cart asks (op 4) and answers in slots 31 and 32
+  async thingsHash() { this.cmd(4); await this.tick(); return [this.getSlot(31), this.getSlot(32)]; }
+  // the world hash and the things' hash in one number (a cut must leave both as they were at one step)
+  async fullHash() { const w = await this.still(); const [th, n] = await this.thingsHash(); return ((w ^ Math.imul(th + n * 7919, 2654435761)) | 0); }
   // ticks until the world hash stays the same over two spans (the light settles for a while after a change)
   async still() { let last = -1; for (let i = 0; i < 40; i++) { await this.tick(10); const h = this.hash(); if (h === last) return h; last = h; } return last; }
   async idle(maxRounds = 200) { for (let i = 0; i < maxRounds; i++) { if (this.be.dead) return false; if (this.driver.idle() && !this.M._ec_reg_busy()) return true; await tick(); this.driver.poll(); } return false; }
@@ -242,6 +248,48 @@ async function sameWorld(M, src) {
   return true;
 }
 
+function readThingsFixture() {
+  const bin = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'region_things.bin'));
+  const txt = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'region_things.txt'), 'utf8');
+  return { bin: new Uint8Array(bin), hash: Number(/hash (-?\d+)/.exec(txt)[1]), things: Number(/things (\d+)/.exec(txt)[1]) };
+}
+// the same farm as the native test (console/tests/vox_endless_test.cpp, fill_cart_farm): 30 crops, a crate of nine stacks, a cow. The same ticks, so the clock in the file is the same
+async function sameThings(M, src) {
+  const fx = readThingsFixture();
+  const be = new MemBackend();
+  const s = new Session(M, be, 't:');
+  check(s.start(src) >= 0, 'things: the test cart loads');
+  s.cam(0, 0);
+  check((await s.settle()) >= 0, 'things: the view at home is ready');
+  for (let i = 0; i < 30; i++) await s.put(1, 10 + 3 * i, 30, 6 + (i % 5) * 3, 100 + i, i % 7, 0, 0);
+  for (let k = 0; k < 9; k++) await s.put(2, 5, 31, 5, 200 + k, 9 - k, 0, k);
+  await s.put(3, 40, 31, 20, -5, 77, 1 << 20, 3);
+  await s.settle();
+  check(await s.flush(), 'things: the farm is stored and the store says so');
+  const rec = [...be.m.entries()].filter(([k]) => /:777:0:0:[ab]$/.test(k));
+  const mine = rec.length ? rec.sort((a, b) => b[1].counter - a[1].counter)[0][1].bytes : new Uint8Array(0);
+  // (the farm has no blocks, so the file is: the 19 byte header, 0 pieces, then the world's clock at the write at byte 20; the clock is the number of ticks the harness ran,
+  // which the two programs count in their own way, so it is the one byte that may differ; the ages of the things are relative to it and must be equal)
+  check(mine.length === fx.bin.length && mine.every((b, i) => b === fx.bin[i] || i === 20) && mine[19] === 0, 'things: the module writes byte for byte the region with things the native core wrote, but for the clock (' + mine.length + ' of ' + fx.bin.length + ' bytes)');
+  const [h1, n1] = await s.thingsHash();
+  check(h1 === fx.hash && n1 === fx.things, 'things: the module sees the native hash of the things (' + h1 + ', ' + n1 + ' things; native ' + fx.hash + ', ' + fx.things + ')');
+  // the native file, loaded by the module in a fresh program, gives the same things; a restart from the module's own file too
+  for (const [name, bytes] of [['n4:', fx.bin], ['n5:', mine]]) {
+    const be2 = new MemBackend([[name + 'reg:777:0:0:a', { world: '777', rx: 0, rz: 0, counter: 1, crc: crc32(bytes), bytes: bytes }]]);
+    const s2 = new Session(M, be2, name);
+    s2.start(src); s2.cam(0, 0); await s2.settle(); await s2.tick(30);
+    const [h2, n2] = await s2.thingsHash();
+    check(h2 === fx.hash && n2 === fx.things, 'things: a program started from ' + (name === 'n4:' ? 'the native file' : 'the module\'s own file') + ' has the same things (' + h2 + ', ' + n2 + ')');
+  }
+  const bent = Uint8Array.from(fx.bin); bent[bent.length >> 1] ^= 1;
+  const be3 = new MemBackend([['n6:reg:777:0:0:a', { world: '777', rx: 0, rz: 0, counter: 1, crc: crc32(bent), bytes: bent }]]);
+  const s3 = new Session(M, be3, 'n6:');
+  s3.start(src); s3.cam(0, 0); await s3.settle(); await s3.tick(30);
+  const [h3, n3] = await s3.thingsHash();
+  control(h3 !== fx.hash || n3 !== fx.things, 'things: one changed byte of the region file gives other things');
+  console.log('SAME THINGS module hash ' + h1 + ', ' + n1 + ' things, region ' + mine.length + ' bytes, native ' + fx.hash);
+}
+
 // 200 cuts; each run: steps n = 1.. (each sets one block, then a save), the store dies at operation `cut`
 async function runOne(M, src, cut, applyCut, naive, shared) {
   const be = new MemBackend();
@@ -250,12 +298,14 @@ async function runOne(M, src, cut, applyCut, naive, shared) {
   s.start(src);
   s.cam(0, 0);
   await s.settle();
-  const hashes = [await s.still()];
+  const hashes = [await s.fullHash()];
   let acked = 0, begun = 0;
   for (let n = 1; n <= 12 && !be.dead; n++) {
     begun = n;
     s.cmd(2, 8 + n, 30, 6, 7);   // a block at (8 + n, 30, 6)
-    hashes[n] = await s.still();
+    await s.tick();
+    await s.put(1, 8 + n, 31, 6, 100 + n, 0, 0, 0);   // and a thing on it (the things are stored with the blocks: one step is both or neither)
+    hashes[n] = await s.fullHash();
     if (naive) { /* the control keeps one record and writes it in place */ }
     if (await s.flush()) acked = n;
   }
@@ -263,7 +313,7 @@ async function runOne(M, src, cut, applyCut, naive, shared) {
   const be2 = new MemBackend([...be.m.entries()]);
   const s2 = new Session(M, be2, 'k:');
   s2.start(src); s2.cam(0, 0); await s2.settle();
-  const h = await s2.still();
+  const h = await s2.fullHash();
   let found = -1;
   for (let m = 0; m <= begun; m++) if (hashes[m] === h) found = m;
   return { ok: found >= acked && found <= begun, found, acked, begun, dead: be.dead, h, hashes, keys: [...be2.m.entries()].map(([k, v]) => k + '#' + v.counter + '/' + v.bytes.length) };
@@ -292,7 +342,7 @@ async function moduleLimit(M, src, off) {
 async function cuts(M, src) {
   // a run without a cut: how many store operations does it take
   const dry = new MemBackend(); let total = 0, base = 0;
-  { const s = new Session(M, dry, 'k:'); s.start(src); s.cam(0, 0); await s.settle(); await s.still(); const baseOps = dry.ops; for (let n = 1; n <= 12; n++) { s.cmd(2, 8 + n, 30, 6, 7); await s.still(); await s.flush(); } total = dry.ops; base = baseOps; }
+  { const s = new Session(M, dry, 'k:'); s.start(src); s.cam(0, 0); await s.settle(); await s.still(); const baseOps = dry.ops; for (let n = 1; n <= 12; n++) { s.cmd(2, 8 + n, 30, 6, 7); await s.tick(); await s.put(1, 8 + n, 31, 6, 100 + n, 0, 0, 0); await s.still(); await s.flush(); } total = dry.ops; base = baseOps; }
   let bad = 0, mid = 0, done = 0, dbg = null;
   const lines = [];
   for (let i = 0; i < 200; i++) {
@@ -328,6 +378,7 @@ async function cuts(M, src) {
   }
   const src = cartSource();
   await sameWorld(M, src);
+  await sameThings(M, src);
   await cuts(M, src);
   {
     const lim = await moduleLimit(M, src, false);
