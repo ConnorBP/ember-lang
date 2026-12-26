@@ -76,7 +76,9 @@ let b: i64 = a;   // implicit widen, no cast needed
 
 A whole number becomes a typed enum with `n as E`. A constant that is no value of `E` is a compile error; any other number is checked
 when the cast runs, and a number that is no variant traps (`enum cast: the number is not a value of enum 'E' (its values are 0, 1, 2)`).
-`sizeof(E)` is the size of the number behind `E`, and `E::A as i64` and `n as E` with a constant `n` work in `static_assert`. An untyped
+`sizeof(E)` is the size of the number behind `E`, and `E::A as i64` and `n as E` with a constant `n` work in `static_assert`. A `const`
+or a global that starts as `K as E` is judged when compiling, too. An enum whose values have more than 64 gaps cannot be cast to: pick
+the variant with a `match` instead. An untyped
 enum has no such cast: declare it as `enum E : i32 { ... }` (inside a `namespace M` write the bare `E`).
 
 ```ember

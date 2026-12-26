@@ -4478,9 +4478,6 @@ void CG::eval(const Expr& ex) {
             // ThinIR lowering does the same with compare and branch).
             const int bits = int_bits(from);
             const bool uns = from->is_uint();
-            const int64_t tmin = uns ? 0 : (bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
-            const int64_t tmax = uns ? (bits >= 64 ? INT64_MAX : int64_t((uint64_t(1) << bits) - 1))
-                                     : (bits >= 64 ? INT64_MAX : (int64_t(1) << (bits - 1)) - 1);
             normalize_rax(from);
             Label ok = e.alloc_label();
             // compare rax with a constant: an immediate when it fits (a sign-extended imm32 is right for a signed compare and
@@ -4489,9 +4486,8 @@ void CG::eval(const Expr& ex) {
                 if (k >= INT32_MIN && k <= INT32_MAX && (!uns || k >= 0)) e.cmp_reg_imm32(Reg::rax, int32_t(k));
                 else { mov_imm64(Reg::r11, k); e.cmp_reg_reg(Reg::rax, Reg::r11); }
             };
-            for (auto r : c->enum_ranges) {
-                if (r.second < tmin || r.first > tmax) continue;
-                const int64_t lo = std::max(r.first, tmin), hi = std::min(r.second, tmax);
+            for (auto r : enum_cast_test_ranges(c->enum_ranges, bits, uns, to->prim == Prim::U64)) {
+                const int64_t lo = r.first, hi = r.second;
                 Label next = e.alloc_label();
                 cmp_k(lo); e.jcc(uns ? Cond::b : Cond::l, next);
                 cmp_k(hi); e.jcc(uns ? Cond::be : Cond::le, ok);

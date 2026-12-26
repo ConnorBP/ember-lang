@@ -1,0 +1,6 @@
+// expect-error: global 'g' initializer casts 9 to enum 'Dir', and that is not a value of the enum
+// expect-error-count: 1
+// The start value of a global is worked out when compiling too: a number that is no variant is refused, not stored.
+enum Dir : i32 { N = 0, E = 1, S = 2, W = 7 }
+global g: Dir = (9.0 as i64) as Dir;
+fn main() -> i64 { return g as i64; }

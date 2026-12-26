@@ -1,6 +1,8 @@
 // ember AST + Type. Node shapes per docs/spec/COMPILER_PIPELINE.md Section 3.
 #pragma once
 #include "lexer.hpp"
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -224,11 +226,45 @@ struct CastExpr final : Expr { ExprPtr operand; std::shared_ptr<Type> to;
     // A whole number cast to a typed enum (`n as E`) that is not a constant: sema fills the
     // sorted, merged ranges of E's values and the trap text; every back end tests the number
     // against the ranges and traps (reason: bounds check) when none holds.
+    // The ranges hold the values as 64-bit patterns in signed order (a value of a u64-backed enum
+    // above i64's largest is negative here): use enum_cast_value_ok / enum_cast_test_ranges below.
     bool enum_check = false;
     std::vector<std::pair<int64_t, int64_t>> enum_ranges;
     std::string enum_trap;
     EMBER_AST_ITERATIVE_TEARDOWN(CastExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
+// `n as E` for a number known when compiling: is the number (its 64-bit pattern `bits`, read as unsigned when
+// from_u64) a value of the enum? A u64 above i64's largest only equals a value of a u64-backed enum, and a negative
+// number never equals one.
+inline bool enum_cast_value_ok(const std::vector<std::pair<int64_t, int64_t>>& ranges, int64_t bits, bool from_u64, bool to_u64) {
+    if (from_u64 != to_u64 && bits < 0) return false;
+    for (auto& r : ranges) if (bits >= r.first && bits <= r.second) return true;
+    return false;
+}
+// The ranges a back end tests the number of a run-time `n as E` against, for a number of from_bits bits (unsigned when
+// from_uns): cut to what the number can hold. The compares are unsigned when from_uns, signed otherwise; every range
+// returned is in order (lo <= hi) under that compare.
+inline std::vector<std::pair<int64_t, int64_t>> enum_cast_test_ranges(const std::vector<std::pair<int64_t, int64_t>>& ranges,
+                                                                      int from_bits, bool from_uns, bool to_u64) {
+    std::vector<std::pair<int64_t, int64_t>> out;
+    const bool from_u64 = from_uns && from_bits >= 64;
+    if (from_u64 && to_u64) {   // both unsigned 64-bit: the patterns as they are, a range that crosses the sign cut in two
+        for (auto r : ranges) {
+            if (r.first < 0 && r.second >= 0) { out.emplace_back(0, r.second); out.emplace_back(r.first, -1); }
+            else out.push_back(r);
+        }
+        return out;
+    }
+    int64_t tmin = from_uns ? 0 : (from_bits >= 64 ? INT64_MIN : -(int64_t(1) << (from_bits - 1)));
+    const int64_t tmax = from_uns ? (from_bits >= 64 ? INT64_MAX : int64_t((uint64_t(1) << from_bits) - 1))
+                                  : (from_bits >= 64 ? INT64_MAX : (int64_t(1) << (from_bits - 1)) - 1);
+    if (to_u64 && tmin < 0) tmin = 0;   // a negative pattern of a u64-backed enum is a value above i64's largest
+    for (auto r : ranges) {
+        if (r.second < tmin || r.first > tmax) continue;
+        out.emplace_back(std::max(r.first, tmin), std::min(r.second, tmax));
+    }
+    return out;
+}
 // v1.0 Tier 2 first-class function refs (docs/planning/plan_FUNCTION_REFS.md §3.1): `&fn_name`
 // produces a function handle. Sema resolves the operand to a script fn slot,
 // bakes it as an i64 literal (slot). NOT a runtime computation — a compile-time

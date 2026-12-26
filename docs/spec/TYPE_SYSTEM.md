@@ -1253,14 +1253,22 @@ is distinct from its backing integer: `Type::same` distinguishes `Color` from
   value comes from a `Color::Variant`, another `Color` binding, or the explicit
   checked cast in the next bullet.
 - **`n as E` (2026-12): a whole number to a typed enum, checked.** The operand is any plain integer type (not another enum,
-  not a float or bool). A constant operand (`try_eval_const_i64` folds it, casts of constants included) that is no value of `E` is a
+  not a float or bool). A constant operand that is the same number on every back end (the exact fold `try_eval_const_index_exact`:
+  literals and arithmetic whose every step stays inside its type) and is no value of `E` is a
   compile error naming the values (`5 is not a value of enum 'Dir' (its values are 0, 1, 2); write a variant such as 'Dir::N'`). Any
-  other operand sets `CastExpr::enum_check` and the sorted, merged ranges of E's values (`enum_ranges`); every back end tests the number
+  other operand, a constant expression that may wrap at a narrow width included (`((200 as u8) + (100 as u8)) as E` is 44, not 300),
+  sets `CastExpr::enum_check` and the sorted, merged ranges of E's values (`enum_ranges`); every back end tests the number
   against them (ThinIR: `Cmp` + branch to a `Trap` terminator in `thin_lower.cpp`, which the interpreter, the x64 and arm64 emitters and
   the WebAssembly emitter already handle; the x64 tree walker `codegen.cpp` does the same compare chain) and traps with reason `bounds
   check` and the text `enum cast: the number is not a value of enum 'E' (its values are ...)`. The number itself is not in the text (a
   trap carries only a fixed text on every back end; naming the number needs a trap operand in each emitter, open). The ranges are cut
-  to what the operand type can hold first, so a `u64` with the top bit set or an `i8` -1 never matches a variant by wrapping. The cast
+  to what the operand type can hold first, so a `u64` with the top bit set or an `i8` -1 never matches a variant by wrapping; a value
+  of a `u64`-backed enum above `i64`'s largest is reached from a `u64` only (`enum_cast_test_ranges` in `ast.hpp`, shared by both
+  lowerings). The compile-time evaluators (a `const` or a global's start value, a `constexpr` call, `static_assert`) judge a cast
+  that carries `enum_check` with `enum_cast_value_ok`: `const D: Dir = K as Dir;` with `K` no value of `Dir` is a compile error
+  (`const 'D' initializer casts 9 to enum 'Dir', and that is not a value of the enum`). Limits: an enum with more than 64 separate
+  runs of values cannot be the target of a run-time cast, and one program may ask for at most 20000 such range tests in all (each
+  cast is a compare chain over the runs, so a short script could otherwise buy gigabytes of code). The cast
   to an untyped enum, from a float, bool or another enum says how to write it (`go through a whole number: x as i64 as E`). Within
   `static_assert`, `sizeof(E)` (the backing type's size) and `E::A as i64` fold.
 - **Comparison.** A typed-enum value may be compared to an integer literal

@@ -4551,9 +4551,6 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // when none holds. The ranges are cut to what `from` can hold first.
             const int bits = int(value_bytes(from, ctx.structs)) * 8;
             const bool uns = from->is_uint();
-            const int64_t tmin = uns ? 0 : (bits >= 64 ? INT64_MIN : -(int64_t(1) << (bits - 1)));
-            const int64_t tmax = uns ? (bits >= 64 ? INT64_MAX : int64_t((uint64_t(1) << bits) - 1))
-                                     : (bits >= 64 ? INT64_MAX : (int64_t(1) << (bits - 1)) - 1);
             auto cmp = [&](VReg a, int64_t k, uint8_t op) {
                 VReg kv = new_vreg(from);
                 ThinInstr& ci = emit(ThinOp::ConstInt, kv, 0, 0, loc);
@@ -4564,11 +4561,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 cb.meta.is_unsigned = uns ? 1 : 0;
                 return r;
             };
-            std::vector<std::pair<int64_t, int64_t>> rs;
-            for (auto r : c->enum_ranges) {
-                if (r.second < tmin || r.first > tmax) continue;
-                rs.emplace_back(std::max(r.first, tmin), std::min(r.second, tmax));
-            }
+            const std::vector<std::pair<int64_t, int64_t>> rs =
+                enum_cast_test_ranges(c->enum_ranges, bits, uns, to->prim == Prim::U64);
             const uint32_t ok_bb = new_block(), bad_bb = new_block();
             for (size_t i = 0; i < rs.size(); ++i) {
                 const uint32_t next = (i + 1 < rs.size()) ? new_block() : bad_bb;

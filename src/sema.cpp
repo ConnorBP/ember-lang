@@ -432,7 +432,16 @@ static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
     if (!ty->is_uint() && ((u >> (bits - 1)) & 1)) u |= ~mask;
     return int64_t(u);
 }
+static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked);
 bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
+    if (!try_eval_const_i64_node(e, out, checked)) return false;
+    // With casts in play (a static_assert) an unsigned sum or difference wraps at its own width, as it does when the program runs.
+    if (g_fold_casts && e.ty && e.ty->is_uint() && e.ty->struct_name.empty() && !e.ty->is_fn_handle &&
+        (ast_as<const BinExpr*>(&e) || ast_as<const UnaryExpr*>(&e)))
+        out = wrap_to_int_type(out, e.ty);
+    return true;
+}
+static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_i64");
     if (auto* lit = ast_as<const IntLit*>(&e)) { out = lit->v; return true; }
     if (g_fold_casts) if (auto* sz = ast_as<const SizeofExpr*>(&e)) { out = int64_t(sz->resolved); return true; }   // set by sema when the type is known
@@ -497,6 +506,8 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
         if (!ot || !ot->is_int() || ot->is_fn_handle || ot->is_gc_ref || !ot->struct_name.empty()) return false;
         int64_t v;
         if (!try_eval_const_i64(*ce->operand, v, checked)) return false;
+        if (ce->enum_check && !enum_cast_value_ok(ce->enum_ranges, v, ot->prim == Prim::U64, e.ty->prim == Prim::U64)) return false;
+        if (e.ty->prim == Prim::U64 && ot->prim != Prim::U64 && v < 0) return false;   // above i64's largest: not held here
         out = wrap_to_int_type(v, e.ty); return true;
     }
     // `.len` of a fixed array / string literal (checked by sema): the constant N
@@ -684,6 +695,19 @@ bool try_eval_const_bool(const Expr& e, bool& out, bool checked) {
             int64_t l, r;
             if (!try_eval_const_i64(*b->lhs, l, checked)) return false;
             if (!try_eval_const_i64(*b->rhs, r, checked)) return false;
+            if (g_fold_casts && b->lhs->ty && b->rhs->ty && b->lhs->ty->prim == Prim::U64 && b->rhs->ty->prim == Prim::U64 &&
+                b->lhs->ty->is_uint() && b->rhs->ty->is_uint()) {   // two u64: compared as unsigned, as the program does
+                const uint64_t ul = uint64_t(l), ur = uint64_t(r);
+                switch (b->op) {
+                case BinExpr::Op::Eq: out = (ul == ur); break;
+                case BinExpr::Op::Neq: out = (ul != ur); break;
+                case BinExpr::Op::Lt: out = (ul <  ur); break;
+                case BinExpr::Op::Le: out = (ul <= ur); break;
+                case BinExpr::Op::Gt: out = (ul >  ur); break;
+                default: out = (ul >= ur); break;
+                }
+                return true;
+            }
             switch (b->op) {
             case BinExpr::Op::Eq: out = (l == r); break;
             case BinExpr::Op::Neq: out = (l != r); break;
@@ -2764,6 +2788,10 @@ struct Checker {
     bool len_pass = false;
     bool len_post = false;              // post-check resolution of pending x.len() calls
     std::unordered_set<const CallExpr*> hidden_calls;   // calls of a `__ember_*` name the author wrote
+    // `n as E` at run time: the limits on the compare chains one program may ask for (see the cast in check_expr)
+    static constexpr size_t MAX_ENUM_CAST_RUNS = 64, MAX_ENUM_CAST_TESTS = 20000;
+    size_t enum_cast_tests_total = 0;
+    bool enum_cast_tests_reported = false;
     bool len_visible = false;           // the builtin applies in the function being walked
     bool len_recv_visible = false;      // `x.len()` is still the builtin: a script's own `fn len` does not take it over (a native, a fn-typed global or a local fn-typed `len` does)
     bool len_struct_callable = false;   // some struct has a fn-typed field named len
@@ -6656,26 +6684,41 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     else rs.emplace_back(v, v);
                 }
             }
+            const bool to_u64 = to->prim == Prim::U64, from_u64 = from->prim == Prim::U64;
             auto list_values = [&]() {
                 std::string t; int n = 0;
                 for (auto& r : rs) for (int64_t v = r.first; ; ++v) {
                     if (++n > 6) { t += ", ..."; return t; }
-                    t += (t.empty() ? "" : ", ") + std::to_string(v);
+                    t += (t.empty() ? "" : ", ") + (to_u64 ? std::to_string(uint64_t(v)) : std::to_string(v));
                     if (v == r.second) break;
                 }
                 return t;
             };
+            // Only a number that is the same on every back end is judged here (the exact fold: every step inside its
+            // type's range). Anything else, a constant expression that may wrap at a narrow width included, keeps its
+            // run-time check: the loose fold works at 64 bits and can differ from the number the program computes.
             int64_t cv = 0;
-            bool cv_known;
-            { FoldCastsScope fold_casts; cv_known = try_eval_const_i64(*c->operand, cv, false); }
+            const bool cv_known = try_eval_const_index_exact(*c->operand, cv);
             if (cv_known) {
-                bool ok = false;
-                for (auto& r : rs) if (cv >= r.first && cv <= r.second) ok = true;
+                const bool ok = enum_cast_value_ok(rs, cv, from_u64, to_u64);
                 if (!ok && !is_err_ty(from))
                     sema_err(std::to_string(cv) + " is not a value of enum '" + to->enum_name + "' (its values are " + list_values() +
                              "); write a variant such as `" + (ed && !ed->variants.empty() ? to->enum_name + "::" + ed->variants[0].name : to->enum_name) + "`",
                              c->loc.line, c->loc.col);
             } else {
+                // Every run-time cast tests each run of values, so a script could buy a lot of code with a few letters:
+                // an enum with very many separate runs, and very many such tests in one program, are refused.
+                enum_cast_tests_total += rs.size();
+                if (rs.size() > MAX_ENUM_CAST_RUNS)
+                    sema_err("enum '" + to->enum_name + "' has " + std::to_string(rs.size()) + " separate runs of values, and a checked `n as " +
+                             to->enum_name + "` tests each of them (at most " + std::to_string(MAX_ENUM_CAST_RUNS) +
+                             " are allowed); pick the variant with a `match` in a function of your own", c->loc.line, c->loc.col);
+                else if (enum_cast_tests_total > MAX_ENUM_CAST_TESTS && !enum_cast_tests_reported) {
+                    enum_cast_tests_reported = true;
+                    sema_err("too many checked casts to enums whose values have gaps in this program (more than " +
+                             std::to_string(MAX_ENUM_CAST_TESTS) + " runs of values to test); do the cast in one function and call it",
+                             c->loc.line, c->loc.col);
+                }
                 c->enum_check = true;
                 c->enum_ranges = rs;
                 c->enum_trap = "enum cast: the number is not a value of enum '" + to->enum_name + "' (its values are " + list_values() + ")";
@@ -9502,7 +9545,11 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
     if (auto* c = ast_as<const CastExpr*>(&e)) {
         // int-to-int casts: evaluate the operand (i64 holds all integer widths)
         if (!c->to || !is_num_int(c->to)) return false;
-        return ce_eval_expr(*c->operand, out, ctx, err);
+        if (!ce_eval_expr(*c->operand, out, ctx, err)) return false;
+        // `n as E` with a run-time check: only a number that is a value of E is folded; any other stays a call that traps when it runs
+        if (c->enum_check && !enum_cast_value_ok(c->enum_ranges, out, c->operand->ty && c->operand->ty->prim == Prim::U64, c->to->prim == Prim::U64))
+            return false;
+        return true;
     }
     if (auto* a = ast_as<const AssignExpr*>(&e)) {
         // Only Ident targets are supported in the i64 interpreter.
@@ -10173,6 +10220,7 @@ static bool is_foldable_scalar_type(const Type* t) {
 struct ConstFolder {
     std::string failure;     // why the last fold failed; empty = not a constant
     bool division_by_zero = false;
+    bool enum_cast_bad = false;   // an `n as E` whose number is no value of E
     bool checked = false;    // D2 (--debug): an overflowing signed + - * / neg is an error
     const CallExpr* failed_call = nullptr;   // the call that stopped the fold, if one did
 
@@ -10255,6 +10303,12 @@ struct ConstFolder {
         ConstValue v;
         if (!fold(*c.operand, v)) return false;
         const Type* from = c.operand->ty;
+        // `n as E` that sema left to a run-time check: folded here, so judged here.
+        if (c.enum_check && (v.kind != K::Int || !enum_cast_value_ok(c.enum_ranges, v.i, is_unsigned_64(from), to->prim == Prim::U64))) {
+            enum_cast_bad = true;
+            return fail("casts " + (v.kind != K::Int ? std::string("a value") : is_unsigned_64(from) ? std::to_string(uint64_t(v.i)) : std::to_string(v.i)) +
+                        " to enum '" + to->enum_name + "', and that is not a value of the enum");
+        }
         if (to->is_int()) {
             int64_t r;
             if (v.kind == K::Float) {
@@ -10556,7 +10610,7 @@ struct ConstInitPass {
                     const auto argument_failure = arg_failures.find(folder.failed_call);
                     report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
                                      : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
-                } else if (folder.division_by_zero ||
+                } else if (folder.division_by_zero || folder.enum_cast_bad ||
                            folder.failure.find("division overflow") != std::string::npos ||
                            folder.failure.find("(debug build)") != std::string::npos) {
                     // D3/D2: a / 0, % 0, MIN / -1 or (--debug) overflowing initializer is a definite
