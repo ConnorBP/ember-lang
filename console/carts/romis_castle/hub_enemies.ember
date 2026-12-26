@@ -226,13 +226,16 @@ fn hub_kite_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[]) 
     et[i] += 1;
     ex[i] += ev[i] * KITE_V;
     let px: i64 = ex[i] >> 8;
-    if (ev[i] > 0 && px >= (g_hub_room == 7 ? 110 : 160)) { ex[i] = -10 * FP; }      // Bell Crown: the upper Kite turns back at the Hush veil (x 120), so it never crosses the alcove plank behind it
+    if (ev[i] > 0 && px >= 160) { ex[i] = -10 * FP; }
     if (ev[i] < 0 && px <= -10) { ex[i] = 160 * FP; }
     let ph: i64 = et[i] % KITE_PERIOD;
     let q: i64 = ph / 30;
     let r: i64 = ph % 30;
     let s: i64 = HUB_SINE[(q & 1) == 0 ? r : 30 - r];
     ey[i] = ez[i] + (q >= 2 ? -s : s);
+    // Bell Crown: the upper Kite (flying east) passes out of sight behind the Hush veil (x 120 on) and cannot touch anything there, so it never reaches the alcove plank behind the veil;
+    // its timing is unchanged, only its height is out of the room while it is behind the veil
+    if (ev[i] > 0 && g_hub_room == 7 && px >= 120) { ey[i] = -40; }
 }
 
 // is there ground (a solid tile or a plank) right under a box of this width whose feet are at y?
