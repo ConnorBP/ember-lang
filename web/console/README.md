@@ -50,10 +50,13 @@ change are stored. HELLO is still one file. After editing a part: run the tool, 
 **Where the games live.** The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened
 (`carts/<id>.ember`, a copy of `console/carts/<id>.ember`), and quietly after the first picture, so that an open page plays without a network. `carts/index.json`
 lists them with the length and the SHA-256 of each; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated
-site can never mix versions, and a game that fails the check leaves the player in the launcher with a line in the log. `node tools/build_web_carts.cjs` writes the folder
+site can never mix versions, and a game that fails the check leaves the player in the launcher with a notice on the page and a line in the log. `node tools/build_web_carts.cjs` writes the folder
 (committed; `--check` exits 1 when it is stale and `tools/check_console_web.sh` runs it). The module still holds each game's name, icon and the first 4096 bytes of its text
 (the `@cart.*` header), so a changed game needs a new module only when its header or icon changed (`tools/console_inputs_hash.sh`). A module that still holds every text
-(an older one) runs as before. The staged site does not precache `carts/`; its worker caches each game as it comes.
+(an older one) runs as before. The staged site's worker precaches every game under the address
+the page asks for (`carts/<id>.ember?v=<start of its SHA-256>`) and checks the bytes when it installs; the list has no stamp in its address, so the worker asks the network
+for it first (a newer page never gets an older list) and answers from its cache offline. While a game is on its way the screen says LOADING; a game that cannot be had is
+said in a notice on the page, and a launcher that runs is left as it was.
 
 ## Share and My carts
 

@@ -100,7 +100,10 @@ const setOffline = async (on) => {   // the server drops every connection, and t
   await g.send('Network.setCacheDisabled', { cacheDisabled: on });   // else the browser's own cache still has the web font from the online sections
   await g.send('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 };
-const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js');   // the browser's own update check of the worker is not a cache miss
+// the list of games (carts/index.json) has no stamp in its address, so the worker asks the network for it first, as it does for the page (a newer page must
+// not get an older list), and answers from its cache only when the network gives nothing: it reaches the server on purpose, like a navigation
+const LIST = '/app/carts/index.json';
+const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js' && s.path !== LIST);   // the browser's own update check of the worker is not a cache miss
 const precacheOf = (site) => JSON.parse(/^const PRECACHE = (\[[\s\S]*?\n\]);$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1]);
 const probe = () => g.nav(ORIGIN + '/probe.html');
 
@@ -164,7 +167,7 @@ try {
     await g.nav(APP);
     check(await booted(), 'the next load boots');
     check(await ev("!!navigator.serviceWorker.controller && /\\/app\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)"), 'it is controlled by the worker');
-    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && !/^\/api\//.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose
+    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose
     check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1, 'still one registration');
   });
@@ -253,7 +256,8 @@ try {
     await g.nav(APP);
     check(await booted() && await stampOf() === V2, 'the next open runs the new build ' + V2);
     check(await ev('!!navigator.serviceWorker.controller'), 'and is controlled at once');
-    const fromServer = seen.filter((s) => s.path !== '/app/' && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
+    const fromServer = seen.filter((s) => s.path !== '/app/' && s.path !== LIST && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
+    check(seen.some((s) => s.path === LIST), 'the list of games was asked from the server, like the page');
     check(fromServer.length === 0, 'its files came from the new cache (' + fromServer.slice(0, 3).map((s) => s.path).join(' ') + ')');
     const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");
     check(oldLoad.ok && oldLoad.size > 10000, 'a lazy load that an older open page makes (stamp ' + V1 + ') falls back to the network and gets the file, not a 404 (' + oldLoad.status + ')');
