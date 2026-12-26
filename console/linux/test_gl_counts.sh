@@ -28,6 +28,9 @@ FILES=()
 # the games that show nothing of their shader before a button is pressed get a few presses of A (mask 16)
 press() { case "$1" in lantern_cross|romis_castle) echo "--input 10:16,12:0,30:16,32:0,60:16,62:0,90:16,92:0,120:16,122:0,150:16,152:0" ;; esac; }
 ticks() { case "$1" in romis_castle) echo 160 ;; *) echo "${NT:-30}" ;; esac; }
+# Is a line in the run's output ($o)? Read from a here-string, never `echo "$o" | grep -q`: grep -q leaves at its first match, the echo behind it is then
+# ended by SIGPIPE while it still writes, and with pipefail a line that IS there counts as missing (seen on a busy machine: "the GPU shader path was not on").
+has() { grep -q -- "$1" <<<"$o"; }
 names=()
 for f in "$REPO"/console/carts/*.ember; do
     c="$(basename "$f" .ember)"
@@ -43,8 +46,8 @@ now="$T/now.txt"; FILES+=("$now"); : > "$now"
 for c in "${names[@]}"; do
     o="$(timeout -k 5 150 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$c" --seed 42 --ticks "$(ticks "$c")" --no-audio \
         --width 640 --height 480 --border handheld --status off --display soft --jit-retry $(press "$c") 2>&1)" || { echo "FAIL: $c: the run failed: $o" >&2; exit 1; }
-    echo "$o" | grep -q 'OpenGL ES 2.0 unavailable' && skip "no offscreen OpenGL ES context"
-    echo "$o" | grep -q '^SHADER gpu on' || { echo "$o" | grep -q "^DISPLAY" && ! echo "$o" | grep -q "ES_3" && skip "the context has no ES 3.0"; echo "FAIL: $c: the GPU shader path was not on: $(echo "$o" | grep -E "^(SHADER|shader:)" | head -3)" >&2; exit 1; }
+    has 'OpenGL ES 2.0 unavailable' && skip "no offscreen OpenGL ES context"
+    has '^SHADER gpu on' || { has "^DISPLAY" && ! has "ES_3" && skip "the context has no ES 3.0"; echo "FAIL: $c: the GPU shader path was not on: $(grep -E "^(SHADER|shader:)" <<<"$o" | head -3)" >&2; exit 1; }
     l="$(echo "$o" | sed -n 's/^GLCOUNT .* passes=\([0-9]*\) switches=\([0-9]*\) uploads=\([0-9]*\) bytes=\([0-9]*\)$/\1 \2 \3 \4/p' | tail -n 1)"
     sp="$(echo "$o" | sed -n 's/^GLCOUNT .* shader_pictures=\([0-9]*\) .*/\1/p' | tail -n 1)"
     [ -n "$l" ] || { echo "FAIL: $c: no GLCOUNT line: $o" >&2; exit 1; }
