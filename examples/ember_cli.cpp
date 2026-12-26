@@ -404,11 +404,12 @@ static void usage(FILE* out) {
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
-        "  --budget N         per-call instruction budget (K/M/G suffixes; default 100M;\n"
-        "                     0 = unlimited). Also `// flags: --budget=N` in ember test\n"
-        "                     (a file may lower it, never raise it)\n"
-        "  --max-depth N      call-depth limit, 1 to 512 (default 512). Also\n"
-        "                     `// flags: --max-depth=N` in ember test (lower only)\n"
+        "  --budget N         per-call instruction budget (default 100000000; K/M/G\n"
+        "                     suffixes are binary as for --mem-limit, so 100M is a little\n"
+        "                     more; 0 = unlimited). Also `// flags: --budget=N` in\n"
+        "                     ember test (a file may lower it, never raise it)\n"
+        "  --max-depth N      call-depth limit, 1 to 512 (default 512, which is also the\n"
+        "                     most). Also `// flags: --max-depth=N` in ember test (lower only)\n"
         "  --mem-limit SIZE   per-context cap on extension-store memory (strings, arrays,\n"
         "                     maps, vec/quat/mat, sync objects, ...): bytes, K/M/G\n"
         "                     suffixes, 0 = unlimited (default 256M). Exceeding it traps\n"
@@ -446,6 +447,10 @@ static constexpr int64_t kCliDefaultCallBudget = 100000000;
 // `--budget N` (run, test, live, ...): the per-outer-call budget; `// flags: --budget=N`
 // in a test file may only LOWER it. 0 = unlimited.
 static int64_t g_cli_call_budget = kCliDefaultCallBudget;
+// `--max-depth N`: the call-depth limit, 1..kCliMaxCallDepthCap (the default and
+// the most the CLI's stack holds); `// flags: --max-depth=N` may only lower it.
+static constexpr int32_t kCliMaxCallDepthCap = 512;
+static int32_t g_cli_max_depth = kCliMaxCallDepthCap;
 
 // --mem-limit SIZE (GA-SAFE-03): the per-context extension-store byte quota
 // (store_context.hpp). Applied to every context the CLI creates; 0 = unlimited.
@@ -491,7 +496,9 @@ static bool parse_mem_size(const std::string& in, uint64_t* out) {
 // " (raise with --mem-limit)" after an out-of-memory trap report.
 static const char* cli_trap_hint(ember::TrapReason r) {
     if (r == ember::TrapReason::BudgetExceeded) return " (raise with --budget)";
-    if (r == ember::TrapReason::StackOverflow) return " (raise with --max-depth)";
+    // Only when the limit was lowered: the default is also the most there is.
+    if (r == ember::TrapReason::StackOverflow)
+        return g_cli_max_depth < kCliMaxCallDepthCap ? " (raise with --max-depth)" : "";
     return r == ember::TrapReason::OutOfMemory ? " (raise with --mem-limit)" : "";
 }
 
@@ -581,9 +588,9 @@ struct CliGcMeterScope {
 // The sizing rule is shared with every other host (src/lifecycle.hpp,
 // FX17): host_script_stack_bytes / host_stack_depth_limit.
 static constexpr int32_t kCliMaxCallDepth = 512;
-// `--max-depth N`: the call-depth limit, 1..kCliMaxCallDepth (the big stack is sized
-// for that many worst-case frames); `// flags: --max-depth=N` may only lower it.
-static int32_t g_cli_max_depth = kCliMaxCallDepth;
+// `--max-depth N` is g_cli_max_depth (declared above, next to the budget):
+// 1..kCliMaxCallDepth, the big stack is sized for that many worst-case frames.
+static_assert(kCliMaxCallDepth == kCliMaxCallDepthCap, "the --max-depth cap follows the big stack");
 // 512 worst-case frames (~66 MiB) + 16 MiB for the host's own frames, natives
 // and the frontend's recursion. Reserved address space, committed on use.
 static constexpr size_t kCliBigStackBytes = ember::host_script_stack_bytes(kCliMaxCallDepth);

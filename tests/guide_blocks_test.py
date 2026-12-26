@@ -72,7 +72,7 @@ def main():
                 continue
             n_rs += 1
             p = run(cli, src, tmp, "readme%d.ember" % n_rs)
-            ok = p.returncode not in (2, 70)
+            ok = p.returncode >= 0 and p.returncode not in (2, 70)   # < 0: killed by a signal
             print("%s README block at line %d (rc=%d)" % ("ok  " if ok else "FAIL", line, p.returncode))
             if not ok:
                 fails += 1

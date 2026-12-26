@@ -1061,6 +1061,17 @@ static void first_run_tests(const std::string& cli, const std::string& stub, con
     check(c.rc == 100, "max-depth: a recursion 100 deep passes by default");
     c = run({cli, "run", P("fr_deep.ember"), "--max-depth", "50"}, 60);
     check(c.rc == 70 && has(c, "(raise with --max-depth)"), "max-depth: `--max-depth 50` traps and says how to raise it");
+    // The default depth is also the most there is: no "raise" hint then.
+    write(P("fr_runaway.ember"), "fn d(n: i64) -> i64 { return 1 + d(n + 1); }\nfn main() -> i64 { return d(0); }\n");
+    c = run({cli, "run", P("fr_runaway.ember")}, 60);
+    check(c.rc == 70 && has(c, "stack overflow") && !has(c, "raise with --max-depth"),
+          "max-depth: a trap at the default depth does not tell the author to raise what cannot be raised");
+    c = run({cli, "run", P("fr_runaway.ember"), "--max-depth", "512"}, 60);
+    check(c.rc == 70 && !has(c, "raise with --max-depth"), "max-depth: nor at an explicit --max-depth 512");
+    // K/M/G are binary: the documented default is 100000000, and a header equal to it is not a raise.
+    write((dir / "fr_eq" / "valid_a_eq.ember").string(), "// flags: --budget=100000000 --max-depth=512\n// expect: 1\nfn main() -> i64 { return 1; }\n");
+    c = run({cli, "test", (dir / "fr_eq").string()}, 60);
+    check(c.rc == 0 && has(c, "ok 1 - valid_a_eq"), "flags: a header equal to the default limits is accepted");
     c = run({cli, "run", P("fr_deep.ember"), "--max-depth", "100000"}, 60);
     check(c.rc == 2 && has(c, "--max-depth"), "max-depth: a value above the host's limit is a usage error");
 

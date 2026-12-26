@@ -63,7 +63,7 @@ ember test dir                   # run every .ember file in dir as a test
 
 The exit code of `ember run` is the low 8 bits of the value `main` returns, so `return 3;` ends the process with code 3. A trap (for example an index out of range) ends it with code 70 and a message on standard error.
 
-A program that runs too long or recurses too deep is stopped by a trap and the message says how to raise the limit: `--budget N` raises the instruction budget of a call (default 100M, suffixes K, M and G work), and `--max-depth N` lowers the call depth limit (default 512).
+A program that runs too long or recurses too deep is stopped by a trap. `--budget N` sets the instruction budget of a call (default 100 million; the suffixes K, M and G work, and `0` means no limit), and the trap message ends with `(raise with --budget)`. Calls can nest 512 deep; `--max-depth N` can lower that, never raise it.
 
 Other hosts (a game, an editor panel, the Ember Pocket console) run the same scripts; each decides where printed output goes. Everything else in this guide is about the script side, which is the same everywhere.
 

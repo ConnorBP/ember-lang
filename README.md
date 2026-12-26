@@ -205,9 +205,11 @@ ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile o
   by a host running the other one.
 - `--fn` overrides the entry. `--dump` prints each compiled fn's slot, byte
   size, and reloc count. `--emit-em` precompiles to a `.em` bundle.
-- `--budget N` (instructions per call, default 100M) and `--max-depth N` (call depth, 1 to 512,
-  default 512) work on `run`, `test`, `live` and `pipe`; K, M and G suffixes are accepted. A trap
-  for either says "(raise with --budget)" / "(raise with --max-depth)". In `ember test`, a file's
+- `--budget N` (instructions per call, default 100000000, `0` = unlimited) and `--max-depth N`
+  (call depth, 1 to 512; 512 is the default and the most) work on `run`, `test`, `live` and `pipe`;
+  K, M and G suffixes are accepted (binary, as for `--mem-limit`). A budget trap says
+  "(raise with --budget)"; a depth trap says "(raise with --max-depth)" when the limit was
+  lowered. In `ember test`, a file's
   `// flags: --budget=N` / `--max-depth=N` header may lower a limit, never raise it.
 - `print`, `println`, `print_i64` and `print_f64` work without any flag in
   `ember run`, `test`, `live`, `pipe` and bundled programs.
