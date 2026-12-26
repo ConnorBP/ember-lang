@@ -1318,6 +1318,9 @@ Later, with the reason:
 - [x] A `return`, `break` or `continue` above a `defer` that reads a local was refused ("unresolved identifier"): the defers below an exit are left out there now, in both code generators (`valid_defer_below_early_exit`).
 - [x] A `has` or `get` with a wrong key inside an index that is checked twice is reported once and stays whole; no internal name shows in a message (`sema_invalid_map_get_checked_again`, `sema_invalid_map_get_named_as_written`).
 - [ ] Broken programs as a test: a generator that nests has, get, index, len, pop and wrong names (42,000 of them ran without a crash by hand) should run a small fixed set in CI.
+- [x] A shader that returns a number which only may be negative (`return 11 + ... as i64;`) in a cart that never clears its screen kept up to eight calls alive since #137, and a chip drew them all in every picture (the plasma example fell from 61 to 47 pictures a second on the RK3326): what it keeps under it is what was drawn in the same tick now (`shader_core_test`, "never cleared").
+- [ ] A shader that says `-1` itself in a cart that never clears still piles up to eight calls: say so when the cart is built, as for `pget`.
+
 
 - [ ] At landing: web modules due at landing (rebuild and re-stamp `console/web_module_inputs.txt`; `sema.cpp` changed a message), `node tools/embed_console_docs.cjs` (the guide changed).
 - [x] A shader that may leave a pixel is drawn by the chip in several passes, about three times as slow for a block world: let the one-pass path take the picture under the call as a texture, so that a `-1` or a `mut` colour costs next to nothing. Built in `feat/one-pass-leaves` (see the last section).
