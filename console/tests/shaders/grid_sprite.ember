@@ -1,0 +1,41 @@
+// A grid whose shader reads the sprites with sget: each cell takes the colour of a sprite pixel, and the game draws the sprite anew now and then
+// (the changed rows of the sheet must reach the chip before the fill, as an array's do).
+fn art(k: i64) {
+    if (k == 0) {
+        sprite(r"""
+            1.2.3.4.
+            .5.6.7.8
+            9.a.b.c.
+            .d.e.f.1
+        """, 2);
+    } else {
+        sprite(r"""
+            .8.7.6.5
+            4.3.2.1.
+            .f.e.d.c
+            b.a.9.8.
+        """, 2);
+    }
+}
+
+@grid(40, 36) @shader
+fn stamp(x: i64, y: i64) -> i64 {
+    let c: i64 = sget(2, x & 7, y & 3);
+    if (c < 0) { return stamp[x, y] / 2; }
+    return c * 16 + (stamp[x - 1, y] & 15);
+}
+
+@shader
+fn view(x: f32, y: f32) -> i64 {
+    return (stamp[x as i64 / 4, y as i64 / 4] / 16) & 15;
+}
+
+@entry
+fn boot() -> i64 { art(0); return 1; }
+
+@on_tick
+fn tick() {
+    if (frame() % 5 == 2) { art((frame() / 5) % 2); }
+    fill(stamp);
+    shade(view);
+}

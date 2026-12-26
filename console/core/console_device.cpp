@@ -97,6 +97,7 @@ void device_reset(uint32_t seed) {
     d.tscale = 1;
     for (int i = 0; i < kPaletteSize; ++i) d.palmap[i] = uint8_t(i);
     for (Sprite& s : d.bank) s.w = s.h = 0;
+    sprite_touch();
     d.btn_now = d.btn_prev = 0;
     for (int8_t& a : d.axes) a = 0;
     d.aq_n = 0;
@@ -145,6 +146,27 @@ static inline bool away_skip(int i, int old) {
     return false;
 }
 
+// The sprite sheet as one array for the shaders (sget): 64 sprites of 32 x 32 bytes, 255 where clear or outside the sprite's own size. Packed again only when a
+// sprite changed (every write of the bank counts), so a host that compares rows sends nothing for a sheet that stays.
+static uint8_t g_sheet[size_t(kMaxSprites) * kMaxSpriteDim * kMaxSpriteDim];
+static uint64_t g_sprite_gen = 1, g_sheet_gen = 0;
+void sprite_touch() { ++g_sprite_gen; }
+const uint8_t* device_sprite_sheet() {
+    if (g_sheet_gen != g_sprite_gen) {
+        for (int id = 0; id < kMaxSprites; ++id) {
+            const Sprite& sp = device().bank[id];
+            uint8_t* o = g_sheet + size_t(id) * kMaxSpriteDim * kMaxSpriteDim;
+            for (int y = 0; y < kMaxSpriteDim; ++y)
+                for (int x = 0; x < kMaxSpriteDim; ++x) {
+                    const uint8_t v = (x < sp.w && y < sp.h) ? sp.px[y * kMaxSpriteDim + x] : uint8_t(255);
+                    o[y * kMaxSpriteDim + x] = v < 16 ? v : uint8_t(255);
+                }
+        }
+        g_sheet_gen = g_sprite_gen;
+    }
+    return g_sheet;
+}
+
 static bool g_name_rule = true;
 bool native_is_overridable(const std::string& name) {
     if (!g_name_rule) return false;
@@ -157,7 +179,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth"};
+        "thing_near", "thing_nth", "sget"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -527,6 +549,7 @@ int64_t n_sprite(uint8_t* p, int64_t len, int64_t id) {
     Sprite s;
     if (!parse_art(p, len, sid, "sprite", s)) return 0;
     g_dev.bank[sid] = s;
+    sprite_touch();
     g_dev.zmap_on[sid] = false;   // a new picture drops its depth map; a rejected one keeps both
     return 1;
 }
@@ -558,6 +581,14 @@ int64_t n_zsprite(uint8_t* p, int64_t len, int64_t id) {
         std::memcpy(g_dev.zmap[sid] + j * kMaxSpriteDim, m.px + j * kMaxSpriteDim, size_t(m.w));
     g_dev.zmap_on[sid] = true;
     return 1;
+}
+// sget(id, x, y): the colour 0..15 of one pixel of sprite `id`, -1 where it is clear or outside the sprite (the same pixels `spr` draws, unflipped, before the palette map)
+int64_t n_sget(int64_t id, int64_t x, int64_t y) {
+    if (id < 0 || id >= kMaxSprites) return -1;
+    const Sprite& s = g_dev.bank[id];
+    if (x < 0 || y < 0 || x >= s.w || y >= s.h) return -1;
+    const uint8_t v = s.px[y * kMaxSpriteDim + x];
+    return v < 16 ? int64_t(v) : -1;
 }
 void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
     Work wk;
@@ -1104,6 +1135,7 @@ int64_t n_cart_load_icon(int64_t idx, int64_t slot) {
         std::memcpy(s.px + y * kMaxSpriteDim, e->icon.px.data() + size_t(y) * size_t(s.w), size_t(s.w));
     }
     g_dev.bank[int(slot)] = s;
+    sprite_touch();
     g_dev.zmap_on[int(slot)] = false;
     wk.extra = int64_t(s.w * s.h) >> 3;
     return 1;
@@ -1241,6 +1273,7 @@ int64_t n_market_icon(int64_t idx, int64_t slot) {
         std::memcpy(s.px + y * kMaxSpriteDim, e->icon.px.data() + size_t(y) * size_t(s.w), size_t(s.w));
     }
     g_dev.bank[int(slot)] = s;
+    sprite_touch();
     g_dev.zmap_on[int(slot)] = false;
     wk.extra = int64_t(s.w * s.h) >> 3;
     return 1;
@@ -1989,6 +2022,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_thing_del>(m, "thing_del", I, {I});                   // 145
     reg<&n_thing_near>(m, "thing_near", I, {I, I, I, I});        // 146
     reg<&n_thing_nth>(m, "thing_nth", I, {I});                   // 147
+    reg<&n_sget>(m, "sget", I, {I, I, I});                       // 148 (after the others: a native's number is its place in this list)
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it
