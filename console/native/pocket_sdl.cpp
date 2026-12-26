@@ -212,11 +212,16 @@ struct AudioSynth {
                 }
             }
         }
+        if (warm) warm->join();   // the wavetables of the rate are built by now when it is the one guessed
+        ember::lt_event("sched_begin");
         sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
+        ember::lt_event("sched_end");
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
         sched->set_buffer_samples(have.samples);
+        ember::lt_event("filters_begin");
         start_filters(have.freq);
+        ember::lt_event("filters_end");
         SDL_PauseAudioDevice(dev, 0);
         return true;
     }
@@ -237,16 +242,61 @@ struct AudioSynth {
     // ONE lane (the ANS13 measured 45 percent of a core for one lane, and two tripped the safety cut within 0.4 s); the first to
     // sound is filtered, and a tune puts its bass first, then lead, then arp. EMBER_POCKET_FILTERS=0
     // plays every tune dry, EMBER_POCKET_FILTER_QUALITY=0|1 and EMBER_POCKET_FILTER_LANES=1..3 override.
-    void start_filters(int rate) {
+    // The settings of the lane filters, from the build and the environment (0 lanes: no filters at all).
+    static void filter_plan(int& quality, int& lanes) {
+        lanes = 0;
         const char* off = std::getenv("EMBER_POCKET_FILTERS");
         if (off && std::strcmp(off, "0") == 0) return;
 #if defined(__aarch64__)
-        int quality = 0, lanes = 1;
+        quality = 0; lanes = 1;
 #else
-        int quality = 1, lanes = 3;
+        quality = 1; lanes = 3;
 #endif
         if (const char* q = std::getenv("EMBER_POCKET_FILTER_QUALITY")) quality = std::atoi(q) != 0;
         if (const char* l = std::getenv("EMBER_POCKET_FILTER_LANES")) lanes = std::clamp(std::atoi(l), 1, 3);
+    }
+    // What a thread of its own made while the cart loaded and the display came up (AudioWarm below): the lane filters for a rate, and the shared
+    // wavetables of that rate (the scheduler's constructor finds them built). Used only when the device really gives that rate; else made here as before.
+    struct AudioWarm {
+        std::thread th;
+        std::unique_ptr<ember::pocket::EmberLaneFilters> filters;
+        int rate = 0, quality = 0;
+        bool filters_ok = false;
+        void start() {
+            int lanes = 0;
+            filter_plan(quality, lanes);
+            rate = 48000;   // what pick_audio_rate gives where SDL cannot name the device's rate (ALSA), the usual case on the handhelds
+            if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
+                const long v = std::strtol(e, nullptr, 10);
+                if (v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) rate = int(v);
+            }
+            th = std::thread([this, lanes]() {
+                ember::lt_event("audio_warm_begin");
+                (void)ember::pocket::detail::shared_for(rate);
+                if (lanes > 0) {
+                    auto f = std::make_unique<ember::pocket::EmberLaneFilters>();
+                    std::string err;
+                    filters_ok = f->init(rate, quality, err);
+                    if (filters_ok) filters = std::move(f);
+                }
+                ember::lt_event("audio_warm_end");
+            });
+        }
+        // Waits for the thread; a result for another rate or quality is dropped.
+        void join() { if (th.joinable()) th.join(); }
+        ~AudioWarm() { join(); }
+    };
+    AudioWarm* warm = nullptr;
+
+    void start_filters(int rate) {
+        int quality = 0, lanes = 0;
+        filter_plan(quality, lanes);
+        if (lanes == 0) return;
+        if (warm) {
+            warm->join();
+            if (warm->filters && warm->rate == rate && warm->quality == quality) { filters = std::move(warm->filters); sched->set_lane_hook(filters.get(), lanes); return; }
+            warm->filters.reset();
+        }
         filters = std::make_unique<ember::pocket::EmberLaneFilters>();
         std::string err;
         if (!filters->init(rate, quality, err)) { filters.reset(); return; }
@@ -532,6 +582,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     Uint32 init_flags = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
     if (!opt.no_audio) init_flags |= SDL_INIT_AUDIO;
+    ember::pocket::AudioSynth::AudioWarm audio_warm;   // (declared before the display gate: the thread works while the menu lets go of the screen)
+    if (!opt.no_audio) audio_warm.start();
     if (!opt.display_gate.empty()) {
         // Started before the menu let go of the display: the cart loads on its thread meanwhile; the display opens when the launcher says so.
         ember::lt_event("display_gate_begin");
@@ -723,8 +775,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     ember::lt_event("model_ready");
-    // (Not before the load has joined: the lane filters compile Ember scripts and read the code generation level the load sets.)
+    // (The lane filters are machine code made at build time: an instance of each is made on a thread of its own early on, AudioWarm.)
     AudioSynth synth;
+    synth.warm = &audio_warm;
     if (!opt.no_audio) {
         if (synth.init(opt.quiet)) {
             if (!opt.quiet) {
