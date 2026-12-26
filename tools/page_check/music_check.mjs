@@ -154,6 +154,7 @@ async function runModule(tag, hash, first, q) {
     await ev(`(function () { const b = ${mkBtn(label)}; if (b) b.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30);
     const at = () => evj(`(function () { const b = ${mkBtn(label)}; if (!b) return null; const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
     let r = await at();
+    for (let k = 0; k < 30 && !r; k++) { await sleep(500); r = await at(); }   // the panel's body is made a moment after it opens, longer on a busy machine
     for (let k = 0; k < 8 && r; k++) { await sleep(60); const r2 = await at(); const still = r2 && Math.abs(r2.cx - r.cx) < 0.5 && Math.abs(r2.cy - r.cy) < 0.5; r = r2; if (still) break; }   // a button that is still moving (a scroll, a panel drawn again on a busy machine) is not clicked yet
     if (!r) throw new Error('no panel button ' + label + ' (buttons: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent; }).join('|')")) + ')');
     await click(r.cx, r.cy);
@@ -169,7 +170,7 @@ async function runModule(tag, hash, first, q) {
   const phoneApp = () => ev('!!(EP.App && EP.App.phone && EP.App.phone.active())');           // below 600 px the panel is a sheet of the phone shell: it opens through the shell
   const mkOpen = async () => {
     if (await phoneApp()) { if (!(await ev("document.getElementById('musicPanel').open"))) { await ev("EP.App.phone.open('music')"); await sleep(350); await sheetsStill(); } return; }
-    if (!(await ev("document.getElementById('musicPanel').open"))) await clickSel('#musicPanel > summary');
+    for (let k = 0; k < 4 && !(await ev("document.getElementById('musicPanel').open")); k++) { await clickSel('#musicPanel > summary'); await wait("document.getElementById('musicPanel').open", 2500); }   // the page may still be moving a notice when the click lands
   };
   const mkShut = async () => {
     if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sleep(350); await sheetsStill(); } return; }
