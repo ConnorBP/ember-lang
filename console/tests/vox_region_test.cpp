@@ -830,6 +830,37 @@ void fixture_test(const std::string& repo, bool write) {
 
 }  // namespace
 
+// ------------------------------------------------------------------ things through the real files: a farm, the program again, the same things (the store does not look into the bytes)
+void things_files_test() {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  int64_t hash1 = 0, n1 = 0;
+  {
+    Host h;
+    h.base = d.base();
+    h.use_files = true;
+    if (!start(h, 0, 0)) { ok(false, "things in files: the cart starts"); stop(h); return; }
+    for (int i = 0; i < 30; ++i) { S()[13] = 0; cmd(3, 1, 10 + 3 * i, 30, 6 + (i % 5) * 3, 100 + i, i % 7, 0); tick(h); }
+    for (int k = 0; k < 9; ++k) { S()[13] = k; cmd(3, 2, 5, 31, 5, 200 + k, 9 - k, 0); tick(h); }
+    S()[13] = 3; cmd(3, 3, -40, 31, 20, -5, 77, 1 << 20); tick(h);   // the cow stands in the next region: a second file
+    cmd(4); tick(h);
+    hash1 = S()[31]; n1 = S()[32];
+    stop(h);
+  }
+  ok(n1 == 40 && d.count() >= 2, "things in files: 40 things are made and their two regions are files on the card (" + std::to_string(n1) + " things, " + std::to_string(d.count()) + " files)");
+  {
+    Host h2;
+    h2.base = d.base();
+    h2.use_files = true;
+    const bool up = start(h2, 0, 0);
+    tick(h2, 30);
+    cmd(4); tick(h2);
+    ok(up && S()[31] == hash1 && S()[32] == 40 && S()[30] == 0, "things in files: after the program starts again from the card the same 40 things are there and vox_saved is 0 (" + std::to_string(S()[32]) + " things, vox_saved " + std::to_string(S()[30]) + ")");
+    stop(h2);
+  }
+  vox::reg_test_knob(0, 0);
+}
+
 int main(int argc, char** argv) {
   std::string repo; bool write_fixture = false, bench = false; std::string example, measure; int measure_min = 30;
   for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; else if (!std::strcmp(argv[i], "--measure") && i + 1 < argc) measure = argv[++i]; else if (!std::strcmp(argv[i], "--minutes") && i + 1 < argc) measure_min = std::atoi(argv[++i]); else if (!std::strcmp(argv[i], "--example") && i + 1 < argc) example = argv[++i]; }
@@ -846,6 +877,7 @@ int main(int argc, char** argv) {
   ok(world_number_ok(), "a world number named by the cart before is not the next cart's: its changes are stored under its own world");
   ok(hostile_load_ok(), "a region delivered as a file for another region, or as garbage, is refused: the land there is as the rule makes it, nothing is written outside, and the game is told (vox_saved bit 4)");
 
+  things_files_test();
   // ---- a tower, a pit, 5,000 blocks, the program again
   for (int far_out = 0; far_out < 2; ++far_out) {
     const int64_t bx = far_out ? 100000000 : 100, bz = far_out ? -50000000 : 100;
