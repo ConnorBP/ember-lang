@@ -4,7 +4,8 @@
 #   tests/hostile/run_hostile.sh HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]
 #   tests/hostile/run_hostile.sh --long SECONDS SEED HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]    a long run by hand (batches of new programs)
 #
-# Also 300 programs of the scenario tval (maps whose values are texts) natively and 40 under qemu.
+# Also 300 programs of the scenario tval (maps whose values are texts) natively and 40 under qemu, and 200 of the scenario handles
+# (calls through function handles and lambdas) natively and 30 under qemu.
 # Fixed set: 1500 programs (seed 101) on this machine's JIT, and 150 programs (seed 102) on an AArch64 build under qemu-user, if the second
 # binary is given. In both, every program runs on the interpreter and on JIT levels 0 and 2 and the three must agree: same result, same trap
 # (message, line, column), same units, same globals. The 150 programs also run natively here and their interpreter transcripts must be
@@ -39,6 +40,9 @@ HOST="${1:?usage: run_hostile.sh HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]}"; ARM="${2:
 # maps whose values are texts: only that scenario, 300 programs natively and 40 under qemu
 "$PY" -B "$GEN" --seed 103 --count 300 --only tval --out "$WORK/tval.txt" || exit 1
 "$PY" -B "$GEN" --seed 104 --count 40 --only tval --out "$WORK/tval_arm.txt" || exit 1
+# calls through function handles and lambdas (the JIT checks the layout of every indirect call): 200 natively, 30 under qemu
+"$PY" -B "$GEN" --seed 105 --count 200 --only handles --out "$WORK/handles.txt" || exit 1
+"$PY" -B "$GEN" --seed 106 --count 30 --only handles --out "$WORK/handles_arm.txt" || exit 1
 rc=0
 "$HOST" --strict --min-jit 80 --verbose "$WORK/host.txt" > "$WORK/host.log" 2>&1 &
 P1=$!
@@ -58,12 +62,17 @@ fi
 "$HOST" --strict --min-jit 80 --verbose "$WORK/tval.txt" > "$WORK/tval.log" 2>&1 || { rc=1; echo "FAIL: text value programs (native)"; }
 # shellcheck disable=SC2086
 [ -n "$ARM" ] && { $QEMU "$ARM" --strict --min-jit 80 --verbose "$WORK/tval_arm.txt" > "$WORK/tval_arm.log" 2>&1 || { rc=1; echo "FAIL: text value programs (arm64 under qemu)"; }; }
+"$HOST" --strict --min-jit 80 --verbose "$WORK/handles.txt" > "$WORK/handles.log" 2>&1 || { rc=1; echo "FAIL: handle and lambda programs (native)"; }
+# shellcheck disable=SC2086
+[ -n "$ARM" ] && { $QEMU "$ARM" --strict --min-jit 80 --verbose "$WORK/handles_arm.txt" > "$WORK/handles_arm.log" 2>&1 || { rc=1; echo "FAIL: handle and lambda programs (arm64 under qemu)"; }; }
 tail -3 "$WORK/host.log"
 [ -n "$ARM" ] && tail -3 "$WORK/arm.log"
 tail -1 "$WORK/tval.log"
 [ -n "$ARM" ] && tail -1 "$WORK/tval_arm.log"
+tail -1 "$WORK/handles.log"
+[ -n "$ARM" ] && tail -1 "$WORK/handles_arm.log"
 if [ "$rc" != 0 ]; then
-  grep -h -A8 '^DIFF\|^FAIL\|^HANG\|^INVALID' "$WORK/host.log" "$WORK/tval.log" "${ARM:+$WORK/arm.log}" 2>/dev/null | head -80
+  grep -h -A8 '^DIFF\|^FAIL\|^HANG\|^INVALID' "$WORK/host.log" "$WORK/tval.log" "$WORK/handles.log" "${ARM:+$WORK/arm.log}" 2>/dev/null | head -80
 fi
 echo "hostile programs: exit $rc (logs in $WORK)"
 exit $rc
