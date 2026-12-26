@@ -157,7 +157,7 @@ async function runModule(tag, hash) {
 
     // ---- 4. close cleanly & reopen with Alt+M ----
     await clickSel('#tilemapPanel > summary');
-    await sleep(150);
+    await wait("!document.getElementById('tilemapPanel').open", 3000);   // a fixed 150 ms was too short on a busy machine
     check(!(await ev("document.getElementById('tilemapPanel').open")), T('clicking panel summary closes #tilemapPanel cleanly'));
 
     await ev('EP.App.editor().ext.ta.focus()');

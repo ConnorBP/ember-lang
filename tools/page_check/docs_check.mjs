@@ -257,9 +257,11 @@ async function desktop(label) {
     const card = await evj("(function () { const c = document.querySelector('.dx-card'); return { t: c.textContent, n: c.querySelectorAll('button').length }; })()");
     check(/native/i.test(card.t) && card.n >= 2, T('a native card has its group and buttons (' + card.t.slice(0, 60) + ')'));
     await shot('desktop_card');
+    // the scroll above moved the page under the pointer and a timer may have opened another card: rest on the term again, wait for its card, then go to the card
+    await hover(t.cx, t.cy); await wait("!document.querySelector('.dx-card').hidden", 3000); await sleep(300);
     const cc = await evj("(function () { const r = document.querySelector('.dx-card').getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()");
     await hover(cc.cx, cc.cy);
-    check(await ev("!document.querySelector('.dx-card').hidden"), T('the card stays while the pointer is on it'));
+    check(await ev("!document.querySelector('.dx-card').hidden"), T('the card stays while the pointer is on it (card centre ' + Math.round(cc.cx) + ',' + Math.round(cc.cy) + ' is ' + await ev('(function () { const e = document.elementFromPoint(' + cc.cx + ', ' + cc.cy + '); return e && (e.className + " " + e.tagName) + "; card hidden " + document.querySelector(".dx-card").hidden + " rect " + JSON.stringify(document.querySelector(".dx-card").getBoundingClientRect()); })()') + ')'));
     await hover(5, 5); await sleep(500);
     check(await ev("document.querySelector('.dx-card').hidden"), T('moving away closes it'));
     const t2 = await centre('.dx-example .nat.dx-term');
@@ -523,7 +525,12 @@ async function desktop(label) {
     await reset();
     await caretAt('@entry', 1);
     await ev("EP.App.editor().textarea.focus()");
-    await pressSel('#dx-g-Sound .doc-code .dx-act'); await sleep(900);
+    // a declaration example that is insertable: the jingle of the Ember Pocket page (the Sound group's own example is a snippet that needs a global now)
+    await showTab('guide'); await openPage('Ember Pocket');
+    check(await ev("(function () { const bs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc .doc-code'), function (b) { return /fn jingle_start/.test(b.textContent) && b.querySelector('.dx-act'); }); if (!bs[0]) return false; bs[0].setAttribute('data-probe', 'jingle'); return true; })()"), T('the guide has the jingle example with an Insert button'));
+    await caretAt('@entry', 1);
+    await ev("EP.App.editor().textarea.focus()");
+    await pressSel('[data-probe=jingle] .dx-act'); await sleep(900);
     const placed = await editorText();
     check(placed.indexOf('fn jingle_start') > 0 && placed.indexOf('fn jingle_start') < placed.indexOf('@entry') && placed.indexOf('@entry\nfn boot') > 0 && !/cannot be called by the host/.test(await logText()), T('a caret on @entry and a declaration: it goes above the annotation, not between it and its function'));
     check(/Inserted at line/.test((await toast()) || ''), T('the message says where'));

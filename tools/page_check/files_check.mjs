@@ -86,7 +86,13 @@ const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, 
 const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
 
 // a fragment-only navigation does not reload, so every load goes through a blank page first
-const reload = async () => { await g.nav('about:blank'); await g.nav(URL0); };
+// a reload comes back to the cart the page had open (the page keeps it in its prefs): the page boots the launcher unless ?cart= names a cart
+const reload = async () => {
+  let open = null; try { open = await ev(`(function () { try { return JSON.parse(localStorage.getItem(${JSON.stringify(NS)} + 'prefs') || '{}').cart || null; } catch (e) { return null; } })()`); } catch (e) { open = null; }
+  await g.nav('about:blank');
+  const u = new URL(URL0); if (typeof open === 'string' && open && open !== 'launcher') u.searchParams.set('cart', open);
+  await g.nav(u.toString());
+};
 const fillStorage = (freeChars) => ev(`(function () {
   const filler = []; let n = 0;
   [100000, 10000, 1000].forEach(function (size) {

@@ -34,6 +34,8 @@ import { launch, sleep } from '../display/gl/cdp.mjs';
 import { decodePng } from '../display/gl/png.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
+// the number of files of HOMEFIRE is what its folder holds (the cart grows)
+const HOME_PARTS = fs.readdirSync(path.join(path.resolve(process.argv[2] || '.'), 'console', 'carts', 'homefire')).filter((n) => /\.ember$/.test(n)).length;
 const BASE = process.env.BASE ? path.resolve(process.env.BASE) : '';
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
 const PORT = +(process.env.PORT || 9853), DBG = +(process.env.DBG || 9855);
@@ -318,7 +320,8 @@ async function main() {
         // the cart picker
         const pickGap = await ev(`(function () { const s = document.getElementById('cartPick'); return Math.round(s.parentElement.getBoundingClientRect().right - s.getBoundingClientRect().right); })()`);
         check(pickGap >= 0 && pickGap <= 20, T('the cart picker fills its row of the sheet (' + pickGap + ' px short of the row end)'));
-        await ev(`(function () { const s = document.getElementById('cartPick'); s.value = Array.prototype.filter.call(s.options, function (o) { return o.value !== 'last_ember'; })[0].value;   // the launcher is first in the picker now and the cart opened is last_ember s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        // the launcher is first in the picker now and the cart opened is last_ember: take another one than that
+        await ev(`(function () { const s = document.getElementById('cartPick'); s.value = Array.prototype.filter.call(s.options, function (o) { return o.value !== 'last_ember'; })[0].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
         await wait("EP.App.state.cartId !== 'last_ember'", 8000);
         const title = await ev(`document.querySelector('${M} .ph-mtitle').textContent`);
         check((await ev('EP.App.state.cartId')) === (await ev("document.getElementById('cartPick').value")) && title.length > 0 && title !== 'LAST EMBER', T('the cart picker switches the cart (' + await ev('EP.App.state.cartId') + ')'));
@@ -781,9 +784,9 @@ async function main() {
         const openFiles = async () => {
           await tapSel('#workCol > .ph-head > button[aria-label^="Files"]'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
         };
-        const parts = ['main.ember', 'constants.ember', 'sprites.ember', 'world.ember', 'hazards.ember', 'hud_game.ember'];
+        const parts = ['main.ember', 'constants.ember', 'sprites.ember', 'world.ember', 'hazards.ember', 'hud_game.ember', 'scoreboard.ember'];
         await openCode();
-        check((await ev('EP.App.session().order.join()')) === parts.join() && (await active()) === 'main.ember', T('the cart opens as its six files on main.ember (' + await ev('EP.App.session().order.join() + " on " + EP.App.session().active + " of " + EP.App.state.cartId') + ')'));
+        check((await ev('EP.App.session().order.join()')) === parts.join() && (await active()) === 'main.ember', T('the cart opens as its ' + parts.length + ' files on main.ember (' + await ev('EP.App.session().order.join() + " on " + EP.App.session().active + " of " + EP.App.state.cartId') + ')'));
         check(await ev("getComputedStyle(document.getElementById('fileTabs')).display !== 'none'") && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 1, T('the editor sheet shows the tab row with the one open tab (' + await ev("getComputedStyle(document.getElementById('fileTabs')).display + ' ' + document.querySelectorAll('#fileTabs .ft-tab').length") + ')'));
         await openFiles();
         await noScroll(T('Files sheet'));
@@ -842,7 +845,7 @@ async function main() {
 
         await openSheet('code');
         const entry = await ev('EP.App.session().entry'), parts = await evj('EP.App.session().order'), part = parts[3];
-        check(parts.length === 20 && (await active()) === entry, T('HOMEFIRE opens as ' + parts.length + ' files on ' + entry));
+        check(parts.length === HOME_PARTS && (await active()) === entry, T('HOMEFIRE opens as ' + parts.length + ' files on ' + entry));
         let hd = await head();
         fits(hd, 'no errors', false);
         check(!hd.markShown && (await ev(`document.querySelector(${JSON.stringify(FILES)}).getAttribute('aria-label')`)) === 'Files', T('no error in another file: the Files button carries no mark'));
@@ -954,7 +957,11 @@ async function main() {
       [667, 375, [0, 0, 21, 47], 'notch left', true], [667, 375, [0, 47, 21, 0], 'notch right', false]];
     const FIELDS = `Array.prototype.filter.call(document.querySelectorAll('input, textarea, select'), function (e) { return !/^(checkbox|radio|range|file|hidden|button)$/.test(e.type); }).map(function (e) { return [e.id || e.className || e.tagName, parseFloat(getComputedStyle(e).fontSize)]; })`;
     await g.send('Emulation.setUserAgentOverride', { userAgent: IOS_UA });
-    for (const [w, h, ins, label, full] of IOS_CASES) {
+    // a browser without the override (Chromium 135 has none: env() stays 0) cannot run this section: say so and go on, the section needs the insets to be real
+    await setInsets(47, 0, 34, 0); await g.nav('data:text/html,<body>');
+    const insetsWork = (await ev("(function () { const d = document.createElement('div'); d.style.cssText = 'position:fixed;padding-top:env(safe-area-inset-top,0px)'; document.body.appendChild(d); const v = parseFloat(getComputedStyle(d).paddingTop); d.remove(); return v; })()")) === 47;
+    if (!insetsWork) console.log('SKIP ios: this browser ignores Emulation.setSafeAreaInsetsOverride (env(safe-area-inset-top) reads 0), the iPhone sections are not run');
+    for (const [w, h, ins, label, full] of (insetsWork ? IOS_CASES : [])) {
       const [it, ir, ib, il] = ins;
       const land = w > h, lim = { t: land ? 0 : it, r: ir, b: ib, l: il };
       const T = (x) => w + 'x' + h + ' iPhone ' + label + ' (insets ' + ins.join('/') + '): ' + x;
