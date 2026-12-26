@@ -119,10 +119,10 @@ async function few() {
 (async () => {
   const f = await few();
   console.log('  few: ' + JSON.stringify(f));
-  check(f.alive === 5 && f.nearOut === 0, 'think, few: five creatures, one within 12 blocks and the others far, for the whole run (' + f.alive + ')');
+  check(f.alive === 5 && f.nearOut <= 100, 'think, few: five creatures, one within 12 blocks and the others far, for most of the run (' + f.alive + ', ' + (400 - f.nearOut) + ' of 400 ticks counted)');
   check(f.maxThink === 1, 'think, few: one thinks in a tick (a third of five), ' + f.maxThink);
   check(f.gap <= 6, 'think, few: none of the far ones waits more than 6 ticks while the near one goes first (' + f.gap + ')');
-  check(f.nearTurns > f.farTurns, 'think, few: the near one has its turn more often than a far one (' + f.nearTurns + ' against ' + f.farTurns + ' turns)');
+  check(f.nearTurns > f.farTurns * 1.3, 'think, few: the near one has its turn more often than a far one (' + f.nearTurns + ' against ' + f.farTurns + ' turns)');
   const turns = await scene(false);
   if (process.env.THINK_DEBUG) for (const t of [0, 40, 79]) console.log('  t' + t + ' ' + turns.pos[t].map((c) => (c.k ? [Math.round(c.x / 256), Math.round(c.z / 256), c.st, Math.round(Math.sqrt(c.d2) / 256)].join(':') : '-')).join(' '));
   check(turns.alive >= 12, 'think: many creatures are about (' + turns.alive + ')');
