@@ -1328,7 +1328,7 @@ Later, with the reason:
 - [x] The JavaScript twin of the store is run by the corpus after all: the self-contained module refuses lists and maps (`aggregate_slot`, rows in `allowlist_none.txt` / `allowlist_default.txt`), but the imported-memory module (the carts' form) compiles them, and the ten `map[K]string` fixtures give the same lines on the interpreter, the JIT and the wasm module with `run_wasm.cjs` (passes none and default). The open box of the section above is answered by this.
 - [ ] `let s: string = says[k];` and `f(says[k])` with `f(x: string)` answer with `string = u8[]`: say that a text of a map is a `u8[]` and not a string handle, as the write side does.
 - [ ] `get(m, k, d)[0] = c` is refused with `cannot modify '?[...]'`: name the map.
-- [ ] A new key whose text is refused (memory, budget) stays in the map with the empty text; the spec says only that an old value is put back. Say so, or take the key out again.
+- [ ] A new key whose text is refused (memory, budget) stays in the map with the empty text; the spec says only that an old value is put back. Say so, or take the key out again. `console_headless_test` holds today's behaviour (the key is there, empty): its expectation changes with this.
 - [ ] The scenario `tval` cannot show the store faults 14 and 20 (a text one move old as the source of a set); `list_store_test` has them. A statement that forces one move between the read and the set would.
 - [ ] `console_run --watch` shows a map of texts as its keys only (`says=3{"MIRA","OSK","WREN"}`); a map of numbers shows `key:value`. Show the texts (cut to a few letters).
 - [ ] Not tried: `ember live` (a reload while a coroutine holds a text), and two threads that read one map of texts (`ember run` only; the console has neither).
