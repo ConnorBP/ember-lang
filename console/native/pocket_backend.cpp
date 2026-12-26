@@ -90,16 +90,6 @@ MarketRecord market_record_for(const fs::path& dir, const std::string& slug) {
     return read_records(dir, slug, nullptr);
 }
 
-bool market_shares_builtin_save(const fs::path& dir, const std::string& slug, MarketRecord checked) {
-    if (dir.empty() || slug.empty()) return false;
-    for (const char* file : ember::linux_market::kMarketRecordFiles) {
-        MarketMetaRecord mr;
-        if (ember::linux_market::market_lookup_record(dir / file, slug, &mr) != RecordLookup::Found || !mr.official) continue;
-        if (checked == MarketRecord::Official || !mr.proof.present()) return true;
-    }
-    return false;
-}
-
 MarketRecordWords market_record_words(const fs::path& dir, const std::string& slug) {
     MarketRecordWords out;
     MarketMetaRecord mr;

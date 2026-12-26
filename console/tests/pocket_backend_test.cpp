@@ -647,7 +647,7 @@ int main() {
         (void)own_before;
     }
 
-    // ---- the save slot of a built-in game is shared only with an official release that proves itself (or an older record, which keeps its saves) ----
+    // ---- the save slot of a built-in game is shared only with an official release that proves itself ----
     {
         namespace lm = ember::linux_market;
         Tmp t;
@@ -659,7 +659,15 @@ int main() {
         check(lm::install_cart_files(dir, "older", bytes_of(src), {}, "1.0.0", 3, true), "an official install as an older client wrote it (no proof)");
         check(lm::install_cart_files(dir, "comm", bytes_of(src), {}, "1.0.0", 3, false), "a community install");
         check(disk_cart(dir, "game").is_official_market, "a proven official release may share the built-in game's save slot");
-        check(disk_cart(dir, "older").is_official_market && disk_cart(dir, "older").market_record == MarketRecord::Community, "an older record without proof keeps its save slot (and runs on the interpreter)");
+        check(!disk_cart(dir, "older").is_official_market && disk_cart(dir, "older").market_record == MarketRecord::Community, "a record that says official without a proof does not share it (and runs on the interpreter)");
+        {   // the same in the file an export brings
+            Tmp t2;
+            const std::string d2 = t2.mkdir("slot_export");
+            for (const char* n : {"claims.ember", ".market_meta.export.json"}) t2.files.push_back(d2 + "/" + n);
+            spit(d2 + "/claims.ember", src);
+            spit(d2 + "/.market_meta.export.json", "{\n  \"claims\": { \"version\": \"1.0.0\", \"version_code\": 3, \"official\": true }\n}\n");
+            check(!disk_cart(d2, "claims").is_official_market && disk_cart(d2, "claims").market_record == MarketRecord::Community, "nor does such a record in an export's file");
+        }
         check(!disk_cart(dir, "comm").is_official_market, "a community game never shares it");
         spit(dir + "/game.ember", src + "// changed\n");
         check(disk_cart(dir, "game").market_record == MarketRecord::Community && !disk_cart(dir, "game").is_official_market,
