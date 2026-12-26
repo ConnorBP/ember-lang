@@ -27,7 +27,7 @@ def gen(rng, ops):
         h = wrap(h * 31 + len(xs) * 7 + last + (ys[0] if ys else 3))
         lines.append("    h = h * 31 + len(xs) * 7 + (len(xs) > 0 ? xs[len(xs) - 1] : -1) + (len(ys) > 0 ? ys[0] : 3);")
     for _ in range(ops):
-        k = rng.randrange(12)
+        k = rng.randrange(14)
         v = rng.randrange(-1000, 1000)
         n = len(xs)
         if k <= 3 or n == 0 and k in (4, 5, 6, 7, 8):
@@ -59,6 +59,28 @@ def gen(rng, ops):
             continue
         elif k == 11:
             m = rng.randrange(0, 200); lines.append(f"    reserve(xs, {m});")
+        elif k == 12:   # resize: a shorter list drops the end, a longer one gets zeros (also where older elements were)
+            nn = rng.randrange(0, n + 7)
+            xs = xs[:nn] + [0] * (nn - n) if nn > n else xs[:nn]
+            lines.append(f"    resize(xs, {nn});")
+        elif k == 13:   # the pair walk: index and element; the length is re-read every round, so a body that pushes or pops is followed
+            var = rng.randrange(3)
+            i = 0
+            if var == 0:
+                lines.append("    for (i, x in xs) { h = h * 31 + i * 3 + x; }")
+                while i < len(xs): h = wrap(h * 31 + i * 3 + xs[i]); i += 1
+            elif var == 1:
+                lines.append("    for (i, x in xs) { if (i < 4) { push(xs, x + 1); } h = h * 31 + i * 3 + x; }")
+                while i < len(xs):
+                    x = xs[i]
+                    if i < 4: xs.append(wrap(x + 1))
+                    h = wrap(h * 31 + i * 3 + x); i += 1
+            else:
+                lines.append("    for (i, x in xs) { if (i == 1 && len(xs) > 3) { pop(xs); } h = h * 31 + i * 3 + x; }")
+                while i < len(xs):
+                    x = xs[i]
+                    if i == 1 and len(xs) > 3: xs.pop()
+                    h = wrap(h * 31 + i * 3 + x); i += 1
         else:
             xs.append(v); lines.append(f"    push(xs, {v});")
         fold()
@@ -97,6 +119,7 @@ def gen_map(rng, ops):
     """Random operations on a global map (keys u16, values i64) and a copy of it, against a vector of [key, value] pairs in insertion order."""
     m = []          # [[key, value], ...]
     mc = []
+    snap_k, snap_v = [], []
     h = 0
     lines = []
     def find(k):
@@ -114,7 +137,7 @@ def gen_map(rng, ops):
         for k, v in m: h = wrap(h * 31 + k * 3 + v)
         lines.append("    for (k in m) { h = h * 31 + (k as i64) * 3 + m[k]; }")
     for step in range(ops):
-        c = rng.randrange(16)
+        c = rng.randrange(18)
         k = rkey()
         v = rng.randrange(-1000, 1000)
         if c <= 5:
@@ -146,6 +169,31 @@ def gen_map(rng, ops):
             n = rng.randrange(0, 150); lines.append(f"    reserve(m, {n});")
         elif c == 14:
             fold_all(); continue
+        elif c == 16:   # the pair walk: key and a copy of the value; a key put in during the walk is visited, a removed one is not
+            var = rng.randrange(3)
+            if var == 0:
+                for kk, vv in m: h = wrap(h * 31 + kk * 5 + vv)
+                lines.append("    for (k, v in m) { h = h * 31 + (k as i64) * 5 + v; }")
+            elif var == 1:
+                nk = 40000 + rng.randrange(20000)
+                lines.append(f"    for (k, v in m) {{ if (k < 20 && !has(m, {nk} + k)) {{ m[{nk} + k] = v + 1; }} h = h * 31 + (k as i64) * 5 + v; }}")
+                i = 0
+                while i < len(m):
+                    kk, vv = m[i]
+                    if kk < 20 and find(nk + kk) < 0: m.append([nk + kk, wrap(vv + 1)])
+                    h = wrap(h * 31 + kk * 5 + vv); i += 1
+            else:
+                lines.append("    for (k, v in m) { if (k == 3 && len(m) > 2) { remove(m, 3); } h = h * 31 + (k as i64) * 5 + v; }")
+                i = 0
+                while i < len(m):
+                    kk, vv = m[i]
+                    if kk == 3 and len(m) > 2:
+                        j = find(3); del m[j]
+                    h = wrap(h * 31 + kk * 5 + vv); i += 1
+        elif c == 17:   # keys(m) and values(m) into lists: a snapshot, the map changes on
+            snap_k = [kv[0] for kv in m]; snap_v = [kv[1] for kv in m]
+            lines.append("    ks = keys(m);")
+            lines.append("    vs = values(m);")
         else:
             i = find(k)
             if i >= 0: m[i][1] = v
@@ -168,7 +216,7 @@ def gen_map(rng, ops):
             val = rng.randrange(-1000, 1000); zm[keys[n]] = val; extra.append(f"    z{z}[{keys[n]}] = {val};")
             extra.append(f"    for (k in z{z}) {{ s += z{z}[k]; }}")
             zsum = wrap(zsum + sum(zm.values()))
-    src = ["global m: map[u16]i64;", "global mc: map[u16]i64;", "global h: i64;"] + [f"global z{z}: map[u16]i64;" for z in range(6)] + [""]
+    src = ["global m: map[u16]i64;", "global mc: map[u16]i64;", "global ks: u16[..];", "global vs: i64[..];", "global h: i64;"] + [f"global z{z}: map[u16]i64;" for z in range(6)] + [""]
     nparts = (len(lines) + 49) // 50
     for kk in range(nparts):
         src += [f"fn part{kk}() {{"] + lines[kk * 50:(kk + 1) * 50] + ["}", ""]
@@ -176,10 +224,15 @@ def gen_map(rng, ops):
     for k, v in m: ordh = wrap(ordh * 31 + k + v * 3)
     mcs = 0
     for k, v in mc: mcs = wrap(mcs * 17 + k - v)
+    snapsum = 0
+    for k, v in zip(snap_k, snap_v): snapsum = wrap(snapsum * 31 + k + v * 3)
     src += ["fn run() -> i64 {", "    let loc: map[u16]i64;", "    loc[1] = 1;"]
     src += [f"    part{kk}();" for kk in range(nparts)]
     src += ["    let mut s: i64 = 0;"] + extra + ["    let zs: i64 = s;", "    let mut ord: i64 = 0;", "    for (k in m) { ord = ord * 31 + (k as i64) + m[k] * 3; }",
             "    let mut cs: i64 = 0;", "    for (k in mc) { cs = cs * 17 + (k as i64) - mc[k]; }",
+            "    let mut sn: i64 = 0;", "    for (i, k in ks) { sn = sn * 31 + (k as i64) + vs[i] * 3; }",
+            f"    if (len(ks) != {len(snap_k)} || len(vs) != {len(snap_v)}) {{ return 8; }}",
+            f"    if (sn != {snapsum}) {{ return 9; }}",
             f"    if (len(m) != {len(m)}) {{ return 1; }}",
             f"    if (len(mc) != {len(mc)}) {{ return 2; }}",
             f"    if (h != {h}) {{ return 3; }}",
