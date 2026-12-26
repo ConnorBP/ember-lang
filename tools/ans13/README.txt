@@ -86,3 +86,6 @@ Settings         emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|
                  EMBER_POCKET_STOP_ES (auto|0|1: stop EmulationStation while the game runs; default auto = on EmuELEC only).
                  EMBER_POCKET_EARLY_START (1|0: on EmuELEC the program starts first, loads and compiles the game while the menu lets go of
                  the screen, and opens the display when the launcher says so or after 3 s; default 1; 0 = stop the menu first, as before).
+                 A script of your own that stops the menu and then starts the program can do the same: make a pipe (mkfifo P; exec 7<>P),
+                 start `ember_pocket_native ... --display-gate P` in the background, then `systemctl stop emustation`, wait until no process
+                 holds /dev/dri, and write a word (echo go >&7); without a word the program opens the display after 3 s (--display-gate-ms).

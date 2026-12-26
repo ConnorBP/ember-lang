@@ -6,7 +6,8 @@
 // named rate stands; without either the switch never comes on by itself (a 50 Hz panel must not trip it). It switches off again after
 // kGoodSecondsToOff good seconds in a row (the rate kept, and the busy time of a turn at most kRoomFraction of the panel's period: room to
 // spare), and changes at most kMaxChangesPerMinute times a minute (a switch-off only when no change happened in the last minute, so the
-// second change of the minute is always left for a switch-on).
+// second change of the minute is always left for a switch-on). A switch-off that is followed by a switch-on within kFlapSeconds was a
+// mistake (the busy time cannot see the GPU's share): that cart then stays on until it ends.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -22,6 +23,7 @@ public:
     static constexpr int kGoodSecondsToOff = 10;         // so long the game has to keep the rate, with room to spare, before it switches off
     static constexpr double kRoomFraction = 0.5;         // the mean busy time of a turn (all but the waits) at most this part of the panel's period
     static constexpr int kMaxChangesPerMinute = 2;
+    static constexpr double kFlapSeconds = 30.0;
     static constexpr int kMinSwaps = 30;                 // intervals needed before the measured rate is believed
     static constexpr double kClampLow = 0.97;            // the measured rate lies in [kClampLow, kClampHigh] of the named one
     static constexpr double kClampHigh = 1.003;
@@ -46,6 +48,8 @@ public:
         }
         last_swap_ = now_s;
     }
+    int swaps_seen() const { return int(std::min<uint64_t>(next_gap_, kGapRing)); }
+    double named_hz() const { return named_hz_; }
     // The panel's rate: the 10th percentile of the swap intervals (the one-period ones), clamped to the named rate; the named rate before
     // enough swaps are seen; 0 when neither is known.
     double panel_hz() const {
@@ -58,7 +62,7 @@ public:
         return hz;
     }
     // A new cart starts at today's timing (the forced mode stays; the panel's measurement stays, it belongs to the panel).
-    void reset() { on_ = mode_ == 1; started_ = false; ticks_ = turns_ = bad_ = good_ = 0; busy_sum_ = 0.0; busy_n_ = 0; changes_.clear(); }
+    void reset() { on_ = mode_ == 1; started_ = false; off_at_ = 0.0; ticks_ = turns_ = bad_ = good_ = 0; busy_sum_ = 0.0; busy_n_ = 0; changes_.clear(); off_blocked_ = false; }
     // One turn of the main loop that finished its frame: `steps` ticks ran in it, `now_s` is a monotonic clock in seconds, `busy_s` the time of
     // this turn that was not a wait (the swap, a sleep for the next tick), or negative when unknown. Returns true in the turn that changes the state.
     bool turn(int steps, double now_s, double busy_s = -1.0) {
@@ -80,10 +84,10 @@ public:
         while (!changes_.empty() && now_s - changes_.front() >= 60.0) changes_.erase(changes_.begin());
         if (!on_) {
             if (judged && !fast) ++bad_; else bad_ = 0;
-            if (bad_ >= kSecondsInARow && int(changes_.size()) < kMaxChangesPerMinute) { on_ = true; bad_ = good_ = 0; changes_.push_back(now_s); return true; }
+            if (bad_ >= kSecondsInARow && int(changes_.size()) < kMaxChangesPerMinute) { if (off_at_ > 0.0 && now_s - off_at_ < kFlapSeconds) off_blocked_ = true; on_ = true; bad_ = good_ = 0; changes_.push_back(now_s); return true; }
         } else {
             if (room) ++good_; else if (judged) good_ = 0;   // a window that says nothing (a pause) neither counts nor breaks
-            if (good_ >= kGoodSecondsToOff && changes_.empty()) { on_ = false; bad_ = good_ = 0; changes_.push_back(now_s); return true; }
+            if (good_ >= kGoodSecondsToOff && changes_.empty() && !off_blocked_) { off_at_ = now_s; on_ = false; bad_ = good_ = 0; changes_.push_back(now_s); return true; }
         }
         return false;
     }
@@ -97,6 +101,8 @@ private:
     int ticks_ = 0, turns_ = 0, bad_ = 0, good_ = 0;
     double busy_sum_ = 0.0;
     int busy_n_ = 0;
+    double off_at_ = 0.0;
+    bool off_blocked_ = false;
     double named_hz_ = 0.0, last_swap_ = 0.0;
     double gaps_[kGapRing] = {};
     uint64_t next_gap_ = 0;

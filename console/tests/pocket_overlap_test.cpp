@@ -97,6 +97,13 @@ int main() {
       sim(s, 60.0, 0.0, 0.3, 60.0, t, &ch); CHECK(ch == 2 && !s.on(), "after a quiet minute it switches off");
       sim(s, 60.0, 0.09, 0.6, 5.0, t, &ch); CHECK(ch == 3 && s.on(), "and on again when the game is slow (the second change of the minute is kept for it)");
       sim(s, 60.0, 0.0, 0.3, 14.0, t, &ch); CHECK(ch == 3 && s.on(), "no third change in the minute"); }
+    // a GPU-bound game that looks roomy: off, slow again within 30 s, on: it stays on from then on (no flapping every minute)
+    { OverlapSwitch s(2); s.set_named_hz(60.0); double t = 1000.0; int ch = 0; sim(s, 60.0, 0.09, 0.6, 5.0, t, &ch);
+      sim(s, 60.0, 0.09, 0.6, 60.0, t, &ch); sim(s, 60.0, 0.0, 0.3, 11.0, t, &ch); CHECK(!s.on() && ch == 2, "off after ten good seconds");
+      sim(s, 60.0, 0.09, 0.6, 6.0, t, &ch); CHECK(s.on() && ch == 3, "slow again within 30 s: on");
+      sim(s, 60.0, 0.09, 0.6, 60.0, t, &ch); sim(s, 60.0, 0.0, 0.3, 200.0, t, &ch); CHECK(s.on() && ch == 3, "that cart stays on, however good it looks afterwards");
+      s.reset(); CHECK(!s.on(), "a new cart starts off"); sim(s, 60.0, 0.09, 0.6, 5.0, t, &ch); sim(s, 60.0, 0.09, 0.6, 60.0, t, &ch); sim(s, 60.0, 0.0, 0.3, 11.0, t, &ch);
+      CHECK(!s.on(), "and may switch off again (the mark belongs to the cart)"); }
     // a new cart starts off, and an unknown busy time never switches it off
     { OverlapSwitch s(2); s.set_named_hz(60.0); double t = 1000.0; sim(s, 60.0, 0.09, 0.6, 6.0, t);
       for (int i = 0; i < 20 * 60; ++i) { t += 1.0 / 60.0; s.swapped(t); s.turn(1, t); }   // busy time not given
