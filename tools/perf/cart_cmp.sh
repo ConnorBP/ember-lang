@@ -64,6 +64,10 @@ for c in "$CARTS"/*.ember; do
   elif { [ "$irc" != 0 ] && [ "$irc" != 70 ]; } || { [ "$jrc" != 0 ] && [ "$jrc" != 70 ]; }; then
     printf "%-14s %-12s %10s %10s %7s | interp rc=%s jit rc=%s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "$irc" "$jrc"
     bad=1
+  elif ! printf '%s\n' "$isum" | grep -q '^ticks=' || ! printf '%s\n' "$jsum" | grep -q '^ticks='; then
+    # no summary line = the cart never ran its ticks (a trap in @entry, a load that failed): two equal empty runs are not a MATCH
+    printf "%-14s %-12s %10s %10s %7s | no tick summary (the cart did not run): interp: %s jit: %s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "${isum:-none}" "${jsum:-none}"
+    bad=1
   elif [ "$lvl_ok" = 0 ]; then
     printf "%-14s %-12s %10s %10s %7s | the backend line does not name level %s: %s\n" "$n" ERROR "${ims:--}" "${jms:--}" "$sp" "$LEVEL" "$(printf '%s\n' "$ja" | grep '^backend:' | head -1)"
     bad=1
