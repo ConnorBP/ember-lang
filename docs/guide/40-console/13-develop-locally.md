@@ -27,9 +27,11 @@ many globals were kept, added and reset.
 
 A file that does not compile does no harm. The old version keeps running, exactly as it was, and the program
 shows a **NOT SWAPPED** screen over the game with the line and the reason (`LINE 6`, `PARSE: UNEXPECTED TOKEN ';'`).
-Press **A** on OK, fix the file, and save it again: the next good save swaps in. While a message screen is up
-(this one, the pause screen, the settings) no swap happens; a change you saved meanwhile is taken when the screen
-closes. If the new version loads but stops in `@on_reload`, the usual stop screen shows the trap.
+Fix the file and save it again: the good save swaps in and the screen goes by itself (or press **A** on OK first
+and play the old version meanwhile). The same holds for a change that compiles but stops the game, in a tick or in
+`@on_reload`: the usual stop screen shows the trap with its line, and the mended file swaps in while that screen
+is up, with the game's globals as they were. While the pause screen or the settings are up no swap happens; a
+change you saved meanwhile is taken when the screen closes.
 
 ## 3. What to know
 

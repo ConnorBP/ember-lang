@@ -11,7 +11,7 @@
 //
 // Rules (tested in console/tests/pocket_settings_test.cpp):
 //   - a line this program does not know (a comment, a key of a newer version, plain text) is kept, in its place, when the file is written again;
-//   - a value that is not valid for its key is ignored (that choice has its default); a file that is damaged as a whole (a byte that is not text, or
+//   - a value that is not valid for its key is ignored (that choice has its default); a file that is damaged as a whole (a control byte that is not text, or
 //     more than kMaxBytes) means the defaults for every choice, and the next write replaces it;
 //   - a write goes to a second file ("settings.txt.new") that is renamed over the first one when it is complete, so a cut (power, a killed
 //     program) leaves the old file or the new one, never half of one;
@@ -76,9 +76,11 @@ public:
         lines_.clear();
         damaged_ = false;
         if (text.size() > kSettingsMaxBytes) { damaged_ = true; return; }
+        // Letters of other languages (bytes from 128, as an editor on a PC writes them into a comment) are text; control bytes are not.
         for (unsigned char c : text)
-            if (c == 0 || (c < 32 && c != '\n' && c != '\r' && c != '\t') || c >= 127) { damaged_ = true; return; }
+            if (c == 0 || (c < 32 && c != '\n' && c != '\r' && c != '\t') || c == 127) { damaged_ = true; return; }
         size_t i = 0;
+        if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) i = 3;   // the mark some PC editors put before the first line: not part of it, and not written back
         while (i < text.size()) {
             size_t e = text.find('\n', i);
             if (e == std::string::npos) e = text.size();

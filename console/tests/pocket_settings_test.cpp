@@ -77,6 +77,16 @@ int main() {
         SettingsFile g; load_settings(path, &g);
         CHECK(g.damaged(), "a file over the limit is damaged");
     }
+    // a file written on a PC: a mark before the first line and a comment in another language are text, not damage; the lines are read and kept
+    {
+        put(path, "\xEF\xBB\xBFvolume=4\n# Lautst\xC3\xA4rke\nlook=glow\n");
+        SettingsFile f;
+        StoredSettings r = load_settings(path, &f);
+        CHECK(!f.damaged() && r.volume == 4 && r.look == "glow", "a PC editor's file is read (damaged=%d)", int(f.damaged()));
+        StoredSettings s; s.calm = true;
+        CHECK(save_settings(path, s, f), "save pc");
+        CHECK(slurp(path) == "volume=4\n# Lautst\xC3\xA4rke\nlook=glow\ncalm=1\n", "the comment is kept: '%s'", slurp(path).c_str());
+    }
     // order of power
     {
         using O = std::optional<int>;

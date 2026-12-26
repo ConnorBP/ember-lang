@@ -143,11 +143,16 @@ STATUS="${EMBER_POCKET_STATUS:-on}"
 case "$STATUS" in on|off) ;; *) echo "warning: ignoring EMBER_POCKET_STATUS='$STATUS' (expected on or off)" >&2; STATUS=on ;; esac
 case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_DISPLAY='$LOOK' (expected off, crisp, soft or glow)" >&2; LOOK=soft ;; esac
 
+# The border and the look are passed only when the variable is set: the player's own choices on the program's settings screen are kept in
+# saves/settings.txt, and the command line would win over that file. Without them the program takes the stored choice, else handheld and soft.
+BORDER_ARGS=(); if [ -n "${EMBER_POCKET_BORDER:-}" ]; then BORDER_ARGS=(--border "$BORDER"); fi
+LOOK_ARGS=(); if [ -n "${EMBER_POCKET_DISPLAY:-}" ]; then LOOK_ARGS=(--display "$LOOK"); fi
+
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
 "$GAMEDIR/ember_pocket_native" \
   --fullscreen \
-  --border "$BORDER" \
-  --display "$LOOK" \
+  "${BORDER_ARGS[@]}" \
+  "${LOOK_ARGS[@]}" \
   --status "$STATUS" \
   --scripts-dir "$GAMEDIR/scripts" \
   --saves-dir "$GAMEDIR/saves" \

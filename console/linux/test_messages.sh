@@ -454,6 +454,51 @@ watch_cart "$G" 2
 wait_for "$O" '^V2T$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch broken: the fixed file never ran: $(tail -5 "$O")"; }
 wait "$WPID" || true
 echo "  [ok] --watch: a broken change is refused (SWAP rc=-1), the old game goes on after OK, and the fixed file swaps in"
+# a change that stops the game (a trap in its tick): the stop screen; the mended file is taken while that screen is up, without a press
+# (before, the screen kept every change out and START AGAIN loaded the text that had stopped: twice, and the cursor stood on MENU)
+trap_cart() {   # trap_cart FILE BAD(0|1)
+    local f="$1" bad=""
+    if [ "$2" = 1 ]; then bad="arr[t + 4] = 1;"; fi
+    cat > "$f.tmp" << CART
+global t: i64 = 0;
+global arr: i64[4];
+@entry
+fn start() { trace("START"); }
+@on_tick
+fn tick() { cls(3); t += 1; $bad if (t % 10 == 0) { trace("${3:-T}"); tracen(t); } }
+CART
+    mv -f "$f.tmp" "$f"
+}
+watch_run trapfix --ticks 420
+G="$WATCHDIR/trapfix.ember"; O="$WATCHDIR/trapfix.out"
+wait_for "$O" '^30$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch trap: the game did not run"; }
+trap_cart "$G" 1
+wait_for "$O" '^trap in cart' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch trap: the changed game did not stop: $(tail -5 "$O")"; }
+sleep 0.3
+trap_cart "$G" 0 V2T
+wait_for "$O" '^V2T$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch trap: the mended file was not taken while the stop screen was up: $(grep -v '^[0-9T]*$' "$O" | tail -6)"; }
+wait "$WPID" || true
+[ "$(grep -c '^START$' "$O")" = 1 ] && [ "$(grep -c '^BOOT ' "$O")" = 1 ] || fail "watch trap: the game was started again instead of swapped: $(grep -c '^BOOT ' "$O") loads"
+[ "$(grep -c '^SWAP rc=1 ' "$O")" = 2 ] || fail "watch trap: want two good swaps: $(grep '^SWAP' "$O")"
+echo "  [ok] --watch: a change that stops the game shows the stop screen, and the mended file swaps in while that screen is up"
+# a change between the program's read of the file and the start of the watching (the window opens in between; here the display gate holds
+# it open for 1.5 s) is not lost
+GATE="$WATCHDIR/gate.fifo"; mkfifo "$GATE"
+watch_run early --ticks 200 --display-gate "$GATE" --display-gate-ms 1500
+G="$WATCHDIR/early.ember"; O="$WATCHDIR/early.out"
+wait_for "$O" '^BOOT ' 10 || { kill "$WPID" 2>/dev/null || true; rm -f "$GATE"; fail "watch early: the game was not loaded: $(cat "$O")"; }
+grep -q '^DISPLAY gate=' "$O" && { kill "$WPID" 2>/dev/null || true; rm -f "$GATE"; fail "watch early: the gate was over before the change (a busy machine?): run again"; }
+watch_cart "$G" 2
+wait_for "$O" '^V2T$' 15 || { kill "$WPID" 2>/dev/null || true; rm -f "$GATE"; fail "watch early: a change made before the watching began was lost: $(grep -v '^[0-9T]*$' "$O" | tail -6)"; }
+wait "$WPID" || true
+rm -f "$GATE"
+grep -q '^DISPLAY gate=timeout' "$O" || fail "watch early: the gate did not hold the window back: $(grep '^DISPLAY' "$O")"
+echo "  [ok] --watch: a change made while the window was still opening is swapped in"
+# F2 opens the settings from the keyboard, without the pause screen
+run "f2" dummy runner --ticks 60 "${ARGS[@]}" --lifecycle-script "25:f2" --input "40:2,42:0"
+[ "$(traced)" = "0 10 20 " ] && panel_shown || fail "F2: no settings screen over the standing game: '$(traced)'"
+grep -q '^SETTING row=0 volume=8 ' <<< "$OUT" || fail "F2: Right did not change the first row: $(grep '^SETTING' <<< "$OUT")"
+echo "  [ok] F2 opens the settings"
 
 # the MENU button of the full border on a touch screen or with the mouse: a tap pauses, a hold still goes to the launcher (window 1080 x 1920:
 # MENU at 894,1234, the layout of test_headless.sh section 15)
@@ -607,6 +652,11 @@ else
                 grep -q '^SETTING row=3 .* calm=1 ' <<< "$OUT" || fail "GL shader game: Calm was not switched on by the settings: $(grep '^SETTING' <<< "$OUT")"
                 grep -q '^SHADER gpu on' <<< "$OUT" && no_panel || fail "GL shader game: with Calm on live the GPU path is off or the panel stays ($(amber_white))"
                 echo "  [ok] GL: the settings over a shader game, Calm switched on live, and the shaders still run after BACK and resume"
+                # the look key (F3, on a pad L1+R1) and the SCREEN LOOK row are one choice: after the key the row steps from the look that is shown
+                run "gl look key" offscreen runner --ticks 80 --display soft --border handheld --width 640 --height 480 --messages on --lifecycle-script "10:f3" --input "20:192,25:0,30:128,33:0,35:8,37:0,40:2,42:0"
+                grep -q '^DISPLAY look=glow$' <<< "$OUT" || fail "GL look key: F3 did not go from soft to glow: $(grep '^DISPLAY look' <<< "$OUT")"
+                grep -q '^SETTING row=1 .* look=off ' <<< "$OUT" || fail "GL look key: the row did not step on from the look the key chose (glow): $(grep '^SETTING' <<< "$OUT")"
+                echo "  [ok] GL: the look key and the SCREEN LOOK row agree"
                 # --watch with an edited @shader body: the swap compiles the new GLSL
                 WG=(--display soft --border handheld --width 640 --height 480)
                 cat > "$WATCHDIR/gshw.ember" << 'CART'

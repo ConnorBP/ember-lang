@@ -44,6 +44,8 @@ Settings (optional)
     EMBER_POCKET_BORDER=handheld    (handheld or full)
     EMBER_POCKET_STATUS=on          (on or off: the small status line)
   Delete the file to go back to the defaults.
+  While you play: pause (Select+Start), then press Select. That screen sets the loudness, the look, the border and more,
+  and keeps them (saves/settings.txt). A line in ember.conf wins over the choice made there.
 
 Does not start?
   Open emberpocket/log.txt on a computer: the last lines say why. Make sure "Ember Pocket.sh" and the folder emberpocket

@@ -869,7 +869,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     sh::PointerSet ps;  // mouse (id -1) and fingers; acts in full mode only
     bool hints_on = (SDL_GetNumTouchDevices() == 0);
     border_state.hints_on = hints_on;
-    struct LifeEvent { int tick; Uint32 type; int win = 0; };   // win: the SDL_WINDOWEVENT_* of a focus event
+    struct LifeEvent { int tick; Uint32 type; int win = 0; };   // win: the SDL_WINDOWEVENT_* of a focus event, the scancode of a key
     std::vector<LifeEvent> life_events;   // --lifecycle-script "t:bg|fg|term;..."
     {
         const std::string& ls = opt.lifecycle_script;
@@ -883,6 +883,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (c == std::string::npos) continue;
             const std::string w = item.substr(c + 1);
             const int at = std::atoi(item.substr(0, c).c_str());
+            if (w == "f2" || w == "f3") {   // tests: the settings key and the look key, as a key press
+                life_events.push_back({at, Uint32(SDL_KEYDOWN), w == "f2" ? int(SDL_SCANCODE_F2) : int(SDL_SCANCODE_F3)});
+                continue;
+            }
             if (w == "blur" || w == "focus") {   // the window loses / gets the focus (tests: the dummy and offscreen drivers never send it)
                 life_events.push_back({at, Uint32(SDL_WINDOWEVENT), w == "blur" ? int(SDL_WINDOWEVENT_FOCUS_LOST) : int(SDL_WINDOWEVENT_FOCUS_GAINED)});
                 continue;
@@ -1394,6 +1398,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (use_gl) {
             const int n = ember::display::next_look(model.look());
             model.set_screen(n);
+            look_now = n;   // the settings screen's row shows and steps from the look the keys chose
             if (!opt.quiet) { std::printf("DISPLAY look=%s\n", ember::display::look_name(n)); std::fflush(stdout); }
         } else if (!warned_look) {
             warned_look = true;
@@ -1443,7 +1448,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // show_message(m, cb, kind) puts a screen over the game's last picture, stops the game's ticks and the sound, and calls cb(id) with the
     // choice (the screen is closed first, so cb may show the next one). This is the one door for every message of the program: the stop and
     // pause screens below use it, and so can the shader system ("drawn without its graphics", "try again": ids from kMsgUserBase up).
-    int msg_kind = 0;                     // 0 none, 1 the stop screen, 2 the pause screen, 3 any other
+    int msg_kind = 0;                     // 0 none, 1 the stop screen, 2 the pause screen, 3 any other, 4 the settings, 5 --watch's NOT SWAPPED
     std::function<void(int)> msg_cb;
     int64_t overlay_ticks = 0;            // ticks that passed with a screen up: the audio clock does not count them
     std::string quick_id;
@@ -1526,10 +1531,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     // ---- --watch: a changed game file is swapped into the running game ----
     ember::pocket::FileWatch watcher;
-    if (opt.watch && current.from_direct_file && !current.script_path.empty() && !current.is_bootloader) watcher.start(current.script_path);
+    if (opt.watch && current.from_direct_file && !current.script_path.empty() && !current.is_bootloader) watcher.start(current.script_path, &current.src);
     else if (opt.watch) std::fprintf(stderr, "watch: %s is not a game file; nothing is watched\n", opt.watch_path.c_str());
     const bool watch_cold = std::getenv("EMBER_POCKET_WATCH_COLD") != nullptr;   // tests only: restart instead of swapping (the control that must fail)
+    // A change is also taken while the stop screen or the NOT SWAPPED screen is up: the author who mends the mistake those screens name and saves
+    // sees the mended game, without a press (START AGAIN would load the text that stopped once more).
     auto do_swap = [&]() {
+        const bool over_stop = mscreen.active() && msg_kind == 1;
         std::string diag;
         const int rc = hot_swap_cart(current, diag, watch_cold);
         if (!opt.quiet) {
@@ -1538,11 +1546,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             std::fflush(stdout);
         }
         if (rc == -1 || rc == -3) {   // the old game runs on, untouched; the player reads why
-            if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 3);
+            if (over_stop) {   // the old game is still the stopped one: its stop screen stays, the reason is on the terminal
+                std::fprintf(stderr, "watch: not swapped, the stopped game stays: %s\n", diag.c_str());
+                return;
+            }
+            if (mscreen.active()) { held_mask = last_buttons; hide_message(); }
+            if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 5);
             else std::fprintf(stderr, "watch: not swapped: %s\n", diag.c_str());
-        } else if (rc == -2) {   // loaded, but @on_reload (or a cold @entry) stopped: a trap shows the stop screen, a plain refusal the swap message
+            return;
+        }
+        if (mscreen.active()) { held_mask = last_buttons; hide_message(); }
+        quick_stops = 0;   // a new text is a new try: a second stop does not put the cursor on MENU
+        if (rc == -2) {   // loaded, but @on_reload (or a cold @entry) stopped: a trap shows the stop screen, a plain refusal the swap message
             if (ec_stat(12) != 0) show_stop();
-            else if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 3);
+            else if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 5);
             else std::fprintf(stderr, "watch: the new version declined to start: %s\n", diag.c_str());
         }
     };
@@ -1889,11 +1906,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 SDL_Event le;
                 std::memset(&le, 0, sizeof(le));
                 le.type = life_events[next_life_event].type;
+                if (le.type == SDL_KEYDOWN) le.key.keysym.scancode = SDL_Scancode(life_events[next_life_event].win);
                 if (le.type == SDL_WINDOWEVENT) { le.window.event = Uint8(life_events[next_life_event].win); le.window.windowID = SDL_GetWindowID(win); }
                 handle_event(le);
             }
 
-            if (watcher.active() && !mscreen.active() && current.script_path == watcher.path() &&
+            if (watcher.active() && (!mscreen.active() || msg_kind == 1 || msg_kind == 5) && current.script_path == watcher.path() &&
                 watcher.poll(int64_t(SDL_GetTicks()), opt.watch_ms)) do_swap();
             if (pending_msg.set && !mscreen.active()) {
                 pending_msg.set = false;

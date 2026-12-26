@@ -6,6 +6,7 @@
 #pragma once
 
 #include <csignal>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <cstdint>
@@ -97,7 +98,19 @@ struct Options {
 // (time and size only: an editor that writes in several steps is waited out, and the game is never read half written.)
 class FileWatch {
 public:
-    void start(const std::string& path) { path_ = path; seen_ = stamp(); pending_ = false; }
+    // `loaded`: the text the running game was made from. The file may have changed between that read and this call (the window and the sound
+    // open in between): then the first look reports the change, instead of taking the new file for the old one for ever.
+    void start(const std::string& path, const std::string* loaded = nullptr) {
+        path_ = path; seen_ = stamp(); pending_ = false;
+        if (!loaded || !seen_.ok) return;
+        if (seen_.size != (long long)loaded->size()) { pending_ = true; return; }
+        std::string now(loaded->size(), '\0');
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return;
+        const size_t n = now.empty() ? 0 : std::fread(&now[0], 1, now.size(), f);
+        std::fclose(f);
+        pending_ = n != now.size() || now != *loaded;
+    }
     bool active() const { return !path_.empty(); }
     // Call every tick with the program's clock; true once when the file changed and then held still for one more look.
     bool poll(int64_t now_ms, int every_ms) {

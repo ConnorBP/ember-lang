@@ -368,6 +368,12 @@ if [ -z "$EMBER_POCKET_CLOCK" ]; then
 fi
 case "$EMBER_POCKET_CLOCK" in 12|24) export EMBER_POCKET_CLOCK ;; *) unset EMBER_POCKET_CLOCK ;; esac
 case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_DISPLAY='$LOOK' (expected off, crisp, soft or glow)" >&2; LOOK=soft ;; esac
+# The player's own choices on the program's settings screen are kept in saves/settings.txt, and the command line wins over that file. So the
+# border and the look are passed to the program only when ember.conf (or the environment) names them; without them the program takes the
+# stored choice, and with no stored choice handheld and soft, as before.
+BORDER_ARG=""
+if [ -n "${EMBER_POCKET_BORDER:-}" ]; then BORDER_ARG="$BORDER"; fi
+if [ -z "${EMBER_POCKET_DISPLAY:-}" ]; then LOOK=""; fi
 
 # Safety timer (see the top of this file). Armed only when no connected joystick has a mapping (section 4) and pad_ok does not exist.
 # 0 switches it off. EMBER_POCKET_TRIAL_SECS=<n> with a pad that is not mapped sets the length; pad_ok always wins.
@@ -484,17 +490,17 @@ if [ "$STOP_ES" = 1 ]; then
 fi
 
 RC=0; ELAPSED=0; FIRED=0
-# run_game <label> <display look> [more program options]: one start of the program. While the safety timer is on, the program runs in
+# run_game <label> <display look, or "" for the program's own> [more program options]: one start of the program. While the safety timer is on, the program runs in
 # the background next to a counter that sends SIGTERM when the time is up (SIGKILL five seconds later if it does not exit).
 run_game() {
   local label="$1" look="$2" t0 pid wd=""
   shift 2
-  echo "  start ($label): $BIN --fullscreen --border $BORDER --display $look --status $STATUS $*"
+  echo "  start ($label): $BIN --fullscreen${BORDER_ARG:+ --border $BORDER_ARG}${look:+ --display $look} --status $STATUS $*"
   t0=$SECONDS
   "$BIN" \
     --fullscreen \
-    --border "$BORDER" \
-    --display "$look" \
+    ${BORDER_ARG:+--border "$BORDER_ARG"} \
+    ${look:+--display "$look"} \
     --status "$STATUS" \
     --scripts-dir "$GAMEDIR/scripts" \
     --saves-dir "$GAMEDIR/saves" \
