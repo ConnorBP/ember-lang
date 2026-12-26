@@ -53,7 +53,7 @@ section('lexer tokens');
 section('reference model');
 {
   const counts = {}; M.groups.forEach((g) => { counts[g.name] = g.items.length; });
-  eq(counts, { Screen: 18, Sprites: 2, Depth: 7, Text: 6, Input: 3, Sound: 17, Scoreboard: 11, Blocks: 52, Other: 9, Math: 47 }, 'natives per group');
+  eq(counts, { Screen: 18, Sprites: 3, Depth: 7, Text: 6, Input: 3, Sound: 17, Scoreboard: 11, Blocks: 52, Other: 9, Math: 47 }, 'natives per group');
   eq(M.nat.length, EP.Editor.NATIVES.length + EP.Editor.MATH.length, 'every native is in the model');
   const seen = {}; M.groups.forEach((g) => g.items.forEach((n) => { seen[n.name] = (seen[n.name] || 0) + 1; }));
   check(M.nat.every((n) => seen[n.name] === 1), 'each native is in exactly one group');
@@ -572,6 +572,22 @@ section('insert guard');
   eq(bad(base, 14, plan(base.indexOf('x();') + 4, '\nfn g() {\n}\n'), true), 'a declaration inside braces', 'a declaration inside a function');
   u = 'global a: i64 =\n    5;\n' + tail;
   eq(bad(u, 10, plan(u.indexOf('=') + 1, '\nfn g() {\n}\n'), true), 'a declaration inside a top-level item', 'a declaration after an unfinished global');
+}
+
+// ---- the examples the guide names ------------------------------------------------------------------------------------
+section('examples');
+{
+  const X = P.exampleIdOf;
+  eq([X('console/examples/endless.ember'), X('console/examples/shaders/mist.ember'), X('console/examples/shaders/lagoon/lagoon_3.ember'), X('console/examples/voxel')],
+    ['endless', 'shader_mist', 'shader_lagoon_3', 'voxel'], 'a named example has its id');
+  eq([X('console/examples/'), X('console/examples/shaders/lagoon/'), X('examples/scripts/fib.ember'), X('console/examples/../x.ember'), X('console/examples/shaders'), ''], ['', '', '', '', '', ''], 'other text has none');
+  const idx = JSON.parse(fs.readFileSync(path.join(WEB, 'examples', 'index.json'), 'utf8')), have = new Set(idx.carts.map((c) => c.id));
+  let named = 0;
+  for (const pg of DOCS.pages) for (const mm of pg.text.matchAll(/`([^`\n]*examples\/[^`\n]*)`/g)) {
+    const id = X(mm[1]);
+    if (id) { named++; check(have.has(id), 'the example ' + mm[1] + ' in ' + pg.path + ' has a file on the site'); }
+  }
+  check(named >= 8, 'the guide names at least 8 examples (' + named + ')');
 }
 
 // ---- file rules ------------------------------------------------------------------------------------------------------

@@ -8,7 +8,7 @@
   function isHex64(s) { return typeof s === 'string' && /^[0-9a-f]{64}$/.test(s); }
   // fetchFn(url, opts) -> Promise<Response>; sha256Hex(Uint8Array) -> 64 hex digits, synchronous (EP.CartMarket.sha256Hex)
   function create(opts) {
-    const fetchFn = opts.fetch, sha256Hex = opts.sha256Hex, base = opts.base || '';
+    const fetchFn = opts.fetch, sha256Hex = opts.sha256Hex, base = opts.base || '', dir = opts.dir || 'carts';   // dir: the folder of the list and the texts (examples/ for the editor's examples)
     let listP = null;
     const texts = new Map();   // id -> Promise<string>
     function getBytes(url, init) {
@@ -19,12 +19,12 @@
     }
     function list() {
       if (!listP) {
-        listP = getBytes(base + 'carts/index.json', { cache: 'no-cache' }).then(function (u8) {
+        listP = getBytes(base + dir + '/index.json', { cache: 'no-cache' }).then(function (u8) {
           const j = JSON.parse(new TextDecoder().decode(u8));
           if (!j || j.format !== 1 || !Array.isArray(j.carts)) throw new Error('the list of games is not in a form this page knows');
           const m = new Map();
           j.carts.forEach(function (c) {
-            if (c && /^[a-z0-9_]{1,40}$/.test(c.id) && Number.isInteger(c.len) && c.len >= 0 && c.len <= MAX_CART_BYTES && isHex64(c.sha256)) m.set(c.id, { id: c.id, len: c.len, sha256: c.sha256 });
+            if (c && /^[a-z0-9_]{1,40}$/.test(c.id) && Number.isInteger(c.len) && c.len >= 0 && c.len <= MAX_CART_BYTES && isHex64(c.sha256)) m.set(c.id, { id: c.id, len: c.len, sha256: c.sha256, title: typeof c.title === 'string' ? c.title.slice(0, 80) : c.id, group: typeof c.group === 'string' ? c.group.slice(0, 20) : '' });
           });
           return m;
         });
@@ -38,7 +38,7 @@
         p = list().then(function (m) {
           const e = m.get(id);
           if (!e) throw new Error('the list of games does not hold ' + id);
-          const url = base + 'carts/' + id + '.ember?v=' + e.sha256.slice(0, 16);
+          const url = base + dir + '/' + id + '.ember?v=' + e.sha256.slice(0, 16);
           // a text that fails the check is asked for once more under another address (the worker's cache and the browser's hold nothing under it) and past the browser's cache (one of them may hold a bad copy), and refused when that fails too
           const check = function (u8) {
             if (u8.length !== e.len) throw new Error(id + ' has ' + u8.length + ' bytes, the list says ' + e.len + ': refused');
@@ -58,8 +58,8 @@
     // the addresses the page asks for, for a worker that keeps them (the list, and each game with the start of its hash)
     function urls() {
       return list().then(function (m) {
-        const out = [base + 'carts/index.json'];
-        m.forEach(function (e) { out.push(base + 'carts/' + e.id + '.ember?v=' + e.sha256.slice(0, 16)); });
+        const out = [base + dir + '/index.json'];
+        m.forEach(function (e) { out.push(base + dir + '/' + e.id + '.ember?v=' + e.sha256.slice(0, 16)); });
         return out;
       });
     }

@@ -184,6 +184,11 @@ wave1_music_wasm_and_fast() {
   # cart_fetch_test: the page's way to the games the web module does not hold (carts/NAME.ember against carts/index.json: a changed byte, a cut text, a half-updated site are refused); node only
   node "$ROOT/console/tests/cart_fetch_test.cjs" "$ROOT" > "$LOGDIR/cart_fetch.log" 2>&1 || { show_log 40 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test failed"; sub_rc=1; }
   grep -q '^cart_fetch_test: PASS$' "$LOGDIR/cart_fetch.log" || { show_log 20 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test printed no PASS line"; sub_rc=1; }
+  # palette_test: the Palette panel's pure part (one colour changed by its six digits only, the palette a cart is given, the judging of colours); shader_notice_test: what the page says about the shader guard; node only
+  for t in palette_test shader_notice_test; do
+    node "$ROOT/console/tests/$t.cjs" "$ROOT" > "$LOGDIR/$t.log" 2>&1 || { show_log 40 "$LOGDIR/$t.log"; echo "::error::$t failed"; sub_rc=1; }
+    grep -q "^$t: PASS\$" "$LOGDIR/$t.log" || { show_log 20 "$LOGDIR/$t.log"; echo "::error::$t printed no PASS line"; sub_rc=1; }
+  done
   # cart_share_test: the share link (the page's own inflate against zlib, every broken or hostile link), the project schema, the embed snippet, the import kinds; node only
   t_sh=$SECONDS
   node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { show_log 40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }

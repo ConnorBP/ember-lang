@@ -85,6 +85,28 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(!!(await refused(CF.create({ fetch: site(bad, []), sha256Hex }).text(id))), 'a list of an unknown format is refused');
     check(/does not hold/.test(await refused(CF.create({ fetch: site(realFiles(), []), sha256Hex }).text('nosuchgame')) || ''), 'a game that is not in the list is refused');
   }
+  { // the examples of the guide: the same fetcher over examples/ (dir option), the same refusals
+    const EX = path.join(REPO, 'web', 'console', 'examples');
+    const exFiles = () => { const m = new Map(); for (const n of fs.readdirSync(EX)) m.set(n, new Uint8Array(fs.readFileSync(path.join(EX, n)))); return m; };
+    const exSite = (files, log) => (url) => { const name = String(url).replace(/\?.*$/, '').replace(/^examples\//, ''); log.push(String(url)); return files.has(name) ? Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(files.get(name).buffer.slice(0)) }) : Promise.resolve({ ok: false, status: 404 }); };
+    const log = [], f = CF.create({ fetch: exSite(exFiles(), log), sha256Hex, dir: 'examples' });
+    const m = await f.list();
+    check(m.size >= 25 && m.has('endless') && m.has('shader_plasma') && m.get('shader_plasma').title.length > 0, 'examples/index.json lists the games and the shaders with a title');
+    for (const [id, e] of m) {
+      const t = await f.text(id);
+      check(Buffer.byteLength(t) === e.len && t.length > 0, 'example ' + id + ' arrives whole');
+    }
+    check(log.every((u) => /^examples\/(index\.json|[a-z0-9_]+\.ember\?v=[0-9a-f]{16})$/.test(u)), 'the fetcher asks the examples folder only');
+    const bad = exFiles(); const b = Uint8Array.from(bad.get('shader_plasma.ember')); b[3] ^= 1; bad.set('shader_plasma.ember', b);
+    check(!!(await refused(CF.create({ fetch: exSite(bad, []), sha256Hex, dir: 'examples' }).text('shader_plasma'))), 'a changed example is refused');
+    // every example the guide names has a file (a guide that names an example the site lacks would show a button that fails)
+    const DU = require(path.join(REPO, 'tools', 'build_web_examples.cjs'));
+    { // a title of the list is a title the page keeps as it is (the cart is named by it)
+      const Share = require(path.join(REPO, 'web', 'console', 'cart_share.js'));
+      for (const [id, e] of m) check(Share.cleanTitle(e.title) === e.title && !Share.nameProblem({ title: e.title, files: { 'main.ember': 'x' }, tabs: [], active: '' }), 'the title of example ' + id + ' is a good cart name: ' + e.title);
+    }
+    check(DU.entries(REPO).length === m.size, 'the list holds every example file of console/examples');
+  }
   console.log(checks + ' checks, ' + fails + ' failed');
   console.log('cart_fetch_test: ' + (fails ? 'FAIL' : 'PASS'));
   process.exit(fails ? 1 : 0);

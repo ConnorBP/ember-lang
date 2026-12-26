@@ -1,0 +1,7 @@
+global t: f32 = 0.0;
+
+@shader
+fn plasma(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 + t) + sin((x + y) * 0.05 - t)) as i64; }
+
+@on_tick
+fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }

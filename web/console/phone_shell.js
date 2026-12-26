@@ -111,7 +111,7 @@
   const PANELS = {
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
     docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' },
-    tilemap: { id: 'tilemapPanel', title: 'Map' }, files: { id: 'filesPanel', title: 'Files' }
+    tilemap: { id: 'tilemapPanel', title: 'Map' }, palette: { id: 'palettePanel', title: 'Palette' }, files: { id: 'filesPanel', title: 'Files' }
   };
 
   function create(opts) {
@@ -352,7 +352,7 @@
       edone.addEventListener('click', function () { closeTop(); });
       ui.edBody = make('div', 'ph-mbody', ui.edmenu);
       const list = make('div', 'ph-list', ui.edBody);
-      ['btnFind', 'btnGoto', 'btnSprite', 'btnMap', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
+      ['btnFind', 'btnGoto', 'btnSprite', 'btnMap', 'btnPalette', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
       let replaying = false;
       list.addEventListener('click', function (e) {          // the action runs once the menu is gone: a field inside the covered editor cannot take focus
         const b = e.target.closest && e.target.closest('button.tb-btn');

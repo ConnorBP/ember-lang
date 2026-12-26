@@ -165,6 +165,7 @@
       mine.appendChild(h('h3', '', 'This browser'));
       var r1 = h('div', 'share-row share-inline');
       r1.appendChild(btn('New cart', '', function () { close(false); env.act.newCart(); }));
+      if (env.act.examples) r1.appendChild(btn('Examples', '', function () { close(false); env.act.examples(); }));
       r1.appendChild(btn('Import file', '', function () { close(false); env.fileInput.value = ''; env.fileInput.click(); }));
       r1.appendChild(btn('Paste a link or text', '', function () { close(false); env.act.pasteImport(); }));
       mine.appendChild(r1);
@@ -246,10 +247,12 @@
           field.spellcheck = false;
           lab.appendChild(field); card.appendChild(lab);
         }
+        var many = (spec.choices || []).length > 6, choiceBox = many ? h('div', 'ep-modal-list') : card;   // a long list scrolls inside the dialog
+        if (many) card.appendChild(choiceBox);
         (spec.choices || []).forEach(function (c, i) {
           var l = h('label', 'ep-modal-choice'), r = h('input'); r.type = 'radio'; r.name = 'epchoice'; r.checked = i === 0;
           r.addEventListener('change', function () { chosen = c.value; });
-          l.appendChild(r); l.appendChild(document.createTextNode(' ' + c.label)); card.appendChild(l);
+          l.appendChild(r); l.appendChild(document.createTextNode(' ' + c.label)); choiceBox.appendChild(l);
         });
         var boxes = [];
         if (spec.checks && spec.checks.length) {

@@ -26,10 +26,10 @@
   EPS.Pace = function (limits) {
     const L = Object.assign({ goodPictures: 60, slowMs: 40, slowRun: 6, badMs: 1000, recoverMs: 5000, maxLevel: 3, coarse: false }, limits || {});
     let state = 0, level = 0, run = 0, goodRun = 0, pictures = 0, lost = 0, since = 0, lastMs = 0, maxMs = 0;
-    let everGood = false, badSeen = false, off = false, madeGood = false, flip = false;
+    let everGood = false, badSeen = false, off = false, madeGood = false, flip = false, why = '';
     const self = {
       start: function (knownGood, locked) {
-        state = locked ? 4 : (knownGood ? 1 : 0); everGood = !!knownGood;
+        state = locked ? 4 : (knownGood ? 1 : 0); everGood = !!knownGood; why = locked ? 'stopped' : '';
         level = run = goodRun = pictures = lost = 0; since = 0; badSeen = off = madeGood = flip = false; maxMs = lastMs = 0;
       },
       picture: function (ms, now) {
@@ -58,7 +58,10 @@
           if (level === 0 && state === 2) state = everGood ? 1 : 0;
         }
       },
-      contextLost: function () { if (++lost >= 2) state = 4; },
+      contextLost: function () { if (++lost >= 2) { state = 4; why = 'context'; } },
+      // why the picture is not (or not fully) drawn by the chip: 'stopped' (the marker of a run that stopped the device), 'context' (the chip was reset twice),
+      // 'slow' (pictures are skipped or the cart was given up), or '' (nothing to say)
+      notice: function () { return state === 4 ? why : (off || (state >= 2 && level > 0)) ? 'slow' : ''; },
       skipPicture: function () { if (level < 3) return false; flip = !flip; return flip; },
       takeMadeGood: function () { const r = madeGood; madeGood = false; return r; },
       state: function () { return state; }, off: function () { return off || state === 4; }, level: function () { return level; },
@@ -98,6 +101,28 @@
       }
     };
     return g;
+  };
+  // What the page tells the player (plain words; the native program says the same through post_message): one text for each cause, with TRY AGAIN and CARRY ON for all.
+  EPS.notices = {
+    stopped: 'The graphics of this game stopped your device last time, so they are switched off and the game is drawn the plain way.',
+    context: 'The graphics chip was reset twice while this game ran, so it is drawn the plain way now.',
+    slow: 'The graphics of this game are too slow on this device: some pictures are skipped or the game is drawn the plain way.',
+    refused: 'The graphics chip refused to build this game\'s shader, so the game is drawn the plain way.'
+  };
+  // When the page shows a text of EPS.notices, and when it writes it into the Log. The key names the game (the cart's id). A cause is written into the Log once
+  // for a game; after CARRY ON the same cause is not shown again over that game (it plays on, drawn the plain way or with pictures left out), a new game starts fresh.
+  EPS.NoticeGate = function () {
+    let key = null, quiet = {}, said = {};
+    const at = function (k) { if (k !== key) { key = k; quiet = {}; said = {}; } };
+    return {
+      look: function (k, kind) {
+        at(k);
+        if (!kind || !Object.prototype.hasOwnProperty.call(EPS.notices, kind)) return { show: false, log: false };
+        const log = !said[kind]; said[kind] = true;
+        return { show: !quiet[kind], log: log };
+      },
+      carryOn: function (k, kind) { at(k); if (kind) quiet[kind] = true; }
+    };
   };
   const VS = '#version 300 es\nin vec2 a_pos;\nvoid main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n';
   const RESOLVE_FS = [
@@ -839,6 +864,16 @@
       else if (before !== pace.state() && !pace.needsMarker() && !pace.off()) guard.disarm();
       if (pace.state() === 3 && before !== 3 && !pace.off()) guard.arm(paceKey);   // a cart with a good record whose picture now takes over a second: the marker again
     }
+    // TRY AGAIN: the record of this cart's stops goes, and the run starts as a new one
+    function paceRetry() {
+      if (fence) { gl.deleteSync(fence); fence = null; }
+      if (!pace || !guard) return false;
+      guard.tryAgain(paceKey);
+      pace.start(guard.knownGood(paceKey), false);
+      if (pace.needsMarker()) guard.arm(paceKey);
+      fenceN = 0;
+      return true;
+    }
     function paceFrameStart() { frameT0 = nowMs(); pacePoll(); }
     function paceFrameEnd() {
       if (!pace || fence || pace.off()) return;
@@ -848,6 +883,7 @@
     }
     return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
+             paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
              paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },

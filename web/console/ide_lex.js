@@ -12,10 +12,10 @@
   var DECL = new Set('let mut const global struct enum fn defer auto constexpr namespace priv'.split(' '));
   var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
-  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist'.split(' '));
+  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
-  var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
+  var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
     'zmode zclear zdepth ztent zsprite zget zhidden backlight light palette palette_fade palette_set palette_ui music music_stop music_pause music_volume music_duck music_pos ' +
     'music_lane music_filter music_tempo music_transpose music_vary music_section music_queue music_cue ' +
@@ -70,6 +70,20 @@
   //   cx  : context at the END of the line text: 'code' | 'com' | 'str' | 'raw' (ctxAt lexes a prefix)
   //   ut  : '*/' or '"""' when this line holds an opener with no closer anywhere below (needs look), else ''
   // look = { text, lineStart } is optional (4.E.5): without it nothing is marked err and every r""" body is state 2.
+  // the inside of a raw string: plain, but in a cart that names its colours, the names of a palette text (`34503a:MOSS`) are drawn in their colours
+  var RE_PTOK = /^(#?[0-9a-fA-F]{6}(?:\*[0-6])?:)([A-Z][A-Z0-9_]{0,9})$/;
+  function strBody(text, look) {
+    if (PSLOT === null || !look || !look.pal || text.indexOf(':') < 0) return sp('str', text);
+    var parts = text.split(/(\s+)/), o = '', buf = '', i, m;
+    for (i = 0; i < parts.length; i++) {
+      m = RE_PTOK.exec(parts[i]);
+      if (m && Object.prototype.hasOwnProperty.call(PSLOT, m[2])) {
+        o += sp('str', buf + m[1]) + sp('pn sw-' + PSLOT[m[2]], m[2]); buf = '';
+      } else buf += parts[i];
+    }
+    return buf ? o + sp('str', buf) : o;
+  }
+
   function lexLine(line, stIn, look) {
     var o = '', i = 0, n = line.length, st = stIn | 0;
     var br = [], pu = [], ut = '', cx = 'code';
@@ -80,7 +94,7 @@
     } else if (st === 2 || st === 3) {
       var k1 = line.indexOf('"""');
       var body = k1 < 0 ? line : line.slice(0, k1);
-      o += st === 3 ? swatches(body) : sp('str', body);
+      o += st === 3 ? swatches(body) : strBody(body, look);
       if (k1 < 0) return { html: o, st: st, br: br, pu: pu, cx: 'raw', ut: '' };
       o += sp('str', '"""'); i = k1 + 3; st = 0;
     }
@@ -124,7 +138,7 @@
         o += sp('str', 'r"""'); i += 4;
         var k3 = line.indexOf('"""', i);
         var bd = k3 < 0 ? line.slice(i) : line.slice(i, k3);
-        o += sprite ? swatches(bd) : sp('str', bd);
+        o += sprite ? swatches(bd) : strBody(bd, look);
         if (k3 < 0) return { html: o, st: sprite ? 3 : 2, br: br, pu: pu, cx: 'raw', ut: '' };
         o += sp('str', '"""'); i = k3 + 3; plain = i; continue;
       }
@@ -168,6 +182,7 @@
         var w = RE_ID.exec(line)[0];
         var cls = null;
         if (prevFn) cls = 'def';
+        else if (PSLOT !== null && look && look.pal && PSLOT[w] !== undefined && Object.prototype.hasOwnProperty.call(PSLOT, w)) cls = 'pn sw-' + PSLOT[w];   // a name the cart gave one of its colours, drawn in that colour
         else if (KW.has(w)) cls = 'kw';
         else if (DECL.has(w)) cls = 'decl';
         else if (TYPES.has(w)) cls = 'type';
@@ -279,7 +294,7 @@
         if (k < no && this.stIn[k] === st) break;
       }
       newSt.push(st);
-      var r = lexLine(nl[j], st, { text: text, lineStart: off });
+      var r = lexLine(nl[j], st, { text: text, lineStart: off, pal: true });
       if (r.ut) { newUl.push(j); newUk.push(r.ut); }
       newHtml.push(r.html); newBr.push(r.br); newPu.push(r.pu);
       st = r.st;
@@ -369,6 +384,38 @@
 
   // The names a cart gives its own colours in palette text ("34503a:MOSS ..."): { hex -> NAME } from every `[#]RRGGBB[*n]:NAME` token in
   // the cart's text (the first name wins). The editors label a swatch with it while the cart shows colours of its own.
+  // { NAME -> slot } from the cart's palette text: the first palette( call whose literal is exactly 16 `RRGGBB[*n][:NAME]` tokens gives the slots in order.
+  // A slot with no name has none; the first slot of a name wins.
+  function paletteSlots(src) {
+    var s = String(src || ''), out = {}, rc = /(?:^|[^A-Za-z0-9_])palette\s*\(\s*r?("""|")/g, m;
+    while ((m = rc.exec(s))) {
+      var open = m.index + m[0].length, close = s.indexOf(m[1], open);
+      if (close < 0) continue;
+      var toks = s.slice(open, close).split(/\s+/).filter(function (x) { return x; }), ok = toks.length === 16, i;
+      for (i = 0; ok && i < 16; i++) ok = /^#?[0-9a-fA-F]{6}(\*[0-6])?(:[A-Z][A-Z0-9_]{0,9})?$/.test(toks[i]);
+      if (!ok) continue;
+      for (i = 0; i < 16; i++) {
+        var nm = /:([A-Z][A-Z0-9_]{0,9})$/.exec(toks[i]);
+        if (nm && !Object.prototype.hasOwnProperty.call(out, nm[1])) out[nm[1]] = i;
+      }
+      return out;
+    }
+    return out;
+  }
+  // The names the lexer draws in their colours (null for none). Returns true when the map changed: every cached line is then stale (Highlighter.invalidate).
+  var PSLOT = null, PKEY = '';
+  function setPaletteSlots(map) {
+    var key = '', k, any = false;
+    if (map) for (k in map) if (Object.prototype.hasOwnProperty.call(map, k)) { key += k + '=' + map[k] + ';'; any = true; }
+    if (key === PKEY) return false;
+    PKEY = key; PSLOT = any ? map : null;
+    return true;
+  }
+  // every cached line is stale: update() will lex them all again and report the whole range as replaced (the view patches by it)
+  Highlighter.prototype.invalidate = function () {
+    this.lines = this.lines.map(function () { return null; }); this._starts = null;
+  };
+
   function paletteNames(src) {
     var out = {}, re = /(?:^|[\s"'`])#?([0-9a-fA-F]{6})(?:\*[0-6])?:([A-Za-z0-9_]{1,12})(?![A-Za-z0-9_])/g, m;
     while ((m = re.exec(String(src || '')))) { var k = m[1].toLowerCase(); if (!(k in out)) out[k] = m[2].toUpperCase(); }
@@ -376,8 +423,8 @@
   }
 
   EP.Lex = {
-    paletteNames: paletteNames, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
+    paletteNames: paletteNames, paletteSlots: paletteSlots, setPaletteSlots: setPaletteSlots, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
-    KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES)
+    KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES), SHADER_NAMES: Array.from(SHADERW)
   };
 })();

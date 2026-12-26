@@ -55,6 +55,7 @@
                 <canvas id="screen" width="160" height="144" aria-label="Game screen"></canvas>
                 <div class="fx-overlay" id="fxOverlay" aria-hidden="true"></div>
               </div>
+              <div class="gpu-note" id="gpuNote" role="status" hidden><span class="gpu-msg" id="gpuMsg"></span><button type="button" class="gpu-try" id="gpuTry">TRY AGAIN</button><button type="button" class="gpu-try gpu-carry" id="gpuCarry">CARRY ON</button></div>
               <div class="ov ov-loading" id="ovLoading" role="status">LOADING</div>
               <div class="ov ov-pause" id="ovPause" hidden>PAUSED</div>
               <div class="ov ov-trap" id="ovTrap" hidden role="alert">
@@ -224,6 +225,7 @@
         <button type="button" class="tb-btn" id="btnGoto" aria-label="Go to symbol or line" aria-keyshortcuts="Control+Shift+O Meta+Shift+O">Go to</button>
         <button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>
         <button type="button" class="tb-btn" id="btnMap" aria-keyshortcuts="Alt+M" aria-controls="tilemapPanel">Map</button>
+        <button type="button" class="tb-btn" id="btnPalette" aria-controls="palettePanel" title="The cart's 16 colours">Palette</button>
       </div>
 
       <div class="preview-bar" id="previewBar" role="status" hidden></div>
@@ -355,6 +357,7 @@
       </details>
       <details class="panel" id="musicPanel"><summary>Music</summary><div class="mk" id="musicBody"></div></details>
       <details class="panel" id="tilemapPanel"><summary>Map</summary><div class="tm" id="tilemapBody"></div></details>
+      <details class="panel" id="palettePanel"><summary>Palette</summary><div class="pl" id="paletteBody"></div></details>
     </section>
   </main>
 
