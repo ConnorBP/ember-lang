@@ -163,6 +163,15 @@ const Bad kBad[] = {
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
      4, "write `cells[...] as i64` to convert"},
+    {"an index of a game array that is not i64 names the array read",
+     "global cells: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let k: u8 = 3;\n"
+     "    return cells[k] as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     5, "the index of `cells[...]`: expected i64, got u8; write `k as i64` to convert"},
     {"two kinds of number in one sum",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
@@ -363,7 +372,7 @@ int main(int argc, char** argv) {
     const int rc = load(b.src);
     std::string got;
     ok(rc < 0, std::string(b.name) + ": the cart is refused");
-    ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")");
+    ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")" + (got.empty() ? " raw: " + diag().substr(0, 200) : std::string()));
   }
 
   ok(load("const W: i64 = 160;\n@grid(W, 72) @shader\nfn k(x: i64, y: i64) -> i64 { return 1; }\n@on_tick fn tick() { fill(k); }\n") < 0 && diag().find("an annotation takes the numbers or words themselves") != std::string::npos,
@@ -667,7 +676,7 @@ int main(int argc, char** argv) {
       ok(load(src) < 0, std::string(b) + " is refused");
       std::string got;
       const bool right = diag_is(2, "`@shader(w, h)` takes the width and the height of one drawn pixel, each from 1 to 4 screen pixels: `@shader(2, 2)`", &got);
-      ok(right || diag_is(3, "`@shader(w, h)` takes the width", &got), std::string(b) + " says what it takes (got: " + got + ")");
+      ok(right || diag_is(3, "`@shader(w, h)` takes the width", &got), std::string(b) + " says what it takes (got: " + got + ")" + (got.empty() ? " raw: " + diag().substr(0, 200) : std::string()));
     }
     ok(load("\n@shader(a, b)\nfn s(x: f32, y: f32) -> i64 { return 3; }\n@on_tick fn tick() { shade(s); }\n") < 0, "@shader(a, b) is refused (the parser: " + diag().substr(0, 100) + ")");
     const std::string base = "@shader%s\nfn s(x: f32, y: f32) -> i64 { return 1 + ((x as i64 / 3 + y as i64 / 2) & 7); }\n@on_tick fn tick() { shade(s); }\n";
