@@ -1,7 +1,8 @@
 // CAIRNLIGHT - the satchel and making. The game does not stop while it is open (QUIET worlds stop). Two pages, L1 and R1 turn them.
 //   SATCHEL  a grid of 8 x 3 (the bottom row is the hotbar), the belt, and an open crate or pannier above.  A takes and puts (swaps), X splits a stack,
 //            Y sends a stack to the crate and back (with no crate: eats the food, sharpens), B or START closes.
-//   MAKE     a plain list: what you have against what it needs and what it is for. A makes one, X makes five. Rows you cannot make show what is missing.
+//   MAKE     five groups (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS; L1 and R1 change the group, the last is remembered): the recipes with what you have against what they need
+//            and what they are for, what can be made now first, the one the goal needs next marked. A makes one, X makes five. Rows you cannot make show what is missing.
 //            The workstone, a lit hearth and a lit kiln within four blocks add their rows.
 
 const GW: i64 = 19;
@@ -59,12 +60,11 @@ fn build_order() {
     }
     g_norder = n;
 }
-// L1 and R1: on the satchel they open the make page (R1 its first group, L1 its last); on the make page they change the group, and past the ends return to the satchel
+// L1 and R1: on the satchel they open the make page at the group you used last; on the make page they change the group, and past the ends return to the satchel
 fn bag_page_step(dir: i64) {
     let mut grp: i64 = g_mk_grp;
     let mut page: i64 = 1;
-    if (g_bag == 0) { grp = dir > 0 ? 0 : NGRP - 1; }
-    else {
+    if (g_bag != 0) {
         grp = g_mk_grp + dir;
         if (grp < 0 || grp >= NGRP) { page = 0; grp = g_mk_grp; }
     }
@@ -268,7 +268,9 @@ fn draw_bag_make() {
     for (let mut g: i64 = 0; g < NGRP; g += 1) {
         color(g == g_mk_grp ? C_ACCENT : C_DIM);
         cursor(gx, 16);
-        gx = group_name(g) + 5;
+        gx = group_name(g);
+        if (goal_recipe() >= 0 && REC_GRP[goal_recipe()] == g) { color(C_AMBER); gx = text("*"); }
+        gx += 5;
     }
     color(C_LINE);
     rect(2, 23, 156, 1);

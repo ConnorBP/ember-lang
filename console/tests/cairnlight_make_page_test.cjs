@@ -60,6 +60,15 @@ const bit = (b) => 1 << b;
   const goalAt = (done) => { s.cmd(42, done); s.tick(0); return peek().goal; };
   const g3 = goalAt(7), g4 = goalAt(15);
   check(g3 === 3 && g4 === 4, 'make page: the goal needs the workstone (' + g3 + ') and then the pick (' + g4 + ')');
+  // from the satchel, R1 and L1 open the page at the group used last (not the first or the last)
+  s.cmd(82, 2); s.tick(0); for (let i = 0; i < 6; i++) s.tick(0);
+  press(BTN.B); s.cmd(43, 0); s.tick(0); for (let i = 0; i < 8; i++) s.tick(0);
+  press(BTN.R1); p = peek();
+  check(p.page === 1 && p.grp === 2, 'make page: R1 from the satchel opens the group used last (' + p.grp + ')');
+  s.cmd(82, 3); s.tick(0); for (let i = 0; i < 6; i++) s.tick(0);
+  press(BTN.B); s.cmd(43, 0); s.tick(0); for (let i = 0; i < 8; i++) s.tick(0);
+  press(BTN.L1); p = peek();
+  check(p.page === 1 && p.grp === 3, 'make page: L1 from the satchel opens the group used last, too (' + p.grp + ')');
   // the last group is remembered: close, open again, and after a reload of the settings
   s.cmd(82, 3); s.tick(0); press(BTN.R1); press(BTN.L1);   // a real change: 4 then 3
   p = peek();

@@ -56,6 +56,35 @@ function stillRun(pos) {
   }
   return worst;
 }
+// a Tuft 4.5 blocks away (not near enough to think every tick) bolts when it is struck: how many ticks until it stops running, with turns and with every creature thinking every tick.
+// It is that long (80 of its own ticks) in both: the turns slow no clock.
+async function boltTicks(all) {
+  const M = await L.openModule(MODULE);
+  const s = new L.Sess(M);
+  s.start(SRC, 42);
+  let st = s.tick(0);
+  while (st.mode === 0) st = s.tick(0);
+  s.cmd(2); s.tick(0); s.cmd(26, 1); s.tick(0); s.cmd(44); s.tick(0);
+  for (let i = 0; i < 140; i++) s.tick(0);
+  s.cmd(3, 12000); s.tick(0);
+  put(s, 60.5, 17, 66.5);
+  s.cmd(33); s.tick(0);
+  s.cmd(84, all ? 1 : 0); s.tick(0);
+  for (let i = 0; i < 9; i++) { s.cmd(22, 4, 48 + (i % 8) * 3, 17, 84); s.tick(0); }   // nine gnawls far off (a third of ten is three thinkers a tick)
+  s.cmd(22, 1, 65, 17, 66); s.tick(0);    // the tuft, 4.5 blocks east
+  let t0 = -1, t1 = -1;
+  for (let t = 0; t < 260; t++) {
+    s.cmd(21, 600, 300);
+    if (t === 2) { s.cmd(87, 1); }   // a blow flashes the tuft: it bolts
+    s.tick(0);
+    s.cmd(85); const row = s.tick(0).extra;
+    let tf = null; for (let i = 0; i < 16; i++) if (row[i * 5] === 1) tf = row[i * 5 + 3];
+    if (process.env.THINK_DEBUG && t < 14) console.log('  tuft', t, tf, row.slice(45, 50).join(':'));
+    if (tf === 4 && t0 < 0) t0 = t;
+    if (tf === 0 && t0 >= 0 && t1 < 0) t1 = t;
+  }
+  return t0 < 0 || t1 < 0 ? -1 : t1 - t0;
+}
 (async () => {
   const turns = await scene(false);
   if (process.env.THINK_DEBUG) for (const t of [0, 40, 79]) console.log('  t' + t + ' ' + turns.pos[t].map((c) => (c.k ? [Math.round(c.x / 256), Math.round(c.z / 256), c.st, Math.round(Math.sqrt(c.d2) / 256)].join(':') : '-')).join(' '));
@@ -75,6 +104,8 @@ function stillRun(pos) {
   check(still <= Math.max(6, stillAll), 'think: no walking creature stood still more than 6 ticks because of the turns (' + still + ', against ' + stillAll + ' with all thinking)');
   const worst = (u) => u.slice().sort((a, b) => a - b)[u.length - 3];
   check(worst(turns.units) < worst(all.units), 'think: the worst ticks cost less than when all think every tick (' + worst(turns.units) + ' against ' + worst(all.units) + ' units)');
+  const bT = await boltTicks(false), bA = await boltTicks(true);
+  check(bT > 0 && bA > 0 && Math.abs(bT - bA) <= 6, 'think: a bolting Tuft runs as long with turns as without (' + bT + ' ticks against ' + bA + ')');
   if (failures) { console.log('cairnlight_think_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_think_test: PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

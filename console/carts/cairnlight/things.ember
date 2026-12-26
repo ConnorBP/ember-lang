@@ -345,18 +345,12 @@ fn group_name(g: i64) -> i64 {
     if (g == 3) { return text("LIGHT"); }
     return text("CAIRNS");
 }
-// the recipe the goal needs next, or -1: the workstone, then the pick, the first night's hearth; on the wide island, what the next cairn's rule asks for
+// the recipe the goal line asks for next, or -1: the workstone, then the pick, then the first night's hearth (the cairns have several answers each, so none is marked for them)
 fn goal_recipe() -> i64 {
     let st: i64 = goal_step();
     if (st == 3) { return 3; }
     if (st == 4) { return 4; }
     if (st == 5) { return 8; }
-    if (st == 9) {
-        let k: i64 = next_cairn();
-        if (k == 2) { return 27; }
-        if (k == 3) { return 11; }
-    }
-    if (st == 10) { return 23; }
     return 0 - 1;
 }
 fn rec_name(r: i64) -> i64 {
