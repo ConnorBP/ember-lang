@@ -3451,6 +3451,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/prism_break.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/room_404.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/wildfire_karts.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/ember_brawl.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")

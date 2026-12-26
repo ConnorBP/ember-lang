@@ -2414,6 +2414,7 @@ static const OwnPal kOwnPal[] = {
         {"prism_break", "07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 48, 64, 48, 64, 48, 96}},
         {"room_404", "0b0d121418221f253330394b49556c6d7a929ea8b8e8ebf02a171c6e2329c84437e87a4af4b24effe3993b5169789bb8", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 64, 80, 0, 0}},
         {"wildfire_karts", "0b0e142b2f4220304e38527a565a6c666b7ea3acbff6f3e84a1a227c2a24d9381ef58220ffc8403fae52a45fd856b6e6", {0,0,0,0,0,0,0,0,0,0,32,48,64,0,0,0}},
+        {"ember_brawl", "0b0e142b2f421b16303a274856396a4a3a4ea3acbff6f3e88a2f24e0b080d9381ef58220ffc8403fae52a45fd856b6e6", {0,0,0,0,0,0,0,0,0,0,32,32,48,0,0,0}},
 };
 static const OwnPal* own_pal_of(const std::string& name) {
     for (const OwnPal& p : kOwnPal) if (name == p.name) return &p;
@@ -8302,7 +8303,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "wildfire_karts", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "wildfire_karts", "ember_brawl", "launcher"
     };
     sec_nomodule();
     sec_shapes();

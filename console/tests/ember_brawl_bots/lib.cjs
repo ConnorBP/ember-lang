@@ -64,6 +64,11 @@ fn tick() {
         g_nodraw = load(55);
     } else if (op == 9) {
         g_sv[3] = load(55); practice_begin(); eb_dump(); eb_game();
+    } else if (op == 11) {
+        // a card with made-up numbers: mode a, fighter b, rival c
+        g_me = load(56); g_foe = load(57); g_score = 4321; g_wstep = 1; g_step = 1;
+        for (let mut i: i64 = 0; i < 5; i += 1) { pt_n[i] = 3 + i * 7; pt_v[i] = (i == 3 ? 0 : 150 + i * 90); why_n[i] = 9 + (i == 2 ? 41 : i * 3); }
+        open_mode(load(55));
     } else if (op == 10) {
         for (let mut i: i64 = 0; i < 25; i += 1) { tracen(g_sv[i]); }
     } else if (op == 7) {
