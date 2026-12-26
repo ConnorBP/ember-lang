@@ -144,6 +144,16 @@ static float t_f1(float x) { return x * 2.0f + 0.25f; }                         
 static float t_f2(float x, float y) { return x - y * 0.5f; }                          // FF -> F
 static float t_f3(float x, float y, float z) { return x * y + z; }                    // FFF -> F
 static double t_d1(double x) { return x * 3.0 - 1.0; }                                // D -> D
+// the mixed shapes (TODO 599: whole numbers and floats together, five whole numbers, four floats)
+static int64_t t_if(int64_t a, float b) { return a * 7 + int64_t(b * 100.0f); }       // IF -> I
+static int64_t t_fi(float a, int64_t b) { return b * 5 - int64_t(a * 10.0f); }        // FI -> I
+static int64_t t_five(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e) { return a + b * 3 + c * 9 + d * 27 + e * 81; }   // IIIII -> I
+static void t_note5(int64_t k, int64_t a, int64_t b, int64_t c, int64_t d) { g_tab[k & 15] += a + b * 2 + c * 3 + d * 4; }   // IIIII -> V
+static float t_f4(float a, float b, float c, float d) { return a * 1.0f + b * 2.0f + c * 3.0f + d * 4.0f; }   // FFFF -> F
+static int64_t t_f4i(float a, float b, float c, float d) { return int64_t((a + b * 2.0f + c * 4.0f + d * 8.0f) * 16.0f); }   // FFFF -> I
+static double t_idd(int64_t a, double b, double c) { return double(a) * 0.5 + b * 3.0 - c; }   // IDD -> D
+static double t_mix4d(int64_t a, float b, double c, int64_t d) { return double(a) * 2.0 + double(b) * 0.25 + c - double(d); }   // IFDI -> D
+static float t_ifi(int64_t a, float b, int64_t c) { return float(a) * 0.5f + b + float(c) * 0.125f; }   // IFI -> F
 }
 void conf_reset() { std::memset(g_tab, 0, sizeof g_tab); }
 std::vector<std::string> g_test_native_names;
@@ -162,6 +172,11 @@ void register_test_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("t_fz", F, {}, (void*)&t_fz);               b.add("t_f1", F, {F}, (void*)&t_f1);
     b.add("t_f2", F, {F, F}, (void*)&t_f2);           b.add("t_f3", F, {F, F, F}, (void*)&t_f3);
     b.add("t_d1", D, {D}, (void*)&t_d1);
+    b.add("t_if", I, {I, F}, (void*)&t_if);           b.add("t_fi", I, {F, I}, (void*)&t_fi);
+    b.add("t_five", I, {I, I, I, I, I}, (void*)&t_five); b.add("t_note5", V, {I, I, I, I, I}, (void*)&t_note5);
+    b.add("t_f4", F, {F, F, F, F}, (void*)&t_f4);     b.add("t_f4i", I, {F, F, F, F}, (void*)&t_f4i);
+    b.add("t_idd", D, {I, D, D}, (void*)&t_idd);      b.add("t_mix4d", D, {I, F, D, I}, (void*)&t_mix4d);
+    b.add("t_ifi", F, {I, F, I}, (void*)&t_ifi);
     NativeTable t = b.build();
     for (auto& kv : t.natives) {
         m[kv.first] = kv.second;

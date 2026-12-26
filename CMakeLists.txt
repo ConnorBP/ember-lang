@@ -331,6 +331,8 @@ set(EMBER_FRONTEND_SOURCES
     # Portable C++17 (no macOS-specific APIs; compiles under Emscripten/wasi-sdk
     # later). Uses std::fmod (overloaded), NOT std::fmodf.
     src/thin_interp.cpp
+    # the general native call by the machine's own rules (x86-64 SysV and AArch64 on Linux; empty elsewhere)
+    src/native_call_generic.cpp
     # Stage B c2: em_loader.cpp moved here from the core `ember` lib because the
     # v5 IR re-emit path (deserialize_thin_function + emit_x64) needs frontend
     # symbols (emit_x64 from thin_emit.cpp, CodeGenCtx from codegen.hpp). The
@@ -1206,6 +1208,21 @@ if(WIN32)
 endif()
 add_test(NAME thread_safety COMMAND thread_safety_test)
 set_tests_properties(thread_safety PROPERTIES TIMEOUT 30)
+
+# native_call_generic_test: the general native call against the compiler's own call for about 40 signatures; the control swaps two
+# floating arguments in the generic call and the table must then fail (WILL_FAIL).
+add_executable(native_call_generic_test tests/native_call_generic_test.cpp src/native_call_generic.cpp)
+target_include_directories(native_call_generic_test PRIVATE src)
+add_test(NAME native_call_generic COMMAND native_call_generic_test)
+add_test(NAME native_call_generic_swap_control COMMAND native_call_generic_test --swap)
+set_tests_properties(native_call_generic native_call_generic_swap_control PROPERTIES TIMEOUT 60)
+set_tests_properties(native_call_generic_swap_control PROPERTIES WILL_FAIL TRUE)
+
+# interp_native_shapes_test: the shapes of the interpreter's typed native list (the one WebAssembly has), positive and negative.
+add_executable(interp_native_shapes_test tests/interp_native_shapes_test.cpp)
+target_link_libraries(interp_native_shapes_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME interp_native_shapes COMMAND interp_native_shapes_test)
+set_tests_properties(interp_native_shapes PROPERTIES TIMEOUT 60)
 
 # stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
 if(NOT WIN32)

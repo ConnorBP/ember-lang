@@ -232,6 +232,12 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
 // The source location (1-based line/col; 0/0 = unknown) of the instruction that raised
 // the last trap caught by a top-level entry point on this thread. Valid right after an
 // entry point reported a trap.
+// True when the interpreter's TYPED native list (the only native call in WebAssembly, where a call through a pointer must
+// match the callee's types exactly) has a shape for this native. Natively a shape the list lacks is still called, by the general
+// call (native_call_generic.hpp); the conformance tests ask this so that a native no web build could call is found at once.
+// Only the shape is asked: nothing of the native is called.
+bool interp_native_shape_typed(const NativeSig& sig);
+
 Loc interp_last_trap_loc();
 // The index and the length of the last interpreted bounds check that stopped (false when the last stop was another kind).
 bool interp_last_trap_ops(int64_t* a, int64_t* b);
