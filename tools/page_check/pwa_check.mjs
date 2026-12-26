@@ -94,7 +94,7 @@ const regs = () => evp('navigator.serviceWorker.getRegistrations().then(function
 const cacheKeys = () => evp('caches.keys()');
 const cacheUrls = (name) => evp('caches.open(' + JSON.stringify(name) + ').then(function (c) { return c.keys(); }).then(function (ks) { return ks.map(function (k) { return k.url; }); })');
 const stampOf = () => ev("(document.querySelector('meta[name=ember-build]') || {}).content");
-const setOffline = async (on) => {   // the server drops every connection, and the page's own requests (the Google Fonts stylesheet) fail too: the worker answers from its cache
+const setOffline = async (on) => {   // the server drops every connection, and the page's own requests fail too: the worker answers from its cache
   offline = on;
   await g.send('Network.enable');
   await g.send('Network.setCacheDisabled', { cacheDisabled: on });   // else the browser's own cache still has the web font from the online sections
