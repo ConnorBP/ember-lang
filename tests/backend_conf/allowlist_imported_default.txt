@@ -61,6 +61,7 @@ valid_coroutine_control_flow.ember	frontend
 valid_coroutine_done.ember	frontend
 valid_coroutine_interleaved.ember	frontend
 valid_coroutine_self_resume.ember	frontend
+valid_defer_below_early_exit.ember	refused:CatchCleanup,TryCatch
 valid_defer_lifo.ember	refused:CatchCleanup,TryCatch
 valid_defer_on_throw_coroutine.ember	frontend
 valid_defer_on_throw_cross_frame.ember	refused:CatchCleanup,Throw,TryCatch
