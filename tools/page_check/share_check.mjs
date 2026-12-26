@@ -747,7 +747,7 @@ async function once() {
     await stage(a, 'last_ember', { 'main.ember': LAST + '\n// edited\n' }); await go(a, BASE); await ready(a);
     await a.ev("EP.App.phone.open('menu')"); await sleep(600);
     check(await a.ev("(function () { const r = document.getElementById('btnShare').getBoundingClientRect(); return r.width > 40 && r.height > 30; })()"), 'phone: Share is a button of the More sheet (Cart actions)');
-    for (let k = 0; k < 4; k++) { if (!(await a.ev("!!document.querySelector('#sharePop .share-meter')"))) await a.clickEl("document.getElementById('btnShare')"); if (await a.wait("document.querySelector('#sharePop .share-meter')", 10000)) break; }   // never a second click while the menu may only be late: it would close it
+    for (let k = 0; k < 4; k++) { if (!(await a.ev("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()"))) await a.clickEl("document.getElementById('btnShare')"); if (await a.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 10000)) break; }   // never a second click while the menu may only be late: it would close it
     await sleep(400);
     await a.ev("document.getElementById('sharePop').scrollIntoView({ block: 'start' })"); await sleep(300);
     await a.shot('final_share_phone_menu');
@@ -798,7 +798,7 @@ async function once() {
     const topmost = (p) => p.ev("(function () { const bs = document.querySelectorAll('.ep-modal button'); const first = Array.prototype.filter.call(bs, function (x) { return !x.disabled; })[0]; if (!first) return false; const r = first.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && !!hit.closest('.ep-modal'); })()");
     const moreAction = async (p, label) => {
       await unwind(p); await p.ev("EP.App.phone.open('menu')"); await sleep(500);
-      for (let k = 0; k < 4; k++) { if (!(await p.ev("!!document.querySelector('#sharePop .share-meter')"))) await p.clickEl("document.getElementById('btnShare')"); if (await p.wait("document.querySelector('#sharePop .share-meter')", 10000)) break; }   // never a second click while the menu may only be late: it would close it
+      for (let k = 0; k < 4; k++) { if (!(await p.ev("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()"))) await p.clickEl("document.getElementById('btnShare')"); if (await p.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 10000)) break; }   // never a second click while the menu may only be late: it would close it
       await sleep(300);
       if (!selectHeight) selectHeight = await p.ev("(function () { const o = document.querySelector('.share-opts select'); return o ? o.getBoundingClientRect().height : 0; })()");
       for (let k = 0; k < 4; k++) { await p.clickText('#sharePop button', label); if (await p.wait("document.querySelector('.ep-modal')", 5000)) break; }   // a click that met nothing is given again
