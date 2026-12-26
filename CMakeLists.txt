@@ -2392,6 +2392,13 @@ add_test(NAME match_missing_variant_warning
 set_tests_properties(match_missing_variant_warning PROPERTIES
     PASS_REGULAR_EXPRESSION ":[0-9]+:[0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
 
+# A parse error inside nested braces is one message: the rest of the broken statement (its `else`, the lines after it) is skipped.
+add_test(NAME parse_recovery_one_message
+         COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/sema_check -DWANT=1
+                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/sema_invalid_parse_recovery_nested_else.ember
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/count_messages.cmake)
+set_tests_properties(parse_recovery_one_message PROPERTIES TIMEOUT 60)
+
 # A loop that removes from the list or map it walks warns; another list in the loop, or this one after it, does not.
 add_test(NAME foreach_remove_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_while_walking.ember)

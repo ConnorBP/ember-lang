@@ -1943,9 +1943,24 @@ struct P {
             catch (const ParseError& e) {
                 errs.push_back(e.what() + std::string(" @ line ") + std::to_string(e.line));
                 err_entries.push_back({e.what(), e.line, e.col});
-                // sync to next ';' or '}'
-                while (!at(Tk::Semicolon) && !at(Tk::RBrace) && !at(Tk::Eof)) adv();
-                accept(Tk::Semicolon);
+                // Sync to the end of the broken statement: the next ';' or the '}' that closes this block, but a
+                // '{ ... }' met on the way is skipped whole (its ';' and '}' are not ours), and so is an `else`
+                // branch that follows it. Stopping inside it would leave the rest of the nested block, and the
+                // `else` after it, to be reported as errors of their own.
+                int depth = 0;
+                bool at_semi = false;
+                while (!at(Tk::Eof)) {
+                    if (depth == 0 && at(Tk::Semicolon)) { at_semi = true; break; }
+                    if (at(Tk::RBrace)) {
+                        if (depth == 0) break;
+                        adv();
+                        if (--depth == 0 && !at(Tk::Kw_else)) break;
+                        continue;
+                    }
+                    if (at(Tk::LBrace)) ++depth;
+                    adv();
+                }
+                if (at_semi) accept(Tk::Semicolon);
             }
         }
         expect(Tk::RBrace, "'}'");
