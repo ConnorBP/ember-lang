@@ -101,7 +101,7 @@ fn card_next(me: i64, step: i64, wild: bool, t: i64) {
 // ---- after a won fight: what it was worth, and who comes next. t runs, a line every 20 ticks
 fn card_points(me: i64, step: i64, sum: i64, t: i64) {
     cls(2); rays(34, 60, t);
-    color(0); rect(0, 0, 160, 13); mid("FIGHT WON", 4, 12);
+    color(0); rect(0, 0, 160, 13); color(12); cursor(96, 4); text("FIGHT WON");
     fig_draw(0, me, P_WIN, 34, 106, 1, true);
     panel(68, 18, 90, 74, 4);
     for (let mut i: i64 = 0; i < 5; i += 1) {
@@ -202,7 +202,7 @@ fn card_ending(f: i64, wild: bool, sum: i64, t: i64) {
     if (f == 0) { mid("FLINT STRUCK THE FIRST SPARK OF WINTER.", 112, 7); mid("THE WHOLE FAIR WARMED ITS PAWS ON IT.", 120, 7); }
     else if (f == 1) { mid("KETTLE SAT DOWN ON THE KING'S STOVE.", 112, 7); mid("THERE WAS TEA FOR EVERYBODY.", 120, 7); }
     else if (f == 2) { mid("WICK LIT EVERY CANDLE FROM THE THRONE.", 112, 7); mid("NOBODY SLEPT, AND NOBODY MINDED.", 120, 7); }
-    else { mid("NIX SITS ON THE THRONE NOW. OR DOES NOT.", 112, 7); mid("THE CROWN FLOATS, THAT MUCH IS SURE.", 120, 7); }
+    else { mid("NIX SITS ON THE THRONE. OR DOES NOT.", 112, 7); mid("THE CROWN FLOATS, THAT MUCH IS SURE.", 120, 7); }
     color(12); cursor(54, 128); text("SCORE "); num(sum);
     foot(wild ? "A: ON" : "THE WILD LADDER IS OPEN      A: ON");
 }
@@ -226,4 +226,16 @@ fn card_records(chain: i64, t: i64) {
     }
     color(6); cursor(8, 115); text("LONGEST CHAIN "); color(12); num(chain); color(6); text(" HITS");
     foot("B: BACK");
+}
+
+// ---- a small question over whatever is there. kind 0 the first time, 1 leave the ladder?, 2 a new ladder over the one under way? sel 0 the upper line
+fn ask_box(kind: i64, sel: i64) {
+    panel(24, 48, 112, 40, 12);
+    if (kind == 0) { mid("FIRST TIME HERE?", 53, 7); } else if (kind == 1) { mid("LEAVE THE LADDER?", 53, 7); } else { mid("GIVE UP THE OTHER LADDER?", 53, 7); }
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let y: i64 = 64 + i * 10;
+        if (i == sel) { color(12); rect(28, y - 2, 104, 9); }
+        let c: i64 = i == sel ? 0 : 6;
+        if (kind == 0) { if (i == 0) { mid("PRACTICE, TWO MINUTES", y, c); } else { mid("FIGHT AT ONCE", y, c); } } else { if (i == 0) { mid("NO", y, c); } else { mid("YES", y, c); } }
+    }
 }

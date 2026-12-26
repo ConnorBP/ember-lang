@@ -4,7 +4,7 @@
 //   node brawl_model.cjs              every kind of player against the ladder (the balance table)
 //   node brawl_model.cjs pairs        each fighter against each, both led by the opponent's head
 //   node brawl_model.cjs data         the tables as Ember text (this is console/carts/ember_brawl/roster.ember)
-//   node brawl_model.cjs trace F G L SEED    one fight, a line every 30 ticks
+//   node brawl_model.cjs trace F G L SEED    one round of a person (F) against the head (G at level L), a line every 30 ticks and every blow
 'use strict';
 const div = (a, b) => Math.trunc(a / b);
 const FP = 16;                       // 16 steps to a pixel
@@ -23,7 +23,7 @@ const MOVE_NAMES = ['-', 'LIGHT', 'HEAVY', 'LOW LIGHT', 'SWEEP', 'AIR LIGHT', 'A
 
 //            health forward back jump along gravity half height crouched
 const STAT = [
-  [ 96, 29, 23, 92, 30, 5,  8, 38, 24],      // FLINT
+  [100, 29, 23, 92, 30, 5,  8, 38, 24],      // FLINT
   [116, 19, 15, 86, 20, 5, 11, 36, 26],      // KETTLE
   [ 96, 20, 19, 86, 22, 5,  8, 38, 26],      // WICK
   [100, 23, 23, 80, 26, 4,  9, 36, 22],      // NIX
@@ -32,8 +32,8 @@ const STAT = [
 // wind act rec dmg | stun guard push | x0 x1 y0 y1 | how fall kind aux
 const ROWS = [
   [ // FLINT, the hare: quick feet, short reach
-    [ 4, 3, 10,  4, 16,  7, 26,  4, 23, 20, 32, MID, 0, BLOW, 0],
-    [11, 4, 19, 10, 22, 14, 44,  4, 28, 16, 34, MID, 0, BLOW, 0],
+    [ 4, 3, 10,  5, 16,  7, 26,  4, 24, 20, 32, MID, 0, BLOW, 0],
+    [11, 4, 19, 10, 22, 14, 44,  4, 30, 16, 34, MID, 0, BLOW, 0],
     [ 4, 3, 10,  3, 15,  7, 26,  4, 22,  6, 18, MID, 0, BLOW, 0],
     [14, 4, 21,  8, 22, 14, 40,  4, 27,  0,  8, LOW, 1, BLOW, 0],
     [ 4, 9,  5,  4, 16, 10, 24, -4, 18,  2, 22, OVER, 0, BLOW, 0],
@@ -50,7 +50,7 @@ const ROWS = [
     [ 6, 9,  6,  6, 17, 11, 30, -4, 20,  2, 22, OVER, 0, BLOW, 0],
     [ 9, 8,  8, 11, 22, 14, 44, -4, 21,  0, 20, OVER, 0, BLOW, 0],
     [ 8, 3, 26, 14,  0,  0,  0,  0, 30,  0, 40, GRAB, 1, BLOW, 0],
-    [19, 14, 30, 13, 24, 15, 70,  0, 20,  4, 34, MID, 1, TANK, 58],      // BOIL OVER
+    [19, 14, 32, 12, 24, 14, 70,  0, 20,  4, 34, MID, 1, TANK, 58],      // BOIL OVER
     [14, 3, 30, 18,  0,  0,  0,  0, 37,  0, 40, GRAB, 1, BLOW, 0],       // LID CLAMP
   ],
   [ // WICK, the candle: a long pole, a flame that flies
@@ -61,7 +61,7 @@ const ROWS = [
     [ 5, 9,  6,  4, 16, 10, 28,  2, 26,  0, 20, OVER, 0, BLOW, 0],
     [ 8, 8,  8,  8, 22, 13, 40,  2, 28, -2, 20, OVER, 0, BLOW, 0],
     [ 8, 2, 26, 11,  0,  0,  0,  0, 28,  0, 40, GRAB, 1, BLOW, 0],
-    [16, 1, 24,  7, 20, 12, 50, 14, 26, 28, 34, MID, 0, SHOT, 48],       // FLICKER: over the head of who crouches
+    [16, 1, 32,  8, 20, 12, 50, 14, 26, 28, 34, MID, 0, SHOT, 48],       // FLICKER: over the head of who crouches
     [ 8, 8, 24, 11, 24, 14, 100, -22, 22, 0, 44, MID, 1, ROUNDABOUT, 0], // FLARE
   ],
   [ // NIX, the ghost: comes out where you do not look
@@ -72,8 +72,8 @@ const ROWS = [
     [ 5, 9,  6,  4, 16, 10, 26, -4, 20,  2, 22, OVER, 0, BLOW, 0],
     [ 8, 8,  8,  8, 22, 13, 40, -2, 22,  0, 22, OVER, 0, BLOW, 0],
     [ 8, 2, 24, 11,  0,  0,  0,  0, 28,  0, 40, GRAB, 1, BLOW, 0],
-    [34, 6, 22, 12, 24, 14, 50, -2, 24,  4, 30, OVER, 1, SLIP, 24],      // SLIP: fades, comes out behind you, strikes from above
-    [15, 1, 24,  7, 20, 12, 40, 12, 24,  0,  9, LOW, 0, SHOT, 32],       // LOST HAND: crawls over the floor
+    [34, 6, 24, 11, 24, 13, 50, -2, 24,  4, 30, OVER, 1, SLIP, 24],      // SLIP: fades, comes out behind you, strikes from above
+    [15, 1, 30,  8, 20, 12, 40, 12, 24,  0,  9, LOW, 0, SHOT, 32],       // LOST HAND: crawls over the floor
   ],
   [ // KING GRATE: slow, long, and his door
     [ 9, 3, 14,  6, 19,  9, 40,  6, 33, 18, 38, MID, 0, BLOW, 0],
@@ -100,7 +100,7 @@ const HEAD = [
   [24, 36, 34, 28, 36, 15, 12,  9],
   [21, 48, 25, 42, 28, 35, 16,  6],
   [19, 55, 20, 50, 25, 45, 19,  4],
-  [17, 62, 15, 58, 22, 52, 22,  2],
+  [18, 56, 18, 50, 26, 45, 20,  3],
   [15, 72, 10, 74, 15, 76, 26,  0],
   [14, 78,  7, 82, 12, 86, 28,  0],
   [13, 85,  4, 90, 10, 95, 30,  0],
@@ -146,8 +146,8 @@ function rnd(g, n) { g.r = (g.r * 48271) % 2147483647; return div(g.r, 16) % n; 
 const row = (g, p) => ROWS[g.f[p]][g.mv[p] - 1];
 const px = (g, p) => div(g.x[p], FP);
 // a blow that grew out of another skips a third of its wind-up; else the wind-up of an opponent is longer on the first steps of the ladder (a light
-// blow gets half of that)
-function wind(g, p) { const w = row(g, p)[W_WIND]; if (g.grown[p]) return div(w * 2, 3); if (p === 0 && g.head0 < 0) return w; const e = HEAD[p === 0 ? g.head0 : g.lv][H_EXTRA]; return w + (RANK[g.mv[p]] === 1 ? div(e, 2) : e); }
+// blow gets half of that; a grab 8 more, always: nobody can jump what they cannot see coming)
+function wind(g, p) { const w = row(g, p)[W_WIND]; if (g.grown[p]) return div(w * 2, 3); if (p === 0 && g.head0 < 0) return w; const e = HEAD[p === 0 ? g.head0 : g.lv][H_EXTRA]; return w + (row(g, p)[W_HOW] === GRAB ? e + 8 : RANK[g.mv[p]] === 1 ? div(e, 2) : e); }
 const grounded = (g, p) => g.y[p] <= 0;
 
 // ---------------------------------------------------------------- one tick
@@ -242,8 +242,9 @@ function moving(g, p) {
     if (t === w - 12) { g.x[p] = g.goal[p] * FP; g.face[p] = g.x[o] > g.x[p] ? 1 : -1; }
   }
   if (g.f[p] === 4) {                                                           // the king's door
-    if (k === SHOT && t === (g.mv[p] === 8 ? 8 : w)) g.door[p] = DOOR_T + (g.mv[p] === 8 ? w : 0);
-    if (k !== SHOT && RANK[g.mv[p]] >= 2 && t === w + r[W_ACT] && g.hit[p] !== -1) { if (g.late[p] !== 2) g.door[p] = DOOR_T - 20; }
+    if (g.mv[p] === 8 && t === 8) g.door[p] = DOOR_T + w;                         // the coal is taken out of it
+    if (g.mv[p] === 9 && t === w) g.door[p] = DOOR_T;
+    if (k !== SHOT && RANK[g.mv[p]] >= 2 && t === w + r[W_ACT]) g.door[p] = DOOR_T - 20;
   }
   if (r[W_HOW] === GRAB && t >= w && t < w + r[W_ACT] && grab(g, p, r)) return;
   g.t[p]++;
@@ -270,7 +271,7 @@ function apart(g) {
   let d = g.x[1] - g.x[0], a = Math.abs(d);
   if (a > FAR * FP) { const e = div(a - FAR * FP, 2) + 1, s = d > 0 ? 1 : -1; g.x[0] += s * e; g.x[1] -= s * e; }
   const need = (STAT[g.f[0]][6] + STAT[g.f[1]][6]) * FP;
-  if (a < need && g.y[0] < 20 * FP && g.y[1] < 20 * FP && gone(g, 0) + gone(g, 1) === 0 && g.st[0] < DOWN + 0 && g.st[1] < DOWN + 0) {
+  if (a < need && g.y[0] < 20 * FP && g.y[1] < 20 * FP && gone(g, 0) + gone(g, 1) === 0 && g.st[0] < DOWN && g.st[1] < DOWN) {
     const e = div(need - a, 2) + 1, s = d > 0 ? 1 : d < 0 ? -1 : g.face[0];
     g.x[0] -= s * e; g.x[1] += s * e; clampx(g);
     d = Math.abs(g.x[1] - g.x[0]);
@@ -283,7 +284,7 @@ function clampx(g) { for (let p = 0; p < 2; p++) g.x[p] = Math.max(WALL_L * FP, 
 function gone(g, p) { return g.st[p] === MOVE && row(g, p)[W_KIND] === SLIP && g.t[p] >= 6 && g.t[p] < wind(g, p) - 12 ? 1 : 0; }
 
 function open(g, d) {                                                           // can d be touched at all?
-  return !(g.safe[d] > 0 || g.st[d] === DOWN || g.st[d] === RISE || g.st[d] >= HOLD || gone(g, d) || (g.st[d] === FALL));
+  return !(g.safe[d] > 0 || g.st[d] === DOWN || g.st[d] === RISE || g.st[d] >= HOLD || gone(g, d) || g.st[d] === FALL);
 }
 const tall = (g, d) => (g.low[d] && g.y[d] <= 0 ? STAT[g.f[d]][8] : STAT[g.f[d]][7]);
 function meets(g, d, x0, x1, y0, y1) {                                          // a box in pixels against the body of d
@@ -312,7 +313,7 @@ function land(g, a, d, w, ox, shot) {
   if (!shot) { g.hit[a] = g.t[a]; g.met[a] = 1; }
   // the defender faces the blow, also one that comes from behind
   if (guards(g, d, how)) {
-    const fresh = g.back[d] <= FRESH;
+    const fresh = g.back[d] <= FRESH && (d === 0 || g.lv >= 5 || g.head0 >= 0);        // rivals know the fresh guard only on the upper WILD steps
     if (!shot) g.met[a] = 2;
     let c = RANK[w] === 3 ? Math.max(1, div(r[W_DMG], 5)) : 0;
     if (fresh) { c = 0; if (d === 0) g.fresh++; if (!shot) g.late[a] = 1; }
@@ -564,7 +565,8 @@ function round(g, bot) {
     step(g, m0, m1); note(g); g.ev.length = 0;
     if (g.hp[0] <= 0 || g.hp[1] <= 0 || g.clock <= 0) break;
   }
-  return g.hp[0] > g.hp[1] ? 1 : g.hp[0] < g.hp[1] ? -1 : 0;
+  const a = g.hp[0] * STAT[g.f[1]][0], b = g.hp[1] * STAT[g.f[0]][0];             // time: the larger share of the full bar wins
+  return a > b ? 1 : a < b ? -1 : 0;
 }
 function match(f0, f1, lv, seed, bot, opt) {                                    // best of three; a draw counts for the opponent
   const g = fight(f0, f1, lv, seed, opt); let a = 0, b = 0, t = 0;

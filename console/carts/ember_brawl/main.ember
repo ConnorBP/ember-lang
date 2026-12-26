@@ -1,6 +1,6 @@
 // EMBER BRAWL (cart id ember_brawl) - LOOK BOOK: every screen, stage, figure and sign with invented numbers, so that the game can be seen before it
 // is written. The builder replaces THIS file and adds the game; every other file stays. Design: docs/planning/design_EMBER_BRAWL.md.
-//   LEFT RIGHT  page     UP DOWN  what the page shows (fighter, stage, step)     A  on the figures page: the next pose     B  the other colours
+//   LEFT RIGHT  page     UP DOWN  what the page shows (fighter, stage, step)     A  on the figures page: the next pose, on WHO FIGHTS the small question     B  the other colours
 import "colours.ember";
 import "roster.ember";
 import "art_common.ember";
@@ -26,6 +26,7 @@ import "stages.ember";
 import "title_logo.ember";
 import "hud.ember";
 import "cards.ember";
+import "audio.ember";
 
 const PAGES: i64 = 13;
 global page: i64 = 0;
@@ -37,6 +38,7 @@ global clock: i64 = 0;
 
 fn open_page() {
     t = 0; pick = pick % 5; if (pick < 0) { pick += 5; }
+    if (page == 1) { au_stage(pick); } else if (page == 0) { au_title(); } else { au_select(); }
     if (page == 1 || page == 2) { load_stage(page == 1 ? pick : 4); }
     else if (page == 11) { load_stage(pick); }
     else if (page == 12) { load_stage(1); }
@@ -91,7 +93,7 @@ fn page_fight(st: i64) {
 
 @on_tick
 fn tick() {
-    t += 1; clock += 1;
+    t += 1; clock += 1; au_tick();
     let was: i64 = page * 8 + pick;
     if (btnp(1)) { page = (page + 1) % PAGES; pick = 0; } if (btnp(0)) { page = (page + PAGES - 1) % PAGES; pick = 0; }
     if (btnp(3)) { pick = (pick + 1) % 5; } if (btnp(2)) { pick = (pick + 4) % 5; }
@@ -104,7 +106,7 @@ fn tick() {
         fig_draw(0, pick, pose, 44, 118, 1, false); fig_draw(1, pick, pose, 112, 118, 0 - 1, false); palreset();
         color(7); cursor(4, 4); fighter_name(pick); text("  POSE "); num(pose);
     }
-    else if (page == 3) { card_pick(pick % 4, pick == 1 ? 6 : 3, t); }
+    else if (page == 3) { card_pick(pick % 4, pick == 1 ? 6 : 3, t); if (btn(4)) { ask_box(pick % 3, t / 40 % 2); } }
     else if (page == 4) { card_next(pick % 4, pick, false, t); }
     else if (page == 5) { card_points(pick % 4, pick, 12340, t); }
     else if (page == 6) { card_why(pick, 2170, t); }
