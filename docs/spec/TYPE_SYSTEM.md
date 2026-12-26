@@ -1513,7 +1513,7 @@ script function is an error (the list could move while it runs: compute it into 
 also accepted on a bounded list and a fixed array named by a variable path, and is an error on a slice or an expression
 (a loop with two variables walks a map or a list that is named by a path). `resize(l, n)` is a statement: for a growable list it is the
 store's `set_len` (negative `n`: a bounds trap naming the list; growth zeroes the new places and is charged like `reserve` plus the zeroed bytes
-and takes the memory from the quota); for a bounded list it checks `items[..n]` (a negative `n` or one above the capacity is a bounds-check trap),
+and takes the memory from the quota); for a bounded list it checks `n` with one index into `items` (`items[n - 1]`, or `items[n]` when `n` is 0: a negative `n` or one above the capacity is a bounds-check trap; `n` is any whole number type, a float is refused like a float index),
 zeroes the places from the old length up and sets the length. `keys(m)`/`values(m)` are not values: they are accepted only as the
 right side of `ys = keys(m);` or `let ys: K[..] = keys(m);` (the same for `values` and the value type), and lower to the length of the map,
 `reserve` and `clear` (assignment only), and a loop of `push` of the unchecked key (value) view in the order of the map. Maps with text keys
