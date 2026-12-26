@@ -190,7 +190,7 @@ global lives: u8[8] = [3; 8];
 
 ### Iterating
 
-`for (x in arr)` walks a fixed array directly. `x` is a copy of each element.
+`for (x in arr)` walks a fixed array directly. `x` is a copy of each element. `for (i, x in arr)` gives the index too.
 
 ## Bounded Lists `T[..N]`
 
@@ -210,8 +210,11 @@ fn spawn(x: i32, y: i32) {
 Elements are plain data (numbers, `bool`, enums, structs, fixed arrays, other lists); GC pointers (`*T`), slices, handles and callables are rejected.
 `len`, `len(c)`, `c.len()` give the length, `cap(c)` the capacity (a compile-time constant), `c[i]` reads
 and writes an element (checked against `len`), `c[..]` and `c[a..b]` give a `T[]` slice view, and
-`for (p in parts)` iterates the live elements. See [Arrays](../20-api/50-arrays.md) for the full
+`for (p in parts)` iterates the live elements, and `for (i, p in parts)` gives the index of each as well. `resize(parts, n)` sets the length: the places it adds are zero, and a negative `n` or one above `cap(parts)` stops the program with a bounds check. See [Arrays](../20-api/50-arrays.md) for the full
 builtin list. `T[..]` (growable, next section) is the list that has no fixed capacity; `map[K]V` (a map, after that) is the same idea for lookups by key.
+
+An index may call a function that changes the list: in `parts[spawn()]` the length is read after `spawn()` has run, so a part
+it pushed can be read at once (a list inside a `*T` box is the exception: there the length is still read first).
 
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.
@@ -238,8 +241,24 @@ fn tick() {
 ```
 
 The same builtins as for a bounded list work on it (`len`, `push`, `pop`, `insert`, `remove`, `remove_swap`,
-`clear`, `l[i]`, `l[..]`, `for (x in l)`), plus `reserve(l, n)` to make room for `n` elements at once.
+`clear`, `l[i]`, `l[..]`, `for (x in l)`), plus `reserve(l, n)` to make room for `n` elements at once and `resize(l, n)` to set the length: a longer list gets
+zero elements at the end (also where an element used to be), a shorter one loses its last elements, and a negative `n` stops the
+program like a bad index. The memory comes from the same allowance as `push`.
 There is no `cap`: a growable list has no fixed capacity to ask for.
+
+`for (i, x in l)` gives the index and a copy of the element: `for (i, p in trail) { /* draw p at step i */ }`.
+
+A map's keys or values can be copied into a list, in the order of the map, with `keys(m)` and `values(m)`. They are
+written as the right side of a `=` or a `let` whose list has the type of the keys (or values), and nowhere else:
+
+```ember
+let ks: Kind[..] = keys(loot);     // the keys, in the order they were first added
+let vs: i64[..] = values(loot);    // the values, in the same order
+ks = keys(loot);                   // replaces the elements of ks
+```
+
+The list is a copy: later changes to the map do not show in it. Texts are not elements of a list yet, so `keys` of a
+`map[string]V` and `values` of a `map[K]string` are refused with a message that points to `for (k, v in m)`.
 
 A few things work differently from a bounded list, and each has a message that tells you what to write instead:
 
@@ -306,7 +325,9 @@ looks the key up; a list index is a plain array access. Use a list when the key 
 `remove(m, k)` moves the entries behind `k` up and costs more the larger the map is (about a third of a unit per
 entry): to empty a map use `clear(m)`, not a loop of removes.
 
-`for (k in m)` gives the keys only; read the value with `m[k]` inside the loop. `map[u32]i64[3]` is a map of
+`for (k, v in m)` gives the key and a copy of its value in one line, in the same order and with the same rules for changes inside the loop
+(`v` is a copy: writing to it does not change the map; write `m[k] = ...` for that). For texts, `k` and `v` are views that
+stay valid for the round. `keys(m)` and `values(m)` copy the keys or the values into a list (see "Growable Lists"). `map[u32]i64[3]` is a map of
 arrays; for several maps, put the map in a struct and make an array of that struct.
 
 ### Words as keys: `map[string]V`

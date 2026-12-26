@@ -13,6 +13,8 @@
   var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
   var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
+  // the builtins of lists and maps (typed containers): written like calls, worked out by the compiler, not natives, so they are not in the NATIVES table
+  var LISTW = new Set('push pop insert remove remove_swap clear reserve resize has get keys values'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@wake', '@far', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
   var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
@@ -186,7 +188,7 @@
         else if (KW.has(w)) cls = 'kw';
         else if (DECL.has(w)) cls = 'decl';
         else if (TYPES.has(w)) cls = 'type';
-        else if (NATIVES.has(w) || SHADERW.has(w)) {
+        else if (NATIVES.has(w) || SHADERW.has(w) || LISTW.has(w)) {
           var q = i + w.length;
           while (q < n && (line.charCodeAt(q) === 32 || line.charCodeAt(q) === 9)) q++;
           if (line.charCodeAt(q) === 40) cls = 'nat';
@@ -425,6 +427,6 @@
   EP.Lex = {
     paletteNames: paletteNames, paletteSlots: paletteSlots, setPaletteSlots: setPaletteSlots, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
-    KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES), SHADER_NAMES: Array.from(SHADERW)
+    KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES), LIST_NAMES: Array.from(LISTW), SHADER_NAMES: Array.from(SHADERW)
   };
 })();
