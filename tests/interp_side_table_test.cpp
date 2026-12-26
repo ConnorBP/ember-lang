@@ -82,6 +82,22 @@ int main() {
     tr = false;
     ok(run(c, &tr) == 123 && !tr, "the copy runs");
     f2->~ThinFunction();
+
+    // a malformed function with a huge register number is refused with a trap: its tables are never allocated (they would
+    // be gigabytes per call; on a 32-bit target the byte count would wrap and the table would be too small for its index)
+    for (VReg base : {VReg(0x30000000), VReg(0x10000001), VReg(0xFFFFFFF0), VReg(0xFFFFFFFD)}) {
+        ThinFunction h = make_fn(base, 1, 2);
+        tr = false;
+        run(h, &tr);
+        ok(tr, "a function with register number " + std::to_string(base) + " traps");
+        ok(h.interp_side.p == nullptr, "and gets no table");
+    }
+    // the largest numbers the lowering can reach still run
+    {
+        ThinFunction h = make_fn(300000, 20, 22);
+        tr = false;
+        ok(run(h, &tr) == 42 && !tr, "a function with register numbers near 300000 runs");
+    }
     std::printf("interp_side_table: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

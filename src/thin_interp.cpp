@@ -355,6 +355,7 @@ struct ThinFunction::InterpSide {
     int64_t entry_cost = 0;                  // the coarse entry charge: instructions + blocks
 };
 namespace {
+constexpr VReg kInterpMaxVReg = VReg(1) << 22;   // the largest register number the interpreter makes tables for
 const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
     size_t n = f.blocks.size() + f.frame.gc_ptr_frame_offs.size();
     for (const ThinBlock& b : f.blocks) n += b.instrs.size();
@@ -372,6 +373,11 @@ const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
         }
         see(b.term.cond); see(b.term.ret);
     }
+    // A register number far beyond anything the lowering can make (it stops at 131072 instructions for one function) is a
+    // malformed function: its dense tables would be gigabytes for every call, and on a 32-bit target their byte count would
+    // wrap. Refuse it here, before anything is allocated.
+    if (mx > kInterpMaxVReg)
+        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg number beyond the interpreter's limit");
     ns->nv = mx + 2;
     if (!f.blocks.empty())
         for (const ThinInstr& in : f.blocks[0].instrs)

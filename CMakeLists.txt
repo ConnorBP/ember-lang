@@ -1214,9 +1214,13 @@ set_tests_properties(thread_safety PROPERTIES TIMEOUT 30)
 add_executable(native_call_generic_test tests/native_call_generic_test.cpp src/native_call_generic.cpp)
 target_include_directories(native_call_generic_test PRIVATE src)
 add_test(NAME native_call_generic COMMAND native_call_generic_test)
-add_test(NAME native_call_generic_swap_control COMMAND native_call_generic_test --swap)
-set_tests_properties(native_call_generic native_call_generic_swap_control PROPERTIES TIMEOUT 60)
-set_tests_properties(native_call_generic_swap_control PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(native_call_generic PROPERTIES TIMEOUT 60)
+# The control exists only where the general call does (Linux): elsewhere the test has nothing to call and returns 0, which a
+# WILL_FAIL test would report as a failure.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME native_call_generic_swap_control COMMAND native_call_generic_test --swap)
+    set_tests_properties(native_call_generic_swap_control PROPERTIES TIMEOUT 60 WILL_FAIL TRUE)
+endif()
 
 # interp_native_shapes_test: the shapes of the interpreter's typed native list (the one WebAssembly has), positive and negative.
 add_executable(interp_native_shapes_test tests/interp_native_shapes_test.cpp)
