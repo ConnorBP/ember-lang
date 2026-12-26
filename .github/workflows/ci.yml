@@ -853,7 +853,7 @@ jobs:
         run: |
           cd build_linux_x64
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
-            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_messages_e2e)$'
+            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_gl_counts|pocket_messages_e2e)$'
 
   # ---- Every test is in some job ----
   # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and
@@ -980,6 +980,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_shader_e2e$' --output-on-failure
+      - name: Count what a picture costs in GL work for every bundled game with a shader and every shader example, against console/tests/gl_counts.txt; a skip is a failure here
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_gl_counts$' --output-on-failure
       - name: Run the program's own message screens through the real binary (stop screen, pause, lifecycle, quit signals; the GL cases must not skip)
         env:
           EMBER_REQUIRE_GL: "1"
