@@ -150,6 +150,11 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
   check(games.length >= 20 && want.every((e) => precache.includes(e)) && precache.includes('carts/index.json'),
     'the precache holds the list of games and each of the ' + games.length + ' games under the address the page asks for (carts/NAME.ember?v=<start of its SHA-256>)');
   check(/does not match its address/.test(swText), 'the worker checks a game against its address when it installs');
+  // the editor's examples (examples/) are asked for the same way: an author offline can still open one as a game
+  const exs = staged.filter((f) => /^examples\/[a-z0-9_]+\.ember$/.test(f));
+  const wantEx = exs.map((f) => f + '?v=' + require('crypto').createHash('sha256').update(fs.readFileSync(path.join(site, f))).digest('hex').slice(0, 16));
+  check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json') && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
+    'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
 const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^(carts|examples)\/.*\.ember$/.test(f));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
