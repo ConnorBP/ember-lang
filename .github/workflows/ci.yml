@@ -275,8 +275,8 @@ jobs:
         group:
           - tools/page_check/embed_check.mjs tools/page_check/files_check.mjs
           - tools/page_check/docs_check.mjs tools/page_check/tilemap_check.mjs tools/page_check/audio_wake_check.mjs
-          - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs
-          - tools/page_check/phone_check.mjs tools/page_check/crossfile_check.mjs
+          - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs tools/page_check/crossfile_check.mjs
+          - tools/page_check/phone_check.mjs
           - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs
           - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs
     steps:
