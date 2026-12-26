@@ -142,6 +142,8 @@ fn tick() {
     if (op == 68) { g_led_page = load(51); }
     if (op == 66) { g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(sow_selected() ? 1 : 0); }
     if (op == 43) { open_bag(load(51)); }
+    if (op == 82) { g_mk_grp = load(51); g_bag = 1; g_bag_cur = 0; stations_scan(); build_order(); }
+    if (op == 81) { tracen(g_mk_grp); tracen(g_norder); tracen(g_bag); tracen(g_bag_cur); tracen(goal_recipe()); for (let mut i: i64 = 0; i < g_norder; i += 1) { tracen(g_order[i]); } }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
     if (op == 12 || op == 60) { if (op == 60) { cl_top(load(51)); } cl_dump(); return; }
     cl_inner();

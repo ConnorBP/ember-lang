@@ -242,6 +242,7 @@ global g_lp_t: i64 = 0;
 // the satchel screen
 global g_bag: i64 = 0;          // 0 satchel, 1 make, 2 ledger page
 global g_bag_cur: i64 = 0;
+global g_mk_grp: i64 = 0;       // the make page's group (things.ember REC_GRP), kept in settings slot 11
 global g_bag_scroll: i64 = 0;
 global g_bag_lift: i64 = 0 - 1;
 global g_bag_crate: i64 = 0 - 1;
@@ -3191,6 +3192,30 @@ const REC: i64[315] = [
     203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
+// the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), in the order of REC
+const NGRP: i64 = 5;
+const REC_GRP: i64[35] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0];
+fn group_name(g: i64) -> i64 {
+    if (g == 0) { return text("TOOLS"); }
+    if (g == 1) { return text("HOUSE"); }
+    if (g == 2) { return text("FOOD"); }
+    if (g == 3) { return text("LIGHT"); }
+    return text("CAIRNS");
+}
+// the recipe the goal needs next, or -1: the workstone, then the pick, the first night's hearth; on the wide island, what the next cairn's rule asks for
+fn goal_recipe() -> i64 {
+    let st: i64 = goal_step();
+    if (st == 3) { return 3; }
+    if (st == 4) { return 4; }
+    if (st == 5) { return 8; }
+    if (st == 9) {
+        let k: i64 = next_cairn();
+        if (k == 2) { return 27; }
+        if (k == 3) { return 11; }
+    }
+    if (st == 10) { return 23; }
+    return 0 - 1;
+}
 fn rec_name(r: i64) -> i64 {
     let o: i64 = rec(r, 0);
     if (o >= 200) {
@@ -5564,17 +5589,30 @@ fn stations_scan() {
     if (k >= 0 && g_f_a[k] == 0) { m = m | 8; }
     g_stn = m;
 }
-// the list of recipes: the ones you can make first, then the rest
+// the list of the page's group: the ones you can make first, then the rest
 fn build_order() {
-    let mut ok: i64 = 0;       // a bit a recipe: 34 fit
+    let mut ok: i64 = 0;       // a bit a recipe: 35 fit
     for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            if ((pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
+            if (REC_GRP[r] == g_mk_grp && (pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;
+}
+// L1 and R1: on the satchel they open the make page (R1 its first group, L1 its last); on the make page they change the group, and past the ends return to the satchel
+fn bag_page_step(dir: i64) {
+    let mut grp: i64 = g_mk_grp;
+    let mut page: i64 = 1;
+    if (g_bag == 0) { grp = dir > 0 ? 0 : NGRP - 1; }
+    else {
+        grp = g_mk_grp + dir;
+        if (grp < 0 || grp >= NGRP) { page = 0; grp = g_mk_grp; }
+    }
+    g_bag = page; g_mk_grp = grp; g_bag_cur = 0; g_bag_lift = 0 - 1;
+    if (page == 1) { save(11, grp + 1); }
+    stations_scan(); build_order(); sfx_tick();
 }
 
 // the grid position p: crate rows first (when one is open), then the satchel's three rows from the top. Returns the slot, or -1 - crate slot for a crate cell
@@ -5661,7 +5699,7 @@ fn bag_tick() {
     if (g_diff != 0) { world_tick(false); } else { static_view(); }
     g_bag_t += 1;
     if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
-    if (btnp(10) || btnp(11)) { g_bag = 1 - g_bag; g_bag_cur = 0; g_bag_lift = 0 - 1; stations_scan(); build_order(); sfx_tick(); }
+    if (btnp(10)) { bag_page_step(0 - 1); } else if (btnp(11)) { bag_page_step(1); }
     // move: left stick or the D-pad
     let up: bool = btnp(2) || btnp(14);
     let dn: bool = btnp(3) || btnp(15);
@@ -5698,7 +5736,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text(kb() ? "Q E PAGE" : "L1 R1 PAGE");
+    cursor(88, 5); text(g_bag == 1 ? (kb() ? "Q E GROUP" : "L1 R1 GROUP") : (kb() ? "Q E PAGE" : "L1 R1 PAGE"));
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -5767,17 +5805,28 @@ fn draw_need(r: i64, x: i64, y: i64) {
 }
 fn draw_bag_make() {
     bag_tabs();
+    // the groups in a row, the open one lit
+    let mut gx: i64 = 6;
+    for (let mut g: i64 = 0; g < NGRP; g += 1) {
+        color(g == g_mk_grp ? C_ACCENT : C_DIM);
+        cursor(gx, 16);
+        gx = group_name(g) + 5;
+    }
+    color(C_LINE);
+    rect(2, 23, 156, 1);
     let cur: i64 = clamp_i64(g_bag_cur, 0, g_norder - 1);
-    let first: i64 = clamp_i64(cur - 4, 0, max_i64(0, g_norder - 9));
-    for (let mut k: i64 = 0; k < 9; k += 1) {
+    let first: i64 = clamp_i64(cur - 3, 0, max_i64(0, g_norder - 8));
+    let goal: i64 = goal_recipe();
+    for (let mut k: i64 = 0; k < 8; k += 1) {
         let q: i64 = first + k;
         if (q >= g_norder) { break; }
         let r: i64 = g_order[q];
-        let y: i64 = 16 + k * 9;
+        let y: i64 = 26 + k * 9;
         let ok: bool = rec_missing(r) == 0;
         color(q == cur ? C_ACCENT : (ok ? C_GOOD : C_DIM));
-        cursor(q == cur ? 4 : 8, y);
-        if (q == cur) { text(">"); cursor(10, y); }
+        if (q == cur) { cursor(3, y); text(">"); }
+        if (r == goal) { color(C_AMBER); cursor(8, y); text("*"); color(q == cur ? C_ACCENT : (ok ? C_GOOD : C_DIM)); }
+        cursor(14, y);
         rec_name(r);
         if (rec(r, 1) > 1) { text(" X"); num(rec(r, 1)); }
         // where
@@ -5785,6 +5834,9 @@ fn draw_bag_make() {
         cursor(112, y);
         station_name(rec(r, 2));
     }
+    color(C_DIM);
+    if (first > 0) { cursor(142, 16); text("^"); }
+    if (first + 8 < g_norder) { cursor(150, 16); text("v"); }
     let r: i64 = g_order[cur];
     let miss: i64 = rec_missing(r);
     color(C_LINE);
@@ -5797,7 +5849,8 @@ fn draw_bag_make() {
     else if (miss >= 1000) { text("NEEDS A "); station_name(miss - 1000); text(" NEAR (LIT)"); }
     else { text("MISSING "); item_name(miss); }
     cursor(6, 119);
-    if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
+    if (r == goal_recipe()) { color(C_AMBER); text("* THE GOAL NEEDS THIS NEXT"); }
+    else if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
 }
 // --- end import: menu.ember ---
 // --- begin import: interact.ember ---
@@ -6455,6 +6508,7 @@ fn view_from_save(code: i64) -> i64 {
 }
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
+    g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
     g_set_inv = load(2) != 0 ? 1 : 0;
@@ -6468,7 +6522,7 @@ fn load_settings() {
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
