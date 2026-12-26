@@ -8569,13 +8569,14 @@ fn gl_ready() -> bool {
 }
 
 global gl_half: i64 = 0;             // profiling: only the top half of the screen is drawn
-global gl_sea_t: i64 = 0;            // ticks of the title: half a second into it the program of `sea` is built (one pixel of it, under the land's picture), so the first dive never waits.
+global gl_sea_t: i64 = 0;            // ticks of the title: half a second into it the program of `sea` is built (four pixels in the corner, for one tick), so the first dive never waits.
                                      // The first start after an update builds it for about a second on the handheld; later starts load it (the console keeps the programs)
 // the world, now
 fn gl_draw() {
     if (gl_wet != 0) { shade(sea); return; }
-    if (g_mode == M_TITLE && gl_sea_t < 40) { gl_sea_t += 1; if (gl_sea_t == 30) { gl_warm = 1; shade(158, 142, 2, 2, sea); gl_warm = 0; } }
     if (gl_half == 2) { shade(0, 0, 1, 1, land); } else if (gl_half != 0) { shade(0, 0, 160, 72, land); } else { shade(land); }
+    // (after the land: a call that a later one covers is dropped by the console, and its program would not be built)
+    if (g_mode == M_TITLE && gl_sea_t < 40) { gl_sea_t += 1; if (gl_sea_t == 30) { gl_warm = 1; shade(158, 142, 2, 2, sea); gl_warm = 0; } }
 }
 
 // ---- the sky ----

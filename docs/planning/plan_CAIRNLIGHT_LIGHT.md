@@ -19,6 +19,7 @@ in turn, several times, and take the median.
 | a block keeps its own family of colour (half of the pixels) up to | 52 blocks | 104 blocks |
 | its texture keeps 60 % of its contrast up to | 80 blocks (stripes of the haze counted in), 1 % at 90 | 92 blocks |
 | building the programs at the first start [H] | 2.72 s | 2.48 s while loading, 1.4 to 1.5 s half a second into the title, once per installed version |
+| the game's own start, first time [H] | loading picture at 46 a second, steady 60 from second 14 | loading at 61, `sea` built in the title, steady 60 from second 12 |
 | pixels that go A, B, A in a walk (8 walks) | 0.01 to 3.77 % | the same within 0.02 %, only turning on a high place 0.24 to 0.68 % (there is more to see) |
 | chip against processor, 53 views | equal | equal but for at most 7 of 23,040 pixels in a view |
 
@@ -132,7 +133,7 @@ dark water. It is one smooth brightness: no tiles, no ovals. The sun is a spot a
 
 1. **Look at the loading picture's speed, too.** While the game loads, two pixels of `land` are drawn, but `vox_see` walks the whole screen for them: with `gl_reach` starting at 128 loading fell from 55 to 37 pictures a second. It starts at 2.0 and must stay small.
 2. Every text that is shipped is measured (section "how"): two lines less can be slower.
-3. `sea` is built by one hidden 2 x 2 call under the title's picture (`gl_sea_t` 30), before the `shade(land)` that covers it. Without it the first dive stands still for 1.4 s.
+3. `sea` is built by one 2 x 2 call in the corner of the title's picture (`gl_sea_t` 30), **after** `shade(land)`: a call that a later one covers is dropped by the console and builds nothing (the first rough version did that). Look for the line `SHADER 1 compiled` in the native program's output. Without it the first dive stands still for 1.4 s.
 4. A clock that jumps needs up to 32 ticks until the sun map follows: do not photograph earlier.
 5. A palette change: `node tools/make_cairnlight_tone.cjs`, then `node tools/bundle_carts.cjs`, then `node tools/build_web_carts.cjs`.
 
