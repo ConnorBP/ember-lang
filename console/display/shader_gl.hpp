@@ -289,6 +289,9 @@ class ShaderGl {
   unsigned f_fbo_ = 0;
   bool pend_valid_ = false, pend_plane_ = false, pend_away_ = false, pend_snap_ = false;
   std::vector<uint8_t> snap_il_;   // the snapshot's colour and light, interleaved for one upload (t_sfb_)
+  std::vector<uint8_t> snap_fb_sent_, snap_lp_sent_;   // the snapshot as it was sent last (in t_sfb_ with light, in t_slp_ without): the same one is not sent again
+  bool snap_sent_ = false, snap_sent_lp_ = false;
+  unsigned pend_snap_tex_ = 0;
   CallDesc pend_;
   long long fused_frames_ = 0;
   bool fuse_failed_ = false;

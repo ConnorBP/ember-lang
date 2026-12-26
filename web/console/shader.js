@@ -214,8 +214,8 @@
     const quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const tFb = tex(gl.LUMINANCE), tLp = tex(gl.LUMINANCE), tHu = tex(gl.LUMINANCE), tDz = tex(gl.LUMINANCE_ALPHA), tSnap = tex(gl.LUMINANCE_ALPHA);   // tSnap: the game's colour (r) and light (a) at a call with a picture beneath it
-    let awayOn = false, snapIl = null;   // snapIl: the snapshot's colour and light interleaved, made once
+    const tFb = tex(gl.LUMINANCE), tLp = tex(gl.LUMINANCE), tHu = tex(gl.LUMINANCE), tDz = tex(gl.LUMINANCE_ALPHA), tSnap = tex(gl.LUMINANCE_ALPHA), tSnapL = tex(gl.LUMINANCE);   // tSnap: the game's colour (r) and light (a) at a call with a picture beneath it; tSnapL: the colour alone, for a call without a light plane (alpha reads 1: light 255, none)
+    let awayOn = false, snapIl = null, snapSent = null, snapSentLp = null, snapTex = null;   // snapIl: the snapshot's colour and light interleaved, made once; snapSent, snapSentLp: the snapshot as it was sent last (the same one is not sent again); snapTex: the texture that holds this call's
     const E = [], pTmp = target(), sT = target(), oIdx = target(), oLvl = target(), lastT = target();
     for (let i = 0; i < MAXCALLS; i++) E.push(target());
     if (!pTmp.ok || !sT.ok || !oIdx.ok || !oLvl.ok || !lastT.ok || E.some(function (e) { return !e.ok; })) return null;
@@ -504,7 +504,7 @@
           if (u.hu) gl.uniform1i(u.hu, U_HU);
           if (u.dz) gl.uniform1i(u.dz, U_DZ);
           if (u.lut) gl.uniform1i(u.lut, U_LUT);
-          if (fz.snap) { bind(U_SCRATCH, tSnap); if (u.snap) gl.uniform1i(u.snap, U_SCRATCH); if (pr.pic) gl.uniform1i(pr.pic, U_SCRATCH); }   // the picture beneath the call (pget reads it, too)
+          if (fz.snap) { bind(U_SCRATCH, fz.snap); if (u.snap) gl.uniform1i(u.snap, U_SCRATCH); if (pr.pic) gl.uniform1i(pr.pic, U_SCRATCH); }   // the picture beneath the call (pget reads it, too)
           else if (u.snap) gl.uniform1i(u.snap, U_FB);
         } else {   // not fused: the fused pass's samplers all look at one plain texture on unit 0, so units 1 to 4 can hold the grids (whole number textures: a float sampler there would make the draw fail)
           bind(U_FB, tFb);
@@ -548,6 +548,8 @@
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
     let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeProgE = -1, seeProgF = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
+    let snapUploads = 0;
+    function sameBytes(a, b) { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     // The pass is drawn again only when its input changed: the camera, the aim, the reach, the origin of the rectangle, the program and the world
     // (seeGen); the target of the last pass (what seeKey describes) is then still right, for the next call as for the next picture.
@@ -617,14 +619,26 @@
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
           if (c.snapFb) {   // the picture as it was at the call: colour and light in one texture, one upload
-            const il = snapIl || (snapIl = new Uint8Array(W * H * 2)), lpOn = c.plane && c.snapLp;
-            for (let i = 0, n = W * H; i < n; i++) { il[2 * i] = c.snapFb[i]; il[2 * i + 1] = lpOn ? c.snapLp[i] : 255; }
-            bind(U_SCRATCH, tSnap); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE, il);
+            // (with a light plane: colour and light in one texture; without: the colour alone, half the bytes. A snapshot that is the one sent last is not sent again:
+            //  a cart that draws the same thing beneath its call in every tick pays for it once)
+            const lpOn = !!(c.plane && c.snapLp);
+            if (!(snapSent && (snapSentLp !== null) === lpOn && sameBytes(snapSent, c.snapFb) && (!lpOn || sameBytes(snapSentLp, c.snapLp)))) {
+              if (lpOn) {
+                const il = snapIl || (snapIl = new Uint8Array(W * H * 2));
+                for (let i = 0, n = W * H; i < n; i++) { il[2 * i] = c.snapFb[i]; il[2 * i + 1] = c.snapLp[i]; }
+                bind(U_SCRATCH, tSnap); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE, il);
+              } else {
+                bind(U_SCRATCH, tSnapL); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapFb);
+              }
+              snapSent = new Uint8Array(c.snapFb); snapSentLp = lpOn ? new Uint8Array(c.snapLp) : null; snapUploads++;   // (copies: the caller's bytes may be a view that changes)
+            }
+            snapTex = lpOn ? tSnap : tSnapL;
           }
           lastFused = true;
+          const snapOf = c.snapFb ? snapTex : null;
           return { idx: oIdx.t, lvl: oLvl.t, fuse: function (level) {
             drawState();
-            setupCall(pr, c, arrTex, { lut: frame.defer.lut, plane: pl, away: awayOn, level: level, snap: !!c.snapFb });
+            setupCall(pr, c, arrTex, { lut: frame.defer.lut, plane: pl, away: awayOn, level: level, snap: snapOf });
             gl.bindFramebuffer(gl.FRAMEBUFFER, ft.f); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -821,7 +835,7 @@
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
              paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
-             seeStat: function () { return { draws: seeDraws, skips: seeSkips, aimUploads: aimUploads }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
+             seeStat: function () { return { draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, snapUploads: snapUploads }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 

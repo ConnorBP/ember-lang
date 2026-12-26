@@ -1,0 +1,24 @@
+// A shader that leaves pixels over a picture that changes: the colours beneath the call change every second tick, and in between only the light level of a
+// bar does. The chip sends the picture beneath the call again only when it is not the one it sent last, so it must see every change, of colour or of light
+// alone, and must never draw an old picture where the shader leaves a pixel.
+global t: i64 = 0;
+
+@shader
+fn holes(x: f32, y: f32) -> i64 {
+    let xi: i64 = x as i64;
+    let yi: i64 = y as i64;
+    if (((xi / 8) + (yi / 8)) % 2 == 0) { return 0 - 1; }
+    return lit(3 + xi / 32, 70);
+}
+
+@on_tick
+fn tick() {
+    let k: i64 = t / 2;
+    cls(1 + k % 5);
+    if (k % 2 == 0) { light(30 + (t % 2) * 40); }   // the same colours as the tick before, another light
+    color(8 + k % 7); rect((k * 7) % 130, 20, 28, 100);
+    light(-1);
+    color(15); cursor(4, 130); text("MOVING");
+    shade(holes);
+    t += 1;
+}

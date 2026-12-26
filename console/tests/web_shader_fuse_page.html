@@ -68,10 +68,11 @@ void main() {
     };
     const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
     // the controls reach into the pipeline through EPS.create, which render.js calls on the first shader frame
-    const realCreate = EPS.create; let level_shift = 0;
+    const realCreate = EPS.create; let level_shift = 0, pipeRef = null;
     EPS.create = function (gl) {
       const p = realCreate(gl);
       if (!p) return p;
+      pipeRef = p;
       const r = p.render;
       p.render = function (f) { const t = r(f); if (t.fuse) { const g = t.fuse; t.fuse = function (l) { return g(l + level_shift); }; } return t; };
       return p;
@@ -156,6 +157,26 @@ void main() {
       // control: another snapshot makes another window (the comparison sees what the call leaves)
       { fill({ level: 100 }); seed = 777; const k = frame({ level: 100, snap: true, snapK: 5 }); ok(same(sa, k) > 100, 'control: a different picture beneath the call shows where it leaves (' + same(sa, k) + ' pixels)'); }
       ok(same(sa, sb) > 100, 'control: sprites show over a call with a picture beneath it');
+      // the snapshot is sent to the chip only when it is not the one sent last, and a changed one is never left out: the same scene three times is one upload,
+      // another picture beneath it is one more and shows, the first again is one more and is the first window again; with and without a light plane
+      for (const pl of [false, true]) {
+        const o = { level: 90, plane: pl, hud: pl, snap: true, snapK: 0 }, up = () => pipeRef.seeStat().snapUploads;
+        R.setFuse(true); fill(o); seed = 777; const w0 = frame(o), u0 = up();
+        fill(o); seed = 777; const w1 = frame(o); fill(o); seed = 777; const w2 = frame(o);
+        ok(up() === u0 && same(w0, w1) === 0 && same(w0, w2) === 0, 'plane ' + pl + ': the same picture beneath the call is sent once (' + (up() - u0) + ' more uploads) and the window stays');
+        const o2 = { level: 90, plane: pl, hud: pl, snap: true, snapK: 3 };
+        fill(o2); seed = 777; const w3 = frame(o2);
+        R.setFuse(false); fill(o2); seed = 777; const w3s = frame(o2); R.setFuse(true);
+        ok(up() === u0 + 1 && same(w0, w3) > 100 && same(w3, w3s) === 0, 'plane ' + pl + ': a changed picture beneath the call is sent (' + (up() - u0) + ' uploads) and is the separate passes\' window (' + same(w3, w3s) + ' pixels differ)');
+        fill(o); seed = 777; const w4 = frame(o);
+        ok(up() === u0 + 2 && same(w0, w4) === 0, 'plane ' + pl + ': the first picture again is sent again and is the first window');
+      }
+      { // from a light plane to none and back with the same colours: each texture holds its own, nothing stale
+        const a = { level: 90, plane: true, hud: true, snap: true, snapK: 1 }, b = { level: 90, plane: false, hud: true, snap: true, snapK: 1 };
+        const win = (o, fuse) => { R.setFuse(fuse); fill(o); seed = 777; const w = frame(o); R.setFuse(true); return w; };
+        const fa = win(a, true), fb2 = win(b, true), fa2 = win(a, true), sa2 = win(a, false), sb2 = win(b, false);
+        ok(same(fa, sa2) === 0 && same(fb2, sb2) === 0 && same(fa2, sa2) === 0, 'a light plane switched off and on again: the one-pass windows are the separate passes\' (' + same(fa, sa2) + ', ' + same(fb2, sb2) + ', ' + same(fa2, sa2) + ' pixels differ)');
+      }
       // a program whose text has no u_snap (an older module) is not fused with a snapshot, and draws the same window as the separate passes
       st.glsl = FUSED; st.hash = 1;
       fill({ level: 80, hud: true, plane: true }); seed = 777;

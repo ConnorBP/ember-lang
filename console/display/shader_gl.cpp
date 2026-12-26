@@ -250,7 +250,8 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   t_fb_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_lp_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_sfb_ = make_tex(kW, kH, kLumAlpha, nullptr);   // r the game's colour at the call, a its light
-  t_slp_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  t_slp_ = make_tex(kW, kH, LUMINANCE, nullptr);       // the game's colour at the call when it has no light plane
+  snap_sent_ = false;
   t_hu_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_dz_ = make_tex(kW, kH, kLumAlpha, nullptr);
   bool ok = true;
@@ -578,7 +579,7 @@ void ShaderGl::free_all() {
   grid_epoch_ = -1;
   if (f_fbo_) { g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0; }
   if (f_cells_.tex) { g_.DeleteTextures(1, &f_cells_.tex); f_cells_.tex = 0; }
-  fuse_failed_ = false; pend_valid_ = false;
+  fuse_failed_ = false; pend_valid_ = false; snap_sent_ = false;
   for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_, &t_hu_, &t_dz_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
   if (quad_) { g_.DeleteBuffers(1, &quad_); quad_ = 0; }
   if (resolve_.id) g_.DeleteProgram(resolve_.id);
@@ -869,13 +870,28 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
       g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
     }
     pend_snap_ = c.snap_fb != nullptr;
-    if (pend_snap_) {   // the picture as it was at the call: colour and light in one texture, one upload
+    if (pend_snap_) {
+      // The picture as it was at the call. With a light plane: colour and light in one texture, one upload. Without one: the colour alone (a LUMINANCE texture
+      // reads as alpha 1, which is light 255, "none"), half the bytes. A picture that is the one sent last is not sent again: a cart that draws the same
+      // thing beneath its call in every tick (or nothing at all, and never clears) pays for the snapshot once.
       const size_t n = size_t(kW) * size_t(kH);
-      snap_il_.resize(n * 2);
       const bool lp = c.plane && c.snap_lp;
-      for (size_t i = 0; i < n; ++i) { snap_il_[2 * i] = c.snap_fb[i]; snap_il_[2 * i + 1] = lp ? c.snap_lp[i] : uint8_t(255); }
-      bind(10, t_sfb_);
-      g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, snap_il_.data());
+      const bool same = snap_sent_ && snap_sent_lp_ == lp && std::memcmp(snap_fb_sent_.data(), c.snap_fb, n) == 0 && (!lp || std::memcmp(snap_lp_sent_.data(), c.snap_lp, n) == 0);
+      if (!same) {
+        if (lp) {
+          snap_il_.resize(n * 2);
+          for (size_t i = 0; i < n; ++i) { snap_il_[2 * i] = c.snap_fb[i]; snap_il_[2 * i + 1] = c.snap_lp[i]; }
+          bind(10, t_sfb_);
+          g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, snap_il_.data());
+          snap_lp_sent_.assign(c.snap_lp, c.snap_lp + n);
+        } else {
+          bind(10, t_slp_);
+          g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, c.snap_fb);
+        }
+        snap_fb_sent_.assign(c.snap_fb, c.snap_fb + n);
+        snap_sent_ = true; snap_sent_lp_ = lp;
+      }
+      pend_snap_tex_ = lp ? t_sfb_ : t_slp_;
     }
     pend_ = c;
     pend_valid_ = true;
@@ -1129,7 +1145,7 @@ unsigned ShaderGl::draw_fused(unsigned lut_tex, double level) {
   bind(4, lut_tex); if (pr.u_lut >= 0) g_.Uniform1i(pr.u_lut, 4);
   g_.Uniform1i(pr.u_fuse, 1);
   if (pend_snap_) {   // (unit 10: the one nothing else of a fused pass uses; set after set_call_state, which may bind others there)
-    bind(10, t_sfb_);
+    bind(10, pend_snap_tex_);
     if (pr.u_snap >= 0) g_.Uniform1i(pr.u_snap, 10);
     if (pr.u_pic >= 0) g_.Uniform1i(pr.u_pic, 10);   // pget reads the same picture (its red is the game's colour)
   }
