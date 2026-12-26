@@ -127,6 +127,8 @@ void insert_turns(Block& b, int& next) {
             insert_turns(bs->block, next);
         } else if (auto* w = ast_as<WhileStmt*>(s)) {
             insert_turns(w->body, next);
+        } else if (auto* sw = ast_as<SwitchStmt*>(s)) {   // a loop in a case counts its turns like any other
+            for (SwitchCase& c : sw->cases) insert_turns(c.body, next);
         }
     }
 }
@@ -840,8 +842,7 @@ int g_fills_logged = 0;
 // The messages an author needs go to the cart's log (the page and the native program show it), once per cart and cause, with the shader's name and line.
 std::set<std::string> g_said;
 void shader_say(const std::string& cause, const ShaderEntry* se, const std::string& text) {
-    const std::string key = cause + (se ? "/" + se->name : std::string());
-    if (!g_said.insert(key).second) return;
+    if (!g_said.insert(cause).second) return;   // (the cause alone: the first shader it happens to is the one named)
     const std::string line = "shader" + (se ? " '" + se->name + "' (line " + std::to_string(se->loc.line) + ")" : std::string()) + ": " + text;
     std::fprintf(stderr, "console: %s\n", line.c_str());
     device_log_text(line);
@@ -1173,13 +1174,13 @@ void n_shade(int64_t rect, int64_t idx) {
             c.pw = std::max(c.pw, 2); c.ph = std::max(c.ph, 2);
             mine = work(se, w, h, c.pw, c.ph);
             if (sum + mine <= kShaderFrameCostLimit) {
-                if (!g_cost_logged) shader_say("coarse", &se, "drawn in pixels of " + std::to_string(c.pw) + " x " + std::to_string(c.ph) + ", the picture may take " + std::to_string((long long)((sum + mine) / 1000000)) + " ms");
+                shader_say("coarse", &se, "drawn in pixels of " + std::to_string(c.pw) + " x " + std::to_string(c.ph) + ", the picture may take " + std::to_string((long long)((sum + mine) / 1000000)) + " ms");
                 g_picture_coarse = true;
                 g_cost_logged = true;
             }
         }
         if (sum + mine > kShaderFrameCostLimit) {
-            if (!g_cost_logged) shader_say("cut", &se, "left out: the pictures of this tick may take " + std::to_string((long long)((sum + mine) / 1000000)) + " ms, the limit is " + std::to_string((long long)(kShaderFrameCostLimit / 1000000)) + " ms");
+            shader_say("cut", &se, "left out: the pictures of this tick may take " + std::to_string((long long)((sum + mine) / 1000000)) + " ms, the limit is " + std::to_string((long long)(kShaderFrameCostLimit / 1000000)) + " ms");
             g_picture_cut = true;
             g_cost_logged = true;
             return;
@@ -1245,7 +1246,7 @@ void n_fill(int64_t idx) {
     int64_t sum = 0;   // the work of all fills of one picture, counted like the shade calls' (plan 10.1): over the limit, the fill is left out
     for (const ShadeCall& o : g_fills) { const ShaderEntry& oe = g_set->list[size_t(o.shader)]; sum += int64_t(oe.gw) * oe.gh * std::max<int64_t>(oe.g.cost, 1); }
     if (sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1) > kShaderFrameCostLimit) {
-        if (!g_cost_logged) shader_say("fillcut", &se, "`fill` is left out: the fills of this tick may take " + std::to_string((long long)((sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1)) / 1000000)) + " ms, the limit is " + std::to_string((long long)(kShaderFrameCostLimit / 1000000)) + " ms");
+        shader_say("fillcut", &se, "`fill` is left out: the fills of this tick may take " + std::to_string((long long)((sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1)) / 1000000)) + " ms, the limit is " + std::to_string((long long)(kShaderFrameCostLimit / 1000000)) + " ms");
         g_picture_cut = true;
         g_cost_logged = true;
         return;

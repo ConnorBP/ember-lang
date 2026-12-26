@@ -38,29 +38,29 @@ fn art() {
     """, 3);
 }
 
-// the water tile has two pictures; defining a sprite again sends only that sprite's rows to the graphics chip
+// the water tile (colour 15 with light on it) has two pictures; defining a sprite again sends only that sprite's rows to the graphics chip
 fn water(phase: i64) {
     if (phase == 0) {
         sprite(r"""
-            55555555
-            5a555a55
-            55555555
-            555a5555
-            55555a55
-            5a555555
-            55555555
-            555a5a55
+            ffffffff
+            f7fff7ff
+            ffffffff
+            fff7ffff
+            fffff7ff
+            f7ffffff
+            ffffffff
+            fff7f7ff
         """, 1);
     } else {
         sprite(r"""
-            55555555
-            555a5555
-            55555a55
-            55555555
-            5a555a55
-            55555555
-            555a5a55
-            5a555555
+            ffffffff
+            fff7ffff
+            fffff7ff
+            ffffffff
+            f7fff7ff
+            ffffffff
+            fff7f7ff
+            f7ffffff
         """, 1);
     }
 }

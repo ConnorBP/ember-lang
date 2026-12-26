@@ -42,6 +42,8 @@ console/tests/shaders/grid_heat.ember 0 2601 343495875ae8c3f2
 console/tests/shaders/grid_heat.ember 1 4306 753d97cae741eabb
 console/tests/shaders/grid_neg.ember 0 1918 19ec2745951b21e6
 console/tests/shaders/grid_neg.ember 1 4322 354542daa13df552
+console/tests/shaders/grid_sprite.ember 0 2539 e1fa26dfa45ed408
+console/tests/shaders/grid_sprite.ember 1 4218 ffaa42e49ab9fbf6
 console/tests/shaders/grid_water.ember 0 2507 2cc408d23bc8b803
 console/tests/shaders/grid_water.ember 1 2489 68a1b979912a9f57
 console/tests/shaders/grid_water.ember 2 4311 1bae22917f21ce0e
@@ -61,6 +63,7 @@ console/tests/shaders/plasma.ember 0 3967 99d874f38d98ec10
 console/tests/shaders/return_neg.ember 0 3942 77e214bd07b683c1
 console/tests/shaders/sheet_clash.ember 0 4640 03e6109425ed392b
 console/tests/shaders/smoothstep.ember 0 4624 fda9e4c1832f29a7
+console/tests/shaders/switch_loop.ember 0 5726 aa33df9bae255a43
 console/tests/shaders/switch_pick.ember 0 7074 42697305dc81a8ec
 console/tests/shaders/turns.ember 0 10309 e1117f59386fede8
 console/tests/shaders/vectors.ember 0 6106 a546975411ec488a

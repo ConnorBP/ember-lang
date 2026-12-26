@@ -841,6 +841,18 @@ int main(int argc, char** argv) {
     ec_shade_limits();
     ec_tick(0);
     ok((ec_shade_limits() & 1) == 1, "picture sum: ... also in the second tick (the calls of the tick before do not count twice)");
+    // 8 calls: four fit, two are drawn in 2 x 2 and the next is left out, in one picture: the log says each of the two once
+    ok(load(with_calls(8)) >= 0, "picture sum: 8 shifted calls load");
+    ec_shade_limits();
+    ec_log_clear();
+    for (int t = 0; t < 3; ++t) ec_tick(0);
+    {
+      const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+      auto times = [&](const char* w) { int n = 0; for (size_t at = 0; (at = lg.find(w, at)) != std::string::npos; ++at) ++n; return n; };
+      ok((ec_shade_limits() & 3) == 3, "picture sum: 8 shifted calls: some are drawn in 2 x 2 and some left out");
+      ok(times("drawn in pixels of 2 x 2") == 1 && times("left out: the pictures of this tick") == 1,
+         "log: a cart with a call in 2 x 2 and a call left out is told both, each once in 3 ticks (2 x 2: " + std::to_string(times("drawn in pixels of 2 x 2")) + ", left out: " + std::to_string(times("left out: the pictures of this tick")) + ")");
+    }
   }
 
   // ---- the examples of the new words ----
@@ -1093,6 +1105,13 @@ int main(int argc, char** argv) {
     ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { switch (i) { case 3: continue; case 6: break; default: n += 1; break; } n += 20; } return n % 16; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "switch: the loop cart loads (got: " + diag().substr(0, 160) + ")");
     ec_tick(0);
     ok(ec_framebuffer()[0] == (6 * 21 + 20) % 16, "switch: `continue` in a case goes on with the loop, `break` leaves only the switch (got " + std::to_string(ec_framebuffer()[0]) + ", want 2)");
+    // a loop with a `break` inside a case counts its turns as it runs, like a loop anywhere else (it was charged in full, and a loop of 600 turns was refused)
+    {
+      std::string sl;
+      if (FILE* f2 = std::fopen((std::string(kRepo) + "/console/tests/shaders/switch_loop.ember").c_str(), "rb")) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f2)) > 0) sl.append(b, n); std::fclose(f2); }
+      ok(!sl.empty() && load(sl) >= 0, "switch: a loop of 600 turns with a `break`, inside a case, loads (got: " + diag().substr(0, 200) + ")");
+      ok(ec_shader_info(0, 8) == 1, "switch: ... and its turns are counted while it runs");
+    }
   }
   // ---- a global array that has the sprite sheet's own name, read with sget in the same shader ----
   {
