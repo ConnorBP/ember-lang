@@ -1,0 +1,57 @@
+// expect-error: too many checked casts to enums whose values have gaps in this program (more than 20000 runs of values to test); do the cast in one function and call it
+// expect-error-count: 1
+// The sum over all run-time casts is limited too: 320 casts to an enum with 64 runs of values are 20480 tests.
+enum Gap : i32 {
+    V0 = 0, V1 = 2, V2 = 4, V3 = 6, V4 = 8, V5 = 10, V6 = 12, V7 = 14,
+    V8 = 16, V9 = 18, V10 = 20, V11 = 22, V12 = 24, V13 = 26, V14 = 28, V15 = 30,
+    V16 = 32, V17 = 34, V18 = 36, V19 = 38, V20 = 40, V21 = 42, V22 = 44, V23 = 46,
+    V24 = 48, V25 = 50, V26 = 52, V27 = 54, V28 = 56, V29 = 58, V30 = 60, V31 = 62,
+    V32 = 64, V33 = 66, V34 = 68, V35 = 70, V36 = 72, V37 = 74, V38 = 76, V39 = 78,
+    V40 = 80, V41 = 82, V42 = 84, V43 = 86, V44 = 88, V45 = 90, V46 = 92, V47 = 94,
+    V48 = 96, V49 = 98, V50 = 100, V51 = 102, V52 = 104, V53 = 106, V54 = 108, V55 = 110,
+    V56 = 112, V57 = 114, V58 = 116, V59 = 118, V60 = 120, V61 = 122, V62 = 124, V63 = 126
+}
+fn main() -> i64 {
+    let n: i64 = 4; let mut t: i64 = 0;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64; t += (n as Gap) as i64;
+    return t & 7;
+}

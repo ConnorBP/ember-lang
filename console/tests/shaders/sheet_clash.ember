@@ -1,0 +1,30 @@
+// a global array named like the sprite sheet's own, read together with sget: two textures, two names
+global sprite_sheet: u8[16];
+
+fn art() {
+    sprite(r"""
+        1.2.
+        .3.4
+        5.6.
+        .7.8
+    """, 0);
+}
+
+@shader
+fn clash(x: f32, y: f32) -> i64 {
+    let c: i64 = sget(0, (x as i64) & 3, (y as i64) & 3);
+    if (c < 0) { return 9 + (sprite_sheet[(x as i64) & 15] as i64) % 6; }
+    return c;
+}
+
+@entry
+fn boot() -> i64 {
+    art();
+    for (let mut i: i64 = 0; i < 16; i += 1) { sprite_sheet[i] = ((i * 3) % 16) as u8; }
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    shade(clash);
+}

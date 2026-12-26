@@ -198,13 +198,6 @@ const Bad kBad[] = {
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
      4, "A shader reads one cell at a time"},
-    {"sget in a shader",
-     "@shader\n"
-     "fn s(x: f32, y: f32) -> i64 {\n"
-     "    return sget(0, 1, 1);\n"
-     "}\n"
-     "@on_tick fn tick() { shade(s); }\n",
-     3, "a shader cannot read sprites yet"},
     {"walk with five things",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
@@ -459,11 +452,11 @@ int main(int argc, char** argv) {
 
   // ---- a shader the CPU cannot finish says so on the screen (the voxel cart was a black picture with only the HUD) ----
   // The first version of this shader read a big grid in a loop and ran out of its budget; since indexing a big array is
-  // no longer charged its size (GA-PERF-07) no loop inside the shader step limit runs out, so the pixel traps (a division by zero).
+  // no longer charged its size (GA-PERF-07) no loop inside the shader step limit runs out, so the pixel traps (a division by zero of a `u8`: a whole number of any width but `i64` still stops the pixel).
   {
     const std::string heavy =
         "@grid(64, 64, 64) global w: u8[262144];\n"
-        "@shader fn s(x: f32, y: f32) -> i64 { let d: i64 = x as i64 - x as i64; return 5 + 7 / d + w[1, 2, 3] as i64; }\n"
+        "@shader fn s(x: f32, y: f32) -> i64 { let d: u8 = (x as i64 - x as i64) as u8; return 5 + (7 as u8 / d) as i64 + w[1, 2, 3] as i64; }\n"
         "@on_tick fn tick() { cls(2); shade(s); }\n";
     ok(load(heavy) >= 0, "a shader too heavy for the CPU still loads (got: " + diag().substr(0, 160) + ")");
     ec_tick(0);
@@ -838,11 +831,28 @@ int main(int argc, char** argv) {
     ok(ec_shade_count() == 4, "picture sum: all 4 calls still show (" + std::to_string(ec_shade_count()) + ")");
     ok(load(with_calls(6)) >= 0, "picture sum: 6 shifted calls load");
     ec_shade_limits();
+    ec_log_clear();
     ec_tick(0);
     ok((ec_shade_limits() & 1) == 1, "picture sum: 6 shifted calls (over 800 ms): a later one is drawn in 2 x 2");
+    {
+      const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+      ok(lg.find("shader 's' (line ") != std::string::npos && lg.find("drawn in pixels of 2 x 2") != std::string::npos, "log: the 2 x 2 is said in the cart's log, with the shader's name and line (got: " + lg.substr(0, 160) + ")");
+    }
     ec_shade_limits();
     ec_tick(0);
     ok((ec_shade_limits() & 1) == 1, "picture sum: ... also in the second tick (the calls of the tick before do not count twice)");
+    // 8 calls: four fit, two are drawn in 2 x 2 and the next is left out, in one picture: the log says each of the two once
+    ok(load(with_calls(8)) >= 0, "picture sum: 8 shifted calls load");
+    ec_shade_limits();
+    ec_log_clear();
+    for (int t = 0; t < 3; ++t) ec_tick(0);
+    {
+      const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+      auto times = [&](const char* w) { int n = 0; for (size_t at = 0; (at = lg.find(w, at)) != std::string::npos; ++at) ++n; return n; };
+      ok((ec_shade_limits() & 3) == 3, "picture sum: 8 shifted calls: some are drawn in 2 x 2 and some left out");
+      ok(times("drawn in pixels of 2 x 2") == 1 && times("left out: the pictures of this tick") == 1,
+         "log: a cart with a call in 2 x 2 and a call left out is told both, each once in 3 ticks (2 x 2: " + std::to_string(times("drawn in pixels of 2 x 2")) + ", left out: " + std::to_string(times("left out: the pictures of this tick")) + ")");
+    }
   }
 
   // ---- the examples of the new words ----
@@ -983,6 +993,145 @@ int main(int argc, char** argv) {
     ok(ec_framebuffer()[0] == 1 + 0 + (-1) + 1, "bits: bits(0) is 0 and low_bit(0) is -1");
   }
 
+  // ---- sget (plan 10.3): a pixel of a sprite, in the game and in a shader, the same as the pixel `spr` draws ----
+  {
+    const std::string arts =
+        "fn art() {\n"
+        "  sprite(r\"\"\"\n    ..dd..\n    .dccd.\n    dceecd\n    .dccd.\n    ..dd..\n  \"\"\", 0);\n"
+        "  sprite(r\"\"\"\n    12345678\n    9abcdef0\n    ........\n    f.e.d.c.\n  \"\"\", 1);\n"
+        "  sprite(\"1\", 2);\n"
+        "  sprite(r\"\"\"\n    ................................\n    ...............................7\n    0123456789abcdef0123456789abcdef\n  \"\"\", 3);\n"
+        "}\n"
+        "@entry fn boot() -> i64 { art(); return 1; }\n";
+    // the reference: the game draws the sprites with spr at y = 0 and, at y = 40, the same pixels one by one from sget
+    const std::string game = arts +
+        "@on_tick fn tick() {\n  cls(0);\n"
+        "  for (let mut i: i64 = 0; i < 4; i += 1) {\n"
+        "    spr(i, 32 * i, 0, 0);\n"
+        "    for (let mut y: i64 = 0; y < 32; y += 1) { for (let mut x: i64 = 0; x < 32; x += 1) { let c: i64 = sget(i, x, y); if (c >= 0) { pset(32 * i + x, 40 + y, c); } } }\n"
+        "  }\n}\n";
+    ok(load(game) >= 0, "sget: the game's cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    std::vector<uint8_t> ref(ec_framebuffer(), ec_framebuffer() + 160 * 144);
+    int drawn = 0, differ = 0;
+    for (int y = 0; y < 32; ++y) for (int x = 0; x < 128; ++x) { drawn += ref[size_t(y) * 160 + x] != 0; differ += ref[size_t(y) * 160 + x] != ref[size_t(40 + y) * 160 + x]; }
+    ok(drawn > 40 && differ == 0, "sget: in the game, every pixel of every sprite is the one spr draws (" + std::to_string(drawn) + " drawn, " + std::to_string(differ) + " differ)");
+    // outside: empty slot, a bad id, outside the sprite's own size
+    ok(load(arts + "global r: i64 = 0;\n@on_tick fn tick() { cls(0); r = (sget(9, 0, 0) == -1 ? 1 : 0) + (sget(64, 0, 0) == -1 ? 2 : 0) + (sget(0 - 1, 0, 0) == -1 ? 4 : 0) + (sget(0, 6, 0) == -1 ? 8 : 0) + (sget(0, 0, 5) == -1 ? 16 : 0) + (sget(0, 0 - 1, 1) == -1 ? 32 : 0) + (sget(0, 2, 0) == 13 ? 64 : 0) + (sget(0, 0, 0) == -1 ? 128 : 0); pset(0, 0, r & 15); pset(1, 0, r >> 4); }\n") >= 0, "sget: the outside cart loads");
+    ec_tick(0);
+    ok(ec_framebuffer()[0] == 15 && ec_framebuffer()[1] == 15, "sget: clear, outside the size, an empty slot and a bad id are -1 (got " + std::to_string(ec_framebuffer()[0]) + ", " + std::to_string(ec_framebuffer()[1]) + ")");
+    // the shader: the same pixels, drawn by sget in each pixel, on the processor
+    const std::string shd = arts +
+        "@shader fn s(x: f32, y: f32) -> i64 {\n  let xi: i64 = x as i64;\n  let yi: i64 = y as i64;\n  if (yi >= 32 || xi >= 128) { return 0 - 1; }\n  return sget(xi / 32, xi % 32, yi);\n}\n"
+        "@on_tick fn tick() { cls(0); shade(s); }\n";
+    ok(load(shd) >= 0, "sget: the shader cart loads (got: " + diag().substr(0, 200) + ")");
+    ok(ec_shader_array_count(0) == 1 && ec_shader_array_len(0, 0) == 65536, "sget: the sheet is one array of 65,536 bytes for the host");
+    ec_tick(0);
+    int sdiff = 0;
+    for (int y = 0; y < 32; ++y) for (int x = 0; x < 128; ++x) sdiff += ec_framebuffer()[size_t(y) * 160 + x] != ref[size_t(y) * 160 + x];
+    ok(sdiff == 0, "sget: a shader's pixels are the ones spr draws (" + std::to_string(sdiff) + " differ)");
+    // the sheet the host reads is the sprites: every byte, 255 where clear or outside; a changed sprite changes it
+    const uint8_t* sh = ec_shader_array_data(0, 0);
+    ok(sh && sh[0 * 1024 + 2] == 13 && sh[0 * 1024 + 5] == 255 && sh[0 * 1024 + 6] == 255 && sh[1 * 1024 + 32 * 1 + 7] == 0 && sh[1 * 1024 + 32 * 2] == 255 && sh[9 * 1024] == 255 && sh[3 * 1024 + 32 * 2 + 31] == 15 && sh[3 * 1024 + 32 + 31] == 7,
+       "sget: the bytes the host reads are the sprites' own (255 clear)");
+  }
+  // ---- whole-number division by zero (plan 10.13): 0 on the processor as on the chip, the pixel goes on ----
+  {
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/zero_div.ember").c_str(), "rb");
+    std::string src;
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(!src.empty() && load(src) >= 0, "zero_div: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_log_clear();
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    auto cdiv = [](int64_t a, int64_t b) { return b == 0 ? int64_t(0) : a / b; };
+    auto cmod = [](int64_t a, int64_t b) { return b == 0 ? int64_t(0) : a % b; };
+    int bad = 0, zeros = 0;
+    for (int y = 0; y < 144; ++y)
+      for (int x = 0; x < 160; ++x) {
+        const int64_t d = x % 5 - 2, a0 = 100 + y;
+        int64_t a = cdiv(a0, d);
+        const int64_t q = cdiv(a0, d), r = cmod(a0, d), m = cmod(7 + x, y % 3);
+        a = cmod(a, d + 3);
+        zeros += d == 0 || y % 3 == 0;
+        const int64_t want = (q * 6 + r * 3 + a + m * 2) & 15;
+        if (fb[size_t(y) * 160 + x] != want) ++bad;
+      }
+    ok(bad == 0 && zeros > 5000, "zero_div: every pixel is what 0 for a zero divisor gives, none stopped (" + std::to_string(bad) + " differ)");
+    ok(std::string(ec_log_ptr(), size_t(ec_log_len())).find("stopped") == std::string::npos, "zero_div: the log does not say a pixel stopped");
+  }
+  // ---- switch in a shader (plan 10.3): the language's own switch, written as an if chain ----
+  {
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/switch_pick.ember").c_str(), "rb");
+    std::string src;
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(!src.empty() && load(src) >= 0, "switch: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    auto pick = [](int64_t v) -> int64_t {
+      int64_t r = 0;
+      if (v == 0 || v == 1) r = 10;
+      else if (v == 2 || v == 3) r = 20;
+      else if (v >= 5 && v <= 7) r = v == 6 ? 66 : 50 + v;
+      else if (v == -1) return 77;
+      else r = 99;   // `default`, written in the middle of the switch
+      return r + 1;
+    };
+    auto loopy = [](int64_t w) -> int64_t {
+      int64_t s = 0;
+      for (int64_t i = 0; i < 6; ++i) {
+        const int64_t m = (w + i) % 4;
+        if (m == 0) continue;   // the loop's own `continue`, written inside the switch
+        s += m == 1 ? 1 : 10;
+        s += 100;
+      }
+      return s;
+    };
+    int bad = 0;
+    std::set<int> seen;
+    for (int y = 0; y < 144; ++y)
+      for (int x = 0; x < 160; ++x) {
+        const int64_t v = (x / 10) % 11 - 2, w = y / 12;
+        const int64_t k5 = (x / 10) % 5, kind = k5 == 1 ? 5 : (k5 == 2 || k5 == 3 ? 6 : 7);
+        const int64_t want = (pick(v) + loopy(w) / 7 + (v > 3 ? 3 : 1) * 2 + kind) & 15;
+        seen.insert(int(want));
+        if (fb[size_t(y) * 160 + x] != want) ++bad;
+      }
+    ok(bad == 0 && seen.size() > 6, "switch: every pixel is what the language's switch gives (" + std::to_string(bad) + " differ, " + std::to_string(seen.size()) + " colours)");
+    // the chip's text: no `switch` keyword (an if chain), the default and the empty labels written once each
+    const std::string gl(ec_shader_glsl(0), size_t(ec_shader_glsl_len(0)));
+    ok(gl.find("switch") == std::string::npos && gl.find("e_Sg0") != std::string::npos, "switch: the chip's text is an if chain");
+    // a switch inside a loop: `continue` in a case must reach the loop, `break` must not leave it
+    ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { switch (i) { case 3: continue; case 6: break; default: n += 1; break; } n += 20; } return n % 16; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "switch: the loop cart loads (got: " + diag().substr(0, 160) + ")");
+    ec_tick(0);
+    ok(ec_framebuffer()[0] == (6 * 21 + 20) % 16, "switch: `continue` in a case goes on with the loop, `break` leaves only the switch (got " + std::to_string(ec_framebuffer()[0]) + ", want 2)");
+    // a loop with a `break` inside a case counts its turns as it runs, like a loop anywhere else (it was charged in full, and a loop of 600 turns was refused)
+    {
+      std::string sl;
+      if (FILE* f2 = std::fopen((std::string(kRepo) + "/console/tests/shaders/switch_loop.ember").c_str(), "rb")) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f2)) > 0) sl.append(b, n); std::fclose(f2); }
+      ok(!sl.empty() && load(sl) >= 0, "switch: a loop of 600 turns with a `break`, inside a case, loads (got: " + diag().substr(0, 200) + ")");
+      ok(ec_shader_info(0, 8) == 1, "switch: ... and its turns are counted while it runs");
+    }
+  }
+  // ---- a global array that has the sprite sheet's own name, read with sget in the same shader ----
+  {
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/sheet_clash.ember").c_str(), "rb");
+    std::string src;
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(!src.empty() && load(src) >= 0, "sget clash: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    ok(ec_shader_array_count(0) == 2 && std::string(ec_shader_array_name(0, 0)) != std::string(ec_shader_array_name(0, 1)), "sget clash: two arrays with two sampler names");
+    const uint8_t* fb = ec_framebuffer();
+    int bad = 0;
+    const int sprite[4][4] = {{1, -1, 2, -1}, {-1, 3, -1, 4}, {5, -1, 6, -1}, {-1, 7, -1, 8}};
+    for (int y = 0; y < 144; ++y)
+      for (int x = 0; x < 160; ++x) {
+        const int c = sprite[y & 3][x & 3];
+        const int want = c >= 0 ? c : int(9 + ((x & 15) * 3 % 16) % 6);
+        if (fb[size_t(y) * 160 + x] != want) ++bad;
+      }
+    ok(bad == 0, "sget clash: the sprite's pixels and the global array's cells are both read right (" + std::to_string(bad) + " differ)");
+  }
   // ---- vox_top (plan 10.3) ----
   {
     std::string src;
@@ -1019,8 +1168,8 @@ int main(int argc, char** argv) {
         "global cells: u8[16];\n"
         "@shader\n"
         "fn s(x: f32, y: f32) -> i64 {\n"
-        "    let i: i64 = x as i64;\n"
-        "    return cells[0] as i64 + 100 / (i - 16);\n"
+        "    let i: i64 = x as i64; let d: u8 = (i - 16) as u8;\n"
+        "    return cells[0] as i64 + (100 as u8 / d) as i64;\n"
         "}\n"
         "@on_tick fn tick() { shade(s); }\n";
     char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
@@ -1055,7 +1204,7 @@ int main(int argc, char** argv) {
   // ---- a fill that stops on the processor says in the log that the rest of the grid is 0 (it gives up after eight stops in a row) ----
   {
     const std::string src =
-        "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 100 / (x - x); }\n"
+        "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return (100 as u8 / ((x - x) as u8)) as i64; }\n"
         "@shader fn v(x: f32, y: f32) -> i64 { return 1 + g[1, 1] % 7; }\n"
         "@on_tick fn tick() { fill(g); shade(v); }\n";
     char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
@@ -1150,11 +1299,18 @@ int main(int argc, char** argv) {
       for (int i = 0; i < 20; ++i) many += "  shade(s);\n";
       many += "}\n";
       ok(load(many) >= 0, "before hostile: 20 shade calls that read it load (the picture holds 8: " + diag().substr(0, 120) + ")");
+      ec_log_clear();
       const auto t0 = std::chrono::steady_clock::now();
       for (int t = 0; t < 40; ++t) ec_tick(0);
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       ok(ms < 20000, "before hostile: 40 ticks of 20 calls that read it end in time (" + std::to_string(int(ms)) + " ms)");
       ok(ec_shade_count() <= 8, "before hostile: no more than 8 calls are kept (" + std::to_string(ec_shade_count()) + ")");
+      {   // the author reads why in the cart's log (the page and the native program show it), once, with the shader's name and line
+        const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+        const size_t at = lg.find("more than 8 shade calls");
+        ok(at != std::string::npos && lg.find("shader 's' (line 1)") != std::string::npos, "log: too many shade calls is in the cart's log with the name and the line (got: " + lg.substr(0, 200) + ")");
+        ok(at != std::string::npos && lg.find("more than 8 shade calls", at + 1) == std::string::npos, "log: and said once, not in every tick");
+      }
       // a read far outside the screen, with huge and negative numbers, gives 0 and does not touch memory
       ok(load("@shader fn s(x: f32, y: f32) -> i64 { return before(2000000000, 0 - 2000000000) + before(-1, -1) + before(160, 144) + before_light(1000000000, 3) + before_light(0 - 5, 70); }\n"
               "@on_tick fn tick() { cls(3); shade(s); }\n") >= 0, "before hostile: far reads load (" + diag().substr(0, 200) + ")");
@@ -1350,8 +1506,13 @@ int main(int argc, char** argv) {
       ok(load("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> f32 { let mut a: f32 = 0.0; for (let mut i: i64 = 0; i < 150; i += 1) { a += sin(a + 1.0 + (x as f32)); } return a; }\n"
               "@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: the heaviest grid loads (" + diag().substr(0, 140) + ")");
       ec_shade_host(1);
+      ec_log_clear();
       ec_tick(0);
       ok(ec_shade_fill_count() == 0, "grids hostile: a fill that may take far longer than a picture is left out (fills kept " + std::to_string(ec_shade_fill_count()) + ")");
+      {
+        const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+        ok(lg.find("shader 'g' (line ") != std::string::npos && lg.find("`fill` is left out") != std::string::npos, "log: a fill left out is in the cart's log (got: " + lg.substr(0, 160) + ")");
+      }
       ec_shade_host(0);
     }
     // a big grid on the processor: bounded in time, whatever the shader does

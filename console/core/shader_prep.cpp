@@ -240,7 +240,7 @@ struct Prep {
         if (auto* x = ast_as<const FieldExpr*>(&e)) return field_tag(infer(*x->base), x->field);
         if (auto* x = ast_as<const CallExpr*>(&e)) {
             if (x->name == "__gget_f") return "f32";
-            if (x->name == "__gget_i") return "i64";
+            if (x->name == "__gget_i" || x->name == "__zdiv" || x->name == "__zmod") return "i64";
             if ((x->name == "vec2" || x->name == "vec3") && !user_names.count(x->name)) return x->name;
             if ((x->name == "dot" || x->name == "length" || x->name == "dist") && !user_names.count(x->name)) return "f32";
             if ((x->name == "normalize" || x->name == "cross") && !user_names.count(x->name) && !x->args.empty()) return infer(*x->args[0]);
@@ -251,7 +251,7 @@ struct Prep {
                 static const std::unordered_set<std::string> f32s = {"sin", "cos", "tan", "atan", "atan2", "sqrt", "exp", "log", "pow", "floor", "ceil", "round", "fract",
                                                                     "mix", "noise", "perlin", "layers", "dither", "vox_clear", "vox_glow", "vox_glow_sky",
                                                                     "vox_glow_lamp", "vox_depth", "vox_dist"};
-                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "frame", "lit", "deep", "vox_top", "vox_paint", "vox_home"};
+                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "sget", "frame", "lit", "deep", "vox_top", "vox_paint", "vox_home"};
                 if (f32s.count(x->name)) return "f32";
                 if (i64s.count(x->name)) return "i64";
                 if ((x->name == "min" || x->name == "max" || x->name == "clamp" || x->name == "abs") && !x->args.empty()) return infer(*x->args[0]);
@@ -1227,6 +1227,10 @@ ExprPtr mask31(ExprPtr e) {
     b->op = BinExpr::Op::And; b->loc = l; b->lhs = std::move(e); b->rhs = int_lit(31, l);
     return b;
 }
+bool zero_divisor_possible(const Expr& d) {
+    if (auto* i = ast_as<const IntLit*>(&d)) return i->v == 0;
+    return true;
+}
 bool is_int_type(const Type* t) {
     if (!t) return false;
     switch (t->prim) { case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64: case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64: return true; default: return false; }
@@ -1250,6 +1254,16 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             return;
         }
         if (auto* b = ast_as<BinExpr*>(p.get())) {
+            if ((b->op == BinExpr::Op::Div || b->op == BinExpr::Op::Mod) && zero_divisor_possible(*b->rhs) && (Q.infer(*b) == "i64" || Q.infer_wide(*b) == "i64")) {
+                // a whole number divided by 0 is 0 on the chip (e_idiv, e_imod); the processor's `/` stopped the pixel. The guarded call gives 0, and the writer
+                // gives the chip the operator's own text. A divisor that is a written number other than 0 cannot be 0 and stays as it is.
+                const Loc l = b->loc;
+                std::vector<ExprPtr> a;
+                a.push_back(std::move(b->lhs));
+                a.push_back(std::move(b->rhs));
+                p = call(b->op == BinExpr::Op::Div ? "__zdiv" : "__zmod", std::move(a), l);
+                return;
+            }
             const bool shift = b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr;
             const bool arith = b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul || b->op == BinExpr::Op::Shl;
             if ((arith || shift) && Q.infer(*b) == "i64") {
@@ -1293,6 +1307,17 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
                 if (tc->name == "__g32" && tc->args.size() == 1) a->target = std::move(tc->args[0]);
             if (!a->compound || Q.infer(*a->target) != "i64") return;
             const auto op = *a->compound;
+            if ((op == BinExpr::Op::Div || op == BinExpr::Op::Mod) && zero_divisor_possible(*a->value)) {
+                if (ExprPtr t = clone_simple(*a->target)) {
+                    const Loc l = a->loc;
+                    std::vector<ExprPtr> args;
+                    args.push_back(std::move(t));
+                    args.push_back(std::move(a->value));
+                    a->value = call(op == BinExpr::Op::Div ? "__zdiv" : "__zmod", std::move(args), l);
+                    a->compound = std::nullopt;
+                }
+                return;
+            }
             if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) a->value = mask31(std::move(a->value));
             if (op == BinExpr::Op::Add || op == BinExpr::Op::Sub || op == BinExpr::Op::Mul || op == BinExpr::Op::Shl) {
                 ExprPtr t = clone_simple(*a->target);

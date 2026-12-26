@@ -36,6 +36,10 @@
 #include <thread>
 #if defined(__unix__) || defined(__APPLE__)
 #include <pthread.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #endif
 #include <filesystem>
 #include <fstream>
@@ -111,6 +115,8 @@ void print_usage(const char* argv0) {
         "  --interp             Run every cart on the interpreter (env EMBER_POCKET_INTERP=1). Default: the native JIT, except community\n"
         "                       Market carts and carts quarantined after JIT crashes (saves dir: jit_quarantine.txt)\n"
         "  --jit-retry          Ignore the JIT quarantine\n"
+        "  --display-gate FIFO  Windowed: load the first cart at once, open the display when a byte comes through the pipe FIFO or after\n"
+        "                       3 s (--display-gate-ms N), whichever is first (the launcher uses it to start before the menu lets go)\n"
         "  --jit-level N        Code generation level of the JIT: 0 plain (today's code), 1 tidy, 2 lean, or a list of option words (forward,\n"
         "                       operands,cmpbr,index,layout,framesp). Beats env EMBER_JIT_LEVEL; default is the build's. A cart that crashed\n"
         "                       above level 0 runs at level 0 (saves dir: jit_quarantine.txt)\n"
@@ -771,6 +777,42 @@ bool write_screen_state(const std::string& path, int look, int ladder_level, boo
     return written == out.size() && closed_ok;
 }
 
+int wait_display_gate(const std::string& path, int timeout_ms, const char** how) {
+    const char* dummy = nullptr;
+    if (!how) how = &dummy;
+    *how = "unusable";
+#if defined(__unix__) || defined(__APPLE__)
+    if (path.empty() || timeout_ms < 0) return 0;
+    // O_NONBLOCK: opening the read end of a pipe nobody writes to does not block. A path that is not a pipe is refused (a file would read at once).
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) { ::close(fd); return 0; }
+    const auto t0 = std::chrono::steady_clock::now();
+    auto waited = [&]() { return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
+    *how = "timeout";
+    for (;;) {
+        const int left = timeout_ms - waited();
+        if (left <= 0) break;
+        struct pollfd pf = {fd, POLLIN, 0};
+        const int r = ::poll(&pf, 1, left);
+        if (r < 0 && errno != EINTR) break;
+        if (r > 0 && (pf.revents & POLLIN)) {
+            char b[16];
+            if (::read(fd, b, sizeof b) > 0) { *how = "word"; break; }
+        }
+        // POLLHUP without data (a writer came and went): nothing more will come, sleep out the rest in short steps instead of spinning.
+        if (r > 0 && (pf.revents & POLLHUP) && !(pf.revents & POLLIN)) ::usleep(20000);
+    }
+    const int w = waited();
+    ::close(fd);
+    return w;
+#else
+    (void)path; (void)timeout_ms;
+    return 0;
+#endif
+}
+
 bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb) {
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
@@ -1138,6 +1180,10 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             opt.interp = true;
         } else if (a == "--jit-retry") {
             opt.jit_retry = true;
+        } else if (a == "--display-gate") {
+            opt.display_gate = need("--display-gate");
+        } else if (a == "--display-gate-ms") {
+            opt.display_gate_ms = std::atoi(need("--display-gate-ms"));
         } else if (a == "--jit-level") {
             opt.jit_level = need("--jit-level");
         } else if (a == "--quiet") {

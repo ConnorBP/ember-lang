@@ -1,0 +1,4 @@
+// expect-error: enum 'Color' is untyped; declare the binding with an integer type, or declare the enum as `enum Color : <int>`
+// expect-error-count: 1
+enum Color { Red, Green }
+fn main() -> i64 { let c: Color = Color::Green; return 0; }

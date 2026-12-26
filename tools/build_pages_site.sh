@@ -64,6 +64,9 @@ cat > "$out/_headers" <<'HEADERS'
   Cache-Control: public, max-age=0, must-revalidate
 /handheld/*
   Cache-Control: public, max-age=0, must-revalidate
+/carts/*.ember
+  ! Content-Type
+  Content-Type: text/plain; charset=utf-8
 /api/*
   Access-Control-Allow-Origin: *
   Cache-Control: no-store

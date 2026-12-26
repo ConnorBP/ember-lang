@@ -1,0 +1,26 @@
+// expect: 88
+// `n as E`: a whole number to a typed enum, checked. A number that is a variant gives the variant, from every
+// integer width, signed or unsigned; sizeof(E) and the cast work in static_assert.
+enum Dir : i32 { N = 0, E = 1, S = 2, W = 7 }
+enum Small : u8 { Lo = 200, Hi = 255 }
+namespace M { enum Mode : i16 { Off = -3, On = 4 } }
+static_assert(sizeof(Dir) == 4, "Dir is 4 bytes");
+static_assert(sizeof(Small) == 1, "Small is 1 byte");
+static_assert(sizeof(M::Mode) == 2, "Mode is 2 bytes");
+static_assert(Dir::W as i64 == 7, "W is 7");
+static_assert(7 as Dir == Dir::W, "7 is W");
+static_assert((Small::Hi as i64) + 1 == 256, "Hi plus one");
+fn dir_of(n: i64) -> Dir { return n as Dir; }
+fn small_of(n: u64) -> Small { return n as Small; }
+fn mode_of(n: i8) -> M::Mode { return n as M::Mode; }
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    t += (dir_of(7) as i64) * 10;          // 70
+    t += (dir_of(2) as i64);               // 2
+    t += (small_of(255) as i64) - 250;     // 5
+    t += (mode_of(-3) as i64) + 3;         // 0
+    t += (mode_of(4) as i64) - 3;          // 1
+    let b: u8 = 1;
+    t += (b as Dir == Dir::E) ? 10 : 0;    // 10
+    return t;
+}

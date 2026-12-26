@@ -19,9 +19,21 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 make_bin() { # make_bin <file>
   cat > "$1" <<'STUB'
 #!/bin/bash
-case "$1" in --help) [ "${STUB_NOEXEC:-0}" = 1 ] && case "$0" in "${STUB_EXEC_AT:-/dev/shm}"/emberpocket-bin.*) ;; *) exit 126 ;; esac; echo "stub help"; exit 0 ;; esac
+case "$1" in --help) [ "${STUB_NOEXEC:-0}" = 1 ] && case "$0" in "${STUB_EXEC_AT:-/dev/shm}"/emberpocket-bin.*) ;; *) exit 126 ;; esac; echo "stub help"; [ "${STUB_GATE:-0}" = 1 ] && echo "  --display-gate FIFO"; exit 0 ;; esac
 { echo "args: $*"; echo "maplen: ${#SDL_GAMECONTROLLERCONFIG}"; echo "pid: $$"; } >> "${STUB_OUT:-/dev/null}"
 [ -n "${STUB_OUT:-}" ] && printf '%s\n' "$SDL_GAMECONTROLLERCONFIG" > "$STUB_OUT.map"
+# --display-gate FIFO: like the program, wait for a byte (at most STUB_GATE_WAIT seconds), unless STUB_GATE_DEAF=1 (never reads the pipe)
+echo "game-start" >> "${STUB_ORDER:-/dev/null}"
+case " $* " in *" --display-gate "*)
+  g=""; prev=""; for a in "$@"; do [ "$prev" = "--display-gate" ] && g="$a"; prev="$a"; done
+  [ -p "$g" ] || { echo "gate-not-a-pipe" >> "${STUB_ORDER:-/dev/null}"; exit 4; }
+  if [ "${STUB_GATE_DEAF:-0}" = 1 ]; then echo "gate-deaf" >> "${STUB_ORDER:-/dev/null}"
+  else
+    exec 6<>"$g"
+    if read -r -t "${STUB_GATE_WAIT:-4}" -u 6 w; then echo "word-received" >> "${STUB_ORDER:-/dev/null}"; else echo "gate-timeout" >> "${STUB_ORDER:-/dev/null}"; fi
+    exec 6>&-
+  fi ;;
+esac
 case "${STUB_MODE:-quick}" in
   quick) sleep "${STUB_QUICK_SECS:-2}"; exit 0 ;;
   sleep) trap 'exit 0' TERM; sleep "${STUB_SLEEP_SECS:-30}" & wait; exit 0 ;;
@@ -258,6 +270,51 @@ echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
 run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=100000
 check "never free and a clock without nanoseconds: 60 polls, then it goes on and starts the game" 'LOGF | grep -q "the display is still held after 0 ms (60 polls): going on" && [ "$(grep -c "^args:" $T/out.log)" -ge 1 ]'
 check "no fixed sleep of a second is left after the menu stops" '! grep -q "^  sleep 1$" "$SCRIPT_DIR/Ember Pocket.sh"'
+
+echo "== 13. early start: the program starts before the menu is stopped and gets the word after =="
+early_env() { # early_env <name>: an EmuELEC folder whose systemctl logs stop-begin/stop-end into $T/order.log (the stop takes 1 s)
+  new_env "$1" emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 3000
+  : > "$T/order.log"; mkdir -p "$T/tmp"
+  make_cmd "$T/bin" systemctl 'case "$1" in stop) echo stop-begin >> "$T/order.log"; sleep 1; echo stop-end >> "$T/order.log" ;; is-active) case "$*" in *emberpocket-game*) exit 3 ;; *) exit 0 ;; esac ;; esac; exit 0'
+  sed -i "s|\$T/order.log|$T/order.log|g" "$T/bin/systemctl"
+}
+early_env early1
+run_launcher x TMPDIR="$T/tmp" STUB_GATE=1 STUB_ORDER="$T/order.log" STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1
+check "the log says the early start was used" 'LOGF | grep -q "early start: the program starts now"'
+check "the program got --display-gate with a pipe" 'grep -q "^args: .*--display-gate /" $T/out.log'
+check "order: game-start, stop-begin, stop-end, word-received" '[ "$(grep -v "^$" $T/order.log | tr "\n" " ")" = "game-start stop-begin stop-end word-received " ] || [ "$(grep -v "^$" $T/order.log | tr "\n" " ")" = "stop-begin game-start stop-end word-received " ]'
+check "the game started once (no retry)" '[ "$(grep -c "^args:" $T/out.log)" = 1 ]'
+check "emustation starts again at the end" 'grep -q "^systemctl --no-block start emustation" $T/calls.log'
+check "the pipe is gone again" '! ls $T/tmp/emberpocket-gate.* >/dev/null 2>&1'
+early_env early2
+run_launcher x TMPDIR="$T/tmp" STUB_GATE=1 STUB_GATE_DEAF=1 STUB_ORDER="$T/order.log" STUB_MODE=quick STUB_QUICK_SECS=2 EMBER_POCKET_IN_UNIT=1
+check "a program that never reads the pipe: the launcher does not hang, the game runs once, the menu is stopped" '[ "$(cat $T/rc.txt)" = 0 ] && [ "$(grep -c "^args:" $T/out.log)" = 1 ] && grep -q stop-end $T/order.log && grep -q gate-deaf $T/order.log'
+early_env early3
+run_launcher x TMPDIR="$T/tmp" STUB_GATE=0 STUB_ORDER="$T/order.log" STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1
+check "a program without the option: the old order (stop first), no pipe in its arguments" 'LOGF | grep -q "early start: not used (the program does not know" && ! grep -q -- "--display-gate" $T/out.log && [ "$(head -1 $T/order.log)" = stop-begin ]'
+early_env early4
+run_launcher x TMPDIR="$T/tmp" STUB_GATE=1 STUB_ORDER="$T/order.log" STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 EMBER_POCKET_EARLY_START=0
+check "EMBER_POCKET_EARLY_START=0: the old order" 'LOGF | grep -q "early start: off" && ! grep -q -- "--display-gate" $T/out.log'
+early_env early5
+make_cmd "$T/bin" mkfifo 'exit 1'
+run_launcher x TMPDIR="$T/tmp" STUB_GATE=1 STUB_ORDER="$T/order.log" STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1
+check "no pipe can be made: the old order" 'LOGF | grep -q "early start: not used (no pipe" && ! grep -q -- "--display-gate" $T/out.log && [ "$(grep -c "^args:" $T/out.log)" = 1 ]'
+early_env early6
+run_launcher x TMPDIR="$T/tmp" STUB_GATE=1 STUB_ORDER="$T/order.log" STUB_MODE=fail EMBER_POCKET_IN_UNIT=1
+check "the early start fails at once: one start without the gate with the same options, then the ladder (4 starts), and the menu comes back" '[ "$(grep -c "^args:" $T/out.log)" = 4 ] && [ "$(grep "^args:" $T/out.log | sed -n 2p | grep -c -e --display-gate)" = 0 ] && [ "$(grep "^args:" $T/out.log | sed -n 2p | grep -c -e --no-audio)" = 0 ] && grep -q "^systemctl --no-block start emustation" $T/calls.log && grep -q stop-end $T/order.log'
+early_env early7
+# the launcher is ended (SIGTERM) while the helper is still stopping the menu: the menu must be started AFTER that stop is over, not in the middle of it
+make_cmd "$T/bin" systemctl 'case "$1" in stop) echo stop-begin >> "$T/order.log"; sleep 3; echo stop-end >> "$T/order.log" ;; is-active) case "$*" in *emberpocket-game*) exit 3 ;; *) exit 0 ;; esac ;; *) case "$*" in *"start emustation"*) echo menu-start >> "$T/order.log" ;; esac ;; esac; exit 0'
+sed -i "s|\$T/order.log|$T/order.log|g" "$T/bin/systemctl"
+( env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" STUB_CALLS="$T/calls.log" STUB_OUT="$T/out.log" STUB_MODE=sleep STUB_SLEEP_SECS=30 TMPDIR="$T/tmp" STUB_GATE=1 \
+    STUB_GATE_DEAF=1 STUB_ORDER="$T/order.log" EP_PROC_INPUT_DEVICES="$SRC/testdata/ans13_input_devices.txt" EMBER_POCKET_ES_CFG_DIR="$T/escfg" \
+    EMBER_POCKET_START_GAMES_LOCK="$T/state/start.games" EMBER_POCKET_FWDB="$T/fwdb.txt" EMBER_POCKET_IN_UNIT=1 bash "$SCRIPT_DIR/Ember Pocket.sh" > "$T/stdout2.txt" 2>&1 & echo $! > "$T/pid.txt"; wait ) &
+n=0; while [ "$n" -lt 100 ] && ! grep -q stop-begin "$T/order.log"; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5; kill -TERM "$(cat "$T/pid.txt")" 2>/dev/null
+n=0; while [ "$n" -lt 100 ] && ! grep -q menu-start "$T/order.log"; do sleep 0.1; n=$((n + 1)); done; sleep 0.5
+check "SIGTERM while the menu is being stopped: the menu is started again, and only after the stop is over" '[ "$(grep -e stop-end -e menu-start $T/order.log | tr "\n" " ")" = "stop-end menu-start " ]'
+check "... and the pipe is gone" '! ls $T/tmp/emberpocket-gate.* >/dev/null 2>&1'
+for p in $(sed -n 's/^pid: //p' "$T/out.log"); do kill "$p" 2>/dev/null; done
 
 echo
 echo "launcher test: $PASS passed, $FAIL failed (files kept under $ROOT)"

@@ -1,0 +1,4455 @@
+// WILDFIRE KARTS (cart id wildfire_karts): a kart race for Ember Pocket. One cup of four tracks, eight drivers from the Ember world, a drift
+// that has to be earned and four things to throw. Design: docs/planning/design_WILDFIRE_KARTS.md. The race itself is ported from
+// docs/planning/wildfire_karts/race_model.cjs (rules.ember and race.ember).
+//
+//   Drive:  LEFT RIGHT steer   DOWN brake   B held with LEFT or RIGHT drift   A use what you carry   START pause
+//   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
+//
+// Save slots: see save.ember (0 to 44; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
+// --- begin import: colours.ember ---
+// WILDFIRE KARTS - colours. The game changes its 16 colours with the track: ten slots are the same everywhere (the karts, the signs, the
+// HUD), six belong to the track. Call pal_track(t) once when a race loads and pal_menu() when a menu opens.
+//
+//   shared   0 VOID outline   1 COAL tyres, shadows   6 MIST metal   7 FROST white, text   10 FLAME   11 BLAZE   12 AMBER
+//            13 LEAF   14 PLUM   15 TIDE (Romi's, and nobody else's)
+//   track    2 SKY high   3 HAZE low sky, far hills   4 ROAD dark band   5 ROAD light band   8 GROUND dark band   9 GROUND light band
+
+// menus: a warm evening. This text is also the palette of the title logo (tools/make_title_logos.cjs reads the first one it finds).
+fn pal_menu() {
+    palette(r"""
+        0b0e14:VOID    2b2f42:COAL    20304e:SKY     38527a:HAZE
+        565a6c:ROADA   666b7e:ROADB   a3acbf:MIST    f6f3e8:FROST
+        4a1a22:GROUNDA 7c2a24:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+        ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+    """);
+}
+
+// the driver cards, the podium and the ending: as above, but the six track slots hold the skins and panels of the portraits
+//   2 PANEL   3 PANEL edge   4 SKIN   5 SKIN shadow   8 DARK red   9 deep GOLD
+fn pal_cards() {
+    palette(r"""
+        0b0e14:VOID    2b2f42:COAL    1d2740:PANEL   3b4a78:EDGE
+        f7c9a0:SKIN    d9925e:SKINB   a3acbf:MIST    f6f3e8:FROST
+        8a2420:WINE    c08428:GOLD    d9381e*2:FLAME f58220*3:BLAZE
+        ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+    """);
+}
+
+fn pal_track(t: i64) {
+    if (t == 0) {
+        // HEARTH LANE: a clear morning over meadows
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    7fb4d8:SKY     cfe3e2:HAZE
+            686c78:ROADA   757a86:ROADB   a3acbf:MIST    f6f3e8:FROST
+            4f8a3c:GROUNDA 64a045:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 2f7d46:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    } else if (t == 1) {
+        // LOTUS PIER: planks over a marsh, late dusk
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    4a2f5e:SKY     c0605a:HAZE
+            7a5a44:ROADA   8a694e:ROADB   a3acbf:MIST    f6f3e8:FROST
+            1f4a4c:GROUNDA 275a58:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    } else if (t == 2) {
+        // FROSTBELL PASS: a clear winter night
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    141a3c:SKY     34407a:HAZE
+            4c5470:ROADA   596282:ROADB   a3acbf:MIST    f6f3e8:FROST
+            b4c4dc:GROUNDA cddaea:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 2f7d58:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    } else {
+        // WILDFIRE RIM: the crater's edge
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    2a0f1c:SKY     a8321e:HAZE
+            4a4250:ROADA   57505e:ROADB   a3acbf:MIST    f6f3e8:FROST
+            1c1418:GROUNDA 2c1a1c:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    }
+}
+// --- end import: colours.ember ---
+// --- begin import: tracks.ember ---
+// WILDFIRE KARTS - the four tracks, the eight drivers and the item odds, as data. This file is the output of
+//   node docs/planning/wildfire_karts/race_model.cjs data
+// Change the numbers there, look at what they do to the races, and write the output here again.
+
+const NTRK: i64 = 4;
+const NDRV: i64 = 8;
+const LAPS: i64 = 3;
+
+// segments of a lap (200 units each)
+const TRK_N: i64[4] = [
+    105, 126, 126, 131
+];
+const RUN_ROW: i64 = 40;
+// the road: (segments, bend) pairs from the start line on; + bends right; a length of 0 ends the row. Smooth it twice after loading
+const TRK_RUN: i64[160] = [
+    13, 0, 10, -14, 7, 0, 9, 24, 9, 0, 11, -13, 7, 0, 8, 32, 11, 0, 9, -23, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    12, 0, 9, 25, 6, 0, 3, -42, 3, 42, 9, 0, 9, -31, 8, 0, 10, 15, 5, 0, 8, -25, 9, 0, 3, 42, 3, -42, 10, 0, 9, 32, 10, 0, 0, 0, 0, 0, 0, 0,
+    11, 0, 10, 32, 7, 0, 9, -24, 5, 0, 9, 24, 7, 0, 3, 43, 3, -43, 7, 0, 12, -15, 5, 0, 10, -33, 8, 0, 11, 32, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    10, 0, 9, -33, 6, 0, 3, 43, 3, -43, 6, 0, 11, 33, 5, 0, 9, -26, 6, 0, 3, -44, 3, 44, 6, 0, 12, -33, 6, 0, 9, 25, 5, 0, 10, -34, 9, 0, 0, 0
+];
+const NBOARD: i64 = 8;
+// the corner boards: segment where the corner begins, its length, kind (0 BEND 1 CORNER 2 HAIRPIN 3 ZIGZAG), 1 = right. -1 = none
+const TRK_BOARD: i64[128] = [
+    13, 10, 0, 0, 30, 9, 1, 1, 48, 11, 0, 0, 66, 8, 2, 1, 85, 9, 1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    12, 9, 1, 1, 27, 6, 3, 0, 42, 9, 2, 0, 59, 10, 0, 1, 74, 8, 1, 0, 91, 6, 3, 1, 107, 9, 2, 1, -1, -1, -1, -1,
+    11, 10, 2, 1, 28, 9, 1, 0, 42, 9, 1, 1, 58, 6, 3, 1, 71, 12, 0, 0, 88, 10, 2, 0, 106, 11, 2, 1, -1, -1, -1, -1,
+    10, 9, 2, 0, 25, 6, 3, 1, 37, 11, 2, 1, 53, 9, 1, 0, 68, 6, 3, 0, 80, 12, 2, 0, 98, 9, 1, 1, 112, 10, 2, 0
+];
+const NROW: i64 = 5;
+// item lanterns: the segments that carry a row of three, at the lanes -560, 0, 560. -1 = none
+const TRK_LAMP: i64[20] = [
+    9, 42, 62, 97, -1,
+    7, 35, 71, 99, 119,
+    8, 39, 67, 85, 101,
+    7, 35, 65, 109, 125
+];
+const NTHING: i64 = 9;
+const TH_PAD: i64 = 1;
+const TH_BARREL: i64 = 2;
+const TH_ICE: i64 = 3;
+const TH_FIRE: i64 = 4;
+// what else lies there: (kind, segment, lane, a, b). PAD: nothing more. BARREL: a = start in its 300 tick round. ICE: from segment to a, from
+// lane to lane b. FIRE: a = start in its 180 tick round. Kind 0 = none
+const TRK_THING: i64[180] = [
+    1, 26, -520, 0, 0, 1, 45, 0, 0, 0, 1, 79, 520, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 39, 0, 0, 0, 1, 53, 500, 0, 0, 2, 65, 0, 150, 0, 2, 86, 0, 75, 0, 2, 103, 0, 225, 0, 1, 122, -500, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    3, 31, -1000, 35, -150, 3, 54, -1000, 56, 1000, 1, 104, 520, 0, 0, 3, 109, 150, 113, 1000, 1, 121, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    4, 21, -420, 0, 0, 4, 21, 420, 90, 0, 1, 34, 0, 0, 0, 4, 50, 0, 45, 0, 4, 77, -420, 90, 0, 4, 77, 420, 0, 0, 4, 95, -450, 0, 0, 4, 95, 450, 0, 0, 1, 128, 480, 0, 0
+];
+// the time to beat, in ticks (the TIME flame)
+const TRK_PAR: i64[4] = [
+    4560, 5640, 5460, 6000
+];
+const NMAP: i64 = 36;
+// the little maps: 36 points (x, y) of a closed line in a 48 x 36 box, evenly along the lap; point 0 is the start line
+const TRK_MAP: i64[288] = [
+    16, 16, 16, 14, 16, 12, 17, 10, 19, 9, 20, 8, 22, 6, 23, 5, 24, 4, 25, 2, 26, 1, 28, 0, 31, 1, 32, 4, 32, 7, 32, 10, 32, 13, 31, 17, 30, 20, 30, 22, 30, 25, 29, 28, 29, 32, 27, 35, 25, 36, 22, 35, 21, 33, 21, 32, 21, 30, 21, 28, 21, 26, 21, 25, 19, 23, 18, 21, 17, 20, 16, 18,
+    14, 19, 14, 14, 14, 10, 14, 5, 16, 2, 18, 0, 20, 1, 21, 2, 22, 4, 24, 5, 24, 6, 23, 9, 23, 10, 23, 12, 25, 13, 28, 12, 30, 11, 32, 11, 34, 12, 34, 14, 33, 16, 31, 18, 30, 19, 30, 22, 31, 23, 32, 25, 32, 26, 31, 28, 30, 30, 29, 32, 28, 34, 25, 36, 22, 35, 18, 32, 17, 28, 15, 23,
+    10, 18, 12, 13, 13, 8, 17, 3, 21, 0, 26, 1, 28, 4, 29, 8, 29, 11, 30, 15, 33, 18, 37, 21, 41, 23, 43, 27, 42, 29, 38, 30, 35, 30, 32, 28, 30, 25, 27, 23, 24, 20, 21, 18, 18, 17, 14, 16, 12, 17, 8, 17, 6, 18, 6, 22, 8, 25, 11, 28, 14, 31, 14, 35, 12, 36, 9, 33, 9, 29, 9, 23,
+    13, 19, 15, 17, 17, 15, 22, 13, 24, 11, 24, 9, 24, 6, 24, 4, 29, 3, 32, 1, 36, 0, 41, 1, 44, 7, 42, 10, 39, 12, 36, 13, 34, 14, 31, 17, 28, 21, 26, 23, 23, 26, 21, 25, 19, 24, 17, 23, 14, 24, 12, 28, 10, 33, 8, 35, 5, 36, 5, 33, 8, 32, 12, 30, 14, 28, 14, 26, 13, 24, 12, 22
+];
+
+// drivers: 0 ROMI 1 WICK 2 TUCK 3 COIL 4 CLINKER 5 NIX 6 KETTLE 7 CAIRN
+// top speed, percent
+const DRV_TOP: i64[8] = [
+    100, 99, 98, 100, 101, 99, 102, 103
+];
+// pull
+const DRV_ACC: i64[8] = [
+    44, 48, 50, 42, 44, 52, 40, 36
+];
+// steering
+const DRV_TURN: i64[8] = [
+    30, 30, 31, 31, 29, 30, 29, 28
+];
+// as a rival: its lane on a straight
+const DRV_LANE: i64[8] = [
+    0, -350, 300, 500, -200, -600, 150, 600
+];
+// how many corners in a hundred it gets wrong
+const DRV_ERR: i64[8] = [
+    22, 20, 12, 20, 30, 34, 26, 24
+];
+// how well it answers and uses items, percent
+const DRV_SKILL: i64[8] = [
+    70, 50, 60, 55, 90, 65, 45, 40
+];
+// percent of speed added as a rival
+const DRV_FORM: i64[8] = [
+    0, -2, -3, 0, 0, -1, -3, -5
+];
+// bit k: it drifts corners of kind k; 16: it goes to the inside before a corner
+const DRV_DRIFTS: i64[8] = [
+    22, 20, 18, 15, 6, 22, 16, 4
+];
+// points for places 1 to 8
+const PLACE_PTS: i64[8] = [
+    10, 8, 6, 5, 4, 3, 2, 1
+];
+// the grid: units behind the line, lane
+const GRID_AT: i64[16] = [
+    0, 400, 90, -400, 180, 400, 270, -400, 360, 400, 450, -400, 540, 400, 630, -400
+];
+// by place 1 to 8: pepper, ball, briar, bell (percent), then the chance that it is the BIG one
+const ITEM_ODDS: i64[40] = [
+    8, 12, 45, 35, 0,
+    18, 30, 27, 25, 0,
+    24, 36, 20, 20, 5,
+    30, 36, 14, 20, 15,
+    36, 34, 10, 20, 30,
+    42, 32, 6, 20, 45,
+    50, 30, 0, 20, 60,
+    56, 26, 0, 18, 75
+];
+// --- end import: tracks.ember ---
+// --- begin import: art_karts.ember ---
+// WILDFIRE KARTS - the karts, seen from behind. One chassis for all eight drivers, painted with pal():
+//   b (11) body colour   c (12) trim colour   2 and 3 tread lines: pal(2, 6) pal(3, 1) on even wheel steps, pal(2, 1) pal(3, 6) on odd ones
+// Draw order for one kart: shadow, the driver's head (art_heads.ember), then the chassis over it, then sparks and flames.
+// A sprite's foot is its last row; its middle column stands on the kart's x. All poses lean LEFT; flag 1 mirrors them.
+
+const S_K_L: i64 = 0;         // 28x15, large, straight
+const S_K_L_TURN: i64 = 1;    // 28x15, large, steering left (flip for right)
+const S_K_L_DRIFT: i64 = 2;   // 32x16, large, drifting left: tail out to the right
+const S_K_L_SIDE: i64 = 3;    // 32x14, large, side on: the second and fourth frame of a spin
+const S_K_M: i64 = 4;         // 20x11, middle, straight
+const S_K_M_TURN: i64 = 5;    // 20x11, middle, steering left
+const S_K_S: i64 = 6;         // 14x8, small
+const S_K_T: i64 = 39;         // 7x6, tiny: 7 is the driver, b the kart, c its trim (pal all three)
+
+fn art_karts() {
+    sprite(r"""
+        ..........00000000..........
+        .........0bbbbbbbb0.........
+        .........0bccccccb0.........
+        .00000...0bccccccb0...00000.
+        0111110.00bbbbbbbb00.0111110
+        02222200bbbbbbbbbbbb00222220
+        0111110bbbbbbbbbbbbbb0111110
+        0333330aaccccccccccaa0333330
+        0111110aaccccccccccaa0111110
+        0222220bbbbbbbbbbbbbb0222220
+        0111110666000660006660111110
+        0333330600110000110060333330
+        0111110666000660006660111110
+        .00000.00000000000000.00000.
+        ............................
+    """, S_K_L);
+    sprite(r"""
+        .............0000000........
+        ............0bbbbbbb0.......
+        ............0bbccccb0.......
+        ............0bbccccb0..0000.
+        ....00000000bbbbbbbb00011110
+        ..000111110bbbbbbbbbbb022220
+        .0bb0222220bbbbbbbbbbb011110
+        0bbb0111110accccccccca033330
+        00000333330accccccccca011110
+        01110111110bbbbbbbbbbb022220
+        0161022222060006660006011110
+        0111011111001100000110033330
+        .00003333306000666000600000.
+        ....011111000000000000......
+        .....00000..................
+    """, S_K_L_TURN);
+    sprite(r"""
+        .................0000000........
+        ................0bbbbbbb0.......
+        ................0bbbccccb0......
+        ................0bbbccccb0.0000.
+        .......000000000000bbbbbbb011110
+        ....000bbbbbb0111110bbbbbbb02220
+        ..00bbbbbbbb01122110bbbbbbb01110
+        .0bbbbbb777b01111110ccccca003330
+        0bb000b7ccc701133110ccccca001110
+        0b011107ccc701111110bbbbbbb02220
+        .0116110777b01122110006600601110
+        .0166610bbbb01111110100011003330
+        .0116110cccc0113311000660060000.
+        ..0111000000011111100000000.....
+        ...000.......0111110............
+        ..............00000.............
+    """, S_K_L_DRIFT);
+    sprite(r"""
+        ..................0000000.......
+        .................0bbbbbbb0......
+        .................0bccccbb0......
+        .......0000.....00bccccbb000....
+        ....000bbbb000000bbbb0000bbb00..
+        ..00bbbbb777bbbbbbb00111100bbb0.
+        .0bbb0000ccc7bbbbbb01111110bbb0.
+        0bbb011110cc7bbbbb01116611106660
+        000011661107bbbbbb0116666110a060
+        ...01666610bbbbbbb01166661106660
+        ...01666610ccccccc0111661110000.
+        ...011661100000000001111110.....
+        ....011110.........00111100.....
+        .....0000............0000.......
+    """, S_K_L_SIDE);
+    sprite(r"""
+        .......000000.......
+        ......0bbbbbb0......
+        .000..0bccccb0..000.
+        011100bbbbbbbb001110
+        02220bbbbbbbbbb02220
+        01110cc0acca0cc01110
+        03330bbbbbbbbbb03330
+        01110666666666601110
+        02220600000000602220
+        01110000000000001110
+        .000............000.
+    """, S_K_M);
+    sprite(r"""
+        .........00000......
+        ........0bbbbb0.....
+        ....000.0bbccb0.000.
+        ..001110bbbbbbb01110
+        .0b02220bbbbbbbb0220
+        0bb01110c0acc0ac0110
+        00003330bbbbbbbb0330
+        01001110666666660110
+        01002220000000060220
+        0000111000000000000.
+        ....000.............
+    """, S_K_M_TURN);
+    sprite(r"""
+        ....000000....
+        ...0bccccb0...
+        0000bbbbbb0000
+        010bbbbbbbb010
+        020cc0cc0cc020
+        01066666666010
+        03000000000030
+        000........000
+    """, S_K_S);
+    sprite(r"""
+        ..777..
+        ..777..
+        .0bbb0.
+        00bbb00
+        01ccc10
+        .00.00.
+    """, S_K_T);
+}
+// --- end import: art_karts.ember ---
+// --- begin import: art_heads.ember ---
+// WILDFIRE KARTS - the eight drivers, seen from behind, in three sizes, and the whole kart in the size after that.
+// Every silhouette is its own: Romi has wings, Wick is a candle, Tuck a shell, Coil has horns, Clinker burns, Nix floats with a curl on top,
+// Kettle has a spout, Cairn is a heap of stones. Draw the head first and the chassis over it (the seat back hides its foot).
+// Colour 15 (f) is Romi's: no other sprite of the game holds an f.
+
+const S_H_L: i64 = 7;     // 7..14: driver 0..7, 26x18, on the large kart (its row 0 is 14 above the chassis's row 0)
+const S_H_M: i64 = 15;    // 15..22: 18x13, on the middle kart (row 0 is 10 above)
+const S_H_S: i64 = 23;    // 23..30: 12x9, on the small kart (row 0 is 7 above)
+const S_KX: i64 = 31;     // 31..38: 10x11, the whole kart with its driver
+
+fn art_heads_large() {
+    // ROMI
+    sprite(r"""
+        ........0000000000........
+        .......0bbbcccbbbb0.......
+        ......0bbbcccbbbbbb0......
+        .ff...0bbbcbbbbbbbb0...ff.
+        f77f..0bbbbbbbbbbbb0..f77f
+        f777f.0bbbbbbbbbbbb0.f777f
+        f7777f0bbbbbbbbbbbb0f7777f
+        .f777ff0bbbbbbbbbb0ff777f.
+        .f6777f0bbabbbbabb0f7776f.
+        ..f677f0ababaababa0f776f..
+        ...f67ff0a0a00a0a0ff76f...
+        ...ff67f0aaaaaaaa0f76ff...
+        ..f777f0aaaaaaaaaa0f777f..
+        .f777f.0aaaaaaaaaa0.f777f.
+        .f77f..0aaaaaaaaaa0..f77f.
+        ..ff...0aaaaaaaaaa0...ff..
+        .......0aaaaaaaaaa0.......
+        .......000000000000.......
+    """, 7);
+    // WICK
+    sprite(r"""
+        ............00............
+        ...........0bb0...........
+        ..........0abba0..........
+        ..........0ab7a0..........
+        .........0ab77ba0.........
+        .........0ab77ba0.........
+        .........0ab77ba0.........
+        .........0aab7aa0.........
+        ..........0aaaa0..........
+        .......000000000000.......
+        ......0c7777777777b0......
+        ......0c777777777bb0......
+        ......0c7ccccccc7bb0......
+        ......0c7ccccccccbb0......
+        ......0c7ccccccccbb0......
+        ......0ccccccccccbb0......
+        ......0ccccccccccbb0......
+        ......00000000000000......
+    """, 8);
+    // TUCK
+    sprite(r"""
+        .........00000000.........
+        ........0dd77dddd0........
+        ........0d77ddddd0........
+        ........0dddddddd0........
+        .....00000dddddd00000.....
+        ....0dddd00000000dddd0....
+        ...0ddd771dddddd1ddddd0...
+        ..0ddd771dddddddd1ddddd0..
+        .00ddd71dddddddddd1dddd00.
+        0dd0111dddddddddddd1110dd0
+        0dd0ddd1dddddddddd1ddd0dd0
+        .000dddd1dddddddd1dddd000.
+        ..0dddddd11111111dddddd0..
+        ..0ddddd1dddddddd1ddddd0..
+        ..0cccccccccccccccccccc0..
+        ...00000000000000000000...
+        ......0dddddddddddd0......
+        ......00000000000000......
+    """, 9);
+    // COIL
+    sprite(r"""
+        ...000..............000...
+        ..0770..............0770..
+        .0770................0770.
+        .0770....000cc000....0770.
+        .06770..077ecceee0..07760.
+        ..066700e7eebceeee007660..
+        ...006660eeecceee066600...
+        .0...000eeeecceeee000...0.
+        0b0.0eeeeeeebceeeeeee0.0b0
+        0bb00eeeeeeecceeeeeee00bb0
+        0abb0eeeeeeecceeeeeee0bba0
+        .0ab00eeeeeebceeeeee00ba0.
+        ..000.0eeeeecceeeee0.000..
+        ......0e11eeccee11e0......
+        .....0eeeee1bcee1ee10.....
+        .....0ee1eeecceeeee10.....
+        .....0eeeeeecceeeeee0.....
+        .....0000000000000000.....
+    """, 10);
+    // CLINKER
+    sprite(r"""
+        ..........................
+        .......0....00....0.......
+        ......0a0..0aa0..0a0......
+        ...0..0a00.0aa0.00a0..0...
+        ..0a0.0ab00abba00ba0.0a0..
+        ..0ab00abbabbbbabba00ba0..
+        ...0ab0bbccbbbbccbb0ba0...
+        ...00abb1111111111bba00...
+        ...0ab11111ab1111111ba0...
+        ..0b111111ab1111661111b0..
+        ..0111ab1ab1111161111110..
+        ..01111ba11baa1111111110..
+        ..01111a111ab1111a111110..
+        ..0111ab1111ab11ba111110..
+        ...011b111111bcba111110...
+        ...001111111ab111111100...
+        .....001111ab11111100.....
+        .......000000000000.......
+    """, 11);
+    // NIX
+    sprite(r"""
+        ...............0000.......
+        ..............077770......
+        ..............070077......
+        ........0000000.0770......
+        ......00777777700770......
+        .....0777777777777760.....
+        ....07777777777777660.....
+        ....07777777777777660.....
+        ....07777777777777760.....
+        ...00777777777777776600...
+        ..0777777777777777760770..
+        ..0777777777777777767770..
+        ...07777777777777777660...
+        ....0077777777777776600...
+        .....0777777777777660.....
+        .....0777777777777660.....
+        .....0777777777776660.....
+        .....0000000000000000.....
+    """, 12);
+    // KETTLE
+    sprite(r"""
+        ...........0000...........
+        ..........0bccb0..........
+        ...........0bb0...........
+        ........0000bb0000...0000.
+        .......0cccbbbbbbb0.0bbb0.
+        ......00000000000000.0bb0.
+        .000000bbbbbbbbbbbb0.0bbb0
+        011110bccbbbbbbbbbbb0bbbb0
+        010000bccbbbbbbbbbab0bbb0.
+        010.0bbccbbbbbbbbbaabbb0..
+        010.0bbcbbbbbbbbbbaabb0...
+        010.0bbbbbbbbbbbbbaab0....
+        01000bbbbbbbbbbbbbaab0....
+        011110bbbbbbbbbbbaaab0....
+        .00000abbbbbbbbbaaaa0.....
+        .....0aaaaaaaaaaaaaa0.....
+        ......0aaaaaaaaaaaa0......
+        ......00000000000000......
+    """, 13);
+    // CAIRN
+    sprite(r"""
+        ..............0000........
+        .............0dd0.........
+        ........000000d000........
+        .......0ddddd0d0dd0.......
+        ......0dd6d6dd6d6dd0......
+        ......06776666666110......
+        .......000000000000.......
+        .....0066666666666600.....
+        ....066777666666661160....
+        ....066666666666611160....
+        .....0000000000000000.....
+        ...00666666666666666600...
+        ..0666667777666666611110..
+        .066666666666666661111160.
+        .066666666666666661111160.
+        .011666666666666666666110.
+        ..0111111111111111111110..
+        ...00000000000000000000...
+    """, 14);
+}
+
+fn art_heads_middle() {
+    // ROMI
+    sprite(r"""
+        ......000000......
+        .....0bccbbb0.....
+        .f..0bccbbbbb0..f.
+        f7f.0bbbbbbbb0.f7f
+        f77f0bbbbbbbb0f77f
+        .f770bbbbbbbb077f.
+        ..f7f0babbab0f7f..
+        ...f70abaaba07f...
+        ..f7f0aaaaaa0f7f..
+        .f77f0aaaaaa0f77f.
+        .f7f.0aaaaaa0.f7f.
+        ..f..0aaaaaa0..f..
+        .....00000000.....
+    """, 15);
+    // WICK
+    sprite(r"""
+        ........00........
+        .......0bb0.......
+        ......0abca0......
+        ......0a77a0......
+        ......0a77a0......
+        .......0cc0.......
+        ....0000000000....
+        ....07777777b0....
+        ....077cccccb0....
+        ....07ccccccb0....
+        ....07ccccccb0....
+        ....0cccccccb0....
+        ....0000000000....
+    """, 16);
+    // TUCK
+    sprite(r"""
+        ......000000......
+        ......07ddd0......
+        ......0dddd0......
+        ...00000dd00000...
+        ..0d7d000000ddd0..
+        .0d7d1dddddd1ddd0.
+        00dd1dddddddd1dd00
+        0d011dddddddd110d0
+        00dd1dddddddd1dd00
+        .0ddd11111111ddd0.
+        .0dddddddddddddd0.
+        .0cccccccccccccc0.
+        ..00000000000000..
+    """, 17);
+    // COIL
+    sprite(r"""
+        ..00..........00..
+        .070..........070.
+        .070..00cc00..070.
+        .07600e7bcee00670.
+        ..0660eeccee0660..
+        ...000eebcee000...
+        0b00eeeecceeee00b0
+        0ab0eeeebceeee0ba0
+        .000eeeecceeee000.
+        ....0eeebceee0....
+        ...0e1eecce11e0...
+        ...0eeeebceeee0...
+        ...000000000000...
+    """, 18);
+    // CLINKER
+    sprite(r"""
+        ..................
+        ...0..0.00.0..0...
+        ..0a00a0aa0a00a0..
+        ..0ab0babbab0ba0..
+        .00abbbcbbcbbba00.
+        .0ab1111111111ba0.
+        .01111b1111111110.
+        00111a111611111100
+        0111b1111661111110
+        0111ab1b1111111110
+        .01111ba1b1111110.
+        .001111a1ba111100.
+        ...000000000000...
+    """, 19);
+    // NIX
+    sprite(r"""
+        ..........000.....
+        .........07770....
+        .....000000070....
+        ....077777770.....
+        ...07777777760....
+        ...07777777760....
+        ...07777777760....
+        .000777777776000..
+        .0707777777760760.
+        .0777777777767760.
+        ..07777777777660..
+        ...077777777660...
+        ...000000000000...
+    """, 20);
+    // KETTLE
+    sprite(r"""
+        ........00........
+        .......0cb0.......
+        .....00000000..000
+        ....0ccbbbbbb0.0b0
+        .00000000000000bb0
+        0100bccbbbbbbb0bb0
+        0100bcbbbbbbba0b0.
+        0100bbbbbbbbbab0..
+        0100bbbbbbbbaa0...
+        .000abbbbbbaaa0...
+        ....0aaaaaaaa0....
+        ....0aaaaaaaa0....
+        .....00000000.....
+    """, 21);
+    // CAIRN
+    sprite(r"""
+        .........00.......
+        .....0000d000.....
+        ....0ddddd0dd0....
+        ....0d6d66d6d0....
+        ....0000000000....
+        ...067766666110...
+        ..06666666661160..
+        ...000000000000...
+        .0667766666666660.
+        066666666666611160
+        066666666666111160
+        .0111111111111110.
+        ..00000000000000..
+    """, 22);
+}
+
+fn art_heads_small() {
+    // ROMI
+    sprite(r"""
+        ...000000...
+        f.0bcbbbb0.f
+        ff0bbbbbb0ff
+        f7fbbbbbbf7f
+        .f70bbbb07f.
+        ..f0baab0f..
+        .f70aaaa07f.
+        ff.0aaaa0.ff
+        ...000000...
+    """, 23);
+    // WICK
+    sprite(r"""
+        ....00a0....
+        ....0ab0....
+        ....0b70....
+        ....0770....
+        ..00000000..
+        ..0c7777c0..
+        ..0cccccc0..
+        ..0cccccc0..
+        ..00000000..
+    """, 24);
+    // TUCK
+    sprite(r"""
+        ....0000....
+        ....0dd0....
+        ..000dd000..
+        .0d70000dd0.
+        0dd1dddd1dd0
+        0011dddd1100
+        0ddd1111ddd0
+        0cccccccccc0
+        .0000000000.
+    """, 25);
+    // COIL
+    sprite(r"""
+        .0........0.
+        070.0cc0.070
+        0700ebce0070
+        .060ecce060.
+        000eebcee000
+        0b0eeccee0b0
+        00.0ebce0.00
+        ..0eeccee0..
+        ..00000000..
+    """, 26);
+    // CLINKER
+    sprite(r"""
+        ..0.0..0.0..
+        .0a0a00a0a0.
+        .0ababbaba0.
+        .0abbccbba0.
+        .01b1116110.
+        0111a1111110
+        011b1b111110
+        .011a1b1110.
+        ..00000000..
+    """, 27);
+    // NIX
+    sprite(r"""
+        .......000..
+        ...000.070..
+        ..07770070..
+        .0777777760.
+        .0777777760.
+        007777777600
+        070777777670
+        007777777600
+        .0000000000.
+    """, 28);
+    // KETTLE
+    sprite(r"""
+        .....00.....
+        ...00cb00...
+        ..0ccbbb0000
+        000000000bb0
+        010cbbbb0bb0
+        0100bbbbbb0.
+        010bbbbba0..
+        .00aaaaaa0..
+        ...000000...
+    """, 29);
+    // CAIRN
+    sprite(r"""
+        .....0d0....
+        ...00dd00...
+        ..0dddddd0..
+        ..00000000..
+        .0677666160.
+        .0000000000.
+        067766666110
+        011111111110
+        .0000000000.
+    """, 30);
+}
+
+fn art_heads_tiny() {
+    // ROMI
+    sprite(r"""
+        ...0000...
+        f.0bccb0.f
+        ff0bbbb0ff
+        .f7bbbb7f.
+        ..70bb07..
+        .ff0aa0ff.
+        ....aa....
+        .0ffffff0.
+        01ffffff10
+        0177777710
+        .00....00.
+    """, 31);
+    // WICK
+    sprite(r"""
+        ....0.....
+        ...0a0....
+        ...0ab0...
+        ...0b70...
+        ..000000..
+        ..077cb0..
+        ..07ccb0..
+        .0cccccc0.
+        01cccccc10
+        01aaaaaa10
+        .00....00.
+    """, 32);
+    // TUCK
+    sprite(r"""
+        ....00....
+        ...0dd0...
+        ..000000..
+        00ddddd700
+        0dd1111dd0
+        0d1dddd1d0
+        .0cccccc0.
+        .0dddddd0.
+        01dddddd10
+        01cccccc10
+        .00....00.
+    """, 33);
+    // COIL
+    sprite(r"""
+        .0......0.
+        070....070
+        070.00.070
+        .06ecce60.
+        ..0ecce0..
+        .beecceeb.
+        ..eebcee..
+        .0eeeeee0.
+        01eeeeee10
+        01cccccc10
+        .00....00.
+    """, 34);
+    // CLINKER
+    sprite(r"""
+        .0..00..0.
+        0a0.ab.0a0
+        0ab0bb0ba0
+        .0abccba0.
+        .01a11b10.
+        011ab11110
+        .01111110.
+        .0aaaaaa0.
+        01aaaaaa10
+        0111111110
+        .00....00.
+    """, 35);
+    // NIX
+    sprite(r"""
+        ......00..
+        ...00.070.
+        ..0777070.
+        .07777770.
+        .07777760.
+        0777777770
+        .07777760.
+        .07777770.
+        0177777710
+        01eeeeee10
+        .00....00.
+    """, 36);
+    // KETTLE
+    sprite(r"""
+        ....00....
+        ...0cb0...
+        ..00000.00
+        0.0cbbb0b0
+        01bcbbbbb0
+        0.bbbbba0.
+        ...aaaa...
+        .0bbbbbb0.
+        01bbbbbb10
+        0177777710
+        .00....00.
+    """, 37);
+    // CAIRN
+    sprite(r"""
+        ....0d....
+        ...0dd0...
+        ..0dddd0..
+        ..066660..
+        .00000000.
+        0677666610
+        0666666110
+        .01111110.
+        0111111110
+        01dddddd10
+        .00....00.
+    """, 38);
+}
+// --- end import: art_heads.ember ---
+// --- begin import: art_faces.ember ---
+// WILDFIRE KARTS - the drivers' faces, 24 x 24, for the driver cards, the podium and the ending. They use the colours of pal_cards()
+// (4 and 5 are skin there) and live in slots 40..47, so load them when such a screen opens; a race loads its own pictures over them.
+
+const S_FACE: i64 = 40;       // 40..47: driver 0..7
+
+fn art_faces() {
+    // ROMI
+    sprite(r"""
+        ........00000000........
+        ......00bbbbbbbb00......
+        .....0bbcccbbcccbb0.....
+        ....0bbccbbbbbbccbb0....
+        ....0bbbbbbbbbbbbbb0....
+        ....0bbbbbbbbbbbbbb0....
+        ....0bbb44bbbbbbbbb0....
+        ff..0bb4444444444bb0..ff
+        f7f.0b444444444444b0.f7f
+        f77f0b407444444704b0f77f
+        f777fa400444444004af777f
+        .f77fa400444444004af77f.
+        .f677a454444444454a776f.
+        ..f77fa4444444444af77f..
+        ..ff770a444aa444a077ff..
+        ..f7770a04444440a0777f..
+        .f7776f0004444000f6777f.
+        .f777f.0aaa77aaa0.f777f.
+        .fff..0aaaaacaaaa0..fff.
+        ......0a0aaaaaa0a0......
+        ......040aaaaaa040......
+        ......000aaaaaa000......
+        ........0cacacc0........
+        ........00000000........
+    """, 40);
+    // WICK
+    sprite(r"""
+        ...........00...........
+        ..........0aa0..........
+        ..........0ba0..........
+        .........0abba0.........
+        .........0acca0.........
+        .........0ac7a0.........
+        .........0a77a0.........
+        ..........0770..........
+        ......000000000000......
+        .....0c777777777bb0.....
+        .....0cc7777777bbb0.....
+        .....0cc77ccccccbb0.....
+        .....0cc7ccccccccb0.....
+        .....0cc70cccc70cb0.....
+        .....0cc00cccc00cb0.....
+        .....0cc00cccc00cb0.....
+        .....0cbccccccccbb0.....
+        .....0cccc0cc0cccb0.....
+        .....0ccccc00ccccb0.....
+        ....00cccccccccccb00....
+        ...0c0cccccccccccb0c0...
+        ...0000ccccccccccb000...
+        ......0cccccccccc0......
+        ......000000000000......
+    """, 41);
+    // TUCK
+    sprite(r"""
+        ........................
+        ......000000000000......
+        ....00dddddddddddd00....
+        ...0ddd0dd77dddd0ddd0...
+        ..0ddd0dddddddddd0ddd0..
+        ..0dd0dddddddddddd0dd0..
+        .0ddd0ddd000000ddd0ddd0.
+        .0dddd000dddddd000dddd0.
+        .0dd000dddddddddd000dd0.
+        .0cc0dddddddddddddd0cc0.
+        .0cc0dddddddddddddd0cc0.
+        ..000d0770dddd7070d000..
+        ...00d000dddddd000d00...
+        ...00d000dddddd000d00...
+        ...00daaddddddddaad00...
+        ....0dddddddddddddd0....
+        ....0dd0dddddddd0dd0....
+        .....0dd00000000dd0.....
+        ......00dddddddd00......
+        ....00dd00000000dd00....
+        ...0ddd0cccccccc0ddd0...
+        ...0dd00cccccccc00dd0...
+        ...0000.0cccccc0.0000...
+        ........00000000........
+    """, 42);
+    // COIL
+    sprite(r"""
+        ...00..............00...
+        ..0770............0770..
+        ..0770............0770..
+        ..07700..........00770..
+        ..067770000cc000077760..
+        ...0667cceecceecc7660...
+        ....000eceebbeece000....
+        .00..0eeeeecceeeee0..00.
+        0bb0.0eeeeecceeeee0.0bb0
+        0abb00ee0eebbee0ee00bba0
+        .0ab0ee0777ee0770ee0ba0.
+        ..000ee0c00ee00c0ee000..
+        ....0eeec00ee00ceee0....
+        ....0eeeeeeeeeeeeee0....
+        ....0eeeeeeeeeeeeee0....
+        .....0eeeeeeeeeeee0.....
+        .....0eee0eeee0eee0.....
+        ......0eeeeeeeeee0......
+        ......07e000000e70......
+        .......0e7eeee7e0.......
+        ......0eeccccccee0......
+        .....0eeecccccceee0.....
+        .....0eeecccccceee0.....
+        .....00000000000000.....
+    """, 43);
+    // CLINKER
+    sprite(r"""
+        .....0............0.....
+        ....0a0...0..0...0a0....
+        .0..0a0..0a00a0..0a0..0.
+        0a0.0aa00aa00aa00aa0.0a0
+        0ab00abaabbaabbaaba00ba0
+        0abb0bbbbbcbbcbbbbb0bba0
+        .0abbbbcccbccbcccbbbba0.
+        .0bbc11111111111111cbb0.
+        ..0b1111111ab1111661b0..
+        ..0111111111b111111110..
+        .0111001111111111001110.
+        .011cc001111111100cc110.
+        .011ccc0011111100ccc110.
+        .0117cc0111111110cc7110.
+        .0111111111111111111110.
+        .0111cc1111111111cc1110.
+        .01111cccccccccccc11110.
+        .01b11b7bb7bb7bb7b11110.
+        ..01a11bbbbbbbbbb11110..
+        ..011111111111111ba110..
+        ...0111111111111a1110...
+        ....0011111111111100....
+        ......000000000000......
+        ........................
+    """, 44);
+    // NIX
+    sprite(r"""
+        ..............0000......
+        .............077770.....
+        .............070077.....
+        .......0000000.0770.....
+        .....00777777700770.....
+        ....0777777777777760....
+        ...077777777777777660...
+        ...077777777777777760...
+        ...077700777770077760...
+        ...077000777700077760...
+        ...077000777700077760...
+        ...077700777770077760...
+        .00077777777777777760.0.
+        .0770777ee777ee777760770
+        ..0777777000007777777776
+        ..0077777000007777777760
+        ....0777770007777777600.
+        ....077777777777777760..
+        ....0777777777777777660.
+        ....077777777777777660..
+        ....077777777777777660..
+        ....07700777700777060...
+        .....00..0000..00000....
+        ........................
+    """, 45);
+    // KETTLE
+    sprite(r"""
+        .....................77.
+        ..........0000......6..7
+        .........0bccb0.........
+        ..........0bb0.......000
+        .......0000bb0000...0bbb
+        ......0cccbbbbbbb0...0bb
+        .....00000000000000..0bb
+        .....0bbbbbbbbbbbb0.0bb0
+        .0000bccbbbbbbbbbbb0bbb0
+        01110bccbbbbbbbbbab0bb0.
+        0100bbccbbbbbbbbbaabb0..
+        0100bbb000bbb000baab0...
+        0100bbb070bbb070baab0...
+        0100bbb000bbb000baab0...
+        01110bbbbbbbbbbbbaab0...
+        .0000bbb0bbbbb0baaab0...
+        ...0abbbb00000bbaaa0....
+        ....0abbbbbbbbbaaaa0....
+        ....0aaaaaaaaaaaaaa0....
+        .....0aaaaaaaaaaaa0.....
+        ......000000000000......
+        ......011....110........
+        ......000....000........
+        ........................
+    """, 46);
+    // CAIRN
+    sprite(r"""
+        ..............00........
+        .............0dd0.......
+        ............0dd0........
+        ........00000d00........
+        .......0dddd0d0d0.......
+        .......0dddddddd0.......
+        ......0d6dd66dd6d0......
+        ......067766666110......
+        ......066666666110......
+        .......0000000000.......
+        .....00666666666600.....
+        ....0666776666666610....
+        ....0660076666670610....
+        ....0660066666600610....
+        ....0666666666666610....
+        ....0666666006666610....
+        .....00666666666600.....
+        .....00000000000000.....
+        ...006666666666666600...
+        ..06666777666666611110..
+        .0666666666666661111160.
+        .0666666666666661111160.
+        .0111111111111111111110.
+        ..00000000000000000000..
+    """, 47);
+}
+// --- end import: art_faces.ember ---
+// --- begin import: art_road.ember ---
+// WILDFIRE KARTS - what stands on the road: the four things you can carry (the icon of the HUD is also the thing on the road when it
+// is near), the item lanterns, and the corner boards. Loaded with every race (slots 40..55), because menus put other pictures there.
+// Corner boards point LEFT; flag 1 mirrors them. The large boards are also the corner display in the HUD.
+
+const S_I_PEPPER: i64 = 40;  // 12x12, HOT PEPPER: the boost
+const S_I_BALL: i64 = 41;    // 12x12, FIREBALL: the shell; also drawn on the road at the large size
+const S_I_BRIAR: i64 = 42;   // 12x12, BRIAR: the trap; also drawn on the road at the large size
+const S_I_BELL: i64 = 43;    // 12x12, BELL GLASS: the shield
+const S_BALL_S: i64 = 44;    // 6x6, fireball, far
+const S_BRIAR_S: i64 = 45;   // 7x7, briar, far
+const S_BOX_L: i64 = 46;     // 14x16, item lantern, near
+const S_BOX_S: i64 = 47;     // 7x9, item lantern, far
+const S_SG_L: i64 = 48;      // 26x15, corner boards, near, +0 BEND: one chevron, white: flat out
+const S_SG_L_2: i64 = 49;    // 26x15, +1 CORNER: two chevrons, amber: set up, or drift
+const S_SG_L_3: i64 = 50;    // 26x15, +2 HAIRPIN: three chevrons, red: drift it, or brake hard
+const S_SG_L_4: i64 = 51;    // 26x15, +3 ZIGZAG: left, then right at once, violet: brake or cut straight through
+const S_SG_S: i64 = 52;      // 13x9, corner boards, far, in the same order
+const S_SG_S_2: i64 = 53;    // 13x9
+const S_SG_S_3: i64 = 54;    // 13x9
+const S_SG_S_4: i64 = 55;    // 13x9
+
+fn art_road() {
+    sprite(r"""
+        ........000.
+        .......0dd0.
+        ......0dd00.
+        ...0000ddd0.
+        ..0a77aa0d0.
+        .0a7aaaaa00.
+        .0a7aaaab0..
+        .0aaaaabb0..
+        ..0aaaab0.0.
+        ...0aaab00a0
+        ....0aaaaab0
+        .....000000.
+    """, S_I_PEPPER);
+    sprite(r"""
+        ....0000....
+        ..00abba00..
+        .0abbccbba0.
+        .0bbc77cbb0.
+        0abc7777cba0
+        0abc7777cba0
+        0abbc77cbba0
+        0aabbccbbaa0
+        .0aabbbbaa0.
+        .01aaaaaa10.
+        ..00111100..
+        ....0000....
+    """, S_I_BALL);
+    sprite(r"""
+        .....0......
+        .0..070...0.
+        070.0e0..070
+        .0e00e00.e0.
+        ..0eeeee0e0.
+        .00e1ee1ee00
+        077ee11eee70
+        .00e1ee1ee0.
+        ..0ee1eee00.
+        .0e0eeee0e0.
+        070.0000.070
+        .0........0.
+    """, S_I_BRIAR);
+    sprite(r"""
+        .....00.....
+        ....0cc0....
+        ...000000...
+        ..07777660..
+        .0777..6660.
+        .077....660.
+        .077....660.
+        .077....660.
+        .077....660.
+        0777....6660
+        0cccccccccc0
+        .0000000000.
+    """, S_I_BELL);
+    sprite(r"""
+        .0000.
+        0bccb0
+        0c77c0
+        0bccb0
+        0abba0
+        .0000.
+    """, S_BALL_S);
+    sprite(r"""
+        0.070.0
+        .0e0e0.
+        00eee00
+        7ee1ee7
+        00eee00
+        .0e0e0.
+        0.000.0
+    """, S_BRIAR_S);
+    sprite(r"""
+        .....0000.....
+        .....0..0.....
+        ...00000000...
+        ..0110110110..
+        .000000000000.
+        .0ccc7777ccc0.
+        0ccc77aa77ccc0
+        0cc77abba77cc0
+        0cc77abbba7cc0
+        0cc7abccba7cc0
+        0cc7abc7ba7cc0
+        0bcc7abcb77cb0
+        .0bbc7777cbb0.
+        .000000000000.
+        ..0110110110..
+        ...00000000...
+    """, S_BOX_L);
+    sprite(r"""
+        ..000..
+        .01110.
+        0c777c0
+        0c7a7c0
+        07aba70
+        07bcb70
+        0b777b0
+        .01110.
+        ..000..
+    """, S_BOX_S);
+}
+
+fn art_signs() {
+    sprite(r"""
+        ..0000000000000000000000..
+        .066666666666666666666660.
+        06777777777777777777777760
+        06777777777770007777777760
+        06777777777700077777777760
+        06777777777000777777777760
+        06777777770007777777777760
+        06777777700077777777777760
+        06777777770007777777777760
+        06777777777000777777777760
+        06777777777700077777777760
+        06777777777770007777777760
+        06777777777777777777777760
+        .066666666666666666666660.
+        ..0000000000000000000000..
+    """, S_SG_L);
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07cccccccccccccccccccccc70
+        07cccccccc000cccc000cccc70
+        07ccccccc000cccc000ccccc70
+        07cccccc000cccc000cccccc70
+        07ccccc000cccc000ccccccc70
+        07cccc000cccc000cccccccc70
+        07ccccc000cccc000ccccccc70
+        07cccccc000cccc000cccccc70
+        07ccccccc000cccc000ccccc70
+        07cccccccc000cccc000cccc70
+        07cccccccccccccccccccccc70
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L_2);
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07aaaaaaaaaaaaaaaaaaaaaa70
+        07aaaaa000aaa000aaa000aa70
+        07aaaa000aaa000aaa000aaa70
+        07aaa000aaa000aaa000aaaa70
+        07aa000aaa000aaa000aaaaa70
+        07a000aaa000aaa000aaaaaa70
+        07aa000aaa000aaa000aaaaa70
+        07aaa000aaa000aaa000aaaa70
+        07aaaa000aaa000aaa000aaa70
+        07aaaaa000aaa000aaa000aa70
+        07aaaaaaaaaaaaaaaaaaaaaa70
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L_3);
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07eeeeeeeeeeeeeeeeeeeeee70
+        07eeeeeee777ee777eeeeeee70
+        07eeeeee777eeee777eeeeee70
+        07eeeee777eeeeee777eeeee70
+        07eeee777eeeeeeee777eeee70
+        07eee777eeeeeeeeee777eee70
+        07eeee777eeeeeeee777eeee70
+        07eeeee777eeeeee777eeeee70
+        07eeeeee777eeee777eeeeee70
+        07eeeeeee777ee777eeeeeee70
+        07eeeeeeeeeeeeeeeeeeeeee70
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L_4);
+    sprite(r"""
+        0000000000000
+        0777777777770
+        0777777077770
+        0777770777770
+        0777707777770
+        0777770777770
+        0777777077770
+        0777777777770
+        0000000000000
+    """, S_SG_S);
+    sprite(r"""
+        0000000000000
+        0ccccccccccc0
+        0cccc0ccc0cc0
+        0ccc0ccc0ccc0
+        0cc0ccc0cccc0
+        0ccc0ccc0ccc0
+        0cccc0ccc0cc0
+        0ccccccccccc0
+        0000000000000
+    """, S_SG_S_2);
+    sprite(r"""
+        0000000000000
+        0aaaaaaaaaaa0
+        0aaa0aa0aa0a0
+        0aa0aa0aa0aa0
+        0a0aa0aa0aaa0
+        0aa0aa0aa0aa0
+        0aaa0aa0aa0a0
+        0aaaaaaaaaaa0
+        0000000000000
+    """, S_SG_S_3);
+    sprite(r"""
+        0000000000000
+        0eeeeeeeeeee0
+        0eeee7e7eeee0
+        0eee7eee7eee0
+        0ee7eeeee7ee0
+        0eee7eee7eee0
+        0eeee7e7eeee0
+        0eeeeeeeeeee0
+        0000000000000
+    """, S_SG_S_4);
+}
+// --- end import: art_road.ember ---
+// --- begin import: art_scenery.ember ---
+// WILDFIRE KARTS - the roadside of the four tracks. Each has two kinds of scenery in three sizes, always in slots 56..61:
+//   56 tall thing near   57 mid   58 far      59 second thing near   60 mid   61 far
+// and, where the track has a moving danger, that in 62 (near) and 63 (far). art_scenery(t) loads the track's eight.
+
+const S_SC_A: i64 = 56;
+const S_SC_B: i64 = 59;
+const S_DANGER: i64 = 62;   // LOTUS PIER: the rolling barrel. WILDFIRE RIM: the fire column. The other two tracks: unused
+
+fn art_scenery(t: i64) {
+    if (t == 0) { art_sc_hearth(); }
+    else if (t == 1) { art_sc_pier(); }
+    else if (t == 2) { art_sc_frost(); }
+    else { art_sc_rim(); }
+}
+
+fn art_sc_hearth() {
+    // cottage, near
+    sprite(r"""
+        ......................0000....
+        ......................0660....
+        ....000000000000000000066000..
+        ...0aaaaaaaaaaaaaaaaaaa66aa0..
+        ..0aaa0aaaaa0aaaaa0aaaa00aaa0.
+        ..0aaaaaaaaaaaaaaaaaaaaaaaaa0.
+        .0a0aaaaa0aaaaa0aaaaa0aaaaa0a0
+        .0aaaaaaaaaaaaaaaaaaaaaaaaaaa0
+        0aaaa0aaaaa0aaaaa0aaaaa0aaaaaa
+        000000000000000000000000000000
+        .0777777777777777777777777660.
+        .0777777777777777777777777660.
+        .0770000000700000070000000660.
+        .0770cc1cc0701111070cc1cc0660.
+        .0770cc1cc0701bb1070cc1cc0660.
+        .077011111070b111070111110660.
+        .0770cc1cc0701111070cc1cc0660.
+        .0770cc1cc0701111070cc1cc0660.
+        .07700000007011c1070000000660.
+        .0777777777701111077777777660.
+        .0777777777701111077777777660.
+        .0666666666601111066666666660.
+        .0000000000000000000000000000.
+        ..dd.dd................dd.dd..
+        .dddddddd............dddddddd.
+        ..............................
+    """, 56);
+    // cottage, mid
+    sprite(r"""
+        .............00...
+        ...0000000000060..
+        ..0aaaaaaaaaa66a0.
+        .0aa0aaa0aaa0aaa0.
+        .0aaaaaaaaaaaaaaa0
+        0aa0aaa0aaa0aaa0a0
+        000000000000000000
+        .0777777777777770.
+        .0700007000700000.
+        .070cc0701070cc060
+        .070cc0701070cc060
+        .07000070107000060
+        .06666660106666660
+        .00000000000000000
+        .dddd........dddd.
+    """, 57);
+    // cottage, far
+    sprite(r"""
+        .......00.
+        .000000060
+        0aaaaaaaa0
+        0a0aa0aaa0
+        0000000000
+        .07c70c760
+        .077706760
+        .000000000
+    """, 58);
+    // apple tree, near
+    sprite(r"""
+        ........00000000........
+        ......00dddddddd00......
+        .....0dddddddddddd0.....
+        ...00dd99ddd99ddddd00...
+        ..0ddd99ddddd9ddddddd0..
+        ..0ddd9ddddddddaadddd0..
+        .0dddddddddddd9aaddddd0.
+        .0ddaaddd99dd999dddddd0.
+        0dddaad9999ddd9dddddddd0
+        0dddddd99dddddddddddddd0
+        0ddddddddddddd9dddddddd0
+        0ddddd9dd99dd999ddaaddd0
+        0dddddddddaadd9dddaaddd0
+        .0ddddddddaadddddddddd0.
+        .0dddaaddddddddddddddd0.
+        .0dddddddddddddddddddd0.
+        ..0ddddddddddaadddddd0..
+        ...00ddd0dddddd0ddd00...
+        .....0000dddddd0000.....
+        .........000000.........
+        .........016110.........
+        .........016110.........
+        .........016110.........
+        .........011110.........
+        .........016110.........
+        .........016110.........
+        .........011110.........
+        ........01111110........
+        .......0111111110.......
+        .......0000000000.......
+    """, 59);
+    // apple tree, mid
+    sprite(r"""
+        ....000000....
+        ..00dddddd00..
+        .0dd99dd9ddd0.
+        .0d9dddddddd0.
+        0dddddd9aaddd0
+        0ddaadddddddd0
+        0dddddd9ddddd0
+        0dddddddddddd0
+        .0ddddaaddad0.
+        .0dddddddddd0.
+        ..00dddddd00..
+        ....000000....
+        .....0110.....
+        .....0110.....
+        .....0110.....
+        .....0110.....
+        ....011110....
+        ....000000....
+    """, 60);
+    // apple tree, far
+    sprite(r"""
+        ..0000..
+        .0dddd0.
+        0d9dddd0
+        0ddddad0
+        0dadddd0
+        .0dddd0.
+        ..0000..
+        ...11...
+        ...11...
+        ...00...
+    """, 61);
+}
+
+fn art_sc_pier() {
+    // lantern post, near
+    sprite(r"""
+        ......0000......
+        .....011110.....
+        ..000000000000..
+        ..0111111111100.
+        ...0000000000...
+        ..0c7cc77cc7c0..
+        .0cc7cccccc7cc0.
+        .0c7cccaacccc70.
+        .0cc7cabbacccc0.
+        .0cc7cabbaccbc0.
+        .0cc77abbac7bb0.
+        .0bcc7ccccc7bb0.
+        ..0bb7cccc7bb0..
+        ...0000000000...
+        ....01111110....
+        .....000000.....
+        ......0660......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        .....006100.....
+        .....000000.....
+    """, 56);
+    // lantern post, mid
+    sprite(r"""
+        ...0000...
+        .00000000.
+        ..011110..
+        .0c7cc7c0.
+        0cc7aa7cc0
+        0cc7bb7cb0
+        0bc7cc7bb0
+        .0b7cc7b0.
+        ..000000..
+        ...0110...
+        ....00....
+        ....06....
+        ....06....
+        ....06....
+        ....06....
+        ....06....
+        ....06....
+        ...0000...
+    """, 57);
+    // lantern post, far
+    sprite(r"""
+        .0000.
+        0c77c0
+        0caab0
+        0bccb0
+        .0000.
+        ..00..
+        ..06..
+        ..06..
+        ..06..
+        ..00..
+    """, 58);
+    // reeds and lotus, near
+    sprite(r"""
+        .....00.....................
+        ....0bb0........00..........
+        ....0bb0.......0bb0.........
+        .00.0bb0..00...0bb0.........
+        0bb00bb0.0bb0..0bb0.........
+        0bb0.00..0bb0..0bb0.........
+        0bb0.0d0.0bb0...00..........
+        .00..0d0..00....0d0...00....
+        .0d0.0d0..0d0...0d0..0ee0...
+        .0d0.0d0..0d0..0d0..0eee00..
+        .0dd0.0d0.0d0..0d0.00e7e0e0.
+        ..0d0.0d0.0d0.0dd0.0e0770ee0
+        ..0d0.0d0.0d0.0d0.00ee7ee0e0
+        ..0dd00d00dd00d0.0ee0eeee0e0
+        ...0d00d00d0.0dd0.0eeeeeee0.
+        ...0d00dd0d0.0d0.00000000000
+        ...0dd0dddd00dd00ddddddddddd
+        ....0d0dddd0dd00ddddddd99dd0
+        ....0dddddddddd000dddddddd0.
+        ....00000000000...00000000..
+    """, 59);
+    // reeds and lotus, mid
+    sprite(r"""
+        ..0...00.........
+        .0b0.0bb0..0.....
+        .0b0.0bb0.0b0....
+        .0b0.0bb0.0b0..0.
+        ..0...00..0b0.0e0
+        ..0d0.0d0..0.0e7e
+        ..0d0.0d0.0d00ee0
+        ...0d00d00d0.0eee
+        ...0d0dd0dd00000.
+        ...0dd0ddd0ddddd0
+        ....0ddddd00ddd0.
+        ....0000000.000..
+    """, 60);
+    // reeds, far
+    sprite(r"""
+        .0..0.....
+        0b00b00...
+        0b00b0b0e0
+        .0d.0d00ee
+        .0d0dd0d0.
+        ..0ddd0dd0
+        ..0000.00.
+    """, 61);
+    // rolling barrel, near
+    sprite(r"""
+        ...00000000000000...
+        ..0bbb0bbbbbb0bbb0..
+        .0cccb0cccccc0cccb0.
+        0cbbcb0bbbbbb0bbbbb0
+        0bccba0aaaaaa0aaaab0
+        0cbbab0bbbbbb0bbbbb0
+        0b11ab0cccccc0ccccb0
+        0b11ab0bbbbbb0bbbbb0
+        0cbbab0aaaaaa0aaaab0
+        0bccba0bbbbbb0bbbbb0
+        0cbbab0bbbbbb0bbbbb0
+        .0aaab0aaaaaa0aaaa0.
+        ..0aaa0aaaaaa0aaa0..
+        ...00000000000000...
+    """, 62);
+    // rolling barrel, far
+    sprite(r"""
+        ..000000..
+        .0c0cc0c0.
+        0bb0bb0bb0
+        01a0aa0aa0
+        0bb0bb0bb0
+        .0a0aa0a0.
+        ..000000..
+    """, 63);
+}
+// --- end import: art_scenery.ember ---
+// --- begin import: art_scenery2.ember ---
+// WILDFIRE KARTS - the roadside of FROSTBELL PASS and WILDFIRE RIM; see art_scenery.ember for the slots.
+
+fn art_sc_frost() {
+    // snowy pine, near
+    sprite(r"""
+        ..........00..........
+        .........0770.........
+        .........0770.........
+        ........077770........
+        .......07777770.......
+        ......0777dd7770......
+        .....0777dddd7770.....
+        .....007dddddd700.....
+        ......0dddddddd1......
+        .....07dddddddd70.....
+        ....0777dddddd7770....
+        ...07777dddddd77770...
+        ..0777dd77dd77dd7770..
+        ..007dddddddddddd700..
+        ....0dddddddddd110....
+        ...077dddddddddd770...
+        ..07777dddddddd77770..
+        .07777dd77dd77dd77770.
+        077777dddd77dddd777770
+        00777dddddddddddd77700
+        ...0dddddddddddd110...
+        ..077dddddddddddd770..
+        .07777dddddddddd77770.
+        077777dd77dd77dd777770
+        0777dddd777777dddd7770
+        .000000ddddd111000000.
+        .......00000000.......
+        ........011110........
+        ........011110........
+        ........000000........
+    """, 56);
+    // snowy pine, mid
+    sprite(r"""
+        ......00......
+        .....0770.....
+        ....077770....
+        ...07777770...
+        ...077dd770...
+        ....0dddd0....
+        ...07dddd70...
+        ..0777dd7770..
+        ..077dddd770..
+        ...0dddddd0...
+        ..07dddddd70..
+        .0777d77d7770.
+        07777dddd77770
+        0777dddddd7770
+        .000dddddd000.
+        ....000000....
+        .....0110.....
+        .....0000.....
+    """, 57);
+    // snowy pine, far
+    sprite(r"""
+        ...00...
+        ..0770..
+        .077770.
+        ..0dd0..
+        .07dd70.
+        077dd770
+        .0dddd0.
+        07dddd70
+        .000000.
+        ...00...
+    """, 58);
+    // frost bell, near
+    sprite(r"""
+        .0000000000000000.
+        077777777777777770
+        067777777777777760
+        .0111111111111110.
+        .0000000000000000.
+        .0610...00...0610.
+        .0610..0110..0610.
+        .0610..0000..0610.
+        .0610.0c7cb0.0610.
+        .0610.0c7cb0.0610.
+        .0610.0c7cb0.0610.
+        .06100cc7ccb00610.
+        .06100c7cccb00610.
+        .06100c7cccb00610.
+        .0610c7cccccb0610.
+        .0610000000000610.
+        .0610..0bb0..0610.
+        .0610...00...0610.
+        .0610........0610.
+        .0610........0610.
+        .0610........0610.
+        .0610........0610.
+        .0610........0610.
+        .0610........0610.
+        .0610........0610.
+        0777700....0077770
+        077777700007777770
+        .0000000..0000000.
+    """, 59);
+    // frost bell, mid
+    sprite(r"""
+        .0000000000.
+        077777777770
+        .0000000000.
+        .060.00.060.
+        .0600c70060.
+        .0600c70060.
+        .060c7cb060.
+        .060c7cb060.
+        .0600000060.
+        .060.0b0.060
+        .060..0..060
+        .060.....060
+        .060.....060
+        .060.....060
+        .060.....060
+        0777....7770
+        .000....000.
+    """, 60);
+    // frost bell, far
+    sprite(r"""
+        00000000
+        07777770
+        00000000
+        .0.cb.0.
+        .00cb00.
+        .00cb00.
+        .0.00.0.
+        .0....0.
+        .0....0.
+        .0....0.
+    """, 61);
+}
+
+fn art_sc_rim() {
+    // burning tree, near
+    sprite(r"""
+        ...c....................
+        ...b0.......c......b....
+        ..0ab.......b.....0a0...
+        ..010......0a0....010.c.
+        c.010..0...010...010.0b.
+        b0010.0b0..010...010.0a0
+        a10110.010.010..010.010.
+        0110110.010110.0110010..
+        .01101100101100110010...
+        ..011111011010110110....
+        ...0011110011010110.....
+        .....01110011011100.....
+        ......0111011011.0......
+        .......011111110........
+        ........0111110.........
+        ........0116110.........
+        ........0161110.........
+        .........01a110.........
+        .........01b110.........
+        .........01b110.........
+        .........01a110.........
+        .........011110.........
+        .........016110.........
+        .........011110.........
+        .........01b110.........
+        ........011a1110........
+        ........011b1110........
+        .......01111b1110.......
+        ......0110111a0110......
+        ......000.00000.00......
+    """, 56);
+    // burning tree, mid
+    sprite(r"""
+        .c......b...c.
+        .a...c..a...a.
+        .0..0b.0..0b0.
+        010.010100010.
+        .0110101001100
+        ..01100101100.
+        ...011101100..
+        ....0111110...
+        .....01110....
+        .....0110.....
+        .....01a0.....
+        .....01b0.....
+        .....0110.....
+        .....0110.....
+        .....01a0.....
+        ....011b0.....
+        ....0110110...
+        ...000.000....
+    """, 57);
+    // burning tree, far
+    sprite(r"""
+        .c...b..
+        .b.c.a.c
+        .0.b0..b
+        .10.00.0
+        ..100010
+        ...0110.
+        ...010..
+        ...0a0..
+        ...010..
+        ..00000.
+    """, 58);
+    // basalt, near
+    sprite(r"""
+        .......00000............
+        ......0666610...........
+        ......0611110.0000......
+        ......0611110066610.....
+        ..00000611110061110.....
+        .0666106111100611100000.
+        .0611106111100611106610.
+        .061110611a100611106110.
+        .061110611b100611106110.
+        .061110611ba10611106110.
+        .061110611cb10a11106110.
+        .061a10611bb10b11106110.
+        .061b10611a110ba1106110.
+        .061ba0611b110cb1106110.
+        .061cb0611ba10bb110a110.
+        .061bb0611cb10a11b0b110.
+        .061a10611cb10ba1b0ba10.
+        .0611b0611bb10cb1a0cb10.
+        .0611ba611ab10bb110bb10.
+        .0611cba11bba0ab11ab110.
+        00a11ccbabccbaabbacbb1a0
+        0abbaccccbccccabccccabb0
+        0bccbbccccc7cccccc7ccbb0
+        0abbccbbccccbbccccbbcba0
+        .0aabbaabbbbaabbbbaabb0.
+        ..00000000000000000000..
+    """, 59);
+    // basalt, mid
+    sprite(r"""
+        ....000.......
+        ...0610000....
+        .0006106110...
+        0610610610000.
+        0610610610610.
+        061a610610610.
+        061b610a10610.
+        061b61ab10610.
+        061c61bb1a610.
+        06ab6acb1b610.
+        06bc6bcb1ba10.
+        0acbacccabcab0
+        0bccc7ccc7ccb0
+        .0abbccbbcba0.
+        ..0000000000..
+    """, 60);
+    // basalt, far
+    sprite(r"""
+        ..00....
+        .061000.
+        00610610
+        061a6100
+        06ab6a10
+        0bcbbcb0
+        0abccba0
+        .000000.
+    """, 61);
+    // fire column, near
+    sprite(r"""
+        .......a........
+        ......aba...a...
+        ......abb..aa...
+        ...a..abba.ab...
+        ...aa.abcbaaba..
+        ...aba.bcbbaba..
+        ..abbaabccbbba..
+        ..abcbbbcccbba..
+        ..abcbbcc7cbca..
+        .aabccbc77cccba.
+        .abbc7cc77ccbba.
+        .abcc7cc77c7cba.
+        .abcc77c777ccba.
+        aabbc777777ccbaa
+        aabcc777777ccbba
+        abbcc777777cccba
+        abbcc7777777ccba
+        abcc77777777ccba
+        abcc77777777ccba
+        abbc77777777cbba
+        abbcc777777ccbba
+        aabcc777777ccbaa
+        .abcc777777ccba.
+        .abbcc7777ccbba.
+        .aabcc7777ccbaa.
+        ..abbcc77ccbba..
+        ..aabbccccbbaa..
+        ...aabbccbbaa...
+        ..00aabbbbaa00..
+        .01100aaaa00110.
+        0111111111111110
+        0000000000000000
+    """, 62);
+    // fire column, far
+    sprite(r"""
+        ...a....
+        ..aba.a.
+        .aabaaa.
+        .abcbba.
+        .abccba.
+        aabc7ba.
+        abc77cba
+        abc77cba
+        abc77cba
+        abc77cba
+        .bcc7cb.
+        .abccba.
+        0aabbaa0
+        00000000
+    """, 63);
+}
+// --- end import: art_scenery2.ember ---
+// --- begin import: view.ember ---
+// WILDFIRE KARTS - the view: a flat road seen from behind and above the player's kart, drawn row by row, and everything that stands on it.
+//
+// Row dy (4..89) below the horizon HZ lies ZK / dy units in front of the camera; the camera is CAMZ units behind the player, who therefore
+// stands on row 76 (y = 130). Walking the rows from near to far adds the bend up twice, so the road curls away like a real one. row_cx[dy]
+// keeps the middle of the road on that row: a thing at lateral place l (1000 is the road's edge) stands at row_cx[dy] + px_of(l, dy).
+
+const HZ: i64 = 54;
+const DY_FAR: i64 = 4;
+const DY_NEAR: i64 = 89;
+const ZK: i64 = 21280;
+const CAMZ: i64 = 280;
+const SEG: i64 = 200;          // units per track segment
+const CK: i64 = 5200;          // how strongly a bend shows (smaller = stronger); looks only, never the driving
+
+global row_cx: i64[96] = [
+    80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80,
+    80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80,
+    80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80,
+    80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80
+];
+global g_sky: i64 = 0;         // how far the horizon has turned, in 1/16 pixel
+
+fn px_of(l: i64, dy: i64) -> i64 { return (l * dy * 15) / 16000; }
+fn row_of(z: i64) -> i64 { return z <= 239 ? DY_NEAR : ZK / z; }
+fn wrap(v: i64, m: i64) -> i64 { let r: i64 = v % m; return r < 0 ? r + m : r; }
+
+// ---- the horizon
+// a row of rounded hills or peaks: height base .. base + amp from two sines, 4 pixels a step
+const SIN32: i64[32] = [
+      0,  20,  38,  56,  71,  83,  92,  98, 100,  98,  92,  83,  71,  56,  38,  20,
+      0, -20, -38, -56, -71, -83, -92, -98, -100, -98, -92, -83, -71, -56, -38, -20
+];
+fn sin32(i: i64) -> i64 { return SIN32[i & 31]; }
+
+fn hills(sx: i64, base: i64, amp: i64, col: i64) {
+    color(col);
+    for (let mut x: i64 = 0 - (sx & 3); x < 160; x += 4) {
+        let k: i64 = (x + sx) / 4;
+        let h: i64 = base + ((sin32(k) + 100) * amp + (sin32(k * 3 + 5) + 100) * amp / 3) / 200;
+        rect(x, HZ - h, 4, h + 4);
+    }
+}
+// jagged peaks 40 pixels wide, `amp` high, with a cap of the given colour (-1 = none)
+fn peaks(sx: i64, amp: i64, col: i64, cap: i64) {
+    for (let mut x: i64 = 0 - (sx % 40); x < 160; x += 40) {
+        let k: i64 = (x + sx) / 40;
+        let h: i64 = amp - ((k * 37) & 7);
+        for (let mut i: i64 = 0; i < h; i += 2) {
+            let w: i64 = ((h - i) * 26) / h + ((i * 5 + k) & 1);
+            color((cap >= 0 && i > (h * 3) / 5) ? cap : col);
+            rect(x + 20 - w, HZ - i - 1, w * 2, 2);
+        }
+    }
+}
+fn cloud(x: i64, y: i64) {
+    color(7);
+    rect(x, y, 26, 4); rect(x + 4, y - 3, 14, 3); rect(x + 8, y - 5, 7, 2);
+    color(6); rect(x + 2, y + 4, 22, 1);
+}
+
+fn draw_sky(t: i64) {
+    let sx: i64 = wrap(g_sky / 16, 1280);
+    if (t == 0) {
+        color(2); rect(0, 0, 160, 34); color(3); rect(0, 34, 160, 24);
+        cloud(wrap(20 - sx / 4, 200) - 30, 16); cloud(wrap(120 - sx / 4, 200) - 30, 26);
+        hills(sx / 2 + 40, 5, 9, 9); hills(sx, 1, 8, 13);
+    } else if (t == 1) {
+        color(2); rect(0, 0, 160, 26); color(14); rect(0, 26, 160, 3); color(3); rect(0, 29, 160, 28);
+        let x: i64 = wrap(104 - sx / 4, 320) - 40;
+        color(11); circ(x, 46, 15); color(12); circ(x, 46, 12);
+        color(3); rect(x - 16, 44, 32, 1); rect(x - 16, 48, 32, 2);
+        hills(sx, 1, 5, 1);
+        for (let mut i: i64 = 0; i < 4; i += 1) {           // houses on stilts, a lamp in each window
+            let px: i64 = wrap(i * 67 - sx, 268) - 40;
+            let py: i64 = HZ - 11 - (i & 1) * 3;
+            color(1); rect(px + 6, py - 6, 6, 2); rect(px + 3, py - 4, 12, 2); rect(px, py - 2, 18, 2); rect(px + 3, py, 12, 5);
+            rect(px + 4, py + 5, 1, 10); rect(px + 13, py + 5, 1, 10);
+            color(12); rect(px + 5, py + 1, 3, 2); rect(px + 10, py + 1, 2, 2);
+        }
+    } else if (t == 2) {
+        color(2); rect(0, 0, 160, 58);
+        for (let mut i: i64 = 0; i < 22; i += 1) { pset(wrap(i * 53 - sx / 8, 160), (i * 29) % 40, (i % 3 == 0) ? 7 : 6); }
+        for (let mut x: i64 = 0; x < 160; x += 5) {
+            let y: i64 = 16 + sin32((x + sx / 4) / 10 + g_t / 24) / 20;
+            color(13); rect(x, y, 5, 7); color(14); rect(x, y + 7, 5, 3);
+        }
+        color(7); circ(wrap(130 - sx / 8, 400) - 20, 11, 6);
+        peaks(sx / 2, 26, 3, 7);
+    } else {
+        color(2); rect(0, 0, 160, 34); color(8); rect(0, 34, 160, 6); color(3); rect(0, 40, 160, 18);
+        let x: i64 = wrap(90 - sx / 2, 320) - 70;            // the mountain that burns
+        for (let mut i: i64 = 0; i < 34; i += 2) { color(1); rect(x + i, HZ - i, 96 - 2 * i, 2); }
+        color(11); rect(x + 34, 20, 28, 2); color(12); rect(x + 38, 19, 20, 1); color(10); rect(x + 46, 22, 3, 14); rect(x + 40, 22, 2, 8);
+        peaks(sx, 11, 0, 0 - 1);
+        for (let mut i: i64 = 0; i < 12; i += 1) { pset(wrap(i * 41 - sx / 2 + g_t / 6, 160), wrap(i * 23 - g_t / 5, 50), (i & 1) == 0 ? 11 : 10); }
+    }
+}
+
+// ---- the road: kerb colours and the lines across it belong to the track
+const KERB: i64[8] = [10, 7, 1, 12, 14, 7, 11, 1];
+
+fn draw_road(t: i64, cam_z: i64, cam_x: i64, look: i64) {
+    let mut turn: i64 = 0;
+    let mut off: i64 = 0;
+    let mut zp: i64 = 0;
+    let ka: i64 = KERB[t * 2];
+    let kb: i64 = KERB[t * 2 + 1];
+    let mut pcx: i64 = 80;
+    color(8); rect(0, HZ, 160, DY_FAR);
+    for (let mut dy: i64 = DY_NEAR; dy >= DY_FAR; dy -= 1) {
+        let z: i64 = ZK / dy;
+        let dz: i64 = z - zp;
+        zp = z;
+        let wz: i64 = (cam_z + z) % g_len;
+        turn += g_curve[wz / SEG] * dz;
+        off += turn * dz;
+        let y: i64 = HZ + dy;
+        let half: i64 = (dy * 15) / 16;
+        let cx: i64 = 80 + look + ((off / CK - cam_x) * dy * 15) / 16000;
+        row_cx[dy] = cx;
+        let band: i64 = dy >= 9 ? ((wz / 400) & 1) : 0;
+        color(8 + band); rect(0, y, 160, 1);
+        // far away a bend moves the road by more than its width from row to row: fill the step, so the road never breaks into dashes
+        let mut x0: i64 = cx - half;
+        let mut x1: i64 = cx + half;
+        if (dy < 20) { let d: i64 = (pcx - cx) - (pcx > cx ? half : 0 - half); if (pcx - cx > half) { x1 += d; } else if (cx - pcx > half) { x0 += d; } }
+        pcx = cx;
+        let kw: i64 = half / 8 + 1;
+        color((dy >= 18 && ((wz / 100) & 1) == 0) ? kb : ka); rect(x0 - kw, y, x1 - x0 + kw * 2, 1);
+        if (wz < 80 && dy >= 7) {                             // the start line
+            let sq: i64 = half / 4;
+            let ph: i64 = (wz / 27) & 1;
+            for (let mut i: i64 = 0; i < 8; i += 1) { color((((i + ph) & 1) == 0) ? 7 : 0); rect(cx - half + i * sq, y, sq + 1, 1); }
+        } else {
+            color(4 + (dy >= 14 ? ((wz / 200) & 1) : 0)); rect(x0, y, x1 - x0, 1);
+            if (t == 1) { if (dy >= 16 && wz % 66 < dz) { color(1); rect(cx - half, y, half * 2, 1); } }
+            else if (dy >= 12 && (wz / 150 & 1) == 0) { let w: i64 = half / 30 + 1; color(6); rect(cx - w / 2, y, w, 1); }
+        }
+    }
+}
+
+// ---- things on the road: y is the row they stand on
+const SEAT: i64[4] = [0, 2, 4, 5];           // how far the seat of each large pose stands right of the sprite's middle
+const DRV_BODY: i64[8] = [15, 12, 13, 14, 10, 7, 11, 1];
+const DRV_TRIM: i64[8] = [7, 10, 12, 12, 1, 14, 7, 13];
+
+fn kart_paint(d: i64, wheel: i64) {
+    let e: i64 = wheel & 1;
+    pal(11, DRV_BODY[d]); pal(12, DRV_TRIM[d]); pal(2, e == 0 ? 6 : 1); pal(3, e == 0 ? 1 : 6);
+}
+// driver d with his foot at (x, y) on row dy; pose 0 straight, 1 steer, 2 drift, 3 side on; flip 1 mirrors it to the right
+fn draw_kart(d: i64, x: i64, y: i64, dy: i64, pose: i64, flip: i64, wheel: i64) {
+    let sg: i64 = flip == 0 ? 1 : 0 - 1;
+    if (dy >= 60) {
+        color(1); rect(x - 13, y - 1, 26, 2);
+        spr(S_H_L + d, x - 13 + sg * SEAT[pose], y - 28, 0);
+        kart_paint(d, wheel);
+        if (pose >= 2) { spr(pose == 2 ? S_K_L_DRIFT : S_K_L_SIDE, x - 16, pose == 2 ? y - 15 : y - 13, flip); }
+        else { spr(pose == 0 ? S_K_L : S_K_L_TURN, x - 14, y - 14, flip); }
+        palreset();
+    } else if (dy >= 41) {
+        color(1); rect(x - 9, y - 1, 18, 2);
+        spr(S_H_M + d, x - 9 + (pose == 0 ? 0 : sg), y - 20, 0);
+        kart_paint(d, wheel);
+        spr(pose == 0 ? S_K_M : S_K_M_TURN, x - 10, y - 10, flip);
+        palreset();
+    } else if (dy >= 28) {
+        spr(S_H_S + d, x - 6, y - 14, 0);
+        kart_paint(d, wheel);
+        spr(S_K_S, x - 7, y - 7, 0);
+        palreset();
+    } else if (dy >= 18) {
+        spr(S_KX + d, x - 5, y - 10, 0);
+    } else if (dy >= 11) {
+        pal(11, DRV_BODY[d]); pal(12, DRV_TRIM[d]); pal(7, DRV_HEAD[d]); spr(S_K_T, x - 3, y - 5, 0); palreset();
+    } else if (dy >= DY_FAR) {
+        color(0); rect(x - 2, y - 1, 4, 2); color(DRV_BODY[d]); rect(x - 1, y - 2, 2, 2);
+    }
+}
+const DRV_HEAD: i64[8] = [11, 7, 13, 14, 11, 7, 11, 6];
+
+fn draw_scenery(k: i64, x: i64, y: i64, dy: i64) {
+    let base: i64 = S_SC_A + k * 3;
+    let s: i64 = dy >= 30 ? 0 : (dy >= 16 ? 1 : 2);
+    if (dy < 7) { return; }
+    let i: i64 = g_trk * 12 + k * 6 + s * 2;
+    spr(base + s, x - SC_SIZE[i] / 2, y - SC_SIZE[i + 1] + 1, 0);
+}
+// width, height of every scenery sprite: track, kind, size
+const SC_SIZE: i64[48] = [
+    30, 25, 18, 15, 10, 8,   24, 30, 14, 18, 8, 10,
+    16, 30, 10, 18, 6, 10,   28, 20, 17, 12, 10, 7,
+    22, 30, 14, 18, 8, 10,   18, 28, 12, 17, 8, 10,
+    24, 30, 14, 18, 8, 10,   24, 26, 14, 15, 8, 8
+];
+fn draw_box(x: i64, y: i64, dy: i64) {
+    if (dy >= 36) { color(1); rect(x - 5, y, 10, 1); spr(S_BOX_L, x - 7, y - 18 + sin32(g_t / 3 + x) / 60, 0); }
+    else if (dy >= 14) { spr(S_BOX_S, x - 3, y - 10, 0); }
+    else if (dy >= 5) { color(12); rect(x - 1, y - 3, 2, 2); }
+}
+fn draw_sign(k: i64, right: i64, x: i64, y: i64, dy: i64) {
+    if (dy >= 26) { color(0); rect(x - 9, y - 6, 2, 7); rect(x + 7, y - 6, 2, 7); spr(S_SG_L + k, x - 13, y - 20, right); }
+    else if (dy >= 10) { color(0); rect(x, y - 4, 1, 5); spr(S_SG_S + k, x - 6, y - 12, right); }
+    else if (dy >= 6) { color(SIGN_COL[k]); rect(x - 2, y - 5, 5, 3); }
+}
+const SIGN_COL: i64[4] = [7, 12, 10, 14];
+
+// ---- flat things painted on the road, right after draw_road: each row knows its own distance, so they lie in perspective by themselves
+// from and to: units ahead of the camera; l0, l1: lanes; kind TH_PAD or TH_ICE
+fn draw_patch(kind: i64, from: i64, to: i64, l0: i64, l1: i64) {
+    if (to < 239 || from > 3000) { return; }
+    let d0: i64 = row_of(to < 239 ? 239 : to);
+    let d1: i64 = row_of(from < 239 ? 239 : from);
+    for (let mut dy: i64 = d0 < 7 ? 7 : d0; dy <= d1; dy += 1) {
+        let y: i64 = HZ + dy;
+        let x0: i64 = row_cx[dy] + px_of(l0, dy);
+        let w: i64 = px_of(l1 - l0, dy);
+        let u: i64 = ZK / dy - from;
+        if (kind == TH_PAD) {
+            // two broad arrow heads that run forward, black on amber, their tips away from the player
+            color(12); rect(x0, y, w, 1);
+            let k: i64 = wrap(u - g_t * 4, 120);
+            let m: i64 = x0 + w / 2;
+            if (k < 90) { let a: i64 = (w * (90 - k)) / 190; let b: i64 = w / 5 + 1; color(10); rect(m - a, y, b, 1); rect(m + a - b, y, b, 1); if (k > 60) { rect(m - a, y, a * 2, 1); } }
+            color(0); rect(x0, y, 1 + w / 24, 1); rect(x0 + w - 1 - w / 24, y, 1 + w / 24, 1);
+        } else {
+            color(6); rect(x0, y, w, 1);
+            color(7); let g: i64 = wrap(u * 3 + dy * 7, 97); rect(x0 + (w * g) / 110, y, w / 9 + 1, 1);
+            if (dy > 20) { color(3); rect(x0, y, 1, 1); rect(x0 + w - 1, y, 1, 1); }
+        }
+    }
+}
+// the gantry over the start line: two posts and a chequered beam, `w` lanes wide
+fn draw_gantry(x: i64, y: i64, dy: i64) {
+    let half: i64 = px_of(1220, dy);
+    let h: i64 = (dy * 11) / 10;
+    let t: i64 = dy / 7 + 1;
+    let pw: i64 = dy / 18 + 1;
+    if (dy < 6) { return; }
+    color(0); rect(x - half - 1, y - h - t, pw + 2, h + t); rect(x + half - pw - 1, y - h - t, pw + 2, h + t);
+    color(10); rect(x - half, y - h, pw, h); rect(x + half - pw, y - h, pw, h);
+    color(0); rect(x - half - 1, y - h - t - 1, half * 2 + 2, t + 2);
+    let n: i64 = 16;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let a: i64 = x - half + (half * 2 * i) / n;
+        let b: i64 = x - half + (half * 2 * (i + 1)) / n;
+        color((i & 1) == 0 ? 7 : 0); rect(a, y - h - t, b - a, t / 2 + 1);
+        color((i & 1) == 0 ? 0 : 7); rect(a, y - h - t + t / 2, b - a, t - t / 2);
+    }
+}
+
+// ---- everything that stands, sorted far to near. add() what you have, then draw_things()
+const V_KART: i64 = 0;
+const V_SCENE: i64 = 1;
+const V_LAMP: i64 = 2;
+const V_BOARD: i64 = 3;
+const V_BRIAR: i64 = 4;
+const V_BALL: i64 = 5;
+const V_BARREL: i64 = 6;
+const V_FIRE: i64 = 7;
+const V_GANTRY: i64 = 8;
+struct Vis { z: i64; kind: i64; a: i64; b: i64; lane: i64; }
+global g_vis: Vis[96];
+global g_nvis: i64 = 0;
+
+// z = units ahead of the camera; a, b = what the kind needs (kart: its number and pose + 4 * flip; board: kind and right; fire: 0 quiet 1 glowing 2 burning)
+fn add(kind: i64, a: i64, b: i64, z: i64, lane: i64) {
+    if (z < 239 || z > 5000 || g_nvis >= 96) { return; }
+    let mut j: i64 = g_nvis;
+    while (j > 0 && g_vis[j - 1].z < z) {
+        g_vis[j].z = g_vis[j - 1].z; g_vis[j].kind = g_vis[j - 1].kind; g_vis[j].a = g_vis[j - 1].a; g_vis[j].b = g_vis[j - 1].b; g_vis[j].lane = g_vis[j - 1].lane;
+        j -= 1;
+    }
+    g_vis[j].z = z; g_vis[j].kind = kind; g_vis[j].a = a; g_vis[j].b = b; g_vis[j].lane = lane;
+    g_nvis += 1;
+}
+fn draw_fire(st: i64, x: i64, y: i64, dy: i64) {
+    let w: i64 = px_of(200, dy);
+    color(0); rect(x - w, y - 1, w * 2, 2);
+    if (st == 0) { color(8); rect(x - w / 2, y - 1, w, 1); if (dy > 14) { color(6); rect(x - 1 + sin32(g_t / 4) / 60, y - dy / 3 - g_t % 7, 2, 2); } return; }
+    if (st == 1) { color((g_t & 4) == 0 ? 12 : 10); rect(x - w * 3 / 4, y - 2, w * 3 / 2, 3); for (let mut i: i64 = 0; i < 4; i += 1) { rect(x - w / 2 + (i * w) / 3, y - 3 - (g_t * 2 + i * 9) % (dy / 3 + 2), 1, 2); } return; }
+    if (dy >= 26) { spr(S_DANGER, x - 8, y - 31, (g_t / 4) & 1); } else if (dy >= 9) { spr(S_DANGER + 1, x - 4, y - 13, (g_t / 4) & 1); } else { color(12); rect(x - 1, y - 6, 3, 6); }
+}
+fn draw_things(wheel: i64) {
+    for (let mut i: i64 = 0; i < g_nvis; i += 1) {
+        let dy: i64 = row_of(g_vis[i].z);
+        let y: i64 = HZ + dy;
+        let x: i64 = row_cx[dy] + px_of(g_vis[i].lane, dy);
+        let k: i64 = g_vis[i].kind;
+        let a: i64 = g_vis[i].a;
+        let b: i64 = g_vis[i].b;
+        if (k == V_GANTRY) { draw_gantry(x, y, dy); continue; }
+        if (x < 0 - 20 || x > 180) { continue; }
+        if (k == V_KART) { draw_kart(a, x, y, dy, b & 3, b >> 2, wheel); }
+        else if (k == V_SCENE) { draw_scenery(a, x, y, dy); }
+        else if (k == V_LAMP) { draw_box(x, y, dy); }
+        else if (k == V_BOARD) { draw_sign(a, b, x, y, dy); }
+        else if (k == V_FIRE) { draw_fire(a, x, y, dy); }
+        else if (k == V_BRIAR) { if (dy >= 34) { spr(S_I_BRIAR, x - 6, y - 11, 0); } else if (dy >= 10) { spr(S_BRIAR_S, x - 3, y - 6, 0); } else { color(14); rect(x - 1, y - 2, 3, 2); } }
+        else if (k == V_BALL) { if (dy >= 34) { color(1); rect(x - 5, y, 10, 1); spr(S_I_BALL, x - 6, y - 12, (g_t / 3) & 3); } else if (dy >= 10) { spr(S_BALL_S, x - 3, y - 6, 0); } else { color(12); rect(x - 1, y - 2, 2, 2); } }
+        else if (k == V_BARREL) { if (dy >= 26) { color(1); rect(x - 9, y, 18, 1); spr(S_DANGER, x - 10, y - 13, (g_t / 5) & 1); } else if (dy >= 9) { spr(S_DANGER + 1, x - 5, y - 6, 0); } else { color(11); rect(x - 2, y - 3, 4, 3); } }
+    }
+}
+
+// ---- the world round the camera: scenery every 260 units on both sides, boards, lanterns and things out of the tables
+fn rel(from: i64, to: i64) -> i64 { let d: i64 = wrap(to - from, g_len); return d > g_len / 2 ? d - g_len : d; }
+fn barrel_x(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 300; return q < 150 ? 12 * q - 900 : 900 - 12 * (q - 150); }
+fn fire_state(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 180; return q < 90 ? 0 : (q < 135 ? 1 : 2); }
+
+fn draw_world(cam_z: i64, cam_x: i64, look: i64) {
+    let t: i64 = g_trk;
+    draw_sky(t);
+    draw_road(t, cam_z, cam_x, look);
+    g_nvis = 0;
+    for (let mut i: i64 = 0; i < NTHING; i += 1) {
+        let o: i64 = t * 45 + i * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        let z: i64 = rel(cam_z, TRK_THING[o + 1] * SEG + 100);
+        if (kind == TH_PAD) { draw_patch(kind, z - 120, z + 120, TRK_THING[o + 2] - 220, TRK_THING[o + 2] + 220); }
+        else if (kind == TH_ICE) { let z0: i64 = z - 100; draw_patch(kind, z0, z0 + (TRK_THING[o + 3] + 1 - TRK_THING[o + 1]) * SEG, TRK_THING[o + 2], TRK_THING[o + 4]); }
+        else if (kind == TH_BARREL) { add(V_BARREL, 0, 0, z, barrel_x(g_race_t, TRK_THING[o + 3])); }
+        else { add(V_FIRE, fire_state(g_race_t, TRK_THING[o + 3]), 0, z, TRK_THING[o + 2]); }
+    }
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) {              // a board stands 500 units before its corner, on the outside of it
+        let o: i64 = t * 32 + i * 4;
+        if (TRK_BOARD[o] >= 0) { add(V_BOARD, TRK_BOARD[o + 2], TRK_BOARD[o + 3], rel(cam_z, TRK_BOARD[o] * SEG - 500), TRK_BOARD[o + 3] == 1 ? 0 - 1330 : 1330); }
+    }
+    add(V_GANTRY, 0, 0, rel(cam_z, 40), 0);
+    let n0: i64 = cam_z / 260;
+    for (let mut i: i64 = 1; i < 14; i += 1) {
+        let n: i64 = (n0 + i) % (g_len / 260);
+        let z: i64 = rel(cam_z, n * 260);
+        // every fifth thing is the rarer one: a cottage, reeds, a bell, basalt
+        let rare: i64 = t == 0 ? 0 : 1;
+        add(V_SCENE, n % 5 == 0 ? rare : 1 - rare, 0, z, 0 - 1560 - (n * 7 % 4) * 190);
+        add(V_SCENE, n % 5 == 3 ? rare : 1 - rare, 0, z - 120, 1560 + (n * 5 % 4) * 190);
+    }
+}
+// --- end import: view.ember ---
+// --- begin import: hud.ember ---
+// WILDFIRE KARTS - what the race writes over the view. Every function takes its numbers as arguments, so it can be tried without a race.
+
+fn text2(s: u8[], x: i64, y: i64, c: i64) { color(0); cursor(x + 1, y + 1); text(s); color(c); cursor(x, y); text(s); }
+fn centre(s: u8[], y: i64, c: i64) { text2(s, (160 - textw(s)) / 2, y, c); }
+fn num2(v: i64, x: i64, y: i64, c: i64) { color(0); cursor(x + 1, y + 1); num(v); color(c); cursor(x, y); num(v); }
+// m:ss.t from ticks
+fn clock_at(t: i64, x: i64, y: i64, c: i64) {
+    let s: i64 = t / 60;
+    for (let mut k: i64 = 1; k >= 0; k -= 1) {
+        color(k == 1 ? 0 : c); cursor(x + k, y + k);
+        num(s / 60); text(":"); numz(s % 60, 2); text("."); num((t % 60) / 6);
+    }
+}
+fn ordinal(p: i64) {
+    if (p == 1) { text("ST"); } else if (p == 2) { text("ND"); } else if (p == 3) { text("RD"); } else { text("TH"); }
+}
+fn place_col(p: i64) -> i64 { return p == 1 ? 12 : 7; }
+
+// the place, large, top left, with the lap under it, on a dark plate: the skies are too different for bare letters
+fn plate(x: i64, y: i64, w: i64, h: i64) { color(0); rect(x + 1, y, w - 2, h); rect(x, y + 1, w, h - 2); }
+fn hud_place(place: i64, lap: i64, pop: i64) {
+    plate(2, 2, 33, 28);
+    let y: i64 = pop > 0 ? 3 : 5;
+    let c: i64 = place_col(place);
+    color(1); textscale(3); cursor(6, y + 1); num(place);
+    color(c); cursor(5, y); num(place); textscale(1); cursor(18, y); ordinal(place);
+    color(lap >= 3 ? 12 : 7); cursor(5, 23); text("LAP "); num(lap); text("/3");
+}
+// what you carry, top right. big: a gold frame and a plus. roll > 0: the lantern still burns, pictures run through
+fn hud_item(item: i64, big: i64, roll: i64, t: i64) {
+    color(0); rect(138, 3, 19, 19);
+    color(big == 1 ? 12 : (item > 0 ? 7 : 5)); rectb(139, 4, 17, 17);
+    if (roll > 0) { spr(S_I_PEPPER + (t / 4) % 4, 142, 6, 0); }
+    else if (item > 0) {
+        spr(S_I_PEPPER + item - 1, 142, 6, 0);
+        if (big == 1) { color(0); rect(150, 14, 7, 8); color(12); rect(153, 15, 1, 5); rect(151, 17, 5, 1); }
+        if ((t / 20) % 4 != 3) { color(10); circ(134, 12, 4); color(7); cursor(133, 10); text("A"); }
+    }
+}
+// the next corner: its board, and under it a bar that runs out until the corner begins. dist in units, shown from 1500 on
+fn hud_corner(kind: i64, right: i64, dist: i64, t: i64) {
+    if (dist > 1500) { return; }
+    if (dist < 0 && (t / 6) % 2 == 0) { return; }
+    spr(S_SG_L + kind, 67, 3, right);
+    let w: i64 = clamp_i64(dist * 24 / 1500, 0, 24);
+    color(0); rect(67, 19, 26, 4); color(dist < 500 ? 12 : 7); rect(68 + (24 - w) / 2, 20, w, 2);
+}
+// something comes from behind: where it is, and how near (dist in units)
+fn hud_behind(x: i64, dist: i64, big: i64, t: i64) {
+    let fast: i64 = dist < 400 ? 4 : (dist < 800 ? 8 : 14);
+    let px: i64 = clamp_i64(x, 12, 148);
+    let on: bool = (t / fast) % 2 == 0;
+    color(0); rect(px - 10, 129, 21, 11); color(on ? 10 : 1); rect(px - 9, 130, 19, 9);
+    spr(S_BALL_S, px - 8, 132, 0);
+    color(on ? 7 : 12);
+    for (let mut i: i64 = 0; i < 4; i += 1) { rect(px + 5 - i, 132 + i, i * 2 + 1, 1); }
+    if (big == 1) { color(12); rectb(px - 10, 129, 21, 11); }
+}
+// the lap as a line at the foot of the screen: at[i] is where kart i is, 0..1000; the player's mark is large
+fn hud_strip(at: i64[], me: i64) {
+    color(0); rect(9, 139, 142, 4); color(5); rect(10, 140, 140, 2); color(7); rect(10, 139, 1, 4);
+    for (let mut i: i64 = 0; i < 8; i += 1) { if (i != me) { color(0); rect(9 + at[i] * 138 / 1000, 138, 4, 5); color(DRV_BODY[i]); rect(10 + at[i] * 138 / 1000, 139, 2, 3); } }
+    let x: i64 = 10 + at[me] * 138 / 1000;
+    color(0); rect(x - 2, 136, 6, 8); color(7); rect(x - 1, 137, 4, 6); color(DRV_BODY[me]); rect(x, 138, 2, 4);
+}
+// drift sparks at the outer rear wheel. dir = the way the kart turns, tier 0 dust, 1 orange, 2 gold, 3 wildfire
+fn draw_sparks(x: i64, y: i64, dir: i64, tier: i64, t: i64) {
+    let c: i64 = tier == 0 ? 6 : (tier == 1 ? 11 : (tier == 2 ? 12 : 14));
+    let bx: i64 = x - dir * 12;
+    for (let mut i: i64 = 0; i < 3 + tier * 2; i += 1) {
+        let a: i64 = (t * 3 + i * 7) % 16;
+        let s: i64 = (tier >= 2 && a < 7) ? 2 : 1;
+        color((i & 1) == 0 ? c : (tier == 0 ? 7 : (tier == 3 ? 7 : 13 - 1)));
+        rect(bx - dir * (a + (i * 5) % 6), y - 1 - (a * (4 + i % 4)) / 7, s, s);
+        if (tier > 0) { rect(x + dir * 4 - dir * a / 2, y + 1 - a / 4 + i % 2, 1, 1); }
+    }
+    if (tier > 0) { color(c); circ(bx, y - 2, 1 + (t / 2) % 2 + tier / 3); color(7); rect(bx, y - 2, 1, 1); }
+}
+// flames out of both pipes while a boost lasts
+fn draw_boost(x: i64, y: i64, t: i64, big: i64) {
+    for (let mut s: i64 = 0; s < 2; s += 1) {
+        let px: i64 = x - 6 + s * 9;
+        let l: i64 = 5 + (t * 3 + s * 2) % 4 + big * 4;
+        color(big == 1 ? 14 : 10); rect(px - 1, y - 4, 5, l); color(12); rect(px, y - 4, 3, l - 2); color(7); rect(px + 1, y - 4, 1, l - 4);
+    }
+}
+// the bell glass over a kart; it blinks in its last second
+fn draw_bell(x: i64, y: i64, left: i64, t: i64) {
+    if (left < 60 && (t / 4) % 2 == 0) { return; }
+    color(7); circb(x, y - 12, 17); color(6); circb(x, y - 12, 18);
+    color(7); rect(x - 10, y - 24, 3, 4); rect(x - 12, y - 20, 2, 4); color(12); rect(x - 2, y - 32, 4, 2);
+}
+// a line across the middle: what happened, or what to do. Two lines at most
+fn hud_say(a: u8[], b: u8[], c: i64) {
+    color(0); rect(0, 40, 160, 24); color(c); rect(0, 40, 160, 1); rect(0, 63, 160, 1);
+    textscale(2); centre(a, 44, c); textscale(1); centre(b, 57, 7);
+}
+fn clamp_i64(v: i64, a: i64, b: i64) -> i64 { return v < a ? a : (v > b ? b : v); }
+// --- end import: hud.ember ---
+// --- begin import: cards.ember ---
+// WILDFIRE KARTS - the screens between the races, as layouts: each draws from the globals below, so the game only has to fill them.
+// Panels are VOID with an EDGE line; the row or word you can act on is AMBER; one line at the foot always says what A does.
+
+global g_me: i64 = 0;                    // the player's driver
+global g_order: i64[8] = [0, 1, 2, 3, 4, 5, 6, 7];   // drivers by place, of the race or of the cup
+global g_pts: i64[8];                    // cup points by driver
+global g_gain: i64[8];                   // points of the last race by driver
+global g_time: i64[8];                   // race times in ticks by driver
+global g_was: i64[8];                    // place in the cup before this race, by driver, 1 to 8
+
+fn driver_name(d: i64) {
+    if (d == 0) { text("ROMI"); } else if (d == 1) { text("WICK"); } else if (d == 2) { text("TUCK"); } else if (d == 3) { text("COIL"); }
+    else if (d == 4) { text("CLINKER"); } else if (d == 5) { text("NIX"); } else if (d == 6) { text("KETTLE"); } else { text("CAIRN"); }
+}
+fn driver_line(d: i64) {
+    if (d == 0) { text("THE FAIRY. GOOD AT ALL OF IT"); }
+    else if (d == 1) { text("THE CANDLE. QUICK OFF THE LINE"); }
+    else if (d == 2) { text("THE TURTLE. NEVER IN THE GRASS"); }
+    else if (d == 3) { text("THE WYRM. DRIFTS EVERYTHING"); }
+    else if (d == 4) { text("THE COAL. THROWS FIRST"); }
+    else if (d == 5) { text("THE GHOST. NOBODY KNOWS HIS LINE"); }
+    else if (d == 6) { text("THE KETTLE. FAST, BRAKES LATE"); }
+    else { text("THE STONES. FASTEST, SLOW TO START"); }
+}
+fn track_name(t: i64) {
+    if (t == 0) { text("HEARTH LANE"); } else if (t == 1) { text("LOTUS PIER"); } else if (t == 2) { text("FROSTBELL PASS"); } else { text("WILDFIRE RIM"); }
+}
+fn track_name_w(t: i64) -> i64 { return t == 0 ? textw("HEARTH LANE") : (t == 1 ? textw("LOTUS PIER") : (t == 2 ? textw("FROSTBELL PASS") : textw("WILDFIRE RIM"))); }
+// what is new on the track: the one thing to know before the start
+fn track_news(t: i64, x: i64, y: i64) {
+    cursor(x, y);
+    if (t == 0) { text("ARROWS ON THE ROAD PUSH YOU.\nRED BOARDS: HOLD B AND DRIFT."); }
+    else if (t == 1) { text("BARRELS ROLL ACROSS THE PIER.\nVIOLET BOARDS: STAY MIDDLE."); }
+    else if (t == 2) { text("ICE: NO DRIFT, HARD TO STEER.\nLINE UP BEFORE YOU TOUCH IT."); }
+    else { text("VENTS GLOW, THEN BURN.\nPASS THEM WHILE THEY SMOKE."); }
+}
+
+fn panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(0); rect(x, y, w, h); color(edge); rectb(x + 1, y + 1, w - 2, h - 2);
+}
+fn foot(s: u8[]) { color(0); rect(0, 135, 160, 9); color(12); cursor((160 - textw(s)) / 2, 137); text(s); }
+fn draw_map(t: i64, x: i64, y: i64, c: i64) {
+    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+        color(pass == 0 ? 0 : c);
+        for (let mut i: i64 = 0; i < NMAP; i += 1) {
+            let a: i64 = t * NMAP * 2 + i * 2;
+            let b: i64 = t * NMAP * 2 + ((i + 1) % NMAP) * 2;
+            for (let mut k: i64 = 0; k < 2 + pass; k += 1) {
+                let o: i64 = pass == 0 ? k * 3 - 1 : 0;
+                line(x + TRK_MAP[a] + (pass == 0 ? o : k % 2), y + TRK_MAP[a + 1] + (pass == 0 ? o : k / 2), x + TRK_MAP[b] + (pass == 0 ? o : k % 2), y + TRK_MAP[b + 1] + (pass == 0 ? o : k / 2));
+            }
+        }
+    }
+    let sx: i64 = x + TRK_MAP[t * NMAP * 2];
+    let sy: i64 = y + TRK_MAP[t * NMAP * 2 + 1];
+    color(0); rect(sx - 3, sy - 2, 8, 5); color(10); rect(sx - 2, sy - 1, 6, 3); color(7); rect(sx - 2, sy - 1, 3, 1); rect(sx + 1, sy, 3, 1);
+}
+
+// ---- 1. choose your driver (pal_cards, art_faces)
+fn card_driver(d: i64, t: i64) {
+    cls(2);
+    color(3); for (let mut i: i64 = 0; i < 12; i += 1) { rect((i * 16 + t / 3) % 192 - 24, 0, 6, 144); }
+    color(0); rect(0, 0, 160, 11); color(7); centre("WHO DRIVES?", 3, 7);
+    panel(6, 15, 60, 60, 3); color(DRV_BODY[d]); rect(9, 18, 54, 54); color(0); rect(11, 20, 50, 50); color(3); rect(12, 21, 48, 48);
+    spr(S_FACE + d, 12, 21 + ((t / 16) % 2), 4);
+    textscale(2); color(0); cursor(75, 18); driver_name(d); color(DRV_BODY[d] == 1 ? 6 : DRV_BODY[d]); cursor(74, 17); driver_name(d); textscale(1);
+    stat_bar("SPEED", 74, 34, DRV_TOP[d] - 96, 7);
+    stat_bar("PULL", 74, 46, (DRV_ACC[d] - 34) / 3, 6);
+    stat_bar("TURN", 74, 58, (DRV_TURN[d] - 27) + 1, 5);
+    color(0); rect(0, 78, 160, 11); color(7); cursor(6, 81); driver_line(d);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let x: i64 = 4 + i * 19;
+        color(i == d ? 12 : 0); rect(x, 96, 18, 20); color(i == d ? 9 : 1); rect(x + 1, 97, 16, 18);
+        spr(S_KX + i, x + 4, 101 - (i == d ? (t / 8) % 2 : 0), 0);
+    }
+    color(12); let cx: i64 = 4 + d * 19 + 9; rect(cx - 2, 119, 5, 1); rect(cx - 1, 118, 3, 1); rect(cx, 117, 1, 1);
+    foot("LEFT RIGHT: CHOOSE    A: DRIVE");
+}
+fn stat_bar(s: u8[], x: i64, y: i64, v: i64, m: i64) {
+    color(7); cursor(x, y); text(s);
+    for (let mut i: i64 = 0; i < 7; i += 1) { color(0); rect(x + 24 + i * 8, y - 1, 7, 7); color(i < v * 7 / m ? 12 : 1); rect(x + 25 + i * 8, y, 5, 5); }
+}
+
+// ---- 2. the next race (over a dimmed view of its own road)
+fn card_next(race: i64, t: i64, place: i64, points: i64, best: i64, flames: i64) {
+    panel(4, 4, 152, 18, 12);
+    color(12); cursor(9, 10); text("RACE "); num(race); text(" OF 4");
+    color(7); cursor(152 - (race == 1 ? textw("THE CUP BEGINS") : textw("YOU: 4TH 21 PTS")), 10);
+    if (race == 1) { text("THE CUP BEGINS"); } else { text("YOU: "); num(place); ordinal(place); text(" "); num(points); text(" PTS"); }
+    panel(4, 25, 152, 78, 7);
+    let w: i64 = track_name_w(g_trk) * 2;
+    textscale(2); color(7); cursor((160 - w) / 2, 31); track_name(g_trk); textscale(1);
+    draw_map(g_trk, 14, 54, 7);
+    color(6); cursor(72, 50); text("3 LAPS   8 KARTS");
+    cursor(72, 62); text("TO BEAT"); clock_at(TRK_PAR[g_trk], 116, 62, 12);
+    color(6); cursor(72, 72); text("YOUR BEST"); if (best > 0) { clock_at(best, 116, 72, 7); } else { cursor(116, 72); text("-:--.-"); }
+    card_flames(flames, 82, 86);
+    panel(4, 106, 152, 26, 11);
+    color(11); cursor(10, 111); text("NEW"); color(7); track_news(g_trk, 28, 111);
+    foot("A: TO THE START");
+}
+
+// ---- 3. a table: the race result (cup = false) or the cup (cup = true). shown = how many rows have come in, from the bottom up
+fn card_table(cup: bool, race: i64, shown: i64, t: i64) {
+    panel(3, 2, 154, 13, 12); color(12); cursor(8, 6);
+    if (cup) { text("CUP TABLE"); color(7); cursor(104, 6); text("AFTER RACE "); num(race); } else { track_name(g_trk); color(7); cursor(124, 6); text("RESULT"); }
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (7 - i >= shown) { continue; }
+        let d: i64 = g_order[i];
+        let y: i64 = 17 + i * 13;
+        color(d == g_me ? 12 : 0); rect(3, y, 154, 12); color(d == g_me ? 0 : 1); rect(4, y + 1, 152, 10);
+        color(i == 0 ? 12 : (d == g_me ? 12 : 7)); cursor(8, y + 4); num(i + 1);
+        spr(S_KX + d, 16, y + 1, 0);
+        cursor(30, y + 4); driver_name(d);
+        if (cup) {
+            let up: i64 = g_was[d] - (i + 1);
+            if (up > 0) { color(13); for (let mut k: i64 = 0; k < 3; k += 1) { rect(76 - k, y + 4 + k, k * 2 + 1, 1); } cursor(81, y + 4); num(up); }
+            else if (up < 0) { color(10); for (let mut k: i64 = 0; k < 3; k += 1) { rect(74 + k, y + 4 + k, 5 - k * 2, 1); } cursor(81, y + 4); num(0 - up); }
+            let w: i64 = g_pts[d]; color(DRV_BODY[d] == 1 ? 6 : DRV_BODY[d]); rect(92, y + 4, w, 4);
+            color(7); cursor(g_pts[d] > 9 ? 140 : 144, y + 4); num(g_pts[d]);
+        } else {
+            clock_at(g_time[d], 78, y + 4, i == 0 ? 12 : 7);
+            color(12); cursor(g_gain[d] > 9 ? 130 : 134, y + 4); text("+"); num(g_gain[d]);
+        }
+    }
+}
+// the coach: one true thing in two lines (at most 38 letters each). kind: 0 grass (n seconds, tr the track), 1 hits (n), 2 stumbles (n),
+// 3 pushes (n won, m there), 4 not first (n seconds missing, below 0 = not known), 5 first (n seconds ahead, m the time to beat, 0 = beaten)
+fn ground_name(t: i64) { if (t == 0) { text("GRASS"); } else if (t == 1) { text("WATER"); } else if (t == 2) { text("SNOW"); } else { text("ASH"); } }
+fn coach_text(kind: i64, n: i64, m: i64, tr: i64, x: i64, y: i64) {
+    cursor(x, y);
+    if (kind == 0) { num(n); text(" S IN THE "); ground_name(tr); text("."); cursor(x, y + 6); text("RED BOARD: HOLD B, OR BRAKE EARLY."); }
+    else if (kind == 1) { text("HIT "); num(n); text(" TIMES."); cursor(x, y + 6); text("A RED BOX BELOW? CHANGE LANE."); }
+    else if (kind == 2) { num(n); text(" DRIFTS LET GO TOO SOON."); cursor(x, y + 6); text("WAIT FOR THE SPARKS."); }
+    else if (kind == 3) { num(n); text(" PUSHES WON, "); num(m); text(" WERE THERE."); cursor(x, y + 6); text("DRIFT AT AMBER AND RED BOARDS."); }
+    else if (kind == 4) { text("WELL DRIVEN."); if (n >= 0) { text(" "); num(n); text(" S WERE MISSING."); } cursor(x, y + 6); text("HOLD B UNTIL THE SPARKS ARE VIOLET."); }
+    else { text("YOU WON BY "); num(n); text(" S."); if (m > 0) { cursor(x, y + 6); text("TO BEAT: "); clock_at(m, x + textw("TO BEAT: "), y + 6, 12); } }
+}
+// under the result: what the race was worth and the one thing to do better. The lines are picked by the game from what it counted
+fn card_coach(kind: i64, n: i64, m: i64, tr: i64) { color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7); coach_text(kind, n, m, tr, 6, 124); }
+
+// the three flames of a track: WIN, TIME, CLEAN. got = bit mask; pop = the one that is just lit (-1 none)
+fn draw_flame(x: i64, y: i64, on: bool) {
+    color(0); circ(x, y, 5); rect(x - 2, y - 8, 4, 5);
+    if (on) { color(10); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(11); circ(x, y + 1, 3); color(12); circ(x, y + 2, 1); color(7); pset(x, y + 2, 7); }
+    else { color(1); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(6); circb(x, y, 4); }
+}
+fn card_flames(got: i64, x: i64, y: i64) {
+    draw_flame(x, y, (got & 1) != 0); draw_flame(x + 26, y, (got & 2) != 0); draw_flame(x + 52, y, (got & 4) != 0);
+    color(7); cursor(x - 5, y + 8); text("WIN"); cursor(x + 19, y + 8); text("TIME"); cursor(x + 43, y + 8); text("CLEAN");
+}
+
+// ---- 4. the podium (pal_cards, art_faces). place = the player's place in the cup
+fn card_podium(place: i64, t: i64) {
+    cls(2);
+    color(3); for (let mut i: i64 = 0; i < 9; i += 1) { let x: i64 = 80 + (i - 4) * 34; line(80, 150, x - 8, 0); line(80, 150, x - 7, 0); line(80, 150, x - 6, 0); }
+    color(0); rect(0, 112, 160, 32); color(1); rect(0, 112, 160, 1);
+    let hx: i64[3] = [68, 28, 108];
+    let hh: i64[3] = [44, 32, 24];
+    for (let mut i: i64 = 2; i >= 0; i -= 1) {
+        let d: i64 = g_order[i];
+        let y: i64 = 112 - hh[i];
+        color(0); rect(hx[i] - 8, y, 40, hh[i]); color(i == 0 ? 12 : (i == 1 ? 6 : 9)); rect(hx[i] - 7, y + 1, 38, 4); color(i == 0 ? 9 : (i == 1 ? 1 : 8)); rect(hx[i] - 7, y + 5, 38, hh[i] - 6);
+        textscale(2); color(7); cursor(hx[i] + 9, y + 11); num(i + 1); textscale(1);
+        let hop: i64 = d == g_me ? abs_i64((t % 32) - 16) / 3 : (t / 20 + i) % 2;
+        spr(S_FACE + d, hx[i], y - 23 - hop, 0);
+    }
+    for (let mut i: i64 = 0; i < 26; i += 1) { let c: i64 = 10 + i % 6; if (c == 15) { continue; } color(c); rect((i * 37 + (t + i * 5) / 9) % 160, (i * 23 + t * (1 + i % 2) / 2) % 112, 2, 1 + i % 2); }
+    textscale(2); centre("WILDFIRE CUP", 5, 12); textscale(1);
+    if (place > 3) { spr(S_FACE + g_me, 4, 110, 0); }
+}
+fn abs_i64(v: i64) -> i64 { return v < 0 ? 0 - v : v; }
+// --- end import: cards.ember ---
+// --- begin import: title_logo.ember ---
+// title_logo.ember - GENERATED by tools/make_title_logos.cjs from assets/logos/wildfire_karts/*.png. Do not edit; run the tool.
+// The title logo, 154 x 60: the still part is 13 sprites (slots 40..52); what moves is drawn
+// from 0 piece slots (53..52) that are redefined when the frame changes.
+// title_logo_load() defines the still sprites; title_logo_draw(x, y, t) draws the logo with its top-left at (x, y), t = ticks since the title opened.
+
+const TL_W: i64 = 154;
+const TL_H: i64 = 60;
+global tl_frame: i64 = -1;
+
+fn title_logo_load() {
+    sprite(r""".......................0....
+......................0a0...
+..........0..........0aa0...
+.........0a0.........0aa0...
+........0aa0........0abb0...
+......00aaa0........0bbb0...
+.....0abbba0.......0abbb0...
+....0abbbba0.......0accb0...
+...0abcccba0......0abccba0..
+..0abbccbba0......0abccba0..
+00000000bba0.....0a00000000.
+0cccccc0baa0....0ab0cccccc0.
+0aaaaaa0baa0...0aab0aaaaaa0.
+0aaaaaa0000.....0000aaaaaa0.
+0aaaaaa0..........00aaaaaa00
+0ababaa0.0000000..0cbabaaa00
+00bbbba0.0ccccc0.00bbbba0000
+.0bbbba0.0bbbba0.0cbbbba0..0
+.0bbbba000bbbba000bbbba00..0
+.0bbbba00cbbbba00cbbbba0..00
+.0bbbba0cbbbbbbc0bbbba00..0c
+.0bbbbbcbbbbbbbbcbbbba0...0b
+.0bcbcbcbcbcbcbcbcbca00...0c
+.0bcccccccccccccccccb0....0c
+.00ccccccccccccccccca0....0c
+..0ccccccccbcccccccb00...00c
+..0ccccccca0ccccccca0....07c
+..0ccccccb00ccccccb00....0cc
+..0cccccca00cccccca0.....0cc
+..0c7c7cb0007c7c7b00.....07c""", 40);
+    sprite(r"""......0...........0............
+.....aa0.........0a0...........
+....aab0........0aa0...........
+...0bbba.......0aa0............
+..0abbba......0bbb0...........a
+..abccba....00bbbba0.........aa
+.0abccba...0aacccba0........0ab
+.aabccba..0aabccbba0........aab
+0000000a00000000bba0.....000000
+0ccccc0a0cccccc0bbaa0....0ccccc
+0aaaaa0a0aaaaaa0baa0.....0aaaaa
+0aaaaa0.0aaaaaa0000......0aaaaa
+0aaaaa0.0aaaaaa0.........0aaaaa
+cababa0.0ababaa0........00babab
+bbbbba0.0bbbba00........0cbbbba
+bbbba0000bbbba0.........0bbbbba
+bbbba0.0cbbbba0.........0bbbba0
+bbbba0.0bbbbba0.........0bbbba0
+bbbba0.0bbbba00........00bbbba0
+bbbba0.0bbbba0.........0cbbbba0
+bcbb00.0bcbca0.........0bcbcba0
+cccb0.00ccccb0.........0ccccb00
+cccb0.0ccccca0.........0ccccb0.
+cccb0.0ccccb00.........0ccccb0.
+cccb0.0ccccb0.........00ccccb0.
+ccca000ccccb000000000.07ccccb00
+ccb0007ccccc777777770.0cccccc77
+7cb0.07c7c7c7c7c7c7b0.0c7c7c7c7""", 41);
+    sprite(r"""..............................0
+.............................0a
+..0..............0..........0aa
+.aa0............0a0........0aaa
+aaba...........0aaa0.......0bba
+bbba..........0abbb0......0abba
+bbba..........0abbb0.....0abbba
+ccba..........0abbb0....0abccba
+ccba.........0abcca0...0abbccba
+00000000.....00000000000000000a
+ccccccc0...00a0cccccccccccccc0b
+aaaaaaa00.0aab0aaaaaaaaaaaaaa0b
+aaaaaaac0..0000aaaaaaaaaaaaaa00
+aaaaaaaa00...0caaaaaaaaaaaaaa0.
+aaabababc000.0ababaaaaaaaaaaa0.
+000abbbbbcc0.0bbbba000000000000
+0.00abbbbba0.0bbbba0..........0
+0..00bbbbba000bbbba0000000....0
+....0bbbbba00cbbbbbcccccc00...0
+....0bbbbba00bbbbbbbbbbbbc0...0
+...00bbbba000bbbbbbbbbbbba0..00
+...0cbcbca0.0bcbcbcbcbcbca0..0c
+...0ccccca0.0cccccccccccca0..0c
+..00ccccb0000cccccbbbbbba00..0c
+.007ccccb0.07ccccb00000000...0c
+007cccccb0.0ccccca0.........00c
+07cccccba000ccccb00.........07c
+7ccccca00007ccccb0..........0cc
+c7c7ca00..07c7c7b0..........07c""", 42);
+    sprite(r"""0.......0..............0.......
+0......aa0............0a0......
+0.....aab0...........0aa0......
+0....0bbba.........00aaa0......
+0...0abbba........0abbba0......
+0...abccba.......0abbbba0......
+0..0abccba......0abcccba0......
+a0.aabccba.....0abbccbba0......
+0000000cb0000000000000000...000
+0ccccc0cb0ccccccccccccc00...0cc
+0aaaaa0bb0aaaaaaaaaaaaa00...0aa
+0aaaaa0000aaaaaaaaaaaaa000..0aa
+0aaaaa0.0caaaaaaaaaaaaacc0..0aa
+0ababa0.0abababaaaaababaa0.00ab
+0bbbba0.0bbbbba0000bbbbba0.0cbb
+cbbbba0.0bbbba00..0bbbbba0.0bbb
+bbbba00.0bbbba0..00bbbbba0.0bbb
+bbbba0.00bbbba0000cbbbbba000bbb
+bbbba0.0cbbbbbccccbbbbbba00cbbb
+bbbba0.0bbbbbbbbbbbbbbbba00bbbb
+bcbca0.0bcbcbcbcbcbcbba0000cbcb
+cccca0.0ccccccccccccb000..0cccc
+cccb00.0ccccccccccccb0....0cccc
+cccb0.00cccccbbcccccb0....0cccc
+cccb0.07cccca00cccccb0...00cccc
+cccb0.0ccccb000bccccb000.07cccc
+cccb0.0ccccb0.00ccccc770.0ccccc
+7c7a0.0c7c7b0..0bc7c7cb0.07c7c7""", 43);
+    sprite(r"""......a............
+.....aa0...........
+....abb0......00...
+...abbbb.....0aa0..
+..0abbbb...00aaaa0.
+.0abccba..0aabbba0.
+.aabccba..0abccbaa0
+0000000000000ccba0.
+cccccccccccc0cbaa0.
+aaaaaaaaaaaa0cba0..
+aaaaaaaaaaaa0000...
+aaaaaaaaaaaa0......
+abaaaaaaaaaa0......
+bba0000000000......
+ba00...............
+ba00000000.........
+bbccccccc0.........
+bbbbbbbba0.........
+bbbbbbbba0.........
+cbcbcbcbb0.........
+ccccccccb0.........
+cbbbbbbba0.........
+b000000000.........
+b0.................
+b000000000.........
+c777777770.........
+c70000000000.......""", 44);
+    sprite(r"""077777a0.077777b0......077
+07777b00.077777b0......077
+0bbbba0..0bbbbba0......0bb
+0000000..00000000......000""", 45);
+    sprite(r"""bbbbbbbb.
+.........
+.........
+.........
+..ccccccc""", 46);
+    sprite(r"""bbbbbb
+......
+......
+......
+.aaaa.""", 47);
+    sprite(r"""....0000000...0000000
+....0777760..00777760
+....0777760.007777760
+...007777600077777760
+...007777600777777760
+...007777777777773360
+...077777777777760000
+...077777777777600...
+..007777777773600....
+..00777777776000.....
+..006767676600.......
+..067676767600.......
+..0666666666600......
+.006666666666600....0
+.00666663666666000.00
+.07666660366666760.07
+.06666660036666660.06
+006666660003666660006
+006666660000666660006
+003333360000333360003
+000000000.00000000000
+700077700077700077700
+000777000777000777000
+777000777000777000777
+770007770007770007770""", 48);
+    sprite(r"""77b0.07777777777777b0.077777777
+77b0.07777777777777b0.077777777
+bba0.0bbbbbbbbbbbbba0.0bbbbbbbb
+0000.0000000000000000.000000000
+...............................
+......0000000.....0000000000000
+......0777760.....0777777777776
+.....00777760.....0777777777776
+.....07777760....00777777777777
+....007777760....00777777777777
+....077777760....00777773333777
+...00777777600...00777760000777
+...07777777760...00777760007777
+..007777777760...07777760007777
+.0077777777760...07777777777777
+.07676767676600.007676767676767
+006767676767670.006767676767676
+066666666666660.006666666666660
+066666666666660.006666666666660
+7666666666666600076666603666660
+6666633336666660066666000666666
+6666600003666660066666000366666
+6666000000666660066666000066666
+66660..000666660066666000066666
+33360...003333600333360.0033336
+00000...000000000000000.0000000
+0777000777000777000777000777000
+7770007770007770007770007770007
+0007770007770007770007770007770
+0077700077700077700077700077700""", 49);
+    sprite(r"""7777a00...077777b0..........077
+777b00....077777b0..........077
+bbba0.....0bbbbba0..........0bb
+00000.....00000000..........000
+...............................
+0...00000000000000000.000000000
+0...07777777777777760.077777777
+00..077777777777777600077777777
+6000077777777777777607777777777
+7600077777777777777607777777777
+7600033337777733333607777773337
+7600000007777600000007777760003
+760000000777760000.007777760000
+760....00777760....007777777777
+760....00777760....007777777777
+660....06767660....003676767676
+000....07676700....000767676767
+0.....00666660.....000066666666
+......00666660....0066660000666
+0.....00666660....0766666000666
+0.....07666660....0666666777666
+0.....06666660...00666666666666
+0....006666600...00366666666666
+0....00666660....00036666666666
+0....00333360....00003333333336
+0....00000000.....0000000000000
+7770007770007770007770007770007
+7700077700077700077700077700077
+0077700077700077700077700077700
+0777000777000777000777000777000""", 50);
+    sprite(r"""77b00.07777b0..0077777b0.077777
+77b0..07777b0...077777b0.077777
+bba0..0bbbba0...0bbbbba0.000bb0
+0000..0000000...00000000.0ff000
+........................0f77f00
+0000....................0f777f0
+77600...................0f7777f
+77760....................0f777f
+77760....................0f6777
+77760.....................0f677
+77760......................0f67
+77760......................0ff6
+73360.....................0f777
+60000....................0f777f
+7600.....................0f77f0
+7660......................0ff0.
+6760.......................0000
+6660......................00000
+6660.....................001111
+6660.....................006660
+6660.....................001110
+6660.....................001110
+6600.....................001110
+600......................006660
+00.......................001110
+0........................001110
+770007770007770...........00000
+700077700077700............0000
+077700077700077................
+777000777000777................""", 51);
+    sprite(r"""7000000000000...............
+00bbbcccbbbb00..............
+0bbbcccbbbbbb00..00.........
+0bbbcbbbbbbbb00.0ff0........
+0bbbbbbbbbbbb000f77f0.......
+0bbbbbbbbbbbb00f777f0.......
+0bbbbbbbbbbbb0f7777f0.......
+f0bbbbbbbbbb0ff777f0........
+f0bbabbbbabb0f7776f0........
+f0ababaababa0f776f0.........
+ff0a0a00a0a0ff76f0..........
+7f0aaaaaaaa0f76ff0..........
+f0aaaaaaaaaa0f777f0.........
+00aaaaaaaaaa00f777f0........
+00a0000000aa000f77f0........
+000fffffff0a00.0ff0.........
+00f7777fff0a00..00..........
+00f7777fff0000000000........
+0fffffff000000000000000.....
+fffffff0111110ffffff00000...
+fffffff01166110ffffffff000..
+0a7777701111110f777ffffff00.
+0a777770111111077777f000ff00
+fffffff011111107777701110f00
+600660001166110f77701161100.
+011000101111110ffff01666100.
+600660001111110777701161100.
+00000000111111000000011100..
+0000000011111000000000000...
+.......0000000.......000....""", 52);
+    tl_frame = -1;
+}
+
+fn tl_load_frame(f: i64) {
+}
+
+// scattered pixels: three characters each, (y * 154 + x) * 16 + colour in base 64 (the digit 0 is the character 0)
+fn tl_dots(d: u8[], x: i64, y: i64) {
+    for (let mut i: i64 = 0; i + 2 < d.len; i += 3) {
+        let v: i64 = ((d[i] as i64) - 48) * 4096 + ((d[i + 1] as i64) - 48) * 64 + ((d[i + 2] as i64) - 48);
+        let p: i64 = v / 16;
+        pset(x + p % 154, y + p / 154, v % 16);
+    }
+}
+
+fn tl_draw_frame(f: i64, x: i64, y: i64) {
+    if (f == 0) {
+        tl_dots(r"""0PP16`17:17@1]01]J1]Z1]`2CP2Cj2D@2i`2j:2jK2j[3P@3P[46P47`4]\4]l4^@5E05i`5kP0_P1E`1F:1l01lJ2R@2RZ2SJ38`39:3:@3_03_J3_[3``4EP4FK4F[4G@4m`5RP5Sj5T@6:P7EP7n00oP1U`1V:2<02<J2b@2bZ2cJ3H`3I:3J@3o03oJ3o[40`4UP4VK4V[4W@5=`5bP5cj5d@6J;6JJ70[70j7WJ23@2YP3?`3@Z3A03f03gP4L@4N054Z54`5Y05[0O]JR9<R^[SE[SFl""", x, y);
+    }
+    if (f == 1) {
+        tl_dots(r"""16`1]01]J1]P2C@2CZ2Cj2D@2i`2j:3P03PJ3P[46P47`4^@5DZ5D`5i`5k:5k@1F01l@2RP2SJ38`39:3:@3``4EP4FK4F[4GJ4GP4mj4n05R@5T@7GP1M@23j2402Y`2ZJ2ZP3@03@Z3A03f@3fZ3gK3gZ3g`4LP4Mk4N:4N@54<54K54Z54`5Y05Y[5Zk5[:5[@1V02<@2bP2cJ3H`3I:3J@40`4UP4VK4V[4WJ4WP5=j5>05b@5d@70[70j7WJMlQMlaMm1O9VO9fO:6PFQPFaPG1QSVQSfQT6SFlNVQNVaOcVOcfQ0QQ0aR=VR=fQP\R8;R8kR^j""", x, y);
+    }
+    if (f == 2) {
+        tl_dots(r"""0`01FZ1F`1lP1m:1m@2R`2SJ2SZ2S`39J3:;3:J3:P3`[3`j3a04EP4FK4F[4G;4GJ4GP4k`4l:4m[4mj4n05R@5Rk5TJ5TP6_07EP0g01M@1MZ1M`23j24:24@2Y`2ZJ2ZZ2Z`3@03@k3A:3A@3f03f@3fZ3gK3gZ3g`4L@4Mk4N:4N@52P52j54<54K54Z54`5Y05Y[5Zk5[:5[@1001VZ1V`2<P2=:2=@2b`2cJ2cZ2c`3IJ3J;3JJ3JP40[40j4104UP4VK4V[4W;4WJ4WP5;`5<:5=[5=j5>05b@5bk5dJ5dP7WJ1]@2CP2Cj2D02i`2j:3P03PJ3Pj3Q:46P47j4804\`4]:4]K4^J4^P5E05i`5kP7n0QP\QQJSDLQRKSF[""", x, y);
+    }
+    if (f == 3) {
+        tl_dots(r"""09`0`00`J0`P1FZ1Fj1G01lP1m:1mJ1mP2R`2S[2Sj2T039J3:;3:J3:P3`[3`j3a04EP4Fl4G;4GJ4GP4k`4l:4mL4m[4mj4n05R05RJ5Rk5S<5T;5TJ5TP68P6:[6_07EZ7l07n00@P0f`0g:0g@1M01MJ1MZ1M`23@23Z23j2402YP2Z;2ZK2ZP3?`3@K3@k3A03f03gK3gZ3g`4L@4ML4M\4Mk4N:4N@52P52j54K54Z54`5X`5Y:5Y[5Yl5Zk5[:5[@0I`10010J10P1VZ1Vj1W02<P2=:2=J2=P2b`2c[2cj2d03IJ3J;3JJ3JP40[40j4104UP4Vl4W;4WJ4WP5;`5<:5=L5=[5=j5>05bJ5bk5c<5d;5dJ5dP2C`2D02j03P@3Pj3Q:3QJ3QP46P47j4804\`4]:4^J4^P5E:5E@5iP5kPMlQMlaMm1O9VO9fO:6PFQPFaPG1QSVQSfQT6R`;NVQNVaOcVOcfQ0QQ0aR=VR=fPkZQPKSDL""", x, y);
+    }
+    if (f == 4) {
+        tl_dots(r"""09P09j0:00_`0`:0`J0`P1F01FJ1FZ1Fj1G01lP1lk1m;1m@2R`2S;2S[2S`39J3:;3:@3`[3`j3a04EP4Fl4G;4GJ4GP4k`4l:4m[4mj4n05R05RJ5Rk5S<5T;5TJ5TP68Z6:[6_:6a;7EZ7l07n00@@0fP0fj0g01L`1M:1MJ1MP23023J23Z23j2402YP2Yk2Z;2ZJ2ZP3?`3@K3A03f03gP4LP4ML4N054P5Y05Y[5[:5[@7K`0IP0Ij0J00o`10:10J10P1V01VJ1VZ1Vj1W02<P2<k2=;2=@2b`2c;2c[2c`3IJ3J;3J@40[40j4104UP4Vl4W;4WJ4WP5;`5<:5=[5=j5>05bJ5bk5c<5d;5dJ5dP7W<1]`2D02DJ2DP2j@2jj2k03PP3Pj3Q:3QJ3QP46`47:48:48@4^Z4^`5D\5Dk5E:5E@5iP5j;5kK5kZ5k`PikPjlR9JSD;""", x, y);
+    }
+    if (f == 5) {
+        tl_dots(r"""09@09Z09`0_P0_j0`:0`@1F01FJ1FZ1F`1l@1lk1m:1m@2RP2S;2SZ2S`39J3:@3``4EP4G@4k`4l:4mj4n05R@5Rk5S<5TJ5TP68P6_:6a;7EZ7G[7l07n00@00f@0fZ0f`1LP1Lj1M:1M@23023J23Z23`2Y@2YZ2Yk2Z;3?`3@;3@K3@`3f03g@4LP4M<4ML4M`54P5Y@5[00I@0IZ0I`0oP0oj10:10@1V01VJ1VZ1V`2<@2<k2=:2=@2bP2c;2cZ2c`3IJ3J@40`4UP4W@5;`5<:5=j5>05b@5bk5c<5dJ5dP7W<17P1]`1^:1^@2D02DJ2DZ2D`2j@2jj2k:2k@3PP3Pj3QK3QZ3Q`46P46`47:48:48@4\`4]:4^Z4^`5C05CJ5D\5Dk5E:5E@5iP5j;5kK5kZ5k`MlQMlaMm1O9VO9fO:6PFQPFaPG1PlKQSVQSfQT6NVQNVaOcVOcfQ0QQ0aR=VR=fPC:PjlR][SlL""", x, y);
+    }
+    if (f == 6) {
+        tl_dots(r"""09009J09P0_@0_Z0_j0`01E`1F:1FJ1FP1l01lJ1l[1lk2RP2S;3:03`P4E`4F:4G@4m`5R@5T@68P6_:7EZ7l00I00IJ0IP0o@0oZ0oj1001U`1V:1VJ1VP2<02<J2<[2<k2bP2c;3J040P4U`4V:4W@5=`5b@5d@7W<0Q017@17Z17`1]P1]j1^:1^@2C`2DJ2DP2j02j[2jk2k03P@3QK3QP46P48:48@4\`4]:4]l4^<4^Z4^`5C05CJ5Dk5E:5E@5i@5iZ5j;5jL5kK5kZ5k`0f@1LP1Lj1M022`23:23J23Z23`2Y@2YZ3?P3?j3@;3@K3@`3f03g@4LP4M`54:54@5Y@5ZZ5Z`7n0PEkPj[R^lSlL""", x, y);
+    }
+    if (f == 7) {
+        tl_dots(r"""0900_@0_Z0_`1EP1Ej1F:1FJ1FP1l01lJ2R@2RZ2Rk2S;38`39:3:03`P4E`4F:4Fj4G04mJ4mP5RP5Sj5T06_07EZ7l00I00o@0oZ0o`1UP1Uj1V:1VJ1VP2<02<J2b@2bZ2bk2c;3H`3I:3J040P4U`4V:4Vj4W05=J5=P5bP5cj5d06JJ70[0P`17017J17P1]@1]Z1]j1^02CP2Cj2DJ2DP2j02jK2j[2jj2k03P@3QJ3QP46P47j4804]l4^J4^P5E05iP5j;5kZ5k`1L`23023J2Y@2YZ3?P3?j3@Z3@`3f03gP4L@4Lk4N054P5Y@5[07n0MlQMlaMm1O9VO9fO:6PFQPFaPG1QSVQSfQT6NVQNVaOcVOcfQ0QQ0aR=VR=fO_:PD;R9<R^lSl;""", x, y);
+    }
+}
+
+fn title_logo_draw(x: i64, y: i64, t: i64) {
+    spr(40, x + 3, y + 0, 0);
+    spr(41, x + 31, y + 2, 0);
+    spr(42, x + 62, y + 1, 0);
+    spr(43, x + 93, y + 2, 0);
+    spr(44, x + 124, y + 3, 0);
+    spr(45, x + 5, y + 30, 0);
+    spr(46, x + 0, y + 40, 0);
+    spr(47, x + 0, y + 48, 0);
+    spr(48, x + 10, y + 35, 0);
+    spr(49, x + 31, y + 30, 0);
+    spr(50, x + 62, y + 30, 0);
+    spr(51, x + 93, y + 30, 0);
+    spr(52, x + 124, y + 30, 0);
+    let u: i64 = t % 56;
+    let mut f: i64 = 0;
+    if (u < 7) { f = 0; }
+    else if (u < 14) { f = 1; }
+    else if (u < 21) { f = 2; }
+    else if (u < 28) { f = 3; }
+    else if (u < 35) { f = 4; }
+    else if (u < 42) { f = 5; }
+    else if (u < 49) { f = 6; }
+    else { f = 7; }
+    if (f != tl_frame) {
+        tl_load_frame(f);
+        tl_frame = f;
+    }
+    tl_draw_frame(f, x, y);
+}
+// --- end import: title_logo.ember ---
+// --- begin import: menus.ember ---
+// WILDFIRE KARTS - the title, the start lamps, the pause, the how-to pages, the records and the page that says why. Layouts, like cards.ember.
+
+// ---- the title: the logo over a night road on which all eight karts drive (pal_menu, title_logo_load). rows = how many menu lines
+fn card_title(sel: i64, resume: bool, wild: bool, t: i64) {
+    color(2); rect(0, 0, 160, 58);
+    for (let mut i: i64 = 0; i < 20; i += 1) { pset((i * 53 + 7) % 160, (i * 31) % 52, (t / 20 + i) % 6 == 0 ? 7 : 6); }
+    hills(t / 6 % 1280, 4, 10, 1);
+    draw_road(0, (t * 8) % g_len, 0, 0);
+    for (let mut i: i64 = 7; i >= 1; i -= 1) {
+        let dy: i64 = 60 + (i % 2) * 9 - (i / 6) * 16;
+        let l: i64 = (i % 4) * 620 - 930 + sin32(t / 6 + i * 9);
+        draw_kart((i + 7) % 8, row_cx[dy] + px_of(l, dy), HZ + dy, dy, 0, 0, t / 3);
+    }
+    title_logo_draw(3, 3, t);
+    let y0: i64 = 67;
+    panel(46, y0, 68, 38, 12);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let y: i64 = y0 + 5 + i * 8;
+        if (i == sel) { color(12); rect(49, y - 1, 62, 7); }
+        color(i == sel ? 0 : 7); cursor(56, y);
+        if (i == 0) { if (resume) { text("GO ON"); } else { text("THE CUP"); } } else if (i == 1) { text("ONE RACE"); } else if (i == 2) { text("RECORDS"); } else { text("HOW TO DRIVE"); }
+    }
+    foot(wild ? "LEFT RIGHT: HEAT  A: CHOOSE" : "UP DOWN: CHOOSE    A: GO");
+}
+
+// ---- the start: three lamps over the road. n = 0 dark, 1, 2, 3 lit red, 4 = all green: GO
+fn draw_lamps(n: i64, t: i64) {
+    color(0); rect(53, 31, 54, 20); rect(79, 23, 2, 8); color(1); rectb(54, 32, 52, 18);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let on: bool = n == 4 || i < n;
+        color(on ? (n == 4 ? 13 : 10) : 1); circ(63 + i * 17, 41, 6);
+        if (on && n == 4) { color(12); circ(63 + i * 17, 41, 4); }
+        if (on) { color(7); if (n == 4) { circ(63 + i * 17, 41, 2); } else { rect(60 + i * 17, 37, 3, 2); } }
+    }
+}
+// the line under the lamps that teaches one thing per race; empty when it was read before
+fn start_tip(t: i64) {
+    if (t == 0) { hud_tip("THE KART DRIVES BY ITSELF", "PRESS B AS THE LAMPS GO GREEN"); }
+    else if (t == 1) { hud_tip("DRIVE THROUGH A LANTERN, THEN A", "THE FURTHER BACK, THE BETTER"); }
+    else if (t == 2) { hud_tip("DOWN BRAKES", "BETTER SLOW THAN IN THE SNOW"); }
+    else { hud_tip("KEEP HOLDING B FOR MORE SPARKS", "ORANGE, GOLD, VIOLET"); }
+}
+fn hud_tip(a: u8[], b: u8[]) { plate(12, 54, 136, 17); color(12); cursor((160 - textw(a)) / 2, 57); text(a); color(7); cursor((160 - textw(b)) / 2, 64); text(b); }
+
+// ---- pause
+fn card_pause(sel: i64) {
+    panel(40, 42, 80, 54, 12);
+    textscale(2); centre("PAUSE", 48, 12); textscale(1);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let y: i64 = 66 + i * 9;
+        if (i == sel) { color(12); rect(46, y - 1, 68, 7); }
+        color(i == sel ? 0 : 7); cursor(52, y);
+        if (i == 0) { text("DRIVE ON"); } else if (i == 1) { text("START AGAIN"); } else { text("LEAVE THE CUP"); }
+    }
+}
+
+// ---- how to drive: page 0 the buttons and the boards, page 1 what the lanterns give
+fn card_how(pg: i64, t: i64) {
+    cls(1); panel(3, 2, 154, 13, 12); color(12); cursor(8, 6); text("HOW TO DRIVE"); color(7); cursor(136, 6); num(pg + 1); text("/2");
+    if (pg == 0) {
+        color(7); cursor(8, 21); text("LEFT RIGHT  STEER.  DOWN  BRAKE");
+        cursor(8, 29); text("B + LEFT OR RIGHT, HELD:  DRIFT");
+        color(6); cursor(8, 37); text("SPARKS GROW. LET GO: A PUSH.");
+        cursor(8, 43); text("NO SPARKS YET? LET GO: YOU STUMBLE.");
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            let y: i64 = 53 + i * 19;
+            spr(S_SG_L + i, 8, y, 1); color(7); cursor(40, y + 2);
+            if (i == 0) { text("BEND: JUST STEER"); color(6); cursor(40, y + 9); text("NO SPARKS TO WIN HERE"); }
+            else if (i == 1) { text("CORNER: DRIFT IT"); color(6); cursor(40, y + 9); text("OR GO IN ON THE INSIDE, FLAT"); }
+            else if (i == 2) { text("HAIRPIN: DRIFT, OR BRAKE HARD"); color(6); cursor(40, y + 9); text("FLAT OUT YOU MEET THE GRASS"); }
+            else { text("ZIGZAG: STRAIGHT THROUGH"); color(6); cursor(40, y + 9); text("STAY MIDDLE. NEVER DRIFT IT"); }
+        }
+    } else {
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            let y: i64 = 20 + i * 24;
+            color(0); rect(8, y, 18, 18); color(7); rectb(9, y + 1, 16, 16); spr(S_I_PEPPER + i, 11, y + 3, 0);
+            color(12); cursor(32, y + 1); 
+            if (i == 0) { text("HOT PEPPER"); color(7); cursor(32, y + 8); text("A LONG PUSH"); }
+            else if (i == 1) { text("FIREBALL"); color(7); cursor(32, y + 8); text("ROLLS AHEAD IN YOUR LANE"); }
+            else if (i == 2) { text("BRIAR"); color(7); cursor(32, y + 8); text("LIES BEHIND YOU AND WAITS"); }
+            else { text("BELL GLASS"); color(7); cursor(32, y + 8); text("STOPS ONE HIT, 5 SECONDS"); }
+            color(11); cursor(32, y + 14);
+            if (i == 0) { text("+ TWICE AS LONG, EVEN ON GRASS"); } else if (i == 1) { text("+ FOLLOWS. SWERVE LATE!"); } else if (i == 2) { text("+ THREE IN A ROW"); } else { text("+ 8 S, AND YOU BUMP OTHERS"); }
+        }
+        color(7); cursor(8, 119); text("ONLY BEHIND FOURTH PLACE ARE GIFTS"); cursor(8, 126); text("OFTEN GOLD: THOSE HAVE THE PLUS.");
+    }
+    foot("A: NEXT PAGE    B: BACK");
+}
+
+// ---- records: best race, best lap and the three flames of every track, the best cup of each heat
+global g_rec_race: i64[4];
+global g_rec_lap: i64[4];
+global g_rec_fl: i64[4];
+global g_rec_cup: i64[2];         // best cup time in ticks, 0 = none
+global g_rec_place: i64[2];       // best cup place, 0 = none
+fn card_records(t: i64) {
+    cls(1); panel(3, 2, 154, 13, 12); color(12); cursor(8, 6); text("RECORDS"); color(6); cursor(56, 6); text("RACE"); cursor(92, 6); text("LAP");
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let y: i64 = 18 + i * 22;
+        panel(3, y, 154, 21, 3); color(7); cursor(8, y + 4); track_name(i);
+        if (g_rec_race[i] > 0) { clock_at(g_rec_race[i], 56, y + 11, 12); clock_at(g_rec_lap[i], 92, y + 11, 7); } else { color(6); cursor(56, y + 11); text("NOT DRIVEN YET"); }
+        for (let mut k: i64 = 0; k < 3; k += 1) { draw_flame(127 + k * 11, y + 11, ((g_rec_fl[i] >> k) & 1) != 0); }
+    }
+    for (let mut h: i64 = 0; h < 2; h += 1) {
+        color(h == 0 ? 11 : 10); cursor(8, 110 + h * 10); if (h == 0) { text("WARM CUP"); } else { text("WILD CUP"); }
+        if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_at(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(6); cursor(56, 110 + h * 10); text("-"); }
+    }
+    foot("B: BACK");
+}
+
+// ---- why the cup went as it did: a row per race, and the one thing that cost most. All filled by the game while you drive
+global g_why_place: i64[4];
+global g_why_grass: i64[4];       // ticks beside the road
+global g_why_hits: i64[4];        // hits taken
+global g_why_push: i64[4];        // drift pushes won
+fn card_why(place: i64, points: i64, first: i64, first_pts: i64, kind: i64, n: i64, m: i64, tr: i64) {
+    cls(1); panel(3, 2, 154, 23, 12);
+    textscale(2); color(place <= 3 ? 12 : 7); cursor(8, 6); num(place); textscale(1); ordinal(place); color(7);
+    cursor(38, 6); num(points); text(" POINTS"); color(6); cursor(38, 14); if (place == 1) { text("THE CUP IS YOURS"); } else { num(first_pts - points); text(" LESS THAN "); driver_name(first); }
+    color(6); cursor(72, 30); text("PLACE GRASS HITS PUSH");
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let y: i64 = 38 + i * 15;
+        panel(3, y, 154, 14, 3); color(7); cursor(8, y + 5); track_name(i);
+        color(place_col(g_why_place[i])); cursor(76, y + 5); num(g_why_place[i]); ordinal(g_why_place[i]);
+        color(g_why_grass[i] > 300 ? 10 : 7); cursor(98, y + 5); num(g_why_grass[i] / 60); text("S");
+        color(g_why_hits[i] > 2 ? 10 : 7); cursor(122, y + 5); num(g_why_hits[i]);
+        color(g_why_push[i] < 5 ? 10 : 13); cursor(142, y + 5); num(g_why_push[i]);
+    }
+    panel(3, 101, 154, 29, 11); color(11); cursor(9, 106); text("NEXT TIME"); color(7); coach_text(kind, n, m, tr, 9, 114);
+    foot("A: ON");
+}
+// --- end import: menus.ember ---
+// --- begin import: audio.ember ---
+// WILDFIRE KARTS - the tunes and the sound effects. Music calls are plain statements and play never reads them back, so a muted copy plays the
+// same race. A tune starts once where a screen opens (and in @on_reload), never every tick; the effects are short events and never a drone,
+// because the eight voices are the music's.
+
+fn sfx_lamp() { voice(1, 9); tone(440, 440, 140); }
+fn sfx_green() { voice(1, 9); tone(880, 880, 380); }
+fn sfx_drift() { voice(4, 6); tone(900, 500, 90); }
+fn sfx_spark(tier: i64) {
+    voice(1, 8);
+    if (tier == 1) { tone(520, 700, 70); } else if (tier == 2) { tone(700, 940, 70); } else { tone(940, 1400, 110); }
+}
+fn sfx_push() { voice(3, 9); tone(220, 900, 260); voice(4, 7); tone(2400, 600, 260); }
+fn sfx_stumble() { voice(4, 8); tone(300, 120, 160); }
+fn sfx_lantern() { voice(1, 8); tone(660, 990, 60); }
+fn sfx_ready() { voice(1, 8); tone(990, 1320, 90); }
+fn sfx_ball() { voice(3, 9); tone(700, 180, 200); }
+fn sfx_briar() { voice(2, 9); tone(300, 200, 120); }
+fn sfx_bell() { voice(2, 10); tone(1320, 1320, 260); }
+fn sfx_warn() { voice(0, 9); tone(620, 620, 45); }
+fn sfx_hit() { voice(4, 12); tone(1200, 90, 380); voice(3, 9); tone(300, 60, 380); }
+fn sfx_bellbreak() { voice(1, 9); tone(1800, 500, 200); }
+fn sfx_grass() { voice(4, 4); tone(260, 200, 60); }
+fn sfx_rumble() { voice(4, 5); tone(140, 110, 90); }
+fn sfx_flare() { voice(4, 7); tone(700, 200, 200); }
+fn sfx_fanfare() { voice(2, 9); tone(523, 523, 100); tone(659, 659, 100); tone(784, 784, 100); tone(1046, 1046, 360); }
+fn sfx_click() { voice(0, 4); tone(520, 520, 20); }
+
+// default ticks per step of each tune: 0 title 1 hearth 2 pier 3 frost 4 rim 5 podium
+const TUNE_TPS: i64[6] = [7, 6, 7, 6, 5, 8];
+
+// @tune title begin  gen=1 mood=bright seed=41 rolls=0.0.0.0.0
+fn tune_title() {
+    music(r"""tune title tps 7 key E mode minor_pentatonic lead saw 6
+lead   0.2.4...2.4.5...|7...5.4.2...4...|0.2.4...5.7.9...|7.5.4.2.0.......
+bass   r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.f.f.f.f.|t.t.f.f.r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1...4...1...4.2.|1...4...1...4.2.|1...4...1...4.2.|1...4...1...2.4.
+chords 0354
+vary lead every 4 for 1 mode motif seed 41
+    """);
+}
+// @tune title end
+
+// @tune hearth begin  gen=1 mood=bright seed=42 rolls=0.0.0.0.0
+fn tune_hearth() {
+    music(r"""tune hearth tps 6 key G mode major lead pulse 6
+lead   4.5.7...5.4.2...|4.5.7.9.7...5...|9.7.5.4.5.7.....|4.2.0.2.4.......
+bass   r.r.r.r.f.f.f.f.|r.r.r.r.t.t.t.t.|f.f.f.f.t.t.t.t.|r.r.r.r.r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1...2.4.
+chords 0345
+vary lead every 4 for 1 mode ornament seed 42
+    """);
+}
+// @tune hearth end
+
+// @tune pier begin  gen=1 mood=warm seed=43 rolls=0.0.0.0.0
+fn tune_pier() {
+    music(r"""tune pier tps 7 key D mode dorian lead triangle 7
+lead   2...4.5.7...5...|4...2...0.2.4...|5.7.9...7.5.4...|2...4.2.0.......
+bass   r.......f.......|t.......f.......|r.......f.......|t.......r.......
+arp    3.2.3.2.3.2.3.2.|3.2.3.2.3.2.3.2.|4.3.4.3.4.3.4.3.|3.2.3.2.3.......
+drums  1.......4...4...|1.......4...4...|1.......4...4...|1...2...4...4.2.
+chords 0354
+vary lead every 4 for 1 mode motif seed 43
+    """);
+}
+// @tune pier end
+
+// @tune frost begin  gen=1 mood=calm seed=44 rolls=0.0.0.0.0
+fn tune_frost() {
+    music(r"""tune frost tps 6 key A mode minor lead triangle 7
+lead   7...9.7.5...4.5.|7...9...9.7.5...|5.7.9.7.5.4.2...|4...5...7.......
+bass   r.......r.......|f.......f.......|t.......t.......|r.......f.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1...............|1.......4.......|1.......4...4...|1...............
+chords 0354
+vary lead every 4 for 1 mode ornament seed 44
+    """);
+}
+// @tune frost end
+
+// @tune rim begin  gen=1 mood=intense seed=45 rolls=0.0.0.0.0
+fn tune_rim() {
+    music(r"""tune rim tps 5 key C mode phrygian lead saw 6
+lead   0.0.1.0.3.0.1.0.|0.0.1.0.3.4.3.1.|4.4.5.4.3.3.1.3.|1.0.1.3.0.......
+bass   r.r.r.r.r.r.f.f.|r.r.r.r.t.t.f.f.|f.f.f.f.t.t.t.t.|r.r.r.r.r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.4.1.4.1.4.1.45|1.4.1.4.1.4.1.45|1.4.1.4.2.4.2.45|1.4.1.4.1...2.4.
+chords 0345
+vary lead every 4 for 1 mode motif seed 45
+    """);
+}
+// @tune rim end
+
+// @tune podium begin  gen=1 mood=warm seed=46 rolls=0.0.0.0.0
+fn tune_podium() {
+    music(r"""tune podium tps 8 key F mode major lead square 6
+lead   4...5...7.......|5...4...2.......|4...5...7...9...|7.......4.......
+bass   r.......f.......|r.......t.......|r.......f.......|t.......r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4...2...|1...............
+chords 0345
+vary lead every 4 for 1 mode motif seed 46
+    """);
+}
+// @tune podium end
+
+fn audio_tune(n: i64) {
+    music_stop();
+    if (n == 0) { tune_title(); } else if (n == 1) { tune_hearth(); } else if (n == 2) { tune_pier(); } else if (n == 3) { tune_frost(); }
+    else if (n == 4) { tune_rim(); } else { tune_podium(); }
+}
+// the last lap: a tick faster, a tone higher
+fn audio_final_lap(n: i64) { music_tempo(TUNE_TPS[n] - 1); music_transpose(2, 0 - 1); }
+// a gold pepper opens the lead's filter for as long as it runs
+fn audio_pepper(on: bool) { if (on) { music_filter(0, 4000, 6); } else { music_filter(0, 0, 0); } }
+// --- end import: audio.ember ---
+// --- begin import: save.ember ---
+// WILDFIRE KARTS - the save: slots 0 to 44 and a checksum in 44. A mirror lives in g_sv; the cart reads it at the start, writes it on events only
+// (before a race, after it, when a cup breaks off, a record), never every tick. 54 to 57 belong to the test harness, 58 to 63 to the scoreboard.
+//
+//   0 magic  1 version  2 driver  3 heat  4 bits: bit 0 WILD open, 1 to 8 tips read (2 bits each), 9 to 12 things explained
+//   5 cup under way: 0 none, else next race 1..4, +8 WILD, +16 * driver     6 to 13 cup points by driver     14 to 21 cup times by driver
+//   22 order of the last race 3 bits each    23 ticks driven in a race that was broken off    24 to 27 per race: place 4, grass seconds 10, hits 6, pushes 6 bits
+//   28 to 31 best race   32 to 35 best lap   36 to 39 flames (3 bits)   40, 41 best cup time WARM, WILD   42, 43 best cup place   44 checksum
+
+const SV_MAGIC: i64 = 0x574B31;
+const SV_LEN: i64 = 45;
+global g_sv: i64[45];
+
+fn sv_sum() -> i64 {
+    let mut h: i64 = 7771;
+    for (let mut i: i64 = 0; i < 44; i += 1) { h = ((h ^ (g_sv[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF; }
+    return h;
+}
+fn sv_new() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = 0; }
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1;
+}
+// every field back into its range: a hand-edited slot never reaches the game. A time past the largest one stays the largest (it never
+// becomes 0, which would read as no time at all and make a slow cup look like the fastest)
+fn sv_time(v: i64) -> i64 { return v < 0 ? 0 : (v > 99999 ? 99999 : v); }
+fn sv_clamp() {
+    g_sv[2] = g_sv[2] & 7; g_sv[3] = g_sv[3] & 1; g_sv[4] = g_sv[4] & 0x1FFF;
+    if (g_sv[5] < 0 || g_sv[5] > 127 || (g_sv[5] & 7) < 1 || (g_sv[5] & 7) > 4) { g_sv[5] = 0; }      // next race 1 to 4, heat, driver 0 to 7
+    for (let mut i: i64 = 6; i < 14; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 14; i < 22; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
+    g_sv[22] = g_sv[22] & 0xFFFFFF;
+    let mut seen: i64 = 0;                                         // the order of the last race names every driver once, or it is the plain order
+    for (let mut i: i64 = 0; i < 8; i += 1) { seen = seen | (1 << ((g_sv[22] >> (i * 3)) & 7)); }
+    if (seen != 255) { g_sv[22] = 0xFAC688; }
+    g_sv[23] = sv_time(g_sv[23]);
+    for (let mut i: i64 = 24; i < 28; i += 1) { if (g_sv[i] < 0) { g_sv[i] = 0; } g_sv[i] = g_sv[i] & 0x3FFFFFF; }
+    for (let mut i: i64 = 28; i < 36; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 36; i < 40; i += 1) { g_sv[i] = g_sv[i] & 7; }
+    for (let mut i: i64 = 40; i < 42; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
+    for (let mut i: i64 = 42; i < 44; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 8) { g_sv[i] = 0; } }
+}
+// read the block; a wrong magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = load(i); }
+    if (g_sv[0] != SV_MAGIC || g_sv[1] != 1 || g_sv[44] != sv_sum()) { sv_new(); }
+    sv_clamp();
+}
+fn sv_commit() {
+    sv_clamp();
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1; g_sv[44] = sv_sum();
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { save(i, g_sv[i]); }
+}
+fn sv_bit(b: i64) -> bool { return ((g_sv[4] >> b) & 1) != 0; }
+fn sv_setbit(b: i64) { g_sv[4] = g_sv[4] | (1 << b); }
+// how often tip n was read (0 to 2)
+fn sv_tip(n: i64) -> i64 { return (g_sv[4] >> (1 + n * 2)) & 3; }
+fn sv_tip_read(n: i64) { let v: i64 = sv_tip(n); if (v < 2) { g_sv[4] = (g_sv[4] & ~(3 << (1 + n * 2))) | ((v + 1) << (1 + n * 2)); } }
+fn sv_wild_open() -> bool { return sv_bit(0); }
+fn sv_explained(item: i64) -> bool { return sv_bit(8 + item); }       // item 1..4
+fn sv_pack(place: i64, grass_s: i64, hits: i64, push: i64) -> i64 { return (place & 15) | ((clamp_i64(grass_s, 0, 1023)) << 4) | ((clamp_i64(hits, 0, 63)) << 14) | ((clamp_i64(push, 0, 63)) << 20); }
+// --- end import: save.ember ---
+// --- begin import: race.ember ---
+// WILDFIRE KARTS - one kart, one tick: the physics of the design (docs/planning/wildfire_karts/race_model.cjs, function step, ported line by line),
+// the road it runs on, and the driver who steers the seven rivals (the model's `ahead` and `drive`). Whole numbers; Ember divides like the model.
+
+const TOP: i64 = 3584;                // 14 units a tick, in 1/256 unit
+const BRAKE: i64 = 64;
+const STEER_BITE: i64 = 10;           // that much more lock while the brake is down: braking turns the nose in
+const PUSH: i64 = 16;                 // tenths: a bend of 10 pushes 16 units a tick at top speed, growing with the square of the speed
+const DR_IN: i64 = 27;
+const DR_ST: i64 = 20;
+const DR_TOP: i64 = 95;
+const DR_SWING: i64 = 9;
+const DR_LOSS: i64 = 86;
+const BOOST_PCT: i64 = 124;
+const GRASS_PCT: i64 = 45;
+const EDGE: i64 = 1000;
+const WALL: i64 = 1700;
+const TIER_AT: i64[4] = [0, 120, 210, 300];
+const BOOST_T: i64[4] = [0, 32, 58, 92];     // ticks of push for a drift let go at that colour. The control of the test sets these to 0
+const SPIN_T: i64 = 46;
+const SAFE_T: i64 = 100;
+
+struct Kart {
+    d: i64; me: i64; x: i64; z: i64; spd: i64; st: i64;
+    dr: i64; sw: i64; ch: i64; tier: i64; boost: i64; lap: i64; grass: i64;
+    spin: i64; safe: i64; bell: i64; big: i64; ice: i64; acc: i64; turn: i64;
+    item: i64; ibig: i64; roll: i64; use: i64;
+    err: i64; errc: i64; errp: i64; skill: i64; dodge: i64;
+    hits: i64; fin: i64; place: i64; prog: i64; stut: i64; push: i64;
+    delay: i64; cough: i64; lapt: i64; top: i64; wheel: i64; est: i64; prey: i64;
+}
+global g_k: Kart[8];
+
+global g_curve: i64[160];
+global g_raw: i64[160];
+global g_trk: i64 = 0;
+global g_len: i64 = 21000;
+global g_nc: i64 = 0;                 // the corners of this track
+global g_cseg: i64[8];
+global g_clen: i64[8];
+global g_ckind: i64[8];
+global g_cright: i64[8];
+global g_cbend: i64[8];
+global g_boost_off: i64 = 0;          // 1: a drift gives no push (a control of the test)
+
+// the road of track t: the runs, then two rounds of smoothing so a bend eases in and out
+fn load_road(t: i64) {
+    g_trk = t;
+    let n: i64 = TRK_N[t];
+    g_len = n * SEG;
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < RUN_ROW / 2; i += 1) {
+        let c: i64 = TRK_RUN[t * RUN_ROW + i * 2 + 1];
+        for (let mut k: i64 = 0; k < TRK_RUN[t * RUN_ROW + i * 2]; k += 1) { g_curve[s] = c; g_raw[s] = c; s += 1; }
+    }
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        let first: i64 = g_curve[0];
+        let mut prev: i64 = g_curve[n - 1];
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let cur: i64 = g_curve[i];
+            let nx: i64 = i == n - 1 ? first : g_curve[i + 1];
+            g_curve[i] = (prev + 2 * cur + nx) / 4;
+            prev = cur;
+        }
+    }
+    g_nc = 0;
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) {
+        let o: i64 = t * 32 + i * 4;
+        if (TRK_BOARD[o] < 0) { continue; }
+        g_cseg[g_nc] = TRK_BOARD[o]; g_clen[g_nc] = TRK_BOARD[o + 1]; g_ckind[g_nc] = TRK_BOARD[o + 2]; g_cright[g_nc] = TRK_BOARD[o + 3];
+        g_cbend[g_nc] = g_raw[TRK_BOARD[o]];
+        g_nc += 1;
+    }
+}
+
+fn new_kart(i: i64, x: i64) {
+    g_k[i].d = i; g_k[i].me = 0; g_k[i].x = x; g_k[i].z = 0; g_k[i].spd = 0; g_k[i].st = 0;
+    g_k[i].dr = 0; g_k[i].sw = 0; g_k[i].ch = 0; g_k[i].tier = 0; g_k[i].boost = 0; g_k[i].lap = 0; g_k[i].grass = 0;
+    g_k[i].spin = 0; g_k[i].safe = 0; g_k[i].bell = 0; g_k[i].big = 0; g_k[i].ice = 0; g_k[i].acc = 44; g_k[i].turn = 30;
+    g_k[i].item = 0; g_k[i].ibig = 0; g_k[i].roll = 0; g_k[i].use = 0;
+    g_k[i].err = 0; g_k[i].errc = 0 - 1; g_k[i].errp = 0; g_k[i].skill = 50; g_k[i].dodge = 0;
+    g_k[i].hits = 0; g_k[i].fin = 0; g_k[i].place = 0; g_k[i].prog = 0; g_k[i].stut = 0; g_k[i].push = 0;
+    g_k[i].delay = 0; g_k[i].cough = 0; g_k[i].lapt = 0; g_k[i].top = 0; g_k[i].wheel = 0; g_k[i].est = 0; g_k[i].prey = 0 - 1;
+}
+
+// One tick of kart i. dir -1..1, drift and brake are the buttons, top is the kart's top speed in 1/256 unit a tick.
+// The order of the lines is the model's: spin, timers, target, wheel, drift start, drift, speed, sideways, along.
+fn kstep(i: i64, dir0: i64, drift0: bool, brake0: bool, top: i64) {
+    let mut dir: i64 = dir0;
+    let mut drift: bool = drift0;
+    let mut brake: bool = brake0;
+    let mut target: i64 = top;
+    if (g_k[i].spin > 0) { g_k[i].spin -= 1; dir = 0; drift = false; brake = false; target = (top * 30) / 100; }
+    if (g_k[i].safe > 0) { g_k[i].safe -= 1; }
+    if (g_k[i].bell > 0) { g_k[i].bell -= 1; }
+    if (g_k[i].big > 0) { g_k[i].big -= 1; }
+    if (g_k[i].boost > 0) { target = (top * BOOST_PCT) / 100; }
+    let off: bool = abs_i64(g_k[i].x) > EDGE;
+    if (off && g_k[i].big == 0) { target = (top * GRASS_PCT) / 100; g_k[i].grass += 1; g_k[i].boost = 0; }
+    g_k[i].st = clamp_i64(g_k[i].st + clamp_i64(dir * 16 - g_k[i].st, 0 - 4, 4), 0 - 16, 16);
+    if (g_k[i].dr == 0 && g_k[i].ice == 0 && drift && dir != 0 && g_k[i].spd > (top * 45) / 100 && !off) {
+        g_k[i].dr = dir; g_k[i].sw = DR_SWING; g_k[i].ch = 0; g_k[i].tier = 0; g_k[i].boost = 0;     // a drift ends a push
+    }
+    let c: i64 = g_curve[((g_k[i].z / 256) / SEG) % TRK_N[g_trk]];
+    if (g_k[i].dr != 0) {
+        target = (target * DR_TOP) / 100;
+        if (g_k[i].sw > 0) { g_k[i].sw -= 1; }
+        else if (c * g_k[i].dr >= 18 && g_k[i].ice == 0) {
+            g_k[i].ch += 3;
+            while (g_k[i].tier < 3 && g_k[i].ch >= TIER_AT[g_k[i].tier + 1]) { g_k[i].tier += 1; }
+        }
+        if (off || !drift) {
+            if (!off && g_k[i].tier > 0) { g_k[i].boost = BOOST_T[g_k[i].tier]; g_k[i].push += 1; }
+            else if (!off && g_k[i].sw == 0) { g_k[i].spd = (g_k[i].spd * DR_LOSS) / 100; g_k[i].stut += 1; }   // let go while the tail still swings out: nothing lost
+            g_k[i].dr = 0; g_k[i].ch = 0; g_k[i].tier = 0;
+        }
+    }
+    if (brake) { g_k[i].spd -= BRAKE; }
+    else if (g_k[i].spd < target) {
+        g_k[i].spd += (g_k[i].acc * (target + target / 3 - g_k[i].spd)) / target + (g_k[i].boost > 0 ? 90 : 0);
+        if (g_k[i].spd > target) { g_k[i].spd = target; }
+    }
+    if (g_k[i].spd > target) { g_k[i].spd -= off ? 36 : 14; if (g_k[i].spd < target) { g_k[i].spd = target; } }
+    if (g_k[i].spd < 0) { g_k[i].spd = 0; }
+    let mut side: i64 = 0;
+    if (g_k[i].dr != 0) { side = g_k[i].sw > 0 ? 0 - g_k[i].dr * 10 : g_k[i].dr * DR_IN + (g_k[i].st * DR_ST) / 16; }
+    else { side = (g_k[i].st * (g_k[i].turn + (brake ? STEER_BITE : 0))) / 16; }
+    if (g_k[i].ice > 0) { side = (side * 40) / 100; g_k[i].ice -= 1; }
+    let s: i64 = (g_k[i].spd * 100) / TOP;
+    let lat: i64 = (side * s) / 100 - (((c * PUSH * s) / 100) * s) / 1000;
+    g_k[i].x = clamp_i64(g_k[i].x + lat, 0 - WALL, WALL);
+    if (abs_i64(g_k[i].x) == WALL) { g_k[i].spd = (g_k[i].spd * 97) / 100; }
+    if (g_k[i].boost > 0) { g_k[i].boost -= 1; }
+    g_k[i].z += g_k[i].spd + (g_k[i].spd * ((g_k[i].x * c) / 1000)) / 800;       // the inside of a bend is the shorter way
+    g_k[i].wheel += g_k[i].spd / 600;
+    if (g_k[i].z >= g_len * 256) { g_k[i].z -= g_len * 256; g_k[i].lap += 1; }
+}
+
+// ---- the driver: what the next corner is, and what a kart does about it
+global g_a_c: i64 = 0;
+global g_a_d: i64 = 0;
+global g_a_end: i64 = 0;
+global g_in_dir: i64 = 0;             // the answer of brain(): a direction, whether B is down, whether the brake is down
+global g_in_drift: bool = false;
+global g_in_brake: bool = false;
+
+// the corner kart i meets next: g_a_c its number, g_a_d the units to its start (below 0 inside it), g_a_end to its end
+fn ahead(i: i64) {
+    let z: i64 = g_k[i].z / 256;
+    let mut bd: i64 = 1000000;
+    let mut best: i64 = 0;
+    for (let mut c: i64 = 0; c < g_nc; c += 1) {
+        let mut d: i64 = g_cseg[c] * SEG - z;
+        let e: i64 = d + g_clen[c] * SEG;
+        if (e < 0) { d += g_len; }
+        if (d < bd && (d >= 0 || e > 0)) { bd = d; best = c; }
+    }
+    g_a_c = best; g_a_d = bd; g_a_end = bd + g_clen[best] * SEG;
+}
+fn goto_x(i: i64, x: i64, dead: i64) -> i64 {
+    let e: i64 = x - g_k[i].x;
+    return e > dead ? 1 : (e < 0 - dead ? 0 - 1 : 0);
+}
+// the model's drive(): drifts = bit mask of the corner kinds it drifts, brakes when it sees it will run wide, line = to the inside first
+fn brain(i: i64, drifts_mask: i64, brakes: bool, line: bool) {
+    ahead(i);
+    let c: i64 = g_a_c;
+    let sg: i64 = g_cbend[c] > 0 ? 1 : 0 - 1;
+    let s: i64 = (g_k[i].spd * 100) / TOP;
+    let in_corner: bool = g_a_d <= 0 && g_a_end > 0;
+    let kind: i64 = g_ckind[c];
+    let drifts: bool = ((drifts_mask >> kind) & 1) != 0;
+    let half2: bool = kind == 3 && g_a_d < 0 - (g_clen[c] * SEG) / 2;
+    let sgn: i64 = half2 ? 0 - sg : sg;
+    let end: i64 = (kind == 3 && !half2) ? g_a_end - (g_clen[c] * SEG) / 2 : g_a_end;
+    g_in_dir = 0; g_in_drift = false; g_in_brake = false;
+    if (g_k[i].dr != 0) {
+        g_in_dir = goto_x(i, g_k[i].dr * 300, 80); g_in_drift = !(end < 120 || g_a_d > 100);
+        return;
+    }
+    if (drifts && g_k[i].boost == 0 && g_a_d < 60 && end > 450 && !half2) { g_in_dir = sg; g_in_drift = true; return; }
+    if (in_corner || g_a_d < 700) {
+        let mut brake: bool = false;
+        if (brakes && !(drifts && g_a_d > 0)) {
+            let push: i64 = (((abs_i64(g_cbend[c]) * PUSH * s) / 100) * s) / 1000;
+            let out: i64 = push - (28 * s) / 100;
+            let run: i64 = in_corner ? end : end - g_a_d;
+            let ticks: i64 = ((run < 0 ? 0 : run) * 256) / (g_k[i].spd > 900 ? g_k[i].spd : 900);
+            brake = g_a_d < 40 && out > 0 && out * ticks > 850 + sgn * g_k[i].x;
+        }
+        let goal: i64 = in_corner ? sgn * 700 : (drifts ? sg * 100 : (line ? sg * 650 : 0));
+        g_in_dir = goto_x(i, goal, 60); g_in_brake = brake;
+        return;
+    }
+    g_in_dir = goto_x(i, 0, 200);
+}
+// --- end import: race.ember ---
+// --- begin import: rules.ember ---
+// WILDFIRE KARTS - a race: the grid, one tick of all eight karts (the model's race(): rivals' mistakes, the four things from the lanterns, pads,
+// ice, barrels and fire, bumps, places), and the hits with their warnings. The player's kart is g_k[g_pk]; the buttons arrive in g_p_*.
+
+const HEAT_RIVAL: i64[2] = [98, 102];       // WARM, WILD: the rivals' top speed in percent
+const HEAT_ERR: i64[2] = [8, 0 - 4];        // and the corners more (or fewer) in a hundred they get wrong
+const WARN_MIN: i64 = 90;                   // a fireball of a rival cannot hit the player before it has been in the red box for this many ticks
+const NB: i64 = 6;
+const NR: i64 = 8;
+const PEPPER: i64 = 1;
+const BALL: i64 = 2;
+const BRIAR: i64 = 3;
+const BELL: i64 = 4;
+
+struct Ball { z: i64; x: i64; t: i64; own: i64; prey: i64; big: i64; w: i64; }
+struct Briar { z: i64; x: i64; gone: i64; }
+global g_balls: Ball[6];
+global g_nb: i64 = 0;
+global g_briars: Briar[8];
+global g_nr: i64 = 0;
+global g_lamp_t: i64[15];                  // seconds-to-relight of each lantern, three to a row
+global g_ord: i64[8];                      // karts by place, best first
+global g_pk: i64 = 0;                      // the player's kart
+global g_heat: i64 = 0;
+global g_race_t: i64 = 0;
+global g_mercy: i64 = 0;                   // no fireball at the player while this runs
+global g_nfin: i64 = 0;
+global g_solo: i64 = 0;                    // 1: the player alone and nothing on the road (the test's solo run)
+global g_p_dir: i64 = 0;
+global g_p_drift: bool = false;
+global g_p_brake: bool = false;
+global g_p_use: bool = false;
+global g_lap_ev: i64 = 0;                  // a lap line was crossed this tick: the lap number, else 0
+global g_hit_ev: i64 = 0;                  // the player was hit this tick: 1 hit, 2 the bell took it
+global g_got_ev: i64 = 0;                  // the player's lantern gave something this tick: its number
+global g_warn_min: i64 = 9999;             // the least warning any fireball gave before it hit the player
+global g_pen_ball: i64 = 0;                // balls of a rival that reached the player
+
+// ---- the grid
+// order[0..7] = the drivers from the front of the grid; the player drives `me`
+global g_grid: i64[8] = [7, 6, 5, 4, 3, 2, 1, 0];
+fn race_setup(t: i64, me: i64, solo: i64) {
+    load_road(t);
+    g_pk = me; g_solo = solo; g_race_t = 0; g_mercy = 480; g_nfin = 0; g_nb = 0; g_nr = 0;
+    g_lap_ev = 0; g_hit_ev = 0; g_got_ev = 0; g_warn_min = 9999; g_pen_ball = 0;
+    for (let mut i: i64 = 0; i < 15; i += 1) { g_lamp_t[i] = 0; }
+    let l: i64 = g_len * 256;
+    for (let mut gi: i64 = 0; gi < 8; gi += 1) {
+        let d: i64 = g_grid[gi];
+        new_kart(d, GRID_AT[gi * 2 + 1]);
+        g_k[d].acc = DRV_ACC[d]; g_k[d].turn = DRV_TURN[d];
+        g_k[d].z = l - GRID_AT[gi * 2] * 256 - 1; g_k[d].lap = 0 - 1;
+        g_k[d].errp = DRV_ERR[d] + HEAT_ERR[g_heat]; g_k[d].skill = DRV_SKILL[d];
+        g_k[d].delay = 4 + rnd(14);
+        if (d == me) { g_k[d].me = 1; g_k[d].delay = 0; }
+        if (solo != 0) { g_k[d].z = 0; g_k[d].lap = 0; g_k[d].x = 0; g_k[d].delay = 0; }
+    }
+    set_places();
+}
+
+fn set_places() {
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_k[i].prog = g_k[i].lap * g_len + g_k[i].z / 256; g_ord[i] = i; }
+    for (let mut i: i64 = 1; i < 8; i += 1) {
+        let v: i64 = g_ord[i];
+        let mut j: i64 = i;
+        while (j > 0 && ahead_of(v, g_ord[j - 1])) { g_ord[j] = g_ord[j - 1]; j -= 1; }
+        g_ord[j] = v;
+    }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_k[g_ord[i]].place = i + 1; }
+}
+// is kart a in front of kart b
+fn ahead_of(a: i64, b: i64) -> bool {
+    if (g_k[a].fin > 0 && g_k[b].fin > 0) { return g_k[a].fin < g_k[b].fin; }
+    if (g_k[a].fin > 0) { return true; }
+    if (g_k[b].fin > 0) { return false; }
+    return g_k[a].prog > g_k[b].prog;
+}
+
+// ---- hits
+fn hit(i: i64) -> bool {
+    if (g_k[i].spin > 0 || g_k[i].safe > 0) { return false; }
+    if (g_k[i].bell > 0) { g_k[i].bell = 0; g_k[i].safe = 40; if (i == g_pk) { g_hit_ev = 2; } return true; }
+    g_k[i].spin = SPIN_T; g_k[i].safe = SPIN_T + SAFE_T; g_k[i].spd = (g_k[i].spd * 45) / 100;
+    g_k[i].boost = 0; g_k[i].big = 0; g_k[i].dr = 0; g_k[i].ch = 0; g_k[i].tier = 0; g_k[i].hits += 1;
+    if (i == g_pk) { g_mercy = 360; g_hit_ev = 1; }
+    return true;
+}
+
+// ---- things from the lanterns
+fn use_item(i: i64) {
+    let kind: i64 = g_k[i].item;
+    let big: i64 = g_k[i].ibig;
+    let z: i64 = g_k[i].z / 256;
+    g_k[i].item = 0; g_k[i].ibig = 0;
+    if (kind == PEPPER) { g_k[i].boost = big == 1 ? 120 : 60; g_k[i].big = big == 1 ? 120 : 0; g_k[i].dr = 0; g_k[i].ch = 0; g_k[i].tier = 0; }
+    else if (kind == BELL) { g_k[i].bell = big == 1 ? 480 : 300; }
+    else if (kind == BRIAR) {
+        let n: i64 = big == 1 ? 3 : 1;
+        for (let mut q: i64 = 0; q < n; q += 1) {
+            if (g_nr >= NR) { for (let mut j: i64 = 1; j < NR; j += 1) { g_briars[j - 1].z = g_briars[j].z; g_briars[j - 1].x = g_briars[j].x; g_briars[j - 1].gone = g_briars[j].gone; } g_nr -= 1; }
+            g_briars[g_nr].z = (z - 110 + g_len) % g_len;
+            g_briars[g_nr].x = clamp_i64(g_k[i].x + (big == 1 ? (q - 1) * 330 : 0), 0 - 900, 900);
+            g_briars[g_nr].gone = 0;
+            g_nr += 1;
+        }
+    } else if (kind == BALL) {
+        let mut prey: i64 = 0 - 1;
+        let mut bd: i64 = 1000000;
+        for (let mut q: i64 = 0; q < 8; q += 1) {
+            let d: i64 = rel(z, g_k[q].z / 256);
+            if (q != i && g_k[q].fin == 0 && d > 60 && d < bd) { bd = d; prey = q; }
+        }
+        if (g_nb < NB) {
+            g_balls[g_nb].own = i; g_balls[g_nb].prey = prey; g_balls[g_nb].big = big; g_balls[g_nb].z = (z + 90) % g_len;
+            g_balls[g_nb].x = g_k[i].x; g_balls[g_nb].t = big == 1 ? 360 : 240; g_balls[g_nb].w = 0; g_nb += 1;
+        }
+    }
+    if (i == g_pk) { if (kind == BALL) { sfx_ball(); } else if (kind == BRIAR) { sfx_briar(); } else if (kind == BELL) { sfx_bell(); } else { sfx_push(); } }
+}
+
+// what the rival does with what it carries: the model's rules for when, and the fair play toward the player
+fn rival_use(i: i64) {
+    let kind: i64 = g_k[i].item;
+    let z: i64 = g_k[i].z / 256;
+    let me: i64 = g_pk;
+    let wait: i64 = 100 - g_k[i].skill;
+    let mut go: bool = false;
+    ahead(i);
+    if (kind == PEPPER) { go = g_a_d > 900 || (g_a_end < 200 && g_a_d < 0); }
+    if (kind == BELL) {
+        for (let mut b: i64 = 0; b < g_nb; b += 1) { let d: i64 = rel(g_balls[b].z, z); if (g_balls[b].own != i && d > 0 && d < 700) { go = true; } }
+        if (rnd(300) == 0) { go = true; }
+    }
+    if (kind == BRIAR) {
+        for (let mut q: i64 = 0; q < 8; q += 1) { let d: i64 = rel(z, g_k[q].z / 256); if (q != i && d > 60 && d < 700) { go = true; } }
+        if (rnd(400) == 0) { go = true; }
+    }
+    if (kind == BALL) {
+        let mut on_me: bool = false;
+        for (let mut b: i64 = 0; b < g_nb; b += 1) { if (g_balls[b].prey == me) { on_me = true; } }
+        for (let mut q: i64 = 0; q < 8; q += 1) {
+            if (q == i || g_k[q].fin > 0) { continue; }
+            let d: i64 = rel(z, g_k[q].z / 256);
+            if (d > 80 && d < (g_k[i].ibig == 1 ? 1600 : 1000) && (g_k[i].ibig == 1 || abs_i64(g_k[q].x - g_k[i].x) < 220) && !(q == me && (g_mercy > 0 || on_me))) { go = true; }
+        }
+    }
+    // fair to the player: no fireball from less than 600 units behind them, no briar right in front of them: there is always time to answer
+    let md: i64 = rel(z, g_k[me].z / 256);
+    if (kind == BALL && md > 0 && md < 600 && abs_i64(g_k[me].x - g_k[i].x) < 700) { go = false; }
+    if (kind == BRIAR && md < 0 && md > 0 - 600 && abs_i64(g_k[me].x - g_k[i].x) < 400) { go = false; }
+    if (go && rnd(100) >= (wait * 9) / 10) { use_item(i); } else { g_k[i].use = 20; }
+}
+
+// ---- one kart, one tick (the inside of the model's loop over karts)
+fn kart_tick(i: i64) {
+    let me: bool = i == g_pk;
+    let d: i64 = i;
+    let mut top: i64 = (TOP * DRV_TOP[d]) / 100;
+    if (!me) {
+        let gap: i64 = g_k[i].prog - g_k[g_pk].prog;                 // the band: a few percent either way by the distance to the player
+        top = (top * (HEAT_RIVAL[g_heat] + DRV_FORM[d])) / 100;
+        top = (top * (1000 + clamp_i64((0 - gap) / 50, 0 - 50, 30))) / 1000;
+    }
+    g_k[i].top = top;
+    ahead(i);
+    let a_c: i64 = g_a_c;
+    let a_d: i64 = g_a_d;
+    let a_end: i64 = g_a_end;
+    let mut dir: i64 = 0;
+    let mut drift: bool = false;
+    let mut brake: bool = false;
+    let z: i64 = g_k[i].z / 256;
+    if (me) {
+        dir = g_p_dir; drift = g_p_drift; brake = g_p_brake;
+        if (g_k[i].fin > 0) { dir = goto_x(i, 0, 100); drift = false; brake = false; }
+        else if (g_k[i].cough > 0) { g_k[i].cough -= 1; dir = 0; drift = false; brake = true; }
+    } else {
+        if (a_c != g_k[i].errc) {
+            g_k[i].errc = a_c;
+            g_k[i].err = rnd(100) < g_k[i].errp ? 1 + rnd(3) : 0;
+            g_k[i].dodge = rnd(100) < g_k[i].skill + 25 ? 1 : 0;
+        }
+        brain(i, DRV_DRIFTS[d] & 15, true, (DRV_DRIFTS[d] & 16) != 0);
+        dir = g_in_dir; drift = g_in_drift; brake = g_in_brake;
+        if (a_d < 80 && a_end > 0) {
+            if (g_k[i].err == 1 && a_d > 0 - 260) { dir = 0; drift = false; brake = false; }                       // late: runs wide
+            if (g_k[i].err == 2 && g_k[i].dr != 0 && a_end < g_clen[a_c] * 110) { drift = false; brake = false; }    // lets go too early
+            if (g_k[i].err == 3 && a_d > 0 - 500) { dir = g_cright[a_c] == 1 ? 1 : 0 - 1; drift = false; brake = g_k[i].spd > 1500; }   // brakes far too much
+        }
+        if (a_d > 700 && g_k[i].dr == 0) { dir = goto_x(i, DRV_LANE[d], 60); }
+        if (g_k[i].dr == 0) {                                          // answers to a briar ahead and a ball behind
+            for (let mut b: i64 = 0; b < g_nr; b += 1) {
+                let q: i64 = rel(z, g_briars[b].z);
+                if (q > 0 && q < 420 && abs_i64(g_briars[b].x - g_k[i].x) < 230 && rnd(100) < g_k[i].skill) {
+                    dir = g_briars[b].x > g_k[i].x ? 0 - 1 : 1;
+                    if (abs_i64(g_k[i].x) > 760) { dir = g_k[i].x > 0 ? 0 - 1 : 1; }
+                }
+            }
+            for (let mut b: i64 = 0; b < g_nb; b += 1) {
+                let q: i64 = rel(g_balls[b].z, z);
+                if (g_balls[b].own != i && q > 0 && q < 260 && abs_i64(g_balls[b].x - g_k[i].x) < 240 && rnd(200) < g_k[i].skill) { dir = g_balls[b].x > g_k[i].x ? 0 - 1 : 1; }
+            }
+            if (g_solo == 0) {
+                for (let mut h: i64 = 0; h < NTHING; h += 1) {
+                    let o: i64 = g_trk * 45 + h * 5;
+                    let kind: i64 = TRK_THING[o];
+                    if (kind == 0) { break; }
+                    if (kind != TH_BARREL && kind != TH_FIRE) { continue; }
+                    let q: i64 = rel(z, TRK_THING[o + 1] * SEG + 100);
+                    if (q < 40 || q > 620) { continue; }
+                    let when: i64 = g_race_t + (q * 256) / (g_k[i].spd > 1000 ? g_k[i].spd : 1000);
+                    let hx: i64 = kind == TH_BARREL ? barrel_x(when, TRK_THING[o + 3]) : TRK_THING[o + 2];
+                    let live: bool = kind == TH_BARREL || fire_state(when, TRK_THING[o + 3]) == 2 || fire_state(when + 20, TRK_THING[o + 3]) == 2;
+                    if (live && abs_i64(hx - g_k[i].x) < 300 && g_k[i].dodge != 0) {
+                        dir = abs_i64(g_k[i].x) > 700 ? (g_k[i].x > 0 ? 0 - 1 : 1) : (hx > g_k[i].x ? 0 - 1 : 1); drift = false; brake = false;
+                    }
+                }
+            }
+        }
+        if (g_k[i].fin > 0) { dir = goto_x(i, 0, 100); drift = false; brake = false; }
+        else if (g_race_t <= g_k[i].delay) { dir = 0; drift = false; brake = true; }
+    }
+    let before: i64 = g_k[i].lap;
+    let dr0: i64 = g_k[i].dr;
+    let tier0: i64 = g_k[i].tier;
+    let push0: i64 = g_k[i].push;
+    let stut0: i64 = g_k[i].stut;
+    kstep(i, dir, drift, brake, top);
+    if (g_k[i].lap > before) {
+        if (g_k[i].lap >= LAPS && g_k[i].fin == 0) { g_k[i].fin = g_race_t; g_nfin += 1; }
+        if (me) { g_lap_ev = g_k[i].lap; }
+    }
+    if (me) {
+        if (g_k[i].dr != 0 && dr0 == 0) { sfx_drift(); }
+        if (g_k[i].dr != 0 && g_k[i].tier > tier0) { sfx_spark(g_k[i].tier); }
+        if (g_k[i].push > push0) { sfx_push(); }
+        if (g_k[i].stut > stut0) { sfx_stumble(); }
+        if (abs_i64(g_k[i].x) > EDGE && g_race_t % 8 == 0) { sfx_grass(); }
+    }
+    if (g_solo != 0) { return; }
+    // pads, ice, barrels, fire
+    let zn: i64 = g_k[i].z / 256;
+    for (let mut h: i64 = 0; h < NTHING; h += 1) {
+        let o: i64 = g_trk * 45 + h * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        let q: i64 = rel(TRK_THING[o + 1] * SEG + 100, zn);
+        if (kind == TH_PAD) {
+            if (abs_i64(q) < 120 && abs_i64(g_k[i].x - TRK_THING[o + 2]) < 220 && g_k[i].spin == 0 && g_k[i].boost < 40) { g_k[i].boost = 40; }
+        } else if (kind == TH_ICE) {
+            if (zn >= TRK_THING[o + 1] * SEG && zn < (TRK_THING[o + 3] + 1) * SEG && g_k[i].x > TRK_THING[o + 2] && g_k[i].x < TRK_THING[o + 4]) { g_k[i].ice = 2; }
+        } else if (abs_i64(q) < 50) {
+            let hx: i64 = kind == TH_BARREL ? barrel_x(g_race_t, TRK_THING[o + 3]) : TRK_THING[o + 2];
+            if ((kind == TH_BARREL || fire_state(g_race_t, TRK_THING[o + 3]) == 2) && abs_i64(g_k[i].x - hx) < 200) { hit(i); }
+        }
+    }
+    // lanterns: a pick-up takes 45 ticks to show what it holds
+    if (g_k[i].roll > 0) {
+        g_k[i].roll -= 1;
+        if (g_k[i].roll == 0) {
+            let p: i64 = g_k[i].place - 1;
+            let mut r: i64 = rnd(100);
+            let mut it: i64 = 0;
+            while (it < 3 && r >= ITEM_ODDS[p * 5 + it]) { r -= ITEM_ODDS[p * 5 + it]; it += 1; }
+            g_k[i].item = it + 1; g_k[i].ibig = rnd(100) < ITEM_ODDS[p * 5 + 4] ? 1 : 0; g_k[i].use = 30 + rnd(100);
+            if (me) { g_got_ev = g_k[i].item; sfx_ready(); }
+        }
+    }
+    if (g_k[i].item == 0 && g_k[i].roll == 0 && g_k[i].fin == 0) {
+        for (let mut r: i64 = 0; r < NROW; r += 1) {
+            let sg: i64 = TRK_LAMP[g_trk * NROW + r];
+            if (sg < 0) { continue; }
+            for (let mut c: i64 = 0; c < 3; c += 1) {
+                if (g_lamp_t[r * 3 + c] == 0 && abs_i64(rel(sg * SEG + 100, zn)) < 60 && abs_i64((c - 1) * 560 - g_k[i].x) < 200) {
+                    g_lamp_t[r * 3 + c] = 200; g_k[i].roll = 45; if (me) { sfx_lantern(); }
+                    r = NROW; break;
+                }
+            }
+        }
+    }
+    if (g_k[i].use > 0) { g_k[i].use -= 1; }
+    if (g_k[i].item != 0 && g_k[i].roll == 0 && g_k[i].spin == 0 && g_k[i].fin == 0) {
+        if (me) { if (g_p_use) { use_item(i); } }
+        else if (g_k[i].use == 0) { rival_use(i); }
+    }
+}
+
+fn race_tick() {
+    g_race_t += 1;
+    g_lap_ev = 0; g_hit_ev = 0; g_got_ev = 0;
+    if (g_mercy > 0) { g_mercy -= 1; }
+    set_places();
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (g_solo != 0 && i != g_pk) { continue; }
+        kart_tick(i);
+    }
+    if (g_solo != 0) { return; }
+    for (let mut i: i64 = 0; i < 15; i += 1) { if (g_lamp_t[i] > 0) { g_lamp_t[i] -= 1; } }
+    // fireballs
+    let mut b: i64 = 0;
+    while (b < g_nb) {
+        g_balls[b].z = (g_balls[b].z + 20) % g_len; g_balls[b].t -= 1;
+        let dd: i64 = rel(g_balls[b].z, g_k[g_pk].z / 256);
+        if (g_balls[b].own != g_pk && dd > 0 && dd <= 1200) { g_balls[b].w += 1; }
+        if (g_balls[b].big == 1 && g_balls[b].prey >= 0) { g_balls[b].x += clamp_i64(g_k[g_balls[b].prey].x - g_balls[b].x, 0 - 6, 6); }
+        for (let mut k: i64 = 0; k < 8; k += 1) {
+            if (k != g_balls[b].own && g_balls[b].t > 0 && abs_i64(rel(g_balls[b].z, g_k[k].z / 256)) < 45 && abs_i64(g_balls[b].x - g_k[k].x) < 190 && (k != g_pk || g_balls[b].own == g_pk || g_balls[b].w >= WARN_MIN)) {
+                if (hit(k)) { if (k == g_pk && g_balls[b].own != g_pk) { g_pen_ball += 1; if (g_balls[b].w < g_warn_min) { g_warn_min = g_balls[b].w; } } g_balls[b].t = 0; }
+            }
+        }
+        for (let mut r: i64 = 0; r < g_nr; r += 1) {
+            if (g_balls[b].t > 0 && abs_i64(rel(g_balls[b].z, g_briars[r].z)) < 40 && abs_i64(g_balls[b].x - g_briars[r].x) < 170) { g_balls[b].t = 0; g_briars[r].gone = 1; }
+        }
+        b += 1;
+    }
+    for (let mut r: i64 = 0; r < g_nr; r += 1) {
+        for (let mut k: i64 = 0; k < 8; k += 1) {
+            if (g_briars[r].gone == 0 && abs_i64(rel(g_briars[r].z, g_k[k].z / 256)) < 45 && abs_i64(g_briars[r].x - g_k[k].x) < 180) { if (hit(k)) { g_briars[r].gone = 1; } }
+        }
+    }
+    let mut w: i64 = 0;
+    for (let mut q: i64 = 0; q < g_nb; q += 1) {
+        if (g_balls[q].t > 0) { g_balls[w].z = g_balls[q].z; g_balls[w].x = g_balls[q].x; g_balls[w].t = g_balls[q].t; g_balls[w].own = g_balls[q].own; g_balls[w].prey = g_balls[q].prey; g_balls[w].big = g_balls[q].big; g_balls[w].w = g_balls[q].w; w += 1; }
+    }
+    g_nb = w;
+    w = 0;
+    for (let mut q: i64 = 0; q < g_nr; q += 1) {
+        if (g_briars[q].gone == 0) { g_briars[w].z = g_briars[q].z; g_briars[w].x = g_briars[q].x; g_briars[w].gone = 0; w += 1; }
+    }
+    g_nr = w;
+    // bumps: side by side they push apart, and the one behind loses a little speed
+    for (let mut p: i64 = 0; p < 8; p += 1) {
+        for (let mut q: i64 = p + 1; q < 8; q += 1) {
+            let dz: i64 = rel(g_k[p].z / 256, g_k[q].z / 256);
+            let dx: i64 = g_k[q].x - g_k[p].x;
+            if (abs_i64(dz) < 80 && abs_i64(dx) < 220) {
+                let g: i64 = dx >= 0 ? 1 : 0 - 1;
+                let wd: i64 = (220 - abs_i64(dx)) / 12 + 2;
+                g_k[p].x -= g * wd; g_k[q].x += g * wd;
+                let bk: i64 = dz > 0 ? p : q;
+                g_k[bk].spd = (g_k[bk].spd * 995) / 1000;
+            }
+        }
+    }
+}
+// --- end import: rules.ember ---
+// --- begin import: render.ember ---
+// WILDFIRE KARTS - the race as the player sees it: the view with every kart, ball, briar and lantern placed in it, then the HUD of hud.ember
+// filled from the race. Nothing here changes the race.
+
+global g_t: i64 = 0;
+global g_look: i64 = 0;              // how far the camera leans into a drift, a pixel a tick
+global g_pop: i64 = 0;               // ticks the place number stays large after it changed
+global g_last_place: i64 = 8;
+global g_say_t: i64 = 0;             // the line across the middle: its kind, numbers and the ticks it still stays
+global g_say_id: i64 = 0;
+global g_say_a: i64 = 0;
+global g_say_b: i64 = 0;
+global g_say_c: i64 = 0;
+const SAY_LAP: i64 = 1;
+const SAY_FINAL: i64 = 2;
+const SAY_ITEM: i64 = 3;
+const SAY_GO: i64 = 4;
+global g_flame_all: bool = false;    // all twelve flames: the exhaust is violet for good
+
+fn say(id: i64, a: i64, b: i64, c: i64, ticks: i64) { g_say_id = id; g_say_a = a; g_say_b = b; g_say_c = c; g_say_t = ticks; }
+
+// the picture of kart i: pose (0 straight, 1 steering, 2 drifting, 3 side on) + 4 for mirrored
+fn kart_pose(i: i64) -> i64 {
+    if (g_k[i].spin > 0) { let s: i64 = (g_k[i].spin / 6) % 4; return ((s & 1) == 1 ? 3 : 0) + (s >= 2 ? 4 : 0); }
+    if (g_k[i].dr != 0) { return 2 + (g_k[i].dr > 0 ? 4 : 0); }
+    if (g_k[i].st >= 8) { return 1 + 4; }
+    if (g_k[i].st <= 0 - 8) { return 1; }
+    return 0;
+}
+fn kart_hidden(i: i64) -> bool { return g_k[i].safe > 0 && g_k[i].spin == 0 && g_k[i].bell == 0 && (g_t & 3) < 2; }
+
+fn draw_race() {
+    let p: i64 = g_pk;
+    let pz: i64 = g_k[p].z / 256;
+    let cz: i64 = wrap(pz - CAMZ, g_len);
+    let want: i64 = g_k[p].dr * 10;
+    if (g_look < want) { g_look += 1; } else if (g_look > want) { g_look -= 1; }
+    draw_world(cz, (g_k[p].x * 7) / 8, g_look);
+    for (let mut r: i64 = 0; r < NROW; r += 1) {
+        let sg: i64 = TRK_LAMP[g_trk * NROW + r];
+        if (sg < 0) { continue; }
+        for (let mut c: i64 = 0; c < 3; c += 1) { if (g_lamp_t[r * 3 + c] == 0) { add(V_LAMP, 0, 0, rel(cz, sg * SEG + 100), (c - 1) * 560); } }
+    }
+    for (let mut d: i64 = 0; d < 8; d += 1) {
+        if (kart_hidden(d)) { continue; }
+        add(V_KART, d, kart_pose(d), rel(cz, g_k[d].z / 256), g_k[d].x);
+    }
+    for (let mut b: i64 = 0; b < g_nb; b += 1) { add(V_BALL, 0, 0, rel(cz, g_balls[b].z), g_balls[b].x); }
+    for (let mut r: i64 = 0; r < g_nr; r += 1) { add(V_BRIAR, 0, 0, rel(cz, g_briars[r].z), g_briars[r].x); }
+    draw_things(g_k[p].wheel);
+    let px: i64 = row_cx[76] + px_of(g_k[p].x, 76);
+    if (g_k[p].dr != 0) { draw_sparks(px, 130, g_k[p].dr, g_k[p].tier, g_t); }
+    if (g_k[p].boost > 0) { draw_boost(px, 130, g_t, (g_k[p].big > 0 || g_flame_all) ? 1 : 0); }
+    if (g_k[p].bell > 0) { draw_bell(px, 130, g_k[p].bell, g_t); }
+    // the nearest fireball behind the player, in a red box under its lane
+    let mut near: i64 = 99999;
+    let mut nb: i64 = 0 - 1;
+    for (let mut b: i64 = 0; b < g_nb; b += 1) {
+        let dd: i64 = rel(g_balls[b].z, pz);
+        if (g_balls[b].own != p && dd > 0 && dd <= 1200 && dd < near) { near = dd; nb = b; }
+    }
+    if (nb >= 0 && g_k[p].fin == 0) {
+        hud_behind(row_cx[76] + px_of(g_balls[nb].x, 76), near, g_balls[nb].big, g_t);
+        let fast: i64 = near < 400 ? 4 : (near < 800 ? 8 : 14);
+        if (g_t % (fast * 2) == 0) { sfx_warn(); }
+    }
+}
+
+// the upcoming board: nearest corner start still ahead, or the one we are in
+fn board_ahead() {
+    let pz: i64 = g_k[g_pk].z / 256;
+    let mut dist: i64 = 9999;
+    let mut kind: i64 = 0;
+    let mut right: i64 = 0;
+    for (let mut i: i64 = 0; i < g_nc; i += 1) {
+        let d: i64 = rel(pz, g_cseg[i] * SEG);
+        if (d > 0 - 600 && d < dist) { dist = d; kind = g_ckind[i]; right = g_cright[i]; }
+    }
+    hud_corner(kind, right, dist, g_t);
+}
+
+fn draw_say() {
+    if (g_say_t <= 0) { return; }
+    g_say_t -= 1;
+    let c: i64 = g_say_id == SAY_ITEM ? 12 : (g_say_id == SAY_FINAL ? 10 : 12);
+    color(0); rect(0, 40, 160, 24); color(c); rect(0, 40, 1 * 160, 1); rect(0, 63, 160, 1);
+    textscale(2);
+    if (g_say_id == SAY_LAP) { centre("LAP 2", 44, c); }
+    else if (g_say_id == SAY_FINAL) { centre("FINAL LAP", 44, c); }
+    else if (g_say_id == SAY_ITEM) {
+        let it: i64 = g_say_a;
+        if (it == PEPPER) { centre("HOT PEPPER", 44, c); } else if (it == BALL) { centre("FIREBALL", 44, c); } else if (it == BRIAR) { centre("BRIAR", 44, c); } else { centre("BELL GLASS", 44, c); }
+    } else { centre("GO", 44, 13); }
+    textscale(1);
+    if (g_say_id == SAY_LAP) { color(7); cursor(40, 57); text("LAP TIME "); clock_at(g_say_a, 40 + textw("LAP TIME "), 57, 7); }
+    else if (g_say_id == SAY_FINAL) {
+        if (g_say_b >= 0) {
+            color(7); cursor(20, 57); driver_name(g_say_b); text(g_say_c > 0 ? " IS " : " IS "); num(g_say_a / 10); text("."); num(g_say_a % 10); text(g_say_c > 0 ? " S BEHIND" : " S AHEAD");
+        } else { centre("ONE MORE LAP", 57, 7); }
+    } else if (g_say_id == SAY_ITEM) {
+        let it: i64 = g_say_a;
+        color(7); cursor(8, 57);
+        if (it == PEPPER) { text("A: A LONG PUSH"); } else if (it == BALL) { text("A: ROLLS AHEAD IN YOUR LANE"); } else if (it == BRIAR) { text("A: DROPS BEHIND YOU AND WAITS"); } else { text("A: STOPS ONE HIT"); }
+        if (g_say_b == 1) { cursor(120, 57); color(12); text("PLUS"); }
+    }
+}
+
+// the whole race screen after the view: HUD, the line across the middle
+fn draw_hud() {
+    let p: i64 = g_pk;
+    let lap: i64 = g_k[p].lap + 1;
+    hud_place(g_k[p].place, lap < 1 ? 1 : (lap > 3 ? 3 : lap), g_pop);
+    if (g_pop > 0) { g_pop -= 1; }
+    hud_item(g_k[p].item, g_k[p].ibig, g_k[p].roll, g_t);
+    board_ahead();
+    plate(129, 24, 29, 9); clock_at(g_race_t, 132, 26, 7);
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_at[i] = clamp_i64(((g_k[i].z / 256) * 1000) / g_len, 0, 999); }
+    hud_strip(g_at[..], p);
+    draw_say();
+}
+global g_at: i64[8];
+// --- end import: render.ember ---
+// --- begin import: cup.ember ---
+// WILDFIRE KARTS - what a race leaves behind: the table, the cup, the flames, the records, and the save of all of it.
+
+global g_cup: bool = false;               // a cup (four races) is under way; false = one race
+global g_cup_race: i64 = 0;               // the race of the cup that is next or running, 0 to 3
+global g_ctime: i64[8];                   // cup time in ticks by driver
+global g_cord: i64[8];                    // drivers by cup standing
+global g_rord: i64[8];                    // drivers by place in the last race
+global g_carry: i64 = 0;                  // ticks of this race already driven before it was broken off (they count into the cup time)
+global g_after: i64 = 0;                  // what the driver card leads to: 0 the cup, 1 one race
+global g_new_fl: i64 = 0;                 // flames won in the last race (bit mask) and those the track had before
+global g_old_fl: i64 = 0;
+global g_wild_new: bool = false;          // this cup opened the WILD heat
+global g_lap_best: i64 = 0;
+global g_lap_start: i64 = 0;
+// the player's numbers of the last race
+global g_s_place: i64 = 8;
+global g_s_time: i64 = 0;
+global g_s_grass: i64 = 0;
+global g_s_hits: i64 = 0;
+global g_s_stut: i64 = 0;
+global g_s_push: i64 = 0;
+global g_s_gap: i64 = 0;                  // ticks behind the winner, or ahead of the second
+global g_s_beat: bool = false;
+global g_cup_place: i64 = 8;
+
+// the cup order: points, then the better total time
+fn cup_sort() {
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_cord[i] = i; }
+    for (let mut i: i64 = 1; i < 8; i += 1) {
+        let v: i64 = g_cord[i];
+        let mut j: i64 = i;
+        while (j > 0 && (g_pts[v] > g_pts[g_cord[j - 1]] || (g_pts[v] == g_pts[g_cord[j - 1]] && g_ctime[v] < g_ctime[g_cord[j - 1]]))) { g_cord[j] = g_cord[j - 1]; j -= 1; }
+        g_cord[j] = v;
+    }
+}
+fn cup_place_of(d: i64) -> i64 { for (let mut i: i64 = 0; i < 8; i += 1) { if (g_cord[i] == d) { return i + 1; } } return 8; }
+
+// the grid of the next race: the first race of a cup starts the player last; later the winner of the race before starts last
+fn grid_first() {
+    let mut n: i64 = 0;
+    for (let mut d: i64 = 7; d >= 0; d -= 1) { if (d != g_me) { g_grid[n] = d; n += 1; } }
+    g_grid[7] = g_me;
+}
+fn grid_from_result() { for (let mut i: i64 = 0; i < 8; i += 1) { g_grid[i] = g_rord[7 - i]; } }
+
+fn cup_new() {
+    g_cup = true; g_cup_race = 0; g_carry = 0; g_wild_new = false;
+    for (let mut d: i64 = 0; d < 8; d += 1) { g_pts[d] = 0; g_ctime[d] = 0; g_was[d] = d + 1; g_gain[d] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_rord[i] = i; }
+    cup_sort();
+    grid_first();
+    for (let mut i: i64 = 22; i < 28; i += 1) { g_sv[i] = 0; }
+    cup_save(1);
+}
+// the cup in slots 5 to 22; next = the race to come, 1 to 4 (0 = no cup under way)
+fn cup_save(next: i64) {
+    g_sv[2] = g_me; g_sv[3] = g_heat;
+    g_sv[5] = next == 0 ? 0 : next + 8 * g_heat + 16 * g_me;
+    for (let mut d: i64 = 0; d < 8; d += 1) { g_sv[6 + d] = g_pts[d]; g_sv[14 + d] = g_ctime[d]; }
+    let mut o: i64 = 0;
+    for (let mut i: i64 = 0; i < 8; i += 1) { o = o | (g_rord[i] << (i * 3)); }
+    g_sv[22] = o;
+    sv_commit();
+}
+fn cup_load() -> bool {
+    let c: i64 = g_sv[5];
+    if (c == 0) { return false; }
+    g_me = c / 16; g_heat = (c / 8) & 1; g_cup_race = (c & 7) - 1; g_cup = true;
+    for (let mut d: i64 = 0; d < 8; d += 1) { g_pts[d] = g_sv[6 + d]; g_ctime[d] = g_sv[14 + d]; g_was[d] = d + 1; g_gain[d] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_rord[i] = (g_sv[22] >> (i * 3)) & 7; }
+    cup_sort();
+    if (g_cup_race == 0) { grid_first(); } else { grid_from_result(); }
+    g_carry = g_sv[23];
+    g_trk = g_cup_race;
+    return true;
+}
+
+// ---- the end of a race for the player: the table of the race, points, stats, flames, records
+fn boards_amber_red() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < g_nc; i += 1) { if (g_ckind[i] == 1 || g_ckind[i] == 2) { n += 1; } }
+    return n * LAPS;
+}
+fn race_results() {
+    let me: i64 = g_pk;
+    for (let mut d: i64 = 0; d < 8; d += 1) {
+        if (g_k[d].fin > 0) { g_time[d] = g_k[d].fin; }
+        else {
+            let left: i64 = (LAPS - g_k[d].lap) * g_len - g_k[d].z / 256;
+            let sp: i64 = (g_k[d].top * 92) / 100;
+            g_time[d] = g_race_t + (left * 256) / (sp > 800 ? sp : 800);
+        }
+        g_rord[d] = d;
+    }
+    for (let mut i: i64 = 1; i < 8; i += 1) {
+        let v: i64 = g_rord[i];
+        let mut j: i64 = i;
+        while (j > 0 && (g_time[v] < g_time[g_rord[j - 1]] || (g_time[v] == g_time[g_rord[j - 1]] && g_k[v].prog > g_k[g_rord[j - 1]].prog))) { g_rord[j] = g_rord[j - 1]; j -= 1; }
+        g_rord[j] = v;
+    }
+    let mut place: i64 = 1;
+    for (let mut i: i64 = 0; i < 8; i += 1) { if (g_rord[i] == me) { place = i + 1; } }
+    g_s_place = place; g_s_time = g_time[me];                 // the race time is the race's alone; the ticks of a broken-off try count into the cup time only
+    g_s_grass = g_k[me].grass; g_s_hits = g_k[me].hits; g_s_stut = g_k[me].stut; g_s_push = g_k[me].push;
+    g_s_gap = place == 1 ? g_time[g_rord[1]] - g_time[me] : g_time[me] - g_time[g_rord[0]];
+    g_s_beat = g_s_time < TRK_PAR[g_trk];
+    // flames
+    g_old_fl = g_sv[36 + g_trk] & 7;
+    let mut nf: i64 = 0;
+    if (place == 1) { nf |= 1; }
+    if (g_s_beat) { nf |= 2; }
+    if (g_s_grass < 60) { nf |= 4; }
+    g_new_fl = nf & ~g_old_fl;
+    g_sv[36 + g_trk] = g_old_fl | nf;
+    g_flame_all = true;
+    for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
+    // records: best race and lap (all races), the cup afterwards
+    if (g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk]) { g_sv[28 + g_trk] = g_s_time; }
+    if (g_lap_best > 0 && (g_sv[32 + g_trk] == 0 || g_lap_best < g_sv[32 + g_trk])) { g_sv[32 + g_trk] = g_lap_best; }
+    if (g_cup) {
+        for (let mut d: i64 = 0; d < 8; d += 1) { g_was[d] = cup_place_of(d); }
+        for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = PLACE_PTS[i]; g_pts[g_rord[i]] += PLACE_PTS[i]; g_ctime[g_rord[i]] += g_time[g_rord[i]]; }
+        g_ctime[me] += g_carry;
+        for (let mut d: i64 = 0; d < 8; d += 1) { g_ctime[d] = sv_time(g_ctime[d]); }      // what is shown is what is saved
+        cup_sort();
+        g_sv[24 + g_cup_race] = sv_pack(place, g_s_grass / 60, g_s_hits, g_s_push);
+        g_carry = 0; g_sv[23] = 0;
+        if (g_cup_race >= 3) { cup_finish(); } else { cup_save(g_cup_race + 2); }
+    } else {
+        for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = 0; }
+        sv_commit();                                           // a single race never touches the cup under way, nor its saved ticks
+    }
+}
+// the fourth race is over: the best cup of its heat, the WILD heat, and no cup under way any more
+fn cup_finish() {
+    cup_sort();
+    g_cup_place = cup_place_of(g_me);
+    let h: i64 = g_heat;
+    if (g_sv[40 + h] == 0 || g_ctime[g_me] < g_sv[40 + h]) { g_sv[40 + h] = g_ctime[g_me]; }
+    if (g_sv[42 + h] == 0 || g_cup_place < g_sv[42 + h]) { g_sv[42 + h] = g_cup_place; }
+    g_wild_new = false;
+    if (h == 0 && g_cup_place <= 3 && !sv_wild_open()) { sv_setbit(0); g_wild_new = true; }
+    cup_save(0);
+}
+// a race broken off: the ticks driven so far count into the cup (they cannot be cheated away by starting again)
+fn carry_save() {
+    if (g_cup) { g_carry = sv_time(g_carry + g_race_t); g_sv[23] = g_carry; sv_commit(); }
+}
+
+// ---- what the coach says: the first true thing
+global g_coach_kind: i64 = 4;
+global g_coach_n: i64 = 0;
+global g_coach_m: i64 = 0;
+fn coach_pick() {
+    g_coach_kind = 4; g_coach_n = (g_s_gap > 0 ? g_s_gap : 0) / 60; g_coach_m = 0;
+    let boards: i64 = boards_amber_red();
+    if (g_s_grass > 300) { g_coach_kind = 0; g_coach_n = g_s_grass / 60; }
+    else if (g_s_hits >= 3) { g_coach_kind = 1; g_coach_n = g_s_hits; }
+    else if (g_s_stut >= 3) { g_coach_kind = 2; g_coach_n = g_s_stut; }
+    else if (g_s_push * 3 < boards) { g_coach_kind = 3; g_coach_n = g_s_push; g_coach_m = boards; }
+    else if (g_s_place == 1) { g_coach_kind = 5; g_coach_n = g_s_gap / 60; g_coach_m = g_s_beat ? 0 : TRK_PAR[g_trk]; }
+}
+// the page that says why: a row per race from the save, and the coach's word on the worst race
+fn why_fill() {
+    let mut worst: i64 = 0;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let v: i64 = g_sv[24 + i];
+        g_why_place[i] = v & 15; g_why_grass[i] = ((v >> 4) & 1023) * 60; g_why_hits[i] = (v >> 14) & 63; g_why_push[i] = (v >> 20) & 63;
+        if (g_why_place[i] > g_why_place[worst]) { worst = i; }
+    }
+    g_why_worst = worst;
+    g_coach_n = 0 - 1; g_coach_m = 0;
+    let mut boards: i64 = 0;
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) { let o: i64 = worst * 32 + i * 4; if (TRK_BOARD[o] >= 0 && (TRK_BOARD[o + 2] == 1 || TRK_BOARD[o + 2] == 2)) { boards += 1; } }
+    boards = boards * LAPS;
+    if (g_why_grass[worst] > 300) { g_coach_kind = 0; g_coach_n = g_why_grass[worst] / 60; }
+    else if (g_why_hits[worst] >= 3) { g_coach_kind = 1; g_coach_n = g_why_hits[worst]; }
+    else if (g_why_push[worst] * 3 < boards) { g_coach_kind = 3; g_coach_n = g_why_push[worst]; g_coach_m = boards; }
+    else { g_coach_kind = 4; }
+}
+global g_why_worst: i64 = 0;
+fn records_fill() {
+    for (let mut i: i64 = 0; i < 4; i += 1) { g_rec_race[i] = g_sv[28 + i]; g_rec_lap[i] = g_sv[32 + i]; g_rec_fl[i] = g_sv[36 + i]; }
+    for (let mut h: i64 = 0; h < 2; h += 1) { g_rec_cup[h] = g_sv[40 + h]; g_rec_place[h] = g_sv[42 + h]; }
+}
+fn open_tracks() -> i64 { let mut n: i64 = 1; for (let mut t: i64 = 1; t < 4; t += 1) { if (g_sv[28 + t] > 0) { n = t + 1; } } return n; }
+// --- end import: cup.ember ---
+// --- begin import: game.ember ---
+// WILDFIRE KARTS - the screens and how they follow each other: title, driver, next race, the race (lamps, run, the line, pause), result,
+// flames, cup table, podium, why, ending, records, how to drive.
+
+const M_TITLE: i64 = 0;
+const M_DRIVER: i64 = 1;
+const M_NEXT: i64 = 2;
+const M_RACE: i64 = 3;
+const M_RESULT: i64 = 4;
+const M_FLAMES: i64 = 5;
+const M_CUP: i64 = 6;
+const M_PODIUM: i64 = 7;
+const M_WHY: i64 = 8;
+const M_ENDING: i64 = 9;
+const M_RECORDS: i64 = 10;
+const M_HOW: i64 = 11;
+const M_ASK: i64 = 12;
+const RS_LAMPS: i64 = 0;
+const RS_RUN: i64 = 1;
+const RS_FINISH: i64 = 2;
+const RS_PAUSE: i64 = 3;
+
+global g_mode: i64 = 0;
+global g_show: i64 = 0;                 // ticks since the screen opened
+global g_rs: i64 = 0;
+global g_pre: i64 = 0;                  // ticks of the start sequence: lamps at 45, 90, 135, green at 180
+global g_fin_t: i64 = 0;                // ticks since the player crossed the line
+global g_sel: i64 = 0;
+global g_psel: i64 = 0;
+global g_resume: bool = false;
+global g_newcup: bool = false;
+global g_tune: i64 = 0 - 1;
+global g_start_b: i64 = 0;              // the first press of B around the start: 1 good, 2 too early
+global g_count: i64 = 0;                // the 20 second count when everybody but the player has finished
+global g_ask: i64 = 1;
+global g_how: i64 = 0;
+global g_end_page: i64 = 0;
+global g_big_prev: i64 = 0;
+global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
+
+fn song_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
+fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
+
+fn open_mode(m: i64) {
+    g_mode = m; g_show = 0;
+    if (m == M_TITLE) { pal_menu(); title_logo_load(); load_road(0); song_for(0); g_resume = g_sv[5] != 0; g_newcup = false; g_heat = g_sv[3] & 1; }
+    else if (m == M_DRIVER || m == M_PODIUM) { pal_cards(); art_faces(); song_for(m == M_DRIVER ? 0 : 5); }
+    else if (m == M_NEXT) { load_road(g_trk); load_race_art(g_trk); song_for(1 + g_trk); }
+    else if (m == M_RESULT || m == M_FLAMES || m == M_CUP || m == M_WHY || m == M_RECORDS) { pal_cards(); song_for(5); if (m == M_RECORDS) { records_fill(); } if (m == M_WHY) { why_fill(); } }
+    else if (m == M_ENDING) { pal_menu(); load_road(0); song_for(5); }
+    else if (m == M_HOW) { pal_cards(); art_road(); art_signs(); song_for(0); }
+    else if (m == M_ASK) { pal_menu(); }
+}
+
+fn next_after_flames() {
+    if (g_cup) { g_order = g_cord; open_mode(M_CUP); } else { open_mode(M_TITLE); }
+}
+fn after_result() { if (g_new_fl != 0) { open_mode(M_FLAMES); } else { next_after_flames(); } }
+
+// ---- the race
+fn race_begin() {
+    load_race_art(g_trk);
+    race_setup(g_trk, g_me, 0);
+    g_mode = M_RACE; g_show = 0; g_rs = RS_LAMPS; g_pre = 0; g_fin_t = 0; g_start_b = 0; g_count = 0; g_look = 0; g_pop = 0; g_say_t = 0;
+    g_last_place = 8; g_lap_best = 0; g_lap_start = 0;
+    g_k[g_me].cough = 0;
+    song_for(1 + g_trk);
+    music_pause(0);
+}
+fn player_input() {
+    let l: bool = btn(0) || stick(0, 0) < 0 - 50;
+    let r: bool = btn(1) || stick(0, 0) > 50;
+    g_p_dir = (r ? 1 : 0) - (l ? 1 : 0);
+    g_p_drift = btn(5) || btn(11);
+    g_p_brake = btn(3) || stick(0, 1) > 50;
+    g_p_use = btnp(4) || btnp(8);
+}
+// the race goes on: events of the player's kart become lines across the screen
+// the road's own noises: a barrel rumbles as it nears, a vent flares when it begins to glow
+fn things_sound() {
+    let pz: i64 = g_k[g_pk].z / 256;
+    for (let mut h: i64 = 0; h < NTHING; h += 1) {
+        let o: i64 = g_trk * 45 + h * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        if (kind != TH_BARREL && kind != TH_FIRE) { continue; }
+        let d: i64 = rel(pz, TRK_THING[o + 1] * SEG + 100);
+        if (d < 0 || d > 1400) { continue; }
+        if (kind == TH_BARREL && g_t % 30 == 0 && d < 900) { sfx_rumble(); }
+        if (kind == TH_FIRE && fire_state(g_race_t, TRK_THING[o + 3]) == 1 && fire_state(g_race_t - 1, TRK_THING[o + 3]) == 0) { sfx_flare(); }
+    }
+}
+fn race_events() {
+    things_sound();
+    let p: i64 = g_pk;
+    if (g_k[p].place != g_last_place) { g_pop = 14; g_last_place = g_k[p].place; }
+    let lt: i64 = g_race_t - g_lap_start;
+    if (g_lap_ev > 0) {                                           // every lap counts for the best lap, the last one too
+        g_lap_start = g_race_t;
+        if (g_lap_best == 0 || lt < g_lap_best) { g_lap_best = lt; }
+    }
+    if (g_lap_ev > 0 && g_k[p].fin == 0) {
+        if (g_lap_ev == 1) { say(SAY_LAP, lt, 0, 0, 90); }
+        if (g_lap_ev == 2) {
+            let mut other: i64 = 0 - 1;
+            let mut dist: i64 = 0;
+            let pz: i64 = g_k[p].z / 256;
+            let pl: i64 = g_k[p].place;
+            for (let mut q: i64 = 0; q < 8; q += 1) { if (g_k[q].place == (pl > 1 ? pl - 1 : 2)) { other = q; dist = rel(pz, g_k[q].z / 256); } }
+            let sp: i64 = g_k[p].spd > 1500 ? g_k[p].spd : 1500;
+            say(SAY_FINAL, (abs_i64(dist) * 256 * 10) / (sp * 60), other, pl > 1 ? 0 : 1, 90);
+            audio_final_lap(g_trk + 1);
+        }
+        if (g_cup) { g_sv[23] = clamp_i64(g_carry + g_race_t, 0, 99999); sv_commit(); }
+    }
+    if (g_got_ev > 0 && !sv_explained(g_got_ev)) { sv_setbit(8 + g_got_ev); say(SAY_ITEM, g_got_ev, g_k[p].ibig, 0, 110); sv_commit(); }
+    if (g_hit_ev == 1) { sfx_hit(); } else if (g_hit_ev == 2) { sfx_bellbreak(); }
+    if (g_k[p].big > 0 && g_big_prev == 0) { audio_pepper(true); }
+    if (g_k[p].big == 0 && g_big_prev > 0) { audio_pepper(false); }
+    g_big_prev = g_k[p].big;
+}
+fn race_tick_all() {
+    player_input();
+    if (g_rs == RS_LAMPS) {
+        g_pre += 1;
+        if (g_pre == 45 || g_pre == 90 || g_pre == 135) { sfx_lamp(); }
+        if (btnp(5) || btnp(11)) {
+            if (g_start_b == 0) {
+                if (g_pre >= 166) { g_start_b = 1; } else if (g_pre >= 45) { g_start_b = 2; }
+            }
+        }
+        if (g_pre >= 180) { g_rs = RS_RUN; g_race_t = 0; sfx_green(); if (g_start_b == 1) { g_k[g_pk].boost = 45; } else if (g_start_b == 2) { g_k[g_pk].cough = 35; } sv_tip_read(g_trk); }
+        set_places();
+        return;
+    }
+    if (g_rs == RS_RUN && g_race_t < 12 && g_start_b == 0 && (btnp(5) || btnp(11))) { g_start_b = 1; g_k[g_pk].boost = 45; }
+    if (g_rs == RS_PAUSE) { return; }
+    race_tick();
+    race_events();
+    if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; g_say_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
+    if (g_rs == RS_RUN && g_nfin >= 7) { g_count += 1; if (g_count >= 1200) { g_k[g_pk].fin = g_race_t; g_nfin += 1; } } else { g_count = 0; }
+    if (g_rs == RS_FINISH) {
+        g_fin_t += 1;
+        if ((g_fin_t >= 150 && btnp(4)) || g_fin_t >= 360) { race_done(); }
+    }
+}
+fn race_done() {
+    race_results(); coach_pick(); sv_commit();
+    g_order = g_rord;
+    open_mode(M_RESULT);
+}
+
+fn draw_finish() {
+    let p: i64 = g_k[g_pk].place;
+    textscale(4); color(0); cursor(53, 33); num(p); ordinal(p);
+    color(place_col(p)); cursor(51, 31); num(p); ordinal(p); textscale(1);
+    if (g_fin_t >= 150) { foot("A: ON"); }
+}
+
+fn tick_race() {
+    race_tick_all();
+    if (g_fast == 0) {
+        draw_race();
+        draw_hud();
+        if (g_rs == RS_LAMPS) {
+            draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
+            if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
+        } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
+        if (g_rs == RS_RUN && g_count > 0) { plate(46, 27, 68, 9); color(10); cursor(50, 29); text("LAST CALL "); num((1200 - g_count) / 60 + 1); }
+        if (g_rs == RS_FINISH) { draw_finish(); }
+        if (g_rs == RS_PAUSE) { card_pause(g_psel); }
+    }
+    if (g_rs == RS_RUN || g_rs == RS_LAMPS) {
+        if (btnp(6)) { g_pause_from = g_rs; g_rs = RS_PAUSE; g_psel = 0; music_pause(1); sfx_click(); }
+    } else if (g_rs == RS_PAUSE) { pause_tick(); }
+}
+global g_pause_from: i64 = 1;
+fn pause_tick() {
+    if (btnp(2)) { g_psel = (g_psel + 2) % 3; sfx_click(); }
+    if (btnp(3)) { g_psel = (g_psel + 1) % 3; sfx_click(); }
+    if (btnp(6) || (btnp(4) && g_psel == 0)) { g_rs = g_pause_from; music_pause(0); }
+    else if (btnp(4) && g_psel == 1) { carry_save(); g_tune = 0 - 1; race_begin(); }   // the tune starts over, too: the final lap had made it faster
+    else if (btnp(4)) { carry_save(); music_pause(0); open_mode(M_TITLE); }
+}
+// --- end import: game.ember ---
+// --- begin import: screens.ember ---
+// WILDFIRE KARTS - one tick of every screen that is not the race: what the buttons do there, and which screen comes next.
+
+fn ask_tick() {
+    draw_backdrop(g_t);
+    panel(30, 50, 100, 40, 12);
+    centre("START A NEW CUP?", 56, 12);
+    color(7); cursor(34, 65); text("THE CUP UNDER WAY IS LOST.");
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let x: i64 = 46 + i * 40;
+        if (g_ask == i) { color(12); rect(x - 3, 77, 28, 9); }
+        color(g_ask == i ? 0 : 7); cursor(x, 79); if (i == 0) { text("YES"); } else { text("NO"); }
+    }
+    if (btnp(0) || btnp(1)) { g_ask = 1 - g_ask; sfx_click(); }
+    if (btnp(5)) { open_mode(M_TITLE); }
+    if (btnp(4)) { if (g_ask == 0) { g_after = 0; open_mode(M_DRIVER); } else { open_mode(M_TITLE); } g_ask = 1; }
+}
+// the night road of the title, without its logo and menu: behind the ending and the question
+fn draw_backdrop(t: i64) {
+    color(2); rect(0, 0, 160, 58);
+    for (let mut i: i64 = 0; i < 20; i += 1) { pset((i * 53 + 7) % 160, (i * 31) % 52, (t / 20 + i) % 6 == 0 ? 7 : 6); }
+    hills(t / 6 % 1280, 4, 10, 1);
+    draw_road(0, (t * 8) % g_len, 0, 0);
+    for (let mut i: i64 = 7; i >= 1; i -= 1) {
+        let dy: i64 = 60 + (i % 2) * 9 - (i / 6) * 16;
+        let l: i64 = (i % 4) * 620 - 930 + sin32(t / 6 + i * 9);
+        draw_kart((i + 7) % 8, row_cx[dy] + px_of(l, dy), HZ + dy, dy, 0, 0, t / 3);
+    }
+}
+
+fn title_tick() {
+    card_title(g_sel, g_resume && !g_newcup, sv_wild_open(), g_t);
+    if (sv_wild_open()) { color(0); rect(115, 68, 21, 9); color(g_heat == 0 ? 11 : 10); cursor(118, 70); text(g_heat == 0 ? "WARM" : "WILD"); }
+    if (g_resume && g_sel == 0) { foot(g_newcup ? "LEFT RIGHT: GO ON   A: NEW CUP" : "LEFT RIGHT: NEW CUP  A: GO ON"); }
+    if (btnp(2)) { g_sel = (g_sel + 3) % 4; sfx_click(); }
+    if (btnp(3)) { g_sel = (g_sel + 1) % 4; sfx_click(); }
+    if (btnp(0) || btnp(1)) {
+        if (g_resume && g_sel == 0) { g_newcup = !g_newcup; sfx_click(); }
+        else if (sv_wild_open()) { g_heat = 1 - g_heat; g_sv[3] = g_heat; sfx_click(); }
+    }
+    if (btnp(4) || btnp(6)) {
+        if (g_sel == 0) {
+            if (g_resume && !g_newcup) { if (cup_load()) { open_mode(M_NEXT); } }
+            else if (g_resume) { g_ask = 1; open_mode(M_ASK); }
+            else { g_after = 0; g_me = g_sv[2]; open_mode(M_DRIVER); }
+        } else if (g_sel == 1) { g_after = 1; g_me = g_sv[2]; open_mode(M_DRIVER); }
+        else if (g_sel == 2) { open_mode(M_RECORDS); }
+        else { g_how = 0; open_mode(M_HOW); }
+    }
+}
+fn driver_tick() {
+    card_driver(g_me, g_t);
+    if (btnp(0)) { g_me = (g_me + 7) % 8; sfx_click(); }
+    if (btnp(1)) { g_me = (g_me + 1) % 8; sfx_click(); }
+    if (btnp(5)) { open_mode(M_TITLE); }
+    if (btnp(4)) {
+        g_sv[2] = g_me;
+        if (g_after == 0) { cup_new(); g_trk = 0; } else { g_cup = false; g_trk = 0; grid_first(); }
+        open_mode(M_NEXT);
+    }
+}
+fn next_tick() {
+    g_race_t = g_t;
+    draw_world(wrap(g_t * 6, g_len), 0, 0);
+    draw_things(0);
+    let place: i64 = cup_place_of(g_me);
+    card_next(g_cup ? g_cup_race + 1 : 1, g_t, place, g_pts[g_me], g_sv[28 + g_trk], g_sv[36 + g_trk]);
+    if (!g_cup) {
+        panel(4, 4, 152, 18, 12); color(12); cursor(9, 10); text("ONE RACE"); color(7); cursor(80, 10); text("LEFT RIGHT: TRACK");
+        let n: i64 = open_tracks();
+        if (btnp(0) || btnp(1)) { g_trk = (g_trk + (btnp(1) ? 1 : n - 1)) % n; load_road(g_trk); load_race_art(g_trk); song_for(1 + g_trk); sfx_click(); }
+    }
+    if (btnp(5)) { open_mode(M_TITLE); }
+    if (btnp(4)) { race_begin(); }
+}
+fn result_tick() {
+    cls(1);
+    g_order = g_rord;
+    card_table(false, g_cup ? g_cup_race + 1 : g_trk + 1, g_show / 6, g_t);
+    card_coach(g_coach_kind, g_coach_n, g_coach_m, g_trk);
+    foot(g_show < 50 ? "A: SHOW ALL" : "A: ON");
+    if (btnp(4)) { if (g_show < 50) { g_show = 50; } else { after_result(); } }
+}
+fn flames_tick() {
+    cls(1);
+    panel(20, 30, 120, 70, 12);
+    centre("FLAMES", 36, 12);
+    color(7); cursor((160 - track_name_w(g_trk)) / 2, 48); track_name(g_trk);
+    let shown: i64 = (g_show > 20 ? 1 : 0) | (g_show > 40 ? 2 : 0) | (g_show > 60 ? 4 : 0);
+    card_flames(g_old_fl | (g_new_fl & shown), 54, 70);
+    if (g_show == 21 || g_show == 41 || g_show == 61) { sfx_ready(); }
+    foot("A: ON");
+    if (btnp(4) && g_show > 30) { g_new_fl = 0; next_after_flames(); }
+}
+fn next_line(t: i64, x: i64, y: i64) {
+    cursor(x, y); text("NEXT: "); track_name(t); cursor(x, y + 6);
+    if (t == 1) { text("BARRELS ROLL ACROSS THE PIER."); } else if (t == 2) { text("ICE: NO DRIFT, HARD TO STEER."); } else if (t == 3) { text("VENTS GLOW, THEN BURN."); } else { text("ARROWS ON THE ROAD PUSH YOU."); }
+}
+fn cup_tick() {
+    cls(1);
+    g_order = g_cord;
+    card_table(true, g_cup_race + 1, 8, g_t);
+    color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7);
+    if (g_cup_race < 3) { next_line(g_cup_race + 1, 6, 124); foot("A: NEXT RACE"); }
+    else { cursor(6, 124); text("THE CUP IS OVER."); cursor(6, 130); text("EIGHT DRIVERS, FOUR TRACKS."); foot("A: THE PODIUM"); }
+    if (btnp(4)) {
+        if (g_cup_race < 3) { g_cup_race += 1; g_trk = g_cup_race; grid_from_result(); open_mode(M_NEXT); }
+        else { g_order = g_cord; open_mode(M_PODIUM); }
+    }
+}
+fn podium_tick() {
+    g_order = g_cord;
+    card_podium(g_cup_place, g_t);
+    if (g_show == 30) { if (g_cup_place <= 3) { sfx_fanfare(); } }
+    foot("A: SEE WHY");
+    if (btnp(4) && g_show > 90) { open_mode(M_WHY); }
+}
+fn why_tick() {
+    let first: i64 = g_cord[0];
+    card_why(g_cup_place, g_pts[g_me], first, g_pts[first], g_coach_kind, g_coach_n, g_coach_m, g_why_worst);
+    if (btnp(4)) { if (g_cup_place <= 3) { g_end_page = 0; open_mode(M_ENDING); } else { open_mode(M_TITLE); } }
+}
+fn ending_tick() {
+    draw_backdrop(g_t);
+    panel(1, 62, 158, 62, 12);
+    if (g_cup_place == 1) {
+        centre("THE LAST LANTERN OF THE RIM IS LIT.", 70, 12);
+        centre("ALL NIGHT THE EIGHT DRIVE HOME BY IT.", 82, 7); centre("THE CUP BURNS ON YOUR SHELF.", 94, 7);
+    } else {
+        color(7); cursor(80 - (textw("THE CUP WENT TO ") + textw_name(g_cord[0]) + 4) / 2, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
+        centre("BUT THE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
+    }
+    if (g_wild_new) { centre("THE WILD CUP IS OPEN.", 108, 10); }
+    foot("A: TITLE");
+    if (btnp(4) && g_show > 90) { open_mode(M_TITLE); }
+}
+fn textw_name(d: i64) -> i64 { return d == 0 ? textw("ROMI") : (d == 1 ? textw("WICK") : (d == 2 ? textw("TUCK") : (d == 3 ? textw("COIL") : (d == 4 ? textw("CLINKER") : (d == 5 ? textw("NIX") : (d == 6 ? textw("KETTLE") : textw("CAIRN"))))))); }
+fn records_tick() {
+    card_records(g_t);
+    if (btnp(5) || btnp(4)) { open_mode(M_TITLE); }
+}
+fn how_tick() {
+    card_how(g_how, g_t);
+    if (btnp(4)) { if (g_how == 0) { g_how = 1; } else { open_mode(M_TITLE); } }
+    if (btnp(5)) { if (g_how == 1) { g_how = 0; } else { open_mode(M_TITLE); } }
+}
+// --- end import: screens.ember ---
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    g_me = g_sv[2]; g_heat = g_sv[3] & 1;
+    art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
+    g_flame_all = true;
+    for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
+    load_road(0);
+    open_mode(M_TITLE);
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
+    g_tune = 0 - 1;
+    open_mode(g_mode == M_RACE ? M_NEXT : g_mode);
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    g_show += 1;
+    if (g_mode == M_RACE) { tick_race(); }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_DRIVER) { driver_tick(); }
+    else if (g_mode == M_NEXT) { next_tick(); }
+    else if (g_mode == M_RESULT) { result_tick(); }
+    else if (g_mode == M_FLAMES) { flames_tick(); }
+    else if (g_mode == M_CUP) { cup_tick(); }
+    else if (g_mode == M_PODIUM) { podium_tick(); }
+    else if (g_mode == M_WHY) { why_tick(); }
+    else if (g_mode == M_ENDING) { ending_tick(); }
+    else if (g_mode == M_RECORDS) { records_tick(); }
+    else if (g_mode == M_HOW) { how_tick(); }
+    else { ask_tick(); }
+}

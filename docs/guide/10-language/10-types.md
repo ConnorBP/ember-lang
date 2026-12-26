@@ -74,6 +74,18 @@ let a: i16 = 10;
 let b: i64 = a;   // implicit widen, no cast needed
 ```
 
+A whole number becomes a typed enum with `n as E`. A constant that is no value of `E` is a compile error; any other number is checked
+when the cast runs, and a number that is no variant traps (`enum cast: the number is not a value of enum 'E' (its values are 0, 1, 2)`).
+`sizeof(E)` is the size of the number behind `E`, and `E::A as i64` and `n as E` with a constant `n` work in `static_assert`. A `const`
+or a global that starts as `K as E` is judged when compiling, too. An enum whose values have more than 64 gaps cannot be cast to: pick
+the variant with a `match` instead. An untyped
+enum has no such cast: declare it as `enum E : i32 { ... }` (inside a `namespace M` write the bare `E`).
+
+```ember
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn dir_of(n: i64) -> Dir { return n as Dir; }   // traps when n is not 0, 1 or 2
+```
+
 Narrowing, signed-unsigned conversion, and int-float conversion all require an explicit `as` cast. See
 [Expressions and Operators](40-expressions-operators.md) for the full cast rules.
 
@@ -352,7 +364,7 @@ fn tell(who: u8[]) {
 
 `says[k]` and `get(says, k, d)` give a `u8[]` that looks into the map's letters, **with the rules of the key of a walk**: use it in its
 round (measure it, compare it, draw it, hand it to a function that only reads it, copy it into a buffer of your own), but do not
-return it, keep it in a global or in a field, or write through it (`says[k][0] = 'x'` and `blob_load(says[k], ...)` are refused). After
+return it, keep it in a global, a field, a struct or array literal, or write through it (`says[k][0] = 'x'` and `blob_load(says[k], ...)` are refused; so is `S{t: k}` and `let a = [k]`: copy the letters into a `u8[..N]` first). A text of a map is a `u8[]`, not a `string` handle: a variable or parameter that takes it is written `u8[]`. After
 you put new texts into the same map, read the text again: a text you hold keeps its letters while other keys are added, and the letters are
 reused only after the map has made room twice, or after `clear` and new texts; it never reads memory that is not the map's. There is no
 `says[k] += "x"`: write the whole text again. `m[a] = m[b]` works in the same map, `ys = xs` and `let c: map[u32]string = xs` copy the texts, a helper
@@ -411,7 +423,8 @@ let view: u8[] = buf[..];
 ```
 
 The length of a slice is `s.len` (also written `len(s)` or `s.len()`). It is an `i64`, read-only, and works the
-same on fixed arrays (a compile-time constant) and string literals.
+same on fixed arrays (a compile-time constant) and string literals. `s.len()` always means the length, also when your script
+has its own `fn len`; only the plain call `len(s)` goes to your function.
 
 Like fixed arrays, slice indexing accepts any integer index type and is
 **bounds-checked at runtime** (a slice's length is a runtime field, so the

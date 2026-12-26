@@ -34,6 +34,8 @@ fn w_enter(arg: i64) {
     g_w_t = 0;
     g_w_wave = 0;
     g_w_kills = 0;
+    g_w_early = 0;
+    g_w_spawned = 0;
     g_w_spd = 1;
     g_w_win = 0;
     g_w_msgt = 0;
@@ -91,7 +93,7 @@ fn w_finish(win: bool) {
     }
     let n: i64 = g_w_night;
     g_w_stars = 1 + (g_w_glow >= 7 ? 1 : 0) + (g_w_glow >= GLOW_MAX ? 1 : 0);
-    g_w_score = g_w_glow * 1000 + min_i64(g_w_gold, 999);
+    g_w_score = g_w_glow * 1000 + w_early_points();
     g_w_best = g_sv[SAV_BEST + n];
     g_w_newbest = g_w_score > g_w_best;
     if (g_w_newbest) { g_sv[SAV_BEST + n] = g_w_score; }

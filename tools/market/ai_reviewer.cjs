@@ -54,7 +54,7 @@ const EMBER_NATIVES = new Set([
   'vox_draw', 'vox_pick', 'vox_at', 'vox_spr', 'vox_icon', 'body_set', 'body_size', 'body_vel', 'body_step',
   'body_get', 'vox_light', 'vox_base', 'vox_tidy', 'vox_pack', 'vox_unpack', 'vox_path', 'vox_toward', 'vox_relight',
   'blob_save', 'blob_load', 'blob_info', 'pad_caps', 'leaving', 'music_filter', 'gpu', 'away', 'vox_view', 'at',
-  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'vox_sun', 'thing_put', 'thing_get', 'thing_set', 'thing_del', 'thing_near', 'thing_nth', 'abs', 'min', 'max',
+  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'vox_sun', 'thing_put', 'thing_get', 'thing_set', 'thing_del', 'thing_near', 'thing_nth', 'sget', 'abs', 'min', 'max',
   'clamp', 'sin', 'cos', 'sqrt', 'atan2', 'floor', 'ceil', 'len', 'print', 'println', 'print_i64', 'string_length',
   'string_substr', 'srand', 'ticks',
 ]);

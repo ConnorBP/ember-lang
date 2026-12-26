@@ -368,7 +368,7 @@ fn scene_draw() {
     if (n >= total) {
         if ((g_t / 24) % 2 == 0) { ui_label_c("PRESS A", 131, GLOW); }
     } else {
-        ui_label_c("START: SKIP", 131, FROST);
+        ui_label_c("A: FASTER   START: SKIP", 131, FROST);
     }
 }
 

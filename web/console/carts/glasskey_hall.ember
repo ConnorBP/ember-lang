@@ -1,0 +1,3966 @@
+// GLASSKEY HALL (cart id glasskey_hall), game 2 of the Romi series: a rhythm game. Plan: docs/planning/plan_ROMIS_CASTLE.md section 3.
+// Romi, the castle's lantern-keeper fairy, plays the great organ awake. Its keys came down the four lanes as INK and GLASS: strike the
+// ink on the line, spare the glass. Four songs, a score and up to three stars each, a small story, and an ending after the last.
+//
+//   Menus:  UP / DOWN choose, A or START confirm, B back, LEFT / RIGHT change an option, SELECT on the song list swaps lanes 3 and 4
+//   Songs:  LEFT, DOWN, B, A are the four lanes (their glyphs sit under the hit line); START pauses; RIGHT, UP and SELECT do nothing
+//
+// Save slots (64 int32): 0..30 the cart's block (magic "GKH" v1, progress, best scores, stars, options, accuracy), 31 its checksum
+// (a bad magic or checksum starts a new save), 32..53 free, 54..57 the test harness's op channel (never touched by the cart).
+
+// the palette, buttons, modes, the song tables, save-slot numbers and the shared globals
+// --- begin import: constants.ember ---
+// GLASSKEY HALL - constants, palette, mode ids, save-slot numbers, the song tables and the shared globals.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Slots 54..57 belong to the test harness and
+// are never read or written by the cart.
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's: only the Romi art and the Romi helpers of ui use it) ----
+const VOID: i64 = 0;     // outlines, ink keys
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // lane floor, metal
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text, glass
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+const REPEAT_FIRST: i64 = 16;
+const REPEAT_EVERY: i64 = 8;
+
+// ---- modes: g_mode is changed only by mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_SCENE: i64 = 1;       // a typed story card (g_scene says which)
+const M_SONGS: i64 = 2;       // the song list
+const M_PLAY: i64 = 3;        // a song: loading, ready, playing, paused, failed, results
+const M_ENDING: i64 = 4;
+const FADE_LEN: i64 = 10;
+
+// ---- scenes (g_scene): 0 the intro, 1..3 the card after song 1..3 ----
+const SCENE_INTRO: i64 = 0;
+
+// ---- title screens (g_scr) ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_ERASE: i64 = 2;
+const ERASE_HOLD: i64 = 90;
+
+// ---- the song tables: 0 CANDLESTEP, 1 INK AND GLASS, 2 TURRET REEL, 3 HUSH NOCTURNE (plan 3.3-3.5) ----
+const NSONGS: i64 = 4;
+const SONG_TPS: i64[4] = [9, 8, 7, 6];                 // ticks a step
+const SONG_STEPS: i64[4] = [512, 576, 640, 704];       // bars x 16
+const SONG_NPOS: i64[4] = [5, 5, 6, 6];                // order entries
+const SONG_SC4: i64[4] = [4, 5, 6, 7];                 // scroll in quarter pixels a tick
+const SONG_R: i64[4] = [600, 650, 690, 735];           // clear: hits / (ink + 2 strays) in thousandths
+const SONG_K: i64[4] = [7, 8, 9, 10];                  // fall silent: fewer than K hits among the last 20 judged
+const SONG_BPM: i64[4] = [100, 112, 128, 150];
+
+// ---- the hall's look and the judge windows (plan 3.1, 3.3) ----
+const HIT_Y: i64 = 120;
+const LANE_X0: i64 = 33;
+const LANE_PITCH: i64 = 24;
+const LANE_W: i64 = 22;
+const KEY_H: i64 = 10;
+const WIN_BRIGHT: i64 = 3;
+const WIN_GOOD: i64 = 6;
+const WIN_GLASS: i64 = 4;
+const WIN_NEAR: i64 = 12;
+const HOLD_SLACK: i64 = 4;
+const HARM_N: i64 = 20;
+const PANES: i64 = 3;
+const SCORE_CAP: i64 = 999999;
+
+// ---- the Global Scoreboard (the overlay is scoreboard.ember: the shared overlay without the colour TIDE, which is Romi's) ----
+// four boards, one per song: board 0 "main" is the first song, then "song2", "song3", "song4". A board takes the song's score
+// when the song is cleared (the score of a failed song posts nothing); the server keeps the better score of a name.
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
+const LB_BOARDS: i64 = 4;
+fn lb_cart_board(i: i64) -> i64 {
+    if (i == 1) { return lb_board("song2"); }
+    if (i == 2) { return lb_board("song3"); }
+    if (i == 3) { return lb_board("song4"); }
+    return lb_board("main");
+}
+fn lb_cart_board_label(i: i64) {
+    text("SONG ");
+    num(i + 1);
+}
+const OFFSET_MAX: i64 = 12;
+const POP_LIFE: i64 = 12;       // ticks a judgement label stays on its lane's socket
+
+// ---- the save: one block of 32 slots (checksum in 31); 54..57 the test harness; nothing here is per-tick ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x474B4801, "GKH", v1
+const SAV_PROGRESS: i64 = 1;     // bit 0 intro seen; 1..4 songs cleared; 5 the ending seen
+const SAV_BEST: i64 = 2;         // 2..5 best score per song (at most 999,999)
+const SAV_STARS: i64 = 6;        // bits 0-7 stars (2 bits a song)
+const SAV_OPTIONS: i64 = 7;      // bits 0-3 music volume; 4 SWAP; 5-9 OFFSET + 12
+const SAV_ACC: i64 = 8;          // bits 0-31 best accuracy per song (8 bits each, percent)
+const SAV_PLAYS: i64 = 9;        // songs played (capped)
+const SAV_SUM: i64 = 31;
+const SAV_LEN: i64 = 32;
+const SAV_MAGIC_VALUE: i64 = 0x474B4801;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SV_FRESH: i64 = 0;
+const SV_VALID: i64 = 1;
+const SV_BAD: i64 = 2;
+const NEW_SAVE_T: i64 = 150;
+
+// ---- shared globals ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;
+global g_scr: i64 = 0;
+global g_scene: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_t: i64 = 0;             // ticks since boot (cosmetic clocks only; the judged clock is g_k_rt)
+global g_lcg: i64 = 12345;       // cosmetic randomness: it never feeds a game state
+global g_sv: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_sv_status: i64 = 1;
+global g_sv_notice: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_song: i64 = 0;          // the song being played or highlighted (0..3)
+global g_off: i64 = 0;           // OFFSET in ticks, from the save
+global g_swap: bool = false;
+// --- end import: constants.ember ---
+// the input layer: cancel rule, arm-on-release latch, B over A
+// --- begin import: input.ember ---
+// GLASSKEY HALL - the input layer (plan 9.5; copied from ROMI'S CASTLE). Every mode reads buttons through here, never through btn()/btnp() directly.
+//
+// Cancel rule: with both buttons of a pair held an axis is 0 (hardware cannot send that pair, a keyboard can).
+// Arm-on-release latch: a button counts only after the cart has seen it up. in_disarm() clears every arm on a mode
+// change, so a press carried over from a menu never fires in the new mode.
+// Precedence: in every menu B (cancel) wins over A on the same tick.
+
+global g_in_now: i64 = 0;        // bit b set = button b is down this tick
+global g_in_prev: i64 = 0;
+global g_in_arm: i64 = 0;        // bit b set = button b was seen up since the last in_disarm()
+global g_in_hold: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_in_dx: i64 = 0;
+global g_in_dy: i64 = 0;
+
+fn in_bit(b: i64) -> i64 {
+    return 1 << b;
+}
+
+fn in_begin() {
+    let hold: i64[] = g_in_hold[..];
+    let mut now: i64 = 0;
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if (btn(b)) {
+            now |= 1 << b;
+            hold[b] += 1;
+        } else {
+            hold[b] = 0;
+        }
+    }
+    g_in_prev = g_in_now;
+    g_in_now = now;
+    g_in_arm |= (~now) & 255;
+    in_axes();
+}
+
+// the two axes from the held buttons (a pair held together cancels); recomputed when a fade ends
+fn in_axes() {
+    let r: i64 = in_held(RIGHT) ? 1 : 0;
+    let l: i64 = in_held(LEFT) ? 1 : 0;
+    let d: i64 = in_held(DOWN) ? 1 : 0;
+    let u: i64 = in_held(UP) ? 1 : 0;
+    g_in_dx = r - l;
+    g_in_dy = d - u;
+}
+
+// every arm is cleared: nothing fires until the player has let go of it. A curtain fade does not clear arms again:
+// buttons let go during the fade are armed as they are seen up, and in_press/in_held are silent until the fade ends.
+fn in_disarm() {
+    g_in_arm = 0;
+    g_in_dx = 0;
+    g_in_dy = 0;
+}
+
+fn in_armed(b: i64) -> bool {
+    if (g_fade_t > 0) { return false; }
+    return (g_in_arm & (1 << b)) != 0;
+}
+
+// held and armed
+fn in_held(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0;
+}
+
+// an edge this tick on an armed button
+fn in_press(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0 && (g_in_prev & (1 << b)) == 0;
+}
+
+// an edge, or the repeat of a held button: after REPEAT_FIRST ticks, then every REPEAT_EVERY
+fn in_rep(b: i64) -> bool {
+    if (in_press(b)) { return true; }
+    if (!in_held(b)) { return false; }
+    let h: i64 = g_in_hold[b];
+    return h >= REPEAT_FIRST && (h - REPEAT_FIRST) % REPEAT_EVERY == 0;
+}
+
+// menu confirm and cancel: B wins over A and START on the same tick
+fn in_cancel() -> bool {
+    return in_press(BTN_B);
+}
+
+fn in_ok() -> bool {
+    if (in_press(BTN_B)) { return false; }
+    return in_press(BTN_A) || in_press(START);
+}
+
+// a vertical menu step: -1 up, 1 down, 0 none (a pair held together cancels)
+fn in_menu_dy() -> i64 {
+    let u: i64 = in_rep(UP) ? 1 : 0;
+    let d: i64 = in_rep(DOWN) ? 1 : 0;
+    return d - u;
+}
+
+fn in_menu_dx() -> i64 {
+    let l: i64 = in_rep(LEFT) ? 1 : 0;
+    let r: i64 = in_rep(RIGHT) ? 1 : 0;
+    return r - l;
+}
+// --- end import: input.ember ---
+// the save: block layout, checksum, clamp on load, event writes
+// --- begin import: save.ember ---
+// GLASSKEY HALL - the save: version 1, slots 0..30 plus the checksum in slot 31. The cart keeps a mirror of the block in g_sv, loads
+// and validates it at boot and writes it only on events (a song result, an options change), never every tick and never at boot.
+// Slots 32..53 are free for remixers, 54..57 belong to the test harness (never touched), 58..63 are left for a scoreboard tag.
+
+// checksum of g_sv[0..30]: an FNV-1a style hash of the low 31 bits of each slot, kept to 31 bits (every step is a bijection)
+fn sv_checksum() -> i64 {
+    let v: i64[] = g_sv[..];
+    let mut h: i64 = 18652613;
+    for (let mut i: i64 = 0; i < SAV_SUM; i += 1) {
+        h = ((h ^ (v[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+fn sv_clear() {
+    let v: i64[] = g_sv[..];
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = 0;
+    }
+    v[SAV_OPTIONS] = SAV_VOL_DEFAULT | (12 << 5);
+}
+
+fn sv_cap(v: i64[], i: i64, cap: i64) {
+    if (v[i] < 0 || v[i] > cap) { v[i] = 0; }
+}
+
+// every field back into its range (a hand-edited or planted slot can never reach the game)
+fn sv_clamp() {
+    let v: i64[] = g_sv[..];
+    v[SAV_MAGIC] = SAV_MAGIC_VALUE;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 63;
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        sv_cap(v, SAV_BEST + i, SCORE_CAP);
+    }
+    v[SAV_STARS] = v[SAV_STARS] & 255;
+    v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x3FF;
+    if (((v[SAV_OPTIONS] >> 5) & 31) > 24) { v[SAV_OPTIONS] = (v[SAV_OPTIONS] & 31) | (12 << 5); }
+    v[SAV_ACC] = v[SAV_ACC] & 0x7F7F7F7F;
+    sv_cap(v, SAV_PLAYS, 99999);
+    for (let mut i: i64 = SAV_PLAYS + 1; i < SAV_SUM; i += 1) {
+        v[i] = 0;
+    }
+}
+
+// read the block; a bad magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    let v: i64[] = g_sv[..];
+    let mut any: i64 = 0;
+    let mut neg: bool = false;
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = load(SAV_BASE + i);
+        any |= v[i];
+        if (v[i] < 0) { neg = true; }
+    }
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    if (good) {
+        g_sv_status = SV_VALID;
+        sv_clamp();
+        sv_apply_options();
+        return;
+    }
+    g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
+    sv_clear();
+    sv_clamp();
+    sv_apply_options();
+    g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
+}
+
+// the one place the block is written
+fn sv_commit() {
+    let v: i64[] = g_sv[..];
+    sv_clamp();
+    v[SAV_SUM] = sv_checksum();
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        save(SAV_BASE + i, v[i]);
+    }
+    g_sv_status = SV_VALID;
+}
+
+fn sv_field(i: i64, lo: i64, mask: i64) -> i64 {
+    return (g_sv[i] >> lo) & mask;
+}
+
+fn sv_set_field(i: i64, lo: i64, mask: i64, val: i64) {
+    g_sv[i] = (g_sv[i] & ~(mask << lo)) | ((val & mask) << lo);
+}
+
+fn sv_volume() -> i64 {
+    return sv_field(SAV_OPTIONS, 0, 15);
+}
+
+// the play options kept in globals so the play code never touches the save mirror
+fn sv_apply_options() {
+    g_swap = sv_field(SAV_OPTIONS, 4, 1) == 1;
+    g_off = sv_field(SAV_OPTIONS, 5, 31) - 12;
+}
+
+fn sv_has_progress() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 0, 1) == 1;
+}
+
+// songs cleared (bits 1..4 of progress), and the highest song the player may start: the first uncleared one (0..3), or 3 when all are cleared
+fn sv_cleared(i: i64) -> bool {
+    return sv_field(SAV_PROGRESS, 1 + i, 1) == 1;
+}
+
+fn sv_ncleared() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        if (sv_cleared(i)) { n += 1; }
+    }
+    return n;
+}
+
+// the first song not yet cleared, or NSONGS when every song is
+fn sv_next_song() -> i64 {
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        if (!sv_cleared(i)) { return i; }
+    }
+    return NSONGS;
+}
+
+// songs unlock in order: song i may be played when every song before it is cleared
+fn sv_unlocked(i: i64) -> bool {
+    return i <= sv_next_song();
+}
+
+fn sv_stars(i: i64) -> i64 {
+    return sv_field(SAV_STARS, 2 * i, 3);
+}
+
+fn sv_total_stars() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        n += sv_stars(i);
+    }
+    return n;
+}
+
+// NEW GAME: everything back to zero except the options
+fn sv_new_game() {
+    let keep: i64 = g_sv[SAV_OPTIONS];
+    sv_clear();
+    g_sv[SAV_OPTIONS] = keep;
+}
+// --- end import: save.ember ---
+// shared UI helpers
+// --- begin import: ui.ember ---
+// GLASSKEY HALL - shared UI helpers: text, menus, the curtain fade, the typed story box, the hall backdrop, stars and the menu sounds.
+// (The text, menu and curtain helpers are copied from ROMI'S CASTLE's ui.ember so both games of the series feel alike.)
+
+fn ui_cx(w: i64) -> i64 {
+    return (160 - w) / 2;
+}
+
+// cosmetic randomness only (stars, dust): it never feeds a game state
+fn ui_lcg() -> i64 {
+    g_lcg = (g_lcg * 1103515245 + 12345) & 0x7FFFFFFF;
+    return g_lcg >> 8;
+}
+
+fn ui_text_c(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(ui_cx(textw(s)), y);
+    text(s);
+}
+
+// a line of text on its own dark label (a screen with lit pipes behind it: the glyphs must stay readable)
+fn ui_label_c(s: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s);
+    ui_panel(ui_cx(w) - 4, y - 2, w + 8, 11, DUSK);
+    ui_text_c(s, y, col);
+}
+
+fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
+    let x: i64 = ui_cx(textw(s));
+    color(shade);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+// ---- menu sounds (every sound is a short blip; the music is audio.ember) ----
+fn ui_sfx_move() {
+    voice(0, 5);
+    tone(440, 520, 20);
+}
+
+fn ui_sfx_ok() {
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn ui_sfx_back() {
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn ui_sfx_deny() {
+    voice(0, 8);
+    tone(240, 160, 70);
+}
+
+fn ui_sfx_type() {
+    voice(0, 3);
+    tone(900, 900, 6);
+}
+
+// ---- the curtain: the screen closes from top and bottom to the middle, then opens ----
+fn ui_curtain_h() -> i64 {
+    if (g_fade_t <= 0) { return 0; }
+    let mut c: i64 = g_fade_t;
+    if (c > FADE_LEN) { c = 2 * FADE_LEN + 1 - c; }
+    return (c * 72) / FADE_LEN;
+}
+
+fn ui_fade_draw() {
+    let h: i64 = ui_curtain_h();
+    if (h <= 0) { return; }
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(0, 0, 160, h);
+    rect(0, 144 - h, 160, h);
+    color(DUSK);
+    rect(0, h, 160, 1);
+    rect(0, 143 - h, 160, 1);
+}
+
+fn ui_arrow(x: i64, y: i64, col: i64) {
+    color(col);
+    rect(x, y, 1, 5);
+    rect(x + 1, y + 1, 1, 3);
+    rect(x + 2, y + 2, 1, 1);
+}
+
+fn ui_menu_row(s: u8[], y: i64, selected: bool) {
+    let x: i64 = ui_cx(textw(s));
+    if (selected) {
+        color(GLOW);
+        cursor(x, y);
+        text(s);
+        ui_arrow(x - 8, y, AMBER);
+    } else {
+        color(FOG);
+        cursor(x, y);
+        text(s);
+    }
+}
+
+fn ui_panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(edge);
+    rectb(x, y, w, h);
+}
+
+// ---- the typed-out story box: draws the first n chars of s at (x, y); returns n minus the line's length ----
+fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64, col: i64) -> i64 {
+    let l: i64 = len(s);
+    if (n > 0) {
+        color(col);
+        cursor(x, y);
+        if (n >= l) {
+            text(s);
+        } else {
+            text(s[0..n]);
+        }
+    }
+    return n - l;
+}
+
+// ---- a star (7x7) at (x, y): lit GLOW with a SPARK core, or a dull outline ----
+fn ui_star(x: i64, y: i64, lit: bool) {
+    if (lit) {
+        color(AMBER);
+        rect(x + 3, y, 1, 7);
+        rect(x, y + 3, 7, 1);
+        rect(x + 1, y + 1, 5, 5);
+        color(GLOW);
+        rect(x + 2, y + 2, 3, 3);
+        color(SPARK);
+        rect(x + 3, y + 3, 1, 1);
+    } else {
+        color(SLATE);
+        rect(x + 3, y, 1, 7);
+        rect(x, y + 3, 7, 1);
+        color(DUSK);
+        rect(x + 2, y + 2, 3, 3);
+    }
+}
+
+fn ui_stars_row(x: i64, y: i64, n: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        ui_star(x + i * 9, y, i < n);
+    }
+}
+
+// the stars of the night sky, except those inside the box (x, y, w, h): a screen of text keeps its background clean under the glyphs
+fn ui_stars_box(bx: i64, by: i64, bw: i64, bh: i64) {
+    for (let mut i: i64 = 0; i < 26; i += 1) {
+        let x: i64 = (i * 53 + 17) % 160;
+        let y: i64 = (i * 29 + 5) % 62;
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { continue; }
+        color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+        rect(x, y, 1, 1);
+    }
+}
+
+// ---- one organ pipe: a standing tube with a lip, a dark mouth and a bright side; lit pipes glow ----
+fn ui_pipe(x: i64, top: i64, w: i64, lit: bool) {
+    color(lit ? AMBER : STEEL);
+    rect(x, top, w, 144 - top);
+    color(lit ? GLOW : MIST);
+    rect(x + 1, top + 1, 1, 143 - top);
+    color(lit ? BLAZE : SLATE);
+    rect(x + w - 2, top, 2, 144 - top);
+    color(VOID);
+    rect(x + 1, top + 6, w - 2, 3);
+    color(lit ? SPARK : FROST);
+    rect(x, top, w, 1);
+}
+
+// ---- the hall's night backdrop (title, cards, song list): a moon window, a row of pipes along the floor, the first `lit` of them aglow ----
+fn ui_hall_backdrop(lit: i64) {
+    cls(NIGHT);
+    ui_stars_box(0, 0, 0, 0);
+    // the tall window with the moon
+    color(DUSK);
+    rect(58, 34, 44, 62);
+    color(SLATE);
+    rect(60, 36, 40, 58);
+    color(NIGHT);
+    rect(62, 38, 36, 54);
+    color(MIST);
+    circ(80, 54, 9);
+    color(NIGHT);
+    circ(84, 51, 8);
+    color(SLATE);
+    rect(79, 38, 2, 54);
+    rect(62, 62, 36, 2);
+    ui_floor_pipes(lit);
+}
+
+// pipes along the floor, tall to short
+fn ui_floor_pipes(lit: i64) {
+    color(DUSK);
+    rect(0, 112, 160, 32);
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        let h: i64 = 112 - ((i * 7) % 5) * 5 - (i % 3) * 3;
+        ui_pipe(i * 13 + 2, h, 11, i < lit);
+    }
+}
+
+// the hall's lane floor: the part of the screen behind the four lanes; drawn once a tick under the keys
+fn ui_pip_color(i: i64, k: i64) -> i64 {
+    if (i < k) { return FLAME; }
+    if (i < 8) { return AMBER; }
+    return GLOW;
+}
+// --- end import: ui.ember ---
+// the Global Scoreboard overlay and its initials entry (the shared overlay without Romi's colour 15)
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v2 and 3-6 char arcade initials submitter.
+// One canonical file: every cart that uses it carries a byte-identical copy (tests check this).
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+// The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
+// holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
+fn lb_ui_my_best() -> i64 {
+    let mr: i64 = lb_my_rank();
+    if (mr <= 0) { return -1; }
+    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+        if (lb_rank(i) == mr) { return lb_score(i); }
+    }
+    return -1;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(14); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            color(10); cursor(76, 41); text("FAILED");
+            color(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            color(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        color(2); rect(11, 24, 138, 12);
+        color(14); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            let best: i64 = lb_ui_my_best();
+            if (best > g_lb_run_score) {
+                let mut nd: i64 = 1;
+                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+                color(14); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+            } else {
+                color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+            }
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 14 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(14); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+// Romi's sprite bank (ids 0..15)
+// --- begin import: romi_art.ember ---
+// GLASSKEY HALL - Romi's bank, sprite ids 0..15 (copied from ROMI'S CASTLE, plan 1). Defined in @entry and @on_reload.
+//
+// TIDE (palette index f) is Romi's wings and nothing else in the cart: no sprite text outside this file holds an f
+// (a lint in glasskey_hall_test checks it), and the TIDE constant is named only here and in the Romi helpers of ui.ember.
+// The legs are FOG (not SLATE): SLATE vanished on the dark hub zones, Glasskey's lanes and the Wall's ramparts (rendered in step 1b).
+// Hitbox: 6x10, frame columns 5..10 and rows 2..11; the feet are on row 11. The wings never hurt and are never hurt.
+//
+// 0 idle A (wings up)  1 idle B (wings down)  2 wings level  3 run 1  4 run 2  5 rise  6 fall  7 glide  8 flutter burst
+// 9 hover  10 dash streak (16x8)  11 hurt  12 cast  13 rest  14 dew heart (7x7)  15 crest socket (9x9, recoloured with pal)
+
+const S_ROMI: i64 = 0;
+const S_ROMI_DASH: i64 = 10;
+const S_HEART: i64 = 14;
+const S_SOCKET: i64 = 15;
+
+fn romi_art() {
+    // 0: idle A, wings up
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 0);
+    // 1: idle B, wings down
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .fff.0cce0e0
+        f7776fceeee0
+        .ff77f0ee0..
+        ...ff60aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        f776f.0aaa0.
+        .ff...5..5..
+        .....00..00.
+    """, 1);
+    // 2: wings level
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .......5.5..
+        ............
+    """, 2);
+    // 3: run 1, legs apart
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .....5....5.
+        ....00....00
+    """, 3);
+    // 4: run 2, legs together, wings a pixel higher
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        .......55...
+        ......0000..
+    """, 4);
+    // 5: rise, arms up, wings up
+    sprite(r"""
+        .ff....000.e
+        f77f..0cce0e
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aa0..
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5.5...
+        .....00.00..
+    """, 5);
+    // 6: fall, wings flared, legs dangling
+    sprite(r"""
+        f.f....000..
+        f7f...0cce0.
+        f76f.0cccee0
+        f776f0cce0e0
+        .f76f0ceeee0
+        ..ff..0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        ..f76f0a99a0
+        ...ff.0aaa0.
+        ......5...5.
+        ......0...0.
+    """, 6);
+    // 7: glide, body tilted forward, wings spread
+    sprite(r"""
+        ffff..000...
+        f7776f0cce0.
+        .f666f0cceee
+        ..fffe0cce0e
+        ...f.60eeee0
+        ..ff77f0ee0.
+        .f777f60aa0.
+        ff77f..0aae0
+        .ff....0a99a
+        .......0aa0.
+        ......5..5..
+        .....00..00.
+    """, 7);
+    // 8: flutter burst, wings slammed down, dust
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .....0cce0e0
+        ....f0ceeee0
+        ..fff60ee0..
+        .f777f0aa0..
+        f7776f0aae0.
+        f776f.0a99a0
+        .ff..e0aaa0.
+        e...e.5..5e.
+        ......00.00.
+    """, 8);
+    // 9: hover, idle A plus a dust trail
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ..e..5.5.e..
+        .d.e.00.0.d.
+    """, 9);
+    // 10: dash streak (16x8): body level, wings swept back, a FROST trail
+    sprite(r"""
+        .........0000...
+        .........0cce0..
+        ....ff..0cccee0.
+        .7776ff0cce0e0..
+        77766ff0aaaeee0.
+        .6777f.0aaaa0...
+        ..666...0..0....
+        ...7....00.00...
+    """, 10);
+    // 11: hurt, FOG wings, eyes shut
+    sprite(r"""
+        .55....000..
+        5445..0cce0.
+        545450cccee0
+        .54450cce000
+        ..5450ceeee0
+        ...55.0ee0..
+        ...55.0aa0..
+        ..54550aae0.
+        .544550a99a0
+        .555..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 11);
+    // 12: cast, an arm out with a GLOW star at the hand
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0.d
+        ...ff.0aa0.d
+        ..f76f0aaeed
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 12);
+    // 13: rest, sitting with the wings folded
+    sprite(r"""
+        ............
+        ............
+        .......000..
+        ......0cce0.
+        .ff..0cccee0
+        f77f.0cce0e0
+        f76f.0ceeee0
+        .ff77f0aaa0.
+        ..f76f0aaa0.
+        ...ff0a99a0.
+        ....0055555.
+        ....000000..
+    """, 13);
+    // 14: dew heart (7x7)
+    sprite(r"""
+        .00.00.
+        0aeaaa0
+        0aaaaa0
+        0aaaaa0
+        .0aaa0.
+        ..0a0..
+        ...0...
+    """, 14);
+    // 15: crest socket (9x9), recoloured per crest with pal(6, ...)
+    sprite(r"""
+        ..00000..
+        .0666660.
+        066000660
+        060000060
+        060000060
+        060000060
+        066000660
+        .0666660.
+        ..00000..
+    """, 15);
+}
+// --- end import: romi_art.ember ---
+// the tunes and the sound effects
+// --- begin import: audio.ember ---
+// GLASSKEY HALL - the tunes and the sound effects (plan 3.5, 7.1, 7.2, plan_MUSIC_SLIDE).
+// The four songs are judged: the chart sits on their steps (charts.ember), so none of them uses `vary`, and the cart never calls
+// music_tempo, music_transpose, music_section, music_queue, music_cue or music_duck while one plays. Each song is started once, from
+// @on_tick, by play_start_song(); the clock g_k_rt counts ticks from that call (plan 3.3). `~` in a lead row slides the lead into the
+// next note and moves no onset (it replaces a hold step), so the chart is unchanged by it.
+// Each tune sits in a gen=1 @tune block so the Music panel and music_kit_test see it; the chart is judged against the text, so edit a song's rows only together with charts_data (run tools/romi_chart_draft.cjs).
+
+// @tune candlestep begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+fn tune_candlestep() {
+    music(r"""tune candlestep tps 9 key F mode major lead triangle 8 glide 70
+lead   0...2...4...2...|3...5...7...5...|4...6...4...2..~|0.......--------|0...2...4...7..~|5...4...3...5...|4...4...6...4..~|2.......0.......
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...
+chords 03400340
+section intro
+lead   ----------------|----------------|----------------|--------4..~7...
+bass   r...............|r...............|r...............|r...............
+arp    4...............|4...............|4...............|4...............
+drums  1...............|1...............|1...............|1...............
+chords 0340
+section bloom
+lead   7...7...9...7...|5.......4.......|6...6...8...6...|4.......--------|7...9...b...9...|7...5...4...2..~|4...6...5...4...|4.......--------
+bass   r...f...r...f...|r...f...r...f...|r...f...r...f...|r...f...r...f...|r...f...r...f...|r...f...r...f...|r...f...r...f...|r...f...r...f...
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  1...4...2...4.4.|1...4...2...4.4.|1...4...2...4.4.|1...4...2...4.4.|1...4...2...4.4.|1...4...2...4.4.|1...4...2...4.4.|1...4...2...4.4.
+chords 53405344
+order intro:4 main:8 bloom:8 main:8 intro:4
+    """);
+}
+// @tune candlestep end
+
+// @tune inkglass begin  gen=1 mood=driving seed=2 rolls=0.0.0.0.0
+fn tune_inkglass() {
+    music(r"""tune inkglass tps 8 key D mode dorian lead pulse 7 glide 60
+lead   0.2.4...3.2.0...|2.4.5...4.2.1...|0.2.4.5.7...5.4.|3.......--------|0.2.4...3.2.0...|2.4.5...7.5.4...|5.4.3.2.1.2.3...|0.......--------
+bass   r...r...f...o...|r...r...f...o...|r...r...f...o...|r...r...f...o...|r...r...f...o...|r...r...f...o...|r...r...f...o...|r...r...f...o...
+arp    3.......--------|3.......--------|3.......--------|3.......--------|3.......--------|3.......--------|3.......--------|3.......--------
+drums  1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.
+chords 03540354
+section intro
+lead   ----------------|----------------|----------------|--------0.2.4.5.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+drums  1.......2.......|1.......2.......|1.......2.......|1.......2.......
+chords 0354
+section glass
+lead   7...7.9.a...9.7.|5...5.7.9...7.5.|4.5.7.5.4.2.4...|5.......--------|7...7.9.a...c.a.|9...7.5.4...2...|3.4.5.4.3.2.1...|2.......--------
+bass   r.f.r.f.o.f.r...|r.f.r.f.o.f.r...|r.f.r.f.o.f.r...|r.f.r.f.o.f.r...|r.f.r.f.o.f.r...|r.f.r.f.o.f.r...|r.f.r.f.o.f.r...|r.f.r.f.o.f.r...
+arp    2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......
+drums  5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44|5.4.6.4.5.4.6.44
+chords 35043504
+order intro:4 main:8 glass:8 main:8 glass:8
+    """);
+}
+// @tune inkglass end
+
+// @tune turretreel begin  gen=1 mood=driving seed=3 rolls=0.0.0.0.0
+fn tune_turretreel() {
+    music(r"""tune turretreel tps 7 key A mode minor lead square 7 glide 50
+lead   0.2.4.0.2.4.7.4.|5.4.2.5.4.2.0...|3.4.5.3.4.5.7.5.|4...2...4...----|0.2.4.0.2.4.7.9.|a.9.7.5.4.2.0...|2.3.4.2.3.4.5.4.|0.......--------
+bass   r..r..f.r..r..f.|r..r..f.r..r..f.|r..r..f.r..r..f.|r..r..f.r..r..f.|r..r..f.r..r..f.|r..r..f.r..r..f.|r..r..f.r..r..f.|r..r..f.r..r..f.
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3...............
+drums  1..1..2.1..1..2.|1..1..2.1..1..2.|1..1..2.1..1..2.|1..1..2.1..1..2.|1..1..2.1..1..2.|1..1..2.1..1..2.|1..1..2.1..1..2.|1..1..2.1..1..2.
+chords 05340534
+section reel
+lead   7.7.5.7.9.7.5.4.|5.5.4.5.7.5.4.2.|4.4.2.4.5.4.2.0.|2...4...5...----|7.7.5.7.9.7.5.4.|9.9.7.9.a.9.7.5.|4.5.7.5.4.2.4.5.|7.......--------
+bass   r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.|r.r.f.r.r.r.f.o.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42|5.4.2.4.5.4.2.42
+chords 05340530
+section drop
+lead   0...----0...----|3...----3...----|4...----4...----|7.5.4.2.0...----
+bass   r...----r...----|r...----r...----|r...----r...----|r...----r...----
+drums  1...2...1...2.22|1...2...1...2.22|1...2...1...2.22|1...2...1...2.22
+chords 0534
+order main:8 reel:8 drop:4 reel:8 main:8 drop:4
+    """);
+}
+// @tune turretreel end
+
+// @tune hushnocturne begin  gen=1 mood=driving seed=4 rolls=0.0.0.0.0
+fn tune_hushnocturne() {
+    music(r"""tune hushnocturne tps 6 key E mode phrygian lead saw 6 glide 45
+lead   0.1.3.1.0...4.3.|1.3.4.3.1...0...|0.1.3.4.7.4.3.1.|0.......--------|7.6.4.3.4...3.1.|3.4.6.4.3...1...|0.1.0.1.3.4.3.1.|0.......--------
+bass   r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.|r.r.r.r.f.f.r.r.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  1.4.2.4.1.414.2.|1.4.2.4.1.414.2.|1.4.2.4.1.414.2.|1.4.2.4.1.414.2.|1.4.2.4.1.414.2.|1.4.2.4.1.414.2.|1.4.2.4.1.414.2.|1.4.2.4.1.414.2.
+chords 01300130
+section veil key E mode minor
+lead   7...5...4...2...|4...2...0...2...|3...4...5...7...|5.......--------|7.9.7.5.4.5.7.9.|a.9.7.5.4.2.0.2.|3.4.5.4.3.2.1.2.|0.......--------
+bass   r...f...r...o...|r...f...r...o...|r...f...r...o...|r...f...r...o...|r...f...r...o...|r...f...r...o...|r...f...r...o...|r...f...r...o...
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4...
+chords 05340534
+section storm
+lead   0101310101317431|1313431313438743|0.1.3.4.7.8.7.4.|3.1.0...--------|7676437676438743|4343104343101310|0.1.3.4.7.4.3.1.|0.......--------
+bass   r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.|r.r.r.r.r.r.r.r.
+drums  5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46|5.4.6.4.5.4.6.46
+chords 01300130
+section coda
+lead   7...............|4...............|1...............|0...............
+bass   r...............|r...............|r...............|r...............
+arp    4...............|4...............|4...............|4...............
+chords 0130
+order main:8 veil:8 storm:8 main:8 storm:8 coda:4
+    """);
+}
+// @tune hushnocturne end
+
+// ---- the menu tune (the song list, the story cards; not judged, so it may slide freely) ----
+// @tune keys_menu begin  gen=1 mood=calm seed=5 rolls=0.0.0.0.0
+fn tune_keys_menu() {
+    music(r"""tune keys_menu tps 10 key C mode dorian lead triangle 7 glide 90
+lead   0.......2.....~4|5.......4.......|3.....~2.0......|0...............
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1...............
+chords 0354
+    """);
+}
+// @tune keys_menu end
+
+// the title tune: Romi's music-box (the series' title colour), F lydian
+// @tune keys_title begin  gen=1 mood=calm seed=6 rolls=0.0.0.0.0
+fn tune_keys_title() {
+    music(r"""tune keys_title tps 9 key F mode lydian lead triangle 7 glide 80
+lead   0...2...4...6..~|7.......6...4...|5...4...2..~3...|0...............
+bass   r.......f.......|r.......f.......|t.......f.......|r.......--------
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1...............
+chords 0345
+    """);
+}
+// @tune keys_title end
+
+// the results jingle: a short rising figure that ends the song and plays under the result card
+// @tune keys_fanfare begin  gen=1 mood=driving seed=7 rolls=0.0.0.0.0
+fn tune_keys_fanfare() {
+    music(r"""tune keys_fanfare tps 7 key F mode major lead pulse 8 glide 40
+lead   0.2.4.7.9...b...|7.......9.......|b...............|----------------
+bass   r.......f.......|r.......f.......|r...............|----------------
+chords 0340
+    """);
+}
+// @tune keys_fanfare end
+
+// the sad card: a song that fell silent
+// @tune keys_hush begin  gen=1 mood=calm seed=8 rolls=0.0.0.0.0
+fn tune_keys_hush() {
+    music(r"""tune keys_hush tps 12 key A mode minor lead triangle 5 glide 120
+lead   4.......2.....~1|0...............|----------------|----------------
+bass   r...............|r...............|----------------|----------------
+chords 0101
+    """);
+}
+// @tune keys_hush end
+
+// ---- sound effects (plan 7.2). A hit makes no sound of its own: the song carries it, and a per-key sound would be a second clock
+// that audio latency would make lie. A crack and a stray are the only gameplay sounds; none of them ducks the music. ----
+fn sfx_crack() {
+    voice(4, 8);
+    tone(3000, 800, 180);
+}
+
+fn sfx_stray() {
+    voice(0, 4);
+    tone(200, 200, 30);
+}
+
+fn sfx_drop() {
+    voice(0, 5);
+    tone(330, 180, 70);
+}
+
+fn sfx_tick() {
+    voice(3, 7);
+    tone(1500, 1500, 18);
+}
+
+fn sfx_star() {
+    voice(2, 7);
+    tone(880, 1320, 90);
+}
+
+// ---- the tune of the current mode (the judged songs are started by play_start_song in play.ember, never from here) ----
+fn audio_start_mode_tune() {
+    if (g_mode == M_TITLE || g_mode == M_SCENE) {
+        tune_keys_title();
+    } else if (g_mode == M_SONGS) {
+        tune_keys_menu();
+    } else if (g_mode == M_ENDING) {
+        tune_keys_fanfare();
+    } else {
+        music_stop();
+    }
+}
+// --- end import: audio.ember ---
+// the chart timeline and its parser, and the four charts
+// --- begin import: charts.ember ---
+// GLASSKEY HALL - the chart timeline and its parser (plan 3.6). A chart is one byte a step: two bits a lane, 0 empty, 1 ink, 2 glass,
+// 3 a hold's continuation. charts_data.ember holds the text; chart_row() reads one lane of one order entry into the timeline at `base`.
+// Loading is spread over the song card's first ticks (one row a tick), so no tick pays for a whole song.
+
+global g_k_tl: u8[768];          // the timeline
+global g_k_dn: u8[768];          // per step: bits 0-3 a lane's key was hit (or cracked), bits 4-7 a lane's key was missed
+global g_k_hd_l: i64[24];        // the holds: lane, head step and the steps its tail follows the head by
+global g_k_hd_s: i64[24];
+global g_k_hd_n: i64[24];
+global g_k_hh: i64[4];           // the head step of the hold being parsed in each lane
+global g_k_nh: i64 = 0;
+global g_k_ink: i64 = 0;         // ink keys (hold heads count), glass keys, hold tails
+global g_k_glass: i64 = 0;
+global g_k_tails: i64 = 0;
+global g_k_base: i64 = 0;        // steps parsed so far
+global g_k_last: i64 = 0;        // the step of the last ink key
+global g_k_first: i64 = 0;       // the step of the first ink key
+global g_k_hint_ink: i64 = 0;    // the step of the first ink key, glass key, hold head and chord (for the first-song hints), -1 none
+global g_k_hint_glass: i64 = -1;
+global g_k_hint_hold: i64 = -1;
+global g_k_hint_chord: i64 = -1;
+global g_k_hint_lane: i64 = 0;   // the lane of the first ink key
+
+fn chart_reset() {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    for (let mut i: i64 = 0; i < 768; i += 1) {
+        tl[i] = 0;
+        dn[i] = 0;
+    }
+    let hh: i64[] = g_k_hh[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) { hh[l] = 0; }
+    g_k_nh = 0;
+    g_k_ink = 0;
+    g_k_glass = 0;
+    g_k_tails = 0;
+    g_k_base = 0;
+    g_k_first = 99999;
+    g_k_last = -1;
+    g_k_hint_ink = -1;
+    g_k_hint_glass = -1;
+    g_k_hint_hold = -1;
+    g_k_hint_chord = -1;
+    g_k_hint_lane = 0;
+}
+
+// one row (one lane) of an order entry's block: its steps, bars joined by |. Returns the steps of the row. A row is parsed a tick, so no
+// tick pays for a whole song (the chars cost about 150 units each).
+fn chart_row(lane: i64, base: i64, s: u8[]) -> i64 {
+    let tl: u8[] = g_k_tl[..];
+    let hd_l: i64[] = g_k_hd_l[..];
+    let hd_s: i64[] = g_k_hd_s[..];
+    let hd_n: i64[] = g_k_hd_n[..];
+    let hh: i64[] = g_k_hh[..];
+    let n: i64 = len(s);
+    let sh: i64 = 2 * lane;
+    let mut st: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let c: i64 = s[i] as i64;
+        if (c == 46) {            // an empty step: by far the commonest character
+            st += 1;
+            continue;
+        }
+        if (c == 124) { continue; }
+        let at: i64 = base + st;
+        if (at < 768) {
+            let v: i64 = tl[at] as i64;
+            if (c == 120 || c == 104) {
+                tl[at] = (v | (1 << sh)) as u8;
+                g_k_ink += 1;
+                if (at > g_k_last) { g_k_last = at; }
+                if (at < g_k_first) { g_k_first = at; g_k_hint_lane = lane; }
+                if (c == 104 && g_k_nh < 24) {
+                    hh[lane] = g_k_nh;
+                    hd_l[g_k_nh] = lane;
+                    hd_s[g_k_nh] = at;
+                    hd_n[g_k_nh] = 0;
+                    g_k_nh += 1;
+                    g_k_tails += 1;
+                    if (g_k_hint_hold < 0 || at < g_k_hint_hold) { g_k_hint_hold = at; }
+                }
+            } else if (c == 61) {
+                tl[at] = (v | (3 << sh)) as u8;
+                hd_n[hh[lane]] += 1;
+            } else if (c == 111) {
+                tl[at] = (v | (2 << sh)) as u8;
+                g_k_glass += 1;
+                if (g_k_hint_glass < 0 || at < g_k_hint_glass) { g_k_hint_glass = at; }
+            }
+        }
+        st += 1;
+    }
+    return st;
+}
+
+// after the last block: the first ink key and the first chord, for the first-song hints
+fn chart_finish() {
+    let tl: u8[] = g_k_tl[..];
+    g_k_hint_ink = g_k_first;
+    for (let mut s: i64 = 0; s < g_k_base && s < 768; s += 1) {
+        let v: i64 = tl[s] as i64;
+        if (v != 0) {
+            let mut k: i64 = 0;
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                if (((v >> (2 * l)) & 3) == 1) { k += 1; }
+            }
+            if (k >= 2) { g_k_hint_chord = s; break; }
+        }
+    }
+}
+
+// the row `lane` of the order entry `pos` of `song` (0..3) into the timeline; the last row of an entry moves the base on
+fn chart_load_row(song: i64, pos: i64, lane: i64) {
+    let mut n: i64 = 0;
+    if (song == 0) { n = chart_s1(pos, lane, g_k_base); }
+    else if (song == 1) { n = chart_s2(pos, lane, g_k_base); }
+    else if (song == 2) { n = chart_s3(pos, lane, g_k_base); }
+    else { n = chart_s4(pos, lane, g_k_base); }
+    if (lane == 3) { g_k_base += n; }
+}
+
+// the hold that starts at (lane, step): the steps its tail follows the head by, or 0 for a tap
+fn chart_hold_n(lane: i64, step: i64) -> i64 {
+    let hd_l: i64[] = g_k_hd_l[..];
+    let hd_s: i64[] = g_k_hd_s[..];
+    let hd_n: i64[] = g_k_hd_n[..];
+    for (let mut i: i64 = 0; i < g_k_nh; i += 1) {
+        if (hd_l[i] == lane && hd_s[i] == step) { return hd_n[i]; }
+    }
+    return 0;
+}
+// --- end import: charts.ember ---
+// --- begin import: charts_data.ember ---
+// GLASSKEY HALL - the four charts (plan 3.6), one block per order entry of each tune. GENERATED by tools/romi_chart_draft.cjs from the
+// lead onsets and drum hits of audio.ember, then free to edit by hand: glasskey_hall_test.cjs lints every rule (R1..R10) against the tunes.
+// A block: "chart POS SECTION", then rows k1..k4 = lanes LEFT, DOWN, B, A (swappable) in the 16-step bar grid of its section; x ink tap,
+// h ink hold head (the = steps continue it), o glass (never strike), . empty. chart_pos() returns the steps it parsed.
+
+fn chart_s1(pos: i64, lane: i64, base: i64) -> i64 {
+    // chart 0 intro
+    if (pos == 0 && lane == 0) { return chart_row(0, base, "................|................|................|................"); }
+    if (pos == 0 && lane == 1) { return chart_row(1, base, "................|................|................|................"); }
+    if (pos == 0 && lane == 2) { return chart_row(2, base, "................|................|................|........x......."); }
+    if (pos == 0 && lane == 3) { return chart_row(3, base, "................|................|................|................"); }
+    // chart 1 main
+    if (pos == 1 && lane == 0) { return chart_row(0, base, "................|................|............x...|x...............|x...............|........x.......|x...x.......x...|........x......."); }
+    if (pos == 1 && lane == 1) { return chart_row(1, base, "................|................|................|................|....x...........|....x...........|................|................"); }
+    if (pos == 1 && lane == 2) { return chart_row(2, base, "x...............|x...............|................|........o.......|........x.......|x...........x...|........x.o.....|x..............."); }
+    if (pos == 1 && lane == 3) { return chart_row(3, base, "....x...x...x...|....x...x...x...|x...x...x.......|................|............x.o.|................|................|..............o."); }
+    // chart 2 bloom
+    if (pos == 2 && lane == 0) { return chart_row(0, base, "x...x.......x...|................|x...x.......x...|................|x.o.............|............x...|x...........x...|................"); }
+    if (pos == 2 && lane == 1) { return chart_row(1, base, "................|......o.........|................|................|....x.......x...|........x.......|........x.......|......o........."); }
+    if (pos == 2 && lane == 2) { return chart_row(2, base, "........x.......|x.......x.......|........x.......|x.......x.......|................|....x...........|....x...........|x.......x......."); }
+    if (pos == 2 && lane == 3) { return chart_row(3, base, "................|................|..............o.|................|........x.......|x.............o.|................|................"); }
+    // chart 3 main
+    if (pos == 3 && lane == 0) { return chart_row(0, base, "x...............|x...............|............x...|x...............|x...............|........x.......|x...x.......x...|........x......."); }
+    if (pos == 3 && lane == 1) { return chart_row(1, base, "....x.......x...|....x.......x...|x.......x.......|................|....x...........|....x...........|................|....o..........."); }
+    if (pos == 3 && lane == 2) { return chart_row(2, base, "................|................|..........o.....|........x.......|........x.......|x.........o.x...|........x.......|x..............."); }
+    if (pos == 3 && lane == 3) { return chart_row(3, base, "........x.....o.|........x.......|....x...........|..............o.|............x...|................|................|................"); }
+    // chart 4 intro
+    if (pos == 4 && lane == 0) { return chart_row(0, base, "................|..o.............|................|................"); }
+    if (pos == 4 && lane == 1) { return chart_row(1, base, "....o...........|................|................|................"); }
+    if (pos == 4 && lane == 2) { return chart_row(2, base, "................|................|................|................"); }
+    if (pos == 4 && lane == 3) { return chart_row(3, base, "................|................|................|................"); }
+    return 0;
+}
+
+fn chart_s2(pos: i64, lane: i64, base: i64) -> i64 {
+    // chart 0 intro
+    if (pos == 0 && lane == 0) { return chart_row(0, base, "................|................|................|................"); }
+    if (pos == 0 && lane == 1) { return chart_row(1, base, "................|................|................|................"); }
+    if (pos == 0 && lane == 2) { return chart_row(2, base, "................|................|................|........x...x..."); }
+    if (pos == 0 && lane == 3) { return chart_row(3, base, "................|................|................|................"); }
+    // chart 1 main
+    if (pos == 1 && lane == 0) { return chart_row(0, base, "................|................|................|................|............x...|x...............|......x.x.x.....|h=======........"); }
+    if (pos == 1 && lane == 1) { return chart_row(1, base, "................|......o.........|................|h=======........|..x...o...x.....|..x...o.....x...|....x.......x...|................"); }
+    if (pos == 1 && lane == 2) { return chart_row(2, base, "x.......x...x...|x.x.....x.x.x...|x...x.x.....x.x.|........o.o.....|x.......x.......|....x.....x.....|..x.............|........o.o....."); }
+    if (pos == 1 && lane == 3) { return chart_row(3, base, "..x.x.....x.....|....x.........o.|..x.....x.......|..............o.|....x...........|........x.....o.|x...............|................"); }
+    // chart 2 glass
+    if (pos == 2 && lane == 0) { return chart_row(0, base, "x.o.x.........x.|x...x.........x.|................|........x.......|x.o.x...........|............x...|..........x.x...|........x......."); }
+    if (pos == 2 && lane == 1) { return chart_row(1, base, "................|......x.....x...|x.......x...x...|................|......x.........|......x.x.......|x.......x.......|h=======........"); }
+    if (pos == 2 && lane == 2) { return chart_row(2, base, "......x.....x...|..........o.....|..x...x.........|..........o.....|........x.....x.|....x.....o.....|..x...x.........|..........o....."); }
+    if (pos == 2 && lane == 3) { return chart_row(3, base, "........x.......|........x.......|....x...........|h=======........|............x...|x...............|....x...........|................"); }
+    // chart 3 main
+    if (pos == 3 && lane == 0) { return chart_row(0, base, "x...........x...|x.........x.x...|x...............|................|x...........x...|x...............|......x.x.x.....|h=======........"); }
+    if (pos == 3 && lane == 1) { return chart_row(1, base, "..x...o...x.....|................|..x.............|h=======........|..x...o...x.....|..x.........x...|....x.......x...|................"); }
+    if (pos == 3 && lane == 2) { return chart_row(2, base, "........x.......|..x.....x.......|....x.x.....x.x.|..........o.....|........x.......|....x.....x.....|..x.............|..........o....."); }
+    if (pos == 3 && lane == 3) { return chart_row(3, base, "....x...........|....x.........o.|........x.......|................|....x...........|........x.....o.|x...............|................"); }
+    // chart 4 glass
+    if (pos == 4 && lane == 0) { return chart_row(0, base, "x.o.x.........x.|x...x.........x.|................|........x.......|x.o.x...........|............x...|..........x.x...|................"); }
+    if (pos == 4 && lane == 1) { return chart_row(1, base, "................|......x.....x...|x.......x...x...|................|......x.........|......x.x.......|x.......x.......|................"); }
+    if (pos == 4 && lane == 2) { return chart_row(2, base, "......x.....x...|..........o.....|..x...x.........|..........o.....|........x.....x.|....x.....o.....|..x...x.........|................"); }
+    if (pos == 4 && lane == 3) { return chart_row(3, base, "........x.......|........x.......|....x...........|h=======........|............x...|x...............|....x...........|................"); }
+    return 0;
+}
+
+fn chart_s3(pos: i64, lane: i64, base: i64) -> i64 {
+    // chart 0 main
+    if (pos == 0 && lane == 0) { return chart_row(0, base, "................|................|x.......x.......|....x...........|x.......x.......|............x...|x...............|h=======........"); }
+    if (pos == 0 && lane == 1) { return chart_row(1, base, "................|................|....x...........|......o.........|....x.....o.....|..o.....x.......|..o.....x.......|................"); }
+    if (pos == 0 && lane == 2) { return chart_row(2, base, "................|................|................|x.......x.......|..o.........x...|....x.....o.....|....x.....o.....|..........o....."); }
+    if (pos == 0 && lane == 3) { return chart_row(3, base, "................|................|............x...|............o...|................|x...............|............x...|..............o."); }
+    // chart 1 reel
+    if (pos == 1 && lane == 0) { return chart_row(0, base, "x...x.......x...|....x.........x.|....x.........x.|................|x...x.......x...|....x.........x.|..........x.....|................"); }
+    if (pos == 1 && lane == 1) { return chart_row(1, base, "..x...........x.|..x.........x...|..x.....x...x...|x.....o.........|..x...........x.|..x.........x...|x.......x...x...|................"); }
+    if (pos == 1 && lane == 2) { return chart_row(2, base, "x.....x...x.....|x.....x...x.....|x.....x...x.....|....x...........|x.....x...x.....|x.....x...x.....|..x...x.......x.|..........o....."); }
+    if (pos == 1 && lane == 3) { return chart_row(3, base, "........x.......|........x.......|........x.......|........x...o...|........x.......|........x.......|....x...x.......|h=======......o."); }
+    // chart 2 drop
+    if (pos == 2 && lane == 0) { return chart_row(0, base, "x.......x.......|......o.........|........x.......|......x........."); }
+    if (pos == 2 && lane == 1) { return chart_row(1, base, "......o.........|x.......x.......|......o.......o.|....x...x......."); }
+    if (pos == 2 && lane == 2) { return chart_row(2, base, "x...x.......x...|....x.......x...|x...x...x...x...|..x.........x..."); }
+    if (pos == 2 && lane == 3) { return chart_row(3, base, "..............o.|..............o.|................|x.............o."); }
+    // chart 3 reel
+    if (pos == 3 && lane == 0) { return chart_row(0, base, "x...x.......x...|....x.........x.|....x.........x.|................|x...x.......x...|....x.........x.|..........x.....|................"); }
+    if (pos == 3 && lane == 1) { return chart_row(1, base, "..x...........x.|..x.........x...|..x.....x...x...|x.....o.........|..x...........x.|..x.........x...|x.......x...x...|................"); }
+    if (pos == 3 && lane == 2) { return chart_row(2, base, "x.....x...x.....|x.....x...x.....|x.....x...x.....|....x...........|x.....x...x.....|x.....x...x.....|..x...x.......x.|..........o....."); }
+    if (pos == 3 && lane == 3) { return chart_row(3, base, "........x.......|........x.......|........x.......|........x...o...|........x.......|........x.......|....x...x.......|h=======......o."); }
+    // chart 4 main
+    if (pos == 4 && lane == 0) { return chart_row(0, base, "x.....o.........|............x...|x.......x.......|....x...........|x.......x.......|............x...|x...............|h=======........"); }
+    if (pos == 4 && lane == 1) { return chart_row(1, base, "........x.......|....x...........|....x.........o.|......o.........|....x.....o.....|..o.....x.......|..o.....x.......|................"); }
+    if (pos == 4 && lane == 2) { return chart_row(2, base, "....x.........o.|........x.......|......o.........|x.......x.......|..o.........x...|....x.....o.....|....x.....o.....|..........o....."); }
+    if (pos == 4 && lane == 3) { return chart_row(3, base, "............x...|x.....o.......o.|............x...|............o...|................|x...............|............x...|................"); }
+    // chart 5 drop
+    if (pos == 5 && lane == 0) { return chart_row(0, base, "x.......x.......|................|........x.......|................"); }
+    if (pos == 5 && lane == 1) { return chart_row(1, base, "................|x.......x.......|................|................"); }
+    if (pos == 5 && lane == 2) { return chart_row(2, base, "x...x.......x...|....x.......x...|x...x...x...x...|................"); }
+    if (pos == 5 && lane == 3) { return chart_row(3, base, "................|................|................|................"); }
+    return 0;
+}
+
+fn chart_s4(pos: i64, lane: i64, base: i64) -> i64 {
+    // chart 0 main
+    if (pos == 0 && lane == 0) { return chart_row(0, base, "................|................|....x...........|................|................|................|................|................"); }
+    if (pos == 0 && lane == 1) { return chart_row(1, base, "................|................|................|h=======..o.....|................|..........o.....|................|h=======..o....."); }
+    if (pos == 0 && lane == 2) { return chart_row(2, base, "................|................|x.....x...x...x.|........o.....o.|..x...x...o...x.|..x...x.....x...|x...x...x...x...|........o.....o."); }
+    if (pos == 0 && lane == 3) { return chart_row(3, base, "................|................|..x.....x...x...|............o...|x...x...x...x...|x...x...x.....o.|..x...x...x...x.|............o..."); }
+    // chart 1 veil
+    if (pos == 1 && lane == 0) { return chart_row(0, base, "................|..o.............|..o.............|................|x.....x...x.....|........x...x...|x.........x...x.|................"); }
+    if (pos == 1 && lane == 1) { return chart_row(1, base, "x.....o...o...o.|......o...o...o.|........x.......|..........o.....|........x.......|......x...x...x.|........x...x...|h=======..o....."); }
+    if (pos == 1 && lane == 2) { return chart_row(2, base, "....x.......x...|........x.......|x...x.....o...o.|........o.......|x...x.......x...|x...x...........|..x...x.........|........o......."); }
+    if (pos == 1 && lane == 3) { return chart_row(3, base, "x.......x.......|x...x.......x...|........x...x...|h=======....o...|..x...........x.|..x.............|....x...x.......|............o..."); }
+    // chart 2 storm
+    if (pos == 2 && lane == 0) { return chart_row(0, base, "x...x...x.......|x...x...x.......|x...x...x.......|....x...x.......|x...x.....x...x.|....x.....x...x.|..x...........x.|........x......."); }
+    if (pos == 2 && lane == 1) { return chart_row(1, base, "..x...x...x...x.|..x...x...x...x.|..x...x.......x.|..x.............|..x.....x.......|............x...|x...x...x...x...|h=======........"); }
+    if (pos == 2 && lane == 2) { return chart_row(2, base, "x...............|................|..........x.....|......o.....x...|x.....x.........|..x.....x.......|......x...x.....|............x..."); }
+    if (pos == 2 && lane == 3) { return chart_row(3, base, "............x...|............x...|........x...x...|x.........o...o.|............x...|x.....x.........|........x.......|..........o...o."); }
+    // chart 3 main
+    if (pos == 3 && lane == 0) { return chart_row(0, base, "x.....x.........|x.......x...x...|x...x.........x.|................|......x.......x.|............x...|x...x...x.....x.|................"); }
+    if (pos == 3 && lane == 1) { return chart_row(1, base, "..x.....x.......|................|..x.....x...x...|h=======..o.....|x...x...x...x...|x.......x.......|..x...x.........|h=======..o....."); }
+    if (pos == 3 && lane == 2) { return chart_row(2, base, "x...x.....o...x.|..x...x...o.....|......x...x.....|........o.....o.|..x.......o.....|..x...x...o.....|........x...x...|........o......."); }
+    if (pos == 3 && lane == 3) { return chart_row(3, base, "............x...|....x.........o.|........x.......|............o...|x...............|....x.........o.|..........x.....|............o..."); }
+    // chart 4 storm
+    if (pos == 4 && lane == 0) { return chart_row(0, base, "x...x...x.......|x...x...x.......|x...x...x.......|....x...x.......|x...x.....x...x.|....x.....x...x.|..x...........x.|........x......."); }
+    if (pos == 4 && lane == 1) { return chart_row(1, base, "..x...x...x...x.|..x...x...x...x.|..x...x.......x.|..x.............|..x.....x.......|............x...|x...x...x...x...|h=======......o."); }
+    if (pos == 4 && lane == 2) { return chart_row(2, base, "x...............|................|..........x.....|......o.....x...|x.....x.........|..x.....x.......|......x...x.....|............x..."); }
+    if (pos == 4 && lane == 3) { return chart_row(3, base, "............x...|............x...|........x...x...|x.........o...o.|............x...|x.....x.........|........x.......|..........o....."); }
+    // chart 5 coda
+    if (pos == 5 && lane == 0) { return chart_row(0, base, "................|................|................|................"); }
+    if (pos == 5 && lane == 1) { return chart_row(1, base, "................|................|h===============|................"); }
+    if (pos == 5 && lane == 2) { return chart_row(2, base, "................|h===============|................|................"); }
+    if (pos == 5 && lane == 3) { return chart_row(3, base, "h===============|................|................|................"); }
+    return 0;
+}
+// --- end import: charts_data.ember ---
+// one song: the clock, the judge, harmony, the results
+// --- begin import: play.ember ---
+// GLASSKEY HALL - one song: load the chart, a ready card, the judged play, pause, a fall, the results (plan 3.1-3.4).
+//
+// THE CLOCK (plan 3.3). g_k_rt counts ticks from the @on_tick tick that called music(): that tick is rt 0, and step k of the tune sounds
+// in the tick with rt = k * tps (probed: the step's audio records leave the sequencer in that very tick; music_pos() reports it one tick
+// later, so it is never used for judging). A key's judge tick is kt = step * tps + OFFSET, and it is drawn from kt, so a key crosses the
+// hit line on the tick it is judged. Pausing freezes the music and the clock together: the pause tick does not advance rt.
+
+const KP_LOAD: i64 = 0;
+const KP_READY: i64 = 1;
+const KP_PLAY: i64 = 2;
+const KP_PAUSE: i64 = 3;
+const KP_FAIL: i64 = 4;
+const KP_CLEAR: i64 = 5;
+const READY_T: i64 = 100;
+
+global g_k_ph: i64 = 0;
+global g_k_ld: i64 = 0;
+global g_k_ready: i64 = 0;
+global g_k_rt: i64 = 0;
+global g_k_tps: i64 = 9;
+global g_k_sc4: i64 = 4;
+global g_k_K: i64 = 7;
+global g_k_R: i64 = 600;
+global g_k_steps: i64 = 512;
+global g_k_score: i64 = 0;
+global g_k_combo: i64 = 0;
+global g_k_maxc: i64 = 0;
+global g_k_bright: i64 = 0;
+global g_k_good: i64 = 0;
+global g_k_miss: i64 = 0;
+global g_k_drop: i64 = 0;
+global g_k_tailn: i64 = 0;
+global g_k_stray: i64 = 0;
+global g_k_crack: i64 = 0;
+global g_k_ring: u8[20];
+global g_k_wi: i64 = 0;
+global g_k_wn: i64 = 0;
+global g_k_wh: i64 = 0;
+global g_k_scan: i64 = 0;
+global g_k_hold: i64[4] = [0, 0, 0, 0];      // the tick a held lane's tail is due (0 = no hold)
+global g_k_pop_k: i64[4] = [0, 0, 0, 0];     // a judgement popped above a lane: its kind and its age
+global g_k_pop_t: i64[4] = [0, 0, 0, 0];
+global g_k_pop_d: i64[4] = [0, 0, 0, 0];     // a GOOD hit's timing: -1 early (the key was still above the line), 1 late, 0 none
+global g_k_flash: i64[4] = [0, 0, 0, 0];     // a socket's flash and the sparkle streaking to it
+global g_k_cast_t: i64 = 0;
+global g_k_hurt_t: i64 = 0;
+global g_k_shake_t: i64 = 0;
+global g_k_dim_t: i64 = 0;                   // ticks left of the one-bar lead dip after a crack
+global g_k_arp_dim: bool = false;
+global g_k_fail: i64 = 0;                    // 1 the hall fell silent, 2 the glass shattered, 3 too many misses and strays
+global g_k_stars: i64 = 0;
+global g_k_acc: i64 = 0;
+global g_k_newbest: bool = false;
+global g_k_row: i64 = 0;                     // the highlighted row of the pause menu or the result card
+global g_k_res_t: i64 = 0;
+global g_k_trend: i64 = 0;                   // the run of same-side near presses: +n late, -n early (a hit or the other side resets it)
+global g_k_nudge_t: i64 = 0;                 // ticks left of the "try OFFSET" line (negative: for early presses); it shows once a song
+global g_k_nudged: bool = false;
+global g_k_burst: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];   // a hit's wick-sparks: x, y, age per slot (cosmetic)
+
+fn kp_btn(lane: i64) -> i64 {
+    if (lane == 0) { return LEFT; }
+    if (lane == 1) { return DOWN; }
+    if (lane == 2) { return g_swap ? BTN_A : BTN_B; }
+    return g_swap ? BTN_B : BTN_A;
+}
+
+// ---- entering a song: reset everything, then load the chart one order entry a tick ----
+fn kp_enter(song: i64) {
+    g_song = song;
+    g_k_ph = KP_LOAD;
+    g_k_ld = 0;
+    g_k_ready = 0;
+    g_k_rt = 0;
+    g_k_tps = SONG_TPS[song];
+    g_k_sc4 = SONG_SC4[song];
+    g_k_K = SONG_K[song];
+    g_k_R = SONG_R[song];
+    g_k_steps = SONG_STEPS[song];
+    kp_reset_run();
+}
+
+// the per-attempt state (a retry keeps the chart)
+fn kp_reset_run() {
+    lb_ui_run_begin();
+    g_k_score = 0;
+    g_k_combo = 0;
+    g_k_maxc = 0;
+    g_k_bright = 0;
+    g_k_good = 0;
+    g_k_miss = 0;
+    g_k_drop = 0;
+    g_k_tailn = 0;
+    g_k_stray = 0;
+    g_k_crack = 0;
+    g_k_wi = 0;
+    g_k_wn = 0;
+    g_k_wh = 0;
+    g_k_scan = 0;
+    g_k_cast_t = 0;
+    g_k_hurt_t = 0;
+    g_k_shake_t = 0;
+    g_k_dim_t = 0;
+    g_k_arp_dim = false;
+    g_k_fail = 0;
+    g_k_row = 0;
+    g_k_res_t = 0;
+    g_k_trend = 0;
+    g_k_nudge_t = 0;
+    g_k_nudged = false;
+    let hold: i64[] = g_k_hold[..];
+    let pk: i64[] = g_k_pop_k[..];
+    let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        hold[l] = 0;
+        pk[l] = 0;
+        pt[l] = 0;
+        fl[l] = 0;
+    }
+    let bu: i64[] = g_k_burst[..];
+    for (let mut i: i64 = 0; i < 8; i += 1) { bu[i] = 0; }
+}
+
+// every key judged afresh (a retry keeps the chart)
+fn kp_clear_dn() {
+    let dn: u8[] = g_k_dn[..];
+    for (let mut i: i64 = 0; i < 768; i += 1) { dn[i] = 0; }
+}
+
+// start the song's tune and the clock in the same tick (plan 3.3); songs are only ever started from @on_tick
+fn kp_start_music() {
+    music_stop();
+    let s: i64 = g_song;
+    if (s == 0) { tune_candlestep(); }
+    else if (s == 1) { tune_inkglass(); }
+    else if (s == 2) { tune_turretreel(); }
+    else { tune_hushnocturne(); }
+    g_k_rt = 0;
+    g_k_ph = KP_PLAY;
+    g_k_arp_dim = false;
+    g_k_dim_t = 0;
+}
+
+fn kp_retry() {
+    kp_reset_run();
+    kp_clear_dn();
+    kp_start_music();
+}
+
+// ---- harmony: the window of the last 20 judged keys and strays (1 a hit, 0 a miss or a stray) ----
+fn kp_harm_push(v: i64) {
+    let ring: u8[] = g_k_ring[..];
+    if (g_k_wn < HARM_N) {
+        ring[g_k_wn] = v as u8;
+        g_k_wn += 1;
+        g_k_wh += v;
+    } else {
+        g_k_wh = g_k_wh - (ring[g_k_wi] as i64) + v;
+        ring[g_k_wi] = v as u8;
+        g_k_wi = (g_k_wi + 1) % HARM_N;
+    }
+    if (g_k_wn == HARM_N && g_k_wh < g_k_K) { kp_fail(1); }
+}
+
+// the pips lit: an unfilled window counts as hits so a song never opens in danger; 0..12
+fn kp_harm_pips() -> i64 {
+    return ((g_k_wh + (HARM_N - g_k_wn)) * 12 + 10) / HARM_N;
+}
+
+fn kp_fail(kind: i64) {
+    if (g_k_ph != KP_PLAY) { return; }
+    g_k_ph = KP_FAIL;
+    g_k_fail = kind;
+    kp_calc_acc();
+    g_k_row = 0;
+    g_k_res_t = 0;
+    music_stop();
+    tune_keys_hush();
+    if (kind == 2) { sfx_crack(); }
+}
+
+fn kp_pop(lane: i64, kind: i64) {
+    let pk: i64[] = g_k_pop_k[..];
+    let pt: i64[] = g_k_pop_t[..];
+    pk[lane] = kind;
+    pt[lane] = POP_LIFE;
+    g_k_pop_d[lane] = 0;
+}
+
+// the shared bookkeeping of a key that was hit
+fn kp_hit(lane: i64, s: i64, ad: i64) {
+    let dn: u8[] = g_k_dn[..];
+    dn[s] = ((dn[s] as i64) | (1 << lane)) as u8;
+    g_k_combo += 1;
+    if (g_k_combo > g_k_maxc) { g_k_maxc = g_k_combo; }
+    let cb: i64 = min_i64(g_k_combo, 50);
+    if (ad <= WIN_BRIGHT) {
+        g_k_bright += 1;
+        g_k_score += 100 + 2 * cb;
+        kp_pop(lane, 1);
+    } else {
+        g_k_good += 1;
+        g_k_score += 50 + cb;
+        kp_pop(lane, 2);
+        g_k_pop_d[lane] = g_k_rt < s * g_k_tps + g_off ? -1 : 1;
+    }
+    if (g_k_score > SCORE_CAP) { g_k_score = SCORE_CAP; }
+    g_k_cast_t = 8;
+    let fl: i64[] = g_k_flash[..];
+    fl[lane] = 8;
+    let bu: i64[] = g_k_burst[..];
+    let slot: i64 = (g_k_bright + g_k_good) % 4;
+    bu[slot * 2] = lane;
+    bu[slot * 2 + 1] = 12;
+    let hn: i64 = chart_hold_n(lane, s);
+    if (hn > 0) {
+        let hold: i64[] = g_k_hold[..];
+        hold[lane] = (s + hn) * g_k_tps + g_off;
+    }
+    kp_harm_push(1);
+}
+
+fn kp_miss(lane: i64, s: i64) {
+    let dn: u8[] = g_k_dn[..];
+    dn[s] = ((dn[s] as i64) | (16 << lane)) as u8;
+    g_k_miss += 1;
+    g_k_combo = 0;
+    kp_pop(lane, 3);
+    kp_harm_push(0);
+}
+
+// a press on `lane`: an ink key within the GOOD window, else a glass key within 4 ticks, else a near key (part of its miss), else a stray
+fn kp_press(lane: i64) {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    let tps: i64 = g_k_tps;
+    let rel: i64 = g_k_rt - g_off;
+    let mut smid: i64 = 0;
+    if (rel > 0) { smid = rel / tps; }
+    let mut best: i64 = -1;
+    let mut bestd: i64 = 99;
+    let mut gl: i64 = -1;
+    let mut near: bool = false;
+    let mut neard: i64 = 99;
+    let mut nearlate: bool = false;
+    for (let mut s: i64 = smid - 3; s <= smid + 3; s += 1) {
+        if (s < 0 || s >= g_k_steps) { continue; }
+        let t: i64 = ((tl[s] as i64) >> (2 * lane)) & 3;
+        if (t != 1 && t != 2) { continue; }
+        let ad: i64 = abs_i64(g_k_rt - (s * tps + g_off));
+        let done: i64 = dn[s] as i64;
+        let hit: bool = ((done >> lane) & 1) == 1;
+        if (hit) { continue; }
+        if (t == 1) {
+            if (ad <= WIN_GOOD) {
+                if (ad < bestd) { best = s; bestd = ad; }
+            } else if (ad <= WIN_NEAR) {
+                near = true;
+                if (ad < neard) {
+                    neard = ad;
+                    nearlate = g_k_rt > s * tps + g_off;     // a press after the key's tick is LATE, before it EARLY
+                }
+            }
+        } else if (ad <= WIN_GLASS) {
+            gl = s;
+        }
+    }
+    if (best >= 0) {
+        kp_hit(lane, best, bestd);
+        g_k_trend = 0;
+    } else if (gl >= 0) {
+        dn[gl] = ((dn[gl] as i64) | (1 << lane)) as u8;
+        g_k_crack += 1;
+        g_k_combo = 0;
+        g_k_hurt_t = 14;
+        g_k_shake_t = 6;
+        g_k_dim_t = 16 * g_k_tps;
+        music_lane(0, 6);
+        kp_pop(lane, 4);
+        sfx_crack();
+        if (g_k_crack >= PANES) { kp_fail(2); }
+    } else if (near) {
+        kp_pop(lane, nearlate ? 9 : 5);
+        kp_trend(nearlate);
+    } else if (g_k_rt >= g_k_first * tps + g_off - WIN_NEAR && g_k_rt <= g_k_last * tps + g_off + WIN_GOOD) {
+        // strays count from the first key until the last ink key's window has closed: the keyless outro is free
+        g_k_stray += 1;
+        kp_pop(lane, 6);
+        sfx_stray();
+        kp_harm_push(0);
+    }
+}
+
+// three late (or three early) presses in a row: say once per song that OPTIONS has an OFFSET for a slow screen or speakers
+fn kp_trend(late: bool) {
+    if (late) { g_k_trend = g_k_trend > 0 ? g_k_trend + 1 : 1; }
+    else { g_k_trend = g_k_trend < 0 ? g_k_trend - 1 : -1; }
+    if (abs_i64(g_k_trend) >= 3 && !g_k_nudged) {
+        g_k_nudged = true;
+        g_k_nudge_t = late ? 240 : -240;
+    }
+}
+
+// the miss sweep: every key whose GOOD window has closed (7 ticks past its judge tick) and was not hit is a miss
+fn kp_sweep() {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    let tps: i64 = g_k_tps;
+    while (g_k_scan < g_k_steps && g_k_scan * tps + g_off + WIN_GOOD + 1 <= g_k_rt) {
+        let s: i64 = g_k_scan;
+        let v: i64 = tl[s] as i64;
+        if (v != 0) {
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                if (((v >> (2 * l)) & 3) == 1 && (((dn[s] as i64) >> l) & 1) == 0) { kp_miss(l, s); }
+            }
+        }
+        g_k_scan += 1;
+    }
+}
+
+// the held lanes: a release before the tail is due (less HOLD_SLACK) is a DROP, holding on to the end completes the tail
+fn kp_holds() {
+    let hold: i64[] = g_k_hold[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (hold[l] <= 0) { continue; }
+        let down: bool = (g_in_now & (1 << kp_btn(l))) != 0;
+        let due: bool = g_k_rt >= hold[l] - HOLD_SLACK;
+        if (due) {
+            g_k_tailn += 1;
+            g_k_score += 50;
+            hold[l] = 0;
+            kp_pop(l, 7);
+        } else if (!down) {
+            g_k_drop += 1;
+            g_k_combo = 0;
+            hold[l] = 0;
+            kp_pop(l, 8);
+            sfx_drop();
+            kp_harm_push(0);        // letting go early is a miss for the meter, too
+            if (g_k_ph != KP_PLAY) { return; }
+        }
+    }
+}
+
+// accuracy of the whole song so far played: a fail card shows it too
+fn kp_calc_acc() {
+    let accn: i64 = 100 * g_k_bright + 60 * g_k_good + 100 * g_k_tailn;
+    let accd: i64 = 100 * (g_k_ink + g_k_tails);
+    g_k_acc = accd > 0 ? (accn * 100) / accd : 0;
+}
+
+// the song's last step has sounded: the hall plays on to the end or falls
+fn kp_finish() {
+    let ink: i64 = g_k_ink;
+    let hits: i64 = g_k_bright + g_k_good;
+    let den: i64 = ink + 2 * g_k_stray;
+    let frac: i64 = den > 0 ? (hits * 1000) / den : 1000;
+    kp_calc_acc();
+    music_stop();
+    if (g_k_crack > 2 || frac < g_k_R) {
+        g_k_ph = KP_PLAY;
+        kp_fail(3);
+        return;
+    }
+    g_k_ph = KP_CLEAR;
+    g_k_row = 0;
+    g_k_res_t = 0;
+    let mut st: i64 = 1;
+    if (g_k_acc >= 80) { st = 2; }
+    if (g_k_acc >= 95 && g_k_crack == 0 && g_k_drop == 0) { st = 3; }
+    g_k_stars = st;
+    kp_save_result();
+    lb_ui_run_end(g_k_score, g_song);
+    tune_keys_fanfare();
+}
+
+// the result into the save: best score, best accuracy, stars, the cleared bit; the next song unlocks with it
+fn kp_save_result() {
+    let s: i64 = g_song;
+    g_k_newbest = false;
+    if (g_k_score > g_sv[SAV_BEST + s]) {
+        g_sv[SAV_BEST + s] = g_k_score;
+        g_k_newbest = true;
+    }
+    if (g_k_stars > sv_stars(s)) { sv_set_field(SAV_STARS, 2 * s, 3, g_k_stars); }
+    if (g_k_acc > sv_field(SAV_ACC, 8 * s, 127)) { sv_set_field(SAV_ACC, 8 * s, 127, g_k_acc); }
+    sv_set_field(SAV_PROGRESS, 1 + s, 1, 1);
+    sv_set_field(SAV_PLAYS, 0, 0xFFFF, sv_field(SAV_PLAYS, 0, 0xFFFF) + 1);
+    sv_commit();
+}
+
+// ---- the tick of a song ----
+fn kp_tick() {
+    let ph: i64 = g_k_ph;
+    if (ph == KP_LOAD) {
+        kp_load_tick();
+    } else if (ph == KP_READY) {
+        kp_ready_tick();
+    } else if (ph == KP_PLAY) {
+        kp_play_tick();
+    } else if (ph == KP_PAUSE) {
+        kp_pause_tick();
+    } else {
+        kp_result_tick();
+    }
+    kp_anim_tick();
+}
+
+// one lane row of an order entry a tick, then the finish
+fn kp_load_tick() {
+    let n: i64 = SONG_NPOS[g_song];
+    if (g_k_ld == 0) {
+        chart_reset();
+    } else if (g_k_ld <= 4 * n) {
+        chart_load_row(g_song, (g_k_ld - 1) / 4, (g_k_ld - 1) % 4);
+    } else {
+        chart_finish();
+        g_k_ph = KP_READY;
+        g_k_ready = 0;
+    }
+    g_k_ld += 1;
+    if (in_cancel()) {
+        ui_sfx_back();
+        mode_enter(M_SONGS, 0);
+    }
+}
+
+fn kp_ready_tick() {
+    g_k_ready += 1;
+    if (in_cancel()) {
+        ui_sfx_back();
+        mode_enter(M_SONGS, 0);
+        return;
+    }
+    if (g_k_ready >= READY_T || (g_k_ready > 30 && in_ok())) {
+        kp_start_music();
+    }
+}
+
+fn kp_play_tick() {
+    if (in_press(START)) {
+        g_k_ph = KP_PAUSE;
+        g_k_row = 0;
+        music_pause(1);
+        return;
+    }
+    g_k_rt += 1;
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (in_press(kp_btn(l))) { kp_press(l); }
+        if (g_k_ph != KP_PLAY) { return; }
+    }
+    kp_holds();
+    kp_sweep();
+    if (g_k_ph != KP_PLAY) { return; }
+    // the melody falters for a bar after a crack; a window within 2 hits of falling silent dims the arpeggio (volume only: the clock is not touched)
+    if (g_k_nudge_t > 0) { g_k_nudge_t -= 1; }
+    else if (g_k_nudge_t < 0) { g_k_nudge_t += 1; }
+    if (g_k_dim_t > 0) {
+        g_k_dim_t -= 1;
+        if (g_k_dim_t == 0) { music_lane(0, -1); }
+    }
+    let danger: bool = g_k_wn == HARM_N && g_k_wh <= g_k_K + 2;
+    if (danger != g_k_arp_dim) {
+        g_k_arp_dim = danger;
+        music_lane(2, danger ? 5 : -1);
+    }
+    if (g_k_rt >= g_k_steps * g_k_tps) { kp_finish(); }
+}
+
+fn kp_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_k_row = (g_k_row + 3 + dy) % 3;
+        ui_sfx_move();
+    }
+    if (in_press(START) || in_cancel()) {
+        g_k_ph = KP_PLAY;
+        music_pause(0);
+        g_k_rt += 1;     // the resume tick sequences normally
+        return;
+    }
+    if (in_ok()) {
+        if (g_k_row == 0) {
+            g_k_ph = KP_PLAY;
+            music_pause(0);
+            g_k_rt += 1;
+        } else if (g_k_row == 1) {
+            ui_sfx_ok();
+            kp_retry();
+        } else {
+            ui_sfx_back();
+            music_stop();
+            mode_enter(M_SONGS, 0);
+        }
+    }
+}
+
+// the result or fall card: A is the first choice, B goes back to the list
+fn kp_result_tick() {
+    g_k_res_t += 1;
+    if (g_k_ph == KP_CLEAR && g_k_res_t >= 20 && in_press(SELECT) && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
+    let rows: i64 = 2;
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_k_row = (g_k_row + rows + dy) % rows;
+        ui_sfx_move();
+    }
+    if (in_cancel()) {
+        ui_sfx_back();
+        music_stop();
+        mode_enter(M_SONGS, 0);
+        return;
+    }
+    if (g_k_res_t < 20 || !in_ok()) { return; }
+    ui_sfx_ok();
+    if (g_k_ph == KP_FAIL) {
+        if (g_k_row == 0) { kp_retry(); } else { music_stop(); mode_enter(M_SONGS, 0); }
+    } else if (g_k_row == 0) {
+        kp_after_clear();
+    } else {
+        kp_retry();
+    }
+}
+
+// A on a cleared song: the story card of the next song (or the ending after the last), the list
+fn kp_after_clear() {
+    music_stop();
+    if (g_song == NSONGS - 1) {
+        mode_enter(M_ENDING, 0);
+    } else {
+        mode_enter(M_SCENE, g_song + 1);
+    }
+}
+
+fn kp_anim_tick() {
+    if (g_k_cast_t > 0) { g_k_cast_t -= 1; }
+    if (g_k_hurt_t > 0) { g_k_hurt_t -= 1; }
+    if (g_k_shake_t > 0) { g_k_shake_t -= 1; }
+    let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
+    let bu: i64[] = g_k_burst[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (pt[l] > 0) { pt[l] -= 1; }
+        if (fl[l] > 0) { fl[l] -= 1; }
+        if (bu[l * 2 + 1] > 0) { bu[l * 2 + 1] -= 1; }
+    }
+}
+// --- end import: play.ember ---
+// --- begin import: play_draw.ember ---
+// GLASSKEY HALL - drawing a song (plan 3.1): the hall, the four lanes, keys drawn from their judge tick, the hit line and sockets, Romi at
+// the music stand, the harmony pips, the HUD, the hints and the cards. Keys, glyphs and the HUD are at light(100); the hall sits at backlight 70.
+
+fn kd_lane_x(lane: i64) -> i64 {
+    return LANE_X0 + lane * LANE_PITCH;
+}
+
+// the screen y of a judge tick kt (the centre of a tap key): it is HIT_Y at kt == rt, and scrolls g_k_sc4 / 4 px a tick
+fn kd_y(kt: i64) -> i64 {
+    return HIT_Y - (((kt - g_k_rt) * g_k_sc4) >> 2);
+}
+
+// kinds: 1 ink, 2 glass, 3 a missed ink key (greyed)
+fn kd_key(lane: i64, y: i64, kind: i64) {
+    kd_key_at(kd_lane_x(lane) + 2, y, kind);
+}
+
+fn kd_key_at(x: i64, y: i64, kind: i64) {
+    let top: i64 = y - 5;
+    if (kind == 1) {
+        color(VOID);
+        rect(x, top, 18, KEY_H);
+        color(AMBER);
+        rect(x, top, 18, 1);
+        rect(x, top + 9, 18, 1);
+        color(GLOW);
+        rect(x + 8, top + 3, 2, 4);
+    } else if (kind == 2) {
+        color(FROST);
+        rect(x, top, 18, KEY_H);
+        color(MIST);
+        rect(x, top + 5, 18, 5);
+        color(DUSK);
+        rectb(x, top, 18, KEY_H);
+        color(SPARK);
+        rect(x + 3, top + 2, 4, 1);
+    } else {
+        color(SLATE);
+        rect(x, top, 18, KEY_H);
+        color(DUSK);
+        rectb(x, top, 18, KEY_H);
+    }
+}
+
+// a hold's body from its tail down to its head (or down to the line while it is held)
+fn kd_hold_body(lane: i64, ytail: i64, yhead: i64, active: bool) {
+    let x: i64 = kd_lane_x(lane) + 4;
+    let top: i64 = ytail - 5;
+    let mut bot: i64 = yhead;
+    if (active) { bot = HIT_Y; }
+    if (bot <= top) { return; }
+    color(VOID);
+    rect(x, top, 14, bot - top);
+    color(AMBER);
+    rect(x, top, 14, 1);
+    rect(x, top, 1, bot - top);
+    rect(x + 13, top, 1, bot - top);
+    color(active ? SPARK : GLOW);
+    rect(x + 6, top + 1, 2, bot - top - 1);
+}
+
+fn kd_keys() {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    let tps: i64 = g_k_tps;
+    let sc4: i64 = g_k_sc4;
+    let hold: i64[] = g_k_hold[..];
+    let hd_l: i64[] = g_k_hd_l[..];
+    let hd_s: i64[] = g_k_hd_s[..];
+    let hd_n: i64[] = g_k_hd_n[..];
+    // hold bodies first (under every key head)
+    for (let mut i: i64 = 0; i < g_k_nh; i += 1) {
+        let l: i64 = hd_l[i];
+        let kth: i64 = hd_s[i] * tps + g_off;
+        let ktt: i64 = (hd_s[i] + hd_n[i]) * tps + g_off;
+        let yt: i64 = kd_y(ktt);
+        let yh: i64 = kd_y(kth);
+        if (yt > 140 || yh < 4) { continue; }
+        let done: i64 = dn[hd_s[i]] as i64;
+        let was_hit: bool = ((done >> l) & 1) == 1;
+        let missed: bool = ((done >> (4 + l)) & 1) == 1;
+        if (missed) { continue; }
+        if (was_hit && hold[l] == 0) { continue; }
+        kd_hold_body(l, yt, yh, was_hit);
+    }
+    let rel: i64 = g_k_rt - g_off;
+    let s_lo: i64 = (rel - (16 * 4) / sc4) / tps - 1;
+    let s_hi: i64 = (rel + (112 * 4) / sc4) / tps + 2;
+    for (let mut s: i64 = max_i64(s_lo, 0); s <= s_hi && s < g_k_steps; s += 1) {
+        let v: i64 = tl[s] as i64;
+        if (v == 0) { continue; }
+        let y: i64 = kd_y(s * tps + g_off);
+        let done: i64 = dn[s] as i64;
+        for (let mut l: i64 = 0; l < 4; l += 1) {
+            let t: i64 = (v >> (2 * l)) & 3;
+            if (t == 0 || t == 3) { continue; }
+            let hit: bool = ((done >> l) & 1) == 1;
+            let missed: bool = ((done >> (4 + l)) & 1) == 1;
+            if (hit) {
+                if (t == 1 && hold[l] > 0 && y > HIT_Y - 14) { kd_key(l, HIT_Y, 1); }
+                continue;
+            }
+            kd_key(l, y, t == 2 ? 2 : (missed ? 3 : 1));
+        }
+    }
+}
+
+// the bar and beat lines: they scroll like keys, so the speed and the beat show before the first key and in every gap
+fn kd_bars() {
+    let tps: i64 = g_k_tps;
+    let rel: i64 = g_k_rt - g_off;
+    let s_lo: i64 = (rel - (16 * 4) / g_k_sc4) / tps - 1;
+    let s_hi: i64 = (rel + (112 * 4) / g_k_sc4) / tps + 2;
+    let mut s: i64 = max_i64(s_lo, 0);
+    s = s - (s % 4);
+    for (; s <= s_hi && s < g_k_steps; s += 4) {
+        let y: i64 = kd_y(s * tps + g_off);
+        if (y < 14 || y >= HIT_Y) { continue; }
+        if (s % 16 == 0) {
+            color(MIST);
+            rect(LANE_X0 - 1, y, 4 * LANE_PITCH - 1, 1);
+        } else {
+            color(FOG);
+            for (let mut l: i64 = 0; l < 4; l += 1) { rect(kd_lane_x(l) + 8, y, 6, 1); }
+        }
+    }
+}
+
+fn kd_glyph(lane: i64) {
+    if (lane == 0) { text("<"); }
+    else if (lane == 1) { text("v"); }
+    else if (kp_btn(lane) == BTN_A) { text("A"); }
+    else { text("B"); }
+}
+
+// the hit line, the four sockets with their glyphs, a socket flashing GLOW when its button is down or a key was struck
+fn kd_line_and_sockets() {
+    color(SLATE);
+    rect(LANE_X0 - 1, HIT_Y + 1, 4 * LANE_PITCH - 1, 2);
+    color(FROST);
+    rect(LANE_X0 - 1, HIT_Y, 4 * LANE_PITCH - 1, 1);
+    let fl: i64[] = g_k_flash[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        let x: i64 = kd_lane_x(l);
+        let down: bool = (g_in_now & (1 << kp_btn(l))) != 0;
+        let lit: bool = down || fl[l] > 0;
+        color(lit ? GLOW : VOID);
+        rect(x, 126, LANE_W, 12);
+        color(lit ? SPARK : STEEL);
+        rectb(x, 126, LANE_W, 12);
+        color(lit ? VOID : FROST);
+        cursor(x + 9, 129);
+        kd_glyph(l);
+    }
+}
+
+// a hit's magic: a sparkle streaks from Romi's hand to the struck lane's socket in a few ticks, then wick-sparks burst off the key
+fn kd_magic() {
+    let fl: i64[] = g_k_flash[..];
+    let bu: i64[] = g_k_burst[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (fl[l] > 4) {
+            let a: i64 = 8 - fl[l];         // 0..3 over the first four ticks
+            let x1: i64 = kd_lane_x(l) + 11;
+            let x: i64 = 27 + ((x1 - 27) * (a + 1)) / 4;
+            let y: i64 = 112 + ((126 - 112) * (a + 1)) / 4;
+            color(GLOW);
+            pset(x, y, GLOW);
+            pset(x - 1, y - 1, SPARK);
+        }
+    }
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let age: i64 = bu[i * 2 + 1];
+        if (age > 0) {
+            let x: i64 = kd_lane_x(bu[i * 2]) + 11;
+            let r: i64 = (12 - age) / 2 + 1;
+            pset(x - r, HIT_Y - r, GLOW);
+            pset(x + r, HIT_Y - r, GLOW);
+            pset(x - r - 1, HIT_Y + 1, AMBER);
+            pset(x + r + 1, HIT_Y + 1, AMBER);
+            pset(x, HIT_Y - r - 1, SPARK);
+        }
+    }
+}
+
+// a judgement label sits on its lane's socket, under the hit line, where it cannot cover a key that is still to arrive (the socket's flash
+// stays: the label is then dark on the GLOW)
+fn kd_pops() {
+    let pk: i64[] = g_k_pop_k[..];
+    let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (pt[l] <= 0) { continue; }
+        let k: i64 = pk[l];
+        let x: i64 = kd_lane_x(l);
+        let lit: bool = fl[l] > 0;
+        color(lit ? GLOW : VOID);
+        rect(x + 1, 127, LANE_W - 2, 10);
+        if (k == 1) { kd_pop_text("BRIGHT", x + 11, lit ? VOID : GLOW); }
+        else if (k == 2) {
+            // GOOD says early or late with a small arrow: UP when the key was still above the line (press later), DOWN when it had passed
+            let d: i64 = g_k_pop_d[l];
+            kd_pop_text("GOOD", d == 0 ? x + 11 : x + 9, lit ? VOID : AMBER);
+            if (d != 0) { kd_pop_arrow(x + 17, d < 0, lit ? VOID : AMBER); }
+        }
+        else if (k == 3) { kd_pop_text("MISS", x + 11, FOG); }
+        else if (k == 4) { kd_pop_text("CRACK", x + 11, FLAME); }
+        else if (k == 5) { kd_pop_text("EARLY", x + 11, FOG); }
+        else if (k == 6) { kd_pop_text("OOPS", x + 11, STEEL); }
+        else if (k == 7) { kd_pop_text("HELD", x + 11, lit ? VOID : GLOW); }
+        else if (k == 8) { kd_pop_text("DROP", x + 11, FLAME); }
+        else { kd_pop_text("LATE", x + 11, FOG); }
+    }
+}
+
+// a 5 x 3 chevron at (ax, 130): ^ for early, v for late
+fn kd_pop_arrow(ax: i64, up: bool, col: i64) {
+    color(col);
+    if (up) {
+        rect(ax + 2, 130, 1, 1);
+        rect(ax + 1, 131, 1, 1);
+        rect(ax + 3, 131, 1, 1);
+        rect(ax, 132, 1, 1);
+        rect(ax + 4, 132, 1, 1);
+    } else {
+        rect(ax, 130, 1, 1);
+        rect(ax + 4, 130, 1, 1);
+        rect(ax + 1, 131, 1, 1);
+        rect(ax + 3, 131, 1, 1);
+        rect(ax + 2, 132, 1, 1);
+    }
+}
+
+fn kd_pop_text(s: u8[], cx: i64, col: i64) {
+    color(col);
+    cursor(cx - textw(s) / 2, 129);
+    text(s);
+}
+
+// the window of the hall: its sky and light change with the song (1 moonlit night, 2 dusk, 3 storm, 4 pale dawn)
+fn kd_window(s: i64) {
+    color(s == 1 ? CINDER : (s == 2 ? SLATE : (s == 3 ? MIST : NIGHT)));
+    rect(132, 30, 24, 80);
+    circ(144, 30, 12);
+    if (s == 0) {
+        color(MIST);
+        circ(146, 42, 5);
+        color(NIGHT);
+        circ(148, 40, 4);
+        color(FOG);
+        pset(138, 56, FOG);
+        pset(150, 66, FOG);
+        pset(141, 80, FOG);
+    } else if (s == 1) {
+        // dusk: the sky warms toward the horizon and a low moon sets
+        color(EMBER);
+        rect(132, 70, 24, 40);
+        color(FLAME);
+        rect(132, 90, 24, 20);
+        color(AMBER);
+        circ(148, 88, 5);
+        color(BLAZE);
+        rect(132, 100, 24, 3);
+    } else if (s == 2) {
+        // a storm: cloud banks and, every couple of seconds, lightning that flickers over the whole sky
+        color(FOG);
+        circ(138, 40, 7);
+        circ(148, 36, 8);
+        circ(152, 50, 6);
+        circ(136, 62, 6);
+        circ(148, 72, 7);
+        let f: i64 = g_t % 150;
+        if (f < 3 || (f >= 7 && f < 9)) {
+            color(f < 3 ? FROST : MIST);
+            rect(132, 30, 24, 80);
+            color(SPARK);
+            line(148, 32, 141, 58);
+            line(141, 58, 147, 60);
+            line(147, 60, 139, 90);
+        }
+    } else {
+        // pale dawn: a light sky, a glowing horizon and a sun on it
+        color(FROST);
+        rect(132, 62, 24, 48);
+        color(GLOW);
+        rect(132, 92, 24, 18);
+        color(SPARK);
+        circ(144, 98, 8);
+        color(AMBER);
+        rect(132, 104, 24, 2);
+    }
+    color(SLATE);
+    rect(143, 18, 2, 92);
+}
+
+// the hall: a pillar and the column of the harmony meter at the left, the arch window at the right (its sky by song), the lane floor by song
+fn kd_hall() {
+    let s: i64 = g_song;
+    cls(NIGHT);
+    color(DUSK);
+    rect(0, 12, 160, 132);
+    color(s == 2 ? DUSK : (s == 3 ? STEEL : SLATE));
+    rect(0, 12, 31, 132);
+    rect(129, 12, 31, 132);
+    kd_window(s);
+    // the lane floor: a faint centre stripe and FOG separators
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        let x: i64 = kd_lane_x(l);
+        color(s == 2 ? SLATE : STEEL);
+        rect(x, 12, LANE_W, 114);
+        color(s == 1 ? CINDER : (s == 2 ? DUSK : SLATE));
+        rect(x + 10, 12, 2, 114);
+        color(FOG);
+        rect(x + LANE_W, 12, 2, 126);
+    }
+    color(FOG);
+    rect(LANE_X0 - 2, 12, 2, 126);
+    // a pipe or two along the right and the floor under the sockets
+    color(VOID);
+    rect(31, 138, 98, 6);
+    color(SLATE);
+    rect(31, 139, 98, 1);
+    ui_pipe(132, 112, 8, false);
+    ui_pipe(142, 118, 6, false);
+    ui_pipe(150, 108, 8, false);
+}
+
+// the harmony meter: 12 pips, bottom up. FLAME under the line where the hall falls silent (the short mark), AMBER under the line a song needs
+// to be cleared (the long GLOW notch), GLOW above it: a meter that is not yet GLOW will not clear the song if it stays there
+fn kd_harmony() {
+    let lit: i64 = kp_harm_pips();
+    let kk: i64 = (g_k_K * 12) / HARM_N;
+    let rr: i64 = (g_k_R * 12 + 999) / 1000;
+    color(VOID);
+    rect(2, 18, 8, 100);
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        let y: i64 = 108 - i * 8;
+        color(i < lit ? ((i < kk) ? FLAME : (i < rr ? AMBER : GLOW)) : SLATE);
+        rect(4, y, 4, 6);
+    }
+    color(FLAME);
+    rect(2, 108 - kk * 8 + 7, 8, 1);
+    color(GLOW);
+    rect(1, 108 - rr * 8 + 7, 10, 1);
+}
+
+// keys needed to clear, as the result card counts them (strays so far count double)
+fn kd_need() -> i64 {
+    return (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
+}
+
+// the HUD band: score, combo and the three glass panes
+fn kd_hud() {
+    color(VOID);
+    rect(0, 0, 160, 12);
+    color(STEEL);
+    rect(0, 12, 160, 1);
+    color(FROST);
+    cursor(3, 3);
+    numz(g_k_score, 6);
+    if (g_k_combo >= 2) {
+        color(g_k_combo >= 20 ? GLOW : AMBER);
+        cursor(66, 3);
+        text("x");
+        num(g_k_combo);
+    }
+    // the live count: keys hit against keys needed; FLAME once the keys still to come cannot reach it any more
+    let hits: i64 = g_k_bright + g_k_good;
+    let need: i64 = kd_need();
+    let left: i64 = g_k_ink - hits - g_k_miss;
+    color(hits + left < need ? FLAME : (hits >= need ? GLOW : MIST));
+    cursor(90, 3);
+    num(hits);
+    text("/");
+    num(need);
+    for (let mut i: i64 = 0; i < PANES; i += 1) {
+        let x: i64 = 120 + i * 13;
+        if (i < g_k_crack) {
+            color(DUSK);
+            rect(x, 2, 10, 8);
+            color(SLATE);
+            line(x, 2, x + 9, 9);
+            line(x + 9, 2, x, 9);
+        } else {
+            color(FROST);
+            rect(x, 2, 10, 8);
+            color(MIST);
+            rect(x, 6, 10, 4);
+            color(SPARK);
+            rect(x + 2, 3, 3, 1);
+        }
+    }
+    // the song's progress: a thin line under the band
+    let p: i64 = (g_k_rt * 160) / (g_k_steps * g_k_tps);
+    color(AMBER);
+    rect(0, 12, clamp_i64(p, 0, 160), 1);
+}
+
+// Romi at the music stand: wings flap on each beat of the cart clock; cast pose on a hit, hurt pose on a crack
+fn kd_romi() {
+    color(SLATE);
+    rect(12, 118, 16, 2);
+    rect(19, 108, 2, 10);
+    color(STEEL);
+    rect(13, 104, 14, 5);
+    let beat: i64 = g_k_rt / (g_k_tps * 4);
+    let mut fr: i64 = beat % 2;
+    if (g_k_cast_t > 0) { fr = 12; }
+    if (g_k_hurt_t > 0) { fr = 11; }
+    let bob: i64 = (g_k_rt / (g_k_tps * 2)) % 2;
+    spr(fr, 14, 92 + bob, 0);
+}
+
+// the first-song hints: the mechanic is named right where it first matters
+fn kd_hint() {
+    let rt: i64 = g_k_rt;
+    let sc4: i64 = g_k_sc4;
+    let lead: i64 = ((HIT_Y - 40) * 4) / sc4;
+    let mut which: i64 = 0;
+    let s: i64 = g_song;
+    if (s == 0 && g_k_hint_ink >= 0 && rt >= g_k_hint_ink * g_k_tps + g_off - lead && rt <= g_k_hint_ink * g_k_tps + g_off + 40) { which = 1; }
+    else if (s == 0 && g_k_hint_glass >= 0 && rt >= g_k_hint_glass * g_k_tps + g_off - lead && rt <= g_k_hint_glass * g_k_tps + g_off + 40) { which = 2; }
+    else if (s == 1 && g_k_hint_hold >= 0 && rt >= g_k_hint_hold * g_k_tps + g_off - lead && rt <= g_k_hint_hold * g_k_tps + g_off + 40) { which = 3; }
+    else if (s == 2 && g_k_hint_chord >= 0 && rt >= g_k_hint_chord * g_k_tps + g_off - lead && rt <= g_k_hint_chord * g_k_tps + g_off + 40) { which = 4; }
+    if (which == 0) {
+        let first: i64 = g_k_first * g_k_tps + g_off;
+        if (g_k_nudge_t == 0 && s == 0 && g_k_hint_ink >= 0 && rt < first - lead - 30) {
+            // the very first seconds of song 1: say what falls and which buttons, before anything falls
+            ui_panel(24, 16, 112, 31, AMBER);
+            ui_text_c("KEYS FALL. PRESS", 19, GLOW);
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                color(FROST);
+                cursor(kd_lane_x(l) + 9, 27);
+                kd_glyph(l);
+            }
+            ui_text_c("WHEN ONE MEETS THE LINE", 36, FROST);
+            return;
+        }
+        if (g_k_nudge_t == 0 && s > 0 && g_k_first < 99999 && rt < first - (107 * 4) / sc4) {
+            ui_panel(56, 16, 48, 11, STEEL);
+            ui_text_c("LISTEN...", 19, FOG);
+            return;
+        }
+        if (g_k_nudge_t != 0) {
+            ui_panel(30, 16, 100, 19, FROST);
+            ui_text_c(g_k_nudge_t > 0 ? "LATE THREE TIMES" : "EARLY THREE TIMES", 19, GLOW);
+            ui_text_c("TRY OPTIONS: OFFSET", 27, FROST);
+        }
+        return;
+    }
+    ui_panel(36, 16, 88, 19, which == 2 ? FROST : AMBER);
+    if (which == 1) {
+        ui_text_c("INK KEY ON THE LINE:", 19, GLOW);
+        ui_text_c("PRESS ITS BUTTON", 27, FROST);
+    } else if (which == 2) {
+        ui_text_c("GLASS CRACKS IF HIT!", 19, FROST);
+        ui_text_c("LET IT PASS", 27, MIST);
+    } else if (which == 3) {
+        ui_text_c("A LONG KEY: HOLD THE", 19, GLOW);
+        ui_text_c("BUTTON TO ITS END", 27, FROST);
+    } else {
+        ui_text_c("TWO KEYS TOGETHER:", 19, GLOW);
+        ui_text_c("PRESS BOTH AT ONCE", 27, FROST);
+    }
+}
+
+fn kp_draw() {
+    backlight(70);
+    light(-1);
+    let shaking: bool = g_k_shake_t > 0;
+    if (shaking) { camera((g_k_shake_t % 2 == 0) ? 2 : -2, 0); }
+    kd_hall();
+    light(100);
+    kd_bars();
+    kd_keys();
+    kd_line_and_sockets();
+    kd_magic();
+    kd_romi();
+    camera(0, 0);
+    kd_harmony();
+    kd_pops();
+    kd_hud();
+    if (g_k_ph == KP_PLAY) { kd_hint(); }
+    if (g_k_ph == KP_LOAD || g_k_ph == KP_READY) { kd_ready_card(); }
+    else if (g_k_ph == KP_PAUSE) { kd_pause_card(); }
+    else if (g_k_ph == KP_FAIL || g_k_ph == KP_CLEAR) {
+        backlight(100);
+        kd_result_card();
+    }
+}
+// --- end import: play_draw.ember ---
+// --- begin import: play_cards.ember ---
+// GLASSKEY HALL - the cards of a song (plan 3.1): a song's name, the ready card, the pause card and the result card. Split from play_draw.ember.
+
+// a song's name and its subtitle for the cards (kept in one place)
+fn kd_song_name(s: i64) {
+    if (s == 0) { text("CANDLESTEP"); }
+    else if (s == 1) { text("INK AND GLASS"); }
+    else if (s == 2) { text("TURRET REEL"); }
+    else { text("HUSH NOCTURNE"); }
+}
+
+fn kd_song_name_w(s: i64) -> i64 {
+    if (s == 0) { return textw("CANDLESTEP"); }
+    if (s == 1) { return textw("INK AND GLASS"); }
+    if (s == 2) { return textw("TURRET REEL"); }
+    return textw("HUSH NOCTURNE");
+}
+
+fn kd_song_title_c(s: i64, y: i64, col: i64) {
+    color(col);
+    cursor(ui_cx(kd_song_name_w(s)), y);
+    kd_song_name(s);
+}
+
+// the ready card: what is new in this song, with a drawn sample of it (kd_key_at draws the same keys as the hall)
+fn kd_ready_card() {
+    ui_panel(22, 26, 116, 82, AMBER);
+    ui_text_c("SONG", 31, FOG);
+    kd_song_title_c(g_song, 41, GLOW);
+    let sy: i64 = 62;
+    color(STEEL);
+    rect(28, 50, 104, 21);
+    if (g_song == 0) {
+        kd_key_at(52, sy, 1);
+        kd_key_at(90, sy, 2);
+        ui_text_c("FIRST SONG:", 72, FROST);
+        ui_text_c("INK AND A LITTLE GLASS", 80, MIST);
+    } else if (g_song == 1) {
+        color(VOID);
+        rect(75, sy - 12, 10, 12);
+        color(AMBER);
+        rect(75, sy - 12, 1, 12);
+        rect(84, sy - 12, 1, 12);
+        color(GLOW);
+        rect(79, sy - 12, 2, 12);
+        kd_key_at(71, sy, 1);
+        ui_text_c("NEW: LONG KEYS -", 72, GLOW);
+        ui_text_c("HOLD THEM TO THE END", 80, FROST);
+    } else if (g_song == 2) {
+        kd_key_at(52, sy, 1);
+        kd_key_at(90, sy, 1);
+        color(GLOW);
+        rect(70, sy - 1, 20, 1);
+        ui_text_c("NEW: TWO KEYS AT ONCE", 72, GLOW);
+        ui_text_c("PRESS BOTH TOGETHER", 80, FROST);
+    } else {
+        kd_key_at(40, sy, 1);
+        kd_key_at(71, sy, 2);
+        kd_key_at(102, sy, 1);
+        ui_text_c("LAST SONG: FAST,", 72, GLOW);
+        ui_text_c("FULL OF GLASS", 80, FROST);
+    }
+    if (g_k_ph == KP_LOAD) {
+        ui_text_c("TUNING...", 91, STEEL);
+    } else if ((g_t / 16) % 2 == 0) {
+        ui_text_c("GET READY", 91, GLOW);
+    }
+    ui_text_c("START PAUSES", 99, FOG);
+}
+
+fn kd_pause_card() {
+    ui_panel(40, 44, 80, 50, AMBER);
+    ui_text_c("PAUSED", 49, GLOW);
+    ui_menu_row("RESUME", 62, g_k_row == 0);
+    ui_menu_row("RETRY", 72, g_k_row == 1);
+    ui_menu_row("SONG LIST", 82, g_k_row == 2);
+}
+
+fn kd_num_row(s: u8[], n: i64, x: i64, y: i64, col: i64) {
+    color(FOG);
+    cursor(x, y);
+    text(s);
+    color(col);
+    num(n);
+}
+
+fn kd_result_card() {
+    let clear: bool = g_k_ph == KP_CLEAR;
+    ui_panel(18, 16, 124, 112, clear ? GLOW : FLAME);
+    if (clear) {
+        ui_text_c("SONG CLEARED", 21, GLOW);
+        kd_song_title_c(g_song, 30, FROST);
+        ui_stars_row(ui_cx(25), 41, g_k_stars);
+    } else {
+        ui_text_c(g_k_fail == 2 ? "THE GLASS SHATTERED" : (g_k_fail == 1 ? "THE HALL FELL SILENT" : "NOT QUITE ENOUGH"), 21, FLAME);
+        kd_song_title_c(g_song, 30, FROST);
+        ui_text_c(g_k_fail == 3 ? "TOO FEW KEYS HIT" : (g_k_fail == 2 ? "THREE PANES CRACKED" : "TOO MANY MISSES IN A ROW"), 41, FOG);
+    }
+    color(FROST);
+    cursor(28, 50);
+    text("SCORE ");
+    num(g_k_score);
+    if (clear && g_k_newbest) {
+        color(GLOW);
+        cursor(98, 50);
+        text("NEW BEST");
+    }
+    kd_num_row("BRIGHT ", g_k_bright, 28, 58, GLOW);
+    kd_num_row("GOOD ", g_k_good, 82, 58, AMBER);
+    kd_num_row("MISS ", g_k_miss, 28, 66, FOG);
+    kd_num_row("CRACKS ", g_k_crack, 82, 66, FROST);
+    kd_num_row("COMBO ", g_k_maxc, 28, 74, FROST);
+    kd_num_row("ACC ", g_k_acc, 82, 74, FROST);
+    text("%");
+    // the real clear rule: keys hit against keys needed, strays counting double in the denominator
+    if (clear || g_k_fail == 3) {
+        let hits: i64 = g_k_bright + g_k_good;
+        let need: i64 = kd_need();
+        kd_num_row("KEYS ", hits, 28, 83, hits >= need ? GLOW : FLAME);
+        color(FOG);
+        text("/NEED ");
+        color(FROST);
+        num(need);
+    }
+    if (g_k_tails > 0) {
+        kd_num_row("HELD ", g_k_tailn, 100, 83, g_k_drop > 0 ? FLAME : GLOW);
+        color(FOG);
+        text("/");
+        num(g_k_tails);
+    }
+    kd_num_row("WRONG PRESSES ", g_k_stray, 21, 91, g_k_stray > 0 ? AMBER : FOG);
+    color(FOG);
+    text(g_k_stray < 10 ? " (EACH COSTS 2)" : " (X2)");
+    ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 100, g_k_row == 0);
+    ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 110, g_k_row == 1);
+    ui_text_c("B: SONG LIST", 120, STEEL);
+    if (clear) { lb_ui_draw_hint(129); }
+}
+
+// --- end import: play_cards.ember ---
+// the title, options, story cards, song list and ending, and the title logo (generated)
+// --- begin import: title.ember ---
+// GLASSKEY HALL - the title (NEW GAME / CONTINUE / OPTIONS), the options with the OFFSET metronome, the typed story cards, the song list
+// and the ending. Game 2 of the Romi series; its title says so and promises no other game.
+
+global g_title_row: i64 = 0;
+global g_opt_row: i64 = 0;
+global g_opt_dirty: bool = false;
+global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;
+global g_intro_skip: bool = false;
+global g_list_t: i64 = 0;
+
+// ---- the title bank: sprite 16 a candle (8x8), 17 a twinkle (8x8) ----
+fn title_art() {
+    sprite(r"""
+        ...00...
+        ..0440..
+        .045540.
+        .0dddd0.
+        .0dcce0.
+        .0dccd0.
+        ..0dd0..
+        ...00...
+    """, 16);
+    sprite(r"""
+        ...6....
+        ...6....
+        ...e....
+        66eeee66
+        ...e....
+        ...6....
+        ...6....
+        ........
+    """, 17);
+}
+
+fn title_rows() -> i64 {
+    return sv_has_progress() ? 3 : 2;
+}
+
+// the row ids: 0 NEW GAME, 1 CONTINUE, 2 OPTIONS
+fn title_row_id(k: i64) -> i64 {
+    if (sv_has_progress()) { return k; }
+    return k == 0 ? 0 : 2;
+}
+
+fn title_begin_new_game() {
+    sv_new_game();
+    mode_enter(M_SCENE, SCENE_INTRO);
+}
+
+fn title_menu_tick() {
+    let n: i64 = title_rows();
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_title_row = (g_title_row + n + dy) % n;
+        ui_sfx_move();
+    }
+    if (in_press(SELECT) && lb_available() != 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
+    if (!in_ok()) { return; }
+    let id: i64 = title_row_id(g_title_row);
+    ui_sfx_ok();
+    if (id == 0) {
+        if (sv_has_progress()) {
+            g_scr = SC_ERASE;
+            g_erase_yes = false;
+            g_erase_hold = 0;
+        } else {
+            title_begin_new_game();
+        }
+    } else if (id == 1) {
+        mode_enter(M_SONGS, 0);
+    } else {
+        g_scr = SC_OPTIONS;
+        g_opt_row = 0;
+        g_opt_dirty = false;
+    }
+}
+
+fn title_menu_draw() {
+    // the sky and the floor pipes (the hall's window and moon are behind the logo's place, so they stay out of the title)
+    cls(NIGHT);
+    ui_stars_box(0, 0, 0, 0);
+    ui_floor_pipes(sv_has_progress() ? sv_ncleared() * 3 : 0);
+    // the hand-lettered logo (title_logo.ember)
+    title_logo_draw(2, 6, g_t);
+    if (g_sv_notice > 0) {
+        ui_text_c("NEW SAVE", 68, AMBER);
+    } else {
+        ui_text_c("A ROMI TALE", 68, FOG);
+    }
+    let n: i64 = title_rows();
+    ui_panel(40, 80, 80, 9 * n + 9, STEEL);
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let id: i64 = title_row_id(k);
+        let y: i64 = 85 + k * 9;
+        let sel: bool = (k == g_title_row);
+        if (id == 0) { ui_menu_row("NEW GAME", y, sel); }
+        else if (id == 1) { ui_menu_row("CONTINUE", y, sel); }
+        else { ui_menu_row("OPTIONS", y, sel); }
+    }
+    lb_ui_draw_hint(89 + 9 * n);
+    if (sv_has_progress()) {
+        ui_panel(48, 125, 64, 13, DUSK);
+        ui_star(53, 128, true);
+        color(FROST);
+        cursor(63, 130);
+        num(sv_total_stars());
+        text("/12 STARS");
+    }
+}
+
+// ---- options: the music volume, SWAP (lanes 3 and 4 as A and B), the OFFSET with its metronome ----
+fn title_options_leave() {
+    if (g_opt_dirty) {
+        sv_commit();
+        g_opt_dirty = false;
+    }
+    g_scr = SC_MENU;
+}
+
+fn title_options_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        title_options_leave();
+        return;
+    }
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_opt_row = (g_opt_row + 4 + dy) % 4;
+        ui_sfx_move();
+    }
+    let dx: i64 = in_menu_dx();
+    if (g_opt_row == 0 && dx != 0) {
+        let v: i64 = sv_volume() + dx;
+        if (v >= 0 && v <= 15) {
+            sv_set_field(SAV_OPTIONS, 0, 15, v);
+            music_volume(v);
+            g_opt_dirty = true;
+            ui_sfx_move();
+        } else {
+            ui_sfx_deny();
+        }
+    } else if (g_opt_row == 1 && (dx != 0 || in_ok())) {
+        g_swap = !g_swap;
+        sv_set_field(SAV_OPTIONS, 4, 1, g_swap ? 1 : 0);
+        g_opt_dirty = true;
+        ui_sfx_move();
+    } else if (g_opt_row == 2 && dx != 0) {
+        let v: i64 = g_off + dx;
+        if (v >= -OFFSET_MAX && v <= OFFSET_MAX) {
+            g_off = v;
+            sv_set_field(SAV_OPTIONS, 5, 31, v + 12);
+            g_opt_dirty = true;
+            ui_sfx_move();
+        } else {
+            ui_sfx_deny();
+        }
+    } else if (g_opt_row == 3 && in_ok()) {
+        ui_sfx_back();
+        title_options_leave();
+    }
+    // the metronome: a click every 30 ticks; the bar reaches its line OFFSET ticks later, so the player can match picture to sound
+    if (g_opt_row == 2 && g_t % 30 == 0) { sfx_tick(); }
+}
+
+fn title_options_draw() {
+    ui_hall_backdrop(0);
+    ui_text_shadow_c("OPTIONS", 8, GLOW, EMBER);
+    ui_panel(14, 24, 132, 90, STEEL);
+    let vol: i64 = sv_volume();
+    color(g_opt_row == 0 ? GLOW : FOG);
+    cursor(24, 33);
+    text("MUSIC");
+    for (let mut i: i64 = 0; i < 15; i += 1) {
+        color(i < vol ? AMBER : DUSK);
+        rect(70 + i * 4, 33, 3, 6);
+    }
+    color(g_opt_row == 1 ? GLOW : FOG);
+    cursor(24, 46);
+    text("SWAP A B");
+    color(g_swap ? AMBER : STEEL);
+    cursor(90, 46);
+    text(g_swap ? "ON: < v A B" : "OFF: < v B A");
+    color(g_opt_row == 2 ? GLOW : FOG);
+    cursor(24, 59);
+    text("OFFSET");
+    color(AMBER);
+    cursor(70, 59);
+    if (g_off > 0) { text("+"); }
+    num(g_off);
+    color(FOG);
+    text(" TICKS");
+    // the metronome bar falls to its line; the click sounds at phase 0, the bar lands at phase OFFSET
+    let ph: i64 = (g_t - g_off + 300) % 30;
+    color(SLATE);
+    rect(24, 74, 112, 1);
+    color(g_opt_row == 2 ? GLOW : DUSK);
+    rect(24 + (ph * 100) / 30, 70, 12, 8);
+    if (g_opt_row == 2) {
+        ui_text_c("LEFT/RIGHT UNTIL THE BAR LANDS", 84, FROST);
+        ui_text_c("WITH THE CLICK", 92, FROST);
+    } else {
+        ui_text_c("OFFSET: FOR SLOW SPEAKERS", 88, STEEL);
+    }
+    ui_menu_row("BACK", 102, g_opt_row == 3);
+    if (g_opt_row == 0) { ui_arrow(16, 33, AMBER); }
+    if (g_opt_row == 1) { ui_arrow(16, 46, AMBER); }
+    if (g_opt_row == 2) { ui_arrow(16, 59, AMBER); }
+    color(NIGHT);
+    rect(0, 126, 160, 18);
+    ui_text_c("LEFT RIGHT: CHANGE  B: BACK", 132, STEEL);
+}
+
+// ---- the erase prompt (NEW GAME over a save with progress): NO is the default; YES needs A held alone for ERASE_HOLD ticks ----
+fn title_erase_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        g_erase_hold = 0;
+        g_scr = SC_MENU;
+        return;
+    }
+    if (!g_erase_yes) {
+        g_erase_hold = 0;
+        if (in_ok()) {
+            ui_sfx_back();
+            g_scr = SC_MENU;
+        } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = true;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (g_erase_hold == 0) {
+        if (in_press(BTN_A) && g_in_now == (1 << BTN_A)) { g_erase_hold = 1; }
+        else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = false;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (in_held(BTN_A) && g_in_now == (1 << BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold % 30 == 0) { ui_sfx_move(); }
+        if (g_erase_hold >= ERASE_HOLD) {
+            g_erase_hold = 0;
+            title_begin_new_game();
+        }
+    } else {
+        g_erase_hold = 0;
+    }
+}
+
+fn title_erase_draw() {
+    ui_hall_backdrop(0);
+    ui_panel(20, 40, 120, 70, AMBER);
+    ui_text_c("START OVER?", 48, GLOW);
+    ui_text_c("THIS ERASES THE HALL SAVE", 60, FROST);
+    ui_menu_row("NO", 74, !g_erase_yes);
+    ui_menu_row("YES, START OVER", 84, g_erase_yes);
+    if (g_erase_yes) {
+        color(DUSK);
+        rect(40, 96, 80, 4);
+        color(FLAME);
+        rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
+        ui_text_c("HOLD A", 102, STEEL);
+    }
+}
+
+fn title_tick() {
+    if (g_scr == SC_OPTIONS) { title_options_tick(); }
+    else if (g_scr == SC_ERASE) { title_erase_tick(); }
+    else { title_menu_tick(); }
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+}
+
+fn title_draw() {
+    if (g_scr == SC_OPTIONS) { title_options_draw(); }
+    else if (g_scr == SC_ERASE) { title_erase_draw(); }
+    else { title_menu_draw(); }
+}
+
+// ---- the story cards: typed out; A finishes the typing then continues, START skips ----
+const SCENE_SPEED: i64 = 2;
+
+// the lines of scene sc, the first n characters of the card typed; returns n minus the card's characters (threaded like ui_typed_line)
+fn scene_text(sc: i64, n: i64) -> i64 {
+    let mut r: i64 = n;
+    if (sc == 0) {
+        r = ui_typed_line("UNDER THE CASTLE ROOF STANDS THE", r, 8, 10, FROST);
+        r = ui_typed_line("GREAT ORGAN. WHEN THE GLOAM'S HUSH", r, 8, 19, FROST);
+        r = ui_typed_line("CAME, IT TURNED THE KEYS TO INK AND", r, 8, 28, FROST);
+        r = ui_typed_line("GLASS, AND THE ORGAN FELL SILENT.", r, 8, 37, FROST);
+        r = ui_typed_line("ROMI WILL PLAY IT AWAKE: FOUR SONGS.", r, 8, 51, GLOW);
+        r = ui_typed_line("PRESS ITS BUTTON WHEN AN INK KEY", r, 8, 62, FROST);
+        r = ui_typed_line("MEETS THE LINE. NEVER TOUCH THE", r, 8, 70, FROST);
+        r = ui_typed_line("GLASS.", r, 8, 78, FROST);
+    } else if (sc == 1) {
+        r = ui_typed_line("THE FIRST PIPES SIGH AND GLOW.", r, 8, 10, FROST);
+        r = ui_typed_line("BUT THE KEYS AHEAD ARE CLEVERER:", r, 8, 24, FROST);
+        r = ui_typed_line("GLASS HIDES AMONG THE INK, AND LONG", r, 8, 33, FROST);
+        r = ui_typed_line("KEYS WANT A STEADY HAND.", r, 8, 42, FROST);
+        r = ui_typed_line("NEXT SONG: INK AND GLASS", r, 8, 62, GLOW);
+    } else if (sc == 2) {
+        r = ui_typed_line("A WARM CHORD ROLLS DOWN THE LOFT.", r, 8, 10, FROST);
+        r = ui_typed_line("THE TURRET PIPES WANT BOTH HANDS:", r, 8, 24, FROST);
+        r = ui_typed_line("SOME KEYS NOW FALL TWO AT A TIME.", r, 8, 33, FROST);
+        r = ui_typed_line("NEXT SONG: TURRET REEL", r, 8, 62, GLOW);
+    } else {
+        r = ui_typed_line("THE GREAT PIPES STAND UP AND LISTEN.", r, 8, 10, FROST);
+        r = ui_typed_line("ONE SONG IS LEFT, AND IT IS THE", r, 8, 24, FROST);
+        r = ui_typed_line("HUSH ITSELF: SOFT, FAST, AND FULL", r, 8, 33, FROST);
+        r = ui_typed_line("OF GLASS. HOLD ON TO THE BEAT.", r, 8, 42, FROST);
+        r = ui_typed_line("LAST SONG: HUSH NOCTURNE", r, 8, 62, GLOW);
+    }
+    return r;
+}
+
+fn scene_total() -> i64 {
+    return 0 - scene_text(g_scene, 0);
+}
+
+fn scene_finish() {
+    if (g_scene == SCENE_INTRO) {
+        sv_set_field(SAV_PROGRESS, 0, 1, 1);
+        sv_commit();
+    }
+    mode_enter(M_SONGS, 0);
+}
+
+fn scene_tick() {
+    g_scene_t += 1;
+    let total: i64 = scene_total();
+    let n: i64 = g_scene_t / SCENE_SPEED;
+    if (n > 0 && n < total && g_scene_t % (SCENE_SPEED * 3) == 0 && !g_intro_skip) { ui_sfx_type(); }
+    if (in_press(START)) {
+        ui_sfx_ok();
+        scene_finish();
+        return;
+    }
+    if (in_press(BTN_A)) {
+        if (g_intro_skip || n >= total) {
+            ui_sfx_ok();
+            scene_finish();
+        } else {
+            g_intro_skip = true;
+        }
+    }
+}
+
+fn scene_draw() {
+    ui_hall_backdrop(g_scene == 0 ? 0 : g_scene * 3);
+    // clear a night panel under the text so the window and the stars stay out of the glyphs
+    color(NIGHT);
+    rect(4, 6, 152, 84);
+    color(DUSK);
+    rectb(4, 6, 152, 84);
+    let total: i64 = scene_total();
+    let n: i64 = g_intro_skip ? total : g_scene_t / SCENE_SPEED;
+    scene_text(g_scene, n);
+    // Romi at the keyboard: asleep by a candle until the last line
+    let awake: bool = n >= total - 20;
+    spr(awake ? (g_scene_t / 12) % 2 : 13, 76, 98, 0);
+    spr(16, 94, 102, 0);
+    if (n >= total) {
+        if ((g_t / 24) % 2 == 0) { ui_label_c("PRESS A", 131, GLOW); }
+    } else {
+        ui_label_c("A: FASTER   START: SKIP", 131, FROST);
+    }
+}
+
+// ---- the song list ----
+fn list_song_dy(dy: i64) {
+    let mut s: i64 = g_song + dy;
+    if (s < 0) { s = NSONGS - 1; }
+    if (s >= NSONGS) { s = 0; }
+    g_song = s;
+    ui_sfx_move();
+}
+
+fn list_tick() {
+    g_list_t += 1;
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { list_song_dy(dy); }
+    if (in_press(SELECT)) {
+        g_swap = !g_swap;
+        sv_set_field(SAV_OPTIONS, 4, 1, g_swap ? 1 : 0);
+        sv_commit();
+        ui_sfx_move();
+    }
+    if (in_cancel()) {
+        ui_sfx_back();
+        mode_enter(M_TITLE, 0);
+        return;
+    }
+    if (in_ok()) {
+        if (sv_unlocked(g_song)) {
+            ui_sfx_ok();
+            mode_enter(M_PLAY, g_song);
+        } else {
+            ui_sfx_deny();
+            g_msg_t = 40;
+        }
+    }
+}
+
+fn list_row(i: i64) {
+    let y: i64 = 34 + i * 19;
+    let sel: bool = g_song == i;
+    let open: bool = sv_unlocked(i);
+    ui_panel(8, y, 144, 17, sel ? GLOW : (open ? STEEL : SLATE));
+    color(open ? (sel ? GLOW : FROST) : FOG);
+    cursor(14, y + 2);
+    num(i + 1);
+    text(" ");
+    kd_song_name(i);
+    if (!open) {
+        color(FOG);
+        cursor(14, y + 9);
+        text("LOCKED: CLEAR THE SONG BEFORE");
+        return;
+    }
+    ui_stars_row(112, y + 2, sv_stars(i));
+    color(FOG);
+    cursor(14, y + 9);
+    if (sv_cleared(i)) {
+        text("BEST ");
+        num(g_sv[SAV_BEST + i]);
+        text("  ");
+        num(sv_field(SAV_ACC, 8 * i, 127));
+        text("%");
+    } else if (sv_next_song() == i) {
+        color(AMBER);
+        text("NEXT: PLAY THIS ONE");
+    } else {
+        text("NOT PLAYED");
+    }
+}
+
+fn list_draw() {
+    ui_hall_backdrop(sv_ncleared() * 3);
+    color(NIGHT);
+    rect(0, 0, 160, 36);
+    color(DUSK);
+    rect(0, 36, 160, 1);
+    ui_text_shadow_c("GLASSKEY HALL", 3, GLOW, EMBER);
+    color(FROST);
+    cursor(8, 14);
+    text("WAKE THE ORGAN: ");
+    num(sv_ncleared());
+    text("/4 SONGS");
+    ui_text_c("STRIKE THE INK. SPARE THE GLASS.", 24, AMBER);
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) { list_row(i); }
+    color(NIGHT);
+    rect(0, 110, 160, 34);
+    color(DUSK);
+    rect(0, 110, 160, 1);
+    color(FOG);
+    cursor(8, 113);
+    num(SONG_BPM[g_song]);
+    text(" BPM");
+    color(STEEL);
+    cursor(60, 113);
+    text(g_swap ? "KEYS: < v A B" : "KEYS: < v B A");
+    ui_star(8, 121, true);
+    color(FOG);
+    cursor(18, 122);
+    text("CLEAR");
+    ui_star(46, 121, true);
+    ui_star(55, 121, true);
+    cursor(66, 122);
+    text("80% ACC");
+    ui_star(100, 121, true);
+    ui_star(109, 121, true);
+    ui_star(118, 121, true);
+    cursor(128, 122);
+    text("95%");
+    if (g_msg_t > 0) { ui_text_c("CLEAR THE SONG BEFORE IT FIRST", 133, FLAME); }
+    else { ui_text_c("A: PLAY  SELECT: SWAP  B: BACK", 134, STEEL); }
+}
+
+// ---- the ending: the organ sings; totals; A returns to the title ----
+fn ending_tick() {
+    g_scene_t += 1;
+    if (g_scene_t == 1) {
+        sv_set_field(SAV_PROGRESS, 5, 1, 1);
+        sv_commit();
+    }
+    if (g_scene_t > 60 && (in_ok() || in_cancel())) {
+        ui_sfx_ok();
+        mode_enter(M_TITLE, 0);
+    }
+}
+
+fn ending_draw() {
+    ui_hall_backdrop(min_i64(12, g_scene_t / 10));
+    let n: i64 = g_scene_t / 3;
+    color(NIGHT);
+    rect(4, 6, 152, 56);
+    color(DUSK);
+    rectb(4, 6, 152, 56);
+    let mut r: i64 = n;
+    r = ui_typed_line("THE LAST NOTE RINGS UP THE LOFT.", r, 8, 10, FROST);
+    r = ui_typed_line("EVERY PIPE IS AGLOW, AND THE GLOAM'S", r, 8, 19, FROST);
+    r = ui_typed_line("HUSH LIFTS FROM THE GREAT ORGAN.", r, 8, 28, FROST);
+    r = ui_typed_line("ROMI BOWS. THE HALL SINGS ON.", r, 8, 42, GLOW);
+    if (r >= 0 && g_scene_t > 140) {
+        // what was achieved, on its own dark panel: the lit pipes behind it must not eat the glyphs
+        ui_panel(8, 66, 144, 62, DUSK);
+        textscale(2);
+        ui_text_shadow_c("THE END", 69, GLOW, EMBER);
+        textscale(1);
+        for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+            let y: i64 = 85 + i * 8;
+            color(FROST);
+            cursor(20, y);
+            kd_song_name(i);
+            ui_stars_row(112, y - 1, sv_stars(i));
+        }
+        color(GLOW);
+        cursor(20, 118);
+        num(sv_total_stars());
+        text("/12 STARS");
+        if (g_scene_t > 200 && (g_t / 24) % 2 == 0) { ui_label_c("PRESS A", 131, GLOW); }
+    }
+    spr((g_scene_t / 12) % 2, 76, 52 + ((g_scene_t / 20) % 2), 0);
+}
+// --- end import: title.ember ---
+// --- begin import: title_logo.ember ---
+// title_logo.ember - GENERATED by tools/make_title_logos.cjs from assets/logos/glasskey_hall/*.png. Do not edit; run the tool.
+// The title logo, 156 x 58: the still part is 11 sprites (slots 20..30); what moves is drawn
+// from 3 piece slots (31..33) that are redefined when the frame changes.
+// title_logo_load() defines the still sprites; title_logo_draw(x, y, t) draws the logo with its top-left at (x, y), t = ticks since the title opened.
+
+const TL_W: i64 = 156;
+const TL_H: i64 = 58;
+global tl_frame: i64 = -1;
+
+fn title_logo_load() {
+    sprite(r"""...000000000000.....0000000
+..00777777777600...00777760
+.007ffffffffff600..07ffff40
+007fff444444fff600.07ff4f40
+07fff4ffffff4fff60007f44f40
+07ff4fff44fff4fff6007f44f40
+07f44ff4335fff4ff4007f44f40
+07f44f433335ff44f4007f44f40
+07f44f4322337ffff4007f44f40
+07f44f420023544444007f44f40
+07f44f400002333333007f44f40
+07f44f40..00333333007f44f40
+07f44f40...0222222007f44f40
+07f44f40...0000000007f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44f40
+07f44f40...........07f44640
+07f44f40.000000000007f46640
+07f44f40.077777776007f66640
+07f44f40.07ffffff4007666640
+07f44f40.07f3333f4007666f40""", 20);
+    sprite(r"""......000000..........0000
+.....00777600........00777
+....007ffff600......007fff
+....07ffffff600....007fff4
+...007fffffff600...07fffff
+..007fffffffff600..07ff4ff
+.007fffff4fffff600.07f44f4
+007fffff435fffff60007f44f4
+07fffff43335fffff6007f44f4
+07ff4f4330337f4ff4007f44ff
+07f44f4000007f33f4007f44ff
+07f44f40...07f33f4007f444f
+07f44f40...07f33f4007f4444
+07f44f40...07f33f4007fffff
+07f44f40...07f33f400544444
+07f44f4000007f33f400333333
+07f44ff77777ff33f400000000
+07f44fffffffff33f40.......
+07f4446333333333f400000000
+07f4466fffffff33f400777777
+07f466644444ff33f400cfffff
+07f6664333337f33f4003cfff4
+0766664333337f33f40033cfff
+07666f4222227f33f400233ccc
+07663f4000007f33f400023333
+07633f40...07f33f40.002333
+07ffff40...07ffff40..00220
+0cccccc0...0cccccc0...0000
+03333330...03333330....00e""", 21);
+    sprite(r"""00000000.......000000000000.....
+777777600.....00777777777600...0
+fffffff600...007ffffffffff600..0
+44444fff600.007fff444444fff600.0
+fffffffff60007ffffffffffffff6000
+44444444446007ff4ff4444444444600
+33333333333007f44f43333333333300
+00000000000007f44f40000000000000
+00..........07f44f400..........0
+60000000000007f44ff6000000000000
+f7777777776007f44fff777777777600
+ffffffffff4007f444fffffff6666400
+444444444f4007f4444444446666f400
+fffff4444f4007fffffffff66663f400
+444fff4446400544444444666633f400
+3335fff466400333333333566f33f400
+00035ff66640000000000035ff33f400
+..0037666640.........0037f33f400
+000007666f400000000000007f3ff400
+77777666ffc0077777777777fffffc00
+fff6666ffc300cffffffffffffffc300
+443666ffc33003cfff333333fffc3300
+fff66ffc3320033cffffffffffc33200
+ccccccc332000233cccccccccc332000
+33333333200.002333333333333200.0
+3333333200...0023333333333200..0
+000002200....000000022222200...0
+eeee0000....00eeeee00000000....0
+cccce00.....0eccbba0...........0""", 22);
+    sprite(r"""0000000...00000000.0000000000000
+0777760..00777776000777777777777
+7ffff40.007fffff4007ffffffffffff
+7ff4f40007ffffff4007ff4443333333
+7f44f4007fff3ff43007f44f6fffffff
+7f44f4007ff3ff433007f44664444444
+7f44f407ff33ff432007f46643333333
+7f44ff7fff3ff4320007f66643333333
+7f44f6fff3fff4300.07666642222222
+7f44663333ff4320..07666f40000000
+7f4666333ff43300..07663f40......
+7f6666333ff4000...07633f40......
+766663333f430.....07f33f40......
+766633333f400.....07f33f40......
+766333333ff60.....07f33f40......
+763333333ff400....07f33f40......
+7f33333333ff60....07f33f40......
+7f33333333ff400...07f33f40......
+7f33fffff33ff600..07f33f40000000
+7f33ff4ff33fff60..07f33ff7777776
+7f33f437ff33ff400.07f33ffffffff4
+7f33f435fff33ff60.07f333333333f4
+7f33f423cff33ff40007f33ffffffff4
+7f33f40337ff33ff6007f33ff4444444
+7f33f4023cff33ff4007f33f43333333
+7f33f400237ff33f4007f33f43333333
+7ffff40003cfffff4007f33f42222222
+cccccc0.023cccccc007f33f40000000
+3333330.003333333007f33f40......""", 23);
+    sprite(r"""0000000000000...0000000000..
+7776007777760...07777760e0..
+ff43007fff640...07ffff40e00.
+ff43007f46640...07f33f4ded00
+ff42007f66640...07f33eeeeeee
+4430007666640...07f33f4ded00
+3330.07666f40...07f33f40e00.
+3320.07663f40...07f33f40e0..
+2200.07633f40...07f33f4000..
+000..07f33f40...07f33f40....
+.....07f33f40...07f33f40....
+.....07f33f40...07f33f40....
+.....07f33f400.007f33f40....
+.....07f33ff60007ff33f40....
+.....07ff3fff607fff3ff40....
+.....05fff3fff7fff3fff40....
+.....035ff33fffff33ff430....
+.....0337ff3333333ff4330....
+0....0235ff3333333ff4320....
+0....00237ff33333ff43200....
+0.....0035fff333fff4300.....
+0......0235ff333ff4320......
+0......00337f333f43300......
+0.......0237f333f4320.......
+0.......0027f333f4200.......
+0........007f333f400........
+0.........07f333f40.........
+0.........07f333f40.........
+..........07f333f40.........""", 24);
+    sprite(r"""07f44640.07fff33f4007663f40.....
+07f46640.054ff33f4007633f40.....
+07f66640.0337f33f4007f33fc0.....
+07666640.0337f33f4007f33fc0.....
+07666f40.0227f33f4007f33fc0.....
+07663f40.0007f33f4007f33fc0.....
+07633f40...07f33f4007f33fc0.....
+07f33f40...07f33f4007f33fc000000
+07f33f40...07f33f4007f33ff777777
+07f33f40...07f33f4007f33ffffffff
+07f33f40...07f33f4007f3333333333
+07f33f40...07f33f4007f3333333333
+07f33f40...07f33f4007fffffffffff
+07f33f40...07f33f400544444444444
+07f33f40...07f33f400333333333333
+07f33f40...07f33f400333333333333
+07f33f40..007f33f400222222222222
+07f33f400007ff33f400000000000000
+07f33ff6007fff3ff40.............
+07ff3fff77fff3fff40.............
+05fff3ffffff3fff430.000000000000
+035fff333333fff4330.0eeeee02210e
+0335ffffffffff43320.077777022107
+0233544444444433200.077777022107
+002333333333333200..077777033307
+.0023333333333200...077777000007
+..00222222222200....066666660666
+...000000000000.....055555550555
+....................000000000000""", 25);
+    sprite(r"""......03333330...03333330....0ea
+......00000000...00000000...00ba
+......0eeeee00...0eeeee00..00eba
+......0dccbbe0...0dccbbe0.00ebba
+......0dccbba0...0dccbba000ecbba
+......0dccbba0...0dccbba00eccbba
+......0dccbba0...0dccbba00dccbba
+0000..0dccbba00000dccbba00dccbba
+77c00.0dccbbaeeeeedccbba00dccbba
+fffc000dccbbacccccdccbba00dccbba
+3fffc00dccbbacccccdccbba00dccbba
+33ffc00dccbbabbbbbdccbba00dccbba
+ffffc00d8888aaaaaad8888a00d8888a
+4444c00ddddda99999ddddda00ddddda
+3333300dccbba88888dccbba00dccbba
+3333300dccbba00000dccbba00dccbba
+2222200dccbba0...0dccbba00dccbba
+0000000dccbba0...0dccbba00dccbba
+......09999990...099999900999999
+......08888880...088888800888888
+00000000000000000000000000000000
+ee02210eeeee0eeeee02210eee02210e
+77022107777707777702210777022107
+77022107777707777702210777022107
+77033307777707777703330777033307
+7700000777770ccccc0000077700000c
+6666066666660ccccccc066666660ccc
+5555055555550bbbbbbb055555550bbb
+00000000000000000000000000000000""", 26);
+    sprite(r"""ccccce00....0dccbba0...........0
+cccccde00...0dccbba0...........0
+ccbccdce00..0dccbba0...........0
+cbabcdcce00.0dccbba0...........0
+ba0abdccbe000dccbba0...........0
+a000adccbbe00dccbba0...........0
+00.00dccbba00dccbba0...........0
+0...0dccbba00dccbba0...........0
+00000dccbba00dccbba0...........0
+eeeeedccbba00dccbba0...........0
+cccccdccbba00dccbba0...........0
+cccccdccbba00dccbba0000000000..0
+bbbbbd8888a00d8888aeeeeeeeee00.0
+aaaaaddddda00dddddaccccccccce000
+99999dccbba00dccbbacccccccccce00
+88888dccbba00dccbbaccccccccccc00
+00000dccbba00dccbbabbbbbbbbbbb00
+0...0dccbba00dccbbaaaaaaaaaaaa00
+0...0999999009999999999999999900
+0...0888888008888888888888888800
+00000000000000000000000000000000
+ee02210eeeee0eeeee02210eee02210e
+77022107777707777702210777022107
+77022107777707777702210777022107
+77033307777707777703330777033307
+cc000007777707777700000ccc000007
+cccc06666666066666660ccccccc0666
+bbbb05555555055555550bbbbbbb0555
+00000000000000000000000000000000""", 27);
+    sprite(r"""3333330..02333333007f33f40......
+0000000..00222222007f33f40......
+0eeeee0...000000000cf33f40......
+eccbba0...........0cf33f40......
+dccbba0...........0cf33f40......
+dccbba0...........0cf33f40......
+dccbba0...........0cf33f40......
+dccbba0...........0cf33f40......
+dccbba0...........0cf33f40000000
+dccbba0...........0cf33ff7777777
+dccbba0...........0cf33fffffffff
+dccbba0000000000..0cff3333333333
+d8888aeeeeeeeee00.05ffffffffffff
+dddddaccccccccce0003544444444444
+dccbbacccccccccce003333333333333
+dccbbaccccccccccc002333333333333
+dccbbabbbbbbbbbbb000222222222222
+dccbbaaaaaaaaaaaa0.0000000000000
+999999999999999990..............
+888888888888888880..............
+00000000000000000000000000000000
+eeee0eeeee02210eee02210eee02210e
+77770777770221077702210777022107
+77770777770221077702210777022107
+77770777770333077703330777033307
+77770ccccc0000077700000777000007
+66660ccccccc06666666066666660666
+55550bbbbbbb05555555055555550555
+00000000000000000000000000000000""", 28);
+    sprite(r"""000..
+7600.
+ff60.
+ff40.
+ff400
+44460
+33330
+33330
+22220
+00000
+.....
+.....
+00000
+eeee0
+77770
+77770
+77770
+77770
+66660
+55550
+00000""", 29);
+    sprite(r"""...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+...07f333f40...
+..007f333f40...
+.007ff333f400..
+007fff333ff600.
+07fff3333fff600
+07fffffffffff60
+054444444444440
+033333333333330
+033333333333330
+022222222222220
+000000000000000""", 30);
+    tl_frame = -1;
+}
+
+fn tl_load_frame(f: i64) {
+    if (f == 1) {
+        sprite("eddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc.dddddeddcc\neddcc.dddddeddcc\neddcc......eddcc\ne9999......e9999\neeeee......eeeee\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc", 31);
+        sprite("eeeee..\neeeee..\neeeee..\neeeee..\nddddddd\nccccccc", 32);
+    }
+    if (f == 2) {
+        sprite("..eeee\n..77ee\n.77eee\n.77eee\ne7eee7\ne7eee7\neeee77\neeee77\neee77.\neee77.\nee77..\nee77..\ne77...\ne77...\ne7....\ne7....\ne.....\ne.....", 31);
+        sprite("......dddd......\n......ddddd.....\n....c.ddddde....\n....c.dd.dded...\n...cc.d...dedd..\n..dcc......eddc.\n.ddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc.dddddeddcc\neddcc.dddddeddcc\ne9999......e9999\neeeee......eeeee\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc\neddcc......eddcc", 32);
+        sprite(".....7\n.....7\n....77\n....77\n...77e\n...77e\n..77ee\n..77ee\n.77eee\n.77eee\ne7eee7\ne7eee7\neeee77\neeee77\neee77.\neee77.\nee77..\n.e77..\n..7...", 33);
+    }
+    if (f == 3) {
+        sprite(".ddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\ne9999\neeeee\neddcc\neddcc\neddcc\neddcc", 31);
+        sprite("ddddddddd..\ndddddddddd.\nddddddddddd", 32);
+        sprite("..eeeee7.\n..77eee77\n.77eee77.\n.77eee77.\n77eee77..\n77eee77..", 33);
+    }
+    if (f == 4) {
+        sprite(".ddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\neddcc\ne9999\neeeee\neddcc\neddcc\neddcc\neddcc", 31);
+        sprite("ddddddddd..\ndddddddddd.\nddddddddddd", 32);
+        sprite("eeeee..\neeeee..\neeeee..\neeeee..\nddddddd\nccccccc", 33);
+    }
+    if (f == 5) {
+        sprite(".eeeee\n.77eee\ne7eee7\ne7eee7\neeee77\neeee77\neee77.\neee77.\nee77..\nee7e..\ne7e...\neee...\nee....\nee....\ne.....\ne.....", 31);
+    }
+}
+
+// scattered pixels: four characters a run of 1 to 4 equal pixels of a row: the place (y * 156 + x) in three base-64 digits (the digit 0 is the character 0),
+// then (run length - 1) * 16 + colour in one
+fn tl_dots(d: u8[], x: i64, y: i64) {
+    for (let mut i: i64 = 0; i + 3 < d.len; i += 4) {
+        let p: i64 = ((d[i] as i64) - 48) * 4096 + ((d[i + 1] as i64) - 48) * 64 + ((d[i + 2] as i64) - 48);
+        let q: i64 = (d[i + 3] as i64) - 48;
+        for (let mut k: i64 = 0; k <= q / 16; k += 1) {
+            pset(x + (p + k) % 156, y + (p + k) / 156, q % 16);
+        }
+    }
+}
+
+fn tl_draw_frame(f: i64, x: i64, y: i64) {
+    if (f == 1) {
+        spr(31, x + 39, y + 32, 0);
+        spr(32, x + 45, y + 51, 0);
+        tl_dots(r"""04k>07F>09a>09b70<=>0>Y>""", x, y);
+    }
+    if (f == 2) {
+        spr(31, x + 20, y + 1, 0);
+        spr(32, x + 58, y + 28, 0);
+        spr(33, x + 1, y + 33, 0);
+        tl_dots(r"""0oRn0oV^11nn122G14Jn14NG16f^16iG19B^19EG1;`>1;a71><>1>=71@X>1C4>1mC^1o_^22;^24W^271m275]29Ml29Q\""", x, y);
+    }
+    if (f == 3) {
+        spr(31, x + 77, y + 28, 0);
+        spr(32, x + 83, y + 42, 0);
+        spr(33, x + 27, y + 37, 0);
+        tl_dots(r"""03;N05WG05Y>082G084^0:NG0:Pn0<iG0<k^0<nG0?EG0?G^0?JG0A`G0Ab>0Ad>0AeG0D<G0DAG0FWG0I3G0KNG0KP>0MjG0Ml>0PEG0PGN0RaG0RcN0U<G0U>^0WXG0WZn0W^>0Z3>0Z470Z5^0Z8G0\O>0\P70\Qn0\U70^kn0^oN0aGn0aKN0ccn0cg>0f?n0fC>0h[n0k7^0k:70mSN0mU70oo>100G12KG1m[^207^22S^24o^27Im27M]29el29i\""", x, y);
+    }
+    if (f == 4) {
+        spr(31, x + 96, y + 32, 0);
+        spr(32, x + 102, y + 42, 0);
+        spr(33, x + 101, y + 51, 0);
+        tl_dots(r"""08K708L>0:gG0:i>0:m>0=BG0=D^0ILn0IP^0KgG0Ki^0KlG0NCG0NE^0NHG0P^G0P`^0PcG0S:G0S<^0S?G0UW^0UZG0X4N0X670X7>0ZQN0\mN0_Cn0_G^0a_G0aan0ae>0d:G0d<n0d@>0fVG0fXn0f\>0i1G0i3^0i6G""", x, y);
+    }
+    if (f == 5) {
+        spr(31, x + 96, y + 1, 0);
+        tl_dots(r"""0Ie>0L@>0LA70N\G0Q7G0Q9>0SSG0SU>0UnG0V0N0XJG0XLN0ZeG0Zg^0]AG0]C^0_\G0_^^0_a70b8G0b:^0dSG0dU^0foG0g1N0iJG0iLN""", x, y);
+    }
+    if (f == 6) {
+        tl_dots(r"""04Fn04J^06bG06d^06gG09=G09?^09BG0;YG0;[^0;^G0>4>0>570>6^0>9G0@P70Bk>0Bl70EG>0EH70Gb>0Gc70Gd>0J>G0J@>0LYG0L[N0O5G0O7N0QPG0QR^0SlG0Sn^0VG>0VH70VI^0VL70Xc>0Xd70Xe^0Xh70[?n0[CG0][n0]_G0`7^0`:G0bS^0bVG0doN0e1G0gKN0gMG0ic70id>0ig>0ihG0l?G0lC>0lDG0nZG0n\>0n_>0n`7116G118>11;>11<713QG13SN13W>163>""", x, y);
+    }
+    if (f == 7) {
+        tl_dots(r"""04f@07>=07B=07C009[>09]>0>S>0>U>0@n=0A2=0A300CN@""", x, y);
+    }
+}
+
+fn title_logo_draw(x: i64, y: i64, t: i64) {
+    spr(20, x + 0, y + 0, 0);
+    spr(21, x + 38, y + 0, 0);
+    spr(22, x + 64, y + 0, 0);
+    spr(23, x + 96, y + 0, 0);
+    spr(24, x + 128, y + 0, 0);
+    spr(25, x + 0, y + 29, 0);
+    spr(26, x + 32, y + 29, 0);
+    spr(27, x + 64, y + 29, 0);
+    spr(28, x + 96, y + 29, 0);
+    spr(29, x + 128, y + 37, 0);
+    spr(30, x + 135, y + 29, 0);
+    let u: i64 = t % 121;
+    let mut f: i64 = 0;
+    if (u < 72) { f = 0; }
+    else if (u < 79) { f = 1; }
+    else if (u < 86) { f = 2; }
+    else if (u < 93) { f = 3; }
+    else if (u < 100) { f = 4; }
+    else if (u < 107) { f = 5; }
+    else if (u < 114) { f = 6; }
+    else { f = 7; }
+    if (f != tl_frame) {
+        tl_load_frame(f);
+        tl_frame = f;
+    }
+    tl_draw_frame(f, x, y);
+}
+// --- end import: title_logo.ember ---
+// mode dispatch, the curtain fade, the boot and the tick
+// --- begin import: modes.ember ---
+// GLASSKEY HALL - the mode dispatch, the curtain fade, the boot and the one tick.
+//
+// mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain, and on the dark frame sets the new mode
+// up and starts its tune (judged songs are started later, from play.ember's ready card, so their clock starts with the music).
+
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    // every song cleared and the ending unseen: the song list gives way to the ending, so it is never lost by leaving a result card
+    if (m == M_SONGS && sv_ncleared() == NSONGS && sv_field(SAV_PROGRESS, 5, 1) == 0) { m = M_ENDING; }
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+// runs on the dark frame
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_intro_skip = false;
+    g_msg_t = 0;
+    music_stop();
+    music_lane(-1, -1);
+    if (g_mode == M_TITLE) {
+        g_scr = SC_MENU;
+        g_title_row = sv_has_progress() ? 1 : 0;
+    } else if (g_mode == M_SCENE) {
+        g_scene = g_next_arg;
+    } else if (g_mode == M_SONGS) {
+        let n: i64 = sv_next_song();
+        g_song = n >= NSONGS ? NSONGS - 1 : n;
+        g_list_t = 0;
+    } else if (g_mode == M_PLAY) {
+        kp_enter(g_next_arg);
+    } else {
+        g_scene_t = 0;
+    }
+    audio_start_mode_tune();
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) {
+        g_fade_t = 0;
+        g_in_prev = g_in_prev & ~(g_in_arm & g_in_now);
+        in_axes();
+    }
+}
+
+fn draw_current() {
+    if (g_mode == M_PLAY) {
+        kp_draw();
+    } else {
+        backlight(100);
+        light(100);
+        if (g_mode == M_TITLE) { title_draw(); }
+        else if (g_mode == M_SCENE) { scene_draw(); }
+        else if (g_mode == M_SONGS) { list_draw(); }
+        else { ending_draw(); }
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    romi_art();
+    title_art();
+    title_logo_load();
+    g_mode = M_TITLE;
+    g_scr = SC_MENU;
+    g_title_row = sv_has_progress() ? 1 : 0;
+    g_t = 0;
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    romi_art();
+    title_art();
+    title_logo_load();
+    music_volume(sv_volume());
+    if (g_mode == M_PLAY) {
+        // a hot swap during a song restarts it from rt 0 with fresh judgement (plan 3.3)
+        kp_reset_run();
+        kp_clear_dn();
+        kp_start_music();
+    } else {
+        audio_start_mode_tune();
+    }
+}
+
+@on_tick
+fn tick() {
+    // the Global Scoreboard on screen: the hall stands still under it (no g_t, no step), but the input layer keeps up, so the
+    // press that closes the board is not seen again by the screen under it
+    if (g_lb_open) {
+        in_begin();
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    g_t += 1;
+    in_begin();
+    if (g_fade_t > 0) { fade_step(); }
+    if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_SCENE) { scene_tick(); }
+    else if (g_mode == M_SONGS) { list_tick(); }
+    else if (g_mode == M_PLAY) { kp_tick(); }
+    else { ending_tick(); }
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}
+// --- end import: modes.ember ---

@@ -4473,6 +4473,31 @@ void CG::eval(const Expr& ex) {
         const bool by_value_aggregate = from && (from->array_len > 0 ||
             is_struct_value_type(from, ctx.structs));
 
+        if (c->enum_check && plain_from_int && to && !to->enum_name.empty()) {
+            // `n as E`: the number against the ranges of E's values, a trap when none holds (the
+            // ThinIR lowering does the same with compare and branch).
+            const int bits = int_bits(from);
+            const bool uns = from->is_uint();
+            normalize_rax(from);
+            Label ok = e.alloc_label();
+            // compare rax with a constant: an immediate when it fits (a sign-extended imm32 is right for a signed compare and
+            // for a non-negative unsigned one), else through r11
+            auto cmp_k = [&](int64_t k) {
+                if (k >= INT32_MIN && k <= INT32_MAX && (!uns || k >= 0)) e.cmp_reg_imm32(Reg::rax, int32_t(k));
+                else { mov_imm64(Reg::r11, k); e.cmp_reg_reg(Reg::rax, Reg::r11); }
+            };
+            for (auto r : enum_cast_test_ranges(c->enum_ranges, bits, uns, to->prim == Prim::U64)) {
+                const int64_t lo = r.first, hi = r.second;
+                Label next = e.alloc_label();
+                cmp_k(lo); e.jcc(uns ? Cond::b : Cond::l, next);
+                cmp_k(hi); e.jcc(uns ? Cond::be : Cond::le, ok);
+                e.bind(next);
+            }
+            emit_trap(int(TrapReason::BoundsCheck), trap_text_of(intern_trap_text(c->enum_trap)).c_str());
+            e.bind(ok);
+            normalize_rax(to);
+            return;
+        }
         if (from && to && from->same(*to) && !by_value_aggregate) {
             return; // same-type scalar, slice, or nominal handle
         }

@@ -382,7 +382,7 @@ f"[{n:08}]"    // [00000255]  0 pads an integer with zeros
 f"{d:?}"       // East        the variant name of a typed enum (`{d}` still prints the number)
 ```
 
-The spec turns into calls of the `string` extension's existing formatters, so an f-string without a spec costs exactly what it did. A spec the compiler does not understand, or one that does not fit the value (`{n:.2}` on an integer, `{n:?}` on a non-enum), is an error that says what to write instead. A ternary's `:` inside the braces is not taken for a spec. Like every f-string, specs need the `string` extension and are not available in console carts.
+The spec turns into calls of the `string` extension's existing formatters, so an f-string without a spec costs exactly what it did. `{n:>}` with an alignment and no width is an error (`{n:>8}`). A spec the compiler does not understand, or one that does not fit the value (`{n:.2}` on an integer, `{n:?}` on a non-enum), is an error that says what to write instead. A ternary's `:` inside the braces is not taken for a spec. Like every f-string, specs need the `string` extension and are not available in console carts.
 
 ## See Also
 

@@ -1,0 +1,11 @@
+// expect: 0
+// The valid twin: another list is changed inside the loop (or this one after it): no warning (the ctest foreach_remove_no_warning).
+fn main() -> i64 {
+    let xs: i64[..8] = [1, 2, 3, 4];
+    let ys: i64[..8] = [9, 9];
+    for (x in xs) {
+        if (x == 2) { remove(ys, 0); }
+    }
+    remove(xs, 0);
+    return xs.len - 3;
+}

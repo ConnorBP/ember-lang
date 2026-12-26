@@ -212,11 +212,16 @@ struct AudioSynth {
                 }
             }
         }
+        if (warm) warm->join();   // the wavetables of the rate are built by now when it is the one guessed
+        ember::lt_event("sched_begin");
         sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
+        ember::lt_event("sched_end");
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
         sched->set_buffer_samples(have.samples);
+        ember::lt_event("filters_begin");
         start_filters(have.freq);
+        ember::lt_event("filters_end");
         SDL_PauseAudioDevice(dev, 0);
         return true;
     }
@@ -237,16 +242,62 @@ struct AudioSynth {
     // ONE lane (the ANS13 measured 45 percent of a core for one lane, and two tripped the safety cut within 0.4 s); the first to
     // sound is filtered, and a tune puts its bass first, then lead, then arp. EMBER_POCKET_FILTERS=0
     // plays every tune dry, EMBER_POCKET_FILTER_QUALITY=0|1 and EMBER_POCKET_FILTER_LANES=1..3 override.
-    void start_filters(int rate) {
+    // The settings of the lane filters, from the build and the environment (0 lanes: no filters at all).
+    static void filter_plan(int& quality, int& lanes) {
+        lanes = 0;
         const char* off = std::getenv("EMBER_POCKET_FILTERS");
         if (off && std::strcmp(off, "0") == 0) return;
 #if defined(__aarch64__)
-        int quality = 0, lanes = 1;
+        quality = 0; lanes = 1;
 #else
-        int quality = 1, lanes = 3;
+        quality = 1; lanes = 3;
 #endif
         if (const char* q = std::getenv("EMBER_POCKET_FILTER_QUALITY")) quality = std::atoi(q) != 0;
         if (const char* l = std::getenv("EMBER_POCKET_FILTER_LANES")) lanes = std::clamp(std::atoi(l), 1, 3);
+    }
+    // What a thread of its own made while the cart loaded and the display came up (AudioWarm below): the lane filters for a rate, and the shared
+    // wavetables of that rate (the scheduler's constructor finds them built). Used only when the device really gives that rate; else made here as before.
+    struct AudioWarm {
+        std::thread th;
+        std::unique_ptr<ember::pocket::EmberLaneFilters> filters;
+        int rate = 0, quality = 0;
+        bool filters_ok = false;
+        void start() {
+            if (const char* w = std::getenv("EMBER_POCKET_AUDIO_WARM"); w && std::strcmp(w, "0") == 0) return;   // off: the audio is made after the join, as before (for comparing)
+            int lanes = 0;
+            filter_plan(quality, lanes);
+            rate = 48000;   // what pick_audio_rate gives where SDL cannot name the device's rate (ALSA), the usual case on the handhelds
+            if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
+                const long v = std::strtol(e, nullptr, 10);
+                if (v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) rate = int(v);
+            }
+            th = std::thread([this, lanes]() {
+                ember::lt_event("audio_warm_begin");
+                (void)ember::pocket::detail::shared_for(rate);
+                if (lanes > 0) {
+                    auto f = std::make_unique<ember::pocket::EmberLaneFilters>();
+                    std::string err;
+                    filters_ok = f->init(rate, quality, err);
+                    if (filters_ok) filters = std::move(f);
+                }
+                ember::lt_event("audio_warm_end");
+            });
+        }
+        // Waits for the thread; a result for another rate or quality is dropped.
+        void join() { if (th.joinable()) th.join(); }
+        ~AudioWarm() { join(); }
+    };
+    AudioWarm* warm = nullptr;
+
+    void start_filters(int rate) {
+        int quality = 0, lanes = 0;
+        filter_plan(quality, lanes);
+        if (lanes == 0) return;
+        if (warm) {
+            warm->join();
+            if (warm->filters && warm->rate == rate && warm->quality == quality) { filters = std::move(warm->filters); sched->set_lane_hook(filters.get(), lanes); return; }
+            warm->filters.reset();
+        }
         filters = std::make_unique<ember::pocket::EmberLaneFilters>();
         std::string err;
         if (!filters->init(rate, quality, err)) { filters.reset(); return; }
@@ -532,6 +583,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     Uint32 init_flags = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
     if (!opt.no_audio) init_flags |= SDL_INIT_AUDIO;
+    ember::pocket::AudioSynth::AudioWarm audio_warm;   // (declared before the display gate: the thread works while the menu lets go of the screen)
+    if (!opt.no_audio) audio_warm.start();
+    if (!opt.display_gate.empty()) {
+        // Started before the menu let go of the display: the cart loads on its thread meanwhile; the display opens when the launcher says so.
+        ember::lt_event("display_gate_begin");
+        const char* how = "";
+        const int ms = ember::pocket::wait_display_gate(opt.display_gate, opt.display_gate_ms, &how);
+        ember::lt_event("display_gate_end");
+        if (!opt.quiet) std::printf("DISPLAY gate=%s waited_ms=%d\n", how, ms);
+    }
     ember::lt_event("sdl_init_begin");
     if (SDL_Init(init_flags & SDL_INIT_VIDEO) != 0) {
         std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
@@ -715,8 +776,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     ember::lt_event("model_ready");
-    // (Not before the load has joined: the lane filters compile Ember scripts and read the code generation level the load sets.)
+    // (The lane filters are machine code made at build time: an instance of each is made on a thread of its own early on, AudioWarm.)
     AudioSynth synth;
+    synth.warm = &audio_warm;
     if (!opt.no_audio) {
         if (synth.init(opt.quiet)) {
             if (!opt.quiet) {
@@ -874,9 +936,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // Tick while the GPU draws (plan_ARM_SPEED round two, item 1). A game that cannot hold 60 frames a second spends its frame as tick + draw + the wait
     // for the GPU in the swap, one after the other. With this on, the frame's draw calls are only flushed (the GPU starts), the next tick runs on this
     // same thread while it works, and the swap comes after it. EMBER_OVERLAP=0 never, =1 always, unset: from the second second in a row in which the game
-    // showed under 59.3 frames a second (it stays on until the next cart). The price: the buttons are read one tick earlier relative to what the picture shows.
+    // showed under 98.8 percent of the panel's own rate (pocket_overlap.hpp; it goes off again after ten good seconds with room to spare, at most twice a minute). The price: the buttons are read one tick earlier relative to what the picture shows.
     ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
     bool overlap_pending = false;   // a frame is drawn and flushed, not swapped yet
+    const double pc_hz = SDL_GetPerformanceFrequency() > 0 ? double(SDL_GetPerformanceFrequency()) : 1000000.0;
+    double turn_wait_s = 0.0;       // the time of this turn spent waiting (the buffer swap, the sleep for the next tick): what is left of the turn is its work
+    double turn_top_s = 0.0;        // when this turn began
+    bool panel_logged = false;      // the panel's rate is printed once, when a quiet stretch of swaps has measured it
+    { SDL_DisplayMode dm; if (win && SDL_GetWindowDisplayMode(win, &dm) == 0 && dm.refresh_rate > 0) overlap.set_named_hz(double(dm.refresh_rate)); }   // the rate the system names; the swaps measure the real one
     void (*gl_flush)() = nullptr;
     // EMBER_GL_COUNTS=1: what a picture costs in GL work (draws, framebuffer switches, texture uploads and their bytes). The median of the first pictures after a tick with shader
     // calls, from the third on, is printed once at the end as a GLCOUNT line (a median: a picture that sends the world's rows once must not decide it). The count
@@ -910,7 +977,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
         }
-        if (swap) { SDL_GL_SwapWindow(win); { static bool once = false; ember::lt_event_once("first_swap", once); } glp.sg.pace_poll(); }
+        if (swap) {
+            const uint64_t sw0 = SDL_GetPerformanceCounter();
+            SDL_GL_SwapWindow(win);
+            { static bool once = false; ember::lt_event_once("first_swap", once); }
+            glp.sg.pace_poll();
+            const uint64_t sw1 = SDL_GetPerformanceCounter();
+            overlap.swapped(double(sw1) / pc_hz, double(sw1 - sw0) / pc_hz);
+            turn_wait_s += double(sw1 - sw0) / pc_hz;
+        }
     };
     // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
     // false when the CPU picture is to be used: no shader on the screen, an ES 2.0 context, a program that did not compile.
@@ -1588,6 +1663,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
         // The loop time the ladder sees: taken at the top of the iteration (rAF's timestamp).
         const double t_top_ms = double(SDL_GetPerformanceCounter()) * 1000.0 / freq;
+        turn_top_s = t_top_ms / 1000.0;
+        turn_wait_s = 0.0;
         msink.drew = false;
         border_changed = false;
         relaid = false;
@@ -1859,13 +1936,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();
             const uint64_t s1 = SDL_GetPerformanceCounter();
+            overlap.swapped(double(s1) / freq, double(s1 - s0) / freq);
+            turn_wait_s += double(s1 - s0) / freq;
             swap_ms = double(s1 - s0) * 1000.0 / freq;
             double dd = double(s1 - prev_counter) / freq;
             if (dd > 0.1) dd = 0.1;
             prev_counter = s1;
             accum += dd;
             if (accum < -tick_sec) accum = -tick_sec;
-            if (accum < -0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(-accum));   // ahead of the clock: wait for the tick's own time
+            if (accum < -0.0002) { std::this_thread::sleep_for(std::chrono::duration<double>(-accum)); turn_wait_s += -accum; }   // ahead of the clock: wait for the tick's own time
         }
         // D7: drop the catch-up backlog beyond one tick. At most 4 ticks run per frame and dt is capped at 0.1 s, but the rest of a
         // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
@@ -1981,9 +2060,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
         }
         if (perf_on) f_present_ms += swap_ms;
-        if (overlap.turn(steps, double(SDL_GetPerformanceCounter()) / freq) && !opt.quiet) {
-            std::printf("DISPLAY overlap=on\n");
-            std::fflush(stdout);
+        {
+            const double now_s = double(SDL_GetPerformanceCounter()) / freq;
+            if (!panel_logged && !opt.quiet && overlap.measured()) {
+                panel_logged = true;
+                std::printf("DISPLAY panel named_hz=%.1f measured_hz=%.2f\n", overlap.named_hz(), overlap.panel_hz());
+                std::fflush(stdout);
+            }
+            if (overlap.turn(steps, now_s, std::max(0.0, now_s - turn_top_s - turn_wait_s)) && !opt.quiet) {
+                std::printf("DISPLAY overlap=%s panel_hz=%.2f\n", overlap.on() ? "on" : "off", overlap.panel_hz());
+                std::fflush(stdout);
+            }
         }
         perf_frame(steps);
         {

@@ -146,6 +146,8 @@ fn classify(x: i64) -> i64 {
 
 A trailing `return 0;` after such a switch is still accepted (older code has it); it is not reported as unreachable. A case that leaves with `break`, a guarded `match` arm, a `switch` without `default` and an empty last case do not count, and the missing-return error stays. An exhaustive `match` on a typed enum whose variants start at 1 does not count either: a zeroed global of that enum has no variant, and its value would run off the end of the function.
 
+The error says what is missing when the last statement is such a `match` or `switch`: `function 'f' not all paths return a value: the match on enum 'Dir' does not handle E, S; add the missing arms or a '_' arm` (for a number type it names the gaps, like `101..254`).
+
 Braces round a case body are accepted: `case 1: { r = 1; break; }`.
 
 ## break and continue
@@ -223,7 +225,7 @@ fn half(n: i64) -> i64 {
 }
 ```
 
-A failed `half(3)` ends the call with `assertion failed: half needs an even number`. In a debug build (`ember run --debug`, and the console) the trap also names the file, line, column and function of the assert, and the console marks that line in the editor. The condition must be a `bool` (write `assert(n != 0)`, not `assert(n)` for a number); the text is optional and must be a string literal. An assert is a trap, not an exception: `try`/`catch` does not catch it and deferred statements do not run. It is checked in every build and costs a compare and a branch, so keep it out of the innermost loop of a cart that is close to its step budget. `assert` is a statement; if your program defines its own function called `assert`, that function is called instead.
+A failed `half(3)` ends the call with `assertion failed: half needs an even number`. In a debug build (`ember run --debug`, and the console) the trap also names the file, line, column and function of the assert, and the console marks that line in the editor. The condition must be a `bool` (write `assert(n != 0)`, not `assert(n)` for a number); the text is optional and must be a string literal. The trap line shows the text once (`assertion failed: half needs an even number`). An assert is a trap, not an exception: `try`/`catch` does not catch it and deferred statements do not run. It is checked in every build and costs a compare and a branch, so keep it out of the innermost loop of a cart that is close to its step budget. `assert` is a statement; if your program defines its own function called `assert`, that function is called instead.
 
 ## defer
 

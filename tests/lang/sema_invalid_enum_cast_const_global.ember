@@ -1,0 +1,7 @@
+// expect-error: const 'D' initializer casts 9 to enum 'Dir', and that is not a value of the enum
+// expect-error-count: 1
+// A const whose initializer casts another const to an enum is worked out when compiling, so the number is judged there.
+enum Dir : i32 { N = 0, E = 1, S = 2, W = 7 }
+const K: i64 = 9;
+const D: Dir = K as Dir;
+fn main() -> i64 { return D as i64; }

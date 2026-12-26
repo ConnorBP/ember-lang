@@ -221,7 +221,9 @@ valid_for_each_single.ember	refused:aggregate_slot
 valid_foreach_blist.ember	native-skip:gc-heap
 valid_foreach_blist_coroutine.ember	frontend
 valid_foreach_fixed_array.ember	refused:CopyBytes
+valid_foreach_remove_while_walking_map.ember	refused:aggregate_slot
 valid_fstring_format_specs.ember	frontend
+valid_fstring_spec_align_width.ember	refused:native:string_format_i64,native:string_length
 valid_fstruct_abi_s12.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fstruct_abi_s16m.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fstruct_abi_s24.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
@@ -280,6 +282,7 @@ valid_lambda_nested.ember	refused:aggregate_slot
 valid_lambda_no_capture.ember	refused:aggregate_slot
 valid_len_global_noncallable.ember	refused:aggregate_slot
 valid_len_matchdefer.ember	refused:aggregate_slot
+valid_len_method_with_user_fn.ember	refused:aggregate_param,aggregate_slot
 valid_len_shadowing.ember	refused:aggregate_param,aggregate_slot
 valid_len_slices.ember	refused:aggregate_param,aggregate_slot
 valid_len_struct_fn_field.ember	refused:aggregate_slot
@@ -287,6 +290,8 @@ valid_literal_forms.ember	refused:aggregate_slot
 valid_map_get_missing.ember	refused:native:map_get,native:map_new,native:map_set
 valid_map_lifecycle.ember	refused:native:map_clear,native:map_contains,native:map_get,native:map_length,native:map_new,native:map_remove,native:map_set
 valid_map_remove_missing.ember	refused:native:map_get,native:map_length,native:map_new,native:map_remove,native:map_set
+valid_map_text_to_u8_slice_twin.ember	refused:aggregate_param,aggregate_slot
+valid_map_view_const_literal_warns.ember	refused:aggregate_slot
 valid_map_zero_elements.ember	refused:native:map_contains,native:map_get,native:map_length,native:map_new
 valid_mat4_mul_realloc.ember	frontend
 valid_match_guards.ember	refused:aggregate_param,struct_arg
@@ -446,3 +451,4 @@ valid_map_value_string.ember	refused:aggregate_param,aggregate_slot
 runtime_trap_local_map_name.ember	refused:aggregate_slot
 valid_map_text_value_helper.ember	refused:aggregate_param,aggregate_slot
 valid_map_text_value_helper_ref.ember	refused:aggregate_param,aggregate_slot
+valid_map_view_to_reader.ember	refused:aggregate_param,aggregate_slot

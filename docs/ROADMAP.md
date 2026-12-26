@@ -3515,10 +3515,10 @@ A reviewer played the game: the base was sound (clear in a minute, fair timing, 
 - [ ] Song 4 needs one rule of its own (it is song 3 faster with more glass): a chart pass with `tools/romi_chart_draft.cjs`, more than an hour; R1 and R10 bind it and the test proves the charts stay on the music.
 - [ ] Double keys are rare in song 3 (12 of 194) and lane A carries 27 keys there against 70 on B: even it out in the draft tool.
 - [ ] Glass asks nothing of a player who reads the keys; a glass key right after an ink key in the same lane is the only real trap: more of those on the music.
-- [ ] GOOD hits do not say early or late (a small arrow would let players correct themselves).
+- [x] GOOD hits do not say early or late (a small arrow would let players correct themselves). (Done 2026-12-26: done. A GOOD hit shows a chevron on its socket, up for early and down for late.)
 - [ ] The finale has no build-up: a short picture of the organ lighting pipe by pipe and Romi's bow as a drawn pose.
 - [ ] Nothing says what the stars are for; after the ending there is no reason to replay beyond the count.
-- [ ] The intro types about 12 s before PRESS A shows (a second A skips it); say "A: FASTER" on the label.
+- [x] The intro types about 12 s before PRESS A shows (a second A skips it); say "A: FASTER" on the label. (Done 2026-12-26: done. The label reads 'A: FASTER START: SKIP'.)
 - **For the user to judge:** how the three new halls feel in play (dusk and storm are darker, the dawn is bright: do the ink keys stay easy to read), whether the live `hits/need` in the HUD is clear, and the LATE/EARLY and OFFSET line on a real handheld. Not judged here: how it sounds.
 
 ## Lantern Wall Polish Pass (2026-12-23, branch `feat/polish-lantern-wall`)
@@ -3596,7 +3596,7 @@ One handheld run, Cairnlight in dense reeds (turns a second / tick in ms): befor
 
 - [x] Rewrite the unpushed history before a push (a compiled Python file with a home path in one commit), then rebuild the web modules and stamps. Done 2026-12-24.
 - [x] Loading at level 2 no slower than level 0 (was 30 to 340 ms slower a game on the handheld): done 2026-12-25, the cost was the emitter's VReg hash tables; see "Loading at level 2 no slower than level 0" at the end.
-- [ ] The overlap switch: measure the two ArkOS handhelds, compare with the panel's own rate instead of a fixed 59.3, and let it switch off again.
+- [ ] The overlap switch: measure the two ArkOS handhelds, compare with the panel's own rate instead of a fixed 59.3, and let it switch off again. (2026-12-26: tick with 'panel's own rate and switch-off built 2026-12-26 (pocket_overlap.hpp); ANS13 measured 60.12 Hz'. 'Measure the two ArkOS handhelds' stays open: carry it over as a new open line.)
 - [x] Level 2 as the default stays open (plan section 4.3): language suite under QEMU, 1,800 ticks, a night of random programs, a Mac, a week of play, all with the new words. (double, checked 2026-12-26: Of ROADMAP 3424 and TODO 1145. Suite, 1,800 ticks, hostile sets and the night run are done; a Mac and a week of play are left.)
 
 ## Steamworks: a piece before every new rule (2026-12-24, second round)

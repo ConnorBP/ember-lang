@@ -1,0 +1,6 @@
+// expect: TRAP
+// expect-trap: the number is not a value of enum 'Dir' (its values are 0, 1, 2, 7)
+// A number that is no variant traps when it is cast to the enum, and the trap names the enum.
+enum Dir : i32 { N = 0, E = 1, S = 2, W = 7 }
+fn dir_of(n: i64) -> Dir { return n as Dir; }
+fn main() -> i64 { return dir_of(3) as i64; }

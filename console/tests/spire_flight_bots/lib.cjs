@@ -109,6 +109,15 @@ fn tick() {
         fl_pickup(load(55)); tracen(g_pk); tracen(g_pk_a); tracen(g_pk_t); tracen(g_pwep); tracen(g_plvl);
     } else if (op == 44) {
         g_plvl = load(55); g_pinv = 0; g_pk_t = 0; fl_hurt(1); tracen(g_pk); tracen(g_pk_t); tracen(g_plvl);
+    } else if (op == 45) {
+        g_bo_fl = load(55); tracen(g_bo_fl);
+    } else if (op == 46) {
+        // a foe of kind a at y b, half way across, with hp c
+        fl_spawn(load(55), load(56), 0, 0);
+        for (let mut i: i64 = 0; i < NE; i += 1) { if (g_ek[i] == load(55)) { g_ex[i] = 100 * FP; g_ehp[i] = load(57); } }
+        tracen(1);
+    } else if (op == 47) {
+        tracen(g_sv[SAV_CLEARS]); tracen(g_sv[9]); tracen(g_sv[10]);
     } else if (op == 7) {
         g_st_t = load(55); g_sp = fl_script_from(g_stage, g_st_t); sf_dump();
     } else {

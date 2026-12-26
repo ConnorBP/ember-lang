@@ -1,0 +1,9 @@
+// expect-error: function 'f' not all paths return a value: the match on enum 'Dir' does not handle E, S; add the missing arms or a '_' arm
+// expect-error-count: 1
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn f(d: Dir) -> i64 {
+    match (d) {
+        Dir::N => { return 1; }
+    }
+}
+fn main() -> i64 { return f(Dir::N); }

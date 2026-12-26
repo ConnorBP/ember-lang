@@ -9,6 +9,7 @@
 
 The page in web/console/ is never touched: only the staged copy gets these parts.
 """
+import hashlib
 import json
 import os
 import re
@@ -78,6 +79,12 @@ def after(site):
                 runtime[rel] = bytes_
                 continue
             size += bytes_
+            if rel.startswith('carts/') and rel.endswith('.ember'):
+                # the page asks for a game as carts/NAME.ember?v=<start of its SHA-256> (web/console/cart_fetch.js): the worker keeps it under that address,
+                # and checks the bytes against it when it installs. carts/index.json is plain.
+                digest = hashlib.sha256(open(os.path.join(dirpath, name), 'rb').read()).hexdigest()
+                entries.append(rel + '?v=' + digest[:16])
+                continue
             entries.append('./' if rel == 'index.html' else rel + '?v=' + stamp if rel.endswith(STAMPED) else rel)
     entries.sort(key=lambda e: (e != './', e))
     path = os.path.join(site, 'sw.js')

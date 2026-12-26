@@ -1,0 +1,9 @@
+// expect: 3
+// A loop that removes from the list it walks warns (the ctest foreach_remove_warning checks the text); it still compiles and runs.
+fn main() -> i64 {
+    let xs: i64[..8] = [1, 2, 3, 4];
+    for (x in xs) {
+        if (x == 2) { remove(xs, 0); }
+    }
+    return xs.len;
+}

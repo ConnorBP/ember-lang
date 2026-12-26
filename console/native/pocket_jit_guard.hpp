@@ -6,7 +6,10 @@
 // next start finds the stale marker: that cart loads ONCE on the interpreter; when a crash record names the same key
 // it is a strike, and two strikes keep the cart on the interpreter (jit_quarantine.txt) until the executable changes,
 // the cart's source changes, or --jit-retry. A stale marker without a crash record (power cut, SIGKILL, a hang) costs one
-// interpreter load and no strike. SDL-free; shared by every native frontend.
+// interpreter load and no strike; the SECOND such marker for the same cart counts as one strike at the level it was made at (above
+// level 0: the cart moves to level 0; at level 0: a strike, so one interpreter load and two of them keep the cart there). A clean
+// run (300 ticks) between the two clears the first, so a flat battery now and then does no harm: a game that hangs for good no longer
+// alternates hang, interpreter, hang for ever. SDL-free; shared by every native frontend.
 //
 // Code generation levels (docs/planning/plan_ARM_SPEED.md 4.1): the marker also names the level the load was made at. A crash with a
 // level above 0 does not count as a strike: it moves that cart to level 0 (kept in jit_quarantine.txt as "level0 <key>", until the
@@ -58,6 +61,8 @@ public:
     // The key whose JIT load crashed (or left a stale marker) at the previous run and has not been consumed yet.
     const std::string& interp_once_key() const { return interp_once_; }
     int strikes(const std::string& key) const;
+    // True when `key` has one stale marker without a crash record on file (kept in jit_quarantine.txt as "stale <key>").
+    bool stale_marker(const std::string& key) const { return stale_.count(key) != 0; }
     // Paths, for tests.
     std::string booting_path() const;
     std::string crashed_path() const;
@@ -80,6 +85,7 @@ private:
     bool armed_ = false;
     std::string key_;            // the armed key
     std::set<std::string> level0_;   // keys that crashed above level 0 (persistent)
+    std::set<std::string> stale_;    // keys with one stale marker without a crash record (a hang, a power cut): the second one is a strike
     std::string interp_once_;
     int clean_ = 0;
     int clean_ticks_ = 300;
