@@ -2,6 +2,7 @@
 #include "pocket_overlap.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 using ember::pocket::OverlapSwitch;
@@ -38,6 +39,28 @@ static double sim(OverlapSwitch& s, double panel_hz, double miss, double busy_fr
         const int steps = int(owed);
         owed -= steps;
         if (s.turn(steps, t, busy_frac * T)) { if (changes) ++*changes; if (first == 0) first = t; }
+    }
+    return first;
+}
+
+// As sim(), with the return of every swap `jitter_s` early or late at most (a fixed pseudo-random row): what a real swap looks like.
+static double sim_jitter(OverlapSwitch& s, double panel_hz, double miss, double jitter_s, double busy_frac, double seconds, double& t) {
+    const double T = 1.0 / panel_hz;
+    double ideal = t, miss_acc = 0, owed = 0, first = 0;
+    const double end = t + seconds;
+    uint32_t r = 12345u;
+    while (ideal < end) {
+        miss_acc += miss;
+        double periods = 1;
+        if (miss_acc >= 1.0) { miss_acc -= 1.0; periods = 2; }
+        ideal += periods * T;
+        r = r * 1664525u + 1013904223u;
+        t = ideal + (double(r >> 8) / double(1u << 24) * 2.0 - 1.0) * jitter_s;
+        s.swapped(t);
+        owed += 60.0 * periods * T;
+        const int steps = int(owed);
+        owed -= steps;
+        if (s.turn(steps, t, busy_frac * T) && first == 0) first = t;
     }
     return first;
 }
@@ -82,6 +105,32 @@ int main() {
       OverlapSwitch s2(2); s2.set_named_hz(60.0); double t2 = 1000.0; const double at = sim(s2, 60.0, 0.022, 0.3, 20.0, t2) - 1000.0; CHECK(at > 1.5 && at < 4.0 && s2.on(), "a 60 Hz panel at 58.7 turns: on"); }
     { // a 50 Hz panel with a game that cannot keep up (15 percent late): on
       OverlapSwitch s(2); s.set_named_hz(50.0); double t = 1000.0; const double at = sim(s, 50.0, 0.15, 0.3, 20.0, t) - 1000.0; CHECK(at > 1.5 && at < 4.0 && s.on(), "a 50 Hz panel, a game 15 percent late: on"); }
+    // ---- swaps that jitter, panels faster than the ticks, a slow game on a panel with no named rate ----
+    for (const double jit : {0.0005, 0.001, 0.002}) {   // the swap returns up to 2 ms early or late: the rate must still be the panel's, not the clamp's top
+        OverlapSwitch s(2); s.set_named_hz(60.0); double t = 1000.0;
+        CHECK(sim_jitter(s, 59.1, 0.0, jit, 0.3, 40.0, t) == 0.0 && !s.on(), "a 59.1 Hz panel with jittering swaps: 59.1 turns a second never switch it on");
+        CHECK(std::fabs(s.panel_hz() - 59.1) < 0.15, "a 59.1 Hz panel with jittering swaps is measured as 59.1");
+        OverlapSwitch s50(2); s50.set_named_hz(50.0); double t50 = 1000.0;
+        CHECK(sim_jitter(s50, 50.0, 0.0, jit, 0.3, 40.0, t50) == 0.0 && std::fabs(s50.panel_hz() - 50.0) < 0.15, "a 50 Hz panel with jittering swaps: 50, and off");
+        OverlapSwitch s60(2); s60.set_named_hz(60.0); double t60 = 1000.0;
+        CHECK(sim_jitter(s60, 60.0, 0.0, jit, 0.3, 40.0, t60) == 0.0 && std::fabs(s60.panel_hz() - 60.0) < 0.15, "a 60 Hz panel with jittering swaps: 60, and off");
+        OverlapSwitch sl(2); sl.set_named_hz(60.0); double tl = 1000.0; const double at = sim_jitter(sl, 59.1, 0.05, jit, 0.3, 20.0, tl) - 1000.0;
+        CHECK(at > 1.5 && at < 5.0 && sl.on() && std::fabs(sl.panel_hz() - 59.1) < 0.15, "a 59.1 Hz panel with jittering swaps and 5 percent late turns: on, and still measured as 59.1");
+    }
+    for (const double hz : {75.0, 120.0, 144.0}) {   // a panel faster than the ticks: 60 turns a second have a tick, and that is the game keeping up
+        OverlapSwitch s(2); s.set_named_hz(hz); double t = 1000.0;
+        CHECK(sim(s, hz, 0.0, 0.1, 40.0, t) == 0.0 && !s.on(), "a panel faster than 60 Hz: a game that keeps its 60 ticks never switches it on");
+        CHECK(std::fabs(s.panel_hz() - hz) < 0.5 && s.target_hz() == OverlapSwitch::kTickHz, "its rate is measured, the game is held to the tick rate");
+        OverlapSwitch u(2); double tu = 1000.0;
+        CHECK(sim(u, hz, 0.0, 0.1, 40.0, tu) == 0.0 && !u.on(), "the same with no named rate");
+    }
+    { // a 144 Hz panel and a game that takes 22 ms a turn (three periods, 48 turns a second): on
+      OverlapSwitch s(2); s.set_named_hz(144.0); double t = 1000.0; double first = 0, owed = 0;
+      for (int i = 0; i < 48 * 10; ++i) { t += 3.0 / 144.0; s.swapped(t); owed += 60.0 * 3.0 / 144.0; const int st = int(owed); owed -= st; if (s.turn(st, t, 0.02) && first == 0) first = t; }
+      CHECK(first - 1000.0 > 1.5 && first - 1000.0 < 4.0 && s.on(), "a 144 Hz panel, a game at 48 turns a second: on"); }
+    { // no named rate and a game that takes two periods for EVERY frame from its first one (30 turns on a 60 Hz panel): that is no 30 Hz panel
+      OverlapSwitch s(2); double t = 1000.0; const double at = sim(s, 60.0, 1.0, 0.9, 20.0, t) - 1000.0;
+      CHECK(at > 1.5 && at < 4.0 && s.on(), "no named rate, a game at half the panel's rate from the start: on"); }
     // ---- off again: ten good seconds with room to spare ----
     { OverlapSwitch s(2); s.set_named_hz(60.0); double t = 1000.0; sim(s, 60.0, 0.09, 0.6, 6.0, t); CHECK(s.on(), "on at 55 turns"); sim(s, 60.0, 0.09, 0.6, 60.0, t);   // a quiet minute
       int ch = 0; sim(s, 60.0, 0.0, 0.3, 9.0, t, &ch); CHECK(s.on() && ch == 0, "nine good seconds are not enough");
