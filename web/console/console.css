@@ -1322,6 +1322,7 @@ html.embed:not(.embed-shell):not(.embed-tiny) .console-col { flex-direction: col
 html.embed-game:not(.embed-shell):not(.embed-tiny) .shell { flex: 1 1 0; min-height: 0; height: auto; }
 html.embed-side:not(.embed-shell):not(.embed-tiny) .shell { flex: 1 1 0; min-height: 0; display: flex; align-items: center; }
 html.embed-side:not(.embed-shell):not(.embed-tiny) .shell > .shell-body { flex: 1 1 auto; min-width: 0; }   /* a flex item would shrink to the 160 px canvas and leave the planned width empty */
+html.embed-side:not(.embed-shell):not(.embed-tiny) .embed-keys { width: 0; min-width: 100%; }   /* the strip wraps inside the screen's column: its one-line width (546 px) left the editor 138 px and widened the page */
 .embed-keys { display: none; }
 html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys {
   display: flex; flex: none; flex-wrap: wrap; justify-content: center; align-items: center;
