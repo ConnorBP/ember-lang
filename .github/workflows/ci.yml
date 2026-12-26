@@ -289,30 +289,30 @@ jobs:
           # run_check <file> <first port>: one check with its own folder and ports; its log is written whole, its status to <log>.rc
           run_check() {
             local f="$1" port="$2" name; name="$(basename "$f" .mjs)"
-            local start; start="$(date +%s)"
+            local start rc=0; start="$(date +%s)"   # (rc is taken with ||: the step's shell runs with -e, and a check that fails must not end its group)
             if [ "$name" = pwa_install_check ]; then
-              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$RUNNER_TEMP/pc/$name.log" 2>&1
+              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$RUNNER_TEMP/pc/$name.log" 2>&1 || rc=$?
             else
-              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$RUNNER_TEMP/pc/$name.log" 2>&1
+              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$RUNNER_TEMP/pc/$name.log" 2>&1 || rc=$?
             fi
-            echo "$?" > "$RUNNER_TEMP/pc/$name.log.rc"
-            echo "$name: $(cat "$RUNNER_TEMP/pc/$name.log.rc") (exit status), $(( $(date +%s) - start )) s"
+            echo "$rc" > "$RUNNER_TEMP/pc/$name.log.rc"
+            echo "$name: $rc (exit status), $(( $(date +%s) - start )) s"
           }
           group1() { run_check tools/page_check/embed_check.mjs 9100; run_check tools/page_check/files_check.mjs 9120; run_check tools/page_check/tilemap_check.mjs 9140; run_check tools/page_check/audio_wake_check.mjs 9160; run_check tools/page_check/pwa_install_check.mjs 9180; }
           group2() { run_check tools/page_check/docs_check.mjs 9200; run_check tools/page_check/share_check.mjs 9220; run_check tools/page_check/sprite_check.mjs 9240; run_check tools/page_check/pwa_check.mjs 9260; }
           group3() { run_check tools/page_check/phone_check.mjs 9300; run_check tools/page_check/crossfile_check.mjs 9340; }
           group4() { run_check tools/page_check/music_check.mjs 9320; run_check tools/page_check/plus_check.mjs 9360; }
           start="$(date +%s)"
+          bad=0
           group1 & p1=$!
           group2 & p2=$!
           group3 & p3=$!
           group4 & p4=$!
-          wait "$p1" "$p2" "$p3" "$p4"
+          wait "$p1" "$p2" "$p3" "$p4" || { echo "::error::a group of page checks ended before its last check"; bad=1; }
           echo "all page checks: $(( $(date +%s) - start )) s"
-          bad=0
           for rc in "$RUNNER_TEMP"/pc/*.log.rc; do
             log="${rc%.rc}"
-            if [ "$(cat "$rc")" != 0 ]; then bad=1; echo "::group::FAILED $(basename "$log")"; grep -E '^(FAIL|checks:|.*threw)' "$log" | head -40; tail -n 5 "$log"; echo "::endgroup::"; fi
+            if [ "$(cat "$rc")" != 0 ]; then bad=1; echo "::group::FAILED $(basename "$log")"; { grep -E '^(FAIL|checks:|.*threw)' "$log" || true; } | head -40; tail -n 15 "$log"; echo "::endgroup::"; fi
           done
           exit "$bad"
 

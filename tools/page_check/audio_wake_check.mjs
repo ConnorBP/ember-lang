@@ -104,13 +104,13 @@ const exceptions = [];
 // one scenario, one browser process: fn(h) gets the helpers; a throw is a FAIL
 async function scenario(id, opts, fn) {
   await stopShell();
-  const prof = path.join(OUT, '.profile'); fs.rmSync(prof, { recursive: true, force: true }); fs.mkdirSync(prof, { recursive: true });
+  fs.mkdirSync(OUT, { recursive: true }); const prof = fs.mkdtempSync(path.join(OUT, '.profile-'));
   const proc = spawn(HS, ['--remote-debugging-port=' + DBG, '--user-data-dir=' + prof, '--no-first-run', '--window-size=900,1100', '--mute-audio', ...defaultFlags(), 'about:blank'], { stdio: 'ignore' });
   process.once('exit', () => { try { process.kill(proc.pid, 'SIGKILL'); } catch (e) { /* gone */ } });
   let c = null;
   try {
     let tabs = null;
-    for (let i = 0; i < 100 && !tabs; i++) { await sleep(100); try { tabs = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); } catch (e) { /* not up yet */ } }
+    for (let i = 0; i < 600 && !tabs; i++) { await sleep(100); try { tabs = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); } catch (e) { /* not up yet */ } }
     c = await connect(tabs.find((t) => t.type === 'page').webSocketDebuggerUrl);
     await c.send('Page.enable'); await c.send('Runtime.enable');
     await c.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });

@@ -156,15 +156,15 @@ async function runModule(tag, hash) {
     check(/^Tilemap hadal_vault, 32 by 24 tiles/.test(ariaAfter || ''), T('switching map selector loads hadal_vault (' + ariaAfter + ')'));
 
     // ---- 4. close cleanly & reopen with Alt+M ----
-    await clickSel('#tilemapPanel > summary');
-    await wait("!document.getElementById('tilemapPanel').open", 3000);   // a fixed 150 ms was too short on a busy machine
+    // a click goes to the place the element had a moment before: on a busy machine it may have moved, so a click that did nothing is given again
+    const clickShut = async () => { for (let k = 0; k < 3; k++) { await clickSel('#tilemapPanel > summary'); if (await wait("!document.getElementById('tilemapPanel').open", 3000)) return; } };
+    await clickShut();
     check(!(await ev("document.getElementById('tilemapPanel').open")), T('clicking panel summary closes #tilemapPanel cleanly'));
 
     await ev('EP.App.editor().ext.ta.focus()');
     await keyDown('m', 'KeyM', 77, 1);
     check(await wait('document.getElementById("tilemapPanel").open', 4000), T('Alt+M reopens #tilemapPanel'));
-    await clickSel('#tilemapPanel > summary');
-    await sleep(100);
+    await clickShut();
     check(!(await ev("document.getElementById('tilemapPanel').open")), T('final close leaves #tilemapPanel closed'));
 
     const e = errs();
