@@ -412,7 +412,10 @@ async function once() {
       const st = await b.evj("({ cart: EP.App.state.cartId, status: document.getElementById('statusText').textContent, marker: localStorage.getItem(" + JSON.stringify(NS + 'compiling') + ") !== null, links: Array.prototype.map.call(document.querySelectorAll('#statusText button.link'), function (x) { return x.textContent; }) })");
       check(st.cart !== '#link' && /hung the console/.test(st.status) && st.marker && st.links.join() === 'Run it anyway,Close preview', 'hung: round ' + (round + 1) + ': the notice shows, nothing was compiled, the marker stays (' + st.links.join() + ')');
     }
-    await b.clickText('#statusText button.link', 'Run it anyway');
+    for (let k = 0; k < 4; k++) {   // a click that met nothing is given again (the link is gone once it took)
+      await b.clickText('#statusText button.link', 'Run it anyway').catch(() => {});
+      if (await b.wait("EP.App.state.cartId === '#link'", 20000)) break;
+    }
     check(await b.wait("EP.App.state.cartId === '#link' && EP.App.state.loaded", 90000), 'hung: Run it anyway opens the preview');
     check(await b.wait(`localStorage.getItem(${JSON.stringify(NS + 'compiling')}) === null`, 20000), 'hung: and the marker is cleared once it compiled');
   });
