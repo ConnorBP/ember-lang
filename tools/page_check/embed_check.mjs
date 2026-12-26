@@ -211,7 +211,8 @@ async function frame(name, kind, o) {
     check(margins.filter((m) => m.group === 'grille').length === 6 && margins.every((m) => m.clear >= 0),
       name + ': every painted control, with its rounded ends, is inside the handheld outline and its corner arcs (tightest: ' + tight.name + ' ' + tight.clear.toFixed(2) + ' px)');
     check(worst('grille').clear >= edge, name + ': the six grille bars keep ' + GRILLE_MARGIN_U + 'u (' + edge.toFixed(2) + ' px) from the outline (tightest: ' + worst('grille').name + ' ' + worst('grille').clear.toFixed(2) + ' px)');
-    check(s.pads.length === 5 && s.pads.every((b) => b.w > 8 && b.h > 8 && b.l >= sb.l && b.r <= sb.r && b.t >= sb.t && b.b <= sb.b), name + ': the d-pad, A, B, START and SELECT are inside the handheld');
+    const shownPads = s.pads.filter((b) => b.w > 0);   // the Plus shell's extra keys (X, Y, L1, R1, L2, R2) exist in the page and are not shown on the classic handheld
+    check(shownPads.length === 5 && shownPads.every((b) => b.w > 8 && b.h > 8 && b.l >= sb.l && b.r <= sb.r && b.t >= sb.t && b.b <= sb.b), name + ': the d-pad, A, B, START and SELECT are inside the handheld (' + shownPads.length + ' shown of ' + s.pads.length + ')');
     const apart = (p) => !p || s.pads.every((b) => p.r <= b.l || p.l >= b.r || p.b <= b.t || p.t >= b.b);
     check(apart(s.soundBox) && apart(s.linkBox), name + ': the sound and link pills do not sit on a button');
     check(o.layout !== 'game' || (s.soundBox && s.soundBox.l >= sb.l && s.soundBox.r <= sb.r && s.soundBox.t >= sb.t && s.soundBox.b <= sb.b), name + ': ' + (o.layout === 'game' ? 'the sound button is on the handheld' : 'the sound button is in the toolbar'));
@@ -466,7 +467,9 @@ try {
   // HOMEFIRE, LAST EMBER and WARMLINGS ship as main.ember and parts: the embed opens the whole project and still writes nothing to storage (frame() checks that)
   await sect('shipped projects', async () => {
     console.log('== the shipped carts of several files in a frame');
-    for (const [id, files] of [['homefire', 20], ['last_ember', 6], ['warmlings', 19]]) {
+    // the number of parts is what the cart's folder holds now (the carts grow)
+    const partsOf = (id) => fs.readdirSync(path.join(root, 'console', 'carts', id)).filter((n) => /\.ember$/.test(n)).length;
+    for (const [id, files] of [['homefire', partsOf('homefire')], ['last_ember', partsOf('last_ember')], ['warmlings', partsOf('warmlings')]]) {
       if (!carts.includes(id)) { check(false, id + ' is one of the carts the page lists'); continue; }
       await frame('project game 640x360 ' + id, 'project', { w: 640, h: 360, layout: 'game', query: '&cart=' + id, cart: id });
       const gameFiles = await evj(inFrame('const s = this.EP.App.session(); return { n: s.order.length, entry: s.entry, active: s.active };'));

@@ -15,12 +15,19 @@ process.on('exit', endBrowsers);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { endBrowsers(); process.exit(128); });
 process.on('uncaughtException', (e) => { console.error(e); endBrowsers(); process.exit(1); });
 process.on('unhandledRejection', (e) => { console.error(e); endBrowsers(); process.exit(1); });
+// A full Chrome or Chromium (not chrome-headless-shell) is started headless, and on CI (CI=true) without the sandbox and the shared-memory
+// folder a container runner lacks. Switches a caller passes in extra come after these and win.
+export function defaultFlags() {
+  const flags = /headless-shell/.test(HS || '') ? [] : ['--headless=new'];
+  if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu');
+  return flags;
+}
 // extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio, or
 // ['--autoplay-policy=user-gesture-required'] (it comes last, so it wins) for a page that must wait for a click before it can make sound
 export async function launch(dir, port, extra = []) {
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
-    '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...defaultFlags(), ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   started.add(p.pid); p.on('exit', () => started.delete(p.pid));
   p.stderr.resume();   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser
   let ver = null;

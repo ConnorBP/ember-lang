@@ -53,7 +53,8 @@ const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if 
 const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
 const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(80); };
 const centre = (sel, nth = 0) => evj(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-const musicTextTab = async () => { await wait('document.querySelector("#musicBody .mk-tab")', 8000); await ev("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf('Text & Cart') === 0; })[0]; if (b) b.click(); })()"); await sleep(150); };   // the tune list lives in the Text & Cart tab of the music tool
+const musicTab = async (prefix) => { await wait('document.querySelector("#musicBody .mk-tab")', 8000); await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0; })[0]; if (b) b.click(); })()`); await sleep(150); };
+const musicTextTab = () => musicTab('Text & Cart');   // the tune list lives in the Text & Cart tab of the music tool
 const clickSel = async (sel, nth = 0) => { const c = await centre(sel, nth); if (!c) throw new Error('no element ' + sel); await click(c.cx, c.cy); };
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
 const clickText = async (sel, text) => {
@@ -329,7 +330,7 @@ await sect('music_same_name', async () => {
   await ev(`(function () { const lis = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return !li.querySelector('.mk-item-file'); }); lis[0].querySelector('.mk-open').click(); })()`); await sleep(300);
   const label = await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return /code|Open /.test(b.textContent) && /Update|Insert|Open /.test(b.textContent); }).map(function (b) { return b.textContent; }).join('|')");
   check(/Update in code/.test(label), 'music: with the tune in the open file the button reads Update in code (' + label + ')');
-  await clickText('#musicBody button', 'New seed'); await sleep(300);
+  await musicTab('Compose'); await clickText('#musicBody button', 'New seed'); await sleep(300); await musicTextTab();
   const before = await ev('EP.App.session().texts["main.ember"]');
   await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Update in code'; })[0].click()"); await sleep(400);
   check((await activeName()) === 'main.ember', 'music: Update in code stays in main.ember and does not open the tune of spare.ember (' + (await activeName()) + ')');

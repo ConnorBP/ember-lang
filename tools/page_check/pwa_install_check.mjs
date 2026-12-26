@@ -22,6 +22,7 @@ http.createServer((q, r) => {
 }).listen(PORT, '127.0.0.1');
 const chrome = spawn(process.env.CHROME || '/usr/bin/chromium', ['--headless=new', '--remote-debugging-port=' + DBG, '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'pwa-prof-')),
   '--no-first-run', '--no-sandbox', '--window-size=1280,860', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+process.on('exit', () => { try { process.kill(chrome.pid, 'SIGKILL'); } catch (e) { /* gone */ } });
 let tabs = null;
 for (let i = 0; i < 150 && !tabs; i++) { await sleep(100); try { tabs = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); } catch (e) { /* not yet */ } }
 if (!tabs) throw new Error('chromium did not start');
