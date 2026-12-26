@@ -1,0 +1,119 @@
+// EMBER BRAWL - what stands over a fight. Every function draws from its arguments, so the game only has to call them after the figures.
+// Rule: colour 15 is Romi's voice. What stands in it is advice, and nothing else on the screen uses it.
+
+fn fighter_name(f: i64) {
+    if (f == 0) { text("FLINT"); } else if (f == 1) { text("KETTLE"); } else if (f == 2) { text("WICK"); } else if (f == 3) { text("NIX"); } else { text("KING GRATE"); }
+}
+fn fighter_name_w(f: i64) -> i64 { return f == 0 ? textw("FLINT") : (f == 1 ? textw("KETTLE") : (f == 2 ? textw("WICK") : (f == 3 ? textw("NIX") : textw("KING GRATE")))); }
+fn name_at(f: i64, x: i64, y: i64, c: i64) { color(c); cursor(x, y); fighter_name(f); }
+fn name_mid(f: i64, x: i64, y: i64, c: i64) { name_at(f, x - fighter_name_w(f) / 2, y, c); }
+
+// text with a dark edge, centred on x
+fn say(s: u8[], x: i64, y: i64, sc: i64, c: i64) {
+    textscale(sc);
+    let q: i64 = x - textw(s) / 2;
+    color(0);
+    for (let mut i: i64 = 0; i < 9; i += 1) { if (i != 4) { cursor(q + i % 3 - 1, y + i / 3 - 1); text(s); } }
+    if (sc > 1) { cursor(q + 1, y + sc); text(s); }
+    color(c); cursor(q, y); text(s);
+    textscale(1);
+}
+
+fn bar(x: i64, y: i64, w: i64, now: i64, was: i64, full: i64, right: bool, t: i64) {
+    let a: i64 = (now * w + full - 1) / full;
+    let b: i64 = (was * w + full - 1) / full;
+    color(7); rect(x - 1, y - 1, w + 2, 7); color(1); rect(x, y, w, 5);
+    color(10); rect(right ? x : x + w - b, y, b, 5);                               // what the last blow took: red, then it shrinks
+    color(now * 4 <= full ? (t / 8 % 2 == 0 ? 10 : 11) : 12); rect(right ? x : x + w - a, y, a, 5);
+    color(now * 4 <= full ? 11 : 7); rect(right ? x : x + w - a, y, a, 1);
+}
+fn pips(x: i64, y: i64, n: i64) {                                                   // rounds won: a flame lit for each
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let q: i64 = x + i * 7;
+        color(i < n ? 10 : 1); rect(q, y + 2, 5, 3); rect(q + 1, y + 1, 3, 1); rect(q + 2, y, 1, 1);
+        if (i < n) { color(12); rect(q + 1, y + 3, 3, 2); pset(q + 2, y + 2, 12); }
+    }
+}
+// health now and the health the red part still shows; seconds; rounds won; the king's door (0 shut, 1 open; only looked at when f1 is 4)
+fn hud_bars(f0: i64, f1: i64, now0: i64, was0: i64, now1: i64, was1: i64, secs: i64, w0: i64, w1: i64, door: i64, t: i64) {
+    color(0); rect(0, 0, 160, 18);
+    bar(4, 3, 64, now0, was0, STAT[f0 * 9], false, t); bar(92, 3, 64, now1, was1, STAT[f1 * 9], true, t);
+    color(secs <= 10 && t / 15 % 2 == 0 ? 10 : 7); textscale(2); cursor(73, 3); numz(secs, 2); textscale(1);
+    name_at(f0, 4, 11, 7); pips(54, 11, w0);
+    name_at(f1, 156 - fighter_name_w(f1), 11, 7); pips(93, 11, w1);
+    if (f1 == 4) { let s: i64 = 156 - textw("DOOR OPEN"); color(0); rect(s - 2, 18, 60, 8); color(door > 0 ? 12 : 6); cursor(s, 19); if (door > 0) { text("DOOR OPEN"); } else { text("DOOR SHUT"); } }
+}
+// the strip at the foot: where you stand and who comes next (next: -1 = nobody, this was the last)
+fn hud_foot(step: i64, next: i64) {
+    color(0); rect(0, 134, 160, 10);
+    color(6); cursor(4, 137); text("STEP "); num(step + 1); text(" OF 5");
+    if (next < 0) { color(12); cursor(156 - textw("THE LAST FIGHT"), 137); text("THE LAST FIGHT"); }
+    else { let x: i64 = 156 - fighter_name_w(next); name_at(next, x, 137, 7); color(6); cursor(x - textw("NEXT: "), 137); text("NEXT: "); }
+}
+// Romi calls the answer while the rival winds up: how = LOW, OVER, GRAB, or 4 the door stands open, 5 he slips behind you
+fn hud_call(how: i64) {
+    color(0); rect(0, 134, 160, 10); color(15); rect(0, 134, 160, 1);
+    let s: i64 = how;
+    if (s == LOW) { call("IT COMES LOW! HOLD DOWN AND BACK"); } else if (s == OVER) { call("FROM ABOVE! STAND, HOLD BACK"); } else if (s == GRAB) { call("A GRAB! JUMP, OR HIT FIRST"); }
+    else if (s == 4) { call("HIS DOOR IS OPEN! STRIKE NOW"); } else { call("BEHIND YOU! HOLD THE OTHER WAY"); }
+}
+fn call(s: u8[]) { color(15); cursor((160 - textw(s)) / 2, 137); text(s); }
+// the sign over a rival who winds up: it shows the ANSWER, not the danger. y = the floor under him, h his height
+fn hud_sign(how: i64, x: i64, y: i64, h: i64, t: i64) {
+    if (how == MID) { return; }
+    let s: i64 = how == LOW ? S_TELL_LOW : (how == OVER ? S_TELL_OVER : S_TELL_JUMP);
+    spr(s, x - 5, y - h - 24 + (t / 4) % 2, 0);
+}
+// the chain counter, on the side of the one who strikes. t = ticks since the last blow (gone after 60)
+fn hud_chain(side: i64, n: i64, dmg: i64, t: i64) {
+    if (n < 2 || t > 60) { return; }
+    let x: i64 = side == 0 ? 4 : 114;
+    let y: i64 = 28 - (t < 4 ? 4 - t : 0);
+    textscale(2); color(0); rect(x - 2, y - 2, 34 + (n > 9 ? 8 : 0), n >= 3 ? 21 : 15);
+    color(t < 6 ? 7 : 12); cursor(x, y); num(n); textscale(1); color(7); cursor(x + (n > 9 ? 18 : 10), y + 1); text("HITS"); cursor(x + (n > 9 ? 18 : 10), y + 7); color(11); num(dmg);
+    if (n >= 3) { color(13); cursor(x, y + 13); if (n == 3) { text("GOOD"); } else if (n == 4) { text("HOT"); } else { text("BLAZING"); } }
+}
+fn hud_fresh(x: i64, y: i64, t: i64) { if (t < 26) { if (t < 8) { spr(S_FRESH, x - 7, y - 8, 0); } say("FRESH!", x, y - 16 - t / 4, 1, 7); } }
+
+// the big words. kind 0 ROUND n, 1 FIGHT, 2 K.O., 3 TIME, 4 FLAWLESS, 5 DRAW: AGAIN, 6 LAST ROUND, 7 YOU WIN, 8 YOU LOSE
+fn hud_banner(kind: i64, n: i64, t: i64) {
+    let y: i64 = 50 - (t < 5 ? (5 - t) * 6 : 0);
+    let h: i64 = kind == 2 ? 30 : (kind == 4 || kind == 5 ? 18 : 24);
+    let y1: i64 = kind == 1 ? 44 : (kind == 2 ? 40 : (kind == 4 ? 69 : 46));
+    let open: i64 = t < 6 ? h * t / 6 : h;                                          // a dark band opens under the word, so it reads on every stage
+    color(0); rect(0, y1 + (h - open) / 2, 160, open); color(kind == 2 ? 10 : 12); rect(0, y1 + (h - open) / 2, 160, 1); rect(0, y1 + (h + open) / 2 - 1, 160, 1);
+    if (kind == 0) { if (n == 1) { say("ROUND 1", 80, y, 3, 7); } else if (n == 2) { say("ROUND 2", 80, y, 3, 7); } else { say("LAST ROUND", 80, y, 3, 12); } }
+    else if (kind == 1) { say("FIGHT!", 80, 48, t < 4 ? 4 : 3, 12); }
+    else if (kind == 2) { say("K.O.", 80, 44, 4, t / 3 % 2 == 0 && t < 18 ? 7 : 10); }
+    else if (kind == 3) { say("TIME", 80, y, 3, 7); }
+    else if (kind == 4) { say("FLAWLESS", 80, y + 22, 2, 13); }
+    else if (kind == 5) { say("DRAW: ONCE MORE", 80, y, 2, 7); }
+    else if (kind == 7) { say("YOU WIN", 80, y, 3, 12); }
+    else { say("YOU LOSE", 80, y, 3, 7); }
+}
+// Romi, the judge, hovers over the ring and looks at who is ahead. look 1 right, -1 left
+fn romi(x: i64, y: i64, look: i64, t: i64) { spr((t / 5) % 2 == 0 ? S_ROMI0 : S_ROMI1, x - 8, y + WAVE[(t / 3) & 31] / 32, look > 0 ? 1 : 0); }
+
+// practice: the task at the foot, n of all, done = ticks since it was done (0 = not yet)
+fn hud_task(n: i64, all: i64, done: i64) {
+    color(0); rect(0, 120, 160, 24); color(done > 0 ? 13 : 15); rect(0, 120, 160, 1);
+    color(6); cursor(4, 123); num(n + 1); text("/"); num(all);
+    for (let mut i: i64 = 0; i < all; i += 1) { color(i < n || (i == n && done > 0) ? 13 : 1); rect(156 - (all - i) * 7, 124, 5, 3); }
+    if (done > 0) { color(13); cursor(4, 131); text("DONE!"); } else { task_text(n); }
+}
+fn task_line(a: u8[], b: u8[]) { color(7); cursor(4, 130); text(a); color(15); cursor(4, 137); text(b); }
+fn task_text(n: i64) {
+    if (n == 0) { task_line("WALK UP TO YOUR RIVAL", "HOLD THE ARROW TOWARDS THEM"); }
+    else if (n == 1) { task_line("LIGHT BLOW: QUICK, LITTLE HARM", "PRESS A"); }
+    else if (n == 2) { task_line("HEAVY BLOW: SLOW, HURTS", "PRESS B"); }
+    else if (n == 3) { task_line("SWEEP: LOW, KNOCKS DOWN", "HOLD DOWN AND PRESS B"); }
+    else if (n == 4) { task_line("STRIKE FROM THE AIR", "ARROW UP, THEN A OR B ON THE WAY DOWN"); }
+    else if (n == 5) { task_line("THROW: GOES THROUGH A GUARD", "STAND CLOSE, PRESS A AND B TOGETHER"); }
+    else if (n == 6) { task_line("YOUR FIRST SPECIAL", "HOLD FORWARD AND PRESS B"); }
+    else if (n == 7) { task_line("YOUR SECOND SPECIAL", "HOLD BACK AND PRESS B"); }
+    else if (n == 8) { task_line("GUARD: A HEAVY BLOW IS COMING", "HOLD BACK, AWAY FROM THEM"); }
+    else if (n == 9) { task_line("A RED SIGN: IT COMES LOW", "HOLD DOWN AND BACK"); }
+    else if (n == 10) { task_line("A VIOLET SIGN: YOU WILL BE GRABBED", "JUMP"); }
+    else if (n == 11) { task_line("A FRESH GUARD THROWS THEM OFF", "PRESS BACK JUST BEFORE THE BLOW"); }
+    else { task_line("A CHAIN: EACH BLOW GROWS INTO THE NEXT", "A, THEN B, THEN FORWARD AND B"); }
+}

@@ -1,0 +1,150 @@
+// EMBER BRAWL - the tables of the fight. GENERATED: node docs/planning/ember_brawl/brawl_model.cjs data > console/carts/ember_brawl/roster.ember
+
+// Change the model and write this again, never by hand. What the numbers mean: docs/planning/design_EMBER_BRAWL.md, section 4.
+
+const F_FLINT: i64 = 0;
+const F_KETTLE: i64 = 1;
+const F_WICK: i64 = 2;
+const F_NIX: i64 = 3;
+const F_GRATE: i64 = 4;
+
+// how a blow has to be answered, and what a move does besides
+
+const MID: i64 = 0;
+const LOW: i64 = 1;
+const OVER: i64 = 2;
+const GRAB: i64 = 3;
+
+const K_BLOW: i64 = 0;
+const K_SHOT: i64 = 1;
+const K_DASH: i64 = 2;
+const K_UP: i64 = 3;
+const K_SLIP: i64 = 4;
+const K_ROUNDABOUT: i64 = 5;
+const K_TANK: i64 = 6;
+
+// per fighter: health, forward, back, jump up, jump along (1/16 pixel a tick), gravity, half width, height, height crouched
+
+const STAT: i64[45] = [
+    96, 29, 23, 92, 30, 5, 8, 38, 24,
+    116, 19, 15, 86, 20, 5, 11, 36, 26,
+    96, 20, 19, 86, 22, 5, 8, 38, 26,
+    100, 23, 23, 80, 26, 4, 9, 36, 22,
+    122, 17, 13, 88, 20, 5, 12, 50, 38
+];
+
+const W_WIND: i64 = 0;
+const W_ACT: i64 = 1;
+const W_REC: i64 = 2;
+const W_DMG: i64 = 3;
+const W_STUN: i64 = 4;
+const W_GUARD: i64 = 5;
+const W_PUSH: i64 = 6;
+const W_X0: i64 = 7;
+const W_X1: i64 = 8;
+const W_Y0: i64 = 9;
+const W_Y1: i64 = 10;
+const W_HOW: i64 = 11;
+const W_FALL: i64 = 12;
+const W_KIND: i64 = 13;
+const W_AUX: i64 = 14;
+
+// per fighter nine moves: LIGHT, HEAVY, LOW LIGHT, SWEEP, AIR LIGHT, AIR HEAVY, THROW, SPECIAL 1 (forward and B), SPECIAL 2 (back and B)
+
+const ROWS: i64[675] = [
+    4, 3, 10, 4, 16, 7, 26, 4, 23, 20, 32, 0, 0, 0, 0,
+    11, 4, 19, 10, 22, 14, 44, 4, 28, 16, 34, 0, 0, 0, 0,
+    4, 3, 10, 3, 15, 7, 26, 4, 22, 6, 18, 0, 0, 0, 0,
+    14, 4, 21, 8, 22, 14, 40, 4, 27, 0, 8, 1, 1, 0, 0,
+    4, 9, 5, 4, 16, 10, 24, -4, 18, 2, 22, 2, 0, 0, 0,
+    7, 8, 7, 8, 22, 13, 36, -2, 20, 0, 20, 2, 0, 0, 0,
+    8, 2, 24, 11, 0, 0, 0, 0, 26, 0, 40, 3, 1, 0, 0,
+    13, 12, 20, 12, 24, 14, 60, 2, 25, 10, 30, 0, 1, 2, 70,
+    4, 10, 16, 12, 24, 14, 50, -4, 15, 10, 46, 0, 1, 3, 84,
+
+    7, 3, 12, 6, 18, 8, 34, 4, 28, 12, 26, 0, 0, 0, 0,
+    16, 4, 22, 14, 24, 16, 60, 4, 31, 12, 32, 0, 0, 0, 0,
+    7, 3, 12, 5, 18, 8, 34, 4, 26, 3, 14, 0, 0, 0, 0,
+    17, 4, 24, 11, 24, 15, 50, 4, 29, 0, 10, 1, 1, 0, 0,
+    6, 9, 6, 6, 17, 11, 30, -4, 20, 2, 22, 2, 0, 0, 0,
+    9, 8, 8, 11, 22, 14, 44, -4, 21, 0, 20, 2, 0, 0, 0,
+    8, 3, 26, 14, 0, 0, 0, 0, 30, 0, 40, 3, 1, 0, 0,
+    19, 14, 30, 13, 24, 15, 70, 0, 20, 4, 34, 0, 1, 6, 58,
+    14, 3, 30, 18, 0, 0, 0, 0, 37, 0, 40, 3, 1, 0, 0,
+
+    7, 3, 12, 4, 17, 8, 34, 10, 35, 12, 26, 0, 0, 0, 0,
+    15, 4, 21, 10, 22, 14, 60, 10, 43, 6, 24, 0, 0, 0, 0,
+    7, 3, 12, 4, 17, 8, 34, 10, 34, 3, 14, 0, 0, 0, 0,
+    17, 4, 24, 8, 22, 14, 50, 10, 43, 0, 9, 1, 1, 0, 0,
+    5, 9, 6, 4, 16, 10, 28, 2, 26, 0, 20, 2, 0, 0, 0,
+    8, 8, 8, 8, 22, 13, 40, 2, 28, -2, 20, 2, 0, 0, 0,
+    8, 2, 26, 11, 0, 0, 0, 0, 28, 0, 40, 3, 1, 0, 0,
+    16, 1, 24, 7, 20, 12, 50, 14, 26, 28, 34, 0, 0, 1, 48,
+    8, 8, 24, 11, 24, 14, 100, -22, 22, 0, 44, 0, 1, 5, 0,
+
+    5, 3, 11, 5, 16, 8, 28, 4, 29, 16, 30, 0, 0, 0, 0,
+    13, 4, 20, 10, 22, 14, 50, 4, 36, 14, 34, 0, 0, 0, 0,
+    5, 3, 11, 3, 16, 8, 28, 4, 27, 3, 14, 0, 0, 0, 0,
+    15, 4, 22, 8, 22, 14, 44, 4, 30, 0, 8, 1, 1, 0, 0,
+    5, 9, 6, 4, 16, 10, 26, -4, 20, 2, 22, 2, 0, 0, 0,
+    8, 8, 8, 8, 22, 13, 40, -2, 22, 0, 22, 2, 0, 0, 0,
+    8, 2, 24, 11, 0, 0, 0, 0, 28, 0, 40, 3, 1, 0, 0,
+    34, 6, 22, 12, 24, 14, 50, -2, 24, 4, 30, 2, 1, 4, 24,
+    15, 1, 24, 7, 20, 12, 40, 12, 24, 0, 9, 1, 0, 1, 32,
+
+    9, 3, 14, 6, 19, 9, 40, 6, 33, 18, 38, 0, 0, 0, 0,
+    22, 4, 26, 12, 24, 16, 70, 6, 38, 12, 34, 0, 0, 0, 0,
+    9, 3, 14, 6, 19, 9, 40, 6, 34, 4, 20, 0, 0, 0, 0,
+    24, 4, 28, 12, 24, 15, 60, 6, 37, 0, 12, 1, 1, 0, 0,
+    8, 9, 8, 7, 17, 11, 34, -4, 24, 4, 30, 2, 0, 0, 0,
+    12, 8, 10, 12, 22, 14, 50, -4, 25, 2, 30, 2, 0, 0, 0,
+    14, 3, 30, 15, 0, 0, 0, 0, 34, 0, 50, 3, 1, 0, 0,
+    28, 1, 34, 11, 24, 14, 60, 14, 28, 4, 18, 0, 1, 1, 38,
+    36, 1, 36, 13, 24, 15, 60, 10, 24, 0, 13, 1, 1, 1, 64
+];
+
+fn row(f: i64, w: i64, k: i64) -> i64 { return ROWS[(f * 9 + w - 1) * 15 + k]; }
+
+// by move 0 to 9: ticks of standing still when it lands; its rank (a blow that touched grows into one of higher rank)
+
+const STOP: i64[10] = [0, 4, 7, 4, 7, 4, 7, 5, 9, 9];
+const RANK: i64[10] = [0, 1, 2, 1, 2, 1, 2, 9, 3, 3];
+
+const SCALE: i64[6] = [100, 100, 85, 70, 60, 50];     // worth of the 1st, 2nd ... blow of a chain, percent
+
+// the opponent by level: delay see wrong punish pause chain guess extra. The WARM ladder is 0 to 4, the WILD one 3 to 7
+
+const HEAD: i64[64] = [
+    28, 25, 45, 12, 46, 0, 8, 12,
+    24, 36, 34, 28, 36, 15, 12, 9,
+    21, 48, 25, 42, 28, 35, 16, 6,
+    19, 55, 20, 50, 25, 45, 19, 4,
+    17, 62, 15, 58, 22, 52, 22, 2,
+    15, 72, 10, 74, 15, 76, 26, 0,
+    14, 78, 7, 82, 12, 86, 28, 0,
+    13, 85, 4, 90, 10, 95, 30, 0
+];
+const KNOWS: i64[8] = [7, 5, 2, 2, 2, 2, 2, 2];
+
+// what each likes: distance; near: light heavy sweep throw jump special1 special2; far: special1 special2 jump
+
+const LIKES: i64[55] = [
+    24, 30, 16, 14, 12, 14, 8, 6, 34, 0, 26,
+    26, 22, 18, 12, 14, 6, 10, 18, 26, 0, 10,
+    42, 22, 22, 18, 6, 4, 10, 18, 60, 0, 4,
+    32, 24, 16, 14, 12, 12, 12, 10, 26, 34, 12,
+    38, 18, 26, 16, 10, 4, 12, 14, 34, 22, 4
+];
+
+// who waits on each step of the ladder, by the player's fighter
+const LADDER: i64[20] = [
+    1, 2, 3, 0, 4,
+    2, 0, 3, 1, 4,
+    1, 0, 3, 2, 4,
+    1, 2, 0, 3, 4
+];
+
+// the poses of a move while it winds up and while it lands (figures.ember)
+
+const WIND_POSE: i64[10] = [0, 12, 14, 4, 17, 5, 5, 20, 21, 23];
+const HIT_POSE: i64[10] = [0, 13, 15, 16, 18, 19, 19, 20, 22, 24];

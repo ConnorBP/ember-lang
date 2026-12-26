@@ -82,19 +82,19 @@ const FIG_T: i64[500] = [
     1921915, 555377, 1663353, 0,   // wick IDLE1
     1659771, 546196, 1929072, 0,   // wick WALK0
     1921402, 1665906, 0, 0,   // wick WALK1
-    1072506, 552599, 2126703, 1209231,   // wick CROUCH
-    870777, 1332358, 1598834, 0,   // wick JUMP
+    1138039, 1666696, 1997167, 293261,   // wick CROUCH
+    2115962, 1598834, 0, 0,   // wick JUMP
     1726070, 1733745, 0, 0,   // wick GUARD
     1597046, 1997167, 0, 0,   // wick GUARDL
     1071473, 615568, 1862257, 944781,   // wick HURT
     1330284, 1005696, 1074289, 1270913,   // wick FALL
-    2058348, 551819, 0, 0,   // wick DOWN
+    1992812, 617354, 0, 0,   // wick DOWN
     1723001, 1796721, 0, 0,   // wick WIN
     938871, 1730161, 681611, 0,   // wick LWIND
-    1004668, 747416, 1731697, 1666187,   // wick LHIT
+    1070203, 1664907, 1733489, 0,   // wick LHIT
     1461611, 1729393, 0, 0,   // wick HWIND
     1070462, 551331, 1797489, 2125196,   // wick HHIT
-    1072762, 291230, 1995631, 1471373,   // wick CLHIT
+    941691, 1994863, 1470861, 0,   // wick CLHIT
     1006964, 684389, 1994863, 0,   // wick CHWIND
     1073020, 2061167, 1996174, 0,   // wick CHHIT
     1002619, 2123122, 947346, 0,   // wick AHIT
@@ -102,7 +102,7 @@ const FIG_T: i64[500] = [
     1068660, 1732209, 0, 0,   // wick S1WIND
     742509, 1333633, 1859953, 0,   // wick S1HIT
     941945, 422037, 1995631, 1012621,   // wick S2WIND
-    1590892, 1266052, 1991789, 945547,   // wick S2HIT
+    1590892, 1266052, 2122861, 814477,   // wick S2HIT
     1857141, 1208693, 0, 0,   // nix IDLE0
     1856885, 1142647, 0, 0,   // nix IDLE1
     1791863, 1601905, 0, 0,   // nix WALK0
@@ -175,8 +175,8 @@ fn fig_art(f: i64, k: i64, s: i64) {
         else { art_kettle3(k, s); }
     }
     else if (f == 2) {
-        if (k <= 9) { art_wick1(k, s); }
-        else if (k <= 19) { art_wick2(k, s); }
+        if (k <= 10) { art_wick1(k, s); }
+        else if (k <= 20) { art_wick2(k, s); }
         else { art_wick3(k, s); }
     }
     else if (f == 3) {
@@ -209,8 +209,9 @@ fn fig_draw(side: i64, f: i64, k: i64, x: i64, y: i64, face: i64, big: bool) {
     }
 }
 
-// colours of a figure: 0 its own, 1 the twin (your own fighter against you: ash and violet), 2 white for the moment of a blow
-fn fig_dress(d: i64) {
-    if (d == 1) { pal(9, 6); pal(13, 14); pal(10, 14); pal(11, 6); pal(12, 7); pal(8, 1); }
+// colours of a figure f: 0 its own, 1 the twin (your own fighter against you: ash and violet), 2 white for the moment of a blow. palreset() after it
+fn fig_dress(d: i64, f: i64) {
+    if (d == 1 && f == 3) { pal(7, 14); pal(6, 1); pal(14, 1); pal(10, 12); }
+    else if (d == 1) { pal(9, 6); pal(13, 14); pal(10, 14); pal(11, 6); pal(12, 7); pal(8, 1); }
     else if (d == 2) { for (let mut c: i64 = 1; c < 16; c += 1) { pal(c, 7); } }
 }
