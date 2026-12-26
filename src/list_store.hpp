@@ -64,6 +64,10 @@ enum ListFault : int {
     LF_TextNoAside = 14,     // text maps: the key is not copied aside before the letters move
     LF_TextAdoptForgets = 15,// text maps: adopt leaves the letters behind
     LF_TextNoSpare = 16,     // text maps: the second block is never used (a full block always grows)
+    LF_TextValLive = 17,     // text values: the letters of a replaced or removed value are never counted free (the memory grows)
+    LF_TextValMoveStale = 18,// text values: moving the letters leaves the old positions in the value entries
+    LF_TextValInPlace = 19,  // text values: a value that fits is written over the old letters (a text read before changes)
+    LF_TextValNoAside = 20,  // text values: a text that lies in the second block is not copied aside before the letters move into it
 };
 void list_store_set_fault(int fault);
 bool list_store_faults_compiled();
@@ -106,6 +110,13 @@ public:
     int64_t text_put(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n);
     int64_t text_remove(const uint8_t* place, int64_t plen, const uint8_t* key, int64_t n);
     int64_t text_found(const uint8_t* place, int64_t plen);
+    // Maps whose values are texts (a place with text bit 2; esz is 8: {start, end} of the letters in the place's own block, {0, 0} the empty
+    // text; a new entry starts empty). text_set: value `idx` becomes a copy of the text, which may lie anywhere (also in this map's own
+    // letters); the map owns the copy, the old letters count as free and stay where they lie, so a text read before keeps its letters
+    // until `clear` or two moves of the block. text_set_found: the same for the index the last find, at or put of this place gave. The
+    // price is n / 16 units for n letters, and the moves of the letters the same as for keys. A text over 2^31 - 1 bytes is refused.
+    int64_t text_set(const uint8_t* place, int64_t plen, int64_t idx, const uint8_t* text, int64_t n);
+    int64_t text_set_found(const uint8_t* place, int64_t plen, const uint8_t* text, int64_t n);
     // Equality of the letters of two texts: 1 or 0, charged n / 16 units when the lengths agree.
     static int64_t text_eq(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn);
     static constexpr int64_t kMaxTextKey = 255;
@@ -116,7 +127,7 @@ public:
     struct View {
         const uint8_t* keys = nullptr;      // maps: the key entries (ksz bytes each; a text key is {start, end, hash})
         const uint8_t* values = nullptr;    // the values (esz bytes each), or the elements of a list
-        const uint8_t* letters = nullptr;   // maps with text keys: the letters
+        const uint8_t* letters = nullptr;   // maps with text keys or text values: the letters
         int64_t len = 0;
         int64_t letters_len = 0;
         uint32_t esz = 0, ksz = 0, text = 0;
@@ -141,7 +152,7 @@ private:
 };
 
 // Registers __ember_list_push, _insert, _pop, _remove, _remove_swap, _set_len and _reserve, and the maps' __ember_map_find, _at, _put
-// and _remove. The set_len and reserve natives take a map place too.
+// and _remove (and, for text keys and values, the _text natives, __ember_map_found and __ember_map_set_text). The set_len and reserve natives take a map place too.
 void register_list_natives(std::unordered_map<std::string, NativeSig>& natives);
 // True when `name` is one of them.
 bool is_list_native(const std::string& name);

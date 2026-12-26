@@ -428,3 +428,9 @@ valid_map_text_param.ember	refused:aggregate_param,aggregate_slot
 valid_map_text_ref_walk.ember	refused:aggregate_param,aggregate_slot
 valid_map_text_values.ember	refused:aggregate_slot
 valid_map_text_who.ember	refused:aggregate_slot
+runtime_trap_scope_mid_walk.ember	refused:aggregate_slot
+valid_scope_break_continue_return.ember	refused:aggregate_slot
+valid_scope_copy_in_loop.ember	refused:aggregate_slot
+valid_scope_nested_walks.ember	refused:aggregate_slot
+valid_scope_coroutine_walk.ember	frontend
+valid_scope_many_text_walks.ember	refused:aggregate_slot

@@ -518,7 +518,10 @@ struct ReturnStmt final:Stmt { ExprPtr value; };          // nullptr = void retu
 struct BreakStmt final: Stmt {};
 struct ContinueStmt final:Stmt {};
 struct DeferStmt final : Stmt { ExprPtr expr; };
-struct BlockStmt final: Stmt { Block block; };
+struct BlockStmt final: Stmt { Block block;
+    // Made by sema for ONE statement on a list or a map (a walk, push, put, copy ...): the temporaries it keeps in the
+    // frame are dead when the block ends, so the lowering may give the same bytes to the next such statement.
+    bool tc_scope = false; };
 // one `case EXPR: stmts...` or `default: stmts...` clause. `value` is null
 // iff is_default. Sema requires each nonempty body to end in `break` or
 // `return`, so implicit fallthrough never reaches codegen.

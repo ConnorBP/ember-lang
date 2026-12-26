@@ -1,0 +1,33 @@
+// expect: 110
+// break, continue and return out of walks that hold temporaries, then more walks in the same function and in its callers.
+global m: map[u32]i64;
+global t: map[string]i64;
+global xs: i64[..];
+
+fn first_over(limit: i64) -> i64 {
+    for (k in m) {
+        for (c in t) {
+            if (m[k] * t[c] > limit) { return m[k] * 1000 + t[c]; }   // out of two walks at once
+        }
+    }
+    return -1;
+}
+
+fn main() -> i64 {
+    m[1] = 3; m[2] = 8; m[3] = 20;
+    t["a"] = 5; t["b"] = 7;
+    push(xs, 1); push(xs, 2); push(xs, 3); push(xs, 4);
+    let mut s: i64 = 0;
+    for (k in m) {
+        if (m[k] == 8) { continue; }                    // 3 + 20
+        for (x in xs) {
+            if (x == 3) { break; }                       // 1 + 2 per round
+            s += x * m[k];                               // (1+2) * (3+20) = 69
+        }
+        s += m[k];                                       // 23
+    }
+    s += first_over(100);                                // 20 * 5 = 100 is not over, 20 * 7 = 140: 20007
+    s += first_over(5000);                               // -1
+    for (k in t) { s += t[k]; }                          // 12
+    return s - 20000;                                   // 20110 - 20000
+}
