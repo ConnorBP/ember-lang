@@ -75,7 +75,7 @@
     var E = EP.Editor || {};
     if (natCache && natFor === E.NATIVES) return natCache;
     var out = [];
-    [['NATIVES', E.NATIVES], ['MATH', E.MATH]].forEach(function (g) {
+    [['NATIVES', E.NATIVES], ['MATH', E.MATH], ['SHADER', E.SHADER_FNS]].forEach(function (g) {
       (g[1] || []).forEach(function (r) { out.push({ name: r[0], sig: r[1], desc: r[2], group: g[0] }); });
     });
     natCache = out; natFor = E.NATIVES;

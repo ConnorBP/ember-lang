@@ -12,10 +12,10 @@
   var DECL = new Set('let mut const global struct enum fn defer auto constexpr namespace priv'.split(' '));
   var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
-  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist'.split(' '));
+  var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
-  var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
+  var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
     'zmode zclear zdepth ztent zsprite zget zhidden backlight light palette palette_fade palette_set palette_ui music music_stop music_pause music_volume music_duck music_pos ' +
     'music_lane music_filter music_tempo music_transpose music_vary music_section music_queue music_cue ' +
@@ -378,6 +378,6 @@
   EP.Lex = {
     paletteNames: paletteNames, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
-    KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES)
+    KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES), SHADER_NAMES: Array.from(SHADERW)
   };
 })();

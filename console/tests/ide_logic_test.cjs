@@ -1308,6 +1308,23 @@ section('editor tables');
   eq(saveRow[2], 'store an int in slot 0..63 (LAST EMBER keeps its best score in slot 0)', 'the save row text (4.E.2)');
   eq(Editor.NATIVES.find((r) => r[0] === 'load')[2], 'read a saved slot', 'the load row is unchanged');
   Editor.NATIVES.concat(Editor.MATH).forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'row shape: ' + r[0]));
+  // The shader guide and the editor's word list cannot drift: every `word(` the guide shows is a row (a native, a math word or a shader word) or is named below with its reason.
+  {
+    const SG = Editor.SHADER_FNS || [];
+    SG.forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'shader row shape: ' + r[0]));
+    const known = new Set(Editor.NATIVES.concat(Editor.MATH, SG).map((r) => r[0]));
+    const guideNotWords = { ray: 'walk.ember library function, not a console word', ec_vox_info: 'a host C function, not a cart word' };
+    const missingOf = (text) => [...new Set([...text.matchAll(/`([a-z_][a-z_0-9]*)\(/g)].map((m) => m[1]))].filter((n) => !known.has(n) && !(n in guideNotWords));
+    const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '20-gpu-shaders.md'), 'utf8');
+    eq(missingOf(guide), [], 'every word the shader guide shows has a help row');
+    // control: a word that only the guide knows must fail the list test
+    eq(missingOf(guide + '\nUse `zorble_new(x)` here.\n'), ['zorble_new'], 'control: a word added to the guide only is found missing');
+    // the lexer colours every shader word
+    SG.filter((r) => r[0][0] !== '@').forEach((r) => check(Lex.NATIVE_NAMES.indexOf(r[0]) >= 0 || Lex.SHADER_NAMES.indexOf(r[0]) >= 0, 'the lexer knows the shader word ' + r[0]));
+    // completion and hover reach them
+    const nat = EP.Sym.natives ? EP.Sym.natives() : null;
+    if (nat) check(nat.has('vox_sunlit') && nat.has('smoothstep') && nat.has('sget'), 'hover sees shader words');
+  }
   eq(Editor.MATH.length, 47, 'MATH has 47 rows');
   const cpp = path.join(REPO, 'extensions', 'math', 'ext_math.cpp');
   if (fs.existsSync(cpp)) {
