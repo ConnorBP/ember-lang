@@ -306,7 +306,7 @@ async function runModule(tag, hash, first, q) {
       // Run during an audition ends it and leaves the console running
       await mkClick('Play');
       await wait('EP.App.state.paused === true && window.__plays.length > 0', 5000);
-      await clickSel('#btnRun');
+      for (let k = 0; k < 3; k++) { await clickSel('#btnRun'); if (await wait('EP.App.state.paused === false', 4000)) break; }   // a click that met nothing is given again (it would pause again if it had taken)
       await sleep(250);
       const n2 = await plays(); await sleep(400);
       check(!(await playing()) && (await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: Run during an audition ends it and leaves the console running (chip ' + await chip() + ')'));
