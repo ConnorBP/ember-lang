@@ -275,6 +275,60 @@
     return ptrs;
   }
 
+  // SHA-256 of a byte array as 64 lower case hex digits (synchronous: the check of an installed record runs while the page starts, before any await).
+  var SHA_K = null;
+  function sha256Hex(u8) {
+    if (!SHA_K) {
+      SHA_K = [];
+      var cand = 2;
+      while (SHA_K.length < 64) {
+        var prime = true;
+        for (var d = 2; d * d <= cand; d++) if (cand % d === 0) { prime = false; break; }
+        if (prime) SHA_K.push(Math.floor((Math.pow(cand, 1 / 3) % 1) * 4294967296) >>> 0);
+        cand++;
+      }
+    }
+    var H = [], c = 2, n = 0;
+    while (n < 8) {
+      var pr = true;
+      for (var e = 2; e * e <= c; e++) if (c % e === 0) { pr = false; break; }
+      if (pr) { H.push(Math.floor((Math.sqrt(c) % 1) * 4294967296) >>> 0); n++; }
+      c++;
+    }
+    var len = u8.length, total = ((len + 9 + 63) >> 6) << 6;
+    var m = new Uint8Array(total);
+    m.set(u8);
+    m[len] = 0x80;
+    var bits = len * 8;
+    m[total - 4] = (bits >>> 24) & 255; m[total - 3] = (bits >>> 16) & 255; m[total - 2] = (bits >>> 8) & 255; m[total - 1] = bits & 255;
+    m[total - 5] = Math.floor(len / 536870912) & 255;
+    var w = new Array(64);
+    function rotr(x, k) { return (x >>> k) | (x << (32 - k)); }
+    for (var off = 0; off < total; off += 64) {
+      for (var i = 0; i < 16; i++) w[i] = ((m[off + 4 * i] << 24) | (m[off + 4 * i + 1] << 16) | (m[off + 4 * i + 2] << 8) | m[off + 4 * i + 3]) >>> 0;
+      for (i = 16; i < 64; i++) {
+        var s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        var s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], cc = H[2], dd = H[3], ee = H[4], f = H[5], g = H[6], h = H[7];
+      for (i = 0; i < 64; i++) {
+        var S1 = rotr(ee, 6) ^ rotr(ee, 11) ^ rotr(ee, 25);
+        var ch = (ee & f) ^ (~ee & g);
+        var t1 = (h + S1 + ch + SHA_K[i] + w[i]) >>> 0;
+        var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        var mj = (a & b) ^ (a & cc) ^ (b & cc);
+        var t2 = (S0 + mj) >>> 0;
+        h = g; g = f; f = ee; ee = (dd + t1) >>> 0; dd = cc; cc = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + cc) >>> 0; H[3] = (H[3] + dd) >>> 0;
+      H[4] = (H[4] + ee) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    var out = '';
+    for (var k = 0; k < 8; k++) out += ('00000000' + H[k].toString(16)).slice(-8);
+    return out;
+  }
+
   function upsertCartInCore(M, slug, title, srcText, versionCode, iconBytes) {
     if (!M || typeof M._ec_catalog_upsert_cart !== 'function') return false;
     var nameU8 = enc.encode(slug);
@@ -468,6 +522,49 @@
       onLog('bootloader fallback: ' + (reason || 'override quarantined') + '; running built-in launcher', 'warn');
     }
 
+    // What an official record keeps of the entry it came from, so that every start can check both signatures again over what is stored (checkRecord).
+    function recordProofOf(rec, entry) {
+      rec.proof = { pubkey: entry.pubkey || '', signature: entry.signature || '', min_runtime_version: (entry.min_runtime_version | 0) || 10000, icon_sha256: entry.icon_sha256 || 'none' };
+      rec.words = { title: entry.title || '', author: entry.author || '', tag: entry.tag || '', summary: entry.summary || '', changelog: entry.changelog || '', shell: entry.shell === 'plus' ? 'plus' : 'pocket' };
+    }
+
+    // The record of an installed game proves itself each time it is read: the first signature over the stored source (its hash is computed here, not taken from the
+    // record) and, when the record keeps one, the second signature over its words. Returns { official, words }. Uses two temporary entries of the console, so it runs
+    // only while the catalog is empty (the start); anything else is not proven.
+    var verdicts = {};   // slug -> what checkRecord (or the install) found for the record as it was then; an export uses it only while the record is still that one
+    function recordKey(rec) {
+      return [rec.sha256, rec.version, rec.version_code, JSON.stringify(rec.proof || null), rec.meta_signature || '', JSON.stringify(rec.words || null)].join('|');
+    }
+    function checkRecord(rec) {
+      var out = { official: false, words: false };
+      if (!rec || !rec.official || !M || entriesCache.length) return out;
+      if (typeof M._ec_market_add_entry !== 'function' || typeof M._ec_market_entry_official !== 'function' || typeof M._ec_market_clear_entries !== 'function') return out;
+      var pr = rec.proof, wd = rec.words;
+      if (!pr || typeof pr !== 'object' || typeof rec.src !== 'string' || !isValidHex(rec.sha256, 32)) return out;
+      if (typeof pr.pubkey !== 'string' || typeof pr.signature !== 'string' || !isValidSlug(rec.slug)) return out;
+      try {
+        var bytes = enc.encode(rec.src);
+        if (sha256Hex(bytes) !== rec.sha256) return out;
+        var icon = typeof pr.icon_sha256 === 'string' && pr.icon_sha256 ? pr.icon_sha256 : 'none';
+        var one = function () {
+          var ptrs = packCStringArgs(M, [rec.slug, (wd && wd.title) || rec.slug, (wd && wd.author) || '', (wd && wd.tag) || 'GAME', rec.version || '1.0.0', rec.sha256, icon, pr.pubkey, pr.signature]);
+          if (!ptrs) return -1;
+          return M._ec_market_add_entry(0, ptrs[0], ptrs[1], ptrs[2], ptrs[3], ptrs[4], (rec.version_code | 0), (pr.min_runtime_version | 0) || 10000, bytes.length, ptrs[5], ptrs[6], ptrs[7], ptrs[8]);
+        };
+        var i1 = one();
+        if (i1 >= 0 && M._ec_market_entry_official(i1) === 1) {
+          out.official = true;
+          if (rec.meta_signature && wd && typeof M._ec_market_set_entry_words === 'function') {
+            var i2 = one();
+            var wp = i2 >= 0 ? packCStringArgs(M, [wd.title, wd.author, wd.tag, wd.summary, wd.changelog, wd.shell === 'plus' ? 'plus' : 'pocket', rec.meta_signature]) : null;
+            if (wp) out.words = M._ec_market_set_entry_words(i2, wp[0], wp[1], wp[2], wp[3], wp[4], wp[5], wp[6]) === 1;
+          }
+        }
+      } catch (e) { out.official = false; out.words = false; }
+      M._ec_market_clear_entries();
+      return out;
+    }
+
     function restoreInstalled() {
       var map = readInstalledMap();
       var slugs = Object.keys(map);
@@ -477,6 +574,22 @@
         if (!rec || !isValidSlug(rec.slug) || typeof rec.src !== 'string' || !rec.src.length) continue;
         var iconU8 = rec.icon_b64 ? base64ToBytes(rec.icon_b64) : null;
         rec.shell = normalizeShell(rec.shell, rec.src);
+        if (rec.official && rec.proof) {
+          // A record that keeps its proof is official only while both signatures check out over what is stored now (a page runs everything on the interpreter, so a record from
+          // before the proof existed keeps its standing here; it gets its proof when the catalog is read, and is community in an export until then). Words that do not match
+          // their signature are not shown.
+          var proven = checkRecord(rec);
+          var stored = recordKey(rec);   // of the record as it is stored (the changes below are made to the copy in memory only)
+          if (!proven.official) {
+            rec.official = false;
+            onLog('market: ' + rec.slug + ': the installed record does not prove its signature (it was changed); it is a community game', 'warn');
+          } else if (rec.meta_signature && !proven.words) {
+            rec.title = rec.slug;
+            delete rec.meta_signature;
+            onLog('market: ' + rec.slug + ': the words kept with the record do not match their signature; the game is shown without them', 'warn');
+          }
+          verdicts[rec.slug] = { key: stored, official: proven.official, words: proven.official && !!rec.meta_signature };
+        }
         upsertCartInCore(M, rec.slug, rec.title || rec.slug, rec.src, rec.version_code || 1, iconU8);
         restored.push(rec);
         if (onInstallCart) onInstallCart(rec, true);
@@ -486,6 +599,51 @@
         M._ec_set_bootloader_version_code(ovr.version_code | 0);
       }
       return { carts: restored, bootloaderOverride: ovr };
+    }
+
+    // A record made before it kept its proof says official but is run as a community game. When the catalog names the same release as an official one and the stored source
+    // is exactly the signed file, the record is written again with the proof: no new download.
+    function renewOldRecords() {
+      var map = readInstalledMap(), changed = [];
+      for (var i = 0; i < entriesCache.length; i++) {
+        var e = entriesCache[i];
+        if (!e || e.kind === 'bootloader' || e.kind === 1 || e._idx == null || typeof M._ec_market_entry_official !== 'function' || M._ec_market_entry_official(e._idx) !== 1) continue;
+        var rec = map[e.slug];
+        if (!rec || !rec.official || rec.proof || typeof rec.src !== 'string' || (rec.version_code | 0) !== (e.version_code | 0) || rec.sha256 !== e.sha256) continue;
+        if (sha256Hex(enc.encode(rec.src)) !== e.sha256) continue;
+        recordProofOf(rec, e);
+        rec.meta_signature = e.meta_signature || '';
+        if (!rec.meta_signature) delete rec.meta_signature;
+        verdicts[rec.slug] = { key: recordKey(rec), official: true, words: !!rec.meta_signature };
+        changed.push(rec);
+      }
+      if (!changed.length || !writeInstalledMap(map)) return;
+      for (var j = 0; j < changed.length; j++) {
+        onLog('market: ' + changed[j].slug + ': the record was made before it kept its proof; the file is the signed one, the record is written again', 'info');
+      }
+    }
+
+    // The record of an installed Market game for the handheld export (the native file .market_meta.json): the proof and the words when the record proved itself (at the start,
+    // at the install, or when the catalog renewed it) and is still the record that was proven; otherwise a community record. null when nothing is installed under the slug.
+    function exportRecord(slug) {
+      var rec = readInstalledMap()[slug];
+      if (!rec || typeof rec !== 'object') return null;
+      var ver = typeof rec.version === 'string' && /^[0-9A-Za-z.+-]{1,16}$/.test(rec.version) ? rec.version : '1.0.0';
+      var out = { slug: slug, version: ver, version_code: rec.version_code | 0 || 1, official: false };
+      var v = verdicts[slug];
+      if (rec.official && rec.proof && v && v.official && v.key === recordKey(rec) && isValidHex(rec.sha256, 32)) {
+        out.official = true;
+        out.kind = 0;
+        out.sha256 = rec.sha256;
+        out.min_runtime_version = (rec.proof.min_runtime_version | 0) || 10000;
+        out.icon_sha256 = rec.proof.icon_sha256 || 'none';
+        out.pubkey = rec.proof.pubkey;
+        out.signature = rec.proof.signature;
+        var wd = rec.words || {};
+        out.title = wd.title || ''; out.author = wd.author || ''; out.tag = wd.tag || ''; out.summary = wd.summary || ''; out.changelog = wd.changelog || ''; out.shell = wd.shell === 'plus' ? 'plus' : 'pocket';
+        if (v.words && rec.meta_signature) out.meta_signature = rec.meta_signature;
+      }
+      return out;
     }
 
     async function refresh() {
@@ -560,6 +718,7 @@
         }
         M._ec_market_set_progress(100);
         M._ec_market_set_state(2, 0);
+        renewOldRecords();
         if (onCatalogReady) onCatalogReady(entriesCache.slice());
         return true;
       } catch (e) {
@@ -636,6 +795,7 @@
           icon_b64: entry._iconBytes ? bytesToBase64(entry._iconBytes) : '',
         };
         if (!rec.meta_signature) delete rec.meta_signature;   // a record without the second signature looks as it always did
+        if (isOfficial) { recordProofOf(rec, entry); verdicts[rec.slug] = { key: recordKey(rec), official: true, words: !!rec.meta_signature }; }
         var map = readInstalledMap();
         map[entry.slug] = rec;
         if (store && !writeInstalledMap(map)) {
@@ -902,6 +1062,8 @@
         return false;
       },
       restoreInstalled: restoreInstalled,
+      exportRecord: exportRecord,
+      installedSlugs: function () { return Object.keys(readInstalledMap()); },
       getBootloaderOverride: getBootloaderOverride,
       armBootloaderWatchdog: armBootloaderWatchdog,
       clearBootloaderWatchdog: clearBootloaderWatchdog,
@@ -933,6 +1095,7 @@
     normalizeShell: normalizeShell,
     defaultBoardFor: defaultBoardFor,
     sanitizeCartId: sanitizeCartId,
+    sha256Hex: sha256Hex,
     isAllowedMarketUrl: isAllowedMarketUrl,
     resolveBaseUrl: resolveBaseUrl,
     foreignMarketHost: foreignMarketHost,
