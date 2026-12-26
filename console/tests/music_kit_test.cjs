@@ -1393,7 +1393,7 @@ function makeRunner(M2) {
     takeLog() { const n = M2._ec_log_len(); if (n <= 0) return []; const t = M2.UTF8ToString(M2._ec_log_ptr(), n); M2._ec_log_clear(); return t.split('\n').filter((l) => l.length); },
     diagNow() { return parseDiag(M2.UTF8ToString(M2._ec_diag_ptr(), M2._ec_diag_len())); },
     cartName(i) { return M2.UTF8ToString(M2._ec_cart_name_ptr(i), M2._ec_cart_name_len(i)); },
-    cartSrc(i) { return M2.UTF8ToString(M2._ec_cart_src_ptr(i), M2._ec_cart_src_len(i)); }
+    cartSrc(i) { return require('./cart_text.cjs').cartSource(M2, i); }
   };
 }
 const tick = (M2, R, mask) => {

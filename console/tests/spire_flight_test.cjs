@@ -60,6 +60,8 @@ const INSTR = lib.instrument(SRC);
     check(slots[3 + st] > 0, 'stage ' + (st + 1) + ' has a best score (' + slots[3 + st] + ')');
     check(((slots[2] >> (st * 2)) & 3) >= 1, 'stage ' + (st + 1) + ' has stars');
   }
+  check(rep.lostScreens ? (slots[8] === 1 && slots[9] === 0 && slots[10] === 0) : (slots[8] === 1 && slots[9] === 1 && slots[10] === 1),
+    'the save proves the finish and whether it was without a continue (finished ' + slots[8] + ', clean ' + slots[9] + ', run flag ' + slots[10] + ', lost screens ' + (rep.lostScreens || 0) + ')');
   check(rep.dropped === 0, 'no enemy-bullet spawn was dropped (' + rep.dropped + ')');
   check(rep.maxBullets <= 112, 'at most 112 live enemy bullets (' + rep.maxBullets + ')');
   check(S.other.length === 0, 'the run logged nothing but the dump');
@@ -370,6 +372,82 @@ const INSTR = lib.instrument(SRC);
     check(amber3 === 0 && wall3 === 160, 'stage 3: no amber windows and a full battlement wall (amber ' + amber3 + ', wall ' + wall3 + ')');
     let diff = 0; for (let i = 0; i < 160 * 144; i++) if (sky3[i] !== sky1[i]) diff++;
     check(diff > 160 * 144 / 3, 'stage 3 does not look like stage 1 (' + diff + ' of ' + 160 * 144 + ' pixels differ)');
+  }
+
+  // ---- 9. clarity: the finished mark and goal line, the Bellfly lane warning, the Hush Cloud hint, the boss flash ----
+  // 9a. the Bellfly's lane is marked at the screen edge at least 30 ticks before it appears and fires (stage 2, first bellfly at tick 60)
+  S.start(INSTR, { saves: [] });
+  {
+    const mark = () => { const f = S.fb(); let n = 0; for (let y = 30; y < 50; y++) for (let x = 120; x < 160; x++) if (f[y * 160 + x] === 14) n++; return n; };
+    let s = S.into(1, 0, 0), base = -1, firstWarn = -1, appear = -1, gone = false;
+    for (let i = 0; i < 90; i++) {
+      s = S.st(0); S.op(3);
+      if (i === 3) { S.op(20); base = mark(); }
+      if (firstWarn < 0 && i > 3) { S.op(20); if (mark() > 0) firstWarn = s.st_t; }
+      if (appear < 0 && s.enemies.some((e) => e.k === 5)) { appear = s.st_t; }
+    }
+    check(base === 0, 'stage 2 before the warning: no white pixels in the Bellfly lane corner (' + base + ')');
+    check(firstWarn > 0 && appear > 0 && appear - firstWarn >= 30, 'the Bellfly lane is marked at least 30 ticks before the Bellfly appears (marked at ' + firstWarn + ', appears at ' + appear + ')');
+    S.into(1, 0, 0); S.idle(75); S.op(20); gone = mark() === 0;
+    check(gone, 'the lane mark is gone once the Bellfly has come (and nothing else is due in that lane)');
+  }
+  // 9b. the Hush Cloud shows the ring of its burst when it is hurt to half
+  S.start(INSTR, { saves: [] });
+  {
+    const ink = () => { const f = S.fb(); let n = 0; for (let y = 55; y < 90; y++) for (let x = 85; x < 118; x++) if (f[y * 160 + x] === 14 || f[y * 160 + x] === 12) n++; return n; };
+    S.into(1, 0, 0); S.op(46, 7, 70, 12); S.op(20); const full = ink();
+    S.into(1, 0, 0); S.op(46, 7, 70, 5); S.op(20); const hurt = ink();
+    check(hurt - full >= 6, 'a Hush Cloud at half strength orbits the six dots of its burst (' + full + ' then ' + hurt + ' lit pixels)');
+  }
+  // 9c. the boss hit flash keeps the boss's shapes: a lighter step of its own colours, not a flat white fill
+  S.start(INSTR, { saves: [] });
+  for (let st = 0; st < 3; st++) {
+    let s = S.into(st, 2, 0); S.op(3);
+    for (let i = 0; i < 900 && !(s.bo_on && s.bo_st === 1); i++) s = S.st(0);
+    const bx = Math.floor(s.bo_x / 256), by = Math.floor(s.bo_y / 256);
+    const box = () => { const f = S.fb(), o = []; for (let y = Math.max(0, by - 20); y < by + 20; y++) for (let x = Math.max(0, bx - 22); x < Math.min(160, bx + 22); x++) o.push(f[y * 160 + x] & 15); return o; };
+    S.op(45, 0); S.op(20); const calm = box();
+    S.op(45, 1); S.op(20); const lit = box();
+    let changed = 0, white = 0;
+    for (let i = 0; i < calm.length; i++) if (calm[i] !== lit[i]) { changed++; if (lit[i] === 14) white++; }
+    check(changed >= 30 && white * 2 < changed, 'boss ' + (st + 1) + ' hit flash: the lit pixels step to lighter colours of their own, the white is a minority (' + changed + ' pixels change, ' + white + ' of them to white)');
+  }
+  // 9d. the title after the ending: a mark on each side and a goal line that says what the save proves
+  {
+    const goalInk = () => { const f = S.fb(), h = new Array(16).fill(0); for (let y = 131; y < 141; y++) for (let x = 0; x < 160; x++) h[f[y * 160 + x] & 15]++; return h; };
+    const titleOf = (over) => { S.start(INSTR, { saves: over ? lib.validBlock(over) : [] }); S.idle(40); return { h: goalInk(), star: S.fb()[66 * 160 + 14], star2: S.fb()[66 * 160 + 146] }; };
+    const fresh = titleOf(null), done = titleOf({ 1: 15, 8: 1, 10: 0 }), clean = titleOf({ 1: 15, 8: 1, 9: 1, 10: 1 });
+    check(fresh.star !== 14 && fresh.star2 !== 14 && done.star === 14 && done.star2 === 14 && clean.star === 14, 'the finished mark shows on both sides after the ending only (' + [fresh.star, done.star, clean.star].join(',') + ')');
+    check(done.h[12] > 40 && fresh.h[12] < 10, 'after the ending the goal line is an amber next goal (amber ' + done.h[12] + ' vs ' + fresh.h[12] + ')');
+    check(clean.h[13] > 40 && done.h[13] < 10, 'a finish without a continue turns the line into a lit "DONE" (' + clean.h[13] + ' vs ' + done.h[13] + ')');
+    // the goal line says how the goal can still be reached: a run that used a continue (or a save older than the mark) needs NEW GAME
+    const line = () => { const f = S.fb(), o = []; for (let y = 131; y < 141; y++) for (let x = 0; x < 160; x++) o.push((f[y * 160 + x] & 15) === 12 ? 1 : 0); return o.join(''); };
+    titleOf({ 1: 15, 8: 1, 10: 0 }); const used = line();
+    titleOf({ 1: 15, 8: 1, 10: 1 }); const open = line();
+    const amber = (l) => l.split('1').length - 1;
+    check(used !== open && amber(used) > 40 && amber(open) > 40 && /GOAL: A NEW GAME WITH NO CONTINUE/.test(SRC), 'after a continue the goal line names NEW GAME; while the run is still clean it reads ALL STAGES WITHOUT A CONTINUE (amber ' + amber(used) + ' and ' + amber(open) + ')');
+  }
+  // 9e. the save: NEW GAME keeps the finished marks and opens a clean run; a lost screen ends the clean run at once
+  {
+    S.start(INSTR, { saves: lib.validBlock({ 1: 15, 8: 2, 9: 1, 10: 0 }) });
+    let s = S.idle(40);
+    s = S.st(U); s = S.st(0); s = S.st(A); s = S.st(0);
+    for (let i = 0; i < 100; i++) s = S.st(A);
+    S.st(0); S.idle(3);
+    check(S.slot(8) === 2 && S.slot(9) === 1 && S.slot(10) === 1 && (S.slot(1) & 3) === 0, 'NEW GAME keeps the finished marks and starts a clean run (finished ' + S.slot(8) + ', clean ' + S.slot(9) + ', run flag ' + S.slot(10) + ', cleared ' + (S.slot(1) & 3) + ')');
+    check(S.slot(31) === lib.jsChecksum(S.slots()), 'the save checksum still matches after the new fields');
+    S.start(INSTR, { saves: lib.validBlock({ 1: 4, 10: 1 }) });
+    s = S.into(0, 0, 0);
+    for (let i = 0; i < 6000 && s.fs !== 4; i++) s = S.st(0);
+    check(s.fs === 4 && S.slot(10) === 0 && S.slot(31) === lib.jsChecksum(S.slots()), 'reaching a lost screen ends the clean run in the save (fs ' + s.fs + ', run flag ' + S.slot(10) + ')');
+    // RESTART CHECKPOINT in the pause menu hands out fresh lives like a continue (the stage counts it as one), so it ends the clean run too;
+    // RESUME does not
+    S.start(INSTR, { saves: lib.validBlock({ 1: 4, 10: 1 }) });
+    S.into(0, 0, 0); S.idle(30);
+    S.st(ST); S.st(0); S.st(A); S.st(0);
+    const resumed = S.slot(10);
+    S.idle(5); S.st(ST); S.st(0); S.st(D); S.st(0); s = S.st(A); S.st(0);
+    check(resumed === 1 && s.fs !== 3 && S.slot(10) === 0 && S.slot(31) === lib.jsChecksum(S.slots()), 'RESTART CHECKPOINT from the pause menu ends the clean run in the save, RESUME does not (run flag ' + resumed + ' then ' + S.slot(10) + ', fs ' + s.fs + ')');
   }
 
   console.log('spire_flight_test: ' + checks + ' checks in ' + Math.round((Date.now() - t0) / 1000) + ' s');

@@ -1,0 +1,6 @@
+// expect: TRAP
+// expect-trap: the number is not a value of enum 'Dir'
+// A constexpr function with an enum cast is never folded into a wrong value: the call with a number that is no variant traps.
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+constexpr fn mk(n: i64) -> Dir { return n as Dir; }
+fn main() -> i64 { let d = mk(9); return d as i64; }

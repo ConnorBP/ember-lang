@@ -6,6 +6,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const CT = require('./cart_text.cjs');
 
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULES = process.argv.slice(3).map((m) => path.resolve(m));
@@ -152,7 +153,7 @@ async function moduleSections(modPath) {
       const file = fs.readFileSync(path.join(CARTS, id + '.ember'));
       let src = null;
       for (let i = 0; i < M._ec_cart_count(); i++) {
-        if (M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)) === id) src = M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i));
+        if (M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)) === id) src = CT.cartSource(M, i, REPO);
       }
       assert(src !== null && Buffer.from(src, 'utf8').equals(file), 'the embedded cart is the file');
       received.length = 0;

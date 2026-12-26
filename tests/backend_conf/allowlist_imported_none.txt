@@ -54,6 +54,7 @@ valid_blist_push_pop_debug.ember	native-skip:gc-heap
 valid_catch_return.ember	refused:Throw,TryCatch
 valid_const_string.ember	refused:native:string_char_at,native:string_length
 valid_const_struct_empty_string_field.ember	refused:native:string_length
+valid_fstring_spec_align_width.ember	refused:native:string_format_i64,native:string_length
 valid_list_local_beside_coroutine.ember	frontend
 valid_coroutine_arg.ember	frontend
 valid_coroutine_basic.ember	frontend

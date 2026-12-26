@@ -1,0 +1,4299 @@
+// ============================================================================
+// TIDEWATCH: ABYSSAL SALVAGE - Cool-palette deep-sea explorer for Ember Pocket
+// ============================================================================
+// Explore 4 interconnected abyssal sectors in a riveted bathysphere, emit
+// 360-deg acoustic sonar pings to reveal dark caverns and tune resonance
+// locks, reel sunken relics with your cutting grapple, upgrade at Tidewatch
+// Drydock, and vanquish the Pelagic Warden Leviathan in the Hadal Vault.
+//
+//   D-PAD   8-way buoyant bathysphere thrust / navigate Drydock & Cabinet
+//   A       Fire Retractable Grapple & Cutting Lance / confirm upgrade
+//   B       Emit 360-deg Acoustic Sonar Ping / hold at Dive Bell to extract
+//   START   Start / Pause Dive (Resume or Surface to Harbour)
+//   SELECT  Toggle Tactical Bathymetry Minimap (title / Warden summary: Global Scoreboard, online only)
+// ============================================================================
+
+// --- begin import: constants.ember ---
+// ============================================================================
+// constants.ember - Palette, physics/upgrade tables, tile/entity IDs & globals
+// ============================================================================
+
+// ---- EP-16 Palette (92% cool maritime ramp, 8% warm beacons, FLAME warn) ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const FLAME: i64 = 10;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- Buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- Screen & Tilemap Geometry (32x24 @ 10px = 320x240px) ----
+const SCR_W: i64 = 160;
+const SCR_H: i64 = 144;
+const HUD_H: i64 = 14;
+const VIEW_H: i64 = 130;
+const TILE_SZ: i64 = 10;
+const MAP_W: i64 = 32;
+const MAP_H: i64 = 24;
+const MAP_N: i64 = 768;
+const WORLD_W: i64 = 320;
+const WORLD_H: i64 = 240;
+const FP: i64 = 16;
+
+// ---- Game Modes ----
+const MODE_TITLE: i64 = 0;
+const MODE_HARBOUR: i64 = 1;
+const MODE_DIVE: i64 = 2;
+const MODE_SUMMARY: i64 = 3;
+const MODE_VICTORY: i64 = 4;
+
+// ---- Harbour Tabs ----
+const TAB_DIVE: i64 = 0;
+const TAB_DRYDOCK: i64 = 1;
+const TAB_RELICS: i64 = 2;
+
+// ---- Tile IDs (0..15) ----
+const T_WATER: i64 = 0;
+const T_ROCK: i64 = 1;
+const T_KELP: i64 = 2;
+const T_MASONRY: i64 = 3;
+const T_CRYSTAL: i64 = 4;
+const T_GATE: i64 = 5;
+const T_CRACKED: i64 = 6;
+const T_CURR_R: i64 = 7;
+const T_CURR_L: i64 = 8;
+const T_CURR_U: i64 = 9;
+const T_CURR_D: i64 = 10;
+const T_O2_DOME: i64 = 11;
+const T_PYLON: i64 = 12;
+const T_BELL: i64 = 13;
+const T_PORTAL_UP: i64 = 14;
+const T_PORTAL_DN: i64 = 15;
+
+// ---- Save Slots (0..10) ----
+const SAV_BEST_SCORE: i64 = 0;
+const SAV_MAGIC: i64 = 1;
+const SAV_PEARLS: i64 = 2;
+const SAV_UPGRADES: i64 = 3;
+const SAV_RELIC_MASK: i64 = 4;
+const SAV_ZONE_UNLOCK: i64 = 5;
+const SAV_BEST_DEPTH: i64 = 6;
+const SAV_DIVES: i64 = 7;
+const SAV_GATE_MASK: i64 = 8;
+const SAV_CAMP_TICKS: i64 = 9;   // campaign dive ticks + 1 (0 = a save from before the Scoreboard, never timed)
+const SAV_WARDEN_POST: i64 = 10; // the Warden's board score while it is not posted yet (0 = nothing waiting)
+const SAV_WARDEN_TICKS: i64 = 11; // the campaign ticks + 1 at the Warden's kill, saved whatever TW_PAR_MEASURED says (0 = none; cleared when its post is accepted)
+const SAV_WARDEN_MASK: i64 = 12;  // the relic mask + 1 at the Warden's kill (the score the kill earns on a measured par)
+const SAV_WARDEN_ETICKS: i64 = 13; // the campaign ticks + 1 when the Warden's dive ended (0 = it has not ended yet)
+const SAV_WARDEN_EMASK: i64 = 14;  // the relic mask + 1 when the Warden's dive ended; slots 11..14 are cleared together
+const SAVE_MAGIC_VAL: i64 = 1414095921;
+
+// ---- Global Scoreboard (board "main": campaign time to the Warden, see tw_board_score) ----
+const LB_SAV_TAG0: i64 = 58;     // save slots 58..63 hold the player's tag
+const LB_BOARDS: i64 = 1;
+// Set to 1 only once TW_PAR_SECS comes from simulated play ("Measure first", user 2026-12-21): until then the board
+// scores 0, so no run is posted (the latch never opens) and the boards of this cart stay empty. A par changed after
+// boards are live rescales every posted score.
+const TW_PAR_MEASURED: i64 = 0;
+const TW_PAR_SECS: i64 = 3600;   // dive-seconds of par; every second under par is worth 10 points
+const TW_CLOCK_SAVE_TICKS: i64 = 1200;   // a dive saves its clock every 20 s, charged this far ahead (see tw_clock_val)
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// The run-end screen's hint. Online, once the run has a board score it names the number SELECT will post, which
+// is not always the score the screen shows. Offline it draws nothing, like lb_ui_draw_hint.
+fn lb_end_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+}
+
+// ---- Sprite Slots (0..39) ----
+const SPR_SUB_IDLE: i64 = 0;
+const SPR_SUB_THRUST: i64 = 1;
+const SPR_SUB_HIT: i64 = 2;
+const SPR_LIGHTHOUSE: i64 = 3;
+const SPR_CRANE: i64 = 4;
+const SPR_EEL_A: i64 = 5;
+const SPR_EEL_B: i64 = 6;
+const SPR_ANGLER: i64 = 7;
+const SPR_JELLY_A: i64 = 8;
+const SPR_JELLY_B: i64 = 9;
+const SPR_NAUTILUS: i64 = 10;
+const SPR_PEARL: i64 = 11;
+const SPR_TILE_ROCK: i64 = 12;
+const SPR_TILE_KELP: i64 = 13;
+const SPR_TILE_MASONRY: i64 = 14;
+const SPR_TILE_CRYSTAL: i64 = 15;
+const SPR_TILE_GATE: i64 = 16;
+const SPR_TILE_CRACKED: i64 = 17;
+const SPR_TILE_CURR_H: i64 = 18;
+const SPR_TILE_CURR_V: i64 = 19;
+const SPR_TILE_O2: i64 = 20;
+const SPR_TILE_PYLON: i64 = 21;
+const SPR_TILE_BELL: i64 = 22;
+const SPR_TILE_PORTAL_U: i64 = 23;
+const SPR_TILE_PORTAL_D: i64 = 24;
+const SPR_RELIC: i64 = 25;
+const SPR_BOSS_HEAD: i64 = 26;
+const SPR_BOSS_SEG: i64 = 27;
+const SPR_BOSS_NODE: i64 = 28;
+const SPR_HUD_HULL: i64 = 29;
+const SPR_HUD_PEARL: i64 = 30;
+const SPR_HUD_RELIC: i64 = 31;
+
+// ---- Entity Limits & Kinds ----
+const MAX_CREATURES: i64 = 8;
+const MAX_PICKUPS: i64 = 16;
+const MAX_PARTS: i64 = 20;
+const MAX_PYLONS: i64 = 4;
+const BOSS_SEGS: i64 = 7;
+const MAX_ORBS: i64 = 4;
+
+const CR_NONE: i64 = 0;
+const CR_EEL: i64 = 1;
+const CR_ANGLER: i64 = 2;
+const CR_JELLY: i64 = 3;
+const CR_NAUTILUS: i64 = 4;
+
+const PK_NONE: i64 = 0;
+const PK_PEARL: i64 = 1;
+const PK_RELIC: i64 = 2;
+
+// ---- Upgrade Tables (index 0..3 -> level 1..4) ----
+const HULL_MAX_HP: i64[4] = [4, 6, 8, 10];
+const HULL_SAFE_M: i64[4] = [220, 450, 760, 1100];
+const O2_MAX_VAL: i64[4] = [100, 145, 195, 250];
+const THRUST_MAX_V: i64[4] = [20, 24, 28, 33];
+const GRAPPLE_LEN: i64[4] = [36, 46, 56, 68];
+const SONAR_RAD: i64[4] = [66, 84, 104, 128];
+const SONAR_CD_TBL: i64[4] = [56, 46, 38, 30];
+const UPG_COST: i64[4] = [25, 60, 120, 0];
+
+// ---- Zone Tables (0..3) ----
+const ZONE_BACKLIGHT: i64[4] = [82, 62, 42, 26];
+const ZONE_DEPTH_MIN: i64[4] = [20, 150, 350, 650];
+const ZONE_DEPTH_SPAN: i64[4] = [130, 200, 300, 350];
+
+// ---- Core Lifecycle & Persistence Globals ----
+global g_tick: i64 = 0;
+global g_mode: i64 = 0;
+global g_mode_t: i64 = 0;
+global g_paused: bool = false;
+global g_pause_cur: i64 = 0;
+global g_minimap: bool = false;
+global g_shake: i64 = 0;
+global g_toast_id: i64 = 0;
+global g_toast_t: i64 = 0;
+
+// ---- Persistent Career State ----
+global g_best_score: i64 = 0;
+global g_pearls: i64 = 0;
+global g_lv_hull: i64 = 1;
+global g_lv_o2: i64 = 1;
+global g_lv_thrust: i64 = 1;
+global g_lv_sonar: i64 = 1;
+global g_relic_mask: i64 = 0;
+global g_zone_unlock: i64 = 1;
+global g_best_depth: i64 = 0;
+global g_camp_ticks: i64 = 0;       // dive ticks of the whole campaign (counted where player_update runs)
+global g_camp_timed: bool = true;   // false on a save made before the Scoreboard: its campaign time is unknown
+global g_wd_post: i64 = 0;          // the Warden's board score that is saved (slot 10) until a post of it is accepted
+global g_wd_ticks: i64 = 0;         // the kill marker (slot 11): campaign ticks + 1 when the Warden fell, so the score can be made once the par is measured
+global g_wd_mask: i64 = 0;          // the relic mask + 1 at the kill (slot 12)
+global g_wd_eticks: i64 = 0;        // the campaign ticks + 1 at the end of the Warden's dive (slot 13)
+global g_wd_emask: i64 = 0;         // the relic mask + 1 at the end of the Warden's dive (slot 14)
+global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its answer is not read yet (kept across dives)
+global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
+global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
+global g_wd_own: bool = false;      // this dive's kill wrote the saved kill markers (false: they are an earlier campaign's waiting score)
+global g_dives: i64 = 0;
+global g_new_ask: bool = false;     // the title asks "START A NEW CAMPAIGN?" (B on a title that has a save)
+global g_new_yes: bool = false;     // the confirm's choice: NO is chosen first, every time
+global g_gate_mask: i64 = 0;
+
+// ---- Harbour UI State ----
+global g_harb_tab: i64 = 0;
+global g_harb_cur: i64 = 0;
+global g_drop_zone: i64 = 0;
+
+// ---- Active Dive State ----
+global g_zone: i64 = 0;
+global g_dive_pearls: i64 = 0;
+global g_dive_relics: i64 = 0;
+global g_dive_score: i64 = 0;
+global g_dive_max_m: i64 = 0;
+global g_dive_extracted: bool = false;
+global g_zone_fade: i64 = 0;
+
+// ---- Camera & Active Tilemap Buffers ----
+global g_cam_x: i64 = 0;
+global g_cam_y: i64 = 0;
+global g_map: u8[768] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+global g_ping_tile: u8[768] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+global g_explored: u8[768] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+// ---- Player Bathysphere State ----
+global p_x: i64 = 0;
+global p_y: i64 = 0;
+global p_vx: i64 = 0;
+global p_vy: i64 = 0;
+global p_face: i64 = 1;
+global p_aim_x: i64 = 1;
+global p_aim_y: i64 = 0;
+global p_hp: i64 = 4;
+global p_max_hp: i64 = 4;
+global p_o2: i64 = 1000;
+global p_max_o2: i64 = 1000;
+global p_invuln: i64 = 0;
+global p_crush_t: i64 = 0;
+global p_depth_m: i64 = 20;
+global p_in_curr: i64 = 0;
+global p_bell_hold: i64 = 0;
+global p_portal_cd: i64 = 0;
+
+// ---- Grapple / Lance State ----
+global g_grap_st: i64 = 0;
+global g_grap_x: i64 = 0;
+global g_grap_y: i64 = 0;
+global g_grap_dx: i64 = 0;
+global g_grap_dy: i64 = 0;
+global g_grap_d: i64 = 0;
+global g_grap_max: i64 = 36;
+global g_grap_pick: i64 = -1;
+
+// ---- Acoustic Sonar Ping State ----
+global g_sonar_on: bool = false;
+global g_sonar_x: i64 = 0;
+global g_sonar_y: i64 = 0;
+global g_sonar_r: i64 = 0;
+global g_sonar_max: i64 = 66;
+global g_sonar_cd: i64 = 0;
+global g_ping_decay_t: i64 = 0;
+global g_relic_dir_x: i64 = 0;
+global g_relic_dir_y: i64 = 0;
+global g_relic_dir_t: i64 = 0;
+
+// ---- Resonance Pylons ----
+global g_pylon_n: i64 = 0;
+global g_pylon_lit: i64 = 0;
+global g_pylon_tx: i64[4] = [0, 0, 0, 0];
+global g_pylon_ty: i64[4] = [0, 0, 0, 0];
+global g_pylon_on: i64[4] = [0, 0, 0, 0];
+
+// ---- Creatures (max 8) ----
+global g_cr_n: i64 = 0;
+global cr_kind: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_x: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_y: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_hx: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_hy: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_vx: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_vy: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_hp: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_stun: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_glow: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global cr_phase: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+
+// ---- Pickups (max 16: pearls + 4 relics per zone) ----
+global g_pk_n: i64 = 0;
+global pk_kind: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_x: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_y: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_id: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pk_glow: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+// ---- Particles (max 20) ----
+global pt_x: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_y: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vx: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vy: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_col: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_life: i64[20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_pt_next: i64 = 0;
+
+// ---- Pelagic Warden Leviathan Boss (Zone 3) ----
+global g_boss_state: i64 = 0;
+global g_boss_hp: i64 = 3;
+global g_boss_t: i64 = 0;
+global g_boss_glow: i64 = 0;
+global g_boss_weak_t: i64 = 0;
+global g_boss_hurt_t: i64 = 0;
+global g_boss_vx: i64 = 0;
+global g_boss_vy: i64 = 0;
+global g_boss_x: i64[7] = [0, 0, 0, 0, 0, 0, 0];
+global g_boss_y: i64[7] = [0, 0, 0, 0, 0, 0, 0];
+global g_orb_x: i64[4] = [0, 0, 0, 0];
+global g_orb_y: i64[4] = [0, 0, 0, 0];
+global g_orb_vx: i64[4] = [0, 0, 0, 0];
+global g_orb_vy: i64[4] = [0, 0, 0, 0];
+global g_orb_life: i64[4] = [0, 0, 0, 0];
+
+// ---- Small Math & Utility Helpers ----
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn iabs(v: i64) -> i64 {
+    return v < 0 ? -v : v;
+}
+
+fn count_bits16(mask: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (((mask >> i) & 1) != 0) { n += 1; }
+    }
+    return n;
+}
+
+fn zone_relic_count(z: i64) -> i64 {
+    let mut n: i64 = 0;
+    let base: i64 = z * 4;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (((g_relic_mask >> (base + i)) & 1) != 0) { n += 1; }
+    }
+    return n;
+}
+
+fn set_toast(id: i64, dur: i64) {
+    g_toast_id = id;
+    g_toast_t = dur;
+}
+
+fn spawn_part(x: i64, y: i64, vx: i64, vy: i64, col: i64, life: i64) {
+    let px: i64[] = pt_x[..];
+    let py: i64[] = pt_y[..];
+    let pvx: i64[] = pt_vx[..];
+    let pvy: i64[] = pt_vy[..];
+    let pc: i64[] = pt_col[..];
+    let pl: i64[] = pt_life[..];
+    let idx: i64 = g_pt_next;
+    g_pt_next = (g_pt_next + 1) % MAX_PARTS;
+    px[idx] = x * FP;
+    py[idx] = y * FP;
+    pvx[idx] = vx;
+    pvy[idx] = vy;
+    pc[idx] = col;
+    pl[idx] = life;
+}
+// --- end import: constants.ember ---
+// --- begin import: sprites.ember ---
+// ============================================================================
+// sprites.ember - Cool maritime pixel-art sprites for TIDEWATCH
+// ============================================================================
+
+fn load_sprites_actors() {
+    // 0: SPR_SUB_IDLE (12x10) - riveted steel bathysphere facing right
+    sprite(r"""
+        ....4555....
+        ...456664...
+        ..3456cc54..
+        .3456cdde54.
+        34565cdec547
+        34565cccc547
+        .3455555543.
+        ..23444432..
+        ...23..32...
+        ............
+    """, SPR_SUB_IDLE);
+
+    // 1: SPR_SUB_THRUST (12x10) - bathysphere with cyan propeller wake
+    sprite(r"""
+        ....4555....
+        ...456664...
+        ..3456cc54..
+        7f456cdde54.
+        f7565cdec547
+        7f565cccc547
+        .3455555543.
+        ..23444432..
+        ...23..32...
+        ............
+    """, SPR_SUB_THRUST);
+
+    // 2: SPR_SUB_HIT (12x10) - warning damage flash frame
+    sprite(r"""
+        ....a77a....
+        ...a7777a...
+        ..a777ee7a..
+        .a777eeee7a.
+        a7777eeee77a
+        a7777777777a
+        .a77777777a.
+        ..aa7777aa..
+        ...aa..aa...
+        ............
+    """, SPR_SUB_HIT);
+
+    // 3: SPR_LIGHTHOUSE (12x22) - Tidewatch Point lighthouse tower
+    sprite(r"""
+        .....44.....
+        ....4554....
+        ...346643...
+        ...3cdec3...
+        ...3deed3...
+        ...3cdec3...
+        ..34555543..
+        ...466664...
+        ...456654...
+        ...345543...
+        ...367763...
+        ...367763...
+        ..34555543..
+        ..34555543..
+        ..36777763..
+        ..36777763..
+        ..34555543..
+        ..34555543..
+        .2345555432.
+        .2344224432.
+        223342243322
+        122333333221
+    """, SPR_LIGHTHOUSE);
+
+    // 4: SPR_CRANE (14x14) - harbour salvage gantry crane
+    sprite(r"""
+        ...45555555554
+        ..453344334454
+        ..45..34..34..
+        ..45......34..
+        ..45......c...
+        ..45......c...
+        ..45..........
+        ..45..........
+        ..45..........
+        ..45..........
+        .3453.........
+        .3453.........
+        234532........
+        123321........
+    """, SPR_CRANE);
+
+    // 5: SPR_EEL_A (12x8) - Razor-Eel frame A
+    sprite(r"""
+        ........45..
+        ..34...4567.
+        .3454.456c6.
+        34565456555f
+        .2345654332.
+        ....2332....
+        ............
+        ............
+    """, SPR_EEL_A);
+
+    // 6: SPR_EEL_B (12x8) - Razor-Eel frame B
+    sprite(r"""
+        ............
+        ..34....45..
+        34564..4567.
+        .23456456c6f
+        ...23456555.
+        ......2332..
+        ............
+        ............
+    """, SPR_EEL_B);
+
+    // 7: SPR_ANGLER (12x10) - Lantern Angler predator
+    sprite(r"""
+        ........7cd.
+        .......5.de.
+        ..234435....
+        .23455432...
+        2345665432..
+        23455576432.
+        2344757543..
+        .233444332..
+        ..2233322...
+        ............
+    """, SPR_ANGLER);
+
+    // 8: SPR_JELLY_A (10x10) - Shock Jelly relaxed
+    sprite(r"""
+        ...ffff...
+        ..f7777f..
+        .f7f77f7f.
+        .ff7777ff.
+        ..ffffff..
+        ..f.7f.f..
+        .f..f..f..
+        ..f.f.f...
+        .f..7..f..
+        ....f.....
+    """, SPR_JELLY_A);
+
+    // 9: SPR_JELLY_B (10x10) - Shock Jelly electric discharge
+    sprite(r"""
+        ..77ff77..
+        .7f7ee7f7.
+        7f7e77e7f7
+        7ff7ee7ff7
+        .7ffffff7.
+        ..7f77f7..
+        .7.f77f.7.
+        7..7..7..7
+        ...f..f...
+        ..........
+    """, SPR_JELLY_B);
+
+    // 10: SPR_NAUTILUS (10x10) - armored spiral Nautilus Sentinel
+    sprite(r"""
+        ..345543..
+        .34677643.
+        3465445643
+        3574334753
+        3574354653
+        3465445543
+        .3456654f.
+        ..3444ff7.
+        ..23..f.f.
+        ..........
+    """, SPR_NAUTILUS);
+
+    // 11: SPR_PEARL (6x6) - luminous salvage pearl
+    sprite(r"""
+        ..77..
+        .7ee7.
+        7eddc7
+        7ddcc7
+        .7cc7.
+        ..44..
+    """, SPR_PEARL);
+}
+
+fn load_sprites_tiles() {
+    // 12: SPR_TILE_ROCK (10x10) - deep sea basalt shelf
+    sprite(r"""
+        2344433432
+        3454323443
+        3433222343
+        2332212332
+        3322343223
+        3432454233
+        2332343222
+        2221222122
+        2322212232
+        1221111221
+    """, SPR_TILE_ROCK);
+
+    // 13: SPR_TILE_KELP (10x10) - swaying cyan kelp stalks
+    sprite(r"""
+        ..f....f..
+        .f7...f7..
+        ..f..f7...
+        ..f7.f....
+        ...f.f7...
+        ..f7..f...
+        ..f..f7...
+        .f7..f....
+        ..f...f...
+        ..3...3...
+    """, SPR_TILE_KELP);
+
+    // 14: SPR_TILE_MASONRY (10x10) - drowned astrolabe stonework
+    sprite(r"""
+        4555534555
+        4333424334
+        4343424344
+        4333424334
+        2222222222
+        4553455553
+        4342433342
+        434243f342
+        4332433342
+        2222222222
+    """, SPR_TILE_MASONRY);
+
+    // 15: SPR_TILE_CRYSTAL (10x10) - cuttable brine crystal barrier
+    sprite(r"""
+        ...7..7...
+        ..f7.f7f..
+        .f77f777f.
+        .f7f77f7f.
+        f77f77f77f
+        f7f7777f7f
+        .f77f777f.
+        ..ff77ff..
+        ..3f77f3..
+        ...3ff3...
+    """, SPR_TILE_CRYSTAL);
+
+    // 16: SPR_TILE_GATE (10x10) - acoustic sluice gate
+    sprite(r"""
+        4555555554
+        43c4334c34
+        43d4334d34
+        43c4334c34
+        4555cc5554
+        4555dd5554
+        43c4334c34
+        43d4334d34
+        43c4334c34
+        4555555554
+    """, SPR_TILE_GATE);
+
+    // 17: SPR_TILE_CRACKED (10x10) - secret fractured wall
+    sprite(r"""
+        2344433432
+        3454323443
+        3431222343
+        2312212332
+        3321343223
+        3432154233
+        2332313222
+        2221221122
+        2322212132
+        1221111221
+    """, SPR_TILE_CRACKED);
+
+    // 18: SPR_TILE_CURR_H (10x10) - horizontal current flow chevrons
+    sprite(r"""
+        ..........
+        ..f....f..
+        ...f....f.
+        ....7....7
+        ...f....f.
+        ..f....f..
+        ..........
+        ....f.....
+        .....f....
+        ....f.....
+    """, SPR_TILE_CURR_H);
+
+    // 19: SPR_TILE_CURR_V (10x10) - vertical current flow chevrons
+    sprite(r"""
+        ..........
+        ....7.....
+        ...f.f....
+        ..f...f...
+        ..........
+        ....7.....
+        ...f.f....
+        ..f...f...
+        ..........
+        ..........
+    """, SPR_TILE_CURR_V);
+
+    // 20: SPR_TILE_O2 (10x10) - pressurized O2 bubble dome
+    sprite(r"""
+        ...ffff...
+        ..f7777f..
+        .f77..77f.
+        .f7.7..7f.
+        f7..77..7f
+        f7......7f
+        f77....77f
+        4555555554
+        3444ff4443
+        2333333332
+    """, SPR_TILE_O2);
+
+    // 21: SPR_TILE_PYLON (10x10) - Acoustic Resonance Pylon
+    sprite(r"""
+        ....cd....
+        ...cdec...
+        ...cdec...
+        ....44....
+        ...4554...
+        ...45f4...
+        ...4554...
+        ..345543..
+        ..344443..
+        .23333332.
+    """, SPR_TILE_PYLON);
+
+    // 22: SPR_TILE_BELL (10x10) - Fast-Drop Dive Bell Beacon
+    sprite(r"""
+        ....44....
+        ...4554...
+        ..456654..
+        .456dd654.
+        .45deed54.
+        .456dd654.
+        .34555543.
+        .34f..f43.
+        ..3....3..
+        ..4....4..
+    """, SPR_TILE_BELL);
+
+    // 23: SPR_TILE_PORTAL_U (10x10) - upward trench ascent shaft
+    sprite(r"""
+        ....77....
+        ...7ff7...
+        ..7f..f7..
+        .7f.77.f7.
+        ..f.ff.f..
+        ....ff....
+        ...f..f...
+        ..f....f..
+        ..........
+        ..........
+    """, SPR_TILE_PORTAL_U);
+
+    // 24: SPR_TILE_PORTAL_D (10x10) - downward abyssal drop
+    sprite(r"""
+        ..........
+        ..........
+        ..f....f..
+        ...f..f...
+        ....ff....
+        ..f.ff.f..
+        .7f.77.f7.
+        ..7f..f7..
+        ...7ff7...
+        ....77....
+    """, SPR_TILE_PORTAL_D);
+}
+
+fn load_sprites_boss_hud() {
+    // 25: SPR_RELIC (8x8) - golden sunken astrolabe relic
+    sprite(r"""
+        ...cc...
+        ..cdde..
+        .cd77dc.
+        cd7ee7dc
+        cd7ee7dc
+        .cd77dc.
+        ..cddc..
+        ...cc...
+    """, SPR_RELIC);
+
+    // 26: SPR_BOSS_HEAD (16x14) - Pelagic Warden Leviathan head
+    sprite(r"""
+        .....345543.....
+        ...3456776543...
+        ..345654456543..
+        .34565433456543.
+        3456543ff3456543
+        34554cdffdc45543
+        34554deffed45543
+        2345544334455432
+        .23456544565432.
+        ..234555555432..
+        ...237.77.732...
+        ....27....72....
+        .....7....7.....
+        ................
+    """, SPR_BOSS_HEAD);
+
+    // 27: SPR_BOSS_SEG (12x12) - armored Leviathan body segment
+    sprite(r"""
+        ....4554....
+        ..34566543..
+        .3456ff6543.
+        3456f77f6543
+        3456f77f6543
+        34555ff55543
+        345544445543
+        234554455432
+        .2345555432.
+        ..23444432..
+        ...233332...
+        ............
+    """, SPR_BOSS_SEG);
+
+    // 28: SPR_BOSS_NODE (12x12) - exposed glowing Leviathan weak-node
+    sprite(r"""
+        ....acca....
+        ..acdeedca..
+        .acde77edca.
+        acde7ee7edca
+        acde7ee7edca
+        acde7777edca
+        acdeeddeedca
+        .acddccddca.
+        ..acccccca..
+        ...aaaaaa...
+        ............
+        ............
+    """, SPR_BOSS_NODE);
+
+    // 29: SPR_HUD_HULL (6x6) - riveted hull plate pip
+    sprite(r"""
+        .4554.
+        467764
+        476674
+        465564
+        454454
+        .3443.
+    """, SPR_HUD_HULL);
+
+    // 30: SPR_HUD_PEARL (5x5) - tiny HUD pearl icon
+    sprite(r"""
+        .777.
+        7eed7
+        7ddc7
+        7cc47
+        .444.
+    """, SPR_HUD_PEARL);
+
+    // 31: SPR_HUD_RELIC (6x6) - tiny HUD relic crest
+    sprite(r"""
+        ..cc..
+        .cdde.
+        cd77dc
+        cd77dc
+        .cddc.
+        ..cc..
+    """, SPR_HUD_RELIC);
+}
+
+fn load_sprites() {
+    load_sprites_actors();
+    load_sprites_tiles();
+    load_sprites_boss_hud();
+}
+// --- end import: sprites.ember ---
+// --- begin import: audio.ember ---
+// ============================================================================
+// audio.ember - Maritime SFX, @tune harbour, 4-section @tune dive & sync
+// ============================================================================
+
+global g_sfx_seq: i64 = -1;
+global g_sfx_t: i64 = 0;
+global g_cd_creak: i64 = 0;
+global g_cd_o2: i64 = 0;
+
+// Cached music state so music_* natives fire ONLY on actual transitions.
+global g_mus_track: i64 = 0;
+global g_mus_sec: i64 = -1;
+global g_mus_l2: i64 = -1;
+global g_mus_l3: i64 = -1;
+global g_mus_tempo: i64 = -1;
+global g_mus_trans: i64 = 99;
+
+// Melodic jingle sequences (Hz), -1 terminates:
+//   0: relic fanfare      6: gate open      11: upgrade chime
+//  17: dive bell extract 23: leviathan victory
+const TW_SEQ: i64[32] = [
+    523, 659, 784, 1046, 1318, -1,
+    392, 494, 587, 784, -1,
+    440, 554, 659, 880, 1108, -1,
+    330, 440, 523, 659, 784, -1,
+    523, 659, 784, 1046, 1175, 1318, 1568, -1, 0
+];
+
+fn sfx_play_seq(start: i64) {
+    g_sfx_seq = start;
+    g_sfx_t = 0;
+    music_duck(300);
+}
+
+fn sfx_tick() {
+    if (g_cd_creak > 0) { g_cd_creak -= 1; }
+    if (g_cd_o2 > 0) { g_cd_o2 -= 1; }
+    if (g_sfx_seq < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = TW_SEQ[g_sfx_seq];
+    if (hz < 0) { g_sfx_seq = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 75);
+    g_sfx_seq += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_cursor() {
+    voice(1, 5);
+    tone(520, 640, 22);
+}
+
+fn sfx_confirm() {
+    voice(1, 7);
+    tone(440, 660, 55);
+}
+
+fn sfx_sonar() {
+    voice(1, 9);
+    tone(1180, 740, 130);
+}
+
+fn sfx_grapple() {
+    voice(2, 7);
+    tone(360, 190, 48);
+}
+
+fn sfx_reel() {
+    voice(1, 6);
+    tone(480, 720, 42);
+}
+
+fn sfx_pearl() {
+    voice(1, 8);
+    tone(784, 1175, 65);
+}
+
+fn sfx_crystal() {
+    voice(4, 8);
+    tone(1400, 420, 90);
+}
+
+fn sfx_pylon(n: i64) {
+    let hz: i64 = 440 + n * 130;
+    voice(1, 9);
+    tone(hz, hz + 120, 120);
+    music_duck(300);
+}
+
+fn sfx_gate() {
+    sfx_play_seq(6);
+}
+
+fn sfx_relic() {
+    sfx_play_seq(0);
+}
+
+fn sfx_upgrade() {
+    sfx_play_seq(11);
+}
+
+fn sfx_bell() {
+    sfx_play_seq(17);
+}
+
+fn sfx_victory() {
+    sfx_play_seq(23);
+}
+
+fn sfx_o2() {
+    if (g_cd_o2 > 0) { return; }
+    g_cd_o2 = 16;
+    voice(1, 5);
+    tone(560, 860, 45);
+}
+
+fn sfx_creak() {
+    if (g_cd_creak > 0) { return; }
+    g_cd_creak = 48;
+    voice(2, 7);
+    tone(135, 82, 110);
+}
+
+fn sfx_hurt() {
+    voice(4, 10);
+    tone(240, 70, 150);
+    music_duck(300);
+}
+
+fn sfx_boss_hit() {
+    voice(4, 11);
+    tone(320, 95, 160);
+    music_duck(300);
+}
+
+fn sfx_boss_die() {
+    voice(4, 12);
+    tone(480, 58, 360);
+    music_duck(300);
+}
+
+fn sfx_surface_fail() {
+    music_stop();
+    g_mus_track = 0;
+    g_mus_sec = -1;
+    voice(2, 8);
+    tone(260, 95, 320);
+}
+
+// @tune harbour begin  gen=1 mood=wistful seed=41 rolls=0.0.0.0.0
+// Cool maritime lighthouse bell theme (F lydian, triangle 6, gentle variation).
+fn tune_harbour() {
+    music(r"""tune harbour tps 9 key F mode lydian lead triangle 6
+lead   0...2.4.6...4.2.|3...4.6.4...----|7...6.4.3...2.0.|2...4.3.2...----|4...6.7.9...7.6.|5...7.6.4...----|6...4.3.2...0.2.|4...2.0.0...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...t...----|r.......o...f.--|r.......f...t.--|r.....t.f...o.--|r...f...r...----
+arp    --------3...----|3...----3...----|----4...----3...|--------3...----|4...----3...----|----3...----2...|3...----3...----|4...------------
+drums  1.......4.......|1.......4.....4.|1...4...1...4...|1.......4...2...|1...4...1...4...|1.......4.....4.|1...4...1...4...|1.......4.......
+chords 04250620
+vary lead every 4 for 2 mode ornament seed 6101
+vary arp every 4 for 2 mode drift seed 6113
+    """);
+}
+// @tune harbour end
+
+// @tune dive begin  gen=1 mood=wistful seed=42 rolls=0.0.0.0.0
+// 4-section abyssal exploration score: main (Kelp Shelf), depths, abyss, danger.
+fn tune_dive() {
+    music(r"""tune dive tps 8 key C mode dorian lead triangle 6
+lead   0...2.4.6.--4.2.|3...4.6.4.--2.0.|2...4.7.6.--4.2.|4.....6.4...----|7...6.4.6.--7.9.|5...7.6.4.--3.4.|6...4.3.2.--0.2.|4.3.2.0.2...----
+bass   r...--r.f...o.--|r...--r.f...t.--|r...--r.f...o.--|r...f...t...----|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...t.--|r...f...r...----
+arp    --------3...----|--------3...----|3...----3...----|----4.......----|3...----3...----|3...----2...----|3...----3...----|----3...--------
+drums  5...4...1...4.2.|5...4...1.1.4.2.|5...4...1...4.2.|5...4...1.4.2.4.|5.4.4...1...4.2.|5.4.4...1.1.4.2.|5.4.4...1...4.2.|5.4.2.4.1.2.4...
+chords 06240364
+vary lead every 8 for 4 mode motif seed 7103
+vary bass every 8 for 4 mode drift seed 7117
+vary arp every 8 for 4 mode ornament seed 7129
+section depths tps 9 key C mode minor lead pulse 6
+lead   4...3.2.0.--2.3.|5...4.2.1.--0.--|7...5.4.2.--4.5.|6...4.3.2...----
+bass   r...r...f...o.--|r...r...t...f.--|r...f...o...t.--|r...o...f...r.--
+arp    3.......3.......|3.......2.......|4.......3.......|3.......2.......
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.6.1.1.624.
+chords 0534
+vary lead every 4 for 2 mode motif seed 7207
+vary drums every 4 for 1 mode fill seed 7219
+section abyss tps 11 key C mode phrygian lead triangle 5
+lead   0.....1.3...----|4.....3.1...0.--|7.....6.4...3.--|1.....3.0...----
+bass   r.......f.......|r.......t.......|r.......o.......|r.......f.......
+arp    --------2.......|--------3.......|--------2.......|--------2.......
+drums  1.......4.......|1.......4.....4.|1.......4.......|1.......4...2...
+chords 0156
+vary lead every 4 for 2 mode ornament seed 7309
+vary arp every 4 for 2 mode drift seed 7321
+section danger tps 6 key C mode phrygian lead saw 7
+lead   0.1.3.4.7.4.3.1.|3.4.7.8.7.4.3.1.|7.8.a.c.a.8.7.4.|6.4.3.1.4...3.1.
+bass   r.r.o.r.r.f.o.f.|r.r.o.r.r.t.o.f.|r.r.f.o.r.r.o.t.|r.t.f.o.r.r.f.--
+arp    4...3...4...3...|4...3...2...3...|4...3...4...2...|3...4...3...2...
+drums  1.4.2.4.1.1.2.4.|1.4.2.4.1.1.2.6.|1.4.2.4.1.1.2.4.|1.4.2.6.1.1.2.62
+chords 0165
+vary lead every 4 for 2 mode scramble seed 7411
+vary drums every 4 for 2 mode fill seed 7423
+    """);
+}
+// @tune dive end
+
+fn music_reset_cache() {
+    g_mus_sec = -1;
+    g_mus_l2 = -1;
+    g_mus_l3 = -1;
+    g_mus_tempo = -1;
+    g_mus_trans = 99;
+}
+
+fn music_enter_harbour() {
+    if (g_mus_track != 1) {
+        g_mus_track = 1;
+        music_reset_cache();
+        tune_harbour();
+    }
+}
+
+fn music_enter_dive() {
+    if (g_mus_track != 2) {
+        g_mus_track = 2;
+        music_reset_cache();
+        tune_dive();
+    }
+}
+
+fn sync_dive_music() {
+    if (g_mus_track != 2) { return; }
+
+    let low_o2: bool = p_o2 * 4 < p_max_o2;
+    let boss_active: bool = g_zone == 3 && g_boss_state == 1;
+    let boss_p3: bool = boss_active && g_boss_hp <= 1;
+
+    // 0:main, 1:depths, 2:abyss, 3:danger
+    let mut want_sec: i64 = 0;
+    let mut immediate: i64 = 1;
+    if (boss_active || low_o2) {
+        want_sec = 3;
+        immediate = 0;
+    } else if (g_zone == 3) {
+        want_sec = 2;
+    } else if (g_zone >= 1) {
+        want_sec = 1;
+    }
+
+    if (want_sec != g_mus_sec) {
+        g_mus_sec = want_sec;
+        if (want_sec == 0) {
+            music_section("main", 1);
+        } else if (want_sec == 1) {
+            music_section("depths", 1);
+        } else if (want_sec == 2) {
+            music_section("abyss", 1);
+        } else {
+            if (immediate == 0) {
+                music_section("danger", 0);
+            } else {
+                music_section("danger", 1);
+            }
+        }
+    }
+
+    // Lane 2 (arp) scales with swim speed / currents
+    let spd: i64 = iabs(p_vx) + iabs(p_vy);
+    let mut want_l2: i64 = 7;
+    if (p_in_curr != 0 || spd > 22) { want_l2 = 13; }
+    else if (spd > 8) { want_l2 = 10; }
+    if (want_l2 != g_mus_l2) {
+        g_mus_l2 = want_l2;
+        music_lane(2, want_l2);
+    }
+
+    // Lane 3 (drums) scales with threat / boss proximity
+    let mut want_l3: i64 = 8;
+    if (boss_active || low_o2) { want_l3 = 15; }
+    else if (g_zone == 2) { want_l3 = 12; }
+    else if (g_zone == 1) { want_l3 = 10; }
+    if (want_l3 != g_mus_l3) {
+        g_mus_l3 = want_l3;
+        music_lane(3, want_l3);
+    }
+
+    // Tempo surges under <25% O2 or Leviathan Phase 3
+    let mut want_tempo: i64 = 0;
+    if (boss_p3) { want_tempo = 5; }
+    else if (low_o2) { want_tempo = 6; }
+    if (want_tempo != g_mus_tempo) {
+        g_mus_tempo = want_tempo;
+        music_tempo(want_tempo);
+    }
+
+    // Depth-band transposition: 0 -> -2 -> +2
+    let mut want_trans: i64 = 0;
+    if (g_zone == 1 || g_zone == 2) { want_trans = -2; }
+    else if (g_zone == 3) { want_trans = 2; }
+    if (want_trans != g_mus_trans) {
+        g_mus_trans = want_trans;
+        music_transpose(want_trans, -1);
+    }
+}
+// --- end import: audio.ember ---
+// --- begin import: zones.ember ---
+// ============================================================================
+// zones.ember - Four 32x24 @map sectors, AABB tilemap collision & spawners
+// ============================================================================
+
+fn zone_char_to_tile(ch: i64) -> i64 {
+    if (ch == 46) { return T_WATER; }     // '.'
+    if (ch == 35) { return T_ROCK; }      // '#'
+    if (ch == 75) { return T_KELP; }      // 'K'
+    if (ch == 66) { return T_MASONRY; }   // 'B'
+    if (ch == 67) { return T_CRYSTAL; }   // 'C'
+    if (ch == 71) { return T_GATE; }      // 'G'
+    if (ch == 83) { return T_CRACKED; }   // 'S'
+    if (ch == 62) { return T_CURR_R; }    // '>'
+    if (ch == 60) { return T_CURR_L; }    // '<'
+    if (ch == 94) { return T_CURR_U; }    // '^'
+    if (ch == 118) { return T_CURR_D; }   // 'v'
+    if (ch == 79) { return T_O2_DOME; }   // 'O'
+    if (ch == 80) { return T_PYLON; }     // 'P'
+    if (ch == 68) { return T_BELL; }      // 'D'
+    if (ch == 85) { return T_PORTAL_UP; } // 'U'
+    if (ch == 69) { return T_PORTAL_DN; } // 'E'
+    return T_WATER;
+}
+
+fn zone_decode_raw(raw: u8[]) {
+    let m: u8[] = g_map[..];
+    let pt: u8[] = g_ping_tile[..];
+    let ex: u8[] = g_explored[..];
+    let px: i64[] = g_pylon_tx[..];
+    let py: i64[] = g_pylon_ty[..];
+    let pon: i64[] = g_pylon_on[..];
+    g_pylon_n = 0;
+    g_pylon_lit = 0;
+    let gate_open: bool = ((g_gate_mask >> g_zone) & 1) != 0;
+    let secret_open: bool = ((g_gate_mask >> (4 + g_zone)) & 1) != 0;
+    let crys_open: bool = ((g_gate_mask >> (8 + g_zone)) & 1) != 0;
+
+    let mut idx: i64 = 0;
+    for (ch in raw) {
+        let c: i64 = ch as i64;
+        if (c == 10 || c == 13 || c == 32 || c == 9) { continue; }
+        if (idx >= MAP_N) { break; }
+        let mut t: i64 = zone_char_to_tile(c);
+        if (t == T_GATE && gate_open) { t = T_WATER; }
+        if (t == T_CRACKED && secret_open) { t = T_WATER; }
+        if (t == T_CRYSTAL && crys_open) { t = T_WATER; }
+        if (t == T_PYLON && g_pylon_n < MAX_PYLONS) {
+            px[g_pylon_n] = idx % MAP_W;
+            py[g_pylon_n] = idx / MAP_W;
+            pon[g_pylon_n] = gate_open ? 1 : 0;
+            if (gate_open) { g_pylon_lit += 1; }
+            g_pylon_n += 1;
+        }
+        m[idx] = t as u8;
+        pt[idx] = 0;
+        ex[idx] = 0;
+        idx += 1;
+    }
+    while (idx < MAP_N) {
+        m[idx] = T_ROCK as u8;
+        pt[idx] = 0;
+        ex[idx] = 0;
+        idx += 1;
+    }
+}
+
+// @map kelp_shelf 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_kelp_shelf() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D....K...K..........K.......#
+#.......K...K...####...K..K....#
+#...K...........#..#......K....#
+#...K..>>>>.....#..#...........#
+#...............S..#....BBBB...#
+#......####.....####....B..B...#
+#..K...#..#.............B..B...#
+#..K...#..#...K....K....B..C...#
+#......#..#...K....K....BBBB...#
+####...#..#....................#
+#..#........O...........K......#
+#..#...K........####....K..#...#
+#..#...K........#..#.......#...#
+#..#.......<<...#..#.......#...#
+#..####.........#..#....####...#
+#...............#..#...........#
+#....BBBBBBB....#..#....K..K...#
+#....B.....B....####....K..K...#
+#....B..O..B...................#
+#....B.....B........####.......#
+#....BBB.BBB........#..#....K..#
+#...................#..#....E..#
+############################EE##
+""";
+    zone_decode_raw(raw);
+}
+// @map kelp_shelf end
+
+// @map sunken_locks 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_sunken_locks() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D......B........B...........#
+#.........B..>>>>..B.....P.....#
+#..BBBB...B........B...........#
+#..B..B...BBBB..BBBB....BBBB...#
+#..B..S.................B..B...#
+#..BBBB.......O.........B..B...#
+#.......................B..B...#
+#......BBBBBB....BBBB...BBBB...#
+#..P...B....B....B.............#
+#......B....B....B...vvv.......#
+#......B..O.B....B.............#
+#......BB..BB....BBBBBBBBB.....#
+#..............................#
+#....<<<<...........>>>>.......#
+#..............................#
+#...BBBB....BBBB....BBBBGGGB...#
+#...B.......B..B....B......B...#
+#...B..C....B..B....B..O...B...#
+#...B.......B..B....B......B...#
+#...BBBB....B..B....B......B...#
+#...........B..B....B..E...B...#
+#.....P.....B..B....B..E...B...#
+#######################EE#######
+""";
+    zone_decode_raw(raw);
+}
+// @map sunken_locks end
+
+// @map thermal_rift 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_thermal_rift() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D..........#................#
+#.............#....^...........#
+#....####..C..#....^....###....#
+#....#........#....^....#.#....#
+#....#...P....#.........#.S....#
+#....#........####..#####.#....#
+#....####..O..............#....#
+#.........................#....#
+#..^^^..........####......#....#
+#..^^^....####..#..#...........#
+#.........#..#..#..#....O......#
+####..C...#..#..#..#...........#
+#.........#..#..####....####...#
+#.........#..#..........#..#...#
+#....O....#..#....vvv...#..#...#
+#.........####....vvv...#..#...#
+#.......................#..#...#
+#...####....BBBBGGGB....####...#
+#...#..#....B......B...........#
+#...#..#....B..O...B.....P.....#
+#...#..#....B......B...........#
+#...........B..E...B...........#
+###############EE###############
+""";
+    zone_decode_raw(raw);
+}
+// @map thermal_rift end
+
+// @map hadal_vault 32x24 tile=10 legend .=0:1:Water #=1:3@12:Rock K=2:15@13:Kelp B=3:4@14:Masonry C=4:7@15:Crystal G=5:12@16:Gate S=6:2@17:Cracked >=7:15@18:CurrR <=8:15@18:CurrL ^=9:15@19:CurrU v=10:15@19:CurrD O=11:15@20:O2Dome P=12:12@21:Pylon D=13:13@22:Bell U=14:15@23:Ascend E=15:15@24:Descend
+fn load_map_hadal_vault() {
+    let raw: u8[] = r"""
+###UUU##########################
+#..D........BBBBBBBB...........#
+#...........B......B...........#
+#....O......B..O...B......O....#
+#...........BB....BB...........#
+#..####..................####..#
+#..#..S..................C..#..#
+#..#..#..................#..#..#
+#..####..................####..#
+#..............................#
+#...P......................P...#
+#..............................#
+#..............................#
+#..............................#
+#...........B....B.............#
+#..............................#
+#..####..................####..#
+#..#..#.......O..........#..#..#
+#..####..................####..#
+#...........BBBGGGBB...........#
+#...........B......B...........#
+#...........B......B...........#
+#...........B......B...........#
+################################
+""";
+    zone_decode_raw(raw);
+}
+// @map hadal_vault end
+
+// ---- Tile Queries & Collision ----
+fn tile_is_solid(t: i64) -> bool {
+    return t == T_ROCK || t == T_MASONRY || t == T_CRYSTAL || t == T_GATE || t == T_CRACKED || t == T_PYLON;
+}
+
+fn map_get(tx: i64, ty: i64) -> i64 {
+    if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) { return T_ROCK; }
+    return g_map[ty * MAP_W + tx] as i64;
+}
+
+fn map_set(tx: i64, ty: i64, v: i64) {
+    if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) { return; }
+    g_map[ty * MAP_W + tx] = v as u8;
+}
+
+fn box_hits_solid(px: i64, py: i64, w: i64, h: i64) -> bool {
+    let m: u8[] = g_map[..];
+    let x0: i64 = px / TILE_SZ;
+    let y0: i64 = py / TILE_SZ;
+    let x1: i64 = (px + w - 1) / TILE_SZ;
+    let y1: i64 = (py + h - 1) / TILE_SZ;
+    for (let mut ty: i64 = y0; ty <= y1; ty += 1) {
+        if (ty < 0 || ty >= MAP_H) { return true; }
+        let row: i64 = ty * MAP_W;
+        for (let mut tx: i64 = x0; tx <= x1; tx += 1) {
+            if (tx < 0 || tx >= MAP_W) { return true; }
+            if (tile_is_solid(m[row + tx] as i64)) { return true; }
+        }
+    }
+    return false;
+}
+
+fn mark_explored_near(cx: i64, cy: i64, rad: i64) {
+    let ex: u8[] = g_explored[..];
+    let tx0: i64 = iclamp((cx - rad) / TILE_SZ, 0, MAP_W - 1);
+    let tx1: i64 = iclamp((cx + rad) / TILE_SZ, 0, MAP_W - 1);
+    let ty0: i64 = iclamp((cy - rad) / TILE_SZ, 0, MAP_H - 1);
+    let ty1: i64 = iclamp((cy + rad) / TILE_SZ, 0, MAP_H - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            ex[row + tx] = 1;
+        }
+    }
+}
+
+fn camera_update(snap: bool) {
+    let tx: i64 = iclamp((p_x / FP) + 5 - SCR_W / 2, 0, WORLD_W - SCR_W);
+    let ty: i64 = iclamp((p_y / FP) + 4 - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+    if (snap) {
+        g_cam_x = tx;
+        g_cam_y = ty;
+    } else {
+        g_cam_x += (tx - g_cam_x) / 4;
+        g_cam_y += (ty - g_cam_y) / 4;
+        g_cam_x = iclamp(g_cam_x, 0, WORLD_W - SCR_W);
+        g_cam_y = iclamp(g_cam_y, 0, WORLD_H - VIEW_H);
+    }
+}
+
+// ---- Spawner Helpers ----
+fn add_creature(kind: i64, tx: i64, ty: i64, vx: i64, vy: i64) {
+    if (g_cr_n >= MAX_CREATURES) { return; }
+    let i: i64 = g_cr_n;
+    g_cr_n += 1;
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let chx: i64[] = cr_hx[..];
+    let chy: i64[] = cr_hy[..];
+    let cvx: i64[] = cr_vx[..];
+    let cvy: i64[] = cr_vy[..];
+    let chp: i64[] = cr_hp[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    let cph: i64[] = cr_phase[..];
+    ck[i] = kind;
+    cx[i] = (tx * TILE_SZ + 2) * FP;
+    cy[i] = (ty * TILE_SZ + 2) * FP;
+    chx[i] = cx[i];
+    chy[i] = cy[i];
+    cvx[i] = vx;
+    cvy[i] = vy;
+    chp[i] = (kind == CR_NAUTILUS) ? 2 : 1;
+    cst[i] = 0;
+    cgl[i] = 0;
+    cph[i] = i * 29;
+}
+
+fn add_pickup(kind: i64, tx: i64, ty: i64, id: i64) {
+    if (g_pk_n >= MAX_PICKUPS) { return; }
+    if (kind == PK_RELIC && ((g_relic_mask >> id) & 1) != 0) { return; }
+    let i: i64 = g_pk_n;
+    g_pk_n += 1;
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pid: i64[] = pk_id[..];
+    let pgl: i64[] = pk_glow[..];
+    pk[i] = kind;
+    px[i] = tx * TILE_SZ + 2;
+    py[i] = ty * TILE_SZ + 2;
+    pid[i] = id;
+    pgl[i] = 0;
+}
+
+fn zone_spawn_entities(z: i64) {
+    g_cr_n = 0;
+    g_pk_n = 0;
+    g_boss_state = 0;
+
+    if (z == 0) {
+        // Zone 0: Kelp Shelf - 4 Razor-Eels, 8 Pearls, Relics 0..3
+        add_creature(CR_EEL, 12, 4, 14, 0);
+        add_creature(CR_EEL, 22, 12, -14, 0);
+        add_creature(CR_EEL, 8, 16, 15, 0);
+        add_creature(CR_EEL, 26, 18, -14, 0);
+        add_pickup(PK_PEARL, 9, 2, 10);
+        add_pickup(PK_PEARL, 20, 4, 10);
+        add_pickup(PK_PEARL, 5, 11, 10);
+        add_pickup(PK_PEARL, 15, 13, 10);
+        add_pickup(PK_PEARL, 28, 11, 10);
+        add_pickup(PK_PEARL, 12, 20, 10);
+        add_pickup(PK_PEARL, 25, 20, 10);
+        add_pickup(PK_RELIC, 17, 4, 0);
+        add_pickup(PK_RELIC, 25, 7, 1);
+        add_pickup(PK_RELIC, 7, 19, 2);
+        add_pickup(PK_RELIC, 2, 12, 3);
+    } else if (z == 1) {
+        // Zone 1: Sunken Locks - 2 Eels, 3 Anglers, Pearls, Relics 4..7
+        add_creature(CR_EEL, 15, 7, 15, 0);
+        add_creature(CR_ANGLER, 25, 7, -8, 0);
+        add_creature(CR_ANGLER, 11, 14, 8, 0);
+        add_creature(CR_EEL, 18, 15, -16, 0);
+        add_creature(CR_ANGLER, 5, 21, 9, 0);
+        add_pickup(PK_PEARL, 14, 2, 15);
+        add_pickup(PK_PEARL, 28, 4, 15);
+        add_pickup(PK_PEARL, 19, 10, 15);
+        add_pickup(PK_PEARL, 8, 14, 15);
+        add_pickup(PK_PEARL, 26, 14, 15);
+        add_pickup(PK_PEARL, 15, 21, 15);
+        add_pickup(PK_RELIC, 4, 5, 4);
+        add_pickup(PK_RELIC, 9, 10, 5);
+        add_pickup(PK_RELIC, 5, 19, 6);
+        add_pickup(PK_RELIC, 24, 19, 7);
+    } else if (z == 2) {
+        // Zone 2: Thermal Rift - 3 Jellies, 2 Nautilus, 1 Angler, Relics 8..11
+        add_creature(CR_JELLY, 17, 4, 0, 8);
+        add_creature(CR_NAUTILUS, 11, 9, 12, 0);
+        add_creature(CR_JELLY, 22, 13, 0, 9);
+        add_creature(CR_NAUTILUS, 7, 15, 13, 0);
+        add_creature(CR_ANGLER, 27, 17, -10, 0);
+        add_creature(CR_JELLY, 16, 16, 0, 8);
+        add_pickup(PK_PEARL, 10, 2, 20);
+        add_pickup(PK_PEARL, 21, 3, 20);
+        add_pickup(PK_PEARL, 18, 8, 20);
+        add_pickup(PK_PEARL, 28, 11, 20);
+        add_pickup(PK_PEARL, 6, 17, 20);
+        add_pickup(PK_PEARL, 25, 22, 20);
+        add_pickup(PK_RELIC, 25, 4, 8);
+        add_pickup(PK_RELIC, 7, 5, 9);
+        add_pickup(PK_RELIC, 2, 14, 10);
+        add_pickup(PK_RELIC, 15, 20, 11);
+    } else {
+        // Zone 3: Hadal Vault - Pelagic Warden Leviathan + Relics 12..15
+        add_creature(CR_JELLY, 8, 12, 0, 8);
+        add_creature(CR_JELLY, 23, 12, 0, 8);
+        add_pickup(PK_PEARL, 9, 3, 25);
+        add_pickup(PK_PEARL, 22, 3, 25);
+        add_pickup(PK_PEARL, 9, 18, 25);
+        add_pickup(PK_PEARL, 22, 18, 25);
+        add_pickup(PK_RELIC, 4, 7, 12);
+        add_pickup(PK_RELIC, 27, 7, 13);
+        add_pickup(PK_RELIC, 15, 2, 14);
+        add_pickup(PK_RELIC, 15, 21, 15);
+        if (((g_zone_unlock >> 4) & 1) == 0) {
+            boss_init();
+        }
+    }
+}
+
+fn zone_enter(z: i64, from_below: bool) {
+    g_zone = iclamp(z, 0, 3);
+    g_zone_unlock = g_zone_unlock | (1 << g_zone);
+    if (g_zone == 0) { load_map_kelp_shelf(); }
+    else if (g_zone == 1) { load_map_sunken_locks(); }
+    else if (g_zone == 2) { load_map_thermal_rift(); }
+    else { load_map_hadal_vault(); }
+
+    zone_spawn_entities(g_zone);
+
+    if (from_below) {
+        if (g_zone == 0) { p_x = 27 * TILE_SZ * FP; p_y = 21 * TILE_SZ * FP; }
+        else if (g_zone == 1) { p_x = 23 * TILE_SZ * FP; p_y = 20 * TILE_SZ * FP; }
+        else { p_x = 15 * TILE_SZ * FP; p_y = 20 * TILE_SZ * FP; }
+    } else {
+        p_x = 4 * TILE_SZ * FP;
+        p_y = 2 * TILE_SZ * FP;
+    }
+    p_vx = 0;
+    p_vy = 0;
+    p_portal_cd = 28;
+    p_bell_hold = 0;
+    g_grap_st = 0;
+    g_grap_pick = -1;
+    g_sonar_on = false;
+    g_relic_dir_t = 0;
+    g_zone_fade = 14;
+    mark_explored_near(p_x / FP, p_y / FP, 36);
+    camera_update(true);
+}
+// --- end import: zones.ember ---
+// --- begin import: creatures.ember ---
+// ============================================================================
+// creatures.ember - 4 Fauna AIs, Pickups, Particles & Pelagic Warden Leviathan
+// ============================================================================
+
+fn boss_init() {
+    g_boss_state = 1;
+    g_boss_hp = 3;
+    g_boss_t = 0;
+    g_boss_glow = 0;
+    g_boss_weak_t = 0;
+    g_boss_hurt_t = 0;
+    g_boss_vx = 14;
+    g_boss_vy = 6;
+    let bx: i64[] = g_boss_x[..];
+    let by: i64[] = g_boss_y[..];
+    for (let mut i: i64 = 0; i < BOSS_SEGS; i += 1) {
+        bx[i] = (160 - i * 10) * FP;
+        by[i] = 122 * FP;
+    }
+    let ol: i64[] = g_orb_life[..];
+    for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+        ol[i] = 0;
+    }
+}
+
+fn boss_weak_seg() -> i64 {
+    if (g_boss_hp >= 3) { return 2; }
+    if (g_boss_hp == 2) { return 4; }
+    return 0;
+}
+
+fn boss_take_hit() {
+    if (g_boss_hurt_t > 0 || g_boss_state != 1) { return; }
+    g_boss_hp -= 1;
+    g_boss_hurt_t = 40;
+    g_boss_weak_t = 0;
+    g_boss_glow = 150;
+    g_shake = 10;
+    let wn: i64 = boss_weak_seg();
+    let ex: i64 = g_boss_x[wn] / FP + 6;
+    let ey: i64 = g_boss_y[wn] / FP + 6;
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        spawn_part(ex, ey, rnd(28) - 14, rnd(28) - 14, AMBER, 26);
+    }
+    if (g_boss_hp <= 0) {
+        g_boss_state = 2;
+        g_dive_warden = true;
+        g_zone_unlock = g_zone_unlock | 16;
+        g_dive_pearls += 250;
+        g_dive_score += 1500;
+        commit_score_live();
+        tw_wd_mark();                   // the kill-time clock, saved even while the par is unmeasured
+        tw_wd_keep(tw_board_score());   // durable at the kill: a reload before the dive ends still offers it
+        unlock_zone_gates();
+        sfx_boss_die();
+        sfx_victory();
+        set_toast(6, 150);
+    } else {
+        sfx_boss_hit();
+        set_toast(7, 90);
+    }
+}
+
+fn boss_spawn_orb(sx: i64, sy: i64, vx: i64, vy: i64) {
+    let ox: i64[] = g_orb_x[..];
+    let oy: i64[] = g_orb_y[..];
+    let ovx: i64[] = g_orb_vx[..];
+    let ovy: i64[] = g_orb_vy[..];
+    let ol: i64[] = g_orb_life[..];
+    for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+        if (ol[i] <= 0) {
+            ox[i] = sx;
+            oy[i] = sy;
+            ovx[i] = vx;
+            ovy[i] = vy;
+            ol[i] = 135;
+            return;
+        }
+    }
+}
+
+fn boss_update() {
+    if (g_boss_state != 1) { return; }
+    g_boss_t += 1;
+    if (g_boss_glow > 0) { g_boss_glow -= 1; }
+    if (g_boss_weak_t > 0) { g_boss_weak_t -= 1; }
+    if (g_boss_hurt_t > 0) { g_boss_hurt_t -= 1; }
+
+    let bx: i64[] = g_boss_x[..];
+    let by: i64[] = g_boss_y[..];
+
+    // Phase-scaled movement steering around the Hadal Vault central arena
+    let phase: i64 = 4 - g_boss_hp;
+    let spd: i64 = 12 + phase * 4;
+    let mut tx: i64 = 160 * FP;
+    let mut ty: i64 = 126 * FP;
+    let cyc: i64 = (g_boss_t / 48) & 3;
+    if (phase == 1) {
+        if (cyc == 0) { tx = 95 * FP; ty = 104 * FP; }
+        else if (cyc == 1) { tx = 225 * FP; ty = 104 * FP; }
+        else if (cyc == 2) { tx = 225 * FP; ty = 148 * FP; }
+        else { tx = 95 * FP; ty = 148 * FP; }
+    } else {
+        if ((g_boss_t & 127) < 68) {
+            tx = p_x;
+            ty = iclamp(p_y, 76 * FP, 174 * FP);
+        } else {
+            tx = (cyc == 0 || cyc == 3) ? 84 * FP : 236 * FP;
+            ty = (cyc < 2) ? 98 * FP : 156 * FP;
+        }
+    }
+
+    let dx: i64 = tx - bx[0];
+    let dy: i64 = ty - by[0];
+    if (dx > 16) { g_boss_vx += 2; } else if (dx < -16) { g_boss_vx -= 2; }
+    if (dy > 16) { g_boss_vy += 2; } else if (dy < -16) { g_boss_vy -= 2; }
+    g_boss_vx = iclamp(g_boss_vx, -spd, spd);
+    g_boss_vy = iclamp(g_boss_vy, -spd, spd);
+    bx[0] = iclamp(bx[0] + g_boss_vx, 42 * FP, 268 * FP);
+    by[0] = iclamp(by[0] + g_boss_vy, 82 * FP, 174 * FP);
+
+    // Articulated trailing spine follows smoothly at fixed spacing
+    for (let mut i: i64 = 1; i < BOSS_SEGS; i += 1) {
+        let sx: i64 = bx[i - 1] - bx[i];
+        let sy: i64 = by[i - 1] - by[i];
+        if (iabs(sx) + iabs(sy) > 12 * FP) {
+            bx[i] += sx / 4;
+            by[i] += sy / 4;
+        }
+    }
+
+    // Phase 2 & 3 fire slow abyssal orbs toward player
+    let fire_int: i64 = (phase >= 3) ? 72 : 108;
+    if (phase >= 2 && (g_boss_t % fire_int) == 0) {
+        let pdx: i64 = p_x - bx[0];
+        let pdy: i64 = p_y - by[0];
+        let ovx: i64 = (pdx > 20) ? 14 : ((pdx < -20) ? -14 : 0);
+        let ovy: i64 = (pdy > 20) ? 14 : ((pdy < -20) ? -14 : 0);
+        boss_spawn_orb(bx[0], by[0], ovx, ovy);
+    }
+
+    // Update abyssal orbs & check contact
+    let ox: i64[] = g_orb_x[..];
+    let oy: i64[] = g_orb_y[..];
+    let ovx: i64[] = g_orb_vx[..];
+    let ovy: i64[] = g_orb_vy[..];
+    let ol: i64[] = g_orb_life[..];
+    let px_c: i64 = p_x / FP + 5;
+    let py_c: i64 = p_y / FP + 4;
+    for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+        if (ol[i] <= 0) { continue; }
+        ol[i] -= 1;
+        ox[i] += ovx[i];
+        oy[i] += ovy[i];
+        let ex: i64 = ox[i] / FP;
+        let ey: i64 = oy[i] / FP;
+        if (tile_is_solid(map_get(ex / TILE_SZ, ey / TILE_SZ))) {
+            ol[i] = 0;
+            continue;
+        }
+        if (iabs(px_c - ex) <= 7 && iabs(py_c - ey) <= 7) {
+            ol[i] = 0;
+            player_hurt(1, ovx[i], ovy[i]);
+        }
+    }
+
+    // Head / spine collision with bathysphere
+    for (let mut i: i64 = 0; i < BOSS_SEGS; i += 1) {
+        let ex: i64 = bx[i] / FP + 6;
+        let ey: i64 = by[i] / FP + 6;
+        if (iabs(px_c - ex) <= 9 && iabs(py_c - ey) <= 9) {
+            let kx: i64 = (px_c >= ex) ? 16 : -16;
+            let ky: i64 = (py_c >= ey) ? 12 : -12;
+            player_hurt(1, kx, ky);
+            break;
+        }
+    }
+}
+
+fn creatures_update() {
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let chx: i64[] = cr_hx[..];
+    let chy: i64[] = cr_hy[..];
+    let cvx: i64[] = cr_vx[..];
+    let cvy: i64[] = cr_vy[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    let cph: i64[] = cr_phase[..];
+
+    let px_c: i64 = p_x / FP + 5;
+    let py_c: i64 = p_y / FP + 4;
+
+    for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+        let k: i64 = ck[i];
+        if (k == CR_NONE) { continue; }
+        cph[i] += 1;
+        if (cgl[i] > 0) { cgl[i] -= 1; }
+        if (cst[i] > 0) {
+            cst[i] -= 1;
+            continue;
+        }
+
+        let ex: i64 = cx[i] / FP + 5;
+        let ey: i64 = cy[i] / FP + 5;
+        let dx_p: i64 = px_c - ex;
+        let dy_p: i64 = py_c - ey;
+
+        if (k == CR_EEL) {
+            // Razor-Eel: agile horizontal patrol + lunge when player aligns ahead
+            let mut vx: i64 = cvx[i];
+            if (iabs(dy_p) < 14 && iabs(dx_p) < 52) {
+                vx = (dx_p > 0) ? 22 : -22;
+            }
+            let wy: i64 = (((cph[i] / 8) & 3) < 2) ? 3 : -3;
+            let nx: i64 = cx[i] + vx;
+            let ny: i64 = cy[i] + wy;
+            if (!box_hits_solid(nx / FP, cy[i] / FP, 10, 7) && iabs(nx - chx[i]) < 66 * FP) {
+                cx[i] = nx;
+            } else {
+                cvx[i] = -cvx[i];
+            }
+            if (!box_hits_solid(cx[i] / FP, ny / FP, 10, 7)) {
+                cy[i] = ny;
+            }
+        } else if (k == CR_ANGLER) {
+            // Lantern Angler: lurks quietly, lunges if player enters lure range
+            let mut vx: i64 = cvx[i];
+            let mut vy: i64 = 0;
+            if (iabs(dx_p) < 42 && iabs(dy_p) < 34) {
+                vx = (dx_p > 0) ? 15 : -15;
+                vy = (dy_p > 0) ? 10 : -10;
+            } else if (iabs(cx[i] - chx[i]) > 44 * FP) {
+                cvx[i] = -cvx[i];
+                vx = cvx[i];
+            }
+            let nx: i64 = cx[i] + vx;
+            let ny: i64 = cy[i] + vy;
+            if (!box_hits_solid(nx / FP, cy[i] / FP, 10, 8)) { cx[i] = nx; } else { cvx[i] = -cvx[i]; }
+            if (!box_hits_solid(cx[i] / FP, ny / FP, 10, 8)) { cy[i] = ny; }
+        } else if (k == CR_JELLY) {
+            // Shock Jelly: rhythmic vertical drift + periodic electric discharge
+            let ny: i64 = cy[i] + cvy[i];
+            if (!box_hits_solid(cx[i] / FP, ny / FP, 9, 9) && iabs(ny - chy[i]) < 42 * FP) {
+                cy[i] = ny;
+            } else {
+                cvy[i] = -cvy[i];
+            }
+        } else if (k == CR_NAUTILUS) {
+            // Nautilus Sentinel: armored steady patrol bouncing between walls
+            let nx: i64 = cx[i] + cvx[i];
+            if (!box_hits_solid(nx / FP, cy[i] / FP, 9, 9)) {
+                cx[i] = nx;
+            } else {
+                cvx[i] = -cvx[i];
+            }
+        }
+
+        // Player contact hazard check
+        let ex2: i64 = cx[i] / FP + 5;
+        let ey2: i64 = cy[i] / FP + 5;
+        let shock_on: bool = (k == CR_JELLY) && ((cph[i] % 96) >= 64);
+        let hit_rad: i64 = shock_on ? 12 : 8;
+        if (iabs(px_c - ex2) <= hit_rad && iabs(py_c - ey2) <= hit_rad) {
+            if (k != CR_JELLY || shock_on || (iabs(px_c - ex2) <= 6 && iabs(py_c - ey2) <= 6)) {
+                let kx: i64 = (px_c >= ex2) ? 16 : -16;
+                let ky: i64 = (py_c >= ey2) ? 12 : -12;
+                player_hurt(1, kx, ky);
+            }
+        }
+    }
+
+    // Decay pickup sonar glow
+    let pgl: i64[] = pk_glow[..];
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pgl[i] > 0) { pgl[i] -= 1; }
+    }
+
+    // Update particles
+    let ptx: i64[] = pt_x[..];
+    let pty: i64[] = pt_y[..];
+    let ptvx: i64[] = pt_vx[..];
+    let ptvy: i64[] = pt_vy[..];
+    let ptl: i64[] = pt_life[..];
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (ptl[i] <= 0) { continue; }
+        ptl[i] -= 1;
+        ptx[i] += ptvx[i];
+        pty[i] += ptvy[i];
+    }
+
+    if (g_zone == 3) {
+        boss_update();
+    }
+}
+// --- end import: creatures.ember ---
+// --- begin import: player.ember ---
+// ============================================================================
+// player.ember - Bathysphere movement, O2/crush, Grapple (A), Sonar (B) & Bell
+// ============================================================================
+
+fn player_init_dive() {
+    p_max_hp = HULL_MAX_HP[g_lv_hull - 1];
+    p_hp = p_max_hp;
+    p_max_o2 = O2_MAX_VAL[g_lv_o2 - 1] * 10;
+    p_o2 = p_max_o2;
+    p_invuln = 0;
+    p_crush_t = 0;
+    p_face = 1;
+    p_aim_x = 1;
+    p_aim_y = 0;
+    p_in_curr = 0;
+    p_bell_hold = 0;
+    g_grap_st = 0;
+    g_grap_pick = -1;
+    g_sonar_on = false;
+    g_sonar_cd = 0;
+    g_dive_pearls = 0;
+    g_dive_relics = 0;
+    g_dive_score = 0;
+    g_dive_max_m = 0;
+    g_dive_extracted = false;
+}
+
+fn player_hurt(dmg: i64, kx: i64, ky: i64) {
+    if (p_invuln > 0) { return; }
+    p_hp -= dmg;
+    if (p_hp < 0) { p_hp = 0; }
+    p_invuln = 52;
+    p_vx += kx;
+    p_vy += ky;
+    g_shake = 8;
+    sfx_hurt();
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        spawn_part(p_x / FP + 5, p_y / FP + 4, rnd(24) - 12, rnd(24) - 12, FLAME, 18);
+    }
+    if (p_hp <= 0) {
+        dive_finish(false);
+    }
+}
+
+fn unlock_zone_gates() {
+    let m: u8[] = g_map[..];
+    for (let mut i: i64 = 0; i < MAP_N; i += 1) {
+        if ((m[i] as i64) == T_GATE) {
+            m[i] = T_WATER as u8;
+            let gx: i64 = (i % MAP_W) * TILE_SZ + 5;
+            let gy: i64 = (i / MAP_W) * TILE_SZ + 5;
+            spawn_part(gx, gy, rnd(16) - 8, rnd(16) - 8, AMBER, 26);
+        }
+    }
+    g_gate_mask = g_gate_mask | (1 << g_zone);
+    g_dive_score += 150;
+    commit_score_live();
+    save_progress();
+    sfx_gate();
+    g_shake = 6;
+    set_toast(3, 110);
+}
+
+fn player_collect_pickup(idx: i64) {
+    let pk: i64[] = pk_kind[..];
+    let pid: i64[] = pk_id[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let k: i64 = pk[idx];
+    if (k == PK_NONE) { return; }
+    pk[idx] = PK_NONE;
+    if (k == PK_PEARL) {
+        let val: i64 = pid[idx];
+        g_dive_pearls += val;
+        g_dive_score += val * 5;
+        commit_score_live();
+        sfx_pearl();
+        for (let mut i: i64 = 0; i < 5; i += 1) {
+            spawn_part(px[idx] + 3, py[idx] + 3, rnd(20) - 10, rnd(20) - 10, GLOW, 16);
+        }
+    } else if (k == PK_RELIC) {
+        let rid: i64 = pid[idx];
+        g_relic_mask = g_relic_mask | (1 << rid);
+        g_dive_relics += 1;
+        g_dive_pearls += 35;
+        g_dive_score += 300;
+        commit_score_live();
+        save_progress();
+        sfx_relic();
+        set_toast(1, 110);
+        for (let mut i: i64 = 0; i < 8; i += 1) {
+            spawn_part(px[idx] + 4, py[idx] + 4, rnd(26) - 13, rnd(26) - 13, AMBER, 24);
+        }
+    }
+}
+
+fn sonar_start() {
+    g_sonar_on = true;
+    g_sonar_x = p_x / FP + 5;
+    g_sonar_y = p_y / FP + 4;
+    g_sonar_r = 4;
+    g_sonar_max = SONAR_RAD[g_lv_sonar - 1];
+    g_sonar_cd = SONAR_CD_TBL[g_lv_sonar - 1];
+    sfx_sonar();
+}
+
+fn sonar_update() {
+    if (g_sonar_cd > 0) { g_sonar_cd -= 1; }
+    if (g_relic_dir_t > 0) { g_relic_dir_t -= 1; }
+
+    // Decay tile afterglow every 2 ticks to keep ThinIR budget tiny
+    g_ping_decay_t += 1;
+    if (g_ping_decay_t >= 2) {
+        g_ping_decay_t = 0;
+        let pt: u8[] = g_ping_tile[..];
+        let x0: i64 = iclamp(g_cam_x / TILE_SZ - 2, 0, MAP_W - 1);
+        let x1: i64 = iclamp((g_cam_x + SCR_W) / TILE_SZ + 2, 0, MAP_W - 1);
+        let y0: i64 = iclamp(g_cam_y / TILE_SZ - 2, 0, MAP_H - 1);
+        let y1: i64 = iclamp((g_cam_y + VIEW_H) / TILE_SZ + 2, 0, MAP_H - 1);
+        for (let mut ty: i64 = y0; ty <= y1; ty += 1) {
+            let row: i64 = ty * MAP_W;
+            for (let mut tx: i64 = x0; tx <= x1; tx += 1) {
+                let v: i64 = pt[row + tx] as i64;
+                if (v > 2) { pt[row + tx] = (v - 2) as u8; }
+                else if (v > 0) { pt[row + tx] = 0; }
+            }
+        }
+    }
+
+    if (!g_sonar_on) { return; }
+    let r_prev: i64 = g_sonar_r;
+    g_sonar_r += 4;
+    let r_now: i64 = g_sonar_r;
+    let r0sq: i64 = (r_prev - 6) * (r_prev - 6);
+    let r1sq: i64 = (r_now + 4) * (r_now + 4);
+
+    // Illuminate tiles intersected by the sonar ring shell
+    let m: u8[] = g_map[..];
+    let pt: u8[] = g_ping_tile[..];
+    let ex: u8[] = g_explored[..];
+    let tx0: i64 = iclamp((g_sonar_x - r_now - 6) / TILE_SZ, 0, MAP_W - 1);
+    let tx1: i64 = iclamp((g_sonar_x + r_now + 6) / TILE_SZ, 0, MAP_W - 1);
+    let ty0: i64 = iclamp((g_sonar_y - r_now - 6) / TILE_SZ, 0, MAP_H - 1);
+    let ty1: i64 = iclamp((g_sonar_y + r_now + 6) / TILE_SZ, 0, MAP_H - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        let wy: i64 = ty * TILE_SZ + 5 - g_sonar_y;
+        let wy2: i64 = wy * wy;
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            let wx: i64 = tx * TILE_SZ + 5 - g_sonar_x;
+            let d2: i64 = wx * wx + wy2;
+            if (d2 >= r0sq && d2 <= r1sq) {
+                let idx: i64 = row + tx;
+                let t: i64 = m[idx] as i64;
+                ex[idx] = 1;
+                if (t == T_CRACKED) {
+                    pt[idx] = 180;
+                } else if (t != T_WATER) {
+                    if ((pt[idx] as i64) < 92) { pt[idx] = 92; }
+                }
+            }
+        }
+    }
+
+    // Ping Acoustic Resonance Pylons
+    let ptx: i64[] = g_pylon_tx[..];
+    let pty: i64[] = g_pylon_ty[..];
+    let pon: i64[] = g_pylon_on[..];
+    for (let mut i: i64 = 0; i < g_pylon_n; i += 1) {
+        if (pon[i] != 0) { continue; }
+        let dx: i64 = ptx[i] * TILE_SZ + 5 - g_sonar_x;
+        let dy: i64 = pty[i] * TILE_SZ + 5 - g_sonar_y;
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 <= r1sq) {
+            pon[i] = 1;
+            g_pylon_lit += 1;
+            sfx_pylon(g_pylon_lit);
+            spawn_part(ptx[i] * TILE_SZ + 5, pty[i] * TILE_SZ + 3, 0, -10, GLOW, 24);
+            if (g_pylon_lit >= g_pylon_n) {
+                unlock_zone_gates();
+            } else {
+                set_toast(2, 75);
+            }
+        }
+    }
+
+    // Ping pickups & track nearest relic bearing
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pgl: i64[] = pk_glow[..];
+    let mut best_d2: i64 = 999999;
+    let mut found_rel: bool = false;
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pk[i] == PK_NONE) { continue; }
+        let dx: i64 = px[i] + 3 - g_sonar_x;
+        let dy: i64 = py[i] + 3 - g_sonar_y;
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 <= r1sq) { pgl[i] = 110; }
+        if (pk[i] == PK_RELIC && d2 < best_d2) {
+            best_d2 = d2;
+            g_relic_dir_x = dx;
+            g_relic_dir_y = dy;
+            found_rel = true;
+        }
+    }
+    if (found_rel) { g_relic_dir_t = 180; }
+
+    // Uncloak & stun fauna within sonar ring
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+        if (ck[i] == CR_NONE) { continue; }
+        let dx: i64 = cx[i] / FP + 5 - g_sonar_x;
+        let dy: i64 = cy[i] / FP + 5 - g_sonar_y;
+        let d2: i64 = dx * dx + dy * dy;
+        if (d2 >= r0sq && d2 <= r1sq) {
+            cgl[i] = 120;
+            if (cst[i] < 45) { cst[i] = 45; }
+        }
+    }
+
+    // Ping Pelagic Warden Leviathan -> illuminate & expose weak-node!
+    if (g_boss_state == 1) {
+        let bx: i64[] = g_boss_x[..];
+        let by: i64[] = g_boss_y[..];
+        let dx: i64 = bx[0] / FP + 6 - g_sonar_x;
+        let dy: i64 = by[0] / FP + 6 - g_sonar_y;
+        if (dx * dx + dy * dy <= r1sq) {
+            g_boss_glow = 200;
+            if (g_boss_weak_t <= 0) {
+                g_boss_weak_t = 210;
+                set_toast(4, 85);
+            }
+        }
+    }
+
+    if (g_sonar_r >= g_sonar_max) {
+        g_sonar_on = false;
+    }
+}
+
+fn grapple_fire() {
+    g_grap_st = 1;
+    g_grap_d = 4;
+    g_grap_max = GRAPPLE_LEN[g_lv_thrust - 1];
+    g_grap_dx = p_aim_x;
+    g_grap_dy = p_aim_y;
+    if (g_grap_dx == 0 && g_grap_dy == 0) { g_grap_dx = p_face; }
+    g_grap_x = p_x / FP + 5;
+    g_grap_y = p_y / FP + 4;
+    g_grap_pick = -1;
+    sfx_grapple();
+}
+
+fn grapple_update() {
+    if (g_grap_st == 0) { return; }
+    let ox: i64 = p_x / FP + 5;
+    let oy: i64 = p_y / FP + 4;
+
+    if (g_grap_st == 1) {
+        g_grap_d += 5;
+        let step_x: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dx * 7) : (g_grap_dx * 10);
+        let step_y: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dy * 7) : (g_grap_dy * 10);
+        g_grap_x = ox + (step_x * g_grap_d) / 10;
+        g_grap_y = oy + (step_y * g_grap_d) / 10;
+
+        // Check tile hits (Crystal cut / Cracked secret wall break / solid bounce)
+        let tx: i64 = g_grap_x / TILE_SZ;
+        let ty: i64 = g_grap_y / TILE_SZ;
+        let t: i64 = map_get(tx, ty);
+        if (t == T_CRYSTAL) {
+            map_set(tx, ty, T_WATER);
+            g_gate_mask = g_gate_mask | (1 << (8 + g_zone));
+            g_dive_score += 40;
+            commit_score_live();
+            sfx_crystal();
+            for (let mut k: i64 = 0; k < 5; k += 1) {
+                spawn_part(g_grap_x, g_grap_y, rnd(24) - 12, rnd(24) - 12, FROST, 18);
+            }
+            g_grap_st = 2;
+        } else if (t == T_CRACKED) {
+            map_set(tx, ty, T_WATER);
+            g_gate_mask = g_gate_mask | (1 << (4 + g_zone));
+            g_dive_score += 80;
+            commit_score_live();
+            save_progress();
+            sfx_crystal();
+            set_toast(5, 90);
+            for (let mut k: i64 = 0; k < 6; k += 1) {
+                spawn_part(g_grap_x, g_grap_y, rnd(24) - 12, rnd(24) - 12, MIST, 20);
+            }
+            g_grap_st = 2;
+        } else if (tile_is_solid(t)) {
+            spawn_part(g_grap_x, g_grap_y, rnd(14) - 7, rnd(14) - 7, SPARK, 10);
+            g_grap_st = 2;
+        }
+
+        // Check pickups to latch and reel in
+        let pk: i64[] = pk_kind[..];
+        let px: i64[] = pk_x[..];
+        let py: i64[] = pk_y[..];
+        if (g_grap_pick < 0) {
+            for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+                if (pk[i] == PK_NONE) { continue; }
+                if (iabs(g_grap_x - (px[i] + 3)) <= 9 && iabs(g_grap_y - (py[i] + 3)) <= 9) {
+                    g_grap_pick = i;
+                    g_grap_st = 2;
+                    sfx_reel();
+                    break;
+                }
+            }
+        }
+
+        // Check fauna strike
+        let ck: i64[] = cr_kind[..];
+        let cx: i64[] = cr_x[..];
+        let cy: i64[] = cr_y[..];
+        let chp: i64[] = cr_hp[..];
+        let cst: i64[] = cr_stun[..];
+        for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+            if (ck[i] == CR_NONE) { continue; }
+            if (iabs(g_grap_x - (cx[i] / FP + 5)) <= 9 && iabs(g_grap_y - (cy[i] / FP + 5)) <= 9) {
+                chp[i] -= 1;
+                cst[i] = 95;
+                sfx_reel();
+                spawn_part(g_grap_x, g_grap_y, rnd(20) - 10, rnd(20) - 10, TIDE, 16);
+                if (chp[i] <= 0) {
+                    ck[i] = CR_NONE;
+                    g_dive_pearls += 8;
+                    g_dive_score += 60;
+                    commit_score_live();
+                }
+                g_grap_st = 2;
+                break;
+            }
+        }
+
+        // Check Leviathan exposed weak-node strike!
+        if (g_boss_state == 1 && g_boss_weak_t > 0) {
+            let wn: i64 = boss_weak_seg();
+            let bx: i64[] = g_boss_x[..];
+            let by: i64[] = g_boss_y[..];
+            if (iabs(g_grap_x - (bx[wn] / FP + 6)) <= 11 && iabs(g_grap_y - (by[wn] / FP + 6)) <= 11) {
+                boss_take_hit();
+                g_grap_st = 2;
+            }
+        }
+
+        if (g_grap_d >= g_grap_max) {
+            g_grap_st = 2;
+        }
+    } else {
+        g_grap_d -= 6;
+        if (g_grap_d <= 0) {
+            if (g_grap_pick >= 0) {
+                player_collect_pickup(g_grap_pick);
+                g_grap_pick = -1;
+            }
+            g_grap_st = 0;
+            return;
+        }
+        let step_x: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dx * 7) : (g_grap_dx * 10);
+        let step_y: i64 = (g_grap_dx != 0 && g_grap_dy != 0) ? (g_grap_dy * 7) : (g_grap_dy * 10);
+        g_grap_x = ox + (step_x * g_grap_d) / 10;
+        g_grap_y = oy + (step_y * g_grap_d) / 10;
+        if (g_grap_pick >= 0) {
+            pk_x[g_grap_pick] = g_grap_x - 3;
+            pk_y[g_grap_pick] = g_grap_y - 3;
+        }
+    }
+}
+
+fn player_update() {
+    g_camp_ticks += 1;   // the campaign clock: only dive ticks where the bathysphere is steered
+    // saved every 20 s of a dive, charged 20 s ahead (tw_clock_val): a reload can cost time and cannot refund it
+    if (g_camp_timed && g_camp_ticks % TW_CLOCK_SAVE_TICKS == 0) { save(SAV_CAMP_TICKS, tw_clock_val()); }
+    if (p_invuln > 0) { p_invuln -= 1; }
+    if (p_portal_cd > 0) { p_portal_cd -= 1; }
+
+    let mut ix: i64 = 0;
+    let mut iy: i64 = 0;
+    if (btn(LEFT)) { ix -= 1; }
+    if (btn(RIGHT)) { ix += 1; }
+    if (btn(UP)) { iy -= 1; }
+    if (btn(DOWN)) { iy += 1; }
+    if (ix != 0 || iy != 0) {
+        p_aim_x = ix;
+        p_aim_y = iy;
+        if (ix != 0) { p_face = ix; }
+    }
+
+    let max_v: i64 = THRUST_MAX_V[g_lv_thrust - 1];
+    let acc: i64 = 4 + g_lv_thrust;
+    p_vx += ix * acc;
+    p_vy += iy * acc;
+
+    // Gentle upward buoyancy when hovering idle
+    if (iy == 0 && (g_tick & 7) == 0 && p_vy > -3) { p_vy -= 1; }
+
+    // Tile interactions at bathysphere center
+    let cx: i64 = p_x / FP + 5;
+    let cy: i64 = p_y / FP + 4;
+    let ct: i64 = map_get(cx / TILE_SZ, cy / TILE_SZ);
+    p_in_curr = 0;
+    if (ct == T_CURR_R) { p_vx += 5; p_in_curr = 1; }
+    else if (ct == T_CURR_L) { p_vx -= 5; p_in_curr = 1; }
+    else if (ct == T_CURR_U) { p_vy -= 5; p_in_curr = 1; }
+    else if (ct == T_CURR_D) { p_vy += 5; p_in_curr = 1; }
+    else if (ct == T_KELP) { p_vx = (p_vx * 5) / 6; p_vy = (p_vy * 5) / 6; }
+
+    // Water drag & speed clamp
+    p_vx = (p_vx * 13) / 16;
+    p_vy = (p_vy * 13) / 16;
+    let cap: i64 = (p_in_curr != 0) ? (max_v + 10) : max_v;
+    p_vx = iclamp(p_vx, -cap, cap);
+    p_vy = iclamp(p_vy, -cap, cap);
+
+    // Axis-separated AABB slide collision (10x8 sub hitbox)
+    let nx: i64 = p_x + p_vx;
+    if (!box_hits_solid(nx / FP + 1, p_y / FP + 1, 9, 7)) {
+        p_x = nx;
+    } else {
+        p_vx = 0;
+    }
+    let ny: i64 = p_y + p_vy;
+    if (!box_hits_solid(p_x / FP + 1, ny / FP + 1, 9, 7)) {
+        p_y = ny;
+    } else {
+        p_vy = 0;
+    }
+
+    // Wake bubbles when thrusting
+    if ((ix != 0 || iy != 0) && (g_tick & 7) == 0) {
+        spawn_part(p_x / FP + (p_face > 0 ? 1 : 10), p_y / FP + 4, -p_face * 4, -5, TIDE, 16);
+    }
+
+    // Explore map radius around bathysphere
+    if ((g_tick & 3) == 0) {
+        mark_explored_near(p_x / FP + 5, p_y / FP + 4, 24);
+    }
+
+    // Depth meter & crush pressure check
+    let py_px: i64 = iclamp(p_y / FP, 0, WORLD_H);
+    p_depth_m = ZONE_DEPTH_MIN[g_zone] + (py_px * ZONE_DEPTH_SPAN[g_zone]) / WORLD_H;
+    if (p_depth_m > g_dive_max_m) { g_dive_max_m = p_depth_m; }
+    if (p_depth_m > g_best_depth) { g_best_depth = p_depth_m; }
+
+    let safe_m: i64 = HULL_SAFE_M[g_lv_hull - 1];
+    if (p_depth_m > safe_m) {
+        p_crush_t += 1;
+        sfx_creak();
+        if (p_crush_t >= 78) {
+            p_crush_t = 0;
+            player_hurt(1, 0, -6);
+        }
+    } else {
+        p_crush_t = 0;
+    }
+
+    // O2 refill (O2 Dome / Dive Bell) vs depletion
+    if (ct == T_O2_DOME || ct == T_BELL) {
+        if (p_o2 < p_max_o2) {
+            p_o2 = iclamp(p_o2 + 12, 0, p_max_o2);
+            sfx_o2();
+            if ((g_tick & 5) == 0) {
+                spawn_part(cx + rnd(6) - 3, cy, 0, -9, FROST, 18);
+            }
+        }
+    } else {
+        let drain: i64 = 1 + (g_zone >= 2 ? 1 : 0);
+        if ((g_tick & 1) == 0) {
+            p_o2 -= drain;
+        }
+        if (p_o2 <= 0) {
+            p_o2 = 0;
+            dive_finish(false);
+            return;
+        }
+    }
+
+    // Dive Bell extraction (hold B for 36 ticks) or Sonar Ping (tap B)
+    if (ct == T_BELL && btn(BTN_B)) {
+        p_bell_hold += 1;
+        if (p_bell_hold >= 36) {
+            p_bell_hold = 0;
+            dive_finish(true);
+            return;
+        }
+    } else {
+        if (p_bell_hold > 0 && p_bell_hold < 12 && g_sonar_cd <= 0) {
+            sonar_start();
+        }
+        p_bell_hold = 0;
+        if (ct != T_BELL && btnp(BTN_B) && g_sonar_cd <= 0) {
+            sonar_start();
+        }
+    }
+
+    // Salvage Grapple / Cutting Lance (A)
+    if (btnp(BTN_A) && g_grap_st == 0) {
+        grapple_fire();
+    }
+
+    grapple_update();
+    sonar_update();
+
+    // Direct touch collection of pearls & relics
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pk[i] == PK_NONE) { continue; }
+        if (iabs(cx - (px[i] + 3)) <= 8 && iabs(cy - (py[i] + 3)) <= 8) {
+            player_collect_pickup(i);
+        }
+    }
+
+    // Zone ascent / descent portals
+    if (p_portal_cd <= 0) {
+        if (ct == T_PORTAL_UP) {
+            if (g_zone == 0) {
+                dive_finish(true);
+                return;
+            } else {
+                sfx_confirm();
+                zone_enter(g_zone - 1, true);
+                return;
+            }
+        } else if (ct == T_PORTAL_DN && g_zone < 3) {
+            sfx_confirm();
+            zone_enter(g_zone + 1, false);
+            return;
+        }
+    }
+
+    camera_update(false);
+}
+// --- end import: player.ember ---
+// --- begin import: harbour.ember ---
+// ============================================================================
+// harbour.ember - Tidewatch Dock diorama, Drydock Shop, Fast-Drop & Relics
+// ============================================================================
+
+fn ui_center_text(s: u8[], y: i64, col: i64, shad: i64) {
+    let x: i64 = (SCR_W - textw(s)) / 2;
+    if (shad >= 0) {
+        color(shad);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn ui_box(x: i64, y: i64, w: i64, h: i64, bg: i64, border: i64) {
+    color(bg);
+    rect(x, y, w, h);
+    color(border);
+    rectb(x, y, w, h);
+    pset(x + 1, y + 1, FOG);
+    pset(x + w - 2, y + 1, FOG);
+    pset(x + 1, y + h - 2, FOG);
+    pset(x + w - 2, y + h - 2, FOG);
+}
+
+fn draw_zone_name(z: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (z == 0) { text("KELP SHELF"); }
+    else if (z == 1) { text("SUNKEN LOCKS"); }
+    else if (z == 2) { text("THERMAL RIFT"); }
+    else { text("HADAL VAULT"); }
+}
+
+fn draw_relic_name(id: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    if (id == 0) { text("BRASS COMPASS"); }
+    else if (id == 1) { text("SCHOONER BELL"); }
+    else if (id == 2) { text("KELP SEXTANT"); }
+    else if (id == 3) { text("TIDAL LOCKET"); }
+    else if (id == 4) { text("SUNKEN ASTROLABE"); }
+    else if (id == 5) { text("SLUICE KEYSTONE"); }
+    else if (id == 6) { text("BRONZE TUNING FORK"); }
+    else if (id == 7) { text("LOCKMASTER SEAL"); }
+    else if (id == 8) { text("BRINE PRISM"); }
+    else if (id == 9) { text("FROST BAROMETER"); }
+    else if (id == 10) { text("NAUTILUS CHALICE"); }
+    else if (id == 11) { text("RIFT CHRONOMETER"); }
+    else if (id == 12) { text("HADAL LANTERN"); }
+    else if (id == 13) { text("TRENCH MONOLITH"); }
+    else if (id == 14) { text("WARDEN FANG"); }
+    else { text("ABYSSAL CROWN"); }
+}
+
+// ---- Mode 0: Animated Tidewatch Dock Lighthouse Diorama ----
+fn draw_title_diorama() {
+    backlight(96);
+    camera(0, 0);
+    light(-1);
+    cls(VOID);
+
+    // Overcast cool maritime sky bands
+    color(NIGHT);
+    rect(0, 0, SCR_W, 56);
+    color(DUSK);
+    rect(0, 56, SCR_W, 32);
+    color(SLATE);
+    rect(0, 84, SCR_W, 4);
+
+    // Subtle mist clouds & faint stars
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let sx: i64 = (i * 37 + 11) % SCR_W;
+        let sy: i64 = (i * 19 + 5) % 44;
+        pset(sx, sy, ((g_tick / 20 + i) & 3) == 0 ? FROST : FOG);
+    }
+    let drift: i64 = (g_tick / 5) % SCR_W;
+    color(SLATE);
+    rect((drift + 10) % SCR_W, 44, 34, 4);
+    rect((drift + 92) % SCR_W, 50, 42, 3);
+
+    // Sweeping warm lighthouse beam (hardware light(96))
+    let ph: i64 = g_tick % 160;
+    let sweep: i64 = ph < 80 ? ph : (160 - ph);
+    let beam_x: i64 = 48 + sweep + sweep / 3;
+    let beam_y: i64 = 52 + (sweep / 7);
+    light(96);
+    for (let mut dy: i64 = -7; dy <= 7; dy += 1) {
+        let edge: bool = iabs(dy) >= 5;
+        color(edge ? AMBER : GLOW);
+        line(26, 69, beam_x - iabs(dy) * 2, beam_y + dy);
+    }
+
+    // Rocky headland & Lighthouse tower
+    light(-1);
+    color(DUSK);
+    rect(0, 84, 42, 16);
+    color(SLATE);
+    rect(4, 82, 34, 6);
+    spr(SPR_LIGHTHOUSE, 18, 65, 0);
+    light(100);
+    color(SPARK);
+    rect(22, 68, 4, 3);
+
+    // Steel pier & salvage crane on right
+    light(-1);
+    color(DUSK);
+    rect(104, 86, 56, 5);
+    color(STEEL);
+    rect(104, 85, 56, 2);
+    for (let mut px: i64 = 108; px < 158; px += 12) {
+        color(SLATE);
+        rect(px, 90, 3, 18);
+    }
+    spr(SPR_CRANE, 114, 72, 0);
+
+    // Rippling dark ocean tide
+    color(NIGHT);
+    rect(0, 88, SCR_W, 56);
+    color(VOID);
+    rect(0, 118, SCR_W, 26);
+    for (let mut row: i64 = 0; row < 5; row += 1) {
+        let wy: i64 = 91 + row * 9;
+        let wx0: i64 = ((g_tick / (2 + row)) + row * 23) % 32;
+        for (let mut x: i64 = -wx0; x < SCR_W; x += 28) {
+            color(row < 2 ? TIDE : DUSK);
+            rect(x, wy, 10 - row, 1);
+        }
+    }
+    // Warm lighthouse shimmer on water
+    light(92);
+    color(AMBER);
+    rect(22 + sweep / 2, 92, 16, 1);
+    color(GLOW);
+    rect(26 + sweep / 2, 96, 10, 1);
+
+    // Bobbing bathysphere suspended from crane
+    let bob: i64 = ((g_tick / 16) & 3);
+    let by: i64 = 98 + (bob == 1 ? 1 : (bob == 3 ? -1 : 0));
+    light(-1);
+    color(FOG);
+    line(124, 77, 124, by + 1);
+    light(96);
+    spr(SPR_SUB_IDLE, 118, by, 1);
+    // Gentle rising bubbles
+    let bub_y: i64 = 114 - ((g_tick / 3) % 24);
+    light(100);
+    pset(112, bub_y, TIDE);
+    pset(132, 116 - (((g_tick + 12) / 3) % 24), FROST);
+
+    // Title Banner & Prompt
+    light(100);
+    textscale(2);
+    ui_center_text("TIDEWATCH", 12, FROST, VOID);
+    textscale(1);
+    ui_center_text("ABYSSAL SALVAGE", 26, TIDE, VOID);
+
+    if (g_best_score > 0) {
+        color(MIST);
+        cursor(42, 122);
+        text("BEST ");
+        num(g_best_score);
+        text("  ");
+        num(count_bits16(g_relic_mask));
+        text("/16");
+    }
+
+    let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
+    ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
+    if (tw_has_campaign()) { ui_center_text("B : NEW GAME", 112, FOG, VOID); }
+    if (g_new_ask) { draw_new_ask(); return; }
+    // the score hint only while SELECT would post a saved Warden score; otherwise the plain hint
+    if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint
+    if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }
+}
+
+// the confirm over the title: NO is the first choice, A takes it, B is always NO
+fn draw_new_ask() {
+    light(100);
+    color(VOID);
+    rect(16, 44, 128, 62);
+    color(FLAME);
+    rectb(16, 44, 128, 62);
+    ui_center_text("START A NEW CAMPAIGN?", 50, FROST, VOID);
+    ui_center_text("THE OLD ONE IS LOST", 62, AMBER, VOID);
+    ui_center_text("BEST SCORE STAYS", 72, FOG, VOID);
+    ui_center_text(g_new_yes ? "  NO     > YES <" : "> NO <     YES", 86, g_new_yes ? FLAME : SPARK, VOID);
+    ui_center_text("A: CHOOSE   B: NO", 97, FOG, VOID);
+}
+
+fn tick_title() {
+    if (g_new_ask) {
+        if (btnp(LEFT) || btnp(RIGHT) || btnp(UP) || btnp(DOWN)) { g_new_yes = !g_new_yes; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_new_ask = false; g_new_yes = false; sfx_cursor(); }
+        else if (btnp(BTN_A) || btnp(START)) {
+            if (g_new_yes) { tw_new_campaign(); sfx_confirm(); } else { sfx_cursor(); }
+            g_new_ask = false;
+            g_new_yes = false;
+        }
+        return;
+    }
+    if (btnp(BTN_B) && tw_has_campaign()) { g_new_ask = true; g_new_yes = false; sfx_cursor(); return; }
+    if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
+        // initials entry while a saved Warden score is waiting (boot opened its latch for it), else browse only
+        if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
+        return;
+    }
+    if (btnp(BTN_A) || btnp(START)) {
+        sfx_confirm();
+        g_mode = MODE_HARBOUR;
+        g_mode_t = 0;
+        g_harb_tab = TAB_DIVE;
+        g_harb_cur = g_drop_zone;
+    }
+}
+
+// ---- Mode 1: Tidewatch Harbour (Fast-Drop / Drydock / Relic Cabinet) ----
+fn drydock_get_lv(bay: i64) -> i64 {
+    if (bay == 0) { return g_lv_hull; }
+    if (bay == 1) { return g_lv_o2; }
+    if (bay == 2) { return g_lv_thrust; }
+    return g_lv_sonar;
+}
+
+fn drydock_buy(bay: i64) {
+    let lv: i64 = drydock_get_lv(bay);
+    if (lv >= 4) { sfx_creak(); return; }
+    let cost: i64 = UPG_COST[lv - 1];
+    if (g_pearls < cost) {
+        sfx_creak();
+        set_toast(8, 60);
+        return;
+    }
+    g_pearls -= cost;
+    if (bay == 0) { g_lv_hull += 1; }
+    else if (bay == 1) { g_lv_o2 += 1; }
+    else if (bay == 2) { g_lv_thrust += 1; }
+    else { g_lv_sonar += 1; }
+    save_progress();
+    sfx_upgrade();
+    set_toast(9, 75);
+}
+
+fn tick_harbour() {
+    // Switch tabs with LEFT/RIGHT (except inside 4x4 Relic Cabinet grid)
+    if (g_harb_tab != TAB_RELICS) {
+        if (btnp(LEFT)) {
+            g_harb_tab = (g_harb_tab + 2) % 3;
+            g_harb_cur = (g_harb_tab == TAB_DIVE) ? g_drop_zone : 0;
+            sfx_cursor();
+        } else if (btnp(RIGHT)) {
+            g_harb_tab = (g_harb_tab + 1) % 3;
+            g_harb_cur = (g_harb_tab == TAB_DIVE) ? g_drop_zone : 0;
+            sfx_cursor();
+        }
+    } else {
+        if (btnp(SELECT)) {
+            g_harb_tab = TAB_DIVE;
+            g_harb_cur = g_drop_zone;
+            sfx_cursor();
+        } else if (btnp(LEFT)) {
+            if ((g_harb_cur & 3) == 0) { g_harb_tab = TAB_DRYDOCK; g_harb_cur = 0; }
+            else { g_harb_cur -= 1; }
+            sfx_cursor();
+        } else if (btnp(RIGHT)) {
+            if ((g_harb_cur & 3) == 3) { g_harb_tab = TAB_DIVE; g_harb_cur = g_drop_zone; }
+            else { g_harb_cur += 1; }
+            sfx_cursor();
+        }
+    }
+
+    if (g_harb_tab == TAB_DIVE) {
+        if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
+        else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }
+        if (btnp(BTN_A) || btnp(START)) {
+            if (((g_zone_unlock >> g_harb_cur) & 1) != 0) {
+                g_drop_zone = g_harb_cur;
+                start_dive(g_drop_zone);
+            } else {
+                sfx_creak();
+                set_toast(10, 60);
+            }
+        }
+        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); tw_arm_wd(); }
+    } else if (g_harb_tab == TAB_DRYDOCK) {
+        if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
+        else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }
+        if (btnp(BTN_A)) { drydock_buy(g_harb_cur); }
+        if (btnp(START)) { start_dive(g_drop_zone); }
+        if (btnp(BTN_B)) { g_harb_tab = TAB_DIVE; g_harb_cur = g_drop_zone; sfx_cursor(); }
+    } else {
+        if (btnp(UP)) { g_harb_cur = (g_harb_cur + 12) & 15; sfx_cursor(); }
+        else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 4) & 15; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_harb_tab = TAB_DIVE; g_harb_cur = g_drop_zone; sfx_cursor(); }
+        if (btnp(START)) { start_dive(g_drop_zone); }
+    }
+}
+
+fn draw_harbour_tabs() {
+    color(NIGHT);
+    rect(0, 0, SCR_W, 14);
+    color(STEEL);
+    line(0, 14, SCR_W - 1, 14);
+
+    // 3 Tabs
+    color(g_harb_tab == TAB_DIVE ? TIDE : DUSK);
+    rect(3, 2, 26, 10);
+    color(g_harb_tab == TAB_DIVE ? VOID : MIST);
+    cursor(8, 5);
+    text("DIVE");
+
+    color(g_harb_tab == TAB_DRYDOCK ? TIDE : DUSK);
+    rect(31, 2, 34, 10);
+    color(g_harb_tab == TAB_DRYDOCK ? VOID : MIST);
+    cursor(34, 5);
+    text("DRYDOCK");
+
+    color(g_harb_tab == TAB_RELICS ? TIDE : DUSK);
+    rect(67, 2, 30, 10);
+    color(g_harb_tab == TAB_RELICS ? VOID : MIST);
+    cursor(70, 5);
+    text("RELICS");
+
+    // Banked Pearls & Relic Count
+    spr(SPR_HUD_PEARL, 104, 4, 0);
+    color(GLOW);
+    cursor(111, 5);
+    num(g_pearls);
+
+    spr(SPR_HUD_RELIC, 134, 4, 0);
+    color(AMBER);
+    cursor(142, 5);
+    num(count_bits16(g_relic_mask));
+}
+
+fn draw_harbour() {
+    backlight(96);
+    camera(0, 0);
+    light(100);
+    cls(VOID);
+    draw_harbour_tabs();
+
+    if (g_harb_tab == TAB_DIVE) {
+        ui_center_text("FAST-DROP DIVE BELL", 19, FROST, -1);
+        let safe_m: i64 = HULL_SAFE_M[g_lv_hull - 1];
+        for (let mut z: i64 = 0; z < 4; z += 1) {
+            let y: i64 = 29 + z * 24;
+            let sel: bool = g_harb_cur == z;
+            let unl: bool = ((g_zone_unlock >> z) & 1) != 0;
+            ui_box(6, y, 148, 21, sel ? DUSK : NIGHT, sel ? TIDE : SLATE);
+            if (sel) {
+                color(SPARK);
+                cursor(10, y + 4);
+                text(">");
+            }
+            if (unl) {
+                draw_zone_name(z, 17, y + 4, sel ? FROST : MIST);
+                color(FOG);
+                cursor(17, y + 12);
+                num(ZONE_DEPTH_MIN[z]);
+                text("-");
+                num(ZONE_DEPTH_MIN[z] + ZONE_DEPTH_SPAN[z]);
+                text("M");
+                let rcnt: i64 = zone_relic_count(z);
+                color(rcnt == 4 ? AMBER : MIST);
+                cursor(86, y + 4);
+                text("REL ");
+                num(rcnt);
+                text("/4");
+                let max_z: i64 = ZONE_DEPTH_MIN[z] + ZONE_DEPTH_SPAN[z];
+                color(safe_m >= max_z ? TIDE : FLAME);
+                cursor(86, y + 12);
+                if (safe_m >= max_z) { text("HULL OK"); } else { text("CRUSH!"); }
+            } else {
+                color(STEEL);
+                cursor(17, y + 8);
+                text("LOCKED - DESCEND TO FIND");
+            }
+        }
+        color(FOG);
+        cursor(10, 128);
+        text("A:PLUNGE  L/R:TABS  B:TITLE");
+    } else if (g_harb_tab == TAB_DRYDOCK) {
+        ui_center_text("TIDEWATCH DRYDOCK", 19, FROST, -1);
+        for (let mut b: i64 = 0; b < 4; b += 1) {
+            let y: i64 = 29 + b * 24;
+            let sel: bool = g_harb_cur == b;
+            let lv: i64 = drydock_get_lv(b);
+            ui_box(6, y, 148, 21, sel ? DUSK : NIGHT, sel ? TIDE : SLATE);
+            if (sel) {
+                color(SPARK);
+                cursor(10, y + 4);
+                text(">");
+            }
+            color(sel ? FROST : MIST);
+            cursor(17, y + 4);
+            if (b == 0) { text("HULL RATING"); }
+            else if (b == 1) { text("O2 BALLAST"); }
+            else if (b == 2) { text("TURBO THRUST"); }
+            else { text("SONAR ARRAY"); }
+
+            // 4 upgrade tier pips
+            for (let mut k: i64 = 0; k < 4; k += 1) {
+                color(k < lv ? TIDE : VOID);
+                rect(17 + k * 10, y + 12, 8, 4);
+                color(STEEL);
+                rectb(17 + k * 10, y + 12, 8, 4);
+            }
+
+            // Stat + Cost
+            color(FOG);
+            cursor(64, y + 12);
+            if (b == 0) { num(HULL_SAFE_M[lv - 1]); text(" M"); }
+            else if (b == 1) { num(O2_MAX_VAL[lv - 1]); text(" O2"); }
+            else if (b == 2) { num(GRAPPLE_LEN[lv - 1]); text(" PX"); }
+            else { num(SONAR_RAD[lv - 1]); text(" PX"); }
+
+            if (lv < 4) {
+                let cost: i64 = UPG_COST[lv - 1];
+                color(g_pearls >= cost ? GLOW : FOG);
+                cursor(114, y + 4);
+                num(cost);
+                text("P");
+            } else {
+                color(AMBER);
+                cursor(116, y + 4);
+                text("MAX");
+            }
+        }
+        color(FOG);
+        cursor(10, 128);
+        text("A:INSTALL  START:DIVE  L/R:TAB");
+    } else {
+        ui_center_text("SUNKEN RELIC CABINET", 19, FROST, -1);
+        for (let mut i: i64 = 0; i < 16; i += 1) {
+            let col: i64 = i & 3;
+            let row: i64 = i / 4;
+            let sx: i64 = 12 + col * 18;
+            let sy: i64 = 30 + row * 18;
+            let sel: bool = g_harb_cur == i;
+            let got: bool = ((g_relic_mask >> i) & 1) != 0;
+            color(sel ? DUSK : NIGHT);
+            rect(sx, sy, 15, 15);
+            color(sel ? SPARK : (got ? AMBER : SLATE));
+            rectb(sx, sy, 15, 15);
+            if (got) {
+                spr(SPR_RELIC, sx + 3, sy + 3, 0);
+            } else {
+                color(STEEL);
+                cursor(sx + 6, sy + 5);
+                text("?");
+            }
+        }
+
+        // Right-hand career ledger
+        ui_box(88, 30, 66, 70, NIGHT, SLATE);
+        color(TIDE);
+        cursor(93, 35);
+        text("CAREER LOG");
+        color(MIST);
+        cursor(93, 46);
+        text("BEST ");
+        num(g_best_score);
+        cursor(93, 56);
+        text("MAXM ");
+        num(g_best_depth);
+        cursor(93, 66);
+        text("DIVES ");
+        num(g_dives);
+        cursor(93, 78);
+        if (((g_zone_unlock >> 4) & 1) != 0) {
+            color(AMBER);
+            text("WARDEN SLAIN");
+        } else {
+            color(FOG);
+            text("WARDEN ALIVE");
+        }
+
+        // Selected Relic Name Bar
+        ui_box(8, 105, 144, 18, NIGHT, TIDE);
+        if (((g_relic_mask >> g_harb_cur) & 1) != 0) {
+            draw_relic_name(g_harb_cur, 14, 111, GLOW);
+        } else {
+            color(FOG);
+            cursor(14, 111);
+            text("UNDISCOVERED - ");
+            draw_zone_name(g_harb_cur / 4, 74, 111, TIDE);
+        }
+        color(FOG);
+        cursor(10, 128);
+        text("DPAD:INSPECT  B:DIVE  SELECT:TAB");
+    }
+
+    draw_toast();
+}
+
+// ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
+fn tick_summary() {
+    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
+    if (g_mode_t > 24 && (btnp(BTN_A) || btnp(START) || btnp(BTN_B))) {
+        sfx_confirm();
+        g_mode = MODE_HARBOUR;
+        g_mode_t = 0;
+        g_harb_tab = TAB_DRYDOCK;
+        g_harb_cur = 0;
+        music_enter_harbour();
+    }
+}
+
+fn draw_summary() {
+    backlight(96);
+    camera(0, 0);
+    light(100);
+    cls(VOID);
+    ui_box(12, 14, 136, 114, NIGHT, g_mode == MODE_VICTORY ? AMBER : TIDE);
+
+    if (g_mode == MODE_VICTORY) {
+        ui_center_text("WARDEN VANQUISHED!", 22, GLOW, VOID);
+    } else if (g_dive_extracted) {
+        ui_center_text("DIVE BELL EXTRACT", 22, FROST, VOID);
+    } else {
+        ui_center_text("EMERGENCY SURFACE", 22, FLAME, VOID);
+    }
+
+    color(STEEL);
+    line(22, 33, 138, 33);
+
+    color(MIST);
+    cursor(24, 42);
+    text("PEARLS BANKED:");
+    color(GLOW);
+    cursor(104, 42);
+    num(g_dive_pearls);
+
+    color(MIST);
+    cursor(24, 54);
+    text("RELICS FOUND:");
+    color(AMBER);
+    cursor(104, 54);
+    num(g_dive_relics);
+
+    color(MIST);
+    cursor(24, 66);
+    text("MAX DEPTH:");
+    color(TIDE);
+    cursor(104, 66);
+    num(g_dive_max_m);
+    text("M");
+
+    color(MIST);
+    cursor(24, 78);
+    text("DIVE SCORE:");
+    color(FROST);
+    cursor(104, 78);
+    num(g_dive_score);
+
+    color(MIST);
+    cursor(24, 92);
+    text("BEST SCORE:");
+    color(SPARK);
+    cursor(104, 92);
+    num(g_best_score);
+
+    if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
+        ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
+    }
+    if (g_dive_warden && g_mode_t > 24 && TW_PAR_MEASURED != 0) { lb_end_hint(101); }   // dark: no board to open, so no hint
+}
+// --- end import: harbour.ember ---
+// --- begin import: render.ember ---
+// ============================================================================
+// render.ember - Backlight/light() sonar pipeline, culled tiles, HUD & minimap
+// ============================================================================
+
+fn draw_toast() {
+    if (g_toast_t <= 0) { return; }
+    light(100);
+    camera(0, 0);
+    ui_box(18, 124, 124, 15, VOID, TIDE);
+    if (g_toast_id == 1) { ui_center_text("SUNKEN RELIC RECOVERED!", 129, GLOW, -1); }
+    else if (g_toast_id == 2) { ui_center_text("RESONANCE PYLON TUNED!", 129, AMBER, -1); }
+    else if (g_toast_id == 3) { ui_center_text("SLUICE GATE UNSEALED!", 129, SPARK, -1); }
+    else if (g_toast_id == 4) { ui_center_text("WEAK NODE EXPOSED! USE A", 129, AMBER, -1); }
+    else if (g_toast_id == 5) { ui_center_text("SECRET CAVERN BREACHED!", 129, TIDE, -1); }
+    else if (g_toast_id == 6) { ui_center_text("PELAGIC WARDEN VANQUISHED!", 129, GLOW, -1); }
+    else if (g_toast_id == 7) { ui_center_text("NODE SHATTERED! PING B!", 129, FROST, -1); }
+    else if (g_toast_id == 8) { ui_center_text("NEED MORE PEARLS!", 129, FLAME, -1); }
+    else if (g_toast_id == 9) { ui_center_text("UPGRADE INSTALLED!", 129, TIDE, -1); }
+    else { ui_center_text("DESCEND TO UNLOCK SECTOR", 129, MIST, -1); }
+}
+
+fn draw_tile_one(t: i64, wx: i64, wy: i64, ping: i64) {
+    if (t == T_ROCK) {
+        light(ping > 0 ? 95 : -1);
+        spr(SPR_TILE_ROCK, wx, wy, 0);
+        if (ping > 0) { color(TIDE); rectb(wx, wy, 10, 10); }
+    } else if (t == T_KELP) {
+        light(ping > 0 ? 95 : -1);
+        spr(SPR_TILE_KELP, wx, wy, ((g_tick / 20 + wx) & 1));
+    } else if (t == T_MASONRY) {
+        light(ping > 0 ? 95 : -1);
+        spr(SPR_TILE_MASONRY, wx, wy, 0);
+        if (ping > 0) { color(FROST); rectb(wx, wy, 10, 10); }
+    } else if (t == T_CRYSTAL) {
+        light(ping > 0 ? 98 : 68);
+        spr(SPR_TILE_CRYSTAL, wx, wy, 0);
+    } else if (t == T_GATE) {
+        light(ping > 0 ? 98 : 74);
+        spr(SPR_TILE_GATE, wx, wy, 0);
+    } else if (t == T_CRACKED) {
+        light(ping > 0 ? 98 : -1);
+        spr(SPR_TILE_CRACKED, wx, wy, 0);
+        if (ping > 0) {
+            color(((g_tick / 6) & 1) == 0 ? AMBER : GLOW);
+            line(wx + 2, wy + 2, wx + 7, wy + 7);
+            rectb(wx, wy, 10, 10);
+        }
+    } else if (t == T_CURR_R || t == T_CURR_L) {
+        light(ping > 0 ? 95 : 70);
+        let sh: i64 = (g_tick / 4) % 4;
+        let ox: i64 = (t == T_CURR_R) ? sh : -sh;
+        spr(SPR_TILE_CURR_H, wx + ox, wy, (t == T_CURR_L) ? 1 : 0);
+    } else if (t == T_CURR_U || t == T_CURR_D) {
+        light(ping > 0 ? 95 : 70);
+        let sh: i64 = (g_tick / 4) % 4;
+        let oy: i64 = (t == T_CURR_D) ? sh : -sh;
+        spr(SPR_TILE_CURR_V, wx, wy + oy, (t == T_CURR_D) ? 2 : 0);
+    } else if (t == T_O2_DOME) {
+        light(94);
+        spr(SPR_TILE_O2, wx, wy, 0);
+    } else if (t == T_PYLON) {
+        light(96);
+        spr(SPR_TILE_PYLON, wx, wy, 0);
+    } else if (t == T_BELL) {
+        light(100);
+        spr(SPR_TILE_BELL, wx, wy, 0);
+    } else if (t == T_PORTAL_UP) {
+        light(94);
+        spr(SPR_TILE_PORTAL_U, wx, wy, 0);
+    } else if (t == T_PORTAL_DN) {
+        light(94);
+        spr(SPR_TILE_PORTAL_D, wx, wy, 0);
+    }
+}
+
+fn draw_headlamp_cone() {
+    let sx: i64 = p_x / FP + 5;
+    let sy: i64 = p_y / FP + 4;
+    let dx: i64 = (p_aim_x == 0 && p_aim_y == 0) ? p_face : p_aim_x;
+    let dy: i64 = p_aim_y;
+    light(88);
+    color(DUSK);
+    circ(sx + dx * 16, sy + dy * 14, 10);
+    circ(sx + dx * 28, sy + dy * 24, 14);
+    color(SLATE);
+    line(sx + dx * 5, sy + dy * 4, sx + dx * 24, sy + dy * 20);
+}
+
+fn draw_world_entities() {
+    // Resonance Pylon halo when already tuned
+    let ptx: i64[] = g_pylon_tx[..];
+    let pty: i64[] = g_pylon_ty[..];
+    let pon: i64[] = g_pylon_on[..];
+    light(100);
+    for (let mut i: i64 = 0; i < g_pylon_n; i += 1) {
+        if (pon[i] != 0) {
+            color(((g_tick / 10) & 1) == 0 ? GLOW : TIDE);
+            circb(ptx[i] * TILE_SZ + 5, pty[i] * TILE_SZ + 3, 5 + ((g_tick / 8) & 1));
+        }
+    }
+
+    // Pickups (Pearls & Sunken Relics)
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pgl: i64[] = pk_glow[..];
+    let bob: i64 = ((g_tick / 14) & 1);
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        let k: i64 = pk[i];
+        if (k == PK_NONE) { continue; }
+        let x: i64 = px[i];
+        let y: i64 = py[i] + bob;
+        if (x < g_cam_x - 12 || x > g_cam_x + SCR_W + 12 || y < g_cam_y - 12 || y > g_cam_y + VIEW_H + 12) {
+            continue;
+        }
+        light(100);
+        if (k == PK_PEARL) {
+            spr(SPR_PEARL, x, y, 0);
+        } else {
+            spr(SPR_RELIC, x - 1, y - 1, 0);
+            if (((g_tick / 12 + i) & 1) == 0) {
+                color(GLOW);
+                circb(x + 3, y + 3, 6);
+            }
+        }
+        if (pgl[i] > 0) {
+            color(SPARK);
+            circb(x + 3, y + 3, 7 + ((g_tick / 5) & 1));
+        }
+    }
+
+    // Fauna (4 distinct species with bioluminescence / stealth)
+    let ck: i64[] = cr_kind[..];
+    let cx: i64[] = cr_x[..];
+    let cy: i64[] = cr_y[..];
+    let cvx: i64[] = cr_vx[..];
+    let cst: i64[] = cr_stun[..];
+    let cgl: i64[] = cr_glow[..];
+    let cph: i64[] = cr_phase[..];
+    for (let mut i: i64 = 0; i < g_cr_n; i += 1) {
+        let k: i64 = ck[i];
+        if (k == CR_NONE) { continue; }
+        let x: i64 = cx[i] / FP;
+        let y: i64 = cy[i] / FP;
+        if (x < g_cam_x - 16 || x > g_cam_x + SCR_W + 16 || y < g_cam_y - 16 || y > g_cam_y + VIEW_H + 16) {
+            continue;
+        }
+        let fl: i64 = cvx[i] < 0 ? 1 : 0;
+        if (k == CR_EEL) {
+            light(cgl[i] > 0 ? 96 : -1);
+            spr(((cph[i] / 8) & 1) == 0 ? SPR_EEL_A : SPR_EEL_B, x, y, fl);
+        } else if (k == CR_ANGLER) {
+            // Cloaked in gloom except glowing AMBER lure unless sonar-pinged!
+            if (cgl[i] > 0 || g_zone == 0) {
+                light(96);
+                spr(SPR_ANGLER, x, y, fl);
+            }
+            light(100);
+            let lx: i64 = fl == 0 ? (x + 10) : (x + 1);
+            color(((g_tick / 8) & 1) == 0 ? AMBER : GLOW);
+            circ(lx, y + 1, 1);
+        } else if (k == CR_JELLY) {
+            let shock: bool = (cph[i] % 96) >= 64;
+            light(shock ? 100 : 90);
+            spr(shock ? SPR_JELLY_B : SPR_JELLY_A, x, y, 0);
+            if (shock) {
+                color(((g_tick / 3) & 1) == 0 ? FROST : TIDE);
+                circb(x + 5, y + 5, 8);
+            }
+        } else if (k == CR_NAUTILUS) {
+            light(cgl[i] > 0 ? 96 : -1);
+            spr(SPR_NAUTILUS, x, y, fl);
+        }
+        if (cst[i] > 0) {
+            light(100);
+            color(FROST);
+            pset(x + 2, y - 2, FROST);
+            pset(x + 8, y - 2, TIDE);
+        }
+    }
+
+    // Pelagic Warden Leviathan (Zone 3)
+    if (g_zone == 3 && g_boss_state == 1) {
+        let bx: i64[] = g_boss_x[..];
+        let by: i64[] = g_boss_y[..];
+        let wn: i64 = boss_weak_seg();
+        let lit: bool = g_boss_glow > 0 || g_boss_hurt_t > 0;
+        for (let mut i: i64 = BOSS_SEGS - 1; i >= 0; i -= 1) {
+            let sx: i64 = bx[i] / FP;
+            let sy: i64 = by[i] / FP;
+            if (i == wn && g_boss_weak_t > 0) {
+                light(100);
+                spr(SPR_BOSS_NODE, sx, sy, 0);
+                color(((g_tick / 4) & 1) == 0 ? FLAME : SPARK);
+                circb(sx + 6, sy + 6, 8);
+            } else if (i == 0) {
+                light(lit ? 96 : -1);
+                spr(SPR_BOSS_HEAD, sx - 2, sy - 1, g_boss_vx < 0 ? 1 : 0);
+                light(100);
+                pset(sx + 4, sy + 5, AMBER);
+                pset(sx + 9, sy + 5, AMBER);
+            } else {
+                light(lit ? 92 : -1);
+                spr(SPR_BOSS_SEG, sx, sy, 0);
+                light(86);
+                pset(sx + 6, sy + 3, TIDE);
+            }
+        }
+        // Abyssal Orbs
+        let ox: i64[] = g_orb_x[..];
+        let oy: i64[] = g_orb_y[..];
+        let ol: i64[] = g_orb_life[..];
+        light(100);
+        for (let mut i: i64 = 0; i < MAX_ORBS; i += 1) {
+            if (ol[i] <= 0) { continue; }
+            color(TIDE);
+            circ(ox[i] / FP, oy[i] / FP, 3);
+            color(FROST);
+            pset(ox[i] / FP, oy[i] / FP, FROST);
+        }
+    }
+
+    // Retractable Grapple / Cutting Lance
+    if (g_grap_st != 0) {
+        light(100);
+        color(MIST);
+        line(p_x / FP + 5, p_y / FP + 4, g_grap_x, g_grap_y);
+        color(SPARK);
+        circ(g_grap_x, g_grap_y, 2);
+    }
+
+    // Bathysphere Player
+    let px_s: i64 = p_x / FP;
+    let py_s: i64 = p_y / FP;
+    let moving: bool = iabs(p_vx) + iabs(p_vy) > 4;
+    let mut sub_spr: i64 = moving ? SPR_SUB_THRUST : SPR_SUB_IDLE;
+    if (p_invuln > 0 && ((p_invuln / 4) & 1) == 0) { sub_spr = SPR_SUB_HIT; }
+    light(98);
+    spr(sub_spr, px_s, py_s, p_face < 0 ? 1 : 0);
+
+    // Dive Bell extraction hold ring
+    if (p_bell_hold > 0) {
+        light(100);
+        color(GLOW);
+        circb(px_s + 5, py_s + 4, 6 + p_bell_hold / 3);
+    }
+
+    // Expanding 360-deg Sonar Ping Wavefront
+    if (g_sonar_on) {
+        light(100);
+        color(FROST);
+        circb(g_sonar_x, g_sonar_y, g_sonar_r);
+        if (g_sonar_r > 5) {
+            color(TIDE);
+            circb(g_sonar_x, g_sonar_y, g_sonar_r - 3);
+        }
+    }
+
+    // Particles
+    let pp_x: i64[] = pt_x[..];
+    let pp_y: i64[] = pt_y[..];
+    let pp_c: i64[] = pt_col[..];
+    let pp_l: i64[] = pt_life[..];
+    light(100);
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pp_l[i] <= 0) { continue; }
+        pset(pp_x[i] / FP, pp_y[i] / FP, pp_c[i]);
+    }
+}
+
+fn draw_dive_hud() {
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(0, 0, SCR_W, HUD_H);
+    color(STEEL);
+    line(0, HUD_H - 1, SCR_W - 1, HUD_H - 1);
+
+    // Hull bar
+    let safe_m: i64 = HULL_SAFE_M[g_lv_hull - 1];
+    let hull_warn: bool = (p_hp <= 1 || p_depth_m > safe_m) && ((g_tick / 8) & 1) == 0;
+    spr(SPR_HUD_HULL, 2, 4, 0);
+    color(NIGHT);
+    rect(10, 4, 28, 5);
+    color(hull_warn ? FLAME : FROST);
+    rect(10, 4, (p_hp * 28) / p_max_hp, 5);
+    color(STEEL);
+    rectb(10, 4, 28, 5);
+
+    // O2 bar
+    let o2_low: bool = p_o2 * 4 < p_max_o2;
+    let o2_col: i64 = (o2_low && ((g_tick / 6) & 1) == 0) ? FLAME : TIDE;
+    color(o2_low ? FLAME : MIST);
+    cursor(42, 4);
+    text("O2");
+    color(NIGHT);
+    rect(52, 4, 30, 5);
+    color(o2_col);
+    rect(52, 4, (p_o2 * 30) / p_max_o2, 5);
+    color(STEEL);
+    rectb(52, 4, 30, 5);
+
+    // Depth meter (flashes FLAME if over crush depth)
+    let depth_col: i64 = (p_depth_m > safe_m && ((g_tick / 8) & 1) == 0) ? FLAME : MIST;
+    color(depth_col);
+    cursor(86, 4);
+    num(p_depth_m);
+    text("M");
+
+    // Dive pearls
+    spr(SPR_HUD_PEARL, 114, 4, 0);
+    color(GLOW);
+    cursor(121, 4);
+    num(g_dive_pearls);
+
+    // Pinged Relic Bearing Compass Chevron
+    if (g_relic_dir_t > 0) {
+        color(((g_tick / 10) & 1) == 0 ? AMBER : SPARK);
+        cursor(148, 4);
+        if (iabs(g_relic_dir_x) >= iabs(g_relic_dir_y)) {
+            if (g_relic_dir_x > 0) { text(">>"); } else { text("<<"); }
+        } else {
+            if (g_relic_dir_y > 0) { text("vv"); } else { text("^^"); }
+        }
+    } else if (g_sonar_cd <= 0) {
+        color(TIDE);
+        cursor(146, 4);
+        text("B*");
+    }
+
+    // Leviathan Boss HUD bar in Zone 3
+    if (g_zone == 3 && g_boss_state == 1) {
+        ui_box(22, 128, 116, 13, VOID, g_boss_weak_t > 0 ? AMBER : STEEL);
+        color(FROST);
+        cursor(27, 132);
+        text("WARDEN");
+        for (let mut i: i64 = 0; i < 3; i += 1) {
+            color(i < g_boss_hp ? (g_boss_weak_t > 0 ? AMBER : TIDE) : NIGHT);
+            rect(58 + i * 14, 132, 11, 5);
+            color(STEEL);
+            rectb(58 + i * 14, 132, 11, 5);
+        }
+        color(g_boss_weak_t > 0 ? SPARK : FOG);
+        cursor(104, 132);
+        if (g_boss_weak_t > 0) { text("A:HIT"); } else { text("B:PNG"); }
+    }
+}
+
+fn draw_minimap() {
+    camera(0, 0);
+    light(100);
+    ui_box(24, 20, 112, 108, VOID, TIDE);
+    draw_zone_name(g_zone, 30, 25, FROST);
+    color(MIST);
+    cursor(94, 25);
+    text("R ");
+    num(zone_relic_count(g_zone));
+    text("/4");
+
+    let m: u8[] = g_map[..];
+    let ex: u8[] = g_explored[..];
+    let ox: i64 = 32;
+    let oy: i64 = 35;
+    for (let mut ty: i64 = 0; ty < MAP_H; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        let py: i64 = oy + ty * 3;
+        for (let mut tx: i64 = 0; tx < MAP_W; tx += 1) {
+            let idx: i64 = row + tx;
+            if (ex[idx] == 0) { continue; }
+            let t: i64 = m[idx] as i64;
+            let mut c: i64 = NIGHT;
+            if (t == T_ROCK || t == T_MASONRY || t == T_CRACKED) { c = SLATE; }
+            else if (t == T_CRYSTAL) { c = FROST; }
+            else if (t == T_GATE || t == T_PYLON) { c = AMBER; }
+            else if (t == T_O2_DOME || t == T_PORTAL_UP || t == T_PORTAL_DN) { c = TIDE; }
+            else if (t == T_BELL) { c = GLOW; }
+            color(c);
+            rect(ox + tx * 3, py, 3, 3);
+        }
+    }
+
+    // Pinged relics on minimap
+    let pk: i64[] = pk_kind[..];
+    let px: i64[] = pk_x[..];
+    let py: i64[] = pk_y[..];
+    let pgl: i64[] = pk_glow[..];
+    for (let mut i: i64 = 0; i < g_pk_n; i += 1) {
+        if (pk[i] == PK_RELIC && pgl[i] > 0) {
+            color(AMBER);
+            rect(ox + (px[i] / TILE_SZ) * 3, oy + (py[i] / TILE_SZ) * 3, 3, 3);
+        }
+    }
+
+    // Player blip
+    let ptx: i64 = iclamp((p_x / FP + 5) / TILE_SZ, 0, MAP_W - 1);
+    let pty: i64 = iclamp((p_y / FP + 4) / TILE_SZ, 0, MAP_H - 1);
+    color(((g_tick / 8) & 1) == 0 ? SPARK : FROST);
+    rect(ox + ptx * 3, oy + pty * 3, 3, 3);
+
+    color(FOG);
+    cursor(30, 111);
+    text("SAFE ");
+    num(HULL_SAFE_M[g_lv_hull - 1]);
+    text("M  SEL:CLOSE");
+}
+
+fn draw_pause_modal() {
+    camera(0, 0);
+    light(100);
+    ui_box(34, 48, 92, 52, VOID, TIDE);
+    ui_center_text("PAUSED", 55, FROST, -1);
+    color(g_pause_cur == 0 ? SPARK : MIST);
+    cursor(46, 69);
+    text(g_pause_cur == 0 ? "> RESUME DIVE" : "  RESUME DIVE");
+    color(g_pause_cur == 1 ? SPARK : MIST);
+    cursor(46, 81);
+    text(g_pause_cur == 1 ? "> SURFACE HARBOUR" : "  SURFACE HARBOUR");
+}
+
+fn render_dive() {
+    backlight(ZONE_BACKLIGHT[g_zone]);
+    camera(0, 0);
+    light(-1);
+    cls(VOID);
+
+    // Subtle cool water depth backdrop
+    color(g_zone == 0 ? DUSK : NIGHT);
+    rect(0, HUD_H, SCR_W, g_zone == 3 ? 28 : 54);
+    if (g_zone == 0) {
+        // Dappled shallow sunbeams
+        color(SLATE);
+        let shift: i64 = (g_cam_x / 3) % 44;
+        for (let mut bx: i64 = -shift; bx < SCR_W; bx += 44) {
+            line(bx + 12, HUD_H, bx, HUD_H + 58);
+            line(bx + 15, HUD_H, bx + 3, HUD_H + 58);
+        }
+    }
+
+    let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    camera(g_cam_x + sx, g_cam_y - HUD_H + sy);
+
+    // Directional headlamp illumination pool
+    draw_headlamp_cone();
+
+    // Culled tilemap pass (local slice bindings outside loop!)
+    let m: u8[] = g_map[..];
+    let pt: u8[] = g_ping_tile[..];
+    let tx0: i64 = iclamp(g_cam_x / TILE_SZ, 0, MAP_W - 1);
+    let tx1: i64 = iclamp((g_cam_x + SCR_W) / TILE_SZ, 0, MAP_W - 1);
+    let ty0: i64 = iclamp(g_cam_y / TILE_SZ, 0, MAP_H - 1);
+    let ty1: i64 = iclamp((g_cam_y + VIEW_H) / TILE_SZ, 0, MAP_H - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        let row: i64 = ty * MAP_W;
+        let wy: i64 = ty * TILE_SZ;
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            let idx: i64 = row + tx;
+            let t: i64 = m[idx] as i64;
+            if (t == T_WATER) { continue; }
+            draw_tile_one(t, tx * TILE_SZ, wy, pt[idx] as i64);
+        }
+    }
+
+    draw_world_entities();
+    draw_dive_hud();
+    draw_toast();
+
+    if (g_minimap) {
+        draw_minimap();
+    } else if (g_paused) {
+        draw_pause_modal();
+    }
+}
+// --- end import: render.ember ---
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v2 and 3-6 char arcade initials submitter.
+// One canonical file: every cart that uses it carries a byte-identical copy (tests check this).
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+// The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
+// holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
+fn lb_ui_my_best() -> i64 {
+    let mr: i64 = lb_my_rank();
+    if (mr <= 0) { return -1; }
+    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+        if (lb_rank(i) == mr) { return lb_score(i); }
+    }
+    return -1;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            color(10); cursor(76, 41); text("FAILED");
+            color(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            color(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        color(2); rect(11, 24, 138, 12);
+        color(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            let best: i64 = lb_ui_my_best();
+            if (best > g_lb_run_score) {
+                let mut nd: i64 = 1;
+                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+                color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+            } else {
+                color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+            }
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+
+// ---- Save / Load Persistence (slots 0..11) ----
+fn load_progress() {
+    if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
+        g_best_score = iclamp(load(SAV_BEST_SCORE), 0, 9999999);
+        g_pearls = iclamp(load(SAV_PEARLS), 0, 999999);
+        let upg: i64 = load(SAV_UPGRADES);
+        g_lv_hull = iclamp(upg & 15, 1, 4);
+        g_lv_o2 = iclamp((upg >> 4) & 15, 1, 4);
+        g_lv_thrust = iclamp((upg >> 8) & 15, 1, 4);
+        g_lv_sonar = iclamp((upg >> 12) & 15, 1, 4);
+        g_relic_mask = load(SAV_RELIC_MASK) & 65535;
+        g_zone_unlock = load(SAV_ZONE_UNLOCK) | 1;
+        g_best_depth = iclamp(load(SAV_BEST_DEPTH), 0, 1000);
+        g_dives = iclamp(load(SAV_DIVES), 0, 99999);
+        g_gate_mask = load(SAV_GATE_MASK);
+        // slot 9 holds the campaign ticks + 1; 0 is a save that was never timed, so it cannot post a time
+        let ct: i64 = load(SAV_CAMP_TICKS);
+        g_camp_timed = ct > 0;
+        g_camp_ticks = iclamp(ct - 1, 0, 2000000000);
+        g_wd_ticks = iclamp(load(SAV_WARDEN_TICKS), 0, 2000000000);
+        g_wd_mask = iclamp(load(SAV_WARDEN_MASK), 0, 65536);
+        g_wd_eticks = iclamp(load(SAV_WARDEN_ETICKS), 0, 2000000000);
+        g_wd_emask = iclamp(load(SAV_WARDEN_EMASK), 0, 65536);
+        // while the par is unmeasured nothing is offered (a score saved by a dev build used the guessed par); with a
+        // marker the score is made from it again (tw_wd_resolve), so a stale slot 10 never wins over the marker
+        g_wd_post = TW_PAR_MEASURED != 0 ? iclamp(load(SAV_WARDEN_POST), 0, 2000000000) : 0;
+        tw_wd_resolve();
+    } else {
+        g_best_score = 0;
+        g_pearls = 0;
+        g_lv_hull = 1;
+        g_lv_o2 = 1;
+        g_lv_thrust = 1;
+        g_lv_sonar = 1;
+        g_relic_mask = 0;
+        g_zone_unlock = 1;
+        g_best_depth = 0;
+        g_dives = 0;
+        g_gate_mask = 0;
+        g_camp_timed = true;
+        g_camp_ticks = 0;
+        g_wd_post = 0;
+        g_wd_ticks = 0;
+        g_wd_mask = 0;
+        g_wd_eticks = 0;
+        g_wd_emask = 0;
+    }
+}
+
+fn save_progress() {
+    let upg: i64 = (g_lv_hull & 15) | ((g_lv_o2 & 15) << 4) | ((g_lv_thrust & 15) << 8) | ((g_lv_sonar & 15) << 12);
+    save(SAV_BEST_SCORE, g_best_score);
+    save(SAV_MAGIC, SAVE_MAGIC_VAL);
+    save(SAV_PEARLS, g_pearls);
+    save(SAV_UPGRADES, upg);
+    save(SAV_RELIC_MASK, g_relic_mask);
+    save(SAV_ZONE_UNLOCK, g_zone_unlock);
+    save(SAV_BEST_DEPTH, g_best_depth);
+    save(SAV_DIVES, g_dives);
+    save(SAV_GATE_MASK, g_gate_mask);
+    save(SAV_CAMP_TICKS, tw_clock_val());
+}
+
+// The saved campaign clock (slot 9, ticks + 1; 0 = never timed). While a dive runs it is charged TW_CLOCK_SAVE_TICKS
+// ahead of the live clock, and the dive saves it again every TW_CLOCK_SAVE_TICKS ticks, so the saved clock is never
+// behind the live one: a reload in the middle of a dive can cost the player up to 20 s of par, and can never refund
+// time. A save that is not in a dive (the dive's end, the harbour) writes the exact clock.
+fn tw_clock_val() -> i64 {
+    return g_camp_timed ? g_camp_ticks + 1 + g_clock_pad : 0;
+}
+
+// The Global Scoreboard ranks the campaign time to the Warden: 1000, plus 10 per dive-second under par, plus 250 per
+// relic. Pearls, creatures and dive scores are not in it (zone entry respawns them), and the clock counts only
+// ticks where the bathysphere is steered, so pause and the minimap cost nothing. A save made before the clock
+// existed has no campaign time, so it posts nothing.
+fn tw_score_at(ticks: i64, mask: i64) -> i64 {
+    let secs: i64 = ticks / 60;
+    let under: i64 = TW_PAR_SECS - secs;
+    return 1000 + 10 * (under > 0 ? under : 0) + 250 * count_bits16(mask & 65535);
+}
+
+fn tw_board_score() -> i64 {
+    if (!g_camp_timed || TW_PAR_MEASURED == 0) { return 0; }
+    return tw_score_at(g_camp_ticks, g_relic_mask);
+}
+
+// The Warden falls once per save and unlocks a zone bit, so its fight never runs again: the kill saves the campaign
+// clock (slot 11) and the relics held (slot 12) whatever TW_PAR_MEASURED says, and the end of its dive saves the clock
+// and the relics then (slots 13, 14). A build that has a measured par makes the score from those two pairs at load, as a
+// build that always had it: the larger of the kill's score and the dive end's, never from the relics held later. A save
+// with no campaign time has no marker.
+fn tw_wd_mark() {
+    if (!g_camp_timed) { return; }
+    // a better pair from an earlier campaign (a score still waiting to be sent after NEW GAME) is not overwritten by a lower kill
+    if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }
+    g_wd_own = true;
+    g_wd_ticks = g_camp_ticks + 1;
+    g_wd_mask = (g_relic_mask & 65535) + 1;
+    g_wd_eticks = 0;
+    g_wd_emask = 0;
+    save(SAV_WARDEN_TICKS, g_wd_ticks);
+    save(SAV_WARDEN_MASK, g_wd_mask);
+    save(SAV_WARDEN_ETICKS, 0);
+    save(SAV_WARDEN_EMASK, 0);
+}
+
+// the end of the Warden's dive: the clock and the relics are saved beside the kill's (whatever the flag says)
+fn tw_wd_mark_end() {
+    if (g_wd_ticks <= 0) { return; }
+    // the markers are an earlier campaign's waiting score (this dive's kill earned less, tw_wd_mark): its two pairs stay whole
+    // unless this dive ends above them, and then this dive's end becomes the one pair kept
+    if (!g_wd_own) { tw_wd_mark(); return; }
+    g_wd_eticks = g_camp_ticks + 1;
+    g_wd_emask = (g_relic_mask & 65535) + 1;
+    save(SAV_WARDEN_ETICKS, g_wd_eticks);
+    save(SAV_WARDEN_EMASK, g_wd_emask);
+}
+
+// the score the saved kill pair and dive-end pair make (the larger), 0 when there is no pair
+fn tw_wd_pair_score() -> i64 {
+    if (g_wd_ticks <= 0 || g_wd_mask <= 0) { return 0; }
+    let mut sc: i64 = tw_score_at(g_wd_ticks - 1, g_wd_mask - 1);
+    if (g_wd_eticks > 0 && g_wd_emask > 0) {
+        let e: i64 = tw_score_at(g_wd_eticks - 1, g_wd_emask - 1);
+        if (e > sc) { sc = e; }
+    }
+    return sc;
+}
+
+fn tw_wd_resolve() {
+    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+    let sc: i64 = tw_wd_pair_score();
+    g_wd_post = 0;
+    tw_wd_keep(sc);
+}
+
+// Save the Warden's board score (slot 10) and offer it from the title; a score of 0 (a save with no campaign time)
+// saves nothing.
+fn tw_wd_keep(score: i64) {
+    if (score <= 0) { return; }
+    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill
+    g_wd_post = score;
+    save(SAV_WARDEN_POST, score);
+}
+
+// does the save hold a campaign worth starting over (anything beyond a fresh one)?
+fn tw_has_campaign() -> bool {
+    return g_dives > 0 || g_pearls > 0 || g_relic_mask != 0 || g_zone_unlock > 1 || g_lv_hull + g_lv_o2 + g_lv_thrust + g_lv_sonar > 4;
+}
+
+// NEW GAME: a new timed campaign from the first harbour. The best score and a Warden score still waiting to be sent
+// (slot 10, and the kill markers 11..14 it is made from) are kept; everything else of the old campaign is gone.
+fn tw_new_campaign() {
+    g_pearls = 0;
+    g_lv_hull = 1;
+    g_lv_o2 = 1;
+    g_lv_thrust = 1;
+    g_lv_sonar = 1;
+    g_relic_mask = 0;
+    g_zone_unlock = 1;
+    g_best_depth = 0;
+    g_dives = 0;
+    g_gate_mask = 0;
+    g_camp_timed = true;
+    g_camp_ticks = 0;
+    g_clock_pad = 0;
+    g_drop_zone = 0;
+    save_progress();
+}
+
+fn commit_score_live() {
+    if (g_dive_score > g_best_score) {
+        g_best_score = g_dive_score;
+        save(SAV_BEST_SCORE, g_best_score);
+    }
+}
+
+// ---- Dive Transitions ----
+fn start_dive(zone_id: i64) {
+    lb_ui_run_begin();
+    g_clock_pad = TW_CLOCK_SAVE_TICKS;
+    g_dive_warden = false;
+    g_wd_own = false;
+    g_dives += 1;
+    player_init_dive();
+    zone_enter(zone_id, false);
+    g_mode = MODE_DIVE;
+    g_mode_t = 0;
+    g_paused = false;
+    g_minimap = false;
+    save_progress();
+    music_enter_dive();
+    sync_dive_music();
+    sfx_confirm();
+}
+
+fn dive_finish(extracted: bool) {
+    g_clock_pad = 0;
+    g_dive_extracted = extracted;
+    if (extracted) {
+        g_dive_score += g_dive_max_m + g_dive_pearls * 2;
+        g_pearls += g_dive_pearls;
+    } else {
+        let kept: i64 = g_dive_pearls / 2;
+        g_dive_pearls = kept;
+        g_pearls += kept;
+    }
+    commit_score_live();
+    save_progress();
+    if (g_dive_warden) { tw_wd_mark_end(); }
+    // The Warden falls once per save, so its post is saved (slot 10) until the board accepts it: leaving the screen
+    // or being offline then does not lose it, and the title offers it again on the next boot. The kill saved a first
+    // value (boss_take_hit); relics picked up since then raise it, and the time spent after the kill never lowers it
+    // (quitting at the kill and finishing the dive post the same score, at least).
+    let mut wd_score: i64 = g_dive_warden ? tw_board_score() : 0;
+    if (g_dive_warden && g_wd_post > wd_score) { wd_score = g_wd_post; }
+    lb_ui_run_end(wd_score, 0);
+    tw_wd_keep(wd_score);
+    g_paused = false;
+    g_minimap = false;
+    g_mode_t = 0;
+    if (g_zone == 3 && g_boss_state == 2) {
+        g_mode = MODE_VICTORY;
+        music_enter_harbour();
+    } else {
+        g_mode = MODE_SUMMARY;
+        if (extracted) {
+            sfx_bell();
+            music_enter_harbour();
+        } else {
+            sfx_surface_fail();
+        }
+    }
+}
+
+fn tick_pause() {
+    if (btnp(UP) || btnp(DOWN)) {
+        g_pause_cur = 1 - g_pause_cur;
+        sfx_cursor();
+    }
+    if (btnp(START) || btnp(BTN_B)) {
+        g_paused = false;
+        music_pause(0);
+        sfx_cursor();
+        return;
+    }
+    if (btnp(BTN_A)) {
+        if (g_pause_cur == 0) {
+            g_paused = false;
+            music_pause(0);
+            sfx_confirm();
+        } else {
+            music_pause(0);
+            dive_finish(true);
+        }
+    }
+}
+
+// ---- Ember Pocket Lifecycle Entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_progress();
+    tw_arm_wd();
+    g_mode = MODE_TITLE;
+    g_mode_t = 0;
+    g_paused = false;
+    g_minimap = false;
+    music_enter_harbour();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    g_mus_track = 0;
+    if (g_mode == MODE_DIVE) {
+        music_enter_dive();
+        sync_dive_music();
+    } else {
+        music_enter_harbour();
+    }
+}
+
+// The Warden's saved board score (slot 10) is offered from the title until the board accepts a post of it.
+// tw_arm_wd opens the run latch for it, at boot and whenever the title is entered; tw_wd_sync settles a post that
+// was queued (also when the board was closed before the answer came) and clears the slot once it was accepted.
+fn tw_arm_wd() {
+    if (TW_PAR_MEASURED == 0) { return; }
+    if (g_wd_post > 0 && !g_wd_wait) { lb_ui_run_end(g_wd_post, 0); }
+}
+
+// A queued post is followed by the cart's own flag, g_wd_wait: lb_ui_run_begin and lb_ui_run_end (a new dive, a dive's
+// end, the title) clear the overlay's wait, and the answer may come after that. The board is the only thing that
+// queues a request, so while g_wd_wait is set the status is the post's own answer: ready clears slot 10, an error
+// keeps it (and the title offers it again).
+fn tw_wd_sync() {
+    if (g_wd_post <= 0) { return; }
+    if (g_lb_sub_wait && g_lb_run_score == g_wd_post) { g_wd_wait = true; }
+    lb_ui_poll_sub();
+    if (!g_wd_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_wd_wait = false;
+        g_wd_post = 0;
+        save(SAV_WARDEN_POST, 0);
+        g_wd_ticks = 0;
+        save(SAV_WARDEN_TICKS, 0);
+        g_wd_mask = 0;
+        save(SAV_WARDEN_MASK, 0);
+        g_wd_eticks = 0;
+        save(SAV_WARDEN_ETICKS, 0);
+        g_wd_emask = 0;
+        save(SAV_WARDEN_EMASK, 0);
+    } else if (st == 3) {
+        // an error keeps the score; on the title with the latch closed (a new dive or the title cleared it) offer it again
+        g_wd_wait = false;
+        if (g_mode == MODE_TITLE && !g_lb_run_open) { tw_arm_wd(); }
+    }
+}
+
+@on_tick
+fn tick() {
+    tw_wd_sync();
+    if (g_lb_open) {
+        sfx_tick();
+        let open_now: bool = lb_ui_tick();
+        if (g_mode == MODE_TITLE) { draw_title_diorama(); } else { draw_summary(); }
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+    g_tick += 1;
+    g_mode_t += 1;
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_toast_t > 0) { g_toast_t -= 1; }
+    if (g_zone_fade > 0) { g_zone_fade -= 1; }
+    sfx_tick();
+
+    if (g_mode == MODE_TITLE) {
+        tick_title();
+        draw_title_diorama();
+    } else if (g_mode == MODE_HARBOUR) {
+        tick_harbour();
+        draw_harbour();
+    } else if (g_mode == MODE_DIVE) {
+        if (g_minimap) {
+            if (btnp(SELECT) || btnp(BTN_B)) {
+                g_minimap = false;
+                sfx_cursor();
+            }
+        } else if (g_paused) {
+            tick_pause();
+        } else {
+            if (btnp(SELECT)) {
+                g_minimap = true;
+                sfx_cursor();
+            } else if (btnp(START)) {
+                g_paused = true;
+                g_pause_cur = 0;
+                music_pause(1);
+                sfx_cursor();
+            } else {
+                player_update();
+                if (g_mode == MODE_DIVE) {
+                    creatures_update();
+                    sync_dive_music();
+                }
+            }
+        }
+        if (g_mode == MODE_DIVE) {
+            render_dive();
+        } else {
+            draw_summary();
+        }
+    } else {
+        tick_summary();
+        draw_summary();
+    }
+}

@@ -4,6 +4,8 @@ web/console/ember_console*.js -diff -text linguist-generated=true
 # core.autocrlf (Windows checkouts).
 console/carts/*.ember text eol=lf
 console/carts/*/*.ember text eol=lf
+web/console/carts/*.ember text eol=lf
+web/console/carts/index.json text eol=lf
 console/tests/golden.txt text eol=lf
 console/tests/fixtures/*.ember text eol=lf
 console/core/* text eol=lf

@@ -1,0 +1,9 @@
+// expect: 213
+// `x.len()` always means the length, also when the script has its own `fn len`; the plain call
+// `len(x)` stays the script's.
+fn len(s: i64[]) -> i64 { return 100; }
+fn main() -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    let s = a[..];
+    return len(s) + s.len() + a.len() + 107;   // 100 + 3 + 3 + 107
+}

@@ -100,6 +100,8 @@ const EK_CHAIN: i64 = 6;         // Chain Lamp, hangs from the top
 const EK_CLOUD: i64 = 7;         // Hush Cloud, a sponge
 const EK_THIM: i64 = 8;          // Thimble flyer
 const EK_LAMP: i64 = 9;          // Lantern turret
+const BELL_WARN_T: i64 = 40;      // ticks the Bellfly lane is marked before it dives in
+const CLOUD_HINT_HP: i64 = 6;     // a Hush Cloud this hurt (of 12) shows the ring it will burst into
 const EK_GILT: i64 = 10;         // Gilt Beetle, armoured
 // ---- hazard kinds ----
 const HZ_WALL: i64 = 1;          // a spire or a chain: solid
@@ -121,6 +123,8 @@ const SAV_BEST: i64 = 3;         // 3..5: best score per stage (at most 999,999)
 const SAV_OPTIONS: i64 = 6;      // bits 0-3 music volume; 4 autofire on A hold is always on (spare); 5 screen shake
 const SAV_RUNBEST: i64 = 7;      // best whole-run score
 const SAV_CLEARS: i64 = 8;       // times the game was finished (capped)
+const SAV_CLEAN: i64 = 9;        // times the game was finished with no continue (capped)
+const SAV_NOCONT: i64 = 10;      // 1 while the run since NEW GAME has never reached a lost screen (a legacy save holds 0: unproven)
 const SAV_SUM: i64 = 31;         // checksum of slots 0..30
 const SAV_LEN: i64 = 32;
 const SAV_MAGIC_VALUE: i64 = 0x53464C01;

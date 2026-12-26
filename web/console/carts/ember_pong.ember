@@ -1,0 +1,2352 @@
+// ============================================================================
+// EMBER PONG - Volcanic arcade paddle duel for Ember Pocket
+// ============================================================================
+// Battle through three escalating AI forge tiers (SPARK, FLAME, INFERNO) or
+// challenge a friend in 2P Local mode! Impart curve spin with paddle motion,
+// time Power Smashes to ignite the ball into a white-hot comet, and contest
+// mid-court Power-Up Orbs on the road to 7 points.
+//
+//   1P MODE:   UP / DOWN = Move    A (or L/R) = Charge Dash / Power Smash
+//   2P LOCAL:  P1 UP/DOWN + LEFT Smash    P2 A/B + RIGHT Smash
+//   START:     Start / Pause       SELECT: Cycle mode on title (online: Global Scoreboard)
+// ============================================================================
+
+// --- begin import: constants.ember ---
+// EMBER PONG - constants, layout, tuning, and flat game state arrays.
+
+// ---- fixed 16-color Ember Pocket palette ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- screen and court geometry ----
+const SCR_W: i64 = 160;
+const SCR_H: i64 = 144;
+const HUD_H: i64 = 16;
+const COURT_TOP: i64 = 18;
+const COURT_BOT: i64 = 133;
+const COURT_MID_Y: i64 = 75;
+const COURT_LEFT: i64 = 4;
+const COURT_RIGHT: i64 = 155;
+const COURT_MID_X: i64 = 80;
+const FP: i64 = 256;
+
+// ---- paddles and ball tuning ----
+const PAD_W: i64 = 5;
+const PAD_H_BASE: i64 = 24;
+const PAD_H_WIDE: i64 = 34;
+const PAD_X0: i64 = 12;
+const PAD_X1: i64 = 143;
+const PAD_SPEED: i64 = 620;
+const PAD_DASH_SPEED: i64 = 1240;
+const SMASH_CD_MAX: i64 = 105;
+const SMASH_WIN: i64 = 11;
+
+const BALL_R: i64 = 2;
+const BASE_SPD: i64 = 480;
+const MAX_SPD: i64 = 1120;
+const OVERDRIVE_SPD: i64 = 1280;
+const MAX_VY: i64 = 860;
+const WIN_SCORE: i64 = 7;
+
+// ---- top-level modes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_END: i64 = 2;
+
+// ---- play sub-states ----
+const ST_SERVE: i64 = 0;
+const ST_RALLY: i64 = 1;
+const ST_GOAL: i64 = 2;
+
+// ---- selectable match choices (title menu) ----
+const OPT_SPARK: i64 = 0;
+const OPT_FLAME: i64 = 1;
+const OPT_INFERNO: i64 = 2;
+const OPT_2P: i64 = 3;
+
+// ---- power-up types ----
+const PU_NONE: i64 = 0;
+const PU_EXPAND: i64 = 1;
+const PU_SPLIT: i64 = 2;
+const PU_SHIELD: i64 = 3;
+const PU_CURVE: i64 = 4;
+
+// ---- sprite slots ----
+const S_PU_WIDE: i64 = 0;
+const S_PU_SPLIT: i64 = 1;
+const S_PU_SHIELD: i64 = 2;
+const S_PU_CURVE: i64 = 3;
+const S_FLAME_SM: i64 = 4;
+
+// ---- popup message kinds ----
+const POP_NONE: i64 = 0;
+const POP_SMASH: i64 = 1;
+const POP_WIDE: i64 = 2;
+const POP_SPLIT: i64 = 3;
+const POP_SHIELD: i64 = 4;
+const POP_SURGE: i64 = 5;
+const POP_SAVE: i64 = 6;
+const POP_COMET: i64 = 7;
+const POP_GOAL_P1: i64 = 8;
+const POP_GOAL_P2: i64 = 9;
+
+// ---- capacities ----
+const MAX_BALLS: i64 = 2;
+const TRAIL_LEN: i64 = 8;
+const MAX_PARTS: i64 = 36;
+const MAX_RINGS: i64 = 6;
+const MAX_POPS: i64 = 4;
+
+// ---- save slots ----
+const SAVE_MAGIC: i64 = 45017;
+const SL_MAGIC: i64 = 0;
+const SL_BEST_RALLY: i64 = 1;
+const SL_WINS: i64 = 2;
+const SL_MAX_TIER: i64 = 3;
+const SL_STREAK: i64 = 4;
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember) ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
+const LB_BOARDS: i64 = 1;      // one board: "main", the 1P match score
+// 1: the board is live (the owner chose "cap the speed bonus" on 2026-12-21). 0 would make a won match score 0, so
+// nothing is posted. A par changed after boards are live rescales every posted score.
+const EP_PAR_MEASURED: i64 = 1;
+// the speed bonus is capped below the 1000 that separates two tiers, so a harder tier always ranks above an easier one
+// at the same margin, however fast a real player wins
+const EP_SPEED_CAP: i64 = 995;
+const LB_TIME_PAR_SECS: i64[3] = [100, 540, 530];   // per AI tier (SPARK, FLAME, INFERNO): a win in less than this many seconds earns 5 points per second saved; measured, see console/tests/scoreboards/pars.json
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// The run-end screen's hint. Online, once the run has a board score it names the number SELECT will post, which
+// is not always the score the screen shows. Offline it draws nothing, like lb_ui_draw_hint.
+fn lb_end_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+}
+
+// ---- global game state ----
+global g_mode: i64 = 0;
+global g_state: i64 = 0;
+global g_opt: i64 = 0;          // 0=SPARK, 1=FLAME, 2=INFERNO, 3=2P
+global g_paused: bool = false;
+global g_t: i64 = 0;
+global g_st_t: i64 = 0;
+global g_hitstop: i64 = 0;
+global g_shake: i64 = 0;
+global g_flash: i64 = 0;
+
+// ---- match scores & rally tracking ----
+global g_score0: i64 = 0;
+global g_score1: i64 = 0;
+global g_serve_dir: i64 = 1;    // 1 = toward right, -1 = toward left
+global g_rally: i64 = 0;
+global g_match_best_rally: i64 = 0;
+global g_match_ticks: i64 = 0;  // unpaused play ticks of this match (the Global Scoreboard time bonus)
+global g_heat: i64 = 0;         // 0=spark, 1=flame, 2=blaze, 3=comet
+global g_winner: i64 = 0;       // 0 = P1, 1 = AI/P2
+global g_new_record: bool = false;
+global g_streak: i64 = 0;
+
+// ---- persisted career records ----
+global g_best_rally: i64 = 0;
+global g_career_wins: i64 = 0;
+global g_max_tier: i64 = 0;     // 0=none, 1=SPARK, 2=FLAME, 3=INFERNO
+global g_best_streak: i64 = 0;
+
+// ---- court rail flash indicators ----
+global g_rail_top_t: i64 = 0;
+global g_rail_top_x: i64 = 80;
+global g_rail_bot_t: i64 = 0;
+global g_rail_bot_x: i64 = 80;
+global g_goal_side: i64 = 0;
+global g_goal_y: i64 = 75;
+
+// ---- paddles (index 0 = left/P1, index 1 = right/AI or P2) ----
+global p_y: i64[2] = [19200, 19200];        // center Y in FP
+global p_vy: i64[2] = [0, 0];               // smoothed vertical velocity in FP
+global p_h: i64[2] = [24, 24];              // current pixel height
+global p_wide_t: i64[2] = [0, 0];           // expand buff timer
+global p_shield: i64[2] = [0, 0];           // shield hits remaining (0 or 1)
+global p_cd: i64[2] = [0, 0];               // smash/dash cooldown
+global p_dash: i64[2] = [0, 0];             // active smash/dash frames
+global p_dash_dir: i64[2] = [0, 0];         // -1, 0, +1
+global p_recoil: i64[2] = [0, 0];           // visual recoil frames
+global p_flash: i64[2] = [0, 0];            // visual hit flash frames
+global p_ai_err: i64[2] = [0, 0];           // AI aim offset
+global p_ai_timer: i64[2] = [0, 0];         // AI retarget countdown
+
+// ---- balls (0 = main ball, 1 = phantom split ball) ----
+global b_act: i64[2] = [0, 0];
+global b_x: i64[2] = [20480, 20480];
+global b_y: i64[2] = [19200, 19200];
+global b_vx: i64[2] = [0, 0];
+global b_vy: i64[2] = [0, 0];
+global b_spin: i64[2] = [0, 0];             // vertical acceleration (english/curve)
+global b_over: i64[2] = [0, 0];             // overdrive smash timer
+global b_owner: i64[2] = [0, 0];            // last paddle that hit this ball (0 or 1)
+global b_phantom: i64[2] = [0, 0];          // 1 if split phantom ball
+global b_life: i64[2] = [0, 0];             // lifetime for phantom ball
+
+// ---- ball trails (2 balls x 8 points = 16 entries) ----
+global tr_x: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global tr_y: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global tr_c: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global tr_head: i64[2] = [0, 0];
+
+// ---- active mid-court power-up orb ----
+global pu_act: i64 = 0;
+global pu_kind: i64 = 0;
+global pu_x: i64 = 80;
+global pu_y: i64 = 75;
+global pu_t: i64 = 0;
+global pu_spawn_cd: i64 = 180;
+
+// ---- particle ring pool (36 particles) ----
+global g_pi: i64 = 0;
+global pt_x: i64[36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_y: i64[36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_vx: i64[36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_vy: i64[36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_life: i64[36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global pt_col: i64[36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+
+// ---- shockwave rings (6) ----
+global rg_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global rg_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global rg_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global rg_r: i64[6] = [0, 0, 0, 0, 0, 0];
+global rg_mr: i64[6] = [14, 14, 14, 14, 14, 14];
+global rg_col: i64[6] = [12, 12, 12, 12, 12, 12];
+
+// ---- floating callout popups (4) ----
+global pp_act: i64[4] = [0, 0, 0, 0];
+global pp_kind: i64[4] = [0, 0, 0, 0];
+global pp_x: i64[4] = [0, 0, 0, 0];
+global pp_y: i64[4] = [0, 0, 0, 0];
+global pp_col: i64[4] = [14, 14, 14, 14];
+global pp_t: i64[4] = [0, 0, 0, 0];
+
+// ---- audio jingle & dynamic music state ----
+global g_sfx_i: i64 = -1;
+global g_sfx_t: i64 = 0;
+global g_mu_sec: i64 = -1;
+global g_mu_tps: i64 = -1;
+global g_mu_arp: i64 = -1;
+
+// ---- integer helpers ----
+fn iabs(v: i64) -> i64 { return v < 0 ? -v : v; }
+
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn isign(v: i64) -> i64 {
+    if (v > 0) { return 1; }
+    if (v < 0) { return -1; }
+    return 0;
+}
+// --- end import: constants.ember ---
+// --- begin import: audio.ember ---
+// EMBER PONG - procedural arcade SFX, jingles, and vary-driven synth soundtrack.
+
+// Note jingles (Hz, -1 terminates):
+//   0: power-up chime   5: P1 goal   10: opp goal   14: match victory   21: match loss
+const EP_JINGLE: i64[27] = [
+    523, 659, 784, 1046, -1,
+    440, 554, 659, 880, -1,
+    330, 262, 196, -1,
+    523, 659, 784, 1046, 1318, 1568, -1,
+    392, 349, 311, 262, 196, -1
+];
+
+fn play_jingle(start: i64, duck_ms: i64) {
+    g_sfx_i = start;
+    g_sfx_t = 0;
+    if (duck_ms > 0) { music_duck(duck_ms); }
+}
+
+fn tick_audio() {
+    if (g_sfx_i < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = EP_JINGLE[g_sfx_i];
+    if (hz < 0) { g_sfx_i = -1; return; }
+    voice(1, 9);
+    tone(hz, hz, 72);
+    g_sfx_i += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_ui() {
+    voice(0, 6);
+    tone(620, 880, 32);
+}
+
+fn sfx_serve() {
+    voice(1, 7);
+    tone(360, 540, 65);
+}
+
+fn sfx_paddle(rally: i64, smash: bool) {
+    let base: i64 = iclamp(280 + rally * 28, 280, 960);
+    if (smash) {
+        voice(4, 12);
+        tone(220, 60, 120);
+        voice(0, 11);
+        tone(base + 140, base + 420, 105);
+        music_duck(220);
+    } else {
+        voice(0, 8);
+        tone(base, base + 55, 45);
+    }
+}
+
+fn sfx_wall(heat: i64) {
+    let f: i64 = 420 + heat * 65;
+    voice(2, 7);
+    tone(f, f - 40, 36);
+}
+
+fn sfx_dash() {
+    voice(1, 6);
+    tone(310, 680, 58);
+}
+
+fn sfx_powerup() {
+    play_jingle(0, 260);
+}
+
+fn sfx_shield_save() {
+    voice(1, 10);
+    tone(740, 1180, 95);
+    voice(4, 7);
+    tone(480, 180, 65);
+}
+
+fn sfx_goal(p1_scored: bool) {
+    voice(4, 11);
+    tone(160, 48, 170);
+    if (p1_scored) {
+        play_jingle(5, 360);
+    } else {
+        play_jingle(10, 340);
+    }
+}
+
+fn music_reset_dyn() {
+    g_mu_sec = -1;
+    g_mu_tps = -1;
+    g_mu_arp = -1;
+}
+
+fn sfx_match_end(p1_won: bool) {
+    music_stop();
+    music_reset_dyn();
+    if (p1_won) {
+        play_jingle(14, 0);
+    } else {
+        play_jingle(21, 0);
+    }
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Upbeat arcade-synth title theme for EMBER PONG (E mixolydian, 128 bpm, pulse lead) with procedural vary.
+fn tune_title() {
+    music(r"""tune title tps 7 key E mode mixolydian lead pulse 6
+lead   0...2.4.7.--4.2.|4...6.7.9.--7.6.|5...4.2.4.--2.0.|2...4.5.4...----|7...6.4.7.--9.7.|6...4.2.4.--6.4.|2...4.6.7.--6.4.|2...1.0.0...----
+bass   r...--r.o...f.--|r...--r.o...t.--|r...--r.f...o.--|r...t.f.o...----|r...r.o.f...o.--|r...r.t.f...o.--|r...r.f.o...f.--|r...f.t.r...----
+arp    3...----3...----|3...----4...----|3...----3...----|----3...--------|3...----3...----|3...----2...----|3...----3...----|----3...--------
+drums  5...4.2.1.4.2.4.|5...4.2.1.1.2.4.|5...4.2.1.4.2.4.|5...4.2.1.4.2.62|5.4.4.2.1.4.2.4.|5.4.4.2.1.1.2.4.|5.4.4.2.1.4.2.4.|5.4.4.2.1.2.624.
+chords 06340534
+vary lead every 4 for 2 mode motif seed 5101
+vary arp every 4 for 2 mode ornament seed 5113
+vary drums every 4 for 1 mode fill seed 5129
+    """);
+}
+// @tune title end
+
+// @tune duel begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// High-tempo volcanic arcade rally theme for EMBER PONG (A minor, 150 bpm, square lead) with clutch section.
+fn tune_duel() {
+    music(r"""tune duel tps 6 key A mode minor lead square 5
+lead   0.2.4...7.6.4.2.|3.4.6...4.3.2.--|4.6.7...9.7.6.4.|6.4.3.2.4...----|7.9.a...9.7.6.4.|5.7.9...7.5.4.--|6.7.9.7.6.4.3.2.|4.3.2.1.0...----
+bass   r.r.o.r.f.r.o.f.|r.r.o.r.t.r.f.t.|r.r.o.r.f.r.o.f.|r.t.f.o.f.t.r.--|r.r.o.r.f.r.o.f.|r.r.t.r.f.r.o.t.|r.r.f.r.o.r.f.t.|r.f.o.f.t.f.r.--
+arp    2.......2.......|2.......3.......|2.......2.......|3.......--------|2.......2.......|2.......3.......|2.......2.......|3.......--------
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.6.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.6262|5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.4.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.624.
+chords 05340624
+vary lead every 4 for 2 mode motif seed 6203
+vary bass every 4 for 2 mode drift seed 6217
+vary drums every 4 for 1 mode fill seed 6231
+vary arp every 8 for 2 mode ornament seed 6247
+section clutch tps 5 key D mode phrygian lead saw 6
+lead   0.1.3.4.7.6.4.3.|4.6.7.9.7.6.4.--|7.9.a.c.a.9.7.6.|7.6.4.3.4...----|a.c.d.c.a.9.7.6.|7.9.a.9.7.6.4.--|4.6.7.9.a.9.7.4.|3.1.0.1.0...----
+bass   r.o.r.o.f.o.r.o.|r.o.t.o.f.o.r.o.|r.o.r.o.f.o.t.o.|r.f.o.f.r.o.r.--|r.o.r.o.f.o.r.o.|r.o.f.o.t.o.r.o.|r.o.r.o.f.o.r.o.|r.o.f.o.r.o.r.--
+arp    2.......3.......|2.......4.......|2.......3.......|4.......2.......|2.......3.......|2.......4.......|2.......3.......|4.......--------
+drums  5.4.2.6.5.4.2.6.|5.4.2.6.5.5.2.6.|5.4.2.6.5.4.2.6.|5.6.2.6.5.2.6262|5.4.2.6.5.4.2.6.|5.4.2.6.5.5.2.6.|5.4.2.6.5.4.2.6.|5.2.6.2.5.2.6262
+chords 01450164
+vary lead every 4 for 2 mode scramble seed 6301
+vary drums every 4 for 1 mode fill seed 6317
+    """);
+}
+// @tune duel end
+
+fn music_sync_duel() {
+    if (g_mode != M_PLAY) { return; }
+    let match_pt: bool = (g_score0 >= WIN_SCORE - 1) || (g_score1 >= WIN_SCORE - 1);
+    let want_sec: i64 = match_pt ? 1 : 0;
+    if (want_sec != g_mu_sec) {
+        if (want_sec == 1) {
+            music_section("clutch", 1);
+        } else {
+            music_section("main", 0);
+        }
+        g_mu_sec = want_sec;
+    }
+    let eff_rally: i64 = (g_state == ST_RALLY) ? g_rally : 0;
+    let mut want_tps: i64 = 0;
+    if (want_sec == 1) {
+        want_tps = (eff_rally >= 6) ? 4 : 0;
+    } else {
+        if (eff_rally >= 10) { want_tps = 4; }
+        else if (eff_rally >= 5) { want_tps = 5; }
+        else { want_tps = 0; }
+    }
+    if (want_tps != g_mu_tps) {
+        g_mu_tps = want_tps;
+        music_tempo(want_tps);
+    }
+    let mut want_arp: i64 = 8;
+    if (eff_rally >= 10) { want_arp = 15; }
+    else if (eff_rally >= 6) { want_arp = 13; }
+    else if (eff_rally >= 3) { want_arp = 11; }
+    if (want_arp != g_mu_arp) {
+        g_mu_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+}
+
+fn music_for_mode() {
+    music_reset_dyn();
+    if (g_mode == M_TITLE) {
+        tune_title();
+    } else if (g_mode == M_PLAY) {
+        tune_duel();
+        music_sync_duel();
+    } else {
+        music_stop();
+    }
+}
+// --- end import: audio.ember ---
+// --- begin import: fx.ember ---
+// EMBER PONG - save persistence, particle/ring/popup FX, and ball trail ring buffers.
+
+fn load_records() {
+    if (load(SL_MAGIC) == SAVE_MAGIC) {
+        g_best_rally = load(SL_BEST_RALLY);
+        g_career_wins = load(SL_WINS);
+        g_max_tier = load(SL_MAX_TIER);
+        g_best_streak = load(SL_STREAK);
+        if (g_best_rally < 0) { g_best_rally = 0; }
+        if (g_career_wins < 0) { g_career_wins = 0; }
+        if (g_max_tier < 0 || g_max_tier > 3) { g_max_tier = 0; }
+        if (g_best_streak < 0) { g_best_streak = 0; }
+    } else {
+        g_best_rally = 0;
+        g_career_wins = 0;
+        g_max_tier = 0;
+        g_best_streak = 0;
+    }
+}
+
+fn save_records() {
+    save(SL_MAGIC, SAVE_MAGIC);
+    save(SL_BEST_RALLY, g_best_rally);
+    save(SL_WINS, g_career_wins);
+    save(SL_MAX_TIER, g_max_tier);
+    save(SL_STREAK, g_best_streak);
+}
+
+// ---- particles, rings & floating callouts ----
+fn spawn_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    pt_x[i] = x * FP;
+    pt_y[i] = y * FP;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
+
+fn burst_sparks(x: i64, y: i64, n: i64, col1: i64, col2: i64, spd: i64) {
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let vx: i64 = rnd(spd * 2 + 1) - spd;
+        let vy: i64 = rnd(spd * 2 + 1) - spd;
+        let life: i64 = 10 + rnd(12);
+        let col: i64 = (k % 2 == 0) ? col1 : col2;
+        spawn_part(x, y, vx, vy, life, col);
+    }
+}
+
+fn spawn_ring(x: i64, y: i64, max_r: i64, col: i64) {
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) {
+        if (rg_act[i] == 0) {
+            rg_act[i] = 1;
+            rg_x[i] = x;
+            rg_y[i] = y;
+            rg_r[i] = 2;
+            rg_mr[i] = max_r;
+            rg_col[i] = col;
+            return;
+        }
+    }
+    rg_act[0] = 1;
+    rg_x[0] = x;
+    rg_y[0] = y;
+    rg_r[0] = 2;
+    rg_mr[0] = max_r;
+    rg_col[0] = col;
+}
+
+fn spawn_pop(kind: i64, x: i64, y: i64, col: i64) {
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) {
+            pp_act[i] = 1;
+            pp_kind[i] = kind;
+            pp_x[i] = iclamp(x, 22, SCR_W - 22);
+            pp_y[i] = iclamp(y, COURT_TOP + 8, COURT_BOT - 12);
+            pp_col[i] = col;
+            pp_t[i] = 44;
+            return;
+        }
+    }
+    pp_act[0] = 1;
+    pp_kind[0] = kind;
+    pp_x[0] = iclamp(x, 22, SCR_W - 22);
+    pp_y[0] = iclamp(y, COURT_TOP + 8, COURT_BOT - 12);
+    pp_col[0] = col;
+    pp_t[0] = 44;
+}
+
+fn clear_fx() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { pt_life[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) { rg_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) { pp_act[i] = 0; }
+}
+
+fn update_fx() {
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_rail_top_t > 0) { g_rail_top_t -= 1; }
+    if (g_rail_bot_t > 0) { g_rail_bot_t -= 1; }
+
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pt_life[i] > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vx[i] = (pt_vx[i] * 92) / 100;
+            pt_vy[i] = (pt_vy[i] * 92) / 100;
+            pt_life[i] -= 1;
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) {
+        if (rg_act[i] != 0) {
+            rg_r[i] += 2;
+            if (rg_r[i] >= rg_mr[i]) { rg_act[i] = 0; }
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] != 0) {
+            pp_t[i] -= 1;
+            if (pp_t[i] % 3 == 0) { pp_y[i] -= 1; }
+            if (pp_t[i] <= 0) { pp_act[i] = 0; }
+        }
+    }
+}
+
+// ---- ball trail ring buffers ----
+fn clear_ball_trail(bi: i64) {
+    let base: i64 = bi * TRAIL_LEN;
+    for (let mut k: i64 = 0; k < TRAIL_LEN; k += 1) {
+        tr_x[base + k] = b_x[bi] / FP;
+        tr_y[base + k] = b_y[bi] / FP;
+        tr_c[base + k] = 0;
+    }
+    tr_head[bi] = 0;
+}
+
+fn ball_core_col(bi: i64) -> i64 {
+    if (b_over[bi] > 0) { return SPARK; }
+    if (b_phantom[bi] != 0) { return TIDE; }
+    if (g_heat >= 3) { return SPARK; }
+    if (g_heat == 2) { return GLOW; }
+    if (g_heat == 1) { return AMBER; }
+    return FROST;
+}
+
+fn ball_trail_col(bi: i64) -> i64 {
+    if (b_over[bi] > 0) { return AMBER; }
+    if (b_phantom[bi] != 0) { return TIDE; }
+    if (g_heat >= 3) { return TIDE; }
+    if (g_heat == 2) { return FLAME; }
+    if (g_heat == 1) { return BLAZE; }
+    return MIST;
+}
+
+fn push_ball_trail(bi: i64) {
+    let base: i64 = bi * TRAIL_LEN;
+    let h: i64 = tr_head[bi];
+    tr_x[base + h] = b_x[bi] / FP;
+    tr_y[base + h] = b_y[bi] / FP;
+    tr_c[base + h] = ball_trail_col(bi);
+    tr_head[bi] = (h + 1) % TRAIL_LEN;
+}
+// --- end import: fx.ember ---
+// --- begin import: game.ember ---
+// EMBER PONG - core physics, spin/english, smashes, power-ups, AI tiers & scoring.
+
+fn reset_paddles() {
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        p_y[i] = COURT_MID_Y * FP;
+        p_vy[i] = 0;
+        p_h[i] = PAD_H_BASE;
+        p_wide_t[i] = 0;
+        p_shield[i] = 0;
+        p_cd[i] = 0;
+        p_dash[i] = 0;
+        p_dash_dir[i] = 0;
+        p_recoil[i] = 0;
+        p_flash[i] = 0;
+        p_ai_err[i] = 0;
+        p_ai_timer[i] = 0;
+    }
+}
+
+fn start_serve(dir: i64) {
+    g_state = ST_SERVE;
+    g_st_t = 0;
+    g_rally = 0;
+    g_heat = 0;
+    g_serve_dir = dir;
+    g_hitstop = 0;
+
+    b_act[0] = 1;
+    b_x[0] = COURT_MID_X * FP;
+    b_y[0] = COURT_MID_Y * FP;
+    b_vx[0] = 0;
+    b_vy[0] = 0;
+    b_spin[0] = 0;
+    b_over[0] = 0;
+    b_owner[0] = dir > 0 ? 0 : 1;
+    b_phantom[0] = 0;
+    b_life[0] = 0;
+    clear_ball_trail(0);
+
+    b_act[1] = 0;
+    pu_act = 0;
+    pu_spawn_cd = 150 + rnd(60);
+}
+
+fn launch_serve(silent: bool) {
+    let mut sy: i64 = rnd(320) - 160;
+    if (iabs(sy) < 60) { sy = sy >= 0 ? 85 : -85; }
+    b_act[0] = 1;
+    b_x[0] = COURT_MID_X * FP;
+    b_y[0] = COURT_MID_Y * FP;
+    b_vx[0] = g_serve_dir * BASE_SPD;
+    b_vy[0] = sy;
+    b_spin[0] = 0;
+    b_over[0] = 0;
+    b_owner[0] = g_serve_dir > 0 ? 0 : 1;
+    b_phantom[0] = 0;
+    clear_ball_trail(0);
+    g_state = ST_RALLY;
+    g_st_t = 0;
+    spawn_ring(COURT_MID_X, COURT_MID_Y, 18, AMBER);
+    burst_sparks(COURT_MID_X, COURT_MID_Y, 8, SPARK, BLAZE, 260);
+    if (!silent) { sfx_serve(); }
+}
+
+fn setup_title_attract() {
+    g_mode = M_TITLE;
+    g_paused = false;
+    g_t = 0;
+    g_score0 = 0;
+    g_score1 = 0;
+    clear_fx();
+    reset_paddles();
+    start_serve(1);
+    launch_serve(true);
+    g_rally = 7;
+    g_heat = 2;
+    b_x[0] = 38 * FP;
+    b_y[0] = 116 * FP;
+    b_vx[0] = BASE_SPD + 200;
+    b_vy[0] = -85;
+    pu_act = 1;
+    pu_kind = PU_CURVE;
+    pu_x = 104;
+    pu_y = 116;
+    pu_t = 0;
+    music_for_mode();
+}
+
+fn start_match() {
+    g_mode = M_PLAY;
+    g_paused = false;
+    g_t = 0;
+    g_score0 = 0;
+    g_score1 = 0;
+    g_match_best_rally = 0;
+    g_match_ticks = 0;
+    lb_ui_run_begin();
+    g_new_record = false;
+    g_winner = 0;
+    clear_fx();
+    reset_paddles();
+    start_serve((rnd(2) == 0) ? 1 : -1);
+    music_for_mode();
+    sfx_ui();
+}
+
+// ---- paddle movement & AI ----
+fn trigger_dash(side: i64, dir: i64, silent: bool) {
+    if (p_cd[side] > 0) { return; }
+    p_dash[side] = SMASH_WIN;
+    p_cd[side] = SMASH_CD_MAX;
+    p_dash_dir[side] = dir;
+    p_flash[side] = 5;
+    let px: i64 = (side == 0) ? (PAD_X0 + PAD_W) : PAD_X1;
+    let py: i64 = p_y[side] / FP;
+    let c1: i64 = (side == 0) ? FROST : GLOW;
+    let c2: i64 = (side == 0) ? TIDE : BLAZE;
+    burst_sparks(px, py, 6, c1, c2, 220);
+    if (!silent) { sfx_dash(); }
+}
+
+fn clamp_paddle(side: i64) {
+    let hh: i64 = (p_h[side] / 2) * FP;
+    let lo: i64 = (COURT_TOP + 1) * FP + hh;
+    let hi: i64 = (COURT_BOT - 1) * FP - hh;
+    if (p_y[side] < lo) { p_y[side] = lo; }
+    if (p_y[side] > hi) { p_y[side] = hi; }
+}
+
+fn step_paddle_timers(side: i64) {
+    if (p_cd[side] > 0) { p_cd[side] -= 1; }
+    if (p_dash[side] > 0) { p_dash[side] -= 1; }
+    if (p_recoil[side] > 0) { p_recoil[side] -= 1; }
+    if (p_flash[side] > 0) { p_flash[side] -= 1; }
+    if (p_wide_t[side] > 0) {
+        p_wide_t[side] -= 1;
+        p_h[side] = PAD_H_WIDE;
+        if (p_wide_t[side] == 0) {
+            p_h[side] = PAD_H_BASE;
+            clamp_paddle(side);
+        }
+    } else {
+        p_h[side] = PAD_H_BASE;
+    }
+}
+
+fn update_human_paddle(side: i64) {
+    step_paddle_timers(side);
+    let mut dir: i64 = 0;
+    let mut want_dash: bool = false;
+    if (side == 0) {
+        if (btn(UP)) { dir -= 1; }
+        if (btn(DOWN)) { dir += 1; }
+        if (g_opt == OPT_2P) {
+            want_dash = btnp(LEFT);
+        } else {
+            want_dash = btnp(BTN_A) || btnp(LEFT) || btnp(RIGHT);
+        }
+    } else {
+        if (btn(BTN_A)) { dir -= 1; }
+        if (btn(BTN_B)) { dir += 1; }
+        want_dash = btnp(RIGHT);
+    }
+    if (want_dash) { trigger_dash(side, dir, false); }
+    let old_y: i64 = p_y[side];
+    if (p_dash[side] > 4 && p_dash_dir[side] != 0) {
+        p_y[side] += p_dash_dir[side] * PAD_DASH_SPEED;
+    } else {
+        p_y[side] += dir * PAD_SPEED;
+    }
+    clamp_paddle(side);
+    let dy: i64 = p_y[side] - old_y;
+    p_vy[side] = (p_vy[side] * 2 + dy * 2) / 4;
+}
+
+fn predict_ball_y(bi: i64, target_x: i64) -> i64 {
+    let vx: i64 = b_vx[bi];
+    if (iabs(vx) < 64) { return b_y[bi]; }
+    let dist: i64 = target_x * FP - b_x[bi];
+    if ((dist > 0 && vx < 0) || (dist < 0 && vx > 0)) { return COURT_MID_Y * FP; }
+    let frames: i64 = iclamp(dist / vx, 0, 90);
+    let mut py: i64 = b_y[bi] + b_vy[bi] * frames + (b_spin[bi] * frames * frames) / 8;
+    let lo: i64 = (COURT_TOP + BALL_R) * FP;
+    let hi: i64 = (COURT_BOT - BALL_R) * FP;
+    for (let mut b: i64 = 0; b < 4; b += 1) {
+        if (py < lo) { py = lo + (lo - py); }
+        else if (py > hi) { py = hi - (py - hi); }
+        else { break; }
+    }
+    return iclamp(py, lo, hi);
+}
+
+fn update_ai_paddle(side: i64, tier: i64, silent: bool) {
+    step_paddle_timers(side);
+
+    let mut bi: i64 = 0;
+    let mut incoming: bool = false;
+    let mut best_dx: i64 = 99999;
+    for (let mut i: i64 = 0; i < MAX_BALLS; i += 1) {
+        if (b_act[i] == 0) { continue; }
+        let toward: bool = (side == 0 && b_vx[i] < 0) || (side == 1 && b_vx[i] > 0);
+        if (toward) {
+            let px: i64 = (side == 0) ? PAD_X0 : PAD_X1;
+            let dx: i64 = iabs(b_x[i] / FP - px);
+            if (!incoming || dx < best_dx) {
+                incoming = true;
+                best_dx = dx;
+                bi = i;
+            }
+        }
+    }
+
+    if (p_ai_timer[side] <= 0) {
+        let spread: i64 = (tier == 0) ? 17 : (tier == 1 ? 9 : 4);
+        p_ai_err[side] = (rnd(spread * 2 + 1) - spread) * FP;
+        p_ai_timer[side] = 18 + rnd(18);
+    } else {
+        p_ai_timer[side] -= 1;
+    }
+
+    let mut target: i64 = COURT_MID_Y * FP;
+    if (incoming && b_act[bi] != 0) {
+        let px: i64 = (side == 0) ? (PAD_X0 + PAD_W) : PAD_X1;
+        if (tier == 0) {
+            target = b_y[bi] + p_ai_err[side];
+        } else if (tier == 1) {
+            target = (b_y[bi] + predict_ball_y(bi, px)) / 2 + p_ai_err[side] / 2;
+        } else {
+            let aim_edge: i64 = ((g_t / 40 + side) % 2 == 0) ? (5 * FP) : (-5 * FP);
+            target = predict_ball_y(bi, px) + aim_edge + p_ai_err[side] / 3;
+        }
+    } else if (pu_act != 0) {
+        target = (COURT_MID_Y * 2 + pu_y) * FP / 3;
+    }
+
+    let max_spd: i64 = (tier == 0) ? 310 : (tier == 1 ? 470 : 610);
+    let diff: i64 = target - p_y[side];
+    let old_y: i64 = p_y[side];
+    p_y[side] += iclamp(diff, -max_spd, max_spd);
+    clamp_paddle(side);
+    let dy: i64 = p_y[side] - old_y;
+    p_vy[side] = (p_vy[side] * 2 + dy * 2) / 4;
+
+    if (incoming && b_act[bi] != 0 && p_cd[side] == 0 && best_dx <= 13 && iabs(b_y[bi] - p_y[side]) < (p_h[side] / 2) * FP) {
+        let chance: i64 = (tier == 0) ? 3 : (tier == 1 ? 14 : 30);
+        if (rnd(100) < chance) {
+            trigger_dash(side, isign(diff), silent);
+        }
+    }
+}
+
+// ---- power-ups ----
+fn update_powerup_spawn() {
+    if (pu_act != 0) {
+        pu_t += 1;
+        if (pu_t > 480) {
+            pu_act = 0;
+            pu_spawn_cd = 160 + rnd(80);
+        }
+        return;
+    }
+    if (g_rally < 2) { return; }
+    if (pu_spawn_cd > 0) { pu_spawn_cd -= 1; return; }
+    pu_act = 1;
+    pu_kind = 1 + rnd(4);
+    pu_x = 58 + rnd(45);
+    pu_y = 36 + rnd(76);
+    pu_t = 0;
+    spawn_ring(pu_x, pu_y, 14, GLOW);
+}
+
+fn collect_powerup(bi: i64, silent: bool) {
+    let own: i64 = b_owner[bi];
+    let kind: i64 = pu_kind;
+    let ox: i64 = pu_x;
+    let oy: i64 = pu_y;
+    pu_act = 0;
+    pu_spawn_cd = 220 + rnd(100);
+
+    if (kind == PU_EXPAND) {
+        p_wide_t[own] = 480;
+        p_h[own] = PAD_H_WIDE;
+        clamp_paddle(own);
+        spawn_pop(POP_WIDE, ox, oy, TIDE);
+        spawn_ring(ox, oy, 16, TIDE);
+        burst_sparks(ox, oy, 10, FROST, TIDE, 260);
+    } else if (kind == PU_SPLIT) {
+        b_act[1] = 1;
+        b_x[1] = b_x[bi];
+        b_y[1] = b_y[bi];
+        b_vx[1] = b_vx[bi];
+        let mut alt_vy: i64 = -b_vy[bi];
+        if (iabs(alt_vy) < 140) { alt_vy = (b_vy[bi] >= 0) ? -220 : 220; }
+        b_vy[1] = iclamp(alt_vy, -MAX_VY, MAX_VY);
+        b_spin[1] = -b_spin[bi];
+        b_over[1] = 0;
+        b_owner[1] = own;
+        b_phantom[1] = 1;
+        b_life[1] = 420;
+        clear_ball_trail(1);
+        spawn_pop(POP_SPLIT, ox, oy, GLOW);
+        spawn_ring(ox, oy, 16, AMBER);
+        burst_sparks(ox, oy, 10, SPARK, AMBER, 280);
+    } else if (kind == PU_SHIELD) {
+        p_shield[own] = 1;
+        spawn_pop(POP_SHIELD, ox, oy, FROST);
+        spawn_ring(ox, oy, 16, FROST);
+        burst_sparks(ox, oy, 10, SPARK, TIDE, 260);
+    } else {
+        b_over[bi] = 52;
+        let dir: i64 = (b_vx[bi] >= 0) ? 1 : -1;
+        b_vx[bi] = dir * OVERDRIVE_SPD;
+        b_spin[bi] = (b_vy[bi] >= 0) ? 20 : -20;
+        spawn_pop(POP_SURGE, ox, oy, FLAME);
+        spawn_ring(ox, oy, 18, FLAME);
+        burst_sparks(ox, oy, 12, SPARK, FLAME, 320);
+    }
+    if (!silent) { sfx_powerup(); }
+}
+
+// ---- ball physics, paddle impact & scoring ----
+fn apply_paddle_hit(bi: i64, side: i64, silent: bool) {
+    let hh: i64 = (p_h[side] / 2 + BALL_R + 1) * FP;
+    let dy: i64 = b_y[bi] - p_y[side];
+    let rel: i64 = iclamp((dy * 100) / hh, -100, 100);
+    let is_smash: bool = p_dash[side] > 0;
+
+    g_rally += 1;
+    let old_heat: i64 = g_heat;
+    if (g_rally >= 12) { g_heat = 3; }
+    else if (g_rally >= 7) { g_heat = 2; }
+    else if (g_rally >= 3) { g_heat = 1; }
+    else { g_heat = 0; }
+
+    if (!silent) {
+        if (g_rally > g_match_best_rally) { g_match_best_rally = g_rally; }
+        if (g_rally > g_best_rally) {
+            g_best_rally = g_rally;
+            g_new_record = true;
+            save_records();
+        }
+    }
+
+    let mut spd: i64 = iclamp(BASE_SPD + g_rally * 42, BASE_SPD, MAX_SPD);
+    if (is_smash) {
+        spd = iclamp(spd + 260, BASE_SPD + 280, OVERDRIVE_SPD);
+        b_over[bi] = 50;
+        g_hitstop = silent ? 2 : 4;
+        g_shake = 6;
+        g_flash = 3;
+    } else if (b_over[bi] > 0) {
+        b_over[bi] = 0;
+    }
+
+    b_vx[bi] = (side == 0) ? spd : -spd;
+    let new_vy: i64 = (rel * 540) / 100 + p_vy[side] / 3;
+    b_vy[bi] = iclamp(new_vy, -MAX_VY, MAX_VY);
+    let spin_mul: i64 = is_smash ? 14 : 7;
+    b_spin[bi] = iclamp(p_vy[side] / 34 + (rel * spin_mul) / 100, -24, 24);
+    b_owner[bi] = side;
+
+    if (side == 0) { b_x[bi] = (PAD_X0 + PAD_W + BALL_R + 1) * FP; }
+    else { b_x[bi] = (PAD_X1 - BALL_R - 1) * FP; }
+
+    p_recoil[side] = is_smash ? 7 : 4;
+    p_flash[side] = is_smash ? 9 : 5;
+
+    let ix: i64 = b_x[bi] / FP;
+    let iy: i64 = b_y[bi] / FP;
+    if (is_smash) {
+        spawn_ring(ix, iy, 18, SPARK);
+        burst_sparks(ix, iy, 14, SPARK, BLAZE, 360);
+        if (!silent) { spawn_pop(POP_SMASH, ix + (side == 0 ? 18 : -18), iy - 6, SPARK); }
+    } else {
+        let c1: i64 = (side == 0) ? FROST : GLOW;
+        let c2: i64 = (g_heat >= 2) ? FLAME : ((side == 0) ? TIDE : AMBER);
+        burst_sparks(ix, iy, 6 + g_heat * 2, c1, c2, 220 + g_heat * 35);
+    }
+    if (!silent && old_heat < 3 && g_heat == 3) {
+        spawn_pop(POP_COMET, COURT_MID_X, COURT_TOP + 16, SPARK);
+        spawn_ring(COURT_MID_X, COURT_MID_Y, 24, TIDE);
+    }
+    if (!silent) { sfx_paddle(g_rally, is_smash); }
+}
+
+// The Global Scoreboard points of a won 1P match: the tier (1000, 2000, 3000), a margin bonus (150 for each point
+// the AI did not score: a shutout adds 1050) and a speed bonus (5 for each second under the tier's LB_TIME_PAR_SECS,
+// at most EP_SPEED_CAP). The pars are the plain P75 of the practiced simulated wins of each tier
+// (console/tests/scoreboards/pars.json); the cap, which is below the 1000 between two tiers, makes sure that however
+// fast a real player wins, the speed bonus alone never lifts a win over the next tier's base.
+// Only a 1P win is ever scored; a loss and a 2P match end with no points, so nothing is submitted.
+fn lb_match_points() -> i64 {
+    if (EP_PAR_MEASURED == 0 || g_opt == OPT_2P || g_winner != 0) { return 0; }
+    let secs: i64 = g_match_ticks / 60;
+    let par: i64 = LB_TIME_PAR_SECS[g_opt];
+    let mut speed: i64 = (secs < par) ? (par - secs) * 5 : 0;
+    if (speed > EP_SPEED_CAP) { speed = EP_SPEED_CAP; }
+    return (g_opt + 1) * 1000 + (WIN_SCORE - g_score1) * 150 + speed;
+}
+
+fn finish_match() {
+    g_mode = M_END;
+    g_t = 0;
+    g_winner = (g_score0 >= WIN_SCORE) ? 0 : 1;
+    lb_ui_run_end(lb_match_points(), 0);
+    if (g_opt != OPT_2P) {
+        if (g_winner == 0) {
+            g_career_wins += 1;
+            g_streak += 1;
+            if (g_streak > g_best_streak) { g_best_streak = g_streak; g_new_record = true; }
+            let tier_val: i64 = g_opt + 1;
+            if (tier_val > g_max_tier) { g_max_tier = tier_val; g_new_record = true; }
+            save_records();
+        } else {
+            g_streak = 0;
+        }
+    }
+    sfx_match_end(g_winner == 0);
+}
+
+fn score_goal(scorer: i64, gy: i64, silent: bool) {
+    let gx: i64 = (scorer == 0) ? (COURT_RIGHT - 2) : (COURT_LEFT + 2);
+    burst_sparks(gx, gy, 18, SPARK, scorer == 0 ? TIDE : FLAME, 380);
+    spawn_ring(gx, gy, 24, scorer == 0 ? TIDE : BLAZE);
+    g_goal_side = scorer;
+    g_goal_y = gy;
+    if (silent) {
+        start_serve(scorer == 0 ? -1 : 1);
+        launch_serve(true);
+        return;
+    }
+    if (scorer == 0) {
+        g_score0 += 1;
+        spawn_pop(POP_GOAL_P1, COURT_MID_X, gy, FROST);
+    } else {
+        g_score1 += 1;
+        spawn_pop(POP_GOAL_P2, COURT_MID_X, gy, AMBER);
+    }
+    g_shake = 8;
+    g_flash = 4;
+    b_act[0] = 0;
+    b_act[1] = 0;
+    pu_act = 0;
+    g_state = ST_GOAL;
+    g_st_t = 0;
+    sfx_goal(scorer == 0);
+}
+
+fn step_balls(silent: bool) {
+    for (let mut i: i64 = 0; i < MAX_BALLS; i += 1) {
+        if (b_act[i] == 0) { continue; }
+        if (b_over[i] > 0) { b_over[i] -= 1; }
+        if (b_phantom[i] != 0) {
+            b_life[i] -= 1;
+            if (b_life[i] <= 0) {
+                burst_sparks(b_x[i] / FP, b_y[i] / FP, 8, FROST, TIDE, 200);
+                b_act[i] = 0;
+                continue;
+            }
+        }
+
+        for (let mut sub: i64 = 0; sub < 2; sub += 1) {
+            if (b_act[i] == 0) { break; }
+            b_vy[i] = iclamp(b_vy[i] + b_spin[i] / 2, -MAX_VY, MAX_VY);
+            b_x[i] += b_vx[i] / 2;
+            b_y[i] += b_vy[i] / 2;
+            let bx: i64 = b_x[i] / FP;
+            let by: i64 = b_y[i] / FP;
+
+            if (by <= COURT_TOP + BALL_R && b_vy[i] < 0) {
+                b_y[i] = (COURT_TOP + BALL_R) * FP;
+                b_vy[i] = -b_vy[i];
+                b_spin[i] = (b_spin[i] * 7) / 10;
+                g_rail_top_t = 12;
+                g_rail_top_x = bx;
+                burst_sparks(bx, COURT_TOP + 1, 5, SPARK, AMBER, 190);
+                if (!silent) { sfx_wall(g_heat); }
+            } else if (by >= COURT_BOT - BALL_R && b_vy[i] > 0) {
+                b_y[i] = (COURT_BOT - BALL_R) * FP;
+                b_vy[i] = -b_vy[i];
+                b_spin[i] = (b_spin[i] * 7) / 10;
+                g_rail_bot_t = 12;
+                g_rail_bot_x = bx;
+                burst_sparks(bx, COURT_BOT - 1, 5, SPARK, AMBER, 190);
+                if (!silent) { sfx_wall(g_heat); }
+            }
+
+            if (b_vx[i] < 0) {
+                let reach0: i64 = p_dash[0] > 0 ? 3 : 0;
+                if (bx - BALL_R <= PAD_X0 + PAD_W + reach0 && bx + BALL_R >= PAD_X0 - 2) {
+                    if (iabs(b_y[i] - p_y[0]) <= (p_h[0] / 2 + BALL_R + 1) * FP) {
+                        apply_paddle_hit(i, 0, silent);
+                        continue;
+                    }
+                }
+            }
+            if (b_vx[i] > 0) {
+                let reach1: i64 = p_dash[1] > 0 ? 3 : 0;
+                if (bx + BALL_R >= PAD_X1 - reach1 && bx - BALL_R <= PAD_X1 + PAD_W + 2) {
+                    if (iabs(b_y[i] - p_y[1]) <= (p_h[1] / 2 + BALL_R + 1) * FP) {
+                        apply_paddle_hit(i, 1, silent);
+                        continue;
+                    }
+                }
+            }
+
+            if (pu_act != 0 && iabs(bx - pu_x) <= 8 && iabs(by - pu_y) <= 8) {
+                collect_powerup(i, silent);
+            }
+
+            if (bx <= COURT_LEFT + 3 && b_vx[i] < 0 && p_shield[0] > 0) {
+                p_shield[0] = 0;
+                b_x[i] = (COURT_LEFT + 5) * FP;
+                b_vx[i] = iabs(b_vx[i]);
+                b_owner[i] = 0;
+                spawn_ring(COURT_LEFT + 3, by, 18, TIDE);
+                burst_sparks(COURT_LEFT + 3, by, 14, SPARK, TIDE, 300);
+                if (!silent) { spawn_pop(POP_SAVE, COURT_LEFT + 22, by, FROST); sfx_shield_save(); }
+                continue;
+            }
+            if (bx >= COURT_RIGHT - 3 && b_vx[i] > 0 && p_shield[1] > 0) {
+                p_shield[1] = 0;
+                b_x[i] = (COURT_RIGHT - 5) * FP;
+                b_vx[i] = -iabs(b_vx[i]);
+                b_owner[i] = 1;
+                spawn_ring(COURT_RIGHT - 3, by, 18, TIDE);
+                burst_sparks(COURT_RIGHT - 3, by, 14, SPARK, TIDE, 300);
+                if (!silent) { spawn_pop(POP_SAVE, COURT_RIGHT - 22, by, FROST); sfx_shield_save(); }
+                continue;
+            }
+
+            if (bx < COURT_LEFT) {
+                if (b_phantom[i] != 0 && b_owner[i] == 0) {
+                    burst_sparks(COURT_LEFT + 2, by, 8, FROST, TIDE, 220);
+                    b_act[i] = 0;
+                } else {
+                    score_goal(1, by, silent);
+                    return;
+                }
+            } else if (bx > COURT_RIGHT) {
+                if (b_phantom[i] != 0 && b_owner[i] == 1) {
+                    burst_sparks(COURT_RIGHT - 2, by, 8, FROST, TIDE, 220);
+                    b_act[i] = 0;
+                } else {
+                    score_goal(0, by, silent);
+                    return;
+                }
+            }
+        }
+
+        if (b_act[i] != 0) {
+            push_ball_trail(i);
+            if (g_t % 6 == 0 && b_spin[i] != 0) { b_spin[i] -= isign(b_spin[i]); }
+            if ((g_heat >= 1 || b_over[i] > 0) && (g_t + i) % (b_over[i] > 0 ? 1 : (4 - iclamp(g_heat, 1, 3))) == 0) {
+                let ec: i64 = (b_over[i] > 0 || g_heat >= 3) ? SPARK : ((g_heat == 2) ? FLAME : AMBER);
+                spawn_part(b_x[i] / FP, b_y[i] / FP, -b_vx[i] / 6 + rnd(70) - 35, rnd(90) - 45, 7 + rnd(7), ec);
+            }
+        }
+    }
+}
+
+fn update_attract_tick() {
+    update_fx();
+    if (g_hitstop > 0) { g_hitstop -= 1; return; }
+    update_ai_paddle(0, 1, true);
+    update_ai_paddle(1, 2, true);
+    update_powerup_spawn();
+    step_balls(true);
+}
+
+fn update_play_tick() {
+    g_match_ticks += 1;
+    update_fx();
+    if (g_hitstop > 0) { g_hitstop -= 1; return; }
+    g_st_t += 1;
+
+    update_human_paddle(0);
+    if (g_opt == OPT_2P) { update_human_paddle(1); }
+    else { update_ai_paddle(1, g_opt, false); }
+
+    if (g_state == ST_SERVE) {
+        if (g_st_t >= 44) { launch_serve(false); }
+    } else if (g_state == ST_RALLY) {
+        update_powerup_spawn();
+        step_balls(false);
+    } else if (g_state == ST_GOAL) {
+        if (g_st_t >= 46) {
+            if (g_score0 >= WIN_SCORE || g_score1 >= WIN_SCORE) { finish_match(); }
+            else { start_serve(g_goal_side == 0 ? 1 : -1); }
+        }
+    }
+}
+// --- end import: game.ember ---
+// --- begin import: render.ember ---
+// EMBER PONG - sprites, glowing volcanic court, armored paddles, trails & FX rendering.
+
+fn load_sprites() {
+    // Expand Paddle orb (8x8, Tide cyan + arrows)
+    sprite(r"""
+        ..ffff..
+        .f7777f.
+        f7f77f7f
+        f77ff77f
+        f77ff77f
+        f7f77f7f
+        .f7777f.
+        ..ffff..
+    """, S_PU_WIDE);
+
+    // Split Phantom Ball orb (8x8, Amber/Glow twin orbs)
+    sprite(r"""
+        ..cccc..
+        .c0dd0c.
+        c0deed0c
+        c00cc00c
+        c0deed0c
+        c00dd00c
+        .c0000c.
+        ..cccc..
+    """, S_PU_SPLIT);
+
+    // Shield Wall orb (8x8, Frost/Tide crest)
+    sprite(r"""
+        ..7777..
+        .7ffff7.
+        7f7777f7
+        7f7ee7f7
+        7f7ee7f7
+        .7f77f7.
+        ..7ff7..
+        ...77...
+    """, S_PU_SHIELD);
+
+    // Curve Surge orb (8x8, Flame/Spark vortex)
+    sprite(r"""
+        ..aaaa..
+        .abccba.
+        abdeedba
+        ace99eca
+        ac9ee9ca
+        abdeedba
+        .abccba.
+        ..aaaa..
+    """, S_PU_CURVE);
+
+    // Tiny flame badge (5x6)
+    sprite(r"""
+        ..e..
+        .ede.
+        .dcd.
+        abcca
+        ababa
+        .9a9.
+    """, S_FLAME_SM);
+}
+
+// ---- volcanic court, center forge emblem & glowing rails ----
+fn draw_court() {
+    cls(g_flash > 0 ? CINDER : VOID);
+
+    color(g_flash > 0 ? CINDER : NIGHT);
+    rect(COURT_LEFT, COURT_TOP, COURT_RIGHT - COURT_LEFT + 1, COURT_BOT - COURT_TOP + 1);
+
+    // Subtle volcanic floor grid tiles
+    color(DUSK);
+    for (let mut gx: i64 = 24; gx < 144; gx += 28) {
+        line(gx, COURT_TOP + 1, gx, COURT_BOT - 1);
+    }
+    line(COURT_LEFT + 1, COURT_MID_Y, COURT_RIGHT - 1, COURT_MID_Y);
+
+    // Goal-zone warning channels along left/right edges
+    color(CINDER);
+    rect(0, COURT_TOP, COURT_LEFT, COURT_BOT - COURT_TOP + 1);
+    rect(COURT_RIGHT + 1, COURT_TOP, SCR_W - COURT_RIGHT - 1, COURT_BOT - COURT_TOP + 1);
+    color(p_shield[0] > 0 ? TIDE : EMBER);
+    line(COURT_LEFT, COURT_TOP, COURT_LEFT, COURT_BOT);
+    color(p_shield[1] > 0 ? TIDE : EMBER);
+    line(COURT_RIGHT, COURT_TOP, COURT_RIGHT, COURT_BOT);
+
+    // Dashed vertical center line (brightens with heat)
+    let net_col: i64 = (g_heat >= 3) ? AMBER : (g_heat == 2 ? FLAME : (g_heat == 1 ? EMBER : SLATE));
+    color(net_col);
+    for (let mut y: i64 = COURT_TOP + 2; y <= COURT_BOT - 4; y += 6) {
+        if (iabs(y - COURT_MID_Y) > 13) {
+            rect(COURT_MID_X - 1, y, 2, 3);
+        }
+    }
+
+    // Center Forge Emblem (heat-reactive volcanic ring + anvil diamond)
+    let ring_out: i64 = (g_heat >= 3) ? BLAZE : (g_heat == 2 ? EMBER : SLATE);
+    let ring_in: i64 = (g_heat >= 3) ? SPARK : (g_heat == 2 ? AMBER : (g_heat == 1 ? FLAME : STEEL));
+    let pulse: i64 = ((g_t / 12) % 2 == 0) ? 0 : 1;
+    color(VOID);
+    circ(COURT_MID_X, COURT_MID_Y, 13);
+    color(ring_out);
+    circb(COURT_MID_X, COURT_MID_Y, 13);
+    color(DUSK);
+    circb(COURT_MID_X, COURT_MID_Y, 9);
+    color(g_heat >= 2 ? FLAME : CINDER);
+    circ(COURT_MID_X, COURT_MID_Y, 5 + (g_heat >= 3 ? pulse : 0));
+    color(ring_in);
+    line(COURT_MID_X, COURT_MID_Y - 6, COURT_MID_X + 6, COURT_MID_Y);
+    line(COURT_MID_X + 6, COURT_MID_Y, COURT_MID_X, COURT_MID_Y + 6);
+    line(COURT_MID_X, COURT_MID_Y + 6, COURT_MID_X - 6, COURT_MID_Y);
+    line(COURT_MID_X - 6, COURT_MID_Y, COURT_MID_X, COURT_MID_Y - 6);
+    pset(COURT_MID_X, COURT_MID_Y, g_heat >= 1 ? SPARK : FOG);
+
+    // Top & bottom forged iron court rails with ember rivets + impact flare
+    color(STEEL);
+    rect(0, COURT_TOP - 2, SCR_W, 2);
+    rect(0, COURT_BOT + 1, SCR_W, 2);
+    color(g_heat >= 2 ? FLAME : EMBER);
+    line(0, COURT_TOP - 1, SCR_W - 1, COURT_TOP - 1);
+    line(0, COURT_BOT + 1, SCR_W - 1, COURT_BOT + 1);
+
+    for (let mut rx: i64 = 12; rx < SCR_W; rx += 24) {
+        pset(rx, COURT_TOP - 2, AMBER);
+        pset(rx, COURT_BOT + 2, AMBER);
+    }
+
+    if (g_rail_top_t > 0) {
+        let w: i64 = 6 + g_rail_top_t;
+        color(g_rail_top_t > 6 ? SPARK : AMBER);
+        rect(iclamp(g_rail_top_x - w / 2, 0, SCR_W - w), COURT_TOP - 2, w, 2);
+    }
+    if (g_rail_bot_t > 0) {
+        let w: i64 = 6 + g_rail_bot_t;
+        color(g_rail_bot_t > 6 ? SPARK : AMBER);
+        rect(iclamp(g_rail_bot_x - w / 2, 0, SCR_W - w), COURT_BOT + 1, w, 2);
+    }
+}
+
+// ---- shield walls behind paddles ----
+fn draw_shields() {
+    let blink: bool = ((g_t / 4) % 2 == 0);
+    if (p_shield[0] > 0) {
+        color(blink ? FROST : TIDE);
+        rect(COURT_LEFT + 1, COURT_TOP + 2, 2, COURT_BOT - COURT_TOP - 3);
+        pset(COURT_LEFT + 1, COURT_TOP + 3, SPARK);
+        pset(COURT_LEFT + 1, COURT_BOT - 3, SPARK);
+    }
+    if (p_shield[1] > 0) {
+        color(blink ? FROST : TIDE);
+        rect(COURT_RIGHT - 2, COURT_TOP + 2, 2, COURT_BOT - COURT_TOP - 3);
+        pset(COURT_RIGHT - 2, COURT_TOP + 3, SPARK);
+        pset(COURT_RIGHT - 2, COURT_BOT - 3, SPARK);
+    }
+}
+
+// ---- armored left & right paddles with recoil, smash arc & charge gleam ----
+fn draw_paddle(side: i64) {
+    let base_x: i64 = (side == 0) ? PAD_X0 : PAD_X1;
+    let rec: i64 = (p_recoil[side] > 0) ? ((p_recoil[side] + 1) / 2) : 0;
+    let x: i64 = (side == 0) ? (base_x - rec) : (base_x + rec);
+    let h: i64 = p_h[side];
+    let y: i64 = p_y[side] / FP - h / 2;
+
+    let is_flash: bool = p_flash[side] > 0;
+    let is_dash: bool = p_dash[side] > 0;
+
+    if (is_dash) {
+        let ax: i64 = (side == 0) ? (x + PAD_W + 1) : (x - 2);
+        color(SPARK);
+        rect(ax, y + 1, 2, h - 2);
+        color(side == 0 ? TIDE : AMBER);
+        let ax2: i64 = (side == 0) ? (x + PAD_W + 3) : (x - 3);
+        line(ax2, y + 3, ax2, y + h - 4);
+    }
+
+    color(VOID);
+    rect(x + (side == 0 ? -1 : 1), y + 1, PAD_W, h);
+
+    let body_c: i64 = is_flash ? SPARK : (side == 0 ? TIDE : FLAME);
+    let trim_c: i64 = is_flash ? SPARK : (side == 0 ? FROST : AMBER);
+    let dark_c: i64 = (side == 0) ? STEEL : EMBER;
+
+    color(dark_c);
+    rect(x, y, PAD_W, h);
+    color(body_c);
+    rect(x + 1, y + 1, PAD_W - 2, h - 2);
+
+    let face_x: i64 = (side == 0) ? (x + PAD_W - 1) : x;
+    color(trim_c);
+    line(face_x, y + 2, face_x, y + h - 3);
+
+    color(MIST);
+    rect(x, y, PAD_W, 2);
+    rect(x, y + h - 2, PAD_W, 2);
+
+    let cy: i64 = y + h / 2;
+    let ready: bool = p_cd[side] == 0;
+    let core_c: i64 = ready ? (((g_t / 8) % 2 == 0) ? SPARK : GLOW) : SLATE;
+    color(core_c);
+    rect(x + 1, cy - 2, 3, 4);
+    if (p_wide_t[side] > 0 && ((p_wide_t[side] > 90) || (g_t / 6) % 2 == 0)) {
+        pset(x + 2, y + 4, FROST);
+        pset(x + 2, y + h - 5, FROST);
+    }
+}
+
+// ---- mid-court power-up orb ----
+fn draw_powerup() {
+    if (pu_act == 0) { return; }
+    let bob: i64 = ((g_t / 10) % 4 == 1) ? -1 : (((g_t / 10) % 4 == 3) ? 1 : 0);
+    let ox: i64 = pu_x;
+    let oy: i64 = pu_y + bob;
+    let aura_c: i64 = (pu_kind == PU_EXPAND) ? TIDE : (pu_kind == PU_SPLIT ? AMBER : (pu_kind == PU_SHIELD ? FROST : FLAME));
+    let r: i64 = 6 + ((g_t / 12) % 2);
+    color(aura_c);
+    circb(ox, oy, r);
+
+    let sid: i64 = (pu_kind == PU_EXPAND) ? S_PU_WIDE : (pu_kind == PU_SPLIT ? S_PU_SPLIT : (pu_kind == PU_SHIELD ? S_PU_SHIELD : S_PU_CURVE));
+    spr(sid, ox - 4, oy - 4, 0);
+}
+
+// ---- balls, tapered trails & serve telegraph ----
+fn draw_balls() {
+    if (g_mode == M_PLAY && g_state == ST_SERVE) {
+        let pulse_r: i64 = 4 + ((g_st_t / 4) % 6);
+        color(AMBER);
+        circb(COURT_MID_X, COURT_MID_Y, pulse_r);
+        let dir: i64 = g_serve_dir;
+        let ax: i64 = COURT_MID_X + dir * (10 + (g_st_t / 5) % 4);
+        color(SPARK);
+        line(COURT_MID_X + dir * 5, COURT_MID_Y, ax, COURT_MID_Y);
+        pset(ax - dir, COURT_MID_Y - 1, AMBER);
+        pset(ax - dir, COURT_MID_Y + 1, AMBER);
+    }
+
+    for (let mut i: i64 = 0; i < MAX_BALLS; i += 1) {
+        if (b_act[i] == 0) { continue; }
+        let base: i64 = i * TRAIL_LEN;
+        let h: i64 = tr_head[i];
+        for (let mut k: i64 = 0; k < TRAIL_LEN; k += 1) {
+            let idx: i64 = (h + k) % TRAIL_LEN;
+            let tc: i64 = tr_c[base + idx];
+            if (tc == 0) { continue; }
+            let tx: i64 = tr_x[base + idx];
+            let ty: i64 = tr_y[base + idx];
+            if (k >= 5) {
+                color(tc);
+                circ(tx, ty, 1);
+            } else if (k >= 2) {
+                pset(tx, ty, tc);
+            } else if (g_heat >= 2 || b_over[i] > 0) {
+                pset(tx, ty, EMBER);
+            }
+        }
+
+        let bx: i64 = b_x[i] / FP;
+        let by: i64 = b_y[i] / FP;
+
+        if (b_over[i] > 0) {
+            color((g_t % 2 == 0) ? GLOW : BLAZE);
+            circ(bx, by, 3);
+        } else if (g_heat >= 3) {
+            color((g_t % 2 == 0) ? TIDE : AMBER);
+            circ(bx, by, 3);
+        } else if (g_heat >= 1) {
+            color(g_heat == 2 ? FLAME : BLAZE);
+            circb(bx, by, 3);
+        }
+
+        if (iabs(b_spin[i]) >= 10) {
+            let sd: i64 = ((g_t / 2) % 2 == 0) ? 3 : -3;
+            pset(bx, by + sd, SPARK);
+        }
+
+        color(ball_core_col(i));
+        circ(bx, by, BALL_R);
+        pset(bx - 1, by - 1, SPARK);
+    }
+}
+
+fn draw_pop_label(s: u8[], cx: i64, y: i64, col: i64) {
+    let x: i64 = cx - textw(s) / 2;
+    color(VOID);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn draw_fx() {
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) {
+        if (rg_act[i] != 0) {
+            color(rg_col[i]);
+            circb(rg_x[i], rg_y[i], rg_r[i]);
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pt_life[i] > 0) {
+            let px: i64 = pt_x[i] / FP;
+            let py: i64 = pt_y[i] / FP;
+            pset(px, py, pt_col[i]);
+            if (pt_life[i] > 12) { pset(px + 1, py, pt_col[i]); }
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) { continue; }
+        let k: i64 = pp_kind[i];
+        let x: i64 = pp_x[i];
+        let y: i64 = pp_y[i];
+        let c: i64 = pp_col[i];
+        if (k == POP_SMASH) { draw_pop_label("SMASH!", x, y, c); }
+        else if (k == POP_WIDE) { draw_pop_label("WIDE!", x, y, c); }
+        else if (k == POP_SPLIT) { draw_pop_label("SPLIT!", x, y, c); }
+        else if (k == POP_SHIELD) { draw_pop_label("SHIELD!", x, y, c); }
+        else if (k == POP_SURGE) { draw_pop_label("SURGE!", x, y, c); }
+        else if (k == POP_SAVE) { draw_pop_label("SAVE!", x, y, c); }
+        else if (k == POP_COMET) { draw_pop_label("COMET!", x, y, c); }
+        else if (k == POP_GOAL_P1) { draw_pop_label("+1 P1!", x, y, c); }
+        else if (k == POP_GOAL_P2) {
+            if (g_opt == OPT_2P) { draw_pop_label("+1 P2!", x, y, c); }
+            else { draw_pop_label("+1 AI!", x, y, c); }
+        }
+    }
+}
+// --- end import: render.ember ---
+// --- begin import: hud.ember ---
+// EMBER PONG - HUD, title screen, pause overlay & match-end screen.
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (SCR_W - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn draw_frame_box(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64, stud: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(NIGHT);
+    rect(x + 2, y + 2, w - 4, h - 4);
+    color(outer);
+    rectb(x, y, w, h);
+    color(inner);
+    rectb(x + 2, y + 2, w - 4, h - 4);
+    pset(x + 1, y + 1, stud);
+    pset(x + w - 2, y + 1, stud);
+    pset(x + 1, y + h - 2, stud);
+    pset(x + w - 2, y + h - 2, stud);
+}
+
+// ---- top HUD & bottom status strip ----
+fn draw_hud() {
+    color(VOID);
+    rect(0, 0, SCR_W, HUD_H);
+    color(NIGHT);
+    rect(0, 1, SCR_W, HUD_H - 2);
+    color(SLATE);
+    line(0, HUD_H - 1, SCR_W - 1, HUD_H - 1);
+
+    // Left player label + 7 score pips + Smash charge meter
+    color(TIDE);
+    cursor(3, 2);
+    text("P1");
+    for (let mut i: i64 = 0; i < WIN_SCORE; i += 1) {
+        color(i < g_score0 ? FROST : DUSK);
+        rect(14 + i * 3, 3, 2, 3);
+    }
+    let fill0: i64 = ((SMASH_CD_MAX - p_cd[0]) * 30) / SMASH_CD_MAX;
+    color(VOID);
+    rect(3, 9, 32, 4);
+    color(p_cd[0] == 0 ? (((g_t / 8) % 2 == 0) ? SPARK : TIDE) : STEEL);
+    if (fill0 > 0) { rect(4, 10, fill0, 2); }
+    color(p_cd[0] == 0 ? FROST : SLATE);
+    rectb(3, 9, 32, 4);
+
+    // Big 2x P1 score
+    textscale(2);
+    color(VOID);
+    cursor(40, 3);
+    num(g_score0);
+    color(FROST);
+    cursor(39, 2);
+    num(g_score0);
+    textscale(1);
+
+    // Center rally & heat gauge pill
+    color(VOID);
+    rect(52, 1, 56, 13);
+    color(g_heat >= 3 ? AMBER : (g_heat >= 1 ? EMBER : SLATE));
+    rectb(52, 1, 56, 13);
+
+    let lbl_c: i64 = (g_heat >= 3) ? SPARK : (g_heat == 2 ? GLOW : (g_heat == 1 ? AMBER : MIST));
+    color(lbl_c);
+    cursor(57, 3);
+    if (g_heat >= 3) { text("COMET "); }
+    else { text("RALLY "); }
+    numz(g_rally, 2);
+
+    let hfill: i64 = iclamp(g_rally * 4, 0, 46);
+    color(NIGHT);
+    rect(57, 10, 46, 2);
+    if (hfill > 0) {
+        let hc: i64 = (g_heat >= 3) ? SPARK : (g_heat == 2 ? FLAME : (g_heat == 1 ? BLAZE : TIDE));
+        color(hc);
+        rect(57, 10, hfill, 2);
+    }
+
+    // Big 2x P2/AI score
+    textscale(2);
+    color(VOID);
+    cursor(114, 3);
+    num(g_score1);
+    color(AMBER);
+    cursor(113, 2);
+    num(g_score1);
+    textscale(1);
+
+    // Right player label + 7 score pips + Smash charge meter
+    for (let mut i: i64 = 0; i < WIN_SCORE; i += 1) {
+        color(i < g_score1 ? BLAZE : DUSK);
+        rect(125 + i * 3, 3, 2, 3);
+    }
+    color(FLAME);
+    cursor(149, 2);
+    if (g_opt == OPT_2P) { text("P2"); }
+    else { text("AI"); }
+
+    let fill1: i64 = ((SMASH_CD_MAX - p_cd[1]) * 30) / SMASH_CD_MAX;
+    color(VOID);
+    rect(125, 9, 32, 4);
+    color(p_cd[1] == 0 ? (((g_t / 8) % 2 == 0) ? GLOW : BLAZE) : CINDER);
+    if (fill1 > 0) { rect(126, 10, fill1, 2); }
+    color(p_cd[1] == 0 ? AMBER : SLATE);
+    rectb(125, 9, 32, 4);
+
+    // Bottom status strip (y = 136..143)
+    color(VOID);
+    rect(0, 136, SCR_W, 8);
+    color(NIGHT);
+    rect(0, 137, SCR_W, 7);
+
+    color(FOG);
+    cursor(3, 138);
+    if (g_opt == OPT_SPARK) { text("1P SPARK"); }
+    else if (g_opt == OPT_FLAME) { text("1P FLAME"); }
+    else if (g_opt == OPT_INFERNO) { text("1P INFERNO"); }
+    else { text("2P LOCAL"); }
+
+    if (g_state == ST_SERVE) {
+        center_text("A: SMASH DASH", 138, GLOW, -1);
+    } else if (p_wide_t[0] > 0) {
+        center_text("P1 WIDE ACTIVE", 138, TIDE, -1);
+    } else if (p_shield[0] > 0) {
+        center_text("P1 SHIELD UP", 138, FROST, -1);
+    } else if (b_act[1] != 0) {
+        center_text("PHANTOM SPLIT!", 138, AMBER, -1);
+    } else {
+        center_text("FIRST TO 7", 138, STEEL, -1);
+    }
+
+    color(AMBER);
+    cursor(120, 138);
+    text("BEST ");
+    numz(g_best_rally, 2);
+}
+
+// ---- title screen (drawn over live AI vs AI court rally) ----
+fn draw_title_screen() {
+    draw_court();
+    draw_shields();
+    draw_powerup();
+    draw_paddle(0);
+    draw_paddle(1);
+    draw_balls();
+    draw_fx();
+
+    color(VOID);
+    rect(0, 0, SCR_W, 15);
+    color(EMBER);
+    line(0, 15, SCR_W - 1, 15);
+    spr(S_FLAME_SM, 4, 4, 0);
+    spr(S_FLAME_SM, 151, 4, 0);
+    center_text("VOLCANIC ARCADE DUEL", 5, AMBER, VOID);
+
+    draw_frame_box(26, 22, 108, 84, FLAME, EMBER, SPARK);
+
+    textscale(2);
+    center_text("EMBER", 28, CINDER, VOID);
+    center_text("EMBER", 27, BLAZE, -1);
+    center_text("EMBER", 26, SPARK, -1);
+    center_text("PONG", 42, CINDER, VOID);
+    center_text("PONG", 41, AMBER, -1);
+    center_text("PONG", 40, GLOW, -1);
+    textscale(1);
+
+    color(EMBER);
+    rect(36, 56, 88, 1);
+    color(AMBER);
+    rect(76, 55, 8, 3);
+    pset(79, 56, SPARK);
+    pset(80, 56, SPARK);
+
+    color(VOID);
+    rect(34, 62, 92, 13);
+    color(g_opt == OPT_2P ? TIDE : BLAZE);
+    rectb(34, 62, 92, 13);
+
+    let arr_c: i64 = ((g_t / 14) % 2 == 0) ? SPARK : AMBER;
+    color(arr_c);
+    cursor(38, 66);
+    text("<");
+    cursor(119, 66);
+    text(">");
+
+    if (g_opt == OPT_SPARK) { center_text("1P VS SPARK", 66, GLOW, -1); }
+    else if (g_opt == OPT_FLAME) { center_text("1P VS FLAME", 66, BLAZE, -1); }
+    else if (g_opt == OPT_INFERNO) { center_text("1P VS INFERNO", 66, FLAME, -1); }
+    else { center_text("2P LOCAL DUEL", 66, FROST, -1); }
+
+    let cta_c: i64 = ((g_t / 16) % 2 == 0) ? SPARK : AMBER;
+    center_text("PRESS A OR START", 81, cta_c, VOID);
+
+    if (g_opt == OPT_2P) {
+        center_text("P1 UP/DN+L  P2 A/B+R", 94, MIST, -1);
+    } else {
+        center_text("UP/DN MOVE  A SMASH", 94, MIST, -1);
+    }
+
+    color(VOID);
+    rect(0, 128, SCR_W, 16);
+    color(SLATE);
+    line(0, 128, SCR_W - 1, 128);
+
+    color(FROST);
+    cursor(5, 134);
+    text("WINS:");
+    num(g_career_wins);
+
+    color(GLOW);
+    cursor(50, 134);
+    text("RLY:");
+    num(g_best_rally);
+
+    color(g_max_tier >= 3 ? SPARK : (g_max_tier >= 2 ? AMBER : (g_max_tier == 1 ? TIDE : FOG)));
+    cursor(95, 134);
+    if (g_max_tier >= 3) { text("MAX:INFERNO"); }
+    else if (g_max_tier == 2) { text("MAX:FLAME"); }
+    else if (g_max_tier == 1) { text("MAX:SPARK"); }
+    else { text("FIRST TO 7"); }
+}
+
+// ---- pause & match-end overlays ----
+fn draw_pause_overlay() {
+    draw_frame_box(34, 46, 92, 52, AMBER, SLATE, SPARK);
+    textscale(2);
+    center_text("PAUSED", 53, FROST, VOID);
+    textscale(1);
+    color(GLOW);
+    cursor(52, 74);
+    text("START : RESUME");
+    color(MIST);
+    cursor(52, 84);
+    text("B     : TITLE");
+}
+
+fn draw_end_overlay() {
+    let p1_won: bool = (g_winner == 0);
+    draw_frame_box(20, 28, 120, 92, p1_won ? AMBER : FLAME, p1_won ? TIDE : EMBER, SPARK);
+
+    textscale(2);
+    if (g_opt == OPT_2P) {
+        center_text(p1_won ? "P1 WINS" : "P2 WINS", 35, p1_won ? FROST : AMBER, VOID);
+    } else {
+        center_text(p1_won ? "VICTORY" : "DEFEAT", 35, p1_won ? GLOW : FLAME, CINDER);
+    }
+    textscale(1);
+
+    color(SPARK);
+    cursor(56, 55);
+    text("SCORE ");
+    num(g_score0);
+    text(" - ");
+    num(g_score1);
+
+    color(AMBER);
+    cursor(42, 67);
+    text("MATCH RALLY ");
+    numz(g_match_best_rally, 2);
+
+    color(TIDE);
+    cursor(42, 77);
+    text("BEST RALLY  ");
+    numz(g_best_rally, 2);
+
+    if (g_opt != OPT_2P) {
+        color(g_new_record ? SPARK : MIST);
+        cursor(42, 87);
+        if (g_new_record) {
+            text("NEW RECORD! W:");
+            num(g_career_wins);
+        } else {
+            text("STREAK ");
+            num(g_streak);
+            text("  WINS ");
+            num(g_career_wins);
+        }
+    }
+
+    if (g_t > 24) {
+        let cta_c: i64 = ((g_t / 16) % 2 == 0) ? SPARK : AMBER;
+        center_text("A:REMATCH  B:TITLE", 104, cta_c, VOID);
+    }
+}
+// --- end import: hud.ember ---
+// the Global Scoreboard overlay (online only): the same file every scoreboard cart carries
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v2 and 3-6 char arcade initials submitter.
+// One canonical file: every cart that uses it carries a byte-identical copy (tests check this).
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+// The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
+// holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
+fn lb_ui_my_best() -> i64 {
+    let mr: i64 = lb_my_rank();
+    if (mr <= 0) { return -1; }
+    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+        if (lb_rank(i) == mr) { return lb_score(i); }
+    }
+    return -1;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            color(10); cursor(76, 41); text("FAILED");
+            color(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            color(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        color(2); rect(11, 24, 138, 12);
+        color(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            let best: i64 = lb_ui_my_best();
+            if (best > g_lb_run_score) {
+                let mut nd: i64 = 1;
+                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+                color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+            } else {
+                color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+            }
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_records();
+    setup_title_attract();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    tick_audio();
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    g_t += 1;
+
+    if (g_mode == M_TITLE) {
+        if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {
+            lb_ui_open_browse(0);
+            lb_ui_draw();
+            return;
+        }
+        if (btnp(LEFT) || btnp(UP)) {
+            g_opt = (g_opt + 3) % 4;
+            sfx_ui();
+        } else if (btnp(RIGHT) || btnp(DOWN) || btnp(SELECT)) {
+            g_opt = (g_opt + 1) % 4;
+            sfx_ui();
+        }
+        update_attract_tick();
+        camera(0, 0);
+        draw_title_screen();
+        if (EP_PAR_MEASURED != 0) { lb_ui_draw_hint(112); }   // dark: no board to open, so no hint
+        if (btnp(BTN_A) || btnp(START)) {
+            start_match();
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
+            sfx_ui();
+        }
+        if (g_paused) {
+            if (btnp(BTN_B)) {
+                music_pause(0);
+                setup_title_attract();
+                return;
+            }
+        } else {
+            update_play_tick();
+            if (g_mode == M_PLAY) {
+                music_sync_duel();
+            }
+        }
+
+        let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        camera(sx, sy);
+        draw_court();
+        draw_shields();
+        draw_powerup();
+        draw_paddle(0);
+        draw_paddle(1);
+        draw_balls();
+        draw_fx();
+        camera(0, 0);
+        draw_hud();
+        if (g_paused) {
+            draw_pause_overlay();
+        }
+        return;
+    }
+
+    // M_END
+    update_fx();
+    camera(0, 0);
+    draw_court();
+    draw_paddle(0);
+    draw_paddle(1);
+    draw_fx();
+    draw_hud();
+    draw_end_overlay();
+    if (g_t > 24) {
+        if (EP_PAR_MEASURED != 0) { lb_end_hint(124); }   // dark: no board to open, so no hint
+        if (btnp(SELECT) && EP_PAR_MEASURED != 0 && lb_available() != 0) {
+            lb_ui_open_run();
+            lb_ui_draw();
+            return;
+        }
+        if (btnp(BTN_A) || btnp(START)) {
+            start_match();
+        } else if (btnp(BTN_B)) {
+            setup_title_attract();
+        }
+    }
+}

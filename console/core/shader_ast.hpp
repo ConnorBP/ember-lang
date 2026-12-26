@@ -112,6 +112,7 @@ inline bool stmt_exits(const Stmt& s, bool nested) {
     if (auto* x = ast_as<const DoWhileStmt*>(&s)) return block_exits(x->body, true);
     if (auto* x = ast_as<const ForEachStmt*>(&s)) return block_exits(x->body, true);
     if (auto* x = ast_as<const BlockStmt*>(&s)) return block_exits(x->block, nested);
+    if (auto* x = ast_as<const SwitchStmt*>(&s)) { for (const auto& c : x->cases) if (block_exits(c.body, true)) return true; return false; }   // (a `break` in a switch leaves the switch, a `return` leaves the shader)
     return false;
 }
 inline bool block_exits(const Block& b, bool nested) {

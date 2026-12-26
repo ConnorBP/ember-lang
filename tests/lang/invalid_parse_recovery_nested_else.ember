@@ -1,0 +1,12 @@
+// A slip in the condition of an `if` that sits inside a loop: one message, and none for the rest of the
+// broken statement (the `else` branch and the lines after it are skipped with it).
+// expect-error: unexpected token '{'
+// (the ctest parse_recovery_one_message counts the messages: a parse error prints no count header)
+fn main() -> i64 {
+    let mut t: i64 = 1;
+    while (t < 3) {
+        if (t == { t += 1; } else { t += 2; }
+        t += 1;
+    }
+    return 0;
+}

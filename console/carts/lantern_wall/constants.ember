@@ -191,3 +191,4 @@ const EF_BASH: i64 = 8;
 const EF_ST: i64 = 9;       // siege: ticks to the next escort
 const EF_FL: i64 = 10;      // hit flash
 const EF_AGE: i64 = 11;
+const EF_D0: i64 = 12;       // its straight-line distance to the lantern when it appeared (the score counts how far out each foe was put out)

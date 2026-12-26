@@ -38,6 +38,9 @@ struct ShaderArray {
 };
 constexpr int kArrayRow = 2048;
 constexpr int kMaxShaderArrays = 4;
+// The sprite sheet that `sget` reads is one of these arrays (it counts as one of the 4): its key, its id (not a place in the globals) and its length, 64 sprites of 32 x 32 bytes.
+constexpr uint32_t kSpriteSheetOff = 0x7FFFFF00u;
+constexpr uint32_t kSpriteSheetLen = 64u * 32u * 32u;
 
 struct GlslOut {
     std::string glsl;                      // a complete #version 300 es fragment shader

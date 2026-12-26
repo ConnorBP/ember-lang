@@ -389,6 +389,7 @@ async function sectionLinks() {
     const factory = require(WASM_PATH);
     const M = await (factory.default || factory)();
     if (M._ec_init) M._ec_init();
+    require(path.join(ROOT, 'console', 'tests', 'cart_text.cjs')).giveBaselines(M, ROOT);   // what the page does with the list of games: the module holds no text of them
     const dev = MC.ed25519KeypairFromSeed('101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f');
     const srcA = SRC;
     const srcB = SRC + '// b\n';

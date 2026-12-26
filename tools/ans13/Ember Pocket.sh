@@ -313,23 +313,27 @@ es_restore() {
 }
 cleanup() {
   [ -n "$GPTK_PID" ] && { $ESUDO_N kill "$GPTK_PID" 2>/dev/null; GPTK_PID=""; }
+  # The early start's helper may still be stopping the menu (this script was ended meanwhile): wait for it, so that the start of the menu that
+  # follows comes after that stop and not in the middle of it (the stop is limited to 20 s and the look at the display to one more).
+  if [ -n "$GATE_PID" ]; then wait "$GATE_PID" 2>/dev/null; GATE_PID=""; fi
+  if [ -n "$GATE" ]; then exec 7>&- 2>/dev/null; rm -f "$GATE"; GATE=""; fi   # the early start's pipe (a file in the temporary folder)
   if [ -n "$RAMDIR" ]; then rm -f "$RAMDIR/ember_pocket_native"; rmdir "$RAMDIR" 2>/dev/null; RAMDIR=""; fi   # only our own copy: a file and an (empty) folder
 }
-GPTK_PID=""
+GPTK_PID=""; GATE=""; GATE_PID=""
 trap 'cleanup; es_restore' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
 [ -x "$BIN" ] || chmod 755 "$BIN" 2>/dev/null || { [ -n "$ESUDO_N" ] && $ESUDO_N chmod 755 "$BIN" 2>/dev/null; }
-"$BIN" --help >/dev/null 2>&1
-if [ "$?" = "126" ]; then
+HELP_TXT="$("$BIN" --help 2>&1)"; HELP_RC=$?   # the same call tells later (section 8) whether the program knows --display-gate
+if [ "$HELP_RC" = "126" ]; then
   echo "  $BIN is not executable here (noexec mount?): running a copy from RAM"
   for t in /dev/shm /tmp "${XDG_RUNTIME_DIR:-}"; do
     [ -n "$t" ] && [ -d "$t" ] && [ -w "$t" ] || continue
     d="$t/emberpocket-bin.$$"
     mkdir "$d" 2>/dev/null || continue
     if cp "$BIN" "$d/ember_pocket_native" 2>/dev/null && chmod 755 "$d/ember_pocket_native" 2>/dev/null; then
-      "$d/ember_pocket_native" --help >/dev/null 2>&1; rc=$?
+      HELP_TXT="$("$d/ember_pocket_native" --help 2>&1)"; rc=$?
       if [ "$rc" != "126" ] && [ "$rc" != "127" ]; then
         BIN="$d/ember_pocket_native"; RAMDIR="$d"; echo "  RAM copy: $BIN"; break
       fi
@@ -424,7 +428,7 @@ fi
 # ---- 8. go ---------------------------------------------------------------------------------------------------------------------
 type pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
 
-if [ "$STOP_ES" = 1 ]; then
+stop_es_and_wait() {
   # Stage 2 of an EmuELEC start (section 2b): the menu goes away now, the EXIT trap and the unit's ExecStopPost bring it back.
   ES_WAS_STOPPED=1
   echo "  stopping $ES_UNIT"
@@ -450,6 +454,33 @@ if [ "$STOP_ES" = 1 ]; then
   w1=$(now_ns)
   if [ "$held" = 1 ]; then echo "  the display is still held after $(( (w1 - w0) / 1000000 )) ms ($w polls): going on"
   else echo "  the display is free after $(( (w1 - w0) / 1000000 )) ms ($w polls)"; fi
+}
+
+# EARLY START (EMBER_POCKET_EARLY_START=0 switches it off). The program takes about a second to load and compile its first cart before it needs
+# the display, and the menu takes about 1.6 s to let go of it: so the program starts FIRST with --display-gate <pipe> (it opens the display when
+# a byte comes through the pipe, or after 3 s on its own), and the menu is stopped in the background meanwhile. Used only when the program says it
+# knows the option (an older program does not: the old order, stop first, then start) and a pipe can be made; anything that fails falls back to
+# the old order. The pipe is held open by this script (read and write), so the word is never lost and the write never blocks.
+if [ "$STOP_ES" = 1 ]; then
+  ES_WAS_STOPPED=1          # set here, in the main shell: the EXIT trap brings the menu back whatever the helper below got to
+  case "${EMBER_POCKET_EARLY_START:-1}" in
+    0|off|no|never) echo "  early start: off (EMBER_POCKET_EARLY_START=${EMBER_POCKET_EARLY_START})" ;;
+    *)
+    G="${TMPDIR:-/tmp}/emberpocket-gate.$$"
+    if ! printf '%s\n' "$HELP_TXT" | grep -q -e '--display-gate'; then
+      echo "  early start: not used (the program does not know --display-gate)"
+    elif ! command -v mkfifo >/dev/null 2>&1 || ! mkfifo "$G" 2>/dev/null; then
+      echo "  early start: not used (no pipe could be made)"
+    elif ! ( exec 7<>"$G" ) 2>/dev/null; then
+      echo "  early start: not used (the pipe cannot be opened)"; rm -f "$G"
+    else
+      exec 7<>"$G"; GATE="$G"
+      echo "  early start: the program starts now, the menu is stopped meanwhile"
+      ( stop_es_and_wait; echo go >&7 ) &
+      GATE_PID=$!
+    fi ;;
+  esac
+  [ -n "$GATE" ] || stop_es_and_wait
 fi
 
 RC=0; ELAPSED=0; FIRED=0
@@ -493,7 +524,17 @@ run_game() {
   echo "  ember_pocket_native ($label) exited with status $RC after ${ELAPSED}s"
 }
 
-run_game "normal" "$LOOK"
+GATED=""; [ -n "$GATE" ] && GATED=1
+run_game "normal" "$LOOK" ${GATE:+--display-gate "$GATE"}
+# The menu is stopped by now (or the helper still is at it: the retries below need the display, so wait for it).
+if [ -n "$GATE_PID" ]; then wait "$GATE_PID" 2>/dev/null; GATE_PID=""; fi
+if [ -n "$GATE" ]; then exec 7>&- 2>/dev/null; rm -f "$GATE"; GATE=""; fi
+# The early start failed at once (the display was still held after 3 s, or the option was refused): the old way first, one more start with the same
+# options and no gate (the menu is stopped by now), before the retries below take the audio away.
+if [ -n "$GATED" ] && [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ]; then
+  echo "  the early start failed (status $RC): starting again the old way, same options"
+  run_game "retry, no gate" "$LOOK"
+fi
 # A start that dies at once (for example SDL_Init failing because the audio device cannot be opened) is retried: first without audio,
 # then, if the look was not already "off", with the flat picture. Each attempt is logged.
 if [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ]; then

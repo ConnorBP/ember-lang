@@ -8,6 +8,7 @@ coarse 12 9 2 46080
 drift_rock 12 9 2 46080
 grid_heat 16 14 3 48128
 grid_neg 16 14 2 46080
+grid_sprite 16 14 2 25088
 grid_water 17 16 2 46080
 ints 12 9 1 23040
 kiln_stack 12 9 2 46080
@@ -26,7 +27,10 @@ prism_break 12 9 2 46080
 return_neg 12 9 1 23040
 romis_castle 18 15 4 92160
 room_404 12 9 3 92160
+sheet_clash 12 9 1 23040
 smoothstep 12 9 1 23040
+switch_loop 12 9 1 23040
+switch_pick 12 9 1 23040
 turns 12 9 1 23040
 vectors 12 9 3 48128
 vox_leave 12 9 4 115200
@@ -36,3 +40,4 @@ warp 12 9 1 23040
 water 12 9 2 46080
 words32 12 9 1 23040
 wyrm_grid 12 9 2 46080
+zero_div 12 9 1 23040

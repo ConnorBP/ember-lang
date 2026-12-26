@@ -1,0 +1,7 @@
+// expect: 11
+// The script's own `fn len` may even take other arguments; `x.len()` is still the length.
+fn len(a: i64, b: i64) -> i64 { return a * b; }
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    return len(2, 3) + a.len() + 1;   // 6 + 4 + 1
+}

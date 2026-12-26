@@ -1,0 +1,6 @@
+// expect: TRAP
+// expect-trap: the number is not a value of enum 'Big' (its values are 9223372036854775808, 1)
+// A negative i64 is never a value of a u64-backed enum, also when its 64 bits look like one of the large values.
+enum Big : u64 { Lo = 1, Top = 0x8000000000000000 }
+fn big(n: i64) -> Big { return n as Big; }
+fn main() -> i64 { let m: i64 = -9223372036854775807 - 1; return big(m) == Big::Top ? 1 : 2; }

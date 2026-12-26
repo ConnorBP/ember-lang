@@ -218,6 +218,9 @@ void device_charge(int64_t units);
 void device_label(uint8_t* idx, uint8_t* lvl, const char* text, int x, int y);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
+// The sprite sheet for the shaders' sget: 64 x 1,024 bytes (id * 1024 + y * 32 + x), 255 where clear; sprite_touch() says a sprite changed.
+void sprite_touch();
+const uint8_t* device_sprite_sheet();
 // Appends one line to the cart's log (for the host's own messages, as vox natives do for misuse).
 void device_log_text(const std::string& s);
 

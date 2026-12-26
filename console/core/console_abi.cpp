@@ -146,13 +146,14 @@ EC_API int ec_cart_name_len(int i) {
     const auto* c = cart_at(i);
     return c ? int(std::strlen(c->name)) : 0;
 }
+// A cart whose text the page fetches (the web module) answers an empty text here.
 EC_API const char* ec_cart_src_ptr(int i) {
     const auto* c = cart_at(i);
-    return c ? c->src : kEmpty;
+    return c && c->full_len == 0 ? c->src : kEmpty;
 }
 EC_API int ec_cart_src_len(int i) {
     const auto* c = cart_at(i);
-    return c ? c->len : 0;
+    return c && c->full_len == 0 ? c->len : 0;
 }
 
 EC_API int ec_set_scripts_dir(const char* path) {
@@ -227,6 +228,10 @@ EC_API int ec_catalog_upsert_cart(const char* name, const char* title, const cha
     if (!name || !src || src_len <= 0) return 0;
     const size_t ilen = (icon_bmp && icon_len > 0) ? size_t(icon_len) : 0;
     return ember::console::catalog_upsert_cart(name, title, src, size_t(src_len), version_code, icon_bmp, ilen);
+}
+EC_API int ec_catalog_baseline_sha(const char* name, const char* sha256_hex) {
+    if (!name || !sha256_hex) return 0;
+    return ember::console::catalog_set_baseline_sha(name, std::strlen(name), sha256_hex) ? 1 : 0;
 }
 EC_API int ec_catalog_cart_version_code(int i) {
     return ember::console::catalog_cart_version_code(i);

@@ -51,6 +51,8 @@ while IFS= read -r lf; do
   [ -f "$ROOT/web/console/$lf" ] || { echo "::error::app.js loads '$lf', which does not exist under web/console/"; rc=1; }
 done < <(grep -oE "load(Script|Style)\('[^']*'\)" "$ROOT/web/console/app.js" | sed -E "s/^load(Script|Style)\('//; s/'\)\$//")
 node "$ROOT/tools/bundle_carts.cjs" --check "$ROOT" || { echo "::error::a committed cart bundle is stale: run node tools/bundle_carts.cjs"; rc=1; }
+bash "$ROOT/tools/test_console_inputs_hash.sh" "$ROOT" > "$LOGDIR/inputs_hash.out" 2>&1 || { cat "$LOGDIR/inputs_hash.out"; echo "::error::test_console_inputs_hash failed"; rc=1; }
+node "$ROOT/tools/build_web_carts.cjs" --check "$ROOT" || { echo "::error::web/console/carts is stale: run node tools/build_web_carts.cjs (the games the page fetches, and their list)"; rc=1; }
 node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
 
 # Run the independent Node test suites in two 4-way parallel waves (bash 3.2+ portable, buffered output per job)
@@ -179,6 +181,9 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { show_log 40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; sub_rc=1; }
   grep -q '^cart_store_test: PASS$' "$LOGDIR/cart_store.log" || { show_log 20 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test printed no PASS line"; sub_rc=1; }
   echo "== cart_store_test: $((SECONDS - t_cs)) s (time is information only)"
+  # cart_fetch_test: the page's way to the games the web module does not hold (carts/NAME.ember against carts/index.json: a changed byte, a cut text, a half-updated site are refused); node only
+  node "$ROOT/console/tests/cart_fetch_test.cjs" "$ROOT" > "$LOGDIR/cart_fetch.log" 2>&1 || { show_log 40 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test failed"; sub_rc=1; }
+  grep -q '^cart_fetch_test: PASS$' "$LOGDIR/cart_fetch.log" || { show_log 20 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test printed no PASS line"; sub_rc=1; }
   # cart_share_test: the share link (the page's own inflate against zlib, every broken or hostile link), the project schema, the embed snippet, the import kinds; node only
   t_sh=$SECONDS
   node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { show_log 40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }

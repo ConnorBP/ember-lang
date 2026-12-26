@@ -103,6 +103,27 @@ async function rules(modjs, bundle) {
   };
   const rich = blinkSet(60), poor = blinkSet(10);
   ok(rich.has(12) && rich.has(13) && !poor.has(12), 'HUD: the glimmer number blinks AMBER/GLOW at night when a loft is affordable, and not when it is not');
+  // the dawn score: glow x 1000 plus a part of 0..999 that early kills raise; unspent glimmers count for nothing
+  S.setupNight(2, false); S.idle(1);
+  const sc = (glow, gold, early, spawned) => S.dawnScore(glow, gold, early, spawned);
+  ok(sc(7, 0, 0, 40) === 7000 && sc(7, 900, 0, 40) === 7000, 'score: glimmers left unspent add nothing (0 foes early: ' + sc(7, 0, 0, 40) + ' with none left, ' + sc(7, 900, 0, 40) + ' with 900)');
+  ok(sc(7, 0, 4000, 40) === 7000 + Math.floor(Math.floor(4000 / 40) * 999 / 100), 'score: the early part is the average percent of the way left, scaled to 999 (' + sc(7, 0, 4000, 40) + ')');
+  ok(sc(7, 0, 0, 40) < sc(7, 0, 2000, 40) && sc(7, 0, 2000, 40) < sc(7, 0, 4000, 40) && sc(10, 0, 0, 40) > sc(7, 0, 4000, 40), 'score: earlier kills pay more, and one more glow still outweighs the whole early part');
+  // a ram's escorts are measured against the ram's own way: dust shed beside the lantern and put out there is not "stopped early"
+  // (so letting the ram walk in to farm escorts cannot raise the score)
+  S.setupNight(0, false); S.idle(1);
+  const near = S.ramEscorts(18, 51), far = S.ramEscorts(18, 17);
+  ok(near[1] === 3 && near[2] > 0 && near[2] < 50 && near[0] === 2 * near[2], 'score: two escorts shed with ' + near[2] + ' pct of the ram\'s way left pay that share each, not the full 100 (early sum ' + near[0] + ' of ' + near[1] + ' foes)');
+  ok(far[0] > near[0] && far[0] <= 200, 'score: escorts shed farther out pay more (' + far[0] + ' against ' + near[0] + ')');
+  // every night: the reference plan's early part is a real reward (at least 100 of 999), and the points are the glow plus exactly that part
+  for (let n = 0; n < 8; n++) {
+    S.setupNight(n, false); S.idle(1);
+    const r = P.playPlan(S, refs[n]);
+    const st = S.st(0), e = S.earlyCount(), part = st.score - r.glow * 1000;
+    const hoard = S.dawnScore(r.glow, 999, 0, e[1]);   // the same glow, 999 glimmers left unspent, no foe put out early (what not building earns)
+    ok(st.score > hoard, 'night ' + (n + 1) + ': the reference plan (' + st.score + ') scores above the same glow without building (' + hoard + ')');
+    ok(r.win && part >= 100 && part <= 999, 'night ' + (n + 1) + ': the reference plan scores its glow plus ' + part + ' for early kills (' + Math.round(e[0] / e[1]) + ' pct of the way left), above the same glow without building');
+  }
 }
 
 // the ending's sunrise and lanterns

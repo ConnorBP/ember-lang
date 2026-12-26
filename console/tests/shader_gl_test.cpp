@@ -839,6 +839,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       // sprites with distances that cross the edge of the rectangle (the away planes are used; they never mark a pixel outside the one call)
       {vd + "sprites.ember", "shade(land);", "shade(30, 20, 100, 90, land);", "", ""}};
   int fused_cases = 0, compared = 0;
+  bool err_done = false;
   for (const Case& cs : cases) {
     std::string src;
     if (!read_file(cs.file, src)) { ok(false, "fused: read " + cs.file); continue; }
@@ -893,6 +894,21 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
         std::vector<uint8_t> D;
         if (window(2, level, true, D, nullptr)) ok(D != O, "fused control: " + tag + ": a palette taken over in the frame is seen by the comparison");
+      }
+      if (variant == 0 && fb > 0 && !err_done) {   // a GL error in the fused pass: it is not tried again every frame (the display drew from the frame before), and the plain pass draws
+        err_done = true;
+        std::vector<uint8_t> E1, E2, E3;
+        long long f1 = -1, f2 = -1, f3 = -1;
+        sg.test_force_fused_error(true);
+        const bool w1 = window(2, level, false, E1, &f1);
+        sg.test_force_fused_error(false);   // (the driver is fine again from here on, but a pass that failed stays off)
+        const bool failed = sg.fuse_failed();
+        const bool w2 = window(2, level, false, E2, &f2);
+        ok(w1 && w2 && f1 == 0 && failed && f2 == 0 && sg.fuse_failed(), "fused error: one GL error turns the fused pass off, it is not tried again (" + std::to_string(f1) + ", " + std::to_string(f2) + " fused frames)");
+        ok(w2 && E2 == O, "fused error: the frame after the error is the separate passes' window");
+        sg.test_clear_fuse_failed();   // the context is made again: the fused pass is back
+        const bool w3 = window(2, level, false, E3, &f3);
+        ok(w3 && f3 > 0 && E3 == O, "fused error: after the failure is cleared the fused pass draws again and the same window (" + std::to_string(f3) + ")");
       }
     }
     ec_shade_host(0);
@@ -2321,6 +2337,27 @@ void last_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, const s
     }
 }
 
+// The sprite sheet (`sget`): the tile map example redefines its water tile while it runs; the chip's picture equals the processor's in every one of 40 pictures, and
+// a chip that never sends the changed rows is seen by the same comparison.
+void sheet_tests(ShaderGl& sg, const std::string& repo) {
+  std::string src;
+  ok(read_file(repo + "/console/examples/shaders/tilemap.ember", src), "sget: the tile map example is readable");
+  const int ticks = 40;
+  const auto cpu = last_cpu(src, ticks);
+  std::string why;
+  const auto gpu = last_gpu(sg, src, ticks, nullptr, true, &why);
+  ok(int(cpu.size()) == ticks && int(gpu.size()) == ticks, "sget: both runs went the whole way (" + why + ")");
+  const LastCmp c = last_compare(cpu, gpu, 0);
+  std::printf("SHADER_GL sget tile map: %d pictures compared of %d ticks, %d cells differ in %d pictures (first at tick %d)\n", c.compared, ticks, c.cells, c.ticks_bad, c.first);
+  ok(c.compared == ticks && c.cells == 0, "sget: the chip's tile map equals the processor's in every cell of every picture (the sprite sheet changes at ticks 3, 11, 19)");
+  sg.set_array_control(false);
+  const auto bad = last_gpu(sg, src, ticks);
+  sg.set_array_control(true);
+  const LastCmp cb = last_compare(cpu, bad, 0);
+  std::printf("SHADER_GL sget tile map (control: the changed rows are not sent): %d cells differ in %d pictures (first at tick %d)\n", cb.cells, cb.ticks_bad, cb.first);
+  ok(cb.cells > 20, "sget control: a chip that does not send the changed sprite rows is seen by the comparison (" + std::to_string(cb.cells) + " cells)");
+}
+
 // Grids a shader fills (plan 10.12): the cells of every grid and the picture, chip against processor, tick by tick; a control whose two copies of a grid are never swapped; and the
 // cart restarted, hot swapped and its context lost in the middle of a run.
 void grid_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, const std::vector<std::pair<std::string, int>>& carts) {
@@ -2438,8 +2475,8 @@ int main(int argc, char** argv) {
   std::printf("GL %s\n", sg.version().c_str());
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
   if (only_sun) { ec_set_backend(0); sun_gpu_tests(sg, table, repo, outdir); sun_endless_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (sun only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
-  const std::vector<std::pair<std::string, int>> grid_carts = {{"/console/tests/shaders/grid_water.ember", 130}, {"/console/examples/shaders/pond.ember", 120}, {"/console/examples/shaders/sand.ember", 150}, {"/console/tests/shaders/grid_heat.ember", 60}, {"/console/tests/shaders/grid_neg.ember", 40}};
-  if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
+  const std::vector<std::pair<std::string, int>> grid_carts = {{"/console/tests/shaders/grid_water.ember", 130}, {"/console/examples/shaders/pond.ember", 120}, {"/console/examples/shaders/sand.ember", 150}, {"/console/tests/shaders/grid_heat.ember", 60}, {"/console/tests/shaders/grid_neg.ember", 40}, {"/console/tests/shaders/grid_sprite.ember", 40}};
+  if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); sheet_tests(sg, repo); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
@@ -2578,6 +2615,7 @@ int main(int argc, char** argv) {
   far_gpu_tests(sg, repo);
   fuse_tests(table, egl, sg, repo);
   last_tests(sg, table, repo, outdir);
+  sheet_tests(sg, repo);
   grid_tests(sg, table, repo, grid_carts);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

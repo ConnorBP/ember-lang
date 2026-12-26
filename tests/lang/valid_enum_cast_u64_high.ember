@@ -1,0 +1,16 @@
+// expect: 35
+// Values of a u64-backed enum above i64's largest are reached from a u64; consts and global start values that
+// cast a valid number fold; unsigned arithmetic in a static_assert wraps at its own width.
+enum Dir : i32 { N = 0, E = 1, S = 2, W = 7 }
+enum Big : u64 { Lo = 1, Top = 0x8000000000000000, Max = 0xFFFFFFFFFFFFFFFF, Zero = 0 }
+const K: i64 = 7;
+const D: Dir = K as Dir;
+global g: Dir = (7.0 as i64) as Dir;
+static_assert((1 as u8) - (2 as u8) == 255, "u8 wraps");
+static_assert(7 as Dir == Dir::W, "7 is W");
+fn big(n: u64) -> Big { return n as Big; }
+fn main() -> i64 {
+    let x: u64 = 0x8000000000000000; let y: u64 = 0xFFFFFFFFFFFFFFFF; let z: u64 = 0;
+    let t = (big(x) == Big::Top ? 1 : 0) + (big(y) == Big::Max ? 2 : 0) + (big(z) == Big::Zero ? 4 : 0) + (big(1) == Big::Lo ? 8 : 0);
+    return t + ((D as i64) + (g as i64)) / 7 * 10;   // 15 + 20
+}

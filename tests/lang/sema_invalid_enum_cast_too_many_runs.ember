@@ -1,0 +1,15 @@
+// expect-error: enum 'Gap' has 65 separate runs of values, and a checked `n as Gap` tests each of them (at most 64 are allowed); pick the variant with a `match` in a function of your own
+// expect-error-count: 1
+// Every run-time cast tests each run of values: an enum with very many gaps cannot be cast to (a few letters would buy a lot of code).
+enum Gap : i32 {
+    V0 = 0, V1 = 2, V2 = 4, V3 = 6, V4 = 8, V5 = 10, V6 = 12, V7 = 14,
+    V8 = 16, V9 = 18, V10 = 20, V11 = 22, V12 = 24, V13 = 26, V14 = 28, V15 = 30,
+    V16 = 32, V17 = 34, V18 = 36, V19 = 38, V20 = 40, V21 = 42, V22 = 44, V23 = 46,
+    V24 = 48, V25 = 50, V26 = 52, V27 = 54, V28 = 56, V29 = 58, V30 = 60, V31 = 62,
+    V32 = 64, V33 = 66, V34 = 68, V35 = 70, V36 = 72, V37 = 74, V38 = 76, V39 = 78,
+    V40 = 80, V41 = 82, V42 = 84, V43 = 86, V44 = 88, V45 = 90, V46 = 92, V47 = 94,
+    V48 = 96, V49 = 98, V50 = 100, V51 = 102, V52 = 104, V53 = 106, V54 = 108, V55 = 110,
+    V56 = 112, V57 = 114, V58 = 116, V59 = 118, V60 = 120, V61 = 122, V62 = 124, V63 = 126,
+    V64 = 128
+}
+fn main() -> i64 { let n: i64 = 4; return (n as Gap) as i64; }

@@ -12,6 +12,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const CT = require('./cart_text.cjs');
 
 const args = process.argv.slice(2);
 if (args.length < 2) {
@@ -193,7 +194,7 @@ async function main() {
   // plan_MUSIC_SLIDE 5.1 / T12: bits 0-2 are the wave (0..4); the sequencer's lead records may carry slide flags (bits 3-21), a cart's tone/beep never do
   const FLAG_MASK = ~7 & 0x7fffffff;   // bits 22-23 are the filter lane (lane + 1) of a filtered lane, bits 24-30 the fallback sound of a filtered bass
   function waveOk(w, isMusic) { return (w & 7) <= 4 && w >= 0 && (isMusic ? (w & ~(7 | FLAG_MASK)) === 0 : (w & ~7) === 0); }
-  function cartSource(i) { return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)); }
+  function cartSource(i) { return CT.cartSource(M, i, repo); }   // a lazy module holds the launcher's text only: the others are read from console/carts
   function cartName(i) { return M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)); }
   function saves() { const p = M._ec_saves() >> 2; return M.HEAP32.slice(p, p + M._ec_save_count()); }
   function clearSaves() { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
@@ -230,8 +231,34 @@ async function main() {
     const nm = shipped[i];
     const f = path.join(repo, 'console', 'carts', nm + '.ember');
     // informational only: C may publish a cart between the build and this run (the headless test gates on this)
+    if (M._ec_cart_src_len(i) === 0) continue;   // a game the page fetches: carts/index.json is checked below
     if (!(fs.existsSync(f) && fs.readFileSync(f, 'utf8') === cartSource(i)))
       console.log('note: embedded ' + nm + ' differs from console/carts/' + nm + '.ember (stale embed? rebuild)');
+  }
+  // a module that holds the launcher's text only (the web build): every other game is a file the page fetches, and the list that the page checks it
+  // against must match what is on disk (tools/build_web_carts.cjs writes both); a module that holds every text needs neither
+  const lazyIds = shipped.filter((nm, i) => M._ec_cart_src_len(i) === 0);
+  check(lazyIds.length === 0 || lazyIds.length === shipped.length - 1 && M._ec_cart_src_len(shipped.indexOf('launcher')) > 0,
+    'the module holds the whole text of the launcher and of no other game, or of every game (' + lazyIds.length + ' games are fetched)');
+  if (lazyIds.length) {
+    const wc = path.join(repo, 'web', 'console', 'carts');
+    const idx = JSON.parse(fs.readFileSync(path.join(wc, 'index.json'), 'utf8'));
+    const byId = new Map(idx.carts.map((c) => [c.id, c]));
+    const bad = lazyIds.filter((nm) => {
+      const e = byId.get(nm), f = path.join(wc, nm + '.ember'), src = path.join(repo, 'console', 'carts', nm + '.ember');
+      if (!e || !fs.existsSync(f) || !fs.existsSync(src)) return true;
+      const b = fs.readFileSync(f);
+      return !b.equals(fs.readFileSync(src)) || b.length !== e.len || require('crypto').createHash('sha256').update(b).digest('hex') !== e.sha256;
+    });
+    check(bad.length === 0 && idx.carts.length === lazyIds.length, 'web/console/carts holds every fetched game as in console/carts, as carts/index.json says' + (bad.length ? ' (stale: ' + bad.join(', ') + '; run node tools/build_web_carts.cjs)' : ''));
+  }
+
+  if (lazyIds.length && typeof M._ec_catalog_baseline_sha === 'function') {
+    const put = (name, hex) => { const a = Buffer.from(name + '\0' + hex + '\0'), q = M._ec_market_buffer(a.length); M.HEAPU8.set(a, q); return M._ec_catalog_baseline_sha(q, q + Buffer.byteLength(name) + 1); };
+    const good = 'ab'.repeat(32);
+    check(put('hello', good) === 1 && put('homefire', good) === 1, 'ec_catalog_baseline_sha takes the hash of a game whose text the page fetches');
+    check(put('launcher', good) === 0 && put('nosuchgame', good) === 0, 'it takes none for the launcher (its text is in the module) or for a name that is not a shipped game');
+    check(put('hello', 'AB'.repeat(32)) === 0 && put('hello', 'ab'.repeat(31)) === 0 && put('hello', 'zz'.repeat(32)) === 0, 'it refuses a hash that is not 64 lower case hex digits');
   }
 
   if (!live) {
