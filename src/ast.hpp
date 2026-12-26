@@ -811,7 +811,8 @@ struct Program {
     std::vector<StaticAssertStmt> static_asserts;  // Tier 1 top-level static_assert (in-body ones live inside their fn's Block)
     std::vector<QualifiedTypeRef> qualified_type_refs;  // GA-LANG-03
     // Calls the author wrote to a compiler-internal `__ember_*` name: the script cannot call them (sema reports "unknown function").
-    std::vector<QualifiedTypeRef> hidden_name_calls;
+    struct HiddenNameCall { std::string name; Loc loc; const CallExpr* call; };
+    std::vector<HiddenNameCall> hidden_name_calls;
     // The name a list is called at an index position, for the message of an index out of range: key (line << 32 | col) of the index
     // expression, value "nums" or "level.walls"; "" when two lists are indexed at one position (the old text stays). Only growable and
     // bounded lists are noted; arrays and slices keep the plain message.

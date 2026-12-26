@@ -1116,7 +1116,7 @@ compiles hot-swaps it in and clears the trap.
 - **Booleans are not numbers.** Write `b ? 1 : 0` instead of `b as i64`.
 - **Enums:** a plain `enum E { A, B }` makes `E::A` an integer constant, handy for modes. `enum E : i64 { ... }`
   makes a distinct type: its values can be stored in or passed as an `i64`, but arithmetic needs a cast
-  (`(k as i64) + 1`), and a plain integer cannot be assigned to it (`n as E` makes one, checked when it runs). Arrays of a typed enum (`E[4]`) work as
+  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) work as
   globals, locals and struct fields, on the interpreter, the native JIT and in the browser (the WebAssembly
   compiler takes them): `global modes: Mode[4];` and `modes[i] = Mode::Run;` are fine.
 - **No f-strings and no string building.** Draw pieces: `text("SCORE "); num(score);`.

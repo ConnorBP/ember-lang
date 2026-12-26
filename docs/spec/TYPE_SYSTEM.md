@@ -1246,13 +1246,12 @@ is distinct from its backing integer: `Type::same` distinguishes `Color` from
   `return c;` from an `i64` fn works (codegen sign-extends the i32 backing
   value). A typed enum also satisfies `is_int()` for `match`/`switch` subject
   and index-position checks.
-- **int→enum is rejected.** A raw integer literal `let c: Color = 5;` is a
+- **int→enum is not implicit.** A raw integer literal `let c: Color = 5;` is a
   **sema error** ("let type mismatch (Color = i64)") — `adapt_int_lit`
   refuses to re-type a raw literal to a typed-enum type, and
-  `can_implicitly_convert(Color, i64)` is false (int→enum is not implicit;
-  only enum→int widens). A typed-enum value must come from a `Color::Variant`
-  (or another `Color` binding). Explicit `as` does not synthesize int→enum
-  either (use a variant). *(Superseded by the next bullet: `n as E` is allowed.)*
+  `can_implicitly_convert(Color, i64)` is false (only enum→int widens). A typed-enum
+  value comes from a `Color::Variant`, another `Color` binding, or the explicit
+  checked cast in the next bullet.
 - **`n as E` (2026-12): a whole number to a typed enum, checked.** The operand is any plain integer type (not another enum,
   not a float or bool). A constant operand (`try_eval_const_i64` folds it, casts of constants included) that is no value of `E` is a
   compile error naming the values (`5 is not a value of enum 'Dir' (its values are 0, 1, 2); write a variant such as 'Dir::N'`). Any

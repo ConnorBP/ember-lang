@@ -1,3 +1,4 @@
 // expect-error: 5 is not a value of enum 'Dir' (its values are 0, 1, 2); write a variant such as `Dir::N`
+// expect-error-count: 1
 enum Dir : i32 { N = 0, E = 1, S = 2 }
 fn main() -> i64 { let d = 5 as Dir; return d as i64; }

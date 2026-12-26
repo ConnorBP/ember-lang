@@ -2759,8 +2759,9 @@ struct Checker {
     // leaves the CallExpr alone (it then resolves exactly as before).
     bool len_pass = false;
     bool len_post = false;              // post-check resolution of pending x.len() calls
+    std::unordered_set<const CallExpr*> hidden_calls;   // calls of a `__ember_*` name the author wrote
     bool len_visible = false;           // the builtin applies in the function being walked
-    bool len_recv_visible = false;      // `x.len()` is still the builtin: a script's own `fn len` does not take it over (a local fn-typed `len` does)
+    bool len_recv_visible = false;      // `x.len()` is still the builtin: a script's own `fn len` does not take it over (a native, a fn-typed global or a local fn-typed `len` does)
     bool len_struct_callable = false;   // some struct has a fn-typed field named len
     static bool len_callable_type(const Type* t) { return t && (t->is_lambda || t->is_fn_handle); }
     static bool len_init_not_callable(const Expr* e, bool struct_callable) {
@@ -2821,6 +2822,12 @@ struct Checker {
         if (natives->count("len") || script_slots->count("len")) return true;
         if (!ns.empty() && (natives->count(ns + "::len") || script_slots->count(ns + "::len"))) return true;
         return len_callable_global_root || len_callable_global_ns.count(ns) != 0;   // (collected once by lower_len_calls: a walk over every global per question made loading quadratic)
+    }
+    // A native named len, or a fn-typed global named len: these (unlike a script fn) keep the receiver form `x.len()` out of the rewrite.
+    bool len_nonscript_definition_visible(const std::string& ns) const {
+        if (natives->count("len")) return true;
+        if (!ns.empty() && natives->count(ns + "::len")) return true;
+        return len_callable_global_root || len_callable_global_ns.count(ns) != 0;
     }
     bool len_callable_global_root = false;                  // a fn-typed global named len outside every namespace
     std::unordered_set<std::string> len_callable_global_ns;   // ... and the namespaces that hold one
@@ -5437,6 +5444,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(t); return e.ty;
     }
     if (auto* c = ast_as<CallExpr*>(&e)) {
+        if (!hidden_calls.empty() && hidden_calls.count(c)) { e.ty = err_type(); return e.ty; }
         // v1.0 Tier 2 first-class call (docs/planning/plan_FUNCTION_REFS.md §4.3): handle(args).
         // The target is a RUNTIME i64 fn handle, not a compile-time-known name.
         // Type the target; it must be a fn handle. If it carries a recorded sig,
@@ -6820,7 +6828,18 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!cv_src.empty() && !(ast_as<Ident*>(a->target.get()) &&
                                  lookup_local_var(static_cast<Ident*>(a->target.get())->name))) {
             // (a global target has its own, more specific error just below)
-            if (!(cv_src == MAP_VIEW && ast_as<Ident*>(a->target.get()))) warn_const_view_escape(*a->value, "a field or an element");
+            // (a field or element of a global has it too)
+            bool global_root = false;
+            if (cv_src == MAP_VIEW) {
+                const Expr* r = a->target.get();
+                while (r) {
+                    if (auto* f = ast_as<const FieldExpr*>(r)) r = f->base.get();
+                    else if (auto* ix = ast_as<const IndexExpr*>(r)) r = ix->base.get();
+                    else break;
+                }
+                if (auto* rid = r ? ast_as<const Ident*>(r) : nullptr) global_root = !lookup_local_var(rid->name) && find_global_in(rid->name, current_gns);
+            }
+            if (!global_root && !(cv_src == MAP_VIEW && ast_as<Ident*>(a->target.get()))) warn_const_view_escape(*a->value, "a field or an element");
         }
         if (auto* tid = ast_as<Ident*>(a->target.get())) {
             const bool local_view = is_local_view_value(rt, *a->value);
@@ -7646,6 +7665,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                     (init_ty->to_string() == "string" ? ": a string handle (an f-string, `a + b`) is not a text of a map; build the text in a `u8[..N]` and write `m[k] = buf[..];`" : "") +
                     " (u8[] = " + init_ty->to_string() + ")",
                     ls->loc.line, ls->loc.col);
+            else if (!types_compatible(decl_ty, init_ty) && decl_ty && !decl_ty->struct_name.empty() && is_enum_name(decl_ty->struct_name) &&
+                     !is_typed_enum(decl_ty->struct_name))
+                { /* an untyped enum as the type of a `let` was reported once above; no mismatch behind it */ }
             else if (!types_compatible(decl_ty, init_ty))
                 sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" :
                           (tc_tmp && ls->name[5] == 'x') ? "the index, count or key here has the wrong type (" : "let type mismatch (") + decl_ty->to_string() +
@@ -8237,6 +8259,7 @@ void Checker::check_func(FuncDecl& f) {
     for (auto& p : f.params) declare(p.name, intern(*p.ty), false, false, p.loc, nullptr, false, nullptr, &p);
     const Type* ret_ty = intern(*f.ret);
     bool returns = false;
+    nonret_stmt = nullptr; nonret_hint.clear();
     check_block(f.body, ret_ty, returns);
     if (is_realtime) {
         // Re-run after type checking to classify resolved natives and indirect
@@ -9088,6 +9111,7 @@ void Checker::check_lambda_func(FuncDecl& f) {
     }
     const Type* ret_ty = intern(*f.ret);
     bool returns = false;
+    nonret_stmt = nullptr; nonret_hint.clear();
     check_block(f.body, ret_ty, returns);
     if (!ret_ty->is_void() && !returns) {
         std::string why;
@@ -10090,12 +10114,12 @@ void Checker::lower_len_calls() {
     len_pass = true;
     for (auto& g : prog->globals) {
         if (!g.init) continue;
-        len_visible = !len_user_definition_visible(g.ns); len_recv_visible = true;
+        len_visible = !len_user_definition_visible(g.ns); len_recv_visible = !len_nonscript_definition_visible(g.ns);
         lower_enum_access_expr(g.init);
     }
     for (auto& sa : prog->static_asserts) {
         if (!sa.cond) continue;
-        len_visible = !len_user_definition_visible(""); len_recv_visible = true;
+        len_visible = !len_user_definition_visible(""); len_recv_visible = !len_nonscript_definition_visible("");
         lower_enum_access_expr(sa.cond);
     }
     for (size_t i = 0; i < prog->funcs.size(); ++i) {
@@ -10103,7 +10127,7 @@ void Checker::lower_len_calls() {
         const std::string& ns = f.lex_ns.empty() ? f.ns : f.lex_ns;
         const bool lambda_body = f.name.rfind("__lambda_", 0) == 0;
         len_visible = !len_user_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
-        len_recv_visible = !(lambda_body ? any_callable : callable[i] != 0);
+        len_recv_visible = !len_nonscript_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
         lower_enum_access_block(f.body);
     }
     len_pass = false;
@@ -10835,8 +10859,10 @@ SemaResult sema(Program& prog,
     }
 
     // A script cannot call the compiler's own `__ember_*` natives.
-    for (const auto& hc : prog.hidden_name_calls)
+    for (const auto& hc : prog.hidden_name_calls) {
         c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);
+        c.hidden_calls.insert(hc.call);   // reported: the call itself is not checked again (no second message about its arguments)
+    }
 
     // Resolve named types: the parser sets prim=Void for all named types.
     // A named type that IS in the StructLayoutTable is a by-value struct

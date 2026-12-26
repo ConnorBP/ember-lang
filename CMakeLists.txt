@@ -2395,7 +2395,7 @@ set_tests_properties(match_missing_variant_warning PROPERTIES
 # A parse error inside nested braces is one message: the rest of the broken statement (its `else`, the lines after it) is skipped.
 add_test(NAME parse_recovery_one_message
          COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/sema_check -DWANT=1
-                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/sema_invalid_parse_recovery_nested_else.ember
+                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/invalid_parse_recovery_nested_else.ember
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/count_messages.cmake)
 set_tests_properties(parse_recovery_one_message PROPERTIES TIMEOUT 60)
 
@@ -2404,6 +2404,10 @@ add_test(NAME foreach_remove_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_while_walking.ember)
 set_tests_properties(foreach_remove_warning PROPERTIES
     PASS_REGULAR_EXPRESSION ":6:23: this loop walks 'xs' and `remove` changes it while it is walked: the loop skips an element or stops early; collect what to remove first and remove after the loop, or walk with a `while` loop and an index")
+add_test(NAME foreach_remove_map_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_while_walking_map.ember)
+set_tests_properties(foreach_remove_map_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION ":7:23: this loop walks 'm' and `remove` changes it while it is walked")
 add_test(NAME foreach_remove_no_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_after_walk.ember)
 set_tests_properties(foreach_remove_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")

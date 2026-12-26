@@ -1,4 +1,5 @@
 // expect-error: invalid cast from 'Dir' to 'Mode': an enum is made from a whole number, so go through one: `x as i64 as Mode`
+// expect-error-count: 1
 enum Dir : i32 { N = 0, E = 1 }
 enum Mode : i32 { A = 0, B = 1 }
 fn main() -> i64 { let d = Dir::E; let m = d as Mode; return m as i64; }

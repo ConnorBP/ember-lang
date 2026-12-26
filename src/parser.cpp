@@ -1127,7 +1127,7 @@ struct P {
                     do { c->args.push_back(parse_expr()); } while (accept(Tk::Comma));
                 }
                 expect(Tk::RParen, "')'");
-                if (c->name.compare(0, 8, "__ember_") == 0) prog.hidden_name_calls.push_back({c->name, c->loc});
+                if (c->name.compare(0, 8, "__ember_") == 0) prog.hidden_name_calls.push_back({c->name, c->loc, c.get()});
                 e = std::move(c);
             } else if (k==Tk::LBracket) {
                 adv(); // '['
@@ -1289,7 +1289,7 @@ struct P {
             for (auto& qr : sub_p.prog.qualified_type_refs)
                 prog.qualified_type_refs.push_back({qr.name, qr.loc});
             for (auto& hc : sub_p.prog.hidden_name_calls)
-                prog.hidden_name_calls.push_back({hc.name, hc.loc});
+                prog.hidden_name_calls.push_back({hc.name, hc.loc, hc.call});
             if (sub_p.i != sub_p.toks.size() - 1) {
                 const Token& trailing = sub_p.peek();
                 Loc rl{trailing.line, trailing.col};
