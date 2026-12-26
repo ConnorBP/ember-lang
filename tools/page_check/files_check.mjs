@@ -354,7 +354,7 @@ async function runModule(tag, hash) {
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'stuck: the original runs as one file ' + JSON.stringify(await names()));
     check(k.join() === ['stuck:hello', 'fstuck:hello'].sort().join(), 'stuck: every draft key moved to stuck keys ' + JSON.stringify(k));
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    await clickText('#logList button.link', 'Restore stuck draft'); await wait("document.querySelectorAll('#fileTabs .ft-label').length >= 2", 15000); await sleep(300);
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await sleep(150);
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
@@ -455,12 +455,12 @@ async function runModule(tag, hash) {
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: the page loads with a stuck draft, my edits and almost no room');
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    await clickText('#logList button.link', 'Restore stuck draft'); await wait("document.querySelectorAll('#fileTabs .ft-label').length >= 2", 15000); await sleep(300);
     const after = { editor: (await text()) === mine, draft: (await lsGet('draft:hello')) === mine, stuck: (await lsGet('stuck:hello')) === stuck, prev: await lsGet('prev:hello') };
     check(after.editor && after.draft && after.stuck, 'full restore: a restore whose backup does not fit changes nothing ' + JSON.stringify(after));
     check(after.prev === null && /did not take your edits/.test(await ev("document.getElementById('logList').textContent")), 'full restore: no backup is claimed, and the Log says why');
     await unfillStorage();
-    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    await clickText('#logList button.link', 'Restore stuck draft'); await wait("document.querySelectorAll('#fileTabs .ft-label').length >= 2", 15000); await sleep(300);
     check((await text()) === stuck && (await lsGet('prev:hello')) === mine, 'full restore: with room it restores and keeps my edits');
     await wipeAndReload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: clean again');
