@@ -259,6 +259,10 @@ function race(ti, order, player, pstyle, rnd, opt) {
         if (kind === BELL) go = balls.some((b) => b.own !== k && rel(b.z, z) > 0 && rel(b.z, z) < 700) || rnd(300) === 0;
         if (kind === BRIAR) go = ks.some((q) => q !== k && rel(T(q.z, 256), z) > 60 && rel(T(q.z, 256), z) < 700) || rnd(400) === 0;
         if (kind === BALL) { const q = ks.filter((q) => q !== k && !q.fin && rel(z, T(q.z, 256)) > 80 && rel(z, T(q.z, 256)) < (k.itemBig ? 1600 : 1000)); go = q.some((v) => (k.itemBig || Math.abs(v.x - k.x) < 220) && !(v.me && (mercy > 0 || balls.some((b) => b.prey === me)))); }
+        // fair to the player: no ball from less than 600 units behind the player, no briar right in front of them, so there is always time to answer
+        const md = rel(z, T(me.z, 256)), near = !k.me && Math.abs(me.x - k.x) < 400;
+        if (near && kind === BALL && md > 0 && md < 600) go = false;
+        if (near && kind === BRIAR && md < 0 && md > -600) go = false;
         if (go && rnd(100) >= wait * 0.9) {
           k.item = 0;
           if (kind === PEPPER) { k.boost = k.itemBig ? 120 : 60; k.big = k.itemBig ? 120 : 0; if (k.dr) { k.dr = 0; } }
