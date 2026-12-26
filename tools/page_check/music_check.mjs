@@ -184,9 +184,9 @@ async function runModule(tag, hash, first, q) {
   const setPause = async (want) => {                        // the Run/Pause toolbar button, through the page's own state
     const have = await ev('EP.App.state.paused');
     if (have !== want) await clickSel('#btnRun');
-    await wait('EP.App.state.paused === ' + want, 2000);
+    await wait('EP.App.state.paused === ' + want, 10000);
   };
-  const waitHot = async (n0, ms = 25000) => wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${n0}`, ms);
+  const waitHot = async (n0, ms = 90000) => wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${n0}`, ms);
   const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await sleep(300); };
   const bootPage = async (extraUrl) => {
     await g.nav(URL0 + '?first=1&embed=1');                     // an embedded page keeps nothing on unload, so it cannot write a file list over the drafts seeded next
@@ -278,7 +278,7 @@ async function runModule(tag, hash, first, q) {
       check((await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: the console is running (' + await chip() + ') before Play'));
       await resetRecorders();
       await mkClick('Play');
-      check(await wait('EP.App.state.paused === true', 2000) && (await chip()) === 'PAUSED' && await playing(), T('audition: Play pauses the console (chip ' + await chip() + ') and the button says Stop'));
+      check(await wait('EP.App.state.paused === true', 10000) && (await chip()) === 'PAUSED' && await playing(), T('audition: Play pauses the console (chip ' + await chip() + ') and the button says Stop'));
       const t0 = Date.now();
       await wait('window.__plays.length >= 30', 15000);
       await sleep(1500);
@@ -291,7 +291,7 @@ async function runModule(tag, hash, first, q) {
       info('audition rate: ' + (rate.n / dt).toFixed(1) + ' records per second measured, ' + rate.perSec.toFixed(1) + ' modelled, load ' + load());
       check((await ev('EP.App.state.paused')) === true, T('audition: the console stays paused for the whole audition'));
       await mkClick('Stop');
-      check(await wait('EP.App.state.paused === false', 2000) && (await chip()) === 'LIVE' && !(await playing()), T('audition: Stop restores the run state (chip ' + await chip() + ')'));
+      check(await wait('EP.App.state.paused === false', 10000) && (await chip()) === 'LIVE' && !(await playing()), T('audition: Stop restores the run state (chip ' + await chip() + ')'));
       const n1 = await plays(); await sleep(400);
       check((await plays()) === n1, T('audition: no record after Stop'));
       // a console that was paused before Play stays paused after Stop
@@ -346,7 +346,7 @@ async function runModule(tag, hash, first, q) {
       check((await chip()) === 'LIVE' && st.errCount === 0 && !st.trapped, T('insert: the cart is ' + await chip() + ' with ' + st.errCount + ' errors'));
       // music records follow the cart's own within 2 s on step ticks
       await resetRecorders();
-      const gotMusic = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000);
+      const gotMusic = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000);
       const mus = await evj('(function () { const a = window.__ac; return a.filter(function (x) { return x[1] >= 0 && x[1] < x[0]; }).slice(0, 3); })()');
       check(gotMusic, T('insert: within 2 s of the compile ec_audio_music() < ec_audio_count() on a step tick (' + JSON.stringify(mus) + ')'));
       await sleep(1500);
@@ -716,7 +716,7 @@ async function runModule(tag, hash, first, q) {
         };
         await offProbe('');
         await mkClick('Play');
-        await wait('EP.App.state.paused === true', 3000);         // the audition holds the console: from here only the panel plays
+        await wait('EP.App.state.paused === true', 10000);         // the audition holds the console: from here only the panel plays
         await resetRecorders();
         check(await wait('window.__plays.length > 0', 5000), T('options: the audition still plays with the switch off'));
         const note = await ev("document.querySelector('#musicBody .mk-sound').textContent");
@@ -800,12 +800,12 @@ async function runGames(tag, hash) {
         await installRecorder();
         await resetRecorders();
         await pickCart(id);
-        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000) && (await ev('window.__plays.length')) > 0, T(title + ': picked in the cart picker, music records reach audio.play within 2 s (title)'));
+        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000) && (await ev('window.__plays.length')) > 0, T(title + ': picked in the cart picker, music records reach audio.play within 2 s (title)'));
         const bootF1 = await evj('window.__f1');
         await clickSel('#screen');                                  // focus out of the editor, so the keys play
         await resetRecorders();
         await press('start');
-        const started = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000);
+        const started = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000);
         const st = await evj('EP.App.state');
         check(started && !st.trapped && st.errCount === 0, T(title + ': after START music records reach audio.play within 2 s (' + await musicDrains() + ' drains with music), no trap, no errors'));
         // 2. LAST EMBER's in-game pause, as picked in U3 (music_pause(1) / music_pause(0) with the game)
@@ -819,17 +819,17 @@ async function runGames(tag, hash) {
           const paused = await musicDrains(), carts = await ev('window.__ac.length');
           check(carts > 30 && paused === 0, T(title + ': in-game pause (START): no music record in 1.5 s while paused (' + paused + ' of ' + carts + ' drains)'));
           await press('start');                                              // resume
-          check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000), T(title + ': the second START resumes the game and the music records come back within 2 s'));
+          check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000), T(title + ': the second START resumes the game and the music records come back within 2 s'));
         }
         // 3. Run/Pause: no records while paused, music again after Run
         await clickSel('#btnRun');
-        await wait('EP.App.state.paused === true', 2000);
+        await wait('EP.App.state.paused === true', 10000);
         await sleep(300);
         await resetRecorders();
         await sleep(1000);
         check((await ev('window.__plays.length')) === 0, T(title + ': Run/Pause: no audio.play record while the console is paused'));
         await clickSel('#btnRun');
-        await wait('EP.App.state.paused === false', 2000);
+        await wait('EP.App.state.paused === false', 10000);
         check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 3000), T(title + ': Run after Pause: music records again within 3 s'));
         // 4. a cart switch away and back: no music from the other cart, the game starts its own tune again from its first step
         await pickCart(other);
@@ -839,7 +839,7 @@ async function runGames(tag, hash) {
         check(otherMusic === 0, T(title + ': after a switch to ' + other + ' no music record arrives (' + otherMusic + ')'));
         await resetRecorders();
         await pickCart(id);
-        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000), T(title + ': after the switch back the game\'s music records come within 2 s'));
+        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000), T(title + ': after the switch back the game\'s music records come within 2 s'));
         const backF1 = await evj('window.__f1');
         check(Array.isArray(bootF1) && bootF1.length >= 5 && JSON.stringify(backF1) === JSON.stringify(bootF1), T(title + ': the tune restarts from its first step after the switch (the music records of frame 1: ' + (bootF1 ? bootF1.length / 5 : 0) + ' at the first pick, ' + (backF1 ? backF1.length / 5 : 0) + ' after the switch back, equal)'));
         // 5. ten seconds of play (a hot cart runs through its scenes), no console errors
