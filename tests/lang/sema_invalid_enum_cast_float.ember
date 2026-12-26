@@ -1,0 +1,4 @@
+// expect-error: invalid cast from 'f64' to 'Dir': an enum is made from a whole number, `n as Dir` (checked when it runs), or named by a variant, `Dir::Name`
+// expect-error-count: 1
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn main() -> i64 { let x: f64 = 1.0; let d = x as Dir; return d as i64; }

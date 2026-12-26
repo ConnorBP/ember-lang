@@ -1,0 +1,5 @@
+// expect: 3
+// The valid twin: a text of a map is read into a `u8[]`, and a function that takes `u8[]` gets it.
+global says: map[string]string;
+fn n(x: u8[]) -> i64 { return len(x); }
+fn main() -> i64 { says["a"] = "abc"; let s: u8[] = says["a"]; return n(s); }

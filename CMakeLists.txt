@@ -1673,6 +1673,12 @@ add_test(NAME ember_test_false_green
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ember_test_false_green.cmake)
 set_tests_properties(ember_test_false_green PROPERTIES TIMEOUT 60)
 
+# An assert's text is printed once on the CLI trap line (no "(assertion failed)" after it).
+add_test(NAME assert_text_once
+         COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_CLI} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_trap_assert_text.ember
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/assert_text_once.cmake)
+set_tests_properties(assert_text_once PROPERTIES TIMEOUT 60)
+
 # End-to-end H12 regression: invoke the real CLI emit-em path, then load the
 # artifact and inspect its nonzero initialized-global bytes.
 add_executable(em_cli_emit_test examples/em_cli_emit_test.cpp)
@@ -2385,6 +2391,26 @@ add_test(NAME match_missing_variant_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_match_missing_variant_warns.ember)
 set_tests_properties(match_missing_variant_warning PROPERTIES
     PASS_REGULAR_EXPRESSION ":[0-9]+:[0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
+
+# A parse error inside nested braces is one message: the rest of the broken statement (its `else`, the lines after it) is skipped.
+add_test(NAME parse_recovery_one_message
+         COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/sema_check -DWANT=1
+                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/invalid_parse_recovery_nested_else.ember
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/count_messages.cmake)
+set_tests_properties(parse_recovery_one_message PROPERTIES TIMEOUT 60)
+
+# A loop that removes from the list or map it walks warns; another list in the loop, or this one after it, does not.
+add_test(NAME foreach_remove_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_while_walking.ember)
+set_tests_properties(foreach_remove_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION ":6:23: this loop walks 'xs' and `remove` changes it while it is walked: the loop skips an element or stops early; collect what to remove first and remove after the loop, or walk with a `while` loop and an index")
+add_test(NAME foreach_remove_map_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_while_walking_map.ember)
+set_tests_properties(foreach_remove_map_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION ":7:23: this loop walks 'm' and `remove` changes it while it is walked")
+add_test(NAME foreach_remove_no_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_after_walk.ember)
+set_tests_properties(foreach_remove_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")
 
 # GA-DIAG: inside a namespace `f()` means M::f first; the warning names both (the fixture's result is the exit code 111)
 add_test(NAME ns_inner_function_first_warning

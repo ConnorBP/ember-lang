@@ -1127,6 +1127,7 @@ struct P {
                     do { c->args.push_back(parse_expr()); } while (accept(Tk::Comma));
                 }
                 expect(Tk::RParen, "')'");
+                if (c->name.compare(0, 8, "__ember_") == 0) prog.hidden_name_calls.push_back({c->name, c->loc, c.get()});
                 e = std::move(c);
             } else if (k==Tk::LBracket) {
                 adv(); // '['
@@ -1287,6 +1288,8 @@ struct P {
             }
             for (auto& qr : sub_p.prog.qualified_type_refs)
                 prog.qualified_type_refs.push_back({qr.name, qr.loc});
+            for (auto& hc : sub_p.prog.hidden_name_calls)
+                prog.hidden_name_calls.push_back({hc.name, hc.loc, hc.call});
             if (sub_p.i != sub_p.toks.size() - 1) {
                 const Token& trailing = sub_p.peek();
                 Loc rl{trailing.line, trailing.col};
@@ -1940,9 +1943,24 @@ struct P {
             catch (const ParseError& e) {
                 errs.push_back(e.what() + std::string(" @ line ") + std::to_string(e.line));
                 err_entries.push_back({e.what(), e.line, e.col});
-                // sync to next ';' or '}'
-                while (!at(Tk::Semicolon) && !at(Tk::RBrace) && !at(Tk::Eof)) adv();
-                accept(Tk::Semicolon);
+                // Sync to the end of the broken statement: the next ';' or the '}' that closes this block, but a
+                // '{ ... }' met on the way is skipped whole (its ';' and '}' are not ours), and so is an `else`
+                // branch that follows it. Stopping inside it would leave the rest of the nested block, and the
+                // `else` after it, to be reported as errors of their own.
+                int depth = 0;
+                bool at_semi = false;
+                while (!at(Tk::Eof)) {
+                    if (depth == 0 && at(Tk::Semicolon)) { at_semi = true; break; }
+                    if (at(Tk::RBrace)) {
+                        if (depth == 0) break;
+                        adv();
+                        if (--depth == 0 && !at(Tk::Kw_else)) break;
+                        continue;
+                    }
+                    if (at(Tk::LBrace)) ++depth;
+                    adv();
+                }
+                if (at_semi) accept(Tk::Semicolon);
             }
         }
         expect(Tk::RBrace, "'}'");

@@ -418,9 +418,33 @@ static int checked_fold_bits(const Expr& n) {
         default: return 64;
     }
 }
+// try_eval_const_i64 folds a cast and a `sizeof` only while this is set (a `static_assert` condition, the constant operand of an
+// `n as E`): everywhere else a cast keeps meaning "not a constant", so code such as `x << (3 as u32)` is judged as before.
+static thread_local bool g_fold_casts = false;
+struct FoldCastsScope { bool prev; FoldCastsScope() : prev(g_fold_casts) { g_fold_casts = true; } ~FoldCastsScope() { g_fold_casts = prev; } };
+static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
+    if (!ty || !ty->is_int()) return v;
+    const size_t bytes = ty->byte_size();
+    if (bytes == 0 || bytes >= 8) return v;
+    const unsigned bits = unsigned(bytes * 8);
+    const uint64_t mask = (uint64_t(1) << bits) - 1;
+    uint64_t u = uint64_t(v) & mask;
+    if (!ty->is_uint() && ((u >> (bits - 1)) & 1)) u |= ~mask;
+    return int64_t(u);
+}
+static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked);
 bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
+    if (!try_eval_const_i64_node(e, out, checked)) return false;
+    // With casts in play (a static_assert) an unsigned sum or difference wraps at its own width, as it does when the program runs.
+    if (g_fold_casts && e.ty && e.ty->is_uint() && e.ty->struct_name.empty() && !e.ty->is_fn_handle &&
+        (ast_as<const BinExpr*>(&e) || ast_as<const UnaryExpr*>(&e)))
+        out = wrap_to_int_type(out, e.ty);
+    return true;
+}
+static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_i64");
     if (auto* lit = ast_as<const IntLit*>(&e)) { out = lit->v; return true; }
+    if (g_fold_casts) if (auto* sz = ast_as<const SizeofExpr*>(&e)) { out = int64_t(sz->resolved); return true; }   // set by sema when the type is known
     if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t v;
         if (!try_eval_const_i64(*u->operand, v, checked)) return false;
@@ -473,6 +497,18 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
         // fold that would either misbehave or need to replicate the trap here.
         default: return false;
         }
+    }
+    // `x as T` between whole numbers (and a typed enum with its backing number): the value
+    // wrapped to the target's width, as the back ends compute it.
+    if (auto* ce = ast_as<const CastExpr*>(&e); ce && g_fold_casts) {
+        if (!e.ty || !e.ty->is_int() || e.ty->is_fn_handle || e.ty->is_gc_ref || !e.ty->struct_name.empty()) return false;
+        const Type* ot = ce->operand ? ce->operand->ty : nullptr;
+        if (!ot || !ot->is_int() || ot->is_fn_handle || ot->is_gc_ref || !ot->struct_name.empty()) return false;
+        int64_t v;
+        if (!try_eval_const_i64(*ce->operand, v, checked)) return false;
+        if (ce->enum_check && !enum_cast_value_ok(ce->enum_ranges, v, ot->prim == Prim::U64, e.ty->prim == Prim::U64)) return false;
+        if (e.ty->prim == Prim::U64 && ot->prim != Prim::U64 && v < 0) return false;   // above i64's largest: not held here
+        out = wrap_to_int_type(v, e.ty); return true;
     }
     // `.len` of a fixed array / string literal (checked by sema): the constant N
     if (auto* fl = ast_as<const FieldExpr*>(&e)) {
@@ -659,6 +695,19 @@ bool try_eval_const_bool(const Expr& e, bool& out, bool checked) {
             int64_t l, r;
             if (!try_eval_const_i64(*b->lhs, l, checked)) return false;
             if (!try_eval_const_i64(*b->rhs, r, checked)) return false;
+            if (g_fold_casts && b->lhs->ty && b->rhs->ty && b->lhs->ty->prim == Prim::U64 && b->rhs->ty->prim == Prim::U64 &&
+                b->lhs->ty->is_uint() && b->rhs->ty->is_uint()) {   // two u64: compared as unsigned, as the program does
+                const uint64_t ul = uint64_t(l), ur = uint64_t(r);
+                switch (b->op) {
+                case BinExpr::Op::Eq: out = (ul == ur); break;
+                case BinExpr::Op::Neq: out = (ul != ur); break;
+                case BinExpr::Op::Lt: out = (ul <  ur); break;
+                case BinExpr::Op::Le: out = (ul <= ur); break;
+                case BinExpr::Op::Gt: out = (ul >  ur); break;
+                default: out = (ul >= ur); break;
+                }
+                return true;
+            }
             switch (b->op) {
             case BinExpr::Op::Eq: out = (l == r); break;
             case BinExpr::Op::Neq: out = (l != r); break;
@@ -815,6 +864,12 @@ struct Checker {
     std::unordered_set<std::string> enum_names;
 
     bool is_enum_name(const std::string& n) const { return enum_names.count(n) != 0; }
+    // How the enum is declared to make it typed: inside its namespace the name is written bare (`namespace M { enum E : <int> {..} }`).
+    static std::string typed_enum_decl_hint(const std::string& qualified) {
+        const size_t k = qualified.rfind("::");
+        if (k == std::string::npos) return "`enum " + qualified + " : <int>`";
+        return "`enum " + qualified.substr(k + 2) + " : <int>` inside `namespace " + qualified.substr(0, k) + "`";
+    }
 
     // Tier 1 typed enums (docs/planning/plan_ENUMS.md §6): `enum E : T { ... }`
     // makes E a real type backed by the integer T. typed_enum_backing maps the
@@ -985,6 +1040,8 @@ struct Checker {
         }
         if (auto* ix = ast_as<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
         if (auto* ca = ast_as<const CallExpr*>(&e)) if (ca->name.compare(0, 14, "ember_arr_get_") == 0) return ca->name.substr(14) + "[...]";   // the console's zero-outside read of `name[i]` in shader code
+        if (auto* ca = ast_as<const CallExpr*>(&e); ca && !ca->name.empty() && ca->name.compare(0, 2, "__") != 0)
+            return ca->name + "(...)";   // `f(x)[0]`: the call the chain starts at, not a bare `?`
         if (auto* v = ast_as<const ViewExpr*>(&e)) {
             auto* bf = v->base ? ast_as<const FieldExpr*>(v->base.get()) : nullptr;
             if (bf && bf->tc_internal && !v->lo) return expr_chain_text(*v->base);   // list element / view desugar
@@ -1004,6 +1061,16 @@ struct Checker {
         ": it looks into the map's letters, which move when the map changes. Keep the key and read the entry again where it is used, "
         "or copy the letters into a buffer of your own (`u8[..N]`)";
     bool is_map_view(const Expr& e) const { return const_view_source(e) == MAP_VIEW; }
+    // A const view put into a struct, list, array or field escapes: plain const data only warns, but a key or a text of a map would
+    // let the program write into the map's own letters, so that is an error with the way out.
+    void warn_const_view_escape(const Expr& v, const char* where) {
+        const std::string cv = const_view_source(v);
+        if (cv.empty()) return;
+        if (cv == MAP_VIEW)
+            sema_err(std::string("cannot keep a key or a text of a map in ") + where + MAP_VIEW_WHY, v.loc.line, v.loc.col);
+        else
+            sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)", v.loc.line, v.loc.col);
+    }
     std::string const_view_source(const Expr& e) const {
         if (auto* v = ast_as<const ViewExpr*>(&e)) {
             const Type* bt = v->base ? v->base->ty : nullptr;
@@ -1122,6 +1189,8 @@ struct Checker {
         if (k < spec.size()) type = spec[k++];
         if (k != spec.size() || (type && !std::strchr("xXbod?", type)))
             return fail("f-string format `{value:" + spec + "}` is not understood: write `[<|>][0][width][.digits][x|X|b|o|d|?]`, like `{x:.2}`, `{n:x}`, `{name:>8}` or `{dir:?}`");
+        if (align && width == 0)
+            return fail(std::string("f-string `") + align + "` needs a width: write `{value:" + align + "8}`, where 8 is the number of characters to fill");
         auto mk = [&](const char* name, std::vector<ExprPtr> args) -> ExprPtr {
             auto cit = natives->find(name);
             if (cit == natives->end()) { sema_err("f-strings are not available here: this host has no string extension (no native '" + std::string(name) + "'); in a console cart draw the parts one after another with text(\"...\") and num(value)", c.loc.line, c.loc.col); return nullptr; }
@@ -1338,6 +1407,43 @@ struct Checker {
         return out;
     }
 
+    // What an arm-returning match/switch leaves unhandled, for "not all paths return a value".
+    // Set where the statement is checked, used when the function (or lambda) body ends in it.
+    const void* nonret_stmt = nullptr;
+    std::string nonret_hint;
+    std::string nonret_text(const Type* subj_ty, const std::vector<int64_t>& covered, const std::vector<PatIv>& cover,
+                            bool is_match) const {
+        auto has = [&](int64_t v) { for (int64_t c : covered) if (c == v) return true; return false; };
+        const std::string what = is_match ? "match" : "switch";
+        const std::string fix = is_match ? "add the missing arms or a '_' arm" : "add the missing cases or a default";
+        std::string missing;
+        auto add = [&](const std::string& n) { missing += (missing.empty() ? "" : ", ") + n; };
+        if (!subj_ty->enum_name.empty()) {
+            bool zero = false;
+            for (auto& e : prog->enums) {
+                if (e.name != subj_ty->enum_name) continue;
+                for (auto& v : e.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) add(v.name); }
+                break;
+            }
+            if (!missing.empty())
+                return "the " + what + " on enum '" + subj_ty->enum_name + "' does not handle " + missing + "; " + fix;
+            if (!zero)
+                return "the " + what + " on enum '" + subj_ty->enum_name + "' handles every variant, but a zeroed value of it is "
+                       "no variant; " + std::string(is_match ? "add a '_' arm" : "add a default");
+            return "";
+        }
+        if (subj_ty->is_bool()) {
+            if (!has(0)) add("false");
+            if (!has(1)) add("true");
+            if (missing.empty()) return "";
+            return "the " + what + " on bool does not handle " + missing + "; " + fix;
+        }
+        bool full = false;
+        const std::string gaps = uncovered_ints(subj_ty, cover, full);
+        if (gaps.empty()) return "";
+        return "the " + what + " on " + subj_ty->to_string() + " does not handle " + gaps + "; " +
+               (is_match ? "add a '_' arm" : "add a default");
+    }
     // GA-LANG-07 stage 1: a switch/match on a typed enum or bool with no
     // default / '_' arm that leaves variants uncovered gets a WARNING (never an
     // error). `covered` holds the literal values of the unguarded arms.
@@ -1708,6 +1814,9 @@ struct Checker {
             if (auto* il = ast_as<const IntLit*>(ex); il && il->is_char && want_text)
                 return "; a character in single quotes is not a text: write it in double quotes, like \"A\"";
         }
+        if (h.empty() && want && got && want->to_string() == "string" && got->is_slice && got->elem && got->elem->prim == Prim::U8)
+            return "; a text of a map (or a `u8[]` buffer) is a `u8[]`, a view of letters, and not a `string` handle: write the "
+                   "variable or the parameter as `u8[]`";
         return h.empty() ? conv_hint(want, got, ex) : h;
     }
     static bool types_compatible(const Type* want, const Type* got) {
@@ -2160,7 +2269,7 @@ struct Checker {
         tc_check_callable_type(t, loc);   // GA-LANG-14 D4: fn types may not carry bounded lists by value
         if (t && !t->struct_name.empty() && is_enum_name(t->struct_name) &&
             !is_typed_enum(t->struct_name))
-            sema_err("enum '" + t->struct_name + "' is untyped; declare the binding with an integer type, or declare the enum as `enum " + t->struct_name + " : <int>`",
+            sema_err("enum '" + t->struct_name + "' is untyped; declare the binding with an integer type, or declare the enum as " + typed_enum_decl_hint(t->struct_name),
                 loc.line, loc.col);
     }
     // Walk every declared type in the program (struct fields, func params,
@@ -2678,7 +2787,13 @@ struct Checker {
     // leaves the CallExpr alone (it then resolves exactly as before).
     bool len_pass = false;
     bool len_post = false;              // post-check resolution of pending x.len() calls
+    std::unordered_set<const CallExpr*> hidden_calls;   // calls of a `__ember_*` name the author wrote
+    // `n as E` at run time: the limits on the compare chains one program may ask for (see the cast in check_expr)
+    static constexpr size_t MAX_ENUM_CAST_RUNS = 64, MAX_ENUM_CAST_TESTS = 20000;
+    size_t enum_cast_tests_total = 0;
+    bool enum_cast_tests_reported = false;
     bool len_visible = false;           // the builtin applies in the function being walked
+    bool len_recv_visible = false;      // `x.len()` is still the builtin: a script's own `fn len` does not take it over (a native, a fn-typed global or a local fn-typed `len` does)
     bool len_struct_callable = false;   // some struct has a fn-typed field named len
     static bool len_callable_type(const Type* t) { return t && (t->is_lambda || t->is_fn_handle); }
     static bool len_init_not_callable(const Expr* e, bool struct_callable) {
@@ -2740,6 +2855,12 @@ struct Checker {
         if (!ns.empty() && (natives->count(ns + "::len") || script_slots->count(ns + "::len"))) return true;
         return len_callable_global_root || len_callable_global_ns.count(ns) != 0;   // (collected once by lower_len_calls: a walk over every global per question made loading quadratic)
     }
+    // A native named len, or a fn-typed global named len: these (unlike a script fn) keep the receiver form `x.len()` out of the rewrite.
+    bool len_nonscript_definition_visible(const std::string& ns) const {
+        if (natives->count("len")) return true;
+        if (!ns.empty() && natives->count(ns + "::len")) return true;
+        return len_callable_global_root || len_callable_global_ns.count(ns) != 0;
+    }
     bool len_callable_global_root = false;                  // a fn-typed global named len outside every namespace
     std::unordered_set<std::string> len_callable_global_ns;   // ... and the namespaces that hold one
     void rewrite_len_slot(ExprPtr& slot) {
@@ -2760,7 +2881,7 @@ struct Checker {
             slot = std::move(fe);
             return;
         }
-        if (!len_visible) return;
+        if (!len_visible && !(len_recv_visible && c->receiver && c->args.empty())) return;
         // `x.len(args)` is never the builtin (it can only be a call of a struct
         // field named len); leave it for the normal call resolution.
         if (c->receiver && !c->args.empty()) return;
@@ -2793,6 +2914,8 @@ struct Checker {
     void tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es);
     bool tc_rewrite_assert(Block& b, size_t si, ExprStmt& es);   // GA-LANG-08
     bool tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe);
+    // A `for (x in xs)` whose body removes from, clears or pops the very list or map it walks.
+    void tc_warn_changing_walked(const Block& body, const std::string& walked, bool& warned);
     bool tc_try_pop(CallExpr& c);
     // ---- growable lists T[..] (phase 2) ----
     bool tc_is_glist(const Type* t) const { return tc::is_growable(t) && structs && structs->count(t->struct_name); }
@@ -5353,6 +5476,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(t); return e.ty;
     }
     if (auto* c = ast_as<CallExpr*>(&e)) {
+        if (!hidden_calls.empty() && hidden_calls.count(c)) { e.ty = err_type(); return e.ty; }
         // v1.0 Tier 2 first-class call (docs/planning/plan_FUNCTION_REFS.md §4.3): handle(args).
         // The target is a RUNTIME i64 fn handle, not a compile-time-known name.
         // Type the target; it must be a fn handle. If it carries a recorded sig,
@@ -6515,6 +6639,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     }
     if (auto* c = ast_as<CastExpr*>(&e)) {
         // `18446744073709551615 as u64`: the cast names the type of a wide literal
+        // `x as E`: a typed enum named in the cast is resolved like one in a type position.
+        if (c->to && c->to->prim == Prim::Void && !c->to->struct_name.empty() && c->to->array_len == 0 && !c->to->is_slice) {
+            auto teit = typed_enum_backing.find(c->to->struct_name);
+            if (teit != typed_enum_backing.end()) {
+                c->to->prim = teit->second; c->to->enum_name = c->to->struct_name; c->to->struct_name.clear();
+            }
+        }
         const Type* to = intern(*c->to);
         const auto* wide_op = ast_as<const IntLit*>(c->operand.get());
         const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
@@ -6536,9 +6667,74 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // integer target (saturating at the target width, TYPE_SYSTEM.md 6.4).
         const bool int_float = (is_plain_integer(from) && to && to->is_float()) ||
                                (from && from->is_float() && is_plain_integer(to));
+        // A whole number to a typed enum: allowed and checked (a constant at compile time, anything
+        // else at run time).
+        const bool int_to_enum = !to->enum_name.empty() && is_plain_integer(from);
+        if (int_to_enum) {
+            const EnumDecl* ed = nullptr;
+            for (auto& en : prog->enums) if (en.name == to->enum_name) { ed = &en; break; }
+            std::vector<std::pair<int64_t, int64_t>> rs;
+            if (ed) {
+                std::vector<int64_t> vals;
+                for (auto& v : ed->variants) vals.push_back(v.resolved);
+                std::sort(vals.begin(), vals.end());
+                vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
+                for (int64_t v : vals) {
+                    if (!rs.empty() && rs.back().second != INT64_MAX && rs.back().second + 1 == v) rs.back().second = v;
+                    else rs.emplace_back(v, v);
+                }
+            }
+            const bool to_u64 = to->prim == Prim::U64, from_u64 = from->prim == Prim::U64;
+            auto list_values = [&]() {
+                std::string t; int n = 0;
+                for (auto& r : rs) for (int64_t v = r.first; ; ++v) {
+                    if (++n > 6) { t += ", ..."; return t; }
+                    t += (t.empty() ? "" : ", ") + (to_u64 ? std::to_string(uint64_t(v)) : std::to_string(v));
+                    if (v == r.second) break;
+                }
+                return t;
+            };
+            // Only a number that is the same on every back end is judged here (the exact fold: every step inside its
+            // type's range). Anything else, a constant expression that may wrap at a narrow width included, keeps its
+            // run-time check: the loose fold works at 64 bits and can differ from the number the program computes.
+            int64_t cv = 0;
+            const bool cv_known = try_eval_const_index_exact(*c->operand, cv);
+            if (cv_known) {
+                const bool ok = enum_cast_value_ok(rs, cv, from_u64, to_u64);
+                if (!ok && !is_err_ty(from))
+                    sema_err(std::to_string(cv) + " is not a value of enum '" + to->enum_name + "' (its values are " + list_values() +
+                             "); write a variant such as `" + (ed && !ed->variants.empty() ? to->enum_name + "::" + ed->variants[0].name : to->enum_name) + "`",
+                             c->loc.line, c->loc.col);
+            } else {
+                // Every run-time cast tests each run of values, so a script could buy a lot of code with a few letters:
+                // an enum with very many separate runs, and very many such tests in one program, are refused.
+                if (rs.size() > 1) enum_cast_tests_total += rs.size();   // one run (no gaps) is two compares: not counted
+                if (rs.size() > MAX_ENUM_CAST_RUNS)
+                    sema_err("enum '" + to->enum_name + "' has " + std::to_string(rs.size()) + " separate runs of values, and a checked `n as " +
+                             to->enum_name + "` tests each of them (at most " + std::to_string(MAX_ENUM_CAST_RUNS) +
+                             " are allowed); pick the variant with a `match` in a function of your own", c->loc.line, c->loc.col);
+                else if (enum_cast_tests_total > MAX_ENUM_CAST_TESTS && !enum_cast_tests_reported) {
+                    enum_cast_tests_reported = true;
+                    sema_err("too many checked casts to enums whose values have gaps in this program (more than " +
+                             std::to_string(MAX_ENUM_CAST_TESTS) + " runs of values to test); do the cast in one function and call it",
+                             c->loc.line, c->loc.col);
+                }
+                c->enum_check = true;
+                c->enum_ranges = rs;
+                c->enum_trap = "enum cast: the number is not a value of enum '" + to->enum_name + "' (its values are " + list_values() + ")";
+            }
+            e.ty = to; return e.ty;
+        }
         if (!same && !int_to_int && !enum_to_int && !float_to_float && !int_float) {
+            std::string hint;
+            if (!to->enum_name.empty())
+                hint = from && !from->enum_name.empty()
+                    ? ": an enum is made from a whole number, so go through one: `x as i64 as " + to->enum_name + "`"
+                    : ": an enum is made from a whole number, `n as " + to->enum_name + "` (checked when it runs), or named by a variant, `" + to->enum_name + "::Name`";
+            else if (!to->struct_name.empty() && is_enum_name(to->struct_name) && !is_typed_enum(to->struct_name))
+                hint = ": enum '" + to->struct_name + "' is untyped; declare it as " + typed_enum_decl_hint(to->struct_name) + " to cast whole numbers to it";
             sema_err("invalid cast from '" + (from ? from->to_string() : std::string("?")) +
-                "' to '" + to->to_string() + "'", c->loc.line, c->loc.col);
+                "' to '" + to->to_string() + "'" + hint, c->loc.line, c->loc.col);
             e.ty = err_type(); return e.ty;   // the failed cast stays quiet at its use
         } else if (same && is_by_value_aggregate(from) &&
                    (aggregate_cast_init != &e || !ast_as<const Ident*>(c->operand.get()))) {
@@ -6634,6 +6830,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (const_aggregate_root(*a->target, chain, root))
                 sema_err("cannot modify '" + chain + "': '" + root +
                     "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
+            else if (const_view_write_root(*a->target, root) && root == MAP_VIEW)   // a key or a text of a map: it has its own words
+                sema_err("cannot write into '" + expr_chain_text(*a->target) + "': it is a key or a text of a map, and the map's letters are "
+                    "never changed in place; a text is replaced as a whole with `m[key] = text;`, or copy it into a buffer of your own (`u8[..N]`) and change the copy",
+                    a->loc.line, a->loc.col);
             else if (const_view_write_root(*a->target, root))   // GA-SAFE-01b: write through a const view
                 sema_err("cannot modify '" + expr_chain_text(*a->target) + "': '" + root +
                     "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
@@ -6675,9 +6875,21 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // GA-SAFE-01b: a const view stored anywhere but a plain local taints / escapes.
         const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
         if (!cv_src.empty() && !(ast_as<Ident*>(a->target.get()) &&
-                                 lookup_local_var(static_cast<Ident*>(a->target.get())->name)))
-            sema_warn("const data escapes as a mutable slice ('" + cv_src + "' is const)",
-                a->value->loc.line, a->value->loc.col);
+                                 lookup_local_var(static_cast<Ident*>(a->target.get())->name))) {
+            // (a global target has its own, more specific error just below)
+            // (a field or element of a global has it too)
+            bool global_root = false;
+            if (cv_src == MAP_VIEW) {
+                const Expr* r = a->target.get();
+                while (r) {
+                    if (auto* f = ast_as<const FieldExpr*>(r)) r = f->base.get();
+                    else if (auto* ix = ast_as<const IndexExpr*>(r)) r = ix->base.get();
+                    else break;
+                }
+                if (auto* rid = r ? ast_as<const Ident*>(r) : nullptr) global_root = !lookup_local_var(rid->name) && find_global_in(rid->name, current_gns);
+            }
+            if (!global_root && !(cv_src == MAP_VIEW && ast_as<Ident*>(a->target.get()))) warn_const_view_escape(*a->value, "a field or an element");
+        }
         if (auto* tid = ast_as<Ident*>(a->target.get())) {
             const bool local_view = is_local_view_value(rt, *a->value);
             const bool by_ref_lambda = rt && rt->is_lambda &&
@@ -6819,6 +7031,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = lt; return e.ty;
     }
     if (auto* s = ast_as<SizeofExpr*>(&e)) {
+        if (s->ty->prim == Prim::Void && !s->ty->struct_name.empty() && s->ty->array_len == 0 && !s->ty->is_slice) {
+            auto teit = typed_enum_backing.find(s->ty->struct_name);   // sizeof(E): the size of E's backing number
+            if (teit != typed_enum_backing.end()) { s->ty->prim = teit->second; s->ty->enum_name = s->ty->struct_name; s->ty->struct_name.clear(); }
+        }
         int64_t size = frame_byte_width(*s->ty, structs);
         if (!s->ty->struct_name.empty() && (!structs || !structs->count(s->ty->struct_name)))
             sema_err("unknown type '" + s->ty->struct_name + "' in sizeof", s->loc.line, s->loc.col);
@@ -7169,9 +7385,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             const Type* want = fit->second.ty;
             const Type* got = check_value(kv.second, want);
-            if (const std::string cv = const_view_source(*kv.second); !cv.empty())   // GA-SAFE-01b
-                sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
-                    kv.second->loc.line, kv.second->loc.col);
+            warn_const_view_escape(*kv.second, "a struct");   // GA-SAFE-01b
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
                     ")" + mismatch_hint(want, got, kv.second.get()), kv.second->loc.line, kv.second->loc.col);
@@ -7241,9 +7455,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             const Type* lelem = litems->elem.get();
             for (auto& el : al->elements) {
                 const Type* got = check_value(el, lelem);
-                if (const std::string cv = const_view_source(*el); !cv.empty())   // GA-SAFE-01b
-                    sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
-                        el->loc.line, el->loc.col);
+                warn_const_view_escape(*el, "a list");   // GA-SAFE-01b
                 if (!types_compatible(lelem, got))
                     sema_err("list element type mismatch (expected " + lelem->to_string() +
                         ", got " + got->to_string() + ")" + mismatch_hint(lelem, got, el.get()), el->loc.line, el->loc.col);
@@ -7333,9 +7545,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         for (auto& el : al->elements) {
             const Type* got = check_value(el, elem_ty);
-            if (const std::string cv = const_view_source(*el); !cv.empty())   // GA-SAFE-01b
-                sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
-                    el->loc.line, el->loc.col);
+            warn_const_view_escape(*el, "an array");   // GA-SAFE-01b
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +
                     ", got " + got->to_string() + ")" + mismatch_hint(elem_ty, got, el.get()), el->loc.line, el->loc.col);
@@ -7374,6 +7584,7 @@ void Checker::check_static_assert(StaticAssertStmt& sa) {
         return;
     }
     bool result = false;
+    FoldCastsScope fold_casts;
     if (try_eval_const_bool(*sa.cond, result, checked_arith_)) {
         if (!result) {
             sema_err("static_assert failed: " + sa.msg, sa.loc.line, sa.loc.col);
@@ -7504,6 +7715,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                     (init_ty->to_string() == "string" ? ": a string handle (an f-string, `a + b`) is not a text of a map; build the text in a `u8[..N]` and write `m[k] = buf[..];`" : "") +
                     " (u8[] = " + init_ty->to_string() + ")",
                     ls->loc.line, ls->loc.col);
+            else if (!types_compatible(decl_ty, init_ty) && decl_ty && !decl_ty->struct_name.empty() && is_enum_name(decl_ty->struct_name) &&
+                     !is_typed_enum(decl_ty->struct_name))
+                { /* an untyped enum as the type of a `let` was reported once above; no mismatch behind it */ }
             else if (!types_compatible(decl_ty, init_ty))
                 sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" :
                           (tc_tmp && ls->name[5] == 'x') ? "the index, count or key here has the wrong type (" : "let type mismatch (") + decl_ty->to_string() +
@@ -7782,6 +7996,15 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // empty arm falls into the next one, so it only needs the next to return;
         // an empty LAST arm falls out of the switch.
         returns = false;
+        nonret_stmt = nullptr;
+        if (!seen_default && !sw_full && !sw_arm_returns.empty()) {
+            bool all_ret = true;
+            for (size_t i = 0; i < sw_arm_returns.size(); ++i) {
+                if (sw_arm_empty[i]) { if (i + 1 == sw_arm_returns.size()) all_ret = false; continue; }
+                if (!sw_arm_returns[i]) { all_ret = false; break; }
+            }
+            if (all_ret) { nonret_hint = nonret_text(subj_ty, sw_covered, sw_cover, false); nonret_stmt = &s; }
+        }
         if ((seen_default || sw_full) && !sw_arm_returns.empty()) {
             bool all = true;
             for (size_t i = 0; i < sw_arm_returns.size(); ++i) {
@@ -7909,6 +8132,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 }
             }
             if (exhaustive) { returns = true; ++soft_ret_count; }
+            else if (!has_struct_pat) { nonret_hint = nonret_text(subj_ty, ms_covered, ms_cover, true); nonret_stmt = &s; }
         }
         return;
     }
@@ -8085,6 +8309,7 @@ void Checker::check_func(FuncDecl& f) {
     for (auto& p : f.params) declare(p.name, intern(*p.ty), false, false, p.loc, nullptr, false, nullptr, &p);
     const Type* ret_ty = intern(*f.ret);
     bool returns = false;
+    nonret_stmt = nullptr; nonret_hint.clear();
     check_block(f.body, ret_ty, returns);
     if (is_realtime) {
         // Re-run after type checking to classify resolved natives and indirect
@@ -8103,7 +8328,10 @@ void Checker::check_func(FuncDecl& f) {
     }
     if (!ret_ty->is_void() && !returns) {
         // find end of function for the error loc
-        sema_err("function '" + f.name + "' not all paths return a value", f.loc.line, f.loc.col);
+        std::string why;
+        if (nonret_stmt && !f.body.stmts.empty() && nonret_stmt == static_cast<const void*>(f.body.stmts.back().get()) && !nonret_hint.empty())
+            why = ": " + nonret_hint;
+        sema_err("function '" + f.name + "' not all paths return a value" + why, f.loc.line, f.loc.col);
     }
     pop_scope();
 }
@@ -8933,9 +9161,13 @@ void Checker::check_lambda_func(FuncDecl& f) {
     }
     const Type* ret_ty = intern(*f.ret);
     bool returns = false;
+    nonret_stmt = nullptr; nonret_hint.clear();
     check_block(f.body, ret_ty, returns);
     if (!ret_ty->is_void() && !returns) {
-        sema_err("lambda not all paths return a value", f.loc.line, f.loc.col);
+        std::string why;
+        if (nonret_stmt && !f.body.stmts.empty() && nonret_stmt == static_cast<const void*>(f.body.stmts.back().get()) && !nonret_hint.empty())
+            why = ": " + nonret_hint;
+        sema_err("lambda not all paths return a value" + why, f.loc.line, f.loc.col);
     }
 }
 
@@ -9313,7 +9545,11 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
     if (auto* c = ast_as<const CastExpr*>(&e)) {
         // int-to-int casts: evaluate the operand (i64 holds all integer widths)
         if (!c->to || !is_num_int(c->to)) return false;
-        return ce_eval_expr(*c->operand, out, ctx, err);
+        if (!ce_eval_expr(*c->operand, out, ctx, err)) return false;
+        // `n as E` with a run-time check: only a number that is a value of E is folded; any other stays a call that traps when it runs
+        if (c->enum_check && !enum_cast_value_ok(c->enum_ranges, out, c->operand->ty && c->operand->ty->prim == Prim::U64, c->to->prim == Prim::U64))
+            return false;
+        return true;
     }
     if (auto* a = ast_as<const AssignExpr*>(&e)) {
         // Only Ident targets are supported in the i64 interpreter.
@@ -9932,12 +10168,12 @@ void Checker::lower_len_calls() {
     len_pass = true;
     for (auto& g : prog->globals) {
         if (!g.init) continue;
-        len_visible = !len_user_definition_visible(g.ns);
+        len_visible = !len_user_definition_visible(g.ns); len_recv_visible = !len_nonscript_definition_visible(g.ns);
         lower_enum_access_expr(g.init);
     }
     for (auto& sa : prog->static_asserts) {
         if (!sa.cond) continue;
-        len_visible = !len_user_definition_visible("");
+        len_visible = !len_user_definition_visible(""); len_recv_visible = !len_nonscript_definition_visible("");
         lower_enum_access_expr(sa.cond);
     }
     for (size_t i = 0; i < prog->funcs.size(); ++i) {
@@ -9945,6 +10181,7 @@ void Checker::lower_len_calls() {
         const std::string& ns = f.lex_ns.empty() ? f.ns : f.lex_ns;
         const bool lambda_body = f.name.rfind("__lambda_", 0) == 0;
         len_visible = !len_user_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
+        len_recv_visible = !len_nonscript_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
         lower_enum_access_block(f.body);
     }
     len_pass = false;
@@ -9970,16 +10207,6 @@ struct ConstValue {
     bool b = false;
 };
 
-static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
-    if (!ty || !ty->is_int()) return v;
-    const size_t bytes = ty->byte_size();
-    if (bytes == 0 || bytes >= 8) return v;
-    const unsigned bits = unsigned(bytes * 8);
-    const uint64_t mask = (uint64_t(1) << bits) - 1;
-    uint64_t u = uint64_t(v) & mask;
-    if (!ty->is_uint() && ((u >> (bits - 1)) & 1)) u |= ~mask;
-    return int64_t(u);
-}
 
 static bool is_unsigned_64(const Type* ty) {
     return ty && ty->is_uint() && ty->byte_size() >= 8;
@@ -9993,6 +10220,7 @@ static bool is_foldable_scalar_type(const Type* t) {
 struct ConstFolder {
     std::string failure;     // why the last fold failed; empty = not a constant
     bool division_by_zero = false;
+    bool enum_cast_bad = false;   // an `n as E` whose number is no value of E
     bool checked = false;    // D2 (--debug): an overflowing signed + - * / neg is an error
     const CallExpr* failed_call = nullptr;   // the call that stopped the fold, if one did
 
@@ -10075,6 +10303,12 @@ struct ConstFolder {
         ConstValue v;
         if (!fold(*c.operand, v)) return false;
         const Type* from = c.operand->ty;
+        // `n as E` that sema left to a run-time check: folded here, so judged here.
+        if (c.enum_check && (v.kind != K::Int || !enum_cast_value_ok(c.enum_ranges, v.i, is_unsigned_64(from), to->prim == Prim::U64))) {
+            enum_cast_bad = true;
+            return fail("casts " + (v.kind != K::Int ? std::string("a value") : is_unsigned_64(from) ? std::to_string(uint64_t(v.i)) : std::to_string(v.i)) +
+                        " to enum '" + to->enum_name + "', and that is not a value of the enum");
+        }
         if (to->is_int()) {
             int64_t r;
             if (v.kind == K::Float) {
@@ -10376,7 +10610,7 @@ struct ConstInitPass {
                     const auto argument_failure = arg_failures.find(folder.failed_call);
                     report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
                                      : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
-                } else if (folder.division_by_zero ||
+                } else if (folder.division_by_zero || folder.enum_cast_bad ||
                            folder.failure.find("division overflow") != std::string::npos ||
                            folder.failure.find("(debug build)") != std::string::npos) {
                     // D3/D2: a / 0, % 0, MIN / -1 or (--debug) overflowing initializer is a definite
@@ -10683,6 +10917,12 @@ SemaResult sema(Program& prog,
             c.sema_err("unknown namespace '" + head + "' in type '" + qr.name + "'",
                        qr.loc.line, qr.loc.col);
         }
+    }
+
+    // A script cannot call the compiler's own `__ember_*` natives.
+    for (const auto& hc : prog.hidden_name_calls) {
+        c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);
+        c.hidden_calls.insert(hc.call);   // reported: the call itself is not checked again (no second message about its arguments)
     }
 
     // Resolve named types: the parser sets prim=Void for all named types.
@@ -11535,6 +11775,38 @@ static void tc_freeze_path(Expr& e, std::vector<StmtPtr>& out, int& counter) {
 
 // for (x in P) body, P a pure path of type T[..N] or T[N]: an index loop that re-reads len (list)
 // each iteration; x is a mutable copy of the element.
+void Checker::tc_warn_changing_walked(const Block& body, const std::string& walked, bool& warned) {
+    safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::tc_warn_changing_walked");
+    auto check_call = [&](const Expr* e) {
+        auto* c = ast_as<const CallExpr*>(e);
+        if (!c || warned || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
+        if (c->name != "remove" && c->name != "remove_swap" && c->name != "clear" && c->name != "pop") return;
+        const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
+        if (!a1 || !tc::is_pure_path(*a1) || expr_chain_text(*a1) != walked) return;
+        warned = true;
+        sema_warn("this loop walks '" + walked + "' and `" + c->name + "` changes it while it is walked: the loop skips an element or stops early; "
+                  "collect what to remove first and remove after the loop, or walk with a `while` loop and an index", c->loc.line, c->loc.col);
+    };
+    std::function<void(const Block&)> blk;
+    std::function<void(const Stmt&)> st = [&](const Stmt& s0) {
+        if (warned) return;
+        if (auto* es = ast_as<const ExprStmt*>(&s0)) { check_call(es->expr.get()); return; }
+        if (auto* ls = ast_as<const LetStmt*>(&s0)) { check_call(ls->init.get()); return; }
+        if (auto* is = ast_as<const IfStmt*>(&s0)) {
+            for_each_if_arm(*is, [&](const IfStmt& arm) { blk(arm.then_b); }, [&](const Block& eb) { blk(eb); });
+        } else if (auto* ws = ast_as<const WhileStmt*>(&s0)) { blk(ws->body);
+        } else if (auto* bs = ast_as<const BlockStmt*>(&s0)) { blk(bs->block);
+        } else if (auto* fs = ast_as<const ForStmt*>(&s0)) { blk(fs->body);
+        } else if (auto* dw = ast_as<const DoWhileStmt*>(&s0)) { blk(dw->body);
+        } else if (auto* fe2 = ast_as<const ForEachStmt*>(&s0)) { blk(fe2->body);
+        } else if (auto* sw = ast_as<const SwitchStmt*>(&s0)) { for (auto& cs : sw->cases) blk(cs.body);
+        } else if (auto* ms = ast_as<const MatchStmt*>(&s0)) { for (auto& arm : ms->arms) blk(arm.body);
+        } else if (auto* tc2 = ast_as<const TryCatchStmt*>(&s0)) { blk(tc2->try_body); blk(tc2->catch_body); }
+    };
+    blk = [&](const Block& b) { for (auto& sp : b.stmts) st(*sp); };
+    blk(body);
+}
+
 bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     if (!fe.iter || !tc::is_pure_path(*fe.iter)) return false;
     const Type* t = tc_peek(*fe.iter);
@@ -11543,6 +11815,7 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     const bool glist = tc_is_list(t);   // GA-LANG-14 phase 2: the length is re-read every round, like a bounded list
     const bool fixed = !items && !glist && t->array_len > 0 && !t->is_slice && !t->is_gc_ref && t->elem;
     if (!(items && items->elem) && !fixed && !glist) return false;
+    if (!fixed) { bool warned = false; tc_warn_changing_walked(fe.body, expr_chain_text(*fe.iter), warned); }
     const bool gmap = glist && tc_is_map(t);   // GA-LANG-14 phase 3: `for (k in m)` walks the keys in the order they were first put in
     const Type* elem = gmap ? tc_gmap_key(t) : glist ? tc_glist_elem(t) : items ? items->elem.get() : t->elem.get();
     if (!elem) return false;

@@ -1,4 +1,4 @@
-// expect-error: is const
+// expect-error: cannot write into 'k[...]': it is a key or a text of a map, and the map's letters are never changed in place
 // A key of a walk is read, never written: a write would make a lookup miss that key.
 global m: map[string]i64;
 fn main() -> i64 { m["abc"] = 1; for (k in m) { k[0] = 'x'; } return 0; }
