@@ -1075,6 +1075,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #134: shaders with memory (filled grids), a lost graphics context comes back (merged 2026-12-25).
 - [x] #135: Cairnlight: sun shadows, textures at every distance, better shading (merged 2026-12-25).
 - [x] #136: games start faster on the native console (merged 2026-12-25).
+- [x] #137: the site's own fonts, exact shader rules, a total for world files, pinned actions (merged 2026-12-26).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
@@ -1310,3 +1311,10 @@ Later, with the reason:
 - [ ] `tests/lang/valid_scope_many_text_walks.ember` needs about 75 s on arm64 under qemu with the default passes (57 s without; 5 s on x64, the same as before the change): over the 60 s a script gets in `tests/backend_conf/run_conf.cjs`. Run the arm64 corpus with `--timeout 400000`, or make the fixture smaller (`list_frame_test` already lowers 78 and 400 walks).
 - [ ] `defer` takes a list element write and a call, but refuses `m[k] = v`, `ys = xs` and `push` (and a block): say so in the guide, or allow them with a scope of their own and rows in `gen_scope.py`.
 - [ ] At landing: this branch goes into `feat/map-text-values` before stage 2 is finished (the store fix touches `set_value`); then rebuild the web modules, re-stamp `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`.
+
+## Lists and maps: smaller frames, and two repairs beside them (2026-12-26)
+
+- [x] Statements on lists and maps share the frame bytes of their temporaries: 78 walks over a map with words as keys need 1,728 bytes instead of 33,264, and 400 of them fit (refused before). Checked with more than 20,000 random programs with the sharing on and off, on the interpreter and every JIT level.
+- [x] A `return`, `break` or `continue` above a `defer` that reads a local was refused ("unresolved identifier"): the defers below an exit are left out there now, in both code generators (`valid_defer_below_early_exit`).
+- [x] A `has` or `get` with a wrong key inside an index that is checked twice is reported once and stays whole; no internal name shows in a message (`sema_invalid_map_get_checked_again`, `sema_invalid_map_get_named_as_written`).
+- [ ] Broken programs as a test: a generator that nests has, get, index, len, pop and wrong names (42,000 of them ran without a crash by hand) should run a small fixed set in CI.
