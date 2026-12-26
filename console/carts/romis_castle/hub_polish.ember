@@ -5,6 +5,7 @@ const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
 const POL_GOAL: i64 = 3;         // the first-time toast in the Moat Garden that says where the goal is kept (START)
+global g_hub_home_wake: bool = false;    // the next wake is the kneel's way home: the Foyer, not the saved lantern
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
 
 fn pol_seen(b: i64) -> bool {
@@ -38,9 +39,7 @@ fn hub_home_kneel() {
 }
 
 fn hub_go_home() {
-    sv_set_field(SAV_POS, 0, 7, 0);
-    sv_set_field(SAV_PROGRESS, 15, 1, 1);
-    sv_commit();
+    g_hub_home_wake = true;      // Romi wakes at the Foyer lantern once; the saved lantern (where a death or a retry starts) is left alone
     play_jingle(STING_LANTERN);
     mode_enter(M_HUB, 1);
 }
@@ -86,6 +85,7 @@ const NX_SOCKET: i64 = 17;
 const NX_GATE: i64 = 18;
 const NX_LAMPS: i64 = 19;
 const NX_LIT: i64 = 20;
+const NX_ROOF_E: i64 = 21;      // Hover is Romi's and the crest is not: from the Spire Stair or the Gutter Walk the Belfry is east, along the roof
 
 fn pol_next_id(g: i64) -> i64 {
     let r: i64 = g_hub_room;
@@ -94,7 +94,7 @@ fn pol_next_id(g: i64) -> i64 {
     if (g == 2) { return pol_next_dash(r); }
     if (g == 3) { return pol_in(16, 17) ? NX_ROOF_W : (r == 18 ? NX_HOVER_SHRINE : NX_VEIL); }
     if (g == 5) { return NX_LIT; }
-    if (!gl_crest()) { return r != 16 ? NX_BELFRY : (g_hd_st == 0 ? NX_ROPE : (g_hd_st == 2 ? NX_CLAPPER : NX_SOCKET)); }
+    if (!gl_crest()) { if (pol_in(17, 18)) { return NX_ROOF_E; } return r != 16 ? NX_BELFRY : (g_hd_st == 0 ? NX_ROPE : (g_hd_st == 2 ? NX_CLAPPER : NX_SOCKET)); }
     return r == 21 ? NX_LAMPS : NX_GATE;
 }
 
@@ -128,7 +128,8 @@ fn hub_draw_next2(n: i64) {
     if (n == NX_ROOF_W) { hub_text_at("NEXT: HOVER. WEST ALONG THE ROOF", 105, GLOW); }
     else if (n == NX_HOVER_SHRINE) { hub_text_at("NEXT: KNEEL AT THE HOVER SHRINE", 105, GLOW); }
     else if (n == NX_VEIL) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
-    else if (n == NX_BELFRY) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
+    else if (n == NX_ROOF_E) { hub_text_at("NEXT: EAST ALONG ROOF TO THE BELFRY", 105, GLOW); }
+    else if (n == NX_BELFRY) { hub_text_at("NEXT: BELFRY, UP FROM BELL CROWN", 105, GLOW); }
     else if (n == NX_ROPE) { hub_text_at("NEXT: BELLMAW. UP AT THE ROPE", 105, GLOW); }
     else if (n == NX_CLAPPER) { hub_text_at("NEXT: STRIKE THE CLAPPER TWICE", 105, GLOW); }
     else if (n == NX_SOCKET) { hub_text_at("NEXT: HOVER IN A GLOWING LAMP", 105, GLOW); }
@@ -219,6 +220,11 @@ fn pol_title_badge() {
 
 fn pol_best_line() {
     color(FOG);
+    if (g_sv[SAV_FIN_BEST] == 0) {      // a save finished before the best time was kept: no time is invented
+        cursor(ui_cx(textw("BEST: PLAY AGAIN")), 137);
+        text("BEST: PLAY AGAIN");
+        return;
+    }
     cursor(ui_cx(textw("BEST 0:00:00")), 137);
     text("BEST ");
     ui_hms(g_sv[SAV_FIN_BEST]);

@@ -43,7 +43,7 @@
 namespace ember::ext_io {
 
 // Granular per-capability sub-registrations (all natives PERM_FFI-gated).
-void register_console(std::unordered_map<std::string, NativeSig>& m);
+void register_console(std::unordered_map<std::string, NativeSig>& m, bool console_free = false);
 void register_file(std::unordered_map<std::string, NativeSig>& m);
 void register_path(std::unordered_map<std::string, NativeSig>& m);
 void register_dir(std::unordered_map<std::string, NativeSig>& m);
@@ -52,10 +52,10 @@ void register_spawn(std::unordered_map<std::string, NativeSig>& m);
 void register_process(std::unordered_map<std::string, NativeSig>& m);
 
 // Core subset (console + file + path) — preserves existing host surface.
-void register_natives(std::unordered_map<std::string, NativeSig>& m);
+void register_natives(std::unordered_map<std::string, NativeSig>& m, bool console_free = false);
 
 // Full OS I/O surface (console + file + path + dir + process).
-void register_all(std::unordered_map<std::string, NativeSig>& m);
+void register_all(std::unordered_map<std::string, NativeSig>& m, bool console_free = false);
 
 // Close and clear all open host-side directory and subprocess slots.
 void reset();

@@ -3,4 +3,4 @@
 #   shell tests: GAMES=$(sed -n 's/^games //p' console/tests/bundled_games.txt)
 # cart_bundle_test.cjs checks the number against the files in console/carts/ (the games plus launcher.ember), so a new game fails
 # there first, with a message that names this file. Change the number here and nowhere else.
-games 26
+games 27

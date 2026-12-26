@@ -1484,6 +1484,17 @@ if(UNIX)
                 -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
             set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
         endforeach()
+        # maps with texts as values (kind tval): a clean run, and the faults of the store that they must see: 1 to 3 (the blocks), 17 (the free
+        # letters are not reused: list_store_test and list_safety see that one, a model cannot), 18 (a move of the letters leaves the value entries
+        # behind). 19 (a text is written over the old letters) shows only in a text that is held: list_safety and list_store_test see that one.
+        add_test(NAME list_model_tval COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${EMBER_TEST_TOOL_DIR} 1 5 200 tval)
+        set_tests_properties(list_model_tval PROPERTIES TIMEOUT 900)
+        foreach(f 1 2 3 18)
+            add_test(NAME list_model_tval_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${EMBER_TEST_TOOL_DIR}\ 1\ 3\ 300\ tval
+                -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+            set_tests_properties(list_model_tval_fault_${f} PROPERTIES TIMEOUT 900)
+        endforeach()
     endif()
 
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
@@ -2456,6 +2467,17 @@ if(NOT WIN32)
     add_test(NAME fix_hosts_cli COMMAND fix_hosts_cli_test
              ${EMBER_TEST_CLI} $<TARGET_FILE:ember_stub_main>)
     set_tests_properties(fix_hosts_cli PROPERTIES TIMEOUT 300)
+    # The code blocks of the first guide page and of the README are run (docs/guide/01-getting-started.md).
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME guide_blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide_blocks_test.py
+                 ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME guide_blocks_broken_block COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide_blocks_test.py
+                 ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR} --break)
+        # control: a deliberately broken block must make the guide test fail
+        set_tests_properties(guide_blocks_broken_block PROPERTIES WILL_FAIL TRUE)
+        set_tests_properties(guide_blocks guide_blocks_broken_block PROPERTIES TIMEOUT 120)
+    endif()
     if(EMBER_TEST_EMULATOR)
         # Bundled exes are foreign ELFs: the test prefixes them with this.
         set_tests_properties(fix_hosts_cli PROPERTIES
@@ -3402,6 +3424,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/drift_rock.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/prism_break.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/room_404.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/wildfire_karts.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
@@ -3491,6 +3514,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             endif()
             add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
             set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+            # Maps whose values are texts (the scenario tval): the same comparison on programs made only of it.
+            add_test(NAME hostile_programs_tval_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 3 --count ${EMBER_HOSTILE_COUNT} --only tval --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
+            set_tests_properties(hostile_programs_tval_gen PROPERTIES FIXTURES_SETUP hostile_tval)
+            add_test(NAME hostile_programs_tval COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
+            set_tests_properties(hostile_programs_tval PROPERTIES FIXTURES_REQUIRED hostile_tval TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
             # The statement scopes of list and map code (src/thin_lower.hpp): generated programs that crowd walks, pushes, puts, copies
@@ -3791,7 +3820,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(vox_endless_test console/tests/vox_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_endless_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(vox_endless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
-            add_test(NAME vox_endless COMMAND vox_endless_test)
+            add_test(NAME vox_endless COMMAND vox_endless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(vox_endless PROPERTIES TIMEOUT 900)
             # the regions of an endless block world: changes kept by region of 512 x 512 blocks in files of two copies (console/native/region_store.hpp); every rule with a control that must fail
             add_executable(vox_region_test console/tests/vox_region_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -3867,6 +3896,17 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                # What a picture costs in GL work (draw calls, framebuffer switches, texture uploads, bytes) for every bundled game with a shader and every shader
+                # example, against the list console/tests/gl_counts.txt (--update rewrites it): a picture that takes the long way through the pipeline fails here.
+                add_test(NAME pocket_gl_counts
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_gl_counts.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_gl_counts PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+                # The count test's own script against a stand-in binary and list (no graphics chip): it passes for the list's numbers with a long log behind
+                # the lines it reads, fails and names the game for one more upload, says "better" for one fewer, and skips only without a software EGL device.
+                add_test(NAME pocket_gl_counts_script
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_gl_counts_script.sh ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_gl_counts.sh)
+                set_tests_properties(pocket_gl_counts_script PROPERTIES TIMEOUT 120)
                 # The program's own message screens (a game that stopped, the pause screen, lifecycle events, quit signals) through the real
                 # binary: flat pictures on SDL's dummy driver, then the screen shaders on a software EGL device (those cases skip without one).
                 add_test(NAME pocket_messages_e2e

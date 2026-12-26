@@ -1,0 +1,79 @@
+// things_farm.ember - a small farm the way an author would write it from the guide ("Things that sleep with their land"): 60 crops that grow by the ticks they
+// slept, a crate of nine stacks, a cow that walks across pieces. The camera walks 600 blocks away and back, again and again. The tests run it on every back end
+// (interpreter, the JIT levels, the web's compiled carts) and compare the save slots: 0 things near, 1 the sum of the ages, 2 vox_saved, 3 crops whose age is
+// not the ticks since they were sown (must be 0 at home), 4 the cow's block, 5 the stacks of the crate, 6 the walk's round, 7 the answers of the refused calls.
+global seed: i64 = 4242;
+global sown: i64 = 0;
+global t0: i64 = 0;
+fn rule_body(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            vox_box(at(x, 0, z), at(x, 18, z), 1, -1);
+            vox_set(x, 19, z, 2);
+        }
+    }
+}
+@land
+fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
+fn sow() {
+    for (let mut i: i64 = 0; i < 60; i += 1) { thing_put(1, (i % 10) * 3 - 14, 20, (i / 10) * 3 - 8, 0, i, 0, 0); }
+    for (let mut s: i64 = 0; s < 9; s += 1) { thing_put(2, 3, 20, 3, 100 + s, 9 - s, 0, s); }
+    thing_put(3, 0 - 20, 20, 5, 0 - 5, 0, 0, 0);
+    let bad: i64 = thing_put(0, 1, 20, 1, 0, 0, 0, 0) + thing_put(1, 1, 200, 1, 0, 0, 0, 0) + thing_put(1, 90000, 20, 1, 0, 0, 0, 0) + thing_set(987654, 4, 1) + thing_del(987654) + thing_get(987654, 0) + thing_nth(5000);
+    save(7, bad);
+    t0 = frame();
+    sown = 1;
+}
+fn farm(bx: i64) {
+    let n: i64 = thing_near(bx, 0, 60, 0);
+    let mut sum: i64 = 0;
+    let mut wrong: i64 = 0;
+    let mut stacks: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let id: i64 = thing_nth(i);
+        let k: i64 = thing_get(id, 0);
+        if (k == 1) {
+            let s: i64 = thing_get(id, 8);
+            if (s > 0) { thing_set(id, 4, thing_get(id, 4) + s); thing_set(id, 8, 0); }
+            sum = sum + thing_get(id, 4);
+            if (thing_get(id, 4) != frame() - t0) { wrong = wrong + 1; }
+        }
+        if (k == 2) { stacks = stacks + thing_get(id, 4) * (thing_get(id, 7) + 1); }
+        if (k == 3) {
+            if (frame() % 8 == 0) { thing_set(id, 1, thing_get(id, 1) + 1); }
+            if (thing_get(id, 1) > 40) { thing_set(id, 1, 0 - 40); }
+            save(4, thing_get(id, 1));
+        }
+    }
+    save(0, n);
+    save(1, sum & 2147483647);
+    save(3, wrong);
+    save(5, stacks);
+}
+@on_tick
+fn tick() {
+    let ph: i64 = frame() % 2400;
+    let mut bx: i64 = 0;
+    if (ph >= 600) { bx = ph - 600; }
+    if (ph >= 1200) { bx = 600; }
+    if (ph >= 1800) { bx = 2400 - ph; }
+    vox_cam(bx * 256, 40 * 256, 0);
+    vox_look(1024, 0 - 200, 24, 0);
+    cls(0);
+    vox_draw();
+    if (sown == 0 && vox_ready() >= 64) {   // (blocks: the land of the whole farm is made, a put into a piece that is not here yet answers 0)
+        if (thing_near(0, 0, 60, 0) > 0) { sown = 2; }   // a farm from an earlier run: it is not sown again (its ages go on from what was stored)
+        if (sown == 0) { sow(); }
+    }
+    if (sown >= 1) { farm(bx); }
+    save(2, vox_saved());
+    save(6, frame() / 2400);
+    color(7); cursor(2, 2); num(load(0)); cursor(2, 12); num(load(3));
+}
+@entry
+fn boot() {
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 0);
+    vox_sky(6, 7, 0, 0);
+    vox_endless(seed);
+}

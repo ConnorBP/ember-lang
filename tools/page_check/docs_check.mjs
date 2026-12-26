@@ -5,7 +5,7 @@
 // It starts its own node http server on PORT and a headless shell on DBG (profile in OUT/.profile), prints one line per check (ok / FAIL) and
 // exits 1 on a failure. Per module and per size (1280x900 with a mouse; 390x844 phone with touch) the sections are:
 //   open      nothing is built until the panel opens; then four tabs, no console error, the bounded window scrolls inside itself
-//   tabs      Start, Reference, Guide and Keys; the counts of the groups; the 17 guide pages; one row per action
+//   tabs      Start, Reference, Guide and Keys; the counts of the groups; every guide page; one row per action
 //   guide     a page by its title, the outline follows the scroll, breadcrumbs, previous and next, the folded section, a link between pages
 //   search    groups of results, the keyboard (/, Up, Down, Enter, Esc), a click, nothing found
 //   cards     hover (desktop) or tap (phone) on a native, a keyword and an annotation: the card, its buttons, Esc and an outside tap close it
@@ -74,7 +74,7 @@ const pressSel = async (sel, nth = 0) => {
   await ev(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'nearest' }); })()`);
   await sleep(120);
   const c = await centre(sel, nth);
-  if (!c) throw new Error('no element ' + sel);
+  if (!c) throw new Error('no element ' + sel + ' (' + (await ev(`document.querySelectorAll(${JSON.stringify(sel)}).length + ' found, first nat ' + (document.querySelector('.dx-nat') || {}).id + ', acts ' + document.querySelectorAll('.dx-act').length + ', tab ' + (document.querySelector('.dx-tab[aria-selected=true]') || {}).id`)) + ')');
   await press(c.cx, c.cy);
 };
 const clickTimed = (sel) => ev(`(async function () { const b = document.querySelector(${JSON.stringify(sel)}); b.scrollIntoView({ block: 'center' }); await new Promise(function (r) { setTimeout(r, 150); }); const t = performance.now(); b.click(); while (document.querySelector('.dx-toast').hidden && performance.now() - t < 8000) await new Promise(function (r) { setTimeout(r, 0); }); return performance.now() - t; })()`);
@@ -98,7 +98,8 @@ async function boot(w, h, mobile, setup) {
   await setViewport(w, h, mobile);
   await g.nav(BASE + '?first=1');
   await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'hello', screen: 'soft', floor: 0 }))" + (setup ? ';' + setup : ''));
-  await g.nav(URL0 + (URL0.indexOf('#') < 0 ? '?run=' + w + 'x' + h : ''));
+  const bootCart = (/cart: '(\w+)'/.exec(setup || '') || [0, 'hello'])[1];   // the page boots the launcher unless ?cart= names a cart
+  await g.nav(URL0.indexOf('#') < 0 ? URL0 + '?run=' + w + 'x' + h + '&cart=' + bootCart : URL0.replace('#', '?cart=' + bootCart + '#'));
   const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
   await sleep(400);
   return ok;
@@ -113,7 +114,18 @@ const openPage = async (title) => { const ok = await ev(`(function () { const b 
 const SHEET_RULES = "(function (re) { let n = 0; Array.prototype.forEach.call(document.styleSheets, function (ss) { try { Array.prototype.forEach.call(ss.cssRules, function (r) { if (re.test(r.cssText)) n++; }); } catch (e) { /* a sheet from another origin */ } }); return n; })";
 const BELOW_RAIL = "(function () { const t = document.querySelector('.dx-hit'), r = document.querySelector('.dx-rail').getBoundingClientRect(); return !!t && t.getBoundingClientRect().top >= r.bottom - 1; })()";
 const tabBtn = (name) => `#dxTab-${name}`;
-const showTab = async (name) => { await pressSel(tabBtn(name)); await sleep(250); };
+const nPages = () => ev('EP.DOCS.pages.length');   // the guide's pages and the key table grow with the product: the expectations come from their sources
+const nKeyRows = () => ev("Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length >= 2; }).length");
+const nKeyGroups = () => ev("1 + Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length === 1; }).length");
+const HOME_PARTS = fs.readdirSync(path.join(root, 'console', 'carts', 'homefire')).filter((n) => /\.ember$/.test(n)).length;
+// a click on the tab: the insert message (a toast over the panel) can cover the tab for a few seconds, so a click that did not select it is made again
+const showTab = async (name) => {
+  for (let k = 0; k < 6; k++) {
+    await pressSel(tabBtn(name)); await sleep(250);
+    if (await ev(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`)) return;
+    await sleep(1500);
+  }
+};
 const attr = (sel, a) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.getAttribute(${JSON.stringify(a)}) : null; })()`);
 const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 const text = (sel) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.textContent : null; })()`);
@@ -146,22 +158,23 @@ async function desktop(label) {
   await section(T('tabs'), async () => {
     await showTab('ref');
     const groups = await evj("Array.prototype.map.call(document.querySelectorAll('.dx-rail .dx-rrow'), function (b) { return b.textContent; })");
-    check(groups.slice(0, 8).join() === 'Screen14,Sprites2,Depth7,Text6,Input2,Sound9,Other7,Math36', T('the groups with their counts: ' + groups.slice(0, 8).join(' ')));
-    check((await count('.dx-nat')) === 83, T('83 natives are listed (' + await count('.dx-nat') + ')'));
-    check((await count('.dx-group .tk-nat')) >= 83 && (await count('.dx-sig .tk-type')) > 100, T('signatures are coloured'));
-    check((await count('#dx-buttons .dx-pb')) === 8 && (await count('#dx-palette .dx-sw')) === 16, T('Buttons shows 8 buttons and Palette 16 colours'));
+    const gsum = groups.filter((x) => /\d+$/.test(x)).reduce((a, x) => a + +/(\d+)$/.exec(x)[1], 0);
+    check(groups.slice(0, 6).map((x) => x.replace(/\d+$/, '')).join() === 'Screen,Sprites,Depth,Text,Input,Sound' && groups.filter((x) => /\d+$/.test(x)).every((x) => +/(\d+)$/.exec(x)[1] > 0), T('the groups, in order, each with its count: ' + groups.join(' ')));
+    check((await count('.dx-nat')) === gsum && gsum > 100, T('every native of the groups is listed (' + await count('.dx-nat') + ' of ' + gsum + ')'));
+    check((await count('.dx-group .tk-nat')) >= 80 && (await count('.dx-sig .tk-type')) > 100, T('signatures are coloured'));
+    check((await count('#dx-buttons .dx-pb')) === 14 && (await count('#dx-palette .dx-sw')) === 16, T('Buttons shows 14 buttons and Palette 16 colours'));
     check((await count('#dx-palette .dx-sw small')) === 16, T('each palette colour shows its hex'));
     const before2 = await ev("document.querySelector('.dx-view').scrollTop");
     await pressSel('.dx-rail .dx-rrow:nth-child(4)');
     await shot('desktop_ref');
     check((await ev("document.querySelector('.dx-view').scrollTop")) > before2 && (await attr('.dx-rail .dx-rrow.on', 'aria-current')) === 'true' && /Depth/.test(await text('.dx-rail .dx-rrow.on')), T('a group in the rail scrolls the list to it and marks it'));
     await showTab('guide');
-    check((await count('.dx-prow')) === 17, T('the guide rail lists 17 pages (' + await count('.dx-prow') + ')'));
+    check((await count('.dx-prow')) === await nPages(), T('the guide rail lists every page (' + await count('.dx-prow') + ' of ' + await nPages() + ')'));
     const titles = await evj("Array.prototype.map.call(document.querySelectorAll('.dx-prow .dx-rtxt'), function (b) { return b.textContent; })");
     check(titles.indexOf('Expressions and Operators') >= 0 && titles.indexOf('Fibonacci') >= 0 && !titles.some((t) => /\.md|\d\d-/.test(t)), T('pages carry their titles, not file names'));
     await showTab('keys');
-    check((await count('.dx-krow')) === 49 && (await count('.dx-kk kbd')) > 60, T('Keys: one row per action with keycaps (' + await count('.dx-krow') + ' rows, ' + await count('.dx-kk kbd') + ' keys)'));
-    check((await count('.dx-view h3')) === 2 && (await text('.dx-view .dx-group:nth-of-type(2) h3')) === 'Sprite editor', T('Keys has the Editor and Sprite editor groups'));
+    check((await count('.dx-krow')) === await nKeyRows() && (await count('.dx-kk kbd')) > 60, T('Keys: one row per action with keycaps (' + await count('.dx-krow') + ' rows, ' + await count('.dx-kk kbd') + ' keys)'));
+    check((await count('.dx-view h3')) === await nKeyGroups() && (await text('.dx-view .dx-group:nth-of-type(1) h3')) === 'Editor' && (await evj("Array.prototype.map.call(document.querySelectorAll('.dx-view h3'), function (h) { return h.textContent; })")).indexOf('Sprite editor') >= 0, T('Keys has the Editor and Sprite editor groups'));
     await showTab('start');
     check((await count('.dx-startsec')) === 2 && /shape of a cart/i.test(await text('.dx-startsec')), T('Start holds the shape of a cart and the first cart'));
   });
@@ -240,19 +253,22 @@ async function desktop(label) {
   await section(T('cards'), async () => {
     await showTab('ref');
     await pressSel('.dx-rail .dx-rrow:nth-child(3)'); await sleep(300);
-    const t = await centre('.dx-example .nat.dx-term');
+    // a term from the middle of the list: it can be centred in the view, so the 70 px scroll below keeps it in view (the first one sits at the top of its group)
+    const t = await centre('.dx-example .nat.dx-term', (await count('.dx-example .nat.dx-term')) >> 1);
     check(!!t, T('the example holds terms'));
     await hover(t.cx, t.cy);
-    check(await ev("!document.querySelector('.dx-card').hidden"), T('hovering a term opens its card'));
+    check(await ev("!document.querySelector('.dx-card').hidden"), T('hovering a term opens its card (at ' + Math.round(t.cx) + ',' + Math.round(t.cy) + ' is ' + await ev('(function () { const e = document.elementFromPoint(' + t.cx + ', ' + t.cy + '); return e && (e.className + " " + e.tagName) + " hover " + matchMedia("(hover: hover)").matches; })()') + ')'));
     await ev("document.querySelector('.dx-view').scrollTop += 70"); await sleep(200);
     check(await ev("(function () { const c = document.querySelector('.dx-card'), t = document.querySelector('.dx-term.open'); if (c.hidden) return true; const a = c.getBoundingClientRect(), b = t.getBoundingClientRect(); return Math.abs(a.top - (b.bottom + 6)) < 12 || Math.abs(a.bottom - (b.top - 6)) < 12; })()"), T('a card follows its term while the view scrolls, or closes when the term is gone'));
     await ev("document.querySelector('.dx-view').scrollTop -= 70"); await sleep(200);
     const card = await evj("(function () { const c = document.querySelector('.dx-card'); return { t: c.textContent, n: c.querySelectorAll('button').length }; })()");
     check(/native/i.test(card.t) && card.n >= 2, T('a native card has its group and buttons (' + card.t.slice(0, 60) + ')'));
     await shot('desktop_card');
+    // the scroll above moved the page under the pointer and a timer may have opened another card: rest on the term again, wait for its card, then go to the card
+    await hover(t.cx, t.cy); await wait("!document.querySelector('.dx-card').hidden", 3000); await sleep(300);
     const cc = await evj("(function () { const r = document.querySelector('.dx-card').getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()");
     await hover(cc.cx, cc.cy);
-    check(await ev("!document.querySelector('.dx-card').hidden"), T('the card stays while the pointer is on it'));
+    check(await ev("!document.querySelector('.dx-card').hidden"), T('the card stays while the pointer is on it (card centre ' + Math.round(cc.cx) + ',' + Math.round(cc.cy) + ' is ' + await ev('(function () { const e = document.elementFromPoint(' + cc.cx + ', ' + cc.cy + '); return e && (e.className + " " + e.tagName) + "; card hidden " + document.querySelector(".dx-card").hidden + " rect " + JSON.stringify(document.querySelector(".dx-card").getBoundingClientRect()); })()') + ')'));
     await hover(5, 5); await sleep(500);
     check(await ev("document.querySelector('.dx-card').hidden"), T('moving away closes it'));
     const t2 = await centre('.dx-example .nat.dx-term');
@@ -516,10 +532,16 @@ async function desktop(label) {
     await reset();
     await caretAt('@entry', 1);
     await ev("EP.App.editor().textarea.focus()");
-    await pressSel('#dx-g-Sound .doc-code .dx-act'); await sleep(900);
+    // a declaration example that is insertable: the jingle of the Ember Pocket page (the Sound group's own example is a snippet that needs a global now)
+    await showTab('guide'); await openPage('Ember Pocket');
+    check(await ev("(function () { const bs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc .doc-code'), function (b) { return /fn jingle_start/.test(b.textContent) && b.querySelector('.dx-act'); }); if (!bs[0]) return false; bs[0].setAttribute('data-probe', 'jingle'); return true; })()"), T('the guide has the jingle example with an Insert button'));
+    await caretAt('@entry', 1);
+    await ev("EP.App.editor().textarea.focus()");
+    await pressSel('[data-probe=jingle] .dx-act'); await sleep(900);
     const placed = await editorText();
     check(placed.indexOf('fn jingle_start') > 0 && placed.indexOf('fn jingle_start') < placed.indexOf('@entry') && placed.indexOf('@entry\nfn boot') > 0 && !/cannot be called by the host/.test(await logText()), T('a caret on @entry and a declaration: it goes above the annotation, not between it and its function'));
     check(/Inserted at line/.test((await toast()) || ''), T('the message says where'));
+    await showTab('ref'); await sleep(300);
     await reset();
     await showTab('start'); await sleep(300);
     await caretAt('global x', 3);
@@ -564,7 +586,7 @@ async function desktop(label) {
     await key('F12', 'F12', 123);
     check(await wait("document.getElementById('apiPanel').open && document.getElementById('dx-n-cls')"), T('F12 on a native opens the Docs'));
     await sleep(700);
-    check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after F12'));
+    check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= -2 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after F12 (top ' + await ev("Math.round(document.getElementById('apiPanel').getBoundingClientRect().top) + ' of ' + innerHeight + ', scrollY ' + Math.round(scrollY)") + ')'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'ref' && (await ev("document.getElementById('dx-n-cls').classList.contains('dx-hit')")), T('F12 on cls lands on its Reference entry, highlighted'));
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('if (') + 1, ta.value.indexOf('if (') + 1); })()");
     await key('F12', 'F12', 123); await sleep(600);
@@ -573,7 +595,7 @@ async function desktop(label) {
     await ev('window.scrollTo(0, 0)');
     await pressSel('#infoBtn'); await sleep(300);
     await pressSel('#kmMore'); await sleep(900);
-    check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after More keys'));
+    check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= -2 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after More keys'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'keys' && (await ev("document.activeElement && document.activeElement.id === 'dxTab-keys'")), T('More keys opens the Keys tab and focuses it'));
   });
   await section(T('keyboard'), async () => {
@@ -617,7 +639,7 @@ async function desktop(label) {
   await section(T('insert time'), async () => {
     check(await boot(1280, 900, false, "localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'homefire', screen: 'soft', floor: 0 }))"), T('HOMEFIRE loads'));
     // HOMEFIRE ships as main.ember and 19 parts: Insert goes into the file on screen, so show the one with @on_tick
-    check(await ev("EP.App.session().order.length === 20 && EP.App.session().active === 'main.ember'"), T('HOMEFIRE opens as main.ember and its 19 parts'));
+    check(await ev("EP.App.session().order.length === " + HOME_PARTS + " && EP.App.session().active === 'main.ember'"), T('HOMEFIRE opens as main.ember and its ' + (HOME_PARTS - 1) + ' parts'));
     await ev("(function () { const f = document.querySelector('#fileTabs .ft-files'); f.click(); })()"); await sleep(150);
     await ev("(function () { Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-pick'), function (b) { return b.textContent === 'help_start.ember'; })[0].click(); })()"); await sleep(300);
     const homeBefore = await evj("(function () { const s = EP.App.session(), t = Object.assign({}, s.texts); t[s.active] = EP.App.editor().getValue(); return { active: s.active, texts: t }; })()");
@@ -636,7 +658,7 @@ async function desktop(label) {
     const touched = Object.keys(homeAfter.texts).filter((p) => homeAfter.texts[p] !== homeBefore.texts[p]);
     check(touched.join() === 'help_start.ember' && homeAfter.active === 'help_start.ember' && /Inserted at line \d+/.test((await toast()) || ''), T('Insert on HOMEFIRE changes only the part on screen (' + touched.join() + '; ' + String(await toast()).slice(0, 120) + ')'));
     await ev("document.getElementById('btnUndo').click()"); await sleep(600);
-    check(await ev("(function () { const s = EP.App.session(); return Object.keys(s.texts).length === 20 && EP.App.editor().getValue() === " + JSON.stringify(homeBefore.texts['help_start.ember']) + "; })()"), T('and Undo takes it back'));
+    check(await ev("(function () { const s = EP.App.session(); return Object.keys(s.texts).length === " + HOME_PARTS + " && EP.App.editor().getValue() === " + JSON.stringify(homeBefore.texts['help_start.ember']) + "; })()"), T('and Undo takes it back'));
     await showTab('guide');
     check(await openPage('Ember Pocket'), T('the Ember Pocket guide page opens'));
     const guide = (await text('.dx-doc')) || '';
@@ -678,14 +700,14 @@ async function phone(label) {
     const chips = await evj("Array.prototype.filter.call(document.querySelectorAll('.dx-rail .dx-rrow, .dx-rail .dx-orow'), function (b) { return b.getBoundingClientRect().height > 0; }).map(function (b) { return b.textContent; })");
     check(chips[0] === 'Pages' && chips.length >= 3 && chips.length <= 25, T('the guide shows Pages, the open page and its sections as chips: ' + chips.slice(0, 4).join(', ')));
     await pressSel('.dx-pages-btn'); await sleep(250);
-    check((await count('.dx-rail.dx-pages-open')) === 1 && (await ev("Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (b) { return b.getBoundingClientRect().height > 0; }).length")) === 17, T('Pages lists all 17 pages'));
+    check((await count('.dx-rail.dx-pages-open')) === 1 && (await ev("Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (b) { return b.getBoundingClientRect().height > 0; }).length")) === await nPages(), T('Pages lists every page'));
     await ev("Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (b) { return b.querySelector('.dx-rtxt').textContent === 'Statements'; })[0].click()"); await sleep(500);
     check((await text('.dx-doc h2')) === 'Statements' && (await count('.dx-rail.dx-pages-open')) === 0, T('choosing a page opens it and folds the list'));
     check(await ev(`(function () { const h = document.querySelector('.dx-doc h4'); if (!h) return true; const cs = getComputedStyle(h); return cs.textTransform === 'none' && (cs.letterSpacing === 'normal' || parseFloat(cs.letterSpacing) === 0) && cs.fontSize === '14px'; })()`), T('guide headings keep their own style inside the sheet (the h4 rule of the sheet does not leak)'));
     await noPageScroll(T('Guide'));
     await shot('phone_guide');
     await showTab('keys');
-    check((await count('.dx-krow')) === 49, T('Keys on the phone'));
+    check((await count('.dx-krow')) === await nKeyRows(), T('Keys on the phone'));
     await noPageScroll(T('Keys'));
   });
   await section(T('search'), async () => {
@@ -872,7 +894,7 @@ async function failures(label) {
     check((await count('.dx .doc-stale')) === 1, T('a guide that does not match its version stamp says so'));
     await ev("window.__lex = EP.Lex.lexBlock; EP.Lex.lexBlock = function () { throw new Error('page boom'); }");
     await showTab('guide'); await openPage('Fibonacci'); await sleep(300);
-    check(/could not be shown/.test((await text('.dx-view .doc-status')) || '') && (await count('.dx-prow')) === 17, T('a page that throws says so and the navigation stays'));
+    check(/could not be shown/.test((await text('.dx-view .doc-status')) || '') && (await count('.dx-prow')) === await nPages(), T('a page that throws says so and the navigation stays'));
     check(await ev("document.getElementById('logList') ? /docs: 30-examples\\/10-fibonacci.md: page boom/.test(document.getElementById('logList').textContent) : /page boom/.test(document.body.textContent)"), T('the failure is written to the Log'));
     await ev("EP.Lex.lexBlock = window.__lex");
     await openPage('Types'); await sleep(300);

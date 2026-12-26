@@ -25,4 +25,5 @@ kiln_stack 485 b333b248 46 5b78ae2f
 drift_rock 241 a3aa59f5 111 ba995752
 prism_break 295 368c0e77 103 d488bc5c
 room_404 46 ad939cc2 60 11af70d3
+wildfire_karts 960 873e5b63 112 1f844d2c
 launcher 0 811c9dc5 29 237712ab

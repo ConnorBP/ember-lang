@@ -257,8 +257,8 @@ A few things work differently from a bounded list, and each has a message that t
 
 A map finds a value by a key: loot by item kind, a sparse level by its cell number, scores by player. Write
 `map[K]V`, with an integer, `bool`, enum or `string` type as the key (words as keys: see below) and plain data as the value
-(numbers, `bool`, enums, structs, arrays, bounded lists; not strings, and not lists or maps). It starts empty and grows when
-you add keys.
+(numbers, `bool`, enums, structs, arrays, bounded lists, or a text, `string`: see "Texts as values" below; not lists or maps). It
+starts empty and grows when you add keys.
 
 ```ember
 enum Kind : u8 { Coin, Gem, Key }
@@ -327,6 +327,42 @@ text that stays valid in its round (you may pass it down or copy it into your ow
 global, and you cannot write through it). Two texts compare with `==` and `!=` by their letters. A lookup costs about one budget unit
 per 16 bytes of the key plus a few for the probing, however long or alike the keys are; the letters count against the 16 MiB of the lists
 and maps. Not here: `.em` files and `emit-wasm` (as for every list and map), and a `string` handle as a key (put it into a `u8[..N]` first).
+
+### Texts as values: `map[K]string`
+
+Write `string` as the value type to keep a text for each key: what each person says, the name of each level, a line of a
+story. The key may be a number (`map[u32]string`) or a word (`map[string]string`). The map **keeps its own copy of every text you
+put in**, so the text you passed (a literal, a view `buf[..]` of a buffer you built, or the text of another map) can change or go
+away at once, and a new text may be longer or shorter than the old one.
+
+```ember
+global says: map[string]string;
+global lines: map[u32]string;
+
+fn setup() {
+    says["MIRA"] = "HELLO, TRAVELLER.";
+    lines[0] = "THE BRIDGE IS OUT.";
+}
+fn tell(who: u8[]) {
+    says[who] = lines[0];                     // a text of one map goes into the letters of the other
+    if (len(says[who]) > 10) { text(says[who]); }
+    text(get(says, "OSK", "..."));            // get gives the default (a text too) when the key is not there
+}
+```
+
+`says[k]` and `get(says, k, d)` give a `u8[]` that looks into the map's letters, **with the rules of the key of a walk**: use it in its
+round (measure it, compare it, draw it, hand it to a function that only reads it, copy it into a buffer of your own), but do not
+return it, keep it in a global or in a field, or write through it (`says[k][0] = 'x'` and `blob_load(says[k], ...)` are refused). After
+you put new texts into the same map, read the text again: a text you hold keeps its letters while other keys are added, and the letters are
+reused only after the map has made room twice, or after `clear` and new texts; it never reads memory that is not the map's. There is no
+`says[k] += "x"`: write the whole text again. `m[a] = m[b]` works in the same map, `ys = xs` and `let c: map[u32]string = xs` copy the texts, a helper
+`fn say(who: u8[], what: u8[]) { says[who] = what; }` may be given any text (the map copies it), and a missing
+key stops with its name (`the map 'lines' has no key 2`).
+
+A text has no length limit but the memory: the letters count against the 16 MiB of the lists and maps (256 MiB for `ember run`), and
+copying `n` bytes costs `n / 16` budget units. Writing the same entry again and again is fine: the letters of the replaced text are free,
+and the map moves its live letters into a second block when the first is full, so 100,000 rewrites of one entry take the memory of one
+text, not a hundred thousand. `console/examples/dialogue.ember` is a village that says what the story gives it.
 
 **Saving one.** Nothing saves a map by itself, with number keys neither: pack it into bytes and hand them to `blob_save`
 (each entry here is one length byte, the letters, and the value in 8 bytes).

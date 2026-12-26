@@ -3923,3 +3923,34 @@ Open: the rest of the 4.4 s (the script twice, the menu's 1.6 s stop), the audio
 **B. `map[K]string`, stage 1.** The store holds text values (see TODO). The language side is not built: a clean tested store stage first, because the sema places to change are many (parse_type, the validators, index read and assignment, `get`, `has`, `remove`, walks, copies) and each needs a hostile test of its own.
 
 Open: see TODO.
+
+## `map[K]string`: the language (2026-12-25, branch `feat/map-text-values-2`)
+
+**Built.** `map[K]string` for every key type, on the store of stage one. In the parser the value type `string` makes the compiler's `map$text {a, e}` for the entries and a letters slice `b` (shared with text keys). In sema the read `m[k]` and `get(m, k, d)` is a `u8[]` view `b[v[at].a .. v[found].e]` (`IndexExpr::tc_lowered`, swapped into the tree after checking, so no lowerer sees it); the escape rules are the rules of the key of a walk (`const_view_source`, `is_local_array_view`, `const_view_write_root` follow `tc_lowered`). `m[k] = text` is `put` then `__ember_map_set_text(place, text)`; the text is copied first, so `m[a] = m[b]` in one map is safe. Copies copy the texts a value names. `op=` and writing into a text are errors.
+
+**Free letters.** A text that is replaced or removed is counted dead (`blive`) and stays where it lies, so a view held over the change still reads the old, valid letters; compaction or growth reclaims. A rewritten entry therefore cannot eat the allowance: 100,000 rewrites hold constant memory (tested at store level and in a hostile program).
+
+**Tests as they went.** `ember_cli test tests/lang` 1379 of 1381 at every JIT level (the two failures need `--trust-test-flags` and were failing before); the new fixtures give the same exit code on the tree walker and JIT levels 0, 1 and 2 on x64; `console_headless_test` passes (20,000 rewrites, quota, hot swap, `blob_load` refusal, the dialogue example). Hostile and arm64 results: see the diary and the report.
+
+**Not done.** The wasm emitter refuses lists and maps, so the JavaScript twin could only be checked by reading. List-model control 19 and 17 are not visible to a model (see TODO).
+
+Open: see TODO.
+
+## `map[K]string`: the review round (2026-12-26, branch `review/map-text-values`)
+
+**Repaired.** The borrow pre-pass of sema read `says[who] = what;` as a store that keeps the pointer, so the plainest helper (`fn say(who: u8[], what: u8[])`) could not be called with a literal, a text of a map or a view of a buffer; and it read a map that was given a view as a holder of a stack view. A store into a map of texts copies, for the map and for a reference parameter (`store_copies_text`). The messages for a text that is returned or kept name the map's text instead of a stack local, a string handle as a text is explained, and a local map appears under its own name in the messages of the store.
+
+**Tried.** Every way out of a function for `m[k]` and `get(m, k, d)` (return, helper, ternary, struct and array literal, lambda, defer, coroutine, global, field, a parameter the callee keeps, natives that write) is refused or gives letters the map still owns; guard pages and an address sanitizer build saw no access outside the map's blocks. The scenario `tval` and the rows of `gen_scope.py` now hash the letters. Open points: see TODO.
+
+## Page checks in CI (2026-12-26, branch `fix/page-checks`)
+
+The 14 of 18 page checks that no job ran had gone stale: phone_check's 267 points were one cause (the page boots the launcher unless `?cart=` names a cart), the others were counts and places that changed on purpose (docs natives 83 to 166, 21 guide pages, 14 buttons, the Music tool's tabs, five cart buttons in the phone menu, the Plus shell's hidden keys, carts of more files). Four real faults of the page came out: the sprite panel left a wide sprite clipped after its stage settled (the zoom now keeps fitting until the user zooms), the embed code view's screen shrank to 160 px (shell as a flex container), the strip of keys widened the screen column (editor 138 px, page 743 px wide), and the Publish button showed in embeds. CI now runs all of them in the `wasm` job (four groups at once) and `check_page_checks_in_ci.py` keeps it so.
+
+## One pass for a call that has the picture beneath it (2026-12-25, branch `feat/one-pass-leaves`)
+
+A picture with exactly one `shade` call used to take the one-pass way only when the call had nothing beneath it. A call that keeps the game's pixel (a shader that may return a negative number, or reads the picture with `pget`) went the long way: upload of the snapshot, a merge into a texture, the shader into its own target, a fix-up pass, two merges, then the display's first pass. The fused main now reads the game's pixel from a snapshot texture (`u_snap`) where the shader leaves a pixel, and the call fuses like any other; Calm and calls in twos or more stay as they were. Because that fall-back is the same picture, no picture test could see it, a test now counts the draw calls, framebuffer switches and texture uploads of a picture against a list per game (`pocket_gl_counts`), so a game that falls back to the long way fails by its numbers. Measured on the handheld and listed in TODO.md; the web host has the same path (`web/console/shader.js`), to be checked against rebuilt modules at landing.
+
+- [x] Counters in `Gles2` (`GlCounts`), `GLCOUNT` line with `EMBER_GL_COUNTS=1`, `console/linux/test_gl_counts.sh`, `console/tests/gl_counts.txt`, ctest `pocket_gl_counts`.
+- [x] `u_snap` in the fused main, one upload of colour and light, `pget` from the same texture; `vox_leave` example.
+- [x] Knobs for tests and benches: `EMBER_SHADER_KEEP_PICTURE=1` (every call keeps the picture), `EMBER_NO_FUSE_SNAP=1` (a call with a snapshot takes the long way).
+- [ ] At landing: web modules and `web_shader` (see TODO.md).

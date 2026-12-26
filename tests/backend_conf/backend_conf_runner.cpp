@@ -308,7 +308,7 @@ static int runner_main(int argc, char** argv) {
     for (const char* n : {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap",
                           "__ember_list_set_len", "__ember_list_reserve", "__ember_map_find", "__ember_map_at", "__ember_map_put",
                           "__ember_map_remove", "__ember_map_find_text", "__ember_map_at_text", "__ember_map_put_text", "__ember_map_remove_text",
-                          "__ember_map_found", "__ember_text_eq"}) g_test_native_names.push_back(n);
+                          "__ember_map_found", "__ember_map_set_text", "__ember_text_eq"}) g_test_native_names.push_back(n);
     bi.natives = &natives;
     bi.profile = WasmEmitOptions::Profile::Script;
 

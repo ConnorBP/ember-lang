@@ -1,0 +1,4 @@
+// expect-error: is const
+// The text of an entry is read, never written: the map owns the letters.
+global m: map[u32]string;
+fn main() -> i64 { m[1] = "abc"; m[1][0] = 120; return 0; }

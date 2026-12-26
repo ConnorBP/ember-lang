@@ -303,10 +303,24 @@ static void test_imports(const std::filesystem::path& dir) {
         // failing import: position of the import statement
         std::unordered_set<std::string> s3; SourceMap sm2; bool t2 = false;
         try { resolve_imports("// c\n\nimport \"nope.ember\";\n", dir.string(), s3, &sm2, "r.ember"); }
-        catch (const std::exception& e) { t2 = std::string(e.what()).find("import: cannot open") != std::string::npos; }
+        catch (const std::exception& e) { t2 = std::string(e.what()) == "cannot open 'nope.ember'"; }
         check(t2 && sm2.err_file == "r.ember" && sm2.err_line == 3, "failed import records importer file and line");
     }
+    // One path style and no doubled "import" (the CLI adds "import error: "):
+    // a missing import inside an imported file names the display path of the
+    // file it was looking for, not an absolute path.
+    {
+        std::ofstream(dir / "sm_mid.ember") << "// m1\n\nimport \"gone.ember\";\n";
+        std::unordered_set<std::string> s4; SourceMap sm3; std::string msg;
+        try { resolve_imports("import \"sm_mid.ember\";\n", dir.string(), s4, &sm3, "x/r.ember"); }
+        catch (const std::exception& e) { msg = e.what(); }
+        check(msg == "cannot open 'x/gone.ember'" && sm3.err_file == "x/sm_mid.ember" && sm3.err_line == 3,
+              "missing nested import: display path only, no doubled 'import' (" + msg + ")");
+        check(msg.find(dir.string()) == std::string::npos && msg.find("import") == std::string::npos,
+              "missing nested import: no absolute path, no 'import' in the text");
+    }
     std::error_code ec;
+    fs::remove(dir / "sm_mid.ember", ec);
     // Remove exactly the files this test created (no recursive delete), then
     // the now-empty directories.
     for (const char* f : {"secret.txt", "lib.ember", "sm_a.ember"}) fs::remove(dir / f, ec);

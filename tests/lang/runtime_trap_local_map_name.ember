@@ -1,0 +1,3 @@
+// expect-trap: the map 'seen' has no key "zz": test with has(seen, k) or read with get(seen, k, d)
+// A local map is shown under the name the author wrote, in every message of the store.
+fn main() -> i64 { let seen: map[string]string; seen["a"] = "b"; return len(seen["zz"]); }

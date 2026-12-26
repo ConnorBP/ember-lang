@@ -1,0 +1,98 @@
+// WILDFIRE KARTS - what the race writes over the view. Every function takes its numbers as arguments, so it can be tried without a race.
+
+fn text2(s: u8[], x: i64, y: i64, c: i64) { color(0); cursor(x + 1, y + 1); text(s); color(c); cursor(x, y); text(s); }
+fn centre(s: u8[], y: i64, c: i64) { text2(s, (160 - textw(s)) / 2, y, c); }
+fn num2(v: i64, x: i64, y: i64, c: i64) { color(0); cursor(x + 1, y + 1); num(v); color(c); cursor(x, y); num(v); }
+// m:ss.t from ticks
+fn clock_at(t: i64, x: i64, y: i64, c: i64) {
+    let s: i64 = t / 60;
+    for (let mut k: i64 = 1; k >= 0; k -= 1) {
+        color(k == 1 ? 0 : c); cursor(x + k, y + k);
+        num(s / 60); text(":"); numz(s % 60, 2); text("."); num((t % 60) / 6);
+    }
+}
+fn ordinal(p: i64) {
+    if (p == 1) { text("ST"); } else if (p == 2) { text("ND"); } else if (p == 3) { text("RD"); } else { text("TH"); }
+}
+fn place_col(p: i64) -> i64 { return p == 1 ? 12 : 7; }
+
+// the place, large, top left, with the lap under it, on a dark plate: the skies are too different for bare letters
+fn plate(x: i64, y: i64, w: i64, h: i64) { color(0); rect(x + 1, y, w - 2, h); rect(x, y + 1, w, h - 2); }
+fn hud_place(place: i64, lap: i64, pop: i64) {
+    plate(2, 2, 33, 28);
+    let y: i64 = pop > 0 ? 3 : 5;
+    let c: i64 = place_col(place);
+    color(1); textscale(3); cursor(6, y + 1); num(place);
+    color(c); cursor(5, y); num(place); textscale(1); cursor(18, y); ordinal(place);
+    color(lap >= 3 ? 12 : 7); cursor(5, 23); text("LAP "); num(lap); text("/3");
+}
+// what you carry, top right. big: a gold frame and a plus. roll > 0: the lantern still burns, pictures run through
+fn hud_item(item: i64, big: i64, roll: i64, t: i64) {
+    color(0); rect(138, 3, 19, 19);
+    color(big == 1 ? 12 : (item > 0 ? 7 : 5)); rectb(139, 4, 17, 17);
+    if (roll > 0) { spr(S_I_PEPPER + (t / 4) % 4, 142, 6, 0); }
+    else if (item > 0) {
+        spr(S_I_PEPPER + item - 1, 142, 6, 0);
+        if (big == 1) { color(0); rect(150, 14, 7, 8); color(12); rect(153, 15, 1, 5); rect(151, 17, 5, 1); }
+        if ((t / 20) % 4 != 3) { color(10); circ(134, 12, 4); color(7); cursor(133, 10); text("A"); }
+    }
+}
+// the next corner: its board, and under it a bar that runs out until the corner begins. dist in units, shown from 1500 on
+fn hud_corner(kind: i64, right: i64, dist: i64, t: i64) {
+    if (dist > 1500) { return; }
+    if (dist < 0 && (t / 6) % 2 == 0) { return; }
+    spr(S_SG_L + kind, 67, 3, right);
+    let w: i64 = clamp_i64(dist * 24 / 1500, 0, 24);
+    color(0); rect(67, 19, 26, 4); color(dist < 500 ? 12 : 7); rect(68 + (24 - w) / 2, 20, w, 2);
+}
+// something comes from behind: where it is, and how near (dist in units)
+fn hud_behind(x: i64, dist: i64, big: i64, t: i64) {
+    let fast: i64 = dist < 400 ? 4 : (dist < 800 ? 8 : 14);
+    let px: i64 = clamp_i64(x, 12, 148);
+    let on: bool = (t / fast) % 2 == 0;
+    color(0); rect(px - 10, 129, 21, 11); color(on ? 10 : 1); rect(px - 9, 130, 19, 9);
+    spr(S_BALL_S, px - 8, 132, 0);
+    color(on ? 7 : 12);
+    for (let mut i: i64 = 0; i < 4; i += 1) { rect(px + 5 - i, 132 + i, i * 2 + 1, 1); }
+    if (big == 1) { color(12); rectb(px - 10, 129, 21, 11); }
+}
+// the lap as a line at the foot of the screen: at[i] is where kart i is, 0..1000; the player's mark is large
+fn hud_strip(at: i64[], me: i64) {
+    color(0); rect(9, 139, 142, 4); color(5); rect(10, 140, 140, 2); color(7); rect(10, 139, 1, 4);
+    for (let mut i: i64 = 0; i < 8; i += 1) { if (i != me) { color(0); rect(9 + at[i] * 138 / 1000, 138, 4, 5); color(DRV_BODY[i]); rect(10 + at[i] * 138 / 1000, 139, 2, 3); } }
+    let x: i64 = 10 + at[me] * 138 / 1000;
+    color(0); rect(x - 2, 136, 6, 8); color(7); rect(x - 1, 137, 4, 6); color(DRV_BODY[me]); rect(x, 138, 2, 4);
+}
+// drift sparks at the outer rear wheel. dir = the way the kart turns, tier 0 dust, 1 orange, 2 gold, 3 wildfire
+fn draw_sparks(x: i64, y: i64, dir: i64, tier: i64, t: i64) {
+    let c: i64 = tier == 0 ? 6 : (tier == 1 ? 11 : (tier == 2 ? 12 : 14));
+    let bx: i64 = x - dir * 12;
+    for (let mut i: i64 = 0; i < 3 + tier * 2; i += 1) {
+        let a: i64 = (t * 3 + i * 7) % 16;
+        let s: i64 = (tier >= 2 && a < 7) ? 2 : 1;
+        color((i & 1) == 0 ? c : (tier == 0 ? 7 : (tier == 3 ? 7 : 13 - 1)));
+        rect(bx - dir * (a + (i * 5) % 6), y - 1 - (a * (4 + i % 4)) / 7, s, s);
+        if (tier > 0) { rect(x + dir * 4 - dir * a / 2, y + 1 - a / 4 + i % 2, 1, 1); }
+    }
+    if (tier > 0) { color(c); circ(bx, y - 2, 1 + (t / 2) % 2 + tier / 3); color(7); rect(bx, y - 2, 1, 1); }
+}
+// flames out of both pipes while a boost lasts
+fn draw_boost(x: i64, y: i64, t: i64, big: i64) {
+    for (let mut s: i64 = 0; s < 2; s += 1) {
+        let px: i64 = x - 6 + s * 9;
+        let l: i64 = 5 + (t * 3 + s * 2) % 4 + big * 4;
+        color(big == 1 ? 14 : 10); rect(px - 1, y - 4, 5, l); color(12); rect(px, y - 4, 3, l - 2); color(7); rect(px + 1, y - 4, 1, l - 4);
+    }
+}
+// the bell glass over a kart; it blinks in its last second
+fn draw_bell(x: i64, y: i64, left: i64, t: i64) {
+    if (left < 60 && (t / 4) % 2 == 0) { return; }
+    color(7); circb(x, y - 12, 17); color(6); circb(x, y - 12, 18);
+    color(7); rect(x - 10, y - 24, 3, 4); rect(x - 12, y - 20, 2, 4); color(12); rect(x - 2, y - 32, 4, 2);
+}
+// a line across the middle: what happened, or what to do. Two lines at most
+fn hud_say(a: u8[], b: u8[], c: i64) {
+    color(0); rect(0, 40, 160, 24); color(c); rect(0, 40, 160, 1); rect(0, 63, 160, 1);
+    textscale(2); centre(a, 44, c); textscale(1); centre(b, 57, 7);
+}
+fn clamp_i64(v: i64, a: i64, b: i64) -> i64 { return v < a ? a : (v > b ? b : v); }

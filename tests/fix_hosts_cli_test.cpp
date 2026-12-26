@@ -566,8 +566,9 @@ static void round2_cli_tests(const std::string& cli, const fs::path& dir) {
     write((td / "runtime_trap_b_wrong.ember").string(), std::string("// expect-trap: budget exceeded\n") + oob);
     write((td / "runtime_trap_c_budget.ember").string(),
           "// expect-trap: bounds check\nfn main() -> i64 { let mut i: i64 = 0; while (true) { i = i + 1; } return 0; }\n");
-    write((td / "valid_d_ffi.ember").string(), "// flags: --ffi\n// expect: 7\nfn main() -> i64 { print_i64(7); println(\"\"); return 7; }\n");
-    write((td / "valid_e_noffi.ember").string(), "// expect: 7\nfn main() -> i64 { print_i64(7); println(\"\"); return 7; }\n");
+    write((td / "valid_d_ffi.ember").string(), "// flags: --ffi\n// expect: 7\nfn main() -> i64 { let e: i64 = file_exists(\"/\"); println(\"\"); return 7 + e - e; }\n");
+    // print needs no flag any more, so the no-ffi fixture uses a file native
+    write((td / "valid_e_noffi.ember").string(), "// expect: 7\nfn main() -> i64 { let e: i64 = file_exists(\"/\"); println(\"\"); return 7 + e - e; }\n");
     write((td / "valid_f_gc.ember").string(),
           "// flags: --gc-env\n// expect: 41\nfn main() -> i64 { let k: i64 = 40; let f = fn() -> i64 { return k; };\n"
           "  if (gc_live() >= 1) { return f() + 1; } return 1; }\n");
@@ -993,6 +994,117 @@ static void repair_cli_tests(const std::string& cli, const std::string& stub, co
     }
 }
 
+// First run without a flag: console output (print, println, print_i64,
+// print_f64) needs no --ffi in run / test / pipe / bundled programs; files,
+// folders, processes and read_line still do.
+static void first_run_tests(const std::string& cli, const std::string& stub, const fs::path& dir) {
+    auto P = [&](const char* name) { return (dir / name).string(); };
+    write(P("fr_hello.ember"),
+          "fn main() -> i64 { println(\"Hello, Ember!\"); print_i64(42); println(\"\"); print_f64(1.5); println(\"\"); print(\"x\"); return 0; }\n");
+    Child c = run({cli, "run", P("fr_hello.ember")});
+    check(c.rc == 0 && has(c, "Hello, Ember!") && has(c, "42") && has(c, "1.5") && !has(c, "PERM_FFI"),
+          "first run: `ember run` prints without --ffi");
+    write(P("fr_file.ember"), "fn main() -> i64 { return file_exists(\"/\"); }\n");
+    c = run({cli, "run", P("fr_file.ember")});
+    check(c.rc == 2 && has(c, "requires PERM_FFI"), "first run control: a file native still needs --ffi");
+    write(P("fr_dir.ember"), "fn main() -> i64 { return dir_exists(\"/\"); }\n");
+    c = run({cli, "run", P("fr_dir.ember")});
+    check(c.rc == 2 && !has(c, "Hello"), "first run control: a folder native is still refused without --ffi");
+    write(P("fr_proc.ember"), "fn main() -> i64 { return exec(\"true\", 0); }\n");
+    c = run({cli, "run", P("fr_proc.ember")});
+    check(c.rc == 2 && !has(c, "Hello"), "first run control: a process native is still refused without --ffi");
+    write(P("fr_read.ember"), "fn main() -> i64 { let s = read_line(); return 0; }\n");
+    c = run({cli, "run", P("fr_read.ember")});
+    check(c.rc == 2 && has(c, "requires PERM_FFI"), "first run control: read_line still needs --ffi");
+
+    const fs::path td = dir / "fr_test";
+    write((td / "valid_a_print.ember").string(), "// expect: 3\nfn main() -> i64 { println(\"hi\"); return 3; }\n");
+    c = run({cli, "test", td.string()}, 60);
+    check(c.rc == 0 && has(c, "ok 1 - valid_a_print"), "first run: `ember test` runs a file that prints, no flag");
+
+    write(P("fr_stages.ember"), "fn s(x: i64) -> i64 { print_i64(x); println(\"\"); return x + 1; }\nfn main() -> i64 { return 1; }\n");
+    write(P("fr.pipe"), "module m fr_stages.ember\nstage m::s\ninput 1 3\n");
+    c = run({cli, "pipe", P("fr.pipe")}, 60);
+    check(c.rc == 9 && has(c, "pipe result sum: 9") && !has(c, "PERM_FFI"), "first run: `ember pipe` stage that prints, no flag");
+
+    c = run({cli, "bundle", P("fr_hello.ember"), P("fr_hello.bundle"), "--stub", stub});
+    check(c.rc == 0, "first run: a program that prints bundles without --permissions");
+    c = run({P("fr_hello.bundle")});
+    check(c.rc == 0 && has(c, "Hello, Ember!") && has(c, "42"), "first run: the bundled program prints like `ember run`");
+
+    // `ember test --in-process` cuts the result to 8 bits like the default
+    // (one child per file) mode: `// expect: 2003` passes in both.
+    write((dir / "fr_big" / "valid_a_2003.ember").string(), "// expect: 2003\nfn main() -> i64 { return 2003; }\n");
+    c = run({cli, "test", (dir / "fr_big").string()}, 60);
+    check(c.rc == 0 && has(c, "ok 1 - valid_a_2003"), "in-process: default mode passes a result above 255");
+#ifndef _WIN32
+    c = run({cli, "test", (dir / "fr_big").string(), "--in-process"}, 60);
+    check(c.rc == 0 && has(c, "ok 1 - valid_a_2003"), "in-process: `--in-process` passes a result above 255 too");
+#endif
+
+    // ---- --budget / --max-depth, `// flags:` headers, hints ----
+    write(P("fr_spin.ember"), "fn main() -> i64 { let mut i: i64 = 0; while (true) { i = i + 1; } return 0; }\n");
+    write(P("fr_count.ember"), "fn main() -> i64 { let mut i: i64 = 0; while (i < 3000000) { i = i + 1; } return 7; }\n");
+    c = run({cli, "run", P("fr_count.ember")}, 60);
+    check(c.rc == 7, "budget: 3M loop turns pass at the default budget");
+    c = run({cli, "run", P("fr_count.ember"), "--budget", "1M"}, 60);
+    check(c.rc == 70 && has(c, "(raise with --budget)"), "budget: `--budget 1M` traps the loop and says how to raise it");
+    c = run({cli, "run", P("fr_count.ember"), "--budget=1G"}, 60);
+    check(c.rc == 7, "budget: `--budget=1G` lets the loop finish");
+    c = run({cli, "run", P("fr_count.ember"), "--budget", "5x"}, 60);
+    check(c.rc == 2 && has(c, "--budget"), "budget: a malformed number is a usage error");
+    c = run({cli, "run", P("fr_spin.ember")}, 120);
+    check(c.rc == 70 && has(c, "(raise with --budget)"), "budget: the default budget trap carries the hint");
+    write(P("fr_deep.ember"),
+          "fn d(n: i64) -> i64 { if (n == 0) { return 0; } return 1 + d(n - 1); }\nfn main() -> i64 { return d(100); }\n");
+    c = run({cli, "run", P("fr_deep.ember")}, 60);
+    check(c.rc == 100, "max-depth: a recursion 100 deep passes by default");
+    c = run({cli, "run", P("fr_deep.ember"), "--max-depth", "50"}, 60);
+    check(c.rc == 70 && has(c, "(raise with --max-depth)"), "max-depth: `--max-depth 50` traps and says how to raise it");
+    // The default depth is also the most there is: no "raise" hint then.
+    write(P("fr_runaway.ember"), "fn d(n: i64) -> i64 { return 1 + d(n + 1); }\nfn main() -> i64 { return d(0); }\n");
+    c = run({cli, "run", P("fr_runaway.ember")}, 60);
+    check(c.rc == 70 && has(c, "stack overflow") && !has(c, "raise with --max-depth"),
+          "max-depth: a trap at the default depth does not tell the author to raise what cannot be raised");
+    c = run({cli, "run", P("fr_runaway.ember"), "--max-depth", "512"}, 60);
+    check(c.rc == 70 && !has(c, "raise with --max-depth"), "max-depth: nor at an explicit --max-depth 512");
+    // K/M/G are binary: the documented default is 100000000, and a header equal to it is not a raise.
+    write((dir / "fr_eq" / "valid_a_eq.ember").string(), "// flags: --budget=100000000 --max-depth=512\n// expect: 1\nfn main() -> i64 { return 1; }\n");
+    c = run({cli, "test", (dir / "fr_eq").string()}, 60);
+    check(c.rc == 0 && has(c, "ok 1 - valid_a_eq"), "flags: a header equal to the default limits is accepted");
+    c = run({cli, "run", P("fr_deep.ember"), "--max-depth", "100000"}, 60);
+    check(c.rc == 2 && has(c, "--max-depth"), "max-depth: a value above the host's limit is a usage error");
+
+    const fs::path bd = dir / "fr_flags";
+    write((bd / "runtime_trap_a_lower.ember").string(),
+          "// flags: --budget=1M\n// expect-trap: budget\n" + std::string("fn main() -> i64 { let mut i: i64 = 0; while (true) { i = i + 1; } return 0; }\n"));
+    write((bd / "runtime_trap_b_depth.ember").string(),
+          "// flags: --max-depth=20\n// expect-trap: depth\nfn d(n: i64) -> i64 { if (n == 0) { return 0; } return 1 + d(n - 1); }\nfn main() -> i64 { return d(100); }\n");
+    write((bd / "valid_c_raise_budget.ember").string(), "// flags: --budget=2G\n// expect: 1\nfn main() -> i64 { return 1; }\n");
+    write((bd / "valid_d_raise_depth.ember").string(), "// flags: --max-depth=4096\n// expect: 1\nfn main() -> i64 { return 1; }\n");
+    c = run({cli, "test", bd.string(), "--trust-test-flags"}, 120);
+    check(c.rc == 1 && has(c, "ok 1 - runtime_trap_a_lower") && has(c, "ok 2 - runtime_trap_b_depth") &&
+          has(c, "not ok 3 - valid_c_raise_budget") && has(c, "can only lower it") &&
+          has(c, "not ok 4 - valid_d_raise_depth"),
+          "flags: a file may lower --budget / --max-depth, never raise them (not even when trusted)");
+    c = run({cli, "test", bd.string(), "--budget", "1M", "--trust-test-flags"}, 120);
+    check(c.rc == 1 && has(c, "not ok 3 - valid_c_raise_budget") && has(c, "raises the budget above 1048576"),
+          "flags: `ember test --budget 1M` sets the base a file may only lower");
+
+    // --debug names file and line of a trap in pipe and live too
+    write(P("fr_dbg.ember"), "fn s(x: i64) -> i64 {\n  let a: i64[2] = [1, 2];\n  return a[x + 5];\n}\nfn main() -> i64 { return 1; }\n");
+    write(P("fr_dbg.pipe"), "module m fr_dbg.ember\nstage m::s\ninput 1 1\n");
+    c = run({cli, "pipe", P("fr_dbg.pipe"), "--debug"}, 60);
+    check(c.rc == 70 && has(c, "fr_dbg.ember:3:") && has(c, " in s"), "debug: `ember pipe --debug` names file:line:col of a trap");
+    c = run({cli, "pipe", P("fr_dbg.pipe")}, 60);
+    check(c.rc == 70 && has(c, "bounds") && !has(c, "fr_dbg.ember:3:"), "debug: `ember pipe` without --debug prints no location");
+    write(P("fr_lv.ember"), "@on_tick\nfn tick() -> i64 {\n  let a: i64[2] = [1, 2];\n  let k: i64 = 7;\n  return a[k];\n}\nfn main() -> i64 { return 1; }\n");
+    c = run({cli, "live", P("fr_lv.ember"), "--tick-count", "1", "--debug"}, 30);
+    check(has(c, "fr_lv.ember:5:") && has(c, " in tick"), "debug: `ember live --debug` names file:line:col of a tick trap");
+    c = run({cli, "live", P("fr_lv.ember"), "--tick-count", "1"}, 30);
+    check(has(c, "bounds check") && !has(c, "fr_lv.ember:5:"), "debug: `ember live` without --debug prints no location");
+}
+
 static void cli_tests(const std::string& cli, const std::string& stub) {
     const fs::path dir = fs::temp_directory_path() / ("ember_fix_hosts_" + std::to_string(getpid()));
     fs::remove_all(dir);
@@ -1126,6 +1238,7 @@ static void cli_tests(const std::string& cli, const std::string& stub) {
     repair_cli_tests(cli, stub, dir);
     round2_cli_tests(cli, dir);
     round2_repair_cli_tests(cli, stub, dir);
+    first_run_tests(cli, stub, dir);
     round3_cli_tests(cli, dir);
     round3b_cli_tests(cli, dir);
 

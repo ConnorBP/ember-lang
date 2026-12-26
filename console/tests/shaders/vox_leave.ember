@@ -1,0 +1,121 @@
+// A shader that leaves pixels, with a picture beneath it: the sky returns -1 and shows what the game drew there (bars of colour at different light levels, a text),
+// some columns read the picture with pget, the land returns deep(); sprites with distances are drawn after the call, and a HUD strip over the call's edge. The call
+// is a rectangle that does not cover the whole screen. The one-pass way (the fused main reads the game's pixel from the snapshot) must draw what the long way draws.
+global g_only: i64 = 0;
+global g_rev: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let yy: f32 = ((y as i64) / 2 * 2) as f32 + 0.5;
+    let d: vec3 = vox_ray(x, yy);
+    let h: Hit = walk(vox, vox_pos(), d, 64.0);
+    if (h.id == 0) {
+        if (((x as i64) / 6) % 5 == 0) { return lit(pget(x as i64, 100) + 1, 80); }   // a read of the picture beneath
+        return 0 - 1;
+    }
+    return deep(vox_paint(h), 100, vox_depth(h));
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+    """, 0);
+    vox_tex(r"""
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+    """, 1);
+    vox_tex(r"""
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+    """, 2);
+    vox_tex(r"""
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+    """, 3);
+    vox_tex(r"""
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+    """, 4);
+    vox_block(1, 0, 0, 2);
+    vox_block(2, 1, 1, 2);
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    vox_box(14 | (4 << 8) | (14 << 16), 17 | (12 << 8) | (16 << 16), 2, 0 - 1);
+    vox_box(10 | (4 << 8) | (12 << 16), 11 | (16 << 8) | (12 << 16), 2, 0 - 1);   // a thin wall, up and to the left of the view
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+fn far_sprites() {
+    if (g_only == 0 || g_only == 2) {
+        // the far sprite (colour E, texture 3): behind the hill, to its right, so that it is half hidden
+        vox_at(18 * 256, 8 * 256, 24 * 256);
+        vox_spr(64 + 3, 8 * 256, 6 * 256, 2);
+    }
+    if (g_only == 0 || g_only == 3) {
+        // the sprite behind the thin wall (colour D, texture 4): one block behind it, 10.5 blocks from the eye along the look axis
+        vox_at(10 * 256 + 128, 6 * 256, 13 * 256 + 128);
+        vox_spr(64 + 4, 5 * 256, 8 * 256, 2);
+    }
+}
+
+@on_tick
+fn tick() {
+    vox_cam(16 * 256, 7 * 256, 3 * 256);
+    vox_look(0, 0 - 60, 40, 0);
+    cls(0);
+    palreset();
+    pal(3, 12);   // a remap that the bars drawn next go through, and then one for the shader's own colours (the pixels it leaves keep the first)
+    for (let mut i: i64 = 0; i < 8; i += 1) {   // the game's own picture beneath the call: bars of colour at light levels
+        light(30 + i * 10);
+        color(2 + i); rect(i * 20, 0, 20, 144);
+    }
+    light(100);
+    color(15); cursor(4, 120); text("BENEATH");
+    color(10); rect(0, 100, 160, 1);
+    pal(9, 14); pal(11, 6);
+    vox_view();
+    shade(6, 4, 150, 130, land);
+    pal(1, 4);
+    if (g_rev == 1) { far_sprites(); }
+    // the near sprite (colour F, texture 2): in front of the hill
+    if (g_only == 0 || g_only == 1) {
+        vox_at(15 * 256, 8 * 256, 8 * 256);
+        vox_spr(64 + 2, 2 * 256, 2 * 256, 2);
+    }
+    if (g_rev == 0) { far_sprites(); }
+    light(100);
+    color(1); rect(0, 136, 160, 8);   // a HUD strip over the call's edge
+}

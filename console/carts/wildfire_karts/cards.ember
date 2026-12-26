@@ -1,0 +1,172 @@
+// WILDFIRE KARTS - the screens between the races, as layouts: each draws from the globals below, so the game only has to fill them.
+// Panels are VOID with an EDGE line; the row or word you can act on is AMBER; one line at the foot always says what A does.
+
+global g_me: i64 = 0;                    // the player's driver
+global g_order: i64[8] = [0, 1, 2, 3, 4, 5, 6, 7];   // drivers by place, of the race or of the cup
+global g_pts: i64[8];                    // cup points by driver
+global g_gain: i64[8];                   // points of the last race by driver
+global g_time: i64[8];                   // race times in ticks by driver
+global g_was: i64[8];                    // place in the cup before this race, by driver, 1 to 8
+
+fn driver_name(d: i64) {
+    if (d == 0) { text("ROMI"); } else if (d == 1) { text("WICK"); } else if (d == 2) { text("TUCK"); } else if (d == 3) { text("COIL"); }
+    else if (d == 4) { text("CLINKER"); } else if (d == 5) { text("NIX"); } else if (d == 6) { text("KETTLE"); } else { text("CAIRN"); }
+}
+fn driver_line(d: i64) {
+    if (d == 0) { text("THE FAIRY. GOOD AT ALL OF IT"); }
+    else if (d == 1) { text("THE CANDLE. QUICK OFF THE LINE"); }
+    else if (d == 2) { text("THE TURTLE. NEVER IN THE GRASS"); }
+    else if (d == 3) { text("THE WYRM. DRIFTS EVERYTHING"); }
+    else if (d == 4) { text("THE COAL. THROWS FIRST"); }
+    else if (d == 5) { text("THE GHOST. NOBODY KNOWS HIS LINE"); }
+    else if (d == 6) { text("THE KETTLE. FAST, BRAKES LATE"); }
+    else { text("THE STONES. FASTEST, SLOW TO START"); }
+}
+fn track_name(t: i64) {
+    if (t == 0) { text("HEARTH LANE"); } else if (t == 1) { text("LOTUS PIER"); } else if (t == 2) { text("FROSTBELL PASS"); } else { text("WILDFIRE RIM"); }
+}
+fn track_name_w(t: i64) -> i64 { return t == 0 ? textw("HEARTH LANE") : (t == 1 ? textw("LOTUS PIER") : (t == 2 ? textw("FROSTBELL PASS") : textw("WILDFIRE RIM"))); }
+// what is new on the track: the one thing to know before the start
+fn track_news(t: i64, x: i64, y: i64) {
+    cursor(x, y);
+    if (t == 0) { text("ARROWS ON THE ROAD PUSH YOU.\nRED BOARDS: HOLD B AND DRIFT."); }
+    else if (t == 1) { text("BARRELS ROLL ACROSS THE PIER.\nVIOLET BOARDS: STAY MIDDLE."); }
+    else if (t == 2) { text("ICE: NO DRIFT, HARD TO STEER.\nLINE UP BEFORE YOU TOUCH IT."); }
+    else { text("VENTS GLOW, THEN BURN.\nPASS THEM WHILE THEY SMOKE."); }
+}
+
+fn panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(0); rect(x, y, w, h); color(edge); rectb(x + 1, y + 1, w - 2, h - 2);
+}
+fn foot(s: u8[]) { color(0); rect(0, 135, 160, 9); color(12); cursor((160 - textw(s)) / 2, 137); text(s); }
+fn draw_map(t: i64, x: i64, y: i64, c: i64) {
+    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+        color(pass == 0 ? 0 : c);
+        for (let mut i: i64 = 0; i < NMAP; i += 1) {
+            let a: i64 = t * NMAP * 2 + i * 2;
+            let b: i64 = t * NMAP * 2 + ((i + 1) % NMAP) * 2;
+            for (let mut k: i64 = 0; k < 2 + pass; k += 1) {
+                let o: i64 = pass == 0 ? k * 3 - 1 : 0;
+                line(x + TRK_MAP[a] + (pass == 0 ? o : k % 2), y + TRK_MAP[a + 1] + (pass == 0 ? o : k / 2), x + TRK_MAP[b] + (pass == 0 ? o : k % 2), y + TRK_MAP[b + 1] + (pass == 0 ? o : k / 2));
+            }
+        }
+    }
+    let sx: i64 = x + TRK_MAP[t * NMAP * 2];
+    let sy: i64 = y + TRK_MAP[t * NMAP * 2 + 1];
+    color(0); rect(sx - 3, sy - 2, 8, 5); color(10); rect(sx - 2, sy - 1, 6, 3); color(7); rect(sx - 2, sy - 1, 3, 1); rect(sx + 1, sy, 3, 1);
+}
+
+// ---- 1. choose your driver (pal_cards, art_faces)
+fn card_driver(d: i64, t: i64) {
+    cls(2);
+    color(3); for (let mut i: i64 = 0; i < 12; i += 1) { rect((i * 16 + t / 3) % 192 - 24, 0, 6, 144); }
+    color(0); rect(0, 0, 160, 11); color(7); centre("WHO DRIVES?", 3, 7);
+    panel(6, 15, 60, 60, 3); color(DRV_BODY[d]); rect(9, 18, 54, 54); color(0); rect(11, 20, 50, 50); color(3); rect(12, 21, 48, 48);
+    spr(S_FACE + d, 12, 21 + ((t / 16) % 2), 4);
+    textscale(2); color(0); cursor(75, 18); driver_name(d); color(DRV_BODY[d] == 1 ? 6 : DRV_BODY[d]); cursor(74, 17); driver_name(d); textscale(1);
+    stat_bar("SPEED", 74, 34, DRV_TOP[d] - 96, 7);
+    stat_bar("PULL", 74, 46, (DRV_ACC[d] - 34) / 3, 6);
+    stat_bar("TURN", 74, 58, (DRV_TURN[d] - 27) + 1, 5);
+    color(0); rect(0, 78, 160, 11); color(7); cursor(6, 81); driver_line(d);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let x: i64 = 4 + i * 19;
+        color(i == d ? 12 : 0); rect(x, 96, 18, 20); color(i == d ? 9 : 1); rect(x + 1, 97, 16, 18);
+        spr(S_KX + i, x + 4, 101 - (i == d ? (t / 8) % 2 : 0), 0);
+    }
+    color(12); let cx: i64 = 4 + d * 19 + 9; rect(cx - 2, 119, 5, 1); rect(cx - 1, 118, 3, 1); rect(cx, 117, 1, 1);
+    foot("LEFT RIGHT: CHOOSE    A: DRIVE");
+}
+fn stat_bar(s: u8[], x: i64, y: i64, v: i64, m: i64) {
+    color(7); cursor(x, y); text(s);
+    for (let mut i: i64 = 0; i < 7; i += 1) { color(0); rect(x + 24 + i * 8, y - 1, 7, 7); color(i < v * 7 / m ? 12 : 1); rect(x + 25 + i * 8, y, 5, 5); }
+}
+
+// ---- 2. the next race (over a dimmed view of its own road)
+fn card_next(race: i64, t: i64, place: i64, points: i64, best: i64, flames: i64) {
+    panel(4, 4, 152, 18, 12);
+    color(12); cursor(9, 10); text("RACE "); num(race); text(" OF 4");
+    color(7); cursor(152 - (race == 1 ? textw("THE CUP BEGINS") : textw("YOU: 4TH 21 PTS")), 10);
+    if (race == 1) { text("THE CUP BEGINS"); } else { text("YOU: "); num(place); ordinal(place); text(" "); num(points); text(" PTS"); }
+    panel(4, 25, 152, 78, 7);
+    let w: i64 = track_name_w(g_trk) * 2;
+    textscale(2); color(7); cursor((160 - w) / 2, 31); track_name(g_trk); textscale(1);
+    draw_map(g_trk, 14, 54, 7);
+    color(6); cursor(72, 50); text("3 LAPS   8 KARTS");
+    cursor(72, 62); text("TO BEAT"); clock_at(TRK_PAR[g_trk], 116, 62, 12);
+    color(6); cursor(72, 72); text("YOUR BEST"); if (best > 0) { clock_at(best, 116, 72, 7); } else { cursor(116, 72); text("-:--.-"); }
+    card_flames(flames, 82, 86);
+    panel(4, 106, 152, 26, 11);
+    color(11); cursor(10, 111); text("NEW"); color(7); track_news(g_trk, 28, 111);
+    foot("A: TO THE START");
+}
+
+// ---- 3. a table: the race result (cup = false) or the cup (cup = true). shown = how many rows have come in, from the bottom up
+fn card_table(cup: bool, race: i64, shown: i64, t: i64) {
+    panel(3, 2, 154, 13, 12); color(12); cursor(8, 6);
+    if (cup) { text("CUP TABLE"); color(7); cursor(104, 6); text("AFTER RACE "); num(race); } else { track_name(g_trk); color(7); cursor(124, 6); text("RESULT"); }
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (7 - i >= shown) { continue; }
+        let d: i64 = g_order[i];
+        let y: i64 = 17 + i * 13;
+        color(d == g_me ? 12 : 0); rect(3, y, 154, 12); color(d == g_me ? 0 : 1); rect(4, y + 1, 152, 10);
+        color(i == 0 ? 12 : (d == g_me ? 12 : 7)); cursor(8, y + 4); num(i + 1);
+        spr(S_KX + d, 16, y + 1, 0);
+        cursor(30, y + 4); driver_name(d);
+        if (cup) {
+            let up: i64 = g_was[d] - (i + 1);
+            if (up > 0) { color(13); for (let mut k: i64 = 0; k < 3; k += 1) { rect(76 - k, y + 4 + k, k * 2 + 1, 1); } cursor(81, y + 4); num(up); }
+            else if (up < 0) { color(10); for (let mut k: i64 = 0; k < 3; k += 1) { rect(74 + k, y + 4 + k, 5 - k * 2, 1); } cursor(81, y + 4); num(0 - up); }
+            let w: i64 = g_pts[d]; color(DRV_BODY[d] == 1 ? 6 : DRV_BODY[d]); rect(92, y + 4, w, 4);
+            color(7); cursor(g_pts[d] > 9 ? 140 : 144, y + 4); num(g_pts[d]);
+        } else {
+            clock_at(g_time[d], 78, y + 4, i == 0 ? 12 : 7);
+            color(12); cursor(g_gain[d] > 9 ? 130 : 134, y + 4); text("+"); num(g_gain[d]);
+        }
+    }
+}
+// the coach: one true thing in two lines (at most 38 letters each). kind: 0 grass (n seconds, tr the track), 1 hits (n), 2 stumbles (n),
+// 3 pushes (n won, m there), 4 not first (n seconds missing, below 0 = not known), 5 first (n seconds ahead, m the time to beat, 0 = beaten)
+fn ground_name(t: i64) { if (t == 0) { text("GRASS"); } else if (t == 1) { text("WATER"); } else if (t == 2) { text("SNOW"); } else { text("ASH"); } }
+fn coach_text(kind: i64, n: i64, m: i64, tr: i64, x: i64, y: i64) {
+    cursor(x, y);
+    if (kind == 0) { num(n); text(" S IN THE "); ground_name(tr); text("."); cursor(x, y + 6); text("RED BOARD: HOLD B, OR BRAKE EARLY."); }
+    else if (kind == 1) { text("HIT "); num(n); text(" TIMES."); cursor(x, y + 6); text("A RED BOX BELOW? CHANGE LANE."); }
+    else if (kind == 2) { num(n); text(" DRIFTS LET GO TOO SOON."); cursor(x, y + 6); text("WAIT FOR THE SPARKS."); }
+    else if (kind == 3) { num(n); text(" PUSHES WON, "); num(m); text(" WERE THERE."); cursor(x, y + 6); text("DRIFT AT AMBER AND RED BOARDS."); }
+    else if (kind == 4) { text("WELL DRIVEN."); if (n >= 0) { text(" "); num(n); text(" S WERE MISSING."); } cursor(x, y + 6); text("HOLD B UNTIL THE SPARKS ARE VIOLET."); }
+    else { text("YOU WON BY "); num(n); text(" S."); if (m > 0) { cursor(x, y + 6); text("TO BEAT: "); clock_at(m, x + textw("TO BEAT: "), y + 6, 12); } }
+}
+// under the result: what the race was worth and the one thing to do better. The lines are picked by the game from what it counted
+fn card_coach(kind: i64, n: i64, m: i64, tr: i64) { color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7); coach_text(kind, n, m, tr, 6, 124); }
+
+// the three flames of a track: WIN, TIME, CLEAN. got = bit mask; pop = the one that is just lit (-1 none)
+fn draw_flame(x: i64, y: i64, on: bool) {
+    color(0); circ(x, y, 5); rect(x - 2, y - 8, 4, 5);
+    if (on) { color(10); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(11); circ(x, y + 1, 3); color(12); circ(x, y + 2, 1); color(7); pset(x, y + 2, 7); }
+    else { color(1); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(6); circb(x, y, 4); }
+}
+fn card_flames(got: i64, x: i64, y: i64) {
+    draw_flame(x, y, (got & 1) != 0); draw_flame(x + 26, y, (got & 2) != 0); draw_flame(x + 52, y, (got & 4) != 0);
+    color(7); cursor(x - 5, y + 8); text("WIN"); cursor(x + 19, y + 8); text("TIME"); cursor(x + 43, y + 8); text("CLEAN");
+}
+
+// ---- 4. the podium (pal_cards, art_faces). place = the player's place in the cup
+fn card_podium(place: i64, t: i64) {
+    cls(2);
+    color(3); for (let mut i: i64 = 0; i < 9; i += 1) { let x: i64 = 80 + (i - 4) * 34; line(80, 150, x - 8, 0); line(80, 150, x - 7, 0); line(80, 150, x - 6, 0); }
+    color(0); rect(0, 112, 160, 32); color(1); rect(0, 112, 160, 1);
+    let hx: i64[3] = [68, 28, 108];
+    let hh: i64[3] = [44, 32, 24];
+    for (let mut i: i64 = 2; i >= 0; i -= 1) {
+        let d: i64 = g_order[i];
+        let y: i64 = 112 - hh[i];
+        color(0); rect(hx[i] - 8, y, 40, hh[i]); color(i == 0 ? 12 : (i == 1 ? 6 : 9)); rect(hx[i] - 7, y + 1, 38, 4); color(i == 0 ? 9 : (i == 1 ? 1 : 8)); rect(hx[i] - 7, y + 5, 38, hh[i] - 6);
+        textscale(2); color(7); cursor(hx[i] + 9, y + 11); num(i + 1); textscale(1);
+        let hop: i64 = d == g_me ? abs_i64((t % 32) - 16) / 3 : (t / 20 + i) % 2;
+        spr(S_FACE + d, hx[i], y - 23 - hop, 0);
+    }
+    for (let mut i: i64 = 0; i < 26; i += 1) { let c: i64 = 10 + i % 6; if (c == 15) { continue; } color(c); rect((i * 37 + (t + i * 5) / 9) % 160, (i * 23 + t * (1 + i % 2) / 2) % 112, 2, 1 + i % 2); }
+    textscale(2); centre("WILDFIRE CUP", 5, 12); textscale(1);
+    if (place > 3) { spr(S_FACE + g_me, 4, 110, 0); }
+}
+fn abs_i64(v: i64) -> i64 { return v < 0 ? 0 - v : v; }

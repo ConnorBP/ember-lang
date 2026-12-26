@@ -1,0 +1,5 @@
+# Files of tools/page_check that no pull-request CI job runs, each with its reason. See check_page_checks_in_ci.py.
+# `name reason`; `#` starts a comment.
+shell_outline.mjs a library (the painted shapes of the handheld), imported by plus_check.mjs and embed_check.mjs; it is not a check
+palette_screens.mjs makes pictures of a game in its own colours for a person to look at; it asserts nothing
+web_shader_bench.sh a timing benchmark of the web shader path (frame times under a CPU rasteriser); a timing is not a pass or fail

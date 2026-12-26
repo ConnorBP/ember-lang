@@ -347,8 +347,11 @@ struct IndexExpr final: Expr { ExprPtr base, index;
                          bool index_is_const = false;
                          int64_t index_const_value = 0;
                          bool tc_list = false;   // GA-LANG-14 phase 2: the base was rewritten from a growable list (`xs[i]` -> `xs.s[0].v[i]`)
+                         // `m[k]` of a map whose values are texts is a view of the map's letters, `letters[v.a .. v.e]`: sema builds it here and
+                         // Checker::tc_swap puts it in the place of this node before lowering (like a CallExpr's tc_lowered).
+                         ExprPtr tc_lowered;
     EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); } };
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); ast_detail::take(o, tc_lowered); } };
 struct FieldExpr final: Expr { ExprPtr base; std::string field;
     // `len(x)` / `x.len()` / `x.len` on a slice, fixed array or string literal
     // (GA-LANG-04). Sema's len rewrite turns the calls into a FieldExpr with

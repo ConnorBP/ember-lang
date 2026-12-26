@@ -96,6 +96,14 @@
         say('SHADER_WEB before ' + name + ' (control, the chip keeps no picture before): ' + cb.cells + ' cells differ in ' + cb.bad + ' pictures');
         ok(cb.cells > 100, 'before ' + name + ' control: a chip that never copies its picture is seen by the comparison');
       }
+      if (name === 'halves') {   // a call over one flat colour is drawn without its snapshot: the same pictures as the long way, and the path was taken
+        const f0 = R0.shadeInfo().see.flatCalls;
+        const again = await gpuRun(carts[name], ticks), f1 = R0.shadeInfo().see.flatCalls;
+        R0.setFlatUnder(false); const longWay = await gpuRun(carts[name], ticks), f2 = R0.shadeInfo().see.flatCalls; R0.setFlatUnder(true);
+        const cl = cmp(again, longWay, 0);
+        say('SHADER_WEB flat ' + name + ': ' + (f1 - f0) + ' calls drawn without their snapshot in ' + ticks + ' ticks (' + (f2 - f1) + ' with the switch off), ' + cl.cells + ' cells differ from the long way');
+        ok(f1 - f0 >= ticks && f2 === f1 && cl.cells === 0, 'flat ' + name + ': calls over a flat picture skip the snapshot and draw what the long way draws');
+      }
       if (name === 'halves') {   // Calm mode: the limiter reads the picture back; the picture before is the cart's own, not the dimmed one
         const calm = await gpuRun(carts[name], ticks, { calm: true });
         ok(cmp(cpu, calm, 0).cells === 0, 'before halves: with Calm on the chip is the same');

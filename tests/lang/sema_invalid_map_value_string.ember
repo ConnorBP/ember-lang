@@ -1,3 +1,0 @@
-// expect-error: a map cannot hold string: values are numbers, bool, enums, and structs, arrays or bounded lists of those
-global m: map[u32]string;
-fn main() -> i64 { return 0; }

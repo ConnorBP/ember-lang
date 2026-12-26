@@ -245,7 +245,7 @@ fn ui_toast2(m: i64, first: bool) {
     else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
     else if (m == 17) { ui_text_band("START: GOAL", 5, GLOW); }
     else if (m == 14) { ui_text_band("KNEEL: HOME", 5, GLOW); }
-    else if (m == 15) { ui_text_band("HOLE: WEST", 5, GLOW); }
+    else if (m == 15) { ui_text_band(first ? "GLIDE TO HOLE" : "HOLE IS WEST", 5, GLOW); }      // two lines of 13 letters at most: the band is that wide
     else if (m == 16) { ui_text_band("NEEDS DASH", 5, GLOW); }
     else { ui_text_band("HUSH VEIL", 5, FROST); }
 }

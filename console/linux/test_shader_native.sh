@@ -64,7 +64,8 @@ echo "  [ok] pause: the grids on the chip are kept over the pause screen (GPU wi
 # A lost graphics context (EMBER_TEST_LOSE_CONTEXT=N: the program drops its context at tick N and makes a new one; the CPU run forgets what only the chip held,
 # as the core does at that moment): the chip's window after the new context must equal the CPU's, for carts whose pictures depend on what the chip kept
 # (the picture before, grids a shader fills). Control: a chip that lost its context while the CPU run did not must differ, so the test cannot be blind.
-for c in grid_water last_halves last_drift; do
+# (return_neg, leave_moving, leave_flat: the picture beneath a call is sent to the chip only when it changed, so the new context must be sent it again)
+for c in grid_water last_halves last_drift return_neg leave_moving leave_flat; do
     [ -f "$T/scripts/$c.ember" ] || continue
     NT=30; L=12; [ "$c" = grid_water ] && { NT=70; L=50; }   # (the water's first drop falls at tick 40)
     export NT
@@ -72,8 +73,8 @@ for c in grid_water last_halves last_drift; do
     echo "$g" | grep -q '^DISPLAY context back' || fail "$c: no new context after the loss: $g"
     p="$(run "$c" "$T/$c.lost.cpu.ppm" EMBER_GL_ES2=1 EMBER_TEST_LOSE_CONTEXT=$L)" || fail "$c: the CPU run with a forget failed: $p"
     cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.lost.cpu.ppm" || fail "$c: after a lost context the chip's window differs from the CPU's"
-    k="$(run "$c" "$T/$c.nolost.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "$c: the run without a loss failed: $k"
     if [ "$c" = grid_water ] || [ "$c" = last_drift ]; then
+        k="$(run "$c" "$T/$c.nolost.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "$c: the run without a loss failed: $k"
         cmp -s "$T/$c.lost.gpu.ppm" "$T/$c.nolost.ppm" && fail "$c: control: a lost context changed nothing, so the test sees nothing"
     fi
     echo "  [ok] $c: a lost context at tick $L of $NT, then the chip == the CPU"

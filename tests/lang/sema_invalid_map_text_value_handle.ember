@@ -1,0 +1,4 @@
+// expect-error: a string handle (an f-string, `a + b`) is not a text of a map
+// A string handle is not a text of a map: write the text as a literal or take it from a u8[].
+global m: map[u32]string;
+fn main() -> i64 { let s: string = "abc"; m[1] = s; return 0; }

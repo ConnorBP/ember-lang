@@ -147,8 +147,9 @@ echo "== [2/5] Live D-Pad + A/START navigation launching all $GAMES shipped game
 #  22: tidewatch     (5x Down, 2x Right, A)
 #  23: updraft       (5x Down, 3x Right, A)
 #  24: warmlings     (6x Down, A)
-#  25: wyrm_grid     (6x Down, Right, A)
-CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wyrm_grid)
+#  25: wildfire_karts (6x Down, Right, A)
+#  26: wyrm_grid     (6x Down, 2x Right, A)
+CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wildfire_karts wyrm_grid)
 INPUTS=(
     "10:16,11:0"
     "10:2,11:0,16:16,17:0"
@@ -176,9 +177,10 @@ INPUTS=(
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,38:2,39:0,44:16,45:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,36:16,37:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,40:16,41:0"
+    "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,38:2,39:0,44:16,45:0"
 )
 
-for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26; do
     cart="${CARTS[$idx]}"
     spec="${INPUTS[$idx]}"
     cart_saves="$TMP_DIR/saves_$cart"

@@ -4,10 +4,10 @@
 Each program does a few hundred random list operations on a global list, a local list and a copy, folds the
 state into a checksum after every step, and compares the final length and checksum with what this script's model
 computed. A program returns 0 when they agree. Every program is run on the interpreter and the JIT, with no passes
-and with the default passes, under guard pages (EMBER_LIST_GUARD=1); the programs of kind text also through ember_cli on the JIT at
+and with the default passes, under guard pages (EMBER_LIST_GUARD=1); the programs of kinds text and tval (maps with texts as values) also through ember_cli on the JIT at
 levels 1 and 2 (LIST_MODEL_NEED_LEVELS=1 makes a missing ember_cli a failure).
 
-usage: run_list_model.py BUILD_DIR [SEED [COUNT [OPS [list|map|text|both]]]]
+usage: run_list_model.py BUILD_DIR [SEED [COUNT [OPS [list|map|text|tval|both]]]]
 """
 import os, random, subprocess, sys, tempfile
 
@@ -334,6 +334,104 @@ def gen_text(rng, ops):
             "    return 0;", "}", "", "fn main() -> i64 { return run(); }", ""]
     return "\n".join(src)
 
+def gen_tval(rng, ops):
+    """Random operations on a map with words as keys and texts as values (map[string]string), a map of numbers to texts (map[i64]string) and
+    a copy of each, against vectors of [key, text] pairs in insertion order. Texts are empty, short, of 8 and 9 bytes and long (up to 300): from
+    literals, from a buffer that is used again at once (`fill`), from the text of another entry of the same map, and rewritten again and again."""
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    kpool = [b"", b"a", b"abcdefgh", b"Romi", b"romi"] + [bytes(rng.choice(letters.encode()) for _ in range(rng.randrange(1, 20))) for _ in range(12)]
+    npool = list(range(-3, 12)) + [1000, -1000]
+    def lit(k):
+        return '"' + "".join(chr(c) if 97 <= c <= 122 or 65 <= c <= 90 else "\\x%02x" % c for c in k) + '"'
+    M = {"m": [], "mc": [], "nm": [], "nmc": []}
+    isword = {"m": True, "mc": True, "nm": False, "nmc": False}
+    h = 0
+    lines = []
+    def key(name, k): return lit(k) if isword[name] else str(k)
+    def pick(name): return rng.choice(kpool) if isword[name] else rng.choice(npool)
+    def find(name, k):
+        for i, kv in enumerate(M[name]):
+            if kv[0] == k: return i
+        return -1
+    def filled(n, seed): return bytes(97 + (seed * 7 + i * 3) % 26 for i in range(n))
+    def ft(t): return len(t) * 131 + (t[0] if t else 5) * 17 + (t[-1] if t else 3) + sum(t) % 1009
+    def fold():
+        nonlocal h
+        h = wrap(h * 31 + len(M["m"]) * 7 + len(M["nm"]) * 3 + len(M["mc"]) + len(M["nmc"]) * 5)
+        lines.append("    h = h * 31 + len(m) * 7 + len(nm) * 3 + len(mc) + len(nmc) * 5;")
+    def setv(name, k, t):
+        i = find(name, k)
+        if i >= 0: M[name][i][1] = t
+        else: M[name].append([k, t])
+    for step in range(ops):
+        name = rng.choice(["m", "nm"])
+        cp = name + "c"
+        k = pick(name)
+        c = rng.randrange(15)
+        if c <= 2:
+            t = rng.choice([b"", b"x", b"hello", b"abcdefgh", b"abcdefghi", b"Romi was here"])
+            setv(name, k, t); lines.append(f"    {name}[{key(name, k)}] = {lit(t)};")
+        elif c <= 5:
+            n = rng.choice([0, 1, 7, 8, 9, 15, 16, 17, 40, 100, 255, 256, 300]); seed = rng.randrange(26)
+            setv(name, k, filled(n, seed)); lines.append(f"    fill({n}, {seed}); {name}[{key(name, k)}] = buf[..]; clear(buf);")
+        elif c == 6:
+            i = find(name, k)
+            h = wrap(h * 31 + (ft(M[name][i][1]) if i >= 0 else 77))
+            lines.append(f"    h = h * 31 + (has({name}, {key(name, k)}) ? ft({name}[{key(name, k)}]) : 77);")
+        elif c == 7:
+            i = find(name, k)
+            h = wrap(h * 31 + (ft(M[name][i][1]) if i >= 0 else ft(b"dflt")))
+            lines.append(f"    h = h * 31 + ft(get({name}, {key(name, k)}, \"dflt\"));")
+        elif c == 8:
+            i = find(name, k)
+            if i >= 0: del M[name][i]
+            lines.append(f"    remove({name}, {key(name, k)});")
+        elif c == 9:
+            # the text of another entry of the same map: the new text is read from the letters it is written into
+            k2 = pick(name); i2 = find(name, k2)
+            if i2 >= 0: setv(name, k, M[name][i2][1])
+            lines.append(f"    if (has({name}, {key(name, k2)})) {{ {name}[{key(name, k)}] = {name}[{key(name, k2)}]; }}")
+        elif c == 10:
+            M[cp] = [[kk, tt] for kk, tt in M[name]]; lines.append(f"    {cp} = {name};")
+        elif c == 11 and rng.randrange(6) == 0:
+            M[name] = []; lines.append(f"    clear({name});")
+        elif c == 12:
+            lines.append(f"    reserve({name}, {rng.randrange(0, 120)});")
+        elif c == 13:
+            for kk, tt in M[name]: h = wrap(h * 31 + ft(tt))
+            lines.append(f"    for (k in {name}) {{ h = h * 31 + ft({name}[k]); }}")
+            continue
+        else:
+            # the same entry rewritten again and again (the free letters are reused)
+            reps = rng.randrange(2, 9); n = rng.choice([30, 64, 200]); seed = rng.randrange(26)
+            for r in range(reps): setv(name, k, filled(n + r, seed + r))
+            lines.append(f"    for (let mut r: i64 = 0; r < {reps}; r += 1) {{ fill({n} + r, {seed} + r); {name}[{key(name, k)}] = buf[..]; clear(buf); }}")
+        fold()
+    src = ["global m: map[string]string;", "global mc: map[string]string;", "global nm: map[i64]string;", "global nmc: map[i64]string;",
+           "global h: i64;", "global buf: u8[..320];",
+           "fn fill(n: i64, seed: i64) { clear(buf); for (let mut i: i64 = 0; i < n; i += 1) { push(buf, 97 + ((seed * 7 + i * 3) % 26) as u8); } }",
+           "fn ft(t: u8[]) -> i64 { let mut s: i64 = 0; for (c in t) { s += c as i64; } return len(t) * 131 + (len(t) > 0 ? t[0] as i64 : 5) * 17 + (len(t) > 0 ? t[len(t) - 1] as i64 : 3) + s % 1009; }", ""]
+    nparts = (len(lines) + 49) // 50
+    for kk in range(nparts):
+        src += [f"fn part{kk}() {{"] + lines[kk * 50:(kk + 1) * 50] + ["}", ""]
+    chk = lambda name: 0
+    def walk(name):
+        r = 0
+        for kk, tt in M[name]: r = wrap(r * 31 + ft(tt))
+        return r
+    src += ["fn run() -> i64 {"]
+    src += [f"    part{kk}();" for kk in range(nparts)]
+    src += ["    let mut a: i64 = 0; let mut b: i64 = 0; let mut c: i64 = 0; let mut d: i64 = 0;",
+            "    for (k in m) { a = a * 31 + ft(m[k]); }", "    for (k in nm) { b = b * 31 + ft(nm[k]); }",
+            "    for (k in mc) { c = c * 31 + ft(mc[k]); }", "    for (k in nmc) { d = d * 31 + ft(nmc[k]); }",
+            f"    if (len(m) != {len(M['m'])} || len(nm) != {len(M['nm'])} || len(mc) != {len(M['mc'])} || len(nmc) != {len(M['nmc'])}) {{ return 1; }}",
+            f"    if (h != {h}) {{ return 2; }}",
+            f"    if (a != {walk('m')}) {{ return 3; }}", f"    if (b != {walk('nm')}) {{ return 4; }}",
+            f"    if (c != {walk('mc')}) {{ return 5; }}", f"    if (d != {walk('nmc')}) {{ return 6; }}",
+            "    return 0;", "}", "", "fn main() -> i64 { return run(); }", ""]
+    return "\n".join(src)
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__); return 2
@@ -351,10 +449,11 @@ def main():
     no_cli = False
     with tempfile.TemporaryDirectory() as td:
         for p in range(count):
-            for kind in ("list", "map", "text"):
+            for kind in ("list", "map", "text", "tval"):
                 if "both" not in kinds and kind not in kinds: continue
-                rng = random.Random(seed * 100003 + p + {"list": 0, "map": 7919, "text": 15877}[kind])
-                src = {"list": gen, "map": gen_map, "text": gen_text}[kind](rng, ops)
+                if kind == "tval" and "tval" not in kinds: continue    # the maps of texts are asked for by name (they take longer)
+                rng = random.Random(seed * 100003 + p + {"list": 0, "map": 7919, "text": 15877, "tval": 31963}[kind])
+                src = {"list": gen, "map": gen_map, "text": gen_text, "tval": gen_tval}[kind](rng, ops)
                 f = os.path.join(td, f"m{p}{kind}.ember")
                 open(f, "w").write(src)
                 for flags in ([], ["--passes", "none"], ["--passes", "default"], ["--passes", "constprop,cse,dce,licm"]):
@@ -372,7 +471,7 @@ def main():
                 # the native JIT at its other code generation levels (the runner above compiles at the default one): the program checks
                 # itself against the model and returns 0, which is ember_cli's exit status
                 cli = os.path.join(build, "ember_cli.exe" if os.name == "nt" else "ember_cli")
-                if kind != "text": continue     # the lists and the maps of numbers run at the default level only (time)
+                if kind not in ("text", "tval"): continue     # the lists and the maps of numbers run at the default level only (time)
                 if not fault and not os.path.exists(cli):
                     if not no_cli: print(f"list_model: no {cli}: the JIT levels 1 and 2 are NOT run")
                     no_cli = True

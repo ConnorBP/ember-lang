@@ -1603,9 +1603,34 @@ runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cj
   live letters fit in half of it, else a block of twice the size is made and the old ones are kept until the store goes (a key view from
   `for (k in m)` is `C.b[C.k[i].a .. C.k[i].e]` and stays valid memory). The length published for `b` is the used length, dead letters included.
 - **The walk.** `k` is a view of the map's letters: it may go down into calls and locals, but not into a return, a global or a field, and
-  writing through it is refused (`a key of a map`). Order as §18.2.
+  writing through it is refused (`a key or a text of a map`). Order as §18.2.
 - **Hosts.** As §18.4; the JavaScript twin has the third pair, the hash, the letters and the same charges, and the globals hash covers
-  the letters. Not built: a `string` handle as a key, and `map[K]string` values (`u8[]` values).
+  the letters. Not built: a `string` handle as a key.
+
+### 18.6 Texts as values `map[K]string` (2026-12, plan_MAP_STRING_KEYS.md 2.5)
+
+- **Type.** The value type `string` (any key type, `map[string]string` too) makes a map whose values are texts. The place is 48 bytes as in
+  §18.5 (place bit 2 for the values, bit 1 for the keys; both may be set). `Core = struct { k: K[]; v: map$text[]; b: u8[] }` with the
+  compiler's `map$text = { a: u32; e: u32 }` (start and end in `b`; `{0, 0}` is the empty text, the value of a new entry). The letters of the
+  keys and of the values share `b`. **The map owns them**; it never holds a string handle. No length limit but the memory (2^31 - 1).
+- **Natives.** `__ember_map_set_text(u8[] place, u8[] text) -> i64`: the entry the last find, at or put of the place named (`__ember_map_found`,
+  now valid on every map; number-key natives set it as well) takes a copy of the text. A new text is always written at the end of `b`;
+  the old letters count dead (`blive`) and stay where they lie, so a text read before keeps its letters until the block is compacted twice. A
+  full block compacts into the second block when the live letters (keys and values, in entry order) fit in half of it, else a block of twice
+  the size is made and the old ones are kept (§18.5). `clear` keeps `b` as it is (a copy of a map into itself reads the letters it clears) and
+  counts them all dead. Replacing, removing and clearing give the letters back for reuse; a refusal (memory, budget) puts the old value back.
+- **Spelling.** `m[k]` is `C.b[C.v[at(R, k)].a .. C.v[found(R)].e]` (a view of the map's letters, evaluated base, lo, hi); `get(m, k, d)` is
+  `find(R, k) >= 0 ? C.b[C.v[found(R)].a .. C.v[found(R)].e] : d`; `m[k] = t;` is `let v: u8[] = t; let n = put(R, k); set_text(R, v)`;
+  a copy `ys = xs` / `let c: map[K]string = xs` writes each entry as the text it names in the source's letters (read through views taken before the clear),
+  never the `{a, e}` of them. The text of the source may be the map's own (`m[a] = m[b]`): the copy is made after the room is, from the old
+  block, which stays intact. `has`, `remove`, `len`, `clear`, `reserve` and the walk are as for any map.
+- **Rules of the view.** `m[k]` and `get` of a text map are `u8[]` views with the rules of the key of a walk (§18.5): they may go into locals and
+  calls, not into a return, a global, a field of a global, or a function that retains its parameter; writing through them is refused
+  (`a key or a text of a map`, also for natives with `slice_written`). `m[k] op= x` and `m[k][i] = c` are errors. A string handle is not a text
+  of a map (`u8[] = string`).
+- **Price.** The copy of `n` letters costs `n / 16` units before anything changes; a move of the letters costs `live / 16 + entries / 2`.
+- **Hosts.** As §18.4. The ThinIR interpreter and the JIT take the natives as they are (four words, an integer back); the console's
+  signature check is the one of the text natives of §18.5. The tree-walker needs nothing of its own: sema swaps the view in before lowering.
 
 ### 13.6 f-string format specs (GA-LANG-16)
 

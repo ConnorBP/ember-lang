@@ -263,6 +263,59 @@ jobs:
           OUT="$RUNNER_TEMP/regions_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/regions_check.mjs .
           OUT="$RUNNER_TEMP/blobs_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/blobs_check.mjs .   # the big saves: their pace, and the newest one after every way of leaving
 
+  # ---- The page in a real browser: every check of tools/page_check that is not run beside its module above ----
+  # A machine for each group: four browsers that draw by software on one small machine made every wait a matter of luck.
+  # ON TRIAL (TODO.md, "The page checks on GitHub"): the step may fail without stopping a merge until the checks are steady here; what failed is in the log and
+  # in a warning. Take `continue-on-error` out then.
+  page-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - tools/page_check/embed_check.mjs tools/page_check/files_check.mjs
+          - tools/page_check/docs_check.mjs tools/page_check/tilemap_check.mjs tools/page_check/audio_wake_check.mjs
+          - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs
+          - tools/page_check/phone_check.mjs tools/page_check/crossfile_check.mjs
+          - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs
+          - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+      # The other page checks (tools/page_check): the Docs, the files of a cart, sharing, the embed, the phone and Plus shells, music, sprites, tilemaps,
+      # the offline app, install and the audio wake. They were run by hand only and went stale unseen (the page boots the launcher unless ?cart= names a cart; the
+      # guide, the keys and the carts grew): tools/ci/check_page_checks_in_ci.py now fails when a file there is run by no job. They use the committed modules and
+      # the page as it is in the checkout, four groups at once (each check has its own ports and profile), fifteen minutes at most for each check.
+      # CDP in the checks uses the global WebSocket of node 22.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: The real page in a browser (tools/page_check, one group)
+        continue-on-error: true
+        env:
+          CI: "true"
+          GROUP: ${{ matrix.group }}
+        run: |
+          HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          echo "browser: $HS $("$HS" --version)"
+          mkdir -p "$RUNNER_TEMP/pc"
+          bad=0; port=9100
+          for f in $GROUP; do
+            name="$(basename "$f" _check.mjs)"; log="$RUNNER_TEMP/pc/$name.log"; rc=0; start="$(date +%s)"; port=$((port + 20))
+            if [ "$name" = pwa_install ]; then
+              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$log" 2>&1 || rc=$?
+            else
+              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$log" 2>&1 || rc=$?
+            fi
+            echo "$name: $rc (exit status), $(( $(date +%s) - start )) s"
+            if [ "$rc" != 0 ]; then
+              bad=1; echo "::warning::page check $name failed (on trial, see the log)"; echo "::group::FAILED $name"; { grep -E '^(FAIL|checks:|.*threw)' "$log" || true; } | head -60; tail -n 15 "$log"; echo "::endgroup::"
+            fi
+          done
+          exit "$bad"
+
   # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
   # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md
   # section 8). The whole corpus runs here and in no other job (the Windows job does not build it; macos-arm64 and linux-arm64-qemu
@@ -859,7 +912,7 @@ jobs:
         run: |
           cd build_linux_x64
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
-            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_messages_e2e)$'
+            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_gl_counts|pocket_messages_e2e)$'
 
   # ---- Every test is in some job ----
   # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and
@@ -882,6 +935,11 @@ jobs:
         run: python3 -I tools/ci/check_ci_coverage.py --build-dir cov_default --console-build-dir cov_console
       - name: Check that the check can fail
         run: bash tools/ci/test_check_ci_coverage.sh cov_default cov_console
+      # tools/page_check/*: a file there that no job runs (and that is not on tools/ci/page_check_exceptions.txt with a reason) goes stale unseen
+      - name: Every page check is in a job
+        run: |
+          python3 -I tools/ci/check_page_checks_in_ci.py
+          bash tools/ci/test_check_page_checks_in_ci.sh
 
   # ---- Export for handheld: the program for ArkOS / EmuELEC (glibc 2.28), built from this source, and an export started under qemu ----
   # The same recipe release.yml runs on a tag (that program is what the live site serves): pinned old-glibc sysroot, build, checks, runtime.json.
@@ -986,6 +1044,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_shader_e2e$' --output-on-failure
+      - name: Count what a picture costs in GL work for every bundled game with a shader and every shader example, against console/tests/gl_counts.txt; a skip is a failure here
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_gl_counts$' --output-on-failure
       - name: Run the program's own message screens through the real binary (stop screen, pause, lifecycle, quit signals; the GL cases must not skip)
         env:
           EMBER_REQUIRE_GL: "1"

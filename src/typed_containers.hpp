@@ -43,6 +43,22 @@ inline bool is_growable(const Type* t) {
            is_growable_name(t->struct_name);
 }
 inline bool is_map(const Type* t) { return is_growable(t) && is_map_name(t->struct_name); }
+// A map whose values are texts, `map[K]string`: the value type is spelled after the first `]` (a key type has no brackets). An entry
+// of it takes a COPY of the text it is given, so a store into it keeps nothing of the value's memory. A parameter `m: map[K]string`
+// is a reference to such a map: the one-element slice of its core struct `map[K]string$c`, marked list_ref.
+inline bool is_text_value_map_name(const std::string& n) {
+    if (!is_map_name(n)) return false;
+    const size_t p = n.find(']');
+    return p != std::string::npos && n.compare(p + 1, std::string::npos, "string") == 0;
+}
+inline bool is_text_value_map(const Type* t) {
+    if (!t) return false;
+    if (t->is_slice && t->list_ref && t->elem) {
+        const std::string& c = t->elem->struct_name;
+        return c.size() > 2 && c.compare(c.size() - 2, 2, "$c") == 0 && is_text_value_map_name(c.substr(0, c.size() - 2));
+    }
+    return is_map(t) && is_text_value_map_name(t->struct_name);
+}
 inline bool is_list(const Type* t) { return is_growable(t) && !is_map_name(t->struct_name); }
 inline bool is_bounded(const Type* t) {
     return t && !t->is_gc_ref && !t->is_slice && t->array_len == 0 && t->prim == Prim::Void &&

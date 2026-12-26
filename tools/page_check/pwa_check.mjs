@@ -164,7 +164,7 @@ try {
     await g.nav(APP);
     check(await booted(), 'the next load boots');
     check(await ev("!!navigator.serviceWorker.controller && /\\/app\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)"), 'it is controlled by the worker');
-    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/');
+    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && !/^\/api\//.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose
     check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1, 'still one registration');
   });
@@ -253,7 +253,7 @@ try {
     await g.nav(APP);
     check(await booted() && await stampOf() === V2, 'the next open runs the new build ' + V2);
     check(await ev('!!navigator.serviceWorker.controller'), 'and is controlled at once');
-    const fromServer = seen.filter((s) => s.path !== '/app/' && !/^\/app\/\?/.test(s.path));
+    const fromServer = seen.filter((s) => s.path !== '/app/' && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
     check(fromServer.length === 0, 'its files came from the new cache (' + fromServer.slice(0, 3).map((s) => s.path).join(' ') + ')');
     const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");
     check(oldLoad.ok && oldLoad.size > 10000, 'a lazy load that an older open page makes (stamp ' + V1 + ') falls back to the network and gets the file, not a 404 (' + oldLoad.status + ')');

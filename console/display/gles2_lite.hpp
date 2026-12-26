@@ -142,6 +142,16 @@ enum : GLenum {
   X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))                                                                         \
   X(Uniform1iv, void, (GLint, GLsizei, const GLint*))
 
+// What a picture costs, counted at the four calls that decide it (a plain struct of integers: reading it costs nothing in a release run).
+// draws: glDrawArrays; switches: glBindFramebuffer to a target other than the one bound; uploads, bytes: pixels sent with glTexImage2D / glTexSubImage2D.
+struct GlCounts {
+  long long draws = 0, switches = 0, uploads = 0, bytes = 0;
+};
+
+// One set for the process (there is one context): ShaderGl and DisplayGl hold copies of the table, and the framebuffer bound last is theirs together.
+inline GlCounts g_counts;
+inline GLuint g_bound_fbo = 0;
+
 struct Gles2 {
 #define EMBER_GLES2_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   EMBER_GLES2_FUNCS(EMBER_GLES2_MEMBER)
@@ -149,6 +159,22 @@ struct Gles2 {
 #define EMBER_GLES2_OPT_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_MEMBER)
 #undef EMBER_GLES2_OPT_MEMBER
+  // the counted twins of the four calls (the code under display/ uses these)
+  void draw(GLenum mode, GLint first, GLsizei n) const { ++g_counts.draws; DrawArrays(mode, first, n); }
+  void bind_fbo(GLenum target, GLuint fbo) const { if (fbo != g_bound_fbo) { ++g_counts.switches; g_bound_fbo = fbo; } BindFramebuffer(target, fbo); }
+  static int pixel_bytes(GLenum fmt, GLenum type) {
+    int ch = 4;
+    switch (fmt) { case 0x1909: case 0x1903: case 0x8D94: ch = 1; break; case 0x190A: case 0x8228: ch = 2; break; case 0x1907: ch = 3; break; default: break; }
+    return ch * (type == 0x1401 ? 1 : 4);
+  }
+  void tex_sub(GLenum t, GLint lv, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, const void* d) const {
+    ++g_counts.uploads; g_counts.bytes += (long long)w * h * pixel_bytes(fmt, type);
+    TexSubImage2D(t, lv, x, y, w, h, fmt, type, d);
+  }
+  void tex_image(GLenum t, GLint lv, GLint ifmt, GLsizei w, GLsizei h, GLint b, GLenum fmt, GLenum type, const void* d) const {
+    if (d) { ++g_counts.uploads; g_counts.bytes += (long long)w * h * pixel_bytes(fmt, type); }
+    TexImage2D(t, lv, ifmt, w, h, b, fmt, type, d);
+  }
   bool can_clear_uint() const { return ClearBufferuiv != nullptr; }
   bool can_fence() const { return FenceSync && ClientWaitSync && DeleteSync; }
   bool can_save_programs() const { return GetProgramBinary && ProgramBinary && ProgramParameteri; }

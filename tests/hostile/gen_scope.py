@@ -2,7 +2,8 @@
 """gen_scope.py - random programs that crowd list and map statements (walks, pushes, puts, copies, views) into few functions.
 
 The statements of lists and maps share the frame bytes of their temporaries (docs/spec/TYPE_SYSTEM.md 17.6). These programs are
-made to catch two live temporaries in one slot: walks nested three deep over lists, number maps and text maps, bodies that leave
+made to catch two live temporaries in one slot: walks nested three deep over lists, number maps, text maps and maps of texts (`map[K]string`: a text put, replaced, copied from an
+entry of the same map, read whole and in parts, held while the map takes more), bodies that leave
 through break, continue and return, defers that run list statements at such an exit, pushes and copies whose value reads the
 walked container, walks in both arms of an `if`, in `switch` and `match` arms and in a `for` step, struct values, references
 (`l: T[..]`, `m: map[K]V`), views held while the store grows, and a trap in the middle of all that.
@@ -30,9 +31,10 @@ class Gen:
 
     # ---- containers -------------------------------------------------------------------------------------------------
     # kind: LI i64 list, LB u8 list, LS struct list, BI bounded i64 list, MU map[u32]i64, MS map[i64]P, MA map[u32]i64[3],
-    #       TI map[string]i64, TS map[string]P
+    #       TI map[string]i64, TS map[string]P, VU map[u32]string, VT map[string]string (texts as values)
     DECL = {"LI": "i64[..]", "LB": "u8[..]", "LS": "P[..]", "BI": "i64[..6]", "MU": "map[u32]i64", "MS": "map[i64]P",
-            "MA": "map[u32]i64[3]", "TI": "map[string]i64", "TS": "map[string]P", "AI": "i64[5]", "AF": "f64[3]"}
+            "MA": "map[u32]i64[3]", "TI": "map[string]i64", "TS": "map[string]P", "AI": "i64[5]", "AF": "f64[3]",
+            "VU": "map[u32]string", "VT": "map[string]string"}
     INIT = {"AI": " = [3, 1, 4, 1, 5]", "AF": " = [1.5, 2.25, -3.5]"}
 
     def pick(self, ctx, kinds):
@@ -73,6 +75,12 @@ class Gen:
         if kind == "TS":
             key = self.tkey(ctx)
             return f"(has({name}, {key}) ? {name}[{key}].c : 31)"
+        if kind in ("VU", "VT"):   # a text value: its length, its letters, a part of it
+            if r.randrange(2): return f"len({name})"   # half as often: each read keeps a view and a literal in the frame when the sharing is off
+            key = self.nkey(ctx, kind) if kind == "VU" else self.tkey(ctx)
+            return r.choice([f"len(get({name}, {key}, {r.choice(TEXTS)}))", f"(has({name}, {key}) ? th({name}[{key}]) : 43)",
+                             f"th(get({name}, {key}, \"zz\")[{r.choice(['..', '1..', '..1', '0..0'])}])",
+                             f"(get({name}, {key}, \"a\") == {self.tkey(ctx)} ? 47 : 53)"])
         if kind == "AI": return f"{name}[{r.randrange(5)}]"
         if kind == "AF": return f"(({name}[{r.randrange(3)}] * 2.5) as i64)"
         return "3"
@@ -126,6 +134,14 @@ class Gen:
     def elem(self, ctx, kind):
         e = self.ex(ctx, 1)
         if kind in ("LI", "BI", "MU", "TI"): return e
+        if kind in ("VU", "VT"):   # a text: a literal or a key in reach, the text of an entry of a text map (maybe the map written to), the bytes of a list
+            j = self.rng.randrange(6)
+            c = self.pick(ctx, ("VU", "VT"))
+            if j == 0 and c:
+                return f"get({c[0]}, {self.nkey(ctx, c[1]) if c[1] == 'VU' else self.tkey(ctx)}, {self.rng.choice(TEXTS)})"
+            b = self.pick(ctx, ("LB",))
+            if j == 1 and b: return f"{b[0]}[..]"
+            return self.tkey(ctx)
         if kind == "LB": return f"(({e}) as u8)"
         if kind == "MA": return f"[{e}, {self.ex(ctx, 1)}, r]"
         return f"P {{ a: (({e}) as i32), b: (({self.ex(ctx, 1)}) as u8), c: {self.ex(ctx, 1)} }}"
@@ -165,7 +181,8 @@ class Gen:
     def stmt(self, ctx, depth, ind):
         r = self.rng
         p = "    " * ind
-        k = r.randrange(40)
+        k = r.randrange(41)
+        if k == 40: k = 39
         deep = depth >= 3
         if k < 3: return [f"{p}r = mix(r, {self.ex(ctx)});"]
         if k == 3: return [f"{p}ku = ((({self.simple(ctx)}) & 7) as u32); kq = (({self.simple(ctx)}) & 7);"]
@@ -187,14 +204,14 @@ class Gen:
                 return [f"{p}if (len({name}) > 0) {{ let {tv} = {self.elem(ctx, kind)}; {name}[(({self.simple(ctx)}) & 1023) % len({name})] = {tv}; }}"]
             return [f"{p}if (len({name}) > 2) {{ remove_swap({name}, (({self.simple(ctx)}) & 1023) % len({name})); }}"]
         if k < 14:  # map change
-            c = self.pick(ctx, ("MU", "MS", "MA", "TI", "TS"))
+            c = self.pick(ctx, ("MU", "MS", "MA", "TI", "TS", "VU", "VT"))
             if not c: return []
             name, kind = c
-            if kind in ("TI", "TS"): key = self.tkey(ctx)
+            if kind in ("TI", "TS", "VT"): key = self.tkey(ctx)
             else: key = self.nkey(ctx, kind)
             j = r.randrange(8)
             if j == 0:   # the value is another entry of the very map that may grow
-                key2 = self.tkey(ctx) if kind in ("TI", "TS") else self.nkey(ctx, kind)
+                key2 = self.tkey(ctx) if kind in ("TI", "TS", "VT") else self.nkey(ctx, kind)
                 return [f"{p}if (has({name}, {key2})) {{ {name}[{key}] = {name}[{key2}]; }}"]
             if j < 5: return [f"{p}{name}[{key}] = {self.elem(ctx, kind)};"]
             if j < 7: return [f"{p}remove({name}, {key});"]
@@ -213,6 +230,19 @@ class Gen:
             for _ in range(r.randrange(1, 9)):
                 body.append(f"{p}    if (len({name}) < 24) {{ push({name}, {self.elem(ctx, kind)}); }}")
             body.append(f"{p}    r = mix(r, {v}.len + ({v}.len > 0 ? {v}[0] as i64 + {v}[{v}.len - 1] as i64 : 0));")
+            body.append(f"{p}}}")
+            return body
+        if k == 39:  # a text of a map held while the map takes more texts (its letters grow and move); a part of it goes back in
+            c = self.pick(ctx, ("VU", "VT"))
+            if not c: return []
+            name, kind = c
+            mk = (lambda: self.nkey(ctx, kind)) if kind == "VU" else (lambda: self.tkey(ctx))
+            v = self.fresh("hv")
+            body = [f"{p}{{", f"{p}    let {v} = get({name}, {mk()}, \"nothing here\");"]
+            for _ in range(r.randrange(1, 5)):   # few: every put has temporaries of its own when the sharing is off (the 128 KiB of a frame)
+                body.append(f"{p}    if (len({name}) < 24) {{ {name}[{mk()}] = {self.elem(ctx, kind)}; }}")
+            if r.randrange(2): body.append(f"{p}    {name}[{mk()}] = {v}[{r.choice(['..', '1..', '..2'])}];")
+            body.append(f"{p}    r = mix(r, th({v}));")
             body.append(f"{p}}}")
             return body
         if k == 16 and ctx["loop"]: return [f"{p}if ((({self.ex(ctx, 1)}) & 7) == 0) {{ {r.choice(['break', 'continue'])}; }}"]
@@ -237,15 +267,19 @@ class Gen:
             elif kind == "LS": ints, texts = [f"({v}.a as i64)", f"{v}.c"], []
             elif kind in ("MU", "MA"): ints, texts = [f"({v} as i64)"] + ([f"{name}[{v}]"] if kind == "MU" else [f"{name}[{v}][1]"]), []
             elif kind == "MS": ints, texts = [v, f"{name}[{v}].c"], []
+            elif kind == "VU": ints, texts = [f"({v} as i64)", f"len({name}[{v}])"], []
+            elif kind == "VT": ints, texts = [f"len({v})", f"len({name}[{v}])"], [v]
             else: ints, texts = [f"len({v})", f"({name}[{v}]" + (")" if kind == "TI" else ".c)")], [v]
             # reading the walked map by the walk's key is only safe while the body cannot remove it: guard with has
-            if kind in ("MU", "MA", "MS", "TI", "TS"):
+            if kind in ("MU", "MA", "MS", "TI", "TS", "VU", "VT"):
                 g = ints[-1]
                 ints[-1] = f"(has({name}, {v}) ? {g} : 41)"
             body = self.block(self.sub(walked, ints, texts, loop=True), depth + 1, ind + 1)
-            if kind in ("TI", "TS") and r.randrange(3) == 0:
+            if kind in ("TI", "TS", "VT") and r.randrange(3) == 0:
                 cv = self.fresh("ch")
                 body += [f"{p}    for ({cv} in {v}) {{ r = mix(r, {cv} as i64); }}"]
+            if kind in ("VU", "VT") and r.randrange(2) == 0:   # the letters of the walked entry, after whatever the body did to the map
+                body += [f"{p}    r = mix(r, th(get({name}, {v}, \"gone\")));"]
             return [f"{p}for ({v} in {name}) {{"] + body + [f"{p}}}"]
         if k < 31:
             a = self.block(ctx, depth + 1, ind + 1)
@@ -280,7 +314,7 @@ class Gen:
                 d = f"{p}    defer {c[0]}[len({c[0]}) - 1] = r & 1023;"
             return [f"{p}{{", d] + body + [f"{p}}}"]
         if k == 38 and ctx["local_ok"]:
-            kind = r.choice(["LI", "MU", "TI", "LB"])
+            kind = r.choice(["LI", "MU", "TI", "LB", "VU", "VT"])
             if ind != 1: return []
             v = self.fresh("loc")
             ctx["cont"].append((v, kind))
@@ -313,7 +347,8 @@ class Gen:
         o = self.out
         o += ["//@depth 12", "global H0: i64 = 0;", "global H1: i64 = 0;", "global H2: i64 = 0;", "global H3: i64 = 0;", "global TK: i64 = 0;",
               "struct P { a: i32; b: u8; c: i64; }",
-              "fn mix(h: i64, v: i64) -> i64 { return (h ^ v) * 1099511628211 + (h >> 17); }"]
+              "fn mix(h: i64, v: i64) -> i64 { return (h ^ v) * 1099511628211 + (h >> 17); }",
+              "fn th(x: u8[]) -> i64 { let mut h: i64 = len(x); for (c in x) { h = h * 31 + c as i64; } return h; }"]
         glob = []
         kinds = list(self.DECL)
         for kind in kinds + [r.choice(kinds) for _ in range(r.randrange(0, 4))]:

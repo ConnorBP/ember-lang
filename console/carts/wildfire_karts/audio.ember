@@ -1,0 +1,117 @@
+// WILDFIRE KARTS - the tunes and the sound effects. Music calls are plain statements and play never reads them back, so a muted copy plays the
+// same race. A tune starts once where a screen opens (and in @on_reload), never every tick; the effects are short events and never a drone,
+// because the eight voices are the music's.
+
+fn sfx_lamp() { voice(1, 9); tone(440, 440, 140); }
+fn sfx_green() { voice(1, 9); tone(880, 880, 380); }
+fn sfx_drift() { voice(4, 6); tone(900, 500, 90); }
+fn sfx_spark(tier: i64) {
+    voice(1, 8);
+    if (tier == 1) { tone(520, 700, 70); } else if (tier == 2) { tone(700, 940, 70); } else { tone(940, 1400, 110); }
+}
+fn sfx_push() { voice(3, 9); tone(220, 900, 260); voice(4, 7); tone(2400, 600, 260); }
+fn sfx_stumble() { voice(4, 8); tone(300, 120, 160); }
+fn sfx_lantern() { voice(1, 8); tone(660, 990, 60); }
+fn sfx_ready() { voice(1, 8); tone(990, 1320, 90); }
+fn sfx_ball() { voice(3, 9); tone(700, 180, 200); }
+fn sfx_briar() { voice(2, 9); tone(300, 200, 120); }
+fn sfx_bell() { voice(2, 10); tone(1320, 1320, 260); }
+fn sfx_warn() { voice(0, 9); tone(620, 620, 45); }
+fn sfx_hit() { voice(4, 12); tone(1200, 90, 380); voice(3, 9); tone(300, 60, 380); }
+fn sfx_bellbreak() { voice(1, 9); tone(1800, 500, 200); }
+fn sfx_grass() { voice(4, 4); tone(260, 200, 60); }
+fn sfx_rumble() { voice(4, 5); tone(140, 110, 90); }
+fn sfx_flare() { voice(4, 7); tone(700, 200, 200); }
+fn sfx_fanfare() { voice(2, 9); tone(523, 523, 100); tone(659, 659, 100); tone(784, 784, 100); tone(1046, 1046, 360); }
+fn sfx_click() { voice(0, 4); tone(520, 520, 20); }
+
+// default ticks per step of each tune: 0 title 1 hearth 2 pier 3 frost 4 rim 5 podium
+const TUNE_TPS: i64[6] = [7, 6, 7, 6, 5, 8];
+
+// @tune title begin  gen=1 mood=bright seed=41 rolls=0.0.0.0.0
+fn tune_title() {
+    music(r"""tune title tps 7 key E mode minor_pentatonic lead saw 6
+lead   0.2.4...2.4.5...|7...5.4.2...4...|0.2.4...5.7.9...|7.5.4.2.0.......
+bass   r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.f.f.f.f.|t.t.f.f.r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1...4...1...4.2.|1...4...1...4.2.|1...4...1...4.2.|1...4...1...2.4.
+chords 0354
+vary lead every 4 for 1 mode motif seed 41
+    """);
+}
+// @tune title end
+
+// @tune hearth begin  gen=1 mood=bright seed=42 rolls=0.0.0.0.0
+fn tune_hearth() {
+    music(r"""tune hearth tps 6 key G mode major lead pulse 6
+lead   4.5.7...5.4.2...|4.5.7.9.7...5...|9.7.5.4.5.7.....|4.2.0.2.4.......
+bass   r.r.r.r.f.f.f.f.|r.r.r.r.t.t.t.t.|f.f.f.f.t.t.t.t.|r.r.r.r.r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1...2.4.
+chords 0345
+vary lead every 4 for 1 mode ornament seed 42
+    """);
+}
+// @tune hearth end
+
+// @tune pier begin  gen=1 mood=warm seed=43 rolls=0.0.0.0.0
+fn tune_pier() {
+    music(r"""tune pier tps 7 key D mode dorian lead triangle 7
+lead   2...4.5.7...5...|4...2...0.2.4...|5.7.9...7.5.4...|2...4.2.0.......
+bass   r.......f.......|t.......f.......|r.......f.......|t.......r.......
+arp    3.2.3.2.3.2.3.2.|3.2.3.2.3.2.3.2.|4.3.4.3.4.3.4.3.|3.2.3.2.3.......
+drums  1.......4...4...|1.......4...4...|1.......4...4...|1...2...4...4.2.
+chords 0354
+vary lead every 4 for 1 mode motif seed 43
+    """);
+}
+// @tune pier end
+
+// @tune frost begin  gen=1 mood=calm seed=44 rolls=0.0.0.0.0
+fn tune_frost() {
+    music(r"""tune frost tps 6 key A mode minor lead triangle 7
+lead   7...9.7.5...4.5.|7...9...9.7.5...|5.7.9.7.5.4.2...|4...5...7.......
+bass   r.......r.......|f.......f.......|t.......t.......|r.......f.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1...............|1.......4.......|1.......4...4...|1...............
+chords 0354
+vary lead every 4 for 1 mode ornament seed 44
+    """);
+}
+// @tune frost end
+
+// @tune rim begin  gen=1 mood=intense seed=45 rolls=0.0.0.0.0
+fn tune_rim() {
+    music(r"""tune rim tps 5 key C mode phrygian lead saw 6
+lead   0.0.1.0.3.0.1.0.|0.0.1.0.3.4.3.1.|4.4.5.4.3.3.1.3.|1.0.1.3.0.......
+bass   r.r.r.r.r.r.f.f.|r.r.r.r.t.t.f.f.|f.f.f.f.t.t.t.t.|r.r.r.r.r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.4.1.4.1.4.1.45|1.4.1.4.1.4.1.45|1.4.1.4.2.4.2.45|1.4.1.4.1...2.4.
+chords 0345
+vary lead every 4 for 1 mode motif seed 45
+    """);
+}
+// @tune rim end
+
+// @tune podium begin  gen=1 mood=warm seed=46 rolls=0.0.0.0.0
+fn tune_podium() {
+    music(r"""tune podium tps 8 key F mode major lead square 6
+lead   4...5...7.......|5...4...2.......|4...5...7...9...|7.......4.......
+bass   r.......f.......|r.......t.......|r.......f.......|t.......r.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4...2...|1...............
+chords 0345
+vary lead every 4 for 1 mode motif seed 46
+    """);
+}
+// @tune podium end
+
+fn audio_tune(n: i64) {
+    music_stop();
+    if (n == 0) { tune_title(); } else if (n == 1) { tune_hearth(); } else if (n == 2) { tune_pier(); } else if (n == 3) { tune_frost(); }
+    else if (n == 4) { tune_rim(); } else { tune_podium(); }
+}
+// the last lap: a tick faster, a tone higher
+fn audio_final_lap(n: i64) { music_tempo(TUNE_TPS[n] - 1); music_transpose(2, 0 - 1); }
+// a gold pepper opens the lead's filter for as long as it runs
+fn audio_pepper(on: bool) { if (on) { music_filter(0, 4000, 6); } else { music_filter(0, 0, 0); } }

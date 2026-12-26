@@ -22,6 +22,7 @@ http.createServer((q, r) => {
 }).listen(PORT, '127.0.0.1');
 const chrome = spawn(process.env.CHROME || '/usr/bin/chromium', ['--headless=new', '--remote-debugging-port=' + DBG, '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'pwa-prof-')),
   '--no-first-run', '--no-sandbox', '--window-size=1280,860', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+process.on('exit', () => { try { process.kill(chrome.pid, 'SIGKILL'); } catch (e) { /* gone */ } });
 let tabs = null;
 for (let i = 0; i < 150 && !tabs; i++) { await sleep(100); try { tabs = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); } catch (e) { /* not yet */ } }
 if (!tabs) throw new Error('chromium did not start');
@@ -90,7 +91,7 @@ await open(1280, 860, false, 'mac'); await sleep(WAIT); await click('.pwa-go'); 
 await open(1280, 860, false, 'none'); await run("offerDialog('accepted')"); await sleep(WAIT); await run("document.querySelector('.pwa-go').focus()");
 for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' });
 await sleep(400); ok('Enter on Install opens the dialog once; once installed all of it is gone', [await run('opened'), await card(), await button()], [1, false, false]);
-await open(1280, 860, false, 'none'); await run("offerDialog('dismissed')"); await sleep(WAIT); await click('.pwa-go'); ok('declining in the dialog counts as not now', await run("JSON.parse(localStorage.getItem('ember-pocket.install')).no"), 1);
+await open(1280, 860, false, 'none'); await run("offerDialog('dismissed')"); await sleep(WAIT); await click('.pwa-go'); await sleep(600); ok('declining in the dialog counts as not now', await run("JSON.parse(localStorage.getItem('ember-pocket.install')).no"), 1);
 await open(1280, 860, false, 'chrome'); await sleep(WAIT); await run("document.querySelector('.pwa-go').focus()"); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await sleep(200); ok('Escape closes it', await card(), false);
 await open(1280, 860, false, 'app'); await sleep(WAIT); ok('running as the installed app: nothing is shown', [await card(), await button()], [false, false]);
 await run("sessionStorage.setItem('t', '')"); await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?cart=glasskey_hall&embed=1' }); await sleep(800 + WAIT); ok('embedded in another page: nothing is shown', [await card(), await button()], [false, false]);

@@ -86,6 +86,80 @@ async function run(factory, fixture, devKey, mutate) {
     const back = fresh.mkt.restoreInstalled();
     check(back.carts.length === 1 && back.carts[0].official === true, 'a record made before the second signature still restores, official as it was');
   }
+  // the record proves itself at every start: its source and words are checked against both signatures again; the control is a record whose proof was left out
+  {
+    const nodeCrypto = require('crypto');
+    for (const n of [0, 1, 55, 56, 63, 64, 65, 1000]) {
+      const u8 = new Uint8Array(n).map((_, i) => (i * 7 + 3) & 255);
+      check(CartMarket.sha256Hex(u8) === nodeCrypto.createHash('sha256').update(u8).digest('hex'), 'the sha-256 of ' + n + ' bytes is the standard one');
+    }
+    const installed = async (slug) => {
+      const f = await run(factory, fx, fx.pubkey);
+      const ok = await f.mkt.install(f.mkt.entries().findIndex((x) => x.slug === slug));
+      check(ok === true, slug + ': installs for the record checks');
+      return f;
+    };
+    const again = async (store, devKey) => {
+      const M = await factory();
+      M._ec_set_bootloader_mode(1);
+      const logs = [];
+      const mkt = CartMarket.create({ M, store, ns: 'w:', fetchFn: fetcher(fx.index, fx.cart), baseUrl: BASE, devPubkeyHex: devKey, onLog: (l) => logs.push(l) });
+      return { M, mkt, logs, back: mkt.restoreInstalled() };
+    };
+    const f = await installed('words_ok');
+    let map = JSON.parse(f.store.get('w:mcarts'));
+    const rec0 = map.words_ok;
+    check(rec0 && rec0.proof && rec0.proof.pubkey === fx.pubkey && typeof rec0.proof.signature === 'string' && rec0.words && rec0.words.author === 'Ember Team' && rec0.words.summary === 'A summary', 'the record keeps the key, the signature and the words');
+    const save = (m) => f.store.set('w:mcarts', JSON.stringify(m));
+    let r2 = await again(f.store, fx.pubkey);
+    check(r2.back.carts.length === 1 && r2.back.carts[0].official === true && r2.back.carts[0].title === 'Words words_ok' && r2.logs.length === 0, 'an unchanged record restores as official, with its words, and says nothing');
+    let ex = f.mkt.exportRecord('words_ok');
+    check(ex && ex.official === true && ex.pubkey === fx.pubkey && ex.sha256 === rec0.sha256 && ex.meta_signature === rec0.meta_signature && ex.author === 'Ember Team', 'the export record of an installed official game has the proof and the words');
+    // one byte of the game
+    map = JSON.parse(f.store.get('w:mcarts')); map.words_ok.src = map.words_ok.src.replace('return 1', 'return 2'); save(map);
+    r2 = await again(f.store, fx.pubkey);
+    check(r2.back.carts[0].official === false && r2.logs.some((l) => /does not prove/.test(l)), 'one byte of an official game changed: a community game at the next start');
+    ex = r2.mkt.exportRecord('words_ok');
+    check(ex && ex.official === false && !('pubkey' in ex), 'and the export writes it as community');
+    // one word of the record: the first signature covers the version code
+    map = JSON.parse(f.store.get('w:mcarts')); map.words_ok = JSON.parse(JSON.stringify(rec0)); map.words_ok.version_code = 101; save(map);
+    r2 = await again(f.store, fx.pubkey);
+    check(r2.back.carts[0].official === false, 'one word of the record changed (the version code): a community game');
+    // a word the second signature covers: the game stays official, shown without its words
+    for (const [field, v] of [['author', 'Someone Else'], ['summary', 'Another summary'], ['changelog', 'Other'], ['tag', 'TOOLS'], ['title', 'Another Title']]) {
+      map = JSON.parse(f.store.get('w:mcarts')); map.words_ok = JSON.parse(JSON.stringify(rec0)); map.words_ok.words[field] = v; save(map);
+      r2 = await again(f.store, fx.pubkey);
+      const c = r2.back.carts[0];
+      check(c.official === true && c.title === 'words_ok' && !('meta_signature' in c) && r2.logs.some((l) => /words kept with the record/.test(l)), 'a changed ' + field + ' in the record: shown without its words, still official');
+      ex = r2.mkt.exportRecord('words_ok');
+      check(ex && ex.official === true && !('meta_signature' in ex), 'and the export record carries no second signature for a changed ' + field);
+    }
+    // the record taken to a console that does not know the key
+    map = JSON.parse(f.store.get('w:mcarts')); map.words_ok = JSON.parse(JSON.stringify(rec0)); save(map);
+    r2 = await again(f.store, '');
+    control(r2.back.carts[0].official === false, 'a record signed by a key the console does not know is a community game');
+    // an older record without its proof is read as it was; the catalog gives it the proof back without a download
+    map = JSON.parse(f.store.get('w:mcarts')); const old = JSON.parse(JSON.stringify(rec0)); delete old.proof; delete old.words; delete old.meta_signature; map.words_ok = old; save(map);
+    r2 = await again(f.store, fx.pubkey);
+    check(r2.back.carts[0].official === true, 'an older record without its proof restores as it was');
+    ex = r2.mkt.exportRecord('words_ok');
+    check(ex && ex.official === false, 'but the export writes it as community until it has its proof');
+    const refreshed = await r2.mkt.refresh();
+    const renewed = JSON.parse(f.store.get('w:mcarts')).words_ok;
+    check(refreshed && renewed.proof && renewed.proof.signature === rec0.proof.signature && renewed.meta_signature === rec0.meta_signature && r2.logs.some((l) => /written again/.test(l)), 'the catalog renews the older record when the file is the signed one');
+    ex = r2.mkt.exportRecord('words_ok');
+    check(ex && ex.official === true, 'and then the export carries the proof');
+    // a stored source that is not the signed file is not renewed
+    map = JSON.parse(f.store.get('w:mcarts')); const odd = JSON.parse(JSON.stringify(old)); odd.src = odd.src + ' '; map.words_ok = odd; save(map);
+    r2 = await again(f.store, fx.pubkey);
+    await r2.mkt.refresh();
+    check(!JSON.parse(f.store.get('w:mcarts')).words_ok.proof, 'a source that is not the signed file is not renewed');
+    // a community game: a community record
+    const g = await installed('words_title');
+    const exc = g.mkt.exportRecord('words_title');
+    check(exc && exc.official === false && exc.version_code === 100 && !('pubkey' in exc), 'a community game exports a community record');
+    check(g.mkt.exportRecord('nosuch') === null, 'nothing installed: no record');
+  }
   // no test key: nothing of the fixture is official (the control: the first signature alone is what the key gate is about), and the words are not looked at
   {
     const none = await run(factory, fx, '');

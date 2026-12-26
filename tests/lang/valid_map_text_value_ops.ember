@@ -1,0 +1,24 @@
+// expect: 100
+// has, get, remove, clear, reserve, len and a walk that reads the text of every key, on a map of numbers to texts.
+global names: map[i64]string;
+global other: map[i64]string;
+fn main() -> i64 {
+    reserve(names, 50);
+    for (let mut i: i64 = 0; i < 10; i += 1) { names[i * 3] = "abcdefghij"; }
+    names[6] = "six";
+    let mut tot: i64 = 0;
+    for (k in names) { tot += len(names[k]); }                          // 9 * 10 + 3 = 93
+    other[1] = names[6];                                                // from one map into another
+    other[2] = get(names, 99, "dflt");                                  // the default is a text too
+    other[3] = get(names, 3, "dflt");
+    tot += len(other[1]) + len(other[2]) + len(other[3]) - 13;          // 3 + 4 + 10 - 13 = 4: 97
+    names[12] = names[6];                                               // the same map: reads the letters it grows
+    names[15] = names[12];
+    tot += len(names[12]) + len(names[15]) - 5;                         // 1: 98
+    remove(names, 12);
+    remove(names, 12);                                                  // an unknown key is no error
+    if (!has(names, 12) && has(names, 15)) { tot += 2; }                // 100
+    clear(other);
+    tot += len(other) + len(names) - 9;                          // 0 + 9 - 9: still 100
+    return tot;
+}

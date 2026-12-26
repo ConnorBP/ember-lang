@@ -1,0 +1,186 @@
+// WILDFIRE KARTS - what a race leaves behind: the table, the cup, the flames, the records, and the save of all of it.
+
+global g_cup: bool = false;               // a cup (four races) is under way; false = one race
+global g_cup_race: i64 = 0;               // the race of the cup that is next or running, 0 to 3
+global g_ctime: i64[8];                   // cup time in ticks by driver
+global g_cord: i64[8];                    // drivers by cup standing
+global g_rord: i64[8];                    // drivers by place in the last race
+global g_carry: i64 = 0;                  // ticks of this race already driven before it was broken off (they count into the cup time)
+global g_after: i64 = 0;                  // what the driver card leads to: 0 the cup, 1 one race
+global g_new_fl: i64 = 0;                 // flames won in the last race (bit mask) and those the track had before
+global g_old_fl: i64 = 0;
+global g_wild_new: bool = false;          // this cup opened the WILD heat
+global g_lap_best: i64 = 0;
+global g_lap_start: i64 = 0;
+// the player's numbers of the last race
+global g_s_place: i64 = 8;
+global g_s_time: i64 = 0;
+global g_s_grass: i64 = 0;
+global g_s_hits: i64 = 0;
+global g_s_stut: i64 = 0;
+global g_s_push: i64 = 0;
+global g_s_gap: i64 = 0;                  // ticks behind the winner, or ahead of the second
+global g_s_beat: bool = false;
+global g_cup_place: i64 = 8;
+
+// the cup order: points, then the better total time
+fn cup_sort() {
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_cord[i] = i; }
+    for (let mut i: i64 = 1; i < 8; i += 1) {
+        let v: i64 = g_cord[i];
+        let mut j: i64 = i;
+        while (j > 0 && (g_pts[v] > g_pts[g_cord[j - 1]] || (g_pts[v] == g_pts[g_cord[j - 1]] && g_ctime[v] < g_ctime[g_cord[j - 1]]))) { g_cord[j] = g_cord[j - 1]; j -= 1; }
+        g_cord[j] = v;
+    }
+}
+fn cup_place_of(d: i64) -> i64 { for (let mut i: i64 = 0; i < 8; i += 1) { if (g_cord[i] == d) { return i + 1; } } return 8; }
+
+// the grid of the next race: the first race of a cup starts the player last; later the winner of the race before starts last
+fn grid_first() {
+    let mut n: i64 = 0;
+    for (let mut d: i64 = 7; d >= 0; d -= 1) { if (d != g_me) { g_grid[n] = d; n += 1; } }
+    g_grid[7] = g_me;
+}
+fn grid_from_result() { for (let mut i: i64 = 0; i < 8; i += 1) { g_grid[i] = g_rord[7 - i]; } }
+
+fn cup_new() {
+    g_cup = true; g_cup_race = 0; g_carry = 0; g_wild_new = false;
+    for (let mut d: i64 = 0; d < 8; d += 1) { g_pts[d] = 0; g_ctime[d] = 0; g_was[d] = d + 1; g_gain[d] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_rord[i] = i; }
+    cup_sort();
+    grid_first();
+    for (let mut i: i64 = 22; i < 28; i += 1) { g_sv[i] = 0; }
+    cup_save(1);
+}
+// the cup in slots 5 to 22; next = the race to come, 1 to 4 (0 = no cup under way)
+fn cup_save(next: i64) {
+    g_sv[2] = g_me; g_sv[3] = g_heat;
+    g_sv[5] = next == 0 ? 0 : next + 8 * g_heat + 16 * g_me;
+    for (let mut d: i64 = 0; d < 8; d += 1) { g_sv[6 + d] = g_pts[d]; g_sv[14 + d] = g_ctime[d]; }
+    let mut o: i64 = 0;
+    for (let mut i: i64 = 0; i < 8; i += 1) { o = o | (g_rord[i] << (i * 3)); }
+    g_sv[22] = o;
+    sv_commit();
+}
+fn cup_load() -> bool {
+    let c: i64 = g_sv[5];
+    if (c == 0) { return false; }
+    g_me = c / 16; g_heat = (c / 8) & 1; g_cup_race = (c & 7) - 1; g_cup = true;
+    for (let mut d: i64 = 0; d < 8; d += 1) { g_pts[d] = g_sv[6 + d]; g_ctime[d] = g_sv[14 + d]; g_was[d] = d + 1; g_gain[d] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_rord[i] = (g_sv[22] >> (i * 3)) & 7; }
+    cup_sort();
+    if (g_cup_race == 0) { grid_first(); } else { grid_from_result(); }
+    g_carry = g_sv[23];
+    g_trk = g_cup_race;
+    return true;
+}
+
+// ---- the end of a race for the player: the table of the race, points, stats, flames, records
+fn boards_amber_red() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < g_nc; i += 1) { if (g_ckind[i] == 1 || g_ckind[i] == 2) { n += 1; } }
+    return n * LAPS;
+}
+fn race_results() {
+    let me: i64 = g_pk;
+    for (let mut d: i64 = 0; d < 8; d += 1) {
+        if (g_k[d].fin > 0) { g_time[d] = g_k[d].fin; }
+        else {
+            let left: i64 = (LAPS - g_k[d].lap) * g_len - g_k[d].z / 256;
+            let sp: i64 = (g_k[d].top * 92) / 100;
+            g_time[d] = g_race_t + (left * 256) / (sp > 800 ? sp : 800);
+        }
+        g_rord[d] = d;
+    }
+    for (let mut i: i64 = 1; i < 8; i += 1) {
+        let v: i64 = g_rord[i];
+        let mut j: i64 = i;
+        while (j > 0 && (g_time[v] < g_time[g_rord[j - 1]] || (g_time[v] == g_time[g_rord[j - 1]] && g_k[v].prog > g_k[g_rord[j - 1]].prog))) { g_rord[j] = g_rord[j - 1]; j -= 1; }
+        g_rord[j] = v;
+    }
+    let mut place: i64 = 1;
+    for (let mut i: i64 = 0; i < 8; i += 1) { if (g_rord[i] == me) { place = i + 1; } }
+    g_s_place = place; g_s_time = g_time[me];                 // the race time is the race's alone; the ticks of a broken-off try count into the cup time only
+    g_s_grass = g_k[me].grass; g_s_hits = g_k[me].hits; g_s_stut = g_k[me].stut; g_s_push = g_k[me].push;
+    g_s_gap = place == 1 ? g_time[g_rord[1]] - g_time[me] : g_time[me] - g_time[g_rord[0]];
+    g_s_beat = g_s_time < TRK_PAR[g_trk];
+    // flames
+    g_old_fl = g_sv[36 + g_trk] & 7;
+    let mut nf: i64 = 0;
+    if (place == 1) { nf |= 1; }
+    if (g_s_beat) { nf |= 2; }
+    if (g_s_grass < 60) { nf |= 4; }
+    g_new_fl = nf & ~g_old_fl;
+    g_sv[36 + g_trk] = g_old_fl | nf;
+    g_flame_all = true;
+    for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
+    // records: best race and lap (all races), the cup afterwards
+    if (g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk]) { g_sv[28 + g_trk] = g_s_time; }
+    if (g_lap_best > 0 && (g_sv[32 + g_trk] == 0 || g_lap_best < g_sv[32 + g_trk])) { g_sv[32 + g_trk] = g_lap_best; }
+    if (g_cup) {
+        for (let mut d: i64 = 0; d < 8; d += 1) { g_was[d] = cup_place_of(d); }
+        for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = PLACE_PTS[i]; g_pts[g_rord[i]] += PLACE_PTS[i]; g_ctime[g_rord[i]] += g_time[g_rord[i]]; }
+        g_ctime[me] += g_carry;
+        for (let mut d: i64 = 0; d < 8; d += 1) { g_ctime[d] = sv_time(g_ctime[d]); }      // what is shown is what is saved
+        cup_sort();
+        g_sv[24 + g_cup_race] = sv_pack(place, g_s_grass / 60, g_s_hits, g_s_push);
+        g_carry = 0; g_sv[23] = 0;
+        if (g_cup_race >= 3) { cup_finish(); } else { cup_save(g_cup_race + 2); }
+    } else {
+        for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = 0; }
+        sv_commit();                                           // a single race never touches the cup under way, nor its saved ticks
+    }
+}
+// the fourth race is over: the best cup of its heat, the WILD heat, and no cup under way any more
+fn cup_finish() {
+    cup_sort();
+    g_cup_place = cup_place_of(g_me);
+    let h: i64 = g_heat;
+    if (g_sv[40 + h] == 0 || g_ctime[g_me] < g_sv[40 + h]) { g_sv[40 + h] = g_ctime[g_me]; }
+    if (g_sv[42 + h] == 0 || g_cup_place < g_sv[42 + h]) { g_sv[42 + h] = g_cup_place; }
+    g_wild_new = false;
+    if (h == 0 && g_cup_place <= 3 && !sv_wild_open()) { sv_setbit(0); g_wild_new = true; }
+    cup_save(0);
+}
+// a race broken off: the ticks driven so far count into the cup (they cannot be cheated away by starting again)
+fn carry_save() {
+    if (g_cup) { g_carry = sv_time(g_carry + g_race_t); g_sv[23] = g_carry; sv_commit(); }
+}
+
+// ---- what the coach says: the first true thing
+global g_coach_kind: i64 = 4;
+global g_coach_n: i64 = 0;
+global g_coach_m: i64 = 0;
+fn coach_pick() {
+    g_coach_kind = 4; g_coach_n = (g_s_gap > 0 ? g_s_gap : 0) / 60; g_coach_m = 0;
+    let boards: i64 = boards_amber_red();
+    if (g_s_grass > 300) { g_coach_kind = 0; g_coach_n = g_s_grass / 60; }
+    else if (g_s_hits >= 3) { g_coach_kind = 1; g_coach_n = g_s_hits; }
+    else if (g_s_stut >= 3) { g_coach_kind = 2; g_coach_n = g_s_stut; }
+    else if (g_s_push * 3 < boards) { g_coach_kind = 3; g_coach_n = g_s_push; g_coach_m = boards; }
+    else if (g_s_place == 1) { g_coach_kind = 5; g_coach_n = g_s_gap / 60; g_coach_m = g_s_beat ? 0 : TRK_PAR[g_trk]; }
+}
+// the page that says why: a row per race from the save, and the coach's word on the worst race
+fn why_fill() {
+    let mut worst: i64 = 0;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let v: i64 = g_sv[24 + i];
+        g_why_place[i] = v & 15; g_why_grass[i] = ((v >> 4) & 1023) * 60; g_why_hits[i] = (v >> 14) & 63; g_why_push[i] = (v >> 20) & 63;
+        if (g_why_place[i] > g_why_place[worst]) { worst = i; }
+    }
+    g_why_worst = worst;
+    g_coach_n = 0 - 1; g_coach_m = 0;
+    let mut boards: i64 = 0;
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) { let o: i64 = worst * 32 + i * 4; if (TRK_BOARD[o] >= 0 && (TRK_BOARD[o + 2] == 1 || TRK_BOARD[o + 2] == 2)) { boards += 1; } }
+    boards = boards * LAPS;
+    if (g_why_grass[worst] > 300) { g_coach_kind = 0; g_coach_n = g_why_grass[worst] / 60; }
+    else if (g_why_hits[worst] >= 3) { g_coach_kind = 1; g_coach_n = g_why_hits[worst]; }
+    else if (g_why_push[worst] * 3 < boards) { g_coach_kind = 3; g_coach_n = g_why_push[worst]; g_coach_m = boards; }
+    else { g_coach_kind = 4; }
+}
+global g_why_worst: i64 = 0;
+fn records_fill() {
+    for (let mut i: i64 = 0; i < 4; i += 1) { g_rec_race[i] = g_sv[28 + i]; g_rec_lap[i] = g_sv[32 + i]; g_rec_fl[i] = g_sv[36 + i]; }
+    for (let mut h: i64 = 0; h < 2; h += 1) { g_rec_cup[h] = g_sv[40 + h]; g_rec_place[h] = g_sv[42 + h]; }
+}
+fn open_tracks() -> i64 { let mut n: i64 = 1; for (let mut t: i64 = 1; t < 4; t += 1) { if (g_sv[28 + t] > 0) { n = t + 1; } } return n; }

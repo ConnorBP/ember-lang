@@ -126,6 +126,7 @@ const POT_HOP_VX: i64 = 232;
 const POT_G: i64 = 40;
 const MOTH_V: i64 = 102;         // a Mothling drifts 0.4 px/t toward Romi within 64 px
 const MOTH_SEE: i64 = 64;
+const SPOUT_T_GUTTER: i64 = 150;   // the Gutter Walk's spouts are slower (the Hover lesson's room)
 const SPOUT_T: i64 = 90;         // an Inkspout drips a drop every 90 ticks (a bead shows for the last 20)
 const DROP_V: i64 = 384;
 const WEB_VY: i64 = 336;         // the fastest rise in a cobweb (half a jump)

@@ -735,13 +735,15 @@ static void merge_builder(BindingBuilder& b, std::unordered_map<std::string, Nat
     for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
 }
 
-void register_console(std::unordered_map<std::string, NativeSig>& m) {
+void register_console(std::unordered_map<std::string, NativeSig>& m, bool console_free) {
     BindingBuilder b;
     const auto Str = bind_handle("string");
-    b.add("print",     type_void(), {Str},        (void*)&n_print,     PERM_FFI);
-    b.add("println",   type_void(), {Str},        (void*)&n_println,   PERM_FFI);
-    b.add("print_i64", type_void(), {type_i64()}, (void*)&n_print_i64, PERM_FFI);
-    b.add("print_f64", type_void(), {type_f64()}, (void*)&n_print_f64, PERM_FFI);
+    // console_free: output (print*) needs no permission; reading stdin still does.
+    const uint32_t out_perm = console_free ? 0u : PERM_FFI;
+    b.add("print",     type_void(), {Str},        (void*)&n_print,     out_perm);
+    b.add("println",   type_void(), {Str},        (void*)&n_println,   out_perm);
+    b.add("print_i64", type_void(), {type_i64()}, (void*)&n_print_i64, out_perm);
+    b.add("print_f64", type_void(), {type_f64()}, (void*)&n_print_f64, out_perm);
     b.add("read_line", Str,         {},           (void*)&n_read_line, PERM_FFI);
     merge_builder(b, m);
 }
@@ -800,14 +802,14 @@ void register_process(std::unordered_map<std::string, NativeSig>& m) {
     register_spawn(m);
 }
 
-void register_natives(std::unordered_map<std::string, NativeSig>& m) {
-    register_console(m);
+void register_natives(std::unordered_map<std::string, NativeSig>& m, bool console_free) {
+    register_console(m, console_free);
     register_file(m);
     register_path(m);
 }
 
-void register_all(std::unordered_map<std::string, NativeSig>& m) {
-    register_natives(m);
+void register_all(std::unordered_map<std::string, NativeSig>& m, bool console_free) {
+    register_natives(m, console_free);
     register_dir(m);
     register_process(m);
 }
