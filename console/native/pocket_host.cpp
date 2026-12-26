@@ -1301,6 +1301,7 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         int look_default = 2;
         ember::display::parse_look(defaults.display ? defaults.display : "soft", look_default);
         opt.look = pick<int>(l_cli, l_env, l_file, look_default);
+        opt.look_stored = !l_cli && !l_env && l_file.has_value();
 
         std::optional<bool> c_cli, c_env;
         if (opt.calm_explicit) c_cli = opt.calm;

@@ -76,6 +76,7 @@ struct Options {
     bool border_explicit = false;  // --border was given
     int look = 2;                  // resolved: CLI > EMBER_POCKET_DISPLAY > PlatformDefaults; -1 = off, else a display_core preset index
     bool look_explicit = false;    // --display was given
+    bool look_stored = false;      // the look is the settings file's (no --display, no EMBER_POCKET_DISPLAY): a stored `off` still opens the GL window, so the SCREEN LOOK row can leave it again at once
     bool calm = false;             // --calm / EMBER_POCKET_CALM=1: the Calm flash gain (never changes headless pixels)
     bool calm_explicit = false;    // --calm was given
     int volume = 7;                // --volume 0..10 / EMBER_POCKET_VOLUME / settings file; 7 is the old loudness

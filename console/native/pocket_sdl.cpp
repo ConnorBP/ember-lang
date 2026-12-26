@@ -637,7 +637,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     bool use_gl = false;
     bool gl_failed = false;
     SDL_Window* win = nullptr;
-    if (opt.look != ember::display::kLookOff) {
+    // --display off (or the variable) means the flat presenter. A look of `off` that the player chose on the settings screen does not: the window
+    // still gets its GL context and shows the flat look through it, so the row can go on to crisp, soft and glow without a restart.
+    if (opt.look != ember::display::kLookOff || opt.look_stored) {
         std::string stage, reason;
         {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");

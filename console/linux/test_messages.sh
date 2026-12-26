@@ -657,6 +657,14 @@ else
                 grep -q '^DISPLAY look=glow$' <<< "$OUT" || fail "GL look key: F3 did not go from soft to glow: $(grep '^DISPLAY look' <<< "$OUT")"
                 grep -q '^SETTING row=1 .* look=off ' <<< "$OUT" || fail "GL look key: the row did not step on from the look the key chose (glow): $(grep '^SETTING' <<< "$OUT")"
                 echo "  [ok] GL: the look key and the SCREEN LOOK row agree"
+                # a look of off that the settings screen stored (no --display on the command line, as the handheld launchers start the program):
+                # the window still has its GL context, so the SCREEN LOOK row leaves off again at once, without a restart
+                PRESET=$'look=off\n' run "gl stored off" offscreen runner --ticks 80 --border handheld --width 640 --height 480 --messages on --input "20:192,25:0,30:128,33:0,35:8,37:0,40:2,42:0"
+                grep -q '^SETTINGS .* look=off ' <<< "$OUT" && grep -q '^DISPLAY gles2 ' <<< "$OUT" || fail "GL stored off: a stored look of off must still open the GL window: $(grep '^SETTINGS\|^DISPLAY\|display:' <<< "$OUT")"
+                grep -q '^SETTING row=1 .* look=crisp ' <<< "$OUT" && ! grep -q 'screen looks need' <<< "$OUT" || fail "GL stored off: the row could not leave off: $(grep '^SETTING \|display:' <<< "$OUT")"
+                run "gl explicit off" offscreen runner --ticks 20 --display off --border handheld --width 640 --height 480 --messages on
+                grep -q '^DISPLAY gles2 ' <<< "$OUT" && fail "GL explicit off: --display off must stay the flat presenter"
+                echo "  [ok] GL: a stored look of off keeps the GL window (the row leaves off at once); --display off stays the flat presenter"
                 # --watch with an edited @shader body: the swap compiles the new GLSL
                 WG=(--display soft --border handheld --width 640 --height 480)
                 cat > "$WATCHDIR/gshw.ember" << 'CART'
