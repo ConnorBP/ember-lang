@@ -194,7 +194,8 @@ fn find_or_make() {
 // the one thing to do next, in at most 25 letters
 fn next_line(bx: i64, bz: i64, far: bool) {
     if (vox_ready() < 40) { text("THE MEADOW IS COMING UP"); return; }
-    if (far) { text("GO BACK TO THE FARM"); return; }
+    // "far" is only said when the wheat is out of sight (asleep): 60 blocks away the farm still stands in the window
+    if (far && thing_near(OX + 12, OZ + 6, 20, WHEAT) == 0) { text("GO BACK TO THE FARM"); return; }
     let to_crate: i64 = mx(ab(bx - (OX + 9)), ab(bz - OZ));
     if (carry > 0) {
         if (to_crate <= 3) { text("B: PUT GRAIN IN THE CRATE"); } else { text("WALK TO THE CRATE"); }

@@ -1577,7 +1577,7 @@ int64_t n_vox_world_nth(int64_t i) {
     wk.extra = 1;
     return vox::reg_world_nth(i);
 }
-// the things that sleep with their land (console_vox_things.inc): a record of a kind, a block and four words, kept with the piece it stands in; see the guide's "Things that sleep"
+// the things that sleep with their land (console_vox_things.inc): a record of a kind, a block and four words, kept with the piece it stands in; see the guide's "Things that stay"
 int64_t n_thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int64_t b, int64_t c, int64_t d) {
     Work wk;
     return vox::thing_put(kind, x, y, z, a, b, c, d, &wk.extra);
