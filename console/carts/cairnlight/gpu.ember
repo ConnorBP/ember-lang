@@ -227,7 +227,7 @@ fn wet_view(d: vec3, x: f32, y: f32, eye: vec3) -> i64 {
             let tm: f32 = frame() as f32 * 0.0167;
             let px: f32 = eye.x + d.x * t;
             let pz: f32 = eye.z + d.z * t;
-            let ln: f32 = abs(sin(px * 1.9 + tm * 0.8 + sin(pz * 1.3 - tm * 0.5))) + abs(sin(pz * 2.1 - tm * 0.6 + sin(px * 1.1 + tm * 0.4)));
+            let ln: f32 = abs(sin(px * 3.2 + tm * 0.8 + sin(pz * 2.2 - tm * 0.5))) + abs(sin(pz * 3.6 - tm * 0.6 + sin(px * 1.9 + tm * 0.4)));   // small rings of light, not shards
             let dpn: f32 = 1.0 - 0.5 * clamp(up / 8.0, 0.0, 1.0);
             let glow: f32 = near * dpn;
             if (ln < 0.35 + 0.9 * glow) { return lit(glow > 0.55 ? C_MIST : C_FOG, base - 22 + (glow * 22.0) as i64); }
