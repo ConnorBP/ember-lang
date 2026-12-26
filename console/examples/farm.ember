@@ -1,0 +1,387 @@
+// FARM - an endless meadow with a field, a crate and a cow in a pen. Sow wheat, walk far away, come back: the wheat is ripe.
+//   D-pad up / down   walk       left / right   turn       A   sow on the soil, or harvest ripe wheat       B   put the grain in the crate
+// The things of this game are not blocks: a wheat plant, the crate's grain and the cow are *things* (thing_put, see the guide's "Things that stay"). A thing belongs to the
+// 16 x 16 piece it stands in. When you walk away the piece leaves the window and its things go to sleep in the world's file; nothing of the game runs for them. When you
+// come back they wake, and the console calls the @wake function below once for each of them, with the ticks it slept: the wheat grows by that many ticks, so it is
+// exactly as grown as if you had stood there all the time. The land is the same after the console was switched off: the piece and its things are one file.
+// The screen always says what to do next (the two lines at the top).
+
+const ROCK: i64 = 1;
+const DIRT: i64 = 2;
+const GRASS: i64 = 3;
+const TILLED: i64 = 4;
+const SEED: i64 = 5;     // the three looks of a wheat plant (plants: two flat planes, block flag 256)
+const YOUNG: i64 = 6;
+const RIPE: i64 = 7;
+const FENCE: i64 = 8;
+const CRATE: i64 = 9;
+const COW: i64 = 10;
+const TUFT: i64 = 11;
+
+const WHEAT: i64 = 1;    // the kinds of thing
+const STORE: i64 = 2;
+const CATTLE: i64 = 3;
+
+const OX: i64 = 100000000;       // the farm: 100 million blocks from the origin, as far as an endless world goes
+const OZ: i64 = 0 - 50000000;
+const YOUNG_AT: i64 = 300;       // a wheat plant's age in ticks: young at 300, ripe at 900 (15 seconds)
+const RIPE_AT: i64 = 900;
+const SEED_WORLD: i64 = 4242;
+
+global px: i64 = (OX + 7) * 256;
+global pz: i64 = (OZ - 3) * 256;
+global yaw: i64 = 0;
+global carry: i64 = 0;       // grain in your hands (not stored: put it in the crate)
+global made: i64 = 0;        // the crate and the cow were looked for (they are made once, in a new world)
+global near_seed: i64 = 0;   // what the last look at the field found
+global near_ripe: i64 = 0;
+
+const SIN16: i64[17] = [0, 25, 50, 74, 98, 120, 142, 162, 181, 198, 213, 226, 237, 245, 251, 254, 256];
+// a quarter turn of sine in 16 steps, in 1/256 (4096 to a turn)
+fn isin(a: i64) -> i64 {
+    let m: i64 = a & 4095;
+    let f: i64 = (m & 1023) >> 6;
+    let q: i64 = m >> 10;
+    if (q == 0) { return SIN16[f]; }
+    if (q == 1) { return SIN16[16 - f]; }
+    if (q == 2) { return 0 - SIN16[f]; }
+    return 0 - SIN16[16 - f];
+}
+fn mn(a: i64, b: i64) -> i64 { return a < b ? a : b; }
+fn mx(a: i64, b: i64) -> i64 { return a > b ? a : b; }
+fn ab(a: i64) -> i64 { return a < 0 ? 0 - a : a; }
+fn scatter(a: i64, b: i64) -> i64 { return ((a * 73856093) ^ (b * 19349663) ^ (a * b)) >> 5 & 65535; }   // the same number for the same place, everywhere
+fn wave(a: i64) -> i64 { let t: i64 = a & 31; return t < 16 ? t : 31 - t; }   // a triangle, 0 to 15, a period of 32 blocks
+
+// the height of the ground: flat round the farm, soft hills from 16 blocks away
+fn height(x: i64, z: i64) -> i64 {
+    let d: i64 = mx(ab(x - (OX + 12)), ab(z - (OZ + 6)));
+    let k: i64 = mn(mx((d - 16) / 3, 0), 8);
+    return 20 + ((wave(x + z / 2) + wave(z - x / 3)) / 5) * k / 8;
+}
+fn in_field(x: i64, z: i64) -> bool { return x >= OX + 3 && x <= OX + 15 && z >= OZ + 3 && z <= OZ + 11; }
+fn on_fence(x: i64, z: i64) -> bool {
+    if (x < OX + 18 || x > OX + 24 || z < OZ + 4 || z > OZ + 10) { return false; }
+    return x == OX + 18 || x == OX + 24 || z == OZ + 4 || z == OZ + 10;
+}
+
+// one piece of the land: grass over earth over rock, the soil of the field, the fence of the pen, the crate, a few tufts
+@land
+fn land(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            let h: i64 = height(x, z);
+            vox_box(at(x, 0, z), at(x, h - 3, z), ROCK, -1);
+            vox_box(at(x, h - 2, z), at(x, h - 2, z), DIRT, -1);
+            vox_set(x, h - 1, z, in_field(x, z) ? TILLED : GRASS);
+            if (on_fence(x, z)) { vox_box(at(x, h, z), at(x, h + 1, z), FENCE, -1); }
+            else if (x == OX + 9 && z == OZ) { vox_set(x, h, z, CRATE); }
+            else if (!in_field(x, z) && scatter(x, z) % 11 == 1 && (x < OX || x > OX + 26 || z < OZ - 4 || z > OZ + 14)) { vox_set(x, h, z, TUFT); }
+        }
+    }
+}
+
+// what a wheat plant looks like at an age
+fn look(age: i64) -> i64 {
+    if (age >= RIPE_AT) { return RIPE; }
+    if (age >= YOUNG_AT) { return YOUNG; }
+    return SEED;
+}
+fn show(id: i64, b: i64) {
+    let x: i64 = thing_get(id, 1);
+    let y: i64 = thing_get(id, 2);
+    let z: i64 = thing_get(id, 3);
+    if (vox_get(x, y, z) != b) { vox_set(x, y, z, b); }
+}
+// A plant grows by the ticks since it last ran (thing_get field 8): awake it is a few ticks, after a walk away it is all the time it slept. The same call does both.
+fn grow(id: i64) {
+    let s: i64 = thing_get(id, 8);
+    let age: i64 = mn(thing_get(id, 4) + s, 100000);
+    if (s > 0) { thing_set(id, 4, age); thing_set(id, 8, 0); }
+    show(id, look(age));
+}
+
+// called once for each thing when its piece comes back, with the ticks it slept; the pieces and their blocks are in
+@wake
+fn woke(id: i64, kind: i64, slept: i64) {
+    if (kind == WHEAT) { grow(id); }
+    if (kind == CATTLE) { show(id, COW); }
+}
+
+fn solid(b: i64) -> bool { return b == FENCE || b == CRATE || b == COW || b == ROCK; }
+
+// the plant (or the place of one) the player stands at: the field's soil has a plot every two blocks
+fn plot_x(bx: i64) -> i64 { return OX + 4 + (((bx - OX - 3) >> 1) * 2); }
+fn plot_z(bz: i64) -> i64 { return OZ + 4 + (((bz - OZ - 3) >> 1) * 2); }
+fn on_plot(bx: i64, bz: i64) -> bool { return bx >= OX + 3 && bx <= OX + 14 && bz >= OZ + 3 && bz <= OZ + 10; }
+
+// looks at the wheat round the player: how many plants are young, how many are ripe
+fn look_round(bx: i64, bz: i64) {
+    near_seed = 0;
+    near_ripe = 0;
+    let n: i64 = thing_near(bx, bz, 40, WHEAT);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let id: i64 = thing_nth(i);
+        if (frame() % 15 == 0) { grow(id); }
+        if (thing_get(id, 4) >= RIPE_AT) { near_ripe += 1; } else { near_seed += 1; }
+    }
+}
+
+fn act(bx: i64, bz: i64) {
+    // A on a ripe plant within three blocks: harvest it (and the plot is free again)
+    let n: i64 = thing_near(bx, bz, 3, WHEAT);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let id: i64 = thing_nth(i);
+        if (thing_get(id, 4) >= RIPE_AT) {
+            show(id, 0);
+            thing_del(id);
+            carry += 1;
+            return;
+        }
+    }
+    // A on the soil: sow the plot (nothing if a plant is there)
+    if (on_plot(bx, bz)) {
+        let x: i64 = plot_x(bx);
+        let z: i64 = plot_z(bz);
+        if (thing_near(x, z, 0, WHEAT) == 0) {
+            let id: i64 = thing_put(WHEAT, x, height(x, z), z, 0, 0, 0, 0);
+            if (id > 0) { show(id, SEED); }
+        }
+    }
+}
+
+// The crate's grain is a thing of its own: it stays with the piece. A thing's id is new every time it wakes, so the crate and the cow are looked for by their place, never kept.
+fn crate_id() -> i64 { return thing_near(OX + 9, OZ, 0, STORE) > 0 ? thing_nth(0) : 0; }
+fn cow_id() -> i64 { return thing_near(OX + 21, OZ + 7, 4, CATTLE) > 0 ? thing_nth(0) : 0; }
+fn crate_grain() -> i64 { let c: i64 = crate_id(); return c > 0 ? thing_get(c, 4) : 0; }
+fn deposit() {
+    let c: i64 = crate_id();
+    if (carry > 0 && c > 0) {
+        thing_set(c, 4, thing_get(c, 4) + carry);
+        carry = 0;
+    }
+}
+
+// the cow walks about in the pen, a step now and then (while its piece sleeps it does nothing: it is where it was)
+fn move_cow() {
+    if (frame() % 40 != 0) { return; }
+    let c: i64 = cow_id();
+    if (c == 0) { return; }
+    let x: i64 = thing_get(c, 1);
+    let z: i64 = thing_get(c, 3);
+    let y: i64 = thing_get(c, 2);
+    let r: i64 = scatter(frame(), c) & 3;
+    let nx: i64 = x + (r == 0 ? 1 : (r == 1 ? 0 - 1 : 0));
+    let nz: i64 = z + (r == 2 ? 1 : (r == 3 ? 0 - 1 : 0));
+    if (nx > OX + 18 && nx < OX + 24 && nz > OZ + 4 && nz < OZ + 10 && vox_get(nx, y, nz) == 0) {
+        vox_set(x, y, z, 0);
+        vox_set(nx, y, nz, COW);
+        thing_set(c, 1, nx);
+        thing_set(c, 3, nz);
+    }
+}
+
+// a new world has no crate and no cow: they are made once (the world remembers them after that)
+fn find_or_make() {
+    if (crate_id() == 0) { thing_put(STORE, OX + 9, height(OX + 9, OZ), OZ, 0, 0, 0, 0); }
+    if (cow_id() == 0) {
+        let c: i64 = thing_put(CATTLE, OX + 21, height(OX + 21, OZ + 7), OZ + 7, 0, 0, 0, 0);
+        if (c > 0) { show(c, COW); }
+    }
+    if (crate_id() > 0 && cow_id() > 0) { made = 1; }
+}
+
+// the one thing to do next, in at most 25 letters
+fn next_line(bx: i64, bz: i64, far: bool) {
+    if (vox_ready() < 40) { text("THE MEADOW IS COMING UP"); return; }
+    if (far) { text("GO BACK TO THE FARM"); return; }
+    let to_crate: i64 = mx(ab(bx - (OX + 9)), ab(bz - OZ));
+    if (carry > 0) {
+        if (to_crate <= 3) { text("B: PUT GRAIN IN THE CRATE"); } else { text("WALK TO THE CRATE"); }
+        return;
+    }
+    if (near_ripe > 0) {
+        if (thing_near(bx, bz, 3, WHEAT) > 0) { text("A: HARVEST RIPE WHEAT"); } else { text("WHEAT IS RIPE: GO AND PICK"); }
+        return;
+    }
+    if (near_seed > 0) { text("WALK FAR, THEN COME BACK"); return; }
+    text("A: SOW WHEAT ON THE SOIL");
+}
+
+@on_tick
+fn tick() {
+    if (btn(2)) { yaw = yaw - 24; }
+    if (btn(3)) { yaw = yaw + 24; }
+    let mut nx: i64 = px;
+    let mut nz: i64 = pz;
+    if (btn(0)) { nx = px + (isin(yaw) * 70) / 256; nz = pz + (isin(yaw + 1024) * 70) / 256; }
+    if (btn(1)) { nx = px - (isin(yaw) * 70) / 256; nz = pz - (isin(yaw + 1024) * 70) / 256; }
+    if (!solid(vox_get(nx >> 8, height(nx >> 8, nz >> 8), nz >> 8))) { px = nx; pz = nz; }
+    let bx: i64 = px >> 8;
+    let bz: i64 = pz >> 8;
+    let far: bool = mx(ab(bx - (OX + 12)), ab(bz - (OZ + 6))) > 60;
+    if (made == 0 && vox_ready() >= 40) { find_or_make(); }
+    look_round(bx, bz);
+    if (btnp(4)) { act(bx, bz); }
+    if (btnp(5) && mx(ab(bx - (OX + 9)), ab(bz - OZ)) <= 3) { deposit(); }
+    move_cow();
+    vox_cam(px, (height(bx, bz) + 2) * 256, pz);
+    vox_look(yaw, 0 - 90, 24, 0);
+    cls(1);
+    vox_draw();
+    color(0);
+    rect(0, 0, 160, 21);
+    color(10);
+    cursor(2, 2);
+    next_line(bx, bz, far);
+    color(2);
+    cursor(2, 12);
+    text("GRAIN "); num(carry); text("  CRATE "); num(crate_grain());
+    cursor(2, 134);
+    color(2);
+    text(vox_saved() == 0 ? "SAVED" : "SAVING");
+    text("  FARMS "); num(vox_world_count());
+}
+
+@entry
+fn start() {
+    palette(r"""
+        10141f:NIGHT 63a9dc:SKY cfe4ee:HAZE 2f6f33:MOSS
+        5fa84a:GRASS 8a5a36:SOIL 5a3a22:FURROW 70757d:ROCK
+        a3a8b0:STONE d4a62a:GRAIN f0d777:STRAW 4aa03a:SPROUT
+        b88347:WOOD f2eee6:HIDE 3a3a3a:SPOT e0e0e0:PAPER
+    """);
+    vox_tex(r"""
+        44444444
+        43444444
+        44444344
+        44444444
+        44344444
+        44444434
+        44444444
+        43444444
+    """, 0);
+    vox_tex(r"""
+        44444444
+        44444444
+        55555555
+        55655555
+        55555565
+        56555555
+        55555555
+        55565555
+    """, 1);
+    vox_tex(r"""
+        55555555
+        55655555
+        55555565
+        56555555
+        55555555
+        55565555
+        65555555
+        55555655
+    """, 2);
+    vox_tex(r"""
+        77777777
+        77787777
+        78777777
+        77777787
+        77777777
+        77877777
+        77777777
+        77778777
+    """, 3);
+    vox_tex(r"""
+        55555555
+        66666666
+        55555555
+        66666666
+        55555555
+        66666666
+        55555555
+        66666666
+    """, 4);
+    vox_tex(r"""
+        ........
+        ........
+        ........
+        ........
+        ..b..b..
+        ..b.bb..
+        .bb.b.b.
+        bb.bb.bb
+    """, 5);
+    vox_tex(r"""
+        ........
+        ..b...b.
+        ..b..bb.
+        .bb..b..
+        .b.bbb..
+        .b.b.b..
+        bb.b.bb.
+        b..b..b.
+    """, 6);
+    vox_tex(r"""
+        ..a..a..
+        ..9.a9..
+        .a9.9a..
+        .99a99a.
+        ..9a9a9.
+        .a99a99.
+        ..9.9.9.
+        .9a.9a9.
+    """, 7);
+    vox_tex(r"""
+        cccccccc
+        66666666
+        cccccccc
+        cccccccc
+        66666666
+        cccccccc
+        cccccccc
+        66666666
+    """, 8);
+    vox_tex(r"""
+        66666666
+        6cccccc6
+        6c6cc6c6
+        6cc66cc6
+        6cc66cc6
+        6c6cc6c6
+        6cccccc6
+        66666666
+    """, 9);
+    vox_tex(r"""
+        dddddddd
+        deeddddd
+        deedddde
+        dddddeed
+        dddddeed
+        ddeedddd
+        ddeedddd
+        dddddddd
+    """, 10);
+    vox_tex(r"""
+        ........
+        ....4...
+        .4..4.4.
+        .4.44.4.
+        ..4.4.4.
+        ..4.4...
+        ...44...
+        ...34...
+    """, 11);
+    vox_block(ROCK, 3, 3, 0);
+    vox_block(DIRT, 2, 2, 0);
+    vox_block(GRASS, 1, 0, 0);
+    vox_block(TILLED, 4, 4, 0);
+    vox_block(SEED, 5, 5, 256 + 8);
+    vox_block(YOUNG, 6, 6, 256 + 8);
+    vox_block(RIPE, 7, 7, 256 + 8);
+    vox_block(FENCE, 8, 8, 0);
+    vox_block(CRATE, 9, 9, 0);
+    vox_block(COW, 10, 10, 0);
+    vox_block(TUFT, 11, 11, 256 + 8);
+    vox_sky(1, 2, 0, 0);
+    vox_endless(SEED_WORLD);
+}

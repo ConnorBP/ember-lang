@@ -1924,6 +1924,146 @@ fn wake_probe() {
   }
 }
 
+
+// ------------------------------------------------------------------ console/examples/farm.ember: sow, walk 150 blocks away, come back, harvest; the program killed at any moment
+// The farm lies at (100,000,000, -50,000,000). The player starts at (OX + 7, OZ - 3) looking along +z and walks 70 units (0.27 block) a tick, so a scripted walk is exact.
+const int64_t kOX = 100000000, kOZ = -50000000;
+struct FarmRun {
+  MemHost h;
+  bool loaded = false;
+  void tick(int buttons = 0, int n = 1) { for (int i = 0; i < n; ++i) { ec_tick(buttons); h.poll(); } }
+  void press(int bit) { tick(1 << bit); tick(0); }   // a button is pressed and let go (the next tick's btnp)
+  bool start(const std::string& src, int be, const MemHost* from, int level = 0) {
+    vox::reg_test_knob(0, 0);
+    ec_set_codegen_level(level);
+    loaded = load_cart(src, be);
+    if (!loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); return false; }
+    ec_reg_attach(1);
+    if (from) h = *from;
+    return true;
+  }
+  bool ready(int max = 3000) { for (int t = 0; t < max; ++t) { tick(); if (ec_vox_info(9) >= 40 && vox::things_awake() >= 2) return true; } return false; }
+  void flush() { for (int i = 0; i < 8; ++i) { ec_reg_flush(); h.poll(); h.poll(); if (!ec_reg_busy()) break; } }
+};
+int64_t farm_block(int64_t dx, int64_t dz) { return vox::get(kOX + dx, 20, kOZ + dz); }
+std::vector<int64_t> farm_plants() { std::vector<int64_t> v; for (int64_t z = 4; z <= 10; z += 2) v.push_back(farm_block(8, z)); return v; }
+struct FarmCounts { int64_t crops = 0, crates = 0, cows = 0, wrong_look = 0; };
+FarmCounts farm_things() {   // what stands round the farm (awake): and whether every plant's block is the look of its age
+  FarmCounts c;
+  int64_t u = 0;
+  const int64_t n = vox::thing_near(kOX + 12, kOZ + 6, 40, 0, &u);
+  for (int64_t i = 0; i < n; ++i) {
+    const int64_t id = vox::thing_nth(i, &u), kind = t_get(id, 0);
+    if (kind == 1) {
+      ++c.crops;
+      const int64_t age = t_get(id, 4) + t_get(id, 8);
+      const int64_t want = age >= 900 ? 7 : (age >= 300 ? 6 : 5);
+      if (vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3)) != want) ++c.wrong_look;
+    } else if (kind == 2) ++c.crates;
+    else if (kind == 3) { ++c.cows; if (vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3)) != 10) ++c.wrong_look; }
+  }
+  return c;
+}
+struct FarmOut {
+  bool ok = false;
+  std::vector<int64_t> before, home, after;
+  int64_t awake_home = -1, awake_far = -1, first_sight_bad = 0, crate_grain = -1, crops_left = -1, ripe_ticks = 0;
+  MemHost kept;
+  bool operator==(const FarmOut& o) const { return before == o.before && home == o.home && after == o.after && awake_home == o.awake_home && awake_far == o.awake_far && crate_grain == o.crate_grain && crops_left == o.crops_left && first_sight_bad == o.first_sight_bad; }
+};
+FarmOut farm_play(const std::string& src, int be, int level, std::vector<MemHost>* snaps = nullptr) {
+  FarmOut o;
+  FarmRun r;
+  if (!r.start(src, be, nullptr, level) || !r.ready()) return o;
+  r.tick(1 << 0, 26);                                              // forward to the first plot (z = OZ + 4)
+  r.press(4);
+  for (int k = 0; k < 3; ++k) { r.tick(1 << 0, 8); r.press(4); }   // the plots at OZ + 6, 8, 10
+  r.tick(0, 5);
+  o.before = farm_plants();
+  o.awake_home = vox::things_awake();
+  r.tick(1 << 0, 560 - 8);                                         // 150 blocks away along +z: the farm leaves the window
+  o.awake_far = vox::things_awake();
+  for (int t = 0; t < 1200; ++t) { r.tick(0); if (snaps && t % 6 == 0 && snaps->size() < 200) snaps->push_back(r.h); }
+  // the same way back; from the first tick a plant is in sight its block must be the ripe one
+  const int back = 26 + 3 * 8 + (560 - 8);   // the ticks walked forward: the same number back is home
+  for (int t = 0; t < back + 60; ++t) {
+    r.tick(t < back ? (1 << 1) : 0);
+    if (t < back + 20) {
+      int64_t u = 0;
+      const int64_t n = vox::thing_near(kOX + 8, kOZ + 7, 8, 1, &u);
+      for (int64_t i = 0; i < n; ++i) { const int64_t id = vox::thing_nth(i, &u); if (vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3)) != 7) ++o.first_sight_bad; }
+    }
+  }
+  o.home = farm_plants();
+  // harvest: the two plots near, then the two others, then the crate
+  r.tick(1 << 0, 26);
+  for (int k = 0; k < 2; ++k) r.press(4);
+  r.tick(1 << 0, 16);
+  for (int k = 0; k < 2; ++k) r.press(4);
+  r.tick(1 << 1, 18);
+  r.press(5);
+  o.after = farm_plants();
+  int64_t u = 0;
+  o.crops_left = vox::thing_near(kOX + 12, kOZ + 6, 40, 1, &u);
+  if (vox::thing_near(kOX + 9, kOZ, 0, 2, &u) == 1) o.crate_grain = t_get(vox::thing_nth(0, &u), 4);
+  r.flush();
+  o.kept = r.h;
+  o.ok = true;
+  return o;
+}
+void farm_example_test(const std::string& repo) {
+  std::string src;
+  if (FILE* f = std::fopen((repo + "/console/examples/farm.ember").c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) src.push_back(char(c)); std::fclose(f); }
+  ok(!src.empty(), "farm: the example is read");
+  if (src.empty()) return;
+  std::vector<MemHost> snaps;
+  const FarmOut a = farm_play(src, 1, 0, &snaps);
+  ok(a.ok, "farm: the example loads on the interpreter and plays");
+  if (!a.ok) return;
+  const std::vector<int64_t> seeds(4, 5), ripe(4, 7), empty(4, 0);
+  ok(a.before == seeds && a.awake_home == 6, "farm: four plots are sown (a seedling each); the crate, the cow and the four plants are six things (" + std::to_string(a.awake_home) + ")");
+  ok(a.awake_far == 0, "farm: 150 blocks away nothing of the farm is awake (" + std::to_string(a.awake_far) + ")");
+  ok(a.home == ripe, "farm: coming back, every plant is ripe (the ticks it slept were counted)");
+  ok(a.first_sight_bad == 0, "farm: from the first tick a plant can be seen its block is the ripe one (" + std::to_string(a.first_sight_bad) + " looks at an unwoken plant)");
+  if (std::getenv("FARM_TRACE")) { for (int64_t v : a.after) std::fprintf(stderr, "after %lld ", (long long)v); std::fprintf(stderr, "left %lld grain %lld\n", (long long)a.crops_left, (long long)a.crate_grain); }
+  ok(a.after == empty && a.crops_left == 0 && a.crate_grain == 4, "farm: harvested, the field is bare and the crate holds the four grains (" + std::to_string(a.crate_grain) + ")");
+  // the same on the JIT, at every level
+  for (int level = 0; level <= 2; ++level) {
+    const FarmOut j = farm_play(src, 0, level);
+    ok(j.ok && j == a, "farm: the same game on the JIT level " + std::to_string(level) + " as on the interpreter");
+  }
+  ec_set_codegen_level(0);
+  // the control: without @wake the plants stand unwoken for a while (the block is the old one)
+  {
+    std::string nowake = src;
+    const size_t at = nowake.find("@wake\n");
+    nowake.replace(at, 6, "");
+    const FarmOut n = farm_play(nowake, 1, 0);
+    control("farm: a cart without @wake shows plants that are not ripe yet", n.ok && n.first_sight_bad > 0);
+  }
+  // the program killed at 200 moments of the walk: what the host held starts a farm again, never a broken one (a plant whose block does not fit its age, a second crate or cow)
+  int64_t bad = 0, started = 0, with_crops = 0;
+  for (const MemHost& m : snaps) {
+    FarmRun k;
+    if (!k.start(src, 1, &m, 0) || !k.ready(2500)) { ++bad; continue; }
+    k.tick(0, 20);
+    const FarmCounts c = farm_things();
+    ++started;
+    if (c.crates != 1 || c.cows != 1 || c.wrong_look != 0 || (c.crops != 0 && c.crops != 4)) ++bad;
+    if (c.crops == 4) ++with_crops;
+  }
+  ok(started == 200 && bad == 0, "farm: 200 kills of the program during the walk: every restart is a whole farm (" + std::to_string(started) + " restarts, " + std::to_string(bad) + " broken, " + std::to_string(with_crops) + " with the four plants)");
+  // the stored farm, after the game is over: a new program starts from it with the field bare and the grain in the crate
+  FarmRun k;
+  if (k.start(src, 1, &a.kept, 0) && k.ready(2500)) {
+    k.tick(0, 20);
+    const FarmCounts c = farm_things();
+    ok(c.crops == 0 && c.crates == 1 && c.cows == 1 && c.wrong_look == 0, "farm: after a restart the crate and the cow stand where they were");
+    int64_t u = 0;
+    ok(vox::thing_near(kOX + 9, kOZ, 0, 2, &u) == 1 && t_get(vox::thing_nth(0, &u), 4) == 4, "farm: and the crate still holds the four grains");
+  } else ok(false, "farm: the stored farm starts again");
+}
+
 int main(int argc, char** argv) {
   std::string repo; bool write_things = false, review = false;
   for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
@@ -1947,7 +2087,7 @@ int main(int argc, char** argv) {
   things_tests();
   wake_tests();
   things_review_tests(false);
-  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); }
+  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); farm_example_test(repo); }
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;
