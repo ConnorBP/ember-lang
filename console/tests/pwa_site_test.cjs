@@ -247,6 +247,23 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     await w.fetchEvent(u + '&again=1').answer();
     check(w.log.fetched.length === before + 1, 'the second try (&again=1) is fetched, not taken from the worker\'s cache');
   }
+  { // the list of games has no stamp in its address: a newer build's page must get the server's list, not this version's (or it would run this version's games)
+    const u = SCOPE + 'carts/index.json';
+    const before = w.log.fetched.length;
+    const online = await (await w.fetchEvent(u, { cache: 'no-cache' }).answer()).text();
+    check(online === 'file ' + u && w.log.fetched.length === before + 1 && w.log.fetched[before] === u, 'online, the list of games comes from the network, not from the worker\'s cache');
+    const cached = new Map([[u, new Response('CACHED LIST')]]);
+    const off = boot(() => { throw new TypeError('Failed to fetch'); });
+    off.store.set('ember-pocket-' + VERSION, new Map(cached));
+    check((await (await off.fetchEvent(u, { cache: 'no-cache' }).answer()).text()) === 'CACHED LIST', 'offline, the list of games comes from the worker\'s cache');
+    const sick = boot(() => new Response('boom', { status: 503 }));
+    sick.store.set('ember-pocket-' + VERSION, new Map([[u, new Response('CACHED LIST')]]));
+    check((await (await sick.fetchEvent(u).answer()).text()) === 'CACHED LIST', 'and so it does when the server fails');
+    const none = boot(() => { throw new TypeError('Failed to fetch'); });
+    let failedList = false;
+    try { const r = await none.fetchEvent(u).answer(); failedList = r.type === 'error'; } catch (err) { failedList = true; }
+    check(failedList, 'offline with no copy the list fails like any request without a network');
+  }
   { // a half-updated site: a game that is not the one its address names cannot be installed
     const bad = boot((url) => { const g = gameFile(url); return g ? basic(new Response(Buffer.concat([g, Buffer.from(' ')]))) : okServe(url); });
     let refusedGame = false;
