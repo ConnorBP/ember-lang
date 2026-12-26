@@ -329,6 +329,15 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .info-btn span { position: relative; display: block; pointer-events: none; }
 @media (hover: hover) { .info-btn:hover { filter: brightness(1.18); } }
 .info-btn[aria-expanded=true] { filter: brightness(1.18); box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
+/* the mute button: the look of the ? button, a speaker on it; the same setting as the toolbar's Sound button */
+.controls .mute-btn { right: calc(var(--u) * 2 + max(20px, var(--u) * 6) + max(var(--u) * 4, 14px)); display: flex; align-items: center; justify-content: center; }
+.mute-btn svg { position: relative; z-index: 1; display: block; width: 72%; height: 72%; pointer-events: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mute-btn .mu-box { fill: currentColor; stroke-width: 1.2; }
+.mute-btn .mu-off { display: none; }
+.mute-btn[aria-pressed=true] { color: var(--stripe-2); }
+.mute-btn[aria-pressed=true] .mu-on { display: none; }
+.mute-btn[aria-pressed=true] .mu-off { display: inline; }
+html.embed .controls .mute-btn { display: none !important; }   /* a frame has its own Sound button */
 .keymap {
   position: absolute; z-index: 40; right: calc(var(--u) * -4); width: calc(var(--u) * 92);
   bottom: calc(100% - var(--u) * 1 + 8px); max-height: calc(var(--u) * 140); overflow: auto;
@@ -2065,6 +2074,7 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
   width: max(20px, calc(var(--u) * 6));
   height: max(20px, calc(var(--u) * 6));
 }
+.shell.shell-plus .mute-btn { right: auto; left: calc(var(--u) * 50.3 - max(10px, var(--u) * 3)); top: calc(var(--u) * 5.3 - max(10px, var(--u) * 3)); }   /* between L3 and the face buttons */
 .shell.shell-plus .keymap {
   right: calc(var(--u) * -3);
   width: calc(var(--u) * 98);
@@ -2150,6 +2160,7 @@ html.embed-shell .shell.shell-plus.pw .controls .embed-open { top: auto; bottom:
 .shell.shell-plus.pw .stick-click span, .shell.shell-plus.pw .info-btn span { position: relative; z-index: 1; }
 .shell.shell-plus.pw .stick-click { font-size: 10px; }
 .shell.shell-plus.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.shell.shell-plus.pw .mute-btn svg { width: 18px; height: 18px; }
 .shell.shell-plus.pw .controls .down, .shell.shell-plus.pw .stick-click.down, .shell.shell-plus.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
 .shell.shell-plus.pw .stick-click.down::before, .shell.shell-plus.pw .stick-click.is-active::before, .shell.shell-plus.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
 .shell.shell-plus.pw .keymap {

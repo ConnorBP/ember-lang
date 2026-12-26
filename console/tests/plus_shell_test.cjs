@@ -279,7 +279,7 @@ function overlaps(ia, a, ib, b) {   // round controls (their box is a circle) by
 function wideProblems(L, v) {
   const bad = [];
   const ids = Object.keys(L.rects);
-  ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn'].forEach((id) => { if (!L.rects[id]) bad.push('missing ' + id); });
+  ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn', 'btnMute'].forEach((id) => { if (!L.rects[id]) bad.push('missing ' + id); });
   ids.forEach((id) => {
     const r = L.rects[id], min = /^btn[ABXY]$/.test(id) ? 44 : /^stick/.test(id) ? 96 : 40;
     if (Math.min(r.w, r.h) < min - 0.01) bad.push(id + ' zone ' + r.w + 'x' + r.h + ' under ' + min);
@@ -394,7 +394,7 @@ test('plusPadCaps: the shell adds its sticks and buttons only for a player who c
 test('setWide: boxes go onto the elements; a rotation releases what was held; the same layout again does not', () => {
   const shellEl = makeEl('shell');
   const els = Object.create(null);
-  const ids = ['btnX', 'btnY', 'btnL1', 'btnR1', 'btnL2', 'btnR2', 'btnL3', 'btnR3', 'btnA', 'btnB', 'btnSelect', 'btnStart', 'dpad', 'infoBtn'];
+  const ids = ['btnX', 'btnY', 'btnL1', 'btnR1', 'btnL2', 'btnR2', 'btnL3', 'btnR3', 'btnA', 'btnB', 'btnSelect', 'btnStart', 'dpad', 'infoBtn', 'btnMute'];
   ids.forEach((id) => { els[id] = makeEl(id); shellEl._setChild('#' + id, els[id]); });
   const stickL = makeEl('stickL', { left: 0, top: 0, width: 100, height: 100 }), stickR = makeEl('stickR', { left: 200, top: 0, width: 100, height: 100 });
   stickL._setChild('.stick-well', makeEl('wl', { left: 0, top: 0, width: 100, height: 100 })); stickR._setChild('.stick-well', makeEl('wr', { left: 200, top: 0, width: 100, height: 100 }));

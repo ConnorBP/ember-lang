@@ -880,7 +880,8 @@ voice(2, 9);  beep(440, 120);         // a steady triangle note
 ```
 
 Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms. Sound starts after your first click or
-key press (browsers insist), and the toolbar has a mute toggle and a volume slider.
+key press (browsers insist). The speaker button on the console (or the key M) mutes everything, say to listen to
+your own music, and is remembered; the toolbar has the same toggle and a volume slider.
 
 For short sounds such as a jingle, keep a sequencer in globals (a note array, an index and a countdown) and
 start one note every few ticks, as LAST EMBER's `tick_seq()` does. For background music, use a tune:

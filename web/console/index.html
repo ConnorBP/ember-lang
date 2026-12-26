@@ -109,6 +109,7 @@
             <button type="button" class="pill pill-select" data-bit="7" id="btnSelect" aria-label="SELECT (Shift)"><i></i><span>SELECT</span></button>
             <button type="button" class="pill pill-start" data-bit="6" id="btnStart" aria-label="START (Enter)"><i></i><span>START</span></button>
             <div class="grille" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <button type="button" class="info-btn mute-btn" id="btnMute" aria-label="Mute the sound" aria-pressed="false" title="Mute (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="mu-box" d="M3.5 9.4v5.2h3.7l4.8 4V5.4l-4.8 4z"/><path class="mu-on" d="M15 9.2a4 4 0 0 1 0 5.6M17.7 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="mu-off" d="M15.4 9.3l5.4 5.4M20.8 9.3l-5.4 5.4"/></svg></button>
             <button type="button" class="info-btn" id="infoBtn" aria-label="Keys and controls" aria-expanded="false" aria-controls="keymap" aria-describedby="keymap"><span aria-hidden="true">?</span></button>
             <div class="keymap" id="keymap" role="region" aria-label="Keys and controls" hidden>
               <div class="km-head"><span class="km-title">KEYS</span><span class="km-lines" aria-hidden="true"><i class="s1"></i><i class="s2"></i></span></div>
@@ -125,11 +126,13 @@
                 <dt>Left stick</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
                 <dt>Right stick</dt><dd><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></dd>
                 <dt>Gamepad</dt><dd>any standard controller</dd>
+                <dt>Mute</dt><dd><kbd>M</kbd> or the speaker button</dd>
                 <dt>Menu</dt><dd><kbd>Shift</kbd>+<kbd>Enter</kbd> (Select+Start)</dd>
               </dl>
               <div class="km-mouse"><label><input type="checkbox" id="chkMouseLook"> Mouse look (click the screen; Esc leaves)</label></div>
               <dl class="km-list km-game km-touch">
                 <dt>Touch</dt><dd>D-pad, A, B, START and SELECT: the buttons on the console</dd>
+                <dt>Mute</dt><dd>the speaker button on the console</dd>
               </dl>
               <div class="km-sub">In the editor</div>
               <dl class="km-list km-ed km-fine">
