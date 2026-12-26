@@ -53,6 +53,7 @@ runtime_trap_math_ovf_neg_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_ovf_sub_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_udiv0_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_meter_big_struct_copy_loop.ember	refused:CopyBytes
+runtime_trap_resize_huge.ember	refused:aggregate_slot
 runtime_trap_resize_negative.ember	refused:aggregate_slot
 runtime_trap_resize_quota.ember	refused:aggregate_slot
 runtime_trap_store_array_cap_oom.ember	refused:native:array_new
