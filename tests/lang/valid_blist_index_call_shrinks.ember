@@ -1,0 +1,17 @@
+// expect: 370174
+// The length is read after the index call also when the call removes elements, with struct elements, a field of the element, a list in a struct, and a native in the index.
+struct Unit { hp: i64; at: i64; }
+struct World { pool: Unit[..4]; n: i64; }
+global w: World;
+global pool: Unit[..8];
+fn drop() -> i64 { remove(w.pool, 1); return 1; }
+fn grow2() -> i64 { push(pool, Unit { hp: 70, at: 7 }); push(pool, Unit { hp: 80, at: 8 }); return 2; }
+fn main() -> i64 {
+    push(w.pool, Unit { hp: 1, at: 1 }); push(w.pool, Unit { hp: 2, at: 2 }); push(w.pool, Unit { hp: 3, at: 3 });
+    let a = w.pool[drop()].hp;           // after the call the list is [1, 3]: index 1 is the 3
+    push(pool, Unit { hp: 60, at: 6 });
+    pool[grow2()].at = 99;
+    let b = pool[grow2() + 1].hp;       // pool is now 5 long: index 3 is the 70 of the second call
+    let c = pool[abs(-1.0) as i64].at;            // a native in the index is not rewritten
+    return a * 100000 + b * 1000 + c * 10 + pool[2].at + len(pool);
+}

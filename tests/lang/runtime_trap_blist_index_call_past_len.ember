@@ -1,0 +1,5 @@
+// expect-trap: bounds check
+// The length is read after the index call: the call removes the last element, so the index it returns is now one past the end.
+global pool: i64[..4];
+fn last_then_pop() -> i64 { let i = len(pool) - 1; pop(pool); return i; }
+fn main() -> i64 { push(pool, 1); push(pool, 2); push(pool, 3); return pool[last_then_pop()]; }

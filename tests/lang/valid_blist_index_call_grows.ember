@@ -1,0 +1,10 @@
+// expect: 310205
+// The length of a bounded list is read AFTER the index expression ran: `pool[spawn()]` where spawn() pushes to pool reads the new element.
+global pool: i64[..4];
+fn spawn() -> i64 { push(pool, 10 * (len(pool) + 1)); return len(pool) - 1; }
+fn main() -> i64 {
+    let a = pool[spawn()];
+    let b = pool[spawn()];
+    pool[spawn()] = 5;
+    return a * 1000 + b * 10 + pool[2] + len(pool) * 100000;
+}

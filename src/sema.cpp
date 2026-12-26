@@ -7124,6 +7124,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             bt = ix->base->ty;
             ix->tc_list = true;
         }
+        const Type* pre_it = nullptr;   // the type of the index, when it was checked early
         if (const Type* titems = tc_items(bt)) {
             if (!tc_pristine) {
                 sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
@@ -7134,8 +7135,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             note_index_name(ix->loc, *tc_pristine);
             ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
             bt = ix->base->ty;
+            pre_it = check_expr(*ix->index);
+            if (tc_may_run_code(*ix->index) && !tc_gc_storage(*ix->base)) {   // (a list inside a GC box keeps the old order: the call may drop the box the length would be read from)
+                // `pool[spawn()]`: the length is read AFTER the index ran (the call may push or remove). `items[..len][i]` reads the
+                // length first, so it is written `items[i..len][0]`: a view works out its bounds in the order base, lo, hi, and traps
+                // when i < 0 or i > len; the element 0 of it traps when i == len.
+                auto* vw = static_cast<ViewExpr*>(ix->base.get());
+                if (!is_num_int(pre_it))
+                    sema_err("array index must be an integer (got " + pre_it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
+                vw->lo = std::move(ix->index);
+                ix->index = tc::int_lit(0, ix->loc);
+                pre_it = nullptr;
+            }
         }
-        const Type* it = check_expr(*ix->index);
+        const Type* it = pre_it ? pre_it : check_expr(*ix->index);
         if (!is_num_int(it))
             sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
         if (ix->tc_list && tc_may_run_code(*ix->index))

@@ -92,24 +92,27 @@ into the current frame. This is safe **only** because:
   current frame is fine **for a callee that does not retain the ptr past
   the frame** (callee's frame is nested strictly inside the caller's - the
   local array is still alive for the callee's entire synchronous
-  execution). The provenance tag blocks the **three Stage-1 escape routes**
-  - C1 (return), C2a (global-store), and C2b (global-rooted `FieldExpr`/
-  `IndexExpr` store) - for both the `ViewExpr`-over-fixed-array class and
-  the `StringLit`-derived-`slice<u8>` class (Stage 1, commit `8062195`, see
-  `../ROADMAP.md` "Slice-of-stack-local escape safety — STAGE 1 DONE,
-  STAGE 2 DEFERRED"). **C3** (a stack-backed slice passed to a native that
-  may retain the ptr) and **C5** (a stack-backed slice passed to a script
-  fn / fn-handle / cross-module call that may retain it) are an **open
-  hole** that is **not yet guarded** at the call-arg sites (Stage 2
-  deferred): a retaining callee dangles the ptr. Closing C3/C5 needs a real
-  borrow/escape analysis (propagate the localview bit through a call's
-  return value, reject only at the actual escape point, and add a
-  `borrows`/`retains` annotation to `NativeSig` so C3 can distinguish
-  copying natives like `string_from_slice` from retaining ones). No
-  shipped native retains a slice ptr today, so C3 is "accidentally safe";
-  C5 (a retaining script fn) is the residual live hole. See
-  `../../demo/SLICE_ESCAPE_SAFETY_INVESTIGATION.md` for the 5-category
-  escape matrix.
+  execution). A callee that **retains** the pointer is refused instead:
+  the provenance tag blocks every escape route of a stack-backed slice.
+  Stage 1 closed **C1** (return), **C2a** (global-store) and **C2b**
+  (global-rooted `FieldExpr`/`IndexExpr` store); Stage 2 closed **C3** (a
+  stack-backed slice passed to a native that may retain the pointer) and
+  **C5** (passed to a script fn, fn-handle or cross-module call that may
+  retain it). A native says whether it retains with `NativeSig::retains`
+  (default: it copies or only borrows). For script fns a call-graph
+  fixpoint (`compute_borrow_retain`) works out, per parameter, whether it
+  flows to the return (borrowed) or is stored to a global, passed to a
+  retaining native or passed on to a retained parameter (retained,
+  transitively, also through mutual recursion). A retained parameter
+  rejects a stack-backed argument at the call site; a borrowed one does
+  not, but the call's result is tagged stack-backed again, so `return
+  id(a[..])` and `g = id(a[..])` are refused at the real escape point
+  while `let r = id(a[..]); r[0]` compiles. Calls through fn-handles and
+  into other modules (the callee body is not visible) fail closed for
+  stack-backed arguments. See `../ROADMAP.md` "Slice-of-stack-local escape
+  safety" and `../../demo/SLICE_ESCAPE_SAFETY_INVESTIGATION.md` for the
+  5-category escape matrix; the tests are the `slice_escape_stage2` CTest
+  and the `tests/lang/sema_*local_slice*` fixtures.
 - This is **not** general borrow-checking (TYPE_SYSTEM.md Section 4 already
   disclaims that) - it's one narrow, syntactically-decidable check
   covering the one case ember itself can introduce a dangling slice
