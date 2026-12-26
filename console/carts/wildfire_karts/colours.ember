@@ -15,6 +15,17 @@ fn pal_menu() {
     """);
 }
 
+// the driver cards, the podium and the ending: as above, but the six track slots hold the skins and panels of the portraits
+//   2 PANEL   3 PANEL edge   4 SKIN   5 SKIN shadow   8 DARK red   9 deep GOLD
+fn pal_cards() {
+    palette(r"""
+        0b0e14:VOID    2b2f42:COAL    1d2740:PANEL   3b4a78:EDGE
+        f7c9a0:SKIN    d9925e:SKINB   a3acbf:MIST    f6f3e8:FROST
+        8a2420:WINE    c08428:GOLD    d9381e*2:FLAME f58220*3:BLAZE
+        ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+    """);
+}
+
 fn pal_track(t: i64) {
     if (t == 0) {
         // HEARTH LANE: a clear morning over meadows

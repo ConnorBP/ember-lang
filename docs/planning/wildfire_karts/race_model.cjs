@@ -3,7 +3,7 @@
 // uses the same formulas (Ember divides like C: towards zero), so the builder can compare. Node only, writes nothing.
 //   node race_model.cjs            every track: lap times of five ways to drive, and what each corner costs braking against drifting
 //   node race_model.cjs cup [N]    N cups (default 40) of each kind of player against the seven rivals: places, points, trophies
-//   node race_model.cjs boards     the corner boards as Ember data
+//   node race_model.cjs data       the tables as Ember text: console/carts/wildfire_karts/tracks.ember is exactly this output
 'use strict';
 const T = (a, b) => Math.trunc(a / b);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -66,12 +66,12 @@ function step(k, inp, trk, top, opt) {
   if (off && k.big === 0) { target = T(top * N.GRASS, 100); k.grass++; k.boost = 0; }
   k.st = clamp(k.st + clamp(inp.dir * 16 - k.st, -4, 4), -16, 16);
   // drift
-  if (k.dr === 0 && inp.drift && inp.dir !== 0 && k.spd > T(top * 45, 100) && !off && k.boost === 0) { k.dr = inp.dir; k.sw = N.DR_SWING; k.ch = 0; k.tier = 0; }
+  if (k.dr === 0 && k.ice === 0 && inp.drift && inp.dir !== 0 && k.spd > T(top * 45, 100) && !off && k.boost === 0) { k.dr = inp.dir; k.sw = N.DR_SWING; k.ch = 0; k.tier = 0; }
   const c = trk.cv[T(T(k.z, 256), SEG) % trk.n];
   if (k.dr !== 0) {
     target = T(target * N.DR_TOP, 100);
     if (k.sw > 0) k.sw--;
-    else if (c * k.dr >= 18) { k.ch += 3; while (k.tier < 3 && k.ch >= N.TIER[k.tier + 1]) k.tier++; }
+    else if (c * k.dr >= 18 && k.ice === 0) { k.ch += 3; while (k.tier < 3 && k.ch >= N.TIER[k.tier + 1]) k.tier++; }
     if (off || !inp.drift) {
       if (!off && k.tier > 0) { if (!o.boostOff) k.boost = N.BOOST_T[k.tier]; k.turbos[k.tier]++; }
       else if (!off) { k.spd = T(k.spd * N.DR_LOSS, 100); k.stutter++; }
@@ -85,6 +85,7 @@ function step(k, inp, trk, top, opt) {
   let side;
   if (k.dr !== 0) side = k.sw > 0 ? -k.dr * 10 : k.dr * N.DR_IN + T(k.st * N.DR_ST, 16);
   else side = T(k.st * k.steer, 16);
+  if (k.ice > 0) { side = T(side * 40, 100); k.ice--; }
   const s = T(k.spd * 100, N.TOP);                // percent of the common top speed
   const lat = T(side * s, 100) - T(T(c * N.PUSH * s, 100) * s, 1000);
   k.x = clamp(k.x + lat, -N.WALL, N.WALL);
@@ -162,7 +163,21 @@ const PTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const PEPPER = 1, BALL = 2, BRIAR = 3, BELL = 4;
 // chance in a hundred by place 1..8: pepper, ball, briar, bell; then the chance that it is the BIG one
 const ODDS = [[8, 12, 45, 35, 0], [18, 30, 27, 25, 0], [24, 36, 20, 20, 5], [30, 36, 14, 20, 15], [36, 34, 10, 20, 30], [42, 32, 6, 20, 45], [50, 30, 0, 20, 60], [56, 26, 0, 18, 75]];
-const BOXROWS = [[9, 40, 62, 97], [8, 36, 69, 100, 120], [8, 38, 67, 83, 101], [7, 33, 63, 77, 108]];     // segment of each row, three lanterns side by side
+const BOXROWS = [[9, 42, 62, 97], [7, 35, 71, 99, 119], [8, 39, 67, 85, 101], [7, 35, 65, 109, 125]];     // segment of each row, three lanterns side by side
+// what lies on the road besides: [kind, segment, lane, a, b]
+//   PAD   a strip that pushes: half width 220, 40 ticks of boost
+//   BARREL rolls from edge to edge and back; a = its start in the 300 tick round
+//   ICE   a = its last segment, b = its right edge (lane = its left edge): steering 40 percent, a drift neither starts nor gathers sparks
+//   FIRE  a = its start in the 180 tick round: 90 quiet, 45 glowing, 45 burning
+const PAD = 1, BARREL = 2, ICE = 3, FIRE = 4;
+const THINGS = [
+  [[PAD, 26, -520], [PAD, 45, 0], [PAD, 79, 520]],
+  [[BARREL, 39, 0, 0], [PAD, 53, 500], [BARREL, 65, 0, 150], [BARREL, 86, 0, 75], [BARREL, 103, 0, 225], [PAD, 122, -500]],
+  [[ICE, 31, -1000, 35, -150], [ICE, 54, -1000, 56, 1000], [PAD, 104, 520], [ICE, 109, 150, 113, 1000], [PAD, 121, 0]],
+  [[FIRE, 21, -420, 0], [FIRE, 21, 420, 90], [PAD, 34, 0], [FIRE, 50, 0, 45], [FIRE, 77, -420, 90], [FIRE, 77, 420, 0], [FIRE, 95, -450, 0], [FIRE, 95, 450, 0], [PAD, 128, 480]],
+];
+function barrelX(t, p) { const q = (t + p) % 300; return q < 150 ? -900 + 12 * q : 900 - 12 * (q - 150); }
+function fireOn(t, p) { return (t + p) % 180 >= 135; }
 const LANES = [-560, 0, 560];
 const SPIN = 46, SAFE = 100;
 const GRID = [[0, 400], [90, -400], [180, 400], [270, -400], [360, 400], [450, -400], [540, 400], [630, -400]];   // units behind the line, lane
@@ -202,7 +217,7 @@ function race(ti, order, player, pstyle, rnd, opt) {
         top = T(top * (1000 + clamp(T(-gap, 50), -(o.wait || 50), 30)), 1000);
       }
       const a = ahead(k, trk);
-      if (a.c !== k.errc) { k.errc = a.c; k.err = rnd(100) < k.errp ? 1 + rnd(3) : 0; }
+      if (a.c !== k.errc) { k.errc = a.c; k.err = rnd(100) < k.errp ? 1 + rnd(3) : 0; k.dodge = rnd(100) < k.skill + 25 ? 1 : 0; }
       let inp = k.brain(k, trk, top);
       if (a.d < 80 && a.end > 0) {
         if (k.err === 1 && a.d > -260) inp = { dir: 0, drift: false, brake: false };                       // late: runs wide
@@ -215,10 +230,22 @@ function race(ti, order, player, pstyle, rnd, opt) {
         for (const b of briars) { const d = rel(z, b.z); if (d > 0 && d < 420 && Math.abs(b.x - k.x) < 230 && rnd(100) < k.skill) { inp.dir = b.x > k.x ? -1 : 1; if (Math.abs(k.x) > 760) inp.dir = k.x > 0 ? -1 : 1; } }
         for (const b of balls) { const d = rel(b.z, z); if (b.own !== k && d > 0 && d < 260 && Math.abs(b.x - k.x) < 240 && rnd(200) < k.skill) inp.dir = b.x > k.x ? -1 : 1; }
       }
+      if (k.dr === 0 && o.things !== false) for (const h of THINGS[ti]) if (h[0] === BARREL || h[0] === FIRE) {
+        const d = rel(z, h[1] * SEG + 100); if (d < 40 || d > 620) continue;
+        const when = t + T(d * 256, Math.max(k.spd, 1000)), x = h[0] === BARREL ? barrelX(when, h[3]) : h[2];
+        if ((h[0] === BARREL || fireOn(when, h[3]) || fireOn(when + 20, h[3])) && Math.abs(x - k.x) < 300 && k.dodge !== 0) inp = { dir: Math.abs(k.x) > 700 ? (k.x > 0 ? -1 : 1) : (x > k.x ? -1 : 1), drift: false, brake: false };
+      }
       if (k.fin) inp = { dir: goto(k, 0, 100), drift: false, brake: false };
       const before = k.lap;
       step(k, inp, trk, top, { boostOff: k.me && o.boostOff });
       if (k.lap > before && k.lap >= LAPS && !k.fin) { k.fin = t; fin++; }
+      // pads, ice, barrels, fire
+      if (o.things !== false) for (const h of THINGS[ti]) {
+        const d = rel(h[1] * SEG + 100, z);
+        if (h[0] === PAD) { if (Math.abs(d) < 60 && Math.abs(k.x - h[2]) < 220 && k.spin === 0 && k.boost < 40) k.boost = 40; }
+        else if (h[0] === ICE) { if (z >= h[1] * SEG && z < (h[3] + 1) * SEG && k.x > h[2] && k.x < h[4]) k.ice = 2; }
+        else if (Math.abs(d) < 50) { const x = h[0] === BARREL ? barrelX(t, h[3]) : h[2]; if ((h[0] === BARREL || fireOn(t, h[3])) && Math.abs(k.x - x) < 200) hit(k); }
+      }
       // lanterns
       if (k.roll > 0) { if (--k.roll === 0) { const od = ODDS[k.place - 1]; let r = rnd(100), i = 0; while (r >= od[i]) { r -= od[i]; i++; } k.item = i + 1; k.itemBig = rnd(100) < od[4] ? 1 : 0; k.use = 30 + rnd(100); } }
       if (k.item === 0 && k.roll === 0 && !k.fin && o.items !== false) for (const b of boxes) if (b.t === 0 && Math.abs(rel(b.z, z)) < 60 && Math.abs(b.x - k.x) < 200) { b.t = 200; k.roll = 45; break; }
@@ -273,12 +300,51 @@ function cup(name, seed, opt) {
   const rank = pts.map((p, d) => ({ p, d, t: tm[d] })).sort((a, b) => b.p - a.p || a.t - b.t).findIndex((x) => x.d === 0) + 1;
   return { rank, points: pts[0], places, times, hits, gaps };
 }
-Object.assign(module.exports = {}, { N, SEG, LAPS, TRACKS, BUILT, DRIVERS, ODDS, BOXROWS, step, newKart, STYLES, PLAYERS, drive, solo, ahead, race, cup, rng });
+// ---- the tables as Ember text
+function mapOf(trk, n, w, h) {                    // a closed little map: the bends of the track plus a steady turn that closes the round
+  const k = 0.0074, tot = trk.cv.reduce((a, c) => a + c * k, 0), bias = (2 * Math.PI - tot) / trk.n; let a = 0, x = 0, y = 0; const p = [[0, 0]];
+  for (const c of trk.cv) { a += c * k + bias; x += Math.sin(a); y -= Math.cos(a); p.push([x, y]); }
+  const ex = x, ey = y; p.forEach((q, i) => { q[0] -= ex * i / trk.n; q[1] -= ey * i / trk.n; });
+  const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), s = Math.min(w / (x1 - x0), h / (y1 - y0));
+  const out = []; for (let i = 0; i < n; i++) { const q = p[Math.round(i * trk.n / n)]; out.push(Math.round((q[0] - (x0 + x1) / 2) * s + w / 2), Math.round((q[1] - (y0 + y1) / 2) * s + h / 2)); }
+  return out;
+}
+const PAR = [[4560, 21000], [5640, 0], [5460, 0], [6000, 0]];        // the time to beat on each track, in ticks
+function data() {
+  const o = [], arr = (name, v, per, cm) => { if (cm) o.push('// ' + cm); o.push('const ' + name + ': i64[' + v.length + '] = ['); for (let i = 0; i < v.length; i += per) o.push('    ' + v.slice(i, i + per).join(', ') + (i + per < v.length ? ',' : '')); o.push('];'); };
+  const flat = (rows, n, fill) => rows.flatMap((r) => { const f = r.flat(); while (f.length < n) f.push(fill); if (f.length > n) throw new Error('row too long'); return f; });
+  o.push('// WILDFIRE KARTS - the four tracks, the eight drivers and the item odds, as data. This file is the output of', '//   node docs/planning/wildfire_karts/race_model.cjs data', '// Change the numbers there, look at what they do to the races, and write the output here again.', '');
+  o.push('const NTRK: i64 = 4;', 'const NDRV: i64 = 8;', 'const LAPS: i64 = 3;', '');
+  arr('TRK_N', BUILT.map((t) => t.n), 4, 'segments of a lap (200 units each)');
+  const RL = Math.max(...TRACKS.map((t) => t.runs.length)) * 2 + 2;
+  o.push('const RUN_ROW: i64 = ' + RL + ';');
+  arr('TRK_RUN', flat(TRACKS.map((t) => t.runs), RL, 0), RL, 'the road: (segments, bend) pairs from the start line on; + bends right; a length of 0 ends the row. Smooth it twice after loading');
+  o.push('const NBOARD: i64 = 8;');
+  arr('TRK_BOARD', flat(BUILT.map((t) => t.corners.map((c) => [c.seg, c.len, c.kind, c.right])), 32, -1), 32, 'the corner boards: segment where the corner begins, its length, kind (0 BEND 1 CORNER 2 HAIRPIN 3 ZIGZAG), 1 = right. -1 = none');
+  o.push('const NROW: i64 = 5;');
+  arr('TRK_LAMP', flat(BOXROWS, 5, -1), 5, 'item lanterns: the segments that carry a row of three, at the lanes -560, 0, 560. -1 = none');
+  o.push('const NTHING: i64 = 9;', 'const TH_PAD: i64 = 1;', 'const TH_BARREL: i64 = 2;', 'const TH_ICE: i64 = 3;', 'const TH_FIRE: i64 = 4;');
+  arr('TRK_THING', flat(THINGS.map((r) => r.map((h) => h.concat([0, 0, 0]).slice(0, 5))), 45, 0), 45, 'what else lies there: (kind, segment, lane, a, b). PAD: nothing more. BARREL: a = start in its 300 tick round. ICE: from segment to a, from\n// lane to lane b. FIRE: a = start in its 180 tick round. Kind 0 = none');
+  arr('TRK_PAR', PAR.map((p) => p[0]), 4, 'the time to beat, in ticks (the TIME flame)');
+  const NP = 36; o.push('const NMAP: i64 = ' + NP + ';');
+  arr('TRK_MAP', BUILT.flatMap((t) => mapOf(t, NP, 48, 36)), NP * 2, 'the little maps: ' + NP + ' points (x, y) of a closed line in a 48 x 36 box, evenly along the lap; point 0 is the start line');
+  o.push('', '// drivers: 0 ROMI 1 WICK 2 TUCK 3 COIL 4 CLINKER 5 NIX 6 KETTLE 7 CAIRN');
+  const D = (k) => DRIVERS.map((d) => d[k]);
+  arr('DRV_TOP', D('top'), 8, 'top speed, percent'); arr('DRV_ACC', D('acc'), 8, 'pull'); arr('DRV_TURN', D('steer'), 8, 'steering');
+  arr('DRV_LANE', D('lane'), 8, 'as a rival: its lane on a straight'); arr('DRV_ERR', D('err'), 8, 'how many corners in a hundred it gets wrong');
+  arr('DRV_SKILL', D('skill'), 8, 'how well it answers and uses items, percent'); arr('DRV_FORM', D('form'), 8, 'percent of speed added as a rival');
+  arr('DRV_DRIFTS', DRIVERS.map((d) => d.drift.reduce((a, k) => a | (1 << k), 0) | (d.line ? 16 : 0)), 8, 'bit k: it drifts corners of kind k; 16: it goes to the inside before a corner');
+  arr('PLACE_PTS', PTS, 8, 'points for places 1 to 8');
+  arr('GRID_AT', GRID.flat(), 16, 'the grid: units behind the line, lane');
+  arr('ITEM_ODDS', ODDS.flat(), 5, 'by place 1 to 8: pepper, ball, briar, bell (percent), then the chance that it is the BIG one');
+  return o.join('\n') + '\n';
+}
+Object.assign(module.exports = {}, { N, SEG, LAPS, TRACKS, BUILT, DRIVERS, ODDS, BOXROWS, THINGS, barrelX, fireOn, step, newKart, STYLES, PLAYERS, drive, solo, ahead, race, cup, rng });
 
 if (require.main === module) {
   const sec = (t) => (t / 60).toFixed(2).padStart(6);
-  if (process.argv[2] === 'boards') {
-    for (const t of BUILT) console.log(t.name, t.n, 'segments', t.corners.map((c) => [c.seg, c.len, c.kind, c.right].join(',')).join('  '));
+  if (process.argv[2] === 'data') {
+    process.stdout.write(data());
   } else if (process.argv[2] === 'cup') {
     const n = +(process.argv[3] || 40), opt = JSON.parse(process.argv[4] || '{}'), av = (a) => a.reduce((x, y) => x + y, 0) / a.length;
     for (const p of Object.keys(PLAYERS)) {
