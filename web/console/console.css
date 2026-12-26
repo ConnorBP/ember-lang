@@ -1438,7 +1438,7 @@ html:not(.ph) .preview-bar-more { display: none; }
 html.previewing .tb-revert, html.no-original .tb-revert { display: none; }
 html.previewing .ft-new, html.previewing .ft-act { display: none; }
 .ph-grp .tb-share { display: contents; }
-html.embed .tb-share, html.embed .preview-bar { display: none; }
+html.embed .tb-share, html.embed .tb-publish, html.embed .preview-bar { display: none; }
 .ph-grp .share-pop { max-height: none; overflow: visible; order: 1; }
 .ph-grp .share-pop .tb-btn { flex: 1 1 auto; }
 html[data-ph-place=side] .preview-bar-more { grid-area: 4 / 1 / auto / span 2; }
