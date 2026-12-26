@@ -126,7 +126,7 @@ static void register_standard_bindings(
     ext_array::register_natives(natives); ext_math::register_natives(natives);
     ext_map::register_natives(natives);
     ext_sync::register_natives(natives); ext_lifecycle::register_natives(natives);
-    ext_io::register_natives(natives);
+    ext_io::register_natives(natives, /*console_free=*/true);
     ext_call_raw::register_natives(natives);
     // Publish overload names into the allowlist (same as the CLI: the .em
     // loader resolves overloads by their sema-resolved fn_name).

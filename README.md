@@ -205,9 +205,17 @@ ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile o
   by a host running the other one.
 - `--fn` overrides the entry. `--dump` prints each compiled fn's slot, byte
   size, and reloc count. `--emit-em` precompiles to a `.em` bundle.
-- `--ffi` / `--allow-io` grant FFI permission: enable the I/O natives
-  (`print`, `println`, `print_i64`, `print_f64`, file/path natives). Without
-  it, an I/O native call is a compile-time sema error. `--allow-io` is an alias.
+- `--budget N` (instructions per call, default 100000000, `0` = unlimited) and `--max-depth N`
+  (call depth, 1 to 512; 512 is the default and the most) work on `run`, `test`, `live` and `pipe`;
+  K, M and G suffixes are accepted (binary, as for `--mem-limit`). A budget trap says
+  "(raise with --budget)"; a depth trap says "(raise with --max-depth)" when the limit was
+  lowered. In `ember test`, a file's
+  `// flags: --budget=N` / `--max-depth=N` header may lower a limit, never raise it.
+- `print`, `println`, `print_i64` and `print_f64` work without any flag in
+  `ember run`, `test`, `live`, `pipe` and bundled programs.
+- `--ffi` / `--allow-io` grant FFI permission: enable the file, path, folder and
+  process natives, `read_line` and native code. Without it, such a call is a
+  compile-time sema error. `--allow-io` is an alias.
 - `--gc-env` allocates lambda closure environments on the tracing-GC heap
   instead of stack-frame temporaries (off by default); needed for a by-value
   lambda that escapes its defining scope without a use-after-scope.

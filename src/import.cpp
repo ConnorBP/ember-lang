@@ -27,22 +27,22 @@ static constexpr int MAX_IMPORT_DEPTH = 64;
 // FIFO would block forever, a device like /dev/zero never ends), and the size
 // is capped both before the read and during it (the file may grow between the
 // stat and the read).
-static std::string read_import_file(const std::string& path) {
+static std::string read_import_file(const std::string& path, const std::string& shown) {
     std::error_code ec;
     fs::file_status st = fs::status(path, ec);
     if (ec || !fs::exists(st))
-        throw std::runtime_error("import: cannot open '" + path + "'");
+        throw std::runtime_error("cannot open '" + shown + "'");
     if (!fs::is_regular_file(st))
-        throw std::runtime_error("import: '" + path + "' is not a regular file");
+        throw std::runtime_error("'" + shown + "' is not a regular file");
     std::uintmax_t sz = fs::file_size(path, ec);
     if (ec)
-        throw std::runtime_error("import: cannot stat '" + path + "'");
+        throw std::runtime_error("cannot stat '" + shown + "'");
     if (sz > MAX_IMPORT_FILE_BYTES)
-        throw std::runtime_error("import: '" + path + "' exceeds the " +
+        throw std::runtime_error("'" + shown + "' exceeds the " +
                                  std::to_string(MAX_IMPORT_FILE_BYTES / (1024 * 1024)) +
                                  " MiB import size limit");
     std::ifstream f(path, std::ios::binary);
-    if (!f) throw std::runtime_error("import: cannot open '" + path + "'");
+    if (!f) throw std::runtime_error("cannot open '" + shown + "'");
     std::string out;
     out.resize(static_cast<std::size_t>(sz));
     f.read(out.data(), static_cast<std::streamsize>(sz));
@@ -50,7 +50,7 @@ static std::string read_import_file(const std::string& path) {
     // Anything beyond the stat'd size means the file grew: reject rather than
     // read an unbounded amount.
     if (f && f.peek() != std::char_traits<char>::eof())
-        throw std::runtime_error("import: '" + path + "' changed size while being read");
+        throw std::runtime_error("'" + shown + "' changed size while being read");
     return out;
 }
 
@@ -161,7 +161,7 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
                                 std::size_t& total, MapCtx& mc, uint32_t file_idx,
                                 const std::string& display) {
     if (depth > MAX_IMPORT_DEPTH)
-        throw std::runtime_error("import: nesting exceeds " + std::to_string(MAX_IMPORT_DEPTH) + " levels");
+        throw std::runtime_error("nesting exceeds " + std::to_string(MAX_IMPORT_DEPTH) + " levels");
     std::string out;
     out.reserve(src.size());
     std::istringstream in(src);
@@ -173,7 +173,7 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
     auto append = [&](const std::string& s) {
         total += s.size();
         if (total > MAX_IMPORT_TOTAL_BYTES)
-            throw std::runtime_error("import: inlined source exceeds the " +
+            throw std::runtime_error("inlined source exceeds the " +
                                      std::to_string(MAX_IMPORT_TOTAL_BYTES / (1024 * 1024)) +
                                      " MiB limit");
         out += s;
@@ -202,17 +202,17 @@ std::string resolve_imports_rec(const std::string& src, const std::string& base_
                 // include, idempotent-skip is the right behavior (matches #include
                 // guards). True cycles can't happen with idempotent skipping.
                 seen.insert(canon);
-                std::string content = read_import_file(canon);
+                // One path style in every message: the importer's display path
+                // joined with the written path, never the absolute canonical one.
+                fs::path rp(rel);
+                std::string sub_display = rp.is_absolute()
+                    ? rel
+                    : (display.empty() ? rel
+                       : (fs::path(display).parent_path() / rp).lexically_normal().generic_string());
+                std::string content = read_import_file(canon, sub_display);
                 std::string sub_dir = fs::path(canon).parent_path().string();
                 uint32_t sub_idx = file_idx;
-                std::string sub_display = display;
-                if (mc.map) {
-                    fs::path rp(rel);
-                    sub_display = rp.is_absolute()
-                        ? rel
-                        : (fs::path(display).parent_path() / rp).lexically_normal().generic_string();
-                    sub_idx = mc.file_index(sub_display);
-                }
+                if (mc.map) sub_idx = mc.file_index(sub_display);
                 append("// --- begin import: " + canon + " ---\n");
                 mc.emit(file_idx, src_line);
                 std::string inlined = resolve_imports_rec(content, sub_dir, seen, depth + 1, total,

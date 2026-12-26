@@ -284,7 +284,7 @@ static void register_standard_bindings(
     ext_array::register_natives(natives); ext_math::register_natives(natives);
     ext_map::register_natives(natives);
     ember::ext_sync::register_natives(natives); ember::ext_lifecycle::register_natives(natives);
-    ember::ext_io::register_natives(natives);
+    ember::ext_io::register_natives(natives, /*console_free=*/true);
     ember::ext_coroutine::register_natives(natives);
     ember::ext_call_raw::register_natives(natives);
     ember::ext_audio::register_natives(natives);
@@ -395,7 +395,8 @@ static void usage(FILE* out) {
         "                     UINT64_MAX accepted; malformed/overflow rejected.\n"
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
-        "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --ffi              grant FFI permission: enable files, folders, processes, read_line\n"
+        "                     and native code (print/println need no flag)\n"
         "  --debug            debug build: signed + - * neg ++ -- += -= *= trap 'integer overflow'\n"
         "                     (default: release, wraps); .em modules are mode-checked on load.\n"
         "                     A runtime trap also reports 'file:line:col in fn', the operands\n"
@@ -403,6 +404,12 @@ static void usage(FILE* out) {
         "  --strict-globals   make a non-const global initializer that cannot be folded at load\n"
         "                     (a call, another mutable global) a compile error; by default it\n"
         "                     is a warning and the global starts at zero/null\n"
+        "  --budget N         per-call instruction budget (default 100000000; K/M/G\n"
+        "                     suffixes are binary as for --mem-limit, so 100M is a little\n"
+        "                     more; 0 = unlimited). Also `// flags: --budget=N` in\n"
+        "                     ember test (a file may lower it, never raise it)\n"
+        "  --max-depth N      call-depth limit, 1 to 512 (default 512, which is also the\n"
+        "                     most). Also `// flags: --max-depth=N` in ember test (lower only)\n"
         "  --mem-limit SIZE   per-context cap on extension-store memory (strings, arrays,\n"
         "                     maps, vec/quat/mat, sync objects, ...): bytes, K/M/G\n"
         "                     suffixes, 0 = unlimited (default 256M). Exceeding it traps\n"
@@ -436,7 +443,14 @@ static_assert(ember::HOST_MAX_GLOBALS_BYTES == ember::MAX_GLOBALS,
 // --load-em) starts with this much budget: context_t::reset_for_call() does
 // NOT refill it (context.hpp), so a host that set it once per run made long
 // --tick/pipe/bench runs trap spuriously once their CUMULATIVE cost passed it.
-static constexpr int64_t kCliCallBudget = 100000000;
+static constexpr int64_t kCliDefaultCallBudget = 100000000;
+// `--budget N` (run, test, live, ...): the per-outer-call budget; `// flags: --budget=N`
+// in a test file may only LOWER it. 0 = unlimited.
+static int64_t g_cli_call_budget = kCliDefaultCallBudget;
+// `--max-depth N`: the call-depth limit, 1..kCliMaxCallDepthCap (the default and
+// the most the CLI's stack holds); `// flags: --max-depth=N` may only lower it.
+static constexpr int32_t kCliMaxCallDepthCap = 512;
+static int32_t g_cli_max_depth = kCliMaxCallDepthCap;
 
 // --mem-limit SIZE (GA-SAFE-03): the per-context extension-store byte quota
 // (store_context.hpp). Applied to every context the CLI creates; 0 = unlimited.
@@ -481,6 +495,10 @@ static bool parse_mem_size(const std::string& in, uint64_t* out) {
 }
 // " (raise with --mem-limit)" after an out-of-memory trap report.
 static const char* cli_trap_hint(ember::TrapReason r) {
+    if (r == ember::TrapReason::BudgetExceeded) return " (raise with --budget)";
+    // Only when the limit was lowered: the default is also the most there is.
+    if (r == ember::TrapReason::StackOverflow)
+        return g_cli_max_depth < kCliMaxCallDepthCap ? " (raise with --max-depth)" : "";
     return r == ember::TrapReason::OutOfMemory ? " (raise with --mem-limit)" : "";
 }
 
@@ -496,6 +514,15 @@ static void cli_print_callers(const ember::TrapLocation& loc) {
     for (const std::string& l : ember::format_trap_callers(loc))
         std::fprintf(stderr, "ember:   %s\n", l.c_str());
 }
+// pipe / live: "<detail> (<reason>)", with "file:line:col in fn: " in front
+// under --debug (a captured location), then the calling frames.
+static std::string cli_trap_text(const ember::context_t& c) {
+    const ember::TrapReason r = ember::effective_trap(c);
+    const ember::TrapLocation loc = ember::effective_trap_loc(c);
+    const std::string d = ember::effective_trap_detail(c);
+    return loc.known ? ember::format_trap_message(d, r, loc)
+                     : d + " (" + ember::trap_reason_str(r) + ")";
+}
 static void cli_print_trap(const std::string& detail, ember::TrapReason r,
                            const ember::TrapLocation& loc) {
     std::fprintf(stderr, "ember: RUNTIME TRAP: %s%s\n",
@@ -506,7 +533,7 @@ static void cli_print_trap(const std::string& detail, ember::TrapReason r,
 // Reset the per-call context state before an outer host -> script call.
 static void prepare_outer_call(ember::context_t& c) {
     c.reset_for_call();
-    c.budget_remaining = kCliCallBudget;
+    c.budget_remaining = g_cli_call_budget;
 }
 
 // RV-runtime-10 (round 3b): ext_gc meters a script's collections (gc_collect,
@@ -561,14 +588,17 @@ struct CliGcMeterScope {
 // The sizing rule is shared with every other host (src/lifecycle.hpp,
 // FX17): host_script_stack_bytes / host_stack_depth_limit.
 static constexpr int32_t kCliMaxCallDepth = 512;
+// `--max-depth N` is g_cli_max_depth (declared above, next to the budget):
+// 1..kCliMaxCallDepth, the big stack is sized for that many worst-case frames.
+static_assert(kCliMaxCallDepth == kCliMaxCallDepthCap, "the --max-depth cap follows the big stack");
 // 512 worst-case frames (~66 MiB) + 16 MiB for the host's own frames, natives
 // and the frontend's recursion. Reserved address space, committed on use.
 static constexpr size_t kCliBigStackBytes = ember::host_script_stack_bytes(kCliMaxCallDepth);
 
 // The largest call depth (<= want) the CURRENT thread's remaining stack can
 // hold at the worst-case frame size (ember::host_stack_depth_limit).
-static int32_t cli_stack_depth_limit(int32_t want = kCliMaxCallDepth) {
-    return ember::host_stack_depth_limit(want);
+static int32_t cli_stack_depth_limit(int32_t want = 0) {
+    return ember::host_stack_depth_limit(want > 0 ? want : g_cli_max_depth);
 }
 
 // Run body() to completion on a fresh kCliBigStackBytes stack (a joined
@@ -1194,7 +1224,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 
     // ---- v0.4/v1.0 safe-execution context ----
     context_t ectx;
-    ectx.budget_remaining = kCliCallBudget;
+    ectx.budget_remaining = g_cli_call_budget;
     ectx.max_call_depth = cli_stack_depth_limit();   // RC54: what this stack can hold
     ectx.has_checkpoint = false;
     // GA-SAFE-03: extension stores charge this context's quota. Declared in the
@@ -1830,7 +1860,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             // RC54: the tick loop runs on a big stack (a std::thread has
             // 512 KiB on macOS, a handful of worst-case script frames).
             std::thread tick_thread([&]() { cli_run_on_big_stack([&]() {
-                context_t tick_ctx; tick_ctx.max_call_depth = cli_stack_depth_limit(); tick_ctx.budget_remaining = kCliCallBudget;
+                context_t tick_ctx; tick_ctx.max_call_depth = cli_stack_depth_limit(); tick_ctx.budget_remaining = g_cli_call_budget;
                 // GA-SAFE-03: the tick thread's stores charge tick_ctx's quota
                 // (--tick never resets stores: a session that allocates every
                 // tick ends in OutOfMemory, raise it with --mem-limit).
@@ -1882,7 +1912,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                         if (f) {
                             // F147: each callback is an outer call with a
                             // fresh budget (it used to be set once per run).
-                            tick_ctx.budget_remaining = kCliCallBudget;
+                            tick_ctx.budget_remaining = g_cli_call_budget;
                             ember::ember_call_void(f, &tick_ctx);
                         }
                     }
@@ -1897,7 +1927,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                         if (rslot < 0) { bad_routine = true; break; }
                         void* f = table.get(rslot);
                         if (!f) continue;
-                        tick_ctx.budget_remaining = kCliCallBudget;
+                        tick_ctx.budget_remaining = g_cli_call_budget;
                         ember::ember_call_i64(f, &tick_ctx, routines[ri].data);
                     }
                     tick_ctx.has_checkpoint = false;
@@ -2004,6 +2034,8 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 //   // flags: --gc-env             lambda envs on the tracing GC heap
 //   // flags: --strict-globals     a non-foldable global initializer is an error
 //   // flags: --debug              checked signed arithmetic (widens nothing; no --trust-test-flags needed)
+//   // flags: --budget=N           per-call instruction budget (K/M/G); a file may LOWER the
+//   // flags: --max-depth=N        run's limit, never raise it (not even with --trust-test-flags)
 //   // flags: --ffi                grant PERM_FFI (print/file/path natives;
 //                                  also call_raw / make_executable, i.e. raw
 //                                  native code). `--allow-io` is an alias.
@@ -2029,6 +2061,7 @@ struct TestClassifier {
     bool flag_debug = false;                  // `// flags: --debug` (widens nothing: honoured without --trust-test-flags)
     bool flag_ffi = false;                    // `// flags: --ffi`
     std::string flag_mem_limit;               // `// flags: --mem-limit=N` (raw SIZE text)
+    std::string flag_budget, flag_max_depth;  // `// flags: --budget=N` / `--max-depth=N` (lower only)
     std::string flags_error;                  // an unknown `// flags:` token
     bool checks_diagnostics() const {
         if (kind == Kind::Run) return !expect_traps.empty();
@@ -2064,7 +2097,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     int expect_error_count = -1;
     std::vector<std::string> expect_traps;
     bool flag_gc_env = false, flag_ffi = false, flag_strict_globals = false, flag_debug = false;
-    std::string flag_mem_limit;
+    std::string flag_mem_limit, flag_budget, flag_max_depth;
     std::string flags_error;
     while (std::getline(f, line)) {
         // Strip leading whitespace for matching.
@@ -2108,6 +2141,8 @@ static TestClassifier classify_test(const fs::path& filepath) {
                     else if (tok == "--debug") flag_debug = true;
                     else if (tok == "--ffi" || tok == "--allow-io") flag_ffi = true;
                     else if (tok.rfind("--mem-limit=", 0) == 0) flag_mem_limit = tok.substr(12);
+                    else if (tok.rfind("--budget=", 0) == 0) flag_budget = tok.substr(9);
+                    else if (tok.rfind("--max-depth=", 0) == 0) flag_max_depth = tok.substr(12);
                     else if (flags_error.empty()) flags_error = tok;
                 }
                 continue;
@@ -2146,7 +2181,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
 #endif
         tc.expect_traps = std::move(expect_traps);
         tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
-        tc.flag_mem_limit = flag_mem_limit;
+        tc.flag_mem_limit = flag_mem_limit; tc.flag_budget = flag_budget; tc.flag_max_depth = flag_max_depth;
         tc.flags_error = std::move(flags_error);
         return tc;
     }
@@ -2154,7 +2189,7 @@ static TestClassifier classify_test(const fs::path& filepath) {
     // No `// expect:` found — classify by filename (mirrors run_lang_tests.sh).
     TestClassifier tc;
     tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi; tc.flag_strict_globals = flag_strict_globals; tc.flag_debug = flag_debug;
-    tc.flag_mem_limit = flag_mem_limit;
+    tc.flag_mem_limit = flag_mem_limit; tc.flag_budget = flag_budget; tc.flag_max_depth = flag_max_depth;
     tc.flags_error = std::move(flags_error);
     if (name.rfind("runtime_trap_", 0) == 0) {
         tc.kind = TestClassifier::Kind::Run; tc.expected_exit = 70;
@@ -2366,6 +2401,8 @@ static int run_test_command(const std::string& dir, bool in_process = false,
     int passed = 0;
     int failed = 0;
 
+    const int64_t base_call_budget = g_cli_call_budget;
+    const int32_t base_max_depth = g_cli_max_depth;
     for (const auto& filepath : files) {
         std::string name = filepath.filename().string();
         std::string path_str = filepath.string();
@@ -2408,6 +2445,37 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         // for its own `// flags: --mem-limit=N`: a value at or below the default
         // is always honoured (it only tightens), a larger one or 0 (unlimited)
         // widens the sandbox and needs --trust-test-flags.
+        // `// flags: --budget=N` / `--max-depth=N`: a file may LOWER the run's
+        // limit (`ember test --budget`, else the default), never raise it, not
+        // even under --trust-test-flags. The globals are put back per file.
+        g_cli_call_budget = base_call_budget;
+        g_cli_max_depth = base_max_depth;
+        if (!tc.flag_budget.empty()) {
+            uint64_t n = 0;
+            if (!parse_mem_size(tc.flag_budget, &n)) {
+                std::printf("not ok %d - %s (bad `// flags: --budget=%s`)\n", test_num, name.c_str(), tc.flag_budget.c_str());
+                ++failed; continue;
+            }
+            if (n == 0 || n > uint64_t(base_call_budget)) {
+                std::printf("not ok %d - %s (`// flags: --budget=%s` raises the budget above %lld; a test file can only lower it)\n",
+                            test_num, name.c_str(), tc.flag_budget.c_str(), (long long)base_call_budget);
+                ++failed; continue;
+            }
+            g_cli_call_budget = int64_t(n);
+        }
+        if (!tc.flag_max_depth.empty()) {
+            uint64_t n = 0;
+            if (!parse_mem_size(tc.flag_max_depth, &n) || n < 1) {
+                std::printf("not ok %d - %s (bad `// flags: --max-depth=%s`)\n", test_num, name.c_str(), tc.flag_max_depth.c_str());
+                ++failed; continue;
+            }
+            if (n > uint64_t(base_max_depth)) {
+                std::printf("not ok %d - %s (`// flags: --max-depth=%s` raises the depth limit above %d; a test file can only lower it)\n",
+                            test_num, name.c_str(), tc.flag_max_depth.c_str(), int(base_max_depth));
+                ++failed; continue;
+            }
+            g_cli_max_depth = int32_t(n);
+        }
         opts.mem_limit_set = g_cli_mem_limit_set;
         opts.mem_limit = g_cli_mem_limit;
         if (!tc.flag_mem_limit.empty()) {
@@ -2474,7 +2542,9 @@ static int run_test_command(const std::string& dir, bool in_process = false,
             // the cross-test state leak on macOS (a coroutine test can SegFault
             // on a dangling pointer from an earlier test). Use only for triage.
             RunResult result = run_here();
-            actual = result.exit_code;
+            // A child's exit code is cut to 8 bits by the OS; do the same here
+            // so both modes judge `// expect: N` (N > 255) alike.
+            actual = result.exit_code & 0xFF;
             status = result.status; status_known = true;
             entry_value = result.entry_ret;
         } else {
@@ -2810,6 +2880,9 @@ static std::unique_ptr<CompiledScript> compile_script(
     cs->table = std::make_unique<DispatchTable>(cs->prog.funcs.size());
     CodeGenCtx ctx;
     ctx.checked_arith = g_cli_debug;   // --debug (pipe / live)
+    // GA-DIAG-04: --debug also names file:line:col of a trap (as `ember run`).
+    ctx.debug_trap_locs = g_cli_debug;
+    if (g_cli_debug) ctx.debug_source_map = std::make_shared<SourceMap>(smap);
     ctx.globals_base = cs->gb.base;
     ctx.globals_index = &cs->gb.index;
     ctx.globals_types = &cs->gb.types;
@@ -2823,7 +2896,7 @@ static std::unique_ptr<CompiledScript> compile_script(
     ctx.trap_stub = reinterpret_cast<void*>(&ember_cli_trap);
     ctx.use_context_reg = true;
     ctx.emit_budget_checks = true;
-    ctx.max_call_depth = 512;
+    ctx.max_call_depth = cli_stack_depth_limit();
     ctx.emit_depth_checks = true;
     cs->fn_allowlist = build_fn_allowlist(cs->slots, int(cs->slots.size()));
     ctx.fn_allowlist_base = int64_t(cs->fn_allowlist.data());
@@ -3048,7 +3121,7 @@ static int run_pipe_command(const std::string& config_path) {
     // inside a raw .em stage executes udf/ud2 and kills the process (no trap
     // stub is baked into emitted modules — see the emit-em note).
     context_t ectx;
-    ectx.budget_remaining = kCliCallBudget;
+    ectx.budget_remaining = g_cli_call_budget;
     ectx.max_call_depth = cli_stack_depth_limit();
     CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10: meter stage collections
     int64_t sum = 0;
@@ -3058,18 +3131,18 @@ static int run_pipe_command(const std::string& config_path) {
         int64_t out = value;
         ectx.has_checkpoint = true;
         if (EMBER_SETJMP(ectx.checkpoint)) {
-            std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)%s\n",
-                         (long long)value, effective_trap_detail(ectx).c_str(),
-                         trap_reason_str(effective_trap(ectx)), cli_trap_hint(effective_trap(ectx)));
+            std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s%s\n",
+                         (long long)value, cli_trap_text(ectx).c_str(), cli_trap_hint(effective_trap(ectx)));
+            cli_print_callers(effective_trap_loc(ectx));
             trapped = true; break;
         }
         for (auto& se : chain) {
             prepare_outer_call(ectx);
             out = ember_call_i64(se.entry, &ectx, out);
             if (ectx.pending_trap != TrapReason::None) {
-                std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s (%s)%s\n",
-                             (long long)value, ectx.pending_detail.c_str(),
-                             trap_reason_str(ectx.pending_trap), cli_trap_hint(ectx.pending_trap));
+                std::fprintf(stderr, "ember pipe: RUNTIME TRAP at value %lld: %s%s\n",
+                             (long long)value, cli_trap_text(ectx).c_str(), cli_trap_hint(ectx.pending_trap));
+                cli_print_callers(effective_trap_loc(ectx));
                 trapped = true; break;
             }
         }
@@ -3158,22 +3231,22 @@ static int run_live_command(const std::string& file_path,
     if (!entry_fns.empty()) {
         void* entry = lm->script->table->get(entry_fns.front().slot);
         if (entry) {
-            context_t ectx; ectx.budget_remaining = kCliCallBudget; ectx.max_call_depth = cli_stack_depth_limit();
+            context_t ectx; ectx.budget_remaining = g_cli_call_budget; ectx.max_call_depth = cli_stack_depth_limit();
             CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
             ectx.has_checkpoint = true;
             int64_t entry_ret = 0;
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember live: @entry trap: %s (%s)%s\n",
-                             effective_trap_detail(ectx).c_str(), trap_reason_str(effective_trap(ectx)),
-                             cli_trap_hint(effective_trap(ectx)));
+                std::fprintf(stderr, "ember live: @entry trap: %s%s\n",
+                             cli_trap_text(ectx).c_str(), cli_trap_hint(effective_trap(ectx)));
+                cli_print_callers(effective_trap_loc(ectx));
                 return 70;
             }
             entry_ret = ember_call_void(entry, &ectx);
             ectx.has_checkpoint = false;
             if (ectx.pending_trap != TrapReason::None) {
-                std::fprintf(stderr, "ember live: @entry trap: %s (%s)%s\n",
-                             ectx.pending_detail.c_str(), trap_reason_str(ectx.pending_trap),
-                             cli_trap_hint(ectx.pending_trap));
+                std::fprintf(stderr, "ember live: @entry trap: %s%s\n",
+                             cli_trap_text(ectx).c_str(), cli_trap_hint(ectx.pending_trap));
+                cli_print_callers(effective_trap_loc(ectx));
                 return 70;
             }
             if (entry_ret <= 0) {
@@ -3207,22 +3280,24 @@ static int run_live_command(const std::string& file_path,
         bool tick_trapped = false;
         {
             auto guard = lm->domain.guard();
-            context_t ectx; ectx.budget_remaining = kCliCallBudget; ectx.max_call_depth = cli_stack_depth_limit();
+            context_t ectx; ectx.budget_remaining = g_cli_call_budget; ectx.max_call_depth = cli_stack_depth_limit();
             CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
             ectx.call_depth = 0;
             ectx.has_checkpoint = true;
             if (EMBER_SETJMP(ectx.checkpoint)) {
-                std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)%s\n",
-                             (unsigned long long)tick_count, effective_trap_detail(ectx).c_str(),
-                             trap_reason_str(effective_trap(ectx)), cli_trap_hint(effective_trap(ectx)));
+                std::fprintf(stderr, "ember live: tick %llu trap: %s%s\n",
+                             (unsigned long long)tick_count, cli_trap_text(ectx).c_str(),
+                             cli_trap_hint(effective_trap(ectx)));
+                cli_print_callers(effective_trap_loc(ectx));
                 tick_trapped = true; exit_code = 70;
             } else {
                 void* f = lm->script->table->get(lm->tick_slot);
                 if (f) tick_ret = ember_call_void(f, &ectx);
                 if (ectx.pending_trap != TrapReason::None) {
-                    std::fprintf(stderr, "ember live: tick %llu trap: %s (%s)%s\n",
-                                 (unsigned long long)tick_count, ectx.pending_detail.c_str(),
-                                 trap_reason_str(ectx.pending_trap), cli_trap_hint(ectx.pending_trap));
+                    std::fprintf(stderr, "ember live: tick %llu trap: %s%s\n",
+                                 (unsigned long long)tick_count, cli_trap_text(ectx).c_str(),
+                                 cli_trap_hint(ectx.pending_trap));
+                    cli_print_callers(effective_trap_loc(ectx));
                     tick_trapped = true; exit_code = 70;
                 }
             }
@@ -3256,15 +3331,14 @@ static int run_live_command(const std::string& file_path,
                     if (!new_entry.empty()) {
                         void* e = new_lm->script->table->get(new_entry.front().slot);
                         if (e) {
-                            context_t ectx; ectx.budget_remaining = kCliCallBudget; ectx.max_call_depth = cli_stack_depth_limit();
+                            context_t ectx; ectx.budget_remaining = g_cli_call_budget; ectx.max_call_depth = cli_stack_depth_limit();
                             CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
                             ectx.has_checkpoint = true;
                             int64_t er = 0;
                             if (EMBER_SETJMP(ectx.checkpoint)) {
-                                std::fprintf(stderr, "ember live: reloaded @entry trap: %s (%s)%s\n",
-                                             effective_trap_detail(ectx).c_str(),
-                                             trap_reason_str(effective_trap(ectx)),
-                                             cli_trap_hint(effective_trap(ectx)));
+                                std::fprintf(stderr, "ember live: reloaded @entry trap: %s%s\n",
+                                             cli_trap_text(ectx).c_str(), cli_trap_hint(effective_trap(ectx)));
+                                cli_print_callers(effective_trap_loc(ectx));
                                 keep_new = false;
                             } else {
                                 er = ember_call_void(e, &ectx);
@@ -3427,6 +3501,21 @@ static int cli_main(int argc, char** argv) {
             fn_explicit = true;
         } else if (a == "--dump") {
             dump = true;
+        } else if (a == "--budget" || a.rfind("--budget=", 0) == 0 ||
+                   a == "--max-depth" || a.rfind("--max-depth=", 0) == 0) {
+            const bool is_budget = a.rfind("--budget", 0) == 0;
+            const char* nm = is_budget ? "--budget" : "--max-depth";
+            std::string v;
+            if (a == nm) {
+                if (++i >= argc) { std::fprintf(stderr, "ember: %s needs a number (K/M/G suffixes allowed)\n", nm); return 2; }
+                v = argv[i];
+            } else v = a.substr(std::strlen(nm) + 1);
+            uint64_t n = 0;
+            if (!parse_mem_size(v, &n)) { std::fprintf(stderr, "ember: %s: bad number '%s'\n", nm, v.c_str()); return 2; }
+            if (is_budget) g_cli_call_budget = (n == 0 || n > uint64_t(INT64_MAX)) ? INT64_MAX : int64_t(n);
+            else if (n < 1 || n > uint64_t(kCliMaxCallDepth)) {
+                std::fprintf(stderr, "ember: --max-depth must be in 1..%d\n", int(kCliMaxCallDepth)); return 2;
+            } else g_cli_max_depth = int32_t(n);
         } else if (a == "--mem-limit" || a.rfind("--mem-limit=", 0) == 0) {
             // GA-SAFE-03: per-context extension-store byte quota (SIZE: bytes
             // with K/M/G suffixes; 0 = unlimited).
@@ -3721,7 +3810,7 @@ static int cli_main(int argc, char** argv) {
         //    --deny-raw-em refuses it).
         // The RSS failsafe (safety::check_memory_limit) is a pre-flight check.
         ember::context_t ectx;
-        ectx.budget_remaining = kCliCallBudget;
+        ectx.budget_remaining = g_cli_call_budget;
         ectx.max_call_depth = cli_stack_depth_limit();
         CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10: metered, never attached (.em envs stay pinned)
         ectx.has_checkpoint = true;

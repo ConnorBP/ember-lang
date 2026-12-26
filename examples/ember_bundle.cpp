@@ -118,7 +118,7 @@ static void register_standard_bindings(
     ext_array::register_natives(natives); ext_math::register_natives(natives);
     ext_map::register_natives(natives);
     ext_sync::register_natives(natives); ext_lifecycle::register_natives(natives);
-    ext_io::register_natives(natives);
+    ext_io::register_natives(natives, /*console_free=*/true);
     ext_call_raw::register_natives(natives);
     OpOverloadTable overloads;
     ext_vec::register_overloads(overloads); ext_quat::register_overloads(overloads);
