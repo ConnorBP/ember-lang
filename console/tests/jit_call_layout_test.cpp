@@ -50,6 +50,9 @@ static const char* kSrc =
     "fn mktwo() -> Two { return Two { x: 1.0, y: 2.0 }; }\n"
     "fn sl(s: i64[]) -> i64 { return s[1]; }\n"
     "fn sl8(s: u8[]) -> i64 { return 11; }\n"
+    "fn gs() -> i64[] { return A[..2]; }\n"
+    "fn gs8() -> u8[] { return B8[..3]; }\n"
+    "fn gint() -> i64 { return 12; }\n"
     "global H3: fn(i64, i64, i64) -> i64 = &three;\n"
     "global HS: fn(i64[]) -> i64 = &sl;\n"
     "global H1: fn(i64) -> i64 = &one;\n"
@@ -57,7 +60,9 @@ static const char* kSrc =
     "global HF: fn(f64, f64) -> f64 = &fsum;\n"
     "global HB: fn() -> Big = &mkbig;\n"
     "global HT: fn() -> Two = &mktwo;\n"
+    "global HG: fn() -> i64[] = &gs;\n"
     "global A: i64[4] = [10, 20, 30, 40];\n"
+    "global B8: u8[4] = [1 as u8, 2 as u8, 3 as u8, 4 as u8];\n"
     "global which: i64 = 0; global out: i64 = 0; global fout: f64 = 0.0; global lam: i64 = 0; global ticks: i64 = 0;\n"
     "@on_tick fn tick() {\n"
     "  ticks += 1;\n"
@@ -69,6 +74,7 @@ static const char* kSrc =
     "  if (which == 5) { let f = HB; let b: Big = f(); out = b.a + b.b + b.c; }\n"
     "  if (which == 6) { let f = HT; let t: Two = f(); out = 5; }\n"
     "  if (which == 7) { let k: i64 = 40; let f = fn(x: i64) -> i64 { return x + k; }; lam = f(2); }\n"
+    "  if (which == 8) { let f = HG; let s: i64[] = f(); out = len(s); }\n"
     "}\n";
 
 // reached: what the callee returns when the call gets to it (0: the callee cannot return a marker); `crashes`: the unchecked
@@ -83,7 +89,7 @@ static void run_all(const char* label) {
         check(load(kSrc) == 0, std::string(label) + ": reload");
     };
     struct Ok { int which; const char* what; };
-    const int ok_which[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    const int ok_which[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
     for (int w : ok_which) {
         fresh();
         dbg::write_global_i64("which", w);
@@ -112,6 +118,12 @@ int main() {
         {"slice u8 for i64",     1, "HS", "sl8",   11, false},
         {"int word -> f64",      3, "H2", "fsum",  0, false},
         {"struct return vs int", 5, "HB", "mktwo", 0, true},
+        // the cart's only lambda (which == 7) is __lambda_0 (env, x): the same two integer words as H2's (i64, i64), so
+        // only the lambda-body rule tells them apart
+        {"plain handle -> lambda body", 3, "H2", "__lambda_0", 0, true},
+        {"slice return of another element", 8, "HG", "gs8", 3, false},
+        {"slice return vs int return",      8, "HG", "gint", 0, true},
+        {"struct return vs int return",     6, "HT", "gint", 0, true},
     };
     for (int variant = 0; variant < 3; ++variant) {
         // variant 0: checked JIT; variant 1: the check left out (JIT only); variant 2: the interpreter
@@ -122,7 +134,7 @@ int main() {
             check(load(kSrc) == 0, "probe load");
             const int slot = dbg::function_slot(p.target);
             check(slot >= 0, std::string("slot of ") + p.target);
-            dbg::write_global_i64(p.handle, slot);
+            check(dbg::write_global_i64(p.handle, slot), std::string("the handle global ") + p.handle + " is written");
             dbg::write_global_i64("which", p.which);
             dbg::write_global_i64("out", -1);
             if (g_trace) std::fprintf(stderr, "probe %s variant %d\n", p.name, variant);
@@ -130,9 +142,9 @@ int main() {
             const std::string msg = std::string(ec_diag_ptr(), size_t(ec_diag_len()));
             if (variant != 1) {
                 check(r != 0, std::string(variant == 2 ? "[interp] " : "[checked] ") + p.name + ": traps");
-                check(msg.find("signature") != std::string::npos || msg.find("call-target") != std::string::npos ||
-                          msg.find("BadCallTarget") != std::string::npos || msg.find("call target") != std::string::npos,
-                      std::string(variant == 2 ? "[interp] " : "[checked] ") + p.name + ": reports a bad call target (" + msg + ")");
+                // the layout check's own message: the range and allowlist guard in front of it says "provenance" instead
+                check(msg.find("signature mismatch") != std::string::npos,
+                      std::string(variant == 2 ? "[interp] " : "[checked] ") + p.name + ": reports a signature mismatch (" + msg + ")");
             } else if (p.reached != 0) {
                 check(gi("out") == p.reached,
                       std::string("[unchecked] ") + p.name + ": reaches the callee (out=" + std::to_string(gi("out")) + ")");
