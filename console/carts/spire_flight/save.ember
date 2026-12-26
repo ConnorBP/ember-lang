@@ -109,7 +109,7 @@ fn sv_total() -> i64 {
     return g_sv[SAV_BEST] + g_sv[SAV_BEST + 1] + g_sv[SAV_BEST + 2];
 }
 
-// the run reached a lost screen (out of lives, or the boss left): it can no longer count as "all stages without a continue"
+// the run reached a lost screen (out of lives, or the boss left) or took RESTART CHECKPOINT in the pause menu: it can no longer count as "all stages without a continue"
 fn sv_note_lost() {
     if (g_sv[SAV_NOCONT] != 0) {
         g_sv[SAV_NOCONT] = 0;

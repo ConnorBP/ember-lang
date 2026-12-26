@@ -430,7 +430,7 @@ fn sv_total() -> i64 {
     return g_sv[SAV_BEST] + g_sv[SAV_BEST + 1] + g_sv[SAV_BEST + 2];
 }
 
-// the run reached a lost screen (out of lives, or the boss left): it can no longer count as "all stages without a continue"
+// the run reached a lost screen (out of lives, or the boss left) or took RESTART CHECKPOINT in the pause menu: it can no longer count as "all stages without a continue"
 fn sv_note_lost() {
     if (g_sv[SAV_NOCONT] != 0) {
         g_sv[SAV_NOCONT] = 0;
@@ -2927,7 +2927,7 @@ fn fl_pause_tick() {
     if (in_press(START) || in_cancel()) { g_fs = FS_PLAY; music_pause(0); ui_sfx_back(); return; }
     if (in_press(BTN_A)) {
         if (g_row == 0) { g_fs = FS_PLAY; music_pause(0); ui_sfx_ok(); }
-        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }
+        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); sv_note_lost(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }   // RESTART CHECKPOINT is a continue (fresh lives): the clean run ends
         else { music_pause(0); mode_enter(M_SELECT, 0); }
     }
 }
@@ -4082,7 +4082,8 @@ fn title_draw() {
         }
         if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
         else if (g_sv[SAV_CLEARS] == 0) { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
-        else if (g_sv[SAV_CLEAN] == 0) { ui_text_c("GOAL: ALL STAGES WITHOUT A CONTINUE", 134, AMBER); }
+        else if (g_sv[SAV_CLEAN] == 0 && g_sv[SAV_NOCONT] == 1) { ui_text_c("GOAL: ALL STAGES WITHOUT A CONTINUE", 134, AMBER); }
+        else if (g_sv[SAV_CLEAN] == 0) { ui_text_c("GOAL: A NEW GAME WITH NO CONTINUE", 134, AMBER); }   // this run used one (or is older than the mark): only a new run counts
         else { ui_text_c("ALL STAGES WITHOUT A CONTINUE: DONE", 134, GLOW); }
         // the finished mark: a lit star on each side of the tale's name once the ending was seen, a ring round it for the clean run
         if (g_sv[SAV_CLEARS] > 0) { ui_finished_mark(14, 66, g_sv[SAV_CLEAN] > 0); ui_finished_mark(146, 66, g_sv[SAV_CLEAN] > 0); }

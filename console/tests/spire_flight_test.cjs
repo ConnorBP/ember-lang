@@ -420,6 +420,12 @@ const INSTR = lib.instrument(SRC);
     check(fresh.star !== 14 && fresh.star2 !== 14 && done.star === 14 && done.star2 === 14 && clean.star === 14, 'the finished mark shows on both sides after the ending only (' + [fresh.star, done.star, clean.star].join(',') + ')');
     check(done.h[12] > 40 && fresh.h[12] < 10, 'after the ending the goal line is the amber "ALL STAGES WITHOUT A CONTINUE" (amber ' + done.h[12] + ' vs ' + fresh.h[12] + ')');
     check(clean.h[13] > 40 && done.h[13] < 10, 'a finish without a continue turns the line into a lit "DONE" (' + clean.h[13] + ' vs ' + done.h[13] + ')');
+    // the goal line says how the goal can still be reached: a run that used a continue (or a save older than the mark) needs NEW GAME
+    const line = () => { const f = S.fb(), o = []; for (let y = 131; y < 141; y++) for (let x = 0; x < 160; x++) o.push((f[y * 160 + x] & 15) === 12 ? 1 : 0); return o.join(''); };
+    titleOf({ 1: 15, 8: 1, 10: 0 }); const used = line();
+    titleOf({ 1: 15, 8: 1, 10: 1 }); const open = line();
+    const amber = (l) => l.split('1').length - 1;
+    check(used !== open && amber(used) > 40 && amber(open) > 40 && /GOAL: A NEW GAME WITH NO CONTINUE/.test(SRC), 'after a continue the goal line names NEW GAME; while the run is still clean it reads ALL STAGES WITHOUT A CONTINUE (amber ' + amber(used) + ' and ' + amber(open) + ')');
   }
   // 9e. the save: NEW GAME keeps the finished marks and opens a clean run; a lost screen ends the clean run at once
   {
@@ -434,6 +440,14 @@ const INSTR = lib.instrument(SRC);
     s = S.into(0, 0, 0);
     for (let i = 0; i < 6000 && s.fs !== 4; i++) s = S.st(0);
     check(s.fs === 4 && S.slot(10) === 0 && S.slot(31) === lib.jsChecksum(S.slots()), 'reaching a lost screen ends the clean run in the save (fs ' + s.fs + ', run flag ' + S.slot(10) + ')');
+    // RESTART CHECKPOINT in the pause menu hands out fresh lives like a continue (the stage counts it as one), so it ends the clean run too;
+    // RESUME does not
+    S.start(INSTR, { saves: lib.validBlock({ 1: 4, 10: 1 }) });
+    S.into(0, 0, 0); S.idle(30);
+    S.st(ST); S.st(0); S.st(A); S.st(0);
+    const resumed = S.slot(10);
+    S.idle(5); S.st(ST); S.st(0); S.st(D); S.st(0); s = S.st(A); S.st(0);
+    check(resumed === 1 && s.fs !== 3 && S.slot(10) === 0 && S.slot(31) === lib.jsChecksum(S.slots()), 'RESTART CHECKPOINT from the pause menu ends the clean run in the save, RESUME does not (run flag ' + resumed + ' then ' + S.slot(10) + ', fs ' + s.fs + ')');
   }
 
   console.log('spire_flight_test: ' + checks + ' checks in ' + Math.round((Date.now() - t0) / 1000) + ' s');
