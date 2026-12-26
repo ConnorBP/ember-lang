@@ -760,6 +760,18 @@ async function scWordsSigned(S) {
     const list = (await S.call('GET', '/api/v1/carts')).json.carts || [];
     const mine = list.find((c) => c.slug === ok.slug);
     check(mine && mine.meta_signature === signedBody(ok).meta_signature, t + 'the catalog entry of an official release carries its meta_signature');
+    // index.json is the file the clients read
+    const idxMine = ((await S.call('GET', '/api/v1/index.json')).json.carts || []).find((c) => c.slug === ok.slug);
+    check(idxMine && idxMine.meta_signature === mine.meta_signature, t + 'index.json carries it too');
+    // a new version by an administrator with the first signature only does not keep the old second signature (it would not fit the new words)
+    {
+      const admX = await S.login('admin');
+      const v2 = signedBody(Object.assign(cartBody(ok.slug, 8, { author: 'Ember Team', tag: 'ARCADE', summary: 'A summary', changelog: 'Second', shell: 'pocket' })));
+      delete v2.meta_signature;
+      const r2 = await S.call('POST', '/api/v1/carts', { body: v2, cookie: admX.cookie, csrf: admX.csrf });
+      const now = ((await S.call('GET', '/api/v1/index.json')).json.carts || []).find((c) => c.slug === ok.slug);
+      check((r2.status === 200 || r2.status === 201) && now && now.version_code === 8 && !('meta_signature' in now), t + 'a new version without a second signature carries no old one (' + r2.status + ')');
+    }
     const adm0 = await S.login('admin');
     const noSecond = signedBody(base()); delete noSecond.meta_signature;
     check((await S.call('POST', '/api/v1/carts', { body: noSecond, cookie: adm0.cookie, csrf: adm0.csrf })).status === 201, t + '(setup) an administrator publishes with the first signature only');
