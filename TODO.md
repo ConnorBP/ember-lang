@@ -1448,3 +1448,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 - [ ] The float `sin` example differs from the processor in a few pixels after a lost context or a pause.
 - [ ] `echo | grep -q` with `pipefail` in `test_shader_native.sh` can miss a line that is there: read from a here-string, as the count test does now.
 - [ ] `clear_programs()` does not reset a pending one-pass call.
+
+## The page checks on GitHub (2026-12-26)
+
+- [ ] **On trial**: the job `page-checks` runs 13 checks of `tools/page_check` on six machines, but its step has `continue-on-error`: on GitHub's newer Chrome with software drawing some of them still fail (files: the stuck draft; music: Update and one Undo; phone: the Go to error pill; plus: a tap elsewhere closes the keymap; share: the hung project; tilemap: Undo; audio wake: Play right after a suspend). Find out for each whether the page or the check is at fault with the same version of Chrome, repair it, then take `continue-on-error` out.

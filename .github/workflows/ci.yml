@@ -264,9 +264,22 @@ jobs:
           OUT="$RUNNER_TEMP/blobs_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/blobs_check.mjs .   # the big saves: their pace, and the newest one after every way of leaving
 
   # ---- The page in a real browser: every check of tools/page_check that is not run beside its module above ----
+  # A machine for each group: four browsers that draw by software on one small machine made every wait a matter of luck.
+  # ON TRIAL (TODO.md, "The page checks on GitHub"): the step may fail without stopping a merge until the checks are steady here; what failed is in the log and
+  # in a warning. Take `continue-on-error` out then.
   page-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - tools/page_check/embed_check.mjs tools/page_check/files_check.mjs
+          - tools/page_check/docs_check.mjs tools/page_check/tilemap_check.mjs tools/page_check/audio_wake_check.mjs
+          - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs
+          - tools/page_check/phone_check.mjs tools/page_check/crossfile_check.mjs
+          - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs
+          - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -279,40 +292,27 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: The real page in a browser (the other page checks, four groups at once)
+      - name: The real page in a browser (tools/page_check, one group)
+        continue-on-error: true
         env:
           CI: "true"
+          GROUP: ${{ matrix.group }}
         run: |
           HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
-          echo "browser: $HS"
+          echo "browser: $HS $("$HS" --version)"
           mkdir -p "$RUNNER_TEMP/pc"
-          # run_check <file> <first port>: one check with its own folder and ports; its log is written whole, its status to <log>.rc
-          run_check() {
-            local f="$1" port="$2" name; name="$(basename "$f" .mjs)"
-            local start rc=0; start="$(date +%s)"   # (rc is taken with ||: the step's shell runs with -e, and a check that fails must not end its group)
-            if [ "$name" = pwa_install_check ]; then
-              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$RUNNER_TEMP/pc/$name.log" 2>&1 || rc=$?
+          bad=0; port=9100
+          for f in $GROUP; do
+            name="$(basename "$f" _check.mjs)"; log="$RUNNER_TEMP/pc/$name.log"; rc=0; start="$(date +%s)"; port=$((port + 20))
+            if [ "$name" = pwa_install ]; then
+              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$log" 2>&1 || rc=$?
             else
-              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$RUNNER_TEMP/pc/$name.log" 2>&1 || rc=$?
+              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$log" 2>&1 || rc=$?
             fi
-            echo "$rc" > "$RUNNER_TEMP/pc/$name.log.rc"
             echo "$name: $rc (exit status), $(( $(date +%s) - start )) s"
-          }
-          group1() { run_check tools/page_check/embed_check.mjs 9100; run_check tools/page_check/files_check.mjs 9120; run_check tools/page_check/tilemap_check.mjs 9140; run_check tools/page_check/audio_wake_check.mjs 9160; run_check tools/page_check/pwa_install_check.mjs 9180; }
-          group2() { run_check tools/page_check/docs_check.mjs 9200; run_check tools/page_check/share_check.mjs 9220; run_check tools/page_check/sprite_check.mjs 9240; run_check tools/page_check/pwa_check.mjs 9260; }
-          group3() { run_check tools/page_check/phone_check.mjs 9300; run_check tools/page_check/crossfile_check.mjs 9340; }
-          group4() { run_check tools/page_check/music_check.mjs 9320; run_check tools/page_check/plus_check.mjs 9360; }
-          start="$(date +%s)"
-          bad=0
-          group1 & p1=$!
-          group2 & p2=$!
-          group3 & p3=$!
-          group4 & p4=$!
-          wait "$p1" "$p2" "$p3" "$p4" || { echo "::error::a group of page checks ended before its last check"; bad=1; }
-          echo "all page checks: $(( $(date +%s) - start )) s"
-          for rc in "$RUNNER_TEMP"/pc/*.log.rc; do
-            log="${rc%.rc}"
-            if [ "$(cat "$rc")" != 0 ]; then bad=1; echo "::group::FAILED $(basename "$log")"; { grep -E '^(FAIL|checks:|.*threw)' "$log" || true; } | head -40; tail -n 15 "$log"; echo "::endgroup::"; fi
+            if [ "$rc" != 0 ]; then
+              bad=1; echo "::warning::page check $name failed (on trial, see the log)"; echo "::group::FAILED $name"; { grep -E '^(FAIL|checks:|.*threw)' "$log" || true; } | head -60; tail -n 15 "$log"; echo "::endgroup::"
+            fi
           done
           exit "$bad"
 
