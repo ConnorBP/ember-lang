@@ -11,6 +11,7 @@
 #include "../src/codegen.hpp"
 #include "../src/list_store.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -211,6 +212,32 @@ int main(int argc, char** argv) {
         Lowered lf = lower(nested);
         g_thin_lower_fault = 0;
         check(lf.ok && audit(lf.fns) > 0, "control: with fault 1 (nested scope takes its parent's slots) the audit finds the overlap");
+    }
+    // 2b. control 3 (the poison the random programs of tests/hostile/gen_scope.py run with): when a scope closes, every home of its
+    //     vregs is written over, so a value read after its statement cannot go unseen
+    {
+        Lowered plain = lower(nested);
+        g_thin_lower_fault = 3;
+        Lowered lp = lower(nested);
+        g_thin_lower_fault = 0;
+        check(plain.ok && lp.ok, "the nested program lowers with the poison control");
+        size_t homes = 0, poisoned = 0;
+        for (size_t fi = 0; fi < lp.fns.size() && fi < plain.fns.size(); ++fi) {
+            std::vector<int32_t> offs;
+            for (const auto& h : homes_of(lp.fns[fi])) if (h.scope != 0) { offs.push_back(h.off); if (h.bytes == 16) offs.push_back(h.off + 8); }
+            std::sort(offs.begin(), offs.end());
+            offs.erase(std::unique(offs.begin(), offs.end()), offs.end());
+            homes += offs.size();
+            std::vector<VReg> pv;
+            std::vector<int32_t> hit;
+            for (const auto& b : lp.fns[fi].blocks)
+                for (const auto& in : b.instrs) {
+                    if (in.op == ThinOp::ConstInt && uint64_t(in.imm.i) == 0x5A5A5A5A5A5A5A5Aull) pv.push_back(in.dst);
+                    if (in.op == ThinOp::StoreFrame && std::find(pv.begin(), pv.end(), in.src1) != pv.end()) hit.push_back(in.meta.frame_off);
+                }
+            for (int32_t o : offs) if (std::find(hit.begin(), hit.end(), o) != hit.end()) ++poisoned;
+        }
+        check(homes > 20 && poisoned == homes, "control 3 writes over every home of a closed scope (" + std::to_string(poisoned) + " of " + std::to_string(homes) + ")");
     }
     // 3. the retry: when the sharing check refuses a layout, the function is lowered again with every temporary on its own bytes
     {
