@@ -225,6 +225,8 @@ global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its an
 global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
 global g_dives: i64 = 0;
+global g_new_ask: bool = false;     // the title asks "START A NEW CAMPAIGN?" (B on a title that has a save)
+global g_new_yes: bool = false;     // the confirm's choice: NO is chosen first, every time
 global g_gate_mask: i64 = 0;
 
 // ---- Harbour UI State ----
@@ -2659,12 +2661,39 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
+    if (tw_has_campaign()) { ui_center_text("B : NEW GAME", 112, FOG, VOID); }
+    if (g_new_ask) { draw_new_ask(); return; }
     // the score hint only while SELECT would post a saved Warden score; otherwise the plain hint
     if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint
     if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }
 }
 
+// the confirm over the title: NO is the first choice, A takes it, B is always NO
+fn draw_new_ask() {
+    light(100);
+    color(VOID);
+    rect(16, 44, 128, 62);
+    color(FLAME);
+    rectb(16, 44, 128, 62);
+    ui_center_text("START A NEW CAMPAIGN?", 50, FROST, VOID);
+    ui_center_text("THE OLD ONE IS LOST", 62, AMBER, VOID);
+    ui_center_text("BEST SCORE STAYS", 72, FOG, VOID);
+    ui_center_text(g_new_yes ? "  NO     > YES <" : "> NO <     YES", 86, g_new_yes ? FLAME : SPARK, VOID);
+    ui_center_text("A: CHOOSE   B: NO", 97, FOG, VOID);
+}
+
 fn tick_title() {
+    if (g_new_ask) {
+        if (btnp(LEFT) || btnp(RIGHT) || btnp(UP) || btnp(DOWN)) { g_new_yes = !g_new_yes; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_new_ask = false; g_new_yes = false; sfx_cursor(); }
+        else if (btnp(BTN_A) || btnp(START)) {
+            if (g_new_yes) { tw_new_campaign(); sfx_confirm(); } else { sfx_cursor(); }
+            g_new_ask = false;
+            g_new_yes = false;
+        }
+        return;
+    }
+    if (btnp(BTN_B) && tw_has_campaign()) { g_new_ask = true; g_new_yes = false; sfx_cursor(); return; }
     if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
         // initials entry while a saved Warden score is waiting (boot opened its latch for it), else browse only
         if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
@@ -4015,8 +4044,34 @@ fn tw_wd_resolve() {
 // saves nothing.
 fn tw_wd_keep(score: i64) {
     if (score <= 0) { return; }
+    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill
     g_wd_post = score;
     save(SAV_WARDEN_POST, score);
+}
+
+// does the save hold a campaign worth starting over (anything beyond a fresh one)?
+fn tw_has_campaign() -> bool {
+    return g_dives > 0 || g_pearls > 0 || g_relic_mask != 0 || g_zone_unlock > 1 || g_lv_hull + g_lv_o2 + g_lv_thrust + g_lv_sonar > 4;
+}
+
+// NEW GAME: a new timed campaign from the first harbour. The best score and a Warden score still waiting to be sent
+// (slot 10, and the kill markers 11..14 it is made from) are kept; everything else of the old campaign is gone.
+fn tw_new_campaign() {
+    g_pearls = 0;
+    g_lv_hull = 1;
+    g_lv_o2 = 1;
+    g_lv_thrust = 1;
+    g_lv_sonar = 1;
+    g_relic_mask = 0;
+    g_zone_unlock = 1;
+    g_best_depth = 0;
+    g_dives = 0;
+    g_gate_mask = 0;
+    g_camp_timed = true;
+    g_camp_ticks = 0;
+    g_clock_pad = 0;
+    g_drop_zone = 0;
+    save_progress();
 }
 
 fn commit_score_live() {

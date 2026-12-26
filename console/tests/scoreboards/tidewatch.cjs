@@ -11,7 +11,7 @@ const FIELDS = {
   mode: 'g_mode', mt: 'g_mode_t', tick: 'g_tick', camp: 'g_camp_ticks', timed: 'sbx_b(g_camp_timed)',
   warden: 'sbx_b(g_dive_warden)', zone: 'g_zone', paused: 'sbx_b(g_paused)', minimap: 'sbx_b(g_minimap)',
   relics: 'g_relic_mask', board: 'tw_board_score()', dscore: 'g_dive_score', dpearls: 'g_dive_pearls',
-  boss: 'g_boss_state', unlock: 'g_zone_unlock', tab: 'g_harb_tab', wdpost: 'g_wd_post', wdwait: 'sbx_b(g_wd_wait)',
+  boss: 'g_boss_state', unlock: 'g_zone_unlock', tab: 'g_harb_tab', wdpost: 'g_wd_post', wdwait: 'sbx_b(g_wd_wait)', newask: 'sbx_b(g_new_ask)', newyes: 'sbx_b(g_new_yes)',
 };
 // a command channel through save slots 40..42 (the cart uses 0..14 and the tag 58..63): the injected code runs
 //   (the Warden is fought once per save, so 1 and 3 clear its "fallen" bit first, as a fresh save would have it)
@@ -903,5 +903,74 @@ module.exports = async function run(ctx) {
     { name: 'the plain hint on the title', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }', 'lb_ui_draw_hint(38);'] },
     { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
     { name: 'the score hint on the title after the post was accepted', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }', 'lb_end_hint(38);'] },
+  ]);
+
+  // (n) NEW GAME on the title: B on a title that has a campaign asks first, NO is chosen first, and YES starts a new timed campaign
+  // that keeps the best score and a Warden score still waiting to be sent
+  function chkNewGame(s0, say) {
+    const WAIT = expected(5000, 7);   // the waiting score is made from its kill markers at boot (slot 11 = ticks + 1, slot 12 = mask + 1)
+    const SAVE = { 0: 9000, 1: SAVE_MAGIC_VAL, 2: 120, 3: 0x1112, 4: 7, 5: 3, 6: 40, 7: 5, 8: 5, 9: 12001, 10: WAIT, 11: 5001, 12: 8 };
+    const boot = (over) => {
+      const c = load(s0, false);
+      c.tick(0);
+      const sv = c.saves();
+      Object.keys(over).forEach((k) => { sv[k] = over[k]; });
+      sv.forEach((v, i) => { if (i < 40 || i > 42) c.setSave(i, v); });
+      M._ec_reset();
+      const t = c.tick(0);
+      return { c, t };
+    };
+    // a fresh save has no campaign to start over: B does nothing, and the title draws no NEW GAME line
+    const fresh = load(s0, false);
+    fresh.run(3, 0);
+    const fogInk = (cart) => { const f = cart.fb(); let n = 0; for (let y = 111; y < 121; y++) for (let x = 40; x < 120; x++) if (f[y * 160 + x] === 5) n++; return n; };
+    const hintFresh = fogInk(fresh);
+    let s = fresh.tick(B);
+    say(s.mode === M_TITLE && s.newask === 0, 'a fresh save: B asks nothing');
+    const { c, t } = boot(SAVE);
+    c.run(2, 0);
+    say(t.mode === M_TITLE && fogInk(c) > hintFresh + 20, 'a title with a campaign draws the B : NEW GAME line');
+    s = c.tick(B);
+    say(s.mode === M_TITLE && s.newask === 1 && s.newyes === 0, 'B on the title asks, with NO chosen first');
+    s = c.tick(0); s = c.tick(A);
+    say(s.newask === 0 && s.mode === M_TITLE && c.saves()[2] === 120 && c.saves()[4] === 7 && c.saves()[7] === 5, 'A on the first choice (NO) changes nothing');
+    s = c.tick(0); s = c.tick(B); s = c.tick(0); s = c.tick(R); s = c.tick(0);
+    say(s.newask === 1 && s.newyes === 1, 'RIGHT moves to YES');
+    s = c.tick(B);
+    say(s.newask === 0 && s.newyes === 0 && c.saves()[2] === 120, 'B is NO: it closes the question and changes nothing');
+    s = c.tick(0); s = c.tick(B); s = c.tick(0); s = c.tick(B);
+    s = c.tick(0); s = c.tick(B);
+    s = c.tick(0); s = c.tick(0);
+    say(s.newyes === 0, 'the question opens on NO again every time');
+    s = c.tick(0); s = c.tick(R); s = c.tick(0); s = c.tick(A);
+    const sv = c.saves();
+    say(s.mode === M_TITLE && s.newask === 0, 'YES closes the question and stays on the title');
+    say(sv[0] === 9000, 'NEW GAME keeps the best score (' + sv[0] + ')');
+    say(sv[10] === WAIT && sv[11] === 5001 && sv[12] === 8 && s.wdpost === WAIT, 'NEW GAME keeps the Warden score waiting to be sent, with its markers (' + sv[10] + ', ' + sv[11] + ', ' + sv[12] + ')');
+    say(sv[2] === 0 && sv[4] === 0 && sv[5] === 1 && sv[6] === 0 && sv[7] === 0 && sv[8] === 0 && sv[3] === 0x1111, 'NEW GAME clears pearls, relics, zones, depth, dives, gates and upgrades (' + [sv[2], sv[4], sv[5], sv[6], sv[7], sv[8], sv[3]].join(',') + ')');
+    say(sv[9] === 1 && s.camp === 0 && s.timed === 1, 'it starts a new timed campaign at zero (slot 9 = ' + sv[9] + ')');
+    say(sv[1] === SAVE_MAGIC_VAL, 'the save keeps its magic');
+    // the title no longer offers it, and a later Warden kill that earns less does not lower the waiting score
+    s = c.run(2, 0);
+    say(fogInk(c) === hintFresh, 'after NEW GAME the title shows no NEW GAME line');
+    toDive(c);
+    cmd(c, 6, 60 * 4000, 0);
+    say(c.saves()[10] === WAIT, 'a lower score from the new campaign\'s Warden does not lower the waiting one (' + c.saves()[10] + ')');
+    // an old untimed save becomes a timed campaign
+    const o = boot({ ...SAVE, 9: 0 });
+    say(o.t.timed === 0, 'the old save was untimed');
+    o.c.tick(B); o.c.tick(0); o.c.tick(R); o.c.tick(0);
+    s = o.c.tick(A);
+    say(s.timed === 1 && o.c.saves()[9] === 1, 'a legacy untimed save starts a timed campaign after NEW GAME');
+  }
+  H.verify(check, 'NEW GAME on the title: a confirm with NO first, a new timed campaign, the best score and the waiting score kept', chkNewGame, src, [
+    { name: 'NEW GAME that wipes the best score', patches: ['fn tw_new_campaign() {\n    g_pearls = 0;', 'fn tw_new_campaign() {\n    g_best_score = 0;\n    g_pearls = 0;'] },
+    { name: 'NEW GAME that drops the waiting Warden score', patches: ['fn tw_new_campaign() {\n    g_pearls = 0;', 'fn tw_new_campaign() {\n    g_wd_post = 0;\n    save(SAV_WARDEN_POST, 0);\n    g_pearls = 0;'] },
+    { name: 'a question that opens on YES', patches: ['{ g_new_ask = true; g_new_yes = false; sfx_cursor(); return; }', '{ g_new_ask = true; g_new_yes = true; sfx_cursor(); return; }'] },
+    { name: 'B that starts over without asking', patches: ['{ g_new_ask = true; g_new_yes = false; sfx_cursor(); return; }', '{ tw_new_campaign(); return; }'] },
+    { name: 'NEW GAME that keeps the relics', patches: ['    g_relic_mask = 0;\n    g_zone_unlock = 1;\n    g_best_depth = 0;', '    g_zone_unlock = 1;\n    g_best_depth = 0;'] },
+    { name: 'NEW GAME that leaves the campaign untimed', patches: ['    g_camp_timed = true;\n    g_camp_ticks = 0;\n    g_clock_pad = 0;', '    g_camp_ticks = 0;\n    g_clock_pad = 0;'] },
+    { name: 'a kill that lowers the waiting score', patches: ['    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill\n', ''] },
+    { name: 'a question shown on a fresh save', patches: ['if (btnp(BTN_B) && tw_has_campaign()) {', 'if (btnp(BTN_B)) {'] },
   ]);
 };

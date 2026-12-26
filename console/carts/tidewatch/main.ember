@@ -150,8 +150,34 @@ fn tw_wd_resolve() {
 // saves nothing.
 fn tw_wd_keep(score: i64) {
     if (score <= 0) { return; }
+    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill
     g_wd_post = score;
     save(SAV_WARDEN_POST, score);
+}
+
+// does the save hold a campaign worth starting over (anything beyond a fresh one)?
+fn tw_has_campaign() -> bool {
+    return g_dives > 0 || g_pearls > 0 || g_relic_mask != 0 || g_zone_unlock > 1 || g_lv_hull + g_lv_o2 + g_lv_thrust + g_lv_sonar > 4;
+}
+
+// NEW GAME: a new timed campaign from the first harbour. The best score and a Warden score still waiting to be sent
+// (slot 10, and the kill markers 11..14 it is made from) are kept; everything else of the old campaign is gone.
+fn tw_new_campaign() {
+    g_pearls = 0;
+    g_lv_hull = 1;
+    g_lv_o2 = 1;
+    g_lv_thrust = 1;
+    g_lv_sonar = 1;
+    g_relic_mask = 0;
+    g_zone_unlock = 1;
+    g_best_depth = 0;
+    g_dives = 0;
+    g_gate_mask = 0;
+    g_camp_timed = true;
+    g_camp_ticks = 0;
+    g_clock_pad = 0;
+    g_drop_zone = 0;
+    save_progress();
 }
 
 fn commit_score_live() {

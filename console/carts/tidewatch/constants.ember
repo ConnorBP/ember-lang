@@ -209,6 +209,8 @@ global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its an
 global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
 global g_dives: i64 = 0;
+global g_new_ask: bool = false;     // the title asks "START A NEW CAMPAIGN?" (B on a title that has a save)
+global g_new_yes: bool = false;     // the confirm's choice: NO is chosen first, every time
 global g_gate_mask: i64 = 0;
 
 // ---- Harbour UI State ----
