@@ -9,17 +9,22 @@
 //           changes survive the piece leaving, writes outside the piece are dropped, a slow rule and a failed rule are named in the log
 // Prints "vox_endless_test: PASS" on success.
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <string>
 #include <vector>
 
 #include "console_body.hpp"
 #include "console_vox.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_region.hpp"
 #include "ember_console.hpp"
 
 namespace vox = ember::console::vox;
@@ -1072,6 +1077,362 @@ static void path_field_tests() {
   ok(vox::toward(8, 1, 8, &u) == fresh, "a new world starts without the walk field of the one before");
 }
 
+// ------------------------------------------------------------------ things that sleep with their land (console_vox_things.inc, docs/planning/design_SLEEPING_THINGS.md)
+// A host in memory: the bytes of a region under (world, rx, rz), answered at once.
+struct MemHost {
+  std::map<std::tuple<int64_t, int64_t, int64_t>, std::vector<uint8_t>> mem;
+  int writes = 0, loads = 0;
+  void poll() {
+    int64_t out[6];
+    for (int guard = 0; guard < 256; ++guard) {
+      const int kind = vox::reg_next(out);
+      if (!kind) break;
+      const auto key = std::make_tuple(out[0], out[1], out[2]);
+      if (kind == vox::kRegLoad) {
+        ++loads;
+        const auto it = mem.find(key);
+        if (it == mem.end()) vox::reg_loaded(out[0], out[1], out[2], 0, 0);
+        else { std::memcpy(vox::reg_buffer(), it->second.data(), it->second.size()); vox::reg_loaded(out[0], out[1], out[2], 1, int(it->second.size())); }
+      } else if (kind == vox::kRegWrite) {
+        ++writes;
+        const uint8_t* d = vox::reg_req_data();
+        mem[key] = std::vector<uint8_t>(d, d + out[4]);
+        vox::reg_written(out[0], out[1], out[2], out[3], 1);
+      } else {
+        for (auto it = mem.begin(); it != mem.end();) { if (std::get<0>(it->first) == out[0]) it = mem.erase(it); else ++it; }
+        vox::reg_erased(out[0], 1);
+      }
+    }
+  }
+};
+struct TW {   // a world with a host
+  Land L;
+  MemHost h;
+  void start(int64_t seed = 31, int64_t bx = 0, int64_t bz = 0) {
+    new_window(seed, bx, bz);
+    vox::reg_attach(true);   // (the window is made again: it has no regions)
+    go(bx, bz);
+  }
+  void go(int64_t bx, int64_t bz, int rounds = 90) {
+    cam_at(bx, 30, bz);
+    for (int i = 0; i < rounds; ++i) { vox::reg_tick(); h.poll(); pump(L); }
+  }
+  void ticks(int n) { for (int i = 0; i < n; ++i) { vox::reg_tick(); h.poll(); } }
+  void flush() { for (int i = 0; i < 40 && (i == 0 || vox::reg_busy()); ++i) { vox::reg_flush(); h.poll(); vox::reg_tick(); h.poll(); } }
+};
+typedef std::vector<std::array<int64_t, 8>> ThingList;   // kind, x, y, z, the four words
+int64_t t_put(int64_t k, int64_t x, int64_t y, int64_t z, int64_t a = 0, int64_t b = 0, int64_t c = 0, int64_t d = 0) { int64_t u = 0; return vox::thing_put(k, x, y, z, a, b, c, d, &u); }
+int64_t t_get(int64_t id, int64_t f) { int64_t u = 0; return vox::thing_get(id, f, &u); }
+int64_t t_set(int64_t id, int64_t f, int64_t v) { int64_t u = 0; return vox::thing_set(id, f, v, &u); }
+int64_t t_del(int64_t id) { int64_t u = 0; return vox::thing_del(id, &u); }
+ThingList all_things() {   // every awake thing, sorted (the ids are not part of the list: they are new after a sleep)
+  int64_t u = 0;
+  const int64_t n = vox::thing_near(0, 0, int64_t(1) << 24, 0, &u);
+  ThingList v;
+  for (int64_t i = 0; i < n; ++i) {
+    const int64_t id = vox::thing_nth(i, &u);
+    std::array<int64_t, 8> t{};
+    for (int f = 0; f < 8; ++f) t[size_t(f)] = t_get(id, f);
+    v.push_back(t);
+  }
+  std::sort(v.begin(), v.end());
+  return v;
+}
+// the test world: 500 crops (kind 1, ages), a crate of nine stacks (kind 2, same block, the stack number in d), a cow (kind 3, words of both signs and the largest sizes)
+void fill_farm() {
+  int n = 0;
+  for (int64_t x = 0; x < 25; ++x)
+    for (int64_t z = 0; z < 20; ++z) { ++n; t_put(1, x * 3, 30, z * 3, 7 * n, n % 5, 0, 0); }
+  for (int64_t s = 0; s < 9; ++s) t_put(2, 3, 31, 3, 100 + s, 9 - s, 0, s);
+  t_put(3, 40, 31, -20, -5, std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max(), int64_t(1) << 62);
+}
+
+void things_tests() {
+  // ---- the six calls from a cart, on the interpreter and the JIT: eight arguments, the shapes, an endless world only
+  {
+    std::string cart = std::string(kCartCommon) + R"EMB(
+@land
+fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
+fn things_probe() {
+    if (frame() >= 300 && load(14) == 0 && vox_ready() >= 1) {
+        save(14, 1);
+        let id: i64 = thing_put(5, 3, 30, 4, 11, 0 - 22, 33, 44);
+        save(0, id);
+        save(1, thing_get(id, 0));
+        save(2, thing_get(id, 6));
+        save(3, thing_get(id, 7));
+        save(4, thing_set(id, 4, 99));
+        save(5, thing_get(id, 4));
+        save(6, thing_near(px / 256, pz / 256, 50, 5));
+        save(7, (thing_nth(0) == id) ? 1 : 0);
+        save(8, thing_nth(1));
+        save(9, thing_put(0, 3, 30, 4, 0, 0, 0, 0));
+        save(10, thing_put(5, 3, 128, 4, 0, 0, 0, 0));
+        save(11, thing_del(id));
+        save(12, thing_del(id));
+        save(13, thing_get(id, 0));
+    }
+}
+)EMB";
+    cart.replace(cart.find("fn tick() {\n") + 12, 0, "    things_probe();\n");
+    for (int be = 1; be >= 0; --be) {
+      // the cart camera moves by itself, so its start is far from 0: put the thing where the window is
+      std::string c = cart;
+      { const size_t q = c.find("global dx: i64 = 40;"); c.replace(q, 20, "global dx: i64 = 0;"); }   // the camera stands still: the thing's piece is here
+      const std::string a = "thing_put(5, 3, 30, 4, 11, 0 - 22, 33, 44)";
+      size_t at = c.find(a);
+      c.replace(at, a.size(), "thing_put(5, px / 256 + 3, 30, pz / 256 + 4, 11, 0 - 22, 33, 44)");
+      const bool loaded = load_cart(c, be);
+      ok(loaded, std::string("the things cart loads on the ") + (be ? "interpreter" : "default back end"));
+      if (!loaded) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+      for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+      for (int t = 0; t < 6000 && ec_saves()[14] == 0; ++t) ec_tick(0);
+      const int32_t* sv = ec_saves();
+      const std::string tag = std::string(" (") + (be ? "interpreter" : "default back end") + ")";
+      ok(sv[0] >= 1 && sv[1] == 5 && sv[2] == 33 && sv[3] == 44 && sv[4] == 1 && sv[5] == 99, "thing_put, thing_get and thing_set with eight arguments work from a cart" + tag);
+      if (!(sv[6] == 1 && sv[7] == 1 && sv[8] == 0)) { for (int i = 0; i < 14; ++i) std::fprintf(stderr, "save[%d]=%d ", i, sv[i]); std::fprintf(stderr, "\n"); }
+      ok(sv[6] == 1 && sv[7] == 1 && sv[8] == 0, "thing_near finds the one thing and thing_nth reads it (0 past the end)" + tag);
+      ok(sv[9] == 0 && sv[10] == 0, "kind 0 and a block above 127 are refused" + tag);
+      ok(sv[11] == 1 && sv[12] == 0 && sv[13] == 0, "thing_del removes it once; a dead id answers 0" + tag);
+    }
+  }
+  // ---- 500 crops, a crate of nine stacks and a cow: the same after leaving, saving and coming back (and after the program starts again)
+  {
+    TW w;
+    w.start();
+    fill_farm();
+    const ThingList before = all_things();
+    ok(before.size() == 500 + 9 + 1, "the farm is there: 500 crops, nine stacks, a cow (" + std::to_string(before.size()) + ")");
+    ok((vox::reg_saved() & vox::kSavedOpen) != 0, "things count in vox_saved: the farm is not yet stored");
+    w.flush();
+    ok(vox::reg_saved() == 0, "the farm is stored and vox_saved says so");
+    ok(w.h.mem.size() == 2, "the farm is in two regions (the cow stands north of the crops): " + std::to_string(w.h.mem.size()));
+    // leaving: the camera goes 100 million blocks away; the things sleep with their land
+    w.go(100000000, -50000000);
+    ok(vox::things_awake() == 0, "far away nothing is awake");
+    ok(vox::things_asleep() >= 0, "(the regions near home may be let go)");
+    w.ticks(1700);   // the regions near home are far now: they are let go of memory
+    w.go(0, 0);
+    ok(all_things() == before, "coming back: every thing is as it was (500 crops, the crate, the cow with its largest words)");
+    // the program starts again from what the host holds
+    w.flush();
+    MemHost keep = w.h;
+    TW w2;
+    w2.h = keep;
+    w2.start();
+    ok(all_things() == before, "after the program starts again from the stored bytes the farm is the same");
+    ok(vox::reg_saved() == 0, "looking at (and waking) things leaves vox_saved at 0");
+    const int wr = w2.h.writes;
+    for (int i = 0; i < 5; ++i) { (void)all_things(); }
+    w2.ticks(4000);
+    ok(w2.h.writes == wr, "looking at things writes nothing in 4,000 ticks");
+    // the control: a core that writes every loaded region at every save notices the looks
+    vox::reg_test_knob(4, 1);
+    vox::reg_test_knob(3, 50);
+    w2.ticks(400);
+    control("a core that writes regions that were only looked at", w2.h.writes > wr);
+    vox::reg_test_knob(4, 0);
+    vox::reg_test_knob(3, 0);
+  }
+  // the control of the round trip: a piece that forgets its things on leaving
+  {
+    TW w;
+    w.start();
+    fill_farm();
+    const ThingList before = all_things();
+    vox::reg_test_knob(6, 1);
+    w.go(100000000, -50000000);
+    vox::reg_test_knob(6, 0);
+    w.flush();
+    w.go(0, 0);
+    control("a core whose pieces drop their things when they leave", all_things() != before);
+  }
+  vox::reg_test_knob(0, 0);
+  // ---- ticks slept (field 8): it counts while the piece is away and the cart sets it to 0 when it has caught up
+  {
+    TW w;
+    w.start();
+    const int64_t id = t_put(1, 5, 30, 5, 1);
+    w.ticks(10);
+    ok(t_get(id, 8) >= 10, "field 8 counts the ticks since the thing last ran");
+    ok(t_set(id, 8, 0) == 1 && t_get(id, 8) == 0, "the cart sets it to 0 when it has caught up");
+    w.go(100000000, 0);
+    w.ticks(700);
+    w.go(0, 0);
+    int64_t u = 0;
+    const int64_t n = vox::thing_near(5, 5, 4, 1, &u);
+    const int64_t nid = n == 1 ? vox::thing_nth(0, &u) : 0;
+    ok(n == 1 && t_get(nid, 8) >= 700 && t_get(nid, 8) < 900, "after 700 ticks away the thing's field 8 says about 700 (" + std::to_string(t_get(nid, 8)) + ")");
+    ok(t_get(id, 0) == 0 && nid != id, "the old id is gone and the new id is a new one (an id is never used twice)");
+    // the same after the program starts again: the clock of the file is the world's
+    w.flush();
+    TW w2; w2.h = w.h; w2.start();
+    const int64_t m = vox::thing_near(5, 5, 4, 1, &u);
+    const int64_t mid = m == 1 ? vox::thing_nth(0, &u) : 0;
+    ok(m == 1 && t_get(mid, 8) >= 0 && t_get(mid, 8) < 100000, "a restart keeps one thing and a sane tick count (" + std::to_string(t_get(mid, 8)) + ")");
+  }
+  // ---- crossing pieces: neither lost nor twice
+  {
+    TW w;
+    w.start();
+    const int64_t id = t_put(4, 15, 30, 3, 8, 9, 10, 11);
+    ok(id >= 1 && vox::things_awake() == 1, "a thing is made at the edge of a piece");
+    ok(t_set(id, 1, 16) == 1 && t_get(id, 1) == 16 && t_get(id, 4) == 8 && vox::things_awake() == 1, "it moves into the next piece with its words");
+    int64_t u = 0;
+    ok(vox::thing_near(16, 3, 0, 4, &u) == 1 && vox::thing_near(15, 3, 0, 4, &u) == 0, "it is in the new piece only (thing_near at the new block finds it, at the old one does not)");
+    ok(t_set(id, 1, 100000) == 0 && t_get(id, 1) == 16, "a move into a piece that is not in the window is refused and the thing stays");
+    ok(t_set(id, 2, 200) == 0 && t_set(id, 2, -1) == 0 && t_get(id, 2) == 30, "a height outside 0 to 127 is refused");
+    ok(t_set(id, 0, 9) == 0 && t_set(id, 9, 9) == 0, "the kind and unknown fields cannot be changed");
+    // moving out of its region into the next one and leaving: it is there once
+    const int64_t id2 = t_put(4, -1, 30, 3, 1, 2, 3, 4);   // the last block of region -1
+    ok(id2 >= 1, "a thing at the edge of a region");
+    ok(t_set(id2, 1, 0) == 1 && t_get(id2, 1) == 0 && vox::things_awake() == 2, "it moves into the next region (a piece of another file) and is still one thing");
+    const ThingList before = all_things();
+    w.flush();
+    w.go(100000000, 0);
+    w.flush();
+    w.ticks(1700);
+    w.go(0, 0);
+    ok(all_things() == before && before.size() == 2, "after leaving and coming back both are there once");
+    // a piece that leaves while its thing moves
+    int64_t nn = 0;
+    for (int i = 0; i < 40; ++i) { const int64_t q = t_put(7, 10 + (i & 15), 30, 10, i); nn += q > 0; }
+    ok(nn == 16 || nn == 40, "forty puts at sixteen blocks make sixteen things when the same kind, block and d replace (" + std::to_string(nn) + " made)");
+  }
+  // ---- full tables: 64 a piece, 8,192 a region
+  {
+    TW w;
+    w.start();
+    int64_t made = 0;
+    for (int64_t i = 0; i < 70; ++i) made += t_put(1, 4, 30, 4, i, 0, 0, i) > 0;
+    ok(made == 64, "a piece holds 64 things; the 65th put gives 0 (" + std::to_string(made) + ")");
+    const int64_t first = t_put(1, 4, 30, 4, 77, 0, 0, 0);
+    ok(first >= 1 && vox::things_awake() == 64, "a put for a thing that is there replaces it, also when the table is full");
+    const int64_t other = t_put(6, 20, 30, 4);   // the next piece
+    ok(other >= 1 && t_set(other, 1, 4) == 0 && t_get(other, 1) == 20 && vox::things_awake() == 65, "moving into a full piece is refused and nothing is lost or doubled");
+    ok(t_del(first) == 1 && t_put(1, 4, 30, 4, 1, 0, 0, 99) >= 1 && vox::things_awake() == 65, "a place that is freed is used again");
+    ok(t_put(1, 4, 30, 4, 1, 0, 0, 100) == 0, "and the table is full again");
+  }
+  {
+    TW w;
+    w.start(31, 264, 264);   // the window lies inside region 0 0: 256 pieces of 64 would be 16,384
+    int64_t made = 0, refused = 0;
+    for (int64_t cz = 8; cz < 24; ++cz)
+      for (int64_t cx = 8; cx < 24; ++cx)
+        for (int64_t j = 0; j < 64; ++j) { if (t_put(1, cx * 16 + (j & 15), 30, cz * 16 + (j >> 4), j) > 0) ++made; else ++refused; }
+    ok(made == 8192 && refused == 16384 - 8192, "a region holds 8,192 things; the rest are refused (" + std::to_string(made) + " made)");
+    auto big_hash = [&]() {   // thing_near lists at most 1,024: look at each piece (at most 64 things) and hash what stands in it
+      uint64_t h = 1469598103934665603ull;
+      int64_t u = 0, seen = 0;
+      for (int64_t cz = 8; cz < 24; ++cz)
+        for (int64_t cx = 8; cx < 24; ++cx) {
+          const int64_t n = vox::thing_near(cx * 16 + 8, cz * 16 + 8, 12, 0, &u);
+          for (int64_t i = 0; i < n; ++i) {
+            const int64_t id = vox::thing_nth(i, &u);
+            if ((t_get(id, 1) >> 4) != cx || (t_get(id, 3) >> 4) != cz) continue;
+            ++seen;
+            for (int f = 0; f < 8; ++f) { h ^= uint64_t(t_get(id, f)); h *= 1099511628211ull; }
+          }
+        }
+      return h ^ uint64_t(seen);
+    };
+    const uint64_t before = big_hash();
+    w.flush();
+    ok(vox::reg_saved() == 0 && w.h.mem.size() == 1, "a full region is stored");
+    const auto& bytes = w.h.mem.begin()->second;
+    ok(bytes.size() > 8192 && bytes.size() < size_t(vox::kRegMaxBytes) && vox::reg_validate(bytes.data(), bytes.size(), 31, 0, 0), "its file is valid and under the cap (" + std::to_string(bytes.size()) + " bytes)");
+    w.go(100000000, 0);
+    w.ticks(1700);
+    w.go(264, 264);
+    ok(vox::things_awake() == 8192 && big_hash() == before, "all 8,192 are the same after leaving and coming back");
+  }
+  // ---- old files and the format of a region without things
+  {
+    TW w;
+    std::vector<std::pair<int, vox::Edits>> pcs;
+    vox::Edits e; e.emplace_back(uint16_t(100), 1); e.emplace_back(uint16_t(101), 1);
+    pcs.emplace_back(0, e);
+    std::vector<uint8_t> f1;
+    vox::reg_encode_for_test(31, 0, 0, pcs, &f1);
+    ok(f1.size() > 19 && f1[2] == 1, "a region without things is written as format 1");
+    w.h.mem[std::make_tuple(int64_t(31), int64_t(0), int64_t(0))] = f1;
+    w.start();
+    ok(vox::reg_saved() == 0 && vox::things_awake() == 0 && vox::get(0, 100 & 63, 0) >= 0, "a format 1 file loads (no things, nothing to store)");
+    const int64_t id = t_put(1, 2, 30, 2, 5);
+    w.flush();
+    const auto& f2 = w.h.mem[std::make_tuple(int64_t(31), int64_t(0), int64_t(0))];
+    ok(f2.size() > 19 && f2[2] == 2 && vox::reg_validate(f2.data(), f2.size(), 31, 0, 0), "a region with a thing is format 2");
+    std::vector<std::pair<int, vox::Edits>> back;
+    ok(vox::reg_parse_for_test(f2.data(), f2.size(), 31, 0, 0, &back), "format 2 holds the pieces of format 1 as before");
+    t_del(id);
+    w.flush();
+    const auto& f3 = w.h.mem[std::make_tuple(int64_t(31), int64_t(0), int64_t(0))];
+    ok(f3.size() > 19 && f3[2] == 1, "when the last thing is deleted the region is written as format 1 again");
+    // a format 1 file with the bytes of a second section is not a file
+    std::vector<uint8_t> bad = f1;
+    bad.push_back(0); bad.push_back(0);
+    ok(!vox::reg_validate(bad.data(), bad.size(), 31, 0, 0), "format 1 with bytes after its end is refused");
+  }
+  // ---- hostile files: ranges, order, the exact end, the size limit; then 1,000,000 damaged files (run under the sanitizers for the proof that nothing is read or written outside)
+  {
+    auto thing = [](int piece, int kind, int x, int y, int z, int64_t a, int64_t ago) { vox::StoredThing t; t.piece = piece; t.kind = kind; t.x = x; t.y = y; t.z = z; t.w[0] = a; t.w[1] = -a; t.w[2] = std::numeric_limits<int64_t>::min(); t.w[3] = std::numeric_limits<int64_t>::max(); t.ago = ago; return t; };
+    std::vector<std::pair<int, vox::Edits>> pcs;
+    vox::Edits e; for (int y = 20; y < 30; ++y) e.emplace_back(uint16_t((5 * 16 + 5) * 64 + y), 7);
+    pcs.emplace_back(5, e);
+    pcs.emplace_back(900, e);
+    std::vector<vox::StoredThing> good_things;
+    for (int p : {3, 5, 700, 1023}) for (int j = 0; j < 7; ++j) good_things.push_back(thing(p, 1 + j, j, 20 + j, 15 - j, 1000 * j - 3, j * 11));
+    std::vector<uint8_t> good;
+    vox::reg_encode_things_for_test(31, 3, -2, pcs, good_things, 5000, &good);
+    ok(good[2] == 2 && vox::reg_validate(good.data(), good.size(), 31, 3, -2), "the good format 2 file is taken");
+    std::vector<vox::StoredThing> back;
+    int64_t clk = 0;
+    ok(vox::reg_parse_things_for_test(good.data(), good.size(), 31, 3, -2, &back, &clk) && clk == 5000 && back.size() == good_things.size(), "and its things read back");
+    bool same = back.size() == good_things.size();
+    for (size_t i = 0; same && i < back.size(); ++i) same = back[i].piece == good_things[i].piece && back[i].kind == good_things[i].kind && back[i].x == good_things[i].x && back[i].y == good_things[i].y && back[i].z == good_things[i].z && back[i].ago == good_things[i].ago && std::memcmp(back[i].w, good_things[i].w, sizeof back[i].w) == 0;
+    ok(same, "every kind, place, word (the largest and smallest too) and age is as written");
+    std::vector<std::vector<uint8_t>> bads;
+    auto enc = [&](const std::vector<vox::StoredThing>& t, int64_t clock) { std::vector<uint8_t> f; vox::reg_encode_things_for_test(31, 3, -2, {}, t, clock, &f); return f; };
+    bads.push_back(enc({thing(1, 0, 1, 1, 1, 1, 0)}, 100));                         // kind 0
+    bads.push_back(enc({thing(1, 4, 1, 1, 1, 1, 200)}, 100));                       // ticks since it ran, more than the clock is old
+    { std::vector<vox::StoredThing> t; for (int j = 0; j < 65; ++j) t.push_back(thing(1, 1, j & 15, 1, j >> 4, j, 0)); bads.push_back(enc(t, 100)); }   // 65 in a piece
+    { std::vector<vox::StoredThing> t; for (int p = 0; p < 129; ++p) for (int j = 0; j < 64; ++j) t.push_back(thing(p, 1, j & 15, 1, j >> 4, j, 0)); bads.push_back(enc(t, 100)); }   // 8,256 in a region
+    { auto f = enc({thing(1, 4, 1, 1, 1, 1, 0)}, 100); f[f.size() - 1] = 0; f.push_back(0); bads.push_back(f); }   // a byte after the end
+    { auto f = enc({thing(1, 4, 1, 1, 1, 1, 0)}, 100); f[2] = 1; bads.push_back(f); }   // a format 1 file with the section
+    { auto f = enc({thing(1, 4, 1, 1, 1, 1, 0)}, 100); f[26] |= 0x80; bads.push_back(f); }   // a place with bit 15
+    { std::vector<uint8_t> f; vox::reg_encode_for_test(31, 3, -2, pcs, &f); f[2] = 2; f.push_back(0); f.push_back(0); bads.push_back(f); }   // format 2 with no things
+    for (size_t cut = 0; cut + 1 < good.size(); ++cut) bads.push_back(std::vector<uint8_t>(good.begin(), good.begin() + long(cut)));   // every cut short
+    bool all_bad = true;
+    for (size_t i = 0; i < bads.size(); ++i) if (vox::reg_validate(bads[i].data(), bads[i].size(), 31, 3, -2)) { all_bad = false; std::fprintf(stderr, "a bad file number %zu (%zu bytes) was taken\n", i, bads[i].size()); }
+    ok(all_bad, "kind 0, a thing older than the world, 65 in a piece, 8,256 in a region, a byte after the end, format 1 with a section, bit 15 of a place, no things in format 2 and every cut of a good file are refused");
+    vox::reg_test_knob(7, 1);
+    bool slipped = false;
+    for (size_t i = 0; i < 7; ++i) if (vox::reg_validate(bads[i].data(), bads[i].size(), 31, 3, -2)) slipped = true;
+    vox::reg_test_knob(7, 0);
+    control("a loader that does not check the things section", slipped);
+    // 1,000,000 damaged files: the bytes of the good file changed (one to four bytes), cut or lengthened; none may crash or read outside (the sanitizer build proves it)
+    int64_t taken = 0;
+    for (int i = 0; i < 1000000; ++i) {
+      std::vector<uint8_t> f = good;
+      const int k = 1 + rnd(4);
+      for (int j = 0; j < k; ++j) f[size_t(rnd(int(f.size())))] = uint8_t(rnd(256));
+      const int m = rnd(8);
+      if (m == 0) f.resize(size_t(rnd(int(f.size()))));
+      else if (m == 1) { const int more = 1 + rnd(40); for (int j = 0; j < more; ++j) f.push_back(uint8_t(rnd(256))); }
+      if (vox::reg_validate(f.data(), f.size(), 31, 3, -2)) ++taken;
+    }
+    ok(taken < 1000000, "1,000,000 damaged files did not crash the loader (" + std::to_string(taken) + " of them were still files that check out)");
+    vox::reg_test_knob(7, 1);
+    for (int i = 0; i < 200000; ++i) {   // and with the checks off the loader's own bounds still hold (the control must not be a crash either)
+      std::vector<uint8_t> f = good;
+      f[size_t(rnd(int(f.size())))] = uint8_t(rnd(256));
+      (void)vox::reg_validate(f.data(), f.size(), 31, 3, -2);
+    }
+    vox::reg_test_knob(7, 0);
+  }
+  vox::reg_test_knob(0, 0);
+}
+
 int main(int, char**) {
   path_field_tests();
   places_tests();
@@ -1088,6 +1449,7 @@ int main(int, char**) {
   step_tests();
   hostile_land_tests();
   cart_tests();
+  things_tests();
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

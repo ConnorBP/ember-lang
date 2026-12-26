@@ -29,6 +29,16 @@ constexpr int kUnloadMargin = 1400;                 // a region that has no chan
 constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save
 constexpr int kMaxLoads = 2;
 
+// a thing (console_vox_things.inc). Awake: x, y, z are the block's world place. Asleep (kept in a region): x and z are inside the piece (0..15), y 0..127, id 0.
+// `last` is the world tick at which it last ran (thing_get field 8 is the clock minus this); the same number whether it is awake or asleep, so sleeping changes nothing.
+struct Th {
+    int64_t id = 0, x = 0, y = 0, z = 0;
+    int64_t w[4] = {0, 0, 0, 0};
+    int64_t last = 0;
+    uint8_t kind = 0;
+};
+typedef std::map<int, std::vector<Th>> ThingMap;   // by piece index in the region; every vector holds 1..64 things
+
 struct PieceRec {
     std::vector<uint8_t> runs;
     uint32_t ncells = 0;
@@ -41,6 +51,7 @@ struct Slice {
     uint64_t gen = 0;
     size_t next = 0;
     std::map<int, PieceRec> all;
+    ThingMap tall;   // the things as they were when the save began (one look, so a thing that moves meanwhile is neither lost nor twice in the file)
     std::vector<std::pair<int, std::pair<int64_t, int64_t>>> todo;   // (window slot, piece) as they were when the save began
 };
 struct Reg {
@@ -51,6 +62,8 @@ struct Reg {
     int64_t counter = 0, retry_at = 0;
     int fail = 0;   // the last failed write's status (0 none, else the host's)
     std::map<int, PieceRec> pieces;
+    ThingMap things;          // the things asleep in pieces that are not in the window
+    int64_t nsleep = 0;       // how many
     std::vector<uint8_t> last, sent, raw;
 };
 struct Key {
@@ -101,6 +114,19 @@ bool get_var(const uint8_t* p, size_t end, size_t* at, uint64_t* out) {
     }
     return false;
 }
+bool get_var64(const uint8_t* p, size_t end, size_t* at, uint64_t* out) {   // up to 10 bytes (a whole 64 bit word)
+    uint64_t v = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (*at >= end) return false;
+        const uint8_t b = p[(*at)++];
+        if (i == 9 && b > 1) return false;
+        v |= uint64_t(b & 127) << (7 * i);
+        if (!(b & 128)) { *out = v; return true; }
+    }
+    return false;
+}
+inline uint64_t zig(int64_t v) { return (uint64_t(v) << 1) ^ uint64_t(v >> 63); }
+inline int64_t unzig(uint64_t v) { return int64_t(v >> 1) ^ -int64_t(v & 1); }
 void put_u32(std::vector<uint8_t>& o, uint32_t v) { for (int i = 0; i < 4; ++i) o.push_back(uint8_t(v >> (8 * i))); }
 void put_u64(std::vector<uint8_t>& o, uint64_t v) { for (int i = 0; i < 8; ++i) o.push_back(uint8_t(v >> (8 * i))); }
 uint64_t rd_u64(const uint8_t* p) { uint64_t v = 0; for (int i = 0; i < 8; ++i) v |= uint64_t(p[i]) << (8 * i); return v; }
@@ -189,9 +215,11 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
 }
 
 // ---- the payload
-void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out) {
+bool has_things(const ThingMap& t) { for (const auto& p : t) if (!p.second.empty()) return true; return false; }
+void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>& pieces, std::vector<uint8_t>* out, const ThingMap* things = nullptr, int64_t clock = 0) {
     out->clear();
-    out->push_back('E'); out->push_back('R'); out->push_back(1);
+    const bool two = things && has_things(*things);
+    out->push_back('E'); out->push_back('R'); out->push_back(two ? 2 : 1);
     put_u64(*out, uint64_t(world));
     put_u32(*out, uint32_t(int32_t(rx)));
     put_u32(*out, uint32_t(int32_t(rz)));
@@ -210,10 +238,29 @@ void encode(int64_t world, int64_t rx, int64_t rz, const std::map<int, PieceRec>
         for (int f = 0; f < 16; ++f)
             if (p.second.farmask & (1u << f)) { out->push_back(p.second.far[k * 2]); out->push_back(p.second.far[k * 2 + 1]); ++k; }
     }
+    if (!two) return;
+    put_var(*out, uint64_t(clock));
+    uint64_t nt = 0;
+    for (const auto& p : *things) nt += p.second.empty() ? 0 : 1;
+    put_var(*out, nt);
+    int lt = -1;
+    for (const auto& p : *things) {
+        if (p.second.empty()) continue;
+        put_var(*out, uint64_t(p.first - lt - 1));
+        lt = p.first;
+        put_var(*out, p.second.size());
+        for (const Th& t : p.second) {
+            out->push_back(t.kind);
+            const uint32_t pos = uint32_t(t.x & 15) | uint32_t(t.z & 15) << 4 | uint32_t(t.y & 127) << 8;
+            out->push_back(uint8_t(pos)); out->push_back(uint8_t(pos >> 8));
+            for (int i = 0; i < 4; ++i) put_var(*out, zig(t.w[i]));
+            put_var(*out, uint64_t(clock > t.last ? clock - t.last : 0));
+        }
+    }
 }
 // Checks everything before anything is kept; with `out` the pieces are returned.
-bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out) {
-    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || p[2] != 1) return false;
+bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::map<int, PieceRec>* out, ThingMap* tout = nullptr, int64_t* clock_out = nullptr) {
+    if (!p || n < 19 || n > size_t(kRegMaxBytes) || p[0] != 'E' || p[1] != 'R' || (p[2] != 1 && p[2] != 2)) return false;
     if (int64_t(rd_u64(p + 3)) != world || int64_t(int32_t(rd_u32(p + 11))) != rx || int64_t(int32_t(rd_u32(p + 15))) != rz) return false;
     size_t at = 19;
     uint64_t np = 0;
@@ -243,6 +290,46 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         }
         if (out) out->emplace(int(idx), std::move(rec));
     }
+    if (p[2] == 1) return at == n;
+    // format 2: the things
+    uint64_t clock = 0, nt = 0;
+    if (!get_var(p, n, &at, &clock) || clock >= (uint64_t(1) << 48)) return false;
+    if (!get_var(p, n, &at, &nt) || nt == 0 || nt > 1024) return false;
+    int lt = -1;
+    int64_t total = 0;
+    for (uint64_t k = 0; k < nt; ++k) {
+        uint64_t d = 0, cnt = 0;
+        if (!get_var(p, n, &at, &d) || d > 1023) return false;
+        const int64_t idx = int64_t(lt) + 1 + int64_t(d);
+        if (idx > 1023) return false;
+        lt = int(idx);
+        if (!get_var(p, n, &at, &cnt) || cnt == 0 || cnt > uint64_t(kThingsPiece)) return false;
+        total += int64_t(cnt);
+        if (total > kThingsRegion) return false;
+        if (cnt * 8 > n - at) return false;   // a thing is 8 bytes at the least
+        std::vector<Th> v;
+        for (uint64_t j = 0; j < cnt; ++j) {
+            if (n - at < 3) return false;
+            Th t;
+            t.kind = p[at];
+            const uint32_t pos = uint32_t(p[at + 1]) | uint32_t(p[at + 2]) << 8;
+            at += 3;
+            if (!g_knob[7] && (t.kind == 0 || pos >= 0x8000)) return false;
+            t.x = pos & 15; t.z = (pos >> 4) & 15; t.y = (pos >> 8) & 127;
+            for (int i = 0; i < 4; ++i) {
+                uint64_t z = 0;
+                if (!get_var64(p, n, &at, &z)) return false;
+                t.w[i] = unzig(z);
+            }
+            uint64_t ago = 0;
+            if (!get_var64(p, n, &at, &ago)) return false;
+            if (!g_knob[7] && ago > clock) return false;
+            t.last = int64_t(clock) - int64_t(ago);
+            v.push_back(t);
+        }
+        if (tout) (*tout)[int(idx)] = std::move(v);
+    }
+    if (clock_out) *clock_out = int64_t(clock);
     return at == n;
 }
 
@@ -250,7 +337,11 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
 Reg& region(const Key& k) { return g_regs[k]; }
 void count_in(const PieceRec& r) { g_nedits += r.ncells; g_bytes += int64_t(r.runs.size()) + 40; }
 void count_out(const PieceRec& r) { g_nedits -= r.ncells; g_bytes -= int64_t(r.runs.size()) + 40; }
-void drop_region_pieces(Reg& r) { for (auto& p : r.pieces) count_out(p.second); r.pieces.clear(); }
+void drop_region_pieces(Reg& r);
+#define EC_THINGS_PART 1
+#include "console_vox_things.inc"
+#undef EC_THINGS_PART
+void drop_region_pieces(Reg& r) { for (auto& p : r.pieces) count_out(p.second); r.pieces.clear(); g_sleep_total -= r.nsleep; r.nsleep = 0; r.things.clear(); }
 
 // the bytes of a region as they are now: the pieces that are not here, and the pieces in the window from their cells
 void gather(const Key& k, Reg& r, std::map<int, PieceRec>* all) {
@@ -286,10 +377,10 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
 
 // The end of a save: the bytes of `all` as they were at generation `gen` are queued, unless they are what the store holds.
 // `orphan`: the world is going away, nothing will report back to the region.
-void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, uint64_t gen, bool orphan) {
+void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const ThingMap& tall, uint64_t gen, bool orphan) {
     std::vector<uint8_t> bytes;
-    encode(g_world, k.rx, k.rz, all, &bytes);
-    bool empty = true;
+    encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock);
+    bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
     if (!g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
@@ -311,7 +402,9 @@ void save_region(const Key& k, Reg& r, bool orphan) {
     std::map<int, PieceRec> all;
     const uint64_t gen = r.gen;
     gather(k, r, &all);
-    finish_save(k, r, all, gen, orphan);
+    ThingMap tall;
+    gather_things(k, r, &tall);
+    finish_save(k, r, all, tall, gen, orphan);
 }
 
 void begin_slice(const Key& k, Reg& r) {
@@ -320,6 +413,7 @@ void begin_slice(const Key& k, Reg& r) {
     sl.on = true;
     sl.gen = r.gen;
     sl.all = r.pieces;
+    gather_things(k, r, &sl.tall);
     for (int s = 0; s < 256; ++s) {
         int64_t cx, cz;
         if (!win_piece_at(s, &cx, &cz)) continue;
@@ -357,8 +451,9 @@ void step_slice(const Key& k, Reg& r) {
     if (sl.next < sl.todo.size()) return;
     std::map<int, PieceRec> all = std::move(sl.all);
     const uint64_t gen = sl.gen;
+    const ThingMap tall = std::move(sl.tall);
     sl = Slice();
-    finish_save(k, r, all, gen, false);
+    finish_save(k, r, all, tall, gen, false);
 }
 
 void save_dirty(bool all) {
@@ -387,7 +482,9 @@ void decode_one() {
         Reg& r = e.second;
         if (r.raw.empty() || r.state != 1) continue;
         std::map<int, PieceRec> pieces;
-        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces);
+        ThingMap things;
+        int64_t wclock = 0;
+        const bool ok = parse(r.raw.data(), r.raw.size(), g_world, e.first.rx, e.first.rz, &pieces, &things, &wclock);
         if (!ok) {
             ++g_stats.rejected;
             r.damaged = true;
@@ -396,6 +493,12 @@ void decode_one() {
         } else {
             for (auto& p : pieces)
                 if (!r.pieces.count(p.first)) { count_in(p.second); r.pieces.emplace(p.first, std::move(p.second)); }
+            if (r.things.empty()) {
+                r.things = std::move(things);
+                for (const auto& t : r.things) r.nsleep += int64_t(t.second.size());
+                g_sleep_total += r.nsleep;
+                clock_raise(wclock);
+            }
             r.on_disk = true;
             r.last.swap(r.raw);
             r.raw.clear();
@@ -409,6 +512,10 @@ void decode_one() {
 
 }  // namespace
 
+#define EC_THINGS_PART 2
+#include "console_vox_things.inc"
+#undef EC_THINGS_PART
+
 // ------------------------------------------------------------------ the core's side
 void reg_attach(bool on) {
     if (on) {
@@ -416,7 +523,8 @@ void reg_attach(bool on) {
         g_out.clear();
         g_orphans_open = g_erases_open = 0;
         g_cur = Job();
-        g_regs.clear();
+        regs_clear();
+        things_reset_awake();
         g_nedits = g_bytes = 0;
         g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false;
         const State& S = state();
@@ -436,21 +544,25 @@ void reg_set_world(int64_t id) { g_world_over = id; g_world_set = true; }
 void reg_open_world(int64_t seed) {
     g_world = g_world_set ? g_world_over : seed;
     g_world_set = false;
-    g_regs.clear();
+    regs_clear();
+    things_reset_awake();
+    g_clock = 0;
     g_nedits = g_bytes = 0;
     g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false;
 }
 void reg_close_world() {
+    things_sleep_all();   // the things that are awake go to sleep in their regions, so they are in the bytes of the save
     if (g_att) {
         for (auto& e : g_regs)
             if (e.second.state == 2 && e.second.dirty && !e.second.damaged) { save_region(e.first, e.second, true); }
     }
-    g_regs.clear();
+    regs_clear();
+    things_reset_awake();
     g_nedits = g_bytes = 0;
 }
 int64_t reg_erase_world(int64_t id) {
     if (!g_att) {
-        if (state().endless && id == g_world) { g_regs.clear(); g_nedits = g_bytes = 0; }
+        if (state().endless && id == g_world) { regs_clear(); things_reset_awake(); g_clock = 0; g_nedits = g_bytes = 0; }
         return 1;
     }
     // writes still waiting for this world are dropped; the ones the host has begun are overtaken by the erase (the host does its jobs in order)
@@ -465,7 +577,9 @@ int64_t reg_erase_world(int64_t id) {
     g_out.push_back(std::move(j));
     ++g_erases_open;
     if (state().endless && id == g_world) {
-        g_regs.clear();
+        regs_clear();
+        things_reset_awake();
+        g_clock = 0;
         g_nedits = g_bytes = 0;
         int64_t u = 0;
         const int64_t seed = state().seed;
@@ -516,7 +630,7 @@ bool reg_take(int64_t cx, int64_t cz, Edits* out) {
     unpack_runs(p->second.runs, out);
     count_out(p->second);
     it->second.pieces.erase(p);
-    if (!g_att && it->second.pieces.empty()) g_regs.erase(it);
+    if (!g_att && it->second.pieces.empty() && it->second.things.empty()) g_regs.erase(it);
     return true;
 }
 bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
@@ -582,6 +696,7 @@ bool reg_busy() {
 }
 
 void reg_tick() {
+    ++g_clock;   // the world's clock: a tick of an endless world (the things' time)
     if (!g_att) return;
     const State& S = state();
     if (!S.cells || !S.endless) return;
@@ -720,7 +835,7 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
-        g_regs.clear(); g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
+        regs_clear(); things_reset_awake(); g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
         g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
@@ -733,6 +848,40 @@ bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, i
     out->clear();
     for (const auto& e : m) { Edits ed; unpack_runs(e.second.runs, &ed); out->emplace_back(e.first, std::move(ed)); }
     return true;
+}
+bool reg_parse_things_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<StoredThing>* out, int64_t* clock) {
+    ThingMap m;
+    int64_t c = 0;
+    if (!parse(p, n, world, rx, rz, nullptr, &m, &c)) return false;
+    out->clear();
+    for (const auto& e : m)
+        for (const Th& t : e.second) {
+            StoredThing s;
+            s.piece = e.first; s.kind = t.kind; s.x = int(t.x); s.y = int(t.y); s.z = int(t.z);
+            for (int i = 0; i < 4; ++i) s.w[i] = t.w[i];
+            s.ago = c - t.last;
+            out->push_back(s);
+        }
+    if (clock) *clock = c;
+    return true;
+}
+void reg_encode_things_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, const std::vector<StoredThing>& things, int64_t clock, std::vector<uint8_t>* out) {
+    std::map<int, PieceRec> m;
+    for (const auto& p : pieces) {
+        PieceRec rec;
+        pack_runs(p.second, rec.runs);
+        rec.ncells = uint32_t(p.second.size());
+        m[p.first] = std::move(rec);
+    }
+    ThingMap tm;
+    for (const StoredThing& s : things) {
+        Th t;
+        t.kind = uint8_t(s.kind); t.x = s.x; t.y = s.y; t.z = s.z;
+        for (int i = 0; i < 4; ++i) t.w[i] = s.w[i];
+        t.last = clock - s.ago;
+        tm[s.piece].push_back(t);
+    }
+    encode(world, rx, rz, m, out, &tm, clock);
 }
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz) { return parse(p, n, world, rx, rz, nullptr); }
 void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out) {

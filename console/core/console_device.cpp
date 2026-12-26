@@ -156,7 +156,8 @@ bool native_is_overridable(const std::string& name) {
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
-        "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun"};
+        "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
+        "thing_near", "thing_nth"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -1532,6 +1533,31 @@ int64_t n_vox_world_erase(int64_t id) {
     { int64_t a = 0, b = 0; if (vox::land_active(&a, &b)) return 0; }
     return vox::reg_erase_world(id);
 }
+// the things that sleep with their land (console_vox_things.inc): a record of a kind, a block and four words, kept with the piece it stands in; see the guide's "Things that sleep"
+int64_t n_thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int64_t b, int64_t c, int64_t d) {
+    Work wk;
+    return vox::thing_put(kind, x, y, z, a, b, c, d, &wk.extra);
+}
+int64_t n_thing_get(int64_t id, int64_t field) {
+    Work wk;
+    return vox::thing_get(id, field, &wk.extra);
+}
+int64_t n_thing_set(int64_t id, int64_t field, int64_t value) {
+    Work wk;
+    return vox::thing_set(id, field, value, &wk.extra);
+}
+int64_t n_thing_del(int64_t id) {
+    Work wk;
+    return vox::thing_del(id, &wk.extra);
+}
+int64_t n_thing_near(int64_t x, int64_t z, int64_t r, int64_t kind) {
+    Work wk;
+    return vox::thing_near(x, z, r, kind, &wk.extra);
+}
+int64_t n_thing_nth(int64_t i) {
+    Work wk;
+    return vox::thing_nth(i, &wk.extra);
+}
 int64_t n_vox_ready() {
     Work wk;
     return vox::ready_radius(&wk.extra);
@@ -1957,6 +1983,12 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_vox_world>(m, "vox_world", I, {I});                   // 139
     reg<&n_vox_world_erase>(m, "vox_world_erase", I, {I});       // 140
     reg<&n_vox_sun>(m, "vox_sun", I, {I, I, I});                 // 141 (the sun map: the light's direction in thousandths)
+    reg<&n_thing_put>(m, "thing_put", I, {I, I, I, I, I, I, I, I});   // 142 (things that sleep with their land: kind, x, y, z, four words)
+    reg<&n_thing_get>(m, "thing_get", I, {I, I});                // 143
+    reg<&n_thing_set>(m, "thing_set", I, {I, I, I});             // 144
+    reg<&n_thing_del>(m, "thing_del", I, {I});                   // 145
+    reg<&n_thing_near>(m, "thing_near", I, {I, I, I, I});        // 146
+    reg<&n_thing_nth>(m, "thing_nth", I, {I});                   // 147
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

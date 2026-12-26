@@ -620,6 +620,14 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         } else if (nargs == 4) {
             if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); return r; }
             if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); r.kind=NativeCallResult::K::None; return r; }
+        } else if (nargs == 5 && ret_is_int()) {
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4)); return r;
+        } else if (nargs == 6 && ret_is_int()) {
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5)); return r;
+        } else if (nargs == 7 && ret_is_int()) {
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6)); return r;
+        } else if (nargs == 8 && ret_is_int()) {   // thing_put (kind, x, y, z and four words)
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6),ARG_I(7)); return r;
         }
     }
     // All-double path (f64 natives like add_d).

@@ -128,7 +128,13 @@
     ['vox_saved', 'vox_saved() -> i64', 'in an endless world: 0 when everything the player changed is safely stored, else bits: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory and are tried again), 4 a stored region is damaged and not overwritten, 8 some changes could not be kept, 16 the cart\'s world files reached their total (new regions are not stored)'],
     ['vox_world', 'vox_world(id: i64) -> i64', 'the number the next vox_endless world is stored under (default: its seed); call it before vox_endless. Returns 1'],
     ['vox_world_erase', 'vox_world_erase(id: i64) -> i64', 'forgets everything stored for world id (the world in play starts again from the land rule); returns 1'],
-    ['vox_sun', 'vox_sun(x: i64, y: i64, z: i64) -> i64', 'the direction towards the light that throws shadows, in thousandths of a unit (only the ratios count); call it once a tick: it works one slice of the sun map and returns 1 once a map is ready, 0 before. A shader reads the map with vox_sunlit(h)']
+    ['vox_sun', 'vox_sun(x: i64, y: i64, z: i64) -> i64', 'the direction towards the light that throws shadows, in thousandths of a unit (only the ratios count); call it once a tick: it works one slice of the sun map and returns 1 once a map is ready, 0 before. A shader reads the map with vox_sunlit(h)'],
+    ['thing_put', 'thing_put(kind: i64, x: i64, y: i64, z: i64, a: i64, b: i64, c: i64, d: i64) -> i64', 'in an endless world: makes (or, for the same kind, block and d, replaces) a thing kept with the land it stands on; kind 1 to 255 means something to the cart only. Returns its id (1 or more), or 0 when the piece is not here or its table is full (64 things a piece, 8,192 a region)'],
+    ['thing_get', 'thing_get(id: i64, field: i64) -> i64', 'field 0 kind, 1 to 3 the block, 4 to 7 the four words, 8 the ticks since it last ran (what it slept); 0 for an id that is gone'],
+    ['thing_set', 'thing_set(id: i64, field: i64, value: i64) -> i64', 'changes a word (4 to 7), the ticks since it ran (8) or moves it (1 to 3: into a piece that is here and has room); returns 1, or 0 when refused'],
+    ['thing_del', 'thing_del(id: i64) -> i64', 'removes a thing; returns 1, or 0 when it was gone'],
+    ['thing_near', 'thing_near(x: i64, z: i64, r: i64, kind: i64) -> i64', 'lists the awake things of this kind (0: any) within r blocks, nearest first then by id; returns how many; read the list with thing_nth'],
+    ['thing_nth', 'thing_nth(i: i64) -> i64', 'the id of the i-th thing of the last thing_near (0 past the end)']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],
