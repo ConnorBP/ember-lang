@@ -100,7 +100,7 @@ fn f_px(p: i64) -> i64 { return g_x[p] / FP; }
 
 // the first thing of a fight: fighters, level, seed (the model's fight()); a round begins with f_start
 fn f_fight(f0: i64, f1: i64, level: i64, seed: i64) {
-    g_f[0] = f0; g_f[1] = f1; g_lv = level; g_r = seed * 7919 + 1; g_clock = ROUND; g_tick = 0; g_stop = 0; g_head0 = 0 - 1; g_noguard = 0;
+    g_f[0] = f0; g_f[1] = f1; g_lv = level; g_r = seed * 7919 + 1; g_clock = ROUND; g_tick = 0; g_stop = 0; g_head0 = 0 - 1;
     for (let mut p: i64 = 0; p < 2; p += 1) {
         g_x[p] = 0; g_y[p] = 0; g_vx[p] = 0; g_vy[p] = 0; g_face[p] = p == 0 ? 1 : 0 - 1; g_hp[p] = 0; g_st[p] = 0; g_t[p] = 0; g_mv[p] = 0; g_hit[p] = 0; g_stun[p] = 0; g_low[p] = 0;
         g_safe[p] = 0; g_chain[p] = 0; g_want[p] = 0; g_wantt[p] = 0; g_pad[p] = 0; g_back[p] = 99; g_pa[p] = 99; g_pb[p] = 99; g_air[p] = 0; g_late[p] = 0; g_met[p] = 0; g_grown[p] = 0; g_lights[p] = 0;
@@ -126,8 +126,10 @@ fn f_start() {
     }
 }
 fn f_rnd(n: i64) -> i64 { g_r = (g_r * 48271) % 2147483647; return (g_r / 16) % n; }
+global g_xwind: i64 = 0;                 // practice only: the rival's wind-up is this many ticks longer (0 in a fight)
 fn f_wind(p: i64) -> i64 {
     let w: i64 = f_mrow(p, W_WIND);
+    if (p == 1 && g_xwind != 0) { return w + g_xwind; }
     if (g_grown[p] != 0) { return w * 2 / 3; }
     if (p == 0 && g_head0 < 0) { return w; }
     let e: i64 = HEAD[(p == 0 ? g_head0 : g_lv) * 8 + 7];

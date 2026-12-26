@@ -25,6 +25,7 @@ global g_ask: i64 = 0 - 1;               // a question over the screen: 0 first 
 global g_asel: i64 = 0;
 global g_me: i64 = 0;                    // the player's fighter
 global g_foe: i64 = 0;
+global g_stage: i64 = 0;                 // the stage that is loaded
 global g_step: i64 = 0;                  // 0 to 4
 global g_wstep: i64 = 0;                 // the step of the fight just won
 global g_heat: i64 = 0;                  // 0 WARM, 1 WILD
@@ -77,7 +78,8 @@ fn leave_ladder() { g_sv[4] = 0; g_sv[5] = 0; sv_commit(); }
 fn open_mode(m: i64) {
     g_mode = m; g_age = 0; g_ask = 0 - 1; g_pause = 0; g_sel = m == M_TITLE ? g_sel : 0;
     palreset(); fig_forget();
-    if (m == M_FIGHT) { load_stage(g_foe); au_stage(g_foe); }
+    if (m == M_FIGHT) { g_stage = g_foe; load_stage(g_stage); au_stage(g_stage); }
+    else if (m == M_PRACTICE) { g_stage = 1; load_stage(1); au_stage(1); }
     else {
         pal_menu();
         if (m == M_TITLE) { title_logo_load(); au_title(); }
@@ -105,7 +107,7 @@ fn begin_round() {
 }
 // one tick of a fight; the buttons of the pad are read here
 fn fight_tick() {
-    g_ft += 1;
+    g_evn = 0; g_ft += 1;
     let m: i64 = pad_mask();
     if (g_fs == FS_INTRO) {
         f_step(m & (I_L | I_R | I_D), 0); h_note(); after_step();

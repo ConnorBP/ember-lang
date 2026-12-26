@@ -55,7 +55,6 @@ fn after_step() {
         } else if (g_ev_k[i] == EV_GRAB) { sfx_throw(); }
         else { sfx_hit(0); }
     }
-    g_evn = 0;
     for (let mut p: i64 = 0; p < 2; p += 1) {
         if (g_nid[p] != g_prevn[p]) {
             g_prevn[p] = g_nid[p];
@@ -158,14 +157,13 @@ fn draw_marks(cam: i64) {
     }
 }
 fn shadow(x: i64, w: i64) { color(0); rect(x - w, FLOOR_Y - 1, w * 2, 3); }
-// the whole picture of a fight (also the pause behind its card and the K.O.)
-fn draw_fight() {
-    if (g_nodraw != 0) { return; }
+// the stage, the figures and every mark; the HUD goes on top (draw_fight, and practice with its tasks)
+fn draw_world() {
     let x0: i64 = f_px(0);
     let x1: i64 = f_px(1);
     let cam: i64 = sv_clampn((x0 + x1) / 2 - 80, 0, 80);
     let sh: i64 = g_shake > 0 ? (g_shake % 2 == 0 ? 2 : 0 - 2) : 0;
-    stage_back(g_foe, cam, g_anim, g_cheer);
+    stage_back(g_stage, cam, g_anim, g_cheer);
     camera(sh, 0);
     romi(80, 22, g_look, g_anim);
     shadow(x0 - cam, f_stat(0, 6) + 3); shadow(x1 - cam, f_stat(1, 6) + 3);
@@ -179,6 +177,11 @@ fn draw_fight() {
     }
     camera(0, 0);
     if (g_fresht < 26) { hud_fresh(x0 - cam, FLOOR_Y - 40, g_fresht); }
+}
+// the whole picture of a fight (also the pause behind its card and the K.O.)
+fn draw_fight() {
+    if (g_nodraw != 0) { return; }
+    draw_world();
     hud_bars(g_f[0], g_f[1], g_hp[0], g_was[0], g_hp[1], g_was[1], (g_clock + 59) / 60, g_rw[0], g_rw[1], g_door[1] > 0 ? 1 : 0, g_anim);
     let ch: i64 = call_how();
     if (ch >= 0) { hud_call(ch); } else { hud_foot(g_step, g_step >= 4 ? 0 - 1 : LADDER[g_me * 5 + g_step + 1]); }

@@ -1,3 +1,90 @@
-// EMBER BRAWL - practice (a stub until it is written)
-fn practice_begin() { new_ladder(); }
-fn practice_tick() { open_mode(M_TITLE); }
+// EMBER BRAWL - practice: thirteen tasks, one after the other, in the kitchen against KETTLE (against FLINT, if you are KETTLE). The rival stands still and walks
+// up to strike only when a task needs it (every 90 ticks, with a long wind-up so that the sign can be read); nobody loses health for good.
+// What to do stands in white at the foot (hud_task), how in Romi's blue, and the tick comes the moment it was done.
+
+const PR_TASKS: i64 = 13;
+global pr_k: i64 = 0;                    // the task
+global pr_done: i64 = 0;                 // ticks since it was done, 0 = not yet
+global pr_end: i64 = 0;                  // all done: the closing card
+global pr_wait: i64 = 60;                // ticks until the rival strikes again
+global pr_f0: i64 = 0;                   // fresh guards when the task began
+global pr_all: i64 = 0;                  // test only: the rival strikes at once, and nothing counts
+
+// the wind-up of what the rival does in task k, in ticks (the long ones are for reading the sign), and its move number
+fn pr_wind(k: i64) -> i64 { return k == 8 || k == 9 ? 40 : (k == 10 ? 45 : 30); }
+fn pr_move(k: i64) -> i64 { return k == 8 ? 2 : (k == 9 ? 4 : (k == 10 ? (g_f[1] == 1 ? 9 : 7) : 1)); }
+fn pr_open(k: i64) {
+    pr_k = k; pr_done = 0; pr_wait = 70; pr_f0 = g_fresh; g_best = 0;
+    g_xwind = k >= 8 && k <= 11 ? pr_wind(k) - row(g_f[1], pr_move(k), W_WIND) : 0;
+}
+fn practice_begin() {
+    g_me = sv_clampn(g_sv[3], 0, 3); g_foe = g_me == 1 ? 0 : 1;
+    f_fight(g_me, g_foe, 0, 1 + rnd(1000));
+    g_fs = FS_PLAY; g_ft = 100; g_round = 1; g_step = 0; g_heat = 0; g_res = 0; g_won = false; g_rw[0] = 0; g_rw[1] = 0;
+    for (let mut i: i64 = 0; i < 5; i += 1) { g_hitn[i] = 0; }
+    for (let mut p: i64 = 0; p < 2; p += 1) { g_flash[p] = 0; g_cn[p] = 0; g_ct[p] = 99; g_prevy[p] = 0; g_prevn[p] = g_nid[p]; }
+    g_cheer = 0; g_shake = 0; g_fresht = 99; g_sign = 0 - 1; fx_clear(); h_note();
+    open_mode(M_PRACTICE);
+    pr_end = 0; pr_open(0);
+}
+// the rival's buttons: it walks up when you are far, and strikes in the tasks that ask for it
+fn pr_rival() -> i64 {
+    if (g_st[1] != ST_FREE) { return 0; }
+    let d: i64 = f_abs(g_x[1] - g_x[0]) / FP;
+    let to: i64 = g_x[0] > g_x[1] ? I_R : I_L;
+    let away: i64 = g_x[0] > g_x[1] ? I_L : I_R;
+    if (pr_k == 0) { return 0; }
+    if (d > 34) { return to; }
+    if (pr_k < 8 || pr_k > 11) { return 0; }
+    if (pr_wait > 0) { pr_wait -= 1; return 0; }
+    pr_wait = 90;
+    if (pr_k == 8) { return I_B; }
+    if (pr_k == 9) { return I_D | I_B; }
+    if (pr_k == 10) { return g_f[1] == 1 ? (away | I_B) : (I_A | I_B); }
+    return I_A;
+}
+// was the task done in this tick?
+fn pr_check() -> bool {
+    let k: i64 = pr_k;
+    if (k == 0) { return f_abs(g_x[1] - g_x[0]) / FP <= 40; }
+    if (k == 5) { for (let mut i: i64 = 0; i < g_evn; i += 1) { if (g_ev_k[i] == EV_GRAB && g_ev_a[i] == 0) { return true; } } return false; }
+    if (k == 6 || k == 7) { return g_st[0] == ST_MOVE && g_mv[0] == k + 2; }
+    if (k == 11) { return g_fresh > pr_f0; }
+    if (k == 12) { return g_best >= 3 || (g_st[0] == ST_MOVE && g_grown[0] != 0 && RANK[g_mv[0]] == 3); }       // a slow special (NIX's SLIP) lands too late for the counter: its beginning as a chain counts
+    if (k == 9 && g_st[1] == ST_MOVE && g_mv[1] == 4 && g_t[1] > f_wind(1) && g_y[0] > 0) { return true; }          // the sweep went under a jump
+    if (k == 10 && g_st[1] == ST_MOVE && g_mv[1] == pr_move(10) && g_t[1] >= f_wind(1) && g_t[1] < f_wind(1) + f_mrow(1, W_ACT) && g_y[0] > 0) { return true; }
+    for (let mut i: i64 = 0; i < g_evn; i += 1) {
+        let a: i64 = g_ev_a[i];
+        let w: i64 = g_ev_w[i];
+        if (g_ev_k[i] == EV_HIT && a == 0) {
+            if (k == 1 && w == 1) { return true; } if (k == 2 && w == 2) { return true; } if (k == 3 && w == 4) { return true; } if (k == 4 && (w == 5 || w == 6)) { return true; }
+        }
+        if (g_ev_k[i] == EV_GUARD && a == 1) {
+            if (k == 8 && w == 2) { return true; } if (k == 9 && w == 4) { return true; }
+        }
+    }
+    return false;
+}
+fn practice_tick() {
+    if (pr_end != 0) {
+        draw_world(); color(0); rect(0, 120, 160, 24); color(12); rect(0, 120, 160, 1);
+        say("ALL THERE IS TO KNOW", 80, 126, 1, 12); color(6); cursor((160 - textw("A: TITLE")) / 2, 136); text("A: TITLE");
+        if (btnp(4)) { sfx_ui_ok(); open_mode(M_TITLE); }
+        return;
+    }
+    if (btnp(6)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    g_evn = 0;
+    let m1: i64 = pr_all != 0 ? 0 : pr_rival();
+    f_step(pad_mask(), m1); h_note(); after_step(); fight_marks();
+    g_clock = ROUND;
+    for (let mut p: i64 = 0; p < 2; p += 1) { if (g_hp[p] * 2 < f_stat(p, 0)) { g_hp[p] = f_stat(p, 0); g_was[p] = g_hp[p]; } }
+    if (pr_done == 0) {
+        if (btnp(7)) { pr_next(); }
+        else if (pr_check()) { pr_done = 1; sfx_unlock(); }
+    } else { pr_done += 1; if (pr_done > 60) { pr_next(); } }
+    if (pr_end == 0) { draw_world(); hud_task(pr_k, PR_TASKS, pr_done); } 
+}
+fn pr_next() {
+    if (pr_k + 1 >= PR_TASKS) { pr_end = 1; sv_setbit(2, true); sv_commit(); au_stinger(4); return; }
+    pr_open(pr_k + 1);
+}
