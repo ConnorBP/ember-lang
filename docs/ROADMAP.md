@@ -3954,3 +3954,8 @@ A picture with exactly one `shade` call used to take the one-pass way only when 
 - [x] `u_snap` in the fused main, one upload of colour and light, `pget` from the same texture; `vox_leave` example.
 - [x] Knobs for tests and benches: `EMBER_SHADER_KEEP_PICTURE=1` (every call keeps the picture), `EMBER_NO_FUSE_SNAP=1` (a call with a snapshot takes the long way).
 - [ ] At landing: web modules and `web_shader` (see TODO.md).
+
+## A Mute Button On The Console (2026-12-26, `feat/mute-button`)
+
+The toolbar's Sound button is out of reach while one plays on a phone, so the console has its own: a small speaker beside the ? button (Pocket), between L3 and the face buttons (Plus), under R3 when a phone is held sideways (`wideLayout`: R3 moved up to share its column). It is the same setting (`prefs.muted`), is remembered, and the key M does the same while the game has the keys. An embedded frame keeps its one Sound button. `tools/page_check/mute_check.mjs` reads the gain that reaches the speakers at five sizes.
+
