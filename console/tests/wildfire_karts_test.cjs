@@ -11,6 +11,10 @@
 //      45 ticks of glow
 //   6. leave and go on: a cup broken off in a race keeps its points, the next race and the ticks already driven; the new cup asks first
 //   7. random buttons for a long time from a fresh and a damaged save: no trap, an empty log
+//   8. a save with a right checksum and wrong fields (a cup under way with race 0 or driver 8, an order that names a driver twice) never traps
+//      and never leaves a kart standing; a cup time past 99999 ticks stays 99999 (it does not become 0, the best time there is)
+//   9. the best lap is the best of all three laps, the last one too
+// WK_SRC=<file> runs the set against another copy of the cart (a control: the checks of 8 and 9 fail on the cart before its repair).
 // ASCII only. Prints "wildfire_karts_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -26,7 +30,7 @@ const want = (n) => WANT.length === 0 || WANT.includes(n);   // WK_ONLY=leave,wa
 let failures = 0, checks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const t0 = Date.now();
-const RAW = fs.readFileSync(path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'), 'utf8');
+const RAW = fs.readFileSync(process.env.WK_SRC || path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'), 'utf8');
 const SRC = lib.instrument(RAW);
 const M_TITLE = 0, M_DRIVER = 1, M_NEXT = 2, M_RACE = 3, M_RESULT = 4, M_FLAMES = 5, M_CUP = 6, M_PODIUM = 7, M_WHY = 8, M_ENDING = 9, M_RECORDS = 10, M_HOW = 11, M_ASK = 12;
 const maskOf = (inp) => (inp.dir < 0 ? L : inp.dir > 0 ? R : 0) | (inp.drift ? B : 0) | (inp.brake ? D : 0);
@@ -260,6 +264,44 @@ function brainMask(brain, trk, s, tick) {
   const m3 = randomRun(bad, 13, 3000);
   check(S.other.length === 0 && m3 < 1000000, 'random buttons from a save with a wrong checksum: no trap (worst tick ' + m3 + ')');
 
+  }
+  if (want('save')) {
+  // ---- 8. a save whose checksum is right and whose fields are not
+  const mk = (o) => { const v = new Array(45).fill(0); v[0] = 0x574B31; v[1] = 1; for (const k in o) v[k] = o[k]; v[44] = sumCheck(v); return v.map((x, i) => [i, x]); };
+  const press = (mask, n) => { for (let i = 0; i < n; i++) s = S.st(i === 0 ? mask : 0); };
+  for (const c of [8, 16, 24, 120, 128, 129, 132]) {
+    let ok = true, why = '';
+    try { S.start(SRC, { saves: mk({ 5: c }), real: true }); press(0, 3); press(A, 3); press(0, 3); } catch (e) { ok = false; why = String(e.message).split('\n')[0]; }
+    check(ok && s.mode === M_DRIVER && S.other.length === 0, 'a saved cup with the impossible number ' + c + ' is no cup: A on the title opens the driver card, no trap (' + why + ')');
+  }
+  let ok = true, why = '';
+  try {
+    S.start(SRC, { saves: mk({ 5: 2, 22: 0 }), real: true }); S.op(12, 1);
+    press(0, 3); press(A, 3); press(0, 3); press(A, 3); press(0, 900);
+  } catch (e) { ok = false; why = String(e.message).split('\n')[0]; }
+  check(ok && s.mode === M_RACE && s.k.every((k) => k.spd > 0 && k.z > 256 * 1000), 'a saved order that names one driver eight times still puts eight karts on the road (' + why + ' speeds ' + (ok ? s.k.map((k) => k.spd).join(',') : '') + ')');
+  S.start(SRC, { saves: mk({ 5: 1, 23: 99999 }), real: true }); S.op(12, 1);
+  press(0, 3); press(A, 3); press(0, 3); check(s.mode === M_NEXT && s.carry === 99999, 'GO ON with 99999 ticks already driven');
+  press(A, 3);
+  { let rt = 0; for (let i = 0; i < 9000 && s.mode === M_RACE; i++) s = S.st(s.rs === 0 ? (s.pre >= 168 ? B : 0) : brainMask(model.STYLES['drift 2+3, brake zigzag'], model.BUILT[0], s, rt++)); for (let i = 0; i < 700 && s.mode === M_RACE; i++) s = S.st(0); }
+  check(S.slot(28) > 3000 && S.slot(14) === 99999, 'a cup time past 99999 ticks is saved as 99999, never as 0 (' + S.slot(14) + ', race ' + S.slot(28) + ')');
+  check(S.slot(23) === 0 && S.slot(5) === 2, 'and the cup goes on to race 2');
+  }
+  if (want('lap')) {
+  // ---- 9. the best lap: two slow laps, then a fast one
+  S.start(SRC, { saves: [], real: true }); S.op(12, 1);
+  const press = (mask, n) => { for (let i = 0; i < n; i++) s = S.st(i === 0 ? mask : 0); };
+  press(0, 3); press(D, 2); press(0, 2); press(A, 3); press(0, 3); press(A, 3); press(0, 3); press(A, 3);
+  const cross = []; let last = -1;
+  for (let i = 0; i < 12000 && s.mode === M_RACE; i++) {
+    const st = s.me.lap >= 2 ? 'drift 2+3, brake zigzag' : 'brake only';
+    s = S.st(s.rs === 0 ? 0 : maskOf(model.STYLES[st]({ x: s.me.x, z: s.me.z, spd: s.me.spd, dr: s.me.dr, boost: s.me.boost }, model.BUILT[0], model.N.TOP)));
+    if (s.rs >= 1 && s.me.lap !== last) { last = s.me.lap; cross.push(s.t); }
+  }
+  for (let i = 0; i < 700 && s.mode === M_RACE; i++) s = S.st(0);
+  const laps = [cross[1], cross[2] - cross[1], cross[3] - cross[2]];
+  check(cross.length === 4 && laps[2] < laps[0] && laps[2] < laps[1], 'the third lap was the fastest of the run (' + laps.join(', ') + ')');
+  check(S.slot(32) === laps[2], 'the best lap saved is the third lap (' + S.slot(32) + ' of ' + laps.join(', ') + ')');
   }
   console.log('wildfire_karts_test: ' + checks + ' checks, ' + failures + ' failures, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   console.log(failures ? 'wildfire_karts_test: FAIL' : 'wildfire_karts_test: PASS');

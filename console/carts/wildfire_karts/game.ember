@@ -93,10 +93,12 @@ fn race_events() {
     things_sound();
     let p: i64 = g_pk;
     if (g_k[p].place != g_last_place) { g_pop = 14; g_last_place = g_k[p].place; }
-    if (g_lap_ev > 0 && g_k[p].fin == 0) {
-        let lt: i64 = g_race_t - g_lap_start;
+    let lt: i64 = g_race_t - g_lap_start;
+    if (g_lap_ev > 0) {                                           // every lap counts for the best lap, the last one too
         g_lap_start = g_race_t;
-        if (g_lap_ev >= 1 && (g_lap_best == 0 || lt < g_lap_best)) { g_lap_best = lt; }
+        if (g_lap_best == 0 || lt < g_lap_best) { g_lap_best = lt; }
+    }
+    if (g_lap_ev > 0 && g_k[p].fin == 0) {
         if (g_lap_ev == 1) { say(SAY_LAP, lt, 0, 0, 90); }
         if (g_lap_ev == 2) {
             let mut other: i64 = 0 - 1;

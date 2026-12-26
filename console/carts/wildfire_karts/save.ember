@@ -19,18 +19,23 @@ fn sv_new() {
     for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = 0; }
     g_sv[0] = SV_MAGIC; g_sv[1] = 1;
 }
-// every field back into its range: a hand-edited slot never reaches the game
+// every field back into its range: a hand-edited slot never reaches the game. A time past the largest one stays the largest (it never
+// becomes 0, which would read as no time at all and make a slow cup look like the fastest)
+fn sv_time(v: i64) -> i64 { return v < 0 ? 0 : (v > 99999 ? 99999 : v); }
 fn sv_clamp() {
     g_sv[2] = g_sv[2] & 7; g_sv[3] = g_sv[3] & 1; g_sv[4] = g_sv[4] & 0x1FFF;
-    if (g_sv[5] < 0 || g_sv[5] > 8 * 2 + 4 + 16 * 7) { g_sv[5] = 0; }
-    if ((g_sv[5] & 7) > 4) { g_sv[5] = 0; }
-    for (let mut i: i64 = 6; i < 22; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    if (g_sv[5] < 0 || g_sv[5] > 127 || (g_sv[5] & 7) < 1 || (g_sv[5] & 7) > 4) { g_sv[5] = 0; }      // next race 1 to 4, heat, driver 0 to 7
+    for (let mut i: i64 = 6; i < 14; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 14; i < 22; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
     g_sv[22] = g_sv[22] & 0xFFFFFF;
-    if (g_sv[23] < 0 || g_sv[23] > 99999) { g_sv[23] = 0; }
+    let mut seen: i64 = 0;                                         // the order of the last race names every driver once, or it is the plain order
+    for (let mut i: i64 = 0; i < 8; i += 1) { seen = seen | (1 << ((g_sv[22] >> (i * 3)) & 7)); }
+    if (seen != 255) { g_sv[22] = 0xFAC688; }
+    g_sv[23] = sv_time(g_sv[23]);
     for (let mut i: i64 = 24; i < 28; i += 1) { if (g_sv[i] < 0) { g_sv[i] = 0; } g_sv[i] = g_sv[i] & 0x3FFFFFF; }
     for (let mut i: i64 = 28; i < 36; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
     for (let mut i: i64 = 36; i < 40; i += 1) { g_sv[i] = g_sv[i] & 7; }
-    for (let mut i: i64 = 40; i < 42; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 40; i < 42; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
     for (let mut i: i64 = 42; i < 44; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 8) { g_sv[i] = 0; } }
 }
 // read the block; a wrong magic or checksum starts a new save in memory (nothing is written)

@@ -3191,18 +3191,23 @@ fn sv_new() {
     for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = 0; }
     g_sv[0] = SV_MAGIC; g_sv[1] = 1;
 }
-// every field back into its range: a hand-edited slot never reaches the game
+// every field back into its range: a hand-edited slot never reaches the game. A time past the largest one stays the largest (it never
+// becomes 0, which would read as no time at all and make a slow cup look like the fastest)
+fn sv_time(v: i64) -> i64 { return v < 0 ? 0 : (v > 99999 ? 99999 : v); }
 fn sv_clamp() {
     g_sv[2] = g_sv[2] & 7; g_sv[3] = g_sv[3] & 1; g_sv[4] = g_sv[4] & 0x1FFF;
-    if (g_sv[5] < 0 || g_sv[5] > 8 * 2 + 4 + 16 * 7) { g_sv[5] = 0; }
-    if ((g_sv[5] & 7) > 4) { g_sv[5] = 0; }
-    for (let mut i: i64 = 6; i < 22; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    if (g_sv[5] < 0 || g_sv[5] > 127 || (g_sv[5] & 7) < 1 || (g_sv[5] & 7) > 4) { g_sv[5] = 0; }      // next race 1 to 4, heat, driver 0 to 7
+    for (let mut i: i64 = 6; i < 14; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 14; i < 22; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
     g_sv[22] = g_sv[22] & 0xFFFFFF;
-    if (g_sv[23] < 0 || g_sv[23] > 99999) { g_sv[23] = 0; }
+    let mut seen: i64 = 0;                                         // the order of the last race names every driver once, or it is the plain order
+    for (let mut i: i64 = 0; i < 8; i += 1) { seen = seen | (1 << ((g_sv[22] >> (i * 3)) & 7)); }
+    if (seen != 255) { g_sv[22] = 0xFAC688; }
+    g_sv[23] = sv_time(g_sv[23]);
     for (let mut i: i64 = 24; i < 28; i += 1) { if (g_sv[i] < 0) { g_sv[i] = 0; } g_sv[i] = g_sv[i] & 0x3FFFFFF; }
     for (let mut i: i64 = 28; i < 36; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
     for (let mut i: i64 = 36; i < 40; i += 1) { g_sv[i] = g_sv[i] & 7; }
-    for (let mut i: i64 = 40; i < 42; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 40; i < 42; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
     for (let mut i: i64 = 42; i < 44; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 8) { g_sv[i] = 0; } }
 }
 // read the block; a wrong magic or checksum starts a new save in memory (nothing is written)
@@ -4014,6 +4019,7 @@ fn race_results() {
         for (let mut d: i64 = 0; d < 8; d += 1) { g_was[d] = cup_place_of(d); }
         for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = PLACE_PTS[i]; g_pts[g_rord[i]] += PLACE_PTS[i]; g_ctime[g_rord[i]] += g_time[g_rord[i]]; }
         g_ctime[me] += g_carry;
+        for (let mut d: i64 = 0; d < 8; d += 1) { g_ctime[d] = sv_time(g_ctime[d]); }      // what is shown is what is saved
         cup_sort();
         g_sv[24 + g_cup_race] = sv_pack(place, g_s_grass / 60, g_s_hits, g_s_push);
         g_carry = 0; g_sv[23] = 0;
@@ -4036,7 +4042,7 @@ fn cup_finish() {
 }
 // a race broken off: the ticks driven so far count into the cup (they cannot be cheated away by starting again)
 fn carry_save() {
-    if (g_cup) { g_carry += g_race_t; g_sv[23] = clamp_i64(g_carry, 0, 99999); sv_commit(); }
+    if (g_cup) { g_carry = sv_time(g_carry + g_race_t); g_sv[23] = g_carry; sv_commit(); }
 }
 
 // ---- what the coach says: the first true thing
@@ -4173,10 +4179,12 @@ fn race_events() {
     things_sound();
     let p: i64 = g_pk;
     if (g_k[p].place != g_last_place) { g_pop = 14; g_last_place = g_k[p].place; }
-    if (g_lap_ev > 0 && g_k[p].fin == 0) {
-        let lt: i64 = g_race_t - g_lap_start;
+    let lt: i64 = g_race_t - g_lap_start;
+    if (g_lap_ev > 0) {                                           // every lap counts for the best lap, the last one too
         g_lap_start = g_race_t;
-        if (g_lap_ev >= 1 && (g_lap_best == 0 || lt < g_lap_best)) { g_lap_best = lt; }
+        if (g_lap_best == 0 || lt < g_lap_best) { g_lap_best = lt; }
+    }
+    if (g_lap_ev > 0 && g_k[p].fin == 0) {
         if (g_lap_ev == 1) { say(SAY_LAP, lt, 0, 0, 90); }
         if (g_lap_ev == 2) {
             let mut other: i64 = 0 - 1;

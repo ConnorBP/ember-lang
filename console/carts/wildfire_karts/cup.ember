@@ -121,6 +121,7 @@ fn race_results() {
         for (let mut d: i64 = 0; d < 8; d += 1) { g_was[d] = cup_place_of(d); }
         for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = PLACE_PTS[i]; g_pts[g_rord[i]] += PLACE_PTS[i]; g_ctime[g_rord[i]] += g_time[g_rord[i]]; }
         g_ctime[me] += g_carry;
+        for (let mut d: i64 = 0; d < 8; d += 1) { g_ctime[d] = sv_time(g_ctime[d]); }      // what is shown is what is saved
         cup_sort();
         g_sv[24 + g_cup_race] = sv_pack(place, g_s_grass / 60, g_s_hits, g_s_push);
         g_carry = 0; g_sv[23] = 0;
@@ -143,7 +144,7 @@ fn cup_finish() {
 }
 // a race broken off: the ticks driven so far count into the cup (they cannot be cheated away by starting again)
 fn carry_save() {
-    if (g_cup) { g_carry += g_race_t; g_sv[23] = clamp_i64(g_carry, 0, 99999); sv_commit(); }
+    if (g_cup) { g_carry = sv_time(g_carry + g_race_t); g_sv[23] = g_carry; sv_commit(); }
 }
 
 // ---- what the coach says: the first true thing
