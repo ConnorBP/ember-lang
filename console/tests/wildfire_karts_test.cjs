@@ -76,7 +76,7 @@ function brainMask(brain, trk, s, tick) {
   const sl = S.slots();
   check(s.mode === M_TITLE && [M_DRIVER, M_NEXT, M_RACE, M_RESULT, M_CUP, M_PODIUM, M_WHY].every((m) => seen.has(m)), 'the bot goes from the title to the podium, the page that says why and back (' + [...seen].join(',') + ' in ' + ticks + ' ticks)');
   check(S.other.length === 0, 'the cup logged nothing (' + S.other.slice(0, 2).join(' | ') + ')');
-  check(worstUnits < 1000000, 'the worst tick of the cup (' + worstUnits + ' units) is inside the limit of one million');
+  check(worstUnits < 1000000, 'the worst tick of the cup, screens and race logic (races not drawn, see below) is ' + worstUnits + ' units, inside the limit of one million');
   check(sl[0] === 0x574B31 && sl[44] === sumCheck(sl), 'the save has its magic and its checksum');
   check(sl[5] === 0, 'no cup is under way when the fourth race is done');
   let pts = 0; for (let d = 0; d < 8; d++) pts += sl[6 + d];
@@ -105,6 +105,7 @@ function brainMask(brain, trk, s, tick) {
   const lead = (sum.brake - sum.drift) / 60, leadCtl = (sum.brake - sum.ctl) / 60;
   check(lead >= 15, 'drifting wins by at least 15 s over the four tracks (' + lead.toFixed(1) + ' s)');
   check(!(leadCtl >= 15), 'CONTROL: with the drift\'s push at 0 the lead is ' + leadCtl.toFixed(1) + ' s and the 15 s check fails, as it must');
+  console.log('control: the check "drifting wins by at least 15 s" ' + (leadCtl >= 15 ? 'passed (it must not)' : 'FAILS on the control (lead ' + leadCtl.toFixed(1) + ' s), as it must'));
   console.log('drift ' + (sum.drift / 60).toFixed(1) + ' s, brakes ' + (sum.brake / 60).toFixed(1) + ' s, lead ' + lead.toFixed(1) + ' s; without the push ' + leadCtl.toFixed(1) + ' s');
 
   // ---- 4. step equality
@@ -129,6 +130,18 @@ function brainMask(brain, trk, s, tick) {
   }
   check(diffs === 0, 'the cart\'s step equals the model\'s on every track at every tick (' + diffs + ' differences in 8,000 ticks)');
   check(tiersSeen.has(1) && tiersSeen.has(2) && tiersSeen.has(3) && stutters > 0, 'the run reached all three colours of sparks and a stumble');
+
+  // a race that is drawn, at the real limits (one million units a tick): the opening tick that loads the art, and 1,500 ticks of every track
+  let drawnWorst = 0;
+  for (let ti = 0; ti < 4; ti++) {
+    S.start(SRC, { saves: [], real: true });
+    let st = S.race(ti, ti * 2, 4);
+    drawnWorst = Math.max(drawnWorst, S.units[S.units.length - 1]);
+    let rt = 0;
+    for (let i = 0; i < 1500; i++) { st = S.st(st.rs === 0 ? (st.pre >= 168 ? B : 0) : brainMask(model.STYLES['brake, good line'], model.BUILT[ti], st, rt++)); drawnWorst = Math.max(drawnWorst, S.units[S.units.length - 1]); }
+    check(S.other.length === 0, 'a drawn race on track ' + (ti + 1) + ' logged nothing');
+  }
+  check(drawnWorst < 1000000, 'the worst tick of the drawn races, art loads and race logic included (' + drawnWorst + ' units) is inside the limit of one million');
 
   // ---- 5. warnings
   let hitsOnMe = 0, minWarn = 9999, balls = 0;
@@ -174,6 +187,23 @@ function brainMask(brain, trk, s, tick) {
   press(0, 3);
   s = S.st(0); check(s.mode === M_TITLE, 'a restart lands on the title');
   press(A, 3); press(0, 3); check(s.mode === M_NEXT && s.cup === 1 && s.cupRace === 0 && s.me0 === 1 && s.carry === S.slot(23), 'GO ON returns to the card of the race, with the driver and the ticks driven');
+  // one race while the cup waits leaves the cup and its saved ticks alone, and the ticks count into the cup time of the race that was broken off
+  const carryBefore = S.slot(23);
+  const bot = model.STYLES['brake, good line'];
+  const finishRace = (track, st) => { let rt = 0; for (let i = 0; i < 9000 && st.mode === M_RACE; i++) st = S.st(st.rs === 0 ? (st.pre >= 168 ? B : 0) : brainMask(bot, model.BUILT[track], st, rt++)); for (let i = 0; i < 700 && st.mode === M_RACE; i++) st = S.st(0); return st; };
+  S.start(SRC, { saves: keep });
+  S.op(12, 1);
+  press(0, 3); press(D, 2); press(0, 2); press(A, 2); press(0, 3); press(A, 2); press(0, 3); press(A, 2); press(0, 2);
+  check(s.mode === M_RACE && s.cup === 0, 'ONE RACE starts a race outside the cup');
+  s = finishRace(0, s);
+  check(s.mode !== M_RACE && S.slot(23) === carryBefore && S.slot(5) === 1 + 16 * 1, 'one race changes neither the cup under way nor its saved ticks (' + S.slot(23) + ' of ' + carryBefore + ')');
+  S.start(SRC, { saves: keep });
+  S.op(12, 1);
+  press(0, 3); press(A, 3); press(0, 3); press(A, 2); press(0, 2);
+  check(s.mode === M_RACE && s.cup === 1, 'GO ON and A start the race of the cup');
+  s = finishRace(0, s);
+  check(S.slot(28) > 3000 && S.slot(14 + 1) === S.slot(28) + carryBefore, 'the cup time holds the race and the ticks driven before it was broken off (' + S.slot(15) + ' = ' + S.slot(28) + ' + ' + carryBefore + '), the race time itself does not');
+  check(S.slot(23) === 0, 'the saved ticks are used up by that race');
   // a new cup over one under way asks first, NO preselected
   S.start(SRC, { saves: keep });
   press(0, 3); press(R, 2); press(0, 2); press(A, 2); press(0, 3);

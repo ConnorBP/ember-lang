@@ -100,7 +100,7 @@ fn race_results() {
     }
     let mut place: i64 = 1;
     for (let mut i: i64 = 0; i < 8; i += 1) { if (g_rord[i] == me) { place = i + 1; } }
-    g_s_place = place; g_s_time = g_time[me] + g_carry;
+    g_s_place = place; g_s_time = g_time[me];                 // the race time is the race's alone; the ticks of a broken-off try count into the cup time only
     g_s_grass = g_k[me].grass; g_s_hits = g_k[me].hits; g_s_stut = g_k[me].stut; g_s_push = g_k[me].push;
     g_s_gap = place == 1 ? g_time[g_rord[1]] - g_time[me] : g_time[me] - g_time[g_rord[0]];
     g_s_beat = g_s_time < TRK_PAR[g_trk];
@@ -117,18 +117,17 @@ fn race_results() {
     // records: best race and lap (all races), the cup afterwards
     if (g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk]) { g_sv[28 + g_trk] = g_s_time; }
     if (g_lap_best > 0 && (g_sv[32 + g_trk] == 0 || g_lap_best < g_sv[32 + g_trk])) { g_sv[32 + g_trk] = g_lap_best; }
-    g_time[me] = g_s_time;
     if (g_cup) {
         for (let mut d: i64 = 0; d < 8; d += 1) { g_was[d] = cup_place_of(d); }
         for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = PLACE_PTS[i]; g_pts[g_rord[i]] += PLACE_PTS[i]; g_ctime[g_rord[i]] += g_time[g_rord[i]]; }
+        g_ctime[me] += g_carry;
         cup_sort();
         g_sv[24 + g_cup_race] = sv_pack(place, g_s_grass / 60, g_s_hits, g_s_push);
         g_carry = 0; g_sv[23] = 0;
         if (g_cup_race >= 3) { cup_finish(); } else { cup_save(g_cup_race + 2); }
     } else {
         for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = 0; }
-        g_sv[23] = 0;
-        sv_commit();
+        sv_commit();                                           // a single race never touches the cup under way, nor its saved ticks
     }
 }
 // the fourth race is over: the best cup of its heat, the WILD heat, and no cup under way any more

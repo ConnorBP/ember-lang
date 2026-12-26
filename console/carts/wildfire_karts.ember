@@ -3993,7 +3993,7 @@ fn race_results() {
     }
     let mut place: i64 = 1;
     for (let mut i: i64 = 0; i < 8; i += 1) { if (g_rord[i] == me) { place = i + 1; } }
-    g_s_place = place; g_s_time = g_time[me] + g_carry;
+    g_s_place = place; g_s_time = g_time[me];                 // the race time is the race's alone; the ticks of a broken-off try count into the cup time only
     g_s_grass = g_k[me].grass; g_s_hits = g_k[me].hits; g_s_stut = g_k[me].stut; g_s_push = g_k[me].push;
     g_s_gap = place == 1 ? g_time[g_rord[1]] - g_time[me] : g_time[me] - g_time[g_rord[0]];
     g_s_beat = g_s_time < TRK_PAR[g_trk];
@@ -4010,18 +4010,17 @@ fn race_results() {
     // records: best race and lap (all races), the cup afterwards
     if (g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk]) { g_sv[28 + g_trk] = g_s_time; }
     if (g_lap_best > 0 && (g_sv[32 + g_trk] == 0 || g_lap_best < g_sv[32 + g_trk])) { g_sv[32 + g_trk] = g_lap_best; }
-    g_time[me] = g_s_time;
     if (g_cup) {
         for (let mut d: i64 = 0; d < 8; d += 1) { g_was[d] = cup_place_of(d); }
         for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = PLACE_PTS[i]; g_pts[g_rord[i]] += PLACE_PTS[i]; g_ctime[g_rord[i]] += g_time[g_rord[i]]; }
+        g_ctime[me] += g_carry;
         cup_sort();
         g_sv[24 + g_cup_race] = sv_pack(place, g_s_grass / 60, g_s_hits, g_s_push);
         g_carry = 0; g_sv[23] = 0;
         if (g_cup_race >= 3) { cup_finish(); } else { cup_save(g_cup_race + 2); }
     } else {
         for (let mut i: i64 = 0; i < 8; i += 1) { g_gain[g_rord[i]] = 0; }
-        g_sv[23] = 0;
-        sv_commit();
+        sv_commit();                                           // a single race never touches the cup under way, nor its saved ticks
     }
 }
 // the fourth race is over: the best cup of its heat, the WILD heat, and no cup under way any more
@@ -4244,6 +4243,7 @@ fn tick_race() {
             draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
             if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
         } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
+        if (g_rs == RS_RUN && g_count > 0) { plate(46, 27, 68, 9); color(10); cursor(50, 29); text("LAST CALL "); num((1200 - g_count) / 60 + 1); }
         if (g_rs == RS_FINISH) { draw_finish(); }
         if (g_rs == RS_PAUSE) { card_pause(g_psel); }
     }
@@ -4264,7 +4264,6 @@ fn pause_tick() {
 // WILDFIRE KARTS - one tick of every screen that is not the race: what the buttons do there, and which screen comes next.
 
 fn ask_tick() {
-    pal_menu();
     draw_backdrop(g_t);
     panel(30, 50, 100, 40, 12);
     centre("START A NEW CUP?", 56, 12);
@@ -4391,7 +4390,7 @@ fn ending_tick() {
         centre("ALL NIGHT THE EIGHT DRIVE HOME BY IT.", 82, 7); centre("THE CUP BURNS ON YOUR SHELF.", 94, 7);
     } else {
         color(7); cursor(80 - (textw("THE CUP WENT TO ") + textw_name(g_cord[0]) + 4) / 2, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
-        centre("BUT THE WHOLE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
+        centre("BUT THE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
     }
     if (g_wild_new) { centre("THE WILD CUP IS OPEN.", 108, 10); }
     foot("A: TITLE");

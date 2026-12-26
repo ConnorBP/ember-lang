@@ -46,6 +46,14 @@ fn tick() {
     } else if (op == 7) {
         // the cup finishing at once: every race a place from the order in slot 55
         g_cup_race = load(55); wk_dump();
+    } else if (op == 14) {
+        // the end of a cup with made-up numbers: the cup place a, the winner b; mode c (7 podium, 9 ending, 8 why)
+        g_me = load(57) >> 4; g_cup_place = load(55);
+        for (let mut i: i64 = 0; i < 8; i += 1) { g_cord[i] = i; g_pts[i] = 40 - i * 5; g_ctime[i] = 20000 + i * 300; }
+        g_cord[0] = load(56); g_cord[load(56)] = 0; g_wild_new = true;
+        for (let mut i: i64 = 0; i < 4; i += 1) { g_sv[24 + i] = sv_pack(2 + i, 3 + i * 9, i, 4 + i); }
+        g_pts[g_me] = 40 - (g_cup_place - 1) * 5;
+        open_mode(load(57) & 15); wk_dump();
     } else if (op == 12) {
         g_fast = load(55);
     } else if (op == 9) {

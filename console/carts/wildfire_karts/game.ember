@@ -163,6 +163,7 @@ fn tick_race() {
             draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
             if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
         } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
+        if (g_rs == RS_RUN && g_count > 0) { plate(46, 27, 68, 9); color(10); cursor(50, 29); text("LAST CALL "); num((1200 - g_count) / 60 + 1); }
         if (g_rs == RS_FINISH) { draw_finish(); }
         if (g_rs == RS_PAUSE) { card_pause(g_psel); }
     }

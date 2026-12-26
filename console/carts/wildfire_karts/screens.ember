@@ -1,7 +1,6 @@
 // WILDFIRE KARTS - one tick of every screen that is not the race: what the buttons do there, and which screen comes next.
 
 fn ask_tick() {
-    pal_menu();
     draw_backdrop(g_t);
     panel(30, 50, 100, 40, 12);
     centre("START A NEW CUP?", 56, 12);
@@ -128,7 +127,7 @@ fn ending_tick() {
         centre("ALL NIGHT THE EIGHT DRIVE HOME BY IT.", 82, 7); centre("THE CUP BURNS ON YOUR SHELF.", 94, 7);
     } else {
         color(7); cursor(80 - (textw("THE CUP WENT TO ") + textw_name(g_cord[0]) + 4) / 2, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
-        centre("BUT THE WHOLE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
+        centre("BUT THE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
     }
     if (g_wild_new) { centre("THE WILD CUP IS OPEN.", 108, 10); }
     foot("A: TITLE");
