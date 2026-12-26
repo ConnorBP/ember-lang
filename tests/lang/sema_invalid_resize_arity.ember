@@ -1,0 +1,3 @@
+// expect-error: resize expects (list, count)
+global xs: i64[..];
+fn main() -> i64 { resize(xs); return 0; }

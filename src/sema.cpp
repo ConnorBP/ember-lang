@@ -11941,7 +11941,7 @@ bool Checker::tc_rewrite_assert(Block& b, size_t si, ExprStmt& es) {
 void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     auto* c = ast_as<CallExpr*>(es.expr.get());
     if (!c || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
-    enum Kind { Push, Insert, Remove, RemoveSwap, Clear } kind;
+    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Resize } kind;
     size_t want;
     const char* usage;
     if (c->name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
@@ -11949,6 +11949,7 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
     else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
     else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
+    else if (c->name == "resize") { kind = Resize; want = 1; usage = "resize expects (list, count)"; }
     else if (c->name != "reserve") return;
     ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
     if (!a1 || !tc::is_pure_path(**a1)) return;
@@ -11993,7 +11994,7 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
         const size_t base = argbase;
         if (kind == Push) arg_v = std::move(av[base]);
         else if (kind == Insert) { arg_i = std::move(av[base]); arg_v = std::move(av[base + 1]); }
-        else if (kind == Remove || kind == RemoveSwap) arg_i = std::move(av[base]);
+        else if (kind == Remove || kind == RemoveSwap || kind == Resize) arg_i = std::move(av[base]);
     }
     const Loc il = arg_i ? arg_i->loc : l, vl = arg_v ? arg_v->loc : l;
     switch (kind) {
@@ -12026,6 +12027,25 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
                 std::move(body), l));
         }
         stmt(tc::assign(lenW(l), bin(BinExpr::Op::Sub, id("n", l), num(1, l), l), l, false), l);
+        break;
+    }
+    case Resize: {   // `items[..i]` traps when i is negative or above the capacity; the places from the old length up are zeroed
+        out.push_back(tc::let(tc::temp_name("x", K), nullptr, std::move(arg_i), false, il));
+        out.push_back(tc::let(tc::temp_name("i", K), i64t(), tc::cast(id("x", il), i64t(), il), false, il));
+        {
+            auto vw = std::make_unique<ViewExpr>();
+            vw->loc = il;
+            vw->base = itemsOf(il);
+            vw->hi = id("i", il);
+            out.push_back(tc::let(tc::temp_name("w", K), nullptr, std::move(vw), false, il));
+        }
+        out.push_back(tc::let(tc::temp_name("z", K), elemt(), nullptr, false, l));   // no initializer: every back end zero-fills it
+        out.push_back(tc::let(tc::temp_name("j", K), i64t(), lenR(l), true, l));
+        Block body;
+        body.stmts.push_back(tc::expr_stmt(tc::assign(tc::index(itemsOf(l), id("j", l), l), id("z", l), l, true), l));
+        body.stmts.push_back(tc::expr_stmt(tc::assign(id("j", l), num(1, l), l, false, BinExpr::Op::Add), l));
+        out.push_back(tc::while_stmt(bin(BinExpr::Op::Lt, id("j", l), id("i", l), l), std::move(body), l));
+        stmt(tc::assign(lenW(l), id("i", l), l, false), l);
         break;
     }
     case Insert: {
@@ -12258,7 +12278,7 @@ void Checker::tc_validate_glists() {
 
 // push / insert / remove / remove_swap / clear / reserve on a list, as a statement. `a1` is the list path.
 bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr& c, ExprPtr& a1, const Type* lt) {
-    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Reserve } kind;
+    enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Reserve, Resize } kind;
     size_t want;
     const char* usage;
     if (c.name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
@@ -12267,6 +12287,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     else if (c.name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
     else if (c.name == "clear") { kind = Clear; want = 0; usage = tc_is_map(lt) ? "clear expects (map)" : "clear expects (list)"; }
     else if (c.name == "reserve") { kind = Reserve; want = 1; usage = tc_is_map(lt) ? "reserve expects (map, count)" : "reserve expects (list, count)"; }
+    else if (c.name == "resize") { kind = Resize; want = 1; usage = "resize expects (list, count)"; }
     else return false;
     const Type* elem = tc_glist_elem(lt);
     if (!elem) return false;
@@ -12276,8 +12297,9 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     const Loc l = c.loc;
     auto bs = std::make_unique<BlockStmt>();
     bs->loc = es.loc; bs->tc_scope = true;
-    if (ismap && (kind == Push || kind == Insert || kind == RemoveSwap)) {
-        sema_err(kind == Push ? "a map has no push: write `" + expr_chain_text(*a1) + "[k] = v;` (it adds the key when it is new)" :
+    if (ismap && (kind == Push || kind == Insert || kind == RemoveSwap || kind == Resize)) {
+        sema_err(kind == Resize ? "a map has no resize: it grows with `" + expr_chain_text(*a1) + "[k] = v;` and shrinks with remove(" + expr_chain_text(*a1) + ", k)" :
+                 kind == Push ? "a map has no push: write `" + expr_chain_text(*a1) + "[k] = v;` (it adds the key when it is new)" :
                  kind == Insert ? "a map has no insert: write `" + expr_chain_text(*a1) + "[k] = v;`; a map keeps the order its keys were first put in" :
                  "a map has no remove_swap: use remove(" + expr_chain_text(*a1) + ", k), which keeps the order of the others", l.line, l.col);
         b.stmts[si] = std::move(bs);
@@ -12319,7 +12341,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
         std::vector<ExprPtr>& av = c.args;
         if (kind == Push) arg_v = std::move(av[argbase]);
         else if (kind == Insert) { arg_i = std::move(av[argbase]); arg_v = std::move(av[argbase + 1]); }
-        else if (kind == Remove || kind == RemoveSwap || kind == Reserve) arg_i = std::move(av[argbase]);
+        else if (kind == Remove || kind == RemoveSwap || kind == Reserve || kind == Resize) arg_i = std::move(av[argbase]);
     }
     const Loc il = arg_i ? arg_i->loc : l, vl = arg_v ? arg_v->loc : l;
     auto elemt = [&]() { return std::make_shared<Type>(*elem); };
@@ -12338,6 +12360,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     case Remove:
     case RemoveSwap:
     case Reserve:
+    case Resize:
         if (ismap && kind == Remove) {   // remove(m, k): the key typed against K; an unknown key is no error
             const Type* Kt = tc_gmap_key(lt);
             const bool textk = tc_is_textkey(Kt);
@@ -12347,7 +12370,8 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
             break;
         }
         out.push_back(tc::let(tc::temp_name("x", K), i64t(), std::move(arg_i), false, il));
-        checked(native(kind == Remove ? "__ember_list_remove" : kind == RemoveSwap ? "__ember_list_remove_swap" : "__ember_list_reserve",
+        // resize is set_len: the store zeroes the new places, traps below zero, and takes the memory from the same allowance as push
+        checked(native(kind == Remove ? "__ember_list_remove" : kind == RemoveSwap ? "__ember_list_remove_swap" : kind == Resize ? "__ember_list_set_len" : "__ember_list_reserve",
                        id("x", il), l), l);
         break;
     case Clear:
