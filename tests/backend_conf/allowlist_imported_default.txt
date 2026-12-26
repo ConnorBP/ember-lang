@@ -230,3 +230,5 @@ runtime_lambda_ref_capture.ember	refused:Throw,lambda
 runtime_trap_lambda_ref_slice_read.ember	refused:lambda
 runtime_trap_lambda_ref_slice_write.ember	refused:lambda
 valid_map_text_eq.ember	refused:native:string_from_slice
+valid_scope_coroutine_walk.ember	frontend
+valid_scope_many_text_walks.ember	frontend
