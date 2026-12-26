@@ -14,9 +14,10 @@ kiln_stack 12 9 2 46080
 lantern_cross 12 9 2 46080
 last_drift 16 13 2 46080
 last_gap 16 13 2 46080
-last_halves 21 18 3 69120
+last_halves 17 14 1 23040
 last_ripples 16 13 1 23040
 layers 18 15 4 92160
+leave_flat 25 22 8 184320
 leave_moving 12 9 3 92160
 nan_cast 12 9 2 46080
 noise 12 9 2 46080
