@@ -1484,6 +1484,17 @@ if(UNIX)
                 -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
             set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
         endforeach()
+        # maps with texts as values (kind tval): a clean run, and the faults of the store that they must see: 1 to 3 (the blocks), 17 (the free
+        # letters are not reused: list_store_test and list_safety see that one, a model cannot), 18 (a move of the letters leaves the value entries
+        # behind). 19 (a text is written over the old letters) shows only in a text that is held: list_safety and list_store_test see that one.
+        add_test(NAME list_model_tval COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${EMBER_TEST_TOOL_DIR} 1 5 200 tval)
+        set_tests_properties(list_model_tval PROPERTIES TIMEOUT 900)
+        foreach(f 1 2 3 18)
+            add_test(NAME list_model_tval_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${EMBER_TEST_TOOL_DIR}\ 1\ 3\ 300\ tval
+                -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+            set_tests_properties(list_model_tval_fault_${f} PROPERTIES TIMEOUT 900)
+        endforeach()
     endif()
 
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
