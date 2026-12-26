@@ -580,6 +580,43 @@ int main(int argc, char** argv) {
     ok(load(three) >= 0, "a negative from a subtraction in a let: the cart loads (got: " + diag().substr(0, 120) + ")");
     ec_tick(0);
     ok(ec_framebuffer()[10 * 160 + 10] == 7, "a negative from a subtraction in a let: the pixel under shows (a positive one is a colour)");
+    // what counts is the variable the line sees, and the chip's 32 bits
+    const struct { const char* what; const char* over; } hidden[] = {
+        {"a variable that changes", "@shader fn over(x: f32, y: f32) -> i64 { let mut c: i64 = 3; if (x < 80.0) { c = c - 9; } return c; }\n"},
+        {"a global behind a let of the same name in an inner block", "global c: i64 = -1;\n@shader fn over(x: f32, y: f32) -> i64 { if (y > 200.0) { let c: i64 = 3; return c; } return c; }\n"},
+        {"a sum past the chip's 32 bits", "@shader fn over(x: f32, y: f32) -> i64 { let a: i64 = 2147483647; let b: i64 = a + (x > -1.0 ? 1 : 0); return b; }\n"},
+    };
+    for (const auto& h : hidden) {
+      const std::string src = "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n" + std::string(h.over) + "@on_tick fn tick() { shade(under); shade(over); }\n";
+      const bool in = load(src) >= 0;
+      ok(in, std::string(h.what) + ": the cart loads (got: " + diag().substr(0, 160) + ")");
+      if (!in) continue;
+      ec_tick(0);
+      ok(ec_framebuffer()[10 * 160 + 10] == 7, std::string(h.what) + ": the pixel under shows (got " + std::to_string(ec_framebuffer()[10 * 160 + 10]) + ")");
+    }
+  }
+
+  // ---- a returned value that cannot be negative keeps no picture under the call: with one, a chip draws the call in several passes instead of one, so a
+  //      cart whose shader returns plain colours must not get it (ec_shade_info(0, 10): the call has a picture) ----
+  {
+    const struct { const char* ret; int pict; } rows[] = {
+        {"return 7;", 0}, {"return -1;", 1}, {"return lit(3, (x * 9.0) as i64);", 0}, {"return n;", 1}, {"return n & 15;", 0}, {"return n % 16;", 1},
+        {"return cells[3] as i64;", 0}, {"return (cells[3] as i64) - 1;", 1}, {"return 1 + clamp(floor(x), 1.0, 3.0) as i64;", 0}, {"return clamp(n, 0 - 2, 5);", 1},
+        {"return max(n, 0);", 0}, {"return min(n, 5);", 1}, {"return max(n, 0) + 1;", 1}, {"return helper(x);", 0}, {"return worse(x);", 1},
+        {"let c: i64 = helper(x) * 2; return c;", 0}, {"let mut c: i64 = 3; if (x > 9.0) { c = 0 - 3; } return c;", 1}, {"return deep(3, 100, x);", 0},
+        {"return x > 80.0 ? 3 : 4;", 0}, {"return x > 80.0 ? 3 : n;", 1}, {"return (noise(x, y) * 7.0) as i64;", 0}, {"return (x * 0.1) as i64;", 1},
+        {"return 300000 * 300000;", 1}, {"return (fract(x) / 0.5) as i64;", 1}, {"return (fract(x) / 2.0) as i64;", 0},
+    };
+    for (const auto& w : rows) {
+      const std::string src = "global n: i64 = 4;\nglobal cells: u8[16];\nfn helper(x: f32) -> i64 { if (x > 3.0) { return 5; } return lit(2, 50); }\n"
+                              "fn worse(x: f32) -> i64 { if (x > 3.0) { return 5; } return n; }\n@shader fn s(x: f32, y: f32) -> i64 { " + std::string(w.ret) + " }\n"
+                              "@on_tick fn tick() { shade(s); }\n";
+      const bool in = load(src) >= 0;
+      ok(in, std::string("`") + w.ret + "`: the cart loads (got: " + diag().substr(0, 160) + ")");
+      if (!in) continue;
+      ec_tick(0);
+      ok(ec_shade_info(0, 10) == w.pict, std::string("`") + w.ret + "`: " + (w.pict ? "may be negative, the picture under it is kept" : "cannot be negative, no picture is kept"));
+    }
   }
 
   // ---- `frame()` in the game's own code of a cart with a shader is the device's count (it was 0 there: the name is the shader's in the whole cart, and the

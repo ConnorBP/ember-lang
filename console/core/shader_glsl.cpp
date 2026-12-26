@@ -638,6 +638,7 @@ struct FnState {
     int64_t size = 0;                       // tenths of a step: the text written out in full (plan 10.1)
     int64_t counted = 0;                    // steps the counted loops of this function may take (turns times the cost of a turn), the helpers' included
     std::map<int, int64_t> uses;            // every helper this one reaches, how many places it is written in
+    int64_t most = 0;                       // the largest value it returns when it never returns one below 0, else -1 (Writer::most)
     bool done = false;
 };
 
@@ -760,8 +761,7 @@ private:
     std::map<int, FnState> fns_;
     std::vector<int> order_;
     std::vector<int> stack_;                      // slots being written (recursion check)
-    std::vector<std::set<std::string>> scopes_;
-    std::map<std::string, bool> nn_locals_;   // a local `let` (not `mut`), declared once in the function, with a value of 0 or more: a return of it cannot leave the pixel
+    std::vector<std::map<std::string, int64_t>> scopes_;   // the names a line can see, innermost last; with each the largest value it can hold when it cannot be below 0, else -1 (see most())
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
     std::vector<Loc> call_locs_;   // the lines of the calls that led to the function being written (for messages)
@@ -1010,13 +1010,13 @@ private:
         if (fn.is_lambda || fn.is_coroutine) fail(fn.loc, "lambdas and coroutines are not available in a shader");
         stack_.push_back(fn.slot);
         const FuncDecl* saved_cur = cur_;
-        const int64_t saved_cost = cost_, saved_size = size_, saved_counted = counted_;
+        const int64_t saved_cost = cost_, saved_size = size_, saved_counted = counted_, saved_most = ret_most_;
         counted_ = 0;
+        ret_most_ = 0;
         auto saved_uses = std::move(uses_);
         uses_.clear();
         auto saved_scopes = std::move(scopes_);
         scopes_.clear();
-        nn_locals_.clear();
         cur_ = &fn;
         cost_ = 0;
         size_ = 0;
@@ -1029,7 +1029,7 @@ private:
             const Param& p = fn.params[i];
             if (i) s += ", ";
             s += gl_type(p.ty.get(), p.loc) + " e_" + sanitize(p.name);
-            scopes_.back().insert(p.name);
+            scopes_.back()[p.name] = -1;
         }
         s += ") {\n";
         std::string special;
@@ -1044,6 +1044,7 @@ private:
             st.cost = cost_;
             st.size = size_;
             st.counted = counted_;
+            st.most = -1;
             st.done = true;
             fns_[fn.slot] = std::move(st);
             order_.push_back(fn.slot);
@@ -1052,6 +1053,7 @@ private:
             cost_ = saved_cost;
             size_ = saved_size;
             counted_ = saved_counted;
+            ret_most_ = saved_most;
             uses_ = std::move(saved_uses);
             scopes_ = std::move(saved_scopes);
             return nm;
@@ -1080,6 +1082,7 @@ private:
         st.size = size_;
         st.counted = counted_;
         st.uses = uses_;
+        st.most = is_own_deep(fn) ? int64_t(2147483647) : ret_most_;
         st.done = true;
         fns_[fn.slot] = std::move(st);
         order_.push_back(fn.slot);
@@ -1088,6 +1091,7 @@ private:
         cost_ = saved_cost;
         size_ = saved_size;
         counted_ = saved_counted;
+        ret_most_ = saved_most;
         uses_ = std::move(saved_uses);
         scopes_ = std::move(saved_scopes);
         return nm;
@@ -1126,8 +1130,7 @@ private:
             const std::string nm = "e_" + sanitize(x->name);
             const bool is_struct = t && !t->struct_name.empty();
             std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
-            scopes_.back().insert(x->name);
-            { const bool once = nn_locals_.find(x->name) == nn_locals_.end(); nn_locals_[x->name] = once && x->is_const && x->init && non_negative(x->init.get()); }
+            scopes_.back()[x->name] = x->is_const && x->init ? most(x->init.get()) : -1;
             add_cost(kCostStep);
             if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
             return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
@@ -1135,12 +1138,15 @@ private:
         if (auto* x = ast_as<ExprStmt*>(&st)) return line + ind(d) + effect(*x->expr) + ";\n";
         if (auto* x = ast_as<ReturnStmt*>(&st)) {
             if (!x->value) return line + ind(d) + "return;\n";
+            const std::string value = expr(*x->value);   // (first: a helper it calls has been written then, and what it can return is known)
+            const int64_t m = most(x->value.get());
+            ret_most_ = ret_most_ < 0 || m < 0 ? -1 : std::max(ret_most_, m);
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
-                else if (!non_negative(x->value.get())) out_.ret_dyn = true;
+                else if (m < 0) out_.ret_dyn = true;
             }
             add_cost(kCostStep);
-            return line + ind(d) + "return " + expr(*x->value) + ";\n";
+            return line + ind(d) + "return " + value + ";\n";
         }
         if (auto* x = ast_as<IfStmt*>(&st)) {
             if (const int id = turn_id(*x); id >= 0) {   // the hidden turn counter of a loop with an exit: the budget falls, at 0 every loop ends
@@ -1182,27 +1188,103 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
-    // a value that cannot be below 0: a literal of 0 or more, `lit(..)` and the console's colour words, a comparison, a choice between such values, a sum,
-    // a `&` with one of them, a quotient, remainder or shift right of one, or a local `let` (not `mut`, declared once) of one. Anything else (a parameter,
-    // a global, a call, a subtraction, a variable that changes) may be negative, and a returned negative number leaves the pixel on the chip.
-    bool non_negative(const Expr* e) const {
-        if (!e) return true;
-        if (auto* c = ast_as<const CastExpr*>(e)) return non_negative(c->operand.get());
-        if (auto* i = ast_as<const IntLit*>(e)) return i->v >= 0;
-        if (auto* id = ast_as<const Ident*>(e)) { auto it = nn_locals_.find(id->name); return it != nn_locals_.end() && it->second; }
-        if (auto* t = ast_as<const TernaryExpr*>(e)) return non_negative(t->then_e.get()) && non_negative(t->else_e.get());
-        if (auto* c = ast_as<const CallExpr*>(e)) return c->name == "__lit" || c->name == "__dither";
+    // The console's own `deep(colour, brightness, distance)` (shader_prep.cpp): a distance of 1 to 32767 above bit 16 beside a `lit` value, so never below 0;
+    // told from a cart's own function of that name by its shape.
+    bool is_own_deep(const FuncDecl& fn) const {
+        if (fn.name != "deep" || fn.params.size() != 3 || fn.body.stmts.size() != 4) return false;
+        auto* q = ast_as<const LetStmt*>(fn.body.stmts[0].get());
+        auto* lim = ast_as<const ExprStmt*>(fn.body.stmts[2].get());
+        auto* set = lim ? ast_as<const AssignExpr*>(lim->expr.get()) : nullptr;
+        auto* low = set ? ast_as<const CallExpr*>(set->value.get()) : nullptr;
+        const int64_t top = low && low->args.size() == 2 ? most(low->args[1].get()) : -1;   // the limit of the distance
+        auto* ret = ast_as<const ReturnStmt*>(fn.body.stmts[3].get());
+        auto* both = ret ? ast_as<const BinExpr*>(ret->value.get()) : nullptr;
+        return q && q->name == "q" && top >= 0 && top <= 32766 && both && both->op == BinExpr::Op::Or;
+    }
+
+    // The largest value of an expression that cannot be below 0 (rounded up), or -1 when it may be. Known are: a literal, a small unsigned type, a
+    // comparison, the words with a fixed range (`lit`, `pget`, `dither`, `fract`, the noises), `min`, `max` and `clamp` where they keep it above, `floor`
+    // and the like, a choice, a sum or product (as long as it stays inside the chip's 32 bits: past them it turns negative there), `&`, a quotient,
+    // remainder or shift right, a `let` (not `mut`) of such a value and a helper that returns nothing else. Anything else (a parameter, a global, a
+    // subtraction, a variable that changes) may be negative, and a returned negative number leaves the pixel on the chip: the processor then keeps the
+    // picture under the call, and the chip draws the call in more than one pass. So a value that cannot be negative should be known here.
+    int64_t ret_most_ = 0;   // of the function being written: the most of its returns so far, -1 once one may be below 0
+    int64_t most(const Expr* e) const {
+        if (!e) return -1;
+        int64_t m = most_of(*e);
+        const Type* ty = e->ty;
+        if (auto* c = ast_as<const CastExpr*>(e)) if (c->to) ty = c->to.get();
+        if (ty && !ty->is_slice && ty->array_len == 0 && ty->struct_name.empty()) switch (ty->prim) {   // what the type itself can hold
+            case Prim::Bool: return 1;
+            case Prim::U8: return m < 0 ? 255 : std::min<int64_t>(m, 255);
+            case Prim::U16: return m < 0 ? 65535 : std::min<int64_t>(m, 65535);
+            case Prim::I8: return m > 127 ? -1 : m;
+            case Prim::I16: return m > 32767 ? -1 : m;
+            default: break;
+        }
+        return m;
+    }
+    static double plain_number(const Expr* e) {   // a number as it is written, also behind `as f32`; else 0
+        if (auto* c = ast_as<const CastExpr*>(e)) { const double v = plain_number(c->operand.get()); return c->to && c->to->is_float() ? v : std::floor(v); }
+        if (auto* i = ast_as<const IntLit*>(e)) return double(i->v);
+        if (auto* f = ast_as<const FloatLit*>(e)) return f->v;
+        return 0.0;
+    }
+    int64_t most_of(const Expr& x) const {
+        constexpr int64_t kTop = 2147483647, kTopFloat = 2000000000;   // a float near the top may be rounded past it
+        const Expr* e = &x;
+        const bool fl = e->ty && e->ty->is_float();
+        auto cap = [&](int64_t v) { return v > (fl ? kTopFloat : kTop) ? int64_t(-1) : v; };
+        if (auto* c = ast_as<const CastExpr*>(e)) return most(c->operand.get());
+        if (auto* i = ast_as<const IntLit*>(e)) return i->v < 0 ? -1 : cap(i->v);
+        if (auto* f = ast_as<const FloatLit*>(e)) return f->v >= 0.0 && f->v < double(kTopFloat) ? int64_t(std::ceil(f->v)) : -1;
+        if (ast_as<const BoolLit*>(e)) return 1;
+        if (auto* id = ast_as<const Ident*>(e)) {
+            for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
+                if (auto f = it->find(id->name); f != it->end()) return f->second;
+            return -1;
+        }
+        if (auto* t = ast_as<const TernaryExpr*>(e)) {
+            const int64_t a = most(t->then_e.get()), b = most(t->else_e.get());
+            return a < 0 || b < 0 ? -1 : std::max(a, b);
+        }
+        if (auto* c = ast_as<const CallExpr*>(e)) {
+            const std::string& bn = c->native_binding_name.empty() ? c->name : c->native_binding_name;
+            auto arg = [&](size_t i) { return i < c->args.size() ? most(c->args[i].get()) : int64_t(-1); };
+            if (bn == "__lit") return 101 << 8 | 15;
+            if (bn == "__spget") return 15;
+            if (bn == "__dither" || bn == "__fract" || bn == "__noise2" || bn == "__noise3") return 1;
+            if (bn == "floor" || bn == "ceil" || bn == "round" || bn == "__sat") return arg(0);   // (rounded up already; __sat is `as i64` of an f32)
+            if (bn == "__min" || bn == "min_i64" || bn == "min_f32") { const int64_t a = arg(0), b = arg(1); return a < 0 || b < 0 ? -1 : std::min(a, b); }
+            if (bn == "__max" || bn == "max_i64" || bn == "max_f32") { const int64_t a = arg(0), b = arg(1); return a < 0 && b < 0 ? -1 : (a < 0 || b < 0 ? (fl ? kTopFloat : kTop) : std::max(a, b)); }
+            if (bn == "__clamp" || bn == "clamp_i64" || bn == "clamp_f32") return arg(1) < 0 ? -1 : arg(2);
+            if (c->is_native) return -1;
+            const auto h = fns_.find(c->script_slot);   // a helper of the cart: written before the call is asked about
+            return c->script_slot >= 0 && h != fns_.end() && h->second.done ? h->second.most : -1;
+        }
         if (auto* b = ast_as<const BinExpr*>(e)) {
             using O = BinExpr::Op;
             switch (b->op) {
-                case O::Eq: case O::Neq: case O::Lt: case O::Le: case O::Gt: case O::Ge: case O::LAnd: case O::LOr: return true;
-                case O::Add: return non_negative(b->lhs.get()) && non_negative(b->rhs.get());
-                case O::And: return non_negative(b->lhs.get()) || non_negative(b->rhs.get());
-                case O::Div: case O::Mod: case O::Shr: return non_negative(b->lhs.get()) && non_negative(b->rhs.get());
-                default: return false;
+                case O::Eq: case O::Neq: case O::Lt: case O::Le: case O::Gt: case O::Ge: case O::LAnd: case O::LOr: return 1;
+                default: break;
+            }
+            const int64_t l = most(b->lhs.get()), r = most(b->rhs.get());
+            switch (b->op) {
+                case O::Add: return l < 0 || r < 0 ? -1 : cap(l + r);
+                case O::Mul: return l < 0 || r < 0 || (r > 0 && l > kTop / r) ? -1 : cap(l * r);
+                case O::And: return l < 0 ? r : (r < 0 ? l : std::min(l, r));
+                case O::Div: {
+                    if (l < 0 || r < 0) return -1;
+                    const double q = plain_number(b->rhs.get());
+                    if (q >= 1.0) return int64_t(std::ceil(double(l) / q));
+                    return fl ? -1 : l;   // (a fraction below 1 makes a float larger)
+                }
+                case O::Mod: return l < 0 || r < 0 ? -1 : l;
+                case O::Shr: return fl || l < 0 || r < 0 ? -1 : l;
+                default: return -1;
             }
         }
-        return false;
+        return -1;
     }
 
     // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
@@ -1271,7 +1353,7 @@ private:
         if (changed) fail(l, "`" + f.init->name + "` is the loop's counter and may not be changed in the body");
         const std::string gt = gl_type(f.init->ty ? f.init->ty.get() : cb->lhs->ty, l);
         scopes_.emplace_back();
-        scopes_.back().insert(f.init->name);
+        scopes_.back()[f.init->name] = -1;
         const std::string v = "e_" + sanitize(f.init->name);
         const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
         std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +
