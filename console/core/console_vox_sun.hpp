@@ -6,8 +6,8 @@
 #include <cstdint>
 namespace ember::console::vox {
 constexpr int kSunLines = 2;          // lines a block, across the light's direction
-constexpr float kSunSoft = 6.0f;      // how fast light goes to shadow with height (a sixth of a block)
-constexpr float kSunSharp = 4.0f;     // ... and between two lines
+constexpr float kSunSoft = 4.0f;      // how fast light goes to shadow with height (over a quarter of a block; 3 is softer still, but more than 3% of the points then differ from the exact ray)
+constexpr float kSunSharp = 2.0f;     // ... and between two lines (over a quarter of a block)
 constexpr float kSunMaxRise = 48.0f;   // the most a line climbs a row (a light within 1.2 degrees of the zenith is taken as one at 1.2): the 16 bit heights of the sweep have room for it
 constexpr int kSunRows = 256;         // rows of a map (at most 256 blocks along the light's axis)
 constexpr int kSunWidth = 256 * kSunLines;   // texels of a row (R32UI): line id modulo 512, even lines in 0..255, odd lines in 256..511

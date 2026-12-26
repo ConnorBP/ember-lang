@@ -8401,7 +8401,8 @@ global gl_on: i64 = 0;              // this tick draws the world with the shader
 global gl_force: i64 = 0;           // tests: draw by the shaders even where the console has no graphics chip (the CPU works the pixels out)
 global gl_warm: i64 = 0;            // loading: the shaders draw one pixel of the loading picture's own colour, so the host builds them behind it
 global gl_light: i64 = 0;           // 0 FULL, 1 PLAIN (the setting LIGHT)
-global gl_reach: f32 = 128.0;       // how far you see, in blocks
+global gl_reach: f32 = 2.0;          // how far you see, in blocks (gl_tick_setup). It begins small: while the game loads, two pixels of `land` are drawn so that its program is built, and
+                                    // vox_see walks the whole screen for them (with 128 the loading picture fell to 37 a second on the handheld)
 global gl_fog0: f32 = 12.8;         // where the haze begins, in blocks, and how far from there to the end of the view (gl_fog_setup)
 global gl_fogw: f32 = 113.9;
 global gl_sun: vec3;                // the direction to the sun, one long
@@ -8666,67 +8667,32 @@ fn gl_spot(x: i64, y: i64, z: i64) -> f32 { let r: i64 = (x * 73856093) ^ (y * 1
 // the colour's cooler, deeper neighbour in the shade, and the light that keeps its brightness
 global gl_hue: u8[32];
 fn gl_hue_fill() { if (gl_hue[0] != 0) { return; } gl_hue[0] = 128 as u8; gl_hue[1] = 129 as u8; gl_hue[2] = 130 as u8; gl_hue[3] = 131 as u8; gl_hue[4] = 132 as u8; gl_hue[5] = 243 as u8; gl_hue[6] = 197 as u8; gl_hue[7] = 166 as u8; gl_hue[8] = 136 as u8; gl_hue[9] = 137 as u8; gl_hue[10] = 138 as u8; gl_hue[11] = 248 as u8; gl_hue[12] = 140 as u8; gl_hue[13] = 141 as u8; gl_hue[14] = 244 as u8; gl_hue[15] = 143 as u8; gl_hue[16] = 128 as u8; gl_hue[17] = 129 as u8; gl_hue[18] = 130 as u8; gl_hue[19] = 131 as u8; gl_hue[20] = 14 as u8; gl_hue[21] = 133 as u8; gl_hue[22] = 93 as u8; gl_hue[23] = 157 as u8; gl_hue[24] = 11 as u8; gl_hue[25] = 137 as u8; gl_hue[26] = 138 as u8; gl_hue[27] = 139 as u8; gl_hue[28] = 140 as u8; gl_hue[29] = 141 as u8; gl_hue[30] = 142 as u8; gl_hue[31] = 143 as u8; }
-// The haze of the air and the blue of the water, one table: gl_tone[haze colour * 128 + step * 16 + colour] is the colour that stands for `colour` when `step` sevenths of what
-// one sees are the haze's; gl_tone[2048 + colour] is how light that palette colour is (0 to 255). The shaders work the brightness out as a float (it runs smoothly) and take from
-// the table only the hue, at the very same brightness, so a step of the hue is hard to see and never a ring. Worked out from the palette once, at the start.
-const GL_RGB: i64[16] = [0x0b0e14, 0x151b27, 0x212a3a, 0x35425a, 0x34503a, 0x687891, 0xa5b2c4, 0xdde5ee, 0x40261c, 0x8e1d19, 0xd4401c, 0x85552f, 0xffb53d, 0xefd08c, 0x83995e, 0x4b9bc9];
+// The haze of the air, the blue of the water and the light of lamps, one table of hues: gl_tone[colour of the haze * 128 + step * 16 + colour] is the colour that stands for
+// `colour` when `step` sevenths of what one sees are the haze's (the row of AMBER: when it stands in a lamp's light); gl_tone[2048 + colour] is how light a colour is (0 to 255),
+// gl_tone[2064 + colour] its brighter neighbour. The shaders work out how light a pixel is as a float, which runs smoothly, and take only the hue from here at the very same
+// brightness: a step of the hue is hard to see and never a ring.
+// (made by tools/make_cairnlight_tone.cjs from the palette: do not edit)
+const GL_TONE_ROW: i64[7] = [6, 15, 13, 11, 9, 8, 12];   // MIST, TIDE, SAND, TIMBER, EMBER, CINDER, AMBER
+const GL_TONE: i64[112] = [
+    0x76543210, 0xfedcba98, 0x76545555, 0xfedddbbd, 0x765e5556, 0xfeddd7bd, 0x76575666, 0xf7ddd7d7, 0x76666666, 0x677777d7, 0x66666666, 0x67777777, 0x66666666, 0x67777776, 0x66666666, 0x66666666,
+    0x76543210, 0xfedcba98, 0x6654321f, 0xfeddbb98, 0x665432ff, 0xfedddb96, 0x5654ffff, 0xfede6665, 0x5654ffff, 0xfe666663, 0xf6ffffff, 0xfe56565f, 0xffffffff, 0xfff5f53f, 0xffffffff, 0xffffffff,
+    0x76543210, 0xfedcba98, 0x777e677d, 0xfeddbdbd, 0x767e77dd, 0x6eddddbd, 0x767edddd, 0x7edddddd, 0x7ddedddd, 0x7ddddddd, 0xdddddddd, 0xdddddddd, 0xdddddddd, 0xdddddddd, 0xdddddddd, 0xdddddddd,
+    0x76543210, 0xfedcba98, 0x776e6677, 0xfeddbb98, 0x777e777b, 0x5eddbbbb, 0x767d7dbb, 0x6eddbbbb, 0x765edbbb, 0x7eddbbbb, 0xddbbbbbb, 0xdbddbbbb, 0xbbbbbbbb, 0xbbbbbbbb, 0xbbbbbbbb, 0xbbbbbbbb,
+    0x76543210, 0xfedcba98, 0x765e3777, 0xfed7b79b, 0x765e3279, 0x5dd7b79b, 0x765e3299, 0x6bd7b799, 0x765e3999, 0x7bbb9999, 0x765e9999, 0x74bb9999, 0x76999999, 0x99b79999, 0x99999999, 0x99999999,
+    0x76543210, 0xfedcba98, 0x76545557, 0xfeddb798, 0x776e6677, 0xfeddbb98, 0x777e7778, 0x5edbb988, 0x767e7788, 0x5ddbbb88, 0x767e8888, 0x7ddbbb88, 0x76588888, 0x7ebb8888, 0x88888888, 0x88888888,
+    0x76543210, 0xfedcba98, 0x77645535, 0xfeddbb98, 0x767e6656, 0xfeddbb98, 0xddde7777, 0x6eddbb98, 0xdddedd77, 0x7bddbb98, 0xdddddddd, 0xebddbb98, 0xddbbbddd, 0xebddbb98, 0xddbbbbbb, 0xebddbb99
+];
+const GL_LUM: i64[16] = [14, 27, 41, 65, 69, 118, 176, 228, 45, 62, 104, 95, 190, 210, 140, 136];   // how light each colour is, 0 to 255
+// (end of the table)
+const GL_UP: i64[16] = [2, 3, 3, 5, 14, 6, 7, 7, 11, 9, 12, 13, 12, 7, 13, 6];   // for light past a colour's own full strength
 global gl_tone: u8[2080];
-fn gl_lum(c: i64) -> f32 { return (((GL_RGB[c] >> 16) & 255) * 30 + ((GL_RGB[c] >> 8) & 255) * 59 + (GL_RGB[c] & 255) * 11) as f32 * 0.01f; }
-fn gl_fam(c: i64) -> i64 { return (c == C_MOSS || c == C_LICHEN) ? 1 : ((c == C_CINDER || c == C_EMBER || c == C_TIMBER || c == C_SAND) ? 2 : 0); }   // 0 the greys and blues, 1 the greens, 2 the browns
-const GL_UP: i64[16] = [2, 3, 3, 5, 14, 6, 7, 7, 11, 9, 12, 13, 12, 7, 13, 6];   // a colour's brighter neighbour, for light past its own full strength
-// the row of AMBER is no haze: the same colours in the light of a lamp (more red, less blue, the same brightness)
-fn gl_tone_warm() {
-    for (let mut c: i64 = 0; c < 16; c += 1) {
-        for (let mut k: i64 = 0; k < 8; k += 1) {
-            let a: f32 = k as f32 / 7.0f;
-            let mr: f32 = ((GL_RGB[c] >> 16) & 255) as f32 * 0.6f * (1.0f + 0.6f * a);
-            let mg: f32 = ((GL_RGB[c] >> 8) & 255) as f32 * 0.6f * (1.0f - 0.12f * a);
-            let mb: f32 = (GL_RGB[c] & 255) as f32 * 0.6f * (1.0f - 0.7f * a);
-            gl_tone[C_AMBER * 128 + k * 16 + c] = (k == 0 ? c : gl_near(mr, mg, mb, c, 1.0f)) as u8;
-        }
-    }
-}
-// the palette colour that comes nearest to a mixture at the mixture's own brightness (never a glowing one); `other` weighs a colour of another family than c's
-fn gl_near(mr: f32, mg: f32, mb: f32, c: i64, other: f32) -> i64 {
-    let l: f32 = mr * 0.3f + mg * 0.59f + mb * 0.11f;
-    let mut best: f32 = 1000000.0f; let mut q: i64 = c;
-    for (let mut j: i64 = 0; j < 16; j += 1) {
-        let r: f32 = l / gl_lum(j);
-        if (r <= 1.02f && j != C_FLAME && j != C_AMBER) {
-            let er: f32 = ((GL_RGB[j] >> 16) & 255) as f32 * r - mr; let eg: f32 = ((GL_RGB[j] >> 8) & 255) as f32 * r - mg; let eb: f32 = (GL_RGB[j] & 255) as f32 * r - mb;
-            let e: f32 = (er * er * 0.3f + eg * eg * 0.59f + eb * eb * 0.4f) * (j == c ? 0.35f : (gl_fam(j) != 0 && gl_fam(j) != gl_fam(c) ? other : 1.0f));
-            if (e < best) { best = e; q = j; }
-        }
-    }
-    return q;
-}
-fn gl_tone_row(fc: i64, bs: f32, bf: f32, red: f32) {
-    for (let mut c: i64 = 0; c < 16; c += 1) {
-        for (let mut k: i64 = 0; k < 8; k += 1) {
-            let a: f32 = k as f32 / 7.0f;
-            let mr: f32 = ((GL_RGB[c] >> 16) & 255) as f32 * bs * (1.0f - a) * (1.0f - red * min(a * 2.0f, 1.0f)) + ((GL_RGB[fc] >> 16) & 255) as f32 * bf * a;
-            let mg: f32 = ((GL_RGB[c] >> 8) & 255) as f32 * bs * (1.0f - a) + ((GL_RGB[fc] >> 8) & 255) as f32 * bf * a;
-            let mb: f32 = (GL_RGB[c] & 255) as f32 * bs * (1.0f - a) + (GL_RGB[fc] & 255) as f32 * bf * a;
-            let l: f32 = mr * 0.3f + mg * 0.59f + mb * 0.11f;
-            let mut best: f32 = 1000000.0f; let mut q: i64 = c;
-            for (let mut j: i64 = 0; j < 16; j += 1) {
-                let r: f32 = l / gl_lum(j);
-                if (r <= 1.02f && j != C_FLAME && j != C_AMBER && k > 0 && (fc != C_TIDE || j != C_FROST)) {   // (in the water a grey is a blue grey)
-                    let er: f32 = ((GL_RGB[j] >> 16) & 255) as f32 * r - mr; let eg: f32 = ((GL_RGB[j] >> 8) & 255) as f32 * r - mg; let eb: f32 = (GL_RGB[j] & 255) as f32 * r - mb;
-                    // the colour itself stays as long as it can; one of another family (a green in the sand, a brown in the slate) must be much nearer to be taken
-                    let e: f32 = (er * er * 0.3f + eg * eg * 0.59f + eb * eb * 0.4f) * (j == c ? (fc == C_TIDE ? 0.15f : 0.35f) : fc != C_TIDE && gl_fam(c) != 0 && gl_fam(j) == gl_fam(c) ? 0.15f : (gl_fam(j) != 0 && gl_fam(j) != gl_fam(c) && j != fc ? (fc == C_TIDE && c == C_SAND && j == C_LICHEN ? 1.0f : 4.0f) : 1.0f));
-                    if (e < best) { best = e; q = j; }
-                }
-            }
-            gl_tone[fc * 128 + k * 16 + c] = q as u8;
-        }
-    }
-}
 fn gl_tone_fill() {
     if (gl_tone[2048] != 0) { return; }
-    for (let mut c: i64 = 0; c < 16; c += 1) { gl_tone[2048 + c] = (gl_lum(c) + 0.5f) as u8; gl_tone_row(c, 0.7f, c == C_TIDE ? 0.5f : 0.9f, c == C_TIDE ? 0.2f : 0.0f); }
-    gl_tone_warm();
-    for (let mut c: i64 = 0; c < 16; c += 1) { gl_tone[2064 + c] = GL_UP[c] as u8; }
+    for (let mut i: i64 = 0; i < 112; i += 1) {
+        let at: i64 = GL_TONE_ROW[i / 16] * 128 + (i % 16) * 8;
+        for (let mut k: i64 = 0; k < 8; k += 1) { gl_tone[at + k] = ((GL_TONE[i] >> (k * 4)) & 15) as u8; }
+    }
+    for (let mut c: i64 = 0; c < 16; c += 1) { gl_tone[2048 + c] = GL_LUM[c] as u8; gl_tone[2064 + c] = GL_UP[c] as u8; }
 }
 
 // a plant standing free: drawn as a cross of two flat planes (flag BF_CROSS), no shadow, no corner shade
