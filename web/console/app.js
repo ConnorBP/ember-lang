@@ -146,13 +146,14 @@
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
-    musicPanel: $('musicPanel'), musicBody: $('musicBody'), tilemapPanel: $('tilemapPanel'), tilemapBody: $('tilemapBody'), btnMap: $('btnMap'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
+    musicPanel: $('musicPanel'), musicBody: $('musicBody'), tilemapPanel: $('tilemapPanel'), tilemapBody: $('tilemapBody'), btnMap: $('btnMap'), palettePanel: $('palettePanel'), paletteBody: $('paletteBody'), btnPalette: $('btnPalette'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
   };
 
   // ---- app state ----------------------------------------------------------------------------------------
   let M = null, factory = null, factoryName = '', usingJS = false;
   let renderer = null, audio = null, editor = null, audioWake = null;
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
+  let paletteHook = null;               // the Palette panel hook (ide_palette.js), lazy-loaded on first use
   let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
   let plusShell = null;                 // EP.PlusShell instance (Ember Pocket Plus / EP-16+ shell controller)
@@ -1837,6 +1838,7 @@
     applyShell(c);
     if (musicHook) musicHook.onCartSwitch();
     if (tilemapHook) tilemapHook.onCartSwitch();
+    if (paletteHook) paletteHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
     bootWatchdogArmed = false;
@@ -2826,6 +2828,44 @@
     return { tilemapHost: tilemapHost, onCartSwitch: onCartSwitch, open: openFromTrigger, ui: function () { return tilemapUI; } };
   }
   // ---- Tilemap panel hook: end ----
+  // ---- Palette panel hook: begin ----
+  // The cart's own 16 colours (ide_palette.js, loaded on first use like the sprite panel). The panel writes one ext.apply per change: the hot swap shows it.
+  function installPaletteHook(env) {
+    var EP = env.EP, el = env.el, ui = null, loading = false;
+    var host = {
+      text: function () { return env.editor.textarea.value; },
+      readOnly: function () { return env.editor.ext.ta.readOnly; },
+      palette: env.palette,
+      consoleColours: env.consoleColours,
+      otherFiles: env.otherFiles,
+      openFile: env.openFile,
+      reset: env.reset,
+      log: function (m) { env.addLog(m, 'warn'); }
+    };
+    function ensureLoaded() {
+      if (ui) { ui.render(); return; }
+      if (loading) return;
+      loading = true;
+      env.loadScript('ide_palette.js').then(function () {
+        ui = EP.Palette.mount(el.paletteBody, env.editor.ext, host);
+        loading = false;
+      }).catch(function (e) {
+        loading = false;
+        el.paletteBody.textContent = 'The Palette panel could not load: ' + String((e && e.message) || e);
+      });
+    }
+    el.palettePanel.addEventListener('toggle', function () { if (el.palettePanel.open) ensureLoaded(); });
+    function openFromTrigger() {
+      if (env.isEmbed) return;
+      if (env.openPhonePanel && env.openPhonePanel()) { el.palettePanel.open = true; return; }
+      el.palettePanel.open = true;
+      ensureLoaded();
+      if (el.palettePanel.scrollIntoView) el.palettePanel.scrollIntoView({ block: 'nearest' });
+    }
+    if (el.btnPalette) el.btnPalette.addEventListener('click', openFromTrigger);
+    return { open: openFromTrigger, ui: function () { return ui; }, onCartSwitch: function () { if (ui) ui.render(); } };
+  }
+  // ---- Palette panel hook: end ----
   function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
   function compileNow() { compile('edit'); }
   async function tryModule(file, name) {
@@ -3608,8 +3648,9 @@
       const id = createUserCart({ title: title, files: { 'main.ember': r.text }, tabs: [], active: '', from: 'new' });
       if (!id) return { ok: false, error: 'No room for another cart of your own.' };
       openCart(id);
-      say2('Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.');
-      return { ok: true, id: id, title: title };
+      const made = 'Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.';
+      say2(made);
+      return { ok: true, id: id, title: title, message: made };
     }).catch(function (err) {
       const m = 'The example could not be opened: ' + String((err && err.message) || err);
       if (shareUi) refuse('Cannot open the example', m); else say2(m, 'err');   // the Log is below the fold: the reader is told where they are looking
@@ -4102,6 +4143,12 @@
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
       openFile: function (path, then) { switchTo(path); then(); } });
+    paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
+      consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
+      otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
+      openFile: function (path, then) { switchTo(path); then(); },
+      reset: function () { const b = $('btnReset'); if (b) b.click(); },
+      openPhonePanel: function () { return inApp() ? phone.open('palette') : false; } });
     tilemapHook = installTilemapHook({ EP: EP, el: el, doc: document, isEmbed: !!EMBED, loadScript: loadScript,
       editor: editor, getCartId: function () { return cartId; }, getActivePath: function () { return session.active; },
       addLog: addLog, palette: palette, compileNow: compileNow,

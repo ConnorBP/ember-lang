@@ -1052,7 +1052,7 @@
         var id = c.getAttribute('data-example');
         var b = btn('dx-act dx-openex', 'OPEN AS A GAME', null, function (e) {
           var t = e.currentTarget; t.disabled = true;
-          Promise.resolve(o.openExample(id)).then(function (r) { t.disabled = false; if (r && r.ok && o.closeDocs) o.closeDocs(); }, function () { t.disabled = false; });
+          Promise.resolve(o.openExample(id)).then(function (r) { t.disabled = false; if (r && r.ok) showToast({ ok: true, message: r.message }); }, function () { t.disabled = false; });   // the message is shown where the reader is looking
         });
         b.setAttribute('aria-label', 'Open a copy of the example ' + id.replace(/^shader_/, '') + ' as a game of your own');
         c.parentNode.insertBefore(b, c.nextSibling);

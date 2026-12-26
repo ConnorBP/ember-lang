@@ -43,6 +43,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     check(/^[a-z0-9_-]+$/.test(val) && (await userCarts()) !== before, T('the cart picker lists it (' + val + ')'));
     check((await editorText()) === exFile('shader_mist'), T('its text is the example, byte for byte'));
     check(await ev("EP.App.state.errCount === 0"), T('it compiles without errors'));
+    check(await wait("document.querySelector('.dx-toast') && !document.querySelector('.dx-toast').hidden && /Made .* from the example/.test(document.querySelector('.dx-toast').textContent)", 5000), T('the docs say Made ... where the reader looks'));
     await S.shot(label + '_guide_opened');
     // again: another cart, another name
     await openGuide(mobile);
@@ -73,6 +74,12 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     const rc = await evj("(function () { const L = Array.prototype.filter.call(document.querySelectorAll('.ep-modal-choice'), function (l) { return /Plasma/.test(l.textContent); })[0], r = L.getBoundingClientRect(); return { x: r.left + 12, y: r.top + r.height / 2 }; })()");
     await S.press(rc.x, rc.y);
     await S.shot(label + '_menu_dialog');
+    if (!mobile) {   // keyboard: arrows move the radio, Tab reaches the primary button, Enter on it opens the pick (Enter on a radio does nothing)
+      await ev("document.querySelector('.ep-modal-choice input:checked').focus()");
+      await S.key('ArrowUp', 'ArrowUp', 38); await sleep(150);
+      check(await ev("document.activeElement.type === 'radio' && document.activeElement.checked"), T('arrow keys move the radio choice'));
+      await S.key('ArrowDown', 'ArrowDown', 40); await sleep(150);
+    }
     await ev("Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0].scrollIntoView({ block: 'nearest' })");
     const bc = await evj("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0], r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
     await S.press(bc.x, bc.y);

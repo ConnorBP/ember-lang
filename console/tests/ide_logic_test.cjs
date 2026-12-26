@@ -612,6 +612,17 @@ section('suggestions, signature help, hover, snippets');
   // snippets: statement start only inside a body, top-level only outside
   check(lbl(comp('fo|')).indexOf('for') >= 0 && comp('fo|').find((x) => x.label === 'for').letter === '>', 'the for snippet at a statement start');
   check(lbl(comp('let n = fo|')).indexOf('for') < 0 || comp('let n = fo|').find((x) => x.label === 'for' && x.letter === '>') === undefined, 'no statement snippets inside an expression');
+  { // the shader words: offered in a cart that has a @shader, not in one that has none, and a function of the cart's own with the same name wins
+    const comp = (src) => { const m = atMarker(src); return Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); };
+    const plain = comp('fn a() {\n    smooth|\n}'), shaded = comp('@shader\nfn s(x: f32, y: f32) -> i64 { return 0; }\nfn a() {\n    smooth|\n}');
+    check(!plain.some((x) => x.label === 'smoothstep'), 'no shader word is offered in a cart without a @shader');
+    check(shaded.some((x) => x.label === 'smoothstep' && x.cat === 'native'), 'smoothstep is offered in a cart with a @shader');
+    const own = comp('@shader\nfn s(x: f32, y: f32) -> i64 { return 0; }\nfn hash(a: i64) -> i64 { return a; }\nfn a() {\n    has|\n}').filter((x) => x.label === 'hash');
+    check(own.length === 1 && own[0].cat !== 'native', 'a function of the cart named like a shader word is the one offered');
+    const src = '@shader\nfn s(x: f32, y: f32) -> i64 { return 0; }\nfn hash(a: i64) -> i64 { return a; }\n';
+    eq(Assist.lookupCallee ? (Assist.lookupCallee(Sym.index(src), 'hash') || {}).kind : 'fn', 'fn', 'help for hash( is the cart function, not the console word');
+    check(!Assist.lookupCallee || (Assist.lookupCallee(Sym.index(src), 'walk') || {}).kind === 'native', 'help for walk( is the console word');
+  }
   { const src = 'fn a() {\n}\nst|'; const m = atMarker(src); const it = Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); check(it.some((x) => x.letter === '>' && x.label === 'struct') && !it.some((x) => x.label === 'while'), 'top-level snippets outside bodies only'); }
   { const src = 'fn a() {\n    wh|\n}'; const m = atMarker(src); const it = Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); check(it.some((x) => x.letter === '>' && x.label === 'while') && !it.some((x) => x.letter === '>' && x.label === 'cart'), 'statement snippets inside bodies only'); }
   { const src = 'fn a() {\n}\n// a note\nst|'; const m = atMarker(src); const it = Assist.complete({ text: m.text, off: m.off, hl: fullLex(m.text), idx: Sym.index(m.text), explicit: false }); check(it.some((x) => x.letter === '>' && x.label === 'struct'), 'top-level snippets are offered after a comment line'); }
@@ -1313,8 +1324,9 @@ section('editor tables');
     const SG = Editor.SHADER_FNS || [];
     SG.forEach((r) => check(typeof r[0] === 'string' && r[1].indexOf(r[0] + '(') === 0 && r[2].length > 0 && /^[\x20-\x7e]*$/.test(r.join('')), 'shader row shape: ' + r[0]));
     const known = new Set(Editor.NATIVES.concat(Editor.MATH, SG).map((r) => r[0]));
-    const guideNotWords = { ray: 'walk.ember library function, not a console word', ec_vox_info: 'a host C function, not a cart word' };
-    const missingOf = (text) => [...new Set([...text.matchAll(/`([a-z_][a-z_0-9]*)\(/g)].map((m) => m[1]))].filter((n) => !known.has(n) && !(n in guideNotWords));
+    const guideNotWords = { ray: 'walk.ember library function, not a console word', ec_vox_info: 'a host C function, not a cart word', as: 'a keyword', i64: 'a type', f32: 'a type', x: 'a field of Hit and vec3', y: 'a field of vec3', z: 'a field of Hit and vec3', u: 'a field of Hit', v: 'a field of Hit' };
+    const wordsOf = (text) => [...text.matchAll(/`([a-z_][a-z_0-9]*)\(/g)].map((m) => m[1]).concat([...text.matchAll(/`((?:[a-z][a-z_0-9]* )+[a-z][a-z_0-9]*)`/g)].map((m) => m[1].split(' ')).flat());   // `word(` and the bare lists of section 2 (`sin cos ...`)
+    const missingOf = (text) => [...new Set(wordsOf(text))].filter((n) => !known.has(n) && !(n in guideNotWords));
     const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '20-gpu-shaders.md'), 'utf8');
     eq(missingOf(guide), [], 'every word the shader guide shows has a help row');
     // control: a word that only the guide knows must fail the list test

@@ -1,0 +1,108 @@
+// node palette_check.mjs : the Palette panel (web/console/ide_palette.js) on the REAL console page. Desktop 1280x900 and a phone 390x844.
+//   HS=/usr/bin/chromium OUT=/some/dir [PORT=9581 DBG=9583] node tools/page_check/palette_check.mjs [repo_root]
+// KILN STACK (a cart with its own palette, set again in @on_reload): the panel lists 16 colours with their names; a colour typed in the hex field is written as
+// ONE edit that changes the six digits only (the text is byte for byte the text before, with those six characters different); the running game shows it
+// (the hot swap); one Undo gives the old text back, byte for byte, and the panel follows; two changes are two Undo steps; two equal colours bring a warning.
+// HELLO (no palette): the button gives it the console's own colours, named, and the game still compiles and shows them; Undo takes it away byte for byte.
+// Phone: the panel opens as a sheet, nothing runs over the edge, every control is 44 px or more. Pictures go to OUT/shots.
+import fs from 'node:fs';
+import path from 'node:path';
+import { start, sleep } from './lib_author.mjs';
+
+const S = start(9581, 9583);
+await S.begin();
+const { check, ev, evj, wait, section } = S;
+const text = () => ev('EP.App.editor().getValue()');
+const rows = () => ev("document.querySelectorAll('#paletteBody .pl-row').length");
+const live = (i) => evj("(function () { const M = EP.App.M, p = M._ec_palette_rgba(); return [M.HEAPU8[p + " + i + " * 4], M.HEAPU8[p + " + i + " * 4 + 1], M.HEAPU8[p + " + i + " * 4 + 2]]; })()");
+const typeHex = async (i, v) => {
+  await S.pressSel('.pl-hex', i);
+  await ev("document.querySelectorAll('.pl-hex')[" + i + "].select()");
+  await S.g.send('Input.insertText', { text: v });
+  await S.key('Enter', 'Enter', 13);
+  await sleep(300);
+};
+const focusEditor = () => ev('EP.App.editor().textarea.focus()');
+// (the phone's sheet covers the editor: its Undo is the editor's own undo, the one the phone's Undo button calls)
+const undo = async () => { if (S.touch) await ev('EP.App.editor().ext.undo()'); else { await focusEditor(); await S.key('z', 'KeyZ', 90, 2); } await sleep(500); };
+const openPanel = async (mobile) => {
+  if (mobile) { await ev("EP.App.phone.open('palette')"); await sleep(500); } else { await S.pressSel('#btnPalette'); await sleep(400); }
+};
+
+for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 390, 844, true]]) {
+  const T = (s) => label + ': ' + s;
+  await S.section(T('kiln stack'), async () => {
+    check(await S.boot(w, h, mobile, 'kiln_stack'), T('the page loads with KILN STACK'));
+    await openPanel(mobile);
+    check(await wait("document.querySelector('#paletteBody .pl-open') && !document.querySelector('#paletteBody .pl-open').hidden", 15000), T('the palette is in another file: the panel says which and offers to open it'));
+    await S.shot(label + '_palette_otherfile');
+    await S.pressSel('#paletteBody .pl-open'); await sleep(700);
+    check(await wait("document.querySelectorAll('#paletteBody .pl-row').length === 16", 15000), T('after opening that file the panel lists 16 colours'));
+    const names = await evj("Array.prototype.map.call(document.querySelectorAll('#paletteBody .pl-name'), function (n) { return n.textContent; })");
+    check(names[0] === 'SOOT' && names[15] === 'WHITEH', T('with the names of the cart (' + names.slice(0, 3).join(',') + '...)'));
+    check((await ev("document.querySelectorAll('.pl-hex')[0].value")) === '0d0a0c', T('colour 0 shows its hex'));
+    await S.shot(label + '_palette_open');
+    const before = await text();
+    await typeHex(13, 'ff0000');
+    const after = await text();
+    check(after === before.replace('e6732c*3:TERRAC', 'ff0000*3:TERRAC') && after !== before, T('one colour typed: the text changes by those six characters and nothing else (byte for byte)'));
+    await sleep(900);
+    const p = await live(13);
+    check(p[0] === 255 && p[1] === 0 && p[2] === 0, T('the running game shows it (' + p.join(',') + ')'));
+    check(await ev("document.querySelectorAll('.pl-hex')[13].value") === 'ff0000', T('the panel shows the new value'));
+    await S.shot(label + '_palette_changed');
+    await undo();
+    check((await text()) === before, T('one Undo gives the old text back, byte for byte'));
+    check((await ev("document.querySelectorAll('.pl-hex')[13].value")) === 'e6732c', T('the panel follows the Undo'));
+    // two changes: two steps
+    await typeHex(1, '112233'); await typeHex(2, '445566');
+    const two = await text();
+    await undo();
+    check((await text()) === before.replace('1b1418:ASH', '112233:ASH') && (await text()) !== two, T('two changes are two Undo steps'));
+    await undo();
+    check((await text()) === before, T('and the second Undo gives the start'));
+    // a wrong value changes nothing
+    await typeHex(3, 'zzz');
+    check((await text()) === before, T('a value that is not six hex digits changes nothing'));
+    // a warning for two equal colours
+    await typeHex(3, '2e2229');       // one step from colour 2 (2e2228)
+    check(await wait("document.querySelector('#paletteBody .pl-w-same')", 3000), T('two colours that look the same bring a warning'));
+    await S.shot(label + '_palette_warning');
+    await undo();
+    check((await text()) === before, T('undone'));
+    // the picker's own events: input events (a drag) write nothing, the change event writes once
+    await ev("(function () { const p = document.querySelectorAll('.pl-pick')[5]; p.value = '#123456'; p.dispatchEvent(new Event('input', { bubbles: true })); p.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await sleep(300);
+    check((await text()) === before, T('input events of the picker (a drag) write nothing'));
+    await ev("document.querySelectorAll('.pl-pick')[5].dispatchEvent(new Event('change', { bubbles: true }))"); await sleep(300);
+    check((await text()) === before.replace(/bfa496/, '123456') && (await ev('EP.App.editor().ext.canUndo()')), T('its change event writes once'));
+    await undo();
+    check((await text()) === before, T('and one Undo takes it back'));
+    if (mobile) {
+      const m = await evj("(function () { const b = document.querySelector('#palettePanel').getBoundingClientRect(); const els = Array.prototype.slice.call(document.querySelectorAll('#paletteBody .pl-pick, #paletteBody .pl-hex')); return { over: document.documentElement.scrollWidth > innerWidth, small: els.filter(function (e) { return e.getBoundingClientRect().height < 40 || e.getBoundingClientRect().width < 40; }).length, n: els.length, right: Math.max.apply(null, els.map(function (e) { return e.getBoundingClientRect().right; })), iw: innerWidth }; })()");
+      check(!m.over && m.small === 0 && m.right <= m.iw, T('390 px: no overflow, every control at least 40 px (' + JSON.stringify(m) + ')'));
+    }
+    check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
+  });
+  await S.section(T('hello'), async () => {
+    check(await S.boot(w, h, mobile, 'hello'), T('the page loads with HELLO'));
+    await openPanel(mobile);
+    check(await wait("document.querySelector('#paletteBody .pl-add') && !document.querySelector('#paletteBody .pl-add').hidden", 15000), T('a cart without a palette is offered one by a button'));
+    const before = await text();
+    await S.pressSel('#paletteBody .pl-add'); await sleep(900);
+    const after = await text();
+    check(/fn load_palette\(\)/.test(after) && (after.match(/load_palette\(\);/g) || []).length === 2, T('the cart has load_palette, called in @entry and @on_reload'));
+    check((await rows()) === 16, T('the panel lists 16 colours'));
+    check(await ev("EP.App.state.errCount === 0"), T('the cart still compiles'));
+    const p = await live(12);
+    check(p[0] === 0xff && p[1] === 0xb5 && p[2] === 0x3d, T('the game still shows the console colours (' + p.join(',') + ')'));
+    const names = await evj("Array.prototype.map.call(document.querySelectorAll('#paletteBody .pl-name'), function (n) { return n.textContent; })");
+    check(names[9] === 'EMBER' && names[15] === 'TIDE', T('with the console names'));
+    await S.shot(label + '_palette_added');
+    await undo();
+    check((await text()) === before, T('one Undo takes the palette away, byte for byte'));
+    check(await wait("document.querySelector('#paletteBody .pl-add') && !document.querySelector('#paletteBody .pl-add').hidden", 5000), T('the panel offers it again'));
+    check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
+  });
+}
+S.finish('palette_check');

@@ -130,8 +130,9 @@
 
   function lookupCallee(idx, name) {
     var rows = nativeRows(), i;
+    var own = idx && idx.byName.get(name);
     for (i = 0; i < rows.length; i++) {
-      if (rows[i].name === name) return { kind: 'native', name: name, sig: rows[i].sig, doc: rows[i].desc, group: rows[i].group };
+      if (rows[i].name === name && !(rows[i].group === 'SHADER' && own && own.kind === 'fn')) return { kind: 'native', name: name, sig: rows[i].sig, doc: rows[i].desc, group: rows[i].group };   // a shader word of the console gives way to a function of the cart's own
     }
     var s = idx && idx.byName.get(name);
     if (s && s.kind === 'fn') return { kind: 'fn', name: s.name, sig: s.sig.replace(/^fn /, ''), doc: docOf(idx, s), sym: s };
@@ -363,7 +364,9 @@
       items.push(it);
     }
     function addNatives() {
+      var shaderCart = text.indexOf('@shader') >= 0;      // the shader words exist in a cart that has a shader
       nativeRows().forEach(function (r) {
+        if (r.group === 'SHADER' && (!shaderCart || (IX().byName.get(r.name) && IX().byName.get(r.name).kind === 'fn'))) return;
         var ps2 = parseSig(r.sig);
         add(r.name, 'n', 'native', r.sig, r.desc, { fn: true, params: ps2.params.length });
       });

@@ -101,6 +101,10 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(!!(await refused(CF.create({ fetch: exSite(bad, []), sha256Hex, dir: 'examples' }).text('shader_plasma'))), 'a changed example is refused');
     // every example the guide names has a file (a guide that names an example the site lacks would show a button that fails)
     const DU = require(path.join(REPO, 'tools', 'build_web_examples.cjs'));
+    { // a title of the list is a title the page keeps as it is (the cart is named by it)
+      const Share = require(path.join(REPO, 'web', 'console', 'cart_share.js'));
+      for (const [id, e] of m) check(Share.cleanTitle(e.title) === e.title && !Share.nameProblem({ title: e.title, files: { 'main.ember': 'x' }, tabs: [], active: '' }), 'the title of example ' + id + ' is a good cart name: ' + e.title);
+    }
     check(DU.entries(REPO).length === m.size, 'the list holds every example file of console/examples');
   }
   console.log(checks + ' checks, ' + fails + ' failed');
