@@ -196,7 +196,7 @@ async function runModule(tag, hash, first, q) {
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
     await seedBareDrafts(ev);
     await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=last_ember' + (extraUrl || '') + q + hash);
-    const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+    const ok = await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "last_ember"', 90000);   // (the game is a file the page fetches: the launcher may run before it)
     await sleep(500);
     return ok;
   };
@@ -790,7 +790,7 @@ async function runGames(tag, hash) {
     await g.nav(URL0 + '?first=1');
     await ev(`localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: ${JSON.stringify(id)}, screen: 'soft', floor: 0 }))`);
     await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=' + id + hash);
-    const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+    const ok = await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === ' + JSON.stringify(id), 90000);
     await sleep(500);
     return ok;
   };
