@@ -60,6 +60,11 @@ W7="$TMP/ci_vst3_advisory.yml"
 sed 's/      - name: VST3 ctests/      - name: VST3 ctests\n        continue-on-error: true/' "$ROOT/.github/workflows/ci.yml" > "$W7"
 cmp -s "$W7" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (vst3)"; fails=$((fails + 1)); }
 expect_red "the VST3 ctest step marked continue-on-error again" 'ctest not run.*vst3_stress' --workflow "$W7"
+# a test that is left out of every job again (in_context_threads was out of all of them for months): its name goes back into the -E lists
+W10="$TMP/ci_threads_out_again.yml"
+sed 's/|bench_codegen_paths)\$/|bench_codegen_paths|in_context_threads)$/; s/|bench_codegen_paths|filter_lab_(howl|cascade|prism|squelch))\$/|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch))$/; s/|linux_market_live|filter_lab_/|in_context_threads|linux_market_live|filter_lab_/' "$ROOT/.github/workflows/ci.yml" > "$W10"
+cmp -s "$W10" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (in_context_threads)"; fails=$((fails + 1)); }
+expect_red "in_context_threads left out of every job again" 'ctest not run.*in_context_threads' --workflow "$W10"
 # a script name in a comment is no proof that the script runs (a comment in a workflow run block, in a shell script, in a js file)
 W8="$TMP/ci_comment_only.yml"
 sed 's|^      - name: Check that every test is in a job$|      - name: Check that every test is in a job\n        run: \|\n          # zz_plant_test.cjs will be wired in later|; ' "$ROOT/.github/workflows/ci.yml" > "$W8"

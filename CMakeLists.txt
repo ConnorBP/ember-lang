@@ -3381,8 +3381,8 @@ if(EMBER_POCKET_HEADLESS_ONLY OR EMBER_LINUX_HEADLESS_ONLY)
 endif()
 enable_testing()
 if(NOT (EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON))
-    # A plain build has about 17 tests fewer: say so once, with the switch (tools/ci/test_console_hint.sh checks this line).
-    message(STATUS "Ember Pocket console tests are NOT built (about 17 tests fewer): configure with -DEMBER_BUILD_POCKET_NATIVE=ON (the older name -DEMBER_BUILD_LINUX_CONSOLE=ON works too) to build and run them")
+    # A plain build has many console tests fewer: say so once, with the switch (tools/ci/test_console_hint.sh checks this line).
+    message(STATUS "Ember Pocket console tests are NOT built: configure with -DEMBER_BUILD_POCKET_NATIVE=ON (the older name -DEMBER_BUILD_LINUX_CONSOLE=ON works too) to build and run them")
 endif()
 if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     add_library(ember_console_core STATIC

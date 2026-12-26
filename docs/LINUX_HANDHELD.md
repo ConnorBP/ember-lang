@@ -42,7 +42,7 @@ cmake --build build_linux -j "$(nproc)" --target ember_pocket_native console_boo
 
 CMake automatically enables `EMBER_POCKET_SDL2` (and links `console/native/pocket_sdl.cpp`) when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_POCKET_HEADLESS_ONLY=ON`; such a binary has no SDL dependency and prints `built without SDL2` unless `--headless` is given.
 
-A plain `cmake` configure (no option) does not build the console or its tests (about 17 tests fewer in `ctest`); it prints one line saying so and naming `-DEMBER_BUILD_POCKET_NATIVE=ON`. `tools/ci/test_console_hint.sh` checks that line.
+A plain `cmake` configure (no option) does not build the console or its tests; it prints one line saying so and naming `-DEMBER_BUILD_POCKET_NATIVE=ON`. `tools/ci/test_console_hint.sh` checks that line.
 
 The older flag names `-DEMBER_BUILD_LINUX_CONSOLE=ON` and `-DEMBER_LINUX_HEADLESS_ONLY=ON` remain as deprecated aliases and behave identically (CI still uses them).
 
