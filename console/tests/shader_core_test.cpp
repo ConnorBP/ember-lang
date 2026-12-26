@@ -163,6 +163,15 @@ const Bad kBad[] = {
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
      4, "write `cells[...] as i64` to convert"},
+    {"an index of a game array that is not i64 names the array read",
+     "global cells: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let k: u8 = 3;\n"
+     "    return cells[k] as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     5, "the index of `cells[...]`: expected i64, got u8; write `k as i64` to convert"},
     {"two kinds of number in one sum",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
@@ -363,7 +372,7 @@ int main(int argc, char** argv) {
     const int rc = load(b.src);
     std::string got;
     ok(rc < 0, std::string(b.name) + ": the cart is refused");
-    ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")");
+    ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")" + (got.empty() ? " raw: " + diag().substr(0, 200) : std::string()));
   }
 
   ok(load("const W: i64 = 160;\n@grid(W, 72) @shader\nfn k(x: i64, y: i64) -> i64 { return 1; }\n@on_tick fn tick() { fill(k); }\n") < 0 && diag().find("an annotation takes the numbers or words themselves") != std::string::npos,
@@ -553,6 +562,63 @@ int main(int argc, char** argv) {
     ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "returning -1: the pixel under shows where the shader leaves it, the new colour elsewhere");
   }
 
+  // ---- a negative number that went through a variable before `return` is a leave on the chip, so the processor keeps the pixel under it too (the return
+  //      was only seen when the value showed a minus; a subtraction in a `let`, a parameter or a call passed unseen) ----
+  {
+    const std::string two =
+        "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n"
+        "fn pick(x: f32) -> i64 { return (x < 80.0) ? 0 - 1 : 9; }\n"
+        "@shader fn over(x: f32, y: f32) -> i64 { let c: i64 = pick(x); return c; }\n"
+        "@on_tick fn tick() { shade(under); shade(over); }\n";
+    ok(load(two) >= 0, "a negative through a variable: the cart loads (got: " + diag().substr(0, 120) + ")");
+    ec_tick(0);
+    ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "a negative through a variable: the pixel under shows where the shader leaves it");
+    const std::string three =
+        "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n"
+        "@shader fn over(x: f32, y: f32) -> i64 { let a: i64 = x as i64; let c: i64 = a - 80; return c; }\n"
+        "@on_tick fn tick() { shade(under); shade(over); }\n";
+    ok(load(three) >= 0, "a negative from a subtraction in a let: the cart loads (got: " + diag().substr(0, 120) + ")");
+    ec_tick(0);
+    ok(ec_framebuffer()[10 * 160 + 10] == 7, "a negative from a subtraction in a let: the pixel under shows (a positive one is a colour)");
+    // what counts is the variable the line sees, and the chip's 32 bits
+    const struct { const char* what; const char* over; } hidden[] = {
+        {"a variable that changes", "@shader fn over(x: f32, y: f32) -> i64 { let mut c: i64 = 3; if (x < 80.0) { c = c - 9; } return c; }\n"},
+        {"a global behind a let of the same name in an inner block", "global c: i64 = -1;\n@shader fn over(x: f32, y: f32) -> i64 { if (y > 200.0) { let c: i64 = 3; return c; } return c; }\n"},
+        {"a sum past the chip's 32 bits", "@shader fn over(x: f32, y: f32) -> i64 { let a: i64 = 2147483647; let b: i64 = a + (x > -1.0 ? 1 : 0); return b; }\n"},
+    };
+    for (const auto& h : hidden) {
+      const std::string src = "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n" + std::string(h.over) + "@on_tick fn tick() { shade(under); shade(over); }\n";
+      const bool in = load(src) >= 0;
+      ok(in, std::string(h.what) + ": the cart loads (got: " + diag().substr(0, 160) + ")");
+      if (!in) continue;
+      ec_tick(0);
+      ok(ec_framebuffer()[10 * 160 + 10] == 7, std::string(h.what) + ": the pixel under shows (got " + std::to_string(ec_framebuffer()[10 * 160 + 10]) + ")");
+    }
+  }
+
+  // ---- a returned value that cannot be negative keeps no picture under the call: with one, a chip draws the call in several passes instead of one, so a
+  //      cart whose shader returns plain colours must not get it (ec_shade_info(0, 10): the call has a picture) ----
+  {
+    const struct { const char* ret; int pict; } rows[] = {
+        {"return 7;", 0}, {"return -1;", 1}, {"return lit(3, (x * 9.0) as i64);", 0}, {"return n;", 1}, {"return n & 15;", 0}, {"return n % 16;", 1},
+        {"return cells[3] as i64;", 0}, {"return (cells[3] as i64) - 1;", 1}, {"return 1 + clamp(floor(x), 1.0, 3.0) as i64;", 0}, {"return clamp(n, 0 - 2, 5);", 1},
+        {"return max(n, 0);", 0}, {"return min(n, 5);", 1}, {"return max(n, 0) + 1;", 1}, {"return helper(x);", 0}, {"return worse(x);", 1},
+        {"let c: i64 = helper(x) * 2; return c;", 0}, {"let mut c: i64 = 3; if (x > 9.0) { c = 0 - 3; } return c;", 1}, {"return deep(3, 100, x);", 0},
+        {"return x > 80.0 ? 3 : 4;", 0}, {"return x > 80.0 ? 3 : n;", 1}, {"return (noise(x, y) * 7.0) as i64;", 0}, {"return (x * 0.1) as i64;", 1},
+        {"return 300000 * 300000;", 1}, {"return (fract(x) / 0.5) as i64;", 1}, {"return (fract(x) / 2.0) as i64;", 0},
+    };
+    for (const auto& w : rows) {
+      const std::string src = "global n: i64 = 4;\nglobal cells: u8[16];\nfn helper(x: f32) -> i64 { if (x > 3.0) { return 5; } return lit(2, 50); }\n"
+                              "fn worse(x: f32) -> i64 { if (x > 3.0) { return 5; } return n; }\n@shader fn s(x: f32, y: f32) -> i64 { " + std::string(w.ret) + " }\n"
+                              "@on_tick fn tick() { shade(s); }\n";
+      const bool in = load(src) >= 0;
+      ok(in, std::string("`") + w.ret + "`: the cart loads (got: " + diag().substr(0, 160) + ")");
+      if (!in) continue;
+      ec_tick(0);
+      ok(ec_shade_info(0, 10) == w.pict, std::string("`") + w.ret + "`: " + (w.pict ? "may be negative, the picture under it is kept" : "cannot be negative, no picture is kept"));
+    }
+  }
+
   // ---- `frame()` in the game's own code of a cart with a shader is the device's count (it was 0 there: the name is the shader's in the whole cart, and the
   //      shader's count was only set while a pixel was worked out; wyrm_grid and kiln_stack blink and decay by it) ----
   {
@@ -647,7 +713,7 @@ int main(int argc, char** argv) {
       ok(load(src) < 0, std::string(b) + " is refused");
       std::string got;
       const bool right = diag_is(2, "`@shader(w, h)` takes the width and the height of one drawn pixel, each from 1 to 4 screen pixels: `@shader(2, 2)`", &got);
-      ok(right || diag_is(3, "`@shader(w, h)` takes the width", &got), std::string(b) + " says what it takes (got: " + got + ")");
+      ok(right || diag_is(3, "`@shader(w, h)` takes the width", &got), std::string(b) + " says what it takes (got: " + got + ")" + (got.empty() ? " raw: " + diag().substr(0, 200) : std::string()));
     }
     ok(load("\n@shader(a, b)\nfn s(x: f32, y: f32) -> i64 { return 3; }\n@on_tick fn tick() { shade(s); }\n") < 0, "@shader(a, b) is refused (the parser: " + diag().substr(0, 100) + ")");
     const std::string base = "@shader%s\nfn s(x: f32, y: f32) -> i64 { return 1 + ((x as i64 / 3 + y as i64 / 2) & 7); }\n@on_tick fn tick() { shade(s); }\n";
@@ -963,6 +1029,34 @@ int main(int argc, char** argv) {
     size_t lines = 0;
     for (size_t at = said.find("stopped on the CPU"); at != std::string::npos; at = said.find("stopped on the CPU", at + 1)) ++lines;
     ok(lines >= 1 && lines <= 16, "stopped pixel: sixty pictures of it put a few lines into the log, not sixty (" + std::to_string(lines) + ")");
+  }
+
+  // ---- a fill that stops on the processor says in the log that the rest of the grid is 0 (it gives up after eight stops in a row) ----
+  {
+    const std::string src =
+        "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 100 / (x - x); }\n"
+        "@shader fn v(x: f32, y: f32) -> i64 { return 1 + g[1, 1] % 7; }\n"
+        "@on_tick fn tick() { fill(g); shade(v); }\n";
+    char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
+    const int fd = mkstemp(tmpl);
+    ok(fd >= 0, "stopped fill: a file for stderr");
+    std::string said;
+    if (fd >= 0) {
+      std::fflush(stderr);
+      const int keep = dup(2);
+      dup2(fd, 2);
+      ok(load(src) >= 0, "stopped fill: the cart loads (got: " + diag().substr(0, 120) + ")");
+      for (int i = 0; i < 3; ++i) { ec_tick(0); (void)ec_framebuffer(); }
+      std::fflush(stderr);
+      dup2(keep, 2);
+      close(keep);
+      char b[2048]; ssize_t n;
+      lseek(fd, 0, SEEK_SET);
+      while ((n = read(fd, b, sizeof b)) > 0) said.append(b, size_t(n));
+      close(fd);
+      unlink(tmpl);
+    }
+    ok(said.find("the rest of the grid is 0") != std::string::npos, "stopped fill: the log says the rest of the grid is 0 (got: " + said.substr(0, 300) + ")");
   }
 
   {   // a shader that asks the block world draws in an endless one as in a bounded one (the pictures themselves: shader_endless_test)
