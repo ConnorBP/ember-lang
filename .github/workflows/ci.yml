@@ -263,6 +263,59 @@ jobs:
           OUT="$RUNNER_TEMP/regions_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/regions_check.mjs .
           OUT="$RUNNER_TEMP/blobs_page" HS="$HS" EMBER_WEB_MODULE_DIR="$PWD/build_wasm_console" node tools/page_check/blobs_check.mjs .   # the big saves: their pace, and the newest one after every way of leaving
 
+  # ---- The page in a real browser: every check of tools/page_check that is not run beside its module above ----
+  page-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+      # The other page checks (tools/page_check): the Docs, the files of a cart, sharing, the embed, the phone and Plus shells, music, sprites, tilemaps,
+      # the offline app, install and the audio wake. They were run by hand only and went stale unseen (the page boots the launcher unless ?cart= names a cart; the
+      # guide, the keys and the carts grew): tools/ci/check_page_checks_in_ci.py now fails when a file there is run by no job. They use the committed modules and
+      # the page as it is in the checkout, four groups at once (each check has its own ports and profile), fifteen minutes at most for each check.
+      # CDP in the checks uses the global WebSocket of node 22.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: The real page in a browser (the other page checks, four groups at once)
+        env:
+          CI: "true"
+        run: |
+          HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          echo "browser: $HS"
+          mkdir -p "$RUNNER_TEMP/pc"
+          # run_check <file> <first port>: one check with its own folder and ports; its log is written whole, its status to <log>.rc
+          run_check() {
+            local f="$1" port="$2" name; name="$(basename "$f" .mjs)"
+            local start; start="$(date +%s)"
+            if [ "$name" = pwa_install_check ]; then
+              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$RUNNER_TEMP/pc/$name.log" 2>&1
+            else
+              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$RUNNER_TEMP/pc/$name.log" 2>&1
+            fi
+            echo "$?" > "$RUNNER_TEMP/pc/$name.log.rc"
+            echo "$name: $(cat "$RUNNER_TEMP/pc/$name.log.rc") (exit status), $(( $(date +%s) - start )) s"
+          }
+          group1() { run_check tools/page_check/embed_check.mjs 9100; run_check tools/page_check/files_check.mjs 9120; run_check tools/page_check/tilemap_check.mjs 9140; run_check tools/page_check/audio_wake_check.mjs 9160; run_check tools/page_check/pwa_install_check.mjs 9180; }
+          group2() { run_check tools/page_check/docs_check.mjs 9200; run_check tools/page_check/share_check.mjs 9220; run_check tools/page_check/sprite_check.mjs 9240; run_check tools/page_check/pwa_check.mjs 9260; }
+          group3() { run_check tools/page_check/phone_check.mjs 9300; run_check tools/page_check/crossfile_check.mjs 9340; }
+          group4() { run_check tools/page_check/music_check.mjs 9320; run_check tools/page_check/plus_check.mjs 9360; }
+          start="$(date +%s)"
+          group1 & p1=$!
+          group2 & p2=$!
+          group3 & p3=$!
+          group4 & p4=$!
+          wait "$p1" "$p2" "$p3" "$p4"
+          echo "all page checks: $(( $(date +%s) - start )) s"
+          bad=0
+          for rc in "$RUNNER_TEMP"/pc/*.log.rc; do
+            log="${rc%.rc}"
+            if [ "$(cat "$rc")" != 0 ]; then bad=1; echo "::group::FAILED $(basename "$log")"; grep -E '^(FAIL|checks:|.*threw)' "$log" | head -40; tail -n 5 "$log"; echo "::endgroup::"; fi
+          done
+          exit "$bad"
+
   # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
   # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md
   # section 8). The whole corpus runs here and in no other job (the Windows job does not build it; macos-arm64 and linux-arm64-qemu
@@ -882,6 +935,11 @@ jobs:
         run: python3 -I tools/ci/check_ci_coverage.py --build-dir cov_default --console-build-dir cov_console
       - name: Check that the check can fail
         run: bash tools/ci/test_check_ci_coverage.sh cov_default cov_console
+      # tools/page_check/*: a file there that no job runs (and that is not on tools/ci/page_check_exceptions.txt with a reason) goes stale unseen
+      - name: Every page check is in a job
+        run: |
+          python3 -I tools/ci/check_page_checks_in_ci.py
+          bash tools/ci/test_check_page_checks_in_ci.sh
 
   # ---- Export for handheld: the program for ArkOS / EmuELEC (glibc 2.28), built from this source, and an export started under qemu ----
   # The same recipe release.yml runs on a tag (that program is what the live site serves): pinned old-glibc sysroot, build, checks, runtime.json.

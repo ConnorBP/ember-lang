@@ -1321,6 +1321,8 @@ html.embed-game:not(.embed-shell) .well { aspect-ratio: auto; }
 html.embed:not(.embed-shell):not(.embed-tiny) .console-col { flex-direction: column; align-items: stretch; }
 html.embed-game:not(.embed-shell):not(.embed-tiny) .shell { flex: 1 1 0; min-height: 0; height: auto; }
 html.embed-side:not(.embed-shell):not(.embed-tiny) .shell { flex: 1 1 0; min-height: 0; display: flex; align-items: center; }
+html.embed-side:not(.embed-shell):not(.embed-tiny) .shell > .shell-body { flex: 1 1 auto; min-width: 0; }   /* a flex item would shrink to the 160 px canvas and leave the planned width empty */
+html.embed-side:not(.embed-shell):not(.embed-tiny) .embed-keys { width: 0; min-width: 100%; }   /* the strip wraps inside the screen's column: its one-line width (546 px) left the editor 138 px and widened the page */
 .embed-keys { display: none; }
 html.embed:not(.embed-shell):not(.embed-tiny) .embed-keys {
   display: flex; flex: none; flex-wrap: wrap; justify-content: center; align-items: center;
@@ -1437,7 +1439,7 @@ html:not(.ph) .preview-bar-more { display: none; }
 html.previewing .tb-revert, html.no-original .tb-revert { display: none; }
 html.previewing .ft-new, html.previewing .ft-act { display: none; }
 .ph-grp .tb-share { display: contents; }
-html.embed .tb-share, html.embed .preview-bar { display: none; }
+html.embed .tb-share, html.embed .tb-publish, html.embed .preview-bar { display: none; }
 .ph-grp .share-pop { max-height: none; overflow: visible; order: 1; }
 .ph-grp .share-pop .tb-btn { flex: 1 1 auto; }
 html[data-ph-place=side] .preview-bar-more { grid-area: 4 / 1 / auto / span 2; }

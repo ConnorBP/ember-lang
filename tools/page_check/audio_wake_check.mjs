@@ -24,6 +24,7 @@
 //   A11 no page exception in any scenario
 //   A12 an iPhone user agent with touch (renewOnReturn), in the STRICT-like iOS mode and in the open mode that matches the report
 //       (running after the return, no note): hide, show, one tap: 2 contexts, the new one running, sound starts
+import { defaultFlags } from '../display/gl/cdp.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -104,7 +105,8 @@ const exceptions = [];
 async function scenario(id, opts, fn) {
   await stopShell();
   const prof = path.join(OUT, '.profile'); fs.rmSync(prof, { recursive: true, force: true }); fs.mkdirSync(prof, { recursive: true });
-  const proc = spawn(HS, ['--remote-debugging-port=' + DBG, '--user-data-dir=' + prof, '--no-first-run', '--window-size=900,1100', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(HS, ['--remote-debugging-port=' + DBG, '--user-data-dir=' + prof, '--no-first-run', '--window-size=900,1100', '--mute-audio', ...defaultFlags(), 'about:blank'], { stdio: 'ignore' });
+  process.once('exit', () => { try { process.kill(proc.pid, 'SIGKILL'); } catch (e) { /* gone */ } });
   let c = null;
   try {
     let tabs = null;

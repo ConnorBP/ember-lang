@@ -86,7 +86,13 @@ const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, 
 const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
 
 // a fragment-only navigation does not reload, so every load goes through a blank page first
-const reload = async () => { await g.nav('about:blank'); await g.nav(URL0); };
+// a reload comes back to the cart the page had open (the page keeps it in its prefs): the page boots the launcher unless ?cart= names a cart
+const reload = async () => {
+  let open = null; try { open = await ev(`(function () { try { return JSON.parse(localStorage.getItem(${JSON.stringify(NS)} + 'prefs') || '{}').cart || null; } catch (e) { return null; } })()`); } catch (e) { open = null; }
+  await g.nav('about:blank');
+  const u = new URL(URL0); if (typeof open === 'string' && open && open !== 'launcher') u.searchParams.set('cart', open);
+  await g.nav(u.toString());
+};
 const fillStorage = (freeChars) => ev(`(function () {
   const filler = []; let n = 0;
   [100000, 10000, 1000].forEach(function (size) {
@@ -107,7 +113,7 @@ const wipeAndReload = async () => { await g.nav('http://127.0.0.1:' + PORT + '/w
 
 async function runModule(tag, hash) {
   console.log('== ' + tag);
-  URL0 = BASE + hash;
+  URL0 = BASE + '?cart=hello' + hash;   // the page boots the launcher unless ?cart= names a cart
   await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await reload();
   check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), tag + ' boot: the console loads (load ' + load() + ')');
@@ -348,7 +354,7 @@ async function runModule(tag, hash) {
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'stuck: the original runs as one file ' + JSON.stringify(await names()));
     check(k.join() === ['stuck:hello', 'fstuck:hello'].sort().join(), 'stuck: every draft key moved to stuck keys ' + JSON.stringify(k));
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    await clickText('#logList button.link', 'Restore stuck draft'); await wait("document.querySelectorAll('#fileTabs .ft-label').length >= 2", 15000); await sleep(300);
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await sleep(150);
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
@@ -617,7 +623,8 @@ async function runModule(tag, hash) {
     check(await wait('EP.App.state.loaded', 90000), 'split: an older one-file draft of HOMEFIRE loads');
     await waitCart('homefire');
     check((await fileCount()) === 'Files (1)' && (await text()) === one && JSON.stringify(await keys()) === '["draft:homefire"]', 'split: it is one file, as it was saved, and nothing is written (' + await fileCount() + ')');
-    await selectAllAndType(one + '// more\n'); await settle();
+    // typed at the end: a paste of the whole 230 KB cart takes the page minutes on a busy machine, and the check is about the list of files
+    await ev('(function () { const e = EP.App.editor(); e.focus(); const ta = e.textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await insert('// more\n'); await settle();
     await reload();
     check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (1)' && (await text()).endsWith('// more\n'), 'split: an edit of that draft keeps it one file');
     await clickSel('#btnRevert'); await sleep(150);
