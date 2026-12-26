@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // cairnlight_gpu_fix_test.cjs <REPO> <module.js>   (CART_FILE=path runs another bundled cart)
 // Three things the shader renderer's review found, each checked on the pictures the cart draws (GPU_PATH code path, the module works the pixels out):
-//   reach     a block wall seen on a steep ray, at most the setting's reach away, is drawn (a cut of the reach for climbing rays took the tops of cairns and peaks away)
+//   reach     a block wall seen on a steep ray, at most the setting's reach away, is drawn (a cut of the reach for climbing rays took the tops of cairns and peaks away),
+//             one beyond the reach is not (the control), and one 147 blocks out along the diagonal is (vox_see's 64 groups)
 //   creature  a creature on open ground is drawn out to the shaders' reach, not only to the CPU renderer's 16 to 24 blocks
 //   water     under water the air meter's rings (TIDE) are on a dark backing and the view is the water's own colour, not the open sky
 //   loading   the reach of the two pixels drawn while a world is laid is small at every loading, also the next one from the title (control: the reset taken out)
@@ -38,19 +39,26 @@ const diffMid = (a, b) => { let n = 0; for (let y = 56; y < 88; y++) for (let x 
 const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
 
 (async () => {
-  // reach: a wall of cairnstone (7 x 7 blocks, larger the farther) on the ray through the middle of the picture, `t` blocks along it
-  for (const [view, reach, t, pitch] of [[0, 64, 60, 40], [0, 64, 62, 60], [1, 128, 122, 25], [2, 160, 154, 15]]) {
+  // reach: a wall of cairnstone (larger the farther) on the ray through the middle of the picture, `t` blocks along it. The picture without the wall is taken after the very same
+  // number of ticks (the clouds, the smoke and the clock move), and only the middle of the picture is compared, colour and light: so nothing but the wall can differ, and a wall
+  // BEYOND the reach must change nothing (the control: the check can fail). `high`: the eye stands 56 blocks up and looks level (the world is 64 high, and hills stand between).
+  const lpOf = (M) => M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+  const mid = (fa, la, fb0, lb) => { let n = 0; for (let y = 56; y < 88; y++) for (let x = 68; x < 92; x++) { const i = y * 160 + x; if (fa[i] !== fb0[i] || Math.abs(la[i] - lb[i]) > 1) n++; } return n; };
+  for (const [view, reach, t, pitch, high, seen] of [[0, 64, 60, 40, 0, 1], [0, 64, 44, 60, 0, 1], [0, 64, 72, 33, 0, 0], [1, 128, 122, 14, 0, 1], [1, 128, 136, 12, 0, 0], [2, 160, 154, 0, 1, 1], [2, 160, 166, 0, 1, 0]]) {
     const o = { x: 70.5, z: t > 60 ? 40.5 : 150.5, yaw: 0, pitch };
-    let base;
-    { const a = await open(view, o); settle(a.s, 8); base = fb(a.M); }
-    const a = await open(view, o);
-    const ey = a.y, p = pitch * Math.PI / 180;
-    const wz = Math.round(o.z + t * Math.cos(p)), wy = Math.round(ey + t * Math.sin(p));
     const hw = Math.max(3, Math.round(t / 11));   // the wall grows with the distance, so it covers about the same part of the picture
+    const lift = (s) => { if (high) { s.cmd(1, Math.round(o.x * 256), 56 * 256, Math.round(o.z * 256), 0, 0); settle(s, 3); } };
+    const b = await open(view, o);
+    settle(b.s, (2 * hw + 1) * (2 * hw + 1) + 8); lift(b.s);
+    const a = await open(view, o);
+    const p = pitch * Math.PI / 180;
+    const wz = Math.round(o.z + t * Math.cos(p)), wy = high ? 57 : Math.round(a.y + t * Math.sin(p));
     for (let dx = -hw; dx <= hw; dx++) for (let dy = -hw; dy <= hw; dy++) { a.s.cmd(16, Math.floor(o.x) + dx, wy + dy, wz, 9); a.s.tick(0); }
-    settle(a.s, 8);
-    const n = diff(base, fb(a.M));
-    check(n > 150, 'reach: a wall ' + t + ' blocks away on a ray ' + pitch + ' degrees up shows at reach ' + reach + ' (' + n + ' pixels changed)');
+    settle(a.s, 8); lift(a.s);
+    const n = mid(fb(a.M), lpOf(a.M), fb(b.M), lpOf(b.M));
+    const where = high ? 'straight ahead of a high eye' : 'on a ray ' + pitch + ' degrees up';
+    if (seen) check(n > 100, 'reach: a wall ' + t + ' blocks away ' + where + ' shows at reach ' + reach + ' (' + n + ' of 768 pixels in the middle changed)');
+    else check(n === 0, 'reach, control: a wall ' + t + ' blocks away ' + where + ' is beyond the reach of ' + reach + ' and changes nothing (' + n + ' pixels)');
   }
   // reach along the diagonal: 147 blocks at 45 degrees cross 52 groups of 4 x 4 columns; vox_see walks 64 of them (a walk in a shader 48), so FARTHEST has no holes there.
   // The eye stands high (above the hills between), the wall is narrow (13 blocks, every column of it beyond 48 groups) and so far out that the haze gives it the sky's own
@@ -58,7 +66,6 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
   {
     const o = { x: 40.5, z: 40.5, yaw: 45, pitch: 0 }, t = 147;
     const high = (s) => { s.cmd(1, Math.round(o.x * 256), 56 * 256, Math.round(o.z * 256), Math.round(o.yaw * 4096 / 360) * 16, 0); settle(s, 3); };
-    const lpOf = (M) => M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
     const b = await open(2, o); high(b.s);
     const a = await open(2, o);
     const w = Math.floor(o.x + t * Math.SQRT1_2);
