@@ -159,7 +159,8 @@ try {
   check(await wait('document.querySelector(".ep-modal") && /could not/i.test(document.querySelector(".ep-modal").textContent)', 8000), 'J: a notice on the page says that the game could not be loaded');
   await g.shot(path.join(OUT, 'j_notice.png'));
   await sleep(600);
-  check((await ev('document.querySelectorAll(".ep-modal").length')) === 1, 'J: one notice, although A was still held when the answer came');
+  const askedJ = ((await logText()).match(/Loading /g) || []).length;
+  check((await ev('document.querySelectorAll(".ep-modal").length')) === 1 && askedJ === 1, 'J: one notice and one request (' + askedJ + '), although A was still held when the answer came');
   const sj = await state();
   check(sj.cartId === 'launcher' && sj.loaded && (await builds()) === b0, 'J: the launcher goes on as it was, it is not started again (' + b0 + ' / ' + (await builds()) + ' loads)');
   check((await ev('document.getElementById("ovLoading").hidden')) === true, 'J: and the screen does not say LOADING any more');

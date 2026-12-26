@@ -1799,7 +1799,7 @@
     coldWaiting(false); coldWaitId = null;
     if (!c || !c.lazy) { coldLoadCartNow(id); return; }
     say2('Loading ' + c.title + ' ...');
-    coldWaiting(true); coldWaitId = id;
+    coldWaiting(true); coldWaitId = id; coldMask = -1;   // set here too: an answer can come before the next tick
     cartTextReady(c).then(function () {
       if (seq !== coldSeq) return;
       coldWaiting(false); coldWaitId = null;
