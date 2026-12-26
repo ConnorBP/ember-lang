@@ -630,6 +630,254 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // ---- maps with text values (place text bit 2): the value is {start, end} of letters in the place's own block ----
+    {
+        struct TPair { uint64_t kp; int64_t kn; uint64_t vp; int64_t vn; uint64_t bp; int64_t bn; };
+        struct TVal { uint32_t a, e; };
+        auto tp = [&](const std::vector<uint8_t>& b, size_t off) { TPair r; std::memcpy(&r, b.data() + off, 48); return r; };
+        context_t vctx;
+        StoreContextScope vscope(&vctx);
+        auto clr = [&] { clear_pending_trap(&vctx); vctx.budget_remaining = INT64_MAX; };
+        auto K = [](const std::string& k) { return reinterpret_cast<const uint8_t*>(k.data()); };
+        auto val = [&](const std::vector<uint8_t>& b, size_t off, int64_t i) {
+            TPair p = tp(b, off);
+            TVal v; std::memcpy(&v, reinterpret_cast<const uint8_t*>(p.vp) + i * 8, 8);
+            return std::string(reinterpret_cast<const char*>(p.bp) + v.a, v.e - v.a);
+        };
+        // 1. number keys, text values: set, replace (shorter, longer, empty), remove, clear
+        {
+            std::vector<uint8_t> g(128, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 8, "lines", 2}, {80, 8, 8, "nums", 0}, {144, 8, 0, "xs"}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            CHECK(s.map_put(M, 1, 7) == 0);
+            CHECK(val(g, 16, 0) == "");                               // a new entry holds the empty text
+            const std::string a = "hello world", b = "yo", c(300, 'z');
+            CHECK(s.text_set_found(M, 1, K(a), int64_t(a.size())) == 0 && val(g, 16, 0) == a);
+            const TPair p0 = tp(g, 16);
+            const std::string seen(reinterpret_cast<const char*>(p0.bp) + 0, a.size());   // a text read before (a view)
+            CHECK(s.text_set(M, 1, 0, K(b), 2) == 0 && val(g, 16, 0) == b);
+            CHECK(std::string(reinterpret_cast<const char*>(p0.bp), a.size()) == seen);   // the old letters stayed where they were
+            CHECK(s.text_set(M, 1, 0, K(c), int64_t(c.size())) == 0 && val(g, 16, 0) == c);
+            CHECK(s.text_set(M, 1, 0, K(a), 0) == 0 && val(g, 16, 0) == "");
+            CHECK(s.map_put(M, 1, 8) == 1 && s.text_set_found(M, 1, K(a), int64_t(a.size())) == 0 && val(g, 16, 1) == a && val(g, 16, 0) == "");
+            // the same text as a view of the map's own letters
+            const TPair p1 = tp(g, 16);
+            TVal v1; std::memcpy(&v1, reinterpret_cast<const uint8_t*>(p1.vp) + 8, 8);
+            CHECK(s.text_set(M, 1, 0, reinterpret_cast<const uint8_t*>(p1.bp) + v1.a, int64_t(v1.e - v1.a)) == 0 && val(g, 16, 0) == a && val(g, 16, 1) == a);
+            // wrong index, wrong place, wrong length
+            CHECK(s.text_set(M, 1, 2, K(a), 1) == -1); clr();
+            CHECK(s.text_set(M, 1, -1, K(a), 1) == -1); clr();
+            CHECK(s.text_set(M, 1, 0, K(a), -1) == -1); clr();
+            CHECK(s.text_set(g.data() + 80, 1, 0, K(a), 1) == -1); clr();   // a map of numbers
+            CHECK(s.text_set(g.data() + 144, 1, 0, K(a), 1) == -1); clr();  // a list
+            CHECK(s.text_set_found(M, 1, K(a), 1) == 0);                    // found is the last put: entry 1
+            CHECK(val(g, 16, 1) == "h");
+            // remove keeps the others' texts (the entries behind move up)
+            CHECK(s.text_set(M, 1, 0, K(b), 2) == 0);
+            CHECK(s.map_remove(M, 1, 7) == 0 && tp(g, 16).kn == 1 && val(g, 16, 0) == "h");
+            // clear: the letters start again
+            CHECK(s.set_len(M, 1, 0) == 0 && tp(g, 16).bn == 0);
+            CHECK(s.map_put(M, 1, 1) == 0 && val(g, 16, 0) == "" && s.text_set_found(M, 1, K(b), 2) == 0 && val(g, 16, 0) == b);
+            // a pair changed by the host
+            uint64_t save; std::memcpy(&save, g.data() + 16 + 32, 8);
+            const uint64_t other = save + 8;
+            std::memcpy(g.data() + 16 + 32, &other, 8);
+            CHECK(s.text_set(M, 1, 0, K(a), 1) == -1); clr();
+            std::memcpy(g.data() + 16 + 32, &save, 8);
+            CHECK(s.text_set(M, 1, 0, K(a), 1) == 0);
+        }
+        // 2. many replacements: the letters are reused (the block does not grow), every value stays what it was set to, in a text-key map too
+        {
+            std::vector<uint8_t> g(64, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 3}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            auto key = [](int i) { return "k" + std::to_string(i); };
+            auto text = [](int i, int round) { return std::string(size_t(5 + (i * 7 + round * 3) % 40), char('a' + (i + round) % 26)); };
+            for (int i = 0; i < 20; ++i) CHECK(s.text_put(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+            uint64_t blocks = 0;
+            for (int round = 0; round < 200; ++round) {
+                for (int i = 0; i < 20; ++i) {
+                    const std::string t = text(i, round);
+                    CHECK(s.text_find(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+                    CHECK(s.text_set_found(M, 1, K(t), int64_t(t.size())) == 0);
+                    for (int j = 0; j <= i; ++j) CHECK(val(g, 16, j) == text(j, round));   // the letters may have moved: all follow
+                }
+                if (round == 20) blocks = s.block_allocations();
+            }
+            CHECK(s.block_allocations() == blocks);   // 3800 replacements later: no block more
+            for (int i = 0; i < 20; ++i) CHECK(val(g, 16, i) == text(i, 199));
+            for (int i = 0; i < 20; ++i) CHECK(s.text_find(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+            // remove frees the value letters too: removing and putting all keys again does not grow the block
+            for (int rep = 0; rep < 100; ++rep) {
+                for (int i = 0; i < 20; ++i) CHECK(s.text_remove(M, 1, K(key(i)), int64_t(key(i).size())) == 0);
+                for (int i = 0; i < 20; ++i) {
+                    CHECK(s.text_put(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+                    const std::string t = text(i, rep);
+                    CHECK(s.text_set_found(M, 1, K(t), int64_t(t.size())) == 0);
+                }
+            }
+            CHECK(s.block_allocations() == blocks);
+            for (int i = 0; i < 20; ++i) CHECK(val(g, 16, i) == text(i, 99));
+        }
+        // 3. work and memory: the letters are charged, a text over the allowance is refused and leaves the map whole
+        {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            ListStore s(g.data(), g.size(), {{16, 8, 8, "m", 2}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            vctx.budget_remaining = int64_t(1) << 40;
+            CHECK(s.map_put(M, 1, 1) == 0);
+            const std::string big(4096, 'q');
+            int64_t before = vctx.budget_remaining;
+            CHECK(s.text_set_found(M, 1, K(big), 4096) == 0);
+            CHECK(before - vctx.budget_remaining >= 4096 / 16);        // the copy is charged
+            vctx.budget_remaining = 100;
+            CHECK(s.text_set_found(M, 1, K(big), 4096) == -1 && vctx.pending_trap == TrapReason::BudgetExceeded);
+            clr();
+            CHECK(val(g, 16, 0) == big);                                // nothing changed
+            q->bytes_limit = q->bytes_used.load() + 100;
+            const std::string big2(8192, 'r');
+            CHECK(s.text_set_found(M, 1, K(big2), 8192) == -1);
+            clr();
+            CHECK(val(g, 16, 0) == big);                                // the refusal put the old value back
+            q->bytes_limit = int64_t(1) << 30;
+            CHECK(s.text_set_found(M, 1, K(big2), 8192) == 0 && val(g, 16, 0) == big2);   // with room again it works
+            clr();
+        }
+        // 4. hot swap: the values follow
+        {
+            std::vector<uint8_t> g1(64, 0), g2(64, 0);
+            ListStore a(g1.data(), g1.size(), {{16, 8, 8, "m", 2}}, std::make_shared<StoreQuota>(), &A);
+            for (int i = 0; i < 30; ++i) { CHECK(a.map_put(g1.data() + 16, 1, i) == i); const std::string t = "value" + std::to_string(i); CHECK(a.text_set_found(g1.data() + 16, 1, K(t), int64_t(t.size())) == 0); }
+            ListStore b(g2.data(), g2.size(), {{16, 8, 8, "m", 2}}, std::make_shared<StoreQuota>(), &A);
+            CHECK(b.adopt(a, 16, 16));
+            for (int i = 0; i < 30; ++i) CHECK(val(g2, 16, i) == "value" + std::to_string(i));
+            const std::string t = "after";
+            CHECK(b.text_set(g2.data() + 16, 1, 3, K(t), 5) == 0 && val(g2, 16, 3) == "after" && val(g2, 16, 4) == "value4");
+        }
+        // 5. a text read before (a view of the map's own letters) as the new value, when the view is one move old and this very set
+        //    moves the letters again: the value must be the letters the view showed
+        {
+            int moved_by_set = 0;
+            // One scenario, run twice with the same steps: the first run counts the one-letter fills until the letters move a second
+            // time, the second run stops one fill short and sets the view, so that set is the one that moves them.
+            auto scenario = [&](int round, int stop_at) -> int {
+                std::vector<uint8_t> g(64, 0);
+                ListStore s(g.data(), g.size(), {{16, 8, 8, "m", 2}}, std::make_shared<StoreQuota>(), &A);
+                uint8_t* M = g.data() + 16;
+                for (int i = 0; i < 4; ++i) CHECK(s.map_put(M, 1, i) == i);
+                // history first: one long text, then short ones until the letters have moved into the second block, so the block is
+                // large, nearly empty, and has its twin (the moves from here on go to and fro between the two)
+                {
+                    const std::string big(size_t(150 + round * 3), 'h');
+                    CHECK(s.text_set(M, 1, 1, K(big), int64_t(big.size())) == 0);
+                    const uint64_t b0 = tp(g, 16).bp;
+                    for (int k = 0; k < 4000 && tp(g, 16).bp == b0; ++k) CHECK(s.text_set(M, 1, 1, K(big), 1 + round % 3) == 0);
+                }
+                const std::string want(40, char('A' + round % 26));
+                CHECK(s.text_set(M, 1, 0, K(want), 40) == 0);
+                const TPair p0 = tp(g, 16);
+                TVal v0; std::memcpy(&v0, reinterpret_cast<const uint8_t*>(p0.vp), 8);
+                const uint8_t* view = reinterpret_cast<const uint8_t*>(p0.bp) + v0.a;
+                const std::string other(40, char('a' + round % 26));   // the entry itself gets another text: the view is all that is left of `want`
+                CHECK(s.text_set(M, 1, 0, K(other), 40) == 0);
+                uint64_t blk = tp(g, 16).bp;
+                if (blk != p0.bp) return 0;   // (that set moved the letters already: not this round's case)
+                int moves = 0, fills = 0;
+                for (int k = 0; k < 4000 && moves < 2; ++k) {
+                    if (moves == 1 && stop_at >= 0 && fills == stop_at) break;
+                    const std::string fill(moves == 0 ? size_t(1 + (round * 7 + k * 5) % 23) : size_t(1), char('a' + k % 26));
+                    CHECK(s.text_set(M, 1, 1 + k % 2, K(fill), int64_t(fill.size())) == 0);
+                    if (moves == 1) ++fills;
+                    if (tp(g, 16).bp != blk) { ++moves; blk = tp(g, 16).bp; }
+                }
+                if (stop_at < 0) { CHECK(moves == 2); return fills; }
+                CHECK(moves == 1);
+                CHECK(std::string(reinterpret_cast<const char*>(view), 40) == want);   // one move: the view still shows its letters
+                CHECK(s.text_set(M, 1, 3, view, 40) == 0);
+                if (tp(g, 16).bp != blk) ++moved_by_set;
+                CHECK(val(g, 16, 3) == want);
+                CHECK(val(g, 16, 0) == other);
+                return 0;
+            };
+            for (int round = 0; round < 120 && !fails; ++round) {
+                const int fills = scenario(round, -1);
+                if (fills >= 1) scenario(round, fills - 1);
+            }
+            CHECK(moved_by_set > 50);   // the case this is about took place
+        }
+        // 6. a random run against a model, with every view ever taken read after every operation: a view shows its letters until the
+        //    letters have moved twice or the map was cleared, and after that it is still memory of the store (under guard pages a
+        //    freed block kills the test). The memory held stays within a few times the letters alive.
+        for (uint32_t text_bits = 2; text_bits <= 3; ++text_bits) {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            ListStore s(g.data(), g.size(), {{16, 8, text_bits == 3 ? 16u : 8u, "m", text_bits}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            uint64_t rs = 88172645463325252ull + text_bits;
+            auto rnd = [&](uint64_t n) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return n ? rs % n : rs; };
+            struct MV { const uint8_t* p; int64_t n; std::string want; int moves; };
+            std::vector<MV> views;
+            std::vector<std::pair<int, std::string>> model;   // key number, value
+            auto keytext = [](int k) { return "key-" + std::to_string(k); };
+            auto find = [&](int k) {
+                const std::string kt = keytext(k);
+                return text_bits == 3 ? s.text_find(M, 1, K(kt), int64_t(kt.size())) : s.map_find(M, 1, k);
+            };
+            uint64_t blk = 0, peak_live = 0;
+            for (int step = 0; step < 30000 && !fails; ++step) {
+                const uint64_t op = rnd(100);
+                const int k = int(rnd(12));
+                int64_t at = -1;
+                for (size_t i = 0; i < model.size(); ++i) if (model[i].first == k) at = int64_t(i);
+                CHECK(find(k) == at);
+                if (op < 55) {   // put and set: a fresh text, or a view taken before that is still promised
+                    std::string t(size_t(rnd(4) == 0 ? rnd(300) : rnd(24)), char('a' + rnd(26)));
+                    const uint8_t* src = K(t);
+                    if (!views.empty() && rnd(3) == 0) {
+                        const MV& v = views[rnd(views.size())];
+                        if (v.moves <= 1) { t = v.want; src = v.p; }
+                    }
+                    const std::string kt = keytext(k);
+                    const int64_t i = text_bits == 3 ? s.text_put(M, 1, K(kt), int64_t(kt.size())) : s.map_put(M, 1, k);
+                    CHECK(i == (at >= 0 ? at : int64_t(model.size())));
+                    if (at < 0) { model.push_back({k, ""}); at = i; }
+                    CHECK(s.text_set_found(M, 1, src, int64_t(t.size())) == 0);
+                    model[size_t(at)].second = t;
+                } else if (op < 70 && at >= 0) {
+                    const std::string kt = keytext(k);
+                    CHECK((text_bits == 3 ? s.text_remove(M, 1, K(kt), int64_t(kt.size())) : s.map_remove(M, 1, k)) == 0);
+                    model.erase(model.begin() + at);
+                } else if (op < 72) {
+                    CHECK(s.set_len(M, 1, 0) == 0);
+                    model.clear();
+                    for (auto& v : views) v.moves = 9;
+                } else if (op < 90 && at >= 0 && !model[size_t(at)].second.empty()) {   // take a view
+                    const TPair p = tp(g, 16);
+                    TVal tv; std::memcpy(&tv, reinterpret_cast<const uint8_t*>(p.vp) + at * 8, 8);
+                    if (views.size() < 400) views.push_back({reinterpret_cast<const uint8_t*>(p.bp) + tv.a, int64_t(tv.e - tv.a), model[size_t(at)].second, 0});
+                }
+                const TPair p = tp(g, 16);
+                if (p.bp != blk) { if (blk) for (auto& v : views) ++v.moves; blk = p.bp; }
+                CHECK(p.kn == int64_t(model.size()) && p.vn == int64_t(model.size()));
+                uint64_t live = 0;
+                for (size_t i = 0; i < model.size(); ++i) {
+                    CHECK(val(g, 16, int64_t(i)) == model[i].second);
+                    live += model[i].second.size() + (text_bits == 3 ? keytext(model[i].first).size() : 0);
+                }
+                peak_live = std::max(peak_live, live);
+                for (const MV& v : views) {
+                    uint64_t sum = 0;
+                    for (int64_t i = 0; i < v.n; ++i) sum += v.p[i];   // every byte is read: a freed block ends the test here
+                    (void)sum;
+                    if (v.moves <= 1) CHECK(std::string(reinterpret_cast<const char*>(v.p), size_t(v.n)) == v.want);
+                }
+            }
+            CHECK(peak_live > 500);
+            CHECK(s.bytes_held() < 16 * peak_live + 4096);   // rewriting does not pile up dead letters
+            CHECK(uint64_t(q->bytes_used.load()) >= s.bytes_held());
+        }
+    }
     if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
     return fails ? 1 : 0;
 }

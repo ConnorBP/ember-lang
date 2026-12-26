@@ -1718,3 +1718,7 @@ zoom 21), every stroke changed the text, 40 panel undos took them all back and t
    layout rule and `@on_reload`. No `APPLIES` row was needed.
 8. The README pass added `ide_sprite.js` to both script lists, `ide_sprite_ui.js` to the lazy ones, and a "Sprite editor" paragraph.
 9. 4's pointer-move row names 32x32 at zoom 20; the bench measures the largest real sprite (24x32) at zoom 20, and S_HILLS 32x10 at zoom 21.
+
+## State of the boxes (checked 2026-12-26)
+
+36 boxes of this plan are done, although they were never ticked: ff455218, 6a0f3e8a, 3c6de5b9: ide_sprite.js, ide_sprite_ui.js, ide_sprite_test, ide_sprite_ui_test, tools/page_check/sprite_check.mjs. The page check in CI is the running fix/page-checks.

@@ -16,6 +16,7 @@
 // 2 on bad usage. --stats prints one line per program (ticks run, trap record). --digests prints "DIGEST NAME HASH" for every program (the hash of the interpreter's transcript) so two builds (x64 and
 // arm64) can be compared by diff.
 #include "ember_console.hpp"
+#include "thin_lower.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -87,6 +88,7 @@ std::string esc(const std::string& s) {
     return r;
 }
 
+bool g_past_trap = false;   // --past-trap: the ticks go on after a trap (what a host does that keeps a cart running), every tick in the transcript
 bool g_exact = false;  // accepted and ignored: messages are always compared exactly
 
 std::string last_trap_record() {
@@ -110,10 +112,47 @@ struct Run {
     bool loaded = false;
     int ticks = 0;
     std::string why;
+    bool no_units = false;   // a "poison:" mode: its transcript has no units
 };
 
-Run run_one(const Program& p, const std::string& mode, int ticks) {
+// The transcript without its unit counts (" u=N" of a tick, "entry_units=N" of the load).
+std::string without_units(const std::string& t) {
+    std::string o;
+    for (size_t i = 0; i < t.size();) {
+        const bool tick = t.compare(i, 3, " u=") == 0, load = t.compare(i, 12, "entry_units=") == 0;
+        if (!tick && !load) { o += t[i++]; continue; }
+        i += tick ? 3 : 12;
+        o += tick ? " u=" : "entry_units=";
+        while (i < t.size() && t[i] >= '0' && t[i] <= '9') ++i;
+        o += '0';
+    }
+    return o;
+}
+
+uint64_t g_unforced_retries = 0;   // functions the sharing check sent back outside a "retry:" mode
+
+// A mode may carry a control of the statement scopes in front (src/thin_lower.hpp): "ns:" lowers with every temporary in its own
+// bytes, "retry:" sends every function through the second lowering, "poison:" writes over the bytes of a scope when it closes (the
+// units change, so they are left out of that transcript), "fault1:" is the deliberate fault. `ns:i`, `poison:2`, `retry:0` ...
+Run run_one(const Program& p, const std::string& full_mode, int ticks) {
     Run r;
+    std::string mode = full_mode;
+    ember::g_thin_lower_no_share = false;
+    ember::g_thin_lower_fault = 0;
+    bool no_units = false;
+    if (mode.rfind("ns:", 0) == 0) { ember::g_thin_lower_no_share = true; mode = mode.substr(3); }
+    else if (mode.rfind("retry:", 0) == 0) { ember::g_thin_lower_fault = 2; mode = mode.substr(6); }
+    else if (mode.rfind("poison:", 0) == 0) { ember::g_thin_lower_fault = 3; no_units = true; mode = mode.substr(7); }
+    else if (mode.rfind("fault1:", 0) == 0) { ember::g_thin_lower_fault = 1; mode = mode.substr(7); }
+    struct Restore {
+        uint64_t before = ember::g_thin_lower_retried_fns.load();
+        bool forced = ember::g_thin_lower_fault == 2;
+        ~Restore() {
+            if (!forced) g_unforced_retries += ember::g_thin_lower_retried_fns.load() - before;
+            ember::g_thin_lower_no_share = false; ember::g_thin_lower_fault = 0;
+        }
+    } restore;
+    r.no_units = no_units;
     const bool interp = mode == "i";
     ec_set_seed(1234);
     // "//@budget N", "//@setup N" and "//@depth N" lines in the program set the limits of this program (the console's own defaults otherwise)
@@ -136,7 +175,7 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
         rc = ec_load(int(p.src.size()), 1);   // cold: no state kept from the program before
     }
     char line[256];
-    std::snprintf(line, sizeof line, "load rc=%d entry_units=%d\n", rc, ec_stat(13));
+    std::snprintf(line, sizeof line, "load rc=%d entry_units=%d\n", rc, no_units ? 0 : ec_stat(13));
     r.transcript += line;
     r.transcript += std::string(ec_diag_ptr(), size_t(ec_diag_len()));
     r.loaded = rc != -1;
@@ -172,7 +211,7 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
     for (int t = 1; t <= ticks; ++t) {
         const int trc = ec_tick_ex(0, 0, 0, 0, 0);
         ++r.ticks;
-        std::snprintf(line, sizeof line, "t%d u=%d", t, ec_stat(1));
+        std::snprintf(line, sizeof line, "t%d u=%d", t, no_units ? 0 : ec_stat(1));
         r.transcript += line;
         globals(&r.transcript);
         drain_log(&r.transcript);
@@ -181,7 +220,7 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
             r.trap = last_trap_record();
             r.transcript += "TRAP t" + std::to_string(t) + " " + r.trap + "\n";
             r.trapped = true;
-            break;
+            if (!g_past_trap) break;
         }
     }
     uint32_t fh = 2166136261u;
@@ -226,6 +265,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> files;
     int ticks = 24;
     bool digests = false, verbose = false, quiet = false, stats = false, transcripts = false, strict = false;
+    bool need_shared = false;   // --need-shared: fail unless functions were lowered with shared statement scopes and none was sent back
     int min_jit = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -245,6 +285,8 @@ int main(int argc, char** argv) {
         else if (a == "--digests") digests = true;
         else if (a == "--verbose") verbose = true;
         else if (a == "--stats") stats = true;
+        else if (a == "--need-shared") need_shared = true;
+        else if (a == "--past-trap") g_past_trap = true;
         else if (a == "--strict") strict = true;
         else if (a == "--exact") g_exact = true;
         else if (a == "--min-jit" && i + 1 < argc) min_jit = std::atoi(argv[++i]);
@@ -254,7 +296,7 @@ int main(int argc, char** argv) {
         else files.push_back(a);
     }
     if (files.empty() || modes.size() < 1) {
-        std::fprintf(stderr, "usage: hostile_run [--modes i,0,2 | i/0/forward,index] [--ticks N] [--exact] [--digests] [--stats] [--transcripts] [--verbose] [--quiet] FILE...\n");
+        std::fprintf(stderr, "usage: hostile_run [--modes i,0,2 | i/0/forward,index] [--ticks N] [--exact] [--digests] [--stats] [--transcripts] [--verbose] [--quiet] [--need-shared] [--past-trap] FILE...\n");
         return 2;
     }
     std::vector<Program> progs;
@@ -291,7 +333,8 @@ int main(int argc, char** argv) {
         for (size_t k = 1; k < runs.size(); ++k) {
             if (modes[k] != "i") ++jit_runs;
             if (runs[k].nojit) { ++nojit; if (verbose) std::printf("NOJIT %s mode %s: %s\n", p.name.c_str(), modes[k].c_str(), runs[k].why.c_str()); continue; }
-            if (runs[k].transcript != base.transcript) {
+            const std::string want = runs[k].no_units ? without_units(base.transcript) : base.transcript;
+            if (runs[k].transcript != want) {
                 any = true;
                 std::printf("DIFF %s: mode %s differs from mode %s, %s\n", p.name.c_str(), modes[k].c_str(), modes[0].c_str(),
                             first_diff(base.transcript, runs[k].transcript).c_str());
@@ -301,8 +344,16 @@ int main(int argc, char** argv) {
         if (any) ++diffs;
         std::fflush(stdout);
     }
+    if (!quiet || diffs)
+        std::printf("SCOPES shared_fns=%llu retried_fns=%llu (unforced %llu) scopes=%llu\n", (unsigned long long)ember::g_thin_lower_shared_fns.load(),
+                    (unsigned long long)ember::g_thin_lower_retried_fns.load(), (unsigned long long)g_unforced_retries,
+                    (unsigned long long)ember::g_thin_lower_scopes.load());
     if (!quiet || diffs) std::printf("SUMMARY programs=%d diffs=%d traps=%d invalid=%d nojit_runs=%d modes=%zu\n", ran, diffs, traps, bad, nojit, modes.size());
     if (diffs) return 1;
+    if (need_shared && (ember::g_thin_lower_shared_fns.load() == 0 || g_unforced_retries != 0)) {
+        std::printf("FAIL: the statement scopes were not shared as expected (see the SCOPES line)\n");
+        return 1;
+    }
     if (strict && bad) { std::printf("FAIL: %d programs did not compile (a generator bug)\n", bad); return 1; }
     if (min_jit > 0 && nojit * 100 > jit_runs * (100 - min_jit)) {
         std::printf("FAIL: %d of %d JIT runs fell back to the interpreter (at most %d%% allowed)\n", nojit, jit_runs, 100 - min_jit);

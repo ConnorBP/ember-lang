@@ -117,6 +117,7 @@
 // serialization matter, not a Stage-A lowering matter.
 
 #pragma once
+#include <atomic>
 #include "thin_ir.hpp"   // ThinFunction, VReg, ThinOp, ... (the contract)
 #include "codegen.hpp"   // CodeGenCtx
 
@@ -129,6 +130,19 @@ struct FuncDecl;  // from ast.hpp (included via thin_ir.hpp)
 // carries the function-local StringLit bytes. For obf functions, blocks is
 // empty and non_serializable is set (see the fallback note above).
 ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx);
+
+// Statement scopes of list and map code share their frame bytes (BlockStmt::tc_scope, thin_lower.cpp). TESTS ONLY:
+//   g_thin_lower_no_share  1 = every temporary keeps its own bytes, as before (the "before" numbers of list_frame_test)
+//   g_thin_lower_fault     1 = a nested scope may take the slots its parent still holds (a control that must be caught)
+//                          2 = the sharing check reports a violation, so the function is lowered again without sharing
+//                          3 = when a scope closes, every frame byte it held is written over (a value read after its statement
+//                              shows as a wrong result); the units of a run change, the result must not
+//   g_thin_lower_shared_fns / _retried_fns / _scopes   counters: functions lowered with shared scopes, functions the check sent
+//                              back to the layout without sharing, scopes opened (a test proves with them that sharing took place)
+// Both are read when a function is lowered; they are plain globals the production hosts never write.
+extern bool g_thin_lower_no_share;
+extern int g_thin_lower_fault;
+extern std::atomic<uint64_t> g_thin_lower_shared_fns, g_thin_lower_retried_fns, g_thin_lower_scopes;
 
 // The longest call chain of a module (functions of one module, by slot): the number of script calls below the deepest function, a
 // function that calls a native counting as one more level. -1 when the graph has a cycle or a call it cannot see (an indirect call, a

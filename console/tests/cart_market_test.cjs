@@ -239,6 +239,23 @@ async function main() {
   const leEntry = ovrBuilt.carts.find((c) => c.slug === 'last_ember');
   check(!!leEntry && leEntry.official === true && leEntry.version_code === 110 && leEntry.version === '1.1.0',
     'build_index lets signed official v1.1.0 update supersede pre-loaded last_ember baseline');
+  // the second signature (over the words) of an official release is delivered by the static index when it checks out, and by nothing else
+  {
+    const full = MC.signCartMetaFull(leSignedBase, officialKp.seedHex);
+    const withWords = Object.assign({}, leSignedBase, { pubkey: full.pubkey, signature: full.signature, meta_signature: full.meta_signature });
+    const buildWith = (meta, out) => {
+      fs.writeFileSync(path.join(ovrDir, 'last_ember', 'meta.json'), JSON.stringify(meta, null, 2), 'utf8');
+      return buildIndex({ cartsDir: ovrDir, shippedDir: path.join(ROOT, 'console', 'carts'), outDir: path.join(scratch, out), officialPubKeys: [MC.OFFICIAL_PUBKEY_HEX, officialKp.pubkeyHex] });
+    };
+    const good = buildWith(withWords, 'ovr_words_out').carts.find((c) => c.slug === 'last_ember');
+    check(good && good.meta_signature === full.meta_signature, 'build_index delivers the meta_signature of an official release when it checks out');
+    const idxText = JSON.parse(fs.readFileSync(path.join(scratch, 'ovr_words_out', 'index.json'), 'utf8')).carts.find((c) => c.slug === 'last_ember');
+    check(idxText && idxText.meta_signature === full.meta_signature, 'index.json (the file the clients read) carries it');
+    const bad = buildWith(Object.assign({}, withWords, { title: 'Another Title' }), 'ovr_words_bad_out').carts.find((c) => c.slug === 'last_ember');
+    check(bad && bad.official === true && !('meta_signature' in bad), 'a meta_signature that does not check out is not delivered (the release stays as it was)');
+    const none = buildWith(leSignedMeta, 'ovr_words_none_out').carts.find((c) => c.slug === 'last_ember');
+    check(none && !('meta_signature' in none), 'a release without one delivers none');
+  }
   for (const c of built.carts) {
     check(fs.existsSync(path.join(staticOut, 'carts', c.slug + '.json')), 'static carts/' + c.slug + '.json exists');
     check(fs.existsSync(path.join(staticOut, 'carts', c.slug, 'cart.ember')), 'static carts/' + c.slug + '/cart.ember exists');
@@ -581,6 +598,15 @@ async function main() {
     check(await mkt.install(idxSaveKeeperV2), 'EP.CartMarket installs v2 update');
     check(store.get(ns + 'saves:' + saveId) === JSON.stringify([777, 42]),
       'v2 cart update preserves saves:' + saveId + ' intact');
+
+    // the second signature of an official release: kept by the client after refresh() and in the install record (a module built before it is left as it was)
+    if (typeof M._ec_market_set_entry_words === 'function') {
+      const gem = mkt.entries().find((e) => e.slug === 'official_gem');
+      check(gem && gem.meta_signature === offSig.meta_signature && M._ec_market_entry_official(gem._idx) === 1, 'official_gem keeps its meta_signature after refresh() and is official');
+      check(await mkt.install(mkt.entries().findIndex((e) => e.slug === 'official_gem')), 'official_gem installs');
+      const gemRec = JSON.parse(store.get(ns + 'mcarts')).official_gem;
+      check(gemRec && gemRec.official === true && gemRec.meta_signature === offSig.meta_signature, 'the install record of official_gem keeps the meta_signature');
+    } else console.log('(skipped: this module predates the second signature)');
 
     // Tampered hash on disk rejected by WASM _ec_market_verify_download
     fs.writeFileSync(path.join(srvCartsDir, 'official_gem', 'cart.ember'), sampleSrc + '\n// MITM tamper\n');

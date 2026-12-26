@@ -2394,6 +2394,7 @@ struct CG {
         int32_t flag_offset = 0;
         std::unordered_map<std::string, int32_t> locals_at_decl;
         std::unordered_map<std::string, const Type*> types_at_decl;
+        bool lowered = false;   // the DeferStmt itself has been written (locals_at_decl captured)
     };
     struct CleanupScope {
         std::vector<size_t> reached_sites;
@@ -2433,7 +2434,7 @@ struct CG {
     void emit_cleanup_scope(size_t index) {
         const auto& reached = cleanup_scopes[index].reached_sites;
         for (auto it = reached.rbegin(); it != reached.rend(); ++it)
-            emit_defer_site(*it);
+            if (defer_sites[*it].lowered) emit_defer_site(*it);   // a defer that stands below this exit has not run, and its names do not exist yet
         if (gc_active() && !cleanup_scopes[index].gc_slots.empty()) {
             mov_imm64(Reg::r11, 0);
             for (int32_t off : cleanup_scopes[index].gc_slots)
@@ -5188,7 +5189,7 @@ void CG::exec_block(const Block& b) {
         {
             auto saved_byref = byref_cell_locals;
             for (auto it = sc.reached_sites.rbegin(); it != sc.reached_sites.rend(); ++it)
-                emit_defer_site(*it);
+                if (defer_sites[*it].lowered) emit_defer_site(*it);
             byref_cell_locals = std::move(saved_byref);
         }
         if (sc.repush) { emit_try_pop(); --active_try_depth; }
@@ -5371,6 +5372,7 @@ void CG::exec_stmt_body(const Stmt& s) {
             DeferSite& site = defer_sites[it->second];
             site.locals_at_decl = locals;
             site.types_at_decl = local_types;
+            site.lowered = true;
             mov_imm64(Reg::rax, 1);
             e.store_reg_mem(Reg::rbp, site.flag_offset, Reg::rax);
             // GA-LANG-01: first direct defer of a block whose later code can

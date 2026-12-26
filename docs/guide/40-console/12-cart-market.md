@@ -90,6 +90,8 @@ icon_sha256:<64-char-hex-of-icon.bmp-or-none>
 
 A release that is signed with an official key and published without an administrator's session also carries a second signature, `meta_signature`, over the words a release shows and its shell (`sign_cart.cjs --sign --words` makes it). Its payload is `ember-market-meta-v1`, then the lines above, then `title:`, `author:`, `tag:`, `summary:`, `changelog:` (each as a JSON string) and `shell:<pocket|plus>`. Releases already in the list and their `meta.json` files are unchanged.
 
+The catalog delivers the second signature with the entry when it checks out (a release published by an administrator with the first signature only has none). The console, on the card and in the browser, checks it with the key it already trusts for the first one, against the words exactly as delivered: right, or none (an older entry), and the entry is official as before; present but wrong (a changed word, the first signature given as the second, bad hex, another key), and the entry is not official in any rule (it is not listed as official, an official install is not replaced by it, a bootloader entry is refused), and the log says why once. An installed cart's record keeps the second signature (`meta_signature` in `.market_meta.json` on the card, in the installed record in the browser) when it checked out; a record without it is read as it always was.
+
 Use `tools/market/sign_cart.cjs` (Node built-in crypto, zero external packages) to manage keys and sign releases:
 
 ```bash

@@ -1,0 +1,62 @@
+// expect: 0
+// A return, break or continue above a `defer` leaves before the defer is reached: it does not run, and the names it reads need not exist yet.
+global log: i64 = 0;
+fn note(d: i64) { log = log * 10 + d; }
+fn plain(n: i64) -> i64 {
+    if (n == 0) { return 1; }
+    let q: i64 = n + 1;
+    defer note(q);
+    if (n == 1) { return 2; }
+    let z: i64 = q + 1;
+    defer note(z);
+    return 3;
+}
+fn in_match(n: i64) -> i64 {
+    let mut r: i64 = n;
+    match (r) {
+        0 => { if (r == 0) { return 7; } },
+        1 => { return 8; },
+    }
+    r += 1;
+    defer note(r);
+    return r;
+}
+fn in_loop(n: i64) -> i64 {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        if (i == 1) { continue; }
+        if (i == 4) { break; }
+        let d: i64 = i + 5;
+        defer note(d);
+        sum += i;
+    }
+    return sum;
+}
+fn nested(n: i64) -> i64 {
+    defer note(9);
+    while (true) {
+        if (n > 0) { return 4; }
+        let w: i64 = 6;
+        defer note(w);
+        break;
+    }
+    let v: i64 = 2;
+    defer note(v);
+    return 5;
+}
+fn main() -> i64 {
+    if (plain(0) != 1 || log != 0) { return 1; }
+    if (plain(1) != 2 || log != 2) { return 2; }
+    log = 0;
+    if (plain(2) != 3 || log != 43) { return 3; }
+    log = 0;
+    if (in_match(0) != 7 || in_match(1) != 8 || log != 0) { return 4; }
+    if (in_match(5) != 6 || log != 6) { return 5; }
+    log = 0;
+    if (in_loop(9) != 5 || log != 578) { return 6; }
+    log = 0;
+    if (nested(1) != 4 || log != 9) { return 7; }
+    log = 0;
+    if (nested(0) != 5 || log != 629) { return 8; }
+    return 0;
+}

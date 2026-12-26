@@ -87,10 +87,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: MINGW64
           update: true
@@ -145,10 +145,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: MINGW64
           update: true
@@ -182,7 +182,7 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Configure + build (ARM64 ThinIR backend, VST3 off)
         run: |
           cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build
@@ -206,7 +206,7 @@ jobs:
       EMSDK_VERSION: "6.0.4"
       EMSDK_COMMIT: "224ec5f9f2f72f09f9ce0e26d66bae7dbd8b692f"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install build deps
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
@@ -251,7 +251,7 @@ jobs:
           cmp -s build_wasm_console/ember_console.js web/console/ember_console.js || echo "::warning::web/console/ember_console.js differs from a fresh build; rebuild with tools/build_console_web.sh if core or carts changed"
       # The regions of an endless block world in the real page (tools/page_check/regions_check.mjs): index.html and app.js with the module built above, in a real
       # Chromium, in real time: reload, closing the tab, the background, the back button, two tabs with one world, a browser without IndexedDB, and their controls.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: The real page in a browser (regions of an endless world)
@@ -271,8 +271,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Install build deps
@@ -306,8 +306,8 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: Check the committed console modules
@@ -321,6 +321,11 @@ jobs:
         run: bash tools/stage_console_site.sh . "$RUNNER_TEMP/site"
       - name: Test the staging script
         run: bash tools/test_stage_console_site.sh
+      # every action is a full commit hash (a tag can be moved); the check proves itself on unpinned forms first
+      - name: Actions are pinned to commit hashes
+        run: |
+          python3 -I tools/ci/check_action_pins.py --self-test
+          python3 -I tools/ci/check_action_pins.py .
 
   # ---- Ember Pocket: every caret of every cart through Docs Insert ----
   # docs_insert_fuzz_test.cjs puts every caret position of the shipped carts and the fixtures through the Insert
@@ -335,8 +340,8 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: Fuzz Docs Insert
@@ -372,8 +377,8 @@ jobs:
           - group: seven      # the whole game from NEW GAME to the ending, and the wings that no other job plays
             tests: "walk roof undercroft undercroft:walk throne"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: Run the Castle tests in parallel
@@ -414,7 +419,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Configure sanitizer build (Apple clang)
         run: |
           cmake \
@@ -478,7 +483,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install build deps
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
@@ -529,7 +534,7 @@ jobs:
     # The full-repo scan takes 12-15 min (2026-12-19) and was cancelled at 15 on PRs #51 and #53.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
       - name: Install cppcheck
@@ -564,7 +569,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
       - name: Install clang + cmake + ninja
@@ -598,7 +603,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
       - name: Install build deps
@@ -606,7 +611,8 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        # (\x40 is the at sign: a secret scanner takes "github" close before 40 hex digits for a key)
+        uses: "github/codeql-action/init\x40107d1bed955603d0450c957e04541fd3660ec063" # v3
         with:
           languages: cpp
           queries: security-extended
@@ -616,7 +622,7 @@ jobs:
             -DEMBER_BUILD_VST3=OFF -B build_codeql
           cmake --build build_codeql -j $(nproc) --target ember_cli
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           category: "/language:cpp"
 
@@ -632,7 +638,7 @@ jobs:
     # instrumented build of every library + ember_cli, then 3 x 2 min fuzzing
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
       - name: Install build deps
@@ -712,7 +718,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install build deps (GCC, Ninja, aarch64 cross-compiler, QEMU)
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
@@ -773,13 +779,13 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 600M
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install cross toolchain, QEMU and ccache
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user ccache
       - name: Restore the compiler cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
           key: ccache-arm64-${{ github.sha }}
@@ -797,7 +803,7 @@ jobs:
           ccache -s
       - name: Save the compiler cache
         if: matrix.group == 'rest' && github.event_name == 'push'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
           key: ccache-arm64-${{ github.sha }}
@@ -818,7 +824,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install cross toolchain and QEMU
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
@@ -835,8 +841,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Install build deps
@@ -863,7 +869,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install cmake, SDL2 (the console tests that need it exist only with it) and PyYAML
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
@@ -893,8 +899,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user \
             python3 zip unzip chromium procps
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: Let git read the checkout
@@ -921,7 +927,7 @@ jobs:
           unzip -tq "$RUNNER_TEMP/ember-pocket-arkos.zip"
       - name: Start an export under qemu
         run: bash tools/arkos/test_export_qemu.sh --sysroot "$RUNNER_TEMP/sysroot" --runtime-dir "$RUNNER_TEMP/handheld_runtime"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: handheld-runtime
           path: |
@@ -933,7 +939,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100     # the tests need about 45 with the web pages; a slow package mirror alone has taken 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update

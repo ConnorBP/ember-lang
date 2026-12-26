@@ -2108,3 +2108,7 @@ Missing items:
 | 13 | a pinned `fake_audio` clock | 5.4 "The clock" |
 | 14 | the Music switch and the audition; a duck set while stopped | 2.7 option B (the audition plays); 2.3 (no duck is stored) |
 | 15 | the dump-to-WAV adapter with peak and clip reporting | PH section 5 |
+
+## State of the boxes (checked 2026-12-26)
+
+11 boxes of this plan are done, although they were never ticked: Gate lists of a finished job: 8b0fa0e0, e448dc45, c3010bc9; music_kit_test, audio_test, music_ui_test, sec_music; the switches even=1 and mfirst=1 are in web/console/app.js:9.

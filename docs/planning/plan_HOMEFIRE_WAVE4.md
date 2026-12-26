@@ -792,3 +792,7 @@ All commits are local; each push asks first, as does the deploy (CART2 11.2 item
 | R9 | A hot swap from wave 3 code shows `HOUSE RELOADED FROM SAVE` (wall arrays resized) | By design (CART2 2.8); s31 pins it |
 
 ---
+
+## State of the boxes (checked 2026-12-26)
+
+15 boxes of this plan are done, although they were never ticked: 09ccfa1f (more furniture), f53e0941, 4455b86f, b761681f, 34831f1b (dream games); console_headless_test.cpp:3897 sec_dream_rotation.

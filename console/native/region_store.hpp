@@ -13,6 +13,7 @@
 
 #include "save_format.hpp"
 #include "../core/ember_console.hpp"
+#include "../core/console_vox_region.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -27,6 +28,8 @@ namespace ember::linux_save {
 
 inline constexpr size_t kRegHeadBytes = 40;
 inline constexpr size_t kRegMaxBytes = 2 * 1024 * 1024;
+// The most all the region files of one cart (every world, both copies of every region, the data without the 40 byte head) may take: the number of the core, the same on the web.
+inline constexpr int64_t kRegTotalBytes = ember::console::vox::kRegTotalBytes;
 
 inline std::string region_stem(int64_t world) { return ".epr" + std::to_string(world) + "_"; }
 inline fs::path region_path(const fs::path& base, int64_t world, int64_t rx, int64_t rz, char copy) {
@@ -94,18 +97,58 @@ inline RegionRead region_read_best(const fs::path& base, int64_t world, int64_t 
 typedef std::function<bool(const fs::path&, const uint8_t*, size_t)> RegionWriter;
 inline bool region_default_writer(const fs::path& p, const uint8_t* d, size_t n) { return atomic_write_file(p, d, n); }
 
-// Writes the bytes over the older copy. Returns the core's status: 1 safe, 0 failed, 3 refused (damaged).
-inline int region_write(const fs::path& base, int64_t world, int64_t rx, int64_t rz, const std::vector<uint8_t>& data, const RegionWriter& w) {
+// What the region files of this cart (the files beside the base, all worlds, both copies) hold now, in bytes of data (a file's size without its head). Only plain files with
+// exactly the name of a region copy count; a temporary file of a write and anything else does not.
+inline int64_t region_total_bytes(const fs::path& base) {
+    fs::path probe = base;
+    probe.replace_extension(".epr");
+    const fs::path dir = probe.has_parent_path() ? probe.parent_path() : fs::path(".");
+    const std::string head = probe.filename().string();
+    auto digits = [](const std::string& n, size_t* at) {
+        size_t i = *at;
+        if (i < n.size() && n[i] == '-') ++i;
+        const size_t d0 = i;
+        while (i < n.size() && n[i] >= '0' && n[i] <= '9') ++i;
+        if (i == d0) return false;
+        *at = i;
+        return true;
+    };
+    int64_t total = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.compare(0, head.size(), head) != 0) continue;
+        size_t at = head.size();
+        if (!digits(name, &at) || at >= name.size() || name[at] != '_') continue;
+        ++at;
+        if (!digits(name, &at) || at >= name.size() || name[at] != '_') continue;
+        ++at;
+        if (!digits(name, &at) || at + 1 != name.size() || (name[at] != 'a' && name[at] != 'b')) continue;
+        std::error_code e2;
+        if (!fs::is_regular_file(fs::symlink_status(it->path(), e2)) || e2) continue;
+        const uintmax_t sz = fs::file_size(it->path(), e2);
+        if (!e2 && sz > kRegHeadBytes) total += int64_t(sz - kRegHeadBytes);
+    }
+    return total;
+}
+
+// Writes the bytes over the older copy. Returns the core's status: 1 safe, 0 failed, 3 refused (damaged), 6 refused (the cart's total, `cap`, would be passed: a region that
+// is not stored yet is not stored, one that is stored may not grow past it; what is stored is never touched).
+inline int region_write(const fs::path& base, int64_t world, int64_t rx, int64_t rz, const std::vector<uint8_t>& data, const RegionWriter& w, int64_t cap = kRegTotalBytes) {
     const RegionRead cur = region_read_best(base, world, rx, rz);
     if (cur.state == 4) return 3;   // never overwrite a damaged region
     char target = 'a';
     if (!cur.ok_a) target = 'a';
     else if (!cur.ok_b) target = 'b';
     else target = cur.ctr_a < cur.ctr_b ? 'a' : 'b';
+    const fs::path tp = region_path(base, world, rx, rz, target);
+    int64_t replaced = 0;
+    { std::error_code e; const uintmax_t sz = fs::is_regular_file(fs::symlink_status(tp, e)) && !e ? fs::file_size(tp, e) : 0; if (!e && sz > kRegHeadBytes) replaced = int64_t(sz - kRegHeadBytes); }
+    if (int64_t(data.size()) > replaced && region_total_bytes(base) - replaced + int64_t(data.size()) > cap) return 6;
     const uint32_t counter = cur.state == 2 ? cur.counter + 1 : 1;
     std::vector<uint8_t> file;
     region_encode(world, rx, rz, counter, data.data(), data.size(), file);
-    return w(region_path(base, world, rx, rz, target), file.data(), file.size()) ? 1 : 0;
+    return w(tp, file.data(), file.size()) ? 1 : 0;
 }
 
 // Removes the files of one world (its regions and the temporary files of a write): the entries of the folder that are plain files and have exactly the name of a
@@ -151,6 +194,7 @@ public:
     ~RegionHost() { stop(); }
 
     RegionWriter writer = region_default_writer;
+    int64_t total_cap = kRegTotalBytes;   // (tests use a small one)
     std::function<RegionRead(const fs::path&, int64_t, int64_t, int64_t)> reader = region_read_best;   // (tests replace it)
     std::function<int(int kind, int64_t rx, int64_t rz)> fault;   // tests: a status to answer instead of working (0 means: work)
 
@@ -251,7 +295,7 @@ private:
                 RegionRead r = reader(j.base, j.world, j.rx, j.rz);
                 d.status = r.state == 2 ? 1 : (r.state == 4 ? 2 : 0);
                 d.data = std::move(r.data);
-            } else if (j.kind == 2) d.status = region_write(j.base, j.world, j.rx, j.rz, j.data, writer);
+            } else if (j.kind == 2) d.status = region_write(j.base, j.world, j.rx, j.rz, j.data, writer, total_cap);
             else d.status = region_erase_world(j.base, j.world) ? 1 : 0;
             {
                 std::lock_guard<std::mutex> lk(m_);

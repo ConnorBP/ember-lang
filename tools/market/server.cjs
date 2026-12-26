@@ -482,6 +482,8 @@ function createMarketServer(opts) {
         return sendJson(req, res, 400, { ok: false, error: 'an official release must also be signed over its title, author, tag, summary, changelog and shell (meta_signature)' });
       }
     }
+    // The second signature that checked out is kept with the entry, so that the catalog delivers it and a client can check the words itself.
+    if (entry.official && typeof payload.meta_signature === 'string' && M.verifyMetaSignature(Object.assign({}, entry, { meta_signature: payload.meta_signature }))) entry.meta_signature = payload.meta_signature;
     // the same rule as in functions/api/v1/[[route]].js: only official carts may bring a shader for now
     if (!entry.official && payload.source.includes('@shader')) {
       return sendJson(req, res, 400, { ok: false, error: 'carts with @shader are not accepted yet' });

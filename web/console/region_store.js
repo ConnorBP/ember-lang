@@ -7,6 +7,8 @@
 (function (root) {
   'use strict';
   const MAX_BYTES = 2 * 1024 * 1024;
+  const MAX_TOTAL = 64 * 1024 * 1024;   // the most all the records of one cart may hold (both copies of every region, all worlds); the number of kRegTotalBytes in console/core/console_vox_region.hpp
+  const SAVED_LIMIT_STATUS = 6;         // what the core is told when a write would pass it
 
   function crc32(u8) {
     let t = crc32.t;
@@ -22,7 +24,24 @@
     // journal (optional): a synchronous key-value store (localStorage). A browser may drop an IndexedDB transaction that is started while the page is being reloaded or closed,
     // so every write is put into the journal first, in the same task as the call, and taken out when the store has it. A region read finds an entry that is newer than
     // the records (the transaction was dropped), takes it and writes it into the records. Best effort: a journal that is full or refuses costs nothing but this safety.
-    constructor(backend, ns, journal) { this.b = backend; this.ns = (ns || '') + 'reg:'; this.jns = (ns || '') + 'regj:'; this.chain = Promise.resolve(); this.known = new Map(); this.j = journal || null; }
+    constructor(backend, ns, journal) { this.b = backend; this.ns = (ns || '') + 'reg:'; this.jns = (ns || '') + 'regj:'; this.chain = Promise.resolve(); this.known = new Map(); this.j = journal || null; this.cap = MAX_TOTAL; this.sizes = null; }
+    // The bytes of every record of this cart, read once (by the first read of a region) and kept up to date by the puts and the erases. A put that would take the total past
+    // this.cap is refused (status 6: a region that is not stored yet is not stored, one that is stored may not grow past it; nothing stored is touched).
+    async scanSizes() {
+      if (this.sizes) return;
+      const sizes = new Map();
+      try {
+        const ks = await this.b.keys(this.ns);
+        for (const k of ks) {
+          if (!/^-?\d+:-?\d+:-?\d+:[ab]$/.test(k.slice(this.ns.length))) continue;
+          const r = await this.b.get(k);
+          const u = r.ok && r.v && (r.v.bytes instanceof Uint8Array ? r.v.bytes : (r.v.bytes instanceof ArrayBuffer ? new Uint8Array(r.v.bytes) : null));
+          if (u) sizes.set(k, u.length);
+        }
+      } catch (e) { /* a store that cannot be listed: no total is known, nothing is refused for it */ }
+      this.sizes = sizes;
+    }
+    total() { let t = 0; if (this.sizes) for (const v of this.sizes.values()) t += v; return t; }
     jkey(world, rx, rz) { return this.jns + world + ':' + rx + ':' + rz; }
     jput(world, rx, rz, counter, crc, bytes) {
       if (!this.j) return;
@@ -64,6 +83,7 @@
       return { counter: rec.counter, bytes: u };
     }
     async readNow(world, rx, rz) {
+      await this.scanSizes();
       const ra = await this.b.get(this.key(world, rx, rz, 'a')), rb = await this.b.get(this.key(world, rx, rz, 'b'));
       const a = ra.ok ? this.good(ra.v, world, rx, rz) : null, b = rb.ok ? this.good(rb.v, world, rx, rz) : null;
       const any = (ra.ok && ra.v != null) || (rb.ok && rb.v != null);
@@ -96,10 +116,15 @@
       const target = !k.a ? 'a' : (!k.b ? 'b' : (k.a < k.b ? 'a' : 'b'));
       const counter = Math.max(k.a, k.b, k.top || 0) + 1;
       const copy = Uint8Array.from(bytes);
+      const tkey = this.key(world, rx, rz, target);
+      if (!fromJournal && this.sizes) {
+        const replaced = this.sizes.get(tkey) || 0;
+        if (copy.length > replaced && this.total() - replaced + copy.length > this.cap) return SAVED_LIMIT_STATUS;
+      }
       const crc = crc32(copy);
       if (!fromJournal) this.jput(world, rx, rz, counter, crc, copy);
       const res = await this.b.put(this.key(world, rx, rz, target), { world: world, rx: rx, rz: rz, counter: counter, crc: crc, bytes: copy });
-      if (res === 0) { k[target] = counter; this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
+      if (res === 0) { k[target] = counter; if (this.sizes) this.sizes.set(tkey, copy.length); this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
       return res === 0 ? 1 : (res === 2 ? 2 : 0);
     }
     // every record of one world, by the exact shape of its keys
@@ -107,6 +132,7 @@
       return this.run(async () => {
         const prefix = this.ns + world + ':';
         for (const kk of [...this.known.keys()]) if (kk.startsWith(prefix)) this.known.delete(kk);
+        if (this.sizes) for (const kk of [...this.sizes.keys()]) if (kk.startsWith(prefix)) this.sizes.delete(kk);
         if (this.j) { try { const jp = this.jns + world + ':'; const del = []; for (let i = 0; i < this.j.length; i++) { const kj = this.j.key(i); if (kj && kj.startsWith(jp) && /^-?\d+:-?\d+$/.test(kj.slice(jp.length))) del.push(kj); } for (const kj of del) this.j.removeItem(kj); } catch (e) { /* ignore */ } }
         const ks = await this.b.keys(prefix);
         let ok = true;
@@ -206,7 +232,7 @@
     busy() { return this.ok() ? !!this.M._ec_reg_busy() : false; }
   }
 
-  const api = { RegionStore: RegionStore, RegionDriver: RegionDriver, crc32: crc32, worldString: worldString, MAX_BYTES: MAX_BYTES };
+  const api = { RegionStore: RegionStore, RegionDriver: RegionDriver, crc32: crc32, worldString: worldString, MAX_BYTES: MAX_BYTES, MAX_TOTAL: MAX_TOTAL };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.EmberRegionStore = api;
 })(typeof window !== 'undefined' ? window : this);

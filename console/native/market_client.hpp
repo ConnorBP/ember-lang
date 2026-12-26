@@ -821,6 +821,7 @@ struct MarketMetaRecord {
     std::string version = "1.0.0";
     int version_code = 1;
     bool official = false;
+    std::string meta_signature;   // the second signature of the entry (over its words) when it checked out; empty for a record made before it existed
 };
 
 inline bool is_market_cart_official(const fs::path& dir, const std::string& slug) {
@@ -833,6 +834,13 @@ inline bool is_market_cart_official(const fs::path& dir, const std::string& slug
     if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return false;
     const JsonVal* rec = root.get(slug);
     return rec && rec->type == JsonVal::Obj && rec->bool_or("official", false);
+}
+
+// The second signature as a record keeps it: exactly 128 lower case hex digits and nothing else (it is written between quotes, and read by a plain text walk).
+inline bool is_record_meta_signature(const std::string& s) {
+    if (s.size() != 128) return false;
+    for (const unsigned char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    return true;
 }
 
 // JSON string body for a value we write ourselves: the quote, the backslash and every control or non-ASCII byte are
@@ -862,7 +870,8 @@ inline bool is_valid_record_version(const std::string& v) {
 // state by deleting the file, after which every community Market cart already installed in `dir` has no record and runs on the
 // JIT until it is reinstalled (the TODO item "Market record file integrity" tracks a signature re-check at load).
 inline bool update_market_meta_json(const fs::path& dir, const std::string& slug,
-                                    const std::string& version, int version_code, bool official = false) {
+                                    const std::string& version, int version_code, bool official = false,
+                                    const std::string& meta_signature = std::string()) {
     if (slug.empty() || !is_valid_record_version(version)) return false;
     for (const unsigned char c : slug)
         if (!(std::islower(c) || std::isdigit(c) || c == '_' || c == '-')) return false;
@@ -881,19 +890,21 @@ inline bool update_market_meta_json(const fs::path& dir, const std::string& slug
                 mr.version = kv.second.str_or("version", "1.0.0");
                 mr.version_code = kv.second.int_or("version_code", 1);
                 mr.official = kv.second.bool_or("official", false);
+                { const std::string ms = kv.second.str_or("meta_signature", ""); if (is_record_meta_signature(ms)) mr.meta_signature = ms; }
                 records[kv.first] = std::move(mr);
             }
         } else if (fs::exists(meta_path, ec)) {
             return false;   // present but unreadable: do not rebuild it from nothing
         }
     }
-    records[slug] = MarketMetaRecord{version, version_code, official};
+    records[slug] = MarketMetaRecord{version, version_code, official, official && is_record_meta_signature(meta_signature) ? meta_signature : std::string()};
     std::string out = "{\n";
     size_t i = 0;
     for (const auto& kv : records) {
         out += "  \"" + json_escape(kv.first) + "\": { \"version\": \"" + json_escape(kv.second.version) +
                "\", \"version_code\": " + std::to_string(kv.second.version_code) +
-               ", \"official\": " + (kv.second.official ? "true" : "false") + " }";
+               ", \"official\": " + (kv.second.official ? "true" : "false") +
+               (kv.second.meta_signature.empty() ? std::string() : ", \"meta_signature\": \"" + kv.second.meta_signature + "\"") + " }";
         if (++i < records.size()) out += ",";
         out += "\n";
     }
@@ -930,14 +941,14 @@ inline int install_over_record_error(const fs::path& dir, const std::string& slu
 // provisional record stays).
 inline bool install_cart_files(const fs::path& dir, const std::string& slug, const std::vector<uint8_t>& src,
                                const std::vector<uint8_t>& icon, const std::string& version, int version_code,
-                               bool official, int fail_after = 0) {
+                               bool official, int fail_after = 0, const std::string& meta_signature = std::string()) {
     if (!update_market_meta_json(dir, slug, version, version_code, /*official=*/false)) return false;   // nothing written yet
     if (fail_after == 1) return false;
     if (!atomic_write_bytes(dir / (slug + ".ember"), src.data(), src.size())) return false;
     if (!icon.empty()) atomic_write_bytes(dir / (slug + ".bmp"), icon.data(), icon.size());
     if (fail_after == 2) return false;
     // The cart is in place; a failure here leaves the provisional (community) record, which is the safe side.
-    return update_market_meta_json(dir, slug, version, version_code, official);
+    return update_market_meta_json(dir, slug, version, version_code, official, meta_signature);
 }
 
 // ------------------------------------------------------------------ MarketHost
@@ -955,9 +966,56 @@ struct FetchedEntry {
     std::string icon_sha256;
     std::string pubkey;
     std::string signature;
+    std::string summary;
+    std::string changelog;
+    std::string shell;
+    std::string meta_signature;   // as delivered; replaced by the one the console checked out (or emptied) when the entry is added
     bool has_icon = false;
     std::vector<uint8_t> icon_bytes;
 };
+
+// One item of the catalog (index.json) as the entry a client works with: every field as delivered, with the defaults the Market gives a release that names none.
+inline FetchedEntry fetched_entry_from_json(const JsonVal& item) {
+    FetchedEntry fe;
+    fe.kind = (item.str_or("kind", "game") == "bootloader") ? 1 : 0;
+    fe.slug = item.str_or("slug");
+    fe.title = item.str_or("title");
+    fe.author = item.str_or("author", "Community");
+    fe.tag = item.str_or("tag", fe.kind == 1 ? "SYSTEM" : "GAME");
+    fe.version = item.str_or("version", "1.0.0");
+    fe.version_code = item.int_or("version_code", 0);
+    fe.min_runtime_version = item.int_or("min_runtime_version", 10000);
+    fe.size_bytes = item.int_or("size_bytes", 0);
+    fe.sha256 = item.str_or("sha256");
+    fe.icon_sha256 = item.str_or("icon_sha256", "none");
+    fe.pubkey = item.str_or("pubkey");
+    fe.signature = item.str_or("signature");
+    fe.summary = item.str_or("summary");
+    fe.changelog = item.str_or("changelog");
+    fe.shell = item.str_or("shell", "pocket");
+    fe.meta_signature = item.str_or("meta_signature");
+    fe.has_icon = item.bool_or("has_icon", false);
+    return fe;
+}
+
+// The entry goes into the console's catalog (ec_market_add_entry), with its words and second signature. Returns the index, or -1 when the console refuses it. `kept` is the
+// entry as the client keeps it: its meta_signature is the one the console checked out, or empty. A second signature that is present and wrong takes the official standing
+// from the entry; the line that says why is written to stderr whatever `quiet` says (it is not a progress line).
+inline int add_fetched_entry(const FetchedEntry& fe, FetchedEntry* kept) {
+    const int idx = ec_market_add_entry(
+        fe.kind, fe.slug.c_str(), fe.title.c_str(), fe.author.c_str(),
+        fe.tag.c_str(), fe.version.c_str(), fe.version_code,
+        fe.min_runtime_version, fe.size_bytes, fe.sha256.c_str(),
+        fe.icon_sha256.c_str(), fe.pubkey.c_str(), fe.signature.c_str());
+    if (idx < 0) return -1;
+    *kept = fe;
+    const int ws = ec_market_set_entry_words(idx, fe.title.c_str(), fe.author.c_str(), fe.tag.c_str(), fe.summary.c_str(),
+                                             fe.changelog.c_str(), fe.shell.c_str(), fe.meta_signature.c_str());
+    kept->meta_signature = ws == 1 ? std::string(ec_market_entry_meta_sig(idx)) : std::string();
+    if (ws == 2) std::fprintf(stderr, "MARKET WORDS slug=%s: the signature over the title, author, tag, summary, changelog and shell does not match what the Market sent; the cart is not shown as official\n", fe.slug.c_str());
+    return idx;
+}
+
 
 struct RefreshResult {
     bool done = false;
@@ -1358,21 +1416,7 @@ private:
         int icon_failures = 0;
         for (const JsonVal& item : arr->aval) {
             if (item.type != JsonVal::Obj) continue;
-            FetchedEntry fe;
-            fe.kind = (item.str_or("kind", "game") == "bootloader") ? 1 : 0;
-            fe.slug = item.str_or("slug");
-            fe.title = item.str_or("title");
-            fe.author = item.str_or("author", "Community");
-            fe.tag = item.str_or("tag", fe.kind == 1 ? "SYSTEM" : "GAME");
-            fe.version = item.str_or("version", "1.0.0");
-            fe.version_code = item.int_or("version_code", 0);
-            fe.min_runtime_version = item.int_or("min_runtime_version", 10000);
-            fe.size_bytes = item.int_or("size_bytes", 0);
-            fe.sha256 = item.str_or("sha256");
-            fe.icon_sha256 = item.str_or("icon_sha256", "none");
-            fe.pubkey = item.str_or("pubkey");
-            fe.signature = item.str_or("signature");
-            fe.has_icon = item.bool_or("has_icon", false);
+            FetchedEntry fe = fetched_entry_from_json(item);
             if (!ember::console::is_safe_cart_name(fe.slug.c_str(), fe.slug.size())) continue;
             if (fe.has_icon && icon_failures < 2) {
                 std::vector<uint8_t> ibuf;
@@ -1441,16 +1485,13 @@ private:
                 if (!quiet_) std::fprintf(stderr, "MARKET SKIP slug=%s: version '%s' is not [0-9A-Za-z.+-]{1,16}\n", fe.slug.c_str(), fe.version.c_str());
                 continue;
             }
-            const int idx = ec_market_add_entry(
-                fe.kind, fe.slug.c_str(), fe.title.c_str(), fe.author.c_str(),
-                fe.tag.c_str(), fe.version.c_str(), fe.version_code,
-                fe.min_runtime_version, fe.size_bytes, fe.sha256.c_str(),
-                fe.icon_sha256.c_str(), fe.pubkey.c_str(), fe.signature.c_str());
+            FetchedEntry kept;
+            const int idx = add_fetched_entry(fe, &kept);
             if (idx >= 0) {
                 if (!fe.icon_bytes.empty()) {
                     ec_market_set_entry_icon(idx, fe.icon_bytes.data(), int(fe.icon_bytes.size()));
                 }
-                cached_entries_.push_back(fe);
+                cached_entries_.push_back(std::move(kept));
             }
         }
         ec_market_set_state(ember::console::kMarketReady, 0);
@@ -1493,7 +1534,8 @@ private:
         const std::vector<uint8_t> no_icon;
         const std::string icon_sha = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].icon_sha256 : std::string("none");
         const bool icon_ok = kind == 0 && market_icon_writable(r.icon_bytes, icon_sha);
-        if (!install_cart_files(dest_dir, slug, r.src_bytes, icon_ok ? r.icon_bytes : no_icon, ver, vc, is_official)) {
+        const std::string meta_sig = (is_official && size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].meta_signature : std::string();
+        if (!install_cart_files(dest_dir, slug, r.src_bytes, icon_ok ? r.icon_bytes : no_icon, ver, vc, is_official, 0, meta_sig)) {
             ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrStorage);
             return;
         }

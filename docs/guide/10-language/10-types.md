@@ -203,6 +203,7 @@ builtin list. `T[..]` (growable, next section) is the list that has no fixed cap
 
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.
+The frame bytes a `push`, a `for` walk or a map `put` needs are given back when that statement ends, so a function may hold hundreds of them.
 
 ## Growable Lists `T[..]`
 
