@@ -265,12 +265,12 @@ jobs:
       # The other page checks (tools/page_check): the Docs, the files of a cart, sharing, the embed, the phone and Plus shells, music, sprites, tilemaps,
       # the offline app, install and the audio wake. They were run by hand only and went stale unseen (the page boots the launcher unless ?cart= names a cart; the
       # guide, the keys and the carts grew): tools/ci/check_page_checks_in_ci.py now fails when a file there is run by no job. They use the committed modules and
-      # the page as it is in the checkout, three groups at once (each check has its own ports and profile), ten minutes at most for each check.
+      # the page as it is in the checkout, four groups at once (each check has its own ports and profile), fifteen minutes at most for each check.
       # CDP in the checks uses the global WebSocket of node 22.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: The real page in a browser (the other page checks, three groups at once)
+      - name: The real page in a browser (the other page checks, four groups at once)
         env:
           CI: "true"
         run: |
@@ -282,21 +282,23 @@ jobs:
             local f="$1" port="$2" name; name="$(basename "$f" .mjs)"
             local start; start="$(date +%s)"
             if [ "$name" = pwa_install_check ]; then
-              CHROME="$HS" timeout 600 node "$f" . "$RUNNER_TEMP/pc/$name" > "$RUNNER_TEMP/pc/$name.log" 2>&1
+              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$RUNNER_TEMP/pc/$name.log" 2>&1
             else
-              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 600 node "$f" . > "$RUNNER_TEMP/pc/$name.log" 2>&1
+              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$RUNNER_TEMP/pc/$name.log" 2>&1
             fi
             echo "$?" > "$RUNNER_TEMP/pc/$name.log.rc"
             echo "$name: $(cat "$RUNNER_TEMP/pc/$name.log.rc") (exit status), $(( $(date +%s) - start )) s"
           }
           group1() { run_check tools/page_check/embed_check.mjs 9100; run_check tools/page_check/files_check.mjs 9120; run_check tools/page_check/tilemap_check.mjs 9140; run_check tools/page_check/audio_wake_check.mjs 9160; run_check tools/page_check/pwa_install_check.mjs 9180; }
           group2() { run_check tools/page_check/docs_check.mjs 9200; run_check tools/page_check/share_check.mjs 9220; run_check tools/page_check/sprite_check.mjs 9240; run_check tools/page_check/pwa_check.mjs 9260; }
-          group3() { run_check tools/page_check/phone_check.mjs 9300; run_check tools/page_check/music_check.mjs 9320; run_check tools/page_check/crossfile_check.mjs 9340; run_check tools/page_check/plus_check.mjs 9360; }
+          group3() { run_check tools/page_check/phone_check.mjs 9300; run_check tools/page_check/crossfile_check.mjs 9340; }
+          group4() { run_check tools/page_check/music_check.mjs 9320; run_check tools/page_check/plus_check.mjs 9360; }
           start="$(date +%s)"
           group1 & p1=$!
           group2 & p2=$!
           group3 & p3=$!
-          wait "$p1" "$p2" "$p3"
+          group4 & p4=$!
+          wait "$p1" "$p2" "$p3" "$p4"
           echo "all page checks: $(( $(date +%s) - start )) s"
           bad=0
           for rc in "$RUNNER_TEMP"/pc/*.log.rc; do

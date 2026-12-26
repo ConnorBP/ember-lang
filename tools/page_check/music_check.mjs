@@ -440,14 +440,14 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await sleep(200);
       await ev("document.querySelector('#musicBody .mk-canvas').scrollIntoView({ block: 'center' }); document.querySelector('#musicBody .mk-canvas').focus()");
       const live = () => ev("document.querySelector('#musicBody .mk-live').textContent");
-      const l0 = await lanes(), y0 = await ev('window.scrollY');
+      const l0 = await lanes(), y0 = await ev("Math.round(document.querySelector('#musicBody .mk-canvas').getBoundingClientRect().top)");   // where the roll is on the screen: scroll anchoring may move scrollY when text above it grows, the roll must not move
       await key('Right'); await key('Down'); await key('Down');
       const t1 = await live();
       check(/^bar 1 step 2, /.test(t1), T('keys: arrows move the cell cursor and the live region says where (' + t1 + ')'));
       for (let i = 0; i < 3; i++) await key('Left');
       for (let i = 0; i < 24; i++) await key('Up');
-      const y1 = await ev('window.scrollY');
-      check(y0 === y1, T('keys: 30 arrow presses on the roll scroll nothing (scrollY ' + y0 + ' -> ' + y1 + ')'));
+      const y1 = await ev("Math.round(document.querySelector('#musicBody .mk-canvas').getBoundingClientRect().top)");
+      check(y0 === y1, T('keys: 30 arrow presses on the roll scroll nothing (the roll is ' + y0 + ' px from the top of the screen, then ' + y1 + ')'));
       await key('Space');                                          // the Note tool at the top-left cell (lead degree 14, step 1)
       const l1 = await lanes();
       check(l1[0].charAt(0) === 'e' && l1[0] !== l0[0], T('keys: Space applies the Note tool at the cursor (lead step 1 is now "' + l1[0].charAt(0) + '")'));

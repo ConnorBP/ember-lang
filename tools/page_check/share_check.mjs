@@ -582,7 +582,7 @@ async function once() {
     // Replace: the safe choice has the focus and comes first; the saves are set aside
     await fresh(a, BASE); await a.ev(ratioFn);
     await newCart('Keeper');
-    await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves:my_keeper')}, '[11,22,33]'); localStorage.setItem(${JSON.stringify(NS + 'saves-stamp:my_keeper')}, 'other-tab.1')`);
+    await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves:local:my_keeper')}, '[11,22,33]'); localStorage.setItem(${JSON.stringify(NS + 'saves-stamp:local:my_keeper')}, 'other-tab.1')`);
     const keeper = (files, extra) => JSON.stringify(Object.assign({ format: 'ember-cart', v: 1, title: 'Keeper', id: 'my_keeper', entry: 'main.ember', files }, extra || {}));
     const pasteIn = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`); await a.clickText('.ep-modal button', 'Import'); await sleep(500); };
     await pasteIn(keeper({ 'main.ember': HELLO.replace('return 1;', 'save(0, 99); save(1, 99); return 1;') }));
