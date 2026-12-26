@@ -236,15 +236,30 @@ struct InterpFrame {
     int64_t load_int(int32_t off, int32_t width, bool signed_) const {
         check_slot(off, width);
         const uint8_t* p = addr(off);
+        (void)signed_;   // the caller sign-extends via normalize
+        // the byte order is little-endian on every target (a memcpy of the width is the same value as composing the bytes)
+        switch (width) {
+            case 8: { uint64_t v; std::memcpy(&v, p, 8); return int64_t(v); }
+            case 4: { uint32_t v; std::memcpy(&v, p, 4); return int64_t(v); }
+            case 2: { uint16_t v; std::memcpy(&v, p, 2); return int64_t(v); }
+            case 1: return int64_t(p[0]);
+            default: break;
+        }
         uint64_t v = 0;
         for (int i = 0; i < width; ++i) v |= uint64_t(p[i]) << (8 * i);
-        if (signed_) return int64_t(v);  // caller sign-extends via normalize
         return int64_t(v);
     }
     void store_int(int32_t off, int32_t width, int64_t val) {
         check_slot(off, width);
         uint8_t* p = addr(off);
-        uint64_t u = uint64_t(val);
+        const uint64_t u = uint64_t(val);
+        switch (width) {
+            case 8: std::memcpy(p, &u, 8); return;
+            case 4: { uint32_t v = uint32_t(u); std::memcpy(p, &v, 4); return; }
+            case 2: { uint16_t v = uint16_t(u); std::memcpy(p, &v, 2); return; }
+            case 1: p[0] = uint8_t(u); return;
+            default: break;
+        }
         for (int i = 0; i < width; ++i) p[i] = uint8_t(u >> (8 * i));
     }
     // 8-byte load/store (the scalar slot width; mirrors frame_load64/store64).
@@ -506,10 +521,9 @@ struct InterpCtx {
 
     // Write a scalar int dst vreg (mirrors pin_int_dst). If meta.frame_off != 0,
     // store to the frame slot + record; else store to the value table.
-    void write_int_dst(VReg dst, const ThinMeta& meta, const Type* ty, int64_t val) {
+    void write_int_dst(VReg dst, int32_t off, const Type* ty, int64_t val) {
         if (dst == 0) return;
         int64_t norm = normalize_int(val, ty);
-        int32_t off = meta.frame_off;
         if (off != 0) {
             frame.store64(off, norm);
             vw(dst) = {off, ty};
@@ -521,9 +535,8 @@ struct InterpCtx {
         }
     }
     // Write a float dst vreg (mirrors pin_float_dst).
-    void write_float_dst(VReg dst, const ThinMeta& meta, const Type* ty, double val) {
+    void write_float_dst(VReg dst, int32_t off, const Type* ty, double val) {
         if (dst == 0) return;
-        int32_t off = meta.frame_off;
         const bool is_f32 = ty && ty->prim == Prim::F32;
         // An f32 vreg never carries extra precision: the frame path stores a
         // float, and the value-table path must hold the same rounded value
@@ -542,12 +555,11 @@ struct InterpCtx {
         }
     }
     // Write a slice/lambda dst vreg {ptr, len} (mirrors pin_slice_dst).
-    void write_slice_dst(VReg dst, const ThinMeta& meta, const Type* ty,
+    void write_slice_dst(VReg dst, int32_t off, const Type* ty,
                          int64_t ptr, int64_t len) {
         if (dst == 0) return;
         vw(dst).type = ty;
         vw(dst + 1);   // range check before any store
-        int32_t off = meta.frame_off;
         if (off != 0) {
             frame.store64(off, ptr);
             frame.store64(off + 8, len);
@@ -1316,15 +1328,15 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 
             // ── constants ──
             case ThinOp::ConstInt:
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, in.imm.i);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, in.imm.i);
                 break;
             case ThinOp::ConstBool:
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, in.imm.i ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, in.imm.i ? 1 : 0);
                 break;
             case ThinOp::ConstFloat: {
                 bool is_f32 = (in.meta.is_f32 != 0);
                 double v = is_f32 ? double(float(in.imm.f)) : in.imm.f;
-                ic.write_float_dst(in.dst, in.meta, in.meta.type, v);
+                ic.write_float_dst(in.dst, in.meta.frame_off, in.meta.type, v);
                 break;
             }
             case ThinOp::ConstStringRef:
@@ -1385,7 +1397,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 } else if (len > 0) {
                     std::memcpy(dst, src, size_t(len));
                 }
-                ic.write_slice_dst(in.dst, in.meta, in.meta.type, intptr_t(dst), len);
+                ic.write_slice_dst(in.dst, in.meta.frame_off, in.meta.type, intptr_t(dst), len);
                 break;
             }
 
@@ -1395,12 +1407,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // recover src1's type if not stamped
                 { if (!ty) ty = ic.vi(in.src1).type; }
                 if (ty && ty->is_float()) {
-                    ic.write_float_dst(in.dst, in.meta, ty, ic.read_float_vreg(in.src1));
+                    ic.write_float_dst(in.dst, in.meta.frame_off, ty, ic.read_float_vreg(in.src1));
                 } else if (ty && (ty->is_slice || ty->is_lambda)) {
                     int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
-                    ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                    ic.write_slice_dst(in.dst, in.meta.frame_off, ty, ptr, len);
                 } else {
-                    ic.write_int_dst(in.dst, in.meta, ty, ic.read_int_vreg(in.src1));
+                    ic.write_int_dst(in.dst, in.meta.frame_off, ty, ic.read_int_vreg(in.src1));
                 }
                 break;
             }
@@ -1414,16 +1426,16 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         double v;
                         if (ty->prim == Prim::F32) { float f; std::memcpy(&f, p, 4); v = double(f); }
                         else { std::memcpy(&v, p, 8); }
-                        ic.write_float_dst(in.dst, in.meta, ty, v);
+                        ic.write_float_dst(in.dst, in.meta.frame_off, ty, v);
                     } else if (ty && (ty->is_slice || ty->is_lambda)) {
                         int64_t ptr, len; std::memcpy(&ptr, p, 8); std::memcpy(&len, p + 8, 8);
-                        ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                        ic.write_slice_dst(in.dst, in.meta.frame_off, ty, ptr, len);
                     } else {
                         int64_t v = 0;
                         for (int b = 0; b < in.meta.width; ++b)
                             v = int64_t(uint64_t(v) | (uint64_t(p[b]) << (8 * b)));
                         v = normalize_int(v, ty);
-                        ic.write_int_dst(in.dst, in.meta, ty, v);
+                        ic.write_int_dst(in.dst, in.meta.frame_off, ty, v);
                     }
                     break;
                 }
@@ -1447,12 +1459,10 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // follow the slot together. thin_lower guarantees the slot is
                 // not written while such a value is live (R2: it copies the
                 // value to a rooted __argsnap$ temp first).
-                ThinMeta snap = in.meta;
-                snap.frame_off = 0;
                 if (ty && ty->is_float()) {
                     double v = (ty->prim == Prim::F32) ? double(ic.frame.load_f32(in.meta.frame_off))
                                                        : ic.frame.load_f64(in.meta.frame_off);
-                    ic.write_float_dst(in.dst, snap, ty, v);
+                    ic.write_float_dst(in.dst, 0, ty, v);
                     break;
                 }
                 if (ty && (ty->is_slice || ty->is_lambda)) {
@@ -1460,7 +1470,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int64_t len = ic.frame.load64(in.meta.frame_off + 8);
                     const bool rooted = ic.ctx.use_gc_env &&
                         (ty->is_lambda || ic.gc_root_slot(in.meta.frame_off + 8));
-                    ic.write_slice_dst(in.dst, rooted ? in.meta : snap, ty, ptr, len);
+                    ic.write_slice_dst(in.dst, rooted ? in.meta.frame_off : 0, ty, ptr, len);
                     break;
                 }
                 int64_t raw = ic.frame.load64(in.meta.frame_off);
@@ -1474,7 +1484,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // words from the pair home); scalar reads use the home first.
                     break;
                 }
-                ic.write_int_dst(in.dst, snap, ty, normalize_int(raw, ty));
+                ic.write_int_dst(in.dst, 0, ty, normalize_int(raw, ty));
                 break;
             }
             case ThinOp::StoreFrame: {
@@ -1564,14 +1574,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int64_t ptr, len;
                     std::memcpy(&ptr, gp, 8); std::memcpy(&len, gp + 8, 8);
                     if (ty->is_slice) ptr += gbase;  // relative -> absolute (mirrors emit_arm64)
-                    ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                    ic.write_slice_dst(in.dst, in.meta.frame_off, ty, ptr, len);
                     break;
                 }
                 if (ty && ty->is_float()) {
                     double v;
                     if (ty->prim == Prim::F32) { float f; std::memcpy(&f, gp, 4); v = double(f); }
                     else { std::memcpy(&v, gp, 8); }
-                    ic.write_float_dst(in.dst, in.meta, ty, v);
+                    ic.write_float_dst(in.dst, in.meta.frame_off, ty, v);
                     break;
                 }
                 // Read exactly the field's width: a packed narrow field at the
@@ -1580,7 +1590,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 uint64_t u = 0;
                 for (int b = 0; b < w; ++b) u |= uint64_t(gp[b]) << (8 * b);
                 int64_t v = normalize_int(int64_t(u), ty);
-                ic.write_int_dst(in.dst, in.meta, ty, v);
+                ic.write_int_dst(in.dst, in.meta.frame_off, ty, v);
                 break;
             }
             case ThinOp::StoreGlobal: {
@@ -1682,7 +1692,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     break;
                 default: break;
                 }
-                ic.write_int_dst(in.dst, in.meta, ty, r);
+                ic.write_int_dst(in.dst, in.meta.frame_off, ty, r);
                 break;
             }
             case ThinOp::Div: case ThinOp::Mod: {
@@ -1714,12 +1724,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 } else {
                     r = is_unsigned ? int64_t(uint64_t(a) % uint64_t(b)) : (a % b);
                 }
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, r);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, r);
                 break;
             }
             case ThinOp::Neg: {
                 int64_t a = ic.read_int_vreg(in.src1);
-                ic.write_int_dst(in.dst, in.meta, in.meta.type,
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type,
                                  int64_t(uint64_t(0) - uint64_t(a)));  // wraps INT64_MIN
                 break;
             }
@@ -1727,12 +1737,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // logical not: (x == 0) ? 1 : 0
                 int64_t a = ic.read_int_vreg(in.src1);
                 const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-                ic.write_int_dst(in.dst, in.meta, resty, (a == 0) ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, resty, (a == 0) ? 1 : 0);
                 break;
             }
             case ThinOp::BitNot: {
                 int64_t a = ic.read_int_vreg(in.src1);
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, ~a);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, ~a);
                 break;
             }
 
@@ -1753,7 +1763,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 default: break;
                 }
                 if (is_f32) r = double(float(r));
-                ic.write_float_dst(in.dst, in.meta, in.meta.type, r);
+                ic.write_float_dst(in.dst, in.meta.frame_off, in.meta.type, r);
                 break;
             }
 
@@ -1806,7 +1816,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     }
                 }
                 const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-                ic.write_int_dst(in.dst, in.meta, resty, result_bool ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, resty, result_bool ? 1 : 0);
                 break;
             }
 
@@ -1819,7 +1829,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 bool b = ic.read_int_vreg(in.src2) != 0;
                 bool r = (in.op == ThinOp::LAnd) ? (a && b) : (a || b);
                 const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-                ic.write_int_dst(in.dst, in.meta, resty, r ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, resty, r ? 1 : 0);
                 break;
             }
 
@@ -1833,7 +1843,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 bool to_int = to && to->is_int() && !to->is_fn_handle && to->struct_name.empty();
                 // same type: just move
                 if (from && to && from->same(*to)) {
-                    ic.write_int_dst(in.dst, in.meta, to, ic.read_int_vreg(in.src1));
+                    ic.write_int_dst(in.dst, in.meta.frame_off, to, ic.read_int_vreg(in.src1));
                     break;
                 }
                 // int -> int (width change): normalize to target width
@@ -1843,13 +1853,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // normalize_x9(from) before the convert), then to the TO width
                     v = normalize_int(v, from);
                     v = normalize_int(v, to);
-                    ic.write_int_dst(in.dst, in.meta, to, v);
+                    ic.write_int_dst(in.dst, in.meta.frame_off, to, v);
                     break;
                 }
                 // float -> float (f32<->f64)
                 if (from && to && from->is_float() && to->is_float()) {
                     double v = ic.read_float_vreg(in.src1);
-                    ic.write_float_dst(in.dst, in.meta, to, v);
+                    ic.write_float_dst(in.dst, in.meta.frame_off, to, v);
                     break;
                 }
                 // int -> float, signed and unsigned sources: ONE rounding to
@@ -1866,7 +1876,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     double d;
                     if (u64src) d = f32 ? double(numconv::u64_to_f32(uint64_t(v))) : numconv::u64_to_f64(uint64_t(v));
                     else        d = f32 ? double(numconv::i64_to_f32(v))           : numconv::i64_to_f64(v);
-                    ic.write_float_dst(in.dst, in.meta, to, d);
+                    ic.write_float_dst(in.dst, in.meta.frame_off, to, d);
                     break;
                 }
                 // float -> int: saturating at the TARGET width, signed and
@@ -1874,7 +1884,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (from && from->is_float() && to_int) {
                     double v = ic.read_float_vreg(in.src1);
                     int64_t r = numconv::f64_to_int_sat(v, int_bits(to), to->is_uint());
-                    ic.write_int_dst(in.dst, in.meta, to, r);
+                    ic.write_int_dst(in.dst, in.meta.frame_off, to, r);
                     break;
                 }
                 EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
@@ -1963,16 +1973,16 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // place the result
                     if (in.dst != 0 && !ret_struct) {
                         if (in.ret_type && in.ret_type->is_float()) {
-                            ic.write_float_dst(in.dst, in.meta, in.ret_type, ncr.f);
+                            ic.write_float_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.f);
                         } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
                             // native slice return: the result is {ptr, len} in 2
                             // words — but call_native_typed returns a single int64_t.
                             // Slice-returning natives are not in the standard set;
                             // treat the int result as the ptr + read len from... we
                             // don't have it. This case is not exercised by the tests.
-                            ic.write_int_dst(in.dst, in.meta, in.ret_type, ncr.i);
+                            ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.i);
                         } else if (!in.ret_type || !in.ret_type->is_void()) {
-                            ic.write_int_dst(in.dst, in.meta, in.ret_type, ncr.i);
+                            ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.i);
                         }
                     }
                     break;
@@ -2129,11 +2139,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // place the callee's result into the caller's dst vreg
                 if (in.dst != 0 && !ret_struct) {
                     if (in.ret_type && in.ret_type->is_float()) {
-                        ic.write_float_dst(in.dst, in.meta, in.ret_type, cr.f);
+                        ic.write_float_dst(in.dst, in.meta.frame_off, in.ret_type, cr.f);
                     } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
-                        ic.write_slice_dst(in.dst, in.meta, in.ret_type, cr.slice_ptr, cr.slice_len);
+                        ic.write_slice_dst(in.dst, in.meta.frame_off, in.ret_type, cr.slice_ptr, cr.slice_len);
                     } else if (!in.ret_type || !in.ret_type->is_void()) {
-                        ic.write_int_dst(in.dst, in.meta, in.ret_type, cr.i);
+                        ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, cr.i);
                     }
                 } else if (ret_struct && in.dst != 0) {
                     // struct-by-ptr: the callee wrote through mc.struct_ret_dest.
@@ -2156,7 +2166,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int32_t addr_off = in.meta.frame_off + in.meta.field_off;
                 int64_t addr = intptr_t(ic.frame.addr(addr_off));
                 const Type* ty = in.meta.type ? in.meta.type : &type_i64();
-                ic.write_int_dst(in.dst, in.meta, ty, addr);
+                ic.write_int_dst(in.dst, in.meta.frame_off, ty, addr);
                 break;
             }
             case ThinOp::IndexAddr: {
@@ -2185,8 +2195,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // Pin the dst with a FRESH meta (frame_off=0) so the address
                 // result does NOT overwrite the backing array slot (mirrors
                 // emit_arm64's IndexAddr pin with a temporary home meta).
-                ThinMeta home{}; home.type = &type_i64(); home.width = 8;
-                ic.write_int_dst(in.dst, home, &type_i64(), addr);
+                ic.write_int_dst(in.dst, 0, &type_i64(), addr);
                 break;
             }
             case ThinOp::BoundsCheck: {
@@ -2218,8 +2227,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // emit_arm64 MakeSlice). Both words are reset (no stale home
                 // can survive on the len word).
                 if (in.dst == 0) break;
-                ThinMeta home{}; home.type = in.meta.type;
-                ic.write_slice_dst(in.dst, home, in.meta.type, ptr, len);
+                ic.write_slice_dst(in.dst, 0, in.meta.type, ptr, len);
                 break;
             }
             case ThinOp::StructLitInit: {
