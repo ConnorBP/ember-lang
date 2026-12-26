@@ -843,6 +843,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    if (synth.sched) synth.sched->user_gain.store(ember::pocket::volume_gain(volume_now), std::memory_order_relaxed);
+    if (!opt.quiet) {   // what the window starts with, after the command line, the environment and the file (tests read it)
+        std::printf("SETTINGS volume=%d look=%s border=%s calm=%d speed=%d\n", volume_now, ember::display::look_name(look_now),
+                    border_now == ember::shell::Border::Handheld ? "handheld" : "full", calm_now ? 1 : 0, speed_now ? 1 : 0);
+        std::fflush(stdout);
+    }
     ember::lt_event("audio_done");
     InputState input;
     input.init_from_env();
