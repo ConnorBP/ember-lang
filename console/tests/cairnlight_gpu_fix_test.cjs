@@ -38,7 +38,7 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
 
 (async () => {
   // reach: a wall of cairnstone (7 x 7 blocks, larger the farther) on the ray through the middle of the picture, `t` blocks along it
-  for (const [view, reach, t, pitch] of [[0, 40, 36, 40], [0, 40, 38, 60], [1, 80, 76, 25], [2, 112, 106, 15]]) {
+  for (const [view, reach, t, pitch] of [[0, 64, 60, 40], [0, 64, 62, 60], [1, 128, 122, 25], [2, 160, 154, 15]]) {
     const o = { x: 70.5, z: t > 60 ? 40.5 : 150.5, yaw: 0, pitch };
     let base;
     { const a = await open(view, o); settle(a.s, 8); base = fb(a.M); }
@@ -77,7 +77,13 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     check(ring > 10, 'water: the breath rings are drawn (' + ring + ' ring pixels)');
     check(px(6, 104) !== C_TIDE && px(6, 104) === C_NIGHT, 'water: the inside of the first ring is the dark backing, not the same blue (index ' + px(6, 104) + ')');
     let tide = 0; for (let x = 0; x < 160; x++) for (let y = 0; y < 60; y++) if (px(x, y) === C_TIDE) tide++;
-    check(tide < 100, 'water: the view under water is not the open blue sky (' + tide + ' TIDE pixels in the top rows)');
+    // the view under water is the water's blue (TIDE, in places) and is not the open sky's picture: the same look from just above the sea differs in a sixth or more of the pixels of the top rows
+    const above = await open(1, { x: 245.5, y: 14.6, z: 128.5, yaw: 270, pitch: 30 });
+    settle(above.s, 40);
+    const fa = fb(above.M);
+    let differ = 0; for (let x = 0; x < 160; x++) for (let y = 12; y < 60; y++) if (px(x, y) !== fa[y * 160 + x]) differ++;
+    check(tide > 300, 'water: the view under water is the water\'s blue (' + tide + ' TIDE pixels in the top rows)');
+    check(differ > 0.15 * 48 * 160, 'water: the view under water is not the open sky\'s picture (' + differ + ' of ' + 48 * 160 + ' pixels differ from the look above the sea; the sea's top rows share the sky's blue)');
   }
   if (failures) { console.log('cairnlight_gpu_fix_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_gpu_fix_test: PASS');

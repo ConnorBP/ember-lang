@@ -87,6 +87,7 @@ fn tick() {
     if (op == 15) { tracen(g_hit); tracen(place_target()); tracen(g_sel); tracen(g_yaw16); tracen(g_pitch16); }
     if (op == 13) { g_cl_viol = 0; }
     if (op == 16) { vox_set(load(51), load(52), load(53), load(54)); }
+    if (op == 99) { let n: i64 = load(54); for (let mut i: i64 = 0; i < n; i += 1) { for (let mut k: i64 = 0; k < n; k += 1) { vox_set(load(51) + i, load(52), load(53) + k, load(55)); } } }   // a flat raft of blocks, n x n
     if (op == 17) { save_world(); }
     if (op == 18) { fall_check(load(51), load(52), load(53)); }
     if (op == 19) { g_fall = 0; }

@@ -375,7 +375,7 @@ fn land(x: f32, y: f32) -> i64 {
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
     let mut b: f32 = 0.6;
-    // the fog, which begins late: whole steps toward the horizon's colour, the last a solid pale silhouette
+    // the haze: rises smoothly (f) from a tenth of the view, the last blocks a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
     if ((kind & 2) != 0) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
@@ -602,7 +602,7 @@ fn sea(x: f32, y: f32) -> i64 {
         let s: f32 = smoothstep(0.42, 0.80, d.y + 0.06 * w * fade);
         // the sun through the window: a bright spot that the swell pulls about
         let sp: f32 = smoothstep(0.965, 1.0, dot(d, gl_wsun) + 0.012 * w);
-        l = (0.28 + 0.72 * gl_day) * (60.0 + 74.0 * s + 12.0 * w * fade + 14.0 * max(w - 1.0, 0.0) * s + 90.0 * sp * gl_rays);
+        l = (0.28 + 0.72 * gl_day) * clamp(1.05 - 0.07 * up, 0.4, 1.0) * (60.0 + 74.0 * s + 12.0 * w * fade + 14.0 * max(w - 1.0, 0.0) * s + 90.0 * sp * gl_rays);
         far = tl;
         f = clamp(tl * 0.055, 0.0, 1.0) * (1.0 - sp);
     }
