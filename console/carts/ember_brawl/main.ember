@@ -1,0 +1,41 @@
+// EMBER BRAWL (cart id ember_brawl) - LOOK BOOK. The builder replaces this file; every other file stays.
+import "colours.ember";
+import "art_common.ember";
+import "art_flint1.ember";
+import "art_flint2.ember";
+import "art_flint3.ember";
+import "art_kettle1.ember";
+import "art_kettle2.ember";
+import "art_kettle3.ember";
+import "art_wick1.ember";
+import "art_wick2.ember";
+import "art_wick3.ember";
+import "art_nix1.ember";
+import "art_nix2.ember";
+import "art_nix3.ember";
+import "art_grate1.ember";
+import "art_grate2.ember";
+import "art_grate3.ember";
+import "art_grate4.ember";
+import "art_grate5.ember";
+import "figures.ember";
+import "stages.ember";
+
+global st: i64 = 0;
+global t: i64 = 0;
+@entry
+fn boot() -> i64 { art_common(); st = load(0); load_stage(st); return 1; }
+@on_tick
+fn tick() {
+    t += 1;
+    if (btnp(1)) { st = (st + 1) % 5; load_stage(st); }
+    cls(0);
+    let cam: i64 = 40;
+    stage_back(st, cam, t, 0);
+    let a: i64 = load(1);
+    let b: i64 = load(2);
+    color(0); rect(44, 124, 24, 2); rect(98, 124, 24, 2);
+    fig_draw(0, a, load(3), 56, 124, 1, false);
+    fig_draw(1, b, load(4), 110, 124, 0 - 1, false);
+    color(0); rect(0, 0, 160, 18); rect(0, 134, 160, 10);
+}

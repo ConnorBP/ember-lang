@@ -1,0 +1,457 @@
+// EMBER BRAWL - the five stages. The world is 240 wide; cam is its left edge on the screen (0 to 80). The feet stand on y 124.
+// load_stage(st) once: colours and sprites (slots 40 to 47). stage_back(st, cam, t, cheer) each tick before the figures: t is a clock that never
+// stops, cheer counts down from 40 after a heavy blow (the crowd hops). Nothing here is lit: no light plane during a fight.
+const FLOOR_Y: i64 = 124;
+const S_CR: i64 = 40;                    // 40, 41 the crowd of the stage; 42 to 47 its things
+
+const WAVE: i64[32] = [0, 12, 24, 36, 45, 53, 59, 63, 64, 63, 59, 53, 45, 36, 24, 12, 0, -12, -24, -36, -45, -53, -59, -63, -64, -63, -59, -53, -45, -36, -24, -12];
+fn wv(a: i64) -> i64 { return WAVE[a & 31]; }
+
+fn load_stage(st: i64) {
+    pal_stage(st);
+    if (st == 0) { art_fair(); } else if (st == 1) { art_kitchen(); } else if (st == 2) { art_chapel(); } else if (st == 3) { art_attic(); } else { art_hall(); }
+}
+
+fn art_fair() {
+    sprite(r"""
+.00....00..
+0440..0440.
+04440044440
+.0444444440
+04474447440
+04474447440
+04444444440
+.044400440.
+.0444444440
+04444444440
+""", S_CR);
+    sprite(r"""
+...0000....
+..044440...
+.04444440..
+0447447440.
+0447447440.
+0444444440.
+.04400440..
+.044444440.
+04444444440
+04444444440
+""", 41);
+    sprite(r"""
+..0..
+.000.
+0bcb0
+bc7cb
+bc7cb
+0bcb0
+.000.
+..a..
+""", 42);
+}
+
+fn art_kitchen() {
+    sprite(r"""
+..000...
+.04440..
+0444440.
+0474740.
+0444440.
+.04440..
+.04040..
+.04440..
+0444440.
+0444440.
+""", S_CR);
+    sprite(r"""
+.0000000.
+044444440
+.0000000.
+044444440
+047444740
+047444740
+044000440
+044444440
+044444440
+.0000000.
+""", 41);
+    sprite(r"""
+.....00.....
+.....66.....
+.....66.....
+.....66.....
+.....66.....
+...000000...
+.0011111100.
+011111111160
+011111111160
+011111111160
+.0111111160.
+..00666600..
+....0000....
+""", 42);
+    sprite(r"""
+..00..
+..66..
+..66..
+..66..
+..66..
+..66..
+..66..
+..66..
+.0660.
+066660
+066660
+.0660.
+..00..
+""", 43);
+}
+
+fn art_chapel() {
+    sprite(r"""
+....00....
+...0440...
+..044440..
+.04400440.
+.04000040.
+.04c00c40.
+.04000040.
+0444004440
+0444444440
+0444444440
+""", S_CR);
+    sprite(r"""
+...00....
+..0440...
+.044440..
+04400440.
+0400c0c40
+040000040
+044004440
+044444440
+044444440
+""", 41);
+    sprite(r"""
+..b..
+.bcb.
+.b7b.
+.0c0.
+09990
+09990
+09990
+09990
+09990
+""", 42);
+    sprite(r"""
+..b..
+..cb.
+.bcb.
+.070.
+09990
+09990
+09990
+09990
+09990
+""", 43);
+}
+
+fn art_attic() {
+    sprite(r"""
+....0000....
+..00444400..
+.0444444440.
+.0440440440.
+.0440440440.
+044444444440
+044444444440
+044444444440
+044444444440
+0440440440 40
+""", S_CR);
+    sprite(r"""
+...00000...
+..0444440..
+.044444440.
+.040040040.
+.044444440.
+04444444440
+04444444440
+04444444440
+04044404440
+""", 41);
+    sprite(r"""
+000000.000000
+0444440444440
+0477740477740
+0444440444440
+0477740477740
+0444440444440
+0eeeee0eeeee0
+.00000.00000.
+""", 42);
+    sprite(r"""
+00.......00
+0000.0.0000
+.000000000.
+..0.000.0..
+.....0.....
+""", 43);
+    sprite(r"""
+..000..
+.0ccc0.
+0cc7cc0
+0c7ccc0
+0cccc90
+.0cc90.
+..000..
+""", 44);
+}
+
+fn art_hall() {
+    sprite(r"""
+...0000....
+.00111100..
+0111111110.
+01c111c1110
+01c111c1110
+01111111110
+0110a0a0110
+01111111110
+.011111110.
+""", S_CR);
+    sprite(r"""
+..000...
+.01110..
+0111110.
+01c1c110
+01111110
+011aa110
+01111110
+.011110.
+""", 41);
+    sprite(r"""
+.000.
+01110
+01.10
+01.10
+01.10
+01110
+.010.
+""", 42);
+}
+
+// one row of onlookers behind a rail: they breathe, look and hop when a blow lands
+fn crowd(ox: i64, y: i64, n: i64, step: i64, t: i64, cheer: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let x: i64 = i * step - ox + (i * 5) % 4;
+        if (x < 0 - 14 || x > 160) { continue; }
+        let mut up: i64 = ((t / 24 + i * 3) % 5) == 0 ? 1 : 0;
+        if (cheer > 0) { let h: i64 = (cheer + i * 7) % 14; up += h < 7 ? h : 14 - h; }
+        spr(S_CR + (i * 3 / 2) % 2, x, y - up, (i % 3) == 1 ? 1 : 0);
+    }
+}
+
+fn floor_boards(cam: i64, y0: i64, seam: i64) {
+    color(5); rect(0, y0, 160, 134 - y0);
+    color(seam); rect(0, y0, 160, 1); rect(0, y0 + 5, 160, 1); rect(0, y0 + 13, 160, 1);
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let x: i64 = i * 34 - cam;
+        rect(x + 12, y0 + 1, 1, 4); rect(x + 26, y0 + 6, 1, 7); rect(x + 4, y0 + 14, 1, 12);
+    }
+}
+
+fn st_fair(cam: i64, t: i64, cheer: i64) {
+    color(2); rect(0, 18, 160, 92);
+    let f: i64 = cam / 4;
+    for (let mut i: i64 = 0; i < 14; i += 1) { if ((t / 16 + i * 5) % 9 != 0) { pset((i * 47 + 9) % 176 - f, 20 + (i * 29) % 44, i % 4 == 0 ? 7 : 4); } }
+    // a rocket now and then: a ring of sparks that grows and falls
+    let p: i64 = t % 220;
+    if (p < 46) {
+        let cx: i64 = 24 + ((t / 220) * 53) % 110 - f;
+        let c: i64 = (t / 220) % 3;
+        for (let mut i: i64 = 0; i < 12; i += 1) {
+            let r: i64 = p < 24 ? p : 24;
+            let x: i64 = cx + wv(i * 8 / 3 + 8) * r / 64;
+            let y: i64 = 36 + wv(i * 8 / 3) * r / 80 + p * p / 260;
+            if (p < 30 || (i + p) % 2 == 0) { pset(x, y, p < 12 ? 7 : (c == 0 ? 12 : (c == 1 ? 14 : 13))); }
+        }
+    }
+    // the big wheel
+    let wx: i64 = 98 - f;
+    let wy: i64 = 62;
+    color(3); circb(wx, wy, 34); circb(wx, wy, 33); circb(wx, wy, 12);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let a: i64 = i * 4 + (t / 12) % 32;
+        let fx: i64 = wv(a + 8) * 33 / 64;
+        let fy: i64 = wv(a) * 33 / 64;
+        color(3); line(wx, wy, wx + fx, wy + fy);
+        color(4); rect(wx + fx - 3, wy + fy, 7, 5); pset(wx + fx, wy + fy + 2, 12);
+    }
+    color(3); line(wx - 2, wy, wx - 18, 104); line(wx + 2, wy, wx + 18, 104);
+    // the hill, the tents
+    let m: i64 = cam / 2;
+    color(3); circ(20 - f, 128, 42); circ(150 - f, 134, 44);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let x: i64 = i * 78 - 6 - m;
+        color(4); line(x + 22, 70, x, 84); line(x + 22, 70, x + 44, 84);
+        for (let mut k: i64 = 0; k < 11; k += 1) { color(k % 2 == 0 ? 4 : (i % 2 == 0 ? 8 : 3)); rect(x + k * 4, 84, 4, 6 - (k % 2)); let h: i64 = k < 6 ? k * 14 / 6 : (11 - k) * 14 / 6; rect(x + k * 4, 84 - h, 4, h); }
+        color(2); rect(x + 3, 90, 38, 18);
+    }
+    // the string of lanterns
+    for (let mut i: i64 = 0; i < 7; i += 1) {
+        let x: i64 = i * 36 - m - 10;
+        color(4); line(x, 52, x + 18, 58); line(x + 18, 58, x + 36, 52);
+        spr(42, x + 16 + wv(t / 5 + i * 9) / 40, 58, 0);
+    }
+    crowd(m, 99, 18, 12, t, cheer);
+    color(1); rect(0, 105, 160, 4); color(4); rect(0, 105, 160, 1);
+    floor_boards(cam, 109, 3);
+}
+
+fn st_kitchen(cam: i64, t: i64, cheer: i64) {
+    let f: i64 = cam / 2;
+    color(3); rect(0, 18, 160, 92);
+    color(2);
+    for (let mut y: i64 = 28; y < 108; y += 12) { rect(0, y, 160, 1); }
+    for (let mut i: i64 = 0; i < 17; i += 1) { let x: i64 = i * 14 - f; for (let mut y: i64 = 18; y < 108; y += 24) { rect(x, y - 1, 1, 12); rect(x + 7, y + 11, 1, 12); } }
+    // the stove: a black house of iron with a mouth of fire
+    let s: i64 = 70 - f;
+    color(0); rect(s, 58, 76, 52); color(1); rect(s + 1, 59, 74, 50); color(6); rect(s, 58, 76, 2);
+    color(0); rect(s + 24, 72, 28, 22); color(8); rect(s + 26, 74, 24, 18);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let h: i64 = 7 + wv(t / 3 + i * 11) / 16 + (i % 3) * 2;
+        color(10); rect(s + 26 + i * 3, 92 - h, 3, h); color(11); rect(s + 27 + i * 3, 92 - h / 2, 2, h / 2);
+    }
+    color(6); rect(s + 24, 82, 28, 1); rect(s + 6, 66, 12, 2); rect(s + 58, 66, 12, 2);
+    // two pots and their steam
+    for (let mut k: i64 = 0; k < 2; k += 1) {
+        let x: i64 = s + 8 + k * 38;
+        color(0); rect(x, 46, 24, 13); color(4); rect(x + 1, 47, 22, 11); color(6); rect(x + 1, 47, 22, 1);
+        let lid: i64 = (t / 7 + k * 3) % 6 == 0 ? 1 : 0;
+        color(0); rect(x - 1, 43 - lid, 26, 3); color(6); rect(x, 44 - lid, 24, 1);
+        color(4);
+        for (let mut i: i64 = 0; i < 4; i += 1) { let a: i64 = (t / 2 + i * 11 + k * 5) % 44; circ(x + 11 + wv(a + i * 9) / 16, 41 - a / 2, a < 12 ? 1 : (a < 34 ? 3 : 2)); }
+    }
+    // pans and ladles on a rail
+    color(6); rect(0, 27, 160, 1); color(0); rect(0, 28, 160, 1);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let x: i64 = i * 27 - f + 4;
+        let sw: i64 = wv(t / 4 + i * 5) * (cheer > 0 ? 3 : 1) / 64;
+        if (x > 0 - 16 && x < 160) { spr(i % 2 == 0 ? 42 : 43, x + sw, 28, 0); }
+    }
+    // the shelf with those who came to look
+    color(0); rect(0, 104, 160, 1);
+    crowd(f, 97, 16, 14, t, cheer);
+    color(1); rect(0, 105, 160, 4); color(4); rect(0, 105, 160, 1);
+    // chequered floor
+    color(5); rect(0, 109, 160, 25);
+    for (let mut r: i64 = 0; r < 3; r += 1) {
+        let y: i64 = r == 0 ? 109 : (r == 1 ? 114 : 122);
+        let h: i64 = r == 0 ? 5 : (r == 1 ? 8 : 12);
+        for (let mut i: i64 = 0; i < 9; i += 1) { color(3); rect(i * 32 + r * 16 - cam - 16, y, 16, h); }
+    }
+}
+
+fn st_chapel(cam: i64, t: i64, cheer: i64) {
+    let f: i64 = cam / 4;
+    let m: i64 = cam / 2;
+    color(2); rect(0, 18, 160, 92);
+    // the round window
+    let wx: i64 = 90 - f;
+    color(4); circ(wx, 50, 27); color(0); circ(wx, 50, 25);
+    let spin: i64 = t / 40;
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let a: i64 = i * 4;
+        let k: i64 = (i + spin) % 4;
+        color(k == 0 ? 10 : (k == 1 ? 12 : (k == 2 ? 14 : 13)));
+        circ(wx + wv(a + 8) * 17 / 64, 50 + wv(a) * 17 / 64, 5);
+    }
+    color(7); circ(wx, 50, 5); color(12); circ(wx, 50, 3);
+    // pillars and arches
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let x: i64 = i * 80 - m + 56 - 80;
+        color(3); rect(x, 40, 14, 70); color(4); rect(x + 2, 40, 2, 70); color(3); rect(x - 3, 36, 20, 4); rect(x - 3, 98, 20, 11);
+        color(4); rect(x - 3, 36, 20, 1);
+        color(3); for (let mut k: i64 = 0; k < 9; k += 1) { let h: i64 = 18 - k * k / 4; rect(x + 14 + k * 4, 18, 4, h); rect(x - k * 4 - 4, 18, 4, h); }
+        rect(x - 2, 18, 18, 18);
+    }
+    // three steps of candles; they burn higher when the crowd is happy
+    for (let mut i: i64 = 0; i < 20; i += 1) {
+        let x: i64 = i * 11 - m;
+        let y: i64 = 84 + (i % 3) * 3;
+        if (x > 0 - 6 && x < 160) { spr(42 + ((t / 9 + i * 5) % 3 == 0 ? 1 : 0), x, y - (cheer > 0 && (cheer / 4 + i) % 2 == 0 ? 1 : 0), 0); }
+    }
+    color(3); rect(0, 96, 160, 14);
+    crowd(m, 98, 16, 14, t, cheer);
+    color(1); rect(0, 106, 160, 3); color(4); rect(0, 106, 160, 1);
+    floor_boards(cam, 109, 3);
+    color(8); rect(0, 116, 160, 14); color(9); rect(0, 116, 160, 1); rect(0, 129, 160, 1);
+    for (let mut i: i64 = 0; i < 12; i += 1) { pset(i * 22 - cam + 8, 118, 9); pset(i * 22 - cam + 19, 127, 9); }
+}
+
+fn st_attic(cam: i64, t: i64, cheer: i64) {
+    let f: i64 = cam / 4;
+    let m: i64 = cam / 2;
+    color(2); rect(0, 18, 160, 92);
+    // the window and the moon behind it
+    let wx: i64 = 66 - f;
+    color(3); circ(wx, 52, 29); color(0); circ(wx, 52, 27); color(4); circ(wx, 52, 25);
+    color(6); circ(wx + 7, 48, 13); color(7); circ(wx + 8, 47, 11); color(6); circ(wx + 4, 44, 2); circ(wx + 11, 51, 3);
+    let cl: i64 = (t / 14) % 90;
+    color(3); for (let mut k: i64 = 0; k < 3; k += 1) { let x: i64 = wx - 24 + cl + k * 5; if (x > wx - 22 && x < wx + 18) { circ(x, 56 + k % 2, 3 - k % 2); } }
+    color(0); rect(wx - 1, 25, 2, 54); rect(wx - 27, 51, 54, 2);
+    // the moon's light on the wall, rafters across it
+    color(3); for (let mut k: i64 = 0; k < 17; k += 1) { line(wx - 2 + k * 3, 82, wx + 30 + k * 3, 108); }
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let x: i64 = i * 60 - m - 24;
+        color(3); rect(x, 18, 6, 92); color(4); rect(x, 18, 1, 92);
+        color(3); for (let mut k: i64 = 0; k < 5; k += 1) { line(x + 6, 40 + k, x + 28 + k, 18); line(x, 40 + k, x - 22 - k, 18); }
+    }
+    // a tall clock whose pendulum swings
+    let cx: i64 = 138 - m;
+    color(0); rect(cx - 11, 40, 22, 69); color(1); rect(cx - 10, 41, 20, 67); color(9); circ(cx, 51, 7); color(7); circ(cx, 51, 6);
+    color(0); line(cx, 51, cx, 47); line(cx, 51, cx + wv(t / 60) / 16, 51 + wv(t / 60 + 8) / 16); rect(cx - 6, 64, 12, 36); color(2); rect(cx - 5, 65, 10, 34);
+    let sw: i64 = wv(t / 4) * 4 / 64;
+    color(6); line(cx, 65, cx + sw, 88); spr(44, cx + sw - 3, 86, 0);
+    // books that fly, a bat
+    for (let mut i: i64 = 0; i < 3; i += 1) { spr(42, 14 + i * 74 - m, 58 + i * 7 % 13 + wv(t / 5 + i * 12) / 16 - (cheer > 0 ? 3 : 0), 0); }
+    let b: i64 = t % 420;
+    if (b < 220) { spr(43, b - 20, 34 + wv(b / 4) / 12, (b / 6) % 2 == 0 ? 0 : 2); }
+    crowd(m, 99, 15, 16, t, cheer);
+    color(1); rect(0, 106, 160, 3); color(4); rect(0, 106, 160, 1);
+    floor_boards(cam, 109, 1);
+}
+
+fn st_hall(cam: i64, t: i64, cheer: i64) {
+    let f: i64 = cam / 4;
+    let m: i64 = cam / 2;
+    color(3); rect(0, 18, 160, 92);
+    color(2);
+    for (let mut r: i64 = 0; r < 12; r += 1) {
+        rect(0, 25 + r * 7, 160, 1);
+        for (let mut i: i64 = 0; i < 11; i += 1) { rect(i * 18 + (r % 2) * 9 - f, 19 + r * 7, 1, 6); }
+    }
+    // the great mouth: a dark arch, fire at its foot
+    let x: i64 = 48 - f;
+    color(0); circ(x + 42, 62, 44); rect(x - 2, 62, 89, 48); color(4); circ(x + 42, 62, 42); rect(x, 62, 85, 48); color(8); circ(x + 42, 64, 38); rect(x + 4, 64, 77, 46);
+    let hot: i64 = cheer > 0 ? 7 : 0;
+    for (let mut i: i64 = 0; i < 38; i += 1) {
+        let a: i64 = (i * 7 + t / 4) % 12;                      // tongues: a saw, bent by two slow waves
+        let h: i64 = (a < 6 ? a : 12 - a) * 3 + wv(t / 3 + i * 2) / 14 + wv(t / 7 - i * 3) / 10 + hot;
+        color(10); rect(x + 5 + i * 2, 92 - h, 2, h + 14);
+        if (h > 12) { color(11); rect(x + 5 + i * 2, 104 - h, 2, h - 8); }
+    }
+    color(8); rect(x + 4, 96, 77, 14);
+    // sparks that rise
+    for (let mut i: i64 = 0; i < 10; i += 1) { let a: i64 = (t + i * 37) % 90; pset(x + 8 + (i * 31) % 72 + wv(a / 3 + i * 5) / 16, 100 - a, a < 40 ? 12 : (a < 66 ? 11 : 10)); }
+    // chains
+    for (let mut i: i64 = 0; i < 4; i += 1) { let c: i64 = i * 66 - m + 6; for (let mut k: i64 = 0; k < 7 + i % 2 * 3; k += 1) { spr(42, c + wv(t / 9 + i * 7) * k / 200, 18 + k * 6, 0); } }
+    crowd(m, 99, 17, 13, t, cheer);
+    color(0); rect(0, 105, 160, 4); color(1); rect(0, 106, 160, 2);
+    // iron plates
+    color(5); rect(0, 109, 160, 25); color(1); rect(0, 109, 160, 1); rect(0, 117, 160, 1);
+    for (let mut i: i64 = 0; i < 7; i += 1) { let c: i64 = i * 40 - cam; color(1); rect(c, 110, 1, 7); rect(c + 20, 118, 1, 16); pset(c + 3, 112, 6); pset(c + 23, 121, 6); pset(c + 17, 121, 6); }
+}
+
+fn stage_back(st: i64, cam: i64, t: i64, cheer: i64) {
+    if (st == 0) { st_fair(cam, t, cheer); } else if (st == 1) { st_kitchen(cam, t, cheer); } else if (st == 2) { st_chapel(cam, t, cheer); } else if (st == 3) { st_attic(cam, t, cheer); } else { st_hall(cam, t, cheer); }
+}
