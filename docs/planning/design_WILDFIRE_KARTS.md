@@ -385,3 +385,23 @@ The art files need no change for any of it. If something looks wrong, look at `d
 ## 14. Left for later
 
 A second cup (four more tracks from the same data), mirrored tracks, the ghost of the best race, two players, slipstream, hills, a sky that changes on the last lap.
+
+---
+
+## 15. Built: where the cart differs from this design
+
+The cart is `console/carts/wildfire_karts/` (bundle `console/carts/wildfire_karts.ember`), its test `console/tests/wildfire_karts_test.cjs`. Files: `race.ember` (step, driver),
+`rules.ember` (race tick, things, hazards, fair play), `render.ember`, `cup.ember`, `game.ember`, `screens.ember`, `save.ember`, `audio.ember`, `main.ember`. The step is the model's, tick for tick
+(the test compares every field on every track); drifting beats braking by 24.8 s over the four tracks (model: 24.8), and by 6.4 s with the push at 0.
+
+Chosen where the design could not be built as written, or left open:
+
+- **A fireball cannot hit the player before it has been in the red box for 90 ticks** (`WARN_MIN`). Rivals still only throw from 600 units behind or more, but a player who has slowed to a crawl would
+  otherwise be hit with 30 ticks of warning. In that rare case the ball rolls through the kart. (The model has no such rule.)
+- **The title:** with a cup under way the first line reads GO ON; LEFT or RIGHT on it turns it into THE CUP (a new cup), which asks first (NO preselected). One race asks for the driver first, like the cup.
+- **The ticks of a broken-off race** are added to the player's cup time only, never to the race time (best race, the TIME flame and the table stay honest). A single race never touches the cup under way or its saved ticks.
+- **The 20 second count** when everybody but the player has finished is shown as LAST CALL n.
+- **Not built:** the hop of the kart when a drift begins (picture only); the scoreboard (the board stays dark: `scoreboard.ember`, SELECT on the title and `tools/market/leaderboards.cjs` are for the day the pars are measured).
+- **Changed in the layout files:** `view.ember` holds 96 things instead of 64 (eight karts, lanterns, balls and briars on top of the scenery); `cards.ember` and `menus.ember`
+  take the coach's line as numbers (`coach_text`) and not as text, so the lines can hold the seconds and counts they report.
+- The ending line for second and third place reads BUT THE ROAD KNOWS YOUR KART NOW. (the longer line did not fit the panel).
