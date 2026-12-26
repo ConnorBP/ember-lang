@@ -207,7 +207,7 @@ async function worldsModule(M) {
   const mr = await runMenu(null);
   check(mr && mr.before === 3 && mr.asked === -1 && mr.count === 2 && mr.list === '-3,7,0' && !mr.stored, 'the module: an erase and a list in the same tick: the erased world is gone from the store and from the list (' + JSON.stringify(mr) + ')');
   // the control: a driver whose list does not wait for the erases before it
-  class EagerDriver extends RegionDriver { constructor(M2, st) { super(M2, st); Object.defineProperty(this, 'erases', { get: function () { return Promise.resolve(); }, set: function () {} }); } }
+  class EagerDriver extends RegionDriver { constructor(M2, st) { super(M2, st); Object.defineProperty(this, 'erases', { get: function () { return { then: function (f) { return Promise.resolve(f()); } }; }, set: function () {} }); } }   // (the list starts at once)
   const me = await runMenu(EagerDriver);
   control(me && me.count === 3, 'a host that lists the worlds without waiting for the erase before it (' + JSON.stringify(me) + ')');
 }
