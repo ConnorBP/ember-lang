@@ -205,7 +205,7 @@ fn next_line(bx: i64, bz: i64, far: bool) {
         return;
     }
     if (near_seed > 0) { text("WALK FAR, THEN COME BACK"); return; }
-    text("A: SOW WHEAT ON THE SOIL");
+    if (on_plot(bx, bz)) { text("A: SOW WHEAT ON THE SOIL"); } else { text("WALK TO THE BROWN SOIL"); }
 }
 
 @on_tick
@@ -225,8 +225,8 @@ fn tick() {
     if (btnp(4)) { act(bx, bz); }
     if (btnp(5) && mx(ab(bx - (OX + 9)), ab(bz - OZ)) <= 3) { deposit(); }
     move_cow();
-    vox_cam(px, (height(bx, bz) + 2) * 256, pz);
-    vox_look(yaw, 0 - 90, 24, 0);
+    vox_cam(px, (height(bx, bz) + 3) * 256, pz);
+    vox_look(yaw, 0 - 160, 24, 0);
     cls(1);
     vox_draw();
     color(0);

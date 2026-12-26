@@ -189,6 +189,47 @@ async function worldsModule(M) {
   check(s.getSlot(0) === 3 && s.getSlot(1) === -3 && s.getSlot(2) === 7 && s.getSlot(3) === 12 && s.getSlot(4) === 0, 'the module: the cart reads three worlds, ascending, and 0 past the end (' + [0, 1, 2, 3, 4].map((i) => s.getSlot(i)).join(',') + ')');
 }
 
+// console/examples/farm.ember on the web module: the same scripted walk as the native test (vox_endless_test.cpp, farm_play): sow four plots, walk 150 blocks away, wait, come
+// back, harvest, put the grain in the crate. The world part of the screen at three moments must be the native pictures (console/tests/fixtures/farm_example.txt).
+async function farmWeb(M) {
+  const fx = {};
+  for (const l of fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'farm_example.txt'), 'utf8').split('\n')) { const m = /^(\w+) (\d+)$/.exec(l); if (m) fx[m[1]] = BigInt(m[2]); }
+  const src = fs.readFileSync(path.join(repo, 'console', 'examples', 'farm.ember'), 'utf8');
+  const be = new MemBackend();
+  const s = new Session(M, be, 'f:');
+  if (s.start(src) < 0) { console.log('region_store_test: the module cannot load the farm example yet (@wake, vox_world_count): skipped until the web modules are rebuilt'); return; }
+  const tk = async (b, n) => { for (let i = 0; i < (n || 1); i++) { M._ec_tick(b); s.driver.poll(); await tick(); } };
+  const press = async (bit) => { await tk(1 << bit); await tk(0); };
+  const pic = () => {
+    const fb = M._ec_framebuffer();
+    let h = 1469598103934665603n;
+    for (let i = 24 * 160; i < 130 * 160; i++) { h ^= BigInt(M.HEAPU8[fb + i]); h = BigInt.asUintN(64, h * 1099511628211n); }
+    return h;
+  };
+  let ready = false;
+  for (let t = 0; t < 3000 && !ready; t++) { await tk(0); if (M._ec_vox_info(9) >= 40) { await tk(0, 3); ready = true; } }
+  check(ready, 'farm: the view of the farm is made on the web');
+  await tk(1, 26); await press(4);
+  for (let k = 0; k < 3; k++) { await tk(1, 8); await press(4); }
+  await tk(0, 9);
+  const p0 = pic();
+  await tk(1, 552);
+  await tk(0, 1200);
+  const back = 26 + 24 + 552;
+  for (let t = 0; t < back + 60; t++) await tk(t < back ? 2 : 0);
+  const p1 = pic();
+  await tk(1, 26); await press(4); await press(4);
+  await tk(1, 16); await press(4); await press(4);
+  await tk(2, 18); await press(5);
+  const p2 = pic();
+  check(p0 === fx.sown, 'farm: the web draws the native picture of the sown field (' + p0 + ' and ' + fx.sown + ')');
+  check(p1 === fx.home, 'farm: the web draws the native picture of the ripe field after the walk away and back (' + p1 + ' and ' + fx.home + ')');
+  check(p2 === fx.crate, 'farm: the web draws the native picture after the harvest, at the crate (' + p2 + ' and ' + fx.crate + ')');
+  control(p0 !== p1 && p1 !== p2, 'the three pictures are three different pictures');
+  check(await s.flush(), 'farm: the web store has the farm');
+  check([...be.m.keys()].some((k) => /^f:reg:4242:/.test(k)), 'farm: the farm is stored in a region of world 4242');
+}
+
 // the control: one record per region, written in place
 class NaiveStore extends RegionStore {
   write(world, rx, rz, bytes) {
@@ -413,6 +454,7 @@ async function cuts(M, src) {
     process.exit(failures ? 1 : 0);
   }
   await worldsModule(M);
+  await farmWeb(M);
   await sameWorld(M, src);
   await sameThings(M, src);
   await cuts(M, src);

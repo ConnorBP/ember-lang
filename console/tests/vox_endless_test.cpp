@@ -1928,6 +1928,22 @@ fn wake_probe() {
 // ------------------------------------------------------------------ console/examples/farm.ember: sow, walk 150 blocks away, come back, harvest; the program killed at any moment
 // The farm lies at (100,000,000, -50,000,000). The player starts at (OX + 7, OZ - 3) looking along +z and walks 70 units (0.27 block) a tick, so a scripted walk is exact.
 const int64_t kOX = 100000000, kOZ = -50000000;
+// the view of the screen below the two lines of text (rows 24 to 129, the part that is the world) as a number, and a picture of the whole screen as a PPM when FARM_SHOT names a
+// folder (to look at what the example draws). The text has the store's state in it ("SAVING" or "SAVED"), which depends on the host's speed, so it is not part of the number.
+uint64_t farm_shot(const char* name) {
+  const uint8_t* fb = ec_framebuffer();
+  const uint8_t* pal = ec_palette_rgba();
+  uint64_t h = 1469598103934665603ull;
+  for (int i = 24 * 160; i < 130 * 160; ++i) { h ^= fb[i]; h *= 1099511628211ull; }
+  if (const char* dir = std::getenv("FARM_SHOT")) {
+    if (FILE* f = std::fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
+      std::fprintf(f, "P6\n160 144\n255\n");
+      for (int i = 0; i < 160 * 144; ++i) std::fwrite(pal + 4 * (fb[i] & 15), 1, 3, f);
+      std::fclose(f);
+    }
+  }
+  return h;
+}
 struct FarmRun {
   MemHost h;
   bool loaded = false;
@@ -1942,7 +1958,8 @@ struct FarmRun {
     if (from) h = *from;
     return true;
   }
-  bool ready(int max = 3000) { for (int t = 0; t < max; ++t) { tick(); if (ec_vox_info(9) >= 40 && vox::things_awake() >= 2) return true; } return false; }
+  // ready: the view is made 40 blocks round, and three ticks later the crate and the cow stand (the web test does the same, so the ticks are the same)
+  bool ready(int max = 3000) { for (int t = 0; t < max; ++t) { tick(); if (ec_vox_info(9) >= 40) { tick(0, 3); return vox::things_awake() >= 2; } } return false; }
   void flush() { for (int i = 0; i < 8; ++i) { ec_reg_flush(); h.poll(); h.poll(); if (!ec_reg_busy()) break; } }
 };
 int64_t farm_block(int64_t dx, int64_t dz) { return vox::get(kOX + dx, 20, kOZ + dz); }
@@ -1967,18 +1984,22 @@ FarmCounts farm_things() {   // what stands round the farm (awake): and whether 
 struct FarmOut {
   bool ok = false;
   std::vector<int64_t> before, home, after;
+  uint64_t pic[3] = {0, 0, 0};
   int64_t awake_home = -1, awake_far = -1, first_sight_bad = 0, crate_grain = -1, crops_left = -1, ripe_ticks = 0;
   MemHost kept;
-  bool operator==(const FarmOut& o) const { return before == o.before && home == o.home && after == o.after && awake_home == o.awake_home && awake_far == o.awake_far && crate_grain == o.crate_grain && crops_left == o.crops_left && first_sight_bad == o.first_sight_bad; }
+  bool operator==(const FarmOut& o) const { return pic[0] == o.pic[0] && pic[1] == o.pic[1] && pic[2] == o.pic[2] && before == o.before && home == o.home && after == o.after && awake_home == o.awake_home && awake_far == o.awake_far && crate_grain == o.crate_grain && crops_left == o.crops_left && first_sight_bad == o.first_sight_bad; }
 };
 FarmOut farm_play(const std::string& src, int be, int level, std::vector<MemHost>* snaps = nullptr) {
   FarmOut o;
   FarmRun r;
   if (!r.start(src, be, nullptr, level) || !r.ready()) return o;
+  farm_shot(level == 0 && be == 1 ? "1_start" : "x");
   r.tick(1 << 0, 26);                                              // forward to the first plot (z = OZ + 4)
   r.press(4);
   for (int k = 0; k < 3; ++k) { r.tick(1 << 0, 8); r.press(4); }   // the plots at OZ + 6, 8, 10
   r.tick(0, 5);
+  r.tick(0, 4);
+  o.pic[0] = farm_shot(level == 0 && be == 1 ? "2_sown" : "x");
   o.before = farm_plants();
   o.awake_home = vox::things_awake();
   r.tick(1 << 0, 560 - 8);                                         // 150 blocks away along +z: the farm leaves the window
@@ -1994,6 +2015,7 @@ FarmOut farm_play(const std::string& src, int be, int level, std::vector<MemHost
       for (int64_t i = 0; i < n; ++i) { const int64_t id = vox::thing_nth(i, &u); if (vox::get(t_get(id, 1), t_get(id, 2), t_get(id, 3)) != 7) ++o.first_sight_bad; }
     }
   }
+  o.pic[1] = farm_shot(level == 0 && be == 1 ? "3_home" : "x");
   o.home = farm_plants();
   // harvest: the two plots near, then the two others, then the crate
   r.tick(1 << 0, 26);
@@ -2002,6 +2024,7 @@ FarmOut farm_play(const std::string& src, int be, int level, std::vector<MemHost
   for (int k = 0; k < 2; ++k) r.press(4);
   r.tick(1 << 1, 18);
   r.press(5);
+  o.pic[2] = farm_shot(level == 0 && be == 1 ? "4_crate" : "x");
   o.after = farm_plants();
   int64_t u = 0;
   o.crops_left = vox::thing_near(kOX + 12, kOZ + 6, 40, 1, &u);
@@ -2011,11 +2034,37 @@ FarmOut farm_play(const std::string& src, int be, int level, std::vector<MemHost
   o.ok = true;
   return o;
 }
-void farm_example_test(const std::string& repo) {
+void farm_example_test(const std::string& repo, bool write_fixture) {
   std::string src;
   if (FILE* f = std::fopen((repo + "/console/examples/farm.ember").c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) src.push_back(char(c)); std::fclose(f); }
   ok(!src.empty(), "farm: the example is read");
   if (src.empty()) return;
+  if (std::getenv("FARM_SHOT")) {   // pictures only: sow four plots, turn round and look at the field, wait until it is ripe
+    FarmRun r;
+    if (r.start(src, 1, nullptr, 0) && r.ready()) {
+      r.tick(1 << 0, 26);
+      r.press(4);
+      for (int k = 0; k < 3; ++k) { r.tick(1 << 0, 8); r.press(4); }
+      r.tick(1 << 3, 86);
+      r.tick(0, 10);
+      farm_shot("5_plants");
+      r.tick(0, 400);
+      farm_shot("6_young");
+      r.tick(0, 700);
+      farm_shot("7_ripe");
+      r.tick(1 << 0, 40);
+      r.tick(0, 10);
+      farm_shot("8_cow");
+    }
+    FarmRun q;
+    if (q.start(src, 1, nullptr, 0) && q.ready()) {
+      q.tick(1 << 0, 38);
+      q.tick(1 << 3, 43);
+      q.tick(1 << 0, 40);
+      q.tick(0, 90);
+      farm_shot("9_pen");
+    }
+  }
   std::vector<MemHost> snaps;
   const FarmOut a = farm_play(src, 1, 0, &snaps);
   ok(a.ok, "farm: the example loads on the interpreter and plays");
@@ -2025,8 +2074,17 @@ void farm_example_test(const std::string& repo) {
   ok(a.awake_far == 0, "farm: 150 blocks away nothing of the farm is awake (" + std::to_string(a.awake_far) + ")");
   ok(a.home == ripe, "farm: coming back, every plant is ripe (the ticks it slept were counted)");
   ok(a.first_sight_bad == 0, "farm: from the first tick a plant can be seen its block is the ripe one (" + std::to_string(a.first_sight_bad) + " looks at an unwoken plant)");
-  if (std::getenv("FARM_TRACE")) { for (int64_t v : a.after) std::fprintf(stderr, "after %lld ", (long long)v); std::fprintf(stderr, "left %lld grain %lld\n", (long long)a.crops_left, (long long)a.crate_grain); }
   ok(a.after == empty && a.crops_left == 0 && a.crate_grain == 4, "farm: harvested, the field is bare and the crate holds the four grains (" + std::to_string(a.crate_grain) + ")");
+  // the three pictures (the world part of the screen) are pinned in a file; the web module plays the same walk and must draw the same (region_store_test.cjs)
+  {
+    const std::string fx = repo + "/console/tests/fixtures/farm_example.txt";
+    char line[256];
+    std::snprintf(line, sizeof line, "sown %llu\nhome %llu\ncrate %llu\n", (unsigned long long)a.pic[0], (unsigned long long)a.pic[1], (unsigned long long)a.pic[2]);
+    if (write_fixture) { if (FILE* f = std::fopen(fx.c_str(), "wb")) { std::fputs(line, f); std::fclose(f); } }
+    std::string pinned;
+    if (FILE* f = std::fopen(fx.c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) pinned.push_back(char(c)); std::fclose(f); }
+    ok(pinned == line, "farm: the three pictures of the walk are the pinned ones (console/tests/fixtures/farm_example.txt) so the web can be compared with them");
+  }
   // the same on the JIT, at every level
   for (int level = 0; level <= 2; ++level) {
     const FarmOut j = farm_play(src, 0, level);
@@ -2065,10 +2123,11 @@ void farm_example_test(const std::string& repo) {
 }
 
 int main(int argc, char** argv) {
-  std::string repo; bool write_things = false, review = false;
-  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
+  std::string repo; bool write_things = false, write_farm = false, review = false;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--write-farm-fixture")) write_farm = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
   if (review) { things_review_tests(true); if (!repo.empty()) things_farm_test(repo); std::printf("review: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (write_things) { things_fixture_test(repo, true); return g_fails ? 1 : 0; }
+  if (write_farm) { farm_example_test(repo, true); return g_fails ? 1 : 0; }
   path_field_tests();
   places_tests();
   ok(far_blocks_ok(0), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
@@ -2087,7 +2146,7 @@ int main(int argc, char** argv) {
   things_tests();
   wake_tests();
   things_review_tests(false);
-  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); farm_example_test(repo); }
+  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); farm_example_test(repo, false); }
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;
