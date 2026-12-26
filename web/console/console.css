@@ -1372,7 +1372,7 @@ html.embed-game:not(.embed-shell) .embed-open { position: absolute; right: 6px; 
 html.embed-game:not(.embed-shell) .well:hover .embed-open, html.embed-game:not(.embed-shell) .embed-open:focus-visible { opacity: 1; }
 @media (hover: none) { html.embed-game:not(.embed-shell) .embed-open { opacity: .7; } }
 html.embed-tiny .embed-open, html.embed-nolink .embed-open { display: none; }
-html.embed .work-col .panel, html.embed .work-col .ed-hint, html.embed #btnSaves, html.embed #btnCopy, html.embed #btnGoto, html.embed #btnSprite, html.embed #btnMap, html.embed .tb-screen, html.embed .tb-check, html.embed #vol { display: none; }
+html.embed .work-col .panel, html.embed .work-col .ed-hint, html.embed #btnSaves, html.embed #btnCopy, html.embed #btnGoto, html.embed #btnSprite, html.embed #btnMap, html.embed #btnPalette, html.embed .tb-screen, html.embed .tb-check, html.embed #vol { display: none; }
 
 html.embed .embed-note { position: absolute; left: 0; right: 0; top: 0; z-index: 3; margin: 0; padding: 4px 6px; border: 0; background: rgba(0,0,0,.8); color: #ffe38b; font: 600 11px/1.3 var(--mono); text-align: left; cursor: pointer; }
 html.embed-game:not(.embed-shell) #btnSound { position: absolute; right: 6px; bottom: 6px; z-index: 3; opacity: 0; }

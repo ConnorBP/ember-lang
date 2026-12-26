@@ -889,7 +889,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 life_events.push_back({at, Uint32(SDL_KEYDOWN), w == "f2" ? int(SDL_SCANCODE_F2) : int(SDL_SCANCODE_F3)});
                 continue;
             }
-            if (w == "blur" || w == "focus") {   // the window loses / gets the focus (tests: the dummy and offscreen drivers never send it)
+            if (w == "blur" || w == "focus") {   // the window loses / gets the focus (tests: with older SDLs the dummy and offscreen drivers never send it)
                 life_events.push_back({at, Uint32(SDL_WINDOWEVENT), w == "blur" ? int(SDL_WINDOWEVENT_FOCUS_LOST) : int(SDL_WINDOWEVENT_FOCUS_GAINED)});
                 continue;
             }
@@ -1374,6 +1374,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     int chord_ticks = 0;
     bool wait_chord_release = false;
     int total_ticks = 0;
+    constexpr int kFocusSettleTicks = 12;   // a focus loss before this tick belongs to the opening of the window
     gl_counts_ticks = &total_ticks;
     int launch_count = 0;
     ember::console::ScriptFrame scripted;
@@ -1694,7 +1695,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     ps.clear();
                     // A lost focus pauses the game and writes the save (coming back does not resume: the player does). Only where there is a window
                     // system to lose it to: on the handhelds' own video drivers a focus event is false, and a pause by it would stop a game for nothing.
-                    if (focus_pause && messages_on && !current.is_bootloader && !mscreen.active()) show_pause();
+                    // While the window opens the focus comes and goes (SDL 2.32 reports a loss before the first tick, also with its dummy driver): the
+                    // first fifth of a second does not count, else a game could stand paused before it has begun.
+                    if (focus_pause && total_ticks >= kFocusSettleTicks && messages_on && !current.is_bootloader && !mscreen.active()) show_pause();
                 }
                 switch (ev.window.event) {
                     case SDL_WINDOWEVENT_HIDDEN:
