@@ -117,6 +117,8 @@ check_expected_errors() {
 #                         (ember_cli and sema_check)
 #   // flags: --mem-limit=N  per-context extension-store byte quota (ember_cli
 #                         only; SIZE with K/M/G suffixes, 0 = unlimited)
+#   // flags: --budget=N / --max-depth=N  per-call instruction budget / call-depth
+#                         limit (ember_cli only; a file may lower, never raise)
 # file_flags FILE TOOL sets FLAGS to the arguments for TOOL ("cli", "sema" or
 # "parse") and returns 1 (with FLAGS_ERR set) on an unknown token: a flag the
 # runner does not understand fails the test, it is never silently dropped.
@@ -137,6 +139,7 @@ file_flags() {
             --debug)           { [ "$kind" = cli ] || [ "$kind" = sema ]; } && FLAGS+=(--debug) ;;
             --strict-globals)  { [ "$kind" = cli ] || [ "$kind" = sema ]; } && FLAGS+=(--strict-globals) ;;
             --mem-limit=*)     [ "$kind" = cli ] && FLAGS+=("$tok") ;;
+            --budget=*|--max-depth=*)  [ "$kind" = cli ] && FLAGS+=("$tok") ;;
             *) FLAGS_ERR="$tok"; return 1 ;;
         esac
     done

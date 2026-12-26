@@ -1,36 +1,71 @@
 # Getting Started
 
-This page walks through the smallest possible Ember program, how a script is run by a host application, and a slightly larger example that introduces `let`, `if`, and `while`.
+This page runs the smallest Ember program, shows what you get on screen, and then a slightly larger program that introduces `let`, `if`, and `while`. Every program here is run by the test suite, so what you read is what happens.
 
 ## Hello, World
 
-Every Ember script needs a `main` function that returns `i64`. When a host runs a script, it calls `main` and treats the returned value as the script's exit code, `0` conventionally means success.
+Every Ember script needs a `main` function that returns `i64`. The command line runner calls `main` and uses the returned value as the exit code of the process; `0` conventionally means success.
 
 ```ember
 fn main() -> i64 {
+    println("Hello, Ember!");
+    return 0;
+}
+```
+
+Save this as `hello.ember` and run it:
+
+```text
+$ ember run hello.ember
+Hello, Ember!
+```
+
+That is all: no flag, nothing to import, nothing else to declare. `main` is found automatically as the entry point, and `println` is a built-in that writes a line to the output.
+
+There are four print functions, and none of them needs a flag:
+
+| Function | Writes |
+| --- | --- |
+| `print(s)` | a string, no line break |
+| `println(s)` | a string, then a line break |
+| `print_i64(n)` | a 64-bit integer, no line break |
+| `print_f64(x)` | a 64-bit float, no line break |
+
+They combine like this:
+
+```ember
+fn main() -> i64 {
+    print("answer: ");
     print_i64(42);
+    println("");
+    print("half: ");
+    print_f64(0.5);
+    println("");
     return 0;
 }
 ```
 
-Save this as `hello.ember`. `print_i64` is a built-in native that writes a 64-bit integer to the host's output. There is nothing else to declare and nothing to import: `main` is found automatically as the script's entry point.
-
-You can print other things just as easily. `print_f32` prints a 32-bit float, and `print_str` prints a raw `u8[]` byte slice (a plain string literal converts to one automatically):
-
-```ember
-fn main() -> i64 {
-    print_str("Hello, world!");
-    return 0;
-}
+```text
+$ ember run answer.ember
+answer: 42
+half: 0.5
 ```
 
-Both functions are covered in detail on the I/O and Debug reference page. For now, the important shape to remember is this: a function named `main`, a return type of `i64`, a call to some `print_*` function, and a final `return 0;`.
+Printing is free. Things that reach outside the program (reading and writing files, listing folders, starting other programs, reading a line from the keyboard, and running native code) are refused when the program is compiled unless you start it with `--ffi`, for example `ember run tool.ember --ffi`. Only do that for programs you trust.
 
 ## Running a Script
 
-How you run a `.ember` script depends on the host application that embeds Ember. Each host provides its own way to load and run scripts, a CLI runner, an editor panel, a hot-reload watcher, or something else, and each host decides where printed output is sent (a console, a log view, stdout, and so on). See your host's documentation for the exact workflow.
+```text
+ember run hello.ember            # compile and run main
+ember run hello.ember --debug    # checked arithmetic, and a trap names file:line:col
+ember test dir                   # run every .ember file in dir as a test
+```
 
-Everything else on this page and the rest of this guide is about the script side of that workflow, the language and the API you call into from your `.ember` file, which is the same no matter which host runs it.
+The exit code of `ember run` is the low 8 bits of the value `main` returns, so `return 3;` ends the process with code 3. A trap (for example an index out of range) ends it with code 70 and a message on standard error.
+
+A program that runs too long or recurses too deep is stopped by a trap and the message says how to raise the limit: `--budget N` raises the instruction budget of a call (default 100M, suffixes K, M and G work), and `--max-depth N` lowers the call depth limit (default 512).
+
+Other hosts (a game, an editor panel, the Ember Pocket console) run the same scripts; each decides where printed output goes. Everything else in this guide is about the script side, which is the same everywhere.
 
 ## A Slightly Bigger Example
 
@@ -49,8 +84,14 @@ fn main() -> i64 {
     }
 
     print_i64(total);
+    println("");
     return 0;
 }
+```
+
+```text
+$ ember run evens.ember
+30
 ```
 
 Walking through it:

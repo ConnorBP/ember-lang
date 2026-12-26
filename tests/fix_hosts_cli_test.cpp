@@ -1041,6 +1041,52 @@ static void first_run_tests(const std::string& cli, const std::string& stub, con
     c = run({cli, "test", (dir / "fr_big").string(), "--in-process"}, 60);
     check(c.rc == 0 && has(c, "ok 1 - valid_a_2003"), "in-process: `--in-process` passes a result above 255 too");
 #endif
+
+    // ---- --budget / --max-depth, `// flags:` headers, hints ----
+    write(P("fr_spin.ember"), "fn main() -> i64 { let mut i: i64 = 0; while (true) { i = i + 1; } return 0; }\n");
+    write(P("fr_count.ember"), "fn main() -> i64 { let mut i: i64 = 0; while (i < 3000000) { i = i + 1; } return 7; }\n");
+    c = run({cli, "run", P("fr_count.ember")}, 60);
+    check(c.rc == 7, "budget: 3M loop turns pass at the default budget");
+    c = run({cli, "run", P("fr_count.ember"), "--budget", "1M"}, 60);
+    check(c.rc == 70 && has(c, "(raise with --budget)"), "budget: `--budget 1M` traps the loop and says how to raise it");
+    c = run({cli, "run", P("fr_count.ember"), "--budget=1G"}, 60);
+    check(c.rc == 7, "budget: `--budget=1G` lets the loop finish");
+    c = run({cli, "run", P("fr_count.ember"), "--budget", "5x"}, 60);
+    check(c.rc == 2 && has(c, "--budget"), "budget: a malformed number is a usage error");
+    c = run({cli, "run", P("fr_spin.ember")}, 120);
+    check(c.rc == 70 && has(c, "(raise with --budget)"), "budget: the default budget trap carries the hint");
+    write(P("fr_deep.ember"),
+          "fn d(n: i64) -> i64 { if (n == 0) { return 0; } return 1 + d(n - 1); }\nfn main() -> i64 { return d(100); }\n");
+    c = run({cli, "run", P("fr_deep.ember")}, 60);
+    check(c.rc == 100, "max-depth: a recursion 100 deep passes by default");
+    c = run({cli, "run", P("fr_deep.ember"), "--max-depth", "50"}, 60);
+    check(c.rc == 70 && has(c, "(raise with --max-depth)"), "max-depth: `--max-depth 50` traps and says how to raise it");
+    c = run({cli, "run", P("fr_deep.ember"), "--max-depth", "100000"}, 60);
+    check(c.rc == 2 && has(c, "--max-depth"), "max-depth: a value above the host's limit is a usage error");
+
+    const fs::path bd = dir / "fr_flags";
+    write((bd / "runtime_trap_a_lower.ember").string(),
+          "// flags: --budget=1M\n// expect-trap: budget\n" + std::string("fn main() -> i64 { let mut i: i64 = 0; while (true) { i = i + 1; } return 0; }\n"));
+    write((bd / "runtime_trap_b_depth.ember").string(),
+          "// flags: --max-depth=20\n// expect-trap: depth\nfn d(n: i64) -> i64 { if (n == 0) { return 0; } return 1 + d(n - 1); }\nfn main() -> i64 { return d(100); }\n");
+    write((bd / "valid_c_raise_budget.ember").string(), "// flags: --budget=2G\n// expect: 1\nfn main() -> i64 { return 1; }\n");
+    write((bd / "valid_d_raise_depth.ember").string(), "// flags: --max-depth=4096\n// expect: 1\nfn main() -> i64 { return 1; }\n");
+    c = run({cli, "test", bd.string(), "--trust-test-flags"}, 120);
+    check(c.rc == 1 && has(c, "ok 1 - runtime_trap_a_lower") && has(c, "ok 2 - runtime_trap_b_depth") &&
+          has(c, "not ok 3 - valid_c_raise_budget") && has(c, "can only lower it") &&
+          has(c, "not ok 4 - valid_d_raise_depth"),
+          "flags: a file may lower --budget / --max-depth, never raise them (not even when trusted)");
+    c = run({cli, "test", bd.string(), "--budget", "1M", "--trust-test-flags"}, 120);
+    check(c.rc == 1 && has(c, "not ok 3 - valid_c_raise_budget") && has(c, "raises the budget above 1048576"),
+          "flags: `ember test --budget 1M` sets the base a file may only lower");
+
+    // --debug names file and line of a trap in pipe and live too
+    write(P("fr_dbg.ember"), "fn s(x: i64) -> i64 {\n  let a: i64[2] = [1, 2];\n  return a[x + 5];\n}\nfn main() -> i64 { return 1; }\n");
+    write(P("fr_dbg.pipe"), "module m fr_dbg.ember\nstage m::s\ninput 1 1\n");
+    c = run({cli, "pipe", P("fr_dbg.pipe"), "--debug"}, 60);
+    check(c.rc == 70 && has(c, "fr_dbg.ember:3:") && has(c, " in s"), "debug: `ember pipe --debug` names file:line:col of a trap");
+    c = run({cli, "pipe", P("fr_dbg.pipe")}, 60);
+    check(c.rc == 70 && has(c, "bounds") && !has(c, "fr_dbg.ember:3:"), "debug: `ember pipe` without --debug prints no location");
 }
 
 static void cli_tests(const std::string& cli, const std::string& stub) {

@@ -2453,6 +2453,17 @@ if(NOT WIN32)
     add_test(NAME fix_hosts_cli COMMAND fix_hosts_cli_test
              ${EMBER_TEST_CLI} $<TARGET_FILE:ember_stub_main>)
     set_tests_properties(fix_hosts_cli PROPERTIES TIMEOUT 300)
+    # The code blocks of the first guide page and of the README are run (docs/guide/01-getting-started.md).
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME guide_blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide_blocks_test.py
+                 ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME guide_blocks_broken_block COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide_blocks_test.py
+                 ${EMBER_TEST_CLI} ${CMAKE_CURRENT_SOURCE_DIR} --break)
+        # control: a deliberately broken block must make the guide test fail
+        set_tests_properties(guide_blocks_broken_block PROPERTIES WILL_FAIL TRUE)
+        set_tests_properties(guide_blocks guide_blocks_broken_block PROPERTIES TIMEOUT 120)
+    endif()
     if(EMBER_TEST_EMULATOR)
         # Bundled exes are foreign ELFs: the test prefixes them with this.
         set_tests_properties(fix_hosts_cli PROPERTIES
