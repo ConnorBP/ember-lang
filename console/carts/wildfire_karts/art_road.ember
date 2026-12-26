@@ -10,10 +10,10 @@ const S_BALL_S: i64 = 44;    // 6x6, fireball, far
 const S_BRIAR_S: i64 = 45;   // 7x7, briar, far
 const S_BOX_L: i64 = 46;     // 14x16, item lantern, near
 const S_BOX_S: i64 = 47;     // 7x9, item lantern, far
-const S_SG_L: i64 = 48;      // 26x15, corner boards, near, +0 BEND: one chevron, green: flat out
+const S_SG_L: i64 = 48;      // 26x15, corner boards, near, +0 BEND: one chevron, white: flat out
 const S_SG_L_2: i64 = 49;    // 26x15, +1 CORNER: two chevrons, amber: set up, or drift
 const S_SG_L_3: i64 = 50;    // 26x15, +2 HAIRPIN: three chevrons, red: drift it, or brake hard
-const S_SG_L_4: i64 = 51;    // 26x15, +3 ZIGZAG: left, then right at once, white: brake or cut straight through
+const S_SG_L_4: i64 = 51;    // 26x15, +3 ZIGZAG: left, then right at once, violet: brake or cut straight through
 const S_SG_S: i64 = 52;      // 13x9, corner boards, far, in the same order
 const S_SG_S_2: i64 = 53;    // 13x9
 const S_SG_S_3: i64 = 54;    // 13x9
@@ -127,19 +127,19 @@ fn art_road() {
 fn art_signs() {
     sprite(r"""
         ..0000000000000000000000..
-        .077777777777777777777770.
-        07dddddddddddddddddddddd70
-        07ddddddddddd000dddddddd70
-        07dddddddddd000ddddddddd70
-        07ddddddddd000dddddddddd70
-        07dddddddd000ddddddddddd70
-        07ddddddd000dddddddddddd70
-        07dddddddd000ddddddddddd70
-        07ddddddddd000dddddddddd70
-        07dddddddddd000ddddddddd70
-        07ddddddddddd000dddddddd70
-        07dddddddddddddddddddddd70
-        .077777777777777777777770.
+        .066666666666666666666660.
+        06777777777777777777777760
+        06777777777770007777777760
+        06777777777700077777777760
+        06777777777000777777777760
+        06777777770007777777777760
+        06777777700077777777777760
+        06777777770007777777777760
+        06777777777000777777777760
+        06777777777700077777777760
+        06777777777770007777777760
+        06777777777777777777777760
+        .066666666666666666666660.
         ..0000000000000000000000..
     """, S_SG_L);
     sprite(r"""
@@ -179,29 +179,29 @@ fn art_signs() {
     sprite(r"""
         ..0000000000000000000000..
         .077777777777777777777770.
-        07777777777777777777777770
-        07777777700077000777777770
-        07777777000777700077777770
-        07777770007777770007777770
-        07777700077777777000777770
-        07777000777777777700077770
-        07777700077777777000777770
-        07777770007777770007777770
-        07777777000777700077777770
-        07777777700077000777777770
-        07777777777777777777777770
+        07eeeeeeeeeeeeeeeeeeeeee70
+        07eeeeeee777ee777eeeeeee70
+        07eeeeee777eeee777eeeeee70
+        07eeeee777eeeeee777eeeee70
+        07eeee777eeeeeeee777eeee70
+        07eee777eeeeeeeeee777eee70
+        07eeee777eeeeeeee777eeee70
+        07eeeee777eeeeee777eeeee70
+        07eeeeee777eeee777eeeeee70
+        07eeeeeee777ee777eeeeeee70
+        07eeeeeeeeeeeeeeeeeeeeee70
         .077777777777777777777770.
         ..0000000000000000000000..
     """, S_SG_L_4);
     sprite(r"""
         0000000000000
-        0ddddddddddd0
-        0dddddd0dddd0
-        0ddddd0ddddd0
-        0dddd0dddddd0
-        0ddddd0ddddd0
-        0dddddd0dddd0
-        0ddddddddddd0
+        0777777777770
+        0777777077770
+        0777770777770
+        0777707777770
+        0777770777770
+        0777777077770
+        0777777777770
         0000000000000
     """, S_SG_S);
     sprite(r"""
@@ -228,13 +228,13 @@ fn art_signs() {
     """, S_SG_S_3);
     sprite(r"""
         0000000000000
-        0777777777770
-        0777707077770
-        0777077707770
-        0770777770770
-        0777077707770
-        0777707077770
-        0777777777770
+        0eeeeeeeeeee0
+        0eeee7e7eeee0
+        0eee7eee7eee0
+        0ee7eeeee7ee0
+        0eee7eee7eee0
+        0eeee7e7eeee0
+        0eeeeeeeeeee0
         0000000000000
     """, S_SG_S_4);
 }
