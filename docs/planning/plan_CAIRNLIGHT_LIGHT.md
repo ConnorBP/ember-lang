@@ -152,6 +152,8 @@ dark water. It is one smooth brightness: no tiles, no ovals. The sun is a spot a
 | 9 | Records: `gl_counts` (one pass a picture on land as before; under water the same number), `jit_level0_golden`, the row of `docs_insert_fuzz_test`, `shader_pins` | renewed on purpose, with the reason |
 | 10 | On the handheld: old and new in turn (six runs), all tours, the first start with an empty program store; then the web page with a module of its own | the table of section 1 holds |
 
+**Status of the build (builder):** steps 2 to 9 are done, each test with the control that must fail (`cairnlight_sea_test`, `cairnlight_haze_test`, the liquid flip and the diagonal look in `shader_core_vox_test`, the tone table's `--check` in the gate). The under water ceiling now darkens with depth (the old "deeper is darker" check holds again). Step 1 is only the stale comments; `gl_hue` keeps its light nibble (its callers read the second row), a change that was not worth a re-measure. Step 10: under water measured again on the handheld, four runs in turn (today's shader with the new walk 10.5 and 11.7 ms, `sea` 13.1 and 13.2, the start commit's 17.0); the land text was not touched, the web page and the fallback module were not run. The walks counted for shimmer stay the designer's numbers (no test: the pixels that go A, B, A in a walk need the picture tools, not the node module).
+
 If time is left, in this order: hue row at the dusk's edge on water (EMBER specks between SAND and TIDE: let water take SAND or TIMBER only); creatures under water a step toward the water's colours (the hand's `HD_T_WATER` does it).
 
 **Left out on purpose:** shapes of stairs and doors, new blocks, rules, saves.
