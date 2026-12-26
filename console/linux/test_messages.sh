@@ -336,6 +336,15 @@ PRESET=$'# kept\nvolume=2\nnewer_key=1\n' run "unknown kept" dummy runner --tick
 grep -q '^# kept$' "$DIR/saves/settings.txt" && grep -q '^newer_key=1$' "$DIR/saves/settings.txt" || fail "unknown lines were lost: $(cat "$DIR/saves/settings.txt")"
 echo "  [ok] settings file: the order of power (command line, environment, file, default), a damaged file gives the defaults, unknown lines stay"
 
+# the speed counter: a number in the corner of the game's picture (a stamp on the flat picture too), a SPEED line on stdout each second
+run "speed off" dummy runner --ticks 130 "${NOD[@]}" --display off; cp "$PPM" "$TMP/speed_off.ppm"
+[ "$(grep -c '^SPEED ' <<< "$OUT")" = 0 ] || fail "speed off: SPEED lines come with the counter off"
+run "speed on" dummy runner --ticks 130 "${NOD[@]}" --display off --show-speed on
+[ "$(grep -c '^SPEED pictures=' <<< "$OUT")" -ge 1 ] || fail "speed on: no SPEED line"
+[ "$("${CHECK[@]}" same "$TMP/speed_off.ppm" "$PPM")" = 1 ] && fail "speed on: the picture shows no counter"
+rm -f "$TMP/speed_off.ppm"
+echo "  [ok] the speed counter: a number in the picture's corner and a SPEED line each second; off: neither"
+
 # a lost window focus pauses the game and writes the save; coming back does not resume; the handhelds' own video drivers do not pause
 run "focus" dummy runner --ticks 80 "${ARGS[@]}" --lifecycle-script "25:blur;45:focus"
 [ "$(traced)" = "0 10 20 " ] || fail "focus lost: the game did not stop where it was: '$(traced)'"
