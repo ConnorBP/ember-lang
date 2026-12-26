@@ -493,12 +493,9 @@ void decode_one() {
         } else {
             for (auto& p : pieces)
                 if (!r.pieces.count(p.first)) { count_in(p.second); r.pieces.emplace(p.first, std::move(p.second)); }
-            if (r.things.empty()) {
-                r.things = std::move(things);
-                for (const auto& t : r.things) r.nsleep += int64_t(t.second.size());
-                g_sleep_total += r.nsleep;
-                clock_raise(wclock);
-            }
+            for (auto& t : things)   // piece by piece, as the blocks: a piece that went to sleep in this region before it was loaded again (a jump of the camera) is newer than the file
+                if (!r.things.count(t.first)) { r.nsleep += int64_t(t.second.size()); g_sleep_total += int64_t(t.second.size()); r.things.emplace(t.first, std::move(t.second)); }
+            clock_raise(wclock);
             r.on_disk = true;
             r.last.swap(r.raw);
             r.raw.clear();
@@ -751,7 +748,7 @@ void reg_tick() {
         const Reg& r = it->second;
         const int64_t dx = bx < it->first.rx * 512 ? it->first.rx * 512 - bx : (bx > it->first.rx * 512 + 511 ? bx - (it->first.rx * 512 + 511) : 0);
         const int64_t dz = bz < it->first.rz * 512 ? it->first.rz * 512 - bz : (bz > it->first.rz * 512 + 511 ? bz - (it->first.rz * 512 + 511) : 0);
-        if (r.state == 2 && !r.dirty && !r.wr_busy && !r.damaged && std::max(dx, dz) > kUnloadMargin) {
+        if (r.state == 2 && !r.dirty && !r.wr_busy && !r.damaged && awake_in_region(it->first) == 0 && std::max(dx, dz) > kUnloadMargin) {   // (a region whose things are awake is in use: its pieces are still in the window)
             drop_region_pieces(it->second);
             it = g_regs.erase(it);
         } else ++it;

@@ -1211,6 +1211,7 @@ fn things_probe() {
     // leaving: the camera goes 100 million blocks away; the things sleep with their land
     w.go(100000000, -50000000);
     ok(vox::things_awake() == 0, "far away nothing is awake");
+    ok(vox::reg_saved() == 0, "a jump of the camera far from a stored farm loses nothing: vox_saved stays 0 (" + std::to_string(vox::reg_saved()) + ")");
     ok(vox::things_asleep() >= 0, "(the regions near home may be let go)");
     w.ticks(1700);   // the regions near home are far now: they are let go of memory
     w.go(0, 0);
@@ -1234,6 +1235,31 @@ fn things_probe() {
     control("a core that writes regions that were only looked at", w2.h.writes > wr);
     vox::reg_test_knob(4, 0);
     vox::reg_test_knob(3, 0);
+  }
+  // a piece with blocks AND things, a jump of the camera before the pieces are evicted (the region is let go of first): the things of the other pieces are not lost
+  {
+    TW w;
+    w.start();
+    fill_farm();
+    bool bad = false;
+    int64_t u = 0;
+    vox::set(1, 29, 1, 5, &u, &bad);   // a block in the piece of the first crops
+    const ThingList before = all_things();
+    w.flush();
+    w.go(100000000, -50000000);
+    ok(vox::reg_saved() == 0, "blocks and things in one piece: a jump away loses nothing (" + std::to_string(vox::reg_saved()) + ")");
+    w.ticks(1700);
+    w.go(0, 0);
+    ok(all_things() == before, "blocks and things in one piece: all things are back after the jump");
+    int64_t u2 = 0;
+    const int64_t n = vox::thing_near(0, 0, 1, 1, &u2);
+    ok(n == 1 && t_set(vox::thing_nth(0, &u2), 4, 123456) == 1, "a thing is changed after the return");
+    ThingList want = before;
+    for (auto& t : want) if (t[0] == 1 && t[1] == 0 && t[3] == 0) t[4] = 123456;
+    std::sort(want.begin(), want.end());
+    w.flush();
+    TW w2; w2.h = w.h; w2.start();
+    ok(all_things() == want && vox::reg_saved() == 0, "after a restart the 510 things are there, with the change (nothing was dropped from the file)");
   }
   // the control of the round trip: a piece that forgets its things on leaving
   {
@@ -1265,12 +1291,13 @@ fn things_probe() {
     const int64_t nid = n == 1 ? vox::thing_nth(0, &u) : 0;
     ok(n == 1 && t_get(nid, 8) >= 700 && t_get(nid, 8) < 900, "after 700 ticks away the thing's field 8 says about 700 (" + std::to_string(t_get(nid, 8)) + ")");
     ok(t_get(id, 0) == 0 && nid != id, "the old id is gone and the new id is a new one (an id is never used twice)");
-    // the same after the program starts again: the clock of the file is the world's
+    // the same after the program starts again: the clock of the file is the world's (the ticks counted when it was stored are not lost; the ticks after the last store are: a closed game has no clock)
+    const int64_t counted = t_get(nid, 8);
     w.flush();
     TW w2; w2.h = w.h; w2.start();
     const int64_t m = vox::thing_near(5, 5, 4, 1, &u);
     const int64_t mid = m == 1 ? vox::thing_nth(0, &u) : 0;
-    ok(m == 1 && t_get(mid, 8) >= 0 && t_get(mid, 8) < 100000, "a restart keeps one thing and a sane tick count (" + std::to_string(t_get(mid, 8)) + ")");
+    ok(m == 1 && t_get(mid, 8) >= counted && t_get(mid, 8) < counted + 200, "a restart keeps one thing and the ticks it had when it was last stored (" + std::to_string(counted) + " before, " + std::to_string(t_get(mid, 8)) + " after)");
   }
   // ---- crossing pieces: neither lost nor twice
   {

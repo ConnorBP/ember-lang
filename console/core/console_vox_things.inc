@@ -74,7 +74,11 @@ void things_sleep(int64_t cx, int64_t cz) {
     const std::vector<int64_t> ids = it->second;
     g_thp.erase(it);
     auto rg = g_regs.find(k);
-    if (rg == g_regs.end() && !g_att && !g_knob[6]) { Reg& nr = region(k); nr.state = 2; rg = g_regs.find(k); }   // without a host the region is made here, in memory
+    if (rg == g_regs.end() && !g_knob[6]) {   // the region was let go of while its piece was still here (a jump of the camera): it is made again, and merged with the file when it is loaded (decode_one), as the blocks are
+        Reg& nr = region(k);
+        if (!g_att) nr.state = 2;   // without a host it is in memory only
+        rg = g_regs.find(k);
+    }
     int64_t n = 0;
     for (int64_t id : ids) {
         const auto f = g_th.find(id);
