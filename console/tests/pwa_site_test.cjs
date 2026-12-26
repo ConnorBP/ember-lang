@@ -151,7 +151,7 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
     'the precache holds the list of games and each of the ' + games.length + ' games under the address the page asks for (carts/NAME.ember?v=<start of its SHA-256>)');
   check(/does not match its address/.test(swText), 'the worker checks a game against its address when it installs');
 }
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^carts\/.*\.ember$/.test(f));
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^(carts|examples)\/.*\.ember$/.test(f));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {

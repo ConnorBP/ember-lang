@@ -574,6 +574,22 @@ section('insert guard');
   eq(bad(u, 10, plan(u.indexOf('=') + 1, '\nfn g() {\n}\n'), true), 'a declaration inside a top-level item', 'a declaration after an unfinished global');
 }
 
+// ---- the examples the guide names ------------------------------------------------------------------------------------
+section('examples');
+{
+  const X = P.exampleIdOf;
+  eq([X('console/examples/endless.ember'), X('console/examples/shaders/mist.ember'), X('console/examples/shaders/lagoon/lagoon_3.ember'), X('console/examples/voxel')],
+    ['endless', 'shader_mist', 'shader_lagoon_3', 'voxel'], 'a named example has its id');
+  eq([X('console/examples/'), X('console/examples/shaders/lagoon/'), X('examples/scripts/fib.ember'), X('console/examples/../x.ember'), X('console/examples/shaders'), ''], ['', '', '', '', '', ''], 'other text has none');
+  const idx = JSON.parse(fs.readFileSync(path.join(WEB, 'examples', 'index.json'), 'utf8')), have = new Set(idx.carts.map((c) => c.id));
+  let named = 0;
+  for (const pg of DOCS.pages) for (const mm of pg.text.matchAll(/`([^`\n]*examples\/[^`\n]*)`/g)) {
+    const id = X(mm[1]);
+    if (id) { named++; check(have.has(id), 'the example ' + mm[1] + ' in ' + pg.path + ' has a file on the site'); }
+  }
+  check(named >= 8, 'the guide names at least 8 examples (' + named + ')');
+}
+
 // ---- file rules ------------------------------------------------------------------------------------------------------
 section('file rules');
 {

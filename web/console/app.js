@@ -3283,7 +3283,7 @@
         if (bad >= 0) { file = ['ide_md.js', 'ide_docs_data.js', 'ide_docs.css', 'ide_docs_ui.js'][bad]; throw got[bad].reason; }
         const t0 = performance.now();
         docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
-          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, errors: function () { return errCount; }, showCode: showCodeFromDocs, copy: copyDoc,
+          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, openExample: myCarts ? openExampleAsGame : null, errors: function () { return errCount; }, showCode: showCodeFromDocs, copy: copyDoc,
           place: savedDocsPlace(), remember: rememberDocsPlace, log: function (m) { addLog(m, 'warn'); } });
         if (status) status.remove();
         $('docsKeys').hidden = true;
@@ -3588,6 +3588,44 @@
     rebuildPicker();
     return id;
   }
+  // The examples of the guide (console/examples/, web/console/examples/): files the page fetches, checked against examples/index.json like the games. They open
+  // as a My cart that belongs to the user: a copy of the text, a name that is free, nothing shared with the example.
+  let exampleFetch = null;
+  function examples() {
+    if (!exampleFetch && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) exampleFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex, dir: 'examples' });
+    return exampleFetch;
+  }
+  // -> Promise<{ ok, id?, error? }>; asks nothing: the text is a copy and the name is the example's own, made free
+  function openExampleAsGame(exId) {
+    const f = examples();
+    if (!f || !myCarts) return Promise.resolve({ ok: false, error: 'Examples cannot be opened as a game here.' });
+    return f.list().then(function (m) {
+      const e = m.get(exId);
+      if (!e) throw new Error('there is no example ' + exId);
+      return f.text(exId).then(function (text) { return { e: e, text: text }; });
+    }).then(function (r) {
+      const title = freeTitle(r.e.title);
+      const id = createUserCart({ title: title, files: { 'main.ember': r.text }, tabs: [], active: '', from: 'new' });
+      if (!id) return { ok: false, error: 'No room for another cart of your own.' };
+      openCart(id);
+      say2('Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.');
+      return { ok: true, id: id, title: title };
+    }).catch(function (err) {
+      const m = 'The example could not be opened: ' + String((err && err.message) || err);
+      if (shareUi) refuse('Cannot open the example', m); else say2(m, 'err');   // the Log is below the fold: the reader is told where they are looking
+      return { ok: false, error: m };
+    });
+  }
+  function openExamplesDialog() {
+    const f = examples();
+    if (!f) { say2('Examples cannot be opened here.', 'err'); return; }
+    f.list().then(function (m) {
+      const rows = Array.from(m.values()), label = function (e) { return e.title; };
+      const choices = rows.map(function (e) { return { value: e.id, label: label(e) }; });
+      return shareUi.ask({ title: 'Examples', text: 'Opens a copy as a cart of your own. The example itself never changes.', choices: choices,
+        buttons: [{ label: 'Open as a game', value: 'open', kind: 'primary' }] }).then(function (res) { if (res.value === 'open') openExampleAsGame(res.choice); });
+    }).catch(function (err) { say2('The list of examples could not be fetched: ' + String((err && err.message) || err), 'err'); });
+  }
   // a copy of a cart's saves goes to Put back previous saves: code that replaces the cart can write to them at once
   function setAsideSaves(id) {
     if (id === cartId && M && !crashed && savesFresh()) safe(function () { persistSaves(); });
@@ -3767,6 +3805,7 @@
       try { navigator.share({ files: [new File([f.text], f.name, { type: 'text/plain' })], title: screenProject().title }).catch(function () { /* cancelled */ }); }
       catch (e) { say2('This browser could not open the share sheet.', 'warn'); }
     },
+    examples: function () { openExamplesDialog(); },
     newCart: function () {
       const hello = carts.filter(function (c) { return c.id === 'hello'; })[0] || carts[0];
       const make = function (res) {
