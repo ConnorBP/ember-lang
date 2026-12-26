@@ -103,7 +103,7 @@ fn card_records(t: i64) {
     }
     for (let mut h: i64 = 0; h < 2; h += 1) {
         color(h == 0 ? 11 : 10); cursor(8, 110 + h * 10); if (h == 0) { text("WARM CUP"); } else { text("WILD CUP"); }
-        if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_at(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(5); cursor(56, 110 + h * 10); text("-"); }
+        if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_at(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(6); cursor(56, 110 + h * 10); text("-"); }
     }
     foot("B: BACK");
 }

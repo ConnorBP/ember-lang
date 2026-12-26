@@ -94,7 +94,7 @@ fn card_next(race: i64, t: i64, place: i64, points: i64, best: i64, flames: i64)
     color(6); cursor(72, 50); text("3 LAPS   8 KARTS");
     cursor(72, 62); text("TO BEAT"); clock_at(TRK_PAR[g_trk], 116, 62, 12);
     color(6); cursor(72, 72); text("YOUR BEST"); if (best > 0) { clock_at(best, 116, 72, 7); } else { cursor(116, 72); text("-:--.-"); }
-    card_flames(flames, 82, 90);
+    card_flames(flames, 82, 86);
     panel(4, 106, 152, 26, 11);
     color(11); cursor(10, 111); text("NEW"); color(7); track_news(g_trk, 28, 111);
     foot("A: TO THE START");
@@ -131,7 +131,7 @@ fn card_coach(line1: u8[], line2: u8[]) { color(0); rect(0, 121, 160, 14); color
 fn draw_flame(x: i64, y: i64, on: bool) {
     color(0); circ(x, y, 5); rect(x - 2, y - 8, 4, 5);
     if (on) { color(10); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(11); circ(x, y + 1, 3); color(12); circ(x, y + 2, 1); color(7); pset(x, y + 2, 7); }
-    else { color(1); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(4); circb(x, y, 3); }
+    else { color(1); circ(x, y, 4); rect(x - 1, y - 7, 2, 4); color(6); circb(x, y, 4); }
 }
 fn card_flames(got: i64, x: i64, y: i64) {
     draw_flame(x, y, (got & 1) != 0); draw_flame(x + 26, y, (got & 2) != 0); draw_flame(x + 52, y, (got & 4) != 0);

@@ -3,6 +3,8 @@
 // uses the same formulas (Ember divides like C: towards zero), so the builder can compare. Node only, writes nothing.
 //   node race_model.cjs            every track: lap times of five ways to drive, and what each corner costs braking against drifting
 //   node race_model.cjs cup [N]    N cups (default 40) of each kind of player against the seven rivals: places, points, trophies
+//   node race_model.cjs test       the check the cart's test must repeat: the same driver with drift, without drift, and with drift but no push
+//   node race_model.cjs lanes      hairpins entered from five lanes, braking against drifting: why the choice is real
 //   node race_model.cjs data       the tables as Ember text: console/carts/wildfire_karts/tracks.ember is exactly this output
 'use strict';
 const T = (a, b) => Math.trunc(a / b);
@@ -14,6 +16,7 @@ const N = {
   ACC: 44,          // pull away: (ACC * (4/3 target - speed)) / target a tick
   BRAKE: 64, COAST: 14,
   STEER: 30,        // sideways units a tick at top speed with full lock
+  BITE: 10,         // that much more while the brake is down: braking turns the nose in
   PUSH: 16,         // tenths: a bend of 10 pushes 16 units a tick at top speed; grows with the square of the speed
   DR_IN: 27, DR_ST: 20,   // a drift turns in by 27, the d-pad adds or takes 20
   DR_TOP: 95,       // top speed while drifting, percent
@@ -66,7 +69,7 @@ function step(k, inp, trk, top, opt) {
   if (off && k.big === 0) { target = T(top * N.GRASS, 100); k.grass++; k.boost = 0; }
   k.st = clamp(k.st + clamp(inp.dir * 16 - k.st, -4, 4), -16, 16);
   // drift
-  if (k.dr === 0 && k.ice === 0 && inp.drift && inp.dir !== 0 && k.spd > T(top * 45, 100) && !off && k.boost === 0) { k.dr = inp.dir; k.sw = N.DR_SWING; k.ch = 0; k.tier = 0; }
+  if (k.dr === 0 && k.ice === 0 && inp.drift && inp.dir !== 0 && k.spd > T(top * 45, 100) && !off) { k.dr = inp.dir; k.sw = N.DR_SWING; k.ch = 0; k.tier = 0; k.boost = 0; }   // a drift ends a push
   const c = trk.cv[T(T(k.z, 256), SEG) % trk.n];
   if (k.dr !== 0) {
     target = T(target * N.DR_TOP, 100);
@@ -74,7 +77,7 @@ function step(k, inp, trk, top, opt) {
     else if (c * k.dr >= 18 && k.ice === 0) { k.ch += 3; while (k.tier < 3 && k.ch >= N.TIER[k.tier + 1]) k.tier++; }
     if (off || !inp.drift) {
       if (!off && k.tier > 0) { if (!o.boostOff) k.boost = N.BOOST_T[k.tier]; k.turbos[k.tier]++; }
-      else if (!off) { k.spd = T(k.spd * N.DR_LOSS, 100); k.stutter++; }
+      else if (!off && k.sw === 0) { k.spd = T(k.spd * N.DR_LOSS, 100); k.stutter++; }     // let go while the tail still swings out: nothing lost
       k.dr = 0; k.ch = 0; k.tier = 0;
     }
   }
@@ -84,7 +87,7 @@ function step(k, inp, trk, top, opt) {
   if (k.spd < 0) k.spd = 0;
   let side;
   if (k.dr !== 0) side = k.sw > 0 ? -k.dr * 10 : k.dr * N.DR_IN + T(k.st * N.DR_ST, 16);
-  else side = T(k.st * k.steer, 16);
+  else side = T(k.st * (k.steer + (inp.brake ? N.BITE : 0)), 16);
   if (k.ice > 0) { side = T(side * 40, 100); k.ice--; }
   const s = T(k.spd * 100, N.TOP);                // percent of the common top speed
   const lat = T(side * s, 100) - T(T(c * N.PUSH * s, 100) * s, 1000);
@@ -345,6 +348,24 @@ if (require.main === module) {
   const sec = (t) => (t / 60).toFixed(2).padStart(6);
   if (process.argv[2] === 'data') {
     process.stdout.write(data());
+  } else if (process.argv[2] === 'test') {
+    // one kart alone on every track, twice the same driver; the third column is the control: a drift that gives no push
+    let sum = [0, 0, 0];
+    for (const t of BUILT) {
+      const r = [solo(t, 'drift 2+3, brake zigzag').t, solo(t, 'brake, good line').t, solo(t, 'drift 2+3, brake zigzag', { boostOff: true }).t]; r.forEach((x, i) => { sum[i] += x; });
+      console.log(t.name.padEnd(16), 'with drift', sec(r[0]), '  brakes instead', sec(r[1]), '  drift without a push', sec(r[2]));
+    }
+    console.log('the cup'.padEnd(16), 'with drift', sec(sum[0]), '  brakes instead', sec(sum[1]), '  drift without a push', sec(sum[2]));
+  } else if (process.argv[2] === 'lanes') {
+    console.log('ticks lost against flat out, entered from the outer edge ... to the inner edge; g = ticks in the grass');
+    for (const t of BUILT) for (const c of t.corners) if (c.kind === 2) {
+      const o = [-900, -500, 0, 500, 850].map((lane) => ['brake, good line', 'drift 2+3, brake zigzag'].map((st) => {
+        const k = newKart((c.right ? 1 : -1) * lane), L = (c.len * SEG + 1600) * 256; k.z = (c.seg * SEG - 60) * 256; k.spd = N.TOP; let g = 0, n = 0;
+        while (g < L && n < 2000) { step(k, STYLES[st](k, t), t, N.TOP); g += k.spd; n++; }
+        return Math.round(n - L / 256 / 14) + (k.grass ? 'g' + k.grass : '');
+      }).join(' | '));
+      console.log(t.name.padEnd(15), 'segment', String(c.seg).padStart(3), ' brake | drift: ', o.map((x) => x.padEnd(12)).join(' '));
+    }
   } else if (process.argv[2] === 'cup') {
     const n = +(process.argv[3] || 40), opt = JSON.parse(process.argv[4] || '{}'), av = (a) => a.reduce((x, y) => x + y, 0) / a.length;
     for (const p of Object.keys(PLAYERS)) {
