@@ -3935,3 +3935,9 @@ Open: see TODO.
 **Not done.** The wasm emitter refuses lists and maps, so the JavaScript twin could only be checked by reading. List-model control 19 and 17 are not visible to a model (see TODO).
 
 Open: see TODO.
+
+## `map[K]string`: the review round (2026-12-26, branch `review/map-text-values`)
+
+**Repaired.** The borrow pre-pass of sema read `says[who] = what;` as a store that keeps the pointer, so the plainest helper (`fn say(who: u8[], what: u8[])`) could not be called with a literal, a text of a map or a view of a buffer; and it read a map that was given a view as a holder of a stack view. A store into a map of texts copies, for the map and for a reference parameter (`store_copies_text`). The messages for a text that is returned or kept name the map's text instead of a stack local, a string handle as a text is explained, and a local map appears under its own name in the messages of the store.
+
+**Tried.** Every way out of a function for `m[k]` and `get(m, k, d)` (return, helper, ternary, struct and array literal, lambda, defer, coroutine, global, field, a parameter the callee keeps, natives that write) is refused or gives letters the map still owns; guard pages and an address sanitizer build saw no access outside the map's blocks. The scenario `tval` and the rows of `gen_scope.py` now hash the letters. Open points: see TODO.
