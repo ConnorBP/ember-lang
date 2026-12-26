@@ -1,0 +1,5 @@
+// expect: 2
+// The valid twin: a constexpr function whose enum cast gets a number that is a variant.
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+constexpr fn mk(n: i64) -> Dir { return n as Dir; }
+fn main() -> i64 { let d = mk(2); return d as i64; }

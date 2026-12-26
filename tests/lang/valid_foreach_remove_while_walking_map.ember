@@ -1,0 +1,10 @@
+// expect: 2
+// A walk over a map that removes a key of the same map warns too (the ctest foreach_remove_map_warning checks the text).
+global m: map[u32]i64;
+fn main() -> i64 {
+    m[1] = 10; m[2] = 20; m[3] = 30;
+    for (k in m) {
+        if (k == 1) { remove(m, 2); }
+    }
+    return len(m);
+}

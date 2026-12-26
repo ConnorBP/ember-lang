@@ -80,6 +80,11 @@ int catalog_cart_version_code(int idx);
 bool catalog_is_builtin_cart(const char* name, size_t len);
 bool catalog_builtin_baseline(const char* name, size_t len,
                               const char** out_src, size_t* out_src_len, int* out_version_code);
+// A shipped game whose text is not in the program (the web module: the page fetches it) has its baseline hash given by the page, from the list that
+// it checks the fetched texts against. Set: only for such a game, 64 lower case hex digits. Get: the hash of the baseline text, from the embedded text
+// or from what was set; false when there is none.
+bool catalog_set_baseline_sha(const char* name, size_t len, const char* sha_hex);
+bool catalog_baseline_sha(const char* name, size_t len, std::string& out_hex);
 
 // Scoped read-only file read confined strictly to catalog entry `idx`'s directory.
 bool catalog_read_scoped_file(int idx, const char* rel_filename, size_t len,

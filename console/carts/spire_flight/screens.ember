@@ -132,7 +132,12 @@ fn title_draw() {
             else { ui_menu_row("SCOREBOARD", 84 + i * 10, g_row == i); }
         }
         if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
-        else { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
+        else if (g_sv[SAV_CLEARS] == 0) { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
+        else if (g_sv[SAV_CLEAN] == 0 && g_sv[SAV_NOCONT] == 1) { ui_text_c("GOAL: ALL STAGES WITHOUT A CONTINUE", 134, AMBER); }
+        else if (g_sv[SAV_CLEAN] == 0) { ui_text_c("GOAL: A NEW GAME WITH NO CONTINUE", 134, AMBER); }   // this run used one (or is older than the mark): only a new run counts
+        else { ui_text_c("ALL STAGES WITHOUT A CONTINUE: DONE", 134, GLOW); }
+        // the finished mark: a lit star on each side of the tale's name once the ending was seen, a ring round it for the clean run
+        if (g_sv[SAV_CLEARS] > 0) { ui_finished_mark(14, 66, g_sv[SAV_CLEAN] > 0); ui_finished_mark(146, 66, g_sv[SAV_CLEAN] > 0); }
     } else if (g_scr == SC_OPTIONS) {
         ui_panel(20, 80, 120, 52, SLATE);
         ui_text_c("OPTIONS", 84, GLOW);
@@ -352,6 +357,7 @@ fn ending_begin() {
     g_scene_t = 0;
     sv_set_field(SAV_PROGRESS, 3, 1, 1);
     g_sv[SAV_CLEARS] += 1;
+    if (g_sv[SAV_NOCONT] == 1 && g_run_cont == 0) { g_sv[SAV_CLEAN] += 1; }
     if (g_run_score > g_sv[SAV_RUNBEST]) { g_sv[SAV_RUNBEST] = g_run_score > SCORE_CAP ? SCORE_CAP : g_run_score; }
     sv_commit();
     lb_ui_run_end(g_run_score, 0);

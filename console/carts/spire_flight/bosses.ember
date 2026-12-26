@@ -219,6 +219,7 @@ fn fl_boss_step() {
     if (g_bo_t == BOSS_TIMEOUT - 1200) { g_note = 13; g_note_t = 150; }     // twenty seconds before it flies off
     if (g_bo_t > BOSS_TIMEOUT) {
         // the boss leaves: a stage fail, retry from its door
+        sv_note_lost();
         g_fs = FS_LOST;
         g_fs_t = 0;
         g_over_reason = 1;

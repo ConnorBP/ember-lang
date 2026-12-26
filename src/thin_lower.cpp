@@ -4546,6 +4546,46 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         const bool by_value_aggregate = from && (from->array_len > 0 ||
             is_struct_value_type(from, ctx.structs));
         LoweredValue operand = lower_expr(*c->operand);
+        if (c->enum_check && plain_from_int && to && !to->enum_name.empty() && operand.kind == LoweredValue::Scalar && operand.vreg) {
+            // `n as E`: compare the number with the ranges of E's values (compare and branch, like a match) and trap
+            // when none holds. The ranges are cut to what `from` can hold first.
+            const int bits = int(value_bytes(from, ctx.structs)) * 8;
+            const bool uns = from->is_uint();
+            auto cmp = [&](VReg a, int64_t k, uint8_t op) {
+                VReg kv = new_vreg(from);
+                ThinInstr& ci = emit(ThinOp::ConstInt, kv, 0, 0, loc);
+                ci.imm.i = k; ci.meta.type = from; ci.meta.width = value_bytes(from, ctx.structs);
+                VReg r = new_vreg(&type_bool());
+                ThinInstr& cb = emit(ThinOp::Cmp, r, a, kv, loc);
+                cb.meta.cmp = op; cb.meta.type = from; cb.meta.width = value_bytes(from, ctx.structs);
+                cb.meta.is_unsigned = uns ? 1 : 0;
+                return r;
+            };
+            const std::vector<std::pair<int64_t, int64_t>> rs =
+                enum_cast_test_ranges(c->enum_ranges, bits, uns, to->prim == Prim::U64);
+            const uint32_t ok_bb = new_block(), bad_bb = new_block();
+            for (size_t i = 0; i < rs.size(); ++i) {
+                const uint32_t next = (i + 1 < rs.size()) ? new_block() : bad_bb;
+                if (rs[i].first == rs[i].second) {
+                    set_term_branch(cmp(operand.vreg, rs[i].first, 0), ok_bb, next);
+                } else {
+                    const uint32_t mid = new_block();
+                    set_term_branch(cmp(operand.vreg, rs[i].first, 5), mid, next);   // number >= lo
+                    enter_block(mid);
+                    set_term_branch(cmp(operand.vreg, rs[i].second, 3), ok_bb, next);   // number <= hi
+                }
+                enter_block(next);
+            }
+            if (rs.empty()) set_term_jmp(bad_bb);
+            enter_block(bad_bb);
+            set_term_trap(uint8_t(TrapReason::BoundsCheck), c->loc, intern_trap_text(c->enum_trap));
+            enter_block(ok_bb);
+            if (from->prim == to->prim) return { LoweredValue::Scalar, operand.vreg, 0, to };
+            VReg res = new_vreg(to);
+            ThinInstr& in = emit(ThinOp::Cast, res, operand.vreg, 0, loc);
+            in.meta.type = to; in.meta.width = value_bytes(to, ctx.structs);
+            return { LoweredValue::Scalar, res, 0, to };
+        }
         if (from && to && from->same(*to)) {
             // same-type no-op. A by-value aggregate stays an Aggregate frame
             // value (its consumer copies the full size, K3).

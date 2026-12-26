@@ -239,6 +239,15 @@ fn rd_enemy(i: i64) {
         color(FLAME);
         rect(x - w / 2 + 1, y + h / 2, w - 2, 1);
     }
+    // the Hush Cloud hints at its burst: once it is down to half, the six dots of the ring it will scatter orbit it (the burst
+    // leaves from the same angles, fl_kill)
+    if (k == EK_CLOUD && g_ehp[i] <= CLOUD_HINT_HP) {
+        for (let mut r: i64 = 0; r < 6; r += 1) {
+            let a: i64 = (g_et[i] + r * 32 / 6) & 31;
+            color(((g_et[i] / 4) & 1) == 0 ? SPARK : AMBER);
+            rect(x + DIRX[a] / 20 - 1, y + DIRY[a] / 32 - 1, 2, 2);
+        }
+    }
     // the tell: the foe blinks for 16 ticks before it fires. a blinking frame marks the shooter; an aimed foe adds a spot at its mouth
     if (fl_tell(k, g_et[i], g_ex[i])) {
         let on: bool = ((g_et[i] / 2) & 1) == 0;
@@ -253,8 +262,33 @@ fn rd_enemy(i: i64) {
     }
 }
 
+// a Bellfly dives in from the right and fires within two ticks, so its lane is marked at the screen edge BELL_WARN_T ticks ahead:
+// an arrow and a dotted lane that blink faster as the strike nears (reads the script rows still to come)
+fn rd_bell_warn() {
+    let n: i64 = fl_script_n(g_stage);
+    let mut r: i64 = g_sp;
+    while (r < n) {
+        let lead: i64 = fl_sc(g_stage, r * 5) - g_st_t;
+        if (lead > BELL_WARN_T) { break; }
+        if (fl_sc(g_stage, r * 5 + 1) == EK_BELL) {
+            let y: i64 = fl_sc(g_stage, r * 5 + 2);
+            let on: bool = ((lead / (lead < 12 ? 2 : 4)) & 1) == 0;
+            color(on ? SPARK : FLAME);
+            for (let mut d: i64 = 128; d < 148; d += 6) { rect(d, y, 3, 1); }
+            line(150, y, 156, y - 4);
+            line(150, y, 156, y + 4);
+            line(151, y, 157, y - 4);
+            line(151, y, 157, y + 4);
+            rect(144, y - 5, 2, 6);
+            rect(144, y + 3, 2, 2);
+        }
+        r += 1;
+    }
+}
+
 fn rd_enemies() {
     light(100);
+    rd_bell_warn();
     for (let mut i: i64 = 0; i < NE; i += 1) {
         if (g_ek[i] != 0) { rd_enemy(i); }
     }
@@ -375,200 +409,6 @@ fn rd_romi() {
     // the hitbox is always shown: a pulsing pixel pair at the heart
     color(((g_t / 8) & 1) == 0 ? SPARK : GLOW);
     rect(x - 1, y - 1, 2, 2);
-}
-
-// ---- the HUD ----
-fn rd_text_score(x: i64, y: i64, v: i64) {
-    color(FROST);
-    cursor(x, y);
-    numz(v, 6);
-}
-
-fn rd_hud() {
-    light(100);
-    color(VOID);
-    rect(0, 0, 160, AREA_TOP);
-    color(DUSK);
-    rect(0, AREA_TOP - 1, 160, 1);
-    rd_text_score(2, 2, g_score);
-    // lives: Romi's hearts; blooms: stars
-    for (let mut i: i64 = 0; i < g_plives; i += 1) { spr(14, 34 + i * 8, 1, 0); }
-    for (let mut i: i64 = 0; i < g_pbloom; i += 1) { spr(S_PK + 4, 76 + i * 8, 1, 0); }
-    // the weapon: its pictograph and level pips; fireflies
-    spr(S_PK + g_pwep, 120, 1, 0);
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        color(i < g_plvl ? GLOW : SLATE);
-        rect(130 + i * 3, 3, 2, 4);
-    }
-    for (let mut i: i64 = 0; i < g_pfly; i += 1) { color(GLOW); rect(142 + i * 4, 4, 2, 2); color(AMBER); rect(142 + i * 4, 6, 2, 1); }
-    // the goal bar: the stage's progress to its boss, then the boss's strength
-    if (g_bo_on) {
-        color(SLATE);
-        rect(0, AREA_TOP - 3, 160, 2);
-        color(g_bo_fl > 0 ? SPARK : FLAME);
-        rect(0, AREA_TOP - 3, g_bo_hp * 160 / g_bo_max, 2);
-    } else {
-        color(SLATE);
-        rect(0, AREA_TOP - 2, 160, 1);
-        color(g_cp >= 1 ? AMBER : GLOW);
-        let mut w: i64 = g_st_t * 160 / STAGE_LEN;
-        if (w > 160) { w = 160; }
-        rect(0, AREA_TOP - 2, w, 1);
-        color(FROST);
-        rect(79, AREA_TOP - 3, 1, 3);
-    }
-}
-
-fn rd_banner(s: u8[], y: i64, col: i64) {
-    let w: i64 = textw(s);
-    color(VOID);
-    rect(ui_cx(w) - 3, y - 2, w + 6, 9);
-    ui_text_c(s, y, col);
-}
-
-fn rd_note() {
-    if (g_note_t <= 0 || g_fs != FS_PLAY) { return; }
-    light(100);
-    if (g_note == 1) { rd_banner("CHECKPOINT", 24, GLOW); }
-    else if (g_note == 10) {
-        if (g_bo_id == 0) { rd_banner("THE WEATHERCOCK", 24, FLAME); }
-        else if (g_bo_id == 1) { rd_banner("THE KITEBINDER", 24, FLAME); }
-        else { rd_banner("THE GREY LAMPLIGHTER", 24, FLAME); }
-    } else if (g_note == 11) {
-        if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
-        else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
-        else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
-    } else if (g_note == 13) {
-        rd_banner("THE BOSS FLIES OFF IN 20 S", 24, AMBER);
-    } else if (g_note == 12) {
-        if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
-        else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
-        else { rd_banner("THE LAST STAND", 24, AMBER); }
-    }
-}
-
-// what a pick-up did, at y 34 so the boss banner (y 24) stays readable
-fn rd_pk_note() {
-    if (g_pk_t <= 0 || g_fs != FS_PLAY) { return; }
-    light(100);
-    let lv: i64 = g_plvl;
-    if (g_pk == 20 || g_pk == 21) {
-        if (g_pk == 20) {
-            if (g_pk_a == 1) { rd_banner(lv == 1 ? "THISTLE LV 1 (SWAPPED)" : (lv == 2 ? "THISTLE LV 2 (SWAPPED)" : "THISTLE LV 3 (SWAPPED)"), 34, GLOW); }
-            else if (g_pk_a == 2) { rd_banner("THISTLE LV 3 MAX", 34, GLOW); }
-            else { rd_banner(lv == 2 ? "THISTLE LV 2" : "THISTLE LV 3", 34, GLOW); }
-        } else {
-            if (g_pk_a == 1) { rd_banner(lv == 1 ? "MOONBEAM LV 1 (SWAPPED)" : (lv == 2 ? "MOONBEAM LV 2 (SWAPPED)" : "MOONBEAM LV 3 (SWAPPED)"), 34, GLOW); }
-            else if (g_pk_a == 2) { rd_banner("MOONBEAM LV 3 MAX", 34, GLOW); }
-            else { rd_banner(lv == 2 ? "MOONBEAM LV 2" : "MOONBEAM LV 3", 34, GLOW); }
-        }
-    }
-    else if (g_pk == 22) { rd_banner("FIREFLY", 34, GLOW); }
-    else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
-    else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
-    else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
-    else if (g_pk == 26) { rd_banner("GUST: FLY OUT OF THE WIND", 34, FROST); }
-}
-
-fn rd_stage_name(stage: i64, y: i64, col: i64) {
-    if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
-    else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
-    else { ui_text_c("STORM CROWN", y, col); }
-}
-
-fn rd_stage_goal(stage: i64, y: i64) {
-    if (stage == 0) { ui_text_c("GOAL: BREAK THE WEATHERCOCK", y, FROST); ui_text_c("ON THE TALLEST SPIRE", y + 8, FOG); }
-    else if (stage == 1) { ui_text_c("GOAL: CATCH THE KITEBINDER", y, FROST); ui_text_c("BEFORE ITS STRINGS CATCH YOU", y + 8, FOG); }
-    else { ui_text_c("GOAL: SNUFF THE GREY LAMPLIGHTER", y, FROST); ui_text_c("AND LIGHT THE LAST SPIRE", y + 8, FOG); }
-}
-
-fn rd_cp_name(cp: i64, y: i64, col: i64) {
-    if (cp == 0) { ui_text_c("THE START", y, col); }
-    else if (cp == 1) { ui_text_c("THE MIDWAY CHECKPOINT", y, col); }
-    else { ui_text_c("THE BOSS DOOR", y, col); }
-}
-
-// the stage is won: a spire rises from the bottom (same stone as the wall hazard), then its lantern is lit
-fn rd_lit_spire(t: i64) {
-    let x: i64 = 122;       // clear of the centred words
-    let w: i64 = 14;
-    let mut top: i64 = 60;
-    if (t < 60) { top = AREA_BOT - (AREA_BOT - 60) * (t - 20) / 40; }
-    let h: i64 = AREA_BOT - top;
-    color(VOID);
-    rect(x - 1, top - 1, w + 2, h + 1);
-    color(STEEL);
-    rect(x, top, w, h);
-    color(MIST);
-    rect(x, top, 1, h);
-    rect(x, top, w, 2);
-    color(SLATE);
-    rect(x + w - 3, top + 2, 3, h - 2);
-    color(VOID);
-    for (let mut r: i64 = 8; r < h - 4; r += 9) { rect(x + w / 2 - 1, top + r, 2, 4); }
-    if (t >= 80) {
-        let cx: i64 = x + w / 2;
-        let cy: i64 = top - 7;
-        let pulse: i64 = ((t / 6) & 1);
-        color(GLOW);
-        circ(cx, cy, 5);
-        color(AMBER);
-        for (let mut k: i64 = 0; k < 8; k += 1) {
-            let a: i64 = k * 4;
-            line(cx + DIRX[a] * 8 / 256, cy + DIRY[a] * 8 / 256, cx + DIRX[a] * (12 + pulse * 2) / 256, cy + DIRY[a] * (12 + pulse * 2) / 256);
-        }
-        color(SPARK);
-        circ(cx, cy, 2);
-    }
-}
-
-fn rd_overlay() {
-    light(100);
-    if (g_fs == FS_CARD) {
-        ui_panel(10, 40, 140, 62, SLATE);
-        ui_text_shadow_c("STAGE", 46, AMBER, VOID);
-        color(GLOW);
-        cursor(ui_cx(4) + 22, 46);
-        num(g_stage + 1);
-        rd_stage_name(g_stage, 58, GLOW);
-        rd_stage_goal(g_stage, 72);
-        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
-    } else if (g_fs == FS_WARN) {
-        // the box stays; only the word blinks (amber on red was unreadable when the box blinked away)
-        color(VOID);
-        rect(14, 56, 132, 28);
-        color(FLAME);
-        rectb(14, 56, 132, 28);
-        if (((g_fs_t / 10) & 1) == 0) { ui_text_c("WARNING", 60, FLAME); }
-        if (g_stage == 0) { ui_text_c("THE WEATHERCOCK TURNS", 72, GLOW); }
-        else if (g_stage == 1) { ui_text_c("THE KITEBINDER DRAWS NEAR", 72, GLOW); }
-        else { ui_text_c("THE GREY LAMPLIGHTER", 72, GLOW); }
-    } else if (g_fs == FS_PAUSE) {
-        ui_panel(30, 44, 100, 56, SLATE);
-        ui_text_c("PAUSED", 48, GLOW);
-        ui_menu_row("RESUME", 62, g_row == 0);
-        ui_menu_row("RESTART CHECKPOINT", 72, g_row == 1);
-        ui_menu_row("LEAVE THE STAGE", 82, g_row == 2);
-    } else if (g_fs == FS_LOST) {
-        if (g_fs_t > 20) {
-            ui_panel(14, 38, 132, 70, EMBER);
-            ui_text_c(g_over_reason == 1 ? "THE BOSS FLEW OFF" : "OUT OF LIVES", 44, FLAME);
-            ui_text_c("TRY AGAIN FROM", 56, FOG);
-            rd_cp_name(g_cp, 64, GLOW);
-            if (g_fs_t > 50) {
-                ui_text_c("A: CONTINUE", 82, FROST);
-                ui_text_c("B: STAGE SELECT", 92, FOG);
-            }
-        }
-    } else if (g_fs == FS_CLEAR) {
-        if (g_fs_t > 20) {
-            ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
-            rd_lit_spire(g_fs_t);
-        }
-        if (g_fs_t >= 80) {
-            ui_text_c(g_stage == 0 ? "SPIRE 1 OF 3 LIT" : (g_stage == 1 ? "SPIRE 2 OF 3 LIT" : "SPIRE 3 OF 3 LIT"), 74, AMBER);
-        }
-    }
 }
 
 fn rd_frame() {

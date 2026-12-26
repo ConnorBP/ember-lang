@@ -1,0 +1,8 @@
+// expect-error: function 'f' not all paths return a value: the match on bool does not handle false; add the missing arms or a '_' arm
+// expect-error-count: 1
+fn f(b: bool) -> i64 {
+    match (b) {
+        true => { return 1; }
+    }
+}
+fn main() -> i64 { return f(true); }

@@ -3,16 +3,15 @@
 // and a cast that is not allowed (no "expected D, got D" at the call).
 // expect-error: the end of a for range must be an integer (got f64)
 // expect-error: f-string precision `.N` is for floats; this value is i64
-// expect-error: invalid cast from 'i32' to 'D'
+// expect-error: invalid cast from 'f64' to 'D'
 // expect-error-count: 3
 enum D : i32 { A, B }
 fn off(d: D) -> i64 { return 1; }
 fn main() -> i64 {
     let lim: f64 = 3.0;
     let n: i64 = 5;
-    let v: i32 = 1;
     let mut s: i64 = 0;
     for (i in 0..lim) { s += 1; }
     let a = f"{n:.2}";
-    return s + off(v as D);
+    return s + off(lim as D);
 }

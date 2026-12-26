@@ -1,0 +1,6 @@
+// expect: TRAP
+// expect-trap: the number is not a value of enum 'E' (its values are 1, 300)
+// A constant sum that wraps at its own width (200 + 100 is 44 in a u8) is judged by the number the program
+// computes, not by the 300 a 64-bit fold would give: 44 is no variant, so the cast traps.
+enum E : i32 { A = 300, B = 1 }
+fn main() -> i64 { let e = ((200 as u8) + (100 as u8)) as E; return e as i64; }

@@ -521,7 +521,7 @@ static std::string cli_trap_text(const ember::context_t& c) {
     const ember::TrapLocation loc = ember::effective_trap_loc(c);
     const std::string d = ember::effective_trap_detail(c);
     return loc.known ? ember::format_trap_message(d, r, loc)
-                     : d + " (" + ember::trap_reason_str(r) + ")";
+                     : ember::trap_detail_with_reason(d, r);
 }
 static void cli_print_trap(const std::string& detail, ember::TrapReason r,
                            const ember::TrapLocation& loc) {
@@ -1900,11 +1900,11 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                                          cli_trap_hint(ember::effective_trap(tick_ctx)));
                             cli_print_callers(ember::effective_trap_loc(tick_ctx));
                         } else
-                        std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)\n",
+                        std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s%s\n",
                                      (unsigned long long)tick_count.load(),
-                                     ember::effective_trap_detail(tick_ctx).c_str(),
-                                     (std::string(ember::trap_reason_str(ember::effective_trap(tick_ctx))) +
-                                      cli_trap_hint(ember::effective_trap(tick_ctx))).c_str());
+                                     ember::trap_detail_with_reason(ember::effective_trap_detail(tick_ctx),
+                                                                    ember::effective_trap(tick_ctx)).c_str(),
+                                     cli_trap_hint(ember::effective_trap(tick_ctx)));
                         tick_trapped.store(true); stop.store(true); break;
                     }
                     for (auto& af : ticks) {
@@ -1933,10 +1933,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                     tick_ctx.has_checkpoint = false;
                     const bool tick_pending = tick_ctx.pending_trap != ember::TrapReason::None;
                     if (tick_pending) {
-                        std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s (%s)%s\n",
+                        std::fprintf(stderr, "\nember: tick %llu RUNTIME TRAP: %s%s\n",
                                      (unsigned long long)tick_count.load(),
-                                     tick_ctx.pending_detail.c_str(),
-                                     ember::trap_reason_str(tick_ctx.pending_trap),
+                                     ember::trap_detail_with_reason(tick_ctx.pending_detail, tick_ctx.pending_trap).c_str(),
                                      cli_trap_hint(tick_ctx.pending_trap));
                     }
                     tick_ctx.call_mutex.unlock();

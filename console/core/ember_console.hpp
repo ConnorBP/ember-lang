@@ -258,6 +258,8 @@ EC_NATIVE_API const char* ec_wasm_check(const char* out_path);
 EC_API int ec_cart_count(void);
 EC_API const char* ec_cart_name_ptr(int i);
 EC_API int ec_cart_name_len(int i);
+// The text of the shipped cart i. The web module holds the whole text of the launcher only: for every other game these answer an empty text (length 0) and
+// the page fetches carts/<name>.ember (the name and the icon are still here). A native program holds every text.
 EC_API const char* ec_cart_src_ptr(int i);
 EC_API int ec_cart_src_len(int i);
 EC_API const uint8_t* ec_display(void);   // 16-byte block owned by the core: [0] layout 1, [1] backlight 0..100, [2] light plane on, rest 0
@@ -355,6 +357,10 @@ EC_API void ec_set_bootloader_version_code(int version_code);
 EC_API int ec_catalog_upsert_cart(const char* name, const char* title, const char* src, int src_len,
                                   int version_code, const uint8_t* icon_bmp, int icon_len);
 EC_API int ec_catalog_cart_version_code(int i);
+// The web module keeps no text of a shipped game other than the launcher (the page fetches it). The page gives the SHA-256 (64 lower case hex digits) of
+// the baseline text of such a game, from the list it checks fetched texts against, so that the Market's unsigned official entries of the shipped games
+// still read official. 1 when taken (the game is one of those), else 0. Native builds hold every text: they never need this.
+EC_API int ec_catalog_baseline_sha(const char* name, const char* sha256_hex);
 
 EC_API uint8_t* ec_market_buffer(int len);
 EC_API void ec_market_reset(void);

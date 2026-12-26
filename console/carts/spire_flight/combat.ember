@@ -107,6 +107,7 @@ fn fl_hurt(why: i64) {
     g_flash = 3;
     sfx_hurt();
     if (g_plives <= 0) {
+        sv_note_lost();
         g_fs = FS_LOST;
         g_fs_t = 0;
         g_over_reason = 0;

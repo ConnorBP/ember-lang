@@ -47,3 +47,4 @@ build_gpu_proof_ans13/
 market/carts/.market_state.json
 .publish_auth.json
 market/carts/.leaderboards/
+/f[0-9][0-9][0-9].frame

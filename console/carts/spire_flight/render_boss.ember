@@ -1,8 +1,11 @@
 // SPIRE FLIGHT - drawing the three bosses (from primitives; hp bar and flash). Split from render.ember.
 
 // ---- bosses (drawn from primitives; hp bar and flash) ----
+// the hit flash: every colour of the boss steps up to its own lighter neighbour (the reds and ambers toward yellow, the greys toward white),
+// so the outline and the shapes stay readable. A flat SPARK fill read as a white box.
+const BOSS_LIT: i64[16] = [0, 2, 3, 4, 5, 6, 7, 14, 10, 11, 12, 13, 13, 14, 14, 15];
 fn rd_boss_flash() {
-    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
+    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, BOSS_LIT[c]); } }
 }
 
 fn rd_weathercock(x: i64, y: i64) {

@@ -317,7 +317,7 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
     const c = typeof M._ec_audio_music === 'function' ? M._ec_audio_music() : n;
     return M.HEAP32.slice(p, p + Math.min(c, n) * 5);
   }
-  const src = M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex));
+  const src = require('./cart_text.cjs').cartSource(M, cartIndex, REPO);
   { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
   M._ec_set_limits(2000000, 10000000, 256);
   M._ec_set_seed(0xC0FFEE);
@@ -339,7 +339,7 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
 // then the music's) known, K ticks per drain
 async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
   const M = await require(modulePath)();
-  const bytes = enc.encode(M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex)));
+  const bytes = enc.encode(require('./cart_text.cjs').cartSource(M, cartIndex, REPO));
   { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
   M._ec_set_limits(2000000, 10000000, 256);
   M._ec_set_seed(0xC0FFEE);

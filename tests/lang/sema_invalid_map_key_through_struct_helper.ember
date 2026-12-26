@@ -1,0 +1,6 @@
+// expect-error: may write through parameter 1 or give it back
+// The same for a walk's key that a helper puts into a struct it returns.
+struct S { t: u8[]; }
+global ks: map[string]i64;
+fn mk(t: u8[]) -> S { return S { t: t }; }
+fn main() -> i64 { ks["abc"] = 1; for (k in ks) { let s = mk(k); if (len(s.t) == 0) { return 2; } } return 0; }

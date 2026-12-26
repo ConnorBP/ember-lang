@@ -1,0 +1,4409 @@
+// RIDGE RUN - a 2D gravity and driving physics hill-climb game for Ember Pocket.
+//
+// Drive an off-road buggy with a physics-driven bobble-head driver over endless
+// alpine ridges. Manage momentum and fuel on steep hills, collect coins & power-ups,
+// and visit the Garage & Shop for 6x8 mechanical upgrades, paints, hats, body kits,
+// wheel/exhaust styles, and single-run pre-run gear.
+//
+//   RIGHT / A      gas (ground) / pitch nose up (air)
+//   LEFT  / B      brake & reverse (ground) / pitch nose down (air)
+//   UP             nitro boost (rechargeable; upgrade in Garage)
+//   B / DOWN       open Garage & Shop (on Title & Game Over)
+//   START          pause / start / instant restart
+//   SELECT         toggle live physics telemetry overlay
+
+// --- begin import: constants.ember ---
+// RIDGE RUN - constants, structs, tuning parameters, economy tables and state.
+// Every physical and progression constant lives here so tuning stays clean.
+
+// ---- palette (fixed 16-colour Ember Pocket palette) ----
+const VOID: i64 = 0;     // #0b0e14 deep ink / tires / outlines
+const NIGHT: i64 = 1;    // #151b27 upper twilight sky / deep shadow
+const DUSK: i64 = 2;     // #212a3a mid sky / far peaks
+const SLATE: i64 = 3;    // #323e53 mid mountains / rock body
+const STEEL: i64 = 4;    // #4b5a70 struts / rims / rock highlight
+const FOG: i64 = 5;      // #71819a clouds / dust / dim HUD text
+const MIST: i64 = 6;     // #a5b2c4 roll cage / stars / crisp border
+const FROST: i64 = 7;    // #dde5ee bright HUD text / helmet / moon
+const CINDER: i64 = 8;   // #3e1316 dark chassis belly / danger bg
+const EMBER: i64 = 9;    // #8e1d19 fuel can / low fuel / tail light
+const FLAME: i64 = 10;   // #d4401c buggy primary body / scarf
+const BLAZE: i64 = 11;   // #f47b1b buggy highlight / sparks
+const AMBER: i64 = 12;   // #ffb53d coins / sunset trim / mid fuel
+const GLOW: i64 = 13;    // #ffe38b coin shine / helmet visor / popups
+const SPARK: i64 = 14;   // #fff8e7 glint / bright stars
+const TIDE: i64 = 15;    // #4b9bc9 ridge snow-crest / driver suit / boost
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_FUEL: i64 = 0;
+const S_COIN_A: i64 = 1;
+const S_COIN_B: i64 = 2;
+const S_FLAG: i64 = 3;
+const S_HUD_FUEL: i64 = 4;
+const S_HUD_COIN: i64 = 5;
+const S_MAGNET: i64 = 6;
+const S_TURBO: i64 = 7;
+const S_SHIELD: i64 = 8;
+const S_HUD_BOOST: i64 = 9;
+
+// ---- fixed-point & angle units ----
+const FP: i64 = 1024;          // 1 pixel = 1024 sub-pixels
+const PX_PER_M: i64 = 8;       // 8 world pixels = 1 meter
+const ANG_FULL: i64 = 1024;    // trig lookup resolution (1024 steps / circle)
+const ANG_CIRCLE: i64 = 16384; // physics angle scale (16 * ANG_FULL; 1 rad = 2608)
+const ANG_RAD: i64 = 2608;     // 16384 / (2 * pi)
+
+// ---- vehicle physics tuning (stock Lv1 baseline; upgrades scale in garage.ember) ----
+const SUBSTEPS: i64 = 2;           // 120 Hz physics (2 substeps per 60 Hz frame)
+const GRAV: i64 = 40;              // downward gravity per substep (FP / substep^2)
+const WHEEL_HALF: i64 = 9 * FP;    // half-wheelbase: rear at -9px, front at +9px
+const SUSP_REST: i64 = 6 * FP;     // base extended suspension length
+const SUSP_MAX: i64 = 5 * FP;      // base max spring compression
+const WHEEL_R: i64 = 4 * FP;       // tire radius (4px)
+const HEAD_LX: i64 = -1 * FP;      // driver base head local x
+const HEAD_LY: i64 = -10 * FP;     // driver base head local y (spring-mounted above torso)
+
+const INV_I_DIV: i64 = 1350;       // rotational inertia divisor (lower = snappier pitch)
+const REV_FORCE: i64 = 20;         // reverse thrust
+const MAX_REV: i64 = -920;         // top reverse speed (FP / substep)
+const MAX_ANGV: i64 = 320;         // angular velocity cap (angle units / substep)
+
+// ---- bobble-head 2nd-order spring-damper tuning (60 Hz) ----
+const BOB_K: i64 = 92;             // horizontal spring stiffness (/1024)
+const BOB_C: i64 = 112;            // horizontal damping (/1024, underdamped for lively bobble)
+const BOB_KY: i64 = 138;           // vertical spring stiffness (/1024)
+const BOB_CY: i64 = 134;           // vertical damping (/1024)
+const BOB_MAX_X: i64 = 4608;       // max horizontal sway (+/- 4.5 px)
+const BOB_MAX_Y: i64 = 3584;       // max vertical bounce (+/- 3.5 px)
+
+// ---- gameplay & scoring tuning ----
+const FUEL_UPHILL: i64 = 6;        // extra burn per frame under steep uphill load
+const FUEL_LOW_PCT: i64 = 28;      // low-fuel warning threshold (%)
+const COIN_PTS: i64 = 25;
+const AIR_BONUS_PTS: i64 = 100;
+const FLIP_BONUS_PTS: i64 = 800;     // flips are rarer with the wind-up gyro
+
+// ---- mechanical upgrade tables (6 stats x Levels 1..8, indexed 0..7) ----
+const MAX_UPG_LV: i64 = 8;
+const NUM_UPGS: i64 = 7;
+const NUM_STD: i64 = 6;             // the six that go to level 8; MAGWHEELS is the seventh
+const MAG_MAX_LV: i64 = 4;
+const MAG_PULL_TBL: i64[5] = [0, 50, 75, 100, 125];    // pull of both wheels together, % of the stage's gravity
+const MAG_RANGE: i64 = 16 * FP;      // no pull on a wheel further than this from the ground
+const MAG_GRIP: i64 = 3;            // extra climbing grip per level (%)
+const MAG_WIND_TBL: i64[5] = [100, 82, 74, 66, 58];     // heavy wheels: the gyro winds up slower (%)
+const MAG_FUEL: i64 = 5;            // extra fuel per frame while they are on and the gas is down
+const UPG_COST_MAG: i64[4] = [10000, 20000, 40000, 80000];
+// 7 step costs (Lv1->2 .. Lv7->8): 3,485c std / 3,790c nitro => 21,215c total to max all 6
+const UPG_COST_STD: i64[7] = [25, 75, 225, 675, 2000, 6000, 18000];
+const UPG_COST_BST: i64[7] = [30, 90, 270, 800, 2400, 7000, 20000];
+
+// 1. ENGINE: drive torque + top speed
+const ENG_REAR_TBL: i64[8]  = [18, 21, 24, 27, 30, 33, 36, 40];
+const ENG_FRONT_TBL: i64[8] = [7,  8,  10, 11, 13, 15, 17, 19];
+const ENG_TOP_TBL: i64[8]   = [1500, 1660, 1820, 1980, 2150, 2320, 2490, 2680];
+
+// 2. TIRES: hill-climb slope traction + braking bite
+const TIRE_GRIP_TBL: i64[8] = [74, 80, 86, 92, 98, 104, 110, 116];
+const TIRE_BRK_TBL: i64[8]  = [44, 48, 52, 56, 60, 64, 68, 72];
+
+// 3. SUSPENSION: spring stiffness, travel, damping & rough-landing soak
+const SUSP_K_TBL: i64[8]    = [15, 16, 17, 18, 19, 20, 21, 22];
+const SUSP_DAMP_TBL: i64[8] = [92, 100, 108, 116, 124, 132, 140, 150];
+const SUSP_REST_TBL: i64[8] = [6000, 6144, 6280, 6420, 6560, 6700, 6840, 7000];
+const SUSP_MAX_TBL: i64[8]  = [4900, 5120, 5300, 5480, 5660, 5840, 6020, 6200];
+
+// 4. FUEL TANK: capacity & engine burn efficiency
+const FUEL_CAP_TBL: i64[8]  = [10000, 11800, 13800, 16000, 18400, 21000, 23800, 27000];
+const FUEL_IDLE_TBL: i64[8] = [10, 10, 9, 9, 8, 8, 7, 6];
+const FUEL_GAS_TBL: i64[8]  = [18, 17, 17, 16, 15, 15, 14, 13];
+
+// 5. NITRO JET: boost tank, thrust force & recharge rate
+const BST_CAP_TBL: i64[8]   = [300, 420, 560, 720, 900, 1100, 1320, 1560];
+const BST_FORCE_TBL: i64[8] = [11, 14, 17, 20, 24, 28, 32, 37];
+const BST_REGEN_TBL: i64[8] = [1, 1, 2, 2, 3, 4, 5, 6];
+
+// 6. STUNT GYRO: mid-air pitch torque, flip/air coin bonuses & passive coin pull
+// Holding a direction in the air winds the gyro up: the turning force starts gentle and grows smoothly, faster and faster, up to
+// GYRO_PEAK at a wind-up of GYRO_FULL. An upgrade winds it up sooner and steadies the car more when nothing is held.
+const GYRO_FULL: i64 = 16384;
+const GYRO_BASE: i64 = 1536;        // the force at the first touch, in 1/1024 of a unit a substep
+const GYRO_PEAK: i64 = 30720;       // and fully wound up, at every level
+const GYRO_CATCH: i64 = 940;        // what is left of a spin after one substep of pushing against it, in 1/1000
+const GYRO_FADE: i64 = 700;         // wind-up lost per substep with nothing held
+const AIR_MAX_SPIN: i64 = 250;      // fastest spin in the air (1.8 turns a second)
+const TAKEOFF_SPIN: i64 = 36;       // most nose-up spin the wheels may carry into a jump
+const GYRO_WIND_TBL: i64[8] = [78, 88, 100, 113, 128, 145, 164, 185];   // wind-up per substep
+const GYRO_STEADY_TBL: i64[8] = [990, 987, 984, 980, 976, 971, 966, 960];
+const GYRO_FLIP_TBL: i64[8] = [12, 13, 15, 16, 18, 20, 22, 25];
+const GYRO_FLIP_S10: i64[8] = [9, 9, 9, 9, 8, 8, 8, 8];   // about the seconds of air a flip needs on Alpine, in tenths (garage text)
+const GYRO_AIR_TBL: i64[8]  = [2, 2, 3, 3, 4, 5, 6, 7];
+const GYRO_PULL_TBL: i64[8] = [0, 14, 18, 22, 26, 30, 34, 38];
+
+// ---- garage shop tabs & cosmetic counts ----
+const TAB_STAGE: i64 = 0;
+const TAB_TUNE: i64 = 1;
+const TAB_PAINT: i64 = 2;
+const TAB_HATS: i64 = 3;
+const TAB_STYLE: i64 = 4;
+const TAB_GEAR: i64 = 5;
+const NUM_TABS: i64 = 6;
+
+// ---- multi-stage definitions (Alpine Ridge, Low-Grav Crater, Basalt Bridge) ----
+const STG_ALPINE: i64 = 0;
+const STG_CRATER: i64 = 1;
+const STG_BASALT: i64 = 2;
+const NUM_STAGES: i64 = 3;
+
+const STAGE_PRICE: i64[3]     = [0, 600, 1800];
+const STAGE_MULT: i64[3]      = [1, 2, 3];       // where the multiplier ends up
+const STAGE_MULT_FROM: i64[3] = [0, 150, 150];   // it is 1.0 up to this distance (m)
+const STAGE_MULT_STEP: i64[3] = [0, 35, 7];     // then grows by 0.1 every so many metres
+const STAGE_GRAV: i64[3]      = [40, 22, 46];
+const STAGE_GRIP: i64[3]      = [100, 88, 118];
+const STAGE_TOP_ADD: i64[3]   = [0, 60, 160];
+const STAGE_DRIVE_PCT: i64[3] = [100, 96, 115];
+const STAGE_GYRO_PCT: i64[3]  = [100, 50, 105];   // the gyro's force
+const STAGE_WIND_PCT: i64[3]  = [100, 54, 105];   // and its wind-up: low gravity means more time in the air
+const STAGE_PART_GRAV: i64[3] = [28, 14, 32];
+const STAGE_C0: i64[3]        = [FROST, TIDE, BLAZE];
+const STAGE_C1: i64[3]        = [TIDE, STEEL, FLAME];
+const STAGE_C2: i64[3]        = [SLATE, NIGHT, CINDER];
+
+const NUM_PAINTS: i64 = 8;
+const NUM_HATS: i64 = 8;
+const NUM_STYLES: i64 = 8;
+const NUM_KITS: i64 = 4;
+const NUM_GEAR: i64 = 3;
+
+// Pre-run consumable gear bitmask flags (saved in SAV_RUN_GEAR, consumed on launch)
+const GEAR_SHIELD_BIT: i64 = 1;
+const GEAR_MAGNET_BIT: i64 = 2;
+const GEAR_FUEL_BIT: i64 = 4;
+
+// Cosmetic & gear prices (total permanent cosmetics = 15,520c)
+const PAINT_PRICE: i64[8] = [0, 80, 160, 280, 420, 620, 880, 1200];
+const HAT_PRICE: i64[8]   = [0, 100, 220, 360, 540, 780, 1100, 1500];
+const STYLE_PRICE: i64[8] = [0, 120, 240, 380, 560, 800, 1080, 1400];
+const KIT_PRICE: i64[4]   = [0, 350, 750, 1600];
+const GEAR_PRICE: i64[3]  = [60, 55, 45];
+
+// Paint livery color palettes (top highlight, main hull, belly, scarf, trim stripe)
+const PAINT_HI: i64[8]    = [BLAZE, FROST, FLAME, GLOW,  STEEL, SPARK, SPARK, GLOW];
+const PAINT_MID: i64[8]   = [FLAME, TIDE,  EMBER, TIDE,  NIGHT, FROST, AMBER, CINDER];
+const PAINT_LOW: i64[8]   = [CINDER, SLATE, VOID, DUSK,  VOID,  STEEL, EMBER, VOID];
+const PAINT_SCARF: i64[8] = [FLAME, TIDE,  BLAZE, AMBER, FLAME, TIDE,  GLOW,  AMBER];
+const PAINT_TRIM: i64[8]  = [AMBER, SPARK, AMBER, SPARK, FLAME, TIDE,  FLAME, GLOW];
+
+// ---- save slots (backwards-safe: slots 0..6 unchanged, 7..17 zero-defaulted) ----
+const SAV_BEST_M: i64 = 0;
+const SAV_BEST_SCORE: i64 = 1;
+const SAV_BANK: i64 = 2;
+const SAV_LV_ENG: i64 = 3;
+const SAV_LV_TIRE: i64 = 4;
+const SAV_LV_FUEL: i64 = 5;
+const SAV_LV_BOOST: i64 = 6;
+const SAV_LV_SUSP: i64 = 7;
+const SAV_LV_GYRO: i64 = 8;
+const SAV_PAINT_OWN: i64 = 9;
+const SAV_PAINT_EQ: i64 = 10;
+const SAV_HAT_OWN: i64 = 11;
+const SAV_HAT_EQ: i64 = 12;
+const SAV_STYLE_OWN: i64 = 13;
+const SAV_STYLE_EQ: i64 = 14;
+const SAV_KIT_OWN: i64 = 15;
+const SAV_KIT_EQ: i64 = 16;
+const SAV_RUN_GEAR: i64 = 17;
+const SAV_STAGE_OWN: i64 = 18;
+const SAV_STAGE_SEL: i64 = 19;
+const SAV_BEST_M_S0: i64 = 20;
+const SAV_BEST_M_S1: i64 = 21;
+const SAV_BEST_M_S2: i64 = 22;
+const SAV_LV_MAG: i64 = 23;     // 0 = not bought
+const SAV_MAG_ON: i64 = 24;
+
+// ---- game modes & game-over reasons ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_OVER: i64 = 2;
+const M_GARAGE: i64 = 3;
+
+const OVER_NONE: i64 = 0;
+const OVER_FLIP: i64 = 1;
+const OVER_FUEL: i64 = 2;
+
+// ---- pickup kinds & pool sizes ----
+const PK_NONE: i64 = 0;
+const PK_FUEL: i64 = 1;
+const PK_COIN: i64 = 2;
+const PK_MAGNET: i64 = 3;
+const PK_TURBO: i64 = 4;
+const PK_SHIELD: i64 = 5;
+
+const MAX_PK: i64 = 28;
+const MAX_PT: i64 = 32;
+
+// ---- structs ----
+struct Pickup { kind: i64; x: i64; y: i64; }
+struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+
+// ---- game state globals ----
+global g_mode: i64 = 0;
+global g_over_why: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+global g_debug: bool = false;
+
+// ---- persistent progression, cosmetics & garage UI state ----
+global g_bank: i64 = 0;
+global g_lv_eng: i64 = 1;
+global g_lv_tire: i64 = 1;
+global g_lv_susp: i64 = 1;
+global g_lv_fuel: i64 = 1;
+global g_lv_boost: i64 = 1;
+global g_lv_gyro: i64 = 1;
+global g_lv_mag: i64 = 0;
+global g_mag_on: bool = false;
+
+global g_paint_own: i64 = 1;
+global g_paint_eq: i64 = 0;
+global g_hat_own: i64 = 1;
+global g_hat_eq: i64 = 0;
+global g_style_own: i64 = 1;
+global g_style_eq: i64 = 0;
+global g_kit_own: i64 = 1;
+global g_kit_eq: i64 = 0;
+global g_run_gear: i64 = 0;
+
+global g_garage_tab: i64 = 1;
+global g_garage_sel: i64 = 0;
+global g_garage_scroll: i64 = 0;
+global g_garage_from: i64 = 0;
+global g_garage_err: i64 = 0;
+global g_garage_flash: i64 = 0;
+
+// ---- multi-stage selection & unlock progression ----
+global g_stage: i64 = 0;
+global g_title_stage: i64 = 0;
+global g_stage_own: i64 = 1;
+global g_stage_best: i64[3] = [0, 0, 0];
+global g_title_err: i64 = 0;
+global g_title_unlock_t: i64 = 0;
+
+// ---- vehicle rigid-body state ----
+global g_cx: i64 = 0;          // chassis center of mass x (FP)
+global g_cy: i64 = 0;          // chassis center of mass y (FP)
+global g_vx: i64 = 0;          // velocity x (FP / substep)
+global g_vy: i64 = 0;          // velocity y (FP / substep)
+global g_ang: i64 = 0;         // pitch angle (ANG_CIRCLE = 16384 per turn)
+global g_angv: i64 = 0;        // angular velocity (units / substep)
+
+global g_rw_x: i64 = 0;        // rear wheel world hub x (FP)
+global g_rw_y: i64 = 0;        // rear wheel world hub y (FP)
+global g_fw_x: i64 = 0;        // front wheel world hub x (FP)
+global g_fw_y: i64 = 0;        // front wheel world hub y (FP)
+global g_rw_comp: i64 = 0;     // rear suspension compression
+global g_fw_comp: i64 = 0;     // front suspension compression
+global g_rw_gnd: bool = false;
+global g_fw_gnd: bool = false;
+global g_rw_spin: i64 = 0;     // visual wheel rotation (0..1023)
+global g_fw_spin: i64 = 0;
+global g_hx: i64 = 0;          // base driver head world x (FP, crash check)
+global g_hy: i64 = 0;          // base driver head world y (FP, crash check)
+
+// ---- physics-driven bobble-head state (chassis-local spring-damper) ----
+global g_bob_x: i64 = 0;       // local forward sway (FP)
+global g_bob_y: i64 = 0;       // local vertical bounce (FP)
+global g_bob_vx: i64 = 0;      // local horizontal spring velocity (FP/frame)
+global g_bob_vy: i64 = 0;      // local vertical spring velocity (FP/frame)
+global g_bob_wx: i64 = 0;      // rendered world head x (FP)
+global g_bob_wy: i64 = 0;      // rendered world head y (FP)
+global g_prev_vx: i64 = 0;
+global g_prev_vy: i64 = 0;
+global g_prev_angv: i64 = 0;
+global g_prev_rw_comp: i64 = 0;
+global g_prev_fw_comp: i64 = 0;
+
+// ---- boost & active on-track power-ups ----
+global g_boost: i64 = 0;       // current nitro charge (0..cur_boost_cap())
+global g_boosting: bool = false;
+global g_boost_cd: i64 = 0;
+global g_mag_t: i64 = 0;       // coin magnet frames remaining
+global g_turbo_t: i64 = 0;     // overdrive turbo frames remaining
+global g_shield: bool = false; // rollbar shield active
+global g_invuln: i64 = 0;      // post-shield-save crash grace frames
+
+// ---- airborne, stunt & crash tracking ----
+global g_spool: i64 = 0;        // gyro wind-up, + nose up, - nose down
+global g_angv_f: i64 = 0;      // the part of g_angv below one unit, in 1/1024 (in the air only)
+global g_pay_tenths: i64 = 0;
+global g_mult_prev: i64 = 10;   // the multiplier last frame, in tenths (for the HUD flash)
+global g_mult_flash: i64 = 0;   // coins owed, in tenths
+global g_air_frames: i64 = 0;
+global g_air_rot: i64 = 0;
+global g_flip_stuck: i64 = 0;
+global g_stall_frames: i64 = 0;
+global g_dry_frames: i64 = 0;
+global g_rpm: i64 = 0;         // smoothed engine RPM 0..100 for audio & gauge
+
+// ---- run progress & scoring ----
+global g_fuel: i64 = 10000;
+global g_dist_m: i64 = 0;
+global g_last_mile_m: i64 = 0;
+global g_coins: i64 = 0;
+global g_flips: i64 = 0;
+global g_score: i64 = 0;
+global g_best_m: i64 = 0;
+global g_best_score: i64 = 0;
+global g_new_best: bool = false;
+
+// ---- camera & juice ----
+global g_camx: i64 = 0;        // camera left x in FP
+global g_camy: i64 = 0;        // camera top y in FP
+global g_shake: i64 = 0;
+global g_pop_t: i64 = 0;
+global g_pop_kind: i64 = 0;    // 1=coin,2=fuel,3=air,4=backflip,5=frontflip,6=magnet,7=turbo,8=shield,9=save,10=mile
+global g_pop_val: i64 = 0;
+global g_pop_aux: i64 = 0;     // milestone popup: the coins pay_coins returned
+global g_pop_x: i64 = 0;
+global g_pop_y: i64 = 0;
+
+// ---- procedural world spawning cursors ----
+global g_next_fuel_x: i64 = 0;
+global g_next_coin_x: i64 = 0;
+global g_next_pwr_x: i64 = 0;
+global g_pwr_seq: i64 = 0;
+global g_pk_i: i64 = 0;
+global g_pt_i: i64 = 0;
+
+// ---- audio sequencer / jingle / dynamic music state ----
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_eng_cd: i64 = 0;
+global g_low_fuel_cd: i64 = 0;
+global g_mus_arp: i64 = -1;
+global g_mus_drm: i64 = -1;
+global g_mus_tps: i64 = 0;
+global g_mus_tps_cd: i64 = 0;
+global g_mus_title_stg: i64 = -1;
+global g_mus_bcut: i64 = 0;    // the bass filter's cutoff now, x16 (it glides)
+global g_mus_bq: i64 = -1;     // the last cutoff sent, in tens of Hz; -1 = none yet
+global g_mus_sweep: i64 = 0;   // the crater sweep's place in its 16 bars, 840 units a step
+
+// ---- entity pools ----
+global pk: Pickup[28] = [
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 }
+];
+
+global pt: Part[32] = [
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+// --- end import: constants.ember ---
+// --- begin import: cosmetics.ember ---
+// RIDGE RUN - cosmetics catalog, live try-on helpers, and pixel renderers
+// for Paint liveries, spring-mounted Driver Hats, Body Kits, Wheels & Trails.
+
+// ---- active cosmetic index (live-preview hovered item in Garage bay!) ----
+fn active_paint() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_PAINT) {
+        return clamp_i64(g_garage_sel, 0, NUM_PAINTS - 1);
+    }
+    return clamp_i64(g_paint_eq, 0, NUM_PAINTS - 1);
+}
+
+fn active_hat() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_HATS) {
+        return clamp_i64(g_garage_sel, 0, NUM_HATS - 1);
+    }
+    return clamp_i64(g_hat_eq, 0, NUM_HATS - 1);
+}
+
+fn active_kit() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STYLE && g_garage_sel < NUM_KITS) {
+        return clamp_i64(g_garage_sel, 0, NUM_KITS - 1);
+    }
+    return clamp_i64(g_kit_eq, 0, NUM_KITS - 1);
+}
+
+fn active_style() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STYLE && g_garage_sel >= NUM_KITS) {
+        return clamp_i64(g_garage_sel - NUM_KITS, 0, NUM_STYLES - 1);
+    }
+    return clamp_i64(g_style_eq, 0, NUM_STYLES - 1);
+}
+
+// ---- bitmask ownership helpers ----
+fn has_bit(mask: i64, idx: i64) -> bool {
+    return (mask & (1 << idx)) != 0;
+}
+
+fn paint_owned(idx: i64) -> bool { return idx == 0 || has_bit(g_paint_own, idx); }
+fn hat_owned(idx: i64) -> bool   { return idx == 0 || has_bit(g_hat_own, idx); }
+fn kit_owned(idx: i64) -> bool   { return idx == 0 || has_bit(g_kit_own, idx); }
+fn style_owned(idx: i64) -> bool { return idx == 0 || has_bit(g_style_own, idx); }
+fn gear_armed(idx: i64) -> bool  { return has_bit(g_run_gear, idx); }
+
+// ---- shop item labels & descriptions ----
+fn draw_paint_name(idx: i64) {
+    if (idx == 0) { text("EMBER CLASSIC"); }
+    else if (idx == 1) { text("GLACIER BLUE"); }
+    else if (idx == 2) { text("CRIMSON FURY"); }
+    else if (idx == 3) { text("TIDE RUNNER"); }
+    else if (idx == 4) { text("OBSIDIAN"); }
+    else if (idx == 5) { text("FROST CHROME"); }
+    else if (idx == 6) { text("SUNBURST GOLD"); }
+    else { text("MAGMA ROYAL"); }
+}
+
+fn draw_paint_desc(idx: i64) {
+    if (idx == 0) { text("FACTORY ORANGE"); }
+    else if (idx == 1) { text("ALPINE ICE COAT"); }
+    else if (idx == 2) { text("DEEP SCARLET"); }
+    else if (idx == 3) { text("SURF & SUN TRIM"); }
+    else if (idx == 4) { text("STEALTH BLACK"); }
+    else if (idx == 5) { text("MIRROR SILVER"); }
+    else if (idx == 6) { text("CHAMPION GOLD"); }
+    else { text("VOLCANIC CROWN"); }
+}
+
+fn draw_hat_name(idx: i64) {
+    if (idx == 0) { text("RACE HELMET"); }
+    else if (idx == 1) { text("AVIATOR CAP"); }
+    else if (idx == 2) { text("COWBOY HAT"); }
+    else if (idx == 3) { text("VIKING HORNS"); }
+    else if (idx == 4) { text("TOP HAT"); }
+    else if (idx == 5) { text("FLAME MOHAWK"); }
+    else if (idx == 6) { text("ASTRO DOME"); }
+    else { text("GOLD CROWN"); }
+}
+
+fn draw_hat_desc(idx: i64) {
+    if (idx == 0) { text("STRIPED SHELL"); }
+    else if (idx == 1) { text("BOMBER GOGGLES"); }
+    else if (idx == 2) { text("RIDGE WRANGLER"); }
+    else if (idx == 3) { text("NORDIC STEEL"); }
+    else if (idx == 4) { text("CLASSY BOUNCE"); }
+    else if (idx == 5) { text("BLAZING SPIKES"); }
+    else if (idx == 6) { text("ORBITAL HELM"); }
+    else { text("KING OF PEAKS"); }
+}
+
+fn draw_kit_name(idx: i64) {
+    if (idx == 0) { text("STOCK BUGGY"); }
+    else if (idx == 1) { text("RALLY WING"); }
+    else if (idx == 2) { text("HEAVY CAGE"); }
+    else { text("AERO WEDGE"); }
+}
+
+fn draw_kit_desc(idx: i64) {
+    if (idx == 0) { text("CLASSIC FRAME"); }
+    else if (idx == 1) { text("REAR SPOILER"); }
+    else if (idx == 2) { text("ARMOR + LAMPS"); }
+    else { text("PRO RACE NOSE"); }
+}
+
+fn draw_style_name(idx: i64) {
+    if (idx == 0) { text("STOCK STEEL"); }
+    else if (idx == 1) { text("GOLD ALLOY"); }
+    else if (idx == 2) { text("SNOW SPIKE"); }
+    else if (idx == 3) { text("CYAN RIMS"); }
+    else if (idx == 4) { text("PLASMA JET"); }
+    else if (idx == 5) { text("STAR SPARK"); }
+    else if (idx == 6) { text("INFERNO FX"); }
+    else { text("FROST TRAIL"); }
+}
+
+fn draw_style_desc(idx: i64) {
+    if (idx == 0) { text("STD RIMS & PUFF"); }
+    else if (idx == 1) { text("GOLD RIM+TRAIL"); }
+    else if (idx == 2) { text("ICE LUGS+SNOW"); }
+    else if (idx == 3) { text("NEON CYAN GLOW"); }
+    else if (idx == 4) { text("ION JET STREAM"); }
+    else if (idx == 5) { text("STARLIGHT FX"); }
+    else if (idx == 6) { text("FIRE EXHAUST"); }
+    else { text("BLIZZARD COMET"); }
+}
+
+fn draw_gear_name(idx: i64) {
+    if (idx == 0) { text("START SHIELD"); }
+    else if (idx == 1) { text("START MAGNET"); }
+    else { text("RESERVE FUEL"); }
+}
+
+fn draw_gear_desc(idx: i64) {
+    if (idx == 0) { text("1 CRASH SAVE"); }
+    else if (idx == 1) { text("9S COIN PULL"); }
+    else { text("+25% OVERFILL"); }
+}
+
+// ---- local-to-head rotated pixel/line helpers (head tilts with bobble sway!) ----
+fn hx_pt(bx: i64, lx: i64, ly: i64, hca: i64, hsa: i64) -> i64 {
+    return bx + (lx * hca - ly * hsa) / FP;
+}
+
+fn hy_pt(by: i64, lx: i64, ly: i64, hca: i64, hsa: i64) -> i64 {
+    return by + (lx * hsa + ly * hca) / FP;
+}
+
+fn h_pset(bx: i64, by: i64, lx: i64, ly: i64, hca: i64, hsa: i64, c: i64) {
+    pset(hx_pt(bx, lx, ly, hca, hsa), hy_pt(by, lx, ly, hca, hsa), c);
+}
+
+fn h_line(bx: i64, by: i64, x0: i64, y0: i64, x1: i64, y1: i64, hca: i64, hsa: i64, c: i64) {
+    color(c);
+    line(
+        hx_pt(bx, x0, y0, hca, hsa), hy_pt(by, x0, y0, hca, hsa),
+        hx_pt(bx, x1, y1, hca, hsa), hy_pt(by, x1, y1, hca, hsa)
+    );
+}
+
+// Base helmet fill color tailored to each hat so every look is cohesive.
+fn hat_helmet_base_col(hat: i64) -> i64 {
+    if (hat == 1) { return CINDER; }
+    if (hat == 3) { return STEEL; }
+    if (hat == 4) { return MIST; }
+    if (hat == 5) { return DUSK; }
+    if (hat == 6) { return FROST; }
+    return FROST;
+}
+
+// Render the equipped/previewed Driver Hat riding on the spring-bobbling head!
+fn draw_driver_hat(bx: i64, by: i64, hca: i64, hsa: i64, paint_id: i64) {
+    let hat: i64 = active_hat();
+
+    if (hat == 0) {
+        // 0: Classic Race Helmet - painted racing stripe over crown
+        h_line(bx, by, -2, -3, 2, -2, hca, hsa, PAINT_SCARF[paint_id]);
+        h_pset(bx, by, -1, -2, hca, hsa, PAINT_TRIM[paint_id]);
+    } else if (hat == 1) {
+        // 1: Aviator Bomber Cap - warm leather crown, ear flap, amber goggle band
+        h_line(bx, by, -3, -2, 2, -2, hca, hsa, EMBER);
+        h_line(bx, by, -3, -1, 1, -1, hca, hsa, AMBER);
+        h_line(bx, by, -3, 0, -2, 3, hca, hsa, CINDER);
+        h_pset(bx, by, -2, 2, hca, hsa, EMBER);
+        h_pset(bx, by, 0, -3, hca, hsa, BLAZE);
+    } else if (hat == 2) {
+        // 2: Cowboy Hat - wide upturned brim + pinched ridge crown + gold band
+        h_line(bx, by, -6, -3, 6, -3, hca, hsa, EMBER);
+        h_pset(bx, by, -6, -4, hca, hsa, BLAZE);
+        h_pset(bx, by, 6, -4, hca, hsa, BLAZE);
+        h_line(bx, by, -3, -4, 3, -4, hca, hsa, AMBER);
+        h_line(bx, by, -3, -5, 3, -5, hca, hsa, BLAZE);
+        h_line(bx, by, -2, -6, 2, -6, hca, hsa, CINDER);
+        h_pset(bx, by, 0, -5, hca, hsa, CINDER);
+    } else if (hat == 3) {
+        // 3: Viking Horns - iron brow band + twin curved ivory horns
+        h_line(bx, by, -3, -2, 3, -2, hca, hsa, AMBER);
+        h_line(bx, by, -2, -3, 2, -3, hca, hsa, MIST);
+        // Rear horn curving back & up
+        h_line(bx, by, -3, -3, -5, -5, hca, hsa, FROST);
+        h_pset(bx, by, -5, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -4, -6, hca, hsa, SPARK);
+        // Front horn curving forward & up
+        h_line(bx, by, 3, -3, 5, -5, hca, hsa, FROST);
+        h_pset(bx, by, 5, -6, hca, hsa, SPARK);
+        h_pset(bx, by, 4, -6, hca, hsa, SPARK);
+    } else if (hat == 4) {
+        // 4: Dapper Top Hat - tall black stovepipe + crimson silk ribbon + brim
+        h_line(bx, by, -5, -3, 5, -3, hca, hsa, STEEL);
+        h_line(bx, by, -3, -4, 3, -4, hca, hsa, FLAME);
+        h_line(bx, by, -3, -5, 3, -5, hca, hsa, VOID);
+        h_line(bx, by, -3, -6, 3, -6, hca, hsa, NIGHT);
+        h_line(bx, by, -3, -7, 3, -7, hca, hsa, VOID);
+        h_line(bx, by, -2, -8, 2, -8, hca, hsa, NIGHT);
+        h_pset(bx, by, 2, -6, hca, hsa, STEEL);
+        h_pset(bx, by, 2, -7, hca, hsa, MIST);
+    } else if (hat == 5) {
+        // 5: Flame Mohawk - animated punk fire spikes!
+        let fl: i64 = (g_t / 4) % 2;
+        h_line(bx, by, -4, -3, 3, -3, hca, hsa, EMBER);
+        h_line(bx, by, -4, -4, 2, -4, hca, hsa, FLAME);
+        h_pset(bx, by, -4, -5 - fl, hca, hsa, BLAZE);
+        h_pset(bx, by, -2, -6 + fl, hca, hsa, AMBER);
+        h_pset(bx, by, -1, -7 + fl, hca, hsa, GLOW);
+        h_pset(bx, by, 0, -6 - fl, hca, hsa, BLAZE);
+        h_pset(bx, by, 1, -7 - fl, hca, hsa, SPARK);
+        h_pset(bx, by, 2, -5 + fl, hca, hsa, AMBER);
+    } else if (hat == 6) {
+        // 6: Astro Space Dome - glass bubble visor + blinking comms antenna
+        color(TIDE); circb(bx, by, 5);
+        h_pset(bx, by, -2, -3, hca, hsa, SPARK);
+        h_pset(bx, by, -1, -4, hca, hsa, SPARK);
+        h_line(bx, by, -2, -5, -3, -8, hca, hsa, MIST);
+        let blink: i64 = ((g_t / 10) % 2 == 0) ? GLOW : FLAME;
+        h_pset(bx, by, -3, -8, hca, hsa, blink);
+    } else {
+        // 7: Royal Gold Crown - gleaming 3-peak crown with jewel accents
+        h_line(bx, by, -4, -3, 4, -3, hca, hsa, AMBER);
+        h_line(bx, by, -4, -4, 4, -4, hca, hsa, GLOW);
+        h_pset(bx, by, -4, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -3, -5, hca, hsa, AMBER);
+        h_pset(bx, by, 0, -6, hca, hsa, GLOW);
+        h_pset(bx, by, 0, -7, hca, hsa, SPARK);
+        h_pset(bx, by, 3, -5, hca, hsa, AMBER);
+        h_pset(bx, by, 4, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -2, -4, hca, hsa, FLAME);
+        h_pset(bx, by, 0, -4, hca, hsa, TIDE);
+        h_pset(bx, by, 2, -4, hca, hsa, FLAME);
+    }
+}
+
+// ---- chassis local-to-screen helpers ----
+fn bx_pt(cx: i64, lx: i64, ly: i64, ca: i64, sa: i64) -> i64 {
+    return cx + (lx * ca - ly * sa) / FP;
+}
+
+fn by_pt(cy: i64, lx: i64, ly: i64, ca: i64, sa: i64) -> i64 {
+    return cy + (lx * sa + ly * ca) / FP;
+}
+
+fn b_line(cx: i64, cy: i64, x0: i64, y0: i64, x1: i64, y1: i64, ca: i64, sa: i64, c: i64) {
+    color(c);
+    line(
+        bx_pt(cx, x0, y0, ca, sa), by_pt(cy, x0, y0, ca, sa),
+        bx_pt(cx, x1, y1, ca, sa), by_pt(cy, x1, y1, ca, sa)
+    );
+}
+
+fn b_pset(cx: i64, cy: i64, lx: i64, ly: i64, ca: i64, sa: i64, c: i64) {
+    pset(bx_pt(cx, lx, ly, ca, sa), by_pt(cy, lx, ly, ca, sa), c);
+}
+
+// Render Chassis Body Kit frame elements & mechanical upgrade hardware!
+fn draw_body_kit_back(cx: i64, cy: i64, ca: i64, sa: i64, paint_id: i64) {
+    let kit: i64 = active_kit();
+    let trim: i64 = PAINT_TRIM[paint_id];
+    let hi: i64 = PAINT_HI[paint_id];
+
+    if (kit == 2) {
+        // 2: Heavy Roll-Bar Cage - reinforced double frame & roof lamp bar
+        b_line(cx, cy, -9, -1, -7, -11, ca, sa, MIST);
+        b_line(cx, cy, -8, -1, -6, -11, ca, sa, STEEL);
+        b_line(cx, cy, -7, -11, 6, -9, ca, sa, FROST);
+        b_line(cx, cy, 6, -9, 10, -1, ca, sa, MIST);
+        b_line(cx, cy, -1, -10, -1, -3, ca, sa, STEEL);
+        // Twin roof rally lamps
+        b_pset(cx, cy, 4, -10, ca, sa, AMBER);
+        b_pset(cx, cy, 5, -10, ca, sa, SPARK);
+        b_pset(cx, cy, 6, -10, ca, sa, SPARK);
+    } else {
+        // Standard roll cage behind driver
+        b_line(cx, cy, -7, -1, -5, -10, ca, sa, STEEL);
+        b_line(cx, cy, -5, -10, 5, -7, ca, sa, MIST);
+        b_line(cx, cy, 5, -7, 8, -1, ca, sa, MIST);
+    }
+
+    if (kit == 1) {
+        // 1: Rally Rear Wing - tall angled rear spoiler struts & foil blade
+        b_line(cx, cy, -10, -2, -13, -8, ca, sa, STEEL);
+        b_line(cx, cy, -9, -2, -11, -8, ca, sa, MIST);
+        b_line(cx, cy, -15, -8, -9, -7, ca, sa, hi);
+        b_line(cx, cy, -15, -9, -10, -8, ca, sa, trim);
+    } else if (kit == 3) {
+        // 3: Aero Wedge - low swept rear shark fin & fastback deck
+        b_line(cx, cy, -11, -2, -14, -7, ca, sa, hi);
+        b_line(cx, cy, -14, -7, -9, -5, ca, sa, trim);
+        b_line(cx, cy, -10, -3, -6, -7, ca, sa, MIST);
+    }
+}
+
+fn draw_body_kit_front(cx: i64, cy: i64, ca: i64, sa: i64, paint_id: i64) {
+    let kit: i64 = active_kit();
+    let mid: i64 = PAINT_MID[paint_id];
+    let hi: i64 = PAINT_HI[paint_id];
+    let trim: i64 = PAINT_TRIM[paint_id];
+
+    // Pin-stripe side accent so dark skins (Obsidian/Magma) pop crisply
+    b_line(cx, cy, -9, 0, 9, 0, ca, sa, trim);
+
+    if (kit == 1) {
+        // Rally front skid plate & mudflap accent
+        b_line(cx, cy, 10, 1, 13, 2, ca, sa, MIST);
+        b_line(cx, cy, 11, 0, 13, 1, ca, sa, FROST);
+    } else if (kit == 2) {
+        // Heavy Cage front bull-bar bumper + armored side rail
+        b_line(cx, cy, 11, -3, 13, 2, ca, sa, MIST);
+        b_line(cx, cy, 12, -2, 13, -1, ca, sa, FROST);
+        b_line(cx, cy, -9, 2, 10, 2, ca, sa, STEEL);
+    } else if (kit == 3) {
+        // Aero Wedge elongated race nose cone + rear diffuser
+        b_line(cx, cy, 10, -1, 15, 1, ca, sa, hi);
+        b_line(cx, cy, 10, 0, 15, 1, ca, sa, mid);
+        b_line(cx, cy, 10, 1, 14, 2, ca, sa, trim);
+        b_line(cx, cy, -12, 1, -10, 2, ca, sa, STEEL);
+    }
+
+    // Mechanical Engine upgrades: Lv3 scoop -> Lv5 blower -> Lv7 dual exhaust stacks
+    if (g_lv_eng >= 3) {
+        b_pset(cx, cy, 5, -4, ca, sa, MIST);
+        b_pset(cx, cy, 6, -4, ca, sa, SPARK);
+    }
+    if (g_lv_eng >= 5) {
+        b_line(cx, cy, 4, -5, 7, -5, ca, sa, FROST);
+        b_pset(cx, cy, 7, -4, ca, sa, AMBER);
+    }
+    if (g_lv_eng >= 7) {
+        b_line(cx, cy, -10, -4, -12, -6, ca, sa, MIST);
+        b_pset(cx, cy, -12, -6, ca, sa, BLAZE);
+    }
+
+    // Mechanical Nitro nozzle: Lv2+ single jet, Lv5+ twin flared thruster
+    if (g_lv_boost >= 2) {
+        b_pset(cx, cy, -12, 0, ca, sa, TIDE);
+    }
+    if (g_lv_boost >= 5) {
+        b_pset(cx, cy, -12, -1, ca, sa, SPARK);
+        b_pset(cx, cy, -13, 0, ca, sa, TIDE);
+    }
+}
+
+// Render Wheels styled by equipped STYLE + mechanical Tire tread cues!
+fn draw_styled_wheel(wx_px: i64, wy_px: i64, spin: i64) {
+    let st: i64 = active_style();
+
+    // Outer tire casing
+    color(VOID); circ(wx_px, wy_px, 4);
+
+    // Rim & hub colors by equipped wheel style
+    let mut rim_c: i64 = (g_lv_tire >= 4) ? MIST : STEEL;
+    let mut hub_c: i64 = (g_lv_tire >= 5) ? SPARK : FROST;
+    let mut lug_c: i64 = (g_lv_tire >= 3) ? FROST : MIST;
+    let mut lug2_c: i64 = FOG;
+
+    if (st == 1) { rim_c = AMBER; hub_c = SPARK; lug_c = GLOW; lug2_c = AMBER; }
+    else if (st == 2) { rim_c = FROST; hub_c = TIDE; lug_c = SPARK; lug2_c = FROST; }
+    else if (st == 3) { rim_c = TIDE; hub_c = SPARK; lug_c = FROST; lug2_c = TIDE; }
+    else if (st == 4) { rim_c = DUSK; hub_c = ((g_t / 6) % 2 == 0) ? SPARK : TIDE; lug_c = TIDE; lug2_c = STEEL; }
+    else if (st == 5) { rim_c = AMBER; hub_c = ((g_t / 5) % 2 == 0) ? SPARK : GLOW; lug_c = SPARK; lug2_c = TIDE; }
+    else if (st == 6) { rim_c = EMBER; hub_c = GLOW; lug_c = BLAZE; lug2_c = FLAME; }
+    else if (st == 7) { rim_c = MIST; hub_c = TIDE; lug_c = SPARK; lug2_c = TIDE; }
+
+    color(rim_c); circ(wx_px, wy_px, 2);
+    pset(wx_px, wy_px, hub_c);
+
+    let sx1: i64 = (cos_fp(spin) * 3) / FP;
+    let sy1: i64 = (sin_fp(spin) * 3) / FP;
+    pset(wx_px + sx1, wy_px + sy1, lug_c);
+    pset(wx_px - sx1, wy_px - sy1, lug_c);
+    pset(wx_px - sy1, wy_px + sx1, lug2_c);
+    pset(wx_px + sy1, wy_px - sx1, lug2_c);
+
+    // Snow Spikes (style 2) or Lv6+ heavy off-road cleats protrude at outer edge
+    if (st == 2 || g_lv_tire >= 6) {
+        let sx2: i64 = (cos_fp(spin) * 4) / FP;
+        let sy2: i64 = (sin_fp(spin) * 4) / FP;
+        let sp_c: i64 = (st == 2) ? SPARK : STEEL;
+        pset(wx_px + sx2, wy_px + sy2, sp_c);
+        pset(wx_px - sx2, wy_px - sy2, sp_c);
+    }
+}
+
+// Pick exhaust & nitro particle colors based on equipped STYLE.
+fn style_exhaust_col(boosting: bool, overdrive: bool) -> i64 {
+    let st: i64 = active_style();
+    let alt: bool = (g_t % 4 == 0);
+    let alt6: bool = (g_t % 6 == 0);
+
+    if (st == 1) { return boosting ? (alt ? SPARK : AMBER) : (alt6 ? GLOW : AMBER); }
+    if (st == 2) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? SPARK : FROST); }
+    if (st == 3) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? TIDE : FROST); }
+    if (st == 4) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? SPARK : TIDE); }
+    if (st == 5) { return ((g_t / 2) % 3 == 0) ? SPARK : (((g_t / 2) % 3 == 1) ? GLOW : TIDE); }
+    if (st == 6) { return boosting ? (alt ? GLOW : FLAME) : (alt6 ? BLAZE : EMBER); }
+    if (st == 7) { return boosting ? (alt ? SPARK : FROST) : (alt6 ? TIDE : FROST); }
+
+    if (boosting) { return alt ? SPARK : (overdrive ? AMBER : TIDE); }
+    return alt6 ? BLAZE : FOG;
+}
+
+// Emit live exhaust / nitro particles using equipped STYLE (called from physics.ember).
+fn emit_styled_exhaust(ca_end: i64, sa_end: i64, gas: bool, overdrive: bool) {
+    let st: i64 = active_style();
+    if (g_boosting && g_t % 2 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let bcol: i64 = style_exhaust_col(true, overdrive);
+        emit_part(ex, ey, g_vx - (ca_end * 7) / 10 - rnd(160), g_vy - (sa_end * 7) / 10 - rnd(140), 10 + rnd(8), bcol);
+        if (st >= 4) {
+            // High-tier exhaust trails emit an extra dramatic secondary spark!
+            let bcol2: i64 = (st == 6) ? GLOW : SPARK;
+            emit_part(ex, ey - FP, g_vx - (ca_end * 5) / 10 - rnd(180), g_vy - (sa_end * 5) / 10 - 80 - rnd(140), 8 + rnd(7), bcol2);
+        }
+        if (g_boost_cd == 0) {
+            sfx_boost();
+            g_boost_cd = 6;
+        }
+    } else if (gas && g_fuel > 0 && g_t % 3 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let ecol: i64 = style_exhaust_col(false, false);
+        emit_part(ex, ey, g_vx - ca_end / 3 - rnd(120), g_vy - sa_end / 3 - 140 - rnd(100), 10 + rnd(8), ecol);
+    }
+}
+// --- end import: cosmetics.ember ---
+// --- begin import: stages.ember ---
+// RIDGE RUN - multi-stage definitions, physics modifiers, stage-specific
+// terrain profiles, and rich atmospheric sky/horizon/terrain renderers.
+
+fn stage_owned(idx: i64) -> bool {
+    return idx == 0 || has_bit(g_stage_own, idx);
+}
+
+// Active stage being rendered/simulated (Title previews g_title_stage live!).
+fn view_stage() -> i64 {
+    if (g_mode == M_TITLE) {
+        return clamp_i64(g_title_stage, 0, NUM_STAGES - 1);
+    }
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STAGE) {
+        return clamp_i64(g_garage_sel, 0, NUM_STAGES - 1);
+    }
+    return clamp_i64(g_stage, 0, NUM_STAGES - 1);
+}
+
+fn cur_stage_grav() -> i64      { return STAGE_GRAV[view_stage()]; }
+fn cur_stage_grip_pct() -> i64  { return STAGE_GRIP[view_stage()]; }
+fn cur_stage_top_add() -> i64   { return STAGE_TOP_ADD[view_stage()]; }
+fn cur_stage_drive_pct() -> i64 { return STAGE_DRIVE_PCT[view_stage()]; }
+fn cur_stage_part_grav() -> i64 { return STAGE_PART_GRAV[view_stage()]; }
+fn cur_stage_mult() -> i64      { return STAGE_MULT[clamp_i64(g_stage, 0, NUM_STAGES - 1)]; }
+// The coin multiplier now, in tenths: it grows with the distance of this run.
+fn cur_mult10() -> i64 {
+    let s: i64 = clamp_i64(g_stage, 0, NUM_STAGES - 1);
+    if (s == STG_ALPINE) { return 10; }
+    return clamp_i64(10 + (g_dist_m - STAGE_MULT_FROM[s]) / STAGE_MULT_STEP[s], 10, STAGE_MULT[s] * 10);
+}
+
+fn stage_best_m(idx: i64) -> i64 {
+    return g_stage_best[clamp_i64(idx, 0, NUM_STAGES - 1)];
+}
+
+fn stage_gravel_col(spinning: bool) -> i64 {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) {
+        return spinning ? TIDE : MIST;
+    }
+    if (stg == STG_BASALT) {
+        return spinning ? BLAZE : FLAME;
+    }
+    return spinning ? AMBER : STEEL;
+}
+
+fn stage_land_dust_col() -> i64 {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) { return MIST; }
+    if (stg == STG_BASALT) { return BLAZE; }
+    return FOG;
+}
+
+// ---- stage labels & taglines ----
+fn draw_stage_name(idx: i64) {
+    if (idx == STG_ALPINE) { text("ALPINE RIDGE"); }
+    else if (idx == STG_CRATER) { text("LOW-GRAV CRATER"); }
+    else { text("BASALT BRIDGE"); }
+}
+
+fn draw_stage_short(idx: i64) {
+    if (idx == STG_ALPINE) { text("ALPINE"); }
+    else if (idx == STG_CRATER) { text("CRATER"); }
+    else { text("BASALT"); }
+}
+
+fn draw_stage_desc(idx: i64) {
+    if (idx == STG_ALPINE) { text("BALANCED CLIMB"); }
+    else if (idx == STG_CRATER) { text("LUNAR HANG-TIME"); }
+    else { text("VOLCANIC SPEED"); }
+}
+
+fn draw_stage_stats(idx: i64) {
+    if (idx == STG_ALPINE) { text("1X COINS  STD GRV"); }
+    else if (idx == STG_CRATER) { text("UP TO 2X  LOW GRV"); }
+    else { text("UP TO 3X  HI GRIP"); }
+}
+
+// ---- stage-specific procedural terrain heightfield (returns FP y <= 0 = higher) ----
+fn stage_terrain_y(stg: i64, wx: i64, diff: i64) -> i64 {
+    if (stg == STG_CRATER) {
+        // Low-Grav Crater: wide sweeping lunar basins + smooth high-launch crater lips.
+        let ph1: i64 = (wx * 4) / 1024 + 60;
+        let ph2: i64 = (wx * 7) / 1024 + 310;
+        let ph3: i64 = (wx * 2) / 1024 + 520;
+        let ph4: i64 = (wx * 11) / 1024 + 140;
+
+        let a1: i64 = 13 + (diff * 22) / 1024;
+        let a2: i64 = 6 + (diff * 12) / 1024;
+        let a3: i64 = 16 + (diff * 24) / 1024;
+        let a4: i64 = (diff * 5) / 1024;
+
+        // Crater rim shaping: accentuate peaks with gentle cosine lip
+        let s1: i64 = sin_fp(ph1);
+        let bowl: i64 = (s1 * s1) / 1024;
+        let rim: i64 = ((diff * 8) / 1024 + 5) * (bowl - 512) / 512;
+        return -(a1 * s1 + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4) + rim * 1024);
+    }
+
+    if (stg == STG_BASALT) {
+        // Basalt Bridge: steeper jagged volcanic ridges & exhilarating canyon drops.
+        let ph1: i64 = (wx * 6) / 1024 + 110;
+        let ph2: i64 = (wx * 11) / 1024 + 270;
+        let ph3: i64 = (wx * 3) / 1024 + 410;
+        let ph4: i64 = (wx * 17) / 1024 + 55;
+
+        let a1: i64 = 13 + (diff * 23) / 1024;
+        let a2: i64 = 7 + (diff * 13) / 1024;
+        let a3: i64 = 15 + (diff * 28) / 1024;
+        let a4: i64 = 2 + (diff * 7) / 1024;
+
+        return -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    }
+
+    // Stage 0: Alpine Ridge (classic 4-harmonic rolling mountain profile)
+    let ph1: i64 = (wx * 5) / 1024;
+    let ph2: i64 = (wx * 9) / 1024 + 170;
+    let ph3: i64 = (wx * 2) / 1024 + 380;
+    let ph4: i64 = (wx * 14) / 1024 + 90;
+
+    let a1: i64 = 11 + (diff * 19) / 1024;
+    let a2: i64 = 5 + (diff * 11) / 1024;
+    let a3: i64 = 14 + (diff * 26) / 1024;
+    let a4: i64 = (diff * 6) / 1024;
+
+    return -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+}
+
+// ---- Stage 2: Low-Grav Crater backdrop ----
+fn draw_sky_crater() {
+    cls(VOID);
+    color(NIGHT); rect(0, 68, 160, 28);
+    color(DUSK);  rect(0, 96, 160, 48);
+
+    // Subtle cosmic tide horizon band
+    color(TIDE);  rect(0, 72, 160, 1);
+
+    // Dense twinkling starfield across deep space sky
+    let sx_off: i64 = (g_camx / (FP * 20)) % 160;
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        let mut sx: i64 = (i * 23 + 7 - sx_off) % 160;
+        if (sx < 0) { sx += 160; }
+        let sy: i64 = 15 + (i * 19) % 52;
+        let tw: i64 = (g_t / 10 + i * 5) % 9;
+        let c: i64 = (tw == 0) ? SPARK : ((i % 4 == 0) ? TIDE : ((i % 2 == 0) ? FROST : MIST));
+        pset(sx, sy, c);
+    }
+
+    // Ringed gas planet / Earthrise in upper-right sky
+    color(DUSK);  circ(128, 34, 11);
+    color(TIDE);  circ(126, 33, 9);
+    color(FROST); circ(123, 30, 4);
+    color(VOID);  circ(132, 35, 9);
+    color(MIST);  line(113, 38, 143, 29);
+    color(SPARK); line(115, 39, 141, 30);
+
+    // Far obsidian crater ring walls
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 4 + 40) * 13) / FP;
+        let h2: i64 = (sin_fp(wx * 9 + 180) * 6) / FP;
+        let top: i64 = 72 - h1 - h2;
+        color(NIGHT); rect(x, top, 8, 144 - top);
+        color(TIDE);  rect(x, top, 8, 1);
+    }
+
+    // Mid lunar ridge silhouettes
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 6 + 130) * 10) / FP;
+        let h2: i64 = (sin_fp(wx * 15 + 20) * 5) / FP;
+        let top: i64 = 88 - h1 - h2;
+        color(DUSK);  rect(x, top, 6, 144 - top);
+        color(STEEL); rect(x, top, 6, 1);
+    }
+}
+
+// ---- Stage 3: Basalt Bridge volcanic canyon backdrop ----
+fn draw_sky_basalt() {
+    cls(VOID);
+    color(CINDER); rect(0, 44, 160, 30);
+    color(EMBER);  rect(0, 74, 160, 10);
+    color(FLAME);  rect(0, 84, 160, 10);
+    color(CINDER); rect(0, 94, 160, 30);
+
+    // Volcanic ash clouds illuminated from beneath
+    let cl_off: i64 = ((g_camx / (FP * 9)) + g_t / 5) % 80;
+    for (let mut i: i64 = -1; i < 3; i += 1) {
+        let cx: i64 = i * 80 - cl_off;
+        color(NIGHT);  rect(cx + 6, 32, 32, 5);
+        color(CINDER); rect(cx + 12, 36, 22, 2);
+        color(NIGHT);  rect(cx + 48, 25, 24, 4);
+    }
+
+    // Rising glowing ember sparks drifting upward across canyon sky
+    let ex_off: i64 = (g_camx / (FP * 8)) % 160;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let mut ex: i64 = (i * 31 + 9 - ex_off + (g_t / 4) * ((i % 2 == 0) ? 1 : -1)) % 160;
+        if (ex < 0) { ex += 160; }
+        let mut ey: i64 = (108 - ((g_t + i * 13) % 92));
+        if (ey < 16) { ey += 92; }
+        let c: i64 = ((g_t / 5 + i) % 3 == 0) ? GLOW : ((i % 2 == 0) ? BLAZE : FLAME);
+        pset(ex, ey, c);
+    }
+
+    // Far jagged caldera peaks
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 6 + 30) * 16) / FP;
+        let h2: i64 = (sin_fp(wx * 14 + 210) * 9) / FP;
+        let top: i64 = 66 - h1 - h2;
+        color(CINDER); rect(x, top, 8, 144 - top);
+        color(EMBER);  rect(x, top, 8, 2);
+    }
+
+    // Mid basalt canyon spires with fiery rim light
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 8 + 70) * 13) / FP;
+        let h2: i64 = (sin_fp(wx * 19 + 44) * 6) / FP;
+        let top: i64 = 82 - h1 - h2;
+        color(NIGHT);  rect(x, top, 6, 144 - top);
+        color(FLAME);  rect(x, top, 6, 1);
+    }
+
+    // Pulsing molten magma chasm glow along lower canyon floor (non-overlapping bands)
+    let pulse: i64 = (sin_fp((g_t * 14) % ANG_FULL) * 2) / FP;
+    let lava_y: i64 = 128 + pulse;
+    color(EMBER); rect(0, lava_y - 4, 160, 4);
+    color(FLAME); rect(0, lava_y, 160, 5);
+    color(BLAZE); rect(0, lava_y + 5, 160, 5);
+    if (lava_y + 10 < 144) {
+        color(AMBER); rect(0, lava_y + 10, 160, 144 - (lava_y + 10));
+    }
+}
+
+// ---- Stage-styled foreground terrain column renderer ----
+fn draw_terrain_col(stg: i64, sx: i64, sy: i64, top: i64, wx_px: i64) {
+    let hash: i64 = abs_i64(wx_px * 31);
+    if (stg == STG_CRATER) {
+        // Obsidian lunar regolith with bright frost/tide rim & crater pebbles
+        color(VOID);  rect(sx, top, 2, 144 - top);
+        if (sy + 14 > 0) {
+            color(NIGHT); rect(sx, sy + 2, 2, 14);
+        }
+        if (sy >= -2 && sy < 144) {
+            color(STEEL); rect(sx, sy, 2, 2);
+            color(MIST);  rect(sx, sy, 2, 1);
+        }
+        if (hash % 17 == 0 && sy + 6 < 143 && sy + 6 >= 0) {
+            pset(sx, sy + 6, TIDE);
+            pset(sx + 1, sy + 7, DUSK);
+        }
+        if (hash % 23 == 0 && sy + 16 < 143 && sy + 16 >= 0) {
+            pset(sx, sy + 16, STEEL);
+            pset(sx + 1, sy + 16, NIGHT);
+        }
+        return;
+    }
+
+    if (stg == STG_BASALT) {
+        // Volcanic basalt bridge deck with pillars descending into pulsing magma chasm!
+        let is_pier: bool = (abs_i64(wx_px) % 36) < 6;
+        let deck_h: i64 = is_pier ? 144 : (22 + (hash % 8));
+        let bot: i64 = min_i64(144, sy + deck_h);
+        if (bot > top) {
+            color(VOID); rect(sx, top, 2, bot - top);
+        }
+        if (sy + 12 > 0) {
+            color(CINDER); rect(sx, sy + 2, 2, 10);
+        }
+        if (sy >= -2 && sy < 144) {
+            color(EMBER); rect(sx, sy, 2, 2);
+            color(((wx_px / 6 + g_t / 8) % 3 == 0) ? AMBER : BLAZE);
+            rect(sx, sy, 2, 1);
+        }
+        if (hash % 13 == 0 && sy + 8 < 143 && sy + 8 >= 0) {
+            let glow_c: i64 = ((g_t / 6 + wx_px) % 2 == 0) ? BLAZE : FLAME;
+            pset(sx, sy + 8, glow_c);
+            pset(sx + 1, sy + 9, EMBER);
+        }
+        if (!is_pier && bot < 144 && bot > 0) {
+            // Molten under-glow along bridge arch bottom
+            color(EMBER); rect(sx, bot, 2, 2);
+            if (hash % 7 == 0 && bot + 2 < 144) {
+                pset(sx, bot + 2, FLAME);
+            }
+        }
+        return;
+    }
+
+    // Stage 0: Alpine Ridge (classic snowcap + slate/dusk strata)
+    color(DUSK);  rect(sx, top, 2, 144 - top);
+    if (sy + 14 > 0) {
+        color(SLATE); rect(sx, sy + 2, 2, 12);
+    }
+    if (sy >= -2 && sy < 144) {
+        color(TIDE);  rect(sx, sy, 2, 2);
+        color(FROST); rect(sx, sy, 2, 1);
+    }
+    if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
+        pset(sx, sy + 7, STEEL);
+        pset(sx + 1, sy + 8, NIGHT);
+    }
+    if (hash % 29 == 0 && sy + 18 < 143 && sy + 18 >= 0) {
+        pset(sx, sy + 18, VOID);
+        pset(sx + 1, sy + 18, STEEL);
+    }
+}
+
+// ---- Mini stage diorama inside the Garage showcase bay when TAB_STAGE is active ----
+fn draw_stage_bay_preview(stg: i64) {
+    // Mini sky & horizon inside left side of bay (x=6..69, y=27..61)
+    if (stg == STG_CRATER) {
+        color(VOID);  rect(6, 27, 63, 28);
+        color(TIDE);  circ(58, 34, 4);
+        color(VOID);  circ(60, 35, 4);
+        pset(14, 31, SPARK); pset(28, 34, TIDE); pset(44, 30, FROST); pset(20, 39, MIST);
+        color(NIGHT); rect(6, 48, 63, 13);
+        color(MIST);  rect(6, 54, 63, 1);
+        color(STEEL); rect(6, 55, 63, 6);
+    } else if (stg == STG_BASALT) {
+        color(VOID);   rect(6, 27, 63, 14);
+        color(CINDER); rect(6, 41, 63, 14);
+        color(FLAME);  rect(6, 57, 63, 4);
+        color(AMBER);  rect(6, 59, 63, 2);
+        color(NIGHT);  rect(6, 52, 63, 5);
+        color(BLAZE);  rect(6, 52, 63, 1);
+        pset(16, 36 - ((g_t / 4) % 8), GLOW);
+        pset(52, 42 - ((g_t / 3) % 10), BLAZE);
+    } else {
+        color(NIGHT); rect(6, 27, 63, 18);
+        color(DUSK);  rect(6, 45, 63, 10);
+        color(GLOW);  circ(58, 33, 3);
+        color(NIGHT); circ(60, 32, 3);
+        color(FROST); rect(6, 54, 63, 1);
+        color(TIDE);  rect(6, 55, 63, 1);
+        color(SLATE); rect(6, 56, 63, 5);
+    }
+}
+// --- end import: stages.ember ---
+// --- begin import: upgrades.ember ---
+// RIDGE RUN - the car's numbers for its upgrade levels (engine, tires, suspension, fuel, nitro, gyro, MAGWHEELS), the coin rules and the upgrade prices.
+
+// ---- current vehicle stats derived from 6 upgrade levels (Lv 1..8) ----
+fn cur_drive_rear() -> i64  { return ENG_REAR_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_drive_front() -> i64 { return ENG_FRONT_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_max_speed() -> i64   { return ENG_TOP_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_tire_grip() -> i64   { return TIRE_GRIP_TBL[clamp_i64(g_lv_tire - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_brake() -> i64       { return TIRE_BRK_TBL[clamp_i64(g_lv_tire - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_susp_k() -> i64      { return SUSP_K_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_damp() -> i64        { return SUSP_DAMP_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_susp_rest() -> i64   { return SUSP_REST_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_susp_max() -> i64    { return SUSP_MAX_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_land_hard() -> i64   { return 840 + (g_lv_susp - 1) * 42; }
+fn cur_fuel_cap() -> i64    { return FUEL_CAP_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_fuel_idle() -> i64   { return FUEL_IDLE_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_fuel_gas() -> i64    { return FUEL_GAS_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_fuel_low() -> i64    { return (cur_fuel_cap() * FUEL_LOW_PCT) / 100; }
+fn cur_boost_cap() -> i64   { return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_boost_force() -> i64 { return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_boost_regen() -> i64 { return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
+fn cur_gyro_wind() -> i64   { return (GYRO_WIND_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] * STAGE_WIND_PCT[view_stage()] * MAG_WIND_TBL[mag_level()]) / 10000; }
+fn cur_gyro_steady() -> i64 { return GYRO_STEADY_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+fn mag_level() -> i64       { return (g_mag_on && g_mode == M_PLAY) ? g_lv_mag : 0; }
+fn cur_flip_coins() -> i64 {
+    if (g_stage != STG_ALPINE && g_dist_m < STAGE_MULT_FROM[clamp_i64(g_stage, 0, NUM_STAGES - 1)]) { return 0; }   // a bare start on the hard stages
+    let base: i64 = GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
+    return base;
+}
+fn cur_air_coins() -> i64 {
+    if (g_stage != STG_ALPINE && g_dist_m < STAGE_MULT_FROM[clamp_i64(g_stage, 0, NUM_STAGES - 1)]) { return 0; }
+    let base: i64 = GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
+    return base;
+}
+fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
+
+// Distance milestone coin bonus scales up past 200m / 500m / 1000m and by stage multiplier!
+fn cur_mile_coins(meters: i64) -> i64 {
+    if (g_stage != STG_ALPINE && meters <= 200) { return 0; }
+    let mut base: i64 = 5;
+    if (meters >= 1000) { base = 16; }
+    else if (meters >= 500) { base = 12; }
+    else if (meters >= 200) { base = 8; }
+    return base;
+}
+
+// ---- upgrade slot accessors (0=Eng, 1=Tire, 2=Susp, 3=Fuel, 4=Nitro, 5=Gyro) ----
+fn upg_level(idx: i64) -> i64 {
+    if (idx == 0) { return g_lv_eng; }
+    if (idx == 1) { return g_lv_tire; }
+    if (idx == 2) { return g_lv_susp; }
+    if (idx == 3) { return g_lv_fuel; }
+    if (idx == 4) { return g_lv_boost; }
+    if (idx == 5) { return g_lv_gyro; }
+    return g_lv_mag;
+}
+
+// Top level of a TUNE row: the six go to 8, MAGWHEELS to 4.
+fn upg_max(idx: i64) -> i64 { return (idx >= NUM_STD) ? MAG_MAX_LV : MAX_UPG_LV; }
+
+fn upg_cost(idx: i64) -> i64 {
+    let lv: i64 = upg_level(idx);
+    if (lv >= upg_max(idx)) { return 0; }
+    if (idx >= NUM_STD) { return UPG_COST_MAG[lv]; }
+    return (idx == 4) ? UPG_COST_BST[lv - 1] : UPG_COST_STD[lv - 1];
+}
+// --- end import: upgrades.ember ---
+// --- begin import: garage.ember ---
+// RIDGE RUN - persistent progression (slots 0..17), 6x8 upgrade stat tables,
+// and tabbed Garage / Cosmetics / Pre-Run Gear Shop UI.
+
+// ---- save / load (backwards-safe: slots 0..6 preserved, 7..17 zero-defaulted) ----
+fn load_progress() {
+    g_best_m = max_i64(0, load(SAV_BEST_M));
+    g_best_score = max_i64(0, load(SAV_BEST_SCORE));
+    g_bank = max_i64(0, load(SAV_BANK));
+
+    g_lv_eng = clamp_i64(load(SAV_LV_ENG), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_tire = clamp_i64(load(SAV_LV_TIRE), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_fuel = clamp_i64(load(SAV_LV_FUEL), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_boost = clamp_i64(load(SAV_LV_BOOST), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_susp = clamp_i64(load(SAV_LV_SUSP), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_gyro = clamp_i64(load(SAV_LV_GYRO), 0, MAX_UPG_LV - 1) + 1;
+    g_lv_mag = clamp_i64(load(SAV_LV_MAG), 0, MAG_MAX_LV);
+    g_mag_on = g_lv_mag > 0 && load(SAV_MAG_ON) != 0;
+
+    g_paint_own = (load(SAV_PAINT_OWN) & 255) | 1;
+    g_paint_eq = clamp_i64(load(SAV_PAINT_EQ), 0, NUM_PAINTS - 1);
+    if (!paint_owned(g_paint_eq)) { g_paint_eq = 0; }
+
+    g_hat_own = (load(SAV_HAT_OWN) & 255) | 1;
+    g_hat_eq = clamp_i64(load(SAV_HAT_EQ), 0, NUM_HATS - 1);
+    if (!hat_owned(g_hat_eq)) { g_hat_eq = 0; }
+
+    g_style_own = (load(SAV_STYLE_OWN) & 255) | 1;
+    g_style_eq = clamp_i64(load(SAV_STYLE_EQ), 0, NUM_STYLES - 1);
+    if (!style_owned(g_style_eq)) { g_style_eq = 0; }
+
+    g_kit_own = (load(SAV_KIT_OWN) & 15) | 1;
+    g_kit_eq = clamp_i64(load(SAV_KIT_EQ), 0, NUM_KITS - 1);
+    if (!kit_owned(g_kit_eq)) { g_kit_eq = 0; }
+
+    g_run_gear = load(SAV_RUN_GEAR) & 7;
+
+    g_stage_own = (load(SAV_STAGE_OWN) & 7) | 1;
+    g_stage = clamp_i64(load(SAV_STAGE_SEL), 0, NUM_STAGES - 1);
+    if (!stage_owned(g_stage)) { g_stage = STG_ALPINE; }
+    g_stage_best[0] = max_i64(0, load(SAV_BEST_M_S0));
+    if (g_stage_best[0] == 0 && g_best_m > 0) { g_stage_best[0] = g_best_m; }
+    g_stage_best[1] = max_i64(0, load(SAV_BEST_M_S1));
+    g_stage_best[2] = max_i64(0, load(SAV_BEST_M_S2));
+}
+
+fn save_progress() {
+    save(SAV_BEST_M, g_best_m);
+    save(SAV_BEST_SCORE, g_best_score);
+    save(SAV_BANK, g_bank);
+    save(SAV_LV_ENG, g_lv_eng - 1);
+    save(SAV_LV_TIRE, g_lv_tire - 1);
+    save(SAV_LV_FUEL, g_lv_fuel - 1);
+    save(SAV_LV_BOOST, g_lv_boost - 1);
+    save(SAV_LV_SUSP, g_lv_susp - 1);
+    save(SAV_LV_GYRO, g_lv_gyro - 1);
+    save(SAV_LV_MAG, g_lv_mag);
+    save(SAV_MAG_ON, g_mag_on ? 1 : 0);
+    save(SAV_PAINT_OWN, g_paint_own);
+    save(SAV_PAINT_EQ, g_paint_eq);
+    save(SAV_HAT_OWN, g_hat_own);
+    save(SAV_HAT_EQ, g_hat_eq);
+    save(SAV_STYLE_OWN, g_style_own);
+    save(SAV_STYLE_EQ, g_style_eq);
+    save(SAV_KIT_OWN, g_kit_own);
+    save(SAV_KIT_EQ, g_kit_eq);
+    save(SAV_RUN_GEAR, g_run_gear);
+    save(SAV_STAGE_OWN, g_stage_own);
+    save(SAV_STAGE_SEL, g_stage);
+    save(SAV_BEST_M_S0, g_stage_best[0]);
+    save(SAV_BEST_M_S1, g_stage_best[1]);
+    save(SAV_BEST_M_S2, g_stage_best[2]);
+}
+
+// Pays n coins times the stage's multiplier; the tenths left over wait for the next payment.
+fn pay_coins(n: i64) -> i64 {
+    g_pay_tenths += n * cur_mult10();
+    let c: i64 = g_pay_tenths / 10;
+    g_pay_tenths -= c * 10;
+    add_bank_coins(c);
+    return c;
+}
+
+fn add_bank_coins(n: i64) {
+    if (n <= 0 || g_mode != M_PLAY) { return; }
+    g_coins += n;
+    g_bank += n;
+    save(SAV_BANK, g_bank);
+}
+
+fn tab_item_count(tab: i64) -> i64 {
+    if (tab == TAB_STAGE) { return NUM_STAGES; }
+    if (tab == TAB_TUNE) { return NUM_UPGS; }
+    if (tab == TAB_PAINT) { return NUM_PAINTS; }
+    if (tab == TAB_HATS) { return NUM_HATS; }
+    if (tab == TAB_STYLE) { return NUM_KITS + NUM_STYLES; }
+    return NUM_GEAR;
+}
+
+fn sync_garage_scroll() {
+    let max_sc: i64 = max_i64(0, tab_item_count(g_garage_tab) - 4);
+    if (g_garage_sel < g_garage_scroll) { g_garage_scroll = g_garage_sel; }
+    else if (g_garage_sel >= g_garage_scroll + 4) { g_garage_scroll = g_garage_sel - 3; }
+    g_garage_scroll = clamp_i64(g_garage_scroll, 0, max_sc);
+}
+
+fn open_garage(from_mode: i64) {
+    g_garage_from = from_mode;
+    g_mode = M_GARAGE;
+    g_t = 0;
+    g_garage_err = 0;
+    g_garage_flash = 0;
+    g_garage_sel = clamp_i64(g_garage_sel, 0, tab_item_count(g_garage_tab) - 1);
+    sync_garage_scroll();
+    g_bob_x = 0;
+    g_bob_y = -1500;
+    g_bob_vx = 360;
+    g_bob_vy = -180;
+    sfx_ui_move();
+    music_for_mode();
+}
+
+fn garage_confirm_fx(purchased: bool) {
+    save_progress();
+    g_garage_flash = purchased ? 24 : 14;
+    g_bob_vx = purchased ? -900 : -440;
+    g_bob_vy = purchased ? -1100 : -620;
+    if (purchased) { sfx_buy(); } else { sfx_equip(); }
+}
+
+fn garage_deny_fx() {
+    g_garage_err = 18;
+    sfx_deny();
+}
+
+fn activate_garage_item() {
+    let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_STAGE) {
+        if (stage_owned(idx)) {
+            g_stage = idx;
+            g_title_stage = idx;
+            garage_confirm_fx(false);
+            return;
+        }
+        let scost: i64 = STAGE_PRICE[idx];
+        if (g_bank < scost) { garage_deny_fx(); return; }
+        g_bank -= scost;
+        g_stage_own |= (1 << idx);
+        g_stage = idx;
+        g_title_stage = idx;
+        save_progress();
+        g_garage_flash = 28;
+        g_bob_vx = -960;
+        g_bob_vy = -1200;
+        sfx_stage_unlock();
+        return;
+    }
+    if (g_garage_tab == TAB_TUNE) {
+        let lv: i64 = upg_level(idx);
+        let cost: i64 = upg_cost(idx);
+        if (lv >= upg_max(idx) || g_bank < cost) { garage_deny_fx(); return; }
+        g_bank -= cost;
+        if (idx == 0) { g_lv_eng += 1; }
+        else if (idx == 1) { g_lv_tire += 1; }
+        else if (idx == 2) { g_lv_susp += 1; }
+        else if (idx == 3) { g_lv_fuel += 1; }
+        else if (idx == 4) { g_lv_boost += 1; }
+        else if (idx == 5) { g_lv_gyro += 1; }
+        else { g_lv_mag += 1; g_mag_on = true; }
+        garage_confirm_fx(true);
+        return;
+    }
+    if (g_garage_tab == TAB_PAINT) {
+        if (paint_owned(idx)) { g_paint_eq = idx; garage_confirm_fx(false); return; }
+        if (g_bank < PAINT_PRICE[idx]) { garage_deny_fx(); return; }
+        g_bank -= PAINT_PRICE[idx];
+        g_paint_own |= (1 << idx);
+        g_paint_eq = idx;
+        garage_confirm_fx(true);
+        return;
+    }
+    if (g_garage_tab == TAB_HATS) {
+        if (hat_owned(idx)) { g_hat_eq = idx; garage_confirm_fx(false); return; }
+        if (g_bank < HAT_PRICE[idx]) { garage_deny_fx(); return; }
+        g_bank -= HAT_PRICE[idx];
+        g_hat_own |= (1 << idx);
+        g_hat_eq = idx;
+        garage_confirm_fx(true);
+        return;
+    }
+    if (g_garage_tab == TAB_STYLE) {
+        if (idx < NUM_KITS) {
+            if (kit_owned(idx)) { g_kit_eq = idx; garage_confirm_fx(false); return; }
+            if (g_bank < KIT_PRICE[idx]) { garage_deny_fx(); return; }
+            g_bank -= KIT_PRICE[idx];
+            g_kit_own |= (1 << idx);
+            g_kit_eq = idx;
+            garage_confirm_fx(true);
+        } else {
+            let si: i64 = idx - NUM_KITS;
+            if (style_owned(si)) { g_style_eq = si; garage_confirm_fx(false); return; }
+            if (g_bank < STYLE_PRICE[si]) { garage_deny_fx(); return; }
+            g_bank -= STYLE_PRICE[si];
+            g_style_own |= (1 << si);
+            g_style_eq = si;
+            garage_confirm_fx(true);
+        }
+        return;
+    }
+    if (gear_armed(idx) || g_bank < GEAR_PRICE[idx]) { garage_deny_fx(); return; }
+    g_bank -= GEAR_PRICE[idx];
+    g_run_gear |= (1 << idx);
+    garage_confirm_fx(true);
+}
+
+fn tick_garage() {
+    if (g_garage_err > 0) { g_garage_err -= 1; }
+    if (g_garage_flash > 0) { g_garage_flash -= 1; }
+
+    // Drive preview bobble-head 2nd-order spring-damper live inside the shop bay!
+    let ax_b: i64 = -(g_bob_x * BOB_K) / 1024 - (g_bob_vx * BOB_C) / 1024;
+    let ay_b: i64 = -(g_bob_y * BOB_KY) / 1024 - (g_bob_vy * BOB_CY) / 1024;
+    g_bob_vx += ax_b;
+    g_bob_vy += ay_b;
+    g_bob_x = clamp_i64(g_bob_x + g_bob_vx, -BOB_MAX_X, BOB_MAX_X);
+    g_bob_y = clamp_i64(g_bob_y + g_bob_vy, -2400, 2400);
+
+    let cnt: i64 = tab_item_count(g_garage_tab);
+    if (btnp(LEFT)) {
+        g_garage_tab = (g_garage_tab + NUM_TABS - 1) % NUM_TABS;
+        g_garage_sel = 0; g_garage_scroll = 0; g_bob_vx += 320; sfx_ui_move();
+    } else if (btnp(RIGHT)) {
+        g_garage_tab = (g_garage_tab + 1) % NUM_TABS;
+        g_garage_sel = 0; g_garage_scroll = 0; g_bob_vx -= 320; sfx_ui_move();
+    } else if (btnp(UP)) {
+        g_garage_sel = (g_garage_sel + cnt - 1) % cnt;
+        sync_garage_scroll(); g_bob_vx += 240; sfx_ui_move();
+    } else if (btnp(DOWN)) {
+        g_garage_sel = (g_garage_sel + 1) % cnt;
+        sync_garage_scroll(); g_bob_vx -= 240; sfx_ui_move();
+    } else if (btnp(SELECT) && g_garage_tab == TAB_TUNE && g_garage_sel == NUM_STD) {
+        if (g_lv_mag > 0) { g_mag_on = !g_mag_on; garage_confirm_fx(false); }
+        else { garage_deny_fx(); }
+    } else if (btnp(BTN_A)) {
+        activate_garage_item();
+    } else if (btnp(START)) {
+        launch_play_run();
+    } else if (btnp(BTN_B)) {
+        sfx_ui_move();
+        g_title_stage = g_stage;
+        if (g_garage_from == M_OVER) { g_mode = M_OVER; g_t = 30; }
+        else { reset_run(false); g_mode = M_TITLE; g_t = 0; }
+        music_for_mode();
+    }
+}
+
+// ---- Garage Tabbed Shop Renderer ----
+fn draw_tab_pill(tab_id: i64, x: i64, w: i64, label: u8[]) {
+    let active: bool = (g_garage_tab == tab_id);
+    color(active ? SLATE : VOID); rect(x, 13, w, 10);
+    color(active ? AMBER : DUSK); rectb(x, 13, w, 10);
+    if (active) { color(GLOW); rect(x + 1, 13, w - 2, 1); }
+    color(active ? SPARK : FOG);
+    cursor(x + (w - textw(label)) / 2, 16);
+    text(label);
+}
+
+fn draw_price_right(right_x: i64, y: i64, cost: i64, can_buy: bool, sel: bool) {
+    let pw: i64 = 5 * digits(cost);
+    spr(S_HUD_COIN, right_x - pw - 6, y, 0);
+    color(can_buy ? GLOW : ((sel && g_garage_err > 0) ? FLAME : FOG));
+    cursor(right_x - pw, y);
+    num(cost);
+}
+
+fn draw_cos_status(is_eq: bool, is_own: bool, cost: i64, y: i64, sel: bool) {
+    if (is_eq) { color(TIDE); cursor(134, y); text("EQ"); }
+    else if (is_own) { color(MIST); cursor(129, y); text("OWN"); }
+    else { draw_price_right(145, y, cost, g_bank >= cost, sel); }
+}
+
+fn draw_row_frame(y: i64, sel: bool) {
+    color(sel ? SLATE : NIGHT); rect(4, y, 146, 14);
+    if (sel) {
+        let bcol: i64 = (g_garage_err > 0 && (g_garage_err / 3) % 2 == 0) ? FLAME : ((g_garage_flash > 0) ? SPARK : AMBER);
+        color(bcol); rectb(4, y, 146, 14);
+        color(GLOW); cursor(7, y + 4); text(">");
+    } else {
+        color(DUSK); rectb(4, y, 146, 14);
+    }
+}
+
+fn draw_tune_label(idx: i64) {
+    if (idx == 0) { text("ENGINE"); }
+    else if (idx == 1) { text("TIRES"); }
+    else if (idx == 2) { text("SUSP"); }
+    else if (idx == 3) { text("FUEL"); }
+    else if (idx == 4) { text("NITRO"); }
+    else if (idx == 5) { text("GYRO"); }
+    else { text("MAGWHEELS"); }
+}
+
+// A multiplier given in tenths: 14 -> 1.4X
+fn text_mult10(m10: i64) {
+    num(m10 / 10); text("."); num(m10 % 10); text("X");
+}
+
+fn draw_shop_row(idx: i64, y: i64) {
+    let sel: bool = (g_garage_sel == idx);
+    draw_row_frame(y, sel);
+
+    if (g_garage_tab == TAB_STAGE) {
+        color(STAGE_C0[idx]); rect(13, y + 4, 3, 6);
+        color(STAGE_C1[idx]); rect(16, y + 4, 4, 6);
+        color(STAGE_C2[idx]); rect(20, y + 4, 3, 6);
+        color(STEEL); rectb(12, y + 3, 12, 8);
+        color(sel ? FROST : MIST); cursor(27, y + 4); draw_stage_name(idx);
+        let mult: i64 = STAGE_MULT[idx];
+        color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : FOG));
+        cursor(106, y + 4); num(mult); text("X");
+        draw_cos_status(g_stage == idx, stage_owned(idx), STAGE_PRICE[idx], y + 4, sel);
+        return;
+    }
+    if (g_garage_tab == TAB_TUNE) {
+        let lv: i64 = upg_level(idx);
+        let cost: i64 = upg_cost(idx);
+        color(sel ? FROST : MIST); cursor(13, y + 4); draw_tune_label(idx);
+        let maxl: i64 = upg_max(idx);
+        let is_mag: bool = idx >= NUM_STD;
+        for (let mut p: i64 = 0; p < maxl; p += 1) {
+            let px: i64 = is_mag ? 63 + p * 7 : 47 + p * 8;
+            if (p < lv) {
+                color((lv >= maxl) ? TIDE : (sel ? BLAZE : AMBER)); rect(px, y + 4, 6, 6);
+                color(GLOW); rect(px, y + 4, 6, 1);
+            } else {
+                color(VOID); rect(px, y + 4, 6, 6);
+                color(STEEL); rectb(px, y + 4, 6, 6);
+            }
+        }
+        if (is_mag && lv > 0) {
+            color(g_mag_on ? TIDE : FOG); cursor(95, y + 4); text(g_mag_on ? "ON" : "OFF");
+        }
+        if (lv >= maxl) { color(TIDE); cursor(129, y + 4); text("MAX"); }
+        else { draw_price_right(145, y + 4, cost, g_bank >= cost, sel); }
+        return;
+    }
+    if (g_garage_tab == TAB_PAINT) {
+        color(PAINT_HI[idx]);  rect(13, y + 4, 4, 6);
+        color(PAINT_MID[idx]); rect(17, y + 4, 5, 6);
+        color(PAINT_LOW[idx]); rect(22, y + 4, 4, 6);
+        color(STEEL);          rectb(12, y + 3, 15, 8);
+        color(sel ? FROST : MIST); cursor(30, y + 4); draw_paint_name(idx);
+        draw_cos_status(g_paint_eq == idx, paint_owned(idx), PAINT_PRICE[idx], y + 4, sel);
+        return;
+    }
+    if (g_garage_tab == TAB_HATS) {
+        color(sel ? FROST : MIST); cursor(13, y + 4); draw_hat_name(idx);
+        draw_cos_status(g_hat_eq == idx, hat_owned(idx), HAT_PRICE[idx], y + 4, sel);
+        return;
+    }
+    if (g_garage_tab == TAB_STYLE) {
+        if (idx < NUM_KITS) {
+            color(AMBER); cursor(13, y + 4); text("KIT");
+            color(sel ? FROST : MIST); cursor(29, y + 4); draw_kit_name(idx);
+            draw_cos_status(g_kit_eq == idx, kit_owned(idx), KIT_PRICE[idx], y + 4, sel);
+        } else {
+            let si: i64 = idx - NUM_KITS;
+            color(TIDE); cursor(13, y + 4); text("FX");
+            color(sel ? FROST : MIST); cursor(29, y + 4); draw_style_name(si);
+            draw_cos_status(g_style_eq == si, style_owned(si), STYLE_PRICE[si], y + 4, sel);
+        }
+        return;
+    }
+    color(sel ? FROST : MIST); cursor(13, y + 4); draw_gear_name(idx);
+    if (gear_armed(idx)) { color(TIDE); cursor(119, y + 4); text("ARMED"); }
+    else { draw_price_right(145, y + 4, GEAR_PRICE[idx], g_bank >= GEAR_PRICE[idx], sel); }
+}
+
+fn draw_cos_bay_hint(is_eq: bool, is_own: bool, buy_tag: u8[]) {
+    color(is_eq ? TIDE : GLOW); cursor(73, 47);
+    if (is_eq) { text("EQUIPPED"); }
+    else if (is_own) { text("OWNED - A:EQUIP"); }
+    else { text(buy_tag); }
+}
+
+fn draw_bay_details() {
+    let idx: i64 = g_garage_sel;
+    if (g_garage_tab == TAB_STAGE) {
+        color(STAGE_C0[idx]); cursor(73, 29); draw_stage_name(idx);
+        color(MIST); cursor(73, 38); draw_stage_stats(idx);
+        if (stage_owned(idx)) {
+            let sbm: i64 = stage_best_m(idx);
+            color((g_stage == idx) ? TIDE : GLOW); cursor(73, 47);
+            if (g_stage == idx) {
+                if (sbm > 0) { text("ACTIVE "); num(sbm); text("M"); }
+                else { text("ACTIVE STAGE"); }
+            } else {
+                text("OWNED  A:PICK");
+            }
+        } else {
+            color((g_bank >= STAGE_PRICE[idx]) ? GLOW : AMBER); cursor(73, 47);
+            text("LOCKED A:UNLOCK");
+        }
+        return;
+    }
+    if (g_garage_tab == TAB_TUNE) {
+        color(FROST); cursor(73, 29);
+        draw_tune_label(idx); text(" LV"); num(upg_level(idx)); text("/"); num(upg_max(idx));
+        color(MIST); cursor(73, 38);
+        if (idx == 0) { text("TORQUE & TOP SPD"); }
+        else if (idx == 1) { text("HILL GRIP & BRAKE"); }
+        else if (idx == 2) { text("SPRINGS & SOAK"); }
+        else if (idx == 3) { text("TANK & EFFICIENCY"); }
+        else if (idx == 4) { text("UP: NITRO THRUST"); }
+        else if (idx == 5) { text("SLOW WIND-UP FLIP"); }
+        else { text("PULLS TO TERRAIN"); }
+
+        color(TIDE); cursor(73, 47);
+        if (idx == 0) { text("PWR "); num(cur_drive_rear() + cur_drive_front()); text(" TOP "); num(cur_max_speed() / 16); }
+        else if (idx == 1) { text("GRIP "); num(cur_tire_grip()); text(" BRK "); num(cur_brake()); }
+        else if (idx == 2) { text("DMP "); num(cur_damp()); text(" TRV "); num(cur_susp_max() / 100); }
+        else if (idx == 3) { text("CAP "); num(cur_fuel_cap() / 100); text("% BRN "); num(cur_fuel_gas()); }
+        else if (idx == 4) { text("JET+"); num(cur_boost_force()); text(" CAP "); num(cur_boost_cap() / 10); }
+        else if (idx == 5) { text("FLIP "); num(GYRO_FLIP_S10[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] / 10); text("."); num(GYRO_FLIP_S10[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] % 10); text("S +"); num(cur_flip_coins()); text("C"); }
+        else if (g_lv_mag == 0) { text("A:BUY  PULL "); num(MAG_PULL_TBL[1]); text("%"); }
+        else { text("PULL "); num(MAG_PULL_TBL[g_lv_mag]); text("% "); text(g_mag_on ? "ON" : "OFF"); text(" SEL"); }
+        return;
+    }
+    if (g_garage_tab == TAB_PAINT) {
+        color(FROST); cursor(73, 29); draw_paint_name(idx);
+        color(MIST);  cursor(73, 38); draw_paint_desc(idx);
+        draw_cos_bay_hint(g_paint_eq == idx, paint_owned(idx), "PREVIEW  A:BUY");
+        return;
+    }
+    if (g_garage_tab == TAB_HATS) {
+        color(FROST); cursor(73, 29); draw_hat_name(idx);
+        color(MIST);  cursor(73, 38); draw_hat_desc(idx);
+        draw_cos_bay_hint(g_hat_eq == idx, hat_owned(idx), "PREVIEW  A:BUY");
+        return;
+    }
+    if (g_garage_tab == TAB_STYLE) {
+        if (idx < NUM_KITS) {
+            color(AMBER); cursor(73, 29); draw_kit_name(idx);
+            color(MIST);  cursor(73, 38); draw_kit_desc(idx);
+            draw_cos_bay_hint(g_kit_eq == idx, kit_owned(idx), "BODY KIT A:BUY");
+        } else {
+            let si: i64 = idx - NUM_KITS;
+            color(TIDE); cursor(73, 29); draw_style_name(si);
+            color(MIST); cursor(73, 38); draw_style_desc(si);
+            draw_cos_bay_hint(g_style_eq == si, style_owned(si), "RIM+FX   A:BUY");
+        }
+        return;
+    }
+    color(FROST); cursor(73, 29); draw_gear_name(idx);
+    color(MIST);  cursor(73, 38); draw_gear_desc(idx);
+    color(gear_armed(idx) ? TIDE : AMBER); cursor(73, 47);
+    text(gear_armed(idx) ? "READY FOR RUN!" : "1-RUN  A:ARM");
+}
+
+fn draw_garage() {
+    cls(VOID);
+
+    // Top header bar (y = 0..12)
+    color(NIGHT); rect(0, 0, 160, 12);
+    color(STEEL); rect(0, 12, 160, 1);
+    color(AMBER); cursor(5, 3); text("GARAGE");
+    let bw: i64 = 5 * digits(g_bank);
+    spr(S_HUD_COIN, 149 - bw, 3, 0);
+    color(GLOW); cursor(156 - bw, 3); num(g_bank);
+
+    // 6-Tab bar (y = 13..23)
+    draw_tab_pill(TAB_STAGE, 1,   21, "MAP");
+    draw_tab_pill(TAB_TUNE,  23,  25, "TUNE");
+    draw_tab_pill(TAB_PAINT, 49,  29, "PAINT");
+    draw_tab_pill(TAB_HATS,  79,  25, "HATS");
+    draw_tab_pill(TAB_STYLE, 105, 29, "STYLE");
+    draw_tab_pill(TAB_GEAR,  135, 24, "GEAR");
+
+    // Live Workshop Showcase Bay (y = 25..63)
+    color(NIGHT); rect(4, 25, 152, 38);
+    if (g_garage_tab == TAB_STAGE) {
+        draw_stage_bay_preview(clamp_i64(g_garage_sel, 0, NUM_STAGES - 1));
+    } else {
+        color(DUSK);  rect(5, 56, 150, 6);
+        color(STEEL); rect(5, 55, 150, 1);
+    }
+    color(STEEL); rectb(4, 25, 152, 38);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        color((g_garage_flash > 0) ? SPARK : GLOW);
+        rect(16 + i * 38, 26, 8, 2);
+    }
+
+    // Preview buggy with live paint, hat, body kit, rims & exhaust sparks!
+    let pv_cx: i64 = 40;
+    let pv_cy: i64 = 46 + (sin_fp((g_t * 14) % ANG_FULL) * 1) / FP;
+    let pv_spin: i64 = (g_t * 6) % ANG_FULL;
+    draw_buggy_pose(pv_cx, pv_cy, pv_cx - 9, 51, pv_cx + 9, 51, 0, pv_spin, pv_spin, false);
+
+    // Animated miniature exhaust/trail preview behind buggy nozzle
+    for (let mut e: i64 = 0; e < 3; e += 1) {
+        let ph: i64 = (g_t + e * 6) % 18;
+        let ex: i64 = pv_cx - 13 - ph;
+        let ey: i64 = pv_cy - (ph / 5) + ((e - 1) * (ph / 7));
+        if (ex > 6 && ey > 28 && ey < 55) {
+            let boost_pv: bool = (g_garage_tab == TAB_STYLE && g_garage_sel >= NUM_KITS) || active_style() >= 4;
+            pset(ex, ey, style_exhaust_col(boost_pv && (e == 0), false));
+        }
+    }
+
+    // Armed pre-run gear indicators inside the bay
+    if (gear_armed(0)) {
+        color(((g_t / 6) % 2 == 0) ? TIDE : SPARK);
+        circb(pv_cx - 1, pv_cy - 11, 7);
+    }
+    if (gear_armed(1)) { spr(S_MAGNET, 8, 29, 0); }
+    if (gear_armed(2)) { spr(S_FUEL, 12, 45, 0); }
+
+    // Purchase celebration sparkles
+    if (g_garage_flash > 0) {
+        for (let mut k: i64 = 0; k < 6; k += 1) {
+            let ang: i64 = (k * 170 + g_t * 28) % ANG_FULL;
+            let rad: i64 = 10 + (24 - g_garage_flash) / 2;
+            pset(pv_cx + (cos_fp(ang) * rad) / FP, pv_cy - 2 + (sin_fp(ang) * (rad / 2)) / FP, (k % 2 == 0) ? SPARK : GLOW);
+        }
+    }
+
+    draw_bay_details();
+
+    // Scrollable 4-row shop list (y = 65..123)
+    let cnt: i64 = tab_item_count(g_garage_tab);
+    let vis: i64 = min_i64(4, cnt);
+    for (let mut r: i64 = 0; r < vis; r += 1) {
+        draw_shop_row(g_garage_scroll + r, 65 + r * 15);
+    }
+    if (g_garage_tab == TAB_GEAR) {
+        center_text("CONSUMED ON NEXT LAUNCH", 113, FOG, -1);
+    }
+
+    // Scrollbar track & thumb when tab has > 4 items
+    if (cnt > 4) {
+        color(NIGHT); rect(153, 65, 3, 59);
+        color(DUSK);  rectb(152, 65, 5, 59);
+        let th: i64 = clamp_i64((57 * 4) / cnt, 10, 48);
+        let ty: i64 = 66 + ((57 - th) * g_garage_scroll) / (cnt - 4);
+        color(AMBER); rect(153, ty, 3, th);
+    }
+
+    // Bottom footer legend (y = 126..143)
+    color(NIGHT); rect(0, 126, 160, 18);
+    color(SLATE); rect(0, 126, 160, 1);
+    center_text("L/R:TAB  U/D:PICK  A:BUY/EQ", 129, MIST, -1);
+    center_text("B:BACK  START:HIT THE RIDGE", 136, AMBER, -1);
+}
+// --- end import: garage.ember ---
+// --- begin import: hud.ember ---
+// RIDGE RUN - title, pause, game-over overlays, floating popups, telemetry & HUD.
+
+fn draw_title_overlay() {
+    textscale(2);
+    center_text("RIDGE RUN", 10, AMBER, CINDER);
+    textscale(1);
+    center_text("MULTI-STAGE HILL CLIMB", 25, MIST, VOID);
+
+    // Stage Selector Card (L/R to browse Alpine / Crater / Basalt)
+    let stg: i64 = clamp_i64(g_title_stage, 0, NUM_STAGES - 1);
+    let owned: bool = stage_owned(stg);
+    let cost: i64 = STAGE_PRICE[stg];
+    let mult: i64 = STAGE_MULT[stg];
+
+    color(VOID); rect(8, 34, 144, 31);
+    let mut bcol: i64 = owned ? AMBER : STEEL;
+    if (g_title_err > 0 && (g_title_err / 3) % 2 == 0) { bcol = FLAME; }
+    else if (g_title_unlock_t > 0 && (g_title_unlock_t / 4) % 2 == 0) { bcol = SPARK; }
+    color(bcol); rectb(8, 34, 144, 31);
+
+    // Row 1: < [swatch] STAGE NAME   2X >
+    let arr_c: i64 = ((g_t / 16) % 2 == 0) ? GLOW : AMBER;
+    color(arr_c); cursor(12, 37); text("<");
+    color(arr_c); cursor(144, 37); text(">");
+    color(STAGE_C0[stg]); rect(20, 37, 3, 5);
+    color(STAGE_C1[stg]); rect(23, 37, 3, 5);
+    color(STAGE_C2[stg]); rect(26, 37, 3, 5);
+    color(STEEL); rectb(19, 36, 11, 7);
+    color(owned ? FROST : MIST); cursor(33, 37); draw_stage_name(stg);
+    let mcol: i64 = (mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST);
+    color(mcol);
+    if (mult > 1) { cursor(109, 37); text("UP TO "); num(mult); text("X"); }
+    else { cursor(129, 37); num(mult); text("X"); }
+
+    // Row 2: stage physics descriptor + best distance OR unlock cost
+    color(FOG); cursor(20, 46); draw_stage_desc(stg);
+    if (owned) {
+        let sbm: i64 = stage_best_m(stg);
+        if (sbm > 0) {
+            let bw0: i64 = 5 * digits(sbm) + 15;
+            color(MIST); cursor(142 - bw0, 46); text("B:"); num(sbm); text("M");
+        }
+    } else {
+        let cw: i64 = 5 * digits(cost);
+        spr(S_HUD_COIN, 134 - cw, 46, 0);
+        color((g_bank >= cost) ? GLOW : FLAME);
+        cursor(141 - cw, 46); num(cost);
+    }
+
+    // Row 3: action prompt (Drive / Unlock / Unlocked celebration)
+    if (g_title_unlock_t > 0) {
+        center_text("STAGE UNLOCKED!", 56, ((g_t / 4) % 2 == 0) ? SPARK : GLOW, -1);
+    } else if (!owned) {
+        if (g_bank >= cost) {
+            center_text("A / START: UNLOCK NOW!", 56, ((g_t / 14) % 2 == 0) ? GLOW : AMBER, -1);
+        } else {
+            center_text("LOCKED - EARN COINS!", 56, (g_title_err > 0) ? FLAME : FOG, -1);
+        }
+    } else if ((g_t / 20) % 2 == 0) {
+        center_text("A / START: DRIVE", 56, FROST, -1);
+    }
+
+    // Compact Garage & Bank bar
+    color(VOID);  rect(8, 67, 144, 11);
+    color(STEEL); rectb(8, 67, 144, 11);
+    color(GLOW);  cursor(13, 70); text("B/DN: GARAGE");
+    let bw: i64 = 5 * digits(g_bank);
+    spr(S_HUD_COIN, 140 - bw, 70, 0);
+    color(AMBER); cursor(147 - bw, 70); num(g_bank);
+
+    // Bottom control legend
+    color(VOID);  rect(0, 125, 160, 19);
+    color(SLATE); rect(0, 125, 160, 1);
+    center_text("L/R:STAGE  R/A:GAS  UP:NITRO", 128, MIST, -1);
+    center_text("L/B:BRAKE  MID-AIR:FLIP", 136, FOG, -1);
+}
+
+fn draw_pause_overlay() {
+    color(VOID); rect(40, 52, 80, 32);
+    color(MIST); rectb(40, 52, 80, 32);
+    textscale(2);
+    center_text("PAUSED", 58, FROST, NIGHT);
+    textscale(1);
+    center_text("START: RESUME", 74, FOG, -1);
+}
+
+fn draw_over_overlay() {
+    color(VOID);   rect(14, 16, 132, 108);
+    color(STEEL);  rectb(14, 16, 132, 108);
+    color(CINDER); rect(15, 17, 130, 16);
+
+    textscale(2);
+    if (g_over_why == OVER_FUEL) {
+        center_text("OUT OF FUEL", 20, AMBER, VOID);
+    } else {
+        center_text("WIPEOUT!", 20, FLAME, VOID);
+    }
+    textscale(1);
+
+    let mult: i64 = cur_stage_mult();
+    color(STAGE_C0[g_stage]); cursor(22, 36); draw_stage_name(g_stage);
+    color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST));
+    if (mult > 1) { cursor(110, 36); text_mult10(cur_mult10()); }
+    else { cursor(128, 36); num(mult); text("X"); }
+
+    center_label_num("DIST  ", g_dist_m, "M", 46, FROST);
+    center_label_num("SCORE ", g_score, "", 54, GLOW);
+    center_label_num("RUN  +", g_coins, " COINS", 62, AMBER);
+    center_label_num("BANK  ", g_bank, " COINS", 70, SPARK);
+    center_label_num("STAGE BEST ", stage_best_m(g_stage), "M", 79, MIST);
+
+    if (g_new_best && (g_t / 10) % 2 == 0) {
+        center_text("NEW BEST!", 89, GLOW, -1);
+    }
+
+    if (g_t > 20) {
+        if ((g_t / 18) % 2 == 0) {
+            center_text("A / START: RIDE AGAIN", 101, FROST, -1);
+        }
+        center_text("B / DOWN: GARAGE & SHOP", 111, AMBER, -1);
+    }
+}
+
+// ---- Floating popups & debug telemetry ----
+fn draw_popup() {
+    if (g_pop_t <= 0) { return; }
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let rise: i64 = (44 - g_pop_t) / 3;
+    let px: i64 = clamp_i64(g_pop_x / FP - cam_x_px - 18, 6, 96);
+    let py: i64 = clamp_i64(g_pop_y / FP - cam_y_px - 6 - rise, 26, 124);
+    let c: i64 = ((g_pop_t / 4) % 2 == 0) ? GLOW : SPARK;
+    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+        color((pass == 0) ? VOID : c);
+        cursor(px + ((pass == 0) ? 1 : 0), py + ((pass == 0) ? 1 : 0));
+        if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
+        else if (g_pop_kind == 2) { text("+FUEL!"); }
+        else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 5) { text("FRONTFLIP +"); num(g_pop_val); text("C"); }
+        else if (g_pop_kind == 6) { text("MAGNET!"); }
+        else if (g_pop_kind == 7) { text("OVERDRIVE!"); }
+        else if (g_pop_kind == 8) { text("SHIELD ON!"); }
+        else if (g_pop_kind == 9) { text("SHIELD SAVE!"); }
+        else if (g_pop_aux == 0) { num(g_pop_val); text("M"); }
+        else { num(g_pop_val); text("M +"); num(g_pop_aux); text("C"); }
+    }
+}
+
+fn draw_debug() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    color(g_rw_gnd ? GLOW : EMBER); circb(g_rw_x / FP - cam_x_px, g_rw_y / FP - cam_y_px, 5);
+    color(g_fw_gnd ? GLOW : EMBER); circb(g_fw_x / FP - cam_x_px, g_fw_y / FP - cam_y_px, 5);
+
+    color(VOID); rect(2, 134, 156, 8);
+    color(MIST); cursor(4, 135);
+    text("V:"); num(g_vx / 16);
+    text(" F:"); num(g_fuel / 100);
+    text(" B:"); num(g_bob_x / 256); text(","); num(g_bob_y / 256);
+    text(" G"); num(g_lv_gyro);
+}
+
+// ---- Active gameplay HUD ----
+fn draw_hud() {
+    color(VOID); rect(0, 0, 160, 14);
+    color(DUSK); rect(0, 14, 160, 1);
+
+    // Top-left: Fuel icon + bar (gold sparkle when Reserve Fuel overfills > 100%)
+    let fcap: i64 = cur_fuel_cap();
+    let flow: i64 = cur_fuel_low();
+    spr(S_HUD_FUEL, 3, 4, 0);
+    color(NIGHT); rect(11, 4, 34, 6);
+    color((g_fuel > fcap) ? AMBER : STEEL); rectb(11, 4, 34, 6);
+    let fw: i64 = clamp_i64((g_fuel * 32) / fcap, 0, 32);
+    let mut fc: i64 = TIDE;
+    if (g_fuel > fcap) {
+        fc = ((g_t / 6) % 2 == 0) ? SPARK : GLOW;
+    } else if (g_fuel < flow) {
+        fc = ((g_t / 6) % 2 == 0) ? FLAME : EMBER;
+    } else if (g_fuel < fcap / 2) {
+        fc = AMBER;
+    }
+    if (fw > 0) { color(fc); rect(12, 5, fw, 4); }
+
+    // Boost icon + bar right beside fuel
+    spr(S_HUD_BOOST, 48, 4, 0);
+    color(NIGHT); rect(54, 4, 22, 6);
+    color(STEEL); rectb(54, 4, 22, 6);
+    let bw: i64 = clamp_i64((g_boost * 20) / cur_boost_cap(), 0, 20);
+    let bc: i64 = (g_turbo_t > 0) ? ((g_t / 4) % 2 == 0 ? SPARK : AMBER) : (g_boosting ? GLOW : TIDE);
+    if (bw > 0) { color(bc); rect(55, 5, bw, 4); }
+
+    // Center-right: Distance in meters
+    color(FROST); cursor(79, 4); num(g_dist_m); text("M");
+
+    // Run coins
+    spr(S_HUD_COIN, 105, 4, 0);
+    color(AMBER); cursor(112, 4); num(g_coins);
+
+    // Top-right: Score
+    let sw: i64 = 5 * digits(g_score);
+    color(GLOW); cursor(156 - sw, 4); num(g_score);
+
+    // Compact stage multiplier & active power-up status pills below HUD bar
+    let mut px: i64 = 3;
+    let mult: i64 = cur_stage_mult();
+    if (mult > 1) {
+        let m10: i64 = cur_mult10();
+        if (m10 > g_mult_prev) { g_mult_flash = 20; }
+        g_mult_prev = m10;
+        if (g_mult_flash > 0) { g_mult_flash -= 1; }
+        let mc: i64 = (g_mult_flash > 0 && (g_mult_flash / 3) % 2 == 0) ? SPARK : ((mult == 3) ? AMBER : TIDE);
+        color(VOID); rect(px, 16, 25, 9);
+        color(mc);   rectb(px, 16, 25, 9);
+        color(GLOW); cursor(px + 3, 18); text_mult10(m10);
+        px += 27;
+    }
+    if (g_mag_t > 0) {
+        color(VOID); rect(px, 16, 31, 9);
+        color(TIDE); rectb(px, 16, 31, 9);
+        color(FROST); cursor(px + 2, 18); text("MAG");
+        let mw: i64 = clamp_i64((g_mag_t * 10) / 540, 1, 10);
+        color(AMBER); rect(px + 18, 20, mw, 2);
+        px += 33;
+    }
+    if (g_turbo_t > 0) {
+        color(VOID); rect(px, 16, 29, 9);
+        color(AMBER); rectb(px, 16, 29, 9);
+        color(SPARK); cursor(px + 2, 18); text("TURBO");
+        px += 31;
+    }
+    if (g_shield) {
+        color(VOID); rect(px, 16, 24, 9);
+        color(SPARK); rectb(px, 16, 24, 9);
+        color(TIDE); cursor(px + 2, 18); text("SHLD");
+        px += 26;
+    }
+    if (g_fuel > fcap) {
+        color(VOID); rect(px, 16, 24, 9);
+        color(GLOW); rectb(px, 16, 24, 9);
+        color(AMBER); cursor(px + 2, 18); text("+25F");
+    }
+
+    // Low-fuel blinking banner
+    if (g_mode == M_PLAY && !g_paused && g_fuel < flow && (g_t / 12) % 2 == 0) {
+        center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 25, FLAME, VOID);
+    }
+}
+// --- end import: hud.ember ---
+// --- begin import: terrain.ember ---
+// RIDGE RUN - deterministic fixed-point trig, rolling alpine hill heightfield,
+// procedural fuel / coin / power-up spawning, and magnet + gyro coin collection.
+
+// Quarter-wave sine table: round(1024 * sin(k * pi / 128)) for k = 0..64.
+// Pure integer lookup keeps physics 100% deterministic across all platforms.
+const SIN_Q: i64[65] = [
+    0, 25, 50, 75, 100, 125, 150, 175, 200,
+    224, 249, 273, 297, 321, 345, 368, 392,
+    415, 438, 460, 483, 505, 526, 548, 569,
+    590, 610, 630, 650, 669, 688, 706, 724,
+    742, 759, 775, 792, 807, 823, 837, 851,
+    865, 878, 891, 903, 915, 926, 937, 946,
+    956, 964, 973, 980, 987, 994, 999, 1004,
+    1009, 1013, 1016, 1019, 1021, 1023, 1024, 1024
+];
+
+// Fixed-point sine for angle a in ANG_FULL (1024 steps = 360 degrees).
+// Returns -1024..+1024.
+fn sin_fp(a: i64) -> i64 {
+    let mut u: i64 = a % ANG_FULL;
+    if (u < 0) { u += ANG_FULL; }
+    let mut q: i64 = 0;
+    let mut neg: bool = false;
+    if (u < 256) {
+        q = u;
+    } else if (u < 512) {
+        q = 512 - u;
+    } else if (u < 768) {
+        q = u - 512;
+        neg = true;
+    } else {
+        q = 1024 - u;
+        neg = true;
+    }
+    let idx: i64 = q / 4;
+    let rem: i64 = q % 4;
+    let mut val: i64 = 1024;
+    if (idx < 64) {
+        let a0: i64 = SIN_Q[idx];
+        let a1: i64 = SIN_Q[idx + 1];
+        val = a0 + ((a1 - a0) * rem) / 4;
+    }
+    return neg ? -val : val;
+}
+
+fn cos_fp(a: i64) -> i64 {
+    return sin_fp(a + 256);
+}
+
+// Fast integer square root (Newton-Raphson, exact floor(sqrt(n))).
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 65536) { x = 1024; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut it: i64 = 0;
+    while (y < x && it < 16) {
+        x = y;
+        if (x <= 0) { return 0; }
+        y = (x + n / x) / 2;
+        it += 1;
+    }
+    return x;
+}
+
+// Continuous rolling hill heightfield y(wx) in FP units for an explicit stage.
+// Negative y is higher altitude; y = 0 is the flat launch pad at x = 0.
+fn terrain_y_stg(stg: i64, wx: i64) -> i64 {
+    if (wx <= 0) { return 0; }
+
+    // Smooth fade-in over the first 64 pixels so the starting pad is level.
+    let mut b0: i64 = 1024;
+    if (wx < 64 * FP) {
+        b0 = (wx * 1024) / (64 * FP);
+    }
+
+    // Progressive difficulty ramp (0..1024 over ~475m = 3800 px), shaped per stage.
+    let d_px: i64 = wx / FP;
+    let diff: i64 = clamp_i64((d_px * 1024) / 3800, 0, 1024);
+    let h: i64 = stage_terrain_y(stg, wx, diff);
+    return (h * b0) / 1024;
+}
+
+fn terrain_y(wx: i64) -> i64 {
+    return terrain_y_stg(view_stage(), wx);
+}
+
+// Terrain slope dy over a 4-pixel span centered at wx (scaled by 1/16 for overflow safety).
+fn terrain_dy_scaled(wx: i64) -> i64 {
+    let yl: i64 = terrain_y(wx - 2 * FP);
+    let yr: i64 = terrain_y(wx + 2 * FP);
+    return (yr - yl) / 16;
+}
+
+// ---- particles (ring buffer) ----
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_i;
+    g_pt_i = (g_pt_i + 1) % MAX_PT;
+    pt[i].x = x;
+    pt[i].y = y;
+    pt[i].vx = vx;
+    pt[i].vy = vy;
+    pt[i].life = life;
+    pt[i].col = col;
+}
+
+fn burst_parts(x: i64, y: i64, n: i64, col: i64, spread: i64, up: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(spread * 2) - spread;
+        let vy: i64 = -rnd(up) - 140;
+        emit_part(x, y, vx, vy, 12 + rnd(14), col);
+    }
+}
+
+fn update_parts() {
+    let pgrav: i64 = cur_stage_part_grav();
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        if (pt[i].life > 0) {
+            pt[i].x += pt[i].vx;
+            pt[i].y += pt[i].vy;
+            pt[i].vy += pgrav;
+            pt[i].life -= 1;
+        }
+    }
+}
+
+fn clear_parts() {
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        pt[i].life = 0;
+    }
+}
+
+// ---- floating score / bonus popup ----
+fn trigger_pop(kind: i64, val: i64, x: i64, y: i64) {
+    g_pop_kind = kind;
+    g_pop_val = val;
+    g_pop_x = x;
+    g_pop_y = y;
+    g_pop_t = 44;
+}
+
+// ---- pickups (fuel canisters, coin arcs & on-track power-ups) ----
+fn clear_pickups() {
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        pk[i].kind = PK_NONE;
+    }
+    g_next_fuel_x = 350 * FP;
+    g_next_coin_x = ((view_stage() == STG_ALPINE) ? 110 : 320) * FP;     // the hard stages start bare (40 m)
+    g_next_pwr_x = 460 * FP;
+    g_pwr_seq = 0;
+}
+
+fn add_pickup(kind: i64, x: i64, y: i64) {
+    let mut slot: i64 = -1;
+    let cutoff: i64 = g_camx - 40 * FP;
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        if (pk[i].kind == PK_NONE || pk[i].x < cutoff) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = g_pk_i;
+        g_pk_i = (g_pk_i + 1) % MAX_PK;
+    }
+    pk[slot].kind = kind;
+    pk[slot].x = x;
+    pk[slot].y = y;
+}
+
+// Continuously populates fuel canisters, coin arcs, and power-ups ahead of camera.
+fn spawn_ahead() {
+    let horizon: i64 = g_camx + 210 * FP;
+
+    // Fuel canisters: reachable early (~52..60m), widening progressively with distance.
+    while (g_next_fuel_x < horizon) {
+        let fx: i64 = g_next_fuel_x;
+        let fy: i64 = terrain_y(fx) - 8 * FP;
+        add_pickup(PK_FUEL, fx, fy);
+        let dm: i64 = fx / (PX_PER_M * FP);
+        let widen: i64 = clamp_i64(dm / 2, 0, 210);
+        g_next_fuel_x += (415 + widen + rnd(55)) * FP;
+    }
+
+    // On-track power-ups: Magnet, Turbo Canister, and Rollbar Shield
+    while (g_next_pwr_x < horizon) {
+        let px: i64 = g_next_pwr_x;
+        let mut near_fuel: bool = false;
+        for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+            if (pk[i].kind == PK_FUEL && abs_i64(pk[i].x - px) < 34 * FP) {
+                near_fuel = true;
+            }
+        }
+        if (!near_fuel) {
+            let pkind: i64 = PK_MAGNET + (g_pwr_seq % 3);
+            g_pwr_seq += 1;
+            add_pickup(pkind, px, terrain_y(px) - 11 * FP);
+        }
+        g_next_pwr_x += (500 + rnd(160)) * FP;
+    }
+
+    // Coin arcs: sparser early (3 coins) and richer past 200m / 500m / 1000m
+    // so pushing deeper into the alpine ridges pays noticeably better!
+    while (g_next_coin_x < horizon) {
+        let cx0: i64 = g_next_coin_x;
+        let dm: i64 = cx0 / (PX_PER_M * FP);
+        let mut near_special: bool = false;
+        for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+            let k: i64 = pk[i].kind;
+            if ((k == PK_FUEL || k >= PK_MAGNET) && abs_i64(pk[i].x - cx0) < 34 * FP) {
+                near_special = true;
+            }
+        }
+        if (!near_special) {
+            let mut arc_n: i64 = (dm < 200) ? 3 : ((dm >= 1000) ? 5 : 4);
+            if (view_stage() != STG_ALPINE && dm < 250) { arc_n = 1; }
+            let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
+            for (let mut k: i64 = 0; k < arc_n; k += 1) {
+                let xk: i64 = cx0 + k * 14 * FP;
+                let mid_arc: bool = (k > 0) && (k < arc_n - 1);
+                let lift: i64 = mid_arc ? arc_lift : 9 * FP;
+                add_pickup(PK_COIN, xk, terrain_y(xk) - lift);
+            }
+        }
+        let base_gap: i64 = (dm < 200) ? 148 : ((dm < 500) ? 132 : ((dm < 1000) ? 116 : 108));
+        let rand_gap: i64 = (dm < 200) ? 62 : 50;
+        g_next_coin_x += (base_gap + rnd(rand_gap)) * FP;
+    }
+}
+
+// Collect fuel cans, coins, and power-ups; pull coins with Magnet or Stunt Gyro.
+fn check_pickups() {
+    let gyro_r: i64 = cur_gyro_pull();
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        let k: i64 = pk[i].kind;
+        if (k == PK_NONE) { continue; }
+
+        if (k == PK_COIN) {
+            if (g_mag_t > 0) {
+                let rad: i64 = (54 + gyro_r / 2) * FP;
+                let mdx: i64 = g_cx - pk[i].x;
+                let mdy: i64 = g_cy - pk[i].y;
+                if (abs_i64(mdx) < rad && abs_i64(mdy) < rad) {
+                    pk[i].x += clamp_i64(mdx / 4, -5 * FP, 5 * FP);
+                    pk[i].y += clamp_i64(mdy / 4, -5 * FP, 5 * FP);
+                }
+            } else if (gyro_r > 0) {
+                // Passive magnetic pull from Stunt Gyro upgrade
+                let prad: i64 = gyro_r * FP;
+                let mdx: i64 = g_cx - pk[i].x;
+                let mdy: i64 = g_cy - pk[i].y;
+                if (abs_i64(mdx) < prad && abs_i64(mdy) < prad) {
+                    pk[i].x += clamp_i64(mdx / 6, -3 * FP, 3 * FP);
+                    pk[i].y += clamp_i64(mdy / 6, -3 * FP, 3 * FP);
+                }
+            }
+        }
+
+        let dx: i64 = abs_i64(pk[i].x - g_cx);
+        let dy: i64 = abs_i64(pk[i].y - g_cy);
+        let rdx: i64 = abs_i64(pk[i].x - g_rw_x);
+        let rdy: i64 = abs_i64(pk[i].y - g_rw_y);
+        let fdx: i64 = abs_i64(pk[i].x - g_fw_x);
+        let fdy: i64 = abs_i64(pk[i].y - g_fw_y);
+        let hit: bool = (dx < 14 * FP && dy < 13 * FP) ||
+                        (rdx < 10 * FP && rdy < 10 * FP) ||
+                        (fdx < 10 * FP && fdy < 10 * FP);
+        if (hit) {
+            let px: i64 = pk[i].x;
+            let py: i64 = pk[i].y;
+            pk[i].kind = PK_NONE;
+            if (k == PK_FUEL) {
+                if (g_fuel < cur_fuel_cap()) { g_fuel = cur_fuel_cap(); }
+                g_stall_frames = 0;
+                g_dry_frames = 0;
+                g_score += 50;
+                burst_parts(px, py, 10, GLOW, 520, 480);
+                trigger_pop(2, 0, px, py - 8 * FP);
+                sfx_fuel();
+            } else if (k == PK_COIN) {
+                let mult: i64 = cur_stage_mult();
+                pay_coins(1);
+                g_score += COIN_PTS * mult;
+                burst_parts(px, py, 6, AMBER, 420, 400);
+                trigger_pop(1, COIN_PTS * mult, px, py - 6 * FP);
+                sfx_coin();
+            } else if (k == PK_MAGNET) {
+                g_mag_t = 360;
+                g_score += 75;
+                burst_parts(px, py, 10, TIDE, 520, 480);
+                trigger_pop(6, 0, px, py - 10 * FP);
+                sfx_powerup();
+            } else if (k == PK_TURBO) {
+                g_boost = cur_boost_cap();
+                g_turbo_t = 150;
+                g_score += 75;
+                burst_parts(px, py, 10, AMBER, 560, 500);
+                trigger_pop(7, 0, px, py - 10 * FP);
+                sfx_powerup();
+            } else if (k == PK_SHIELD) {
+                g_shield = true;
+                g_score += 75;
+                burst_parts(px, py, 10, SPARK, 520, 480);
+                trigger_pop(8, 0, px, py - 10 * FP);
+                sfx_powerup();
+            }
+        }
+    }
+}
+// --- end import: terrain.ember ---
+// --- begin import: audio.ember ---
+// RIDGE RUN - original chiptune music (one hook, a tune per stage with A/B sections and a slide lead),
+// reactive speed/nitro/fuel intensity layering, engine hum and procedural SFX.
+
+// Short note jingles (Hz), terminated by -1:
+// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST, 20: BUY, 25: STAGE UNLOCK
+const JINGLE: i64[32] = [
+    392, 523, 659, 784, -1,
+    440, 587, 880, -1,
+    523, 659, 784, 1046, -1,
+    587, 740, 880, 1175, 1480, -1,
+    523, 659, 784, 1175, -1,
+    523, 659, 784, 1046, 1319, 1568, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+}
+
+fn play_fanfare(start: i64, duck_ms: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(duck_ms);
+}
+
+fn tick_jingle() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 65);
+    g_seq_i += 1;
+    g_seq_t = 4;
+}
+
+fn sfx_coin() {
+    voice(1, 7);
+    tone(988, 1318, 55);
+}
+
+fn sfx_fuel() {
+    play_jingle(5);
+}
+
+fn sfx_flip() {
+    play_jingle(9);
+}
+
+fn sfx_buy() {
+    play_jingle(20);
+}
+
+fn sfx_stage_unlock() {
+    play_fanfare(25, 380);
+}
+
+fn sfx_equip() {
+    voice(1, 7);
+    tone(784, 1046, 55);
+}
+
+fn sfx_deny() {
+    voice(2, 7);
+    tone(190, 135, 90);
+}
+
+fn sfx_ui_move() {
+    voice(1, 5);
+    tone(660, 784, 30);
+}
+
+fn sfx_powerup() {
+    voice(1, 8);
+    tone(587, 1175, 110);
+    voice(0, 5);
+    tone(880, 1480, 95);
+}
+
+fn sfx_shield_save() {
+    voice(4, 9);
+    tone(320, 140, 110);
+    voice(1, 9);
+    tone(440, 988, 140);
+}
+
+fn sfx_boost() {
+    voice(4, 5);
+    tone(240, 140, 55);
+    voice(3, 5);
+    tone(180, 260, 50);
+}
+
+fn sfx_air_bonus() {
+    voice(1, 7);
+    tone(659, 988, 90);
+}
+
+fn sfx_land(hard: bool) {
+    voice(4, hard ? 8 : 5);
+    tone(hard ? 150 : 120, 55, hard ? 70 : 40);
+}
+
+fn sfx_crash() {
+    voice(4, 12);
+    tone(220, 45, 260);
+    voice(3, 10);
+    tone(140, 40, 220);
+    music_duck(400);
+}
+
+fn sfx_out_of_fuel() {
+    voice(2, 9);
+    tone(260, 95, 260);
+    music_duck(350);
+}
+
+fn sfx_pause() {
+    voice(1, 6);
+    tone(784, 440, 55);
+}
+
+// Subtle chiptune engine thrum whose pitch tracks RPM, engine level, and throttle.
+fn tick_engine_audio(gas: bool) {
+    if (g_eng_cd > 0) { g_eng_cd -= 1; }
+    if (g_fuel <= 0) { return; }
+    if (g_eng_cd == 0) {
+        let base_hz: i64 = 56 + (g_lv_eng - 1) * 5 + (g_rpm * 88) / 100;
+        let vol: i64 = (gas || g_boosting) ? 4 : 2;
+        voice(3, vol);
+        tone(base_hz, base_hz + ((gas || g_boosting) ? 9 : -4), 48);
+        g_eng_cd = (gas || g_boosting) ? 4 : 7;
+    }
+
+    // Low-fuel cockpit alarm beep.
+    if (g_low_fuel_cd > 0) { g_low_fuel_cd -= 1; }
+    if (g_fuel > 0 && g_fuel < cur_fuel_low() && g_low_fuel_cd == 0) {
+        voice(0, 5);
+        tone(880, 660, 45);
+        g_low_fuel_cd = 28;
+    }
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Title and garage theme (D mixolydian, 112 bpm). The game's hook, a dip and a jump (tonic, step down, drop to the fifth,
+// slide back up), stated at an easy pace; section view is the calm half. The title previews crater and basalt by moving
+// the whole tune to lydian or phrygian, so the chords keep to the degrees that work in all three modes.
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 9 bass saw 9 glide 140
+filter bass cascade12 cut 310 res 4 env 4 dec 220 drive 8 key 4
+lead   7..6..4~7.......|....a.8.....----|5..4..2~5.......|....3.8.....----|7..6..4~9.....8.|a.......8...----|8...7.5.....4..~|6.........------
+bass   r.....r.f...o...|r.....r.t...r.--|r.....r.f...t...|r.....f.o...f.--|r.....r.f...o...|r.....r.t...f...|r...f...o...f.t.|r.....t.f...----
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...--------
+drums  1...4.1.2...4.4.|1...4...2.1.4...|1...4.1.2...4.4.|1...4.1.2...2.4.|1...4.1.2...4.4.|1...4...2.1.4...|1...4.1.2...4.4.|1...4.1.2...2.22
+chords 06510616
+vary bass every 16 for 16 mode ornament seed 5107
+vary drums every 15 for 1 mode fill seed 5113
+section view tps 8 key D mode mixolydian lead triangle 6
+filter bass cascade12 cut 230 res 4 env 4 dec 320 drive 6 key 4
+lead   2.......5.....4.|6......~8...----|9.....8.7.......|4..~7.......----|2.......5...--4.|6......~a...8...|....5...--3.5..~|6.......3...----
+bass   r.......f.....t.|r.......t.......|r.....f.o.......|r...f...o...f...|r.......f.....t.|r.......t.....r.|r...f...o...f...|r.......f...----
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.1.4...|1...4...2...4...|1...4...2...4...|1...4...2.1.4...|1...4...2...2.4.
+chords 56005616
+vary drums every 15 for 1 mode fill seed 5119
+order  main:8 view:8
+    """);
+}
+// @tune title end
+
+// @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// Alpine Ridge (G mixolydian, 150 bpm), 32 bars: main (the hook in a 3-3-2 rhythm, answered by a run up to a crest and a
+// tumble down the far side), open (the same rhythm twice as slow, a soaring line over rolling octaves), main again, and
+// coast (the bass takes over and the lead rests).
+fn tune_drive() {
+    music(r"""tune drive tps 6 key G mode mixolydian lead pulse 9 bass saw 7 glide 90
+filter bass howl cut 310 res 7 env 5 dec 120 drive 5 key 4
+lead   7..6..4~7.......|..8.a..~d.....--|c..b..9~c.......|..b.9...4...----|7..6..4~9.......|..b.9..~e.....--|e...c.a...--8..~|a...8.6...------
+bass   r..r..f.o...f.t.|r..r..r.t...r...|r..r..f.o...f.t.|r...o.r.f...r.t.|r..r..f.o...f.t.|r..r..f.r...t...|r...f.o...f.t.r.|r...t.r...------
+arp    --2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--------
+drums  5..16.5.4.5.6.4.|5...6.5.4.5.6.4.|5..16.5.4.5.6.4.|5...6.1.4.5.6.2.|5..16.5.4.5.6.4.|5...6.5.4.5.6.4.|5..16.5.4.5.6.4.|5...6.5.2...2.22
+chords 06300536
+vary bass every 16 for 16 mode ornament seed 6229
+vary drums every 7 for 1 mode fill seed 6217
+section open tps 6 key G mode mixolydian lead square 4 glide 120
+filter bass howl cut 310 res 7 env 5 dec 150 drive 5 key 4
+lead   9.....b.....c..~|e.......c...--a.|b.....9.....4..~|8.......a...----|9.....b.....c..~|e.....d.c...--a.|d.....c.a...8..~|b.......4...----
+bass   r...r.f.r.r.t.f.|r.f.o.f.r.f.t.r.|r.f.o.f.r.f.o.t.|r...r.t.r.r.t.r.|r...r.f.r.r.t.f.|r.f.o.f.r.f.t.f.|r...r.t.r.r.t.r.|r.f.r.t.f...r.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.26|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.4.5.2.6.22
+chords 53065364
+vary bass every 32 for 32 mode ornament seed 6247
+vary drums every 7 for 1 mode fill seed 6263
+section coast tps 6 key G mode mixolydian lead triangle 6 bass saw 6 glide 140
+filter bass howl cut 320 res 7 env 6 dec 150 drive 5 key 4
+lead   ----------------|----------4.7.9.|a......~c.......|....a...--------|----------------|----------9.7.4.|6......~8.......|b.....a.8.6.----
+bass   r..r..--f..o..f.|r..r..--t...r...|r..r..--f..o..f.|r..r..--t...f...|r..r..--f..o..f.|r..r..--t...f.r.|r.....r.t.....r.|r...f...o...f.t.
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|2...............|2...............
+drums  5...4...6...4.1.|5...4.1.6...4...|5...4...6...4.1.|5...4.1.6...4.4.|5...4...6...4.1.|5...4.1.6...4...|5...4...6...4.1.|5...4.1.2.4.2.22
+chords 00330064
+vary bass every 32 for 32 mode ornament seed 6271
+order  main:8 open:8 main:8 coast:8
+    """);
+}
+// @tune drive end
+
+// @tune crater begin  gen=1 mood=wistful seed=3 rolls=0.0.0.0.0
+// Low-Grav Crater (D lydian, 129 bpm), 16 bars: main floats the drive hook at half speed, climbs to the raised fourth and
+// makes one slow octave jump; hover plays the hook at its own speed, up where the air is thin.
+fn tune_crater() {
+    music(r"""tune crater tps 7 key D mode lydian lead triangle 6 bass saw 7 glide 200
+filter bass howl_late cut 220 res 7 env 3 dec 480 drive 5
+lead   7.....6.....4..~|8...........----|9.....8.....6..~|a...........----|b.......9...--4.|5......~c.......|....9...7...5..~|3.......1...----
+bass   r.....o.....f...|r.....o...f.....|r.....o.....f...|r.....o...t...--|r.....f...o.....|r.......o.......|r.....f.....t...|r.....o...f...--
+arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4.......--------
+drums  1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..4.2..4.2..
+chords 01210151
+vary bass every 16 for 16 mode drift seed 6311
+section hover tps 7 key D mode lydian lead triangle 6 glide 160
+lead   7..6..4~7.......|....8.a.....----|7..6..4~9.......|....a.c.....----|c......~9.......|..8.9...6...----|5..~8......~a...|....8...6...----
+bass   r..r..f.o.......|r.....f...o...--|r..r..f.o.......|r.....f...t...--|r.......f.......|r.....f...o.....|r...f...o...f...|r.....t...f...--
+arp    3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...............|3.......--------
+drums  1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...2.2.
+chords 01015214
+vary drums every 15 for 1 mode fill seed 6337
+order  main:8 hover:8
+    """);
+}
+// @tune crater end
+
+// @tune basalt begin  gen=1 mood=tense seed=4 rolls=0.0.0.0.0
+// Basalt Bridge (F# phrygian, 180 bpm), 16 bars: main is a low half-time riff, the hook with its step turned up to the flat
+// second and a tritone drop, answered by growls an octave down; surge puts long moaning slides over a galloping bass.
+fn tune_basalt() {
+    music(r"""tune basalt tps 5 key F# mode phrygian lead saw 6 bass saw 4 glide 70
+filter bass howl cut 220 res 6 env 5 dec 130 drive 14
+lead   7..8..4~7.......|..--0.0.1...0...|8..9..5~8.......|..7...4.....----|7..8..4~7.......|..--a..~c.......|c..b..8~a.......|--0.0.1.0...----
+bass   r..r..r.o...--r.|r...r.r.f...r...|r..r..r.o...--r.|r.r.--r.f...r.t.|r..r..r.o...--r.|r.r.--r.o...f.t.|r..r..r.t...f...|r.r.r.f.r...----
+arp    2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|----------------
+drums  5..1..1.6...4.1.|5...5.5.6...5...|5..1..1.6...4.1.|5.4.4.1.6...1.4.|5..1..1.6...4.1.|5.4.4.1.6...1.4.|5..1..1.6...4.1.|5.4.5.4.6...2.22
+chords 00100310
+vary bass every 16 for 16 mode drift seed 6469
+vary drums every 7 for 1 mode fill seed 6449
+section surge tps 5 key F# mode phrygian lead saw 6 glide 110
+filter bass howl cut 230 res 6 env 6 dec 90 drive 14
+lead   b..........~c...|....b...8...----|9......~b......~|c.......8...----|a..........~c...|....b...9...----|8......~c......~|d...c.8.....----
+bass   r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rrf.rro.rrf.rr|r.rrf.rrt...f...|r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rro.rrf.rro.rr|r.rro.rrf.t.f...
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.6.1.5.4.6.4.|5.4.6.1.5.4.6.1.|5.4.6.1.5.4.6.4.|5.4.6.1.5.1.6.2.|5.4.6.1.5.4.6.4.|5.4.6.1.5.4.6.1.|5.4.6.1.5.4.6.4.|5.4.6.1.6.2.6.22
+chords 01213211
+vary drums every 7 for 1 mode fill seed 6473
+order  main:8 surge:8
+    """);
+}
+// @tune basalt end
+
+fn reset_dyn_music_cache() {
+    g_mus_arp = -1;
+    g_mus_drm = -1;
+    g_mus_tps = 0;
+    g_mus_tps_cd = 0;
+    g_mus_title_stg = -1;
+    g_mus_bcut = 0;
+    g_mus_bq = -1;
+    g_mus_sweep = 0;
+}
+
+// Shift Title theme color subtly as the player previews Alpine / Crater / Basalt; the bass takes a hint of the stage's own
+// sound with it (the crater rounder and darker, the basalt more open and nasal, alpine as the tune has it).
+fn sync_title_music() {
+    let want: i64 = (g_mode == M_TITLE) ? clamp_i64(g_title_stage, 0, NUM_STAGES - 1) : STG_ALPINE;
+    if (want == g_mus_title_stg) { return; }
+    g_mus_title_stg = want;
+    if (want == STG_CRATER) {
+        music_transpose(2, 3);
+        music_filter(1, 250, 4);
+    } else if (want == STG_BASALT) {
+        music_transpose(-2, 2);
+        music_filter(1, 380, 7);
+    } else {
+        music_transpose(0, -1);
+        music_filter(1, -1, 0);
+    }
+}
+
+// The bass filter follows the car (only the bass is filtered, so the lead stays clear and a handheld can afford it).
+// music_filter moves the cutoff and resonance; each section keeps its own filter type, envelope and drive.
+//   alpine: opens with speed, and lifts while the wheels are off the ground, so the rubber bass bounces with the car
+//   crater: a slow sweep, up over 8 bars and down over 8, on the music's own steps at any tempo; hang time lifts it
+//   basalt: stays low and heavy, and opens a little with speed and boost
+// An empty tank chokes it. The cutoff glides (1/16 per tick); a note takes the value it finds when it starts.
+fn sync_bass_filter(stg: i64, spd: i64, now: bool) {
+    let go: i64 = clamp_i64(spd, 0, 1600);
+    let air: i64 = clamp_i64(g_air_frames, 0, 30);
+    let push: i64 = (g_boosting || g_turbo_t > 0) ? 1 : 0;
+    let mut cut: i64 = 230 + go / 8 + air * 2 + push * 40;
+    let mut res: i64 = 7;
+    if (stg == STG_CRATER) {
+        // one step of the tune is 840 units; 256 steps are the 16 bars of main and hover
+        let tps: i64 = (g_mus_tps > 0) ? g_mus_tps : 7;
+        g_mus_sweep = (g_mus_sweep + 840 / tps) % 215040;
+        let half: i64 = (g_mus_sweep < 107520) ? g_mus_sweep : (215040 - g_mus_sweep);
+        let x: i64 = half / 420;
+        cut = 200 + (x * x) / 270 + air * 2 + go / 35;
+        res = 7;
+    } else if (stg == STG_BASALT) {
+        cut = 200 + go / 12 + push * 35;
+        res = 6;
+    }
+    if (g_fuel <= 0) {
+        cut = 140;
+        res = 5;
+    }
+    if (now) { g_mus_bcut = cut * 16; } else { g_mus_bcut += cut - g_mus_bcut / 16; }
+    let q: i64 = g_mus_bcut / 160;
+    if (q != g_mus_bq || now) {
+        g_mus_bq = q;
+        music_filter(1, q * 10, res);
+    }
+}
+
+// Each stage has its own tune; a run never changes stage, so the choice is made once, when the run starts.
+fn set_stage_tune() {
+    if (g_stage == STG_CRATER) {
+        tune_crater();
+    } else if (g_stage == STG_BASALT) {
+        tune_basalt();
+    } else {
+        tune_drive();
+    }
+}
+
+// Arp/drums intensity layers & smooth tempo from live vehicle state.
+fn sync_dynamic_music() {
+    if (g_mode != M_PLAY || g_paused) { return; }
+
+    let stg: i64 = clamp_i64(g_stage, 0, NUM_STAGES - 1);
+    let spd: i64 = abs_i64(g_vx);
+    let high_act: bool = g_boosting || g_turbo_t > 0 || spd >= 1100 || g_air_frames >= 22;
+    let mid_act: bool = spd >= 480 || g_air_frames >= 8;
+
+    let want_arp: i64 = high_act ? 13 : (mid_act ? 8 : 4);
+    if (want_arp != g_mus_arp) {
+        g_mus_arp = want_arp;
+        music_lane(2, want_arp);
+    }
+
+    let want_drm: i64 = high_act ? 15 : ((spd >= 280 || g_air_frames >= 8) ? 12 : 8);
+    if (want_drm != g_mus_drm) {
+        g_mus_drm = want_drm;
+        music_lane(3, want_drm);
+    }
+
+    if (g_mus_tps_cd > 0) { g_mus_tps_cd -= 1; }
+    let base_tps: i64 = (stg == STG_CRATER) ? 7 : ((stg == STG_BASALT) ? 5 : 6);
+    let mut want_tps: i64 = 0;
+    if (g_turbo_t > 0) {
+        want_tps = max_i64(4, base_tps - 2);
+    } else if (g_boosting) {
+        want_tps = max_i64(4, base_tps - 1);
+    } else if (g_fuel == 0) {
+        want_tps = base_tps + 2;
+    } else if (g_fuel < cur_fuel_low()) {
+        want_tps = max_i64(4, base_tps - 1);
+    }
+    if (want_tps != g_mus_tps && g_mus_tps_cd == 0) {
+        g_mus_tps = want_tps;
+        g_mus_tps_cd = 10;
+        music_tempo(want_tps);
+    }
+    sync_bass_filter(stg, spd, g_mus_bq < 0);
+}
+
+fn music_for_mode() {
+    reset_dyn_music_cache();
+    if (g_mode == M_TITLE || g_mode == M_GARAGE) {
+        tune_title();
+        sync_title_music();
+    } else if (g_mode == M_PLAY) {
+        set_stage_tune();
+        sync_dynamic_music();
+    } else {
+        music_stop();
+    }
+}
+// --- end import: audio.ember ---
+// --- begin import: physics.ember ---
+// RIDGE RUN - 2D gravity, two-wheel rigid-body vehicle physics,
+// 6-stat upgrade-scaled traction/suspension/boost/gyro/fuel,
+// and 2nd-order bobble-head spring-damper.
+
+// Wrap angle to [-ANG_CIRCLE/2, +ANG_CIRCLE/2).
+fn wrap_angle(a: i64) -> i64 {
+    let mut r: i64 = a % ANG_CIRCLE;
+    if (r >= ANG_CIRCLE / 2) { r -= ANG_CIRCLE; }
+    if (r < -ANG_CIRCLE / 2) { r += ANG_CIRCLE; }
+    return r;
+}
+
+// Update derived world coordinates of wheels, base head, and bobble-head.
+fn sync_vehicle_points() {
+    let ai: i64 = g_ang / 16;
+    let ca: i64 = cos_fp(ai);
+    let sa: i64 = sin_fp(ai);
+    let rest: i64 = cur_susp_rest();
+    let r_len: i64 = rest - g_rw_comp;
+    let f_len: i64 = rest - g_fw_comp;
+
+    g_rw_x = g_cx + (-WHEEL_HALF * ca - r_len * sa) / FP;
+    g_rw_y = g_cy + (-WHEEL_HALF * sa + r_len * ca) / FP;
+
+    g_fw_x = g_cx + (WHEEL_HALF * ca - f_len * sa) / FP;
+    g_fw_y = g_cy + (WHEEL_HALF * sa + f_len * ca) / FP;
+
+    // Base head position (used for fair upside-down bonk detection)
+    g_hx = g_cx + (HEAD_LX * ca - HEAD_LY * sa) / FP;
+    g_hy = g_cy + (HEAD_LX * sa + HEAD_LY * ca) / FP;
+
+    // Bobble-head world center = base head + chassis-local spring offset
+    let blx: i64 = HEAD_LX + g_bob_x;
+    let bly: i64 = HEAD_LY + g_bob_y;
+    g_bob_wx = g_cx + (blx * ca - bly * sa) / FP;
+    g_bob_wy = g_cy + (blx * sa + bly * ca) / FP;
+}
+
+fn reset_bobble() {
+    g_bob_x = 0;
+    g_bob_y = 0;
+    g_bob_vx = 0;
+    g_bob_vy = 0;
+    g_prev_vx = g_vx;
+    g_prev_vy = g_vy;
+    g_prev_angv = g_angv;
+    g_prev_rw_comp = g_rw_comp;
+    g_prev_fw_comp = g_fw_comp;
+}
+
+// Place the buggy cleanly on the starting pad at x = 0.
+fn init_vehicle() {
+    g_cx = 12 * FP;
+    g_cy = terrain_y(g_cx) - (cur_susp_rest() + WHEEL_R - 2 * FP);
+    g_vx = 0;
+    g_vy = 0;
+    g_ang = 0;
+    g_angv = 0;
+    g_rw_comp = 2 * FP;
+    g_fw_comp = 2 * FP;
+    g_rw_gnd = true;
+    g_fw_gnd = true;
+    g_rw_spin = 0;
+    g_fw_spin = 0;
+    g_air_frames = 0;
+    g_air_rot = 0;
+    g_flip_stuck = 0;
+    g_stall_frames = 0;
+    g_dry_frames = 0;
+    g_rpm = 12;
+    g_boost = cur_boost_cap();
+    g_boosting = false;
+    g_boost_cd = 0;
+    g_mag_t = 0;
+    g_turbo_t = 0;
+    g_shield = false;
+    g_invuln = 0;
+    reset_bobble();
+    sync_vehicle_points();
+}
+
+// 2nd-order underdamped spring-damper for the driver's oversized bobble-head.
+// Excited by chassis longitudinal accel (gas/brake), vertical landing jolts,
+// wheel suspension compression, angular whip (wheelies/flips), and gravity tilt.
+fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
+    let ax_w: i64 = g_vx - g_prev_vx;
+    let ay_w: i64 = g_vy - g_prev_vy;
+    let a_fwd: i64 = (ax_w * ca + ay_w * sa) / FP;
+    let a_down: i64 = (-ax_w * sa + ay_w * ca) / FP;
+    let a_ang: i64 = g_angv - g_prev_angv;
+    let comp_jolt: i64 = ((g_rw_comp + g_fw_comp) - (g_prev_rw_comp + g_prev_fw_comp)) / 2;
+
+    g_bob_vx -= clamp_i64(a_fwd * 6, -960, 960);
+    g_bob_vx += clamp_i64((cur_stage_grav() * sa) / 220, -240, 240);
+    g_bob_vx += clamp_i64(a_ang * 4, -520, 520);
+    if (boost_kick) { g_bob_vx -= 160; }
+
+    g_bob_vy -= clamp_i64((a_down * 5) / 2, -1050, 1050);
+    g_bob_vy += clamp_i64(comp_jolt / 4, -540, 760);
+
+    // Semi-implicit Euler 2nd-order spring-damper integration
+    let fx: i64 = -(g_bob_x * BOB_K) / 1024 - (g_bob_vx * BOB_C) / 1024;
+    let fy: i64 = -(g_bob_y * BOB_KY) / 1024 - (g_bob_vy * BOB_CY) / 1024;
+    g_bob_vx = clamp_i64(g_bob_vx + fx, -2200, 2200);
+    g_bob_vy = clamp_i64(g_bob_vy + fy, -2200, 2200);
+    g_bob_x += g_bob_vx;
+    g_bob_y += g_bob_vy;
+
+    // Soft travel limits with bouncy neck-stop damping
+    if (g_bob_x > BOB_MAX_X) {
+        g_bob_x = BOB_MAX_X;
+        if (g_bob_vx > 0) { g_bob_vx = -g_bob_vx / 3; }
+    } else if (g_bob_x < -BOB_MAX_X) {
+        g_bob_x = -BOB_MAX_X;
+        if (g_bob_vx < 0) { g_bob_vx = -g_bob_vx / 3; }
+    }
+    if (g_bob_y > BOB_MAX_Y) {
+        g_bob_y = BOB_MAX_Y;
+        if (g_bob_vy > 0) { g_bob_vy = -g_bob_vy / 3; }
+    } else if (g_bob_y < -BOB_MAX_Y) {
+        g_bob_y = -BOB_MAX_Y;
+        if (g_bob_vy < 0) { g_bob_vy = -g_bob_vy / 3; }
+    }
+
+    g_prev_vx = g_vx;
+    g_prev_vy = g_vy;
+    g_prev_angv = g_angv;
+    g_prev_rw_comp = g_rw_comp;
+    g_prev_fw_comp = g_fw_comp;
+}
+
+// Turning in the air, one substep. The gyro answers at once and pushes harder and harder the longer a direction is held: its
+// force follows one smooth curve from GYRO_BASE to GYRO_PEAK, with no dead time and no steps. Spin is kept in 1/1024 units here
+// (g_angv and the rest in g_angv_f), so that even the first, gentle push counts.
+fn air_turn(gas: bool, brake: bool) {
+    let dir: i64 = (gas ? 1 : 0) - (brake ? 1 : 0);        // + is nose up, which is a negative g_angv
+    let mut spin: i64 = g_angv * 1024 + g_angv_f;
+    if (dir == 0) {
+        g_spool = (abs_i64(g_spool) <= GYRO_FADE) ? 0 : ((g_spool > 0) ? g_spool - GYRO_FADE : g_spool + GYRO_FADE);
+        spin = (spin * cur_gyro_steady()) / 1000;
+    } else {
+        // turning the other way first lets the old wind-up run down, quickly but not in one step
+        g_spool = clamp_i64(g_spool + dir * (cur_gyro_wind() + ((dir * g_spool < 0) ? GYRO_FADE : 0)), -GYRO_FULL, GYRO_FULL);
+        let w: i64 = (dir * g_spool > 0) ? (dir * g_spool) / 16 : 0;                       // 0..1024
+        let f: i64 = GYRO_BASE + ((GYRO_PEAK - GYRO_BASE) * ((w * w) / 1024)) / 1024;      // in 1/1024 units a substep
+        spin -= dir * ((f * STAGE_GYRO_PCT[view_stage()]) / 100);
+        // against a spin the car already has, the gyro holds it: the faster the spin, the harder. With the spin, it still steadies
+        // the car at first and lets go little by little as it winds up.
+        let st: i64 = cur_gyro_steady();
+        spin = (spin * ((dir * spin > 0) ? GYRO_CATCH : st + ((990 - st) * w) / 1024)) / 1000;
+    }
+    spin = clamp_i64(spin, -AIR_MAX_SPIN * 1024, AIR_MAX_SPIN * 1024);
+    g_angv = spin / 1024;
+    g_angv_f = spin - g_angv * 1024;
+}
+
+// MAGWHEELS: each wheel near the ground is pulled square to it. Only right way up, and less and less on steep faces, so
+// the car never hangs on a cliff.
+fn mag_pull(is_rear: bool, ca: i64, sa: i64, lv: i64) {
+    let lx: i64 = is_rear ? -WHEEL_HALF : WHEEL_HALF;
+    let ly: i64 = cur_susp_rest();
+    let rx: i64 = (lx * ca - ly * sa) / FP;
+    let ry: i64 = (lx * sa + ly * ca) / FP;
+    let wx: i64 = g_cx + rx;
+    let dy_s: i64 = terrain_dy_scaled(wx);
+    let nlen: i64 = isqrt(65536 + dy_s * dy_s);
+    let nx: i64 = (dy_s * FP) / nlen;
+    let up: i64 = (256 * FP) / nlen;                       // 1024 on the flat, 512 on a 60 degree face
+    let gap: i64 = ((terrain_y(wx) - (g_cy + ry + WHEEL_R)) * up) / FP;
+    if (gap >= MAG_RANGE || up < 400) { return; }
+    if ((up * ca - nx * sa) / FP < 600) { return; }        // the car leans too far from the ground
+    let near: i64 = clamp_i64(MAG_RANGE - gap, 0, MAG_RANGE);
+    let mut f: i64 = (cur_stage_grav() * MAG_PULL_TBL[lv] * 8) / 200;      // in eighths, per wheel
+    f = (((f * near) / MAG_RANGE) * (up - 300)) / 724;
+    let fx: i64 = (-nx * f) / (8 * FP);
+    let fy: i64 = (up * f) / (8 * FP);
+    g_vx += fx;
+    g_vy += fy;
+    g_angv += ((rx / 16) * fy - (ry / 16) * fx) / INV_I_DIV;
+}
+
+// Solve one wheel's terrain contact: spring-damper normal impulse, rotational
+// torque, bump-stop projection, and slope-aware tangential drive / brake traction.
+fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on: bool) -> bool {
+    let lx: i64 = is_rear ? -WHEEL_HALF : WHEEL_HALF;
+    let ly: i64 = cur_susp_rest();
+    let smax: i64 = cur_susp_max();
+
+    let rx: i64 = (lx * ca - ly * sa) / FP;
+    let ry: i64 = (lx * sa + ly * ca) / FP;
+    let wx: i64 = g_cx + rx;
+    let wy: i64 = g_cy + ry;
+
+    let ty: i64 = terrain_y(wx);
+    let pen: i64 = (wy + WHEEL_R) - ty;
+
+    if (pen <= 0) {
+        if (is_rear) { g_rw_comp = 0; } else { g_fw_comp = 0; }
+        return false;
+    }
+
+    let comp: i64 = clamp_i64(pen, 0, smax);
+    if (is_rear) { g_rw_comp = comp; } else { g_fw_comp = comp; }
+
+    // Unit upward normal (nx, ny) and forward tangent (tx, tang_y).
+    let dx_s: i64 = 256;
+    let dy_s: i64 = terrain_dy_scaled(wx);
+    let nlen: i64 = isqrt(dx_s * dx_s + dy_s * dy_s);
+    let nx: i64 = (nlen > 0) ? (dy_s * FP) / nlen : 0;
+    let ny: i64 = (nlen > 0) ? (-dx_s * FP) / nlen : -FP;
+    let tx: i64 = -ny;
+    let tang_y: i64 = nx;
+
+    let vwx: i64 = g_vx - (g_angv * ry) / ANG_RAD;
+    let vwy: i64 = g_vy + (g_angv * rx) / ANG_RAD;
+    let vn: i64 = (vwx * nx + vwy * ny) / FP;
+
+    // Spring-damper normal force (scales with dedicated Suspension upgrade!).
+    let f_spring: i64 = (pen * cur_susp_k()) / FP;
+    let f_damp: i64 = (-vn * cur_damp()) / FP;
+    let mut fn_mag: i64 = f_spring + f_damp;
+    if (fn_mag < 0) { fn_mag = 0; }
+    if (fn_mag > 440) { fn_mag = 440; }
+
+    let fnx: i64 = (nx * fn_mag) / FP;
+    let fny: i64 = (ny * fn_mag) / FP;
+
+    g_vx += fnx;
+    g_vy += fny;
+    let rx_q: i64 = rx / 16;
+    let ry_q: i64 = ry / 16;
+    let tau_n: i64 = rx_q * fny - ry_q * fnx;
+    g_angv += tau_n / INV_I_DIV;
+
+    if (pen > smax) {
+        let excess: i64 = pen - smax;
+        g_cx += (nx * excess * 3) / (4 * FP);
+        g_cy += (ny * excess * 3) / (4 * FP);
+        if (vn < 0) {
+            // Higher suspension absorbs hard bump-stop hits more smoothly
+            let soak_num: i64 = (g_lv_susp >= 5) ? 6 : 5;
+            let kill: i64 = (-vn * soak_num) / 8;
+            g_vx += (nx * kill) / FP;
+            g_vy += (ny * kill) / FP;
+        }
+    }
+
+    // Tangential speed along the slope.
+    let vt: i64 = (vwx * tx + vwy * tang_y) / FP;
+    let mut ft: i64 = 0;
+    let uphill: i64 = (tang_y < 0) ? -tang_y : 0;
+    let grip_lv: i64 = cur_tire_grip();
+    // Slope traction factor: stage traction x tire climb bite on steep hills.
+    let mut grip_eff: i64 = cur_stage_grip_pct();
+    if (uphill > 140) {
+        let slope_eff: i64 = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120) + mag_level() * MAG_GRIP;
+        grip_eff = (grip_eff * slope_eff) / 100;
+    }
+
+    let top_spd: i64 = cur_max_speed() + cur_stage_top_add() + (boost_on ? 440 : 0);
+
+    if ((gas || boost_on) && g_fuel > 0) {
+        if (vt < top_spd) {
+            let mut base: i64 = 0;
+            if (gas) {
+                base = is_rear ? cur_drive_rear() : cur_drive_front();
+                base = (base * cur_stage_drive_pct()) / 100;
+            }
+            if (boost_on) {
+                let bf: i64 = cur_boost_force();
+                base += is_rear ? (bf * 65) / 100 : (bf * 35) / 100;
+            }
+            let headroom: i64 = clamp_i64(top_spd - vt, 0, top_spd);
+            ft = (base * (headroom + 260)) / (top_spd + 260);
+            ft = (ft * grip_eff) / 100;
+
+            if (is_rear && ft > 10 && sa > -320) {
+                g_angv -= (boost_on ? 2 : 1);
+            }
+        }
+    } else if (brake) {
+        if (vt > 70) {
+            ft = -(cur_brake() * grip_eff) / 100;
+            if (!is_rear) { g_angv += 3; }
+        } else if (g_fuel > 0 && vt > MAX_REV) {
+            ft = -REV_FORCE;
+        }
+    } else {
+        ft = -vt / 48;
+    }
+
+    let ftx: i64 = (tx * ft) / FP;
+    let fty: i64 = (tang_y * ft) / FP;
+    g_vx += ftx;
+    g_vy += fty;
+
+    let spin_delta: i64 = vt / 36 + (((gas || boost_on) && g_fuel > 0 && is_rear) ? (boost_on ? 22 : 14) : 0);
+    if (is_rear) {
+        g_rw_spin = (g_rw_spin + spin_delta) % ANG_FULL;
+        if (g_rw_spin < 0) { g_rw_spin += ANG_FULL; }
+    } else {
+        g_fw_spin = (g_fw_spin + spin_delta) % ANG_FULL;
+        if (g_fw_spin < 0) { g_fw_spin += ANG_FULL; }
+    }
+
+    return true;
+}
+
+// Advance vehicle physics for one 60 Hz frame.
+fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
+    let was_air: bool = !g_rw_gnd && !g_fw_gnd;
+    let prev_vy: i64 = g_vy;
+
+    // ---- Power-up & boost timers ----
+    if (g_mag_t > 0) { g_mag_t -= 1; }
+    if (g_turbo_t > 0) { g_turbo_t -= 1; }
+    if (g_invuln > 0) { g_invuln -= 1; }
+    if (g_boost_cd > 0) { g_boost_cd -= 1; }
+
+    let cap_b: i64 = cur_boost_cap();
+    let overdrive: bool = g_turbo_t > 0;
+    let manual_boost: bool = boost_btn && g_fuel > 0 && g_boost >= 8;
+    g_boosting = (manual_boost || overdrive) && g_fuel > 0;
+
+    if (manual_boost && !overdrive) {
+        g_boost -= 8;
+        if (g_boost < 0) { g_boost = 0; }
+    } else if (!boost_btn && g_boost < cap_b) {
+        g_boost += cur_boost_regen();
+        if (g_boost > cap_b) { g_boost = cap_b; }
+    }
+
+    let mag: i64 = mag_level();
+    let grav: i64 = cur_stage_grav();
+    for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
+        // 1. Stage-scaled gravity (Alpine=40, Low-Grav Crater=22, Basalt Bridge=46)
+        g_vy += grav;
+
+        // 2. Chassis orientation basis
+        let ai: i64 = g_ang / 16;
+        let ca: i64 = cos_fp(ai);
+        let sa: i64 = sin_fp(ai);
+
+        // 3. Two-wheel spring-damper ground contact
+        let r_hit: bool = solve_wheel(true, ca, sa, gas, brake, g_boosting);
+        let f_hit: bool = solve_wheel(false, ca, sa, gas, brake, g_boosting);
+        if (!r_hit && !f_hit && (g_rw_gnd || g_fw_gnd) && g_angv < -TAKEOFF_SPIN) { g_angv = -TAKEOFF_SPIN; }
+        g_rw_gnd = r_hit;
+        g_fw_gnd = f_hit;
+        if (mag > 0) { mag_pull(true, ca, sa, mag); mag_pull(false, ca, sa, mag); }
+
+        // 4. Mid-air pitch control (scales with Stunt Gyro!) & jet surge
+        if (!r_hit && !f_hit) {
+            air_turn(gas, brake);
+            if (g_boosting) {
+                let air_jet: i64 = cur_boost_force() / 2;
+                g_vx += (ca * air_jet) / FP;
+                g_vy += (sa * air_jet) / FP;
+            }
+        } else {
+            g_spool = 0;
+            g_angv_f = 0;
+            g_angv = (g_angv * 968) / 1000;
+        }
+
+        // Subtle aerodynamic drag
+        g_vx = (g_vx * 998) / 1000;
+        g_vy = (g_vy * 999) / 1000;
+        g_angv = clamp_i64(g_angv, -MAX_ANGV, MAX_ANGV);
+
+        // 5. Integrate position & pitch angle
+        g_cx += g_vx;
+        g_cy += g_vy;
+        g_ang += g_angv;
+        if (!r_hit && !f_hit) {
+            g_air_rot += g_angv;
+        }
+
+        // Keep chassis belly from clipping through sharp crests while upright
+        let belly_y: i64 = terrain_y(g_cx);
+        if (ca > 200 && g_cy + 4 * FP > belly_y) {
+            g_cy = belly_y - 4 * FP;
+            if (g_vy > 0) { g_vy = 0; }
+        }
+
+        // Start-gate barrier
+        if (g_cx < -8 * FP) {
+            g_cx = -8 * FP;
+            if (g_vx < 0) { g_vx = 0; }
+        }
+    }
+
+    if (g_rw_gnd || g_fw_gnd) {
+        g_ang = wrap_angle(g_ang);
+    }
+
+    // ---- Update bobble-head 2nd-order spring-damper ----
+    let ai_end: i64 = g_ang / 16;
+    let ca_end: i64 = cos_fp(ai_end);
+    let sa_end: i64 = sin_fp(ai_end);
+    update_bobble(ca_end, sa_end, g_boosting);
+    sync_vehicle_points();
+
+    // ---- Airborne tracking, Gyro-scaled stunt bonuses & dust ----
+    let now_air: bool = !g_rw_gnd && !g_fw_gnd;
+    if (now_air) {
+        g_air_frames += 1;
+        if (gas && g_fuel > 0) {
+            g_rw_spin = (g_rw_spin + 28) % ANG_FULL;
+            g_fw_spin = (g_fw_spin + 18) % ANG_FULL;
+        }
+    } else {
+        if (was_air && g_air_frames >= 16) {
+            let hard: bool = prev_vy > cur_land_hard();
+            sfx_land(hard);
+            if (hard) {
+                g_shake = (g_lv_susp >= 5) ? 3 : 5;
+                g_bob_vy += (g_lv_susp >= 5) ? 500 : 680;
+            }
+            let lcol: i64 = stage_land_dust_col();
+            burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, lcol, 380, 260);
+            burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, lcol, 380, 260);
+
+            let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
+            if (g_air_rot <= -flip_thresh) {
+                g_flips += 1;
+                g_score += FLIP_BONUS_PTS;
+                let fc: i64 = pay_coins(cur_flip_coins());
+                g_boost = clamp_i64(g_boost + 240, 0, cap_b);
+                trigger_pop(4, fc, g_cx, g_cy - 14 * FP);
+                burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
+                sfx_flip();
+            } else if (g_air_rot >= flip_thresh) {
+                g_flips += 1;
+                g_score += FLIP_BONUS_PTS;
+                let fc: i64 = pay_coins(cur_flip_coins());
+                g_boost = clamp_i64(g_boost + 240, 0, cap_b);
+                trigger_pop(5, fc, g_cx, g_cy - 14 * FP);
+                burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
+                sfx_flip();
+            } else if (g_air_frames >= 36) {
+                let bonus: i64 = AIR_BONUS_PTS + ((g_air_frames - 36) / 10) * 25;
+                g_score += bonus;
+                let ac: i64 = pay_coins(cur_air_coins());
+                g_boost = clamp_i64(g_boost + 100, 0, cap_b);
+                if (ac > 0) { trigger_pop(3, ac, g_cx, g_cy - 14 * FP); }
+                sfx_air_bonus();
+            }
+        }
+        g_air_frames = 0;
+        g_air_rot = 0;
+    }
+
+    // ---- Cosmetic exhaust/nitro trails, tire gravel spray & volcanic embers ----
+    emit_styled_exhaust(ca_end, sa_end, gas, overdrive);
+    if (g_rw_gnd && ((abs_i64(g_vx) > 220 && g_t % 4 == 0) || (gas && g_fuel > 0 && abs_i64(g_vx) < 280 && g_t % 3 == 0))) {
+        let dcol: i64 = stage_gravel_col(gas && abs_i64(g_vx) < 280);
+        emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - 140 - rnd(160), -180 - rnd(160), 10 + rnd(8), dcol);
+    }
+    if (view_stage() == STG_BASALT && g_t % 9 == 0) {
+        let ex_v: i64 = g_cx + (rnd(120) - 40) * FP;
+        let ey_v: i64 = terrain_y(ex_v) + 18 * FP;
+        emit_part(ex_v, ey_v, rnd(180) - 90, -480 - rnd(240), 18 + rnd(12), (g_t % 18 == 0) ? GLOW : BLAZE);
+    }
+
+    // ---- Engine RPM smoothing ----
+    let target_rpm: i64 = (g_fuel <= 0) ? 0 : (g_boosting ? 100 : (gas ? clamp_i64(44 + abs_i64(g_vx) / 30, 44, 96) : clamp_i64(14 + abs_i64(g_vx) / 56, 12, 44)));
+    g_rpm = g_rpm + (target_rpm - g_rpm) / 4;
+
+    // ---- Fuel burn (idle + throttle + steep climb load) & out-of-fuel check ----
+    if (g_fuel > 0) {
+        let mut burn: i64 = cur_fuel_idle();
+        if (gas) {
+            burn += cur_fuel_gas() + ((mag > 0) ? MAG_FUEL : 0);
+            if (sa_end < -220 && (g_rw_gnd || g_fw_gnd)) {
+                burn += FUEL_UPHILL;
+            }
+        }
+        if (manual_boost && !overdrive) {
+            burn += 4;
+        }
+        g_fuel -= burn;
+        if (g_fuel < 0) { g_fuel = 0; }
+        g_stall_frames = 0;
+        g_dry_frames = 0;
+    } else {
+        g_dry_frames += 1;
+        if (abs_i64(g_vx) < 180 && (g_rw_gnd || g_fw_gnd)) {
+            g_stall_frames += 1;
+            if (g_stall_frames >= 60) {
+                trigger_game_over(OVER_FUEL);
+                return;
+            }
+        } else {
+            g_stall_frames = 0;
+        }
+        if (g_dry_frames >= 240) {
+            trigger_game_over(OVER_FUEL);
+            return;
+        }
+    }
+
+    // ---- Driver head-bonk / upside-down wipeout detection (with Shield Save!) ----
+    let aw: i64 = abs_i64(wrap_angle(g_ang));
+    let inverted: bool = aw > (ANG_CIRCLE * 28) / 100;
+    let head_gnd: i64 = terrain_y(g_hx);
+    let bonk: bool = inverted && (g_hy + 2 * FP >= head_gnd);
+    let mut stuck_over: bool = false;
+    if (inverted && abs_i64(g_vx) < 140 && abs_i64(g_vy) < 140) {
+        g_flip_stuck += 1;
+        if (g_flip_stuck >= 24) { stuck_over = true; }
+    } else {
+        g_flip_stuck = 0;
+    }
+
+    if ((bonk || stuck_over) && g_invuln == 0) {
+        if (g_shield) {
+            g_shield = false;
+            g_invuln = 55;
+            g_flip_stuck = 0;
+            g_vy = -760;
+            g_cy -= 6 * FP;
+            let wa: i64 = wrap_angle(g_ang);
+            g_angv = (wa > 0) ? -220 : 220;
+            g_bob_vy = -1200;
+            g_shake = 7;
+            burst_parts(g_hx, g_hy, 14, TIDE, 620, 520);
+            burst_parts(g_hx, g_hy, 8, SPARK, 500, 440);
+            trigger_pop(9, 0, g_cx, g_cy - 14 * FP);
+            sfx_shield_save();
+        } else {
+            burst_parts(g_hx, g_hy, 14, FLAME, 640, 560);
+            burst_parts(g_hx, g_hy, 8, GLOW, 520, 460);
+            trigger_game_over(OVER_FLIP);
+            return;
+        }
+    }
+
+    // ---- Distance, escalating 50m milestones & score updates ----
+    let meters: i64 = g_cx / (PX_PER_M * FP);
+    if (meters > g_dist_m) {
+        g_score += (meters - g_dist_m) * 2;
+        g_dist_m = meters;
+        if (g_dist_m >= g_last_mile_m + 50) {
+            g_last_mile_m += 50;
+            let mc: i64 = pay_coins(cur_mile_coins(g_last_mile_m));
+            trigger_pop(10, g_last_mile_m, g_cx, g_cy - 16 * FP);
+            g_pop_aux = mc;
+            sfx_air_bonus();
+        }
+    }
+}
+// --- end import: physics.ember ---
+// --- begin import: render.ember ---
+// RIDGE RUN - sprites, parallax alpine backdrop, contoured terrain,
+// articulated buggy + physics bobble-head driver renderer with live cosmetics.
+
+fn load_sprites() {
+    // S_FUEL: 9x10 red fuel canister with crisp white stripe and spout
+    sprite(r"""
+        ..0000...
+        .056650..
+        00999900.
+        09aa9980.
+        09777780.
+        09a99a80.
+        09a99a80.
+        09777780.
+        08888880.
+        .000000..
+    """, S_FUEL);
+
+    // S_COIN_A: 7x7 bright gold coin (front view)
+    sprite(r"""
+        ..000..
+        .0ced0.
+        0ceced0
+        0cdcd00
+        0ccdc0.
+        .0bc0..
+        ..00...
+    """, S_COIN_A);
+
+    // S_COIN_B: 7x7 spinning gold coin (narrow edge view)
+    sprite(r"""
+        ..000..
+        ..0ed0.
+        ..0cd0.
+        ..0dc0.
+        ..0bc0.
+        ..0b0..
+        ..00...
+    """, S_COIN_B);
+
+    // S_FLAG: 8x12 checkered start / milestone pennant
+    sprite(r"""
+        67070...
+        607070..
+        67070...
+        6.......
+        6.......
+        6.......
+        6.......
+        5.......
+        5.......
+        5.......
+        4.......
+        4.......
+    """, S_FLAG);
+
+    // S_HUD_FUEL: 6x7 mini fuel gauge icon
+    sprite(r"""
+        .565..
+        9aa99.
+        97779.
+        9a9a9.
+        97779.
+        88888.
+        ......
+    """, S_HUD_FUEL);
+
+    // S_HUD_COIN: 5x5 mini coin icon
+    sprite(r"""
+        .cde.
+        cdedc
+        cdcbb
+        .cbb.
+        .....
+    """, S_HUD_COIN);
+
+    // S_MAGNET: 9x9 horseshoe coin magnet power-up
+    sprite(r"""
+        .00...00.
+        0770.0770
+        0ff0.0aa0
+        0ff0.0aa0
+        0ff0.0aa0
+        0ff000aa0
+        .0ffffa0.
+        ..00000..
+        .........
+    """, S_MAGNET);
+
+    // S_TURBO: 9x9 nitro lightning canister power-up
+    sprite(r"""
+        ..00000..
+        .0ffeff0.
+        0ffedcff0
+        0fecdcc00
+        00ccdeff0
+        0ffecbff0
+        .0ffbbf0.
+        ..00000..
+        .........
+    """, S_TURBO);
+
+    // S_SHIELD: 9x9 rollbar shield emblem power-up
+    sprite(r"""
+        ..00000..
+        .0f7e7f0.
+        0f7fff7f0
+        0f7f7f7f0
+        0ff777ff0
+        .0fffff0.
+        ..0fff0..
+        ...000...
+        .........
+    """, S_SHIELD);
+
+    // S_HUD_BOOST: 5x6 mini lightning bolt for boost meter
+    sprite(r"""
+        ..de.
+        .dec.
+        fedc.
+        .fc..
+        fc...
+        .....
+    """, S_HUD_BOOST);
+}
+
+// ---- text helpers ----
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = (v < 0) ? -v : v;
+    while (r >= 10) {
+        r = r / 10;
+        n += 1;
+    }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s) + 5 * digits(v) + textw(suffix);
+    let x: i64 = (160 - w) / 2;
+    color(col);
+    cursor(x, y);
+    text(s);
+    num(v);
+    text(suffix);
+}
+
+// ---- stage-aware sky, horizon and dual parallax backdrop ----
+fn draw_sky_and_mountains() {
+    let stg: i64 = view_stage();
+    if (stg == STG_CRATER) {
+        draw_sky_crater();
+        return;
+    }
+    if (stg == STG_BASALT) {
+        draw_sky_basalt();
+        return;
+    }
+
+    cls(NIGHT);
+    color(VOID);  rect(0, 0, 160, 14);
+    color(DUSK);  rect(0, 56, 160, 28);
+    color(SLATE); rect(0, 84, 160, 60);
+
+    color(TIDE);  rect(0, 74, 160, 2);
+    color(STEEL); rect(0, 76, 160, 8);
+
+    // Twinkling stars
+    let sx_off: i64 = (g_camx / (FP * 16)) % 160;
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let mut sx: i64 = (i * 29 + 11 - sx_off) % 160;
+        if (sx < 0) { sx += 160; }
+        let sy: i64 = 16 + (i * 17) % 36;
+        let tw: i64 = (g_t / 12 + i * 3) % 7;
+        let c: i64 = (tw == 0) ? SPARK : ((i % 2 == 0) ? MIST : FOG);
+        pset(sx, sy, c);
+    }
+
+    // Crescent moon
+    color(GLOW);  circ(134, 27, 7);
+    color(SPARK); circ(132, 25, 5);
+    color(NIGHT); circ(137, 24, 6);
+
+    // Drifting clouds
+    let cl_off: i64 = ((g_camx / (FP * 10)) + g_t / 6) % 80;
+    color(DUSK);
+    for (let mut i: i64 = -1; i < 3; i += 1) {
+        let cx: i64 = i * 80 - cl_off;
+        rect(cx + 8, 44, 28, 4);
+        rect(cx + 14, 41, 16, 4);
+        rect(cx + 46, 36, 22, 3);
+    }
+
+    // Far parallax alpine peaks
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 5) * 14) / FP;
+        let h2: i64 = (sin_fp(wx * 11 + 210) * 7) / FP;
+        let top: i64 = 68 - h1 - h2;
+        color(DUSK);  rect(x, top, 8, 144 - top);
+        color(STEEL); rect(x, top, 8, 2);
+    }
+
+    // Mid parallax pine ridge
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 7 + 90) * 11) / FP;
+        let h2: i64 = (sin_fp(wx * 17 + 44) * 5) / FP;
+        let top: i64 = 84 - h1 - h2;
+        color(SLATE); rect(x, top, 6, 144 - top);
+        color(FOG);   rect(x, top, 6, 1);
+    }
+}
+
+// ---- playable contoured foreground terrain ----
+fn draw_terrain() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let stg: i64 = view_stage();
+
+    // Sample every 4px and interpolate the 2px midpoint to halve heightfield cost!
+    let mut prev_sy: i64 = terrain_y_stg(stg, cam_x_px * FP) / FP - cam_y_px;
+    for (let mut sx: i64 = 0; sx < 160; sx += 4) {
+        let wx0: i64 = cam_x_px + sx;
+        let next_sy: i64 = terrain_y_stg(stg, (wx0 + 4) * FP) / FP - cam_y_px;
+        let mid_sy: i64 = (prev_sy + next_sy) / 2;
+
+        if (prev_sy < 144) {
+            draw_terrain_col(stg, sx, prev_sy, (prev_sy < 0) ? 0 : prev_sy, wx0);
+        }
+        if (mid_sy < 144) {
+            draw_terrain_col(stg, sx + 2, mid_sy, (mid_sy < 0) ? 0 : mid_sy, wx0 + 2);
+        }
+        prev_sy = next_sy;
+    }
+
+    // Start flag & 50m milestone posts
+    let start_sx: i64 = -cam_x_px;
+    if (start_sx > -12 && start_sx < 168) {
+        let start_sy: i64 = terrain_y(0) / FP - cam_y_px;
+        spr(S_FLAG, start_sx - 2, start_sy - 12, 0);
+    }
+
+    let first_m: i64 = max_i64(50, ((cam_x_px / PX_PER_M) / 50) * 50);
+    let mut m: i64 = first_m;
+    while (m <= first_m + 50) {
+        let mx: i64 = m * PX_PER_M;
+        let msx: i64 = mx - cam_x_px;
+        if (msx > -16 && msx < 172) {
+            let msy: i64 = terrain_y(mx * FP) / FP - cam_y_px;
+            let bw: i64 = 5 * digits(m) + 8;
+            let bx: i64 = msx - bw / 2;
+            color(STEEL); rect(msx, msy - 12, 2, 12);
+            color(VOID);  rect(bx, msy - 19, bw, 7);
+            color(AMBER); rectb(bx, msy - 19, bw, 7);
+            color(GLOW);  cursor(bx + 2, msy - 18); num(m); text("M");
+        }
+        m += 50;
+    }
+}
+
+// ---- pickups (fuel, spinning coins, magnet, turbo, shield) ----
+fn draw_pickups() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let bob: i64 = (sin_fp((g_t * 18) % ANG_FULL) * 2) / FP;
+    let coin_spr: i64 = ((g_t / 8) % 2 == 0) ? S_COIN_A : S_COIN_B;
+
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        let k: i64 = pk[i].kind;
+        if (k == PK_NONE) { continue; }
+        let sx: i64 = pk[i].x / FP - cam_x_px;
+        let sy: i64 = pk[i].y / FP - cam_y_px + bob;
+        if (sx < -12 || sx > 172 || sy < -16 || sy > 156) { continue; }
+
+        if (k == PK_FUEL) {
+            if (g_fuel < cur_fuel_low() && (g_t / 6) % 2 == 0) {
+                color(GLOW); circb(sx, sy, 7);
+            }
+            spr(S_FUEL, sx - 4, sy - 5, 0);
+        } else if (k == PK_COIN) {
+            spr(coin_spr, sx - 3, sy - 3, 0);
+        } else {
+            if ((g_t / 8) % 2 == 0) {
+                color((k == PK_TURBO) ? AMBER : TIDE);
+                circb(sx, sy, 6);
+            }
+            if (k == PK_MAGNET) { spr(S_MAGNET, sx - 4, sy - 4, 0); }
+            else if (k == PK_TURBO) { spr(S_TURBO, sx - 4, sy - 4, 0); }
+            else { spr(S_SHIELD, sx - 4, sy - 4, 0); }
+        }
+    }
+}
+
+// ---- oversized expressive bobble-head driver + equipped hat on spring neck ----
+fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool) {
+    let paint_id: i64 = active_paint();
+    let hat: i64 = active_hat();
+
+    // Torso anchored in cockpit
+    let tx: i64 = cx + (-1 * ca + 4 * sa) / FP;
+    let ty: i64 = cy + (-1 * sa - 4 * ca) / FP;
+    let col_x: i64 = cx + (-1 * ca + 6 * sa) / FP;
+    let col_y: i64 = cy + (-1 * sa - 6 * ca) / FP;
+
+    // Bobble-head center from chassis-local 2nd-order spring offset
+    let blx_px: i64 = (HEAD_LX + g_bob_x) / FP;
+    let bly_px: i64 = (HEAD_LY + g_bob_y) / FP;
+    let bx: i64 = cx + (blx_px * ca - bly_px * sa) / FP;
+    let by: i64 = cy + (blx_px * sa + bly_px * ca) / FP;
+
+    // Fluttering alpine racing scarf colored to match equipped Paint livery
+    let flut: i64 = (sin_fp((g_t * 36) % ANG_FULL) * 2) / FP;
+    let sc1x: i64 = col_x + (-4 * ca - flut * sa) / FP;
+    let sc1y: i64 = col_y + (-4 * sa + flut * ca) / FP;
+    let sc2x: i64 = sc1x + (-3 * ca + (flut + 1) * sa) / FP;
+    let sc2y: i64 = sc1y + (-3 * sa - (flut + 1) * ca) / FP;
+    color(PAINT_SCARF[paint_id]); line(col_x, col_y, sc1x, sc1y);
+    color(PAINT_TRIM[paint_id]);  line(sc1x, sc1y, sc2x, sc2y);
+
+    // Driver torso jacket
+    color(TIDE); circ(tx, ty, 2);
+    pset(tx, ty - 1, PAINT_TRIM[paint_id]);
+
+    // Coiled metallic spring neck connecting collar to bobble-head
+    let mx: i64 = (col_x + bx) / 2;
+    let my: i64 = (col_y + by) / 2;
+    let kink_x: i64 = mx + (ca / 512);
+    let kink_y: i64 = my + (sa / 512);
+    color(STEEL); line(col_x, col_y, kink_x, kink_y);
+    color(MIST);  line(kink_x, kink_y, bx, by);
+
+    // Oversized bobble-head (tilts dynamically with spring sway!)
+    let head_ai: i64 = ai + g_bob_x / 52;
+    let hca: i64 = cos_fp(head_ai);
+    let hsa: i64 = sin_fp(head_ai);
+
+    color(VOID); circ(bx, by, 4);
+    color(hat_helmet_base_col(hat)); circ(bx, by, 3);
+
+    // Equipped/previewed Driver Hat riding & tilting on the bobble-head!
+    draw_driver_hat(bx, by, hca, hsa, paint_id);
+
+    // Warm face chin + aviator goggles pointing forward
+    let ch_x: i64 = bx + (2 * hca - 2 * hsa) / FP;
+    let ch_y: i64 = by + (2 * hsa + 2 * hca) / FP;
+    pset(ch_x, ch_y, BLAZE);
+
+    let gx: i64 = bx + (2 * hca) / FP;
+    let gy: i64 = by + (2 * hsa) / FP;
+    let gx2: i64 = bx + (3 * hca + 1 * hsa) / FP;
+    let gy2: i64 = by + (3 * hsa - 1 * hca) / FP;
+    let gog_c: i64 = (show_fx && g_boosting) ? SPARK : ((show_fx && g_fuel < cur_fuel_low() && (g_t / 8) % 2 == 0) ? FLAME : GLOW);
+    pset(gx, gy, AMBER);
+    pset(gx2, gy2, gog_c);
+    pset(gx, gy - 1, gog_c);
+
+    // Expressive thrilled "O" mouth when airborne, boosting, or whipping hard!
+    if (show_fx && (g_air_frames > 14 || g_boosting || abs_i64(g_bob_vx) > 480)) {
+        pset(ch_x, ch_y, VOID);
+    }
+
+    // Active Rollbar Shield glowing dome wrapping around head & hat
+    if (show_fx && g_shield) {
+        let sc: i64 = ((g_t / 6) % 2 == 0) ? TIDE : SPARK;
+        color(sc);
+        circb(bx, by - 1, 7);
+    }
+}
+
+// Shared buggy pose renderer (used both live on the hills and in the Garage bay!).
+fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang: i64, rspin: i64, fspin: i64, show_fx: bool) {
+    let ai: i64 = ang / 16;
+    let ca: i64 = cos_fp(ai);
+    let sa: i64 = sin_fp(ai);
+    let paint_id: i64 = active_paint();
+
+    // Active Coin Magnet aura ring
+    if (show_fx && g_mag_t > 0 && (g_t / 4) % 2 == 0) {
+        color(TIDE);
+        circb(cx, cy - 2, 16 + (g_t % 4));
+    }
+
+    // 1. Suspension struts (visibly upgrade with Suspension level!)
+    let rm_x: i64 = cx + (-8 * ca - 1 * sa) / FP;
+    let rm_y: i64 = cy + (-8 * sa + 1 * ca) / FP;
+    let fm_x: i64 = cx + (8 * ca - 1 * sa) / FP;
+    let fm_y: i64 = cy + (8 * sa + 1 * ca) / FP;
+    let strut_c: i64 = (g_lv_susp >= 6) ? TIDE : ((g_lv_susp >= 3) ? AMBER : MIST);
+    color(strut_c);
+    line(rm_x, rm_y, rwx, rwy);
+    line(fm_x, fm_y, fwx, fwy);
+    if (g_lv_susp >= 5) {
+        // Heavy coilover spring sheen
+        color(GLOW);
+        pset((rm_x + rwx) / 2, (rm_y + rwy) / 2, GLOW);
+        pset((fm_x + fwx) / 2, (fm_y + fwy) / 2, GLOW);
+    }
+
+    // 2. Roll cage & rear Body Kit frame (Rally Wing / Heavy Cage / Aero Wedge)
+    draw_body_kit_back(cx, cy, ca, sa, paint_id);
+
+    // 3. Bobble-head driver on flexing spring neck + equipped Hat
+    draw_bobble_driver(cx, cy, ca, sa, ai, show_fx);
+
+    // 4. Layered painted chassis hull
+    let hi_c: i64 = PAINT_HI[paint_id];
+    let mid_c: i64 = PAINT_MID[paint_id];
+    let low_c: i64 = PAINT_LOW[paint_id];
+    for (let mut row: i64 = -3; row <= 2; row += 1) {
+        let half_l: i64 = (row < -1) ? 8 : ((row == 2) ? 10 : 11);
+        let x0: i64 = cx + (-half_l * ca - row * sa) / FP;
+        let y0: i64 = cy + (-half_l * sa + row * ca) / FP;
+        let x1: i64 = cx + (half_l * ca - row * sa) / FP;
+        let y1: i64 = cy + (half_l * sa + row * ca) / FP;
+        if (row == 2) { color(low_c); }
+        else if (row == -2 || row == -3) { color(hi_c); }
+        else { color(mid_c); }
+        line(x0, y0, x1, y1);
+        if (row >= -2 && row <= 1) {
+            line(x0, y0 + 1, x1, y1 + 1);
+        }
+    }
+
+    // Front Body Kit aero/bumper + Engine/Nitro upgrade hardware + livery stripe
+    draw_body_kit_front(cx, cy, ca, sa, paint_id);
+
+    // Headlight & tail light
+    pset(cx + (11 * ca + 1 * sa) / FP, cy + (11 * sa - 1 * ca) / FP, SPARK);
+    pset(cx + (-11 * ca + 1 * sa) / FP, cy + (-11 * sa - 1 * ca) / FP, EMBER);
+
+    // 5. Articulated styled wheels
+    draw_styled_wheel(rwx, rwy, rspin);
+    draw_styled_wheel(fwx, fwy, fspin);
+
+    // MAGWHEELS fitted and on: a ring round each tire, brighter with the level, flickering when they are pulling
+    if (g_lv_mag > 0 && g_mag_on) {
+        let mc: i64 = (g_lv_mag >= 4) ? GLOW : ((g_lv_mag >= 2) ? SPARK : TIDE);
+        let pull: bool = show_fx && (g_t / 2) % 2 == 0;
+        color(pull ? FROST : mc);
+        circb(rwx, rwy, 5);
+        circb(fwx, fwy, 5);
+        if (g_lv_mag >= 3) { circb(rwx, rwy, 6); circb(fwx, fwy, 6); }
+    }
+}
+
+fn draw_vehicle() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    draw_buggy_pose(
+        g_cx / FP - cam_x_px, g_cy / FP - cam_y_px,
+        g_rw_x / FP - cam_x_px, g_rw_y / FP - cam_y_px,
+        g_fw_x / FP - cam_x_px, g_fw_y / FP - cam_y_px,
+        g_ang, g_rw_spin, g_fw_spin, true
+    );
+    draw_windup_bar(g_cx / FP - cam_x_px, g_cy / FP - cam_y_px);
+}
+
+// The gyro's wind-up while a direction is held in the air: a 12 px bar over the car, TIDE while it fills and GLOW when full.
+fn draw_windup_bar(sx: i64, sy: i64) {
+    if (g_mode != M_PLAY || g_rw_gnd || g_fw_gnd || g_spool == 0) { return; }
+    let w: i64 = clamp_i64((abs_i64(g_spool) * 12) / GYRO_FULL, 1, 12);
+    let bx: i64 = sx - 6;
+    let by: i64 = sy - 20;
+    color(VOID); rect(bx - 1, by - 1, 14, 4);
+    color(STEEL); rectb(bx - 1, by - 1, 14, 4);
+    color((w >= 12) ? ((g_t / 3) % 2 == 0 ? GLOW : SPARK) : TIDE);
+    rect(bx, by, w, 2);
+}
+
+fn draw_parts() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        if (pt[i].life > 0) {
+            pset(pt[i].x / FP - cam_x_px, pt[i].y / FP - cam_y_px, pt[i].col);
+        }
+    }
+}
+// --- end import: render.ember ---
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay and 3-6 char arcade initials submitter.
+// Uses save slots 58..63 for persistent player tag (non-overlapping with cart saves).
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_SAV_TAG0: i64 = 58;
+const LB_ALPHA_LEN: i64 = 38; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_ (38 chars total: 0..37 + 38=- -> 39)
+const LB_ALPHA_COUNT: i64 = 39;
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_can_sub: bool = false;
+global g_lb_submitted: bool = false;
+global g_lb_score: i64 = 0;
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_score);
+}
+
+fn lb_ui_open(score: i64, can_submit: bool) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_score = score;
+    g_lb_can_sub = can_submit && score > 0;
+    g_lb_submitted = false;
+    g_lb_cur = 0;
+    if (lb_available() != 0 && lb_status() != 1) {
+        lb_fetch("main");
+    }
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1) {
+        lb_fetch("main");
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (g_lb_can_sub && !g_lb_submitted) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_submitted = true;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
+// holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
+fn lb_ui_my_best() -> i64 {
+    let mr: i64 = lb_my_rank();
+    if (mr <= 0) { return -1; }
+    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+        if (lb_rank(i) == mr) { return lb_score(i); }
+    }
+    return -1;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0);
+    textscale(1);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+
+    if (g_lb_can_sub && !g_lb_submitted) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_score);
+        color(12); cursor(106, 41); text("A:SEND");
+        list_y = 57;
+        max_rows = 6;
+    } else if (g_lb_submitted) {
+        color(2); rect(11, 24, 138, 12);
+        color(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            let best: i64 = lb_ui_my_best();
+            if (best > g_lb_score) {
+                let mut nd: i64 = 1;
+                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+                color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+            } else {
+                color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+            }
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = g_lb_submitted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(is_me ? 14 : 14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (g_lb_can_sub && !g_lb_submitted) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+
+fn reset_run(consume_gear: bool) {
+    g_over_why = OVER_NONE;
+    g_paused = false;
+    g_fuel = cur_fuel_cap();
+    g_dist_m = 0;
+    g_last_mile_m = 0;
+    g_coins = 0;
+    g_pay_tenths = 0;
+    g_spool = 0;
+    g_mult_prev = 10;
+    g_mult_flash = 0;
+    g_flips = 0;
+    g_score = 0;
+    g_new_best = false;
+    g_shake = 0;
+    g_pop_t = 0;
+    g_eng_cd = 0;
+    g_low_fuel_cd = 0;
+    g_seq_i = -1;
+
+    init_vehicle();
+
+    // Apply and consume armed Pre-Run Gear ONLY when launching an actual run.
+    if (consume_gear && g_run_gear != 0) {
+        if ((g_run_gear & GEAR_SHIELD_BIT) != 0) { g_shield = true; }
+        if ((g_run_gear & GEAR_MAGNET_BIT) != 0) { g_mag_t = 540; }
+        if ((g_run_gear & GEAR_FUEL_BIT) != 0) {
+            g_fuel = (cur_fuel_cap() * 125) / 100;
+        }
+        g_run_gear = 0;
+        save(SAV_RUN_GEAR, 0);
+    }
+
+    g_camx = g_cx - 44 * FP;
+    g_camy = g_cy - 86 * FP;
+
+    clear_parts();
+    clear_pickups();
+    spawn_ahead();
+}
+
+fn launch_play_run() {
+    reset_run(true);
+    g_mode = M_PLAY;
+    g_t = 0;
+    music_for_mode();
+    play_jingle(0);
+}
+
+fn trigger_game_over(why: i64) {
+    if (g_mode == M_OVER) { return; }
+    g_mode = M_OVER;
+    g_over_why = why;
+    g_t = 0;
+    g_shake = (why == OVER_FLIP) ? 10 : 4;
+    music_for_mode();
+
+    if (g_dist_m > g_stage_best[g_stage]) {
+        g_stage_best[g_stage] = g_dist_m;
+        g_new_best = true;
+    }
+    if (g_dist_m > g_best_m) {
+        g_best_m = g_dist_m;
+        g_new_best = true;
+    }
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+    }
+    save_progress();
+
+    if (why == OVER_FLIP) {
+        sfx_crash();
+    } else {
+        sfx_out_of_fuel();
+    }
+    if (g_new_best && g_dist_m >= 25) {
+        play_fanfare(14, 300);
+    }
+}
+
+fn update_camera() {
+    // Lead the camera ahead based on forward speed so upcoming hills are visible.
+    let lead: i64 = clamp_i64(42 * FP - (g_vx * 14), 24 * FP, 48 * FP);
+    let target_x: i64 = g_cx - lead;
+    let target_y: i64 = g_cy - 88 * FP;
+    g_camx += (target_x - g_camx) / 6;
+    g_camy += (target_y - g_camy) / 8;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_progress();
+    g_title_stage = g_stage;
+    reset_run(false);
+    g_mode = M_TITLE;
+    g_t = 0;
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    if (g_mode == M_PLAY && btnp(SELECT)) { g_debug = !g_debug; }
+    tick_jingle();
+    g_t += 1;
+
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_sky_and_mountains();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+
+    // ---- GARAGE / UPGRADE & COSMETICS SHOP ----
+    if (g_mode == M_GARAGE) {
+        tick_garage();
+        camera(0, 0);
+        draw_garage();
+        return;
+    }
+
+    // ---- TITLE MODE: scenic attract ride across the previewed stage ----
+    if (g_mode == M_TITLE) {
+        if (g_title_err > 0) { g_title_err -= 1; }
+        if (g_title_unlock_t > 0) { g_title_unlock_t -= 1; }
+
+        if (btnp(LEFT)) {
+            g_title_stage = (g_title_stage + NUM_STAGES - 1) % NUM_STAGES;
+            g_title_err = 0;
+            g_title_unlock_t = 0;
+            reset_run(false);
+            sfx_ui_move();
+            sync_title_music();
+        } else if (btnp(RIGHT)) {
+            g_title_stage = (g_title_stage + 1) % NUM_STAGES;
+            g_title_err = 0;
+            g_title_unlock_t = 0;
+            reset_run(false);
+            sfx_ui_move();
+            sync_title_music();
+        }
+
+        let demo_gas: bool = g_vx < 720;
+        g_fuel = cur_fuel_cap();
+        update_vehicle(demo_gas, false, false);
+        // Keep demo vehicle safely cruising without ever ending title mode.
+        if (g_mode != M_TITLE) {
+            g_mode = M_TITLE;
+            reset_run(false);
+        }
+        update_camera();
+        spawn_ahead();
+        update_parts();
+
+        camera(0, 0);
+        draw_sky_and_mountains();
+        draw_terrain();
+        draw_pickups();
+        draw_vehicle();
+        draw_parts();
+        draw_title_overlay();
+        lb_ui_draw_hint(132);
+
+        if (btnp(SELECT) && lb_available() != 0) {
+            lb_ui_open(0, false);
+            return;
+        }
+        if (btnp(BTN_A) || btnp(START)) {
+            if (stage_owned(g_title_stage)) {
+                g_stage = g_title_stage;
+                save(SAV_STAGE_SEL, g_stage);
+                launch_play_run();
+            } else {
+                let scost: i64 = STAGE_PRICE[g_title_stage];
+                if (g_bank >= scost) {
+                    g_bank -= scost;
+                    g_stage_own |= (1 << g_title_stage);
+                    g_stage = g_title_stage;
+                    save_progress();
+                    g_title_unlock_t = 48;
+                    g_title_err = 0;
+                    sfx_stage_unlock();
+                } else {
+                    g_title_err = 24;
+                    sfx_deny();
+                }
+            }
+        } else if (btnp(BTN_B) || btnp(DOWN)) {
+            if (!stage_owned(g_title_stage)) {
+                g_garage_tab = TAB_STAGE;
+                g_garage_sel = g_title_stage;
+            }
+            open_garage(M_TITLE);
+        }
+        return;
+    }
+
+    // ---- ACTIVE GAMEPLAY ----
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            if (g_paused) {
+                music_pause(1);
+            } else {
+                music_pause(0);
+            }
+            sfx_pause();
+        }
+        if (!g_paused) {
+            let gas: bool = btn(RIGHT) || btn(BTN_A);
+            let brake: bool = btn(LEFT) || btn(BTN_B);
+            let boost_btn: bool = btn(UP);
+            update_vehicle(gas, brake, boost_btn);
+            if (g_mode == M_PLAY) {
+                update_camera();
+                spawn_ahead();
+                check_pickups();
+                tick_engine_audio(gas);
+                sync_dynamic_music();
+            }
+            update_parts();
+            if (g_pop_t > 0) { g_pop_t -= 1; }
+        }
+    } else {
+        // ---- GAME OVER ----
+        update_parts();
+        if (g_pop_t > 0) { g_pop_t -= 1; }
+        if (g_t > 20) {
+            if (btnp(SELECT) && lb_available() != 0) {
+                lb_ui_open(g_score, true);
+                return;
+            }
+            if (btnp(BTN_A) || btnp(START)) {
+                launch_play_run();
+                return;
+            } else if (btnp(BTN_B) || btnp(DOWN)) {
+                open_garage(M_OVER);
+                return;
+            }
+        }
+    }
+
+    // ---- RENDER FRAME ----
+    let frozen: bool = (g_mode == M_PLAY) && g_paused;
+    let sx: i64 = (g_shake > 0 && !frozen) ? rnd(5) - 2 : 0;
+    let sy: i64 = (g_shake > 0 && !frozen) ? rnd(5) - 2 : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+
+    camera(sx, sy);
+    draw_sky_and_mountains();
+    draw_terrain();
+    draw_pickups();
+    draw_vehicle();
+    draw_parts();
+    draw_popup();
+    if (g_debug) { draw_debug(); }
+
+    camera(0, 0);
+    draw_hud();
+    if (g_mode == M_PLAY && g_paused) { draw_pause_overlay(); }
+    if (g_mode == M_OVER) {
+        draw_over_overlay();
+        lb_ui_draw_hint(132);
+    }
+}

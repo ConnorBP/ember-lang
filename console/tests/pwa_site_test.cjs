@@ -144,7 +144,14 @@ check(precache.every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(pl
   check(/font-display:\s*swap/.test(fcss) && staged.includes('fonts/OFL-Archivo.txt') && staged.includes('fonts/OFL-JetBrainsMono.txt'), 'fonts swap in, and each family ships its licence');
 }
 check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === 'sw.js'), 'the wasm2js fallback and the worker itself are not precached');
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js');
+{ // the games the page fetches (carts/): precached under the addresses the page asks for, checked against them when the worker installs
+  const games = staged.filter((f) => /^carts\/[a-z0-9_]+\.ember$/.test(f));
+  const want = games.map((f) => f + '?v=' + require('crypto').createHash('sha256').update(fs.readFileSync(path.join(site, f))).digest('hex').slice(0, 16));
+  check(games.length >= 20 && want.every((e) => precache.includes(e)) && precache.includes('carts/index.json'),
+    'the precache holds the list of games and each of the ' + games.length + ' games under the address the page asks for (carts/NAME.ember?v=<start of its SHA-256>)');
+  check(/does not match its address/.test(swText), 'the worker checks a game against its address when it installs');
+}
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^carts\/.*\.ember$/.test(f));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {
@@ -180,6 +187,7 @@ console.log('-- _headers');
   check((rules['/*.js'] || []).includes(REVALIDATE), 'sw.js is revalidated: /*.js carries ' + REVALIDATE);
   check(!('/sw.js' in rules), 'sw.js has no rule of its own (Pages would join it with the /*.js value)');
   check((rules['/manifest.webmanifest'] || []).includes('Content-Type: application/manifest+json') && (rules['/manifest.webmanifest'] || []).includes(REVALIDATE), 'the manifest is application/manifest+json and revalidated');
+  check((rules['/carts/*.ember'] || []).includes('Content-Type: text/plain; charset=utf-8'), 'a game (carts/NAME.ember) is sent as text/plain, a type the host compresses (an unknown extension is sent as a binary file, which a host leaves uncompressed)');
   for (const k of ['/', '/index.html', '/*.css']) check((rules[k] || []).includes(REVALIDATE), 'the rule for ' + k + ' is kept');
   for (const k of ['/admin', '/admin/*']) {
     const r = rules[k] || [];
@@ -209,18 +217,19 @@ function boot(serve) {
   const caches = { open: async (n) => cacheOf(n), keys: async () => [...store.keys()], delete: async (n) => store.delete(n) };
   const fetchFake = async (req) => { const url = new URL(typeof req === 'string' ? req : req.url).href; log.fetched.push(url); return serve(url, req); };
   const self = { registration: { scope: SCOPE }, location: { href: SCOPE + 'sw.js', origin: ORIGIN }, addEventListener: (t, f) => { handlers[t] = f; } };
-  vm.runInNewContext(swText, { self, caches, fetch: fetchFake, URL, Request, Response, Promise, Error, console }, { filename: 'sw.js' });
+  vm.runInNewContext(swText, { self, caches, fetch: fetchFake, URL, Request, Response, Promise, Error, console, crypto: require('crypto').webcrypto, Uint8Array, Array }, { filename: 'sw.js' });
   const dispatch = (type, extra) => {
     let waited = Promise.resolve(), answered, used = false;
     const event = Object.assign({ waitUntil: (p) => { waited = Promise.all([waited, p]); }, respondWith: (p) => { used = true; answered = Promise.resolve(p); } }, extra);
     handlers[type](event);
     return { used: () => used, answer: () => answered, done: () => waited };
   };
-  const fetchEvent = (url, init) => dispatch('fetch', { request: { url, method: (init && init.method) || 'GET', mode: (init && init.mode) || 'no-cors' } });   // a plain object: node's Request refuses mode navigate
+  const fetchEvent = (url, init) => dispatch('fetch', { request: { url, method: (init && init.method) || 'GET', mode: (init && init.mode) || 'no-cors', cache: (init && init.cache) || 'default' } });   // a plain object: node's Request refuses mode navigate
   return { handlers, store, log, caches, dispatch, fetchEvent, cacheOf };
 }
 const basic = (res) => Object.defineProperty(res, 'type', { value: 'basic' });   // what a same-origin fetch gives; a constructed Response is 'default'
-const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
+const gameFile = (url) => { const m = /\/app\/(carts\/[a-z0-9_]+\.ember)\?v=/.exec(url); return m ? fs.readFileSync(path.join(site, m[1])) : null; };   // a game is served as it is: the worker checks its bytes
+const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : gameFile(url) || 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
 (async () => {
   let w = boot(okServe);
   await w.dispatch('install').done();
@@ -228,6 +237,39 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   check(!!cache && cache.size === precache.length, 'install caches every precache entry (' + (cache && cache.size) + ' of ' + precache.length + ')');
   check(cache && cache.has(SCOPE) && cache.has(SCOPE + 'app.js?v=' + VERSION), 'the page is cached under the scope URL and the scripts under their stamped URLs');
 
+  { // the page's second try for a game that failed its check has another address (&again=1): the worker's cache does not hold it, so it is fetched
+    const g = precache.find((e) => /^carts\/hello\.ember\?v=/.test(e)), u = SCOPE + g;
+    const before = w.log.fetched.length;
+    await w.fetchEvent(u).answer();
+    check(w.log.fetched.length === before, 'a game asked for as the page does comes from the worker\'s cache');
+    await w.fetchEvent(u, { cache: 'reload' }).answer();
+    check(w.log.fetched.length === before, 'and so does one asked for by a page that is reloaded (cache: reload): the worker does not look at that mode');
+    await w.fetchEvent(u + '&again=1').answer();
+    check(w.log.fetched.length === before + 1, 'the second try (&again=1) is fetched, not taken from the worker\'s cache');
+  }
+  { // the list of games has no stamp in its address: a newer build's page must get the server's list, not this version's (or it would run this version's games)
+    const u = SCOPE + 'carts/index.json';
+    const before = w.log.fetched.length;
+    const online = await (await w.fetchEvent(u, { cache: 'no-cache' }).answer()).text();
+    check(online === 'file ' + u && w.log.fetched.length === before + 1 && w.log.fetched[before] === u, 'online, the list of games comes from the network, not from the worker\'s cache');
+    const cached = new Map([[u, new Response('CACHED LIST')]]);
+    const off = boot(() => { throw new TypeError('Failed to fetch'); });
+    off.store.set('ember-pocket-' + VERSION, new Map(cached));
+    check((await (await off.fetchEvent(u, { cache: 'no-cache' }).answer()).text()) === 'CACHED LIST', 'offline, the list of games comes from the worker\'s cache');
+    const sick = boot(() => new Response('boom', { status: 503 }));
+    sick.store.set('ember-pocket-' + VERSION, new Map([[u, new Response('CACHED LIST')]]));
+    check((await (await sick.fetchEvent(u).answer()).text()) === 'CACHED LIST', 'and so it does when the server fails');
+    const none = boot(() => { throw new TypeError('Failed to fetch'); });
+    let failedList = false;
+    try { const r = await none.fetchEvent(u).answer(); failedList = r.type === 'error'; } catch (err) { failedList = true; }
+    check(failedList, 'offline with no copy the list fails like any request without a network');
+  }
+  { // a half-updated site: a game that is not the one its address names cannot be installed
+    const bad = boot((url) => { const g = gameFile(url); return g ? basic(new Response(Buffer.concat([g, Buffer.from(' ')]))) : okServe(url); });
+    let refusedGame = false;
+    try { await bad.dispatch('install').done(); } catch (e) { refusedGame = /does not match its address/.test(String(e && e.message)); }
+    check(refusedGame && !bad.store.has('ember-pocket-' + VERSION), 'a game that does not match its address stops the install and leaves no cache');
+  }
   const wrongPage = boot((url) => new Response(url === SCOPE ? '<meta name="ember-build" content="0000000000">' : 'x'));
   let refused = false;
   try { await wrongPage.dispatch('install').done(); } catch (e) { refused = true; }

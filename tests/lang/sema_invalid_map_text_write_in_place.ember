@@ -1,0 +1,4 @@
+// expect-error: cannot write into 'says[...][...]': it is a key or a text of a map, and the map's letters are never changed in place; a text is replaced as a whole with `m[key] = text;`, or copy it into a buffer of your own (`u8[..N]`) and change the copy
+// expect-error-count: 1
+global says: map[string]string;
+fn main() -> i64 { says["a"] = "abc"; says["a"][0] = 120; return 0; }

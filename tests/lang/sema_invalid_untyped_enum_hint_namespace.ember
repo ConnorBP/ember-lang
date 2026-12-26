@@ -1,0 +1,4 @@
+// expect-error: enum 'M::Color' is untyped; declare the binding with an integer type, or declare the enum as `enum Color : <int>` inside `namespace M`
+// expect-error-count: 1
+namespace M { enum Color { Red, Green } }
+fn main() -> i64 { let c: M::Color = M::Color::Green; return 0; }

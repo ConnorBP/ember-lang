@@ -1,0 +1,24 @@
+// expect: 6
+// The valid twins of the "not all paths return a value" fixtures: the missing arms are written.
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn f(d: Dir) -> i64 {
+    match (d) {
+        Dir::N => { return 1; },
+        Dir::E | Dir::S => { return 2; }
+    }
+}
+fn g(b: u8) -> i64 {
+    match (b) {
+        0..=100 => { return 1; },
+        101..=254 => { return 0; },
+        255 => { return 2; }
+    }
+}
+fn h(d: Dir) -> i64 {
+    switch (d) {
+        case Dir::N: return 1;
+        case Dir::E: return 2;
+        default: return 3;
+    }
+}
+fn main() -> i64 { return f(Dir::S) + g(255) + h(Dir::S) - 1; }

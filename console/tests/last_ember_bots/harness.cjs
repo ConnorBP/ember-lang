@@ -84,7 +84,7 @@ async function openConsole(modulePath) {
     clearSaves() { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); },
     framebuffer() { const p = M._ec_framebuffer(); return M.HEAPU8.subarray(p, p + 160 * 144); },
     fbHash() { return fnv1a(api.framebuffer()); },
-    cartSource(i) { return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)); },
+    cartSource(i) { return require('../cart_text.cjs').cartSource(M, i); },
     // start a fresh run: clear saves, seed, load (instrumented)
     start(src, seed) {
       api.clearSaves();

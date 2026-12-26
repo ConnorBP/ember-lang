@@ -33,7 +33,9 @@ fn sv_clamp() {
     v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x3F;
     sv_cap(v, SAV_RUNBEST, SCORE_CAP);
     sv_cap(v, SAV_CLEARS, 9999);
-    for (let mut i: i64 = SAV_CLEARS + 1; i < SAV_SUM; i += 1) { v[i] = 0; }
+    sv_cap(v, SAV_CLEAN, 9999);
+    sv_cap(v, SAV_NOCONT, 1);
+    for (let mut i: i64 = SAV_NOCONT + 1; i < SAV_SUM; i += 1) { v[i] = 0; }
 }
 
 // read the block; a bad magic or checksum starts a new save in memory (nothing is written)
@@ -89,8 +91,13 @@ fn sv_has_progress() -> bool {
 // NEW GAME: everything back to zero except the options
 fn sv_new_game() {
     let keep: i64 = g_sv[SAV_OPTIONS];
+    let fin: i64 = g_sv[SAV_CLEARS];     // the finished marks stay: they are earned, and the goal line is chased in a new run
+    let clean: i64 = g_sv[SAV_CLEAN];
     sv_clear();
     g_sv[SAV_OPTIONS] = keep;
+    g_sv[SAV_CLEARS] = fin;
+    g_sv[SAV_CLEAN] = clean;
+    g_sv[SAV_NOCONT] = 1;                // a clean run until a lost screen shows
     g_sv[SAV_PROGRESS] = 4;              // the story is seen from now on
 }
 
@@ -100,4 +107,12 @@ fn sv_volume() -> i64 {
 
 fn sv_total() -> i64 {
     return g_sv[SAV_BEST] + g_sv[SAV_BEST + 1] + g_sv[SAV_BEST + 2];
+}
+
+// the run reached a lost screen (out of lives, or the boss left) or took RESTART CHECKPOINT in the pause menu: it can no longer count as "all stages without a continue"
+fn sv_note_lost() {
+    if (g_sv[SAV_NOCONT] != 0) {
+        g_sv[SAV_NOCONT] = 0;
+        sv_commit();
+    }
 }

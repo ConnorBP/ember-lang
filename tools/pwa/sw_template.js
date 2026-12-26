@@ -6,7 +6,9 @@
  *             the files it started with, and a new version takes over when the app is next opened.
  *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=);
  *             script, stylesheet and icon requests are answered from this version's cache and go to the network on a miss, so a page of an
- *             older build that asks for its stamped URLs after this version took over still gets its files. Other origins, other
+ *             older build that asks for its stamped URLs after this version took over still gets its files. The list of games
+ *             (carts/index.json, an address without a stamp) goes to the network first, like the page: the page of a newer build must not be
+ *             given this version's list, or it would run this version's games; offline it comes from the cache. Other origins, other
  *             methods and the worker's own file are left to the browser. */
 'use strict';
 const VERSION = 'unstamped';
@@ -17,6 +19,7 @@ const SCOPE = self.registration.scope;
 const SCOPE_PATH = new URL(SCOPE).pathname;
 const PAGE_PATHS = [SCOPE_PATH, SCOPE_PATH + 'index.html'];
 const WORKER_PATH = new URL(self.location.href).pathname;
+const LIST_PATH = SCOPE_PATH + 'carts/index.json';
 
 async function precache() {
   const cache = await caches.open(CACHE);
@@ -26,6 +29,15 @@ async function precache() {
       const response = await fetch(new Request(url, { cache: 'reload' }));
       if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
       if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
+      // a game (carts/NAME.ember?v=<start of its SHA-256>) is kept only when its bytes match the address: a half-updated site cannot be installed
+      const game = /^carts\/[a-z0-9_]+\.ember\?v=([0-9a-f]{16})$/.exec(entry);
+      if (game) {
+        const bytes = await response.arrayBuffer();
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+        if (digest.slice(0, 16) !== game[1]) throw new Error(entry + ' does not match its address');
+        await cache.put(url, new Response(bytes, { status: 200, headers: { 'content-type': response.headers.get('content-type') || 'text/plain' } }));
+        return;
+      }
       await cache.put(url, response);
     }));
   } catch (error) {
@@ -43,6 +55,18 @@ async function page(request) {
   } catch (error) { /* offline */ }
   const cache = await caches.open(CACHE);
   return (await cache.match(SCOPE, { ignoreVary: true })) || failed || Response.error();
+}
+
+// the list of games: the network's answer, and this version's copy when there is none
+async function list(request) {
+  let failed = null;
+  try {
+    const response = await fetch(request);
+    if (response.ok) return response;
+    failed = response;
+  } catch (error) { /* offline */ }
+  const cache = await caches.open(CACHE);
+  return (await cache.match(request, { ignoreVary: true })) || failed || Response.error();
 }
 
 async function asset(event, url) {
@@ -71,5 +95,6 @@ self.addEventListener('fetch', function (event) {
     if (PAGE_PATHS.includes(url.pathname)) event.respondWith(page(request));
     return;
   }
+  if (url.pathname === LIST_PATH) { event.respondWith(list(request)); return; }
   event.respondWith(asset(event, url));
 });

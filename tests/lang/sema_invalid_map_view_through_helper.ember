@@ -1,0 +1,5 @@
+// expect-error: may write through parameter 1 or give it back; a key or a text of a map goes only to a function that just reads it
+// A helper that returns its parameter would hand the map's own letters back as a slice that can be written.
+global m: map[string]string;
+fn same(t: u8[]) -> u8[] { return t; }
+fn main() -> i64 { m["a"] = "abc"; let v = same(m["a"]); return len(v); }

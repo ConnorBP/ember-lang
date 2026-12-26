@@ -96,6 +96,31 @@ fn tick() {
         tracen(w_alive());
     } else if (op == 16) {
         tracen(g_w_end_t); tracen(g_w_msg); tracen(g_w_gate_t);
+    } else if (op == 17) {
+        // the dawn score of a won night from a made-up end state: glow (low byte of arg0), glimmers (the rest of arg0), the early sum arg1, foes appeared arg2
+        g_w_glow = load(55) & 255; g_w_gold = load(55) >> 8; g_w_early = load(56); g_w_spawned = load(57);
+        w_finish(true);
+        tracen(g_w_score);
+    } else if (op == 18) {
+        tracen(g_w_early); tracen(g_w_spawned);
+    } else if (op == 19) {
+        // a ram appears at cell a, walks to cell b, sheds its two escorts there, and both are put out on the spot:
+        // the early sum, the foes appeared, and the share of the ram's way that was left at cell b (percent)
+        let e: i64[] = g_w_en[..];
+        for (let mut i: i64 = 0; i < NEN; i += 1) { e[i * ES + EF_K] = 0; }
+        g_w_early = 0; g_w_spawned = 0;
+        let ca: i64 = load(55);
+        let cb: i64 = load(56);
+        w_spawn(e, E_SIEGE, (w_x(ca) * CELL + 8) * 256, (w_y(ca) * CELL + 8) * 256, ca);
+        let mut ram: i64 = 0;
+        for (let mut i: i64 = 0; i < NEN; i += 1) { if (e[i * ES + EF_K] == E_SIEGE) { ram = i; } }
+        e[ram * ES + EF_X] = (w_x(cb) * CELL + 8) * 256;
+        e[ram * ES + EF_Y] = (w_y(cb) * CELL + 8) * 256;
+        w_siege_escort(e, ram);
+        for (let mut i: i64 = 0; i < NEN; i += 1) { if (e[i * ES + EF_K] == E_DUST) { w_kill(e, i); } }
+        tracen(g_w_early); tracen(g_w_spawned);
+        tracen(w_lamp_len(e[ram * ES + EF_X], e[ram * ES + EF_Y]) * 100 / max_i64(1, e[ram * ES + EF_D0]));
+        e[ram * ES + EF_K] = 0;
     } else if (op == 14) {
         w_remember();
         tracen(g_w_lmap);
@@ -196,6 +221,9 @@ class Sess {
   leaks() { return this.op(12); }
   foe(k) { return this.op(13, k); }
   remember() { return this.op(14); }
+  dawnScore(glow, gold, early, spawned) { return this.op(17, glow | (gold << 8), early, spawned)[0]; }
+  earlyCount() { return this.op(18); }
+  ramEscorts(cellFrom, cellAt) { return this.op(19, cellFrom, cellAt); }
   setGold(g) { return this.op(8, g); }
   spawn(kind, cell, n) { return this.op(15, kind, cell, n)[0]; }
   endInfo() { return this.op(16); }

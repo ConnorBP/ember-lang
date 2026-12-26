@@ -699,6 +699,8 @@ public:
             g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
                  ", ivec2(i & " + std::to_string(kArrayRow - 1) + ", i >> 11), 0).r : 0u; }\n";
         }
+        if (uses_sget_)   // a pixel of sprite id: 0 to 15, -1 where it is clear or outside the sprite (the sheet holds 255 there), as the game's own sget
+            g += "int e_sget(int id, int x, int y) {\n  if (id < 0 || id >= 64 || x < 0 || y < 0 || x >= 32 || y >= 32) return -1;\n  uint v = e_a_0sheet(id * 1024 + y * 32 + x);\n  return v < 16u ? int(v) : -1;\n}\n";
         for (const ShaderUniform& u : out_.uniforms)
             g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
         g += struct_text_;
@@ -777,6 +779,7 @@ private:
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
     bool uses_skin_ = false;
     bool uses_sun_ = false;
+    bool uses_sget_ = false;                      // sget: the sprite sheet is one of the arrays
     bool uses_vox_top_ = false;                   // vox_top
     bool uses_vox_home_ = false;                  // vox_home
     bool uses_bits_ = false;                      // bits or low_bit
@@ -1103,6 +1106,76 @@ private:
         return nm;
     }
 
+    // ---- switch (written as an if chain, the language's own rules: the first label that fits, `default` when none does, an empty label shares the next body) ----
+    // The bodies sit in a loop of one turn, so that `break` leaves the switch as it does in the language; a `continue` there is carried out of it by a flag
+    // (e_Sc<n>), and `for` loops push a marker so that a `continue` inside a loop that is inside a switch is the loop's own.
+    std::vector<int> sw_stack_;   // the switches (their numbers) and loops (-1) around the statement being written, innermost last
+    std::set<int> sw_cont_;       // switches that had a `continue` written inside them
+    int sw_count_ = 0;
+    std::string continue_stmt() {
+        if (sw_stack_.empty() || sw_stack_.back() < 0) return "continue;";
+        sw_cont_.insert(sw_stack_.back());
+        return "{ e_Sc" + std::to_string(sw_stack_.back()) + " = true; break; }";
+    }
+    std::string switch_stmt(SwitchStmt& sw, int d, bool is_root) {
+        const int id = sw_count_++;
+        const std::string n = std::to_string(id);
+        const std::string sv = "e_Sv" + n, sg = "e_Sg" + n, sc = "e_Sc" + n, sk = "e_Sk" + n;
+        const bool is_bool = sw.subject->ty && sw.subject->ty->prim == Prim::Bool;
+        struct Grp { std::string cond; bool dflt = false; const Block* body = nullptr; };
+        std::vector<Grp> groups;
+        Grp cur;
+        auto add_cond = [&](const std::string& c) { cur.cond += (cur.cond.empty() ? "" : " || ") + c; };
+        for (size_t i = 0; i < sw.cases.size(); ++i) {
+            SwitchCase& c = sw.cases[i];
+            if (c.is_default) cur.dflt = true;
+            else {
+                auto lit = [&](Expr* x) { return is_bool ? expr(*x) : "int(" + expr(*x) + ")"; };   // (a label of an unsigned subject is written `5u`: an int is compared with an int)
+                auto one = [&](Expr* lo, Expr* hi) {
+                    if (!hi) add_cond(sv + " == " + lit(lo));
+                    else add_cond("(" + sv + " >= " + lit(lo) + " && " + sv + " <= " + lit(hi) + ")");
+                };
+                one(c.value.get(), c.value_hi.get());
+                for (auto& a : c.alts) one(a.lo.get(), a.hi.get());
+            }
+            if (c.body.stmts.empty() && i + 1 < sw.cases.size()) continue;   // an empty label shares the next body
+            cur.body = &c.body;
+            groups.push_back(std::move(cur));
+            cur = Grp();
+        }
+        int dflt = -1;
+        for (size_t i = 0; i < groups.size(); ++i) if (groups[i].dflt) dflt = int(i);
+        const std::string gt = is_bool ? "bool" : "int";
+        const std::string subj = expr(*sw.subject);
+        add_cost(kCostStep);
+        std::string s = ind(d) + "{\n";
+        s += ind(d + 1) + gt + " " + sv + " = " + (is_bool ? subj : "int(" + subj + ")") + ";\n";
+        s += ind(d + 1) + "int " + sg + " = " + std::to_string(dflt) + ";\n";
+        s += ind(d + 1) + "bool " + sc + " = false;\n";
+        bool first = true;
+        for (size_t i = 0; i < groups.size(); ++i) {
+            if (groups[i].cond.empty()) continue;
+            s += ind(d + 1) + (first ? "" : "else ") + "if (" + groups[i].cond + ") { " + sg + " = " + std::to_string(i) + "; }\n";
+            first = false;
+        }
+        s += ind(d + 1) + "for (int " + sk + " = 0; " + sk + " < 1; " + sk + "++) {\n";
+        sw_stack_.push_back(id);
+        const int64_t c0 = cost_;
+        int64_t worst = 0;
+        for (size_t i = 0; i < groups.size(); ++i) {
+            cost_ = c0;
+            s += ind(d + 2) + (i ? "else " : "") + "if (" + sg + " == " + std::to_string(i) + ") {\n";
+            s += scoped_block(*groups[i].body, d + 3, is_root);
+            s += ind(d + 2) + "}\n";
+            worst = std::max(worst, cost_ - c0);
+        }
+        cost_ = c0 + worst;
+        sw_stack_.pop_back();
+        s += ind(d + 1) + "}\n";
+        if (sw_cont_.count(id)) s += ind(d + 1) + "if (" + sc + ") " + continue_stmt() + "\n";
+        return s + ind(d) + "}\n";
+    }
+
     // ---- statements ----
     std::string ind(int n) { return std::string(size_t(n) * 2, ' '); }
 
@@ -1177,14 +1250,15 @@ private:
             return s + "\n";
         }
         if (auto* x = ast_as<ForStmt*>(&st)) return line + for_stmt(*x, d, is_root);
-        if (ast_as<BreakStmt*>(&st)) return line + ind(d) + "break;\n";
-        if (ast_as<ContinueStmt*>(&st)) return line + ind(d) + "continue;\n";
+        if (ast_as<BreakStmt*>(&st)) return line + ind(d) + "break;\n";   // (in a switch's one-turn loop it leaves the switch, as in the language)
+        if (ast_as<ContinueStmt*>(&st)) return line + ind(d) + continue_stmt() + "\n";
         if (auto* x = ast_as<BlockStmt*>(&st)) return ind(d) + "{\n" + scoped_block(x->block, d + 1, is_root) + ind(d) + "}\n";
         if (ast_as<WhileStmt*>(&st) || ast_as<DoWhileStmt*>(&st))
             fail(st.loc, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)` and `break` when you are done");
         if (ast_as<ForEachStmt*>(&st)) fail(st.loc, "a shader's loops need a fixed number of turns: use `for (let mut i: i64 = 0; i < 8; i += 1)`");
-        if (ast_as<SwitchStmt*>(&st) || ast_as<MatchStmt*>(&st))
-            fail(st.loc, "switch and match are not in a shader yet: use if and else");
+        if (auto* x = ast_as<SwitchStmt*>(&st)) return line + switch_stmt(*x, d, is_root);
+        if (ast_as<MatchStmt*>(&st))
+            fail(st.loc, "`match` is not in a shader yet: use `switch` or if and else");
         if (ast_as<TryCatchStmt*>(&st) || ast_as<ThrowStmt*>(&st)) fail(st.loc, "try and throw are not available in a shader");
         if (ast_as<DeferStmt*>(&st)) fail(st.loc, "defer is not available in a shader");
         if (ast_as<DeleteStmt*>(&st)) fail(st.loc, "delete is not available in a shader");
@@ -1258,6 +1332,14 @@ private:
             const std::string& bn = c->native_binding_name.empty() ? c->name : c->native_binding_name;
             auto arg = [&](size_t i) { return i < c->args.size() ? most(c->args[i].get()) : int64_t(-1); };
             if (bn == "__lit") return 101 << 8 | 15;
+            if ((bn == "__zdiv" || bn == "__zmod") && c->args.size() == 2) {   // `/` and `%` as the processor's version is told to guard them: the same range as the operators
+                const int64_t l = arg(0), r = arg(1);
+                if (l < 0 || r < 0) return -1;
+                if (bn == "__zmod") return l;
+                const double q = plain_number(c->args[1].get());
+                if (q >= 1.0) return int64_t(std::ceil(double(l) / q));
+                return l;
+            }
             if (bn == "__spget") return 15;
             if (bn == "__dither" || bn == "__fract" || bn == "__noise2" || bn == "__noise3") return 1;
             if (bn == "floor" || bn == "ceil" || bn == "round" || bn == "__sat") return arg(0);   // (rounded up already; __sat is `as i64` of an f32)
@@ -1371,7 +1453,9 @@ private:
         if (exit_loop && tid < 0 && !out_.turns_pass) saw_exit_loop_ = true;
         if (trips > 1 && tid < 0) loop_lines_.push_back(l.line);
         const int64_t c0 = cost_;
+        sw_stack_.push_back(-1);
         s += block(f.body, d + 1, is_root);
+        sw_stack_.pop_back();
         const int64_t body = cost_ - c0 + kCostStep;
         if (tid >= 0) {
             const int64_t per_turn = std::max<int64_t>(1, (body + 9) / 10);   // steps
@@ -1818,6 +1902,28 @@ private:
             add_cost(kCostRead);
             const std::string rd = "e_g" + std::to_string(kl->v) + "(" + expr(*c.args[1]) + ", " + expr(*c.args[2]) + ")";
             return bn == "__gget_f" ? "uintBitsToFloat(" + rd + ")" : "int(" + rd + ")";
+        }
+        if (bn == "sget" && c.args.size() == 3) {   // a pixel of a sprite (plan 10.3): the sheet is one of the arrays the host sends
+            bool seen = false;
+            for (const ShaderArray& a : out_.arrays) seen = seen || a.off == kSpriteSheetOff;
+            if (!seen) {
+                if (int(out_.arrays.size()) >= kMaxShaderArrays)
+                    fail(c.loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays, and the sprites of `sget` are one of them: this is one more");
+                ShaderArray a;
+                a.key = "0sheet";   // (no global can have a name that starts with a digit: the sampler u_a_0sheet and the reader e_a_0sheet are the sheet's alone)
+                a.glsl_name = "u_a_0sheet";
+                a.off = kSpriteSheetOff;
+                a.len = kSpriteSheetLen;
+                out_.arrays.push_back(a);
+            }
+            uses_sget_ = true;
+            add_cost(kCostArray);
+            return "e_sget(" + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ", " + expr(*c.args[2]) + ")";
+        }
+        if ((bn == "__zdiv" || bn == "__zmod") && c.args.size() == 2) {   // the processor's guarded `/` and `%` (0 for a zero divisor): the chip's text is the operator's own
+            add_cost(kCostStep);
+            const std::string l = expr(*c.args[0]), r = expr(*c.args[1]);
+            return std::string(bn == "__zdiv" ? "e_idiv(" : "e_imod(") + l + ", " + r + ")";
         }
         if (bn == "__g32" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's read of a global whole number as the chip gets it
         if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)

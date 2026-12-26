@@ -176,6 +176,7 @@ plain function call; none is a method.
 |---|---|
 | `sprite(data: u8[], id: i64) -> i64` | define sprite `id` (0..63) from hex art; returns 1 if ok, 0 if rejected (the old sprite stays and one line goes to the log) |
 | `spr(id: i64, x: i64, y: i64, flags: i64)` | draw sprite `id` with its top-left at (x, y); flags: bit 0 flip-x (1), bit 1 flip-y (2), bit 2 double size (4); transparent pixels are skipped; an empty or bad id draws nothing |
+| `sget(id: i64, x: i64, y: i64) -> i64` | one pixel of sprite `id` as it was defined (before any flip or palette map): its colour 0 to 15, or -1 where the pixel is clear, outside the sprite, or the sprite is empty. Also in a `@shader` (see GPU Shaders) |
 
 > **TIP:** Define your sprites in a function that both `@entry` and `@on_reload` call, so editing the art
 > shows on screen at once.

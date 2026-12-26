@@ -181,6 +181,8 @@ inline bool global_fold_i64(const Expr& e, int64_t& out, int depth = 0) {
         } else {
             if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
         }
+        // `n as E` with a run-time check is no constant unless the number is a value of E
+        if (c->enum_check && !enum_cast_value_ok(c->enum_ranges, v, from && from->prim == Prim::U64, to->prim == Prim::U64)) return false;
         out = global_normalize_int(v, to);
         return true;
     }

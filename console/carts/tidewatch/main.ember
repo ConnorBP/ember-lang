@@ -116,6 +116,9 @@ fn tw_board_score() -> i64 {
 // with no campaign time has no marker.
 fn tw_wd_mark() {
     if (!g_camp_timed) { return; }
+    // a better pair from an earlier campaign (a score still waiting to be sent after NEW GAME) is not overwritten by a lower kill
+    if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }
+    g_wd_own = true;
     g_wd_ticks = g_camp_ticks + 1;
     g_wd_mask = (g_relic_mask & 65535) + 1;
     g_wd_eticks = 0;
@@ -129,19 +132,29 @@ fn tw_wd_mark() {
 // the end of the Warden's dive: the clock and the relics are saved beside the kill's (whatever the flag says)
 fn tw_wd_mark_end() {
     if (g_wd_ticks <= 0) { return; }
+    // the markers are an earlier campaign's waiting score (this dive's kill earned less, tw_wd_mark): its two pairs stay whole
+    // unless this dive ends above them, and then this dive's end becomes the one pair kept
+    if (!g_wd_own) { tw_wd_mark(); return; }
     g_wd_eticks = g_camp_ticks + 1;
     g_wd_emask = (g_relic_mask & 65535) + 1;
     save(SAV_WARDEN_ETICKS, g_wd_eticks);
     save(SAV_WARDEN_EMASK, g_wd_emask);
 }
 
-fn tw_wd_resolve() {
-    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+// the score the saved kill pair and dive-end pair make (the larger), 0 when there is no pair
+fn tw_wd_pair_score() -> i64 {
+    if (g_wd_ticks <= 0 || g_wd_mask <= 0) { return 0; }
     let mut sc: i64 = tw_score_at(g_wd_ticks - 1, g_wd_mask - 1);
     if (g_wd_eticks > 0 && g_wd_emask > 0) {
         let e: i64 = tw_score_at(g_wd_eticks - 1, g_wd_emask - 1);
         if (e > sc) { sc = e; }
     }
+    return sc;
+}
+
+fn tw_wd_resolve() {
+    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+    let sc: i64 = tw_wd_pair_score();
     g_wd_post = 0;
     tw_wd_keep(sc);
 }
@@ -150,8 +163,34 @@ fn tw_wd_resolve() {
 // saves nothing.
 fn tw_wd_keep(score: i64) {
     if (score <= 0) { return; }
+    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill
     g_wd_post = score;
     save(SAV_WARDEN_POST, score);
+}
+
+// does the save hold a campaign worth starting over (anything beyond a fresh one)?
+fn tw_has_campaign() -> bool {
+    return g_dives > 0 || g_pearls > 0 || g_relic_mask != 0 || g_zone_unlock > 1 || g_lv_hull + g_lv_o2 + g_lv_thrust + g_lv_sonar > 4;
+}
+
+// NEW GAME: a new timed campaign from the first harbour. The best score and a Warden score still waiting to be sent
+// (slot 10, and the kill markers 11..14 it is made from) are kept; everything else of the old campaign is gone.
+fn tw_new_campaign() {
+    g_pearls = 0;
+    g_lv_hull = 1;
+    g_lv_o2 = 1;
+    g_lv_thrust = 1;
+    g_lv_sonar = 1;
+    g_relic_mask = 0;
+    g_zone_unlock = 1;
+    g_best_depth = 0;
+    g_dives = 0;
+    g_gate_mask = 0;
+    g_camp_timed = true;
+    g_camp_ticks = 0;
+    g_clock_pad = 0;
+    g_drop_zone = 0;
+    save_progress();
 }
 
 fn commit_score_live() {
@@ -166,6 +205,7 @@ fn start_dive(zone_id: i64) {
     lb_ui_run_begin();
     g_clock_pad = TW_CLOCK_SAVE_TICKS;
     g_dive_warden = false;
+    g_wd_own = false;
     g_dives += 1;
     player_init_dive();
     zone_enter(zone_id, false);

@@ -54,6 +54,10 @@ struct Options {
     bool no_audio = false;
     bool interp = false;        // --interp: every cart on the interpreter
     bool jit_retry = false;     // --jit-retry: ignore the JIT quarantine
+    // --display-gate FIFO (windowed start): the program loads and compiles its first cart at once and opens the display only when a word comes
+    // through this pipe, or after display_gate_ms (3 s). A pipe that cannot be opened is no wait at all: the display opens at once.
+    std::string display_gate;
+    int display_gate_ms = 3000;
     // Windowed start only: the first cart loads on a thread of its own while the window and the GPU come up (EMBER_LOAD_OVERLAP=0: not). The
     // windowed frontend calls this before it touches the console core; true = loaded, false = the load failed (the error is printed already).
     std::function<bool()> wait_load;
@@ -161,6 +165,9 @@ void render_fb_rgba(uint32_t* dst_rgba, int w, int h);
 
 // Initial window size. Full without an explicit size uses full_window_for_scale(full_scale);
 // --scale N with full uses full_window_for_scale(N); otherwise --scale / --width / --height as before.
+// Waits for a word (any byte) on the FIFO at `path` for at most `timeout_ms`. Returns the milliseconds waited, with `how` set to
+// "word" (the word came), "timeout", or "unusable" (the pipe cannot be opened: no wait). Never blocks longer than the timeout.
+int wait_display_gate(const std::string& path, int timeout_ms, const char** how);
 ember::shell::WindowSize initial_window_size(const Options& opt, int full_scale);
 // Shared by the headless and windowed paths of --dump-window-ppm.
 bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb);

@@ -20,7 +20,8 @@ ERR=$(mktemp); OUT1=$(mktemp); OUT2=$(mktemp)
 trap 'rm -f "$ERR" "$OUT1" "$OUT2"' EXIT
 FAILS=0; N=0
 FILES="valid_match_or_range valid_switch_or_range valid_assert_pass valid_assert_user_fn
- runtime_trap_assert_text runtime_trap_assert_plain runtime_trap_missing_return_named runtime_trap_match_range_arm
+ runtime_trap_assert_text runtime_trap_assert_plain runtime_trap_missing_return_named runtime_trap_match_range_arm valid_enum_cast_checked runtime_trap_enum_cast runtime_trap_enum_cast_wide_u64 runtime_trap_enum_cast_constexpr
+ valid_enum_cast_u64_high valid_enum_cast_64_runs runtime_trap_enum_cast_narrow_wrap runtime_trap_enum_cast_u64_negative
  valid_for_range valid_for_range_inclusive_max valid_for_range_inclusive_max_break runtime_trap_for_range_bounds
  valid_math_off_end_missing_return valid_match_guards valid_match_no_wildcard"
 for b in $FILES; do

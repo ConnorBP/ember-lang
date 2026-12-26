@@ -198,7 +198,8 @@ inline ExprPtr clone_pure(const Expr& e) {
     } else if (auto* x = ast_as<const UnaryExpr*>(&e)) {
         auto n = std::make_unique<UnaryExpr>(); n->op = x->op; n->operand = clone_pure(*x->operand); out = std::move(n);
     } else if (auto* x = ast_as<const CastExpr*>(&e)) {
-        auto n = std::make_unique<CastExpr>(); n->to = x->to; n->operand = clone_pure(*x->operand); out = std::move(n);
+        auto n = std::make_unique<CastExpr>(); n->to = x->to; n->operand = clone_pure(*x->operand);
+        n->enum_check = x->enum_check; n->enum_ranges = x->enum_ranges; n->enum_trap = x->enum_trap; out = std::move(n);
     }
     if (out) out->loc = e.loc;
     return out;

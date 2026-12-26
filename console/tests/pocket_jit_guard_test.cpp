@@ -280,16 +280,17 @@ int main() {
         check(g.quarantined(K1, &why), "but it costs one interpreter load");
         check(!g.quarantined(K1, &why), "then the JIT again");
         check(!s.has("jit.booting"), "the stale marker is removed");
-        // an orphan crash record (another key, or no marker) is discarded
-        s.write("jit.booting", K1 + "\n");
-        s.write("jit.crashed", K2);
+        // an orphan crash record (another key, or no marker) is discarded (a fresh saves dir: the stale marker above is not to pair with these)
+        Saves so;
+        so.write("jit.booting", K1 + "\n");
+        so.write("jit.crashed", K2);
         JitGuard g2;
-        g2.init(s.dir);
-        check(g2.strikes(K1) == 0 && g2.strikes(K2) == 0 && !s.has("jit.crashed"), "a crash record naming another key is an orphan: no strike, removed");
-        s.write("jit.crashed", K1);
+        g2.init(so.dir);
+        check(g2.strikes(K1) == 0 && g2.strikes(K2) == 0 && !so.has("jit.crashed"), "a crash record naming another key is an orphan: no strike, removed");
+        so.write("jit.crashed", K1);
         JitGuard g3;
-        g3.init(s.dir);
-        check(g3.strikes(K1) == 0 && !s.has("jit.crashed"), "a crash record without a marker is an orphan: no strike, removed");
+        g3.init(so.dir);
+        check(g3.strikes(K1) == 0 && !so.has("jit.crashed"), "a crash record without a marker is an orphan: no strike, removed");
     }
 
     // ---- a stack overflow: the handler runs on the alternate stack, so the record is still written ----
@@ -435,6 +436,48 @@ int main() {
             g.init(s.dir);
             check(g.strikes(K1) == 1 && !g.level0_only(K1), "an older marker with a crash record is a strike, not a move");
         }
+        ::unsetenv("EMBER_POCKET_JIT_CLEAN_TICKS");
+    }
+
+    // ---- a hang (a stale marker, no crash record): the second one for the same cart is one strike at its level; a clean run between clears the count ----
+    {
+        Saves s;
+        std::string why;
+        // hang, interpreter, hang at level 2: the cart moves to level 0 (and keeps the JIT)
+        s.write("jit.booting", K1 + "\n0 0\nlevel 2\n");
+        { JitGuard g; g.init(s.dir);
+          check(g.stale_marker(K1) && !g.level0_only(K1) && g.strikes(K1) == 0, "hang 1: remembered, no move, no strike");
+          check(g.quarantined(K1, &why), "hang 1: one interpreter load"); }
+        { JitGuard g; g.init(s.dir);   // the interpreter run armed nothing: no marker, the count stays
+          check(g.stale_marker(K1) && g.quarantined(K1, &why) == false, "the interpreter run leaves the count (and the JIT is on again)"); }
+        s.write("jit.booting", K1 + "\n0 0\nlevel 2\n");
+        { JitGuard g; g.init(s.dir);
+          check(g.level0_only(K1) && g.strikes(K1) == 0 && !g.stale_marker(K1), "hang 2 at level 2: the cart goes to level 0, no strike, the count is spent");
+          check(!g.quarantined(K1, &why), "hang 2 at level 2: no interpreter load, the JIT at level 0"); }
+        // hang, clean, hang: the second is a first again
+        Saves s2;
+        ::setenv("EMBER_POCKET_JIT_CLEAN_TICKS", "2", 1);
+        s2.write("jit.booting", K1 + "\n0 0\nlevel 2\n");
+        { JitGuard g; g.init(s2.dir); check(g.stale_marker(K1), "flat battery: remembered");
+          g.arm(K1, 2); g.tick_clean(); g.tick_clean();
+          check(!g.armed() && !g.stale_marker(K1), "a clean run clears the count"); }
+        s2.write("jit.booting", K1 + "\n0 0\nlevel 2\n");
+        { JitGuard g; g.init(s2.dir);
+          check(!g.level0_only(K1) && g.strikes(K1) == 0 && g.stale_marker(K1) && g.quarantined(K1, &why), "hang, clean, hang: only one interpreter load, no move"); }
+        // at level 0 the pair is a strike: then one interpreter load; two strikes keep the cart there
+        Saves s3;
+        s3.write("jit.booting", K1 + "\n0 0\nlevel 0\n");
+        { JitGuard g; g.init(s3.dir); check(g.strikes(K1) == 0 && g.quarantined(K1, &why), "level 0, hang 1: an interpreter load"); }
+        s3.write("jit.booting", K1 + "\n0 0\nlevel 0\n");
+        { JitGuard g; g.init(s3.dir); check(g.strikes(K1) == 1 && g.quarantined(K1, &why), "level 0, hang 2: one strike and an interpreter load"); }
+        for (int i = 0; i < 2; ++i) { s3.write("jit.booting", K1 + "\n0 0\nlevel 0\n"); JitGuard g; g.init(s3.dir); }
+        { JitGuard g; g.init(s3.dir); check(g.strikes(K1) == 2 && g.quarantined(K1, &why) && g.quarantined(K1, &why), "four hangs at level 0: two strikes keep the cart on the interpreter"); }
+        // another cart's stale marker is no partner
+        Saves s4;
+        s4.write("jit.booting", K1 + "\n0 0\nlevel 2\n");
+        { JitGuard g; g.init(s4.dir); }
+        s4.write("jit.booting", K2 + "\n0 0\nlevel 2\n");
+        { JitGuard g; g.init(s4.dir); check(!g.level0_only(K1) && !g.level0_only(K2) && g.strikes(K2) == 0, "two carts, one hang each: no pair"); }
         ::unsetenv("EMBER_POCKET_JIT_CLEAN_TICKS");
     }
 

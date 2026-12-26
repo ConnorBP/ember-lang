@@ -209,8 +209,14 @@ std::string pos_str(const TrapFrame& f) {
 }
 }
 
+std::string trap_detail_with_reason(const std::string& detail, TrapReason reason) {
+    const std::string r = trap_reason_str(reason);
+    if (reason == TrapReason::AssertFailed && detail.compare(0, r.size(), r) == 0) return detail;
+    return detail + " (" + r + ")";
+}
+
 std::string format_trap_message(const std::string& detail, TrapReason reason, const TrapLocation& loc) {
-    std::string msg = detail + " (" + trap_reason_str(reason) + ")";
+    std::string msg = trap_detail_with_reason(detail, reason);
     if (!loc.known) return msg;
     // D7: a pending trap's site is where the next budget check noticed it.
     std::string out = loc.via_pending
