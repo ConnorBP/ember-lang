@@ -3766,7 +3766,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(vox_endless_test console/tests/vox_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_endless_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(vox_endless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
-            add_test(NAME vox_endless COMMAND vox_endless_test)
+            add_test(NAME vox_endless COMMAND vox_endless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(vox_endless PROPERTIES TIMEOUT 900)
             # the regions of an endless block world: changes kept by region of 512 x 512 blocks in files of two copies (console/native/region_store.hpp); every rule with a control that must fail
             add_executable(vox_region_test console/tests/vox_region_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})

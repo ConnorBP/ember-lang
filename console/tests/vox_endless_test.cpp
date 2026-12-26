@@ -26,6 +26,7 @@
 #include "console_vox_internal.hpp"
 #include "console_vox_region.hpp"
 #include "ember_console.hpp"
+#include "region_test_cart.hpp"
 
 namespace vox = ember::console::vox;
 namespace body = ember::console::body;
@@ -1433,7 +1434,87 @@ fn things_probe() {
   vox::reg_test_knob(0, 0);
 }
 
-int main(int, char**) {
+// ------------------------------------------------------------------ the same world on native and on the web: the bytes of a region with things
+// The test cart of the region tests (region_test_cart.hpp) puts a field of crops, a crate of nine stacks and a cow into world 777, the region is stored, and the bytes are pinned
+// in console/tests/fixtures/region_things.bin; region_store_test.cjs builds the same world in the web module and must write the same bytes, and loading the native file must
+// give the native hash of the things.
+struct RcWorld {
+  MemHost h;
+  void tick(int n = 1) { for (int i = 0; i < n; ++i) { ec_tick(0); h.poll(); } }
+  int settle(int want = 100, int max = 4000) { for (int t = 0; t < max; ++t) { tick(); if (ec_vox_info(9) >= want) return t; } return -1; }
+  bool start(int64_t bx, int64_t bz) {
+    region_cart::g_seq = 0;
+    if (!region_cart::load_cart()) return false;
+    for (int i = 0; i < 64; ++i) region_cart::S()[i] = 0;
+    ec_reg_attach(1);
+    region_cart::cam(bx, bz);
+    return settle() >= 0;
+  }
+  void put(int64_t k, int64_t x, int64_t y, int64_t z, int64_t a, int64_t b, int64_t c, int64_t d) { region_cart::S()[13] = int32_t(d); region_cart::cmd(3, k, x, y, z, a, b, c); tick(); }
+  void flush() { for (int i = 0; i < 8; ++i) { ec_reg_flush(); h.poll(); h.poll(); if (!ec_reg_busy()) break; } }
+  int64_t hash(int64_t* count) { region_cart::cmd(4); tick(); *count = region_cart::S()[32]; return region_cart::S()[31]; }
+};
+void fill_cart_farm(RcWorld& w) {
+  for (int i = 0; i < 30; ++i) w.put(1, 10 + 3 * i, 30, 6 + (i % 5) * 3, 100 + i, i % 7, 0, 0);
+  for (int s = 0; s < 9; ++s) w.put(2, 5, 31, 5, 200 + s, 9 - s, 0, s);
+  w.put(3, 40, 31, 20, -5, 77, 1 << 20, 3);
+}
+void things_fixture_test(const std::string& repo, bool write) {
+  RcWorld w;
+  if (!w.start(0, 0)) { ok(false, "the region test cart starts"); return; }
+  fill_cart_farm(w);
+  w.settle();
+  w.flush();
+  const auto it = w.h.mem.find(std::make_tuple(int64_t(777), int64_t(0), int64_t(0)));
+  ok(it != w.h.mem.end() && !it->second.empty() && it->second[2] == 2, "the cart's farm is stored in region 0 0 of world 777 as format 2");
+  if (it == w.h.mem.end()) return;
+  const std::vector<uint8_t> mine = it->second;
+  int64_t cnt = 0;
+  const int64_t hash = w.hash(&cnt);
+  ok(cnt == 40, "the cart sees its 30 crops, 9 stacks and the cow (" + std::to_string(cnt) + ")");
+  // a restart from the stored bytes: the same hash
+  RcWorld w2;
+  w2.h.mem = w.h.mem;
+  ok(w2.start(0, 0), "a second program starts from the stored region");
+  w2.tick(30);
+  int64_t cnt2 = 0;
+  const int64_t hash2 = w2.hash(&cnt2);
+  ok(hash2 == hash && cnt2 == 40, "the cart finds the same things after the program starts again (hash " + std::to_string(hash2) + ", " + std::to_string(cnt2) + " things)");
+  const std::string dir = repo + "/console/tests/fixtures/";
+  if (write) {
+    FILE* f = std::fopen((dir + "region_things.bin").c_str(), "wb");
+    if (f) { std::fwrite(mine.data(), 1, mine.size(), f); std::fclose(f); }
+    f = std::fopen((dir + "region_things.txt").c_str(), "w");
+    if (f) { std::fprintf(f, "bytes %zu\nhash %lld\nthings %lld\n", mine.size(), (long long)hash, (long long)cnt); std::fclose(f); }
+    std::printf("things fixture written: %zu bytes, hash %lld\n", mine.size(), (long long)hash);
+    return;
+  }
+  std::vector<uint8_t> pinned;
+  if (FILE* f = std::fopen((dir + "region_things.bin").c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) pinned.push_back(uint8_t(c)); std::fclose(f); }
+  ok(pinned == mine, "the region this core writes for the farm is byte for byte the pinned file console/tests/fixtures/region_things.bin (the web test builds it again and compares)");
+  // the pinned file, loaded by a program that never saw the farm: the same hash; one changed byte of it is another world or is refused
+  RcWorld w3;
+  w3.h.mem[std::make_tuple(int64_t(777), int64_t(0), int64_t(0))] = pinned;
+  ok(w3.start(0, 0), "a program starts from the pinned file");
+  w3.tick(30);
+  int64_t cnt3 = 0;
+  const int64_t hash3 = w3.hash(&cnt3);
+  ok(hash3 == hash && cnt3 == 40, "the pinned file gives the same things");
+  std::vector<uint8_t> bent = pinned;
+  bent[bent.size() / 2] ^= 1;
+  RcWorld w4;
+  w4.h.mem[std::make_tuple(int64_t(777), int64_t(0), int64_t(0))] = bent;
+  w4.start(0, 0);
+  w4.tick(30);
+  int64_t cnt4 = 0;
+  const int64_t hash4 = w4.hash(&cnt4);
+  control("the fixture: one changed byte of the region file gives other things (or the file is refused)", hash4 != hash || cnt4 != cnt);
+}
+
+int main(int argc, char** argv) {
+  std::string repo; bool write_things = false;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; }
+  if (write_things) { things_fixture_test(repo, true); return g_fails ? 1 : 0; }
   path_field_tests();
   places_tests();
   ok(far_blocks_ok(0), "blocks 100 million blocks from home and at negative places (-33 million, 70 million) can be set and read, light included; places beyond the window do nothing");
@@ -1450,6 +1531,7 @@ int main(int, char**) {
   hostile_land_tests();
   cart_tests();
   things_tests();
+  if (!repo.empty()) things_fixture_test(repo, false);
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;

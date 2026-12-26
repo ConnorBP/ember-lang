@@ -582,6 +582,12 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_saved() -> i64` | in an endless world: 0 when everything the player changed is safely stored, else the sum of: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory), 4 a stored region is damaged (the land there is made new and the region is never overwritten), 8 some changes could not be kept, 16 the cart's world files have reached their total (new regions are not stored). See Remembering what the player built |
 | `vox_world(id: i64) -> i64` | the number the next `vox_endless` world is stored under (without it: the seed). Call it before `vox_endless` |
 | `vox_world_erase(id: i64) -> i64` | forgets everything stored for world `id`; the world in play starts again from the land rule |
+| `thing_put(kind: i64, x: i64, y: i64, z: i64, a: i64, b: i64, c: i64, d: i64) -> i64` | in an endless world: makes a thing (a cow, a crate, a crop) that is kept with the land it stands on; `kind` 1 to 255 means something to the cart only, `x y z` is its block (y 0 to 127), `a b c d` are four words of your own. The same kind at the same block with the same `d` is replaced (so the stacks of a crate differ in `d`). Returns its id (1 or more), or 0 when the piece is not in the window, the table is full (64 things a piece, 8,192 a region) or a land rule is running. See Things that sleep with their land |
+| `thing_get(id: i64, field: i64) -> i64` | field 0 kind, 1 to 3 the block, 4 to 7 the four words, 8 the ticks since the thing last ran (what it slept; see below); 0 for an id that is gone |
+| `thing_set(id: i64, field: i64, value: i64) -> i64` | changes a word (4 to 7), the ticks since it ran (8), or moves the thing (1 to 3: into another piece that is in the window and has room; it is neither lost nor doubled). Returns 1, or 0 when refused |
+| `thing_del(id: i64) -> i64` | removes a thing for good. Returns 1, or 0 when it was gone |
+| `thing_near(x: i64, z: i64, r: i64, kind: i64) -> i64` | lists the awake things of `kind` (0 for any) within `r` blocks of `(x, z)`, nearest first and then by id (every machine makes the same list; at most 1,024); returns how many. Read the list with `thing_nth` |
+| `thing_nth(i: i64) -> i64` | the id of the `i`-th thing of the last `thing_near` (0 past the end) |
 
 #### Endless worlds
 
@@ -636,6 +642,16 @@ A cart that calls `vox_endless` has to do nothing to keep the player's work: eve
 - In a browser one window writes a world: a second window with it plays on and is told (bit 2, a line in the log); so is a browser that keeps nothing for the page.
 - A total for all of a cart's world files: 64 MiB on the card or in the browser's store (both copies of every region of every world; the same number on every host; each region is at most 2 MiB). When it is reached nothing already stored is lost or touched, a region that is not stored yet is not stored (and a stored one may not grow past the total), the changes stay in memory, `vox_saved()` has bit 16 (alone: bit 2 is for a store that refuses), and the log says it once (`saving: the world files of this cart reached their total limit ...`). The writes are tried again later, so erasing a world with `vox_world_erase(id)` makes room.
 - Costs: a lone block is about 3 bytes: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing. Half an hour of a tower every 2 seconds and a pit every 5 in the endless example stores about 0.1 MB, (the figure is for one copy; the total counts two), so the total leaves room for some two hundred hours of that.
+
+##### Things that sleep with their land
+
+A cow in a pen, a crate with nine stacks, a crop sown an hour ago: they are not blocks, but they belong to a place. `thing_put` makes one; it is kept in the same region file as the blocks of the piece it stands on (two copies, a check sum, written only when something changed, counted by `vox_saved()`; looking at a thing writes nothing). When its piece leaves the window the thing goes to sleep and costs the cart no time; when the piece comes back the thing is awake again, after the blocks are in. A thing of a piece 100 million blocks away is still there when the player returns, and after a week.
+
+- **Ids.** A thing has an id while it is awake. An id is never used twice in a session, and a thing that slept comes back with a new id: ask `thing_near` for the things round the player instead of keeping ids across a trip. `thing_get` answers 0 for an id that is gone.
+- **Time.** The game does not run while the player is away. Field 8 of `thing_get` says how many ticks have passed since the thing last ran, asleep or not; a cart catches a crop up with `age = age + thing_get(id, 8)` and then `thing_set(id, 8, 0)`. The ticks are those of the endless world, which goes on from the newest region that was written, so a world that is closed does not age.
+- **Limits.** 64 things a piece, 8,192 a region; a full table makes `thing_put` (and a move into the piece) answer 0 and nothing stored is lost. A crate with more than four words is several things with the same block and kind and the stack number in `d`.
+- **Not by the land rule.** `@land` cannot make things: the land is made again at every return, and a cow made by the rule would be a second cow each time. Wild creatures are not stored: derive them from the seed when the piece wakes.
+- **The file.** A region with things is written as format 2 (the pieces as before, then the things: a crop is about 8 bytes, a cow 12, a crate with nine stacks about 80); a region without things is written as format 1, byte for byte as before, and old files load unchanged.
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 
