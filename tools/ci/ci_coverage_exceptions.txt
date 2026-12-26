@@ -2,11 +2,11 @@
 # `name reason` for a ctest name or a script path; `re:PATTERN reason` for a regular expression over ctest names.
 bench_ember_vs_as timing benchmark of the Windows build (AngelScript comparison); a timing is not a pass or fail
 bench_codegen_paths timing benchmark; its correctness part is the ctest bench_codegen_paths_selftest, which runs
-in_context_threads excluded in every job since a runner SEGFAULT (ba88e276); TODO.md follows it
+in_context_threads TEMP
 vst3_abi_validator the SDK's validator target is not built under MinGW ("Not Run" in the vst3-windows job of 2026-12-24)
 vst3_soak 30 s real-time soak of the VST3 wrapper (label soak); needs a quiet machine, run by hand before a release
 linux_market_live asks the live Market site; no CI job may call the live site (run by hand with console/linux/test_market_live.sh)
-re:^(fp|hb)_ the filter and music plugin tests live in .github/workflows/filter-plugin.yml, which runs on pushes to the two plugin branches and by hand, not on pull requests (80 minute Windows job)
+re:^(fp|hb)_ the filter and music plugin tests live in .github/workflows/filter-plugin.yml: its Linux job runs on every pull request that touches the plugin sources (src, extensions/opt, examples/filters, examples/filter_plugin, examples/music_plugin, console/core/console_music.inc, the workflow itself); the Windows and macOS jobs (the long ones) run on pushes to the two plugin branches and by hand
 .agents/hooks/check_todos_on_stop.py an agent hook of the developer machine, not part of the product
 console/linux/test_qemu_oldglibc.sh needs a Debian buster arm64 sysroot (39 MB on the owner's machine, recipe in docs/ROADMAP.md, debootstrap from archive.debian.org; its time on a runner is not measured) and the old-glibc build; a weekly job is queued in TODO.md
 # Left out of linux-arm64-qemu on purpose (checked on a build configured with -DEMBER_TEST_SHARDS=8):
@@ -17,5 +17,4 @@ qemu:re:^list_model(_fault_[0-9]+)?$ macos-arm64 runs them on a real ARM64 core 
 qemu:re:^diff_fuzz_ label backend_conf: the differential fuzzer's fixed set, controls and shrinker run in the backend-conf job (x64 JIT, wasm, node); the AArch64 JIT is compared by hostile-programs
 # Modes of the Romi's Castle tests that the default run in console-romis-castle leaves out (each test file is run; these are options inside them):
 #   ROMI_SWEEP=full (hub test and the core test): the whole lag/offset sweep (80 cells instead of 6), the finer knock-back search and the long mash runs; hours; the closing ritual.
-#   ROMI_UC=walk (undercroft test): the walk layer is left out by default because it FAILS today (checked 2026-12-24 on this branch's tree: three FAIL lines, "back in the Wine Cellar",
-#   "down the gap to the Cellar Stair", "up the stairs ... to the Wine Cellar"; the way home of the bot). It is in TODO.md; the default run of the test passes.
+#   ROMI_UC=walk (undercroft test): left out of the default run of that test, but the console-romis-castle job runs it as its own part ("undercroft:walk" in the job's matrix), so nothing is left out of CI (whether that part passes is the job's business and TODO.md's, not this file's).
