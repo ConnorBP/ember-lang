@@ -67,6 +67,7 @@ enum ListFault : int {
     LF_TextValLive = 17,     // text values: the letters of a replaced or removed value are never counted free (the memory grows)
     LF_TextValMoveStale = 18,// text values: moving the letters leaves the old positions in the value entries
     LF_TextValInPlace = 19,  // text values: a value that fits is written over the old letters (a text read before changes)
+    LF_TextValNoAside = 20,  // text values: a text that lies in the second block is not copied aside before the letters move into it
 };
 void list_store_set_fault(int fault);
 bool list_store_faults_compiled();

@@ -5,6 +5,8 @@
 #include "globals.hpp"
 #include "typed_containers.hpp"
 
+#include <memory>
+#include <new>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -672,6 +674,19 @@ struct ListStore::Impl {
         if (n < 0 || uint64_t(n) > kMaxLetters)
             return refuse(&pl, TrapReason::OutOfMemory, "the map '" + pl.p.name + "' cannot hold " + std::to_string(n) + " bytes of text");
         if (!charge16(&pl, uint64_t(n))) return -1;
+        // A text read one move ago lies in the second block, and a move of the letters writes that block first: when this set has to
+        // move them, such a text goes aside before anything changes (it is at most as long as the block, which the place has paid for).
+        std::unique_ptr<uint8_t[]> moved_aside;
+        if (n && pl.bspare && pl.blen + uint64_t(n) > pl.bcap && !LIST_FAULT(LF_TextValNoAside)) {
+            const uintptr_t t0 = uintptr_t(text), s0 = uintptr_t(pl.bspare);
+            if (t0 + uint64_t(n) > s0 && t0 < s0 + pl.bcap) {
+                moved_aside.reset(new (std::nothrow) uint8_t[size_t(n)]);
+                if (!moved_aside)
+                    return refuse(&pl, TrapReason::OutOfMemory, "the map '" + pl.p.name + "' cannot hold " + std::to_string(n) + " bytes of text");
+                std::memcpy(moved_aside.get(), text, size_t(n));
+                text = moved_aside.get();
+            }
+        }
         const TVal old = tval_at(pl, uint64_t(idx));
         const uint64_t oldlen = old.e - old.a;
         if (LIST_FAULT(LF_TextValInPlace) && uint64_t(n) <= oldlen) {   // the control: written over the old letters

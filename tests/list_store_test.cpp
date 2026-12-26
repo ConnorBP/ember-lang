@@ -755,6 +755,128 @@ int main(int argc, char** argv) {
             const std::string t = "after";
             CHECK(b.text_set(g2.data() + 16, 1, 3, K(t), 5) == 0 && val(g2, 16, 3) == "after" && val(g2, 16, 4) == "value4");
         }
+        // 5. a text read before (a view of the map's own letters) as the new value, when the view is one move old and this very set
+        //    moves the letters again: the value must be the letters the view showed
+        {
+            int moved_by_set = 0;
+            // One scenario, run twice with the same steps: the first run counts the one-letter fills until the letters move a second
+            // time, the second run stops one fill short and sets the view, so that set is the one that moves them.
+            auto scenario = [&](int round, int stop_at) -> int {
+                std::vector<uint8_t> g(64, 0);
+                ListStore s(g.data(), g.size(), {{16, 8, 8, "m", 2}}, std::make_shared<StoreQuota>(), &A);
+                uint8_t* M = g.data() + 16;
+                for (int i = 0; i < 4; ++i) CHECK(s.map_put(M, 1, i) == i);
+                // history first: one long text, then short ones until the letters have moved into the second block, so the block is
+                // large, nearly empty, and has its twin (the moves from here on go to and fro between the two)
+                {
+                    const std::string big(size_t(150 + round * 3), 'h');
+                    CHECK(s.text_set(M, 1, 1, K(big), int64_t(big.size())) == 0);
+                    const uint64_t b0 = tp(g, 16).bp;
+                    for (int k = 0; k < 4000 && tp(g, 16).bp == b0; ++k) CHECK(s.text_set(M, 1, 1, K(big), 1 + round % 3) == 0);
+                }
+                const std::string want(40, char('A' + round % 26));
+                CHECK(s.text_set(M, 1, 0, K(want), 40) == 0);
+                const TPair p0 = tp(g, 16);
+                TVal v0; std::memcpy(&v0, reinterpret_cast<const uint8_t*>(p0.vp), 8);
+                const uint8_t* view = reinterpret_cast<const uint8_t*>(p0.bp) + v0.a;
+                const std::string other(40, char('a' + round % 26));   // the entry itself gets another text: the view is all that is left of `want`
+                CHECK(s.text_set(M, 1, 0, K(other), 40) == 0);
+                uint64_t blk = tp(g, 16).bp;
+                if (blk != p0.bp) return 0;   // (that set moved the letters already: not this round's case)
+                int moves = 0, fills = 0;
+                for (int k = 0; k < 4000 && moves < 2; ++k) {
+                    if (moves == 1 && stop_at >= 0 && fills == stop_at) break;
+                    const std::string fill(moves == 0 ? size_t(1 + (round * 7 + k * 5) % 23) : size_t(1), char('a' + k % 26));
+                    CHECK(s.text_set(M, 1, 1 + k % 2, K(fill), int64_t(fill.size())) == 0);
+                    if (moves == 1) ++fills;
+                    if (tp(g, 16).bp != blk) { ++moves; blk = tp(g, 16).bp; }
+                }
+                if (stop_at < 0) { CHECK(moves == 2); return fills; }
+                CHECK(moves == 1);
+                CHECK(std::string(reinterpret_cast<const char*>(view), 40) == want);   // one move: the view still shows its letters
+                CHECK(s.text_set(M, 1, 3, view, 40) == 0);
+                if (tp(g, 16).bp != blk) ++moved_by_set;
+                CHECK(val(g, 16, 3) == want);
+                CHECK(val(g, 16, 0) == other);
+                return 0;
+            };
+            for (int round = 0; round < 120 && !fails; ++round) {
+                const int fills = scenario(round, -1);
+                if (fills >= 1) scenario(round, fills - 1);
+            }
+            CHECK(moved_by_set > 50);   // the case this is about took place
+        }
+        // 6. a random run against a model, with every view ever taken read after every operation: a view shows its letters until the
+        //    letters have moved twice or the map was cleared, and after that it is still memory of the store (under guard pages a
+        //    freed block kills the test). The memory held stays within a few times the letters alive.
+        for (uint32_t text_bits = 2; text_bits <= 3; ++text_bits) {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            ListStore s(g.data(), g.size(), {{16, 8, text_bits == 3 ? 16u : 8u, "m", text_bits}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            uint64_t rs = 88172645463325252ull + text_bits;
+            auto rnd = [&](uint64_t n) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return n ? rs % n : rs; };
+            struct MV { const uint8_t* p; int64_t n; std::string want; int moves; };
+            std::vector<MV> views;
+            std::vector<std::pair<int, std::string>> model;   // key number, value
+            auto keytext = [](int k) { return "key-" + std::to_string(k); };
+            auto find = [&](int k) {
+                const std::string kt = keytext(k);
+                return text_bits == 3 ? s.text_find(M, 1, K(kt), int64_t(kt.size())) : s.map_find(M, 1, k);
+            };
+            uint64_t blk = 0, peak_live = 0;
+            for (int step = 0; step < 30000 && !fails; ++step) {
+                const uint64_t op = rnd(100);
+                const int k = int(rnd(12));
+                int64_t at = -1;
+                for (size_t i = 0; i < model.size(); ++i) if (model[i].first == k) at = int64_t(i);
+                CHECK(find(k) == at);
+                if (op < 55) {   // put and set: a fresh text, or a view taken before that is still promised
+                    std::string t(size_t(rnd(4) == 0 ? rnd(300) : rnd(24)), char('a' + rnd(26)));
+                    const uint8_t* src = K(t);
+                    if (!views.empty() && rnd(3) == 0) {
+                        const MV& v = views[rnd(views.size())];
+                        if (v.moves <= 1) { t = v.want; src = v.p; }
+                    }
+                    const std::string kt = keytext(k);
+                    const int64_t i = text_bits == 3 ? s.text_put(M, 1, K(kt), int64_t(kt.size())) : s.map_put(M, 1, k);
+                    CHECK(i == (at >= 0 ? at : int64_t(model.size())));
+                    if (at < 0) { model.push_back({k, ""}); at = i; }
+                    CHECK(s.text_set_found(M, 1, src, int64_t(t.size())) == 0);
+                    model[size_t(at)].second = t;
+                } else if (op < 70 && at >= 0) {
+                    const std::string kt = keytext(k);
+                    CHECK((text_bits == 3 ? s.text_remove(M, 1, K(kt), int64_t(kt.size())) : s.map_remove(M, 1, k)) == 0);
+                    model.erase(model.begin() + at);
+                } else if (op < 72) {
+                    CHECK(s.set_len(M, 1, 0) == 0);
+                    model.clear();
+                    for (auto& v : views) v.moves = 9;
+                } else if (op < 90 && at >= 0 && !model[size_t(at)].second.empty()) {   // take a view
+                    const TPair p = tp(g, 16);
+                    TVal tv; std::memcpy(&tv, reinterpret_cast<const uint8_t*>(p.vp) + at * 8, 8);
+                    if (views.size() < 400) views.push_back({reinterpret_cast<const uint8_t*>(p.bp) + tv.a, int64_t(tv.e - tv.a), model[size_t(at)].second, 0});
+                }
+                const TPair p = tp(g, 16);
+                if (p.bp != blk) { if (blk) for (auto& v : views) ++v.moves; blk = p.bp; }
+                CHECK(p.kn == int64_t(model.size()) && p.vn == int64_t(model.size()));
+                uint64_t live = 0;
+                for (size_t i = 0; i < model.size(); ++i) {
+                    CHECK(val(g, 16, int64_t(i)) == model[i].second);
+                    live += model[i].second.size() + (text_bits == 3 ? keytext(model[i].first).size() : 0);
+                }
+                peak_live = std::max(peak_live, live);
+                for (const MV& v : views) {
+                    uint64_t sum = 0;
+                    for (int64_t i = 0; i < v.n; ++i) sum += v.p[i];   // every byte is read: a freed block ends the test here
+                    (void)sum;
+                    if (v.moves <= 1) CHECK(std::string(reinterpret_cast<const char*>(v.p), size_t(v.n)) == v.want);
+                }
+            }
+            CHECK(peak_live > 500);
+            CHECK(s.bytes_held() < 16 * peak_live + 4096);   // rewriting does not pile up dead letters
+            CHECK(uint64_t(q->bytes_used.load()) >= s.bytes_held());
+        }
     }
     if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
     return fails ? 1 : 0;
