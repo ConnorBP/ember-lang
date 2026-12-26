@@ -377,6 +377,9 @@ EC_API const char* ec_market_entry_slug_ptr(int idx);
 EC_API int ec_market_entry_slug_len(int idx);
 EC_API int ec_market_entry_kind(int idx);
 EC_API int ec_market_entry_official(int idx);
+// The words of an entry as delivered and its second signature (see market_set_entry_words): 0 none, 1 right, 2 wrong (an official entry is no longer official), 3 wrong (it was not official)
+EC_API int ec_market_set_entry_words(int idx, const char* title, const char* author, const char* tag, const char* summary, const char* changelog, const char* shell, const char* meta_sig_hex);
+EC_API const char* ec_market_entry_meta_sig(int idx);   // the second signature that checked out, or ""
 EC_API int ec_market_entry_version_code(int idx);
 
 // ---- global leaderboards (market-synced carts, character-limited player IDs) ----

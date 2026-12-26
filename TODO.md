@@ -1074,6 +1074,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #133: maps with words as keys, games load faster on the handheld (merged 2026-12-25).
 - [x] #134: shaders with memory (filled grids), a lost graphics context comes back (merged 2026-12-25).
 - [x] #135: Cairnlight: sun shadows, textures at every distance, better shading (merged 2026-12-25).
+- [x] #136: games start faster on the native console (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
@@ -1129,7 +1130,7 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 
 - [x] Shadow edges no longer go there and back with a still camera (`vox_sun` gets the plane as fixed whole numbers); the evening gold fades in over four blocks instead of changing a plain in one tick; the shade is deepened while the sun is low, so the long shadows stay readable until it is nearly down. Bundle, shader pin and level-0 record renewed.
 - [ ] Web modules are due (the cart's text changed again).
-- [ ] About one forest tour in six at view 112 is slow as a whole on the handheld (56.7 to 57.1 pictures a second, 20 to 33 seconds under 59), with the cart of before, the joined and the repaired one alike (one of six each on 2026-12-25). Find what slows the handheld (heat, the clock governor, another process) before the 60 pictures are promised without exception.
+- [x] About one forest tour in six at view 112 was slow as a whole on the handheld (56.7 to 57.1 pictures a second): 47 more tours with a logger beside them held 60.0 to 60.5, one 58.1. Heat (no cooling state up to 80 degrees), the clocks, memory (180 MB taken away) and the cores are ruled out. One of the slow tours lay beside a trial round of all games on the same handheld, started by our own installer (it waits for measurements and players now); the other is unexplained. The logger is there for the next one.
 - [ ] Older than this work: in the small world's real game five or six single pixels of a picture (edges of blocks) have another colour on the chip than on the processor.
 - [ ] The owner judges the evening: the gold on stone and brick, and how dark the shade may be in the last half minute.
 - [ ] The hue of the shade changes at a hard half of the soft shadow edge; at the tick of sunset a few hundred pixels change their shade hue at once. Both small; a fade by the ordered dither would end them.
@@ -1214,3 +1215,14 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [ ] At landing: web modules due at landing (rebuild and re-stamp `console/web_module_inputs.txt`; `sema.cpp` changed a message), `node tools/embed_console_docs.cjs` (the guide changed).
 - [ ] A shader that may leave a pixel is drawn by the chip in several passes, about three times as slow for a block world: let the one-pass path take the picture under the call as a texture, so that a `-1` or a `mut` colour costs next to nothing.
 - [ ] A speed test that can fail in CI: count the passes and uploads of a picture (not the time) for the bundled games, and compare with a list.
+
+## Own fonts, pinned actions, a total for world files, the second signature (2026-12-25, on `fix/own-fonts-and-limits`)
+
+- [x] The page's fonts are the site's own: `web/console/fonts.css` and six woff2 files in `web/console/fonts/` (Archivo upright and italic, JetBrains Mono; Latin and Latin Extended; 141 kB (137 KiB), the latin-ext ones load only for text that needs them), the two OFL texts beside them; no request leaves for a third party, the service worker precaches them. `pwa_site_test`, `pwa_check` (offline: loaded faces per family).
+- [x] Every `uses:` in `.github/workflows/*.yml` is a full commit hash with its tag in a comment; `tools/ci/check_action_pins.py` (with `--self-test`) runs in the `console-web-modules` job. Every workflow already had `permissions:`.
+- [x] A total for the region files of one cart: 64 MiB (both copies, every world), `kRegTotalBytes` in `console_vox_region.hpp`, the same number in `region_store.js`; native `region_write`, web `RegionStore`. `vox_saved()` bit 16, one log line, nothing stored is touched. `vox_region_test` and `region_store_test.cjs` with controls. Measured: 30 minutes of a tower every 2 s and a pit every 5 s in `console/examples/endless.ember` store 88.7 KB (one copy) in 8 regions, the largest 42 KB; `vox_region_test --measure FILE --minutes N`.
+- [x] The console keeps and checks the second signature of a release (`meta_signature`): `ec_market_set_entry_words`, native `add_fetched_entry` and the record in `.market_meta.json`, web `cart_market.js`; the catalog delivers it (both servers and the static index keep it when it checks out). `market_words_test` (native, web), `market_robust_test`.
+- [ ] Web modules due at landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt` (core files changed: `console_vox_region.*`, `console_market.*`, `console_abi.cpp`, `console_device.cpp`; two new exports `_ec_market_set_entry_words`, `_ec_market_entry_meta_sig`), `node tools/embed_console_docs.cjs`; then `region_store_test.cjs` and `market_words_test.cjs` run their module checks (they skip with a line on the old module).
+- [ ] At landing, for the key's owner: the three shipped carts in `market/carts/*/meta.json` have no `meta_signature` yet (`sign_cart.cjs --sign --words`, then they are delivered with it); until then they are official as before.
+- [ ] Not done: a second signature is checked when the catalog is read (and decides the record's `official`), not again when a record is read at start; the records keep the signature but not the words it covers (author, tag, summary, changelog), so a later check needs them kept too.
+- [ ] Loading the first cart while the handheld's own menu still stops could save up to about 0.7 seconds more from the tap to the first picture.

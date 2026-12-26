@@ -534,6 +534,15 @@
           );
           if (idx >= 0) {
             var item = Object.assign({}, c, { _idx: idx, _iconBytes: null, shell: c.shell === 'plus' ? 'plus' : 'pocket' });
+            // The second signature (over the words), when the entry has one: right or none, as it was; present and wrong, the entry is no longer official and the log says why.
+            // A module built before this call exists is left as it was.
+            var wordsState = 0;
+            if (typeof M._ec_market_set_entry_words === 'function' && typeof c.meta_signature === 'string' && c.meta_signature) {
+              var wp = packCStringArgs(M, [c.title, c.author, c.tag || (kind === 1 ? 'SYSTEM' : 'GAME'), c.summary, c.changelog, c.shell === 'plus' ? 'plus' : 'pocket', c.meta_signature]);
+              if (wp) wordsState = M._ec_market_set_entry_words(idx, wp[0], wp[1], wp[2], wp[3], wp[4], wp[5], wp[6]);
+            }
+            item.meta_signature = wordsState === 1 ? c.meta_signature : '';
+            if (wordsState === 2) onLog('market: ' + c.slug + ': the signature over its title, author, tag, summary, changelog and shell does not match what the Market sent; the cart is not shown as official', 'warn');
             if (c.has_icon) {
               try {
                 var ib = await fetchBounded(fetchFn, baseUrl + '/carts/' + c.slug + '/icon.bmp', MAX_ICON_BYTES, null);
@@ -620,11 +629,13 @@
           version: entry.version || '1.0.0',
           version_code: vc,
           official: isOfficial,
+          meta_signature: isOfficial && entry.meta_signature ? entry.meta_signature : '',
           shell: normalizeShell(entry.shell, srcText),
           sha256: entry.sha256 || '',
           src: srcText,
           icon_b64: entry._iconBytes ? bytesToBase64(entry._iconBytes) : '',
         };
+        if (!rec.meta_signature) delete rec.meta_signature;   // a record without the second signature looks as it always did
         var map = readInstalledMap();
         map[entry.slug] = rec;
         if (store && !writeInstalledMap(map)) {

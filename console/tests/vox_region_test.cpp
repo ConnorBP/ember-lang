@@ -534,6 +534,43 @@ bool full_store_ok(bool truncating) {
   stop(h2);
   return untouched && told && bits_ok == 0 && pit;
 }
+// the total of a cart's region files: a region that is not stored yet is not stored when the total is reached, what is stored is not touched, the game is told by its own bit
+// and the log says it once; when room is made the region is stored. `broken`: the limit is off (the control).
+int count_of(const std::string& hay, const std::string& needle) { int n = 0; for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + 1)) ++n; return n; }
+bool total_limit_ok(bool broken) {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  const Plan p{20, 21, 40, 36};
+  if (!start(h, 0, 0)) return false;
+  cmd(1, p.tx, 20, p.tz, p.tx + 2, 44, p.tz + 2, 7); tick(h, 3);
+  tick(h, 2000);
+  cmd(2, 3, 30, 3, 7); tick(h, 3);
+  tick(h, 2000);   // two saves: both copies of region (0, 0) are stored
+  h.flush();
+  const int64_t have = ls::region_total_bytes(d.base());
+  const auto fa = ls::region_path(d.base(), kSeed, 0, 0, 'a'), fb = ls::region_path(d.base(), kSeed, 0, 0, 'b');
+  const auto a0 = slurp(fa), b0 = slurp(fb);
+  if (have <= 0 || a0.empty() || b0.empty()) return false;
+  h.files.total_cap = broken ? (int64_t(1) << 40) : have;   // full to the last byte
+  cam(600, 0); tick(h, 120);
+  cmd(2, 600, 30, 6, 7); tick(h, 3);
+  tick(h, 2500);
+  const int64_t bits = ec_reg_saved();
+  const bool none_new = !fs::exists(ls::region_path(d.base(), kSeed, 1, 0, 'a')) && !fs::exists(ls::region_path(d.base(), kSeed, 1, 0, 'b'));
+  const bool untouched = slurp(fa) == a0 && slurp(fb) == b0;
+  const bool told = (bits & vox::kSavedOpen) && (bits & vox::kSavedLimit) && !(bits & vox::kSavedFull);
+  tick(h, 4000);   // tried again and again: the log says it once
+  const int said = count_of(log_text(), "total limit");
+  const bool total_ok = ls::region_total_bytes(d.base()) <= have;
+  if (broken) return none_new && untouched && told && said == 1 && total_ok;
+  h.files.total_cap = int64_t(1) << 40;   // room again
+  tick(h, 2500);
+  const bool later = fs::exists(ls::region_path(d.base(), kSeed, 1, 0, 'a')) && ec_reg_saved() == 0;
+  stop(h);
+  return none_new && untouched && told && said == 1 && total_ok && later;
+}
 bool memory_cap_tells() {
   vox::reg_test_knob(0, 0);
   vox::reg_test_knob(5, 200);   // a few hundred bytes of changes at most are held in memory
@@ -679,6 +716,39 @@ bool example_cost(const std::string& file) {
   return true;
 }
 
+
+// bytes per region of a busy player in the endless example (a file): walks and runs in circles, builds a tower (B) every 2 seconds and digs a pit (SELECT) every 5 seconds, for `minutes` of play.
+// Prints the stored size of every region. The figure behind kRegTotalBytes (console_vox_region.hpp).
+bool measure_example(const std::string& file, int minutes) {
+  std::string src;
+  { std::vector<uint8_t> v; if (!ls::read_bounded_bytes(file, v, 1 << 20)) { std::printf("no file %s\n", file.c_str()); return false; } src.assign(v.begin(), v.end()); }
+  vox::reg_test_knob(0, 0);
+  Host h;
+  h.bind_mem();
+  ec_log_clear();
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  if (ec_load(int(src.size()), 1) < 0) { std::printf("the example does not load: %s\n", log_text().c_str()); return false; }
+  ec_reg_attach(1);
+  const int ticks = minutes * 3600;
+  int towers = 0, pits = 0;
+  for (int t = 0; t < ticks; ++t) {
+    int b = 1 | 16;                                   // up, run
+    if ((t / 90) % 4 == 3) b |= 4;                    // a turn now and then
+    if (t % 120 == 60) { b |= 32; ++towers; }         // B: a tower
+    if (t % 300 == 150) { b |= 128; ++pits; }         // SELECT: a pit
+    ++g_ticks; ec_tick(b); h.poll();
+  }
+  h.flush();
+  int64_t total = 0, worst = 0;
+  for (const auto& e : h.mem) { total += int64_t(e.second.size()); worst = std::max<int64_t>(worst, int64_t(e.second.size())); }
+  std::printf("MEASURE %d minutes: %d towers, %d pits, %zu regions stored, %lld bytes in all, mean %lld, largest %lld bytes\n", minutes, towers, pits, h.mem.size(),
+              (long long)total, h.mem.empty() ? 0LL : (long long)(total / int64_t(h.mem.size())), (long long)worst);
+  for (const auto& e : h.mem) std::printf("  region (%lld,%lld): %zu bytes\n", (long long)std::get<1>(e.first), (long long)std::get<2>(e.first), e.second.size());
+  return true;
+}
+
 // what 100 hours of building cost: a block a second, 360,000 blocks, in 12 regions of 30 pieces each (a player builds near home). `run`: how long the vertical runs are
 // (1 = every block alone, the worst case; 6 = walls and towers). The far cells (at most 16 x 2 bytes a piece) are in the figure.
 int64_t cost_100h(int run, int64_t* files) {
@@ -761,10 +831,11 @@ void fixture_test(const std::string& repo, bool write) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string repo; bool write_fixture = false, bench = false; std::string example;
-  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; else if (!std::strcmp(argv[i], "--example") && i + 1 < argc) example = argv[++i]; }
+  std::string repo; bool write_fixture = false, bench = false; std::string example, measure; int measure_min = 30;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-fixture")) write_fixture = true; else if (!std::strcmp(argv[i], "--bench")) bench = true; else if (!std::strcmp(argv[i], "--measure") && i + 1 < argc) measure = argv[++i]; else if (!std::strcmp(argv[i], "--minutes") && i + 1 < argc) measure_min = std::atoi(argv[++i]); else if (!std::strcmp(argv[i], "--example") && i + 1 < argc) example = argv[++i]; }
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   std::printf("region test\n");
+  if (!measure.empty()) return measure_example(measure, measure_min) ? 0 : 1;
   if (!example.empty()) return example_cost(example) ? 0 : 1;
   if (bench) { timing(8); timing(24); timing(64); slice_cost(24); slice_cost(64); return 0; }   // only the costs (the handheld)
   if (write_fixture) { fixture_test(repo, true); return g_fails ? 1 : 0; }
@@ -828,6 +899,9 @@ int main(int argc, char** argv) {
   // ---- a full store
   ok(full_store_ok(false), "a store that is full: the saved region is not touched, vox_saved tells (bits 1 and 2), the log says so, and when there is room again the changes are written");
   control("full: a store that empties the older copy before it fails", !full_store_ok(true));
+  ok(total_limit_ok(false), "the total of a cart's region files: a new region is not stored when it is reached, the stored ones are not touched, vox_saved says bit 16 (not 2), the log says it once, and the region is stored when there is room");
+  control("limit: with the total limit off a new region is stored past it", !total_limit_ok(true));
+  ok(ls::kRegTotalBytes >= int64_t(32) * 1024 * 1024, "the total leaves room for what an honest player builds (about 100 KB in half an hour of building a tower every two seconds)");
   ok(memory_cap_tells(), "changes beyond what memory may hold are told to the game (vox_saved bit 8, a line in the log)");
 
   // ---- several worlds

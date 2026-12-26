@@ -287,7 +287,7 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 
 `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
 plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
-the only external request is the Google Fonts stylesheet, with system font fallbacks).
+no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
 **Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
 inserts it into the cart as a `// @tune` block and, when "Start it when the game starts" is ticked and the cart has no music of its own, the calls that start it. Nothing in it writes a cart's frames.

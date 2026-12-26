@@ -181,7 +181,6 @@ async function main() {
     await g.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
     await g.send('Page.addScriptToEvaluateOnNewDocument', { source: VV_STUB });
     await g.send('Network.enable');
-    await g.send('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] });
     console.log('     load ' + load());
 
     const modeTable = [];

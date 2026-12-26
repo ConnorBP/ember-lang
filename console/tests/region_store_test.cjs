@@ -11,7 +11,8 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { RegionStore, RegionDriver, crc32 } = require(path.join(__dirname, '..', '..', 'web', 'console', 'region_store.js'));
+const RegionStoreApi = require(path.join(__dirname, '..', '..', 'web', 'console', 'region_store.js'));
+const { RegionStore, RegionDriver, crc32 } = RegionStoreApi;
 
 const args = process.argv.slice(2);
 if (args.length < 2) { console.error('usage: region_store_test.cjs <module.js> <REPO>'); process.exit(2); }
@@ -125,6 +126,40 @@ function cartSource() {
   const t = fs.readFileSync(path.join(repo, 'console', 'tests', 'region_test_cart.hpp'), 'utf8');
   return /R"EMB\(([\s\S]*?)\)EMB"/.exec(t)[1];
 }
+// the total of a cart's records: a region that is not stored yet is not stored when it is reached (status 6), what is stored is not touched, a shrinking write and an erase make room.
+// `cap` is the total of the store; the control is a store with the limit off.
+async function limitHolds(cap) {
+  const be = new MemBackend();
+  const st = new RegionStore(be, 'l:');
+  st.cap = cap;
+  const big = new Uint8Array(40).fill(5), small = new Uint8Array(10).fill(6), other = new Uint8Array(30).fill(7);
+  await st.read('5', 0, 0);
+  const r1 = await st.write('5', 0, 0, big), r2 = await st.write('5', 0, 0, big);   // two copies: 80 bytes
+  const kept = JSON.stringify([...be.m.entries()].map(([k, v]) => [k, v.counter, Array.from(v.bytes)]));
+  await st.read('5', 1, 0);
+  const rNew = await st.write('5', 1, 0, other);                                     // 80 + 30 is past 100
+  const refused = rNew === 6 && !be.m.has('l:reg:5:1:0:a') && !be.m.has('l:reg:5:1:0:b');
+  const untouched = kept === JSON.stringify([...be.m.entries()].map(([k, v]) => [k, v.counter, Array.from(v.bytes)]));
+  const grow = await st.write('5', 0, 0, new Uint8Array(70).fill(8));                // 80 - 40 + 70 is past 100: refused, the old copies stay
+  const shrink = await st.write('5', 0, 0, small);                                   // smaller: allowed
+  await st.erase('5');
+  const after = await st.write('5', 1, 0, other);                                    // room again
+  return r1 === 1 && r2 === 1 && refused && untouched && grow === 6 && shrink === 1 && after === 1 && be.m.has('l:reg:5:1:0:a');
+}
+async function limitTests() {
+  check(await limitHolds(100), 'the total of the records: a new region is refused with status 6 when it is reached, the stored copies are untouched, a smaller write and room made by an erase work');
+  control(!(await limitHolds(Infinity)), 'a store with the total limit off stores a new region past it');
+  // the same number as the core's
+  const hpp = fs.readFileSync(path.join(repo, 'console', 'core', 'console_vox_region.hpp'), 'utf8');
+  const m = /kRegTotalBytes\s*=\s*int64_t\((\d+)\)\s*\*\s*1024\s*\*\s*1024/.exec(hpp);
+  check(m && Number(m[1]) * 1024 * 1024 === RegionStoreApi.MAX_TOTAL, 'the web total is the core\'s kRegTotalBytes (' + (m ? m[1] : '?') + ' MiB)');
+  // a record that was stored before this store was made counts (the total is read from the store, not started at zero)
+  const be = new MemBackend();
+  const a = new RegionStore(be, 'm:'); await a.read('9', 0, 0); await a.write('9', 0, 0, new Uint8Array(60).fill(1));
+  const b = new RegionStore(be, 'm:'); b.cap = 100; await b.read('9', 2, 0);
+  check((await b.write('9', 2, 0, new Uint8Array(60).fill(2))) === 6, 'a fresh page counts what the store already holds');
+}
+
 // the control: one record per region, written in place
 class NaiveStore extends RegionStore {
   write(world, rx, rz, bytes) {
@@ -233,6 +268,27 @@ async function runOne(M, src, cut, applyCut, naive, shared) {
   for (let m = 0; m <= begun; m++) if (hashes[m] === h) found = m;
   return { ok: found >= acked && found <= begun, found, acked, begun, dead: be.dead, h, hashes, keys: [...be2.m.entries()].map(([k, v]) => k + '#' + v.counter + '/' + v.bytes.length) };
 }
+// through the module: a cart that has stored a region, the total reached, builds in another region. The core must be told (bit 16, not 2), say it once in the log and keep what is stored.
+// A module built before the limit answers with bit 2: skipped with a line (the web modules are rebuilt at landing).
+async function moduleLimit(M, src, off) {
+  const be = new MemBackend();
+  const s = new Session(M, be, 'q:');
+  s.start(src); s.cam(0, 0);
+  await s.settle();
+  s.cmd(2, 9, 30, 6, 7); await s.still();
+  check(await s.flush(), 'limit: a first region is stored');
+  const before = JSON.stringify([...be.m.entries()].map(([k, v]) => [k, v.counter, Array.from(v.bytes)]));
+  s.store.cap = off ? Infinity : s.store.total();
+  s.cam(600, 0); await s.settle(); s.cmd(2, 600, 30, 6, 7); await s.still();
+  await s.flush();
+  for (let i = 0; i < 6; i++) { await s.tick(2000); await s.flush(); }
+  const bits = s.M._ec_reg_saved();
+  const text = Buffer.from(s.M.HEAPU8.subarray(s.M._ec_log_ptr(), s.M._ec_log_ptr() + s.M._ec_log_len())).toString('utf8');
+  const stored1 = [...be.m.keys()].some((k) => /:1:0:[ab]$/.test(k));
+  const untouched = before === JSON.stringify([...be.m.entries()].filter(([k]) => /:0:0:[ab]$/.test(k)).map(([k, v]) => [k, v.counter, Array.from(v.bytes)]));
+  const said = (text.match(/total limit/g) || []).length;
+  return { bits, said, stored1, untouched };
+}
 async function cuts(M, src) {
   // a run without a cut: how many store operations does it take
   const dry = new MemBackend(); let total = 0, base = 0;
@@ -262,6 +318,7 @@ async function cuts(M, src) {
 
 (async function main() {
   await recordsTests();
+  await limitTests();
   const factory = require(modulePath);
   const M = await factory();
   if (typeof M._ec_reg_pull !== 'function') {
@@ -272,6 +329,17 @@ async function cuts(M, src) {
   const src = cartSource();
   await sameWorld(M, src);
   await cuts(M, src);
+  {
+    const lim = await moduleLimit(M, src, false);
+    if ((lim.bits & 16) === 0 && (lim.bits & 2) !== 0) console.log('region_store_test: the module predates the total limit (bit 2 instead of 16): the module checks are skipped until the web modules are rebuilt');
+    else {
+      check((lim.bits & 1) && (lim.bits & 16) && !(lim.bits & 2), 'the module reports bit 16 (and not 2) when the total is reached (bits ' + lim.bits + ')');
+      check(lim.said === 1, 'the log says the limit once (' + lim.said + ')');
+      check(!lim.stored1 && lim.untouched, 'the new region is not stored and the stored one is untouched');
+      const off = await moduleLimit(M, src, true);
+      control(off.stored1 && !(off.bits & 16), 'with the limit off the new region is stored and no bit 16 is raised');
+    }
+  }
   console.log('region_store_test: ' + (failures ? 'FAIL' : 'PASS') + ' (' + checks + ' checks, ' + failures + ' failed)');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.log('FAIL exception ' + (e && e.stack || e)); process.exit(1); });

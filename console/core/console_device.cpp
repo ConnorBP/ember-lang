@@ -1510,7 +1510,8 @@ int64_t n_vox_endless(int64_t seed) {
 // far(h, block): the answer of an @far function (console_vox_far.hpp): h is 1 + the y of the top block of the cell (0 for none), block its id
 int64_t n_far(int64_t h, int64_t block) { return vox::far_pack(h, block); }
 // vox_saved(): 0 when everything the player changed is safely stored; else bits: 1 changes are waiting or being written, 2 the store is full or refused them (they stay
-// in memory and are tried again), 4 a stored region is damaged (the land there is made new, the region is not overwritten), 8 some changes could not be kept at all
+// in memory and are tried again), 4 a stored region is damaged (the land there is made new, the region is not overwritten), 8 some changes could not be kept at all,
+// 16 the cart's world files reached their total (kRegTotalBytes): a region that is not stored yet is not stored
 int64_t n_vox_saved() {
     Work wk;
     wk.extra = 1;

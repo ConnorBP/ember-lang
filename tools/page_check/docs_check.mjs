@@ -891,7 +891,6 @@ async function runModule(label, hash) {
 
 try {
   await g.send('Network.enable');
-  await g.send('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] });
   await g.send('Page.addScriptToEvaluateOnNewDocument', { source: "try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function () { return Promise.resolve(); } } }); } catch (e) {}" });
   await runModule('wasm', '');
   if (!process.env.ONLYEH) await runModule('wasm2js', '#js');

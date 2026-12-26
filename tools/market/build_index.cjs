@@ -173,6 +173,8 @@ function loadCatalogFromDir(cartsDir, officialPubKeys) {
       throw new Error('invalid market cart "' + slug + '": ' + shellCheck.error);
     }
     check.entry.shell = shellCheck.shell;
+    // the second signature (over the words) of an official release is delivered with it when it checks out
+    if (check.entry.official && typeof raw.meta_signature === 'string' && M.verifyMetaSignature(Object.assign({}, check.entry, { meta_signature: raw.meta_signature }))) check.entry.meta_signature = raw.meta_signature;
     entries.push({ entry: check.entry, sourceBuf, iconBuf });
   }
 

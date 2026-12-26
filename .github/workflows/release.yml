@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -76,7 +76,7 @@ jobs:
             --os linux --arch x86_64 \
             --version "${{ steps.ver.outputs.version }}" \
             --out-dir dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-linux-x86_64
           path: dist/*
@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install ARM64 cross-toolchain, arm64 SDL2, and QEMU
         run: |
           sudo dpkg --add-architecture arm64
@@ -167,7 +167,7 @@ jobs:
             --market-url "${{ inputs.market_url || 'https://ember.segfault.site/api/v1' }}" \
             --out "dist/ember-pocket-${{ steps.ver.outputs.version }}-portmaster-aarch64.zip"
           unzip -t "dist/ember-pocket-${{ steps.ver.outputs.version }}-portmaster-aarch64.zip" >/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-linux-aarch64
           path: dist/*
@@ -176,10 +176,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: MINGW64
           update: true
@@ -224,7 +224,7 @@ jobs:
             --os windows --arch x86_64 \
             --version "${{ steps.ver.outputs.version }}" \
             --out-dir dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-windows-x86_64
           path: dist/*
@@ -233,7 +233,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Resolve version
         id: ver
         run: |
@@ -261,7 +261,7 @@ jobs:
             --os macos --arch arm64 \
             --version "${{ steps.ver.outputs.version }}" \
             --out-dir dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-macos-arm64
           path: dist/*
@@ -277,7 +277,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user python3 zip unzip
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Let git read the checkout
@@ -288,7 +288,7 @@ jobs:
         run: |
           bash tools/build_handheld_runtime.sh --sysroot "$RUNNER_TEMP/sysroot" --out dist-handheld --build-dir build_handheld_runtime \
             --jobs "$(nproc)" --version "${GITHUB_REF_NAME}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-handheld-runtime
           path: dist-handheld/*
@@ -305,7 +305,7 @@ jobs:
       contents: write
     steps:
       - name: Download all release archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-files
           merge-multiple: true
@@ -314,7 +314,7 @@ jobs:
           cd release-files
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-bundle-all
           path: release-files/*
