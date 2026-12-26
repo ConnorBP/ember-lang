@@ -109,12 +109,12 @@ jobs:
       - shell: msys2 {0}
         run: |
           cd build
-          # Excludes are ANCHORED: only the two timing benchmarks and the
-          # in_context_threads test (excluded after a runner SEGFAULT, ba88e27)
-          # are skipped. The old unanchored 'bench' also dropped the
+          # Excludes are ANCHORED: only the two timing benchmarks are skipped
+          # (in_context_threads runs again: it was excluded after a runner SEGFAULT in ba88e27, and
+          # 3,800 runs on Linux, also under ASan and ThreadSanitizer, found nothing). The old unanchored 'bench' also dropped the
           # bench_output_names / bench_codegen_paths_selftest correctness tests.
           # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 runs all of them (linux-arm64-qemu runs only filter_lab_selftest).
-          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
       - name: Validation gate
         shell: msys2 {0}
         run: |
@@ -189,7 +189,7 @@ jobs:
         run: |
           cd build
           # backend_conf (the wasm backend's conformance suite, about 9 minutes of ctest on 6 cores) runs in the backend-conf job only.
-          ctest -I ${{ matrix.shard }},,2 -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf' \
+          ctest -I ${{ matrix.shard }},,2 -E '^(bench_ember_vs_as|bench_codegen_paths)$' -LE 'soak|backend_conf' \
             --timeout 120 --output-on-failure
       # Every bundled game, 1,800 scripted ticks, on the real AArch64 JIT at level 2 and at level 0, each against the interpreter (so level 2 against level 0
       # as well). A game that fails to load, never runs its ticks, differs in any tick summary or falls back to the interpreter is a failure.
@@ -810,7 +810,7 @@ jobs:
   # slowest ctests in sixths (`shard` K/6: MATH_MATRIX_SHARD for math_semantics_matrix, EMBER_TEST_SHARD for ember_test_cli, which `ember test` and
   # tests/run_math_matrix.sh read; the command lines in CMakeLists.txt stay as they are) next to one of the other slow tests each, and `rest` runs
   # everything else (a new test lands there by itself). tools/ci/check_ci_coverage.py fails when a sixth is missing, a test is in no group or in two.
-  # Left out here because linux-arm64-bti, macos-arm64 or another job runs them: the benchmarks, in_context_threads, and the filter lab suites
+  # Left out here because linux-arm64-bti, macos-arm64 or another job runs them: the benchmarks, in_context_threads (macos-arm64 runs it on a real core), and the filter lab suites
   # howl, cascade, prism, squelch and controls (macos-arm64 runs all of them on a real ARM64 core: 1 to 4 minutes each; emulated they took 17 to 45).
   # filter_lab_selftest stays here. The compiler cache is restored in every group and saved by `rest` on a push to master.
   linux-arm64-qemu:
@@ -925,7 +925,7 @@ jobs:
         run: |
           cd build_linux_x64
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
-            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_gl_counts|pocket_messages_e2e)$'
+            -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_gl_counts|pocket_messages_e2e)$'
       # The games on the x64 JIT at level 2 and level 0, each against the interpreter (the same step as in macos-arm64): a game that fails to load,
       # never runs its ticks, differs in any tick summary or falls back is a failure.
       - name: Games (level 2 and level 0 against the interpreter)

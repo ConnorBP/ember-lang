@@ -2,7 +2,6 @@
 # `name reason` for a ctest name or a script path; `re:PATTERN reason` for a regular expression over ctest names.
 bench_ember_vs_as timing benchmark of the Windows build (AngelScript comparison); a timing is not a pass or fail
 bench_codegen_paths timing benchmark; its correctness part is the ctest bench_codegen_paths_selftest, which runs
-in_context_threads TEMP
 vst3_abi_validator the SDK's validator target is not built under MinGW ("Not Run" in the vst3-windows job of 2026-12-24)
 vst3_soak 30 s real-time soak of the VST3 wrapper (label soak); needs a quiet machine, run by hand before a release
 linux_market_live asks the live Market site; no CI job may call the live site (run by hand with console/linux/test_market_live.sh)
@@ -10,7 +9,7 @@ re:^(fp|hb)_ the filter and music plugin tests live in .github/workflows/filter-
 .agents/hooks/check_todos_on_stop.py an agent hook of the developer machine, not part of the product
 console/linux/test_qemu_oldglibc.sh run weekly and by hand by .github/workflows/oldglibc-weekly.yml (steps 1 to 5; the 47 minute golden run under QEMU, --full-headless, stays manual); not in the pull-request jobs because it builds three more aarch64 programs and its time on a runner is not measured yet
 # Left out of linux-arm64-qemu on purpose (checked on a build configured with -DEMBER_TEST_SHARDS=8):
-qemu:re:^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$ see the three entries above
+qemu:re:^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$ the benchmarks: see the two entries above; in_context_threads runs in macos-arm64 on a real ARM64 core (the emulated threads add nothing)
 qemu:re:^filter_lab_(howl|cascade|prism|squelch|controls)$ macos-arm64 runs the same suites on a real ARM64 core in 1 to 4 minutes; emulated 17 to 45
 qemu:re:^backend_conf_ label backend_conf: the backend-conf job runs the whole suite (wasm and x64 JIT, node)
 qemu:re:^list_model(_fault_[0-9]+)?$ macos-arm64 runs them on a real ARM64 core (1 to 3 minutes each); emulated 15 and more. list_safety and list_store stay in the group
