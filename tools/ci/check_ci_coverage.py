@@ -382,7 +382,10 @@ def main():
                     work.append(f)
         # templates such as ${id}_test.cjs: expanded with the values of a
         # `for id in a b c;` loop in the same text, or of a matrix `tests:` list
-        loops = {m.group(1): m.group(2).split() for m in re.finditer(r'for\s+(\w+)\s+in\s+([^;]+);\s*do', text)}
+        # (every loop over the same variable counts: check_console_web.sh has several `for t in ...` loops, and the last one used to hide the others)
+        loops = {}
+        for m in re.finditer(r'for\s+(\w+)\s+in\s+([^;]+);\s*do', text):
+            loops.setdefault(m.group(1), []).extend(m.group(2).split())
         for tm in set(t for t in re.split(r'[\s"\'=:(),;]+', text) if '$' in t and re.search(r'\.(sh|cjs|mjs|js|py)$', t)):
             vm = re.search(r'\$\{?(\w+)\}?[^$]*$', tm)
             vals = loops.get(vm.group(1)) or (sorted(matrix_vals) if vm.group(1) == 'n' else [])

@@ -87,9 +87,6 @@ ok = all(n in sh for n in ('b_test.sh', 'd_test.sh')) and not any(n in sh for n 
 sys.exit(0 if ok else 1)
 PY
 then echo "ok   comments are cut from shell and js text, code is kept"; else echo "FAIL strip_comments"; fails=$((fails + 1)); fi
-rm -f "$W8" "$W9"
-rm -f "$W6" "$W7"
-rm -f "$W" "$W2" "$W3" "$W4" "$W5"
-rmdir "$TMP" 2>/dev/null || true
+# (the scratch folder $TMP is left behind: nothing here deletes)
 if [ $fails -ne 0 ]; then echo "test_check_ci_coverage: $fails FAILED"; exit 1; fi
 echo "test_check_ci_coverage: PASS"
