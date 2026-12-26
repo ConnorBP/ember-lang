@@ -175,7 +175,8 @@
       put('btnStart', gx + dia + W.GAP, cy - W.ZH / 2, W.ZW, W.ZH, 38, 13);
       const sx = x0(rowW[1]);
       put('stickR', sx, y2, st, st);
-      put('btnR3', sx + st + W.GAP, y2 + st / 2 - W.ZC / 2, W.ZC, W.ZC, 34, 20);
+      put('btnR3', sx + st + W.GAP, y2 + 2, W.ZC, W.ZC, 34, 20);
+      put('btnMute', sx + st + W.GAP, y2 + st - W.ZC - 2, W.ZC, W.ZC, 28, 28);
     } else {
       const sx = x0(rowW[0]);
       put('stickL', sx, y1, st, st);
@@ -434,7 +435,7 @@
 
 
     // ---- the sideways layout: wideLayout()'s rectangles onto the page's elements (inline left, top, width and height; the shell gets the class pw) ----
-    const WIDE_IDS = ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn'];
+    const WIDE_IDS = ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn', 'btnMute'];
     let wideOn = false;
     function wideEl(id) { return (shellEl && shellEl.querySelector('#' + id)) || (doc ? doc.getElementById(id) : null); }
     function setBox(node, r, vars) {

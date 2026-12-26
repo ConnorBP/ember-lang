@@ -141,7 +141,7 @@
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'), interp: $('chkInterp'),
-    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
+    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), mute: $('btnMute'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
@@ -2936,6 +2936,8 @@
   function applySoundButton() {
     el.sound.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
     el.sound.textContent = prefs.muted ? 'Muted' : 'Sound';
+    el.mute.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
+    el.mute.title = prefs.muted ? 'Sound on (M)' : 'Mute (M)';
     audio.setMuted(prefs.muted);
   }
   function applyMusicButton() {                     // shown only with ?mfirst=1, until the user rules (plan_PHASE2 U2)
@@ -2991,10 +2993,15 @@
     if (!el.screenPop.hidden && !ev.target.closest('.tb-screen')) closeScreenPop(false);
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
-  el.sound.addEventListener('click', function (ev) {
+  function toggleMute() {
     if (audioWake.soundClick()) { prefs.muted = !prefs.muted; applySoundButton(); savePrefs(); }
     audioWake.note();
-    handBack(ev);
+  }
+  // the toolbar's Sound button and the speaker button on the console are one setting; M does the same while the game has the keys
+  [el.sound, el.mute].forEach(function (b) { b.addEventListener('click', function (ev) { toggleMute(); handBack(ev); }); });
+  document.addEventListener('keydown', function (e) {
+    if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !keyActive()) return;
+    e.preventDefault(); toggleMute();
   });
   el.musicBtn.addEventListener('click', function () {
     prefs.music = !prefs.music; applyMusicButton(); savePrefs();

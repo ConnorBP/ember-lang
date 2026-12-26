@@ -1505,3 +1505,10 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
   - [ ] Lantern Wall: on a night with many foes the early part is small (night 6 reference plan: 17 percent, 169 points); whether that reads as a reward is for a playtest.
   - [ ] Tidewatch: the board is still dark (TW_PAR_MEASURED 0). An earlier campaign's markers and a new kill are compared with the guessed par, so a later measured par could order them differently; only one marker set can be stored.
   - [ ] Human playtest of the Bellfly lane mark and the Hush Cloud dots on the handheld, as the builder said.
+
+## A Mute Button On The Console (2026-12-26, branch `feat/mute-button`)
+
+- [x] A speaker button on the console itself (both shells, a phone upright and sideways) and the key M: the same setting as the toolbar's Sound button, remembered (the owner's wish: listening to one's own music). Page check `mute_check.mjs`, in the page checks on GitHub.
+- [x] Wave 2 (#141) is merged and live: the games are files the page fetches, the shader extras, the clearer messages.
+- [ ] Muted, the page's audio context goes on running (silent). Whether a phone's own music player ever pauses for that is not tried on a real phone.
+

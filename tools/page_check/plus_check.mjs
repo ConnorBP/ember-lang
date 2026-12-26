@@ -56,7 +56,7 @@ const ZONE = `function zone(e) { const r = e.getBoundingClientRect(); let L = r.
     if ([l, t, w, h].every(isFinite) && w > 0 && h > 0) { const x0 = r.left + (parseFloat(es.borderLeftWidth) || 0) + l, y0 = r.top + (parseFloat(es.borderTopWidth) || 0) + t; L = Math.min(L, x0); T = Math.min(T, y0); R = Math.max(R, x0 + w); B = Math.max(B, y0 + h); } }
   return [L, T, R, B]; }`;
 const GEO = `(() => { ${ZONE}
-  const ids = 'stickL stickR dpad btnA btnB btnX btnY btnL1 btnL2 btnR1 btnR2 btnL3 btnR3 btnSelect btnStart infoBtn'.split(' ');
+  const ids = 'stickL stickR dpad btnA btnB btnX btnY btnL1 btnL2 btnR1 btnR2 btnL3 btnR3 btnSelect btnStart infoBtn btnMute'.split(' ');
   const o = { w: innerWidth, h: innerHeight, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, c: {}, z: {} };
   for (const i of ids) { const e = document.getElementById(i); if (!e) continue; const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue; o.c[i] = [r.left, r.top, r.right, r.bottom]; o.z[i] = zone(e); }
   const fab = document.querySelector('.ph-fab'); if (fab && fab.getBoundingClientRect().width) { const r = fab.getBoundingClientRect(); o.fab = [r.left, r.top, r.right, r.bottom]; }
@@ -123,7 +123,7 @@ async function layoutSection() {
     if (mob) {
       // zones
       const k = Object.keys(pl.z), small = [];
-      for (const i of k) { const z = pl.z[i], zw = z[2] - z[0], zh = z[3] - z[1]; const min = side ? (FACE.includes(i) ? 44 : STICKS.includes(i) ? 96 : 40) : (FACE.includes(i) || ['btnL3', 'btnR3', 'btnSelect', 'btnStart'].includes(i) ? 40 : i === 'infoBtn' ? 36 : STICKS.includes(i) ? 60 : i === 'dpad' ? 60 : w <= 330 ? 24 : 36); /* 320 wide: the shoulders give way to the game screen (26 px wide, full height) */ if (Math.min(zw, zh) < min - 0.5) small.push(`${i} ${zw.toFixed(0)}x${zh.toFixed(0)}<${min}`); }
+      for (const i of k) { const z = pl.z[i], zw = z[2] - z[0], zh = z[3] - z[1]; const min = side ? (FACE.includes(i) ? 44 : STICKS.includes(i) ? 96 : 40) : (FACE.includes(i) || ['btnL3', 'btnR3', 'btnSelect', 'btnStart'].includes(i) ? 40 : i === 'infoBtn' || i === 'btnMute' ? 36 : STICKS.includes(i) ? 60 : i === 'dpad' ? 60 : w <= 330 ? 24 : 36); /* 320 wide: the shoulders give way to the game screen (26 px wide, full height) */ if (Math.min(zw, zh) < min - 0.5) small.push(`${i} ${zw.toFixed(0)}x${zh.toFixed(0)}<${min}`); }
       check(small.length === 0, `${tail}: tap zones big enough` + (small.length ? ' (' + small.join(', ') + ')' : ''));
       const hit = [], list = k.slice(); if (pl.fab) { list.push('fab'); pl.z.fab = pl.fab; }
       for (let a = 0; a < list.length; a++) for (let c = a + 1; c < list.length; c++) if (zonesOverlap(list[a], pl.z[list[a]], list[c], pl.z[list[c]])) hit.push(list[a] + '+' + list[c]);
