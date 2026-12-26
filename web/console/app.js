@@ -1783,6 +1783,9 @@
   // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
   // Opens a cart. A game whose text is not here yet is fetched first (a newer request, or a failure that sends the player to the launcher, ends the wait).
   let coldSeq = 0, coldSign = 0, coldShown = false;
+  // coldWaitId: the game whose text is awaited, else null. While it is, the cart on screen (the launcher, under the LOADING sign) is given no buttons, so that
+  // a second press cannot ask for another game unseen; coldMask: the buttons still held when the wait ended, kept from the cart until they are let go.
+  let coldWaitId = null, coldMask = 0;
   // While a game's text is on its way the screen says LOADING, so that a press of A in the launcher is seen to have been taken (the status line is
   // not on screen in a phone or a frame). Only after a moment: a text that comes at once shows nothing. The page's own start keeps its sign.
   function coldWaiting(on) {
@@ -1791,19 +1794,20 @@
     else if (coldShown) { coldShown = false; el.loading.hidden = true; }
   }
   function coldLoadCart(id) {
+    if (coldWaitId !== null && coldWaitId === id) return;   // already on its way: the sign stays as it is
     const seq = ++coldSeq, c = cartById(id);
-    coldWaiting(false);
+    coldWaiting(false); coldWaitId = null;
     if (!c || !c.lazy) { coldLoadCartNow(id); return; }
     say2('Loading ' + c.title + ' ...');
-    coldWaiting(true);
+    coldWaiting(true); coldWaitId = id;
     cartTextReady(c).then(function () {
       if (seq !== coldSeq) return;
-      coldWaiting(false);
+      coldWaiting(false); coldWaitId = null;
       if (cartReady) { persistDraft(); persistView(); }   // the cart on screen stayed open during the wait: what was typed meanwhile is its own
       coldLoadCartNow(id); rebuildPicker();
     }, function (e) {
       if (seq !== coldSeq) return;
-      coldWaiting(false);
+      coldWaiting(false); coldWaitId = null;
       const why = String((e && e.message) || e), hasLauncher = carts.some(function (x) { return x.id === 'launcher'; });
       const runs = cartReady && loaded && !crashed && cartId === 'launcher';   // asked for from the launcher, which still runs: it stays as it is
       addLog('could not load ' + id + ': ' + why, 'err');
@@ -2568,7 +2572,9 @@
         } else {
           chordTicks = 0;
         }
-        const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
+        let b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
+        if (coldWaitId !== null) { coldMask = -1; b = 0; }                 // a game is on its way: no buttons for the cart on screen
+        else if (coldMask) { coldMask &= rawB; b &= ~coldMask; }           // and afterwards none of those still held, until they are let go
         const tt = performance.now();
         if (renderer.hostBeforeTick) safe(function () { renderer.hostBeforeTick(M); });   // before(): the picture before lives on the chip, the core must not work it out
         const rc = safe(function () { return tickCore(b, sf.axes); });
