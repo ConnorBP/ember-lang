@@ -169,6 +169,9 @@ struct InterpArena {
         for (size_t i = m.chunk + 1; i <= cur && i < chunks.size(); ++i) chunks[i].used = 0;
         cur = m.chunk;
         if (!chunks.empty()) chunks[cur].used = m.used;
+        // Nothing live any more (the outermost invocation returned): give the extra chunks back, so a deep recursion's
+        // memory does not stay with the thread (the first chunk stays: most ticks fit in it).
+        if (m.chunk == 0 && m.used == 0 && chunks.size() > 1) chunks.resize(1);
     }
     void* alloc_zero(size_t n) {
         n = (n + 15) & ~size_t(15);
