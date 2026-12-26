@@ -70,7 +70,12 @@
   function cartSource(name) {
     var n = M._ec_cart_count();
     for (var i = 0; i < n; i++) {
-      if (M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)) === name) return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i));
+      if (M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)) === name) {
+        if (M._ec_cart_src_len(i) > 0) return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i));
+        // the module holds the launcher's text only: the game is the file the page fetches (a bench page: a synchronous request is fine here)
+        var x = new XMLHttpRequest(); x.open('GET', '../carts/' + name + '.ember', false); x.send(null);
+        return x.status === 200 ? x.responseText : '';
+      }
     }
     return '';
   }

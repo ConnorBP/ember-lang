@@ -45,6 +45,26 @@ async function page(request) {
   return (await cache.match(SCOPE, { ignoreVary: true })) || failed || Response.error();
 }
 
+// The games the page fetches (carts/NAME.ember?v=<start of its SHA-256>, and the list carts/index.json): not precached, so that a first visit does not
+// download them twice. A game's address names its content, so a cached one is always right; the list is asked for first and the cached one serves offline.
+async function game(event, url) {
+  const request = event.request;
+  const cache = await caches.open(CACHE);
+  if (url.pathname.endsWith('.ember')) {
+    const hit = await cache.match(request, { ignoreVary: true });
+    if (hit) return hit;
+  }
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.type === 'basic') event.waitUntil(cache.put(request, response.clone()));
+    return response;
+  } catch (error) {
+    const old = await cache.match(request, { ignoreVary: true });
+    if (old) return old;
+    throw error;
+  }
+}
+
 async function asset(event, url) {
   const request = event.request;
   const cache = await caches.open(CACHE);
@@ -71,5 +91,6 @@ self.addEventListener('fetch', function (event) {
     if (PAGE_PATHS.includes(url.pathname)) event.respondWith(page(request));
     return;
   }
+  if (url.pathname.startsWith(SCOPE_PATH + 'carts/')) { event.respondWith(game(event, url)); return; }
   event.respondWith(asset(event, url));
 });

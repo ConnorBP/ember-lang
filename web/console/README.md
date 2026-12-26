@@ -45,7 +45,15 @@ The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `
 and they open as a project of several files. `node tools/bundle_carts.cjs` joins each directory into the single `console/carts/<id>.ember` that the console module
 embeds, with the bundler of the page (`cart_bundle.js`); `--check` exits 1 when a bundle is stale (`tools/check_console_web.sh` runs it). The page splits the embedded text
 back into its files, so an unedited shipped cart is still the stock cart (a short `?cart=` link, one `prev:` copy only for a project that differs), and only the files you
-change are stored. HELLO is still one file. After editing a part: run the tool, then rebuild the modules with `tools/build_console_web.sh`.
+change are stored. HELLO is still one file. After editing a part: run the tool, then `node tools/build_web_carts.cjs`.
+
+**Where the games live.** The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened
+(`carts/<id>.ember`, a copy of `console/carts/<id>.ember`), and quietly after the first picture, so that an open page plays without a network. `carts/index.json`
+lists them with the length and the SHA-256 of each; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated
+site can never mix versions, and a game that fails the check leaves the player in the launcher with a line in the log. `node tools/build_web_carts.cjs` writes the folder
+(committed; `--check` exits 1 when it is stale and `tools/check_console_web.sh` runs it). The module still holds each game's name, icon and the first 4096 bytes of its text
+(the `@cart.*` header), so a changed game needs a new module only when its header or icon changed (`tools/console_inputs_hash.sh`). A module that still holds every text
+(an older one) runs as before. The staged site does not precache `carts/`; its worker caches each game as it comes.
 
 ## Share and My carts
 

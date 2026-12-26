@@ -74,7 +74,7 @@ def after(site):
             bytes_ = os.path.getsize(os.path.join(dirpath, name))
             if rel == 'sw.js':
                 continue
-            if rel in UNPRECACHED:
+            if rel in UNPRECACHED or rel.startswith('carts/'):   # the games (carts/): fetched by the page after its first picture, cached by the worker as they come
                 runtime[rel] = bytes_
                 continue
             size += bytes_

@@ -144,7 +144,9 @@ check(precache.every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(pl
   check(/font-display:\s*swap/.test(fcss) && staged.includes('fonts/OFL-Archivo.txt') && staged.includes('fonts/OFL-JetBrainsMono.txt'), 'fonts swap in, and each family ships its licence');
 }
 check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === 'sw.js'), 'the wasm2js fallback and the worker itself are not precached');
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js');
+check(staged.some((f) => f.startsWith('carts/')) && !precache.some((e) => plain(e).startsWith('carts/')) && /async function game\(/.test(swText) && /'carts\/'/.test(swText),
+  'the games the page fetches (carts/) are not precached (a first visit would download them twice); the worker caches them as they come');
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !f.startsWith('carts/'));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {
