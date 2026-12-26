@@ -1441,7 +1441,15 @@ fn things_probe() {
     vox::reg_test_knob(7, 0);
     control("a loader that does not check the things section", slipped);
     // 1,000,000 damaged files: the bytes of the good file changed (one to four bytes), cut or lengthened; none may crash or read outside (the sanitizer build proves it)
-    int64_t taken = 0;
+    // what a taken file holds is looked at too: a loader without the range checks lets a kind 0 or a thing older than the clock through (the control below, by the same fuzz)
+    auto things_out_of_range = [](const std::vector<uint8_t>& f) {
+      std::vector<vox::StoredThing> t;
+      int64_t c = 0, bad = 0;
+      if (!vox::reg_parse_things_for_test(f.data(), f.size(), 31, 3, -2, &t, &c)) return int64_t(1);
+      for (const auto& s : t) bad += (s.kind < 1 || s.kind > 255 || s.ago < 0 || s.ago > c || s.x < 0 || s.x > 15 || s.z < 0 || s.z > 15 || s.y < 0 || s.y > 127 || s.piece < 0 || s.piece > 1023) ? 1 : 0;
+      return bad;
+    };
+    int64_t taken = 0, out_of_range = 0;
     for (int i = 0; i < 1000000; ++i) {
       std::vector<uint8_t> f = good;
       const int k = 1 + rnd(4);
@@ -1449,16 +1457,19 @@ fn things_probe() {
       const int m = rnd(8);
       if (m == 0) f.resize(size_t(rnd(int(f.size()))));
       else if (m == 1) { const int more = 1 + rnd(40); for (int j = 0; j < more; ++j) f.push_back(uint8_t(rnd(256))); }
-      if (vox::reg_validate(f.data(), f.size(), 31, 3, -2)) ++taken;
+      if (vox::reg_validate(f.data(), f.size(), 31, 3, -2)) { ++taken; out_of_range += things_out_of_range(f); }
     }
+    ok(out_of_range == 0, "of the damaged files that were taken, none holds a thing outside its ranges (a kind 0, a thing older than the world's clock): " + std::to_string(out_of_range));
     ok(taken < 1000000, "1,000,000 damaged files did not crash the loader (" + std::to_string(taken) + " of them were still files that check out)");
     vox::reg_test_knob(7, 1);
+    int64_t slipped_fuzz = 0;
     for (int i = 0; i < 200000; ++i) {   // and with the checks off the loader's own bounds still hold (the control must not be a crash either)
       std::vector<uint8_t> f = good;
       f[size_t(rnd(int(f.size())))] = uint8_t(rnd(256));
-      (void)vox::reg_validate(f.data(), f.size(), 31, 3, -2);
+      if (vox::reg_validate(f.data(), f.size(), 31, 3, -2)) slipped_fuzz += things_out_of_range(f);
     }
     vox::reg_test_knob(7, 0);
+    control("the fuzz against a loader that does not check the things section (" + std::to_string(slipped_fuzz) + " things out of range got through)", slipped_fuzz > 0);
   }
   vox::reg_test_knob(0, 0);
 }
