@@ -7718,14 +7718,16 @@ fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
         lab_tail(id);
     }
 }
+const LAB_OFF: i64 = 400;        // where the label is measured: this far left of the screen, so nothing of the measuring is ever seen
 fn draw_label() {
     if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }
     let id: i64 = hand_held();
     let bright: bool = g_lab_t > 0;
     if (id == 0 && !bright) { return; }
     let y: i64 = 112;
-    // the width: the name, and while bright what the button does
-    cursor(0 - 100, y);
+    // the width: the name, and while bright what the button does. Measured far off the screen's left (LAB_OFF): a label can be 140 wide, and measured from -100 its end
+    // showed at the left edge beside the plate of a thing in the right slots
+    cursor(0 - LAB_OFF, y);
     let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
     g_lab_long = 0;
     if (bright && id != 0) {
@@ -7733,9 +7735,9 @@ fn draw_label() {
         let st: i64 = e + 6;
         cursor(st, y); let u: i64 = lab_use(id);
         cursor(st, y); let ul: i64 = item_use(id);
-        if (ul > st && ul + 100 <= 140) { g_lab_long = 1; e = ul; } else if (u > 0 - 1000) { e = u; }
+        if (ul > st && ul + LAB_OFF <= 140) { g_lab_long = 1; e = ul; } else if (u > 0 - 1000) { e = u; }
     }
-    let w: i64 = e + 100;
+    let w: i64 = e + LAB_OFF;
     let mid: i64 = 8 + g_sel * 18 + 9;
     let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
     // always on a dark plate: the name must read on sand, snow, water and beside a lamp (the plate is small and flat, rows 110 to 119)

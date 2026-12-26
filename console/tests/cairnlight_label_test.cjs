@@ -45,6 +45,19 @@ const C_NIGHT = 1;
   e = peek();
   console.log('  rimekale plate ' + plate());
   check(e[0] === 0 && e[1] > 100, 'label: rimekale leaf, whose long text does not fit, keeps the short hint (long ' + e[0] + ')');
+  // a wide label in the last slot: its plate ends at the right edge and nothing else is drawn in its rows. (The width is measured by drawing the words off the screen; measured
+  // from too near, the end of a wide label showed at the left edge.) The rows left of the plate are the same picture as a moment later with the name alone.
+  s.cmd(4, 7, 6, 9); s.tick(0);
+  const plateX0 = () => { const fb = s.fb(); let x0 = 999; for (let y = 110; y < 120; y++) for (let x = 0; x < 160; x++) if ((fb[y * 160 + x] & 15) === C_NIGHT) x0 = Math.min(x0, x); return x0; };
+  sel(7);
+  for (let i = 0; i < 20; i++) s.tick(0);   // the hand has come up again
+  e = peek();
+  const xb = plateX0(), bright = s.fb();
+  for (let i = 0; i < 130; i++) s.tick(0);
+  const dim = s.fb();
+  let stray = 0; for (let y = 108; y < 122; y++) for (let x = 0; x < xb - 1; x++) if (bright[y * 160 + x] !== dim[y * 160 + x]) stray++;
+  check(e[0] === 1 && e[2] === 7 && xb >= 10 && xb < 60, 'label: the last slot shows the long text on a wide plate that starts at x ' + xb);
+  check(stray === 0, 'label: nothing of the measuring shows left of the plate (' + stray + ' pixels differ from the picture with the name alone)');
   if (failures) { console.log('cairnlight_label_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_label_test: PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -85,7 +85,44 @@ async function boltTicks(all) {
   }
   return t0 < 0 || t1 < 0 ? -1 : t1 - t0;
 }
+// few creatures, one of them nearer than the rest (it takes turns more often): 5 Tufts by day with no new ones arriving, one 8 blocks away, four 26 or more.
+// The longest wait of any of them, the most thinkers in a tick, and how often the near one and the far ones had their turn.
+async function few() {
+  const M = await L.openModule(MODULE);
+  const s = new L.Sess(M);
+  s.start(SRC, 42);
+  let st = s.tick(0);
+  while (st.mode === 0) st = s.tick(0);
+  s.cmd(2); s.tick(0); s.cmd(26, 1); s.tick(0); s.cmd(44); s.tick(0);
+  for (let i = 0; i < 140; i++) s.tick(0);
+  s.cmd(3, 12000); s.tick(0);
+  put(s, 60.5, 17, 66.5);
+  s.cmd(33); s.tick(0);
+  s.cmd(88); s.tick(0);                       // no spawns while this runs
+  s.cmd(22, 1, 60, 17, 74); s.tick(0);        // slot 0: 8 blocks south
+  for (let i = 0; i < 4; i++) { s.cmd(22, 1, 50 + i * 6, 17, 93); s.tick(0); }
+  s.cmd(83); s.tick(0);
+  let gap = 0, maxThink = 0, alive = 0, nearTurns = 0, farTurns = 0, nearOut = 0;
+  const B12 = 12 * 256 * 12 * 256, B24 = 24 * 256 * 24 * 256;
+  for (let t = 0; t < 400; t++) {
+    s.cmd(89); const e = s.tick(0).extra;     // every tick: [ticks since its turn (-1: nobody), distance squared] x 16, the most thinkers, the longest wait
+    const cr = []; for (let i = 0; i < 16; i++) if (e[i * 2] >= 0) cr.push({ since: e[i * 2], d2: e[i * 2 + 1] });
+    alive = Math.max(alive, cr.length); maxThink = e[32]; gap = e[33];
+    const near = cr.filter((c) => c.d2 < B12), far = cr.filter((c) => c.d2 >= B24);
+    if (cr.length !== 5 || near.length !== 1 || far.length !== 4) { if (t > 0) nearOut++; continue; }
+    if (process.env.THINK_DEBUG && t < 30) console.log('  few', t, cr.map((c) => c.since + (c.d2 < B12 ? 'n' : 'f')).join(' '));
+    if (near[0].since === 0) nearTurns++;
+    farTurns += far.filter((c) => c.since === 0).length / 4;
+  }
+  return { gap, maxThink, alive, nearTurns, farTurns, nearOut };
+}
 (async () => {
+  const f = await few();
+  console.log('  few: ' + JSON.stringify(f));
+  check(f.alive === 5 && f.nearOut === 0, 'think, few: five creatures, one within 12 blocks and the others far, for the whole run (' + f.alive + ')');
+  check(f.maxThink === 1, 'think, few: one thinks in a tick (a third of five), ' + f.maxThink);
+  check(f.gap <= 6, 'think, few: none of the far ones waits more than 6 ticks while the near one goes first (' + f.gap + ')');
+  check(f.nearTurns > f.farTurns, 'think, few: the near one has its turn more often than a far one (' + f.nearTurns + ' against ' + f.farTurns + ' turns)');
   const turns = await scene(false);
   if (process.env.THINK_DEBUG) for (const t of [0, 40, 79]) console.log('  t' + t + ' ' + turns.pos[t].map((c) => (c.k ? [Math.round(c.x / 256), Math.round(c.z / 256), c.st, Math.round(Math.sqrt(c.d2) / 256)].join(':') : '-')).join(' '));
   check(turns.alive >= 12, 'think: many creatures are about (' + turns.alive + ')');
