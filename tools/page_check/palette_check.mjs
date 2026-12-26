@@ -50,10 +50,16 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     const p = await live(13);
     check(p[0] === 255 && p[1] === 0 && p[2] === 0, T('the running game shows it (' + p.join(',') + ')'));
     check(await ev("document.querySelectorAll('.pl-hex')[13].value") === 'ff0000', T('the panel shows the new value'));
+    const bg = (n) => ev("(function () { const e = Array.prototype.filter.call(document.querySelectorAll('.ed-hl .pn.sw-13'), function (x) { return x.textContent === 'TERRAC'; })[0]; return e ? getComputedStyle(e).backgroundColor : 'none'; })()");
+    check((await bg()) === 'rgb(255, 0, 0)', T('code colours: the name TERRAC in the editor is drawn in its new colour (' + (await bg()) + ')'));
+    check(await ev("document.querySelectorAll('.ed-hl .pn').length >= 16"), T('code colours: the names of the palette text are drawn in their colours'));
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('0d0a0c:SOOT'); const line = ta.value.slice(0, i).split('\\n').length; ta.scrollTop = Math.max(0, (line - 3) * 20); ta.dispatchEvent(new Event('scroll')); document.querySelector('.ed-hl').scrollIntoView({ block: 'start' }); })()"); await sleep(300);
+    if (!mobile) await S.shot(label + '_code_colours');
     await S.shot(label + '_palette_changed');
     await undo();
     check((await text()) === before, T('one Undo gives the old text back, byte for byte'));
     check((await ev("document.querySelectorAll('.pl-hex')[13].value")) === 'e6732c', T('the panel follows the Undo'));
+    check((await bg()) === 'rgb(230, 115, 44)', T('code colours: and the name goes back to its old colour (' + (await bg()) + ')'));
     // two changes: two steps
     await typeHex(1, '112233'); await typeHex(2, '445566');
     const two = await text();

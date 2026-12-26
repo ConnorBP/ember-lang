@@ -243,6 +243,38 @@ section('lexer: 130,000 lines (whole-file flips, mass delete)');
   console.log('   130k-line section: ' + ((now() - T0) / 1000).toFixed(1) + ' s');
 }
 
+section('lexer: the names of the cart colours (code colours)');
+{
+  const CART = 'const T: i64 = 5;\nfn load() {\n    palette(r"""\n        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a*3:SLATE\n        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST\n        3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER\n        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE\n    """);\n}\nfn f() { color(FOG); let x: i64 = MOSS + TIDE; // EMBER\n}\n';
+  const slots = Lex.paletteSlots(CART);
+  eq([slots.VOID, slots.SLATE, slots.MOSS, slots.TIDE, slots.NIGHT], [0, 3, 4, 15, 1], 'paletteSlots gives each name its slot from the first 16 tokens');
+  const sixteen = (a) => 'palette("' + a.concat(Array(16 - a.length).fill('000000')).join(' ') + '");';
+  eq(Object.keys(Lex.paletteSlots(sixteen(['123456:ONE', '654321:TWO', '111111:ONE']))), ['ONE', 'TWO'], 'the first slot of a name wins');
+  eq(Object.keys(Lex.paletteSlots('x 123456:ONE 654321:TWO')), [], 'six-digit words outside a palette block are not slots');
+  eq(Object.keys(Lex.paletteSlots(sixteen(['123456:lower', '123456:TOOLONGNAME1', '123456:OK']))), [], 'a text with a name that breaks the console rule is no palette (the console refuses it)');
+  eq(Object.keys(Lex.paletteSlots('')), [], 'no text, no names');
+  check(Lex.setPaletteSlots(null) === false, 'no names and none before: no change');
+  const before = fullLex(CART).html.join('\n');
+  check(Lex.setPaletteSlots(slots) === true && Lex.setPaletteSlots(Lex.paletteSlots(CART)) === false, 'setPaletteSlots reports a change once');
+  const hl = fullLex(CART), html = hl.html.join('\n');
+  check(/<span class="str">[^<]*151b27:<\/span><span class="pn sw-1">NIGHT<\/span>/.test(html) && /<span class="pn sw-6">MIST<\/span>/.test(html), 'a name in the palette text is drawn with its slot');
+  check(/<span class="pn sw-5">FOG<\/span>/.test(html) && /<span class="pn sw-4">MOSS<\/span> \+ <span class="pn sw-15">TIDE<\/span>/.test(html), 'a name used in the code is drawn with its slot');
+  check(/<span class="com">\/\/ EMBER<\/span>/.test(html), 'a name inside a comment stays a comment');
+  check(/const T/.test(html) && !/sw-\d+">T</.test(html), 'a name the cart did not give a colour is plain');
+  check(Lex.lexBlock('color(FOG);', true).indexOf('pn sw') < 0 && Lex.tokens('color(FOG);', 0, { text: 'x', lineStart: 0 }).tokens.every((t) => t[0].indexOf('pn') < 0), 'the guide code blocks never take the cart colours');
+  check(html !== before, 'the names change the lines');
+  const h2 = Lex.Highlighter(); h2.update(CART);
+  Lex.setPaletteSlots(null); h2.invalidate(); h2.update(CART);
+  check(h2.html.join('\n') === before, 'incremental == full after the names go (invalidate lexes every line again)');
+  Lex.setPaletteSlots(slots); h2.invalidate(); h2.update(CART);
+  check(h2.html.join('\n') === html, 'and after they come back');
+  const edited = CART.replace('color(FOG)', 'color(MIST)');
+  h2.update(edited);
+  check(sameHl(h2, fullLex(edited)), 'an edit with the names set: incremental == full');
+  check(Lex.setPaletteSlots(Lex.paletteSlots(CART.replace('151b27:NIGHT', '151b27:DUSKY'))) === true, 'a renamed colour is a change');
+  Lex.setPaletteSlots(null);     // the other tests lex without names
+}
+
 section('lexer: shiftMarks (E1)');
 {
   const text = 'l0\nl1\nl2\nl3\nl4\nl5';

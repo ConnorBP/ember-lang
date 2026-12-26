@@ -1739,6 +1739,13 @@
     cartMarket.clearActiveCart();
   }
 
+  // the names the cart gives its colours are drawn in those colours in the code (ide_lex.js); the lines are lexed again only when the names change
+  function refreshCodeColours(text) {
+    try {
+      if (!editor || !EP.Lex || !EP.Lex.setPaletteSlots) return;
+      if (EP.Lex.setPaletteSlots(EP.Lex.paletteSlots(text))) editor.ext.relex();
+    } catch (e) { /* the code stays as it was */ }
+  }
   function compile(mode) {
     if (!M || crashed) return;
     clearTimeout(compileTimer);
@@ -1747,6 +1754,7 @@
     persistDraft();                                  // the guard rebuilds the project from storage and compares the marker with it: save it first
     if (wasRestored && session.active !== session.entry) cartStore.writeEntry(cartId, session.texts[session.entry], cartOrig());
     const proj = currentProject();
+    refreshCodeColours(Object.keys(proj.files).map(function (k) { return proj.files[k]; }).join('\n'));
     const src = proj.files[session.entry];
     lastCompiledSrc = editor.getValue();
     applyShell(cartById(cartId), src);
@@ -2621,8 +2629,32 @@
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
     renderer.frame(now, drew);
+    if (now - gpuNoteAt > 400) updateGpuNote(now);
     compileStep();
     requestAnimationFrame(frame);
+  }
+  // The shader guard's news for the player (shader.js: stopped the device last time, too slow, refused to build): plain words over the screen, with TRY AGAIN.
+  let gpuNoteAt = 0, gpuNoteKind = '';
+  function updateGpuNote(now) {
+    gpuNoteAt = now;
+    const note = $('gpuNote');
+    if (!note || !renderer || !renderer.shadeNotice) return;
+    let kind = '';
+    try { kind = renderer.shadeNotice() || ''; } catch (e) { kind = ''; }
+    if (kind === gpuNoteKind) return;
+    gpuNoteKind = kind;
+    if (!kind || !window.EPS || !EPS.notices || !EPS.notices[kind]) { note.hidden = true; return; }
+    $('gpuMsg').textContent = EPS.notices[kind];
+    note.dataset.kind = kind;
+    note.hidden = false;
+    addLog(EPS.notices[kind], 'warn');
+  }
+  function gpuTryAgain() {
+    const note = $('gpuNote');
+    if (note) note.hidden = true;
+    gpuNoteKind = '';
+    if (renderer && renderer.shadeRetry) renderer.shadeRetry();
+    gpuNoteAt = performance.now() + 1500;    // a moment before the next look: the first pictures of the new run are not yet timed
   }
   function updatePerf(now) {
     perfAt = now;
@@ -3054,6 +3086,7 @@
     showKeptStuck(id);
   }
   el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
+  { const gt = $('gpuTry'); if (gt) gt.addEventListener('click', gpuTryAgain); }
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
   // `manualTitle`: when the browser refuses the clipboard, a dialog shows the text selected under this title
   function copyOut(button, label, text, fallback, manualTitle) {

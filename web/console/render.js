@@ -359,6 +359,14 @@
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
       get shown() { return shown; }, get held() { return guard.held; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
       get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
+      // what the player is to be told about the shader guard: '' | 'stopped' | 'context' | 'slow' | 'refused' (texts: EPS.notices); shadeRetry() is TRY AGAIN
+      shadeNotice: function () { return shadeErr ? 'refused' : eps ? eps.paceNotice() : ''; },
+      shadeRetry: function () {
+        const had = !!shadeErr;
+        shadeErr = ''; fuseOn = true;
+        if (eps && !had) { eps.paceRetry(); } else { eps = null; epsTried = false; pacedKey = ''; }   // a refused build: the pipeline is made again and every program is built again
+        dirty = true;
+      },
       shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr, pace: eps ? eps.paceState() : null, see: eps ? eps.seeStat() : null }; },
       setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
       hostBeforeTick: hostBeforeTick, shadeTick: shadeTick,   // before(): the app tells the renderer about each tick (see shadeDraw)

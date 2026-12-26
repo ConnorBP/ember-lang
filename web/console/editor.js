@@ -1103,6 +1103,8 @@
       bottomInset: 0,                                  // the phone strip's height (EC); reveal keeps the caret line above it
       lineStarts: function () { if (dirty || hlRaf) flushHighlight(); return hl.starts(); },
       flush: function () { if (dirty || hlRaf) flushHighlight(); },
+      // the names of the cart's colours changed (EP.Lex.setPaletteSlots said so): every line is lexed again
+      relex: function () { hl.invalidate(); touch(); scheduleHighlight(); },
       holdCompile: function (on) {
         on = !!on;
         if (on === heldCompile) return;
