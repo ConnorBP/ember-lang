@@ -420,7 +420,7 @@
                   grid: [0, 1, 2, 3].map(function (k) { return loc(p, 'u_grid' + k); }), vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'), sun: loc(p, 'u_sun'), sunp: loc(p, 'u_sunp[0]'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { snap: loc(p, 'u_snap'), fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
-      o.snapOk = glsl.indexOf('u_snap') >= 0;   // the text has the fused main that reads the game's pixel from u_snap (the driver drops the uniform when the shader can never return a negative number)
+      o.snapOk = glsl.indexOf('texelFetch(u_snap') >= 0;   // the text has the fused main that reads the game's pixel from u_snap (the driver drops the uniform when the shader can never return a negative number); the read itself is looked for, not the letters: a cart's name such as `menu_snap` is written `e_menu_snap`
       o.readsGrid = o.grid.some(function (g) { return !!g; });
       if (o.readsGrid && (o.vh || o.hit || o.far || o.aim)) {   // the units 3 to 6 of the block world's tables are the grids' (the chip's host has other numbers): say so, the processor draws it
         gl.deleteProgram(p); addProgram.error = 'a shader that reads a grid and the block world together is not on the chip yet'; return -1;

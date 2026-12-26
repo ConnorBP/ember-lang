@@ -161,6 +161,15 @@ void main() {
       fill({ level: 80, hud: true, plane: true }); seed = 777;
       R.setFuse(true); const ol = frame({ level: 80, hud: true, plane: true, snap: true });
       ok(R.shadeInfo().fused === false, 'a program without u_snap is drawn by the separate passes when the call has a picture beneath it');
+      // the same for an older program whose cart has a name that ends in those letters (`menu_snap` is written `e_menu_snap`): the letters are in its text, the read of
+      // the snapshot is not, and its main gives up the pixel it leaves. Fused, the window would show holes where the picture beneath belongs.
+      st.glsl = FUSED.replace(LAND, LANDL + 'int e_menu_snap(int a) { return a + 1; }\n').replace('    int dp = (v >> 16)',
+        '    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }\n    int dp = (v >> 16)');
+      st.hash = 4;
+      ok(st.glsl.indexOf('u_snap') >= 0 && st.glsl.indexOf('if (v < 0) { o_col') >= 0, 'the older program has the letters u_snap in a name and the old main');
+      scene('snap_old_program_named_snap', { level: 80, hud: true, plane: true, snap: true }, false);
+      R.setFuse(true);
+      st.glsl = FUSED; st.hash = 1;
       st.flags = 0;
     }
     // Calm reads the merged picture back before it knows the level: today's way

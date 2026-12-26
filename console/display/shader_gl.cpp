@@ -610,7 +610,8 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
   p.u_vox = U("u_vox");
-  p.u_fuse = U("u_fuse"); p.u_snap = U("u_snap"); p.snap_ok = glsl.find("u_snap") != std::string::npos; p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
+  p.u_fuse = U("u_fuse"); p.u_snap = U("u_snap"); p.snap_ok = glsl.find("texelFetch(u_snap") != std::string::npos;   // (the read itself, not the letters: a cart's name such as `menu_snap` is written `e_menu_snap`)
+  p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
   p.u_last = U("u_last");
