@@ -17,6 +17,7 @@ import "art_flint3.ember";
 import "art_kettle1.ember";
 import "art_kettle2.ember";
 import "art_kettle3.ember";
+import "art_kettle4.ember";
 import "art_wick1.ember";
 import "art_wick2.ember";
 import "art_wick3.ember";

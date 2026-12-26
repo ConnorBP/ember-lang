@@ -165,30 +165,31 @@ fn fig_forget() { fig_f[0] = 0 - 1; fig_f[1] = 0 - 1; }     // after a hot swap 
 
 fn fig_art(f: i64, k: i64, s: i64) {
     if (f == 0) {
-        if (k <= 10) { art_flint1(k, s); }
-        else if (k <= 20) { art_flint2(k, s); }
+        if (k <= 8) { art_flint1(k, s); }
+        else if (k <= 16) { art_flint2(k, s); }
         else { art_flint3(k, s); }
     }
     else if (f == 1) {
-        if (k <= 8) { art_kettle1(k, s); }
-        else if (k <= 16) { art_kettle2(k, s); }
-        else { art_kettle3(k, s); }
+        if (k <= 6) { art_kettle1(k, s); }
+        else if (k <= 12) { art_kettle2(k, s); }
+        else if (k <= 19) { art_kettle3(k, s); }
+        else { art_kettle4(k, s); }
     }
     else if (f == 2) {
-        if (k <= 10) { art_wick1(k, s); }
-        else if (k <= 20) { art_wick2(k, s); }
+        if (k <= 8) { art_wick1(k, s); }
+        else if (k <= 16) { art_wick2(k, s); }
         else { art_wick3(k, s); }
     }
     else if (f == 3) {
-        if (k <= 12) { art_nix1(k, s); }
-        else if (k <= 23) { art_nix2(k, s); }
+        if (k <= 8) { art_nix1(k, s); }
+        else if (k <= 16) { art_nix2(k, s); }
         else { art_nix3(k, s); }
     }
     else if (f == 4) {
-        if (k <= 5) { art_grate1(k, s); }
-        else if (k <= 11) { art_grate2(k, s); }
-        else if (k <= 16) { art_grate3(k, s); }
-        else if (k <= 22) { art_grate4(k, s); }
+        if (k <= 4) { art_grate1(k, s); }
+        else if (k <= 9) { art_grate2(k, s); }
+        else if (k <= 14) { art_grate3(k, s); }
+        else if (k <= 19) { art_grate4(k, s); }
         else { art_grate5(k, s); }
     }
 }
