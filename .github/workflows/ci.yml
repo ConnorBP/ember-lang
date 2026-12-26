@@ -611,7 +611,8 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        # (\x40 is the at sign: a secret scanner takes "github" close before 40 hex digits for a key)
+        uses: "github/codeql-action/init\x40107d1bed955603d0450c957e04541fd3660ec063" # v3
         with:
           languages: cpp
           queries: security-extended

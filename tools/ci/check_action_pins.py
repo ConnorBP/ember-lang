@@ -22,7 +22,7 @@ def check_text(name, text):
         m = USES.match(line)
         if not m:
             continue
-        ref = m.group('ref').strip('\'"')
+        ref = m.group('ref').strip('\'"').replace('\\x40', '@')   # the at sign as a double-quoted YAML text may write it
         if ref.startswith(('./', 'docker://')):
             continue
         if not PINNED.match(ref):
@@ -36,7 +36,7 @@ def main(argv):
     if argv[1:] == ['--self-test']:
         good = '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n'
         bad = ['      - uses: actions/checkout@v4\n', '      - uses: actions/checkout@11d5960\n',
-               '        uses: actions/cache/save@main # latest\n', '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n']
+               '        uses: actions/cache/save@main # latest\n', '        uses: "actions/cache/save\\x40v4" # v4\n', '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n']
         if check_text('good', good):
             print('self-test: a pinned action was rejected')
             return 1
