@@ -193,6 +193,15 @@ jobs:
           # backend_conf (the wasm backend's conformance suite, about 9 minutes of ctest on 6 cores) runs in the backend-conf job only.
           ctest -I ${{ matrix.shard }},,2 -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf' \
             --timeout 120 --output-on-failure
+      # Every bundled game, 1,800 scripted ticks, on the real AArch64 JIT at level 2 and at level 0, each against the interpreter (so level 2 against level 0
+      # as well). A game that fails to load, never runs its ticks, differs in any tick summary or falls back to the interpreter is a failure.
+      # Shard 1 only (the games do not depend on the shard); about 1 minute on a hosted Mac.
+      - name: Games (level 2 and level 0 against the interpreter)
+        if: matrix.shard == 1
+        run: |
+          for lvl in 2 0; do
+            bash tools/perf/cart_cmp.sh -L "$lvl" build/console_run console/carts
+          done
 
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
   wasm:
@@ -913,6 +922,13 @@ jobs:
           cd build_linux_x64
           ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
             -E '^(shader_core_vox|web_shader|web_shader_endless|web_shader_memory|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e|pocket_gl_counts|pocket_messages_e2e)$'
+      # The games on the x64 JIT at level 2 and level 0, each against the interpreter (the same step as in macos-arm64): a game that fails to load,
+      # never runs its ticks, differs in any tick summary or falls back is a failure.
+      - name: Games (level 2 and level 0 against the interpreter)
+        run: |
+          for lvl in 2 0; do
+            bash tools/perf/cart_cmp.sh -L "$lvl" build_linux_x64/console_run console/carts
+          done
 
   # ---- Every test is in some job ----
   # tools/ci/check_ci_coverage.py replays the ctest lines of this file against the test names of three configured (not built) trees and
