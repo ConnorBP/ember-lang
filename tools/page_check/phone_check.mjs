@@ -1088,7 +1088,7 @@ async function main() {
       const r = await evj(WALK + '(' + JSON.stringify(lim) + ')');
       check(r.bad.length === 0 && r.n > 0, T(what + ': every visible control and text is inside the safe area (' + r.n + ' checked' + (r.bad.length ? ', outside: ' + r.bad.join(' | ') : '') + ')'));
     };
-    for (const [w, h, from, to, label] of [[844, 390, [0, 0, 21, 59], [0, 59, 21, 0], 'the island moves to the other side'], [390, 664, [0, 0, 0, 0], [47, 0, 34, 0], 'the toolbar minimises'], [390, 844, [0, 0, 0, 0], [59, 0, 34, 0], 'standalone insets appear']]) {
+    for (const [w, h, from, to, label] of !insetsWork ? [] : [[844, 390, [0, 0, 21, 59], [0, 59, 21, 0], 'the island moves to the other side'], [390, 664, [0, 0, 0, 0], [47, 0, 34, 0], 'the toolbar minimises'], [390, 844, [0, 0, 0, 0], [59, 0, 34, 0], 'standalone insets appear']]) {
       const T = (x) => w + 'x' + h + ' (' + label + '): ' + x;
       await setInsets(...from);
       await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
@@ -1120,7 +1120,7 @@ async function main() {
       { w: 375, h: 548, ins: [47, 0, 34, 0], files: 2, kb: 336, what: 'two files, rename util.ember' },
       { w: 844, h: 390, ins: [0, 0, 21, 59], files: 2, kb: 200, what: 'two files, landscape, rename util.ember' },
       { w: 390, h: 664, ins: [47, 0, 34, 0], files: 1, kb: 336, what: 'the Saves text' }];
-    for (const c of keyboardCases) {
+    for (const c of insetsWork ? keyboardCases : []) {   // these need the insets of the iPhone to be real too
       const { w, h, ins, kb } = c;
       const T = (x) => w + 'x' + h + ' (' + c.what + ', a ' + kb + ' px keyboard): ' + x;
       await setInsets(...ins);

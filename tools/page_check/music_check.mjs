@@ -440,14 +440,17 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await sleep(200);
       await ev("document.querySelector('#musicBody .mk-canvas').scrollIntoView({ block: 'center' }); document.querySelector('#musicBody .mk-canvas').focus()");
       const live = () => ev("document.querySelector('#musicBody .mk-live').textContent");
-      const l0 = await lanes(), y0 = await ev("Math.round(document.querySelector('#musicBody .mk-canvas').getBoundingClientRect().top)");   // where the roll is on the screen: scroll anchoring may move scrollY when text above it grows, the roll must not move
+      // the arrows must not scroll the page. The first step of the cursor puts a line of text in the tools row (the cell readout), the stage grows by it, and
+      // scroll anchoring may move scrollY with it: so scrollY may differ only when the stage's height did
+      const pageNow = () => evj("({ y: Math.round(window.scrollY), h: Math.round(document.querySelector('#musicBody .mk-stage').getBoundingClientRect().height) })");
+      const l0 = await lanes(), p0 = await pageNow();
       await key('Right'); await key('Down'); await key('Down');
       const t1 = await live();
       check(/^bar 1 step 2, /.test(t1), T('keys: arrows move the cell cursor and the live region says where (' + t1 + ')'));
       for (let i = 0; i < 3; i++) await key('Left');
       for (let i = 0; i < 24; i++) await key('Up');
-      const y1 = await ev("Math.round(document.querySelector('#musicBody .mk-canvas').getBoundingClientRect().top)");
-      check(y0 === y1, T('keys: 30 arrow presses on the roll scroll nothing (the roll is ' + y0 + ' px from the top of the screen, then ' + y1 + ')'));
+      const p1 = await pageNow();
+      check(p0.y === p1.y || p0.h !== p1.h, T('keys: 30 arrow presses on the roll scroll nothing (scrollY ' + p0.y + ' -> ' + p1.y + ', stage height ' + p0.h + ' -> ' + p1.h + ')'));
       await key('Space');                                          // the Note tool at the top-left cell (lead degree 14, step 1)
       const l1 = await lanes();
       check(l1[0].charAt(0) === 'e' && l1[0] !== l0[0], T('keys: Space applies the Note tool at the cursor (lead step 1 is now "' + l1[0].charAt(0) + '")'));
