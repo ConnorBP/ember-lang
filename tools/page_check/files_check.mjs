@@ -107,7 +107,7 @@ const wipeAndReload = async () => { await g.nav('http://127.0.0.1:' + PORT + '/w
 
 async function runModule(tag, hash) {
   console.log('== ' + tag);
-  URL0 = BASE + hash;
+  URL0 = BASE + '?cart=hello' + hash;   // the page boots the launcher unless ?cart= names a cart
   await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await reload();
   check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), tag + ' boot: the console loads (load ' + load() + ')');

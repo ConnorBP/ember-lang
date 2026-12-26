@@ -163,7 +163,7 @@ async function main() {
     await setViewport(w, h, opts);
     await g.nav(URL0 + '?first=1');
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: '" + (opts.cart || 'last_ember') + "', screen: 'soft', floor: 0 }))");
-    await g.nav(URL0 + '?run=' + w + 'x' + h);
+    await g.nav(URL0 + '?run=' + w + 'x' + h + '&cart=' + (opts.cart || 'last_ember'));   // the page boots the launcher unless ?cart= names a cart
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     await sleep(400);
     return ok;
@@ -318,7 +318,7 @@ async function main() {
         // the cart picker
         const pickGap = await ev(`(function () { const s = document.getElementById('cartPick'); return Math.round(s.parentElement.getBoundingClientRect().right - s.getBoundingClientRect().right); })()`);
         check(pickGap >= 0 && pickGap <= 20, T('the cart picker fills its row of the sheet (' + pickGap + ' px short of the row end)'));
-        await ev(`(function () { const s = document.getElementById('cartPick'); s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await ev(`(function () { const s = document.getElementById('cartPick'); s.value = Array.prototype.filter.call(s.options, function (o) { return o.value !== 'last_ember'; })[0].value;   // the launcher is first in the picker now and the cart opened is last_ember s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
         await wait("EP.App.state.cartId !== 'last_ember'", 8000);
         const title = await ev(`document.querySelector('${M} .ph-mtitle').textContent`);
         check((await ev('EP.App.state.cartId')) === (await ev("document.getElementById('cartPick').value")) && title.length > 0 && title !== 'LAST EMBER', T('the cart picker switches the cart (' + await ev('EP.App.state.cartId') + ')'));
@@ -1326,7 +1326,7 @@ async function main() {
         await setViewport(w, h, { mobile: false, dpr: 1 });
         await g.nav(url + '?first=1');
         await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
-        await g.nav(url + '?run=desktop');
+        await g.nav(url + '?run=desktop&cart=last_ember');
         await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(500);
         await ev(HIDE); await ev('document.activeElement && document.activeElement.blur()'); await sleep(300);
         const r = await g.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
@@ -1351,7 +1351,7 @@ async function main() {
         await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] });
         await g.nav(url + '?first=1');
         await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
-        await g.nav(url + '?run=coarse');
+        await g.nav(url + '?run=coarse&cart=last_ember');
         await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(500);
         await ev("EP.App.editor().textarea.focus()"); await sleep(500);
         return evj(`(function () { const r = function (s) { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [b.top, b.height, getComputedStyle(e).display, getComputedStyle(e).marginBottom]; }; const st = document.querySelector('.ide-strip'); return { strip: !!st && !st.hidden, bar: r('#statusbar'), saves: r('#savesPanel') }; })()`);

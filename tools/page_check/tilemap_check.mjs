@@ -71,7 +71,7 @@ async function runModule(tag, hash) {
     // ---- 1. boot on hello, switch to tidewatch ----
     await g.nav(URL0 + '?first=1&embed=1');
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'hello', screen: 'soft', floor: 0 }))");
-    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + hash);
+    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=hello' + hash);
     const loaded = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     const st0 = await evj('EP.App.state');
     check(loaded && st0.usingJS === (hash === '#js'), T('console boots on ' + (hash === '#js' ? 'wasm2js' : 'wasm EH') + ' (load ' + load() + ')'));

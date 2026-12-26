@@ -77,18 +77,27 @@ const a = mk(A), b = mk(B);
 const A_send = A.send;
 const ready = (p) => p.wait('window.EP && EP.App && EP.App.state.loaded', 90000);
 const sect = async (name, fn) => { if (process.env.ONLY && process.env.ONLY.split(',').indexOf(name) < 0) return; try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.message).replace(/.*description":"/, '').slice(0, 300)); } };
-const go = async (p, url) => { await p.g.nav('about:blank'); await p.g.nav(url); };
-const fresh = async (p, url) => { await p.g.nav(BASE.replace('index.html', 'README.md')); await p.ev('localStorage.clear()'); await go(p, url); return ready(p); };
+// the page boots the launcher unless ?cart= names a cart (80f622e7): a boot goes to the cart the profile was staged for (default last_ember)
+const go = async (p, url) => {
+  const u = new URL(url);
+  if (!u.searchParams.has('cart') && !u.searchParams.has('embed') && u.pathname.endsWith('index.html')) {
+    // a reload goes to the cart the page had open (the page saves it in its prefs), else to the staged one, else last_ember
+    let open = null; try { open = await p.ev(`(function () { try { return JSON.parse(localStorage.getItem(${JSON.stringify(NS)} + 'prefs') || '{}').cart || null; } catch (e) { return null; } })()`); } catch (e) { open = null; }
+    u.searchParams.set('cart', (typeof open === 'string' && open !== 'launcher' && open) || p.cartId || 'last_ember');
+  }
+  await p.g.nav('about:blank'); await p.g.nav(u.toString());
+};
+const fresh = async (p, url) => { await p.g.nav(BASE.replace('index.html', 'README.md')); await p.ev('localStorage.clear()'); p.cartId = null; await go(p, url); return ready(p); };
 const dialog = (p) => p.evj(`(function () { const m = document.querySelector('.ep-modal'); return m ? { title: m.querySelector('h3').textContent, text: (m.querySelector('.ep-modal-text') || {}).textContent || '', buttons: Array.prototype.map.call(m.querySelectorAll('.pop-actions button'), function (x) { return x.textContent; }) } : null; })()`);
 const fill = async (p, value) => { await p.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.focus(); i.select(); })()`); await p.insert(value); };
 const nonPrefs = (d) => Object.keys(d).filter((k) => k.indexOf('prefs') < 0);
 
 // a project staged straight into storage as the files of one cart
-const stage = (p, id, files, active) => p.ev(`(function () { const ns = ${JSON.stringify(NS)}, f = ${JSON.stringify(files)}, order = Object.keys(f);
+const stage = (p, id, files, active) => (p.cartId = id, p.ev(`(function () { const ns = ${JSON.stringify(NS)}, f = ${JSON.stringify(files)}, order = Object.keys(f);
   localStorage.setItem(ns + 'draft:' + ${JSON.stringify(id)}, f['main.ember']);
   order.forEach(function (n) { if (n !== 'main.ember') localStorage.setItem(ns + 'fdraft:' + ${JSON.stringify(id)} + ':' + n, f[n]); });
   localStorage.setItem(ns + 'files:' + ${JSON.stringify(id)}, JSON.stringify({ v: 1, entry: 'main.ember', files: order, tabs: order, active: ${JSON.stringify(active || 'main.ember')}, view: {} }));
-  localStorage.setItem(ns + 'prefs', JSON.stringify({ cart: ${JSON.stringify(id)}, keep: true })); })()`);
+  localStorage.setItem(ns + 'prefs', JSON.stringify({ cart: ${JSON.stringify(id)}, keep: true })); })()`));
 const UTIL = 'fn helper() {\n  color(9); rect(0, 100, 20, 10);\n}\n';
 const MAIN3 = 'import "util.ember";\n' + HELLO.replace('    cls(1);', '    cls(1);\n    helper();');
 const THREE = { 'main.ember': MAIN3, 'util.ember': UTIL, 'lonely.ember': '// nothing imports me\n' };

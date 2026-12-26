@@ -98,7 +98,8 @@ async function boot(w, h, mobile, setup) {
   await setViewport(w, h, mobile);
   await g.nav(BASE + '?first=1');
   await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'hello', screen: 'soft', floor: 0 }))" + (setup ? ';' + setup : ''));
-  await g.nav(URL0 + (URL0.indexOf('#') < 0 ? '?run=' + w + 'x' + h : ''));
+  const bootCart = (/cart: '(\w+)'/.exec(setup || '') || [0, 'hello'])[1];   // the page boots the launcher unless ?cart= names a cart
+  await g.nav(URL0.indexOf('#') < 0 ? URL0 + '?run=' + w + 'x' + h + '&cart=' + bootCart : URL0.replace('#', '?cart=' + bootCart + '#'));
   const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
   await sleep(400);
   return ok;

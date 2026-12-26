@@ -124,7 +124,7 @@ async function runModule(tag, hash, first) {
   try {
     await g.nav(URL0 + '?first=1');
     await ev("localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'homefire', screen: 'soft', floor: 0 }))");
-    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + hash);
+    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=homefire' + hash);
     const loaded = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     const st0 = await evj('EP.App.state');
     check(loaded && st0.cartId === 'homefire' && st0.usingJS === (hash === '#js'), T('HOMEFIRE loads on the ' + (hash === '#js' ? 'wasm2js fallback' : 'wasm EH module') + ' (usingJS ' + st0.usingJS + ')'));
@@ -251,7 +251,7 @@ async function runModule(tag, hash, first) {
       if (attempt > 1) {
         for (let k = 0; k < 40; k++) await ev('EP.SpriteUI._state().els.undoBtn.click()');
         await sleep(300);
-        await g.nav(URL0 + '?run=' + encodeURIComponent(tag + '-retry' + attempt) + hash);
+        await g.nav(URL0 + '?run=' + encodeURIComponent(tag + '-retry' + attempt) + '&cart=homefire' + hash);
         await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(800);
         await putCaret('largest');
         await keyDown('p', 'KeyP', 80, 1);

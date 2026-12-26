@@ -721,7 +721,7 @@ async function runModule(tag, hash, first, q) {
         check(/Music is off in the toolbar; the audition still plays\./.test(note) && aud.every((n) => n === 1), T('options: the panel says so, and the audition does not go through the option path (' + JSON.stringify(note.slice(0, 80)) + ')'));
         await mkClick('Stop');
         // the pref is restored: a reload with the same query keeps the switch off, and the music records are still dropped
-        await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + q + hash);
+        await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=last_ember' + q + hash);
         check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), T('options: the page reloads with the switch off'));
         await sleep(500); await installRecorder();
         const rs = await evj("({ txt: document.getElementById('btnMusic').textContent, pressed: document.getElementById('btnMusic').getAttribute('aria-pressed') })");
@@ -781,7 +781,7 @@ async function runGames(tag, hash) {
   const bootPage = async (id) => {
     await g.nav(URL0 + '?first=1');
     await ev(`localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: ${JSON.stringify(id)}, screen: 'soft', floor: 0 }))`);
-    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + hash);
+    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=' + id + hash);
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     await sleep(500);
     return ok;
