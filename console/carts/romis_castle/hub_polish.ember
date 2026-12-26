@@ -220,6 +220,11 @@ fn pol_title_badge() {
 
 fn pol_best_line() {
     color(FOG);
+    if (g_sv[SAV_FIN_BEST] == 0) {      // a save finished before the best time was kept: no time is invented
+        cursor(ui_cx(textw("BEST: PLAY AGAIN")), 137);
+        text("BEST: PLAY AGAIN");
+        return;
+    }
     cursor(ui_cx(textw("BEST 0:00:00")), 137);
     text("BEST ");
     ui_hms(g_sv[SAV_FIN_BEST]);

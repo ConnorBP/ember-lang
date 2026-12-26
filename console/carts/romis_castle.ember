@@ -742,7 +742,7 @@ fn ui_toast2(m: i64, first: bool) {
     else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
     else if (m == 17) { ui_text_band("START: GOAL", 5, GLOW); }
     else if (m == 14) { ui_text_band("KNEEL: HOME", 5, GLOW); }
-    else if (m == 15) { ui_text_band("HOLE: WEST", 5, GLOW); }
+    else if (m == 15) { ui_text_band(first ? "GLIDE TO HOLE" : "HOLE IS WEST", 5, GLOW); }      // two lines of 13 letters at most: the band is that wide
     else if (m == 16) { ui_text_band("NEEDS DASH", 5, GLOW); }
     else { ui_text_band("HUSH VEIL", 5, FROST); }
 }
@@ -1800,8 +1800,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    // under the panel: the best finishing time, once the castle has been lit
-    if (pol_finished() && g_sv[SAV_FIN_BEST] > 0) { pol_best_line(); }
+    // under the panel: the best finishing time, once the castle has been lit (an old finished save has none: it says so)
+    if (pol_finished()) { pol_best_line(); }
 }
 
 // ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
@@ -5653,7 +5653,7 @@ fn hub_c_enter(r: i64) {
 // ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
     if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
-    if (g_hub_room == 13 && g_hub_ground && hub_px() >= 128 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg2(15); }      // standing on the east ledge: the way on is the hole across the pool
+    if (g_hub_room == 13 && g_hub_ground && hub_px() >= 128 && g_hub_msg_t == 0 && g_hub_name_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg2(15); }      // standing on the east ledge: the Cistern's name card shows first, then the way on is the hole across the pool
     if (g_hub_room == 11) { hub_c_pots(); }
     else if (g_cw_on && g_hub_room == 15) { hub_cw_tick(); }
 }
@@ -10443,6 +10443,11 @@ fn pol_title_badge() {
 
 fn pol_best_line() {
     color(FOG);
+    if (g_sv[SAV_FIN_BEST] == 0) {      // a save finished before the best time was kept: no time is invented
+        cursor(ui_cx(textw("BEST: PLAY AGAIN")), 137);
+        text("BEST: PLAY AGAIN");
+        return;
+    }
     cursor(ui_cx(textw("BEST 0:00:00")), 137);
     text("BEST ");
     ui_hms(g_sv[SAV_FIN_BEST]);

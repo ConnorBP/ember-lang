@@ -77,7 +77,8 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     let s = S.tp(13, 4, 120); s = S.idle(30);
     check(s.hmsg === 0 && (S.slot(24) & 1) === 0, 'toast: on the west ledge (past the pool) nothing is said');
     s = S.tp(13, 140, 120); s = S.idle(3);
-    check(s.hmsgid === 15 && s.hmsg > 0, 'toast: standing on the east ledge, before the pool, the Cistern says HOLE: WEST (msgt ' + s.hmsg + ')');
+    check(s.hmsg === 0 && S.slot(24) % 2 === 0, 'toast: the Cistern name card shows first, the hole line does not replace it (msgt ' + s.hmsg + ')');
+    { let t = 0; while (s.hmsgid !== 15 && t++ < 200) s = S.st(0); check(t > 80 && t < 130 && s.hmsg > 0, 'toast: once the name card is gone the Cistern says GLIDE TO HOLE, then HOLE IS WEST (after ' + t + ' ticks)'); }
     check((S.slot(24) & 1) === 1, 'toast: and the Cistern bit is saved (SAV_WING_C ' + S.slot(24) + ')');
     s = S.tp(3, 40, 120); S.idle(200); s = S.tp(13, 140, 120); s = S.idle(3);
     check(s.hmsg === 0, 'toast: not again (msgt ' + s.hmsg + ')');
@@ -229,6 +230,13 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     const done = subtitle(S.fb(), 13);
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30);
     const open = subtitle(S.fb(), 13), fog = subtitle(S.fb(), 5);
+    // an old finished save has no best time: the title says BEST: PLAY AGAIN (63 px wide), a new game says nothing there, and a time is never made up
+    const bestRow = (f) => { let n = 0, x0 = 999, x1 = 0; for (let y = 134; y < 144; y++) for (let x = 0; x < 160; x++) if (f[y * 160 + x] !== 0 && f[y * 160 + x] === 5) { n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return { n, w: n ? x1 - x0 + 1 : 0 }; };
+    const FIN = 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9);
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: FIN }) }); S.idle(30); const noBest = bestRow(S.fb());
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: FIN, 6: 3725 }) }); S.idle(30); const withBest = bestRow(S.fb());
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30); const unfinished = bestRow(S.fb());
+    check(noBest.w === 63 && withBest.w > 0 && withBest.w !== 63 && unfinished.n === 0, 'finish: an old finished save without a best time says BEST: PLAY AGAIN (' + noBest.w + ' px wide, ' + noBest.n + ' px), one with a time shows the time (' + withBest.w + ' px), an unfinished one nothing (' + unfinished.n + ')');
     check(done >= 30 && open === 0 && fog >= 30, 'finish: the finished badge: the title of a lit castle says so in glow (' + done + ' px against ' + open + '), an unfinished one keeps its grey subtitle (' + fog + ' px)');
   }
 
