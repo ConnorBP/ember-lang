@@ -761,6 +761,7 @@ private:
     std::vector<int> order_;
     std::vector<int> stack_;                      // slots being written (recursion check)
     std::vector<std::set<std::string>> scopes_;
+    std::map<std::string, bool> nn_locals_;   // a local `let` (not `mut`), declared once in the function, with a value of 0 or more: a return of it cannot leave the pixel
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
     std::vector<Loc> call_locs_;   // the lines of the calls that led to the function being written (for messages)
@@ -1015,6 +1016,7 @@ private:
         uses_.clear();
         auto saved_scopes = std::move(scopes_);
         scopes_.clear();
+        nn_locals_.clear();
         cur_ = &fn;
         cost_ = 0;
         size_ = 0;
@@ -1125,6 +1127,7 @@ private:
             const bool is_struct = t && !t->struct_name.empty();
             std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
             scopes_.back().insert(x->name);
+            { const bool once = nn_locals_.find(x->name) == nn_locals_.end(); nn_locals_[x->name] = once && x->is_const && x->init && non_negative(x->init.get()); }
             add_cost(kCostStep);
             if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
             return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
@@ -1134,7 +1137,7 @@ private:
             if (!x->value) return line + ind(d) + "return;\n";
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
-                else if (may_be_negative(x->value.get())) out_.ret_dyn = true;
+                else if (!non_negative(x->value.get())) out_.ret_dyn = true;
             }
             add_cost(kCostStep);
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
@@ -1179,13 +1182,26 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
-    // a returned value that is worked out with a subtraction or a minus (`0 - 1`, `a - b`, `-n`) and so may be below 0: the chip leaves the pixel for any negative number, written as a literal or not
-    static bool may_be_negative(const Expr* e) {
-        if (!e) return false;
-        if (auto* c = ast_as<const CastExpr*>(e)) return may_be_negative(c->operand.get());
-        if (auto* u = ast_as<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg || may_be_negative(u->operand.get());
-        if (auto* b = ast_as<const BinExpr*>(e)) return b->op == BinExpr::Op::Sub || may_be_negative(b->lhs.get()) || may_be_negative(b->rhs.get());
-        if (auto* t = ast_as<const TernaryExpr*>(e)) return may_be_negative(t->then_e.get()) || may_be_negative(t->else_e.get());
+    // a value that cannot be below 0: a literal of 0 or more, `lit(..)` and the console's colour words, a comparison, a choice between such values, a sum,
+    // a `&` with one of them, a quotient, remainder or shift right of one, or a local `let` (not `mut`, declared once) of one. Anything else (a parameter,
+    // a global, a call, a subtraction, a variable that changes) may be negative, and a returned negative number leaves the pixel on the chip.
+    bool non_negative(const Expr* e) const {
+        if (!e) return true;
+        if (auto* c = ast_as<const CastExpr*>(e)) return non_negative(c->operand.get());
+        if (auto* i = ast_as<const IntLit*>(e)) return i->v >= 0;
+        if (auto* id = ast_as<const Ident*>(e)) { auto it = nn_locals_.find(id->name); return it != nn_locals_.end() && it->second; }
+        if (auto* t = ast_as<const TernaryExpr*>(e)) return non_negative(t->then_e.get()) && non_negative(t->else_e.get());
+        if (auto* c = ast_as<const CallExpr*>(e)) return c->name == "__lit" || c->name == "__dither";
+        if (auto* b = ast_as<const BinExpr*>(e)) {
+            using O = BinExpr::Op;
+            switch (b->op) {
+                case O::Eq: case O::Neq: case O::Lt: case O::Le: case O::Gt: case O::Ge: case O::LAnd: case O::LOr: return true;
+                case O::Add: return non_negative(b->lhs.get()) && non_negative(b->rhs.get());
+                case O::And: return non_negative(b->lhs.get()) || non_negative(b->rhs.get());
+                case O::Div: case O::Mod: case O::Shr: return non_negative(b->lhs.get()) && non_negative(b->rhs.get());
+                default: return false;
+            }
+        }
         return false;
     }
 

@@ -553,6 +553,26 @@ int main(int argc, char** argv) {
     ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "returning -1: the pixel under shows where the shader leaves it, the new colour elsewhere");
   }
 
+  // ---- a negative number that went through a variable before `return` is a leave on the chip, so the processor keeps the pixel under it too (the return
+  //      was only seen when the value showed a minus; a subtraction in a `let`, a parameter or a call passed unseen) ----
+  {
+    const std::string two =
+        "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n"
+        "fn pick(x: f32) -> i64 { return (x < 80.0) ? 0 - 1 : 9; }\n"
+        "@shader fn over(x: f32, y: f32) -> i64 { let c: i64 = pick(x); return c; }\n"
+        "@on_tick fn tick() { shade(under); shade(over); }\n";
+    ok(load(two) >= 0, "a negative through a variable: the cart loads (got: " + diag().substr(0, 120) + ")");
+    ec_tick(0);
+    ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "a negative through a variable: the pixel under shows where the shader leaves it");
+    const std::string three =
+        "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n"
+        "@shader fn over(x: f32, y: f32) -> i64 { let a: i64 = x as i64; let c: i64 = a - 80; return c; }\n"
+        "@on_tick fn tick() { shade(under); shade(over); }\n";
+    ok(load(three) >= 0, "a negative from a subtraction in a let: the cart loads (got: " + diag().substr(0, 120) + ")");
+    ec_tick(0);
+    ok(ec_framebuffer()[10 * 160 + 10] == 7, "a negative from a subtraction in a let: the pixel under shows (a positive one is a colour)");
+  }
+
   // ---- `frame()` in the game's own code of a cart with a shader is the device's count (it was 0 there: the name is the shader's in the whole cart, and the
   //      shader's count was only set while a pixel was worked out; wyrm_grid and kiln_stack blink and decay by it) ----
   {
