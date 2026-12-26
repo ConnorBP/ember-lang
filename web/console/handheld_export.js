@@ -4,7 +4,11 @@
  *   loadManifest(io) / loadRuntime(io) / loadKit(io)         io: { fetch(url) -> Promise<{ok,status,json(),arrayBuffer()}>, digest(bytes) -> Promise<hex>, base }
  *   gameNames(titles | [{ title, name }]) -> [name]          unique file names (never "launcher")
  *   bmpFromIndexed(fb, w, h, palette16) / bmpFlat(rgb)       the 24 x 24 picture of a game
- *   build({ games: [{ title, source, name?, icon? }], kit, runtime, gamesOnly, deflate }) -> Promise<Uint8Array>
+ *   build({ games: [{ title, source, name?, icon?, market?, marketRecord? }], marketOthers?, sha256Hex?, kit, runtime, gamesOnly, deflate }) -> Promise<Uint8Array>
+ *   A game with `market: true` is from the Market: the zip also holds ports/emberpocket/scripts/.market_meta.json, the record the handheld reads (one entry for each such game, and one for each
+ *   other Market game the page has, in marketOthers: [{ name, record }], so that unpacking over a card never drops a record). A record is written as official only when the page proved it
+ *   (marketRecord.official), its slug is the file name, and the hash of the exported source is the signed one (sha256Hex); every other Market game is written as a community game. The handheld
+ *   checks both signatures again on every start. The user's own games get no record.
  * The zip is unpacked at the TOP of the games partition (the folder with gba, snes, ports ...):
  *   ports/Ember Pocket.sh, ports/emberpocket/..., ports_scripts/Ember Pocket.sh   (ArkOS reads ports, EmuELEC ports_scripts)
  * It holds no gamelist.xml (that would replace the card's whole Ports list) and no save, so a second export unpacked over the first adds
@@ -207,6 +211,41 @@
     return bmpFlat(rgb);
   }
 
+  // ---- the record of the Market games (the file the handheld's player reads: .market_meta.json in the games folder) ----
+  var HEX64 = /^[0-9a-f]{64}$/, HEX128 = /^[0-9a-f]{128}$/;
+  function recordVersion(rec) { return rec && typeof rec.version === 'string' && /^[0-9A-Za-z.+-]{1,16}$/.test(rec.version) ? rec.version : '1.0.0'; }
+  function recordCode(rec) { return rec && Number.isInteger(rec.version_code) && rec.version_code > 0 && rec.version_code < 2147483647 ? rec.version_code : 1; }
+  function ascii(v) { return typeof v === 'string' && v.length <= 4096 && !/[^\x20-\x7e]/.test(v); }
+  // the entry of one game: official with its proof and words, or a community game (when proof is false, or the record does not hold a whole proof)
+  function marketEntry(name, rec, proved) {
+    var out = { version: recordVersion(rec), version_code: recordCode(rec), official: false };
+    if (!proved || !rec || rec.official !== true || rec.slug !== name) return out;
+    var w = ['title', 'author', 'tag', 'summary', 'changelog'];
+    if (!HEX64.test(rec.sha256 || '') || !HEX64.test(rec.pubkey || '') || !HEX128.test(rec.signature || '') || !(rec.icon_sha256 === 'none' || HEX64.test(rec.icon_sha256 || ''))) return out;
+    if (!Number.isInteger(rec.min_runtime_version) || !w.every(function (k) { return ascii(rec[k]); })) return out;
+    out.official = true;
+    out.kind = 0;
+    out.min_runtime_version = rec.min_runtime_version;
+    out.sha256 = rec.sha256; out.icon_sha256 = rec.icon_sha256; out.pubkey = rec.pubkey; out.signature = rec.signature;
+    w.forEach(function (k) { out[k] = rec[k]; });
+    out.shell = rec.shell === 'plus' ? 'plus' : 'pocket';
+    if (HEX128.test(rec.meta_signature || '')) out.meta_signature = rec.meta_signature;
+    return out;
+  }
+  function marketRecords(games, names, spec) {
+    var rec = {}, count = 0, i;
+    for (i = 0; i < games.length; i++) {
+      if (!games[i].market) continue;
+      var r = games[i].marketRecord, proved = !!(r && r.official && typeof spec.sha256Hex === 'function' && r.sha256 === spec.sha256Hex(utf8(String(games[i].source))));
+      rec[names[i]] = marketEntry(names[i], r, proved); count++;
+    }
+    (spec.marketOthers || []).slice(0, 200).forEach(function (o) {
+      if (!o || typeof o.name !== 'string' || !NAME_RE.test(o.name) || o.name.length > 29 || o.name === 'launcher' || o.name === 'main' || rec[o.name] || names.indexOf(o.name) >= 0) return;
+      rec[o.name] = marketEntry(o.name, o.record, !!(o.record && o.record.official)); count++;
+    });
+    return count ? rec : null;
+  }
+
   // ---- the zip of an export ----
   function build(spec) {
     var games = spec.games || [];
@@ -219,13 +258,15 @@
       var icon = games[i].icon || (spec.kit && spec.kit.icons && games[i].name && spec.kit.icons[games[i].name]) || (spec.kit && spec.kit.defaultIcon);
       if (icon) entries.push({ name: DIR + 'scripts/' + names[i] + '.bmp', data: icon });
     }
+    var records = marketRecords(games, names, spec);
+    if (records) entries.push({ name: DIR + 'scripts/.market_meta.json', data: utf8(JSON.stringify(records, null, 2) + '\n') });
     if (!spec.gamesOnly) {
       if (!spec.kit || !spec.runtime) return Promise.reject(new Error('the program or the launcher files are missing'));
       spec.kit.files.forEach(function (f) { entries.push(f); });
       entries.push({ name: DIR + 'ember_pocket_native', data: spec.runtime, mode: 0o100755 });
       entries.push({ name: DIR + 'saves/', data: new Uint8Array(0) });          // the folder only: unpacking over a card never touches what is in it
     }
-    return zip(entries, spec.deflate).then(function (bytes) { return { bytes: bytes, names: names, files: entries.map(function (e) { return e.name; }) }; });
+    return zip(entries, spec.deflate).then(function (bytes) { return { bytes: bytes, names: names, files: entries.map(function (e) { return e.name; }), records: records }; });
   }
 
   // ---- the browser's side: where the files are, the digest, the compression ----

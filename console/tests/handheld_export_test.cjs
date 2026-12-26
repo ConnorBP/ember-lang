@@ -238,6 +238,39 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
     assert(H.bmpFromIndexed(new Uint8Array(160 * 144), 160, 144, pal) === null, 'a blank frame gives no picture');
   });
 
+  await test('the Market games come with a record in the native format; the user\'s own games get none', async () => {
+    const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+    const off = { slug: 'offi', version: '1.2.0', version_code: 7, official: true, sha256: sha(GAME_A), min_runtime_version: 10000, icon_sha256: 'none', pubkey: 'a'.repeat(64), signature: 'b'.repeat(128),
+                  title: 'Offi', author: 'Ember Team', tag: 'ARCADE', summary: 'S', changelog: 'C', shell: 'pocket', meta_signature: 'c'.repeat(128) };
+    const read = (out) => { const z = path.join(TMP, 'rec_' + (counter++) + '.zip'); fs.writeFileSync(z, Buffer.from(out.bytes)); const r = run('unzip', ['-p', z, 'ports/emberpocket/scripts/.market_meta.json']); return r.status === 0 ? JSON.parse(r.stdout) : null; };
+    const out = await H.build({ games: [
+      { title: 'Offi', source: GAME_A, name: 'offi', market: true, marketRecord: off },
+      { title: 'Changed', source: GAME_B, name: 'changed', market: true, marketRecord: Object.assign({}, off, { slug: 'changed' }) },      // not the signed bytes
+      { title: 'Comm', source: GAME_A, name: 'comm', market: true, marketRecord: { slug: 'comm', version: '0.9.0', version_code: 3, official: false } },
+      { title: 'Nothing', source: GAME_A, name: 'nothing', market: true, marketRecord: null },
+      { title: 'Mine', source: GAME_B }], marketOthers: [{ name: 'later', record: Object.assign({}, off, { slug: 'later' }) }, { name: 'offi', record: off }, { name: '../x', record: off }],
+      sha256Hex: sha, gamesOnly: true, kit, runtime: rt.bytes });
+    const rec = read(out);
+    assert(rec, 'the zip holds the record file');
+    eq(Object.keys(rec).sort(), ['changed', 'comm', 'later', 'nothing', 'offi'], 'one entry for each Market game, none for the own game, none for a name that is taken or not valid');
+    eq([rec.offi.official, rec.offi.version, rec.offi.version_code, rec.offi.sha256, rec.offi.pubkey, rec.offi.signature, rec.offi.meta_signature, rec.offi.author, rec.offi.kind, rec.offi.shell],
+       [true, '1.2.0', 7, off.sha256, off.pubkey, off.signature, off.meta_signature, 'Ember Team', 0, 'pocket'], 'an official game keeps its proof and its words');
+    eq(rec.changed, { version: '1.2.0', version_code: 7, official: false }, 'a game whose bytes are not the signed ones is written as community');
+    eq(rec.comm, { version: '0.9.0', version_code: 3, official: false }, 'a community game is written as community');
+    eq(rec.nothing, { version: '1.0.0', version_code: 1, official: false }, 'a Market game without a record is written as community');
+    assert(rec.later.official === true, 'the record of a Market game that is not chosen is kept');
+    assert(out.files.indexOf('ports/emberpocket/scripts/mine.ember') >= 0 && !('mine' in rec), 'the own game is in the zip and has no record');
+    // without a hash function nothing is written as official
+    const noHash = read(await H.build({ games: [{ title: 'Offi', source: GAME_A, name: 'offi', market: true, marketRecord: off }], gamesOnly: true, kit, runtime: rt.bytes }));
+    eq(noHash.offi.official, false, 'no way to check the bytes: community');
+    // a partial proof, or non-ASCII words, is community
+    for (const bad of [Object.assign({}, off, { signature: 'zz' }), Object.assign({}, off, { author: 'caf\u00e9' }), Object.assign({}, off, { slug: 'other' }), Object.assign({}, off, { min_runtime_version: 'x' })])
+      eq(read(await H.build({ games: [{ title: 'Offi', source: GAME_A, name: 'offi', market: true, marketRecord: bad }], sha256Hex: sha, gamesOnly: true, kit, runtime: rt.bytes })).offi.official, false, 'a broken proof is community');
+    // no Market game: no record file
+    const plain = await H.build({ games: [{ title: 'Mine', source: GAME_A }], gamesOnly: true, kit, runtime: rt.bytes });
+    assert(plain.files.indexOf('ports/emberpocket/scripts/.market_meta.json') < 0 && plain.records === null, 'only the own games: no record file');
+  });
+
   await test('refusals of build: no game, a huge game, no program', async () => {
     for (const spec of [{ games: [], kit, runtime: rt.bytes }, { games: [{ title: 'x', source: 'a'.repeat(1048577) }], kit, runtime: rt.bytes }, { games: [{ title: 'x', source: 'a' }], kit }]) {
       let failed = false; try { await H.build(spec); } catch (e) { failed = true; }
