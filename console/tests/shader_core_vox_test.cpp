@@ -56,17 +56,18 @@ std::vector<uint8_t> reference_map() {
       }
       uint8_t* t = &m[(size_t(x) * vox::kMapW + z) * 4];
       t[0] = uint8_t(h); t[1] = uint8_t(g); t[2] = uint8_t(k);
+      for (int q = 0; q < h; ++q) { const int v = vox::cell_raw(x, q, z); if (!is_free(v) && (vox::block_flags(v) & 1) == 0) t[3] = uint8_t(q + 1); }   // the highest block that is not a liquid
     }
   for (int gx = 0; gx < 64; ++gx)
     for (int gz = 0; gz < 64; ++gz) {
-      int r = 0, g = 0, k = 255;
+      int r = 0, g = 0, k = 255, d = 0;
       for (int dx = 0; dx < 4; ++dx)
         for (int dz = 0; dz < 4; ++dz) {
           const uint8_t* t = &m[(size_t(gx * 4 + dx) * vox::kMapW + gz * 4 + dz) * 4];
-          r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]);
+          r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]); d = std::max<int>(d, t[3]);
         }
       uint8_t* t = &m[(size_t(256 + gx) * vox::kMapW + gz) * 4];
-      t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k);
+      t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); t[3] = uint8_t(d);
     }
   return m;
 }
