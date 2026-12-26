@@ -103,7 +103,7 @@
   const RESOLVE_FS = [
     '#version 300 es', 'precision highp float;', 'precision highp int;',
     'uniform sampler2D u_fb, u_lp, u_hu, u_dz, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;',
-    'uniform int u_plane, u_chan, u_away;', 'out vec4 o;',
+    'uniform int u_plane, u_chan, u_away;', 'uniform vec4 u_under[8];', 'out vec4 o;',   /* u_under: per call the colour and the light beneath it where its shader left the pixel (red 16) and no fix-up pass ran */
     'vec4 fetch_e(int j, ivec2 c) {',
     '  vec4 e = vec4(0.0, 1.0, 1.0, 1.0);',
     '  if (j == 0) e = texelFetch(u_e0, c, 0);',
@@ -137,6 +137,7 @@
     '    vec4 e = fetch_e(f - 16, c);',
     '    idx = floor(e.r * 255.0 + 0.5);',
     '    lvl = floor(e.g * 255.0 + 0.5);',
+    '    if (idx > 15.5 && f < 24) { idx = u_under[f - 16].x; lvl = u_under[f - 16].y; }',   /* left by its shader over one flat colour: that colour */
     '  }',
     '  if (u_chan == 0) o = vec4(idx / 255.0, 0.0, 0.0, 1.0);',
     '  else if (u_chan == 1) o = vec4(lvl / 255.0, 0.0, 0.0, 1.0);',
@@ -210,6 +211,9 @@
     const loc = function (p, n) { return gl.getUniformLocation(p, n); };
     const uR = { fb: loc(pResolve, 'u_fb'), lp: loc(pResolve, 'u_lp'), plane: loc(pResolve, 'u_plane'), chan: loc(pResolve, 'u_chan'), hu: loc(pResolve, 'u_hu'), dz: loc(pResolve, 'u_dz'), away: loc(pResolve, 'u_away'), e: [] };
     for (let i = 0; i < MAXCALLS; i++) uR.e.push(loc(pResolve, 'u_e' + i));
+    uR.under = []; for (let i = 0; i < MAXCALLS; i++) uR.under.push(loc(pResolve, 'u_under[' + i + ']'));
+    const under = []; for (let i = 0; i < MAXCALLS; i++) under.push([0, 255]);   // per slot: the flat colour and light beneath a call drawn without a fix-up pass
+    let flatUnderOn = true, flatCalls = 0;
     const uF = { p: loc(pFixup, 'u_p'), s: loc(pFixup, 'u_s') };
     const quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -438,7 +442,7 @@
       bind(10, tHu); gl.uniform1i(uR.hu, 10);
       bind(11, tDz); gl.uniform1i(uR.dz, 11);
       gl.uniform1i(uR.away, away && awayOn ? 1 : 0);
-      for (let i = 0; i < MAXCALLS; i++) { bind(2 + i, E[slotOf[i]].t); gl.uniform1i(uR.e[i], 2 + i); }
+      for (let i = 0; i < MAXCALLS; i++) { bind(2 + i, E[slotOf[i]].t); gl.uniform1i(uR.e[i], 2 + i); if (uR.under[i]) gl.uniform4f(uR.under[i], under[slotOf[i]][0], under[slotOf[i]][1], 0, 0); }
       gl.uniform1i(uR.plane, plane ? 1 : 0); gl.uniform1i(uR.chan, chan);
       into(dst, 0, 0, W, H);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -650,8 +654,21 @@
       for (let j = 0; j < n; j++) {
         const c = calls[j];
         if (c.prog < 0 || c.prog >= progs.length) continue;
-        const pr = progs[c.prog], leaves = !!c.snapFb, sj = slotOf[j];
+        const pr = progs[c.prog], sj = slotOf[j];
+        let leaves = !!c.snapFb;
         if (keepLast && c.readsLast && slotFrozen[sj]) continue;   // drawn in its own tick: what it drew stays
+        under[sj][0] = 0; under[sj][1] = 255;
+        if (leaves && flatUnderOn && !pr.pic && c.x1 > c.x0 && c.y1 > c.y0 && c.x0 >= 0 && c.y0 >= 0 && c.x1 <= W && c.y1 <= H) {
+          // The picture beneath this call is one flat colour (and one light) over the whole of its rectangle, and its shader does not read it: the call is
+          // drawn like one with nothing to leave, and the final merge puts that colour where the shader left a pixel (red 16). No snapshot upload, no
+          // merge of the picture, no fix-up pass.
+          const lp = !!(c.plane && c.snapLp), v = c.snapFb[c.y0 * W + c.x0], l = lp ? c.snapLp[c.y0 * W + c.x0] : 255;
+          let flat = v < 16;
+          for (let y = c.y0; flat && y < c.y1; y++) {
+            for (let i = y * W + c.x0, e = y * W + c.x1; i < e; i++) if (c.snapFb[i] !== v || (lp && c.snapLp[i] !== l)) { flat = false; break; }
+          }
+          if (flat) { leaves = false; under[sj][0] = v; under[sj][1] = l; flatCalls++; }
+        }
         if (leaves) {
           bind(0, tFb); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapFb);
           if (c.plane && c.snapLp) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapLp); }
@@ -835,7 +852,7 @@
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
              paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
-             seeStat: function () { return { draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, snapUploads: snapUploads }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
+             seeStat: function () { return { draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 

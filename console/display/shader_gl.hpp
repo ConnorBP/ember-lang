@@ -209,7 +209,7 @@ class ShaderGl {
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
-    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1;
+    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1, u_under[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1};
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool link(const std::string& fs, unsigned& id, std::string& err, bool cacheable = false);
@@ -268,6 +268,8 @@ class ShaderGl {
   int last_epoch_ = -1;
   int slot_serial_[kMaxCalls] = {}, slot_of_[kMaxCalls] = {0, 1, 2, 3, 4, 5, 6, 7};
   bool slot_frozen_[kMaxCalls] = {};
+  float under_[kMaxCalls][2] = {};   // per slot: the flat colour and light beneath a call that was drawn without a fix-up pass (the merge shows it where the shader left a pixel)
+  bool flat_under_ = true;
   void last_reset();
   struct GridT { int w = 0, h = 0; unsigned tex[2] = {0, 0}, fbo[2] = {0, 0}; int cur = 0; };
   GridT grids_[kMaxGrids];

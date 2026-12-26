@@ -23,6 +23,7 @@ const char kResolveFS[] =
     "precision highp float;\nprecision highp int;\n"
     "uniform sampler2D u_fb, u_lp, u_hu, u_dz, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
     "uniform int u_plane, u_chan, u_away;\n"
+    "uniform vec4 u_under[8];\n"   // per call: the colour and the light beneath it where its shader left the pixel (red 16) and no fix-up pass ran
     "out vec4 o;\n"
     "vec4 fetch_e(int j, ivec2 c) {\n"
     "  vec4 e = vec4(0.0, 1.0, 1.0, 1.0);\n"
@@ -57,6 +58,7 @@ const char kResolveFS[] =
     "    vec4 e = fetch_e(f - 16, c);\n"
     "    idx = floor(e.r * 255.0 + 0.5);\n"
     "    lvl = floor(e.g * 255.0 + 0.5);\n"
+    "    if (idx > 15.5 && f < 24) { idx = u_under[f - 16].x; lvl = u_under[f - 16].y; }\n"   // left by its shader over one flat colour: that colour
     "  }\n"
     "  if (u_chan == 0) o = vec4(idx / 255.0, 0.0, 0.0, 1.0);\n"
     "  else if (u_chan == 1) o = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n"
@@ -240,6 +242,8 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   resolve_.u_hu = U(resolve_.id, "u_hu");
   resolve_.u_dz = U(resolve_.id, "u_dz");
   resolve_.u_away = U(resolve_.id, "u_away");
+  for (int i = 0; i < kMaxCalls; ++i) resolve_.u_under[i] = U(resolve_.id, ("u_under[" + std::to_string(i) + "]").c_str());
+  flat_under_ = std::getenv("EMBER_NO_FLAT_UNDER") == nullptr;
   for (int i = 0; i < kMaxCalls; ++i) resolve_.u_e[i] = U(resolve_.id, (std::string("u_e") + std::to_string(i)).c_str());
   fixup_.u_p = U(fixup_.id, "u_p");
   fixup_.u_s = U(fixup_.id, "u_s");
@@ -641,6 +645,7 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   for (int i = 0; i < kMaxCalls; ++i) {
     bind(2 + i, e_[slot_of_[i]].tex);   // (call i's picture: its own slot while a before() call is kept, else slot i)
     g_.Uniform1i(resolve_.u_e[i], 2 + i);
+    if (resolve_.u_under[i] >= 0) g_.Uniform4f(resolve_.u_under[i], under_[slot_of_[i]][0], under_[slot_of_[i]][1], 0.0f, 0.0f);
   }
   g_.Uniform1i(resolve_.u_plane, plane ? 1 : 0);
   g_.Uniform1i(resolve_.u_chan, chan);
@@ -907,7 +912,23 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     if (keep_last_ && c.reads_last && slot_frozen_[sj]) continue;   // drawn in its own tick: what it drew stays
     if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
-    const bool leaves = c.snap_fb != nullptr;
+    bool leaves = c.snap_fb != nullptr;
+    under_[sj][0] = 0.0f; under_[sj][1] = 255.0f;
+    if (leaves && flat_under_ && pr.u_pic < 0 && c.x1 > c.x0 && c.y1 > c.y0 && c.x0 >= 0 && c.y0 >= 0 && c.x1 <= kW && c.y1 <= kH) {
+      // The picture beneath this call is one flat colour (and one light) over the whole of its rectangle, and its shader does not read it: the call is
+      // drawn like one with nothing to leave, and the final merge puts that colour where the shader left a pixel (red 16). No snapshot upload, no merge of
+      // the picture, no fix-up pass: a call whose value only may be negative costs what it cost before it kept the picture.
+      const bool lp = c.plane && c.snap_lp;
+      const uint8_t v = c.snap_fb[size_t(c.y0) * kW + size_t(c.x0)], l = lp ? c.snap_lp[size_t(c.y0) * kW + size_t(c.x0)] : uint8_t(255);
+      bool flat = v < 16;
+      const size_t w = size_t(c.x1 - c.x0);
+      for (int y = c.y0; flat && y < c.y1; ++y) {
+        const uint8_t* r = c.snap_fb + size_t(y) * kW + size_t(c.x0);
+        flat = r[0] == v && std::memcmp(r, r + 1, w - 1) == 0;
+        if (flat && lp) { const uint8_t* q = c.snap_lp + size_t(y) * kW + size_t(c.x0); flat = q[0] == l && std::memcmp(q, q + 1, w - 1) == 0; }
+      }
+      if (flat) { leaves = false; under_[sj][0] = float(v); under_[sj][1] = float(l); }
+    }
     if (leaves) {
       // the picture as it was at this call: the snapshot, with the earlier calls' pixels in it merged in
       bind(0, t_fb_);

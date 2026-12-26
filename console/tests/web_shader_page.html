@@ -28,7 +28,7 @@
     const R = EP.Render.create(cv, null);
     ok(R.isGL, 'the page renderer is on WebGL');
     ok(R.gl && R.gl.getParameter(R.gl.VERSION).indexOf('WebGL 2') === 0, 'the page renderer got a WebGL2 context');
-    const names = ['plasma', 'water', 'warp', 'return_neg', 'layers', 'ints', 'arrays', 'vectors'];   // water and warp read the picture beneath the call, return_neg leaves pixels of it
+    const names = ['plasma', 'water', 'warp', 'return_neg', 'leave_flat', 'layers', 'ints', 'arrays', 'vectors'];   // water and warp read the picture beneath the call, return_neg leaves pixels of it
     for (const n of names) {
       const src = await (await fetch('../tests/shaders/' + n + '.ember')).text();
       const bytes = new TextEncoder().encode(src);
@@ -69,6 +69,15 @@
         ok(fz2 === false && dsep === 0, n + ': the one-pass window differs from the separate passes in ' + dsep + ' pixels (fused ' + fz + ' / ' + fz2 + ')');
         if (snap && hasSnap) ok(fz === true, n + ': a call with a picture beneath it was not drawn in one pass');
         if (snap && !hasSnap) { ok(fz === false, n + ': an older program without the snapshot read was fused'); say('INFO ' + n + ': the module is older than the one-pass path for a picture beneath the call'); }
+        {   // a call over one flat colour is drawn without its snapshot (the merge fills what the shader left): the same window as with that switched off
+          const st = () => R.shadeInfo().see.flatCalls, f0 = st();
+          R.setFlatUnder(false); R.invalidate(); R.draw(fbv(), dp(), M); const b0 = grab(), f1 = st(); R.setFlatUnder(true);
+          R.invalidate(); R.draw(fbv(), dp(), M); const b1 = grab(), f2 = st();
+          let df = 0; for (let i = 0; i < b0.length; i += 4) if (b0[i] !== b1[i] || b0[i + 1] !== b1[i + 1] || b0[i + 2] !== b1[i + 2]) df++;
+          say('SHADER_WEB_FLAT cart=' + n + ' calls_without_snapshot=' + (f2 - f1) + ' (switched off: ' + (f1 - f0) + ') window_pixels_differing_from_the_long_way=' + df);
+          ok(f1 === f0 && df === 0, n + ': a call over a flat picture differs from the long way in ' + df + ' pixels');
+          if (n === 'leave_flat') ok(f2 - f1 === 2, n + ': two of its calls lie over a flat picture and skip the snapshot (' + (f2 - f1) + ')');
+        }
         const hostOn = M._ec_shader_count() > 0;
         M._ec_shade_host(0);                            // the core draws the shaders itself again: the resolved CPU picture
         R.draw(fbv(), dp());                            // no module given: the renderer goes back to the override-free pipeline

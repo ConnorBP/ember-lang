@@ -51,6 +51,8 @@ console/tests/shaders/last_halves.ember 0 11136 c1c3aba7febbbdb8
 console/tests/shaders/last_ripples.ember 0 5053 a12e9a8b218f19cc
 console/tests/shaders/layers.ember 0 4055 5da4e4b88a4b443b
 console/tests/shaders/layers.ember 1 4486 d7e91477ac43242f
+console/tests/shaders/leave_flat.ember 0 4036 dcdfe07fef6a4dac
+console/tests/shaders/leave_flat.ember 1 4149 d2786b400413fd23
 console/tests/shaders/leave_moving.ember 0 4115 398c5977d40777e1
 console/tests/shaders/nan_cast.ember 0 4263 917977222598f96c
 console/tests/shaders/noise.ember 0 11663 0c7f754d7a8e3e34

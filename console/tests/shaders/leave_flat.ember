@@ -1,0 +1,32 @@
+// Calls over a picture that is one flat colour inside their rectangle: the chip draws such a call without sending the picture beneath it, and its final
+// merge puts the flat colour and its light where the shader left a pixel. The left call's value only may be negative (and is, in stripes that move); the
+// right call leaves with -1 over a rectangle of another colour and another light; the strip at the bottom lies over text, which is not flat; the last
+// call lies over pixels of the first two, the left ones among them. Chip and processor have to agree on all four.
+global t: i64 = 0;
+
+@shader
+fn dyn(x: f32, y: f32) -> i64 {
+    let xi: i64 = x as i64;
+    let yi: i64 = y as i64;
+    return (xi + yi * 3 - t * 5) % 16 - 4;
+}
+
+@shader
+fn gaps(x: f32, y: f32) -> i64 {
+    let xi: i64 = x as i64;
+    let yi: i64 = y as i64;
+    if (((xi + t) / 6 + yi / 6) % 2 == 0) { return -1; }
+    return lit(9 + (yi / 24) % 6, 60);
+}
+
+@on_tick
+fn tick() {
+    cls(1 + (t / 3) % 4);
+    light(35 + (t % 4) * 15); color(12); rect(80, 0, 80, 100); light(-1);
+    color(15); cursor(8, 110); text("FLAT AND NOT");
+    shade(0, 0, 80, 100, dyn);
+    shade(80, 0, 80, 100, gaps);
+    shade(0, 104, 160, 40, dyn);
+    shade(40, 50, 80, 30, gaps);
+    t += 1;
+}
