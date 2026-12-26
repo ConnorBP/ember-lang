@@ -2040,31 +2040,72 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
 
     // Producer-Home Rule at joins: a write of a representative's home in a
     // sibling arm or a loop body is never seen by the dominator-scoped walk.
-    // A value counts as clobbered when any instruction other than its own
-    // producers writes its home (computed once, only if a join exists). Over a
-    // size budget every homed value counts, which only loses merges.
+    // The home of `v` counts as clobbered at the join J when an instruction
+    // other than a producer of `v` writes it in a block X that lies on a path
+    // from a block defining `v` to J (X == a defining block counts; X == J
+    // only through a cycle: J's own earlier writes are met by the walk).
+    // Only GC-rooted homes are considered (see below). Computed lazily, only
+    // if a join exists. Over a size budget every rooted value counts, which
+    // only loses merges.
     const ValueHomes gvn_homes = compute_value_homes(f);
-    std::unordered_set<VReg> clobbered_homes;
-    bool clobbered_ready = false;
-    auto home_clobbered = [&](VReg v) -> bool {
-        if (!clobbered_ready) {
-            clobbered_ready = true;
+    struct HomeWriters { std::vector<size_t> writers, defs; };
+    std::unordered_map<VReg, HomeWriters> home_writers;
+    std::vector<std::vector<uint8_t>> block_reach;   // strict: a path of at least one edge
+    bool clobber_ready = false, clobber_all = false;
+    auto home_clobbered = [&](VReg v, size_t join) -> bool {
+        if (!clobber_ready) {
+            clobber_ready = true;
             size_t n = 0;
             for (const auto& b : f.blocks) n += b.instrs.size();
-            const bool all = n * gvn_homes.size() > 20000000;
-            for (const auto& kv : gvn_homes) {
-                if (all) { clobbered_homes.insert(kv.first); continue; }
-                for (const auto& b : f.blocks) {
-                    bool hit = false;
-                    for (const auto& w : b.instrs)
-                        if (w.dst != kv.first && writes_value_home(w, gvn_homes, kv.first)) {
-                            hit = true; break;
+            if (n * gvn_homes.size() > 20000000) { clobber_all = true; }
+            else {
+                std::vector<std::vector<uint32_t>> next(num_blocks);
+                for (size_t b = 0; b < num_blocks; ++b)
+                    for (uint32_t pred : preds[b]) next[pred].push_back(uint32_t(b));
+                block_reach.assign(num_blocks, std::vector<uint8_t>(num_blocks, 0));
+                for (size_t a = 0; a < num_blocks; ++a) {
+                    std::vector<uint32_t> stack(next[a].begin(), next[a].end());
+                    while (!stack.empty()) {
+                        const uint32_t x = stack.back(); stack.pop_back();
+                        if (block_reach[a][x]) continue;
+                        block_reach[a][x] = 1;
+                        for (uint32_t y : next[x]) if (!block_reach[a][y]) stack.push_back(y);
+                    }
+                }
+                for (const auto& kv : gvn_homes) {
+                    HomeWriters& hw = home_writers[kv.first];
+                    for (size_t b = 0; b < num_blocks; ++b) {
+                        bool def = false, wr = false;
+                        for (const auto& w : f.blocks[b].instrs) {
+                            if (w.dst == kv.first && w.op != ThinOp::CopyBytes) def = true;
+                            else if (writes_value_home(w, gvn_homes, kv.first)) wr = true;
                         }
-                    if (hit) { clobbered_homes.insert(kv.first); break; }
+                        if (def) hw.defs.push_back(b);
+                        if (wr) hw.writers.push_back(b);
+                    }
                 }
             }
         }
-        return clobbered_homes.count(v) != 0;
+        auto hv = gvn_homes.find(v);
+        if (hv == gvn_homes.end()) return false;
+        // Only a GC-rooted home is cleared by the lowering itself; a plain
+        // home overwritten in another arm is the pre-existing alias class of
+        // every cross-block pass (and costs about a third of the merges of
+        // the filter scripts when counted).
+        bool rooted = false;
+        for (const ValueHome& h : hv->second)
+            for (int32_t r : f.frame.gc_ptr_frame_offs)
+                if (r == h.off || (h.span > 8 && r == h.off + 8)) rooted = true;
+        if (!rooted) return false;
+        if (clobber_all) return true;
+        const HomeWriters& hw = home_writers[v];
+        for (size_t x : hw.writers) {
+            if (!block_reach[x][join]) continue;
+            if (hw.defs.empty()) return true;
+            for (size_t d : hw.defs)
+                if (d == x || block_reach[d][x]) return true;
+        }
+        return false;
     };
 
     // Process one block's instructions against the inherited (dominator-scoped)
@@ -2094,7 +2135,7 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     it->first.op == static_cast<uint16_t>(ThinOp::LoadFrame) ||
                     it->first.op == static_cast<uint16_t>(ThinOp::LoadGlobal);
                 if (memory || multi_def.count(it->second.representative) ||
-                    home_clobbered(it->second.representative))
+                    home_clobbered(it->second.representative, bi))
                     it = expressions.erase(it);
                 else ++it;
             }
