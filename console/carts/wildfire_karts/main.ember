@@ -8,6 +8,7 @@ import "art_heads.ember";
 import "art_faces.ember";
 import "art_road.ember";
 import "art_scenery.ember";
+import "art_scenery2.ember";
 import "view.ember";
 import "hud.ember";
 import "cards.ember";

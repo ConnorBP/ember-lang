@@ -111,8 +111,8 @@ So the drift is the better way, and braking is the right way when
 - you were just hit and are slower than 45 percent.
 
 And in the drift the player decides once more, **when to let go**: violet is the longest push, but it needs nearly the whole corner. Where a zigzag
-follows at once (the first corner
-of LOTUS PIER, the fourth of WILDFIRE RIM) it eats the push, and letting go at gold is just as fast and leaves time to get to the middle.
+follows at once (the first corner of LOTUS PIER, the fourth of WILDFIRE RIM) it eats the push: letting go at gold is just as fast and leaves time to
+get to the middle.
 
 No other rule or picture may weaken this: do not make the grass faster, do not let sparks grow on straights.
 
