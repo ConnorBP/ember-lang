@@ -418,6 +418,10 @@ static int checked_fold_bits(const Expr& n) {
         default: return 64;
     }
 }
+// try_eval_const_i64 folds a cast and a `sizeof` only while this is set (a `static_assert` condition, the constant operand of an
+// `n as E`): everywhere else a cast keeps meaning "not a constant", so code such as `x << (3 as u32)` is judged as before.
+static thread_local bool g_fold_casts = false;
+struct FoldCastsScope { bool prev; FoldCastsScope() : prev(g_fold_casts) { g_fold_casts = true; } ~FoldCastsScope() { g_fold_casts = prev; } };
 static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
     if (!ty || !ty->is_int()) return v;
     const size_t bytes = ty->byte_size();
@@ -431,7 +435,7 @@ static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
 bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_i64");
     if (auto* lit = ast_as<const IntLit*>(&e)) { out = lit->v; return true; }
-    if (auto* sz = ast_as<const SizeofExpr*>(&e)) { out = int64_t(sz->resolved); return true; }   // set by sema when the type is known
+    if (g_fold_casts) if (auto* sz = ast_as<const SizeofExpr*>(&e)) { out = int64_t(sz->resolved); return true; }   // set by sema when the type is known
     if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t v;
         if (!try_eval_const_i64(*u->operand, v, checked)) return false;
@@ -487,7 +491,7 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
     }
     // `x as T` between whole numbers (and a typed enum with its backing number): the value
     // wrapped to the target's width, as the back ends compute it.
-    if (auto* ce = ast_as<const CastExpr*>(&e)) {
+    if (auto* ce = ast_as<const CastExpr*>(&e); ce && g_fold_casts) {
         if (!e.ty || !e.ty->is_int() || e.ty->is_fn_handle || e.ty->is_gc_ref || !e.ty->struct_name.empty()) return false;
         const Type* ot = ce->operand ? ce->operand->ty : nullptr;
         if (!ot || !ot->is_int() || ot->is_fn_handle || ot->is_gc_ref || !ot->struct_name.empty()) return false;
@@ -6662,7 +6666,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 return t;
             };
             int64_t cv = 0;
-            if (try_eval_const_i64(*c->operand, cv, false)) {
+            bool cv_known;
+            { FoldCastsScope fold_casts; cv_known = try_eval_const_i64(*c->operand, cv, false); }
+            if (cv_known) {
                 bool ok = false;
                 for (auto& r : rs) if (cv >= r.first && cv <= r.second) ok = true;
                 if (!ok && !is_err_ty(from))
@@ -7535,6 +7541,7 @@ void Checker::check_static_assert(StaticAssertStmt& sa) {
         return;
     }
     bool result = false;
+    FoldCastsScope fold_casts;
     if (try_eval_const_bool(*sa.cond, result, checked_arith_)) {
         if (!result) {
             sema_err("static_assert failed: " + sa.msg, sa.loc.line, sa.loc.col);
