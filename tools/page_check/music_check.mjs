@@ -174,7 +174,7 @@ async function runModule(tag, hash, first, q) {
   };
   const mkShut = async () => {
     if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sleep(350); await sheetsStill(); } return; }
-    if (await ev("document.getElementById('musicPanel').open")) await clickSel('#musicPanel > summary');
+    for (let k = 0; k < 4 && await ev("document.getElementById('musicPanel').open"); k++) { await clickSel('#musicPanel > summary'); await wait("!document.getElementById('musicPanel').open", 1500); }   // a click that met nothing is given again
   };
   const mounted = () => ev("!!document.querySelector('#musicBody .mk-canvas')");
   const copyText = async () => { await ev('window.__copied = null'); await mkClick('Copy'); await wait('window.__copied !== null', 3000); return ev('window.__copied'); };
