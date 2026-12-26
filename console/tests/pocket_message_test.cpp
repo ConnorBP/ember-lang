@@ -104,6 +104,49 @@ int main() {
         CHECK(bottom < kMsgH - 1, "the panel ends inside the screen (%d)", bottom);
         CHECK(l.step(kMsgBtnA) == kMsgUserBase, "user ids come back");
     }
+    // the settings screen: six rows fit, Left and Right adjust the selected row once per press, a row's new value is drawn at once, nothing is cut off
+    {
+        SettingsView v;
+        Message m = settings_message(v);
+        CHECK(m.adjustable && m.choices.size() == size_t(kSetRows) && m.cancel_id == kSetRowBase + kSetBack, "settings rows: %zu", m.choices.size());
+        std::string l, val;
+        settings_row_text(v, kSetVolume, l, val);
+        CHECK(l == "VOLUME" && val == "7", "volume row '%s' '%s'", l.c_str(), val.c_str());
+        v.look = "glow"; v.calm = true;
+        settings_row_text(v, kSetLook, l, val); CHECK(val == "GLOW", "look value '%s'", val.c_str());
+        settings_row_text(v, kSetCalm, l, val); CHECK(val == "ON", "calm value '%s'", val.c_str());
+        MessageScreen ms;
+        ms.open(m, nullptr, nullptr);
+        CHECK(ms.choice_count() == kSetRows, "all six rows kept (%d)", ms.choice_count());
+        int row = -1;
+        CHECK(ms.step(kMsgBtnRight) == kMsgNone && ms.take_adjust(&row) == 1 && row == 0, "Right adjusts row 0 by +1");
+        CHECK(ms.take_adjust() == 0, "an adjustment is taken once");
+        ms.step(0);
+        CHECK(ms.step(kMsgBtnRight) == kMsgNone && ms.step(kMsgBtnRight) == kMsgNone, "a held Right is one press");
+        ms.take_adjust();
+        ms.step(0);
+        ms.step(kMsgBtnDown); ms.step(0);
+        ms.step(kMsgBtnLeft);
+        CHECK(ms.take_adjust(&row) == -1 && row == 1, "Left on the second row");
+        ms.take_changed();
+        std::vector<uint8_t> before(ms.indices(), ms.indices() + kMsgW * kMsgH);
+        ms.set_row(1, "SCREEN LOOK", "CRISP");
+        CHECK(ms.take_changed(), "a changed row marks the picture changed");
+        CHECK(std::memcmp(before.data(), ms.indices(), before.size()) != 0, "a changed row changes the picture");
+        int bottom = 0, left = kMsgW, right = 0;
+        for (int y = 0; y < kMsgH; ++y) for (int x = 0; x < kMsgW; ++x) if (ms.indices()[y * kMsgW + x] == 13) { bottom = std::max(bottom, y); left = std::min(left, x); right = std::max(right, x); }
+        CHECK(bottom < kMsgH - 1 && left > 0 && right < kMsgW - 1, "the settings panel ends inside the screen (%d..%d, bottom %d)", left, right, bottom);
+        CHECK(ms.step(kMsgBtnB) == m.cancel_id, "B is BACK");
+        Message plain = pause_message(true);
+        MessageScreen ps2;
+        ps2.open(plain, nullptr, nullptr);
+        ps2.step(kMsgBtnRight);
+        CHECK(ps2.take_adjust() == 0, "a plain message has no adjusting");
+        Message fail = swap_failed_message("parse\t6\t18\tunexpected token ';'\n", 36);
+        bool has_line = false;
+        for (const MessageLine& ln : fail.lines) has_line = has_line || ln.text == "LINE 6";
+        CHECK(has_line && fail.title == "NOT SWAPPED", "the swap message names the line");
+    }
     if (g_fail) { std::printf("pocket_message_test: %d FAILED\n", g_fail); return 1; }
     std::printf("pocket_message_test: PASS\n");
     return 0;

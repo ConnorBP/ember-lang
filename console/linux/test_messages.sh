@@ -34,7 +34,7 @@ CASES=()
 cleanup() {   # files by name, one level of directories: nothing is deleted recursively
     local d f
     for d in ${CASES[@]+"${CASES[@]}"}; do
-        for f in "$d"/shader_pace/* "$d"/scripts/* "$d"/saves/* "$d"/scripts/.[!.]* "$d"/saves/.[!.]* "$d"/*.ppm "$d"/*.out; do
+        for f in "$d"/shader_pace/* "$d"/scripts/* "$d"/saves/* "$d"/scripts/.[!.]* "$d"/saves/.[!.]* "$d"/*.ppm "$d"/*.out "$d"/*.ember "$d"/*.tmp; do
             if [ -f "$f" ]; then rm -f "$f"; fi
         done
         rmdir "$d/shader_pace" "$d/scripts" "$d/saves" "$d" 2>/dev/null || true
@@ -157,6 +157,7 @@ run() {
     write_carts "$DIR/scripts"
     if [ -n "${HOSTILE:-}" ]; then cp "$HERE/../tests/shaders_hostile/$HOSTILE.ember" "$DIR/scripts/aaa_$HOSTILE.ember"; fi   # sorts first in the launcher
     PPM="$DIR/win.ppm"
+    if [ -n "${PRESET:-}" ]; then printf '%s' "$PRESET" > "$DIR/saves/settings.txt"; fi   # a settings file that is there before the start
     RC=0
     OUT="$( ( export SDL_VIDEODRIVER="$drv" SDL_AUDIODRIVER=dummy
               timeout -k 5 120 "${RUNNER_ARGS[@]}" "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --cart "$cart" --seed 42 \
@@ -290,6 +291,214 @@ echo "  [ok] pause: MENU goes to the launcher"
 run "hold chord" dummy runner --ticks 100 "${ARGS[@]}" --input "20:192,60:0"
 grep -q '^DONE cart=launcher' <<< "$OUT" || fail "a hold of Select+Start must still go to the launcher: $(echo "$OUT" | grep DONE)"
 echo "  [ok] a hold of Select+Start still goes to the launcher"
+
+# ---- 3b. the settings screen, the settings file, the focus pause and --watch -------------------------------------------------------------
+# SELECT alone on the pause screen opens SETTINGS (VOLUME, SCREEN LOOK, BORDER, CALM, SHOW SPEED, BACK); Left and Right change the row at once
+# and each change is written to settings.txt beside the saves. Pad bits: left 1 right 2 up 4 down 8 A 16 B 32 start 64 select 128.
+SETIN="20:192,25:0,30:128,33:0,40:2,42:0,45:8,47:0,50:2,52:0,55:8,57:0,60:2,62:0,65:8,67:0,70:2,72:0,75:8,77:0,80:2,82:0"
+run "settings" dummy runner --ticks 90 "${ARGS[@]}" --input "$SETIN"
+panel_shown || fail "settings: no screen in the window"
+[ "$(traced)" = "0 10 20 " ] || fail "settings: the game went on while the screens were up: '$(traced)'"
+[ "$(grep -c '^SETTING row=' <<< "$OUT")" = 5 ] || fail "settings: want 5 changes: $(grep '^SETTING' <<< "$OUT")"
+for want in volume=8 look=crisp border=full calm=1 speed=1; do
+    grep -q "^$want\$" "$DIR/saves/settings.txt" || fail "settings: '$want' is not in the file: $(cat "$DIR/saves/settings.txt")"
+done
+echo "  [ok] settings: SELECT on the pause screen opens them, five rows changed by the pad, each one written to settings.txt, the game stood still"
+cp "$PPM" "$TMP/settings_a.ppm"
+# the screen is the same one with a different row selected: the change was visible at once (the value text changed the picture)
+run "settings pic" dummy runner --ticks 90 "${ARGS[@]}" --input "20:192,25:0,30:128,33:0"
+[ "$("${CHECK[@]}" same "$TMP/settings_a.ppm" "$PPM")" = 1 ] && fail "settings: the picture did not change with the rows"
+rm -f "$TMP/settings_a.ppm"
+# BACK (B) returns to the pause screen, which resumes
+run "settings back" dummy runner --ticks 110 "${ARGS[@]}" --input "20:192,25:0,30:128,33:0,40:32,42:0,50:192,55:0"
+[ "$(traced)" = "0 10 20 30 40 50 60 70 80 " ] || fail "settings: B then resume: '$(traced)'"
+no_panel || fail "settings: after B and resume a panel is still there"
+echo "  [ok] settings: B returns to the pause screen and the chord resumes the game"
+# the staggered chord is the pause, not the settings: Select a little before Start, both let go
+run "select stagger" dummy runner --ticks 60 "${ARGS[@]}" --input "20:128,22:192,27:0"
+panel_shown || fail "a staggered chord must pause (the pause screen)"
+# ... and it is the PAUSE screen, not the settings: a tap of the chord resumes it (from the settings screen a chord tap does nothing)
+run "select stagger resume" dummy runner --ticks 90 "${ARGS[@]}" --input "20:128,22:192,27:0,40:192,45:0"
+[ "$(traced)" = "0 10 20 30 40 50 60 70 " ] || fail "a staggered chord opened the settings instead of the pause screen: '$(traced)'"
+# control: with the screens off there is no settings screen and no file
+run "settings control" dummy runner --ticks 90 "${BASE_ARGS[@]}" --messages off --input "$SETIN"
+[ ! -f "$DIR/saves/settings.txt" ] && [ "$(grep -c '^SETTING row=' <<< "$OUT")" = 0 ] || fail "control: settings changed with --messages off"
+echo "  [ok] control: no settings with --messages off"
+
+# order of power: command line, environment, file, default; a damaged file means the defaults, unknown lines stay
+NOD=(--border handheld --width 640 --height 480 --messages on)
+PRESET=$'volume=3\nlook=glow\ncalm=1\nspeed=1\nsomething=else\n' run "file" dummy runner --ticks 3 "${NOD[@]}"
+grep -q '^SETTINGS volume=3 look=glow border=handheld calm=1 speed=1$' <<< "$OUT" || fail "the file's choices are not used: $(grep '^SETTINGS' <<< "$OUT")"
+PRESET=$'volume=3\nlook=glow\ncalm=1\nspeed=1\n' EMBER_POCKET_DISPLAY=crisp EMBER_POCKET_CALM=0 EMBER_POCKET_VOLUME=5 EMBER_POCKET_SHOW_SPEED=0 run "env" dummy runner --ticks 3 "${NOD[@]}"
+grep -q '^SETTINGS volume=5 look=crisp border=handheld calm=0 speed=0$' <<< "$OUT" || fail "the environment does not win over the file: $(grep '^SETTINGS' <<< "$OUT")"
+PRESET=$'volume=3\nlook=glow\n' EMBER_POCKET_DISPLAY=crisp EMBER_POCKET_VOLUME=5 run "cli" dummy runner --ticks 3 "${NOD[@]}" --display off --volume 9 --calm --show-speed on
+grep -q '^SETTINGS volume=9 look=off border=handheld calm=1 speed=1$' <<< "$OUT" || fail "the command line does not win: $(grep '^SETTINGS' <<< "$OUT")"
+PRESET=$'volume=3\nlook=glow\n\001\002 garbage' run "damaged" dummy runner --ticks 3 "${NOD[@]}"
+grep -q '^SETTINGS volume=7 look=soft border=handheld calm=0 speed=0$' <<< "$OUT" || fail "a damaged file must mean the defaults: $(grep '^SETTINGS' <<< "$OUT")"
+PRESET=$'border=full\n' run "file border" dummy runner --ticks 3 --width 640 --height 480 --messages on --display off
+grep -q '^SETTINGS .* border=full ' <<< "$OUT" || fail "the file's border is not used: $(grep '^SETTINGS' <<< "$OUT")"
+PRESET=$'border=full\n' EMBER_POCKET_BORDER=handheld run "env border" dummy runner --ticks 3 --width 640 --height 480 --messages on --display off
+grep -q '^SETTINGS .* border=handheld ' <<< "$OUT" || fail "the environment's border does not win over the file: $(grep '^SETTINGS' <<< "$OUT")"
+PRESET=$'border=full\n' EMBER_POCKET_BORDER=handheld run "cli border" dummy runner --ticks 3 --width 640 --height 480 --messages on --display off --border full
+grep -q '^SETTINGS .* border=full ' <<< "$OUT" || fail "the command line's border does not win: $(grep '^SETTINGS' <<< "$OUT")"
+# a one-off choice of a start script is not stored by touching another row: only the changed row is written
+EMBER_POCKET_CALM=1 run "one-off" dummy runner --ticks 60 "${ARGS[@]}" --input "20:192,25:0,30:128,33:0,40:2,42:0"
+grep -q '^volume=8$' "$DIR/saves/settings.txt" && ! grep -q '^calm=' "$DIR/saves/settings.txt" || fail "a one-off calm was stored with the volume: $(cat "$DIR/saves/settings.txt")"
+PRESET=$'# kept\nvolume=2\nnewer_key=1\n' run "unknown kept" dummy runner --ticks 90 "${ARGS[@]}" --input "$SETIN"
+grep -q '^# kept$' "$DIR/saves/settings.txt" && grep -q '^newer_key=1$' "$DIR/saves/settings.txt" || fail "unknown lines were lost: $(cat "$DIR/saves/settings.txt")"
+echo "  [ok] settings file: the order of power (command line, environment, file, default), a damaged file gives the defaults, unknown lines stay"
+
+# the speed counter: a number in the corner of the game's picture (a stamp on the flat picture too), a SPEED line on stdout each second
+run "speed off" dummy runner --ticks 130 "${NOD[@]}" --display off; cp "$PPM" "$TMP/speed_off.ppm"
+[ "$(grep -c '^SPEED ' <<< "$OUT")" = 0 ] || fail "speed off: SPEED lines come with the counter off"
+run "speed on" dummy runner --ticks 130 "${NOD[@]}" --display off --show-speed on
+[ "$(grep -c '^SPEED pictures=' <<< "$OUT")" -ge 1 ] || fail "speed on: no SPEED line"
+[ "$("${CHECK[@]}" same "$TMP/speed_off.ppm" "$PPM")" = 1 ] && fail "speed on: the picture shows no counter"
+rm -f "$TMP/speed_off.ppm"
+echo "  [ok] the speed counter: a number in the picture's corner and a SPEED line each second; off: neither"
+
+# a lost window focus pauses the game and writes the save; coming back does not resume; the handhelds' own video drivers do not pause
+run "focus" dummy runner --ticks 80 "${ARGS[@]}" --lifecycle-script "25:blur;45:focus"
+[ "$(traced)" = "0 10 20 " ] || fail "focus lost: the game did not stop where it was: '$(traced)'"
+panel_shown || fail "focus lost: no pause screen (and none after the focus came back)"
+[ -f "$DIR/saves/runner.epsav" ] || [ -f "$DIR/scripts/runner.epsav" ] || fail "focus lost: the save was not written"
+echo "  [ok] focus lost: PAUSED over the game, the save written, and the screen stays when the focus comes back"
+EMBER_POCKET_FOCUS_DRIVER=kmsdrm run "focus kmsdrm" dummy runner --ticks 80 "${ARGS[@]}" --lifecycle-script "25:blur;45:focus"
+[ "$(traced)" = "0 10 20 30 40 50 60 70 80 " ] && no_panel || fail "kmsdrm: a false focus event paused the game: '$(traced)'"
+EMBER_POCKET_FOCUS_DRIVER=mali run "focus mali" dummy runner --ticks 80 "${ARGS[@]}" --lifecycle-script "25:blur;45:focus"
+[ "$(traced)" = "0 10 20 30 40 50 60 70 80 " ] || fail "mali: a false focus event paused the game"
+run "focus control" dummy runner --ticks 80 "${BASE_ARGS[@]}" --messages off --lifecycle-script "25:blur;45:focus"
+[ "$(traced)" = "0 10 20 30 40 50 60 70 80 " ] || fail "control: the focus paused the game with --messages off"
+echo "  [ok] focus: no pause on kmsdrm and mali, and none with --messages off"
+
+# --watch: the file is swapped in while the game runs (state kept); a broken change leaves the old game running and shows the message with its line
+WATCHDIR="$TMP/watch"; mkdir -p "$WATCHDIR/saves"; CASES+=("$WATCHDIR")
+watch_cart() {   # watch_cart FILE VERSION: version 1 traces T and the counter every 10 ticks; version 2 traces V2T and the counter
+    local f="$1" v="$2" mark="T"
+    if [ "$v" = 2 ]; then mark="V2T"; fi
+    cat > "$f.tmp" << CART
+global t: i64 = 0;
+@entry
+fn start() { trace("START"); }
+@on_tick
+fn tick() { cls(3); color(11); rect(10 + t % 100, 20, 24, 24); t += 1; if (t % 10 == 0) { trace("$mark"); tracen(t); } }
+CART
+    mv -f "$f.tmp" "$f"
+}
+wait_for() {   # wait_for FILE PATTERN SECONDS
+    local n=$(( $3 * 20 ))
+    for _ in $(seq 1 "$n"); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.05; done
+    return 1
+}
+watch_run() {   # watch_run LABEL SWAPTICKS... : sets WOUT; env of the caller reaches the program
+    local lab="$1"; shift
+    local g="$WATCHDIR/$lab.ember" o="$WATCHDIR/$lab.out"
+    watch_cart "$g" 1
+    ( export SDL_VIDEODRIVER="${WATCH_DRV:-dummy}" SDL_AUDIODRIVER=dummy EMBER_POCKET_WATCH_MS=50
+      exec timeout -k 5 60 stdbuf -oL "$BIN" --scripts-dir "$WATCHDIR" --saves-dir "$WATCHDIR/saves" --watch "$g" --seed 42 --status off \
+          "${WATCH_ARGS[@]:-${BASE_ARGS[@]}}" --messages on "$@" > "$o" 2>&1 ) &
+    WPID=$!
+    CASES+=("$WATCHDIR")
+}
+watch_run_file() {   # like watch_run, for a file that is already in $WATCHDIR (name without .ember)
+    local lab="$1"; shift
+    local g="$WATCHDIR/$lab.ember" o="$WATCHDIR/$lab.out"
+    ( export SDL_VIDEODRIVER="${WATCH_DRV:-dummy}" SDL_AUDIODRIVER=dummy EMBER_POCKET_WATCH_MS=50
+      exec timeout -k 5 60 stdbuf -oL "$BIN" --scripts-dir "$WATCHDIR" --saves-dir "$WATCHDIR/saves" --watch "$g" --seed 42 --status off \
+          "${WATCH_ARGS[@]:-${BASE_ARGS[@]}}" --messages on "$@" > "$o" 2>&1 ) &
+    WPID=$!
+}
+# a good change
+watch_run good --ticks 300
+G="$WATCHDIR/good.ember"; O="$WATCHDIR/good.out"
+wait_for "$O" '^30$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch: the game did not run: $(cat "$O")"; }
+watch_cart "$G" 2
+wait_for "$O" '^V2T$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch: the new version never ran: $(cat "$O")"; }
+wait "$WPID" || true
+grep -q '^SWAP rc=1 ' "$O" || fail "watch: no good SWAP line: $(grep SWAP "$O")"
+[ "$(grep -c '^START$' "$O")" = 1 ] || fail "watch: the game started again ($(grep -c '^START$' "$O") starts): a swap is not a restart"
+FIRST_V2="$(grep -A1 '^V2T$' "$O" | sed -n 2p)"
+[ "${FIRST_V2:-0}" -ge 40 ] || fail "watch: the counter did not go on across the swap (first number of version 2 is '$FIRST_V2')"
+echo "  [ok] --watch: a changed file is swapped in while the game runs, no second START, the counter goes on (first value '$FIRST_V2')"
+# control: a watcher that restarts the game starts the counter again
+EMBER_POCKET_WATCH_COLD=1 watch_run cold --ticks 300
+G="$WATCHDIR/cold.ember"; O="$WATCHDIR/cold.out"
+wait_for "$O" '^30$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch control: the game did not run"; }
+watch_cart "$G" 2
+wait_for "$O" '^V2T$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch control: the new version never ran"; }
+wait "$WPID" || true
+FIRST_COLD="$(grep -A1 '^V2T$' "$O" | sed -n 2p)"
+[ "${FIRST_COLD:-0}" -ge 40 ] && fail "control: a restarting watcher still passed the 'counter goes on' check ($FIRST_COLD)"
+echo "  [ok] control: a watcher that restarts the game fails the counter check (first value '$FIRST_COLD')"
+# a broken change: the old game stays, the message names the line; OK closes it and the next good change swaps
+watch_run broken --ticks 420 --input "150:16,152:0,200:16,202:0,250:16,252:0"
+G="$WATCHDIR/broken.ember"; O="$WATCHDIR/broken.out"
+wait_for "$O" '^30$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch broken: the game did not run"; }
+cat > "$G.tmp" << 'CART'
+global t: i64 = 0;
+@entry
+fn start() { trace("START"); }
+@on_tick
+fn tick() { cls(3); t += 1;
+    let x: i64 = ;
+}
+CART
+mv -f "$G.tmp" "$G"
+wait_for "$O" '^SWAP rc=-1' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch broken: the broken file was not refused: $(tail -5 "$O")"; }
+grep -q "^parse"$'\t'"6"$'\t' "$O" || { kill "$WPID" 2>/dev/null || true; fail "watch broken: the report does not name line 6: $(grep -v '^[0-9T]*$' "$O" | tail -5)"; }
+sleep 0.5
+grep -q '^V2T$' "$O" && { kill "$WPID" 2>/dev/null || true; fail "watch broken: the broken version ran"; }
+grep -q 'sema\|parse\|syntax\|error' "$O" || true
+wait_for "$O" '^40$' 20 || { kill "$WPID" 2>/dev/null || true; fail "watch broken: after OK the old game did not go on: $(tail -8 "$O")"; }
+watch_cart "$G" 2
+wait_for "$O" '^V2T$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch broken: the fixed file never ran: $(tail -5 "$O")"; }
+wait "$WPID" || true
+echo "  [ok] --watch: a broken change is refused (SWAP rc=-1), the old game goes on after OK, and the fixed file swaps in"
+# a change that stops the game (a trap in its tick): the stop screen; the mended file is taken while that screen is up, without a press
+# (before, the screen kept every change out and START AGAIN loaded the text that had stopped: twice, and the cursor stood on MENU)
+trap_cart() {   # trap_cart FILE BAD(0|1)
+    local f="$1" bad=""
+    if [ "$2" = 1 ]; then bad="arr[t + 4] = 1;"; fi
+    cat > "$f.tmp" << CART
+global t: i64 = 0;
+global arr: i64[4];
+@entry
+fn start() { trace("START"); }
+@on_tick
+fn tick() { cls(3); t += 1; $bad if (t % 10 == 0) { trace("${3:-T}"); tracen(t); } }
+CART
+    mv -f "$f.tmp" "$f"
+}
+watch_run trapfix --ticks 420
+G="$WATCHDIR/trapfix.ember"; O="$WATCHDIR/trapfix.out"
+wait_for "$O" '^30$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch trap: the game did not run"; }
+trap_cart "$G" 1
+wait_for "$O" '^trap in cart' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch trap: the changed game did not stop: $(tail -5 "$O")"; }
+sleep 0.3
+trap_cart "$G" 0 V2T
+wait_for "$O" '^V2T$' 10 || { kill "$WPID" 2>/dev/null || true; fail "watch trap: the mended file was not taken while the stop screen was up: $(grep -v '^[0-9T]*$' "$O" | tail -6)"; }
+wait "$WPID" || true
+[ "$(grep -c '^START$' "$O")" = 1 ] && [ "$(grep -c '^BOOT ' "$O")" = 1 ] || fail "watch trap: the game was started again instead of swapped: $(grep -c '^BOOT ' "$O") loads"
+[ "$(grep -c '^SWAP rc=1 ' "$O")" = 2 ] || fail "watch trap: want two good swaps: $(grep '^SWAP' "$O")"
+echo "  [ok] --watch: a change that stops the game shows the stop screen, and the mended file swaps in while that screen is up"
+# a change between the program's read of the file and the start of the watching (the window opens in between; here the display gate holds
+# it open for 1.5 s) is not lost
+GATE="$WATCHDIR/gate.fifo"; mkfifo "$GATE"
+watch_run early --ticks 200 --display-gate "$GATE" --display-gate-ms 1500
+G="$WATCHDIR/early.ember"; O="$WATCHDIR/early.out"
+wait_for "$O" '^BOOT ' 10 || { kill "$WPID" 2>/dev/null || true; rm -f "$GATE"; fail "watch early: the game was not loaded: $(cat "$O")"; }
+grep -q '^DISPLAY gate=' "$O" && { kill "$WPID" 2>/dev/null || true; rm -f "$GATE"; fail "watch early: the gate was over before the change (a busy machine?): run again"; }
+watch_cart "$G" 2
+wait_for "$O" '^V2T$' 15 || { kill "$WPID" 2>/dev/null || true; rm -f "$GATE"; fail "watch early: a change made before the watching began was lost: $(grep -v '^[0-9T]*$' "$O" | tail -6)"; }
+wait "$WPID" || true
+rm -f "$GATE"
+grep -q '^DISPLAY gate=timeout' "$O" || fail "watch early: the gate did not hold the window back: $(grep '^DISPLAY' "$O")"
+echo "  [ok] --watch: a change made while the window was still opening is swapped in"
+# F2 opens the settings from the keyboard, without the pause screen
+run "f2" dummy runner --ticks 60 "${ARGS[@]}" --lifecycle-script "25:f2" --input "40:2,42:0"
+[ "$(traced)" = "0 10 20 " ] && panel_shown || fail "F2: no settings screen over the standing game: '$(traced)'"
+grep -q '^SETTING row=0 volume=8 ' <<< "$OUT" || fail "F2: Right did not change the first row: $(grep '^SETTING' <<< "$OUT")"
+echo "  [ok] F2 opens the settings"
 
 # the MENU button of the full border on a touch screen or with the mouse: a tap pauses, a hold still goes to the launcher (window 1080 x 1920:
 # MENU at 894,1234, the layout of test_headless.sh section 15)
@@ -435,6 +644,47 @@ else
                 run "gl shader pause shown" offscreen run_shader --ticks 40 --display soft --border handheld --width 640 --height 480 --messages on --input "20:192,25:0"
                 panel_shown || fail "GL shader game: no pause screen"
                 echo "  [ok] GL: a game drawn on the GPU by @shader: stop screen, pause screen, and the shaders back after resume"
+                # the settings over a shader game (pause, SELECT, BACK, resume), and Calm switched on live: the shaders are still on, nothing is left over
+                run "gl shader settings" offscreen run_shader --ticks 80 --display soft --border handheld --width 640 --height 480 --messages on --input "20:192,25:0,30:128,33:0,40:32,42:0,50:192,55:0"
+                grep -q '^SHADER gpu on' <<< "$OUT" && no_panel || fail "GL shader game: after the settings and BACK the panel is still there or the GPU path is off ($(amber_white))"
+                [ "$(traced)" = "0 10 20 30 40 50 " ] || fail "GL shader game: settings then resume: '$(traced)'"
+                run "gl shader calm live" offscreen run_shader --ticks 100 --display soft --border handheld --width 640 --height 480 --messages on --input "20:192,25:0,30:128,33:0,35:8,37:0,38:8,40:0,41:8,43:0,44:2,46:0,50:32,52:0,60:192,65:0"
+                grep -q '^SETTING row=3 .* calm=1 ' <<< "$OUT" || fail "GL shader game: Calm was not switched on by the settings: $(grep '^SETTING' <<< "$OUT")"
+                grep -q '^SHADER gpu on' <<< "$OUT" && no_panel || fail "GL shader game: with Calm on live the GPU path is off or the panel stays ($(amber_white))"
+                echo "  [ok] GL: the settings over a shader game, Calm switched on live, and the shaders still run after BACK and resume"
+                # the look key (F3, on a pad L1+R1) and the SCREEN LOOK row are one choice: after the key the row steps from the look that is shown
+                run "gl look key" offscreen runner --ticks 80 --display soft --border handheld --width 640 --height 480 --messages on --lifecycle-script "10:f3" --input "20:192,25:0,30:128,33:0,35:8,37:0,40:2,42:0"
+                grep -q '^DISPLAY look=glow$' <<< "$OUT" || fail "GL look key: F3 did not go from soft to glow: $(grep '^DISPLAY look' <<< "$OUT")"
+                grep -q '^SETTING row=1 .* look=off ' <<< "$OUT" || fail "GL look key: the row did not step on from the look the key chose (glow): $(grep '^SETTING' <<< "$OUT")"
+                echo "  [ok] GL: the look key and the SCREEN LOOK row agree"
+                # a look of off that the settings screen stored (no --display on the command line, as the handheld launchers start the program):
+                # the window still has its GL context, so the SCREEN LOOK row leaves off again at once, without a restart
+                PRESET=$'look=off\n' run "gl stored off" offscreen runner --ticks 80 --border handheld --width 640 --height 480 --messages on --input "20:192,25:0,30:128,33:0,35:8,37:0,40:2,42:0"
+                grep -q '^SETTINGS .* look=off ' <<< "$OUT" && grep -q '^DISPLAY gles2 ' <<< "$OUT" || fail "GL stored off: a stored look of off must still open the GL window: $(grep '^SETTINGS\|^DISPLAY\|display:' <<< "$OUT")"
+                grep -q '^SETTING row=1 .* look=crisp ' <<< "$OUT" && ! grep -q 'screen looks need' <<< "$OUT" || fail "GL stored off: the row could not leave off: $(grep '^SETTING \|display:' <<< "$OUT")"
+                run "gl explicit off" offscreen runner --ticks 20 --display off --border handheld --width 640 --height 480 --messages on
+                grep -q '^DISPLAY gles2 ' <<< "$OUT" && fail "GL explicit off: --display off must stay the flat presenter"
+                echo "  [ok] GL: a stored look of off keeps the GL window (the row leaves off at once); --display off stays the flat presenter"
+                # --watch with an edited @shader body: the swap compiles the new GLSL
+                WG=(--display soft --border handheld --width 640 --height 480)
+                cat > "$WATCHDIR/gshw.ember" << 'CART'
+global n: i64 = 0;
+@entry
+fn start() { trace("START"); }
+@shader
+fn bands(x: f32, y: f32) -> i64 { return 3 + ((x * 0.1) as i64 % 8); }
+@on_tick
+fn tick() { n += 1; shade(bands); if (n % 10 == 0) { trace("T"); tracen(n); } }
+CART
+                WATCH_DRV=offscreen; WATCH_ARGS=("${WG[@]}")
+                watch_run_file gshw --ticks 300
+                WATCH_DRV=dummy; WATCH_ARGS=()
+                wait_for "$WATCHDIR/gshw.out" '^SHADER gpu on' 20 || { kill "$WPID" 2>/dev/null || true; fail "GL watch: the shaders did not start: $(tail -5 "$WATCHDIR/gshw.out")"; }
+                sed 's/3 + ((x \* 0.1)/6 + ((y * 0.1)/' "$WATCHDIR/gshw.ember" > "$WATCHDIR/gshw.tmp"; mv -f "$WATCHDIR/gshw.tmp" "$WATCHDIR/gshw.ember"
+                wait "$WPID" || true
+                grep -q '^SWAP rc=1 ' "$WATCHDIR/gshw.out" || fail "GL watch: no swap: $(grep -v '^[0-9T]*$' "$WATCHDIR/gshw.out" | tail -6)"
+                [ "$(grep -c '^SHADER 0 ' "$WATCHDIR/gshw.out")" -ge 2 ] || fail "GL watch: the edited @shader was not built again: $(grep '^SHADER' "$WATCHDIR/gshw.out")"
+                echo "  [ok] GL: --watch with an edited @shader body builds the new shader and the game goes on"
             else
                 skip "the context has no OpenGL ES 3.0 for the @shader cases"
             fi

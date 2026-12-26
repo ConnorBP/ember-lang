@@ -39,7 +39,10 @@ for db in /opt/inttools/gamecontrollerdb.txt /opt/system/Tools/PortMaster/gameco
   fi
 done
 # emberpocket/ember.conf may change these (a file written on a PC may have CR line ends)
-EMBER_POCKET_BORDER=handheld; EMBER_POCKET_DISPLAY=soft; EMBER_POCKET_STATUS=on
+# The border and the look are passed to the program only when ember.conf names them: the player's own choices on the program's settings screen
+# are kept in saves/settings.txt, and the command line would win over that file. Without them the program starts with the stored choice, and
+# with no stored choice with handheld and soft, as before.
+EMBER_POCKET_BORDER=; EMBER_POCKET_DISPLAY=; EMBER_POCKET_STATUS=on
 if [ -f ember.conf ]; then
   CONF="$(tr -d '\r' < ember.conf)"
   CONF="${CONF#$'\xef\xbb\xbf'}"
@@ -49,7 +52,7 @@ export EMBER_POCKET_CLOCK
 chmod 755 ./ember_pocket_native 2>/dev/null
 # EMBER_POCKET_RUNNER is a hook for the tests (a program that starts the binary, such as qemu-aarch64); it is empty on a handheld.
 # shellcheck disable=SC2086
-${EMBER_POCKET_RUNNER:-} ./ember_pocket_native --fullscreen --border "$EMBER_POCKET_BORDER" --display "$EMBER_POCKET_DISPLAY" --status "$EMBER_POCKET_STATUS" \
+${EMBER_POCKET_RUNNER:-} ./ember_pocket_native --fullscreen ${EMBER_POCKET_BORDER:+--border "$EMBER_POCKET_BORDER"} ${EMBER_POCKET_DISPLAY:+--display "$EMBER_POCKET_DISPLAY"} --status "$EMBER_POCKET_STATUS" \
   --scripts-dir "$GAMEDIR/scripts" --saves-dir "$GAMEDIR/saves" --market-url "${EMBER_MARKET_URL:-__DEFAULT_MARKET_URL__}" $EMBER_POCKET_EXTRA_ARGS
 echo "exit rc=$?"
 sync

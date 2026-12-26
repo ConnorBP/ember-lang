@@ -78,6 +78,13 @@ std::vector<std::string> wrap_message_text(const std::string& text, int width) {
     return out;
 }
 
+void stamp_text(uint8_t* idx, int x, int y, const std::string& text, int fg, int bg) {
+    if (!idx) return;
+    Canvas cv{idx};
+    cv.rect(x, y, text_w(text) + 2, 7, bg);
+    cv.text(x + 1, y + 1, wrap_message_text(text, 40)[0], fg);
+}
+
 const uint8_t* MessageScreen::glow() {
     static const uint8_t zero[32] = {};
     return zero;
@@ -86,7 +93,9 @@ const uint8_t* MessageScreen::glow() {
 void MessageScreen::open(const Message& m, const uint8_t* fb, const uint8_t* pal_rgba, int held_bits) {
     msg_ = m;
     if (msg_.choices.empty()) msg_.choices.push_back({"OK", kMsgResume});
-    if (msg_.choices.size() > 3) msg_.choices.resize(3);
+    const size_t cap = msg_.adjustable ? 6 : 3;
+    if (msg_.choices.size() > cap) msg_.choices.resize(cap);
+    adjust_ = 0;
     sel_ = std::clamp(msg_.first, 0, int(msg_.choices.size()) - 1);
 
     // The game's colours (a plain grey ramp when there are none).
@@ -148,9 +157,18 @@ int MessageScreen::step(int bits) {
     const int n = int(msg_.choices.size());
     if (down & kMsgBtnUp) { sel_ = (sel_ + n - 1) % n; draw(); changed_ = true; }
     else if (down & kMsgBtnDown) { sel_ = (sel_ + 1) % n; draw(); changed_ = true; }
+    else if (msg_.adjustable && (down & kMsgBtnLeft)) adjust_ = -1;
+    else if (msg_.adjustable && (down & kMsgBtnRight)) adjust_ = 1;
     else if (down & kMsgBtnA) return msg_.choices[size_t(sel_)].id;
     else if ((down & kMsgBtnB) && msg_.cancel_id != kMsgNone) return msg_.cancel_id;
     return kMsgNone;
+}
+
+void MessageScreen::set_row(int i, const std::string& label, const std::string& value) {
+    if (i < 0 || i >= int(msg_.choices.size())) return;
+    msg_.choices[size_t(i)].label = label;
+    msg_.choices[size_t(i)].value = value;
+    if (active_) { draw(); changed_ = true; }
 }
 
 void MessageScreen::render_rgba(uint32_t* dst) const {
@@ -197,7 +215,13 @@ void MessageScreen::draw() {
         if (on) cv.rect(X + 5, y, W - 10, kChoiceH - 1, kSlotText);
         const int slot = on ? kSlotBg : kSlotText;
         if (on) cv.text(X + 8, y + 3, ">", slot);
-        cv.text(X + 16, y + 3, wrap_message_text(msg_.choices[size_t(i)].label, 28)[0], slot);
+        const MessageChoice& ch = msg_.choices[size_t(i)];
+        cv.text(X + 16, y + 3, wrap_message_text(ch.label, ch.value.empty() ? 28 : 14)[0], slot);
+        if (!ch.value.empty()) {   // "< SOFT >" at the right end of the row
+            const std::string v = wrap_message_text(ch.value, 10)[0];
+            const std::string shown = "< " + v + " >";
+            cv.text(X + W - 8 - text_w(shown), y + 3, shown, slot);
+        }
         y += kChoiceH;
     }
 }

@@ -3749,6 +3749,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME pocket_message COMMAND pocket_message_test)
             set_tests_properties(pocket_message PROPERTIES TIMEOUT 60)
 
+            # The stored choices (settings.txt): a round trip, a damaged file, unknown lines, the order of power, a cut between write and rename.
+            add_executable(pocket_settings_test console/tests/pocket_settings_test.cpp)
+            target_include_directories(pocket_settings_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            add_test(NAME pocket_settings COMMAND pocket_settings_test)
+            set_tests_properties(pocket_settings PROPERTIES TIMEOUT 60)
+
             add_executable(pocket_shell_test console/tests/pocket_shell_test.cpp)
             target_include_directories(pocket_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/shell
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/core)

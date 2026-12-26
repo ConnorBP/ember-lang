@@ -14,6 +14,7 @@
 #include "pocket_backend.hpp"
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
+#include "pocket_settings.hpp"
 #include "pocket_status.hpp"
 #include "safety.hpp"    // stack_headroom_bytes: the size of the loader thread's stack
 #include "codegen.hpp"   // resolve_codegen_spec: --jit-level, EMBER_JIT_LEVEL
@@ -106,6 +107,10 @@ void print_usage(const char* argv0) {
         "  --messages on|off    The program's own message screens: a stopped game, the pause screen (default on; with --ticks only when given)\n"
         "  --test-message TICK  Testing: show the example message of the message interface at that tick (prints MESSAGE choice=N)\n"
         "  --calm               Calm mode: scale the flash gain and bloom (env EMBER_POCKET_CALM=0|1)\n"
+        "  --volume N           Loudness 0 to 10 (env EMBER_POCKET_VOLUME; 7 default)\n"
+        "  --show-speed on|off  The speed counter in the corner of the picture (env EMBER_POCKET_SHOW_SPEED)\n"
+        "  --watch FILE.ember   Run FILE and swap it into the running game, state kept, whenever it changes (an error leaves the old game running)\n"
+        "                       The choices of the settings screen are kept in settings.txt in the saves folder; the command line and the environment win over it\n"
         "  --dump-screen-state PATH  Write the final screen state (46,158 bytes: look, calm, gain, indices, light plane, palette)\n"
         "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"
         "                       Needs --border full. MENU has no effect in --headless (headless has no chord).\n"
@@ -606,6 +611,22 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
                     cart.id.c_str(), len, ec_catalog_count());
     }
     return true;
+}
+
+int hot_swap_cart(CartSource& cart, std::string& diag, bool cold) {
+    diag.clear();
+    std::string data;
+    if (cart.script_path.empty() || !read_file_bytes(fs::path(cart.script_path), data, size_t(ember::console::kMaxSourceBytes))) {
+        diag = "load\t0\t0\tthe game file cannot be read\n";
+        return -3;
+    }
+    char* buf = ec_src_buffer(int(data.size()));
+    if (!buf) { diag = "load\t0\t0\tsource too large\n"; return -1; }
+    if (!data.empty()) std::memcpy(buf, data.data(), data.size());
+    const int rc = ec_load(int(data.size()), cold ? 1 : 0);   // not cold: the globals that kept their names and types keep their values
+    diag.assign(ec_diag_ptr(), size_t(std::max(0, ec_diag_len())));
+    if (rc != -1) cart.src = std::move(data);
+    return rc;
 }
 
 bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet, bool& watchdog_armed,
@@ -1119,6 +1140,27 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                 return 2;
             }
             opt.border_explicit = true;
+        } else if (a == "--volume") {
+            int v = 0;
+            if (!parse_int_arg(need("--volume"), v) || v < 0 || v > 10) {
+                std::fprintf(stderr, "error: --volume must be 0 to 10\n");
+                return 2;
+            }
+            opt.volume = v;
+            opt.volume_explicit = true;
+        } else if (a == "--show-speed") {
+            const std::string v = need("--show-speed");
+            if (v == "on") opt.show_speed = true;
+            else if (v == "off") opt.show_speed = false;
+            else {
+                std::fprintf(stderr, "error: --show-speed must be on or off\n");
+                return 2;
+            }
+            opt.speed_explicit = true;
+        } else if (a == "--watch") {
+            opt.watch_path = need("--watch");
+            opt.watch = true;
+            opt.cart_id = opt.watch_path;
         } else if (a == "--status") {
             const std::string v = need("--status");
             if (v == "on") opt.status = true;
@@ -1234,6 +1276,49 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     }
 
     if (opt.saves_dir.empty()) opt.saves_dir = default_saves_dir();
+    if (const char* wm = std::getenv("EMBER_POCKET_WATCH_MS"); wm && *wm) opt.watch_ms = std::clamp(std::atoi(wm), 20, 5000);
+
+    {   // The choices kept by the settings screen (pocket_settings.hpp): the command line wins, then the environment, then the file, then the default.
+        const StoredSettings st = load_settings(settings_path(opt.saves_dir));
+        auto env = [](const char* name) -> std::optional<std::string> { const char* e = std::getenv(name); if (e && *e) return std::string(e); return std::nullopt; };
+        using ember::shell::Border;
+        auto border_of = [](const std::string& v) -> std::optional<Border> {
+            if (v == "handheld") return Border::Handheld;
+            if (v == "full") return Border::Full;
+            return std::nullopt;
+        };
+        std::optional<Border> b_cli, b_env, b_file;
+        if (opt.border_explicit) b_cli = opt.border;
+        if (const auto e = env("EMBER_POCKET_BORDER")) b_env = border_of(*e);
+        if (st.border) b_file = border_of(*st.border);
+        opt.border = pick<Border>(b_cli, b_env, b_file, defaults.border);
+
+        std::optional<int> l_cli, l_env, l_file;
+        int lv = 0;
+        if (opt.look_explicit) l_cli = opt.look;
+        if (const auto e = env("EMBER_POCKET_DISPLAY"); e && ember::display::parse_look(*e, lv)) l_env = lv;
+        if (st.look && ember::display::parse_look(*st.look, lv)) l_file = lv;
+        int look_default = 2;
+        ember::display::parse_look(defaults.display ? defaults.display : "soft", look_default);
+        opt.look = pick<int>(l_cli, l_env, l_file, look_default);
+        opt.look_stored = !l_cli && !l_env && l_file.has_value();
+
+        std::optional<bool> c_cli, c_env;
+        if (opt.calm_explicit) c_cli = opt.calm;
+        if (const auto e = env("EMBER_POCKET_CALM"); e && (*e == "0" || *e == "1")) c_env = (*e == "1");
+        opt.calm = pick<bool>(c_cli, c_env, st.calm, false);
+
+        std::optional<int> v_cli, v_env;
+        int vv = 0;
+        if (opt.volume_explicit) v_cli = opt.volume;
+        if (const auto e = env("EMBER_POCKET_VOLUME"); e && parse_int_arg(e->c_str(), vv) && vv >= 0 && vv <= kVolumeMax) v_env = vv;
+        opt.volume = pick<int>(v_cli, v_env, st.volume, kVolumeDefault);
+
+        std::optional<bool> s_cli, s_env;
+        if (opt.speed_explicit) s_cli = opt.show_speed;
+        if (const auto e = env("EMBER_POCKET_SHOW_SPEED"); e && (*e == "0" || *e == "1")) s_env = (*e == "1");
+        opt.show_speed = pick<bool>(s_cli, s_env, st.speed, false);
+    }
 
     // The backend policy (pocket_backend.hpp): the JIT by default; --interp or EMBER_POCKET_INTERP=1 forces the interpreter.
     BackendPolicy& policy = backend_policy();

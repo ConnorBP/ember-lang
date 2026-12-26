@@ -69,28 +69,31 @@ Message stop_message(const TrapInfo& t, const StopOptions& o) {
     return m;
 }
 
+// No trap record: the first error record ("sema<TAB>line<TAB>col<TAB>message") gives the line and the reason.
+static void fill_first_error(TrapInfo& t, const char* diag, int len) {
+    if (!(t.reason.empty() && diag && len > 0)) return;
+    const std::string d(diag, size_t(len));
+    size_t i = 0;
+    while (i < d.size()) {
+        size_t e = d.find('\n', i);
+        if (e == std::string::npos) e = d.size();
+        const std::string rec = d.substr(i, e - i);
+        i = e + 1;
+        const size_t a = rec.find('\t');
+        if (a == std::string::npos) continue;
+        const std::string k = rec.substr(0, a);
+        if (k == "warn" || k == "reset" || k == "trap") continue;
+        const size_t b = rec.find('\t', a + 1), c = b == std::string::npos ? b : rec.find('\t', b + 1);
+        if (c == std::string::npos) continue;
+        t.line = std::atoi(rec.substr(a + 1, b - a - 1).c_str());
+        t.reason = k + ": " + rec.substr(c + 1);
+        break;
+    }
+}
+
 Message start_failed_message(const std::string& cart_id, const char* diag, int len) {
     TrapInfo t = parse_trap(diag, len, 0);
-    std::string kind;
-    if (t.reason.empty() && diag && len > 0) {   // no trap record: the first error record ("sema<TAB>line<TAB>col<TAB>message")
-        const std::string d(diag, size_t(len));
-        size_t i = 0;
-        while (i < d.size()) {
-            size_t e = d.find('\n', i);
-            if (e == std::string::npos) e = d.size();
-            const std::string rec = d.substr(i, e - i);
-            i = e + 1;
-            const size_t a = rec.find('\t');
-            if (a == std::string::npos) continue;
-            const std::string k = rec.substr(0, a);
-            if (k == "warn" || k == "reset" || k == "trap") continue;
-            const size_t b = rec.find('\t', a + 1), c = b == std::string::npos ? b : rec.find('\t', b + 1);
-            if (c == std::string::npos) continue;
-            t.line = std::atoi(rec.substr(a + 1, b - a - 1).c_str());
-            t.reason = k + ": " + rec.substr(c + 1);
-            break;
-        }
-    }
+    fill_first_error(t, diag, len);
     Message m;
     m.title = "DID NOT START";
     std::string name = cart_id.empty() ? std::string("The game") : cart_id;
@@ -109,14 +112,59 @@ Message start_failed_message(const std::string& cart_id, const char* diag, int l
     return m;
 }
 
+Message swap_failed_message(const char* diag, int len) {
+    TrapInfo t = parse_trap(diag, len, 0);
+    fill_first_error(t, diag, len);
+    Message m;
+    m.title = "NOT SWAPPED";
+    m.add("The new version has a mistake. The old one keeps running.");
+    m.add("");
+    m.add(t.line > 0 ? "LINE " + std::to_string(t.line) : std::string("LINE UNKNOWN"), Tone::Accent);
+    m.add(t.reason.empty() ? std::string("No reason was reported.") : t.reason, Tone::Dim);
+    m.add("");
+    m.add("Save the file again when it is fixed.", Tone::Dim);
+    m.choices.push_back({"OK", kMsgResume});
+    m.cancel_id = kMsgResume;
+    return m;
+}
+
 Message pause_message(bool can_menu) {
     Message m;
     m.title = "PAUSED";
     m.add("The game waits. Nothing is lost.");
+    m.add("SELECT: settings", Tone::Dim);
     m.choices.push_back({"RESUME", kMsgResume});
     m.choices.push_back({"START AGAIN", kMsgAgain});
     if (can_menu) m.choices.push_back({"MENU", kMsgMenu});
     m.cancel_id = kMsgResume;
+    return m;
+}
+
+void settings_row_text(const SettingsView& v, int i, std::string& label, std::string& value) {
+    value.clear();
+    switch (i) {
+        case kSetVolume: label = "VOLUME"; value = std::to_string(v.volume); break;
+        case kSetLook: label = "SCREEN LOOK"; value = v.look; break;
+        case kSetBorder: label = "BORDER"; value = v.border; break;
+        case kSetCalm: label = "CALM"; value = v.calm ? "on" : "off"; break;
+        case kSetSpeed: label = "SHOW SPEED"; value = v.speed ? "on" : "off"; break;
+        default: label = "BACK"; break;
+    }
+    for (char& c : value) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+}
+
+Message settings_message(const SettingsView& v) {
+    Message m;
+    m.title = "SETTINGS";
+    m.adjustable = true;
+    m.add("LEFT RIGHT: change   B: back", Tone::Dim);
+    for (int i = 0; i < kSetRows; ++i) {
+        MessageChoice c;
+        settings_row_text(v, i, c.label, c.value);
+        c.id = kSetRowBase + i;
+        m.choices.push_back(c);
+    }
+    m.cancel_id = kSetRowBase + kSetBack;
     return m;
 }
 
