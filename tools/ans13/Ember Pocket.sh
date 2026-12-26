@@ -313,10 +313,13 @@ es_restore() {
 }
 cleanup() {
   [ -n "$GPTK_PID" ] && { $ESUDO_N kill "$GPTK_PID" 2>/dev/null; GPTK_PID=""; }
+  # The early start's helper may still be stopping the menu (this script was ended meanwhile): wait for it, so that the start of the menu that
+  # follows comes after that stop and not in the middle of it (the stop is limited to 20 s and the look at the display to one more).
+  if [ -n "$GATE_PID" ]; then wait "$GATE_PID" 2>/dev/null; GATE_PID=""; fi
   if [ -n "$GATE" ]; then exec 7>&- 2>/dev/null; rm -f "$GATE"; GATE=""; fi   # the early start's pipe (a file in the temporary folder)
   if [ -n "$RAMDIR" ]; then rm -f "$RAMDIR/ember_pocket_native"; rmdir "$RAMDIR" 2>/dev/null; RAMDIR=""; fi   # only our own copy: a file and an (empty) folder
 }
-GPTK_PID=""; GATE=""
+GPTK_PID=""; GATE=""; GATE_PID=""
 trap 'cleanup; es_restore' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
@@ -458,7 +461,6 @@ stop_es_and_wait() {
 # a byte comes through the pipe, or after 3 s on its own), and the menu is stopped in the background meanwhile. Used only when the program says it
 # knows the option (an older program does not: the old order, stop first, then start) and a pipe can be made; anything that fails falls back to
 # the old order. The pipe is held open by this script (read and write), so the word is never lost and the write never blocks.
-GATE_PID=""
 if [ "$STOP_ES" = 1 ]; then
   ES_WAS_STOPPED=1          # set here, in the main shell: the EXIT trap brings the menu back whatever the helper below got to
   case "${EMBER_POCKET_EARLY_START:-1}" in

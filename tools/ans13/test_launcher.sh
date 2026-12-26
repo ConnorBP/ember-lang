@@ -302,6 +302,19 @@ check "no pipe can be made: the old order" 'LOGF | grep -q "early start: not use
 early_env early6
 run_launcher x TMPDIR="$T/tmp" STUB_GATE=1 STUB_ORDER="$T/order.log" STUB_MODE=fail EMBER_POCKET_IN_UNIT=1
 check "the early start fails at once: one start without the gate with the same options, then the ladder (4 starts), and the menu comes back" '[ "$(grep -c "^args:" $T/out.log)" = 4 ] && [ "$(grep "^args:" $T/out.log | sed -n 2p | grep -c -e --display-gate)" = 0 ] && [ "$(grep "^args:" $T/out.log | sed -n 2p | grep -c -e --no-audio)" = 0 ] && grep -q "^systemctl --no-block start emustation" $T/calls.log && grep -q stop-end $T/order.log'
+early_env early7
+# the launcher is ended (SIGTERM) while the helper is still stopping the menu: the menu must be started AFTER that stop is over, not in the middle of it
+make_cmd "$T/bin" systemctl 'case "$1" in stop) echo stop-begin >> "$T/order.log"; sleep 3; echo stop-end >> "$T/order.log" ;; is-active) case "$*" in *emberpocket-game*) exit 3 ;; *) exit 0 ;; esac ;; *) case "$*" in *"start emustation"*) echo menu-start >> "$T/order.log" ;; esac ;; esac; exit 0'
+sed -i "s|\$T/order.log|$T/order.log|g" "$T/bin/systemctl"
+( env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" STUB_CALLS="$T/calls.log" STUB_OUT="$T/out.log" STUB_MODE=sleep STUB_SLEEP_SECS=30 TMPDIR="$T/tmp" STUB_GATE=1 \
+    STUB_GATE_DEAF=1 STUB_ORDER="$T/order.log" EP_PROC_INPUT_DEVICES="$SRC/testdata/ans13_input_devices.txt" EMBER_POCKET_ES_CFG_DIR="$T/escfg" \
+    EMBER_POCKET_START_GAMES_LOCK="$T/state/start.games" EMBER_POCKET_FWDB="$T/fwdb.txt" EMBER_POCKET_IN_UNIT=1 bash "$SCRIPT_DIR/Ember Pocket.sh" > "$T/stdout2.txt" 2>&1 & echo $! > "$T/pid.txt"; wait ) &
+n=0; while [ "$n" -lt 100 ] && ! grep -q stop-begin "$T/order.log"; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5; kill -TERM "$(cat "$T/pid.txt")" 2>/dev/null
+n=0; while [ "$n" -lt 100 ] && ! grep -q menu-start "$T/order.log"; do sleep 0.1; n=$((n + 1)); done; sleep 0.5
+check "SIGTERM while the menu is being stopped: the menu is started again, and only after the stop is over" '[ "$(grep -e stop-end -e menu-start $T/order.log | tr "\n" " ")" = "stop-end menu-start " ]'
+check "... and the pipe is gone" '! ls $T/tmp/emberpocket-gate.* >/dev/null 2>&1'
+for p in $(sed -n 's/^pid: //p' "$T/out.log"); do kill "$p" 2>/dev/null; done
 
 echo
 echo "launcher test: $PASS passed, $FAIL failed (files kept under $ROOT)"
