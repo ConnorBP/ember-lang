@@ -465,7 +465,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
 }
 
 // the ray's first block, for a start inside the column area and finite numbers below 1e6 (the callers test that)
-void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, VH& h) {
+void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
     h = VH();
     h.t = reach;
     const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
@@ -485,7 +485,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     const float dgx = 4.0f * std::fabs(ix), dgz = 4.0f * std::fabs(iz);
     float t = t0;
     int side = -1;   // -1: still in the cell the ray starts in, which is never a hit
-    for (int i = 0; i < 48; i++) {   // group by group, then column by column, then cell by cell
+    for (int i = 0; i < groups; i++) {   // group by group, then column by column, then cell by cell
         ++g_turns;
         const float te = std::min(tgx, tgz);
         const float hh = C.top(256 + C.grpx(gx), C.grpz(gz));
@@ -673,7 +673,7 @@ int64_t walk_oob_reads() { return g_oob_reads; }
 int64_t walk_turns() { return g_turns; }
 int64_t walk_map_oob_reads() { return g_map_oob; }
 
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start) {
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start, int groups) {
     *h = WalkHit();
     h->far = reach;
     const State& S = state();
@@ -684,7 +684,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     const int cx = ifl(fx), cz = ifl(fz);
     if ((!C.endless && (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz)) || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
-    go(C, fx, fy, fz, dx, dy, dz, reach, start, v);
+    go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
     if (v.id == 0) return;
     h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }
@@ -1083,7 +1083,7 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     const bool far_on = S.endless && (E[7] & 255) != 0;
     const float rn = far_on ? std::min(reach, float(ncap) - float(kFarBand) * dth) : reach;
     VH v;
-    go(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, v);
+    go(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, kSeeGroups, v);
     if (v.id != 0) {
         h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
         return;

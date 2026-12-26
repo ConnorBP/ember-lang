@@ -697,10 +697,11 @@ float n_vox_dirc(int64_t i) { return (i >= 0 && i < 3) ? g_vdir[i] : 0.0f; }
 const float* g_vaim = nullptr;       // the aim table of the call being worked out on the CPU
 float g_vt0 = 0.0f;                  // where the next walk may start
 bool g_aim_on = false;               // the aim costs the processor time; off until a measurement says a scene gains (ec_vox_aim)
-float n_vox_start(float x, float y) { g_vt0 = g_vaim ? vox::aim_start(vcam_now(), g_vaim, x, y) : 0.0f; return g_vt0; }
+int g_vgroups = 48;                  // vox_see's walk (it says __vox_start first) may cross more groups than a walk in a shader
+float n_vox_start(float x, float y) { g_vgroups = vox::kSeeGroups; g_vt0 = g_vaim ? vox::aim_start(vcam_now(), g_vaim, x, y) : 0.0f; return g_vt0; }
 int64_t n_vox_walk(float reach) {
-    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit, std::max(g_vt0, 0.0f));
-    g_vt0 = 0.0f;
+    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit, std::max(g_vt0, 0.0f), g_vgroups);
+    g_vt0 = 0.0f; g_vgroups = 48;
     return g_vhit.id;
 }
 // vox_see of a world with a far map: the near blocks and then the far map (console_vox_gpu.cpp see_far), the seam sprinkled by the pixel's dither
