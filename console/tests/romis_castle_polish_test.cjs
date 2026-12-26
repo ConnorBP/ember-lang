@@ -116,7 +116,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
 
 
   if (want('next')) {
-    // NX ids: 1 Flutter 2 Glide 3 chalk 4 Foyer door 5 cellar west 6 stair up 7 hole 8 root west 9 lantern 10 dash shrine 11 roof west 12 hover shrine 13 veil 14 belfry 15 rope 16 clapper 17 socket 18 gate 19 lamps 20 lit
+    // NX ids: 1 Flutter 2 Glide 3 chalk 4 Foyer door 5 cellar west 6 stair up 7 hole 8 root west 9 lantern 10 dash shrine 11 roof west 12 hover shrine 13 veil 14 belfry 15 rope 16 clapper 17 socket 18 gate 19 lamps 20 lit 21 roof east
     const P = (g, extra) => (1 << 10) | (1 << 15) | (1 << 21) | g | (extra || 0);
     const cases = [
       ['no gift', P(0), 0, 3, 1, 7], ['Flutter: Glide next', P(1), 0, 3, 2, 10],
@@ -125,7 +125,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
       ['Dash, in the Cistern', P(3), 1 << 16, 13, 7, 15], ['Dash, in the Root Tunnel', P(3), 1 << 16, 14, 8, 15],
       ['Dash, in the Cobweb Hall with the Cobwarden', P(3), 1 << 16, 15, 9, 15], ['Dash, in the Cobweb Hall after it', P(3, 1 << 17), 1 << 16, 15, 10, 15],
       ['Hover, outside', P(7), 1 << 16, 3, 13, 18], ['Hover, on the Belfry side', P(7), 1 << 16, 17, 11, 18], ['Hover, on the Gutter Walk', P(7), 1 << 16, 18, 12, 18],
-      ['all gifts, away from the Belfry', P(15), 1 << 16, 3, 14, 16], ['all gifts, in the Belfry, bell asleep', P(15), 1 << 16, 16, 15, 16],
+      ['all gifts, away from the Belfry', P(15), 1 << 16, 3, 14, 16], ['all gifts, on the Spire Stair: east along the roof', P(15), 1 << 16, 17, 21, 16], ['all gifts, on the Gutter Walk: east along the roof', P(15), 1 << 16, 18, 21, 16], ['all gifts, on the Broken Bridge', P(15), 1 << 16, 19, 14, 16], ['all gifts, in the Belfry, bell asleep', P(15), 1 << 16, 16, 15, 16],
       ['crest held, in the Banner Hall', P(31), 1 << 16, 6, 18, 20], ['crest held, at the Crown Gate', P(31), 1 << 16, 20, 18, 21], ['crest held, in the Throne', P(31), 1 << 16, 21, 19, 21],
       ['the Gloam beaten', P(31 | (1 << 9)), 1 << 16, 3, 20, -1]];
     for (const [nm, prog, sec, room, nx, groom] of cases) {
@@ -139,6 +139,19 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     S.tp(16, 105, 120); S.idle(8); S.st(U); S.idle(3);
     const g2 = goal();
     check(g2.bell === 1 && g2.next === 17, 'next: the bell awake: hover in a lamp (state ' + g2.bell + ', line ' + g2.next + ')');
+  }
+
+  if (want('text')) {
+    // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
+    const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };
+    const toasts = lits(/ui_text_band\("([^"]+)", 5,/g);
+    const bad = toasts.filter((t) => t.length > 13);
+    check(toasts.length >= 30 && bad.length === 0, 'text: all ' + toasts.length + ' HUD toasts are 13 letters at most, between the seventh heart and the crests' + (bad.length ? ' (too long: ' + bad.join(' | ') + ')' : ''));
+    const nexts = lits(/hub_text_at\("(NEXT:[^"]+)", 105,/g);
+    const wide = nexts.filter((t) => 10 + 4 * t.length - 1 > 150);
+    check(nexts.length >= 20 && wide.length === 0, 'text: all ' + nexts.length + ' NEXT lines end inside the pause panel (x 150 at most)' + (wide.length ? ' (too wide: ' + wide.join(' | ') + ')' : ''));
+    const roofW = nexts.filter((t) => /WEST ALONG THE ROOF/.test(t)).length, roofE = nexts.filter((t) => /EAST ALONG THE ROOF/.test(t)).length;
+    check(roofW === 1 && roofE === 1, 'text: the roof has a west line and its own east line (' + roofW + ', ' + roofE + ')');
   }
 
   if (want('map')) {
