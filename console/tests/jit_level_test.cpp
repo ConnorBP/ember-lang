@@ -7,10 +7,11 @@
 //   * The switch itself: levels, option words, the words that are refused, the order flag > EMBER_JIT_LEVEL > build default,
 //     ec_set_codegen_level / ec_set_codegen_spec and ec_stat(19) on a host with a JIT.
 //
-//   jit_level_test [--golden FILE] [--update] [--fns CART x64|arm64 [SPEC]]
+//   jit_level_test [--no-share] [--golden FILE] [--update] [--fns CART x64|arm64 [SPEC]]
 //     --update rewrites the golden file (only to record a deliberate change of level 0); --fns prints the digest of every function of one cart
 //     (to find which function changed) and exits
 #include "codegen.hpp"
+#include "thin_lower.hpp"
 #include "ember_console.hpp"
 
 #include <cstdio>
@@ -86,6 +87,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "no such cart: %s\n", want.c_str());
             return 2;
         }
+        if (!std::strcmp(argv[i], "--no-share")) { ember::g_thin_lower_no_share = true; continue; }   // the frames as they were before list and map statements shared their bytes
         if (!std::strcmp(argv[i], "--update")) update = true;
         else if (!std::strcmp(argv[i], "--golden") && i + 1 < argc) golden_path = argv[++i];
     }

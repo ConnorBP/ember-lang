@@ -3493,6 +3493,28 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
+            # The statement scopes of list and map code (src/thin_lower.hpp): generated programs that crowd walks, pushes, puts, copies
+            # and views into few functions, with the sharing of frame bytes on against off (result, trap and units), with the bytes of
+            # a closed scope written over (poison) and through the second lowering (retry). The deliberate fault must be found.
+            if(CMAKE_CROSSCOMPILING)
+                set(EMBER_SCOPES_COUNT 30)
+            else()
+                set(EMBER_SCOPES_COUNT 80)
+            endif()
+            if(EMBER_CONSOLE_JIT_HOST)
+                set(EMBER_SCOPES_MODES "i,ns:i,0,ns:0,2,ns:2,poison:i,poison:2,retry:0")
+                set(EMBER_SCOPES_FAULT_MODES "ns:i,fault1:i,fault1:0,fault1:2")
+            else()
+                set(EMBER_SCOPES_MODES "i,ns:i,poison:i,retry:i")
+                set(EMBER_SCOPES_FAULT_MODES "ns:i,fault1:i")
+            endif()
+            add_test(NAME hostile_scopes_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_scope.py
+                     --seed 1 --count ${EMBER_SCOPES_COUNT} --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_scopes.txt)
+            set_tests_properties(hostile_scopes_gen PROPERTIES FIXTURES_SETUP hostile_scopes)
+            add_test(NAME hostile_scopes COMMAND hostile_run --strict --quiet --need-shared --modes ${EMBER_SCOPES_MODES} ${CMAKE_CURRENT_BINARY_DIR}/hostile_scopes.txt)
+            add_test(NAME hostile_scopes_fault COMMAND hostile_run --quiet --modes ${EMBER_SCOPES_FAULT_MODES} ${CMAKE_CURRENT_BINARY_DIR}/hostile_scopes.txt)
+            set_tests_properties(hostile_scopes hostile_scopes_fault PROPERTIES FIXTURES_REQUIRED hostile_scopes TIMEOUT 900)
+            set_tests_properties(hostile_scopes_fault PROPERTIES WILL_FAIL TRUE)
         endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)

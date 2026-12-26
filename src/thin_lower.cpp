@@ -35,10 +35,13 @@
 #include <vector>
 #include "ast_cast.hpp"
 
+#include <atomic>
+
 namespace ember {
 
 bool g_thin_lower_no_share = false;
 int g_thin_lower_fault = 0;
+std::atomic<uint64_t> g_thin_lower_shared_fns{0}, g_thin_lower_retried_fns{0}, g_thin_lower_scopes{0};
 
 namespace {
 
@@ -304,7 +307,13 @@ struct ThinLowerer {
     struct TcScopeInfo {
         uint32_t parent = 0;
         std::vector<std::pair<int32_t, std::string>> pooled;   // slots handed out while the scope was open
+        std::vector<int32_t> pooled_bytes;                     // their sizes (the poison control writes over them)
     };
+    // test control 3 (g_thin_lower_fault): when a scope closes, every byte it held is written over, so a value that is read
+    // after its statement shows as a wrong result even where the next statement happens to put the same value there.
+    struct PoisonSite { uint32_t bi; size_t ii; VReg v; int32_t word; };
+    std::vector<PoisonSite> poison_sites;
+    int32_t poison_scratch = 0;
     std::vector<TcScopeInfo> tc_scopes = std::vector<TcScopeInfo>(1);   // [0] = no scope
     std::unordered_map<std::string, std::vector<int32_t>> free_pool;    // class -> free slots
     std::vector<uint32_t> vreg_scope;                                   // vreg -> scope it was made in
@@ -330,9 +339,32 @@ struct ThinLowerer {
         cur_scope = id;
     }
     void close_tc_scope() {
-        TcScopeInfo& si = tc_scopes[cur_scope];
-        for (auto& pr : si.pooled) free_pool[pr.second].push_back(pr.first);
-        cur_scope = si.parent;
+        const uint32_t closing = cur_scope;
+        for (auto& pr : tc_scopes[closing].pooled) free_pool[pr.second].push_back(pr.first);
+        cur_scope = tc_scopes[closing].parent;
+        if (g_thin_lower_fault == 3 && !lowering_failed && cur_block().term.kind == TermKind::None) emit_scope_poison(closing);
+    }
+    void emit_scope_poison(uint32_t closing) {
+        if (poison_scratch == 0) poison_scratch = alloc_local("__poison", &type_i64());
+        VReg pv = new_vreg(&type_i64());
+        ThinInstr& c = emit(ThinOp::ConstInt, pv, 0, 0, Loc{});
+        c.imm.i = 0x5A5A5A5A5A5A5A5All; c.meta.type = &type_i64(); c.meta.width = 8;
+        auto store = [&](int32_t off) {
+            ThinInstr& st = emit(ThinOp::StoreFrame, 0, pv, 0, Loc{});
+            st.meta.frame_off = off; st.meta.type = &type_i64(); st.meta.width = 8; st.meta.field_off = 1;
+        };
+        const std::vector<std::pair<int32_t, std::string>> slots = tc_scopes[closing].pooled;
+        const std::vector<int32_t> sizes = tc_scopes[closing].pooled_bytes;
+        for (size_t i = 0; i < slots.size(); ++i)
+            for (int32_t k = 0; k + 8 <= sizes[i]; k += 8) store(slots[i].first + k);
+        // the homes of the scope's vregs are known only after the layout: placeholders now, patched there
+        for (VReg v = 1; v < next_vreg; ++v) {
+            if (scope_of_vreg(v) != closing) continue;
+            for (int32_t w = 0; w < 2; ++w) {
+                store(poison_scratch);
+                poison_sites.push_back({cur_bb, cur_block().instrs.size() - 1, v, w});
+            }
+        }
     }
     // A frame slot for a value the lowering writes and reads itself: pooled while a statement scope is open.
     int32_t alloc_scoped(const std::string& n, const Type* t) {
@@ -343,6 +375,7 @@ struct ThinLowerer {
         if (!fl.empty()) { off = fl.back(); fl.pop_back(); }
         else { off = alloc_local(n, t); if (lowering_failed) return off; }
         tc_scopes[cur_scope].pooled.push_back({off, key});
+        tc_scopes[cur_scope].pooled_bytes.push_back(local_width_bytes(t, ctx.structs));
         return off;
     }
 
@@ -2850,6 +2883,15 @@ struct ThinLowerer {
                 out.blocks[d.bi].instrs[d.ii].meta.frame_off = it->second;
             }
             spill_top = top_max;
+            for (const auto& ps : poison_sites) {   // test control 3
+                auto it = slot_of.find(ps.v);
+                if (it == slot_of.end() || (ps.word == 1 && deferred_size[ps.v] != 16)) continue;
+                out.blocks[ps.bi].instrs[ps.ii].meta.frame_off = it->second + ps.word * 8;
+            }
+        }
+        if (share_slots && tc_scopes.size() > 1) {
+            g_thin_lower_shared_fns.fetch_add(1, std::memory_order_relaxed);
+            g_thin_lower_scopes.fetch_add(tc_scopes.size() - 1, std::memory_order_relaxed);
         }
         out.frame.spill_base = int32_t(spill_base);
         for (const auto& si : tc_scopes) out.frame.tc_scope_parent.push_back(si.parent);
@@ -6766,6 +6808,7 @@ ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx) {
         ThinLowerer lw(ctx, f);
         ThinFunction r = lw.run();
         if (!lw.share_violation) return r;
+        g_thin_lower_retried_fns.fetch_add(1, std::memory_order_relaxed);
     }
     ThinLowerer lw(ctx, f, /*allow_share=*/false);   // the sharing check refused the layout: every temporary keeps its own bytes
     return lw.run();
