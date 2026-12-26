@@ -164,11 +164,14 @@ int g_top = 0;
 const uint8_t* g_hs_cells = nullptr;
 int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
 
-// one column's three bytes, from its cells alone (not from `cover`, which is stale while the light is not made)
-void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
+// one column's four bytes, from its cells alone (not from `cover`, which is stale while the light is not made). The fourth: 1 + the highest block that is not a liquid,
+// the top of the column for a walk that starts in liquid (it passes liquid, so the water over the ground is nothing to it: vox_see's pass under water, see_glsl).
+void column_bytes(const uint8_t* c, int sy, uint8_t out[4]) {
     int h = 0;
     for (int y = sy - 1; y >= 0; --y)
         if (c[y] != 0 && !(c[y] & 0x80)) { h = y + 1; break; }
+    int d = h;
+    while (d > 0 && (c[d - 1] == 0 || (c[d - 1] & 0x80) || liquid_id(c[d - 1]))) --d;
     int bg = h, bk = 255, best = 0;
     for (int y = 0; y < h;) {
         if (c[y] == 0 || (c[y] & 0x80)) {
@@ -178,7 +181,7 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
             y = e;
         } else ++y;
     }
-    out[0] = uint8_t(h); out[1] = uint8_t(bg); out[2] = uint8_t(bk);
+    out[0] = uint8_t(h); out[1] = uint8_t(bg); out[2] = uint8_t(bk); out[3] = uint8_t(d);
 }
 }  // namespace
 
@@ -191,6 +194,8 @@ void heights_reset() {
     g_top = 0;
     g_heights_dirty = true;
 }
+
+void heights_kinds_changed() { g_hs_seen = 0; g_heights_dirty = true; }   // a block became a liquid or stopped being one: the fourth byte of every column again
 
 void heights_sync() {
     State& S = mut();
@@ -220,12 +225,12 @@ void heights_sync() {
         if (c0 <= last) c0 = last + 1;
         for (int64_t col = c0; col <= c1; ++col) {
             const int x = int(col / sz), z = int(col % sz);
-            uint8_t b[3];
+            uint8_t b[4];
             column_bytes(S.cells + col * sy, sy, b);
             sun_column(x, z, S.cells + col * sy, sy);
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
-            if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2]) {
-                t[0] = b[0]; t[1] = b[1]; t[2] = b[2];
+            if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2] || t[3] != b[3]) {
+                t[0] = b[0]; t[1] = b[1]; t[2] = b[2]; t[3] = b[3];
                 g_map_stamp[x] = mark;
                 gdirty[(x >> 2) * 64 + (z >> 2)] = 1;
                 any = true;
@@ -236,14 +241,14 @@ void heights_sync() {
     for (int gx = 0; gx < 64; ++gx)
         for (int gz = 0; gz < 64; ++gz) {
             if (!gdirty[gx * 64 + gz]) continue;
-            int r = 0, g = 0, k = 255;
+            int r = 0, g = 0, k = 255, d = 0;
             for (int dx = 0; dx < 4; ++dx)
                 for (int dz = 0; dz < 4; ++dz) {
                     const uint8_t* t = &g_map[(size_t(gx * 4 + dx) * kMapW + gz * 4 + dz) * 4];
-                    r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]);
+                    r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]); d = std::max<int>(d, t[3]);
                 }
             uint8_t* t = &g_map[(size_t(256 + gx) * kMapW + gz) * 4];
-            if (t[0] != r || t[1] != g || t[2] != k) { t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); g_map_stamp[256 + gx] = mark; }
+            if (t[0] != r || t[1] != g || t[2] != k || t[3] != d) { t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); t[3] = uint8_t(d); g_map_stamp[256 + gx] = mark; }
         }
     if (any || g_top == 0) {
         int top = 0;
