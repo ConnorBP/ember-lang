@@ -339,7 +339,7 @@ void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
     const int cnt = last - r + 1;
     const size_t bytes = std::min(size_t(cnt) * kRow, size_t(len) - size_t(r) * kRow);
     std::memcpy(sh.data() + size_t(r) * kRow, data + size_t(r) * kRow, bytes);
-    g_.tex_sub(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, sh.data() + size_t(r) * kRow);
+    if (arrays_send_) g_.tex_sub(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, sh.data() + size_t(r) * kRow);
     r = last + 1;
   }
 }

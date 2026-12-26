@@ -2337,6 +2337,27 @@ void last_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, const s
     }
 }
 
+// The sprite sheet (`sget`): the tile map example redefines its water tile while it runs; the chip's picture equals the processor's in every one of 40 pictures, and
+// a chip that never sends the changed rows is seen by the same comparison.
+void sheet_tests(ShaderGl& sg, const std::string& repo) {
+  std::string src;
+  ok(read_file(repo + "/console/examples/shaders/tilemap.ember", src), "sget: the tile map example is readable");
+  const int ticks = 40;
+  const auto cpu = last_cpu(src, ticks);
+  std::string why;
+  const auto gpu = last_gpu(sg, src, ticks, nullptr, true, &why);
+  ok(int(cpu.size()) == ticks && int(gpu.size()) == ticks, "sget: both runs went the whole way (" + why + ")");
+  const LastCmp c = last_compare(cpu, gpu, 0);
+  std::printf("SHADER_GL sget tile map: %d pictures compared of %d ticks, %d cells differ in %d pictures (first at tick %d)\n", c.compared, ticks, c.cells, c.ticks_bad, c.first);
+  ok(c.compared == ticks && c.cells == 0, "sget: the chip's tile map equals the processor's in every cell of every picture (the sprite sheet changes at ticks 3, 11, 19)");
+  sg.set_array_control(false);
+  const auto bad = last_gpu(sg, src, ticks);
+  sg.set_array_control(true);
+  const LastCmp cb = last_compare(cpu, bad, 0);
+  std::printf("SHADER_GL sget tile map (control: the changed rows are not sent): %d cells differ in %d pictures (first at tick %d)\n", cb.cells, cb.ticks_bad, cb.first);
+  ok(cb.cells > 20, "sget control: a chip that does not send the changed sprite rows is seen by the comparison (" + std::to_string(cb.cells) + " cells)");
+}
+
 // Grids a shader fills (plan 10.12): the cells of every grid and the picture, chip against processor, tick by tick; a control whose two copies of a grid are never swapped; and the
 // cart restarted, hot swapped and its context lost in the middle of a run.
 void grid_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, const std::vector<std::pair<std::string, int>>& carts) {
@@ -2455,7 +2476,7 @@ int main(int argc, char** argv) {
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
   if (only_sun) { ec_set_backend(0); sun_gpu_tests(sg, table, repo, outdir); sun_endless_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (sun only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   const std::vector<std::pair<std::string, int>> grid_carts = {{"/console/tests/shaders/grid_water.ember", 130}, {"/console/examples/shaders/pond.ember", 120}, {"/console/examples/shaders/sand.ember", 150}, {"/console/tests/shaders/grid_heat.ember", 60}, {"/console/tests/shaders/grid_neg.ember", 40}};
-  if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
+  if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); sheet_tests(sg, repo); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (only_endless) { ec_set_backend(0); endless_gpu_tests(sg, repo, outdir); far_gpu_tests(sg, repo); sg.destroy(); std::printf("shader_gl_test (endless only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
 
   ec_set_backend(0);
@@ -2594,6 +2615,7 @@ int main(int argc, char** argv) {
   far_gpu_tests(sg, repo);
   fuse_tests(table, egl, sg, repo);
   last_tests(sg, table, repo, outdir);
+  sheet_tests(sg, repo);
   grid_tests(sg, table, repo, grid_carts);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

@@ -61,6 +61,7 @@ class ShaderGl {
   void last_frame(bool keep, int epoch);
   void keep_plain(const uint8_t* fb, const uint8_t* lp, bool plane);   // a frame with no call: the cart's own picture is the one shown
   unsigned last_tex() const { return last_.tex; }
+  void set_array_control(bool send) { arrays_send_ = send; }   // tests only: false = the rows of an array (and of the sprite sheet) that changed are never sent (a control that must differ from the processor)
   void set_last_control(bool update) { last_update_ = update; }   // tests only: false = the copy of the picture is never made (a control that must differ from the processor)
   bool last_read_back(uint8_t* idx, uint8_t* lvl);                 // tests: the picture before as the chip holds it
 
@@ -303,6 +304,7 @@ class ShaderGl {
   long long fused_frames_ = 0;
   bool fuse_failed_ = false;
   bool force_fused_error_ = false;
+  bool arrays_send_ = true;
   int vox_rows_[3] = {0, 0, 0};
   int look_ver_ = -1, vox_display_ = -1, vox_dims_[4] = {0, 0, 0, 0};
   long long vox_calls_ = 0, vox_bytes_ = 0;
