@@ -1013,6 +1013,47 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.tick.append("H1 = mix(H1, %s(TK));" % fname)
 
 
+    def scn_tval(self):
+        """Maps whose values are texts (`map[u32]string`, `map[string]string`): texts of every length put, replaced, copied from another entry
+        of the same map, read through `get` and `m[k]`, walked, removed; a text held across a rewrite and a growth. The inputs come from tables, so
+        a later tick may read a key that is not there (a trap), or put a key over 255 bytes."""
+        fname = self.name("stv")
+        mn, mw, bf = self.name("TVN"), self.name("TVW"), self.name("TVB")
+        self.decls.append("global %s: map[u32]string;" % mn)
+        self.decls.append("global %s: map[string]string;" % mw)
+        self.decls.append("global %s: u8[..300];" % bf)
+        fl = self.name("tvfill")
+        self.decls.append("fn %s(n: i64, seed: i64) {\n    clear(%s);\n    for (let mut i: i64 = 0; i < n; i += 1) { push(%s, 97 + ((seed * 7 + i * 3) %% 26) as u8); }\n}" % (fl, bf, bf))
+        words = ["a", "cat", "abcdefgh", "abcdefghi", "Romi", "", "dog"]
+        tk = self.table(list(range(0, 6)), [7, 8, 9], arm=0.4)      # keys: past 5 they are not there
+        tl = self.table([0, 1, 8, 9, 15, 16, 17, 40, 100, 255, 300], [301], arm=0.3)   # lengths (301 does not fit the buffer: the push traps)
+        body = ["let mut r: i64 = t;", "let k: u32 = (%s) as u32;" % self.q(tk), "let n: i64 = %s;" % self.q(tl), "let w: u8[] = %s;" % self.pick(['"%s"' % x for x in words])]
+        for j in range(self.r.randint(4, 9)):
+            m = self.r.randint(0, 10)
+            if m <= 1:
+                body.append("%s(n, t + %d); %s[k] = %s[..]; clear(%s);" % (fl, j, mn, bf, bf))
+            elif m == 2:
+                body.append("%s(n, t); %s[w] = %s[..]; %s[%s] = %s[w];" % (fl, mw, bf, mw, self.pick(['"%s"' % x for x in words]), mw))
+            elif m == 3:
+                body.append("if (has(%s, k)) { r = mix(r, len(%s[k]) + (len(%s[k]) > 0 ? %s[k][0] as i64 : 0)); }" % (mn, mn, mn, mn))
+            elif m == 4:
+                body.append("r = mix(r, len(get(%s, k, \"dflt\")));" % mn)
+            elif m == 5:
+                body.append("if (has(%s, k) && has(%s, k + 1)) { %s[k] = %s[k + 1]; }" % (mn, mn, mn, mn))
+            elif m == 6:
+                body.append("remove(%s, k);" % mn)
+            elif m == 7:
+                body.append("for (q in %s) { r = mix(r, len(%s[q])); }" % (mn, mn))
+            elif m == 8:
+                body.append("if (len(%s) > 0) { let held = get(%s, k, \"zz\"); %s(300, t); for (let mut i: u32 = 100; i < 140; i += 1) { %s[i] = %s[..]; } for (c in held) { r = mix(r, c as i64); } clear(%s); }" % (mn, mn, fl, mn, bf, bf))
+            elif m == 9:
+                body.append("r = mix(r, len(%s[k]));" % mn)       # a key that is not there traps
+            else:
+                body.append("if (t %% 7 == 0) { clear(%s); }" % mn)
+        body.append("return r + len(%s) + len(%s);" % (mn, mw))
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H1 = mix(H1, %s(TK));" % fname)
+
     def scn_match(self):
         """match on integers (guards, big literals), on bool and on an enum (an enum value outside its variants runs off the end of the match)."""
         fname = self.name("smat")

@@ -15,7 +15,7 @@ ctest: `hostile_programs_gen` + `hostile_programs` (400 programs natively, 60 un
 A trap ends a program (as in `console_run`), so a scenario's inputs come from tables indexed by the tick: the first ticks are in range, a later tick
 brings the edge that traps. What the program did before the trap shows in the globals and in the units of every tick.
 
-Scenarios: `index divshift float spill ctrl recur frame args trapexpr throw budget rand cond alias copy narrow native list match misc trydeep`. A quarter of the
+Scenarios: `index divshift float spill ctrl recur frame args trapexpr throw budget rand cond alias copy narrow native list match misc trydeep`, and `tval` (maps whose values are texts; asked for by `--only tval`, never in a random handful, so the programs of the older seeds stay as they were). A quarter of the
 programs are "calm": no trapping input, all 24 ticks run (state over many ticks).
 A difference: run the program alone with `hostile_run --verbose --modes i,0,2 FILE`, then `--modes i/forward/operands/cmpbr/index/layout/framesp/cold/norm/divc/intidx/direct/nodepth` to
 find the option (every mode after `i` is compared with `i`), then cut the program down by hand (`--only scenario` in the generator, then lines).

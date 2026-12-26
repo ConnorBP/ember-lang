@@ -3502,6 +3502,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             endif()
             add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
             set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+            # Maps whose values are texts (the scenario tval): the same comparison on programs made only of it.
+            add_test(NAME hostile_programs_tval_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 3 --count ${EMBER_HOSTILE_COUNT} --only tval --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
+            set_tests_properties(hostile_programs_tval_gen PROPERTIES FIXTURES_SETUP hostile_tval)
+            add_test(NAME hostile_programs_tval COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
+            set_tests_properties(hostile_programs_tval PROPERTIES FIXTURES_REQUIRED hostile_tval TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
         endif()
