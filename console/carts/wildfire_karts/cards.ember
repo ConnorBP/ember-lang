@@ -129,12 +129,12 @@ fn card_table(cup: bool, race: i64, shown: i64, t: i64) {
 fn ground_name(t: i64) { if (t == 0) { text("GRASS"); } else if (t == 1) { text("WATER"); } else if (t == 2) { text("SNOW"); } else { text("ASH"); } }
 fn coach_text(kind: i64, n: i64, m: i64, tr: i64, x: i64, y: i64) {
     cursor(x, y);
-    if (kind == 0) { num(n); text(" S IN THE "); ground_name(tr); text("."); cursor(x, y + 7); text("RED BOARD: HOLD B, OR BRAKE EARLY."); }
-    else if (kind == 1) { text("HIT "); num(n); text(" TIMES."); cursor(x, y + 7); text("A RED BOX BELOW? CHANGE LANE."); }
-    else if (kind == 2) { num(n); text(" DRIFTS LET GO TOO SOON."); cursor(x, y + 7); text("WAIT FOR THE SPARKS."); }
-    else if (kind == 3) { num(n); text(" PUSHES WON, "); num(m); text(" WERE THERE."); cursor(x, y + 7); text("DRIFT AT AMBER AND RED BOARDS."); }
-    else if (kind == 4) { text("WELL DRIVEN."); if (n >= 0) { text(" "); num(n); text(" S WERE MISSING."); } cursor(x, y + 7); text("HOLD B UNTIL THE SPARKS ARE VIOLET."); }
-    else { text("YOU WON BY "); num(n); text(" S."); if (m > 0) { cursor(x, y + 7); text("TO BEAT: "); clock_at(m, x + textw("TO BEAT: "), y + 7, 12); } }
+    if (kind == 0) { num(n); text(" S IN THE "); ground_name(tr); text("."); cursor(x, y + 6); text("RED BOARD: HOLD B, OR BRAKE EARLY."); }
+    else if (kind == 1) { text("HIT "); num(n); text(" TIMES."); cursor(x, y + 6); text("A RED BOX BELOW? CHANGE LANE."); }
+    else if (kind == 2) { num(n); text(" DRIFTS LET GO TOO SOON."); cursor(x, y + 6); text("WAIT FOR THE SPARKS."); }
+    else if (kind == 3) { num(n); text(" PUSHES WON, "); num(m); text(" WERE THERE."); cursor(x, y + 6); text("DRIFT AT AMBER AND RED BOARDS."); }
+    else if (kind == 4) { text("WELL DRIVEN."); if (n >= 0) { text(" "); num(n); text(" S WERE MISSING."); } cursor(x, y + 6); text("HOLD B UNTIL THE SPARKS ARE VIOLET."); }
+    else { text("YOU WON BY "); num(n); text(" S."); if (m > 0) { cursor(x, y + 6); text("TO BEAT: "); clock_at(m, x + textw("TO BEAT: "), y + 6, 12); } }
 }
 // under the result: what the race was worth and the one thing to do better. The lines are picked by the game from what it counted
 fn card_coach(kind: i64, n: i64, m: i64, tr: i64) { color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7); coach_text(kind, n, m, tr, 6, 124); }

@@ -93,7 +93,7 @@ fn flames_tick() {
     if (btnp(4) && g_show > 30) { g_new_fl = 0; next_after_flames(); }
 }
 fn next_line(t: i64, x: i64, y: i64) {
-    cursor(x, y); text("NEXT: "); track_name(t); cursor(x, y + 7);
+    cursor(x, y); text("NEXT: "); track_name(t); cursor(x, y + 6);
     if (t == 1) { text("BARRELS ROLL ACROSS THE PIER."); } else if (t == 2) { text("ICE: NO DRIFT, HARD TO STEER."); } else if (t == 3) { text("VENTS GLOW, THEN BURN."); } else { text("ARROWS ON THE ROAD PUSH YOU."); }
 }
 fn cup_tick() {
@@ -122,19 +122,19 @@ fn why_tick() {
 }
 fn ending_tick() {
     draw_backdrop(g_t);
-    panel(8, 62, 144, 62, 12);
-    color(7);
+    panel(1, 62, 158, 62, 12);
     if (g_cup_place == 1) {
         centre("THE LAST LANTERN OF THE RIM IS LIT.", 70, 12);
-        cursor(14, 82); text("ALL NIGHT THE EIGHT DRIVE HOME BY IT."); cursor(14, 94); text("THE CUP BURNS ON YOUR SHELF.");
+        centre("ALL NIGHT THE EIGHT DRIVE HOME BY IT.", 82, 7); centre("THE CUP BURNS ON YOUR SHELF.", 94, 7);
     } else {
-        cursor(14, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
-        cursor(14, 82); text("BUT THE WHOLE ROAD KNOWS YOUR KART NOW."); cursor(14, 94); text("NEXT SUMMER, THEN.");
+        color(7); cursor(80 - (textw("THE CUP WENT TO ") + textw_name(g_cord[0]) + 4) / 2, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
+        centre("BUT THE WHOLE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
     }
-    if (g_wild_new) { color(10); cursor(14, 108); text("THE WILD CUP IS OPEN."); }
+    if (g_wild_new) { centre("THE WILD CUP IS OPEN.", 108, 10); }
     foot("A: TITLE");
     if (btnp(4) && g_show > 90) { open_mode(M_TITLE); }
 }
+fn textw_name(d: i64) -> i64 { return d == 0 ? textw("ROMI") : (d == 1 ? textw("WICK") : (d == 2 ? textw("TUCK") : (d == 3 ? textw("COIL") : (d == 4 ? textw("CLINKER") : (d == 5 ? textw("NIX") : (d == 6 ? textw("KETTLE") : textw("CAIRN"))))))); }
 fn records_tick() {
     card_records(g_t);
     if (btnp(5) || btnp(4)) { open_mode(M_TITLE); }

@@ -35,6 +35,7 @@ global g_ask: i64 = 1;
 global g_how: i64 = 0;
 global g_end_page: i64 = 0;
 global g_big_prev: i64 = 0;
+global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
 
 fn tune_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
 fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
@@ -74,7 +75,22 @@ fn player_input() {
     g_p_use = btnp(4) || btnp(8);
 }
 // the race goes on: events of the player's kart become lines across the screen
+// the road's own noises: a barrel rumbles as it nears, a vent flares when it begins to glow
+fn things_sound() {
+    let pz: i64 = g_k[g_pk].z / 256;
+    for (let mut h: i64 = 0; h < NTHING; h += 1) {
+        let o: i64 = g_trk * 45 + h * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        if (kind != TH_BARREL && kind != TH_FIRE) { continue; }
+        let d: i64 = rel(pz, TRK_THING[o + 1] * SEG + 100);
+        if (d < 0 || d > 1400) { continue; }
+        if (kind == TH_BARREL && g_t % 30 == 0 && d < 900) { sfx_rumble(); }
+        if (kind == TH_FIRE && fire_state(g_race_t, TRK_THING[o + 3]) == 1 && fire_state(g_race_t - 1, TRK_THING[o + 3]) == 0) { sfx_flare(); }
+    }
+}
 fn race_events() {
+    things_sound();
     let p: i64 = g_pk;
     if (g_k[p].place != g_last_place) { g_pop = 14; g_last_place = g_k[p].place; }
     if (g_lap_ev > 0 && g_k[p].fin == 0) {
@@ -118,7 +134,7 @@ fn race_tick_all() {
     if (g_rs == RS_PAUSE) { return; }
     race_tick();
     race_events();
-    if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
+    if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; g_say_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
     if (g_rs == RS_RUN && g_nfin >= 7) { g_count += 1; if (g_count >= 1200) { g_k[g_pk].fin = g_race_t; g_nfin += 1; } } else { g_count = 0; }
     if (g_rs == RS_FINISH) {
         g_fin_t += 1;
@@ -140,15 +156,16 @@ fn draw_finish() {
 
 fn tick_race() {
     race_tick_all();
-    draw_race();
-    draw_hud();
-    if (g_rs == RS_LAMPS) {
-        draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
-        if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
-        if (g_pre >= 150) { color(12); }
-    } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
-    if (g_rs == RS_FINISH) { draw_finish(); }
-    if (g_rs == RS_PAUSE) { card_pause(g_psel); }
+    if (g_fast == 0) {
+        draw_race();
+        draw_hud();
+        if (g_rs == RS_LAMPS) {
+            draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
+            if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
+        } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
+        if (g_rs == RS_FINISH) { draw_finish(); }
+        if (g_rs == RS_PAUSE) { card_pause(g_psel); }
+    }
     if (g_rs == RS_RUN || g_rs == RS_LAMPS) {
         if (btnp(6)) { g_pause_from = g_rs; g_rs = RS_PAUSE; g_psel = 0; music_pause(1); sfx_click(); }
     } else if (g_rs == RS_PAUSE) { pause_tick(); }

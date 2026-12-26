@@ -10,12 +10,13 @@ const HEAD = '@on_tick\nfn tick() {';
 const OPS = `
 fn wk_dump() {
     tracen(g_mode); tracen(g_rs); tracen(g_race_t); tracen(g_pk); tracen(g_nfin); tracen(g_pen_ball); tracen(g_warn_min); tracen(g_nb); tracen(g_nr);
-    tracen(g_cup ? 1 : 0); tracen(g_cup_race); tracen(g_sel); tracen(g_cup_place); tracen(g_hit_ev); tracen(g_lap_ev);
+    tracen(g_cup ? 1 : 0); tracen(g_cup_race); tracen(g_sel); tracen(g_cup_place); tracen(g_hit_ev); tracen(g_lap_ev); tracen(g_carry); tracen(g_new_fl); tracen(g_heat); tracen(g_me); tracen(g_s_place);
     for (let mut i: i64 = 0; i < 8; i += 1) {
         tracen(g_k[i].x); tracen(g_k[i].z); tracen(g_k[i].spd); tracen(g_k[i].dr); tracen(g_k[i].tier); tracen(g_k[i].ch); tracen(g_k[i].boost);
         tracen(g_k[i].lap); tracen(g_k[i].fin); tracen(g_k[i].place); tracen(g_k[i].hits); tracen(g_k[i].grass); tracen(g_k[i].stut); tracen(g_k[i].push);
         tracen(g_k[i].item); tracen(g_k[i].spin); tracen(g_k[i].safe); tracen(g_k[i].st); tracen(g_k[i].sw); tracen(g_k[i].bell);
     }
+    tracen(g_pre); tracen(g_say_t); tracen(g_psel);
 }
 @on_tick
 fn tick() {
@@ -24,7 +25,7 @@ fn tick() {
         // track a, driver b, flags c: bit 0 solo (alone, nothing on the road), bit 1 WILD, bit 2 start from the lamps; straight into the race
         g_me = load(56); g_heat = (load(57) >> 1) & 1; g_cup = false; g_after = 1; grid_first();
         g_trk = load(55);
-        seed(1);
+        seed(1); g_fast = (load(57) >> 3) & 1;
         if ((load(57) & 1) != 0) { load_race_art(g_trk); race_setup(g_trk, g_me, 1); g_mode = M_RACE; g_rs = RS_RUN; g_race_t = 0; g_pre = 180; g_start_b = 1; }
         else if ((load(57) & 4) != 0) { race_begin(); }
         else { race_begin(); g_rs = RS_RUN; g_race_t = 0; g_pre = 180; g_start_b = 1; }
@@ -45,6 +46,11 @@ fn tick() {
     } else if (op == 7) {
         // the cup finishing at once: every race a place from the order in slot 55
         g_cup_race = load(55); wk_dump();
+    } else if (op == 12) {
+        g_fast = load(55);
+    } else if (op == 9) {
+        // the fire's round: its state for 180 ticks from phase a
+        for (let mut q: i64 = 0; q < 180; q += 1) { tracen(fire_state(q, load(55))); }
     } else if (op == 8) {
         // a draw of the screen with a given mode a opened
         open_mode(load(55)); wk_inner();
@@ -60,8 +66,8 @@ function instrument(src) {
 }
 const KF = ['x', 'z', 'spd', 'dr', 'tier', 'ch', 'boost', 'lap', 'fin', 'place', 'hits', 'grass', 'stut', 'push', 'item', 'spin', 'safe', 'st', 'sw', 'bell'];
 function parse(n) {
-  const o = { mode: n[0], rs: n[1], t: n[2], pk: n[3], nfin: n[4], penBall: n[5], warnMin: n[6], nb: n[7], nr: n[8], cup: n[9], cupRace: n[10], sel: n[11], cupPlace: n[12], hitEv: n[13], lapEv: n[14], k: [] };
-  for (let i = 0; i < 8; i++) { const k = {}; KF.forEach((f, j) => { k[f] = n[15 + i * KF.length + j]; }); o.k.push(k); }
+  const o = { mode: n[0], rs: n[1], t: n[2], pk: n[3], nfin: n[4], penBall: n[5], warnMin: n[6], nb: n[7], nr: n[8], cup: n[9], cupRace: n[10], sel: n[11], cupPlace: n[12], hitEv: n[13], lapEv: n[14], carry: n[15], newFl: n[16], heat: n[17], me0: n[18], sPlace: n[19], pre: n[180], sayT: n[181], psel: n[182], k: [] };
+  for (let i = 0; i < 8; i++) { const k = {}; KF.forEach((f, j) => { k[f] = n[20 + i * KF.length + j]; }); o.k.push(k); }
   o.me = o.k[o.pk];
   return o;
 }

@@ -35,6 +35,7 @@ const SHIPPED_CART_META = {
   drift_rock: { title: 'Drift Rock', tag: 'ARCADE', summary: 'Vector space shooter: steer with the stick, dash through rock fields and outfly the saucer.' },
   prism_break: { title: 'Prism Break', tag: 'ARCADE', summary: 'Brick breaker with power-ups, six stages and a moving prism boss.' },
   room_404: { title: 'Room 404', tag: 'ADVENTURE', summary: 'Navigate a moody 2.5D apartment floor, read sensory clues, and unlock four endings.' },
+  wildfire_karts: { title: 'Wildfire Karts', tag: 'RACING', summary: 'Kart racer: four tracks, eight drivers, a drift you have to earn and four things to throw. Win the cup.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

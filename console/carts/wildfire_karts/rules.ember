@@ -3,6 +3,7 @@
 
 const HEAT_RIVAL: i64[2] = [98, 102];       // WARM, WILD: the rivals' top speed in percent
 const HEAT_ERR: i64[2] = [8, 0 - 4];        // and the corners more (or fewer) in a hundred they get wrong
+const WARN_MIN: i64 = 90;                   // a fireball of a rival cannot hit the player before it has been in the red box for this many ticks
 const NB: i64 = 6;
 const NR: i64 = 8;
 const PEPPER: i64 = 1;
@@ -302,7 +303,7 @@ fn race_tick() {
         if (g_balls[b].own != g_pk && dd > 0 && dd <= 1200) { g_balls[b].w += 1; }
         if (g_balls[b].big == 1 && g_balls[b].prey >= 0) { g_balls[b].x += clamp_i64(g_k[g_balls[b].prey].x - g_balls[b].x, 0 - 6, 6); }
         for (let mut k: i64 = 0; k < 8; k += 1) {
-            if (k != g_balls[b].own && g_balls[b].t > 0 && abs_i64(rel(g_balls[b].z, g_k[k].z / 256)) < 45 && abs_i64(g_balls[b].x - g_k[k].x) < 190) {
+            if (k != g_balls[b].own && g_balls[b].t > 0 && abs_i64(rel(g_balls[b].z, g_k[k].z / 256)) < 45 && abs_i64(g_balls[b].x - g_k[k].x) < 190 && (k != g_pk || g_balls[b].own == g_pk || g_balls[b].w >= WARN_MIN)) {
                 if (hit(k)) { if (k == g_pk && g_balls[b].own != g_pk) { g_pen_ball += 1; if (g_balls[b].w < g_warn_min) { g_warn_min = g_balls[b].w; } } g_balls[b].t = 0; }
             }
         }

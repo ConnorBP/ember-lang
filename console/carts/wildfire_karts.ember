@@ -2490,12 +2490,12 @@ fn card_table(cup: bool, race: i64, shown: i64, t: i64) {
 fn ground_name(t: i64) { if (t == 0) { text("GRASS"); } else if (t == 1) { text("WATER"); } else if (t == 2) { text("SNOW"); } else { text("ASH"); } }
 fn coach_text(kind: i64, n: i64, m: i64, tr: i64, x: i64, y: i64) {
     cursor(x, y);
-    if (kind == 0) { num(n); text(" S IN THE "); ground_name(tr); text("."); cursor(x, y + 7); text("RED BOARD: HOLD B, OR BRAKE EARLY."); }
-    else if (kind == 1) { text("HIT "); num(n); text(" TIMES."); cursor(x, y + 7); text("A RED BOX BELOW? CHANGE LANE."); }
-    else if (kind == 2) { num(n); text(" DRIFTS LET GO TOO SOON."); cursor(x, y + 7); text("WAIT FOR THE SPARKS."); }
-    else if (kind == 3) { num(n); text(" PUSHES WON, "); num(m); text(" WERE THERE."); cursor(x, y + 7); text("DRIFT AT AMBER AND RED BOARDS."); }
-    else if (kind == 4) { text("WELL DRIVEN."); if (n >= 0) { text(" "); num(n); text(" S WERE MISSING."); } cursor(x, y + 7); text("HOLD B UNTIL THE SPARKS ARE VIOLET."); }
-    else { text("YOU WON BY "); num(n); text(" S."); if (m > 0) { cursor(x, y + 7); text("TO BEAT: "); clock_at(m, x + textw("TO BEAT: "), y + 7, 12); } }
+    if (kind == 0) { num(n); text(" S IN THE "); ground_name(tr); text("."); cursor(x, y + 6); text("RED BOARD: HOLD B, OR BRAKE EARLY."); }
+    else if (kind == 1) { text("HIT "); num(n); text(" TIMES."); cursor(x, y + 6); text("A RED BOX BELOW? CHANGE LANE."); }
+    else if (kind == 2) { num(n); text(" DRIFTS LET GO TOO SOON."); cursor(x, y + 6); text("WAIT FOR THE SPARKS."); }
+    else if (kind == 3) { num(n); text(" PUSHES WON, "); num(m); text(" WERE THERE."); cursor(x, y + 6); text("DRIFT AT AMBER AND RED BOARDS."); }
+    else if (kind == 4) { text("WELL DRIVEN."); if (n >= 0) { text(" "); num(n); text(" S WERE MISSING."); } cursor(x, y + 6); text("HOLD B UNTIL THE SPARKS ARE VIOLET."); }
+    else { text("YOU WON BY "); num(n); text(" S."); if (m > 0) { cursor(x, y + 6); text("TO BEAT: "); clock_at(m, x + textw("TO BEAT: "), y + 6, 12); } }
 }
 // under the result: what the race was worth and the one thing to do better. The lines are picked by the game from what it counted
 fn card_coach(kind: i64, n: i64, m: i64, tr: i64) { color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7); coach_text(kind, n, m, tr, 6, 124); }
@@ -3428,6 +3428,7 @@ fn brain(i: i64, drifts_mask: i64, brakes: bool, line: bool) {
 
 const HEAT_RIVAL: i64[2] = [98, 102];       // WARM, WILD: the rivals' top speed in percent
 const HEAT_ERR: i64[2] = [8, 0 - 4];        // and the corners more (or fewer) in a hundred they get wrong
+const WARN_MIN: i64 = 90;                   // a fireball of a rival cannot hit the player before it has been in the red box for this many ticks
 const NB: i64 = 6;
 const NR: i64 = 8;
 const PEPPER: i64 = 1;
@@ -3727,7 +3728,7 @@ fn race_tick() {
         if (g_balls[b].own != g_pk && dd > 0 && dd <= 1200) { g_balls[b].w += 1; }
         if (g_balls[b].big == 1 && g_balls[b].prey >= 0) { g_balls[b].x += clamp_i64(g_k[g_balls[b].prey].x - g_balls[b].x, 0 - 6, 6); }
         for (let mut k: i64 = 0; k < 8; k += 1) {
-            if (k != g_balls[b].own && g_balls[b].t > 0 && abs_i64(rel(g_balls[b].z, g_k[k].z / 256)) < 45 && abs_i64(g_balls[b].x - g_k[k].x) < 190) {
+            if (k != g_balls[b].own && g_balls[b].t > 0 && abs_i64(rel(g_balls[b].z, g_k[k].z / 256)) < 45 && abs_i64(g_balls[b].x - g_k[k].x) < 190 && (k != g_pk || g_balls[b].own == g_pk || g_balls[b].w >= WARN_MIN)) {
                 if (hit(k)) { if (k == g_pk && g_balls[b].own != g_pk) { g_pen_ball += 1; if (g_balls[b].w < g_warn_min) { g_warn_min = g_balls[b].w; } } g_balls[b].t = 0; }
             }
         }
@@ -4115,6 +4116,7 @@ global g_ask: i64 = 1;
 global g_how: i64 = 0;
 global g_end_page: i64 = 0;
 global g_big_prev: i64 = 0;
+global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
 
 fn tune_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
 fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
@@ -4154,7 +4156,22 @@ fn player_input() {
     g_p_use = btnp(4) || btnp(8);
 }
 // the race goes on: events of the player's kart become lines across the screen
+// the road's own noises: a barrel rumbles as it nears, a vent flares when it begins to glow
+fn things_sound() {
+    let pz: i64 = g_k[g_pk].z / 256;
+    for (let mut h: i64 = 0; h < NTHING; h += 1) {
+        let o: i64 = g_trk * 45 + h * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        if (kind != TH_BARREL && kind != TH_FIRE) { continue; }
+        let d: i64 = rel(pz, TRK_THING[o + 1] * SEG + 100);
+        if (d < 0 || d > 1400) { continue; }
+        if (kind == TH_BARREL && g_t % 30 == 0 && d < 900) { sfx_rumble(); }
+        if (kind == TH_FIRE && fire_state(g_race_t, TRK_THING[o + 3]) == 1 && fire_state(g_race_t - 1, TRK_THING[o + 3]) == 0) { sfx_flare(); }
+    }
+}
 fn race_events() {
+    things_sound();
     let p: i64 = g_pk;
     if (g_k[p].place != g_last_place) { g_pop = 14; g_last_place = g_k[p].place; }
     if (g_lap_ev > 0 && g_k[p].fin == 0) {
@@ -4198,7 +4215,7 @@ fn race_tick_all() {
     if (g_rs == RS_PAUSE) { return; }
     race_tick();
     race_events();
-    if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
+    if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; g_say_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
     if (g_rs == RS_RUN && g_nfin >= 7) { g_count += 1; if (g_count >= 1200) { g_k[g_pk].fin = g_race_t; g_nfin += 1; } } else { g_count = 0; }
     if (g_rs == RS_FINISH) {
         g_fin_t += 1;
@@ -4220,15 +4237,16 @@ fn draw_finish() {
 
 fn tick_race() {
     race_tick_all();
-    draw_race();
-    draw_hud();
-    if (g_rs == RS_LAMPS) {
-        draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
-        if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
-        if (g_pre >= 150) { color(12); }
-    } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
-    if (g_rs == RS_FINISH) { draw_finish(); }
-    if (g_rs == RS_PAUSE) { card_pause(g_psel); }
+    if (g_fast == 0) {
+        draw_race();
+        draw_hud();
+        if (g_rs == RS_LAMPS) {
+            draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
+            if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
+        } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
+        if (g_rs == RS_FINISH) { draw_finish(); }
+        if (g_rs == RS_PAUSE) { card_pause(g_psel); }
+    }
     if (g_rs == RS_RUN || g_rs == RS_LAMPS) {
         if (btnp(6)) { g_pause_from = g_rs; g_rs = RS_PAUSE; g_psel = 0; music_pause(1); sfx_click(); }
     } else if (g_rs == RS_PAUSE) { pause_tick(); }
@@ -4338,7 +4356,7 @@ fn flames_tick() {
     if (btnp(4) && g_show > 30) { g_new_fl = 0; next_after_flames(); }
 }
 fn next_line(t: i64, x: i64, y: i64) {
-    cursor(x, y); text("NEXT: "); track_name(t); cursor(x, y + 7);
+    cursor(x, y); text("NEXT: "); track_name(t); cursor(x, y + 6);
     if (t == 1) { text("BARRELS ROLL ACROSS THE PIER."); } else if (t == 2) { text("ICE: NO DRIFT, HARD TO STEER."); } else if (t == 3) { text("VENTS GLOW, THEN BURN."); } else { text("ARROWS ON THE ROAD PUSH YOU."); }
 }
 fn cup_tick() {
@@ -4367,19 +4385,19 @@ fn why_tick() {
 }
 fn ending_tick() {
     draw_backdrop(g_t);
-    panel(8, 62, 144, 62, 12);
-    color(7);
+    panel(1, 62, 158, 62, 12);
     if (g_cup_place == 1) {
         centre("THE LAST LANTERN OF THE RIM IS LIT.", 70, 12);
-        cursor(14, 82); text("ALL NIGHT THE EIGHT DRIVE HOME BY IT."); cursor(14, 94); text("THE CUP BURNS ON YOUR SHELF.");
+        centre("ALL NIGHT THE EIGHT DRIVE HOME BY IT.", 82, 7); centre("THE CUP BURNS ON YOUR SHELF.", 94, 7);
     } else {
-        cursor(14, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
-        cursor(14, 82); text("BUT THE WHOLE ROAD KNOWS YOUR KART NOW."); cursor(14, 94); text("NEXT SUMMER, THEN.");
+        color(7); cursor(80 - (textw("THE CUP WENT TO ") + textw_name(g_cord[0]) + 4) / 2, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
+        centre("BUT THE WHOLE ROAD KNOWS YOUR KART NOW.", 82, 7); centre("NEXT SUMMER, THEN.", 94, 7);
     }
-    if (g_wild_new) { color(10); cursor(14, 108); text("THE WILD CUP IS OPEN."); }
+    if (g_wild_new) { centre("THE WILD CUP IS OPEN.", 108, 10); }
     foot("A: TITLE");
     if (btnp(4) && g_show > 90) { open_mode(M_TITLE); }
 }
+fn textw_name(d: i64) -> i64 { return d == 0 ? textw("ROMI") : (d == 1 ? textw("WICK") : (d == 2 ? textw("TUCK") : (d == 3 ? textw("COIL") : (d == 4 ? textw("CLINKER") : (d == 5 ? textw("NIX") : (d == 6 ? textw("KETTLE") : textw("CAIRN"))))))); }
 fn records_tick() {
     card_records(g_t);
     if (btnp(5) || btnp(4)) { open_mode(M_TITLE); }

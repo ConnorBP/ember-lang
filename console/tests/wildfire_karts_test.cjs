@@ -1,0 +1,221 @@
+#!/usr/bin/env node
+// wildfire_karts_test.cjs <REPO> [module.js]
+// WILDFIRE KARTS, the test set:
+//   1. the cart compiles clean, the entry is cheap, the title shows, the cart never writes the harness slots
+//   2. a bot drives a whole cup by buttons (title, driver, four races, result and cup tables, podium, why, title) on fixed seeds; the save holds the cup
+//   3. the same driver alone on each track, once drifting amber and red boards, once braking instead: drifting wins by at least 15 s over the four tracks,
+//      and the times are the model's (docs/planning/wildfire_karts/race_model.cjs) to the tick. CONTROL: with the drift's push set to 0 the lead is only
+//      about 6 s, so the same check must fail (it is run and must fail)
+//   4. the cart's step equals the model's: 2,000 ticks of one fixed list of inputs on every track, every field the same at every tick
+//   5. every hit had its warning: a fireball of a rival never reaches the player with fewer than 90 ticks of warning; fire never burns without its
+//      45 ticks of glow
+//   6. leave and go on: a cup broken off in a race keeps its points, the next race and the ticks already driven; the new cup asks first
+//   7. random buttons for a long time from a fresh and a damaged save: no trap, an empty log
+// ASCII only. Prints "wildfire_karts_test: PASS".
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const REPO = path.resolve(process.argv[2] || '.');
+const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
+const lib = require(path.join(__dirname, 'wildfire_karts_bots', 'lib.cjs'));
+const model = require(path.join(REPO, 'docs', 'planning', 'wildfire_karts', 'race_model.cjs'));
+const { A, B, L, R, U, D, ST } = lib;
+
+let failures = 0, checks = 0;
+const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
+const t0 = Date.now();
+const RAW = fs.readFileSync(path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'), 'utf8');
+const SRC = lib.instrument(RAW);
+const M_TITLE = 0, M_DRIVER = 1, M_NEXT = 2, M_RACE = 3, M_RESULT = 4, M_FLAMES = 5, M_CUP = 6, M_PODIUM = 7, M_WHY = 8, M_ENDING = 9, M_RECORDS = 10, M_HOW = 11, M_ASK = 12;
+const maskOf = (inp) => (inp.dir < 0 ? L : inp.dir > 0 ? R : 0) | (inp.drift ? B : 0) | (inp.brake ? D : 0);
+const sumCheck = (v) => { let h = 7771n; for (let i = 0; i < 44; i++) h = ((h ^ BigInt(v[i] & 0x7fffffff)) * 16777619n) & 0x7fffffffn; return Number(h); };
+// the model's driver as the player's hands: from the state dump to the buttons
+function brainMask(brain, trk, s, tick) {
+  const inp = brain({ x: s.me.x, z: s.me.z, spd: s.me.spd, dr: s.me.dr, boost: s.me.boost }, trk, model.N.TOP);
+  return maskOf(inp) | (s.me.item > 0 && tick % 20 === 5 ? A : 0);
+}
+
+(async () => {
+  const M = await require(MODULE)();
+  const S = new lib.Sess(M);
+
+  // ---- 1. compile, entry, title
+  S.start(SRC, { saves: [] });
+  check(S.other.length === 0, 'the cart loads and the log is empty (' + S.other.slice(0, 2).join(' | ') + ')');
+  check(S.entryUnits < 200000, 'the entry costs ' + S.entryUnits + ' units');
+  let s = S.st(0);
+  check(s.mode === M_TITLE, 'the cart starts on the title');
+  for (let i = 0; i < 30; i++) s = S.st(0);
+  check(S.slot(54) === 0 && S.slot(55) === 0 && S.slot(56) === 0 && S.slot(57) === 0, 'the cart never writes the harness slots');
+  check(S.slot(44) === 0, 'a fresh cart writes nothing until something happens');
+
+  // the rules of the package: tracks.ember is the model's output, nothing lights a plane in a race, colour 15 is Romi's alone
+  const gen = require('child_process').execFileSync(process.execPath, [path.join(REPO, 'docs', 'planning', 'wildfire_karts', 'race_model.cjs'), 'data'], { encoding: 'utf8' });
+  check(gen === fs.readFileSync(path.join(REPO, 'console', 'carts', 'wildfire_karts', 'tracks.ember'), 'utf8'), 'tracks.ember is exactly the output of race_model.cjs data');
+  check(!/\blight\(/.test(RAW) && !/\bshader\b/.test(RAW.replace(/\/\/[^\n]*/g, '')), 'no light plane and no shader in the game');
+  check(!/\bcolor\(15\)|\bcls\(15\)|pal\([0-9]+, 15\)/.test(RAW.replace(/\/\/[^\n]*/g, '')), 'colour 15 is never set by hand (it is Romi\'s, through the driver table)');
+
+  // ---- 2. a whole cup by buttons
+  S.start(SRC, { saves: [] });
+  S.op(12, 1);                                          // from here the races run without drawing (the screens between them are drawn)
+  const seen = new Set();
+  let ticks = 0, rtick = 0, lastMode = -1, worstUnits = 0;
+  s = S.st(0);
+  while (ticks < 150000) {
+    ticks++;
+    let mask = 0;
+    if (s.mode === M_RACE) {
+      if (s.rs === 0) mask = s.pre >= 168 ? B : 0;       // the push at the start: B as the lamps go green
+      else mask = brainMask(model.STYLES['drift 2+3, brake zigzag'], model.BUILT[s.cupRace >= 0 && s.cup ? s.cupRace : 0], s, rtick++);
+    } else if (ticks % 12 === 0) mask = A;
+    s = S.st(mask);
+    worstUnits = Math.max(worstUnits, S.units[S.units.length - 1]);
+    seen.add(s.mode);
+    if (s.mode === M_TITLE && seen.has(M_PODIUM) && seen.has(M_WHY)) break;
+  }
+  const sl = S.slots();
+  check(s.mode === M_TITLE && [M_DRIVER, M_NEXT, M_RACE, M_RESULT, M_CUP, M_PODIUM, M_WHY].every((m) => seen.has(m)), 'the bot goes from the title to the podium, the page that says why and back (' + [...seen].join(',') + ' in ' + ticks + ' ticks)');
+  check(S.other.length === 0, 'the cup logged nothing (' + S.other.slice(0, 2).join(' | ') + ')');
+  check(worstUnits < 1000000, 'the worst tick of the cup (' + worstUnits + ' units) is inside the limit of one million');
+  check(sl[0] === 0x574B31 && sl[44] === sumCheck(sl), 'the save has its magic and its checksum');
+  check(sl[5] === 0, 'no cup is under way when the fourth race is done');
+  let pts = 0; for (let d = 0; d < 8; d++) pts += sl[6 + d];
+  check(pts === 4 * 39, 'the cup gave out 4 x 39 points (' + pts + ')');
+  for (let t = 0; t < 4; t++) check(sl[28 + t] > 3000 && sl[28 + t] < 20000 && sl[32 + t] > 1000 && sl[32 + t] < sl[28 + t], 'track ' + (t + 1) + ' has a best race and a best lap (' + sl[28 + t] + ', ' + sl[32 + t] + ')');
+  check(sl[40] > 12000 && sl[42] >= 1 && sl[42] <= 8, 'the cup has its best time and place (' + sl[40] + ', ' + sl[42] + ')');
+  for (let t = 0; t < 4; t++) check(sl[24 + t] !== 0, 'race ' + (t + 1) + ' of the cup is in the page that says why');
+  console.log('cup: ' + ticks + ' ticks, place ' + sl[42] + ', best cup ' + (sl[40] / 60).toFixed(1) + ' s, flames ' + [36, 37, 38, 39].map((i) => sl[i]).join('/'));
+
+  // ---- 3. drift against brake, alone on each track, and the control
+  const solo = (style, ti, src) => {
+    S.start(src || SRC, { saves: [] });
+    let st = S.race(ti, 0, 1 | 8);
+    const brain = model.STYLES[style], trk = model.BUILT[ti];
+    for (let i = 0; i < 9000 && st.me.fin === 0; i++) st = S.st(maskOf(brain({ x: st.me.x, z: st.me.z, spd: st.me.spd, dr: st.me.dr, boost: st.me.boost }, trk, model.N.TOP)));
+    return st.me.fin;
+  };
+  const CTL = lib.instrument(RAW.replace('const BOOST_T: i64[4] = [0, 32, 58, 92];', 'const BOOST_T: i64[4] = [0, 0, 0, 0];'));
+  check(CTL !== SRC, 'the control source differs from the real one');
+  const sum = { drift: 0, brake: 0, ctl: 0 };
+  for (let ti = 0; ti < 4; ti++) {
+    const d = solo('drift 2+3, brake zigzag', ti), b = solo('brake, good line', ti), c = solo('drift 2+3, brake zigzag', ti, CTL);
+    check(d === model.solo(model.BUILT[ti], 'drift 2+3, brake zigzag').t, 'track ' + (ti + 1) + ': the cart drives the model\'s ' + d + ' ticks');
+    sum.drift += d; sum.brake += b; sum.ctl += c;
+  }
+  const lead = (sum.brake - sum.drift) / 60, leadCtl = (sum.brake - sum.ctl) / 60;
+  check(lead >= 15, 'drifting wins by at least 15 s over the four tracks (' + lead.toFixed(1) + ' s)');
+  check(!(leadCtl >= 15), 'CONTROL: with the drift\'s push at 0 the lead is ' + leadCtl.toFixed(1) + ' s and the 15 s check fails, as it must');
+  console.log('drift ' + (sum.drift / 60).toFixed(1) + ' s, brakes ' + (sum.brake / 60).toFixed(1) + ' s, lead ' + lead.toFixed(1) + ' s; without the push ' + leadCtl.toFixed(1) + ' s');
+
+  // ---- 4. step equality
+  let diffs = 0, tiersSeen = new Set(), stutters = 0;
+  for (let ti = 0; ti < 4; ti++) {
+    S.start(SRC, { saves: [] });
+    let st = S.race(ti, 0, 1 | 8);
+    const trk = model.BUILT[ti], k = model.newKart(0), brain = model.STYLES['drift everything'];
+    let seed = 777 + ti; const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed >>> 8; };
+    let inp = { dir: 0, drift: false, brake: false }, hold = 0;
+    for (let i = 0; i < 2000; i++) {
+      if (hold-- <= 0) { hold = 5 + rnd() % 35; }
+      // half of the time the model's own driver steers (so sparks and pushes happen), half of the time a fixed list of random buttons
+      inp = (i % 600) < 300 ? brain(k, trk, model.N.TOP) : (hold === 0 || i % 40 === 0 ? { dir: [-1, 0, 1][rnd() % 3], drift: rnd() % 10 < 4, brake: rnd() % 10 === 9 } : inp);
+      model.step(k, inp, trk, model.N.TOP);
+      st = S.st(maskOf(inp));
+      const c = st.me;
+      if (c.x !== k.x || c.z !== k.z || c.spd !== k.spd || c.dr !== k.dr || c.tier !== k.tier || c.ch !== k.ch || c.boost !== k.boost || c.lap !== k.lap || c.st !== k.st || c.sw !== k.sw) diffs++;
+      tiersSeen.add(c.tier);
+    }
+    stutters += k.stutter;
+  }
+  check(diffs === 0, 'the cart\'s step equals the model\'s on every track at every tick (' + diffs + ' differences in 8,000 ticks)');
+  check(tiersSeen.has(1) && tiersSeen.has(2) && tiersSeen.has(3) && stutters > 0, 'the run reached all three colours of sparks and a stumble');
+
+  // ---- 5. warnings
+  let hitsOnMe = 0, minWarn = 9999, balls = 0;
+  for (const [ti, drv, seed] of [[0, 0, 1], [1, 3, 2], [2, 5, 3], [3, 7, 4], [0, 2, 5], [3, 4, 6], [1, 6, 7], [2, 1, 8], [0, 4, 9], [1, 5, 10], [2, 0, 11], [3, 3, 12]]) {
+    S.start(SRC, { saves: [] });
+    let st = S.race(ti, drv, 2 | 8);                    // WILD: the rivals throw more
+    S.op(2, seed);
+    const brain = model.STYLES['brake, good line'], trk = model.BUILT[ti];
+    for (let i = 0; i < 6500 && st.me.fin === 0; i++) { st = S.st(brainMask(brain, trk, st, i)); balls = Math.max(balls, st.nb); }
+    hitsOnMe += st.penBall; minWarn = Math.min(minWarn, st.warnMin);
+  }
+  check(hitsOnMe > 0, 'fireballs of rivals did reach the player in the twelve races (' + hitsOnMe + '), so the check below is not empty');
+  check(minWarn >= 90, 'every fireball of a rival gave at least 90 ticks of warning (the least was ' + (minWarn === 9999 ? 'none hit' : minWarn) + ')');
+  S.start(SRC, { saves: [] });
+  let burn = true;
+  for (const ph of [0, 45, 90, 135, 179]) {
+    const n = S.op(9, ph);
+    for (let q = 0; q < 180; q++) if (n[q] === 2 && ![1].includes(n[(q + 179 - 0) % 180 === q ? q : (q + 179) % 180]) && n[(q + 179) % 180] !== 2) burn = false;
+    for (let q = 0; q < 180; q++) if (n[q] === 2 && n[(q + 179) % 180] !== 2) { for (let j = 1; j <= 45; j++) if (n[(q - j + 180) % 180] !== 1) burn = false; }
+  }
+  check(burn, 'fire always glows for 45 ticks before it burns');
+  console.log('warnings: ' + hitsOnMe + ' fireball hits on the player, the least warning ' + minWarn + ' ticks');
+
+  // ---- 6. leave and go on
+  S.start(SRC, { saves: [] });
+  S.op(12, 1);
+  let tk = 0;
+  const press = (mask, n) => { for (let i = 0; i < n; i++) s = S.st(i === 0 ? mask : 0); };
+  press(A, 3); press(0, 5); check(s.mode === M_DRIVER, 'A on THE CUP opens the driver card');
+  press(R, 3); press(0, 3); press(A, 3); press(0, 3); check(s.mode === M_NEXT, 'A on the driver card opens the card of the next race');
+  press(A, 3); press(0, 2); check(s.mode === M_RACE && s.rs === 0, 'A starts the race at the lamps');
+  for (let i = 0; i < 220; i++) s = S.st(i === 170 ? B : 0);
+  check(s.rs === 1, 'the race runs after the lamps (' + s.rs + ')');
+  for (let i = 0; i < 600; i++) s = S.st(maskOf(model.STYLES['brake, good line']({ x: s.me.x, z: s.me.z, spd: s.me.spd, dr: s.me.dr, boost: s.me.boost }, model.BUILT[0], model.N.TOP)));
+  const t600 = s.t;
+  press(ST, 2); press(0, 2); check(s.rs === 3, 'START pauses');
+  press(D, 2); press(0, 2); press(D, 2); press(0, 2); press(A, 2); press(0, 3);
+  check(s.mode === M_TITLE, 'LEAVE THE CUP returns to the title');
+  const keep = S.slots().map((v, i) => [i, v]);
+  check(S.slot(5) === 1 + 16 * 1, 'the cup under way is saved: race 1 next, driver 1 (' + S.slot(5) + ')');
+  check(S.slot(23) >= t600 && S.slot(23) < t600 + 20, 'the ticks already driven are kept (' + S.slot(23) + ' of ' + t600 + ')');
+  S.start(SRC, { saves: keep });
+  press(0, 3);
+  s = S.st(0); check(s.mode === M_TITLE, 'a restart lands on the title');
+  press(A, 3); press(0, 3); check(s.mode === M_NEXT && s.cup === 1 && s.cupRace === 0 && s.me0 === 1 && s.carry === S.slot(23), 'GO ON returns to the card of the race, with the driver and the ticks driven');
+  // a new cup over one under way asks first, NO preselected
+  S.start(SRC, { saves: keep });
+  press(0, 3); press(R, 2); press(0, 2); press(A, 2); press(0, 3);
+  check(s.mode === M_ASK, 'a new cup over one under way asks first');
+  press(A, 2); press(0, 3); check(s.mode === M_TITLE && S.slot(5) !== 0, 'A on the preselected NO keeps the cup');
+  // the points survive a finished race
+  S.start(SRC, { saves: [] });
+  S.op(12, 1);
+  press(A, 3); press(0, 3); press(A, 3); press(0, 3); press(A, 3); press(0, 3);
+  let rt = 0;
+  for (let i = 0; i < 9000 && s.mode === M_RACE; i++) s = S.st(s.rs === 0 ? (s.pre >= 168 ? B : 0) : brainMask(model.STYLES['brake, good line'], model.BUILT[0], s, rt++));
+  for (let i = 0; i < 700 && s.mode === M_RACE; i++) s = S.st(0);
+  const p1 = []; for (let d = 0; d < 8; d++) p1.push(S.slot(6 + d));
+  check(p1.reduce((a, b) => a + b, 0) === 39 && S.slot(5) === 2 + 16 * 0 && S.slot(24) !== 0, 'after race 1: 39 points handed out, race 2 next, the race noted (' + p1.join(',') + ')');
+  const keep2 = S.slots().map((v, i) => [i, v]);
+  S.start(SRC, { saves: keep2 });
+  press(0, 3); press(A, 3); press(0, 3);
+  check(s.mode === M_NEXT && s.cupRace === 1, 'GO ON after a finished race opens race 2');
+
+  // ---- 7. random buttons
+  const randomRun = (saves, seed, N) => {
+    S.start(SRC, { saves, real: true, seed });
+    let st = seed >>> 0, mask = 0, hold = 0, mx = 0;
+    const rnd = () => { st = (Math.imul(st, 1103515245) + 12345) >>> 0; return st >>> 8; };
+    for (let i = 0; i < N; i++) {
+      if (hold-- <= 0) { hold = 1 + rnd() % 40; mask = rnd() % 10 < 2 ? 0 : (rnd() & 0xFF); if (rnd() % 3 === 0) mask |= A; }
+      S.tick(mask, rnd() % 4 === 0 ? [(rnd() % 255) - 127, (rnd() % 255) - 127, 0, 0] : [0, 0, 0, 0]);
+      mx = Math.max(mx, S.units[S.units.length - 1]);
+    }
+    return mx;
+  };
+  // a damaged save is a new save: garbage in the slots, a checksum that is wrong
+  const garbage = []; for (let i = 0; i < 45; i++) garbage.push([i, (i * 2654435761) | 0]);
+  const m1 = randomRun([], 7, 15000);
+  check(S.other.length === 0, 'random buttons from a fresh save: no trap, an empty log (worst tick ' + m1 + ')');
+  const m2 = randomRun(garbage, 11, 8000);
+  check(S.other.length === 0, 'random buttons from a damaged save: no trap, an empty log (worst tick ' + m2 + ')');
+  const bad = [[0, 0x574B31], [1, 1], [5, 99999], [2, 77], [44, 5]];
+  const m3 = randomRun(bad, 13, 3000);
+  check(S.other.length === 0 && m3 < 1000000, 'random buttons from a save with a wrong checksum: no trap (worst tick ' + m3 + ')');
+
+  console.log('wildfire_karts_test: ' + checks + ' checks, ' + failures + ' failures, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
+  console.log(failures ? 'wildfire_karts_test: FAIL' : 'wildfire_karts_test: PASS');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });
