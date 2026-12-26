@@ -11,13 +11,15 @@ import "art_scenery.ember";
 import "view.ember";
 import "hud.ember";
 import "cards.ember";
+import "title_logo.ember";
+import "menus.ember";
 
 global g_t: i64 = 0;
 global g_race_t: i64 = 0;
 global g_trk: i64 = 0;
 global g_len: i64 = 21000;
 global g_curve: i64[160];
-global g_page: i64 = 0;          // 0 race, 1 warning and hit, 2 driver, 3 next race, 4 result, 5 cup, 6 podium
+global g_page: i64 = 0;          // 0 race, 1 warning, 2 driver, 3 next race, 4 result, 5 cup, 6 podium, 7 why, 8 title, 9 lamps, 10 pause, 11 and 12 how to, 13 records
 global g_z: i64 = 0;
 global g_x: i64 = 0;
 global g_show: i64 = 0;
@@ -55,7 +57,9 @@ fn boot() -> i64 {
 
 fn open_page(p: i64) {
     g_page = p; g_show = 0;
-    if (p == 2 || p == 6) { pal_cards(); art_faces(); } else { load_race_art(g_trk); }
+    if (p == 2 || p == 6) { pal_cards(); art_faces(); }
+    else if (p == 8) { pal_menu(); title_logo_load(); load_road(0); }
+    else { load_race_art(g_trk); if (p == 4 || p == 5 || p == 7 || p > 10) { pal_cards(); } }
 }
 
 fn show_race(warn: bool) {
@@ -83,9 +87,9 @@ fn show_race(warn: bool) {
 fn tick() {
     g_t += 1; g_race_t += 1; g_show += 1;
     if (g_t == 1 && load(1) > 0) { g_z = load(1); g_x = load(2); g_me = load(3); }
-    if (g_page < 2) { let sp: i64 = btn(4) ? 14 : (load(1) > 0 ? 0 : 5); g_z = (g_z + sp) % g_len; g_sky += (g_curve[g_z / SEG] * sp) / 10; }
-    if (btnp(2)) { open_page((g_page + 6) % 7); }
-    if (btnp(3)) { open_page((g_page + 1) % 7); }
+    if (g_page < 2 || g_page == 9) { let sp: i64 = btn(4) ? 14 : (load(1) > 0 ? 0 : 5); g_z = (g_z + sp) % g_len; g_sky += (g_curve[g_z / SEG] * sp) / 10; }
+    if (btnp(2)) { open_page((g_page + 13) % 14); }
+    if (btnp(3)) { open_page((g_page + 1) % 14); }
     let step: i64 = (btnp(1) ? 1 : 0) - (btnp(0) ? 1 : 0);
     if (step != 0) { if (g_page == 2 || g_page == 6) { g_me = (g_me + step + 8) % 8; } else { load_road((g_trk + step + 4) % 4); load_race_art(g_trk); g_z = load(1); } }
     if (g_page < 2) { show_race(g_page == 1); return; }
@@ -94,5 +98,14 @@ fn tick() {
     else if (g_page == 3) { draw_world(wrap(g_t * 6, g_len), 0, 0); draw_things(0); card_next(g_trk + 1, g_t, 4, 21, g_trk == 0 ? 0 : 5710, g_trk == 0 ? 0 : 5); }
     else if (g_page == 4) { cls(1); card_table(false, g_trk + 1, g_show / 6, g_t); card_coach("43 S IN THE GRASS.", "RED BOARD: BRAKE, OR HOLD B."); foot("A: CUP TABLE"); }
     else if (g_page == 5) { cls(1); card_table(true, g_trk + 1, g_show / 6, g_t); card_coach("NEXT: LOTUS PIER.", "BARRELS ROLL ACROSS THE PIER."); foot("A: NEXT RACE"); }
-    else { card_podium(4, g_t); foot("A: SEE WHY"); }
+    else if (g_page == 6) { card_podium(4, g_t); foot("A: SEE WHY"); }
+    else if (g_page == 7) {
+        for (let mut i: i64 = 0; i < 4; i += 1) { g_why_place[i] = 2 + (i * 5) % 6; g_why_grass[i] = 90 + i * i * 130; g_why_hits[i] = (i * 7 + 1) % 4; g_why_push[i] = 9 - i * 2; }
+        card_why(4, 21, 3, 27, "WILDFIRE RIM: 21 S IN THE ASH.", "RED BOARD: HOLD B, OR BRAKE EARLY.");
+    }
+    else if (g_page == 8) { card_title((g_t / 60) % 4, false, false, g_t); }
+    else if (g_page == 9) { show_race(false); draw_lamps((g_t / 40) % 5, g_t); start_tip(g_trk); }
+    else if (g_page == 10) { show_race(false); card_pause(0); }
+    else if (g_page < 13) { card_how(g_page - 11, g_t); }
+    else { for (let mut i: i64 = 0; i < 3; i += 1) { g_rec_race[i] = TRK_PAR[i] + 40 - i * 90; g_rec_lap[i] = TRK_PAR[i] / 3 - 40; g_rec_fl[i] = 5 + i; } g_rec_cup[0] = 22100; g_rec_place[0] = 2; card_records(g_t); }
 }

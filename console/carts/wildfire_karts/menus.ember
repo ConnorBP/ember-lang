@@ -1,0 +1,131 @@
+// WILDFIRE KARTS - the title, the start lamps, the pause, the how-to pages, the records and the page that says why. Layouts, like cards.ember.
+
+// ---- the title: the logo over a night road on which all eight karts drive (pal_menu, title_logo_load). rows = how many menu lines
+fn card_title(sel: i64, resume: bool, wild: bool, t: i64) {
+    color(2); rect(0, 0, 160, 58);
+    for (let mut i: i64 = 0; i < 20; i += 1) { pset((i * 53 + 7) % 160, (i * 31) % 52, (t / 20 + i) % 6 == 0 ? 7 : 6); }
+    hills(t / 6 % 1280, 4, 10, 1);
+    draw_road(0, (t * 8) % g_len, 0, 0);
+    for (let mut i: i64 = 7; i >= 1; i -= 1) {
+        let dy: i64 = 60 + (i % 2) * 9 - (i / 6) * 16;
+        let l: i64 = (i % 4) * 620 - 930 + sin32(t / 6 + i * 9);
+        draw_kart((i + 7) % 8, row_cx[dy] + px_of(l, dy), HZ + dy, dy, 0, 0, t / 3);
+    }
+    title_logo_draw(3, 3, t);
+    let y0: i64 = 67;
+    panel(46, y0, 68, 38, 12);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let y: i64 = y0 + 5 + i * 8;
+        if (i == sel) { color(12); rect(49, y - 1, 62, 7); }
+        color(i == sel ? 0 : 7); cursor(56, y);
+        if (i == 0) { if (resume) { text("GO ON"); } else { text("THE CUP"); } } else if (i == 1) { text("ONE RACE"); } else if (i == 2) { text("RECORDS"); } else { text("HOW TO DRIVE"); }
+    }
+    foot(wild ? "LEFT RIGHT: HEAT  A: CHOOSE" : "UP DOWN: CHOOSE    A: GO");
+}
+
+// ---- the start: three lamps over the road. n = 0 dark, 1, 2, 3 lit red, 4 = all green: GO
+fn draw_lamps(n: i64, t: i64) {
+    color(0); rect(53, 31, 54, 20); rect(79, 23, 2, 8); color(1); rectb(54, 32, 52, 18);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let on: bool = n == 4 || i < n;
+        color(on ? (n == 4 ? 13 : 10) : 1); circ(63 + i * 17, 41, 6);
+        if (on && n == 4) { color(12); circ(63 + i * 17, 41, 4); }
+        if (on) { color(7); if (n == 4) { circ(63 + i * 17, 41, 2); } else { rect(60 + i * 17, 37, 3, 2); } }
+    }
+}
+// the line under the lamps that teaches one thing per race; empty when it was read before
+fn start_tip(t: i64) {
+    if (t == 0) { hud_tip("THE KART DRIVES BY ITSELF", "PRESS B AS THE LAMPS GO GREEN"); }
+    else if (t == 1) { hud_tip("DRIVE THROUGH A LANTERN, THEN A", "THE FURTHER BACK, THE BETTER"); }
+    else if (t == 2) { hud_tip("DOWN BRAKES", "BETTER SLOW THAN IN THE SNOW"); }
+    else { hud_tip("KEEP HOLDING B FOR MORE SPARKS", "ORANGE, GOLD, VIOLET"); }
+}
+fn hud_tip(a: u8[], b: u8[]) { plate(12, 54, 136, 17); color(12); cursor((160 - textw(a)) / 2, 57); text(a); color(7); cursor((160 - textw(b)) / 2, 64); text(b); }
+
+// ---- pause
+fn card_pause(sel: i64) {
+    panel(40, 42, 80, 54, 12);
+    textscale(2); centre("PAUSE", 48, 12); textscale(1);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let y: i64 = 66 + i * 9;
+        if (i == sel) { color(12); rect(46, y - 1, 68, 7); }
+        color(i == sel ? 0 : 7); cursor(52, y);
+        if (i == 0) { text("DRIVE ON"); } else if (i == 1) { text("START AGAIN"); } else { text("LEAVE THE CUP"); }
+    }
+}
+
+// ---- how to drive: page 0 the buttons and the boards, page 1 what the lanterns give
+fn card_how(pg: i64, t: i64) {
+    cls(1); panel(3, 2, 154, 13, 12); color(12); cursor(8, 6); text("HOW TO DRIVE"); color(7); cursor(136, 6); num(pg + 1); text("/2");
+    if (pg == 0) {
+        color(7); cursor(8, 21); text("LEFT RIGHT  STEER.  DOWN  BRAKE");
+        cursor(8, 29); text("B + LEFT OR RIGHT, HELD:  DRIFT");
+        color(6); cursor(8, 37); text("SPARKS GROW. LET GO: A PUSH.");
+        cursor(8, 43); text("NO SPARKS YET? LET GO: YOU STUMBLE.");
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            let y: i64 = 53 + i * 19;
+            spr(S_SG_L + i, 8, y, 1); color(7); cursor(40, y + 2);
+            if (i == 0) { text("BEND: JUST STEER"); color(6); cursor(40, y + 9); text("NO SPARKS TO WIN HERE"); }
+            else if (i == 1) { text("CORNER: DRIFT IT"); color(6); cursor(40, y + 9); text("OR GO IN ON THE INSIDE, FLAT"); }
+            else if (i == 2) { text("HAIRPIN: DRIFT, OR BRAKE HARD"); color(6); cursor(40, y + 9); text("FLAT OUT YOU MEET THE GRASS"); }
+            else { text("ZIGZAG: STRAIGHT THROUGH"); color(6); cursor(40, y + 9); text("STAY MIDDLE. NEVER DRIFT IT"); }
+        }
+    } else {
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            let y: i64 = 20 + i * 24;
+            color(0); rect(8, y, 18, 18); color(7); rectb(9, y + 1, 16, 16); spr(S_I_PEPPER + i, 11, y + 3, 0);
+            color(12); cursor(32, y + 1); 
+            if (i == 0) { text("HOT PEPPER"); color(7); cursor(32, y + 8); text("A LONG PUSH"); }
+            else if (i == 1) { text("FIREBALL"); color(7); cursor(32, y + 8); text("ROLLS AHEAD IN YOUR LANE"); }
+            else if (i == 2) { text("BRIAR"); color(7); cursor(32, y + 8); text("LIES BEHIND YOU AND WAITS"); }
+            else { text("BELL GLASS"); color(7); cursor(32, y + 8); text("STOPS ONE HIT, 5 SECONDS"); }
+            color(11); cursor(32, y + 14);
+            if (i == 0) { text("+ TWICE AS LONG, EVEN ON GRASS"); } else if (i == 1) { text("+ FOLLOWS. SWERVE LATE!"); } else if (i == 2) { text("+ THREE IN A ROW"); } else { text("+ 8 S, AND YOU BUMP OTHERS"); }
+        }
+        color(7); cursor(8, 119); text("ONLY BEHIND FOURTH PLACE ARE GIFTS"); cursor(8, 126); text("OFTEN GOLD: THOSE HAVE THE PLUS.");
+    }
+    foot("A: NEXT PAGE    B: BACK");
+}
+
+// ---- records: best race, best lap and the three flames of every track, the best cup of each heat
+global g_rec_race: i64[4];
+global g_rec_lap: i64[4];
+global g_rec_fl: i64[4];
+global g_rec_cup: i64[2];         // best cup time in ticks, 0 = none
+global g_rec_place: i64[2];       // best cup place, 0 = none
+fn card_records(t: i64) {
+    cls(1); panel(3, 2, 154, 13, 12); color(12); cursor(8, 6); text("RECORDS"); color(6); cursor(56, 6); text("RACE"); cursor(92, 6); text("LAP");
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let y: i64 = 18 + i * 22;
+        panel(3, y, 154, 21, 3); color(7); cursor(8, y + 4); track_name(i);
+        if (g_rec_race[i] > 0) { clock_at(g_rec_race[i], 56, y + 11, 12); clock_at(g_rec_lap[i], 92, y + 11, 7); } else { color(6); cursor(56, y + 11); text("NOT DRIVEN YET"); }
+        for (let mut k: i64 = 0; k < 3; k += 1) { draw_flame(127 + k * 11, y + 11, ((g_rec_fl[i] >> k) & 1) != 0); }
+    }
+    for (let mut h: i64 = 0; h < 2; h += 1) {
+        color(h == 0 ? 11 : 10); cursor(8, 110 + h * 10); if (h == 0) { text("WARM CUP"); } else { text("WILD CUP"); }
+        if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_at(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(5); cursor(56, 110 + h * 10); text("-"); }
+    }
+    foot("B: BACK");
+}
+
+// ---- why the cup went as it did: a row per race, and the one thing that cost most. All filled by the game while you drive
+global g_why_place: i64[4];
+global g_why_grass: i64[4];       // ticks beside the road
+global g_why_hits: i64[4];        // hits taken
+global g_why_push: i64[4];        // drift pushes won
+fn card_why(place: i64, points: i64, first: i64, first_pts: i64, a: u8[], b: u8[]) {
+    cls(1); panel(3, 2, 154, 23, 12);
+    textscale(2); color(place <= 3 ? 12 : 7); cursor(8, 6); num(place); textscale(1); ordinal(place); color(7);
+    cursor(38, 6); num(points); text(" POINTS"); color(6); cursor(38, 14); if (place == 1) { text("THE CUP IS YOURS"); } else { num(first_pts - points); text(" LESS THAN "); driver_name(first); }
+    color(6); cursor(72, 30); text("PLACE GRASS HITS PUSH");
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let y: i64 = 38 + i * 15;
+        panel(3, y, 154, 14, 3); color(7); cursor(8, y + 5); track_name(i);
+        color(place_col(g_why_place[i])); cursor(76, y + 5); num(g_why_place[i]); ordinal(g_why_place[i]);
+        color(g_why_grass[i] > 300 ? 10 : 7); cursor(98, y + 5); num(g_why_grass[i] / 60); text("S");
+        color(g_why_hits[i] > 2 ? 10 : 7); cursor(122, y + 5); num(g_why_hits[i]);
+        color(g_why_push[i] < 5 ? 10 : 13); cursor(142, y + 5); num(g_why_push[i]);
+    }
+    panel(3, 101, 154, 29, 11); color(11); cursor(9, 106); text("NEXT TIME"); color(7); cursor(9, 114); text(a); cursor(9, 121); text(b);
+    foot("A: ON");
+}
