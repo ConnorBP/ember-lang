@@ -11349,7 +11349,7 @@ SemaResult sema(Program& prog,
     {
         static const std::vector<std::string> known = {
             "entry", "on_tick", "on_reload", "event", "realtime", "noinline", "inline", "obf", "obf_keyed",
-            "shader", "grid", "param", "plugin", "preset", "sidechain", "export", "land", "far"};
+            "shader", "grid", "param", "plugin", "preset", "sidechain", "export", "land", "far", "wake"};
         for (const auto& f : prog.funcs) {
             if (f.is_lambda) continue;
             for (const auto& a : f.annotations) {

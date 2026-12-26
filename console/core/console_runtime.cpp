@@ -88,6 +88,8 @@ struct Module {
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
     int land_slot = -1;       // the generated driver of the @land function (console_land.hpp)
     int far_slot = -1;        // the generated driver of the @far function
+    int wake_slot = -1;       // the generated driver of the @wake function
+    std::string wake_name;    // its name (a trap names it)
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
     ShaderSet shaders;          // the @shader functions, written as GLSL (empty for nearly every cart)
@@ -316,7 +318,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
     register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
     if (sprep.active) register_shader_natives(m->natives);
-    if (lprep.active || lprep.far_active) register_land_natives(m->natives);
+    if (lprep.active || lprep.far_active || lprep.wake_active) register_land_natives(m->natives);
     // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
     // own: without this the native wins, and the cart either stops compiling or never has its function called.
     // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
@@ -354,6 +356,10 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     if (lprep.active) {
         const auto li = m->slots.find(kLandDriverName);
         if (li != m->slots.end()) m->land_slot = li->second;
+    }
+    if (lprep.wake_active) {
+        const auto li = m->slots.find(kWakeDriverName);
+        if (li != m->slots.end()) { m->wake_slot = li->second; m->wake_name = lprep.wake_name; }
     }
     if (lprep.far_active) {
         const auto li = m->slots.find(kFarDriverName);
@@ -1106,12 +1112,31 @@ bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
     return true;
 }
 
+// @wake: the things whose pieces are ready wake, at most 256 a tick (the rest wait, hidden, and vox_ready says 0 until they are done)
+constexpr int kWakesTick = 256;
+constexpr int64_t kWakeBudget = 200000;   // one call at most
+void wake_things(Module& m) {
+    if (m.wake_slot < 0) return;
+    int64_t id = 0, kind = 0, slept = 0;
+    for (int n = 0; n < kWakesTick && vox::wake_take(&id, &kind, &slept); ++n) {
+        wake_current_set(id, kind, slept);
+        const CallOutcome o = run_slot(m, m.wake_slot, kWakeBudget, "@wake");
+        if (o.trapped) {
+            device_log_text("wake: the @wake function '" + m.wake_name + "' failed for the thing " + std::to_string(id) + " (kind " + std::to_string(kind) + ", slept " + std::to_string(slept) + " ticks) after " + std::to_string(o.used) + " units: " + o.message);
+            continue;   // the thing stays as it was, awake and unchanged
+        }
+        vox::wake_done(id);
+    }
+}
+
 void land_tick(Module& m) {
     if (!vox::state().endless) return;
     vox::reg_tick();   // the regions: loads, saves
     if (const char* msg = vox::reg_take_message()) device_log_text(msg);
     int made = 0;
+    vox::wake_set_active(m.wake_slot >= 0);
     vox::land_step(vox::kLandTickBudget, m.land_slot >= 0 ? &land_rule : nullptr, &m, &made);
+    wake_things(m);
 }
 
 // the far map (console_vox_far.hpp): one cell of the author's @far function; its answer is far(height, block)

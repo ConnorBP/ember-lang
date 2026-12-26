@@ -1768,6 +1768,157 @@ void things_fixture_test(const std::string& repo, bool write) {
   control("the fixture: one changed byte of the region file gives other things (or the file is refused)", hash4 != hash || cnt4 != cnt);
 }
 
+
+// ------------------------------------------------------------------ @wake: the things of a piece that comes back are asked for once, after the piece is ready
+// The core's part: pieces made in small stages, the host takes the wakes after each stage (as the runtime does after land_step).
+struct WakeRun { std::map<int64_t, int> times; int64_t n = 0, notwhole = 0, slept_bad = 0, noblock = 0; };
+WakeRun wake_core_run(bool knob_twice, bool knob_early) {
+  WakeRun r;
+  TW w;
+  w.start();
+  fill_farm();
+  bool bad = false;
+  int64_t u = 0;
+  vox::set(1, 29, 1, 5, &u, &bad);   // a block in the piece of the first crops (the one under the first crop)
+  const int64_t c0 = vox::things_clock();
+  w.flush();
+  w.go(100000000, -50000000);
+  w.ticks(300);
+  vox::wake_set_active(true);
+  if (knob_twice) vox::reg_test_knob(8, 1);
+  if (knob_early) vox::reg_test_knob(9, 1);
+  cam_at(0, 30, 0);
+  for (int i = 0; i < 4000 && r.n < 520; ++i) {
+    vox::reg_tick(); w.h.poll();
+    int made = 0;
+    vox::land_step(4000, &land_rule, &w.L, &made);
+    int64_t id, kind, slept;
+    while (vox::wake_take(&id, &kind, &slept)) {
+      ++r.n;
+      ++r.times[id];
+      const int64_t x = t_get(id, 1), z = t_get(id, 3);
+      const int slot = int((((x >> 4) & 15) << 4) | ((z >> 4) & 15));
+      if (!vox::win_slot_whole(slot)) ++r.notwhole;
+      if (slept != vox::things_clock() - c0) ++r.slept_bad;
+      if (kind == 1 && x == 0 && z == 0 && vox::get(1, 29, 1) != 5) ++r.noblock;   // (the stored block of that piece is in before its things wake)
+    }
+  }
+  vox::reg_test_knob(8, 0);
+  vox::reg_test_knob(9, 0);
+  vox::wake_set_active(false);
+  return r;
+}
+void wake_tests() {
+  // ---- the core: each thing once, when its piece is whole, with the ticks it slept
+  {
+    const WakeRun r = wake_core_run(false, false);
+    ok(r.n == 510 && int64_t(r.times.size()) == 510, "@wake: 510 things (500 crops, nine stacks, a cow) are asked for, each id once (" + std::to_string(r.n) + " asked, " + std::to_string(r.times.size()) + " ids)");
+    ok(r.notwhole == 0, "@wake: a thing is asked for only when its piece is ready (blocks and light made): " + std::to_string(r.notwhole) + " asked too early");
+    ok(r.slept_bad == 0, "@wake: the ticks slept are exactly the ticks of the clock since the thing last ran (" + std::to_string(r.slept_bad) + " differ)");
+    const WakeRun twice = wake_core_run(true, false);
+    int64_t more = 0;
+    for (const auto& e : twice.times) more += e.second > 1;
+    control("@wake: a core that asks for each thing twice", more > 0);
+    const WakeRun early = wake_core_run(false, true);
+    control("@wake: a core that asks for the things when they are made, before their piece is ready", early.notwhole > 0);
+  }
+  // ---- the cart: 500 crops, the camera leaves and comes back; woke runs once for each, at most 256 a tick, before the first tick that sees the thing, and vox_ready waits for the last
+  std::string cart = std::string(kCartCommon) + R"EMB(
+@land
+fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
+global stage: i64 = 0;
+global n: i64 = 0;
+global c: i64 = 0;
+global bx: i64 = 0;
+global bz: i64 = 0;
+global f_first: i64 = 0;
+global f_last: i64 = 0;
+global lo: i64 = 99999999;
+global hi: i64 = 0;
+global lastw: i64 = 0;
+global maxw: i64 = 0;
+global seen_at_wakes: i64 = 0;
+@wake
+fn woke(id: i64, kind: i64, slept: i64) {
+    save(0, load(0) + 1);
+    let f: i64 = frame() - slept + 1;
+    if (f < lo) { lo = f; }
+    if (f > hi) { hi = f; }
+    let x: i64 = thing_get(id, 1);
+    let y: i64 = thing_get(id, 2);
+    let z: i64 = thing_get(id, 3);
+    if (load(12) == 0) { save(12, vox_get(x, y - 1, z) + 1000); save(13, vox_get(x, y - 6, z)); save(14, vox_get(x, y, z)); }
+    if (kind != 1 || vox_get(x, y - 1, z) != 2) { save(3, load(3) + 1); }
+}
+fn put_some() {
+    for (let mut i: i64 = 0; i < 50; i += 1) {
+        let k: i64 = n;
+        n += 1;
+        let x: i64 = bx + (k % 25) * 3;
+        let z: i64 = bz + (k / 25) * 3;
+        if (thing_put(1, x, hgt(x, z), z, k, 0, 0, 0) > 0) { save(4, load(4) + 1); }
+    }
+}
+fn wake_probe() {
+    let r: i64 = vox_ready();
+    if (stage == 0 && r >= 1 && frame() > 100) { bx = px / 256; bz = pz / 256; stage = 1; f_first = frame(); }
+    else if (stage == 1) {
+        put_some();
+        if (n >= 500) { f_last = frame(); stage = 2; c = 0; }
+    } else if (stage == 2) {
+        c += 1;
+        if (c >= 20) { px = px + 1000000 * 256; stage = 3; c = 0; }
+    } else if (stage == 3) {
+        c += 1;
+        if (c >= 700) { px = px - 1000000 * 256; stage = 4; save(5, frame()); }
+    } else if (stage == 4) {
+        let w: i64 = load(0);
+        if (load(15) == 0) { save(15, r + 1); }
+        if (w - lastw > maxw) { maxw = w - lastw; }
+        lastw = w;
+        if (thing_near(bx, bz, 300, 1) > w) { save(6, load(6) + 1); }
+        if (r >= 90) { save(7, w); save(8, maxw); save(9, lo - f_first - 1); save(10, f_last - hi); stage = 5; save(11, 1); }
+    }
+}
+)EMB";
+  cart.replace(cart.find("fn tick() {\n") + 12, 0, "    wake_probe();\n");
+  { const size_t q = cart.find("global dx: i64 = 40;"); cart.replace(q, 20, "global dx: i64 = 0;"); }
+  for (int be = 1; be >= 0; --be) {
+    const std::string tag = std::string(" (") + (be ? "interpreter" : "default back end") + ")";
+    const bool loaded = load_cart(cart, be);
+    ok(loaded, "the @wake cart loads" + tag);
+    if (!loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); continue; }
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    for (int t = 0; t < 12000 && ec_saves()[11] == 0; ++t) ec_tick(0);
+    const int32_t* sv = ec_saves();
+    if (sv[11] != 1 || sv[7] != 500) { for (int i = 0; i < 16; ++i) std::fprintf(stderr, "save[%d]=%d ", i, sv[i]); std::fprintf(stderr, "\n%s\n", log_text().c_str()); }
+    ok(sv[11] == 1 && sv[7] == 500, "@wake: woke ran once for each of the 500 crops, and vox_ready (90 blocks) was not there before the last" + tag);
+    ok(sv[3] == 0, "@wake: the block under each thing and its kind were there when woke ran" + tag);
+    ok(sv[8] >= 1 && sv[8] <= 256, "@wake: at most 256 wake in a tick (" + std::to_string(sv[8]) + " was the most)" + tag);
+    ok(sv[6] == 0, "@wake: the cart never sees a thing whose woke has not run (" + std::to_string(sv[6]) + " ticks saw more things than woke had run for)" + tag);
+    ok(sv[9] == 0 && sv[10] == 0, "@wake: slept is exact: the first and the last crop slept the ticks since they were put (" + std::to_string(sv[9]) + ", " + std::to_string(sv[10]) + ")" + tag);
+  }
+  vox::wake_set_active(false);
+  // ---- a function that traps: named in the log, the thing stays, the others wake; and a wrong shape is refused at load
+  {
+    std::string t = cart;
+    const std::string cnt = "    save(0, load(0) + 1);";
+    t.replace(t.find(cnt), cnt.size(), cnt + "\n    if (id % 7 == 0) { let z: i64 = kind - 1; save(1, 1 / z); }");
+    const bool loaded = load_cart(t, 1);
+    ok(loaded, "a @wake function that can trap loads");
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    for (int tk = 0; tk < 12000 && ec_saves()[11] == 0; ++tk) ec_tick(0);
+    const std::string lg = log_text();
+    ok(lg.find("wake: the @wake function 'woke' failed") != std::string::npos, "a trap in @wake is logged with the function's name");
+    ok(ec_saves()[11] == 1 && ec_saves()[0] == 500, "the other things woke all the same (" + std::to_string(ec_saves()[0]) + " calls)");
+    std::string bad = cart;
+    bad.replace(bad.find("fn woke(id: i64, kind: i64, slept: i64)"), 39, "fn woke(id: i64, kind: i64)");
+    ok(!load_cart(bad, 1) && std::string(ec_diag_ptr(), size_t(ec_diag_len())).find("@wake function 'woke' takes the thing as (id: i64, kind: i64, slept: i64)") != std::string::npos, "a @wake function of another shape is refused with the shape it needs");
+    std::string two = cart + "\n@wake\nfn woke2(id: i64, kind: i64, slept: i64) { }\n";
+    ok(!load_cart(two, 1), "two @wake functions are refused");
+  }
+}
+
 int main(int argc, char** argv) {
   std::string repo; bool write_things = false, review = false;
   for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
@@ -1789,6 +1940,7 @@ int main(int argc, char** argv) {
   hostile_land_tests();
   cart_tests();
   things_tests();
+  wake_tests();
   things_review_tests(false);
   if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); }
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }

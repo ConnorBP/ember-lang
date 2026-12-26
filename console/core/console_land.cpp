@@ -12,8 +12,13 @@ namespace ember::console {
 
 const char* const kLandDriverName = "ember_land_driver";
 const char* const kFarDriverName = "ember_far_driver";
+const char* const kWakeDriverName = "ember_wake_driver";
 
 namespace {
+int64_t g_wake_id = 0, g_wake_kind = 0, g_wake_slept = 0;
+int64_t n_wake_id() { return g_wake_id; }
+int64_t n_wake_kind() { return g_wake_kind; }
+int64_t n_wake_slept() { return g_wake_slept; }
 int64_t n_land_x() {
     int64_t x = 0, z = 0;
     return vox::land_active(&x, &z) ? x : 0;
@@ -32,8 +37,52 @@ int64_t n_far_z() {
 }
 }  // namespace
 
+void wake_current_set(int64_t id, int64_t kind, int64_t slept) { g_wake_id = id; g_wake_kind = kind; g_wake_slept = slept; }
+
 bool land_prepare(Program& prog, LandPrep& prep, std::string* err, uint32_t* line, uint32_t* col) {
     prep = LandPrep{};
+    // @wake: one at most; takes (id, kind, slept), three integers, and gives nothing. Done first: the driver is appended to the functions, which may move them.
+    {
+        const FuncDecl* wf = nullptr;
+        for (const FuncDecl& f : prog.funcs)
+            for (const Annotation& a : f.annotations)
+                if (a.name == "wake") {
+                    if (wf) {
+                        *err = "more than one @wake function";
+                        *line = f.loc.line;
+                        *col = f.loc.col;
+                        return false;
+                    }
+                    wf = &f;
+                }
+        if (wf) {
+            std::vector<Type> ps;
+            for (const auto& p : wf->params) ps.push_back(p.ty ? *p.ty : Type{});
+            bool ok = !wf->is_lambda && !wf->is_coroutine && ps.size() == 3 && host_return_ok(wf->ret ? *wf->ret : Type{}, false);
+            for (const Type& t : ps) ok = ok && host_param_ok(t);
+            if (!ok) {
+                *err = "@wake function '" + wf->name + "' takes the thing as (id: i64, kind: i64, slept: i64) (the ticks it slept) and returns nothing";
+                *line = wf->loc.line;
+                *col = wf->loc.col;
+                return false;
+            }
+            for (const FuncDecl& f : prog.funcs)
+                if (f.name == kWakeDriverName) {
+                    *err = std::string("the name ") + kWakeDriverName + " is the console's";
+                    *line = f.loc.line;
+                    *col = f.loc.col;
+                    return false;
+                }
+            prep.wake_active = true;
+            prep.wake_name = wf->name;
+            const std::string drv = std::string("fn ") + kWakeDriverName + "() -> i64 { " + wf->name + "(__wake_id(), __wake_kind(), __wake_slept()); return 0; }\n";
+            LexResult lr = tokenize(drv, "<wake-driver>");
+            if (!lr.ok) { *err = "internal: the wake driver did not lex"; *line = *col = 0; return false; }
+            ParseResult pr = parse(std::move(lr.toks));
+            if (!pr.ok) { *err = "internal: the wake driver did not parse"; *line = *col = 0; return false; }
+            for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+        }
+    }
     const FuncDecl* found = nullptr;
     for (const FuncDecl& f : prog.funcs)
         for (const Annotation& a : f.annotations)
@@ -119,6 +168,9 @@ void register_land_natives(std::unordered_map<std::string, NativeSig>& m) {
     const Type I = type_i64();
     b.add("__land_x", I, {}, (void*)&n_land_x);
     b.add("__land_z", I, {}, (void*)&n_land_z);
+    b.add("__wake_id", I, {}, (void*)&n_wake_id);
+    b.add("__wake_kind", I, {}, (void*)&n_wake_kind);
+    b.add("__wake_slept", I, {}, (void*)&n_wake_slept);
     b.add("__far_x", I, {}, (void*)&n_far_x);
     b.add("__far_z", I, {}, (void*)&n_far_z);
     NativeTable t = b.build();

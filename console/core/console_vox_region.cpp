@@ -37,6 +37,7 @@ struct Th {
     int64_t w[4] = {0, 0, 0, 0};
     int64_t last = 0;
     uint8_t kind = 0;
+    bool pend = false;   // awake, its piece is not ready (or the cart's @wake has not run for it yet): the cart does not see it. Not stored.
     bool here = false;   // `last` was set in this run of the program (a put, or the cart set the ticks): it is on this run's clock, and moves with the clock when a newer file raises it. A thing as a file gave it keeps the file's time. Not stored.
 };
 typedef std::map<int, std::vector<Th>> ThingMap;   // by piece index in the region; every vector holds 1..64 things
@@ -90,7 +91,7 @@ int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
 int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_orphans_open = 0, g_erases_open = 0;
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
-int g_knob[8] = {};
+int g_knob[12] = {};   // 8 and 9 (tests): @wake calls each thing twice, and at the moment the things are made (before the piece's blocks and light are in)
 RegStats g_stats;
 std::string g_msg;
 bool g_msg_ready = false;
@@ -834,11 +835,11 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
-        regs_clear(); things_reset_awake(); g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
+        regs_clear(); things_reset_awake(); th_state().wake_on = false; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
         g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
-    if (which > 0 && which < 8) g_knob[which] = value;
+    if (which > 0 && which < 12) g_knob[which] = value;
 }
 bool reg_test_has(int64_t rx, int64_t rz) { return g_regs.count(Key{rx, rz}) != 0; }
 bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out) {

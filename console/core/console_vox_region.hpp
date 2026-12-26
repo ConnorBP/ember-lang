@@ -72,6 +72,12 @@ int64_t thing_near(int64_t x, int64_t z, int64_t r, int64_t kind, int64_t* units
 int64_t thing_nth(int64_t i, int64_t* units);                              // the id of the i-th of the last thing_near (0 past the end)
 void things_sleep(int64_t cx, int64_t cz);                                 // a piece leaves the window: its things go to sleep in its region
 void things_wake(int64_t cx, int64_t cz);                                  // a piece comes into the window: the things that slept in its region are awake (with new ids)
+void wake_set_active(bool on);                                             // the cart has a @wake function (set every tick by the runtime); without one things wake unchanged
+void things_ready(int64_t cx, int64_t cz);                                 // the piece is ready: its things are asked for (called by the window)
+bool wake_take(int64_t* id, int64_t* kind, int64_t* slept);                // the next thing to wake: false when none waits. The ticks it slept are the clock minus when it last ran
+void wake_done(int64_t id);                                                // the cart's function for it returned: it has run now (thing_get field 8 is 0)
+int64_t wake_pending();                                                    // things that wait for their @wake (they are hidden from thing_near until then)
+void wake_discard();                                                       // everything that waits wakes unchanged
 void things_sleep_all();                                                   // the world is closing: every awake thing goes to sleep in its region
 int64_t things_awake();                                                    // for the tests: things awake
 int64_t things_asleep();                                                   // for the tests: things asleep in memory
