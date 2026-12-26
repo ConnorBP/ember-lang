@@ -1087,6 +1087,11 @@ static void first_run_tests(const std::string& cli, const std::string& stub, con
     check(c.rc == 70 && has(c, "fr_dbg.ember:3:") && has(c, " in s"), "debug: `ember pipe --debug` names file:line:col of a trap");
     c = run({cli, "pipe", P("fr_dbg.pipe")}, 60);
     check(c.rc == 70 && has(c, "bounds") && !has(c, "fr_dbg.ember:3:"), "debug: `ember pipe` without --debug prints no location");
+    write(P("fr_lv.ember"), "@on_tick\nfn tick() -> i64 {\n  let a: i64[2] = [1, 2];\n  let k: i64 = 7;\n  return a[k];\n}\nfn main() -> i64 { return 1; }\n");
+    c = run({cli, "live", P("fr_lv.ember"), "--tick-count", "1", "--debug"}, 30);
+    check(has(c, "fr_lv.ember:5:") && has(c, " in tick"), "debug: `ember live --debug` names file:line:col of a tick trap");
+    c = run({cli, "live", P("fr_lv.ember"), "--tick-count", "1"}, 30);
+    check(has(c, "bounds check") && !has(c, "fr_lv.ember:5:"), "debug: `ember live` without --debug prints no location");
 }
 
 static void cli_tests(const std::string& cli, const std::string& stub) {
