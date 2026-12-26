@@ -174,6 +174,22 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check(s.room === 7 && (s.y >> 8) < 24 && minhp === s.maxhp, 'alcove: 1200 ticks on the alcove plank cost no heart (room ' + s.room + ', y ' + (s.y >> 8) + ', hearts ' + minhp + '/' + s.maxhp + ')');
   }
 
+  if (want('pot')) {
+    // a Rattlepot (kind 8) in the Banner Hall (room 6) is drawn in amber and glow, against the armour's grey; the same pot in the Wine Cellar (room 11) keeps its iron
+    const potPx = (room, x, feet) => {
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+      let s = S.tp(room, x, feet); s = S.idle(30);
+      for (let n = 0; n < 5; n++) if (s['e' + n + 'k'] === 8) {
+        const px = s['e' + n + 'x'], py = 16 + s['e' + n + 'y'], f = S.fb(); let c = 0;
+        for (let y = py - 2; y < py + 12; y++) for (let x2 = px - 2; x2 < px + 12; x2++) if (y >= 16 && y < 144 && x2 >= 0 && x2 < 160 && (f[y * 160 + x2] === 12 || f[y * 160 + x2] === 13)) c++;
+        return c;
+      }
+      return -1;
+    };
+    const banner = potPx(6, 100, 120), cellar = potPx(11, 100, 120);
+    check(banner >= 20 && cellar >= 0 && cellar < 8, 'pot: the Banner Hall pot has ' + banner + ' amber/glow pixels, the Wine Cellar pot ' + cellar);
+  }
+
   if (want('text')) {
     // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
     const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };

@@ -19,8 +19,21 @@ fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64) {
     else if (k == EK_DUST) { spr(40 + ((g_hub_anim / 12) % 2), x, y, flip); }
     else if (k == EK_SNAIL) { spr(42 + ((g_hub_anim / 16) % 2), x, y, flip); }
     else if (k == EK_KITE) { spr(44 + ((g_hub_anim / 10) % 2), x, y, flip); }
-    else if (k == EK_POT) { let ez: i64[] = g_hub_ez[..]; spr(48 + (ez[i] == 0 ? 0 : 1), x, y, 0); }
+    else if (k == EK_POT) { hub_draw_pot(i, x, y); }
     else if (k == EK_MOTH) { spr(50 + ((g_hub_anim / 6) % 2), x, y, 0); }
+}
+
+// the Rattlepot: in the Banner Hall (room 6) its iron is drawn in amber and glow, so it never reads as part of the grey suit of armour in the niche (the zone's palette is put back after)
+fn hub_draw_pot(i: i64, x: i64, y: i64) {
+    let ez: i64[] = g_hub_ez[..];
+    let f: i64 = 48 + (ez[i] == 0 ? 0 : 1);
+    if (g_hub_room != 6) { spr(f, x, y, 0); return; }
+    pal(4, AMBER);
+    pal(6, GLOW);
+    spr(f, x, y, 0);
+    let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
+    pal(4, HUB_ZPAL[z * 6 + 3]);
+    pal(6, HUB_ZPAL[z * 6 + 4]);
 }
 
 // the shield shines white and the spear is drawn back during the tell; the shield burns red while it is alarmed (flashing red and white for GUARD_BANG ticks as it
