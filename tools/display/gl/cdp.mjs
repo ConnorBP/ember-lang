@@ -42,13 +42,14 @@ export async function launch(dir, port, extra = []) {
   const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...defaultFlags(), ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   started.add(p.pid); p.on('exit', () => started.delete(p.pid));
-  p.stderr.resume();   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser
+  let said = ''; p.stderr.on('data', (d) => { said = (said + d).slice(-2000); });   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser (its last words are kept for the error below)
   let ver = null;
-  for (let i = 0; i < 100 && !ver; i++) {
+  // a minute: the first start of four browsers at once on a fresh machine takes longer than the ten seconds this waited before
+  for (let i = 0; i < 600 && !ver && p.exitCode === null; i++) {
     await new Promise((r) => setTimeout(r, 100));
     try { ver = await (await fetch('http://127.0.0.1:' + port + '/json/version')).json(); } catch (e) { /* not yet */ }
   }
-  if (!ver) throw new Error('headless shell did not start');
+  if (!ver) throw new Error('the browser did not start (' + (p.exitCode === null ? 'no answer in 60 s' : 'it ended with ' + p.exitCode) + '): ' + said.trim().split('\n').slice(-4).join(' | '));
   const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
   const page = tabs.find((t) => t.type === 'page');
   const ws = new WebSocket(page.webSocketDebuggerUrl);

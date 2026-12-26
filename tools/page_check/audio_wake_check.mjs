@@ -110,7 +110,7 @@ async function scenario(id, opts, fn) {
   let c = null;
   try {
     let tabs = null;
-    for (let i = 0; i < 100 && !tabs; i++) { await sleep(100); try { tabs = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); } catch (e) { /* not up yet */ } }
+    for (let i = 0; i < 600 && !tabs; i++) { await sleep(100); try { tabs = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); } catch (e) { /* not up yet */ } }
     c = await connect(tabs.find((t) => t.type === 'page').webSocketDebuggerUrl);
     await c.send('Page.enable'); await c.send('Runtime.enable');
     await c.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
