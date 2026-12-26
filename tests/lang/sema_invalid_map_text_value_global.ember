@@ -1,4 +1,4 @@
-// expect-error: cannot store a slice/view derived from a stack local in a global
+// expect-error: cannot keep a key or a text of a map in a global: it looks into the map
 global m: map[u32]string;
 global keep: u8[];
 fn main() -> i64 { m[1] = "abc"; keep = m[1]; return 0; }

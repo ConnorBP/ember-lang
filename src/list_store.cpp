@@ -161,7 +161,11 @@ std::vector<ListPlace> list_places(const Program& prog, const std::unordered_map
     for (const auto& g : prog.globals) {
         auto o = offsets.find(g.key());
         if (o == offsets.end()) continue;
-        w.walk(g.ty.get(), o->second, g.name, 0);
+        // a local list or map is a hidden global `__tc$L<n>$<name>`: the messages of the store show the name the author wrote
+        std::string shown = g.name;
+        if (shown.rfind("__tc$L", 0) == 0)
+            if (const size_t d = shown.find('$', 6); d != std::string::npos) shown.erase(0, d + 1);
+        w.walk(g.ty.get(), o->second, shown, 0);
     }
     return out;
 }

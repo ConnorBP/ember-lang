@@ -997,6 +997,13 @@ struct Checker {
     // GA-SAFE-01b: the const root's name when `e` is a mutable slice VIEW of const storage:
     // `C[..]` whose base chain roots at a const binding, a local carrying such a view, or a
     // ternary of these. "" otherwise.
+    // A key or a text of a map is a view of the map's letters. It is kept apart from a view of a stack local only for the wording of
+    // the messages below: an author who returns `says[who]` has no stack local in sight.
+    static constexpr const char* MAP_VIEW = "a key or a text of a map";
+    static constexpr const char* MAP_VIEW_WHY =
+        ": it looks into the map's letters, which move when the map changes. Keep the key and read the entry again where it is used, "
+        "or copy the letters into a buffer of your own (`u8[..N]`)";
+    bool is_map_view(const Expr& e) const { return const_view_source(e) == MAP_VIEW; }
     std::string const_view_source(const Expr& e) const {
         if (auto* v = ast_as<const ViewExpr*>(&e)) {
             const Type* bt = v->base ? v->base->ty : nullptr;
@@ -1012,7 +1019,7 @@ struct Checker {
             return lv ? lv->const_view_of : "";
         }
         // the letters of a map's keys: a key is read, never written (a write would make a lookup miss it)
-        if (auto* fe = ast_as<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return "a key or a text of a map";
+        if (auto* fe = ast_as<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return MAP_VIEW;
         // a text value read from a map (`m[k]`, `get(m, k, d)`) is a view of the same letters, built by sema and not swapped in yet
         if (auto* ix = ast_as<const IndexExpr*>(&e); ix && ix->tc_lowered) return const_view_source(*ix->tc_lowered);
         if (auto* c = ast_as<const CallExpr*>(&e); c && c->tc_lowered) return const_view_source(*c->tc_lowered);
@@ -3691,6 +3698,9 @@ struct Checker {
             if (auto* ix = ast_as<const IndexExpr*>(r)) {
                 const Type* bt = prepass_path_type(*ix->base, env);
                 if (!bt || bt->is_slice) return true;
+                // `says[who] = what;` of a map of texts: the map copies the letters, so the value is not kept (a helper
+                // `fn say(who: u8[], what: u8[])` may be given a literal, a view of a local buffer or the text of a map)
+                if (r == &target && tc::is_text_value_map(bt)) return false;
                 r = ix->base.get(); continue;
             }
             break;
@@ -6154,6 +6164,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         // localview and the caller's own escape guards catch
                         // the escape at the actual escape point (this is what
                         // keeps return_slice_defer working).
+                        if (ssi->second.retained_params.count(i) && got && got->is_slice &&
+                            is_local_view_value(got, *c->args[i]) && is_map_view(*c->args[i]))
+                            sema_err("cannot pass a key or a text of a map to '" + c->name + "' (arg " + std::to_string(i+1) +
+                                "); the callee retains the pointer (stores it to a global)" + MAP_VIEW_WHY,
+                                c->args[i]->loc.line, c->args[i]->loc.col);
+                        else
                         if (ssi->second.retained_params.count(i) &&
                             is_local_view_value(got, *c->args[i]))
                             sema_err("cannot pass a slice derived from a stack local to '" +
@@ -6673,9 +6689,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         v->lambda_has_by_ref_capture || by_ref_lambda;
             } else {
                 const GlobalVar* gi = find_global_in(tid->name, current_gns);
-                if (gi && local_view)
+                if (gi && local_view) {
+                    if (rt && rt->is_slice && is_map_view(*a->value))
+                        sema_err(std::string("cannot keep a key or a text of a map in a global") + MAP_VIEW_WHY, a->loc.line, a->loc.col);
+                    else
                     sema_err("cannot store a slice/view derived from a stack local in a global",
                         a->loc.line, a->loc.col);
+                }
                 if (gi && rt && rt->is_lambda)
                     report_lambda_env_escape(*a->value, "stored in global '" + tid->name + "'");
             }
@@ -6746,10 +6766,15 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 } else {
                     const GlobalVar* gi = find_global_in(rid->name, current_gns);
                     if (gi) {
-                        if (is_local_view_value(rt, *a->value))
+                        if (is_local_view_value(rt, *a->value)) {
+                            if (rt->is_slice && is_map_view(*a->value))
+                                sema_err("cannot keep a key or a text of a map in a field/element of a global '" + rid->name + "'" + MAP_VIEW_WHY,
+                                    a->loc.line, a->loc.col);
+                            else
                             sema_err("cannot store a slice/view derived from a stack local into a "
                                 "field/element of a global '" + rid->name + "'",
                                 a->loc.line, a->loc.col);
+                        }
                         if (rt->is_lambda)
                             report_lambda_env_escape(*a->value,
                                 "stored in a field/element of global '" + rid->name + "'");
@@ -7467,6 +7492,12 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 sema_err("the key of this map is a text (u8[]), got " + init_ty->to_string() +
                     (init_ty->to_string() == "string" ? ": a string handle is not a key; the keys are texts, write the key as a literal or take it from a u8[]" : ""),
                     ls->loc.line, ls->loc.col);
+            else if (!types_compatible(decl_ty, init_ty) && tc_tmp && ls->name[5] == 'v' && decl_ty && decl_ty->is_slice && init_ty)
+                // the value of a `map[K]string` entry (no other list or map holds a slice)
+                sema_err("the text of a map entry is a u8[] (a literal, a view `buf[..]` of a buffer, or the text of a map), got " + init_ty->to_string() +
+                    (init_ty->to_string() == "string" ? ": a string handle (an f-string, `a + b`) is not a text of a map; build the text in a `u8[..N]` and write `m[k] = buf[..];`" : "") +
+                    " (u8[] = " + init_ty->to_string() + ")",
+                    ls->loc.line, ls->loc.col);
             else if (!types_compatible(decl_ty, init_ty))
                 sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" :
                           (tc_tmp && ls->name[5] == 'x') ? "the index, count or key here has the wrong type (" : "let type mismatch (") + decl_ty->to_string() +
@@ -7516,10 +7547,14 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             else if (ret_ty && !ret_list && !types_compatible(ret_ty, vt))
                 sema_err("return type mismatch (got " + vt->to_string() + ", fn returns " + ret_ty->to_string() + ")" +
                     mismatch_hint(ret_ty, vt, rs->value.get()), rs->loc.line, rs->loc.col);
-            if (is_local_view_value(vt, *rs->value))
+            if (is_local_view_value(vt, *rs->value)) {
+                if (vt->is_slice && is_map_view(*rs->value))
+                    sema_err(std::string("cannot return a key or a text of a map") + MAP_VIEW_WHY, rs->loc.line, rs->loc.col);
+                else
                 sema_err("cannot return a slice/view derived from a stack local"
                     + std::string(vt->is_slice ? "" : " (inside an aggregate)") + HINT_STACK_SLICE,
                     rs->loc.line, rs->loc.col);
+            }
             if (const std::string cv = const_view_source(*rs->value); !cv.empty())   // GA-SAFE-01b
                 sema_warn("const data escapes as a mutable slice ('" + cv + "' is const)",
                     rs->value->loc.line, rs->value->loc.col);
@@ -11859,7 +11894,8 @@ void Checker::tc_validate_glists() {
             std::unordered_set<std::string> visiting;
             if (!tc_plain_data(val, visiting))
                 sema_err("a map cannot hold " + val.to_string() + ": values are numbers, bool, enums, and structs, arrays or bounded lists "
-                    "of those", sd.loc.line, sd.loc.col);
+                    "of those" + (val.is_slice && val.elem && val.elem->prim == Prim::U8 && val.elem->array_len == 0 && val.elem->struct_name.empty()
+                                      ? ", or a text: write map[K]string, the map keeps its own copy of the text" : ""), sd.loc.line, sd.loc.col);
             else if (tc_empty_value(val))
                 sema_err("a map cannot hold " + val.to_string() + ": a value of it takes no room (it has no data fields); give it a field",
                     sd.loc.line, sd.loc.col);

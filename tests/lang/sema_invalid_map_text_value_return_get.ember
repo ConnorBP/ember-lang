@@ -1,4 +1,4 @@
-// expect-error: cannot return a slice/view derived from a stack local
+// expect-error: cannot return a key or a text of a map: it looks into the map
 global m: map[u32]string;
 fn f() -> u8[] { return get(m, 1, "zz"); }
 fn main() -> i64 { m[1] = "abc"; return len(f()); }

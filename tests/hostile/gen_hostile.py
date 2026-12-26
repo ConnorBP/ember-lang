@@ -1024,6 +1024,11 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("global %s: u8[..300];" % bf)
         fl = self.name("tvfill")
         self.decls.append("fn %s(n: i64, seed: i64) {\n    clear(%s);\n    for (let mut i: i64 = 0; i < n; i += 1) { push(%s, 97 + ((seed * 7 + i * 3) %% 26) as u8); }\n}" % (fl, bf, bf))
+        th, mc = self.name("tvh"), self.name("TVC")
+        self.decls.append("global %s: map[u32]string;" % mc)
+        self.decls.append("fn %s(x: u8[]) -> i64 { let mut h: i64 = len(x); for (c in x) { h = h * 31 + c as i64; } return h; }" % th)
+        ta = self.table([0, 0, 1, 2], [3, 9, 300], arm=0.3)        # where a part starts (past the text: a trap)
+        tb = self.table([2, 3, 8, 9], [0, 1, 301], arm=0.3)        # where it ends (before the start, past the text: a trap)
         words = ["a", "cat", "abcdefgh", "abcdefghi", "Romi", "", "dog"]
         tk = self.table(list(range(0, 6)), [7, 8, 9], arm=0.4)      # keys: past 5 they are not there
         tl = self.table([0, 1, 8, 9, 15, 16, 17, 40, 100, 255, 300], [301], arm=0.3)   # lengths (301 does not fit the buffer: the push traps)
@@ -1050,6 +1055,40 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
                 body.append("r = mix(r, len(%s[k]));" % mn)       # a key that is not there traps
             else:
                 body.append("if (t %% 7 == 0) { clear(%s); }" % mn)
+        # the letters themselves (not only lengths), parts of a text, a text made of its own part, copies of whole maps, words as keys
+        for j in range(self.r.randint(2, 6)):
+            m = self.r.randint(0, 13)
+            lit = self.pick(['"%s"' % x for x in words])
+            if m == 0:
+                body.append("for (q in %s) { r = mix(r, %s(%s[q]) + q as i64); }" % (mn, th, mn))
+            elif m == 1:
+                body.append("for (q in %s) { r = mix(r, %s(%s[q]) + %s(q)); }" % (mw, th, mw, th))
+            elif m == 2:
+                body.append("if (has(%s, k)) { r = mix(r, %s(%s[k][%s..%s])); }" % (mn, th, mn, self.q(ta), self.q(tb)))   # a part past the text traps
+            elif m == 3:
+                body.append("if (has(%s, k) && len(%s[k]) > 0) { %s[k] = %s[k][1..]; r = mix(r, %s(%s[k])); }" % (mn, mn, mn, mn, th, mn))
+            elif m == 4:
+                body.append("%s = %s; r = mix(r, len(%s)); for (q in %s) { r = mix(r, %s(%s[q])); }" % (mc, mn, mc, mc, th, mc))
+            elif m == 5:
+                body.append("%s = %s; %s = %s;" % (mn, mc, mn, mn))
+            elif m == 6:
+                body.append("%s(n, t + %d); %s[%s] = %s[..]; %s[%s[..%s]] = %s; clear(%s);" % (fl, j, mw, lit, bf, mw, bf, self.q(ta), lit, bf))
+            elif m == 7:
+                body.append("if (has(%s, w)) { %s[w] = %s[w]; r = mix(r, %s(%s[w]) + (%s[w] == %s ? 1 : 2)); }" % (mw, mw, mw, th, mw, mw, lit))
+            elif m == 8:
+                body.append("remove(%s, %s); r = mix(r, len(%s));" % (mw, lit, mw))
+            elif m == 9:
+                body.append("r = mix(r, %s(get(%s, k, get(%s, %s, w))) + (get(%s, k, w) == get(%s, k + 1, %s) ? 5 : 6));" % (th, mn, mw, lit, mn, mn, lit))
+            elif m == 10:
+                body.append("if (has(%s, k)) { let held = %s[k]; let part = held[%s..]; %s(n, t); %s[k] = %s[..]; %s[k + 50] = part; %s[w] = held; r = mix(r, %s(%s[k + 50]) + %s(%s[w]) + %s(%s[k])); clear(%s); }"
+                            % (mn, mn, self.pick(["0", "1", "len(held)"]), fl, mn, bf, mn, mw, th, mn, th, mw, th, mn, bf))
+            elif m == 11:
+                body.append("if (has(%s, k) && has(%s, w)) { %s[w] = %s[k]; %s[k] = %s[w]; %s[k + 1] = %s[k]; r = mix(r, (%s[k] == %s[w] ? 3 : 4) + (%s[k + 1] != %s[k] ? 10 : 20)); }"
+                            % (mn, mw, mw, mn, mn, mw, mn, mn, mn, mw, mn, mn))
+            elif m == 12:
+                body.append("reserve(%s, %d); if (t %% 5 == 0) { clear(%s); }" % (mn, self.pick([1, 40, 500]), mw))
+            else:
+                body.append("for (q in %s) { if (len(%s[q]) %% 2 == 1) { %s[q] = %s; } else { %s[q] = %s[q][..len(%s[q]) / 2]; } }" % (mw, mw, mw, lit, mw, mw, mw))
         body.append("return r + len(%s) + len(%s);" % (mn, mw))
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H1 = mix(H1, %s(TK));" % fname)

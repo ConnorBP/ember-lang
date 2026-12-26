@@ -1,0 +1,24 @@
+// expect: 77
+// A helper that puts its parameter into a map of texts keeps nothing of it (the map copies the letters): it may be given a literal, a view
+// of a local buffer, the text or the key of a map, and a list that the caller owns.
+global says: map[string]string;
+global lines: map[u32]string;
+fn say(who: u8[], what: u8[]) { says[who] = what; }
+fn note(n: u32, what: u8[]) { lines[n] = what; }
+fn from(src: u8[..], n: u32) { lines[n] = src[..]; }
+fn main() -> i64 {
+    let mut b: u8[4];
+    b[0] = 72; b[1] = 73;
+    let loc: u8[..];
+    push(loc, 65); push(loc, 66); push(loc, 67);
+    note(0, "THE BRIDGE");
+    say("MIRA", "HELLO");
+    say("OSK", lines[0]);
+    say(lines[0], b[0..2]);
+    for (k in says) { note(len(k) as u32, k); }
+    from(loc, 9);
+    b[0] = 0; clear(loc);
+    if (len(says["OSK"]) != 10 || len(says["THE BRIDGE"]) != 2 || says["THE BRIDGE"][0] != 72 || len(says["MIRA"]) != 5) { return 1; }
+    if (len(lines[4]) != 4 || len(lines[3]) != 3 || len(lines[10]) != 10 || len(lines[9]) != 3 || lines[9][2] != 67) { return 2; }
+    return 77;
+}

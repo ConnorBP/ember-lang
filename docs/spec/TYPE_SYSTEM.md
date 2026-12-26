@@ -1621,7 +1621,7 @@ runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cj
   counts them all dead. Replacing, removing and clearing give the letters back for reuse; a refusal (memory, budget) puts the old value back.
 - **Spelling.** `m[k]` is `C.b[C.v[at(R, k)].a .. C.v[found(R)].e]` (a view of the map's letters, evaluated base, lo, hi); `get(m, k, d)` is
   `find(R, k) >= 0 ? C.b[C.v[found(R)].a .. C.v[found(R)].e] : d`; `m[k] = t;` is `let v: u8[] = t; let n = put(R, k); set_text(R, v)`;
-  a copy `ys = xs` / `let c = xs` writes each entry as the text it names in the source's letters (read through views taken before the clear),
+  a copy `ys = xs` / `let c: map[K]string = xs` writes each entry as the text it names in the source's letters (read through views taken before the clear),
   never the `{a, e}` of them. The text of the source may be the map's own (`m[a] = m[b]`): the copy is made after the room is, from the old
   block, which stays intact. `has`, `remove`, `len`, `clear`, `reserve` and the walk are as for any map.
 - **Rules of the view.** `m[k]` and `get` of a text map are `u8[]` views with the rules of the key of a walk (§18.5): they may go into locals and

@@ -355,7 +355,8 @@ round (measure it, compare it, draw it, hand it to a function that only reads it
 return it, keep it in a global or in a field, or write through it (`says[k][0] = 'x'` and `blob_load(says[k], ...)` are refused). After
 you put new texts into the same map, read the text again: a text you hold keeps its letters while other keys are added, and the letters are
 reused only after the map has made room twice, or after `clear` and new texts; it never reads memory that is not the map's. There is no
-`says[k] += "x"`: write the whole text again. `m[a] = m[b]` works in the same map, `ys = xs` and `let c = xs` copy the texts, and a missing
+`says[k] += "x"`: write the whole text again. `m[a] = m[b]` works in the same map, `ys = xs` and `let c: map[u32]string = xs` copy the texts, a helper
+`fn say(who: u8[], what: u8[]) { says[who] = what; }` may be given any text (the map copies it), and a missing
 key stops with its name (`the map 'lines' has no key 2`).
 
 A text has no length limit but the memory: the letters count against the 16 MiB of the lists and maps (256 MiB for `ember run`), and

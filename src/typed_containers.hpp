@@ -43,6 +43,13 @@ inline bool is_growable(const Type* t) {
            is_growable_name(t->struct_name);
 }
 inline bool is_map(const Type* t) { return is_growable(t) && is_map_name(t->struct_name); }
+// A map whose values are texts, `map[K]string`: the value type is spelled after the first `]` (a key type has no brackets). An entry
+// of it takes a COPY of the text it is given, so a store into it keeps nothing of the value's memory.
+inline bool is_text_value_map(const Type* t) {
+    if (!is_map(t)) return false;
+    const size_t p = t->struct_name.find(']');
+    return p != std::string::npos && t->struct_name.compare(p + 1, std::string::npos, "string") == 0;
+}
 inline bool is_list(const Type* t) { return is_growable(t) && !is_map_name(t->struct_name); }
 inline bool is_bounded(const Type* t) {
     return t && !t->is_gc_ref && !t->is_slice && t->array_len == 0 && t->prim == Prim::Void &&

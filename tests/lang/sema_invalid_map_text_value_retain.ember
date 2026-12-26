@@ -1,4 +1,4 @@
-// expect-error: the callee retains the pointer
+// expect-error: cannot pass a key or a text of a map to 'hold' (arg 1); the callee retains the pointer
 // A function that keeps its slice parameter in a global cannot be given the text of an entry.
 global m: map[u32]string;
 global keep: u8[];
