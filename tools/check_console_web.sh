@@ -451,6 +451,9 @@ wave2_cairnlight_survive() {
   # cairnlight_gpu_fix_test: the shader renderer's reach (steep rays too), creatures out to that reach, the air meter readable under water
   node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
   grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { show_log 20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_wet_view_test: the surface seen from under the sea (a light moving ceiling, darker with depth), the open sea by day a step lighter
+  node "$ROOT/console/tests/cairnlight_wet_view_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_wet_view.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_wet_view_test: PASS' "$LOGDIR/cairnlight_wet_view.log" || { show_log 20 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
   node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
   grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }

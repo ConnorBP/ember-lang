@@ -8302,6 +8302,7 @@ global gl_sz: f32 = 0.0;
 global gl_cloud: f32 = 0.4;         // how much of the sky the clouds cover
 global gl_lantern: f32 = 6.0;       // how far the light you carry reaches, in blocks
 global gl_wet: i64 = 0;             // the eye is under water
+global gl_surf: f32 = 0.0;          // under water: the height of the surface above the eye (the first cell up that is not water)
 global gl_mx: i64 = 0 - 1;          // the block you point at (gl_my < 0: none)
 global gl_my: i64 = 0 - 1;
 global gl_mz: i64 = 0 - 1;
@@ -8389,6 +8390,11 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_reach = gl_reach_now();
     gl_fog_setup();
     gl_wet = g_wet >= 2 ? 1 : 0;
+    if (gl_wet != 0) {
+        let wx: i64 = ex >> 8; let wz: i64 = ez >> 8; let mut wy: i64 = ey >> 8;
+        for (let mut k: i64 = 0; k < 40 && vox_get(wx, wy, wz) == B_WATER; k += 1) { wy += 1; }
+        gl_surf = wy as f32;
+    }
     let mc: i64 = mark_cell();
     if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
@@ -8483,13 +8489,36 @@ fn sky_lvl(d: vec3) -> f32 {
 }
 // how bright the water is, seen from under it
 fn wet_lvl() -> i64 { return 52 + (46.0 * gl_day) as i64; }
+// what the eye under water sees where no land is: level and down, the water's own dark blue; up, the surface from below, a light ceiling of moving rings that is brightest
+// straight above the player (the ceiling is near), darker the deeper you are and the farther along it you look, and a few motes drifting in the water
+fn wet_view(d: vec3, x: f32, y: f32, eye: vec3) -> i64 {
+    let base: i64 = wet_lvl();
+    let up: f32 = max(gl_surf - eye.y, 0.2);
+    if (d.y > 0.04) {
+        let t: f32 = up / d.y;   // along the ray to the surface
+        let near: f32 = 1.0 - clamp(t / 14.0, 0.0, 1.0);
+        if (near > 0.0) {
+            let tm: f32 = frame() as f32 * 0.0167;
+            let px: f32 = eye.x + d.x * t;
+            let pz: f32 = eye.z + d.z * t;
+            let ln: f32 = abs(sin(px * 1.9 + tm * 0.8 + sin(pz * 1.3 - tm * 0.5))) + abs(sin(pz * 2.1 - tm * 0.6 + sin(px * 1.1 + tm * 0.4)));
+            let dpn: f32 = 1.0 - 0.5 * clamp(up / 8.0, 0.0, 1.0);
+            let glow: f32 = near * dpn;
+            if (ln < 0.35 + 0.9 * glow) { return lit(glow > 0.55 ? C_MIST : C_FOG, base - 22 + (glow * 22.0) as i64); }
+            return lit(C_SLATE, base - 40 + (glow * 40.0) as i64);   // the light is capped at 100: the far, deep ceiling is dimmer than the water level, the near one as bright
+        }
+    }
+    let hh: i64 = (floor(d.x * 84.0 + frame() as f32 * 0.03) as i64 * 7919 + floor(d.y * 84.0 - frame() as f32 * 0.015) as i64 * 104729 + floor(d.z * 84.0) as i64 * 15485863) & 1023;
+    if (hh < 3) { return lit(C_MIST, base + 8); }
+    return lit(C_SLATE, base);
+}
 // the colour and brightness of the horizon in direction d: what the far land turns into
 fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.14, d.z)), x, y); }
 fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i64; }
 
 // the sky seen along d (where the ray found no land)
-fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
-    if (gl_wet != 0) { return lit(C_SLATE, wet_lvl()); }
+fn sky_px(d: vec3, x: f32, y: f32, eye: vec3) -> i64 {
+    if (gl_wet != 0) { return wet_view(d, x, y, eye); }
     let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
     let nt: f32 = 1.0 - gl_day;
     if (gl_sun.y > -0.04) {
@@ -8599,7 +8628,7 @@ fn land(x: f32, y: f32) -> i64 {
     let d: vec3 = vox_ray(x, y);
     // the whole reach in every direction: the cairns and the peaks are the goals, and a cut for steep rays took the tops of the tall ones away
     let h: Hit = vox_see(x, y, gl_reach);   // the engine walks the ray in a pass of its own, before these colours (measured on the handheld: a third less time on the chip)
-    if (h.id == 0) { return sky_px(d, x, y); }
+    if (h.id == 0) { return sky_px(d, x, y, eye); }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);
     let skin: i64 = vox_skin(h, 1.2);       // the block's own picture, at every distance
@@ -8699,7 +8728,7 @@ fn land(x: f32, y: f32) -> i64 {
                     let m: i64 = fl / 64;
                     // the steps of the depth, always water: TIDE, bright and clear where it is shallow (by day about 92, 70, 46 of 100)
                     col = C_TIDE;
-                    b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 : 0.72));
+                    b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 + 0.08 * gl_day : 0.72 + 0.2 * gl_day));   // the open sea by day is a step or two lighter than it was
                     if (m <= 2 && !plain) {
                         // the place on the ground that this pixel sees, bent by the waves
                         let gx: f32 = ax + sx * (m as f32 - 0.5) + crest * 0.1;
