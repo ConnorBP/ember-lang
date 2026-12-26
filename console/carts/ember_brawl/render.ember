@@ -70,6 +70,16 @@ fn after_step() {
         g_prevy[p] = g_y[p];
     }
 }
+// the music's intensity: 0 at the start, 1 when somebody is under half, 2 under a quarter or with ten seconds left, 3 in a third round under a quarter
+global g_inten: i64 = 0;
+fn fight_intensity() -> i64 {
+    let a: i64 = g_hp[0] * 100 / f_stat(0, 0);
+    let b: i64 = g_hp[1] * 100 / f_stat(1, 0);
+    let lo: i64 = f_min(a, b);
+    if (g_round >= 3 && lo < 25) { return 3; }
+    if (lo < 25 || g_clock < 600) { return 2; }
+    return lo < 50 ? 1 : 0;
+}
 // the clocks of the marks, the red part of the bars, the sign over the rival
 fn fight_marks() {
     if (g_cheer > 0) { g_cheer -= 1; }
@@ -81,6 +91,7 @@ fn fight_marks() {
         if (g_hp[p] < g_was[p]) { if (g_wt[p] > 0) { g_wt[p] -= 1; } else { g_was[p] -= 1; } } else { g_was[p] = g_hp[p]; g_wt[p] = 30; }
     }
     for (let mut i: i64 = 0; i < 10; i += 1) { if (fx_k[i] != 0) { fx_t[i] += 1; if (fx_t[i] > 12) { fx_k[i] = 0; } } }
+    if (g_fs == FS_PLAY && g_pause == 0) { let lv: i64 = fight_intensity(); if (lv != g_inten) { g_inten = lv; au_intensity(lv); } }
     // the sign: from the first tick of the rival's move, until the blow has run
     g_sign = 0 - 1;
     if (g_st[1] == ST_MOVE && g_mv[1] != 5 && g_mv[1] != 6 && g_t[1] < f_wind(1) + f_mrow(1, W_ACT)) {

@@ -37,7 +37,7 @@ fn card_title(sel: i64, go: bool, wild: bool, heat: i64, calls: bool, t: i64) {
         if (i == 0) { if (go) { text("GO ON"); } else if (heat == 0) { text("THE LADDER"); } else { text("WILD LADDER"); } }
         else if (i == 1) { text("PRACTICE"); } else if (i == 2) { text("RECORDS"); } else if (i == 3) { text("HOW TO FIGHT"); } else { text("ROMI CALLS "); if (calls) { text("ON"); } else { text("OFF"); } }
     }
-    foot(wild ? "LEFT RIGHT: WARM OR WILD   A: GO" : "UP DOWN: CHOOSE    A: GO");
+    foot(go ? "A: GO ON    B: A NEW LADDER" : (wild ? "LEFT RIGHT: WARM OR WILD   A: GO" : "UP DOWN: CHOOSE    A: GO"));
 }
 
 // ---- who fights? f 0 to 3; t = ticks since this one was chosen

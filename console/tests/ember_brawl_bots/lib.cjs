@@ -18,8 +18,8 @@ const SIDE = [['x', 'g_x'], ['y', 'g_y'], ['vx', 'g_vx'], ['vy', 'g_vy'], ['face
 const GLOBAL = [['tick', 'g_tick'], ['r', 'g_r'], ['clock', 'g_clock'], ['stop', 'g_stop'], ['fresh', 'g_fresh'], ['best', 'g_best']];
 
 const GAME = ['g_mode', 'g_fs', 'g_ft', 'g_round', 'g_rw[0]', 'g_rw[1]', 'g_step', 'g_me', 'g_foe', 'g_heat', 'g_score', 'g_sign', 'g_sign_n', '(g_won ? 1 : 0)', 'g_pause', 'g_ask',
-  'g_res', 'g_age', 'g_door[1]', 'g_pt_f', 'pr_k', 'pr_done', 'pr_end', 'g_pause', 'g_asel'];
-const GAME_KEYS = ['mode', 'fs', 'ft', 'round', 'rw0', 'rw1', 'step', 'me', 'foe', 'heat', 'score', 'sign', 'signN', 'won', 'pause', 'ask', 'res', 'age', 'door', 'ptf', 'prk', 'prdone', 'prend', 'pause2', 'asel'];
+  'g_res', 'g_age', 'g_door[1]', 'g_pt_f', 'pr_k', 'pr_done', 'pr_end', 'g_pause', 'g_asel', 'pose_of(0)', 'pose_of(1)', 'g_inten'];
+const GAME_KEYS = ['mode', 'fs', 'ft', 'round', 'rw0', 'rw1', 'step', 'me', 'foe', 'heat', 'score', 'sign', 'signN', 'won', 'pause', 'ask', 'res', 'age', 'door', 'ptf', 'prk', 'prdone', 'prend', 'pause2', 'asel', 'pose0', 'pose1', 'inten'];
 const dumpFn = () => {
   const o = ['fn eb_dump() {'];
   GLOBAL.forEach(([, g]) => o.push('    tracen(' + g + ');'));

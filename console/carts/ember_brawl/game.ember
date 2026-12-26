@@ -16,6 +16,7 @@ const FS_PLAY: i64 = 1;                  // FIGHT! for 30 ticks over it; the clo
 const FS_KO: i64 = 2;
 const FS_TIME: i64 = 3;
 const FS_RESULT: i64 = 4;                // YOU WIN, YOU LOSE
+const EB_PAR_MEASURED: i64 = 0;          // 0: the scoreboard stays dark (no lb_ calls) until the pars of the ladder are measured; the best scores are kept in the save from the first day
 const END_T: i64 = 130;                  // ticks from the last blow to the next round
 
 global g_mode: i64 = 0;
@@ -103,7 +104,7 @@ fn begin_round() {
     f_start();
     for (let mut p: i64 = 0; p < 2; p += 1) { g_was[p] = g_hp[p]; g_wt[p] = 0; g_flash[p] = 0; g_cn[p] = 0; g_cd[p] = 0; g_ct[p] = 99; g_prevy[p] = 0; g_prevn[p] = g_nid[p]; }
     g_fs = FS_INTRO; g_ft = 0; g_cheer = 0; g_shake = 0; g_fresht = 99; g_sign = 0 - 1; g_sign_n = 0 - 1; fx_clear(); h_note();
-    sfx_round(g_round);
+    sfx_round(g_round); g_inten = 0; au_intensity(0);
 }
 // one tick of a fight; the buttons of the pad are read here
 fn fight_tick() {
@@ -121,7 +122,6 @@ fn fight_tick() {
         let slow: bool = g_fs == FS_KO && g_ft >= 14 && g_ft < 54;
         if (g_fs == FS_KO && g_ft < 14) { g_flash[0] = 0; g_flash[1] = 0; }
         else if (!slow || g_ft % 2 == 0) { f_step(0, 0); h_note(); after_step(); }
-        if (g_fs == FS_KO && g_ft == 14) { au_intensity(0); }
         if (g_ft >= END_T) { round_done(); }
     } else {
         f_step(0, 0); h_note(); after_step();

@@ -85,7 +85,7 @@ function climb(S, f, bot, o) {
   return { fights, ticks, c };
 }
 function makeSigns() {
-  const sg = { starts: 0, ok: 0, bad: [], byHow: [0, 0, 0, 0], hits: 0, minDelay: 999, minGrab: 999, last: {} };
+  const sg = { starts: 0, ok: 0, bad: [], byHow: [0, 0, 0, 0], hits: 0, minDelay: 999, minGrab: 999, last: {}, guardSeen: 0, guardBad: 0 };
   const onTick = (prev, c) => {
     if (c.fs !== FS_PLAY || !prev.sides) return;
     const r = c.sides[1], rp = prev.sides[1];
@@ -95,6 +95,9 @@ function makeSigns() {
       if (exp >= 0) sg.byHow[how]++;
       sg.last[r.mv] = { tick: c.tick, grown: r.grown };
     }
+    // the guard shows: the player holds away from the rival while the rival is in a move: the guard pose (6 standing, 7 low)
+    const s0 = c.sides[0], away = s0.face > 0 ? 1 : 2;
+    if (s0.st === 0 && r.st === 2 && (s0.pad & away) !== 0) { sg.guardSeen++; if (c.pose0 !== ((s0.pad & 8) ? 7 : 6)) { sg.guardBad++; if (sg.bad.length < 3) sg.bad.push('guard pose ' + c.pose0 + ' at tick ' + c.tick); } }
     for (const e of c.ev) if (e.k === 1 && e.a === 1 && c.heat === 0) {
       const how = model.ROWS[c.f[1]][e.w - 1][11]; if (how === 0 || e.w === 5 || e.w === 6) continue;
       const ls = sg.last[e.w]; if (!ls || ls.grown) continue;
@@ -140,6 +143,17 @@ const mseed = (s) => { let x = s; return () => { x = (Math.imul(x, 1103515245) +
   S.start(SRC, { saves: [] });
   check(S.other.length === 0, 'the cart loads and the log is empty (' + S.other.slice(0, 2).join(' | ') + ')');
 
+  if (want('rules')) {
+    // ---- the rules of the package that a text can show
+    const dir = path.join(REPO, 'console', 'carts', 'ember_brawl'), file = (n) => fs.readFileSync(path.join(dir, n), 'utf8').replace(/\/\/[^\n]*/g, '');
+    check(!/\bg_pad\b|\bg_want\b|\bg_wantt\b|\bg_pa\b|\bg_pb\b|\bg_back\b|\bbtn\(|\bbtnp\(|\bpad_mask\b/.test(file('head.ember')), 'head.ember never names the pad, the presses, the guard clock or btn(): the rival cannot read the buttons');
+    for (const n of ['fight.ember', 'head.ember', 'game.ember', 'render.ember', 'screens.ember', 'practice.ember', 'save.ember', 'main.ember']) check(!/\bcolor\(15\)|\bcls\(15\)/.test(file(n)), n + ' never sets colour 15 (it is Romi\'s)');
+    const gen = require('child_process').execFileSync(process.execPath, [path.join(REPO, 'docs', 'planning', 'ember_brawl', 'brawl_model.cjs'), 'data'], { encoding: 'utf8' });
+    check(gen === fs.readFileSync(path.join(dir, 'roster.ember'), 'utf8'), 'roster.ember is exactly the output of brawl_model.cjs data');
+    const cs = fs.readFileSync(path.join(dir, 'colours.ember'), 'utf8'), firstPal = cs.indexOf('palette(');
+    check(firstPal > 0 && cs.indexOf('fn pal_menu') >= 0 && cs.indexOf('fn pal_menu') < firstPal, 'the first palette( in colours.ember is the menu\'s');
+    check(!/\blight\(/.test(RAW.replace(/\/\/[^\n]*/g, '')) && !/@shader/.test(RAW), 'no light plane and no shader in the game');
+  }
   if (want('step')) {
     // ---- 1a. step with scripted buttons on both sides: 25 pairs, 3,000 ticks each; a new round whenever one is over
     let bad = 0, ticks = 0;
@@ -244,6 +258,7 @@ const mseed = (s) => { let x = s; return () => { x = (Math.imul(x, 1103515245) +
     console.log('ladder: ' + out.join(' | '));
     check(sg.starts > 200 && sg.ok === sg.starts, 'every move the rival began showed the right sign on its first tick: ' + sg.ok + ' of ' + sg.starts + (sg.bad.length ? ' (' + sg.bad.join('; ') + ')' : ''));
     check(sg.byHow[1] > 5 && sg.byHow[2] > 5 && sg.byHow[3] > 5, 'all three signs were seen (low ' + sg.byHow[1] + ', above ' + sg.byHow[2] + ', grab ' + sg.byHow[3] + ')');
+    check(sg.guardSeen > 30 && sg.guardBad === 0, 'the guard pose shows while the player holds away and the rival is in a move (' + sg.guardSeen + ' ticks seen, ' + sg.guardBad + ' wrong)');
     check(sg.hits > 5 && sg.minDelay >= 18, 'no signed blow landed less than 18 ticks after its sign on the WARM ladder (' + sg.hits + ' landed, the shortest after ' + sg.minDelay + ')');
   }
 
