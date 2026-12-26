@@ -3896,8 +3896,6 @@
     if (!EMBED && EP.CartMarket && EP.CartMarket.foreignMarketHost && EP.CartMarket.foreignMarketHost(location)) {
       await settleForeignMarket();                  // a ?market= link to another host is asked about before any request goes out
     }
-    const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
-    if (fonts) fonts.media = 'all';
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
       jumpToFirstError: goToFirstError,
       onPreviewChip: function () { actions.saveAs(); },

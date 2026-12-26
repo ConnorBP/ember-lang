@@ -1074,6 +1074,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #133: maps with words as keys, games load faster on the handheld (merged 2026-12-25).
 - [x] #134: shaders with memory (filled grids), a lost graphics context comes back (merged 2026-12-25).
 - [x] #135: Cairnlight: sun shadows, textures at every distance, better shading (merged 2026-12-25).
+- [x] #136: games start faster on the native console (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
@@ -1086,21 +1087,21 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 
 Repaired on the branch, each with a test that fails without it: a grid's shader that reads the game's arrays (both chips), the pause screen keeps the grids, a second `@grid` line is refused, the web's run time limit no longer leaves fills out, a fresh web module starts from empty grids, a web cart whose chip path is turned off has its fills made by the processor, the native host checks its program numbers before the fills (a cart switch), and from the review of `feat/shader-lost-context` (merged in): an array read outside its bounds is 0 only while a pixel is worked out (the game keeps the language's check, also in a helper a shader calls), a second lost context while one cart runs leaves its shaders to the processor, the pond check of `shader_core_test` runs on the JIT. Open (details are in the review's report, not here):
 
-- [ ] The limit of fills a picture: count by tick in the core, and let every host draw the fills after every tick, also when no picture is drawn.
+- [x] The limit of fills a picture: count by tick in the core, and let every host draw the fills after every tick, also when no picture is drawn.
 - [x] `pocket_sdl.cpp`: the program numbers are checked against the cart's shader hashes before the fill block; `test_shader_native.sh` goes from one grid cart through the launcher into another.
-- [ ] One work limit for fills and `shade` calls together, as the guide says; the processor's budget for fills (the call for each cell counted, one budget for fills and picture).
-- [ ] Free the chip's grid textures when the cart has no grids.
-- [ ] A fill that stops on the processor: say in the log that the rest of the grid is 0.
-- [ ] Leftovers: the `EMBER_GRID_DEBUG` lines in `pocket_sdl.cpp`, `shade_run_fills()` (never called).
-- [ ] Messages: a float index or argument names `__gget_f` / `__before` instead of the grid or `before`; `@grid(w, h)` on a function without `@shader` is ignored without a word (the error comes later, at the read); a size that is not a plain number says `expected literal in annotation args`.
-- [ ] A whole-number global beyond 32 bits read in a shader: the processor and the chip should agree (not new with grids, but a grid carries the difference on).
-- [ ] A lost context is asked for from the driver only where it reports one without being asked: request the reset notification when the context is made (with a way back when the driver has none), then see a real reset. Today only the test hook exercises the path.
-- [ ] A new context that cannot be made: the program ends (exit 3). Decide whether it should go on with the processor's picture where it can, and free nothing through a context that is gone.
+- [x] One work limit for fills and `shade` calls together, as the guide says; the processor's budget for fills (the call for each cell counted, one budget for fills and picture).
+- [x] Free the chip's grid textures when the cart has no grids.
+- [x] A fill that stops on the processor: say in the log that the rest of the grid is 0.
+- [x] Leftovers: the `EMBER_GRID_DEBUG` lines in `pocket_sdl.cpp`, `shade_run_fills()` (never called).
+- [x] Messages: a float index or argument names `__gget_f` / `__before` instead of the grid or `before`; `@grid(w, h)` on a function without `@shader` is ignored without a word (the error comes later, at the read); a size that is not a plain number says `expected literal in annotation args`.
+- [x] A whole-number global beyond 32 bits read in a shader: the processor and the chip should agree (not new with grids, but a grid carries the difference on).
+- [x] A lost context is asked for from the driver only where it reports one without being asked: request the reset notification when the context is made (with a way back when the driver has none), then see a real reset. Today only the test hook exercises the path.
+- [x] A new context that cannot be made: decided (`fix/shader-leftovers`): the program keeps ending with exit 3 (a handheld without a graphics context cannot show the cart's pictures anyway), and nothing is freed through a context that is gone (the small-fixes round: no GL deletes without a context). Going on with the processor's picture instead is a larger change, left out.
 - [x] Losses that keep coming whatever the cart: after the fourth loss in a run every cart's shaders stay on the processor (fix round).
-- [ ] `cells[k]` in shader code with an index that is not `i64` (a `u8` for example) is now refused, and the message names `ember_arr_get_cells`: accept it as before, or name `cells[...]`.
-- [ ] A game that stops on an array read inside a helper a shader calls as well: the stop names a line of the generated read (`ember_arr_get_NAME`), not the cart's line. Map it back to the `cells[...]` of the cart.
-- [ ] A helper that a shader calls gives the shader's value for a NaN cast (-2147483648) in the game too, where it gave 0 before; a function only the game calls is unchanged. The guide should say it next to the 32-bit rule for such helpers.
-- [ ] `return 0 - 1` in a picture shader over another shader's picture: the chip and the processor differ (a literal `-1` is fine).
+- [x] `cells[k]` in shader code with an index that is not `i64` (a `u8` for example) is now refused, and the message names `ember_arr_get_cells`: accept it as before, or name `cells[...]`.
+- [x] A game that stops on an array read inside a helper a shader calls as well: the stop names a line of the generated read (`ember_arr_get_NAME`), not the cart's line. Map it back to the `cells[...]` of the cart.
+- [x] A helper that a shader calls gives the shader's value for a NaN cast (-2147483648) in the game too, where it gave 0 before; a function only the game calls is unchanged. The guide should say it next to the 32-bit rule for such helpers.
+- [x] `return 0 - 1` in a picture shader over another shader's picture: the chip and the processor differ (a literal `-1` is fine).
 - [ ] At landing: `node tools/embed_console_docs.cjs` (the guide's copy for the Docs panel is stale since the grid section) and the web modules.
 
 ## Small fixes: Undercroft walk, Calm cycles, LAGOON in Calm (2026-12-25, branch `fix/undercroft-walk-calm`, not pushed)
@@ -1129,7 +1130,7 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 
 - [x] Shadow edges no longer go there and back with a still camera (`vox_sun` gets the plane as fixed whole numbers); the evening gold fades in over four blocks instead of changing a plain in one tick; the shade is deepened while the sun is low, so the long shadows stay readable until it is nearly down. Bundle, shader pin and level-0 record renewed.
 - [ ] Web modules are due (the cart's text changed again).
-- [ ] About one forest tour in six at view 112 is slow as a whole on the handheld (56.7 to 57.1 pictures a second, 20 to 33 seconds under 59), with the cart of before, the joined and the repaired one alike (one of six each on 2026-12-25). Find what slows the handheld (heat, the clock governor, another process) before the 60 pictures are promised without exception.
+- [x] About one forest tour in six at view 112 was slow as a whole on the handheld (56.7 to 57.1 pictures a second): 47 more tours with a logger beside them held 60.0 to 60.5, one 58.1. Heat (no cooling state up to 80 degrees), the clocks, memory (180 MB taken away) and the cores are ruled out. One of the slow tours lay beside a trial round of all games on the same handheld, started by our own installer (it waits for measurements and players now); the other is unexplained. The logger is there for the next one.
 - [ ] Older than this work: in the small world's real game five or six single pixels of a picture (edges of blocks) have another colour on the chip than on the processor.
 - [ ] The owner judges the evening: the gold on stone and brick, and how dark the shade may be in the last half minute.
 - [ ] The hue of the shade changes at a hard half of the soft shadow edge; at the tick of sunset a few hundred pixels change their shade hue at once. Both small; a fade by the ordered dither would end them.
@@ -1202,5 +1203,26 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [x] `return 0 - 1` (a returned subtraction) keeps the game's pixel on the processor as on the chip; a global whole number past 32 bits is cut to the nearest 32-bit number on both sides (test cart `grid_neg`, `return_neg`).
 - [x] Messages: `before` and the grid read are named as written, `@grid` without `@shader` is an error with a hint, `@grid(W, 72)` says a number is needed; the helper's bounds stop names the cart's line of the first read.
 - [x] EMBER_GRID_DEBUG and `shade_run_fills()` removed; a cart without grids frees the grid textures (native and web).
-- [ ] A negative number that goes through a variable before `return` is a leave on the chip, but the processor keeps the game's pixel only where the returned value shows a minus (turns.ember broke when every dynamic return took the snapshot: find out why).
+- [x] A negative number that goes through a variable before `return` (`fix/shader-leftovers`): the cause of the `turns.ember` break was that a call that keeps the picture under it keeps every call under it alive in the work sum (and the snapshot copy), so the heavy test pictures went over the limit. Now the rule is `Writer::most` in `shader_glsl.cpp` (literals, `lit`, comparisons, choices, sums, `&`, `/`, `%`, `>>`, a once-declared non-`mut` `let` of such), everything else keeps the pixel on both sides; test in `shader_core_test`.
 - [ ] At landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`.
+
+## Shader leftovers (2026-12-25, branch `fix/shader-leftovers`, not pushed)
+
+- [x] The points of the grids review that `fix/undercroft-walk-calm` had already done are ticked in that section (checked against the code and the tests of `shader_core_test`).
+- [x] A negative number through a variable before `return`: both sides keep the game's pixel for every returned value that may be negative (`Writer::most` in `shader_glsl.cpp`: an upper bound kept with every name in its scope, through helpers, `clamp`, small types and the 32-bit limit). It must be exact enough: a call that keeps the picture is drawn by the chip in several passes instead of one, so a first, coarser rule would have taken the one-pass path from Cairnlight, the river, the moat and LAGOON (measured on the RK3326: Cairnlight's forest at view 112 fell from 60 to 19 pictures a second, with every test green; `shader_core_test` holds a table of 25 returns now); the `turns.ember` break was the work sum, where a call that keeps the picture under it keeps all calls under it alive.
+- [x] A fill that gives up after eight stopped cells says in the log that the rest of the grid is 0.
+- [x] A `u8` index in `cells[k]` in shader code is still refused (as `k as i64` is needed on the chip), and the message now says `the index of `cells[...]``.
+- [ ] At landing: web modules due at landing (rebuild and re-stamp `console/web_module_inputs.txt`; `sema.cpp` changed a message), `node tools/embed_console_docs.cjs` (the guide changed).
+- [ ] A shader that may leave a pixel is drawn by the chip in several passes, about three times as slow for a block world: let the one-pass path take the picture under the call as a texture, so that a `-1` or a `mut` colour costs next to nothing.
+- [ ] A speed test that can fail in CI: count the passes and uploads of a picture (not the time) for the bundled games, and compare with a list.
+
+## Own fonts, pinned actions, a total for world files, the second signature (2026-12-25, on `fix/own-fonts-and-limits`)
+
+- [x] The page's fonts are the site's own: `web/console/fonts.css` and six woff2 files in `web/console/fonts/` (Archivo upright and italic, JetBrains Mono; Latin and Latin Extended; 141 kB (137 KiB), the latin-ext ones load only for text that needs them), the two OFL texts beside them; no request leaves for a third party, the service worker precaches them. `pwa_site_test`, `pwa_check` (offline: loaded faces per family).
+- [x] Every `uses:` in `.github/workflows/*.yml` is a full commit hash with its tag in a comment; `tools/ci/check_action_pins.py` (with `--self-test`) runs in the `console-web-modules` job. Every workflow already had `permissions:`.
+- [x] A total for the region files of one cart: 64 MiB (both copies, every world), `kRegTotalBytes` in `console_vox_region.hpp`, the same number in `region_store.js`; native `region_write`, web `RegionStore`. `vox_saved()` bit 16, one log line, nothing stored is touched. `vox_region_test` and `region_store_test.cjs` with controls. Measured: 30 minutes of a tower every 2 s and a pit every 5 s in `console/examples/endless.ember` store 88.7 KB (one copy) in 8 regions, the largest 42 KB; `vox_region_test --measure FILE --minutes N`.
+- [x] The console keeps and checks the second signature of a release (`meta_signature`): `ec_market_set_entry_words`, native `add_fetched_entry` and the record in `.market_meta.json`, web `cart_market.js`; the catalog delivers it (both servers and the static index keep it when it checks out). `market_words_test` (native, web), `market_robust_test`.
+- [ ] Web modules due at landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt` (core files changed: `console_vox_region.*`, `console_market.*`, `console_abi.cpp`, `console_device.cpp`; two new exports `_ec_market_set_entry_words`, `_ec_market_entry_meta_sig`), `node tools/embed_console_docs.cjs`; then `region_store_test.cjs` and `market_words_test.cjs` run their module checks (they skip with a line on the old module).
+- [ ] At landing, for the key's owner: the three shipped carts in `market/carts/*/meta.json` have no `meta_signature` yet (`sign_cart.cjs --sign --words`, then they are delivered with it); until then they are official as before.
+- [ ] Not done: a second signature is checked when the catalog is read (and decides the record's `official`), not again when a record is read at start; the records keep the signature but not the words it covers (author, tag, summary, changelog), so a later check needs them kept too.
+- [ ] Loading the first cart while the handheld's own menu still stops could save up to about 0.7 seconds more from the tap to the first picture.

@@ -41,10 +41,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 80
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive      # Steinberg's SDK, only to build their validator and test our file with it
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: MINGW64
           update: true
@@ -117,7 +117,7 @@ jobs:
           bash examples/package/assemble.sh windows pkg
           mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe build/examples/music_plugin/music_host.exe testtools/
           cd pkg && 7z a ../Ember-Plugins-windows-x64.zip . > /dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: ember-plugins-windows-x64
@@ -141,7 +141,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 80
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Configure and build
         run: |
           cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -B build
@@ -231,7 +231,7 @@ jobs:
         run: |
           bash examples/package/assemble.sh macos pkgmac
           (cd pkgmac && ditto -c -k . ../Ember-Plugins-macos-arm64.zip)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: ember-plugins-macos-arm64
@@ -259,7 +259,7 @@ jobs:
     timeout-minutes: 80
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Configure and build
         run: |
           cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -B build
@@ -268,7 +268,7 @@ jobs:
         run: |
           cd build
           ctest -R '^(fp|hb)_|^safety_failsafe' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_intel.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|Test +#"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: cinderbox-macos-intel
@@ -279,7 +279,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
       - name: Dependencies
@@ -331,7 +331,7 @@ jobs:
         run: |
           bash examples/package/assemble.sh linux pkglin
           tar -C pkglin -czf Ember-Plugins-linux-x64.tar.gz .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: ember-plugins-linux-x64
@@ -355,7 +355,7 @@ jobs:
       matrix:
         san: [address_undefined, thread]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
       - name: Configure and build
@@ -387,7 +387,7 @@ jobs:
           ! grep -E "ERROR: (Address|Leak|Thread)Sanitizer|runtime error|WARNING: ThreadSanitizer" pics/music_host_${{ matrix.san }}.log
           ./build/examples/music_plugin/hb_engine . params clock render 2>&1 | tee pics/hb_engine_${{ matrix.san }}.log
           ! grep -E "^FAIL|ERROR: (Address|Leak|Thread)Sanitizer|runtime error|WARNING: ThreadSanitizer" pics/hb_engine_${{ matrix.san }}.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: cinderbox-sanitizer-${{ matrix.san }}

@@ -1038,6 +1038,8 @@ void run_fills() {
                 }
                 gb.nxt[size_t(y) * size_t(gb.w) + size_t(x)] = uint32_t(v);
             }
+        if (fails >= 8 && g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)   // the loops give up after eight stops in a row: every cell after them stays 0
+            std::fprintf(stderr, "console: grid shader '%s' stopped on eight cells in a row: the rest of the grid is 0\n", se.name.c_str());
         if (g_picture_units_left <= 0) {   // the work limit: this fill stops where it was, the grid keeps what it held and the cart's later fills are not tried
             whole = false;
             if (!g_picture_limit_hit) std::fprintf(stderr, "console: grid shader '%s' and the others of this picture are too heavy for the processor: the grid stays as it was, and the cart's later pictures are not worked out\n", se.name.c_str());

@@ -209,6 +209,7 @@ MarketState& mstate() {
 }
 
 bool verify_official_signature(const MarketState& s, const MarketEntry& e, const std::string& actual_sha256) {
+    if (e.words_wrong) return false;
     if (e.pubkey_hex.size() != 64 || e.sig_hex.size() != 128) return false;
     ember::ed25519::PubKey pub{};
     ember::ed25519::Sig sig{};
@@ -225,6 +226,26 @@ bool verify_official_signature(const MarketState& s, const MarketEntry& e, const
 
     return ember::ed25519::verify(
         sig, reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), pub);
+}
+
+// The payload of the second signature, the same text as metaPayload() in tools/market/crypto.cjs: the first payload and the words, each quoted as a JSON string. Words are
+// printable ASCII (the Market refuses anything else), so only the quote and the backslash need an escape; any other byte is a word the signature cannot be for.
+bool market_quote(const char* s, std::string* out) {
+    out->push_back('"');
+    for (const char* p = s ? s : ""; *p; ++p) {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        if (c < 0x20 || c > 0x7E) return false;
+        if (c == '"' || c == '\\') out->push_back('\\');
+        out->push_back(char(c));
+    }
+    out->push_back('"');
+    return true;
+}
+
+// The pinned (or test) key of the entry, when it is one of those; false for any other key.
+bool official_key_of(const MarketState& s, const MarketEntry& e, ember::ed25519::PubKey* pub) {
+    if (e.pubkey_hex.size() != 64 || !parse_hex_bytes(e.pubkey_hex, pub->data(), 32)) return false;
+    return ct_equal(pub->data(), kOfficialReleasePubKey, 32) || (s.has_dev_pubkey && ct_equal(pub->data(), s.dev_pubkey.data(), 32));
 }
 
 // The cart already on disk under this entry's slug in host mode (not a built-in), or null. A file the Market did not put there
@@ -435,6 +456,42 @@ int market_add_entry(int kind, const char* slug, const char* title, const char* 
     const int idx = int(s.entries.size());
     s.entries.push_back(std::move(e));
     return idx;
+}
+
+int market_set_entry_words(int idx, const char* title, const char* author, const char* tag, const char* summary,
+                           const char* changelog, const char* shell, const char* meta_sig_hex) {
+    MarketState& s = mstate();
+    if (idx < 0 || idx >= int(s.entries.size())) return 0;
+    MarketEntry& e = s.entries[size_t(idx)];
+    e.meta_sig_hex.clear();
+    e.words_wrong = false;
+    if (!meta_sig_hex || meta_sig_hex[0] == '\0') return 0;      // none: as it was (older entries have none)
+    ember::ed25519::PubKey pub{};
+    if (!official_key_of(s, e, &pub)) return 0;                  // not an official key: the words are nobody's to vouch for
+    bool good = false;
+    ember::ed25519::Sig sig{};
+    if (std::strlen(meta_sig_hex) == 128 && parse_hex_bytes(meta_sig_hex, sig.data(), 64)) {
+        std::string p = "ember-market-meta-v1\n" + market_canonical_payload(e.kind, e.slug, e.version, e.version_code, e.min_runtime_version, e.sha256_hex,
+                                                                            e.icon_sha256_hex.empty() ? "none" : e.icon_sha256_hex);
+        p += "title:";
+        good = market_quote(title, &p);
+        p += "\nauthor:";
+        good = good && market_quote(author, &p);
+        p += "\ntag:";
+        good = good && market_quote(tag ? tag : (e.kind == 1 ? "SYSTEM" : "GAME"), &p);
+        p += "\nsummary:";
+        good = good && market_quote(summary, &p);
+        p += "\nchangelog:";
+        good = good && market_quote(changelog, &p);
+        p += "\nshell:";
+        p += (shell && std::strcmp(shell, "plus") == 0) ? "plus\n" : "pocket\n";
+        good = good && ember::ed25519::verify(sig, reinterpret_cast<const uint8_t*>(p.data()), p.size(), pub);
+    }
+    if (good) { e.meta_sig_hex = meta_sig_hex; return 1; }
+    const bool was = e.official_verified;
+    e.words_wrong = true;
+    e.official_verified = false;   // wins over every other way an entry got to be official
+    return was ? 2 : 3;
 }
 
 int market_set_entry_icon(int idx, const uint8_t* bmp_data, size_t bmp_len) {

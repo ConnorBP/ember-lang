@@ -23,12 +23,15 @@ namespace ember::console::vox {
 
 constexpr int kRegSide = 32;                    // pieces a region is wide
 constexpr int kRegMaxBytes = 2 * 1024 * 1024;   // the most a region's bytes may be (also the most the core takes from a host)
+constexpr int64_t kRegTotalBytes = int64_t(64) * 1024 * 1024;   // the most all the regions of one cart may take on the card or in the browser's store (both copies of every region, all worlds; the same number on every host)
 constexpr int kRegSaveTicks = 1800;             // at most one save of changed regions in this many ticks (30 seconds at 60 ticks a second)
 
 // request kinds (ec_reg_next)
 enum { kRegNone = 0, kRegLoad = 1, kRegWrite = 2, kRegErase = 3 };
 // vox_saved bits
-enum { kSavedOpen = 1, kSavedFull = 2, kSavedDamaged = 4, kSavedLost = 8 };
+enum { kSavedOpen = 1, kSavedFull = 2, kSavedDamaged = 4, kSavedLost = 8, kSavedLimit = 16 };
+// the status of reg_written that means the cart's total (kRegTotalBytes) is reached: a region that is not stored yet is not stored (what is stored is never touched)
+constexpr int kRegWroteLimit = 6;
 
 typedef std::vector<std::pair<uint16_t, uint8_t>> Edits;   // cell number in the piece, block (0 air)
 
@@ -57,7 +60,7 @@ int reg_next(int64_t out[6]);                              // 0 nothing; else th
 const uint8_t* reg_req_data();                             // the bytes of the write just returned by reg_next (valid until the next call)
 uint8_t* reg_buffer();                                     // kRegMaxBytes of room for a load
 void reg_loaded(int64_t world, int64_t rx, int64_t rz, int status, int len);   // 0 none stored, 1 stored, 2 damaged, 3 could not be read (asked again later)
-void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status);   // 1 safe, 0 failed, 2 the store is full, 3 refused (the region is damaged)
+void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status);   // 1 safe, 0 failed, 2 the store is full, 3 refused (the region is damaged), 6 the cart's total is reached
 void reg_erased(int64_t world, int ok);
 // for the tests
 struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0; };

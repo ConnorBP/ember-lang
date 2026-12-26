@@ -74,7 +74,7 @@ std::vector<uint8_t> g_buf;
 int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
 int64_t g_nedits = 0, g_bytes = 0;
 int64_t g_orphans_open = 0, g_erases_open = 0;
-bool g_lost = false, g_full_said = false, g_dmg_said = false;
+bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
 int g_knob[8] = {};
 RegStats g_stats;
 std::string g_msg;
@@ -418,7 +418,7 @@ void reg_attach(bool on) {
         g_cur = Job();
         g_regs.clear();
         g_nedits = g_bytes = 0;
-        g_lost = g_full_said = g_dmg_said = g_lock_said = false;
+        g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false;
         const State& S = state();
         if (S.cells && S.endless) {   // a window that was made before the host came: start it again, it has no regions
             int64_t u = 0;
@@ -438,7 +438,7 @@ void reg_open_world(int64_t seed) {
     g_world_set = false;
     g_regs.clear();
     g_nedits = g_bytes = 0;
-    g_lost = g_full_said = g_dmg_said = g_lock_said = false;
+    g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false;
 }
 void reg_close_world() {
     if (g_att) {
@@ -487,7 +487,8 @@ int64_t reg_saved() {
         for (const auto& e : g_regs) {
             const Reg& r = e.second;
             if (r.dirty || r.wr_busy) v |= kSavedOpen;
-            if (r.fail != 0 && r.fail != 3 && (r.dirty || r.wr_busy)) v |= kSavedFull;
+            if (r.fail != 0 && r.fail != 3 && r.fail != kRegWroteLimit && (r.dirty || r.wr_busy)) v |= kSavedFull;
+            if (r.fail == kRegWroteLimit && (r.dirty || r.wr_busy)) v |= kSavedLimit;
             if (r.damaged) v |= kSavedDamaged;
         }
     }
@@ -696,6 +697,7 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
         r.retry_at = g_tick + kRetryTicks;
         r.sent.clear();
         if (status == 2 && !g_full_said) { g_full_said = true; say("saving: the store is full; the changes stay in memory and are tried again"); }
+        if (status == kRegWroteLimit && !g_limit_said) { g_limit_said = true; say("saving: the world files of this cart reached their total limit; what is stored is kept, regions that are not stored yet are not stored, and the changes stay in memory"); }
         if (status == 3) { r.damaged = true; r.retry_at = g_tick + (int64_t(1) << 40); }
         if (status == 4 || status == 5) {   // 4: another window has this world open and is the one that writes it (this one's view of a region is not the newest, so it never writes it); 5: this browser keeps nothing for the page
             r.retry_at = g_tick + (int64_t(1) << 40);
@@ -719,7 +721,7 @@ void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
         g_regs.clear(); g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
-        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = false; g_world_set = false; g_msg_ready = false;
+        g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
     if (which > 0 && which < 8) g_knob[which] = value;

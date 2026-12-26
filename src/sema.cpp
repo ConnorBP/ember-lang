@@ -6116,8 +6116,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             }
                         }
                         if (!types_compatible(want, got))
-                            sema_err("arg " + std::to_string(i+1) + " of '" + c->name +
-                                "': expected " + want->to_string() + ", got " + got->to_string() +
+                            sema_err((c->name.compare(0, 14, "ember_arr_get_") == 0   // the console's zero-outside read of a game array in shader code: the author wrote `name[i]`
+                                          ? "the index of `" + c->name.substr(14) + "[...]`"
+                                          : "arg " + std::to_string(i+1) + " of '" + c->name + "'") +
+                                ": expected " + want->to_string() + ", got " + got->to_string() +
                                 (want->list_ref ? (tc_is_list(got) ? std::string() :
                                     got->is_slice ? "; pass the list itself, not a view of it (a view cannot grow)" : std::string())
                                                 : (want->is_slice && tc_is_list(got)) ? "; pass a view of the list: `" + expr_chain_text(*c->args[i]) + "[..]`"
