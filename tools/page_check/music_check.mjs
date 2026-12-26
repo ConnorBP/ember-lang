@@ -152,7 +152,9 @@ async function runModule(tag, hash, first, q) {
   const mkField = (label) => `(function () { const l = Array.prototype.filter.call(document.querySelectorAll('#musicBody label'), function (x) { return x.firstChild && x.firstChild.textContent === ${JSON.stringify(label)}; })[0]; return l && l.children[1]; })()`;
   const mkClick = async (label) => {
     await ev(`(function () { const b = ${mkBtn(label)}; if (b) b.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30);
-    const r = await evj(`(function () { const b = ${mkBtn(label)}; if (!b) return null; const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+    const at = () => evj(`(function () { const b = ${mkBtn(label)}; if (!b) return null; const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+    let r = await at();
+    for (let k = 0; k < 8 && r; k++) { await sleep(60); const r2 = await at(); const still = r2 && Math.abs(r2.cx - r.cx) < 0.5 && Math.abs(r2.cy - r.cy) < 0.5; r = r2; if (still) break; }   // a button that is still moving (a scroll, a panel drawn again on a busy machine) is not clicked yet
     if (!r) throw new Error('no panel button ' + label + ' (buttons: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent; }).join('|')")) + ')');
     await click(r.cx, r.cy);
   };
@@ -179,7 +181,7 @@ async function runModule(tag, hash, first, q) {
   const flatPlays = () => evj(`(function () { const o = []; window.__plays.forEach(function (p) { for (let i = 0; i < p.a.length; i++) o.push(p.a[i]); }); return o; })()`);
   const resetRecorders = () => ev('window.__plays = []; window.__ac = []');
   const installRecorder = () => ev(`(function () { const M = EP.App.M; if (M.__wrapped) return; const oc = M._ec_audio_count; M._ec_audio_count = function () { const c = oc(); window.__ac.push([c, M._ec_audio_music ? M._ec_audio_music() : -1, M._ec_stat(1)]); if (window.__ac.length > 6000) window.__ac.splice(0, 3000); return c; }; M.__wrapped = 1; })()`);
-  const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
+  const sect = async (name, fn) => { if (process.env.ONLYSECT && !new RegExp(process.env.ONLYSECT).test(name)) return; try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
   const frameHash = (n) => ev(`(function (n) { const A = EP.App, M = A.M; M._ec_set_seed(1); M._ec_reset(); const k = A.step(0, n); const p = M._ec_framebuffer(); return k + ':' + A.fnv1a(M.HEAPU8.subarray(p, p + 160 * 144)); })(${n})`);
   const setPause = async (want) => {                        // the Run/Pause toolbar button, through the page's own state
     const have = await ev('EP.App.state.paused');
@@ -278,7 +280,7 @@ async function runModule(tag, hash, first, q) {
       check((await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: the console is running (' + await chip() + ') before Play'));
       await resetRecorders();
       await mkClick('Play');
-      check(await wait('EP.App.state.paused === true', 10000) && (await chip()) === 'PAUSED' && await playing(), T('audition: Play pauses the console (chip ' + await chip() + ') and the button says Stop'));
+      check(await wait('EP.App.state.paused === true', 10000) && (await chip()) === 'PAUSED' && await playing(), T('audition: Play pauses the console (chip ' + await chip() + ') and the button says Stop' + ' [panel says: ' + (await ev("(document.querySelector('#musicBody .mk-result') || {}).textContent")) + '; popups: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('dialog[open], .ep-modal, .dx-toast:not([hidden])'), function (e) { return e.className; }).join()")) + ']'));
       const t0 = Date.now();
       await wait('window.__plays.length >= 30', 15000);
       await sleep(1500);
@@ -870,10 +872,10 @@ if (GAMES) {
 await stopShell();
 console.log('music_check: load ' + load());
 if (!process.env.ONLYOPT) {
-  await runModule('wasm EH', '', true);
+  if (!process.env.ONLYJS) await runModule('wasm EH', '', true);
   if (!process.env.ONLYEH) await runModule('wasm2js', '#js', false);
 }
-for (const q of ['&even=1', '&mfirst=1', '&even=1&mfirst=1'].filter((x) => !process.env.ONLYQ || x === process.env.ONLYQ)) {       // the options (M6, M7), each on both modules
+for (const q of ['&even=1', '&mfirst=1', '&even=1&mfirst=1'].filter((x) => !process.env.ONLYJS && (!process.env.ONLYQ || x === process.env.ONLYQ))) {       // the options (M6, M7), each on both modules
   await runModule('wasm EH', '', false, q);
   if (!process.env.ONLYEH) await runModule('wasm2js', '#js', false, q);
 }
