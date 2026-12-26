@@ -37,8 +37,8 @@ glasskey_hall x64 db46e6e4e3db3b4a fns=188 bytes=976756 hash=2871a8ec46f04d59
 glasskey_hall arm64 db46e6e4e3db3b4a fns=188 bytes=993811 hash=4d28cf1eb52177a1
 lantern_wall x64 c929afc8c7ade9b3 fns=281 bytes=1145106 hash=08796b72f45a1333
 lantern_wall arm64 c929afc8c7ade9b3 fns=281 bytes=1071343 hash=ff2340ae0636e622
-spire_flight x64 f9fab541314e57d8 fns=220 bytes=1073303 hash=3a9888bb1557d090
-spire_flight arm64 f9fab541314e57d8 fns=220 bytes=1011972 hash=a501c1a279a68769
+spire_flight x64 1acf0e6c516ad035 fns=220 bytes=1073303 hash=cca96334142b6966
+spire_flight arm64 1acf0e6c516ad035 fns=220 bytes=1011972 hash=b52e363d4bad19d8
 romis_castle x64 f50e502a9ad2ea9d fns=554 bytes=1834815 hash=37cc252eb32f54c8
 romis_castle arm64 f50e502a9ad2ea9d fns=554 bytes=1726167 hash=657659f743652698
 wyrm_grid x64 abdbdea2834ea133 fns=138 bytes=611145 hash=d3d89dfdb864c734
