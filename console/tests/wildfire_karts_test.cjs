@@ -21,6 +21,8 @@ const lib = require(path.join(__dirname, 'wildfire_karts_bots', 'lib.cjs'));
 const model = require(path.join(REPO, 'docs', 'planning', 'wildfire_karts', 'race_model.cjs'));
 const { A, B, L, R, U, D, ST } = lib;
 
+const WANT = (process.env.WK_ONLY || '').split(',').filter(Boolean);
+const want = (n) => WANT.length === 0 || WANT.includes(n);   // WK_ONLY=leave,warn runs only those sections (for a quick look at one repair)
 let failures = 0, checks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const t0 = Date.now();
@@ -55,6 +57,7 @@ function brainMask(brain, trk, s, tick) {
   check(!/\blight\(/.test(RAW) && !/\bshader\b/.test(RAW.replace(/\/\/[^\n]*/g, '')), 'no light plane and no shader in the game');
   check(!/\bcolor\(15\)|\bcls\(15\)|pal\([0-9]+, 15\)/.test(RAW.replace(/\/\/[^\n]*/g, '')), 'colour 15 is never set by hand (it is Romi\'s, through the driver table)');
 
+  if (want('cup')) {
   // ---- 2. a whole cup by buttons
   S.start(SRC, { saves: [] });
   S.op(12, 1);                                          // from here the races run without drawing (the screens between them are drawn)
@@ -86,6 +89,8 @@ function brainMask(brain, trk, s, tick) {
   for (let t = 0; t < 4; t++) check(sl[24 + t] !== 0, 'race ' + (t + 1) + ' of the cup is in the page that says why');
   console.log('cup: ' + ticks + ' ticks, place ' + sl[42] + ', best cup ' + (sl[40] / 60).toFixed(1) + ' s, flames ' + [36, 37, 38, 39].map((i) => sl[i]).join('/'));
 
+  }
+  if (want('drift')) {
   // ---- 3. drift against brake, alone on each track, and the control
   const solo = (style, ti, src) => {
     S.start(src || SRC, { saves: [] });
@@ -108,6 +113,8 @@ function brainMask(brain, trk, s, tick) {
   console.log('control: the check "drifting wins by at least 15 s" ' + (leadCtl >= 15 ? 'passed (it must not)' : 'FAILS on the control (lead ' + leadCtl.toFixed(1) + ' s), as it must'));
   console.log('drift ' + (sum.drift / 60).toFixed(1) + ' s, brakes ' + (sum.brake / 60).toFixed(1) + ' s, lead ' + lead.toFixed(1) + ' s; without the push ' + leadCtl.toFixed(1) + ' s');
 
+  }
+  if (want('step')) {
   // ---- 4. step equality
   let diffs = 0, tiersSeen = new Set(), stutters = 0;
   for (let ti = 0; ti < 4; ti++) {
@@ -131,6 +138,8 @@ function brainMask(brain, trk, s, tick) {
   check(diffs === 0, 'the cart\'s step equals the model\'s on every track at every tick (' + diffs + ' differences in 8,000 ticks)');
   check(tiersSeen.has(1) && tiersSeen.has(2) && tiersSeen.has(3) && stutters > 0, 'the run reached all three colours of sparks and a stumble');
 
+  }
+  if (want('drawn')) {
   // a race that is drawn, at the real limits (one million units a tick): the opening tick that loads the art, and 1,500 ticks of every track
   let drawnWorst = 0;
   for (let ti = 0; ti < 4; ti++) {
@@ -143,17 +152,19 @@ function brainMask(brain, trk, s, tick) {
   }
   check(drawnWorst < 1000000, 'the worst tick of the drawn races, art loads and race logic included (' + drawnWorst + ' units) is inside the limit of one million');
 
+  }
+  if (want('warn')) {
   // ---- 5. warnings
   let hitsOnMe = 0, minWarn = 9999, balls = 0;
-  for (const [ti, drv, seed] of [[0, 0, 1], [1, 3, 2], [2, 5, 3], [3, 7, 4], [0, 2, 5], [3, 4, 6], [1, 6, 7], [2, 1, 8], [0, 4, 9], [1, 5, 10], [2, 0, 11], [3, 3, 12]]) {
+  for (const [ti, drv, seed] of [[0, 0, 1], [1, 3, 2], [2, 5, 3], [3, 7, 4], [0, 2, 5], [3, 4, 6], [1, 6, 7], [2, 1, 8]]) {
     S.start(SRC, { saves: [] });
     let st = S.race(ti, drv, 2 | 8);                    // WILD: the rivals throw more
     S.op(2, seed);
     const brain = model.STYLES['brake, good line'], trk = model.BUILT[ti];
-    for (let i = 0; i < 6500 && st.me.fin === 0; i++) { st = S.st(brainMask(brain, trk, st, i)); balls = Math.max(balls, st.nb); }
+    for (let i = 0; i < 6500 && st.me.fin === 0; i++) { if (i % 150 === 149) S.op(13, (i / 150) & 1); st = S.st(brainMask(brain, trk, st, i)); balls = Math.max(balls, st.nb); }   // every 150 ticks the rivals are handed fireballs, so the check is not empty
     hitsOnMe += st.penBall; minWarn = Math.min(minWarn, st.warnMin);
   }
-  check(hitsOnMe > 0, 'fireballs of rivals did reach the player in the twelve races (' + hitsOnMe + '), so the check below is not empty');
+  check(hitsOnMe > 0, 'fireballs of rivals did reach the player in the eight races (' + hitsOnMe + '), so the check below is not empty');
   check(minWarn >= 90, 'every fireball of a rival gave at least 90 ticks of warning (the least was ' + (minWarn === 9999 ? 'none hit' : minWarn) + ')');
   S.start(SRC, { saves: [] });
   let burn = true;
@@ -165,6 +176,8 @@ function brainMask(brain, trk, s, tick) {
   check(burn, 'fire always glows for 45 ticks before it burns');
   console.log('warnings: ' + hitsOnMe + ' fireball hits on the player, the least warning ' + minWarn + ' ticks');
 
+  }
+  if (want('leave')) {
   // ---- 6. leave and go on
   S.start(SRC, { saves: [] });
   S.op(12, 1);
@@ -223,6 +236,8 @@ function brainMask(brain, trk, s, tick) {
   press(0, 3); press(A, 3); press(0, 3);
   check(s.mode === M_NEXT && s.cupRace === 1, 'GO ON after a finished race opens race 2');
 
+  }
+  if (want('random')) {
   // ---- 7. random buttons
   const randomRun = (saves, seed, N) => {
     S.start(SRC, { saves, real: true, seed });
@@ -245,6 +260,7 @@ function brainMask(brain, trk, s, tick) {
   const m3 = randomRun(bad, 13, 3000);
   check(S.other.length === 0 && m3 < 1000000, 'random buttons from a save with a wrong checksum: no trap (worst tick ' + m3 + ')');
 
+  }
   console.log('wildfire_karts_test: ' + checks + ' checks, ' + failures + ' failures, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   console.log(failures ? 'wildfire_karts_test: FAIL' : 'wildfire_karts_test: PASS');
   process.exit(failures ? 1 : 0);

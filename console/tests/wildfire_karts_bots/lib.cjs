@@ -54,6 +54,10 @@ fn tick() {
         for (let mut i: i64 = 0; i < 4; i += 1) { g_sv[24 + i] = sv_pack(2 + i, 3 + i * 9, i, 4 + i); }
         g_pts[g_me] = 40 - (g_cup_place - 1) * 5;
         open_mode(load(57) & 15); wk_dump();
+    } else if (op == 13) {
+        // every rival without a thing is given a fireball (a: 1 the gold one) that it may throw at once
+        for (let mut i: i64 = 0; i < 8; i += 1) { if (i != g_pk && g_k[i].item == 0 && g_k[i].roll == 0) { g_k[i].item = BALL; g_k[i].ibig = load(55); g_k[i].use = 0; } }
+        g_mercy = 0; wk_dump();
     } else if (op == 12) {
         g_fast = load(55);
     } else if (op == 9) {
