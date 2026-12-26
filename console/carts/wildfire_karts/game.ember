@@ -37,17 +37,17 @@ global g_end_page: i64 = 0;
 global g_big_prev: i64 = 0;
 global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
 
-fn tune_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
+fn song_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
 fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
 
 fn open_mode(m: i64) {
     g_mode = m; g_show = 0;
-    if (m == M_TITLE) { pal_menu(); title_logo_load(); load_road(0); tune_for(0); g_resume = g_sv[5] != 0; g_newcup = false; g_heat = g_sv[3] & 1; }
-    else if (m == M_DRIVER || m == M_PODIUM) { pal_cards(); art_faces(); tune_for(m == M_DRIVER ? 0 : 5); }
-    else if (m == M_NEXT) { load_road(g_trk); load_race_art(g_trk); tune_for(1 + g_trk); }
-    else if (m == M_RESULT || m == M_FLAMES || m == M_CUP || m == M_WHY || m == M_RECORDS) { pal_cards(); tune_for(5); if (m == M_RECORDS) { records_fill(); } if (m == M_WHY) { why_fill(); } }
-    else if (m == M_ENDING) { pal_menu(); load_road(0); tune_for(5); }
-    else if (m == M_HOW) { pal_cards(); art_road(); art_signs(); tune_for(0); }
+    if (m == M_TITLE) { pal_menu(); title_logo_load(); load_road(0); song_for(0); g_resume = g_sv[5] != 0; g_newcup = false; g_heat = g_sv[3] & 1; }
+    else if (m == M_DRIVER || m == M_PODIUM) { pal_cards(); art_faces(); song_for(m == M_DRIVER ? 0 : 5); }
+    else if (m == M_NEXT) { load_road(g_trk); load_race_art(g_trk); song_for(1 + g_trk); }
+    else if (m == M_RESULT || m == M_FLAMES || m == M_CUP || m == M_WHY || m == M_RECORDS) { pal_cards(); song_for(5); if (m == M_RECORDS) { records_fill(); } if (m == M_WHY) { why_fill(); } }
+    else if (m == M_ENDING) { pal_menu(); load_road(0); song_for(5); }
+    else if (m == M_HOW) { pal_cards(); art_road(); art_signs(); song_for(0); }
     else if (m == M_ASK) { pal_menu(); }
 }
 
@@ -63,7 +63,7 @@ fn race_begin() {
     g_mode = M_RACE; g_show = 0; g_rs = RS_LAMPS; g_pre = 0; g_fin_t = 0; g_start_b = 0; g_count = 0; g_look = 0; g_pop = 0; g_say_t = 0;
     g_last_place = 8; g_lap_best = 0; g_lap_start = 0;
     g_k[g_me].cough = 0;
-    tune_for(1 + g_trk);
+    song_for(1 + g_trk);
     music_pause(0);
 }
 fn player_input() {

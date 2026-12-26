@@ -67,7 +67,7 @@ fn next_tick() {
     if (!g_cup) {
         panel(4, 4, 152, 18, 12); color(12); cursor(9, 10); text("ONE RACE"); color(7); cursor(80, 10); text("LEFT RIGHT: TRACK");
         let n: i64 = open_tracks();
-        if (btnp(0) || btnp(1)) { g_trk = (g_trk + (btnp(1) ? 1 : n - 1)) % n; load_road(g_trk); load_race_art(g_trk); tune_for(1 + g_trk); sfx_click(); }
+        if (btnp(0) || btnp(1)) { g_trk = (g_trk + (btnp(1) ? 1 : n - 1)) % n; load_road(g_trk); load_race_art(g_trk); song_for(1 + g_trk); sfx_click(); }
     }
     if (btnp(5)) { open_mode(M_TITLE); }
     if (btnp(4)) { race_begin(); }
