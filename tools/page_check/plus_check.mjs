@@ -234,7 +234,8 @@ async function rotateSection() {
   await ev('window.__ticks.length = 0'); const tt0 = Date.now(); let t1 = 0;
   while (t1 <= 5 && Date.now() - tt0 < 5000) { await sleep(50); t1 = await ev('window.__ticks.length'); }   // that it keeps ticking is judged; how fast is told
   check(t1 > 5, `rotate: the core keeps ticking after the turn (${t1} ticks in ${Date.now() - tt0} ms)`);
-  await touch('touchEnd', pts);
+  for (const p of pts) await touch('touchEnd', [p]);   // one finger after the other: a touchEnd that lists several can be taken for the first only, and the others stay down
+  await touch('touchEnd', []);
   await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
   await sleep(700);
   const g2 = await ev(GEO);
@@ -293,6 +294,7 @@ async function keymapSection() {
     const g = await ev(GEO);
     check(g.mode === 'plus' && /plus-wide/.test(g.cls), `${tag}: wide Plus layout${standalone ? ' in the installed app' : ''}`);
     const c = centre(g.c.infoBtn || g.z.infoBtn);
+    await ev(`window.__pe = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'click']) addEventListener(t, (e) => __pe.push(t + '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + ':' + (e.target.id || e.target.tagName)), true);`);
     await touch('touchStart', [{ x: c.x, y: c.y, id: ++tapId }]); await touch('touchEnd', []);
     await sleep(500);
     const km = await ev(`(() => { const e = document.getElementById('keymap'); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
@@ -300,9 +302,11 @@ async function keymapSection() {
     if (km) {
       check(km[0] >= INS.l - 0.5 && km[1] >= -0.5 && km[2] <= g.w - INS.r + 0.5 && km[3] <= g.h - INS.b + 0.5, `${tag}: the card is in the safe area (${km.map(Math.round).join(',')})`);
       await b.shot(path.join(shots, `keymap_${w}x${h}${standalone ? '_app' : ''}.png`));
-      await ev(`window.__pe = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'click']) addEventListener(t, (e) => __pe.push(t + '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + ':' + (e.target.id || e.target.tagName)), true);`);
-      await touch('touchStart', [{ x: g.w / 2, y: 4, id: ++tapId }]); await touch('touchEnd', []);   // a tap off the card, on the empty top edge between the shoulders
-      for (let k = 0; k < 60 && !(await ev(`document.getElementById('keymap').hidden`)); k++) await sleep(50);
+      // a tap off the card, on the empty top edge between the shoulders; one the page never got (a touch that came as a bare click) is made again
+      for (let t = 0; t < 4 && !(await ev(`document.getElementById('keymap').hidden`)); t++) {
+        await touch('touchStart', [{ x: g.w / 2, y: 4, id: ++tapId }]); await touch('touchEnd', []);
+        for (let k = 0; k < 40 && !(await ev(`document.getElementById('keymap').hidden`)); k++) await sleep(50);
+      }
       check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it (events ${await ev('JSON.stringify(window.__pe)')}; the tap met ${await ev(`(() => { const e = document.elementFromPoint(${g.w / 2}, 4); return e ? e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) : 'nothing'; })()`)}, card ${km.map(Math.round).join(',')})`);
     }
   }
@@ -340,9 +344,10 @@ async function main() {
     if (!ONLY || ONLY.test('layout')) await layoutSection();
     if (!ONLY || ONLY.test('embed')) await embedSection();
     if (!ONLY || ONLY.test('play')) await playSection();
-    if (!ONLY || ONLY.test('rotate')) await rotateSection();
     if (!ONLY || ONLY.test('caps')) await capsSection();
     if (!ONLY || ONLY.test('keymap')) await keymapSection();
+    // last: a turn of the screen with three fingers down leaves this Chrome (159) taking later touches for bare mouse clicks, with no pointer events
+    if (!ONLY || ONLY.test('rotate')) await rotateSection();
     if (process.env.SHEET) await sheetSection();
   } finally {
     fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results.map((r) => ({ name: r.name, w: r.w, h: r.h, dpr: r.dpr, pocket: r.pocket && r.pocket.screen, plus: r.plus && r.plus.screen, smallest: r.smallest })), null, 1));

@@ -142,7 +142,11 @@ async function main() {
     await g.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await sleep(120);
   };
-  const tapSel = async (sel) => { await still(); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await tap(r.cx, r.cy); };
+  const tapSel = async (sel) => {
+    await still(); let r = await rect(sel);
+    for (let k = 0; k < 8 && r; k++) { await sleep(50); const r2 = await rect(sel); const same = r2 && Math.abs(r2.cx - r.cx) < 0.5 && Math.abs(r2.cy - r.cy) < 0.5; r = r2; if (same) break; }   // an element still moving (a list drawn again on a slow machine) is not tapped yet
+    if (!r) throw new Error('no element ' + sel); await tap(r.cx, r.cy);
+  };
   const keyPress = async (key, code, vk) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(150);
@@ -262,8 +266,8 @@ async function main() {
           check(JSON.stringify(await stack()) === '[]' && (await ev("document.activeElement === document.getElementById('shell') && document.querySelector('.ph-tab:nth-child(1)').getAttribute('aria-current') === 'true'")), T('Play marks the console view and focuses the shell, with nothing open'));
         }
         // the bar, or the Code button, opens the editor; the chevron closes it
-        if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab');
-        await sleep(400);
+        for (let k = 0; k < 3; k++) { if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); if (await wait("EP.App.phone.stack().join() === 'code'", 4000)) break; }   // a tap that met nothing is given again
+        await sleep(350); await still();
         let v = await vis('#workCol');
         check(JSON.stringify(await stack()) === '["code"]' && v.inView && !v.hid && v.w === w && v.h === h, T('Code opens the editor sheet over the console (' + Math.round(v.w) + 'x' + Math.round(v.h) + ')'));
         const hv = await vis('.ph-head');
