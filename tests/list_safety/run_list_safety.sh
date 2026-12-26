@@ -87,6 +87,24 @@ for prog in budget_map_collide budget_map_rebuild budget_text_collide budget_tex
   done
 done
 
+# statement scopes (thin_lower.cpp: the temporaries of a walk, push, put or copy are reused by the next statement, never by what runs in its body).
+# The programs tests/lang/valid_scope_*.ember return a known number; each must give it on the interpreter and the JIT with the scopes sharing bytes
+# (passes off: with a pass manager the lowering does not share), and EMBER_LOWER_FAULT=1 (a nested scope may take the slots its parent still holds)
+# must change the result of at least one of them on each back end.
+lang="$here/../lang"
+for be in --no-jit --no-interp; do
+  changed=0
+  for f in "$lang"/valid_scope_*.ember; do
+    want=$(sed -n 's|^// expect: *\([0-9][0-9]*\).*|\1|p' "$f" | head -1)
+    out=$("$build/backend_conf_runner" --passes none $be "$f" 2>&1)
+    case "$out" in *COMPILE-ERROR*) continue ;; esac   # a program the conformance front end does not know (coroutines)
+    case "$out" in *"RESULT $(printf '0x%016x' "$want") "*) ;; *) echo "FAIL: $(basename "$f") $be: expected $want, got: $out"; fail=1 ;; esac
+    out2=$(EMBER_LOWER_FAULT=1 "$build/backend_conf_runner" --passes none $be "$f" 2>&1)
+    [ "$out" != "$out2" ] && changed=$((changed + 1))
+  done
+  if [ $changed -eq 0 ]; then echo "FAIL: lowering fault 1 (a nested scope takes its parent's slots) survived on $be"; fail=1; else echo "ok: lowering fault 1 changed $changed scope program(s) on $be"; fi
+done
+
 # a list program is never written to a .em file (a .em module owns no list memory, a loader offers no list natives)
 em_tmp="$(mktemp -d)"
 if "$build/ember_cli" emit-em "$here/h_grow_view.ember" "$em_tmp/x.em" >/dev/null 2>&1; then

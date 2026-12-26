@@ -1,0 +1,32 @@
+// expect: 94
+// A coroutine yields from inside two nested walks. While it is suspended the caller runs other walks with the same shapes; each
+// stack has its own frame, so the suspended walk resumes with its own round state.
+global m: map[u32]i64;
+global t: map[string]i64;
+
+fn gen(n: i64) -> i64 {
+    for (k in m) {
+        for (c in t) {
+            yield m[k] * t[c] + n;
+        }
+    }
+    return -1;
+}
+
+fn main() -> i64 {
+    m[1] = 2; m[2] = 3;
+    t["a"] = 10; t["b"] = 100;
+    let co = coroutine_start(&gen, 1);
+    let mut s: i64 = 0;
+    let mut r: i64 = 0;
+    while (r < 5) {
+        let v: i64 = coroutine_next(co);                // 21, 201, 31, 301, then -1
+        let mut w: i64 = 0;
+        for (k in m) { for (c in t) { w += 1; } }       // 4 each time, in the caller's frame
+        for (c in t) { s += t[c] / 10; }                // 11 each time
+        s += v;
+        r += 1;
+        s += w;
+    }
+    return s - 534;                                     // (21 + 201 + 31 + 301 - 1) + 5 * (4 + 11) = 628
+}

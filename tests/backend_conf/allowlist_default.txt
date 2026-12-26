@@ -98,6 +98,7 @@ valid_coroutine_control_flow.ember	frontend
 valid_coroutine_done.ember	frontend
 valid_coroutine_interleaved.ember	frontend
 valid_coroutine_self_resume.ember	frontend
+valid_defer_below_early_exit.ember	refused:CatchCleanup,TryCatch
 valid_defer_lifo.ember	refused:CatchCleanup,TryCatch
 valid_defer_on_throw_coroutine.ember	frontend
 valid_defer_on_throw_cross_frame.ember	refused:CatchCleanup,Throw,TryCatch
@@ -428,3 +429,9 @@ valid_map_text_param.ember	refused:aggregate_param,aggregate_slot
 valid_map_text_ref_walk.ember	refused:aggregate_param,aggregate_slot
 valid_map_text_values.ember	refused:aggregate_slot
 valid_map_text_who.ember	refused:aggregate_slot
+runtime_trap_scope_mid_walk.ember	refused:aggregate_slot
+valid_scope_break_continue_return.ember	refused:aggregate_slot
+valid_scope_copy_in_loop.ember	refused:aggregate_slot
+valid_scope_nested_walks.ember	refused:aggregate_slot
+valid_scope_coroutine_walk.ember	frontend
+valid_scope_many_text_walks.ember	refused:aggregate_slot

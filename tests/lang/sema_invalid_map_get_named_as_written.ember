@@ -1,0 +1,4 @@
+// expect-error: ternary branches must have same type
+// A get that is written out already and is checked again under another wanted type keeps its name in every message.
+global m: map[u32]i64;
+fn main() -> i64 { return has(m, true ? (true ? 0 : get(m, nowhere, 17)) : 1) ? 1 : 0; }

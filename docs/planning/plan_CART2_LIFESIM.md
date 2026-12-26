@@ -3297,3 +3297,7 @@ The wave 4 life run (`console_headless_test` section 40, native only): from `hom
 Plan: `plan_HOMEFIRE_FAMILY.md` (11.1 and 12.2). One visiting neighbour, GLIM: an INVITE GLIM row on the door menu, a three hour visit, a panel with CHAT, SHARE SNACK and SIT BY LAMP, warmth in slot 43 (bits 0-6, and bit 25 for "visited today"), read back after a hot swap from the wave 4 cart. `HF_VERSION` stays 1, and every existing save loads and re-saves slots 0..47 as the wave 4 cart does.
 
 Final cart: 36,641 code ops and 19,878 literal bytes (wave 4: 34,911 and 19,716), so F1 adds 1,730 ops against the 1,500-1,800 target of the family plan 11.1 (cap 2,000). 15 new globals. Native cost on the home run, wave 4 cart to this cart: the goldens are unchanged; entry 30,191 to 30,014, average 19,216 to 19,244 (mean +27.9 and median +28 units a tick, largest single tick +267 at tick 90), peak 58,514 to 58,514 (information). The 3,600-tick run never draws a `rnd()` for the family. Life run (section 40): peak 163,066 units against the 400,000 limit. Headless (native): 2,398 checks, 0 failed, with s41 (the visit) and s42 (the save rules). Compile time was not re-measured after the review fixes; it is measured at landing.
+
+## State of the boxes (checked 2026-12-26)
+
+38 boxes of this plan are done, although they were never ticked: Homefire ships since bb260d48 (console/carts/homefire.ember), console_headless sections, ide_logic_test, golden.txt. The boxes are one-time checks of groups G, E and H.

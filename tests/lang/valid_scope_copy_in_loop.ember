@@ -1,0 +1,28 @@
+// expect: 75
+// A list copy and a map copy in a loop body, then walks over the copies: the copy's temporaries are given back every round, and a
+// walk right after it reads its own.
+global src: i64[..];
+global dst: i64[..];
+global ms: map[u32]i64;
+global md: map[u32]i64;
+global ts: map[string]i64;
+global td: map[string]i64;
+
+fn main() -> i64 {
+    push(src, 5); push(src, 6); push(src, 7);
+    ms[4] = 40; ms[9] = 90;
+    ts["p"] = 1; ts["qq"] = 2;
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 3) {
+        dst = src;                                      // 18 each round
+        md = ms;
+        td = ts;
+        for (x in dst) { total += x; }
+        for (k in md) { total += md[k] / 10; }          // 4 + 9 = 13 each round
+        for (k in td) { total += td[k]; }               // 3 each round
+        i += 1;
+    }
+    // 3 * (18 + 13 + 3) = 102
+    return total - 27;
+}

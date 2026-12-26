@@ -1,0 +1,17 @@
+// expect-trap: the map 'ages' has no key "Nobody": test with has(ages, k) or read with get(ages, k, d)
+// A trap in the middle of two nested walks, after other walks have used and given back their temporaries.
+global ages: map[string]i64;
+global m: map[u32]i64;
+fn main() -> i64 {
+    ages["Romi"] = 7;
+    m[1] = 1; m[2] = 2;
+    let mut s: i64 = 0;
+    for (k in ages) { s += ages[k]; }
+    for (j in m) {
+        for (k in ages) {
+            if (m[j] == 2) { s += ages["Nobody"]; }
+            s += ages[k];
+        }
+    }
+    return s;
+}

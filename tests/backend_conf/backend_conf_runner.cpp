@@ -15,6 +15,7 @@
 #include "../../src/thin_interp.hpp"
 #include "../../src/trap_locs.hpp"
 #include "../../src/thin_ir.hpp"
+#include "../../src/thin_lower.hpp"
 #include "../../src/wasm_build.hpp"
 #include "../../src/store_context.hpp"
 #include "../../src/list_store.hpp"
@@ -258,6 +259,7 @@ std::unique_ptr<ListStore> make_list_store(WasmBuildOutput& bo) {
 }  // namespace
 
 static int runner_main(int argc, char** argv) {
+    if (const char* lf = std::getenv("EMBER_LOWER_FAULT")) g_thin_lower_fault = std::atoi(lf);   // a control of the statement scopes (thin_lower.hpp): must be caught by list_safety
     Opts o;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
