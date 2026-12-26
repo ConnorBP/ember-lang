@@ -239,6 +239,15 @@ fn rd_enemy(i: i64) {
         color(FLAME);
         rect(x - w / 2 + 1, y + h / 2, w - 2, 1);
     }
+    // the Hush Cloud hints at its burst: once it is down to half, the six dots of the ring it will scatter orbit it (the burst
+    // leaves from the same angles, fl_kill)
+    if (k == EK_CLOUD && g_ehp[i] <= CLOUD_HINT_HP) {
+        for (let mut r: i64 = 0; r < 6; r += 1) {
+            let a: i64 = (g_et[i] + r * 32 / 6) & 31;
+            color(((g_et[i] / 4) & 1) == 0 ? SPARK : AMBER);
+            rect(x + DIRX[a] / 20 - 1, y + DIRY[a] / 32 - 1, 2, 2);
+        }
+    }
     // the tell: the foe blinks for 16 ticks before it fires. a blinking frame marks the shooter; an aimed foe adds a spot at its mouth
     if (fl_tell(k, g_et[i], g_ex[i])) {
         let on: bool = ((g_et[i] / 2) & 1) == 0;
@@ -253,8 +262,33 @@ fn rd_enemy(i: i64) {
     }
 }
 
+// a Bellfly dives in from the right and fires within two ticks, so its lane is marked at the screen edge BELL_WARN_T ticks ahead:
+// an arrow and a dotted lane that blink faster as the strike nears (reads the script rows still to come)
+fn rd_bell_warn() {
+    let n: i64 = fl_script_n(g_stage);
+    let mut r: i64 = g_sp;
+    while (r < n) {
+        let lead: i64 = fl_sc(g_stage, r * 5) - g_st_t;
+        if (lead > BELL_WARN_T) { break; }
+        if (fl_sc(g_stage, r * 5 + 1) == EK_BELL) {
+            let y: i64 = fl_sc(g_stage, r * 5 + 2);
+            let on: bool = ((lead / (lead < 12 ? 2 : 4)) & 1) == 0;
+            color(on ? SPARK : FLAME);
+            for (let mut d: i64 = 128; d < 148; d += 6) { rect(d, y, 3, 1); }
+            line(150, y, 156, y - 4);
+            line(150, y, 156, y + 4);
+            line(151, y, 157, y - 4);
+            line(151, y, 157, y + 4);
+            rect(144, y - 5, 2, 6);
+            rect(144, y + 3, 2, 2);
+        }
+        r += 1;
+    }
+}
+
 fn rd_enemies() {
     light(100);
+    rd_bell_warn();
     for (let mut i: i64 = 0; i < NE; i += 1) {
         if (g_ek[i] != 0) { rd_enemy(i); }
     }
