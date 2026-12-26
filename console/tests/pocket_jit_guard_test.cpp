@@ -280,16 +280,17 @@ int main() {
         check(g.quarantined(K1, &why), "but it costs one interpreter load");
         check(!g.quarantined(K1, &why), "then the JIT again");
         check(!s.has("jit.booting"), "the stale marker is removed");
-        // an orphan crash record (another key, or no marker) is discarded
-        s.write("jit.booting", K1 + "\n");
-        s.write("jit.crashed", K2);
+        // an orphan crash record (another key, or no marker) is discarded (a fresh saves dir: the stale marker above is not to pair with these)
+        Saves so;
+        so.write("jit.booting", K1 + "\n");
+        so.write("jit.crashed", K2);
         JitGuard g2;
-        g2.init(s.dir);
-        check(g2.strikes(K1) == 0 && g2.strikes(K2) == 0 && !s.has("jit.crashed"), "a crash record naming another key is an orphan: no strike, removed");
-        s.write("jit.crashed", K1);
+        g2.init(so.dir);
+        check(g2.strikes(K1) == 0 && g2.strikes(K2) == 0 && !so.has("jit.crashed"), "a crash record naming another key is an orphan: no strike, removed");
+        so.write("jit.crashed", K1);
         JitGuard g3;
-        g3.init(s.dir);
-        check(g3.strikes(K1) == 0 && !s.has("jit.crashed"), "a crash record without a marker is an orphan: no strike, removed");
+        g3.init(so.dir);
+        check(g3.strikes(K1) == 0 && !so.has("jit.crashed"), "a crash record without a marker is an orphan: no strike, removed");
     }
 
     // ---- a stack overflow: the handler runs on the alternate stack, so the record is still written ----
