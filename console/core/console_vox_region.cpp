@@ -28,6 +28,7 @@ constexpr int kLoadMargin = 576;                    // regions this many blocks 
 constexpr int kUnloadMargin = 1400;                 // a region that has no changes to save and is this far away is dropped from memory
 constexpr int64_t kSliceEdits = 20000;   // changes read from the window in one tick of a periodic save
 constexpr int kMaxLoads = 2;
+constexpr int64_t kClockMax = (int64_t(1) << 48) - 1;   // the largest clock a region file may hold (148,000 years of ticks: only a file made by hand comes near it)
 
 // a thing (console_vox_things.inc). Awake: x, y, z are the block's world place. Asleep (kept in a region): x and z are inside the piece (0..15), y 0..127, id 0.
 // `last` is the world tick at which it last ran (thing_get field 8 is the clock minus this); the same number whether it is awake or asleep, so sleeping changes nothing.
@@ -293,7 +294,7 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
     if (p[2] == 1) return at == n;
     // format 2: the things
     uint64_t clock = 0, nt = 0;
-    if (!get_var(p, n, &at, &clock) || clock >= (uint64_t(1) << 48)) return false;
+    if (!get_var(p, n, &at, &clock) || clock > uint64_t(kClockMax)) return false;
     if (!get_var(p, n, &at, &nt) || nt == 0 || nt > 1024) return false;
     int lt = -1;
     int64_t total = 0;
@@ -693,7 +694,7 @@ bool reg_busy() {
 }
 
 void reg_tick() {
-    ++g_clock;   // the world's clock: a tick of an endless world (the things' time)
+    if (g_clock < kClockMax) ++g_clock;   // the world's clock: a tick of an endless world (the things' time); it stops at the largest clock a file may hold, so the world's own files stay files
     if (!g_att) return;
     const State& S = state();
     if (!S.cells || !S.endless) return;
@@ -748,7 +749,7 @@ void reg_tick() {
         const Reg& r = it->second;
         const int64_t dx = bx < it->first.rx * 512 ? it->first.rx * 512 - bx : (bx > it->first.rx * 512 + 511 ? bx - (it->first.rx * 512 + 511) : 0);
         const int64_t dz = bz < it->first.rz * 512 ? it->first.rz * 512 - bz : (bz > it->first.rz * 512 + 511 ? bz - (it->first.rz * 512 + 511) : 0);
-        if (r.state == 2 && !r.dirty && !r.wr_busy && !r.damaged && awake_in_region(it->first) == 0 && std::max(dx, dz) > kUnloadMargin) {   // (a region whose things are awake is in use: its pieces are still in the window)
+        if (r.state == 2 && !r.dirty && !r.wr_busy && !r.damaged && awake_in_region(it->first) == 0 && std::max(dx, dz) > kUnloadMargin && !region_in_window(it->first)) {   // (a region whose things are awake, or that still has a piece in the window after a jump of the camera, is in use: a change there must find it)
             drop_region_pieces(it->second);
             it = g_regs.erase(it);
         } else ++it;

@@ -20,6 +20,8 @@
 #include <tuple>
 #include <string>
 #include <vector>
+#include <chrono>
+#include <functional>
 
 #include "console_body.hpp"
 #include "console_vox.hpp"
@@ -1461,6 +1463,112 @@ fn things_probe() {
   vox::reg_test_knob(0, 0);
 }
 
+// ------------------------------------------------------------------ the review's attacks on the things
+void things_review_tests(bool measure) {
+  vox::reg_test_knob(0, 0);
+  // ---- a thing put on a piece that is still in the window after a jump of the camera, when its region has just been let go of: the region must not come to hold more than 8,192
+  //      (a file with more is refused at the next start, and the region's blocks and things would be gone), and the thing must be stored
+  {
+    TW w;
+    w.start(31, 264, 264);   // the window is pieces 8..23 of region 0 0
+    int64_t made = 0;
+    for (int64_t cz = 8; cz < 24 && made < 8192; ++cz)
+      for (int64_t cx = 8; cx < 24 && made < 8192; ++cx)
+        for (int64_t j = 0; j < 64; ++j) made += t_put(1, cx * 16 + (j & 15), 30, cz * 16 + (j >> 4), j) > 0;
+    ok(made == 8192, "review: the region is filled (" + std::to_string(made) + ")");
+    w.flush();
+    w.go(264 + 256, 264);   // the window is pieces 24..39: eight columns of region 0 0 (no things there), the 8,192 sleep
+    w.flush();
+    ok(vox::things_awake() == 0 && vox::things_asleep() == 8192 && vox::reg_saved() == 0, "review: the 8,192 sleep in their stored region");
+    cam_at(100000000, 30, 0);   // the jump: the pieces of the window are still the old ones in this tick
+    vox::reg_tick(); w.h.poll();
+    int64_t extra = 0;
+    for (int64_t j = 0; j < 64; ++j) extra += t_put(2, 26 * 16 + (j & 15), 30, 16 * 16 + (j >> 4), j) > 0;
+    w.go(100000000, 0);
+    w.ticks(1700);
+    w.go(264 + 256, 264);
+    w.go(264, 264);
+    ok(vox::things_awake() + vox::things_asleep() <= 8192, "review: a put in the tick of a jump does not take a region past 8,192 things (" + std::to_string(vox::things_awake() + vox::things_asleep()) + " with " + std::to_string(extra) + " puts taken)");
+    int64_t u = 0;
+    const int64_t n = vox::thing_near(8 * 16, 8 * 16, 0, 1, &u);
+    ok(n == 1 && t_set(vox::thing_nth(0, &u), 4, 4242) == 1, "review: a thing of the full region is changed");
+    w.flush();
+    const auto f = w.h.mem.find(std::make_tuple(int64_t(31), int64_t(0), int64_t(0)));
+    ok(f != w.h.mem.end() && vox::reg_validate(f->second.data(), f->second.size(), 31, 0, 0), "review: the file of the full region is still a file the loader takes");
+  }
+  vox::reg_test_knob(0, 0);
+  {
+    TW w;
+    w.start(31, 264, 264);
+    w.go(264 + 256, 264);
+    w.flush();
+    cam_at(100000000, 30, 0);
+    vox::reg_tick(); w.h.poll();
+    const int64_t id = t_put(2, 26 * 16 + 3, 30, 16 * 16 + 3, 77);   // the piece is still here: the cart may put
+    w.go(100000000, 0);
+    w.flush();
+    w.ticks(1700);
+    TW w2; w2.h = w.h; w2.start(31, 264 + 256, 264);
+    int64_t u = 0;
+    const int64_t n = vox::thing_near(26 * 16 + 3, 16 * 16 + 3, 0, 2, &u);
+    ok(id == 0 || n == 1, "review: a thing that was taken in the tick of a jump is stored (after a restart it is there: " + std::to_string(n) + ", id " + std::to_string(id) + ")");
+  }
+  vox::reg_test_knob(0, 0);
+  // ---- a file with the largest clock the loader takes: the world's own next file must still be one the loader takes
+  {
+    TW w;
+    std::vector<vox::StoredThing> ts(1);
+    ts[0].piece = 0; ts[0].kind = 1; ts[0].x = 2; ts[0].y = 30; ts[0].z = 2; ts[0].ago = 5;
+    std::vector<uint8_t> f;
+    vox::reg_encode_things_for_test(31, 0, 0, {}, ts, (int64_t(1) << 48) - 1, &f);
+    ok(vox::reg_validate(f.data(), f.size(), 31, 0, 0), "review: a file with the largest clock is taken");
+    w.h.mem[std::make_tuple(int64_t(31), int64_t(0), int64_t(0))] = f;
+    w.start();
+    w.ticks(50);
+    ok(t_put(1, 5, 30, 5, 9) >= 1, "review: a thing is put in the world of that file");
+    w.flush();
+    const auto& g = w.h.mem[std::make_tuple(int64_t(31), int64_t(0), int64_t(0))];
+    ok(g != f && vox::reg_validate(g.data(), g.size(), 31, 0, 0), "review: the file written after the largest clock is still a file the loader takes");
+    TW w2; w2.h = w.h; w2.start();
+    ok(vox::things_awake() == 2 && (vox::reg_saved() & vox::kSavedDamaged) == 0, "review: and after a restart both things are there, nothing damaged (" + std::to_string(vox::things_awake()) + ")");
+  }
+  vox::reg_test_knob(0, 0);
+  // ---- the work of the calls is charged: a full window of things (16,384), the calls a hostile cart would repeat
+  {
+    Land L;
+    new_window(31, 264, 264);
+    vox::reg_attach(false);
+    cam_at(264, 30, 264);
+    for (int i = 0; i < 90; ++i) pump(L);
+    int64_t made = 0;
+    for (int64_t cz = 8; cz < 24; ++cz)
+      for (int64_t cx = 8; cx < 24; ++cx)
+        for (int64_t j = 0; j < 64; ++j) made += t_put(1 + (j & 1), cx * 16 + (j & 15), 30, cz * 16 + (j >> 4), j, 0, 0, j) > 0;
+    auto run = [&](const char* name, int reps, const std::function<void(int64_t*)>& f) {
+      int64_t u = 0;
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int i = 0; i < reps; ++i) f(&u);
+      const double ns = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+      if (measure) std::printf("  measure %-34s %9.0f ns a call, %7lld units a call, %6.2f ns a unit\n", name, ns / reps, (long long)(u / reps), ns / double(u ? u : 1));
+      return u / reps;
+    };
+    ok(made == 8192, "review: the region is full of things (" + std::to_string(made) + ")");
+    const int64_t all = vox::things_awake();
+    const int64_t u_all = run("thing_near, everything", 20, [&](int64_t* u) { vox::thing_near(264, 264, 1 << 20, 0, u); });
+    const int64_t u_none = run("thing_near, a kind that is not", 20, [&](int64_t* u) { vox::thing_near(264, 264, 1 << 20, 200, u); });
+    const int64_t u_far = run("thing_near, nothing in reach", 2000, [&](int64_t* u) { vox::thing_near(100000, 100000, 3, 0, u); });
+    const int64_t u_small = run("thing_near, one piece", 2000, [&](int64_t* u) { vox::thing_near(8 * 16 + 8, 8 * 16 + 8, 4, 0, u); });
+    const int64_t u_put = run("thing_put, full piece, refused", 2000, [&](int64_t* u) { vox::thing_put(9, 8 * 16 + 8, 30, 8 * 16 + 8, 0, 0, 0, 0, u); });
+    const int64_t u_get = run("thing_get", 20000, [&](int64_t* u) { static int64_t i = 0; vox::thing_get(1 + (i++ * 7919) % all, 4, u); });
+    ok(u_all >= all * 8 && u_none >= all * 8, "review: thing_near is charged for every thing it looks at (" + std::to_string(u_all) + " and " + std::to_string(u_none) + " units for " + std::to_string(all) + " things)");
+    ok(u_far >= 16 && u_far <= 600, "review: thing_near with nothing in reach is charged for the pieces it passes, and no more (" + std::to_string(u_far) + ")");
+    ok(u_small <= 2500, "review: thing_near round the player stays cheap (" + std::to_string(u_small) + " units)");
+    ok(u_put >= 64 * 4, "review: a put into a full piece is charged for the 64 things it compares (" + std::to_string(u_put) + ")");
+    (void)u_get;
+  }
+  vox::reg_test_knob(0, 0);
+}
+
 // ------------------------------------------------------------------ the same world on native and on the web: the bytes of a region with things
 // The test cart of the region tests (region_test_cart.hpp) puts a field of crops, a crate of nine stacks and a cow into world 777, the region is stored, and the bytes are pinned
 // in console/tests/fixtures/region_things.bin; region_store_test.cjs builds the same world in the web module and must write the same bytes, and loading the native file must
@@ -1539,8 +1647,9 @@ void things_fixture_test(const std::string& repo, bool write) {
 }
 
 int main(int argc, char** argv) {
-  std::string repo; bool write_things = false;
-  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; }
+  std::string repo; bool write_things = false, review = false;
+  for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
+  if (review) { things_review_tests(true); std::printf("review: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (write_things) { things_fixture_test(repo, true); return g_fails ? 1 : 0; }
   path_field_tests();
   places_tests();
@@ -1558,6 +1667,7 @@ int main(int argc, char** argv) {
   hostile_land_tests();
   cart_tests();
   things_tests();
+  things_review_tests(false);
   if (!repo.empty()) things_fixture_test(repo, false);
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);

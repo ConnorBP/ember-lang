@@ -36,6 +36,14 @@ void clock_raise(int64_t c) {
     g_clock = c;
     for (auto& e : g_th) e.second.last += j;
 }
+// a piece of this region is in the window (also a piece the camera has jumped away from and that has not gone yet)
+bool region_in_window(const Key& k) {
+    for (int s = 0; s < 256; ++s) {
+        int64_t cx, cz;
+        if (win_piece_at(s, &cx, &cz) && same_key(key_of_piece(cx, cz), k)) return true;
+    }
+    return false;
+}
 int64_t awake_in_region(const Key& k) { const auto f = g_thr.find(k); return f == g_thr.end() ? 0 : f->second; }
 int64_t asleep_in_region(const Key& k) { const auto f = g_regs.find(k); return f == g_regs.end() ? 0 : f->second.nsleep; }
 void thr_add(const Key& k, int64_t n) {
@@ -124,7 +132,7 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
     std::vector<int64_t>& list = g_thp[{cx, cz}];
     for (int64_t id : list) {   // the same kind at the same block (and the same d, so stacks of a crate are things of their own): replaced
         const auto f = g_th.find(id);
-        *units += 1;
+        *units += 8;   // (a look into the table of all things: about that much work)
         if (f == g_th.end()) continue;
         Th& t = f->second;
         if (t.kind == kind && t.x == x && t.y == y && t.z == z && t.w[3] == d) {
@@ -144,12 +152,13 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
     t.last = g_clock;
     g_th[t.id] = t;
     list.push_back(t.id);
+    *units += 24;   // a new record
     thr_add(k, 1);
     reg_note(cx, cz);
     return t.id;
 }
 int64_t thing_get(int64_t id, int64_t field, int64_t* units) {
-    *units += 1;
+    *units += 8;   // (a look into the table of all things)
     const auto f = g_th.find(id);
     if (f == g_th.end()) return 0;
     const Th& t = f->second;
@@ -164,7 +173,7 @@ int64_t thing_get(int64_t id, int64_t field, int64_t* units) {
     }
 }
 int64_t thing_set(int64_t id, int64_t field, int64_t value, int64_t* units) {
-    *units += 2;
+    *units += 12;
     const auto f = g_th.find(id);
     if (f == g_th.end()) return 0;
     Th& t = f->second;
@@ -209,7 +218,7 @@ int64_t thing_set(int64_t id, int64_t field, int64_t value, int64_t* units) {
     return 1;
 }
 int64_t thing_del(int64_t id, int64_t* units) {
-    *units += 2;
+    *units += 12;
     const auto f = g_th.find(id);
     if (f == g_th.end()) return 0;
     const int64_t cx = fl_shr(f->second.x, 4), cz = fl_shr(f->second.z, 4);
@@ -232,8 +241,9 @@ int64_t thing_near(int64_t x, int64_t z, int64_t r, int64_t kind, int64_t* units
     if (r > (int64_t(1) << 24)) r = int64_t(1) << 24;
     const int64_t r2 = r * r;
     std::vector<std::pair<int64_t, int64_t>> hit;   // (squared distance, id)
-    int64_t seen = 0;
+    int64_t seen = 0, passed = 0;
     for (const auto& e : g_thp) {
+        ++passed;
         const int64_t x0 = e.first.first * 16, z0 = e.first.second * 16;
         if (x0 + 15 < x - r || x0 > x + r || z0 + 15 < z - r || z0 > z + r) continue;
         for (int64_t id : e.second) {
@@ -246,10 +256,11 @@ int64_t thing_near(int64_t x, int64_t z, int64_t r, int64_t kind, int64_t* units
             if (d2 <= r2) hit.emplace_back(d2, id);
         }
     }
+    // the work, as it was done: every piece with things is passed, every thing of a piece in reach is looked up, every thing in reach is sorted (before the list is cut to its length)
+    *units += passed * 2 + seen * 16 + int64_t(hit.size()) * 16;
     std::sort(hit.begin(), hit.end());   // nearest first, then the smaller id: every machine makes the same list
     if (hit.size() > size_t(kThingsNear)) hit.resize(size_t(kThingsNear));
     for (const auto& h : hit) g_near.push_back(h.second);
-    *units += seen / 4 + int64_t(hit.size());
     return int64_t(g_near.size());
 }
 int64_t thing_nth(int64_t i, int64_t* units) {
