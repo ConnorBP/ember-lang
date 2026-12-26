@@ -700,7 +700,7 @@ public:
                  ", ivec2(i & " + std::to_string(kArrayRow - 1) + ", i >> 11), 0).r : 0u; }\n";
         }
         if (uses_sget_)   // a pixel of sprite id: 0 to 15, -1 where it is clear or outside the sprite (the sheet holds 255 there), as the game's own sget
-            g += "int e_sget(int id, int x, int y) {\n  if (id < 0 || id >= 64 || x < 0 || y < 0 || x >= 32 || y >= 32) return -1;\n  uint v = e_a_sprite_sheet(id * 1024 + y * 32 + x);\n  return v < 16u ? int(v) : -1;\n}\n";
+            g += "int e_sget(int id, int x, int y) {\n  if (id < 0 || id >= 64 || x < 0 || y < 0 || x >= 32 || y >= 32) return -1;\n  uint v = e_a_0sheet(id * 1024 + y * 32 + x);\n  return v < 16u ? int(v) : -1;\n}\n";
         for (const ShaderUniform& u : out_.uniforms)
             g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
         g += struct_text_;
@@ -1130,9 +1130,10 @@ private:
             SwitchCase& c = sw.cases[i];
             if (c.is_default) cur.dflt = true;
             else {
+                auto lit = [&](Expr* x) { return is_bool ? expr(*x) : "int(" + expr(*x) + ")"; };   // (a label of an unsigned subject is written `5u`: an int is compared with an int)
                 auto one = [&](Expr* lo, Expr* hi) {
-                    if (!hi) add_cond(sv + " == " + expr(*lo));
-                    else add_cond("(" + sv + " >= " + expr(*lo) + " && " + sv + " <= " + expr(*hi) + ")");
+                    if (!hi) add_cond(sv + " == " + lit(lo));
+                    else add_cond("(" + sv + " >= " + lit(lo) + " && " + sv + " <= " + lit(hi) + ")");
                 };
                 one(c.value.get(), c.value_hi.get());
                 for (auto& a : c.alts) one(a.lo.get(), a.hi.get());
@@ -1909,8 +1910,8 @@ private:
                 if (int(out_.arrays.size()) >= kMaxShaderArrays)
                     fail(c.loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays, and the sprites of `sget` are one of them: this is one more");
                 ShaderArray a;
-                a.key = "sprite_sheet";
-                a.glsl_name = "u_a_sprite_sheet";
+                a.key = "0sheet";   // (no global can have a name that starts with a digit: the sampler u_a_0sheet and the reader e_a_0sheet are the sheet's alone)
+                a.glsl_name = "u_a_0sheet";
                 a.off = kSpriteSheetOff;
                 a.len = kSpriteSheetLen;
                 out_.arrays.push_back(a);

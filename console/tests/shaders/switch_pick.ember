@@ -55,11 +55,23 @@ fn flag(v: i64) -> i64 {
     return 0;
 }
 
+fn kind(c: u8) -> i64 {   // an unsigned subject: its labels are written `1u` on the chip, the subject is an int there
+    switch (c) {
+        case 1:
+            return 5;
+        case 2 | 3:
+            return 6;
+        default:
+            return 7;
+    }
+    return 0;
+}
+
 @shader
 fn sw(x: f32, y: f32) -> i64 {
     let v: i64 = ((x as i64) / 10) % 11 - 2;      // -2 to 8
     let w: i64 = (y as i64) / 12;
-    return (pick(v) + loopy(w) / 7 + flag(v) * 2) & 15;
+    return (pick(v) + loopy(w) / 7 + flag(v) * 2 + kind((((x as i64) / 10) % 5) as u8)) & 15;
 }
 
 @on_tick

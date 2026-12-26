@@ -252,7 +252,7 @@ Proof: `vox_sun_test` (60 random worlds, 12 directions, 167,000 points against a
 
 ## 5. Limits
 
-- At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
+- At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders (the sprite sheet that `sget` reads counts as one of the 4).
 - Shaders read numbers only: no strings, no `u8[]` parameters except through `@grid`, and no writing to arrays or globals.
 - A plain array read (`cells[i]`) outside the array gives 0, on the chip and on the processor alike (a grid shader's `name[x, y]` too). That holds while a pixel or a cell is worked out; the same read in the game stops the game as it always did, also inside a function that a shader calls as well. Other things still stop a pixel on the processor (a loop that runs out, a division by zero of a number that is not an `i64`); the cart's log (the page's and the native program's log panel) then names the shader, the line and the reason once (`shader 's' (line 1): stopped on the CPU at pixel 16,0 (line 5: ... division by zero): its pixel is colour 0`) and the screen says `A SHADER STOPPED AT LINE 5`. The same log says once, with the shader's name and line, when more than 8 `shade` calls (or fills) are made in one picture, when a shader is drawn in pixels of 2 x 2 or left out because the picture would take too long
 - A whole number made from `NaN` is the lowest whole number (-2147483648) and from `+inf` the highest (2147483520 as a float), on the processor as on the chips measured (Mesa and the handheld's Mali); a chip is free to do otherwise for NaN, so a shader that must not depend on it checks `x == x` first.

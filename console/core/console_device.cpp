@@ -1886,7 +1886,6 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_circb>(m, "circb", V, {I, I, I});
     reg<&n_sprite>(m, "sprite", I, {U8S, I});
     reg<&n_spr>(m, "spr", V, {I, I, I, I});
-    reg<&n_sget>(m, "sget", I, {I, I, I});
     reg<&n_cursor>(m, "cursor", V, {I, I});
     reg<&n_textscale>(m, "textscale", V, {I});
     reg<&n_text>(m, "text", I, {U8S});
@@ -2023,6 +2022,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_thing_del>(m, "thing_del", I, {I});                   // 145
     reg<&n_thing_near>(m, "thing_near", I, {I, I, I, I});        // 146
     reg<&n_thing_nth>(m, "thing_nth", I, {I});                   // 147
+    reg<&n_sget>(m, "sget", I, {I, I, I});                       // 148 (after the others: a native's number is its place in this list)
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

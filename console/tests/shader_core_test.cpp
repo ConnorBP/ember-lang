@@ -831,8 +831,13 @@ int main(int argc, char** argv) {
     ok(ec_shade_count() == 4, "picture sum: all 4 calls still show (" + std::to_string(ec_shade_count()) + ")");
     ok(load(with_calls(6)) >= 0, "picture sum: 6 shifted calls load");
     ec_shade_limits();
+    ec_log_clear();
     ec_tick(0);
     ok((ec_shade_limits() & 1) == 1, "picture sum: 6 shifted calls (over 800 ms): a later one is drawn in 2 x 2");
+    {
+      const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+      ok(lg.find("shader 's' (line ") != std::string::npos && lg.find("drawn in pixels of 2 x 2") != std::string::npos, "log: the 2 x 2 is said in the cart's log, with the shader's name and line (got: " + lg.substr(0, 160) + ")");
+    }
     ec_shade_limits();
     ec_tick(0);
     ok((ec_shade_limits() & 1) == 1, "picture sum: ... also in the second tick (the calls of the tick before do not count twice)");
@@ -1075,7 +1080,8 @@ int main(int argc, char** argv) {
     for (int y = 0; y < 144; ++y)
       for (int x = 0; x < 160; ++x) {
         const int64_t v = (x / 10) % 11 - 2, w = y / 12;
-        const int64_t want = (pick(v) + loopy(w) / 7 + (v > 3 ? 3 : 1) * 2) & 15;
+        const int64_t k5 = (x / 10) % 5, kind = k5 == 1 ? 5 : (k5 == 2 || k5 == 3 ? 6 : 7);
+        const int64_t want = (pick(v) + loopy(w) / 7 + (v > 3 ? 3 : 1) * 2 + kind) & 15;
         seen.insert(int(want));
         if (fb[size_t(y) * 160 + x] != want) ++bad;
       }
@@ -1087,6 +1093,25 @@ int main(int argc, char** argv) {
     ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { switch (i) { case 3: continue; case 6: break; default: n += 1; break; } n += 20; } return n % 16; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "switch: the loop cart loads (got: " + diag().substr(0, 160) + ")");
     ec_tick(0);
     ok(ec_framebuffer()[0] == (6 * 21 + 20) % 16, "switch: `continue` in a case goes on with the loop, `break` leaves only the switch (got " + std::to_string(ec_framebuffer()[0]) + ", want 2)");
+  }
+  // ---- a global array that has the sprite sheet's own name, read with sget in the same shader ----
+  {
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/sheet_clash.ember").c_str(), "rb");
+    std::string src;
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(!src.empty() && load(src) >= 0, "sget clash: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    ok(ec_shader_array_count(0) == 2 && std::string(ec_shader_array_name(0, 0)) != std::string(ec_shader_array_name(0, 1)), "sget clash: two arrays with two sampler names");
+    const uint8_t* fb = ec_framebuffer();
+    int bad = 0;
+    const int sprite[4][4] = {{1, -1, 2, -1}, {-1, 3, -1, 4}, {5, -1, 6, -1}, {-1, 7, -1, 8}};
+    for (int y = 0; y < 144; ++y)
+      for (int x = 0; x < 160; ++x) {
+        const int c = sprite[y & 3][x & 3];
+        const int want = c >= 0 ? c : int(9 + ((x & 15) * 3 % 16) % 6);
+        if (fb[size_t(y) * 160 + x] != want) ++bad;
+      }
+    ok(bad == 0, "sget clash: the sprite's pixels and the global array's cells are both read right (" + std::to_string(bad) + " differ)");
   }
   // ---- vox_top (plan 10.3) ----
   {
@@ -1462,8 +1487,13 @@ int main(int argc, char** argv) {
       ok(load("@grid(1024, 1024) @shader fn g(x: i64, y: i64) -> f32 { let mut a: f32 = 0.0; for (let mut i: i64 = 0; i < 150; i += 1) { a += sin(a + 1.0 + (x as f32)); } return a; }\n"
               "@shader fn v(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() { fill(g); shade(v); }\n") >= 0, "grids hostile: the heaviest grid loads (" + diag().substr(0, 140) + ")");
       ec_shade_host(1);
+      ec_log_clear();
       ec_tick(0);
       ok(ec_shade_fill_count() == 0, "grids hostile: a fill that may take far longer than a picture is left out (fills kept " + std::to_string(ec_shade_fill_count()) + ")");
+      {
+        const std::string lg(ec_log_ptr(), size_t(ec_log_len()));
+        ok(lg.find("shader 'g' (line ") != std::string::npos && lg.find("`fill` is left out") != std::string::npos, "log: a fill left out is in the cart's log (got: " + lg.substr(0, 160) + ")");
+      }
       ec_shade_host(0);
     }
     // a big grid on the processor: bounded in time, whatever the shader does
