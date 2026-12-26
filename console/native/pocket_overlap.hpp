@@ -3,7 +3,7 @@
 // that ticked, not the ticks: two seconds in a row under kRateFraction (98.8 percent) of the PANEL's rate (or of the tick rate where the panel
 // is faster than the ticks: a 144 Hz panel) of a window that ran at least kMinTicks ticks switch it on. The panel's rate is measured from the swaps (a quiet
 // stretch of the returns of the buffer swap, which waits for the vertical sync), clamped to what the system names for the display (a 59.1 Hz panel is named 60); without a measurement the
-// named rate stands; without either the switch never comes on by itself (a 50 Hz panel must not trip it). It switches off again after
+// named rate stands; without either the switch does not come on by itself (a 50 Hz panel must not trip it) for the first seconds of play, then the tick rate stands in. It switches off again after
 // kGoodSecondsToOff good seconds in a row (the rate kept, and the busy time of a turn at most kRoomFraction of the panel's period: room to
 // spare), and changes at most kMaxChangesPerMinute times a minute (a switch-off only when no change happened in the last minute, so the
 // second change of the minute is always left for a switch-on). A switch-off that is followed by a switch-on within kFlapSeconds was a
@@ -31,6 +31,7 @@ public:
     static constexpr double kClampLow = 0.97;            // the measured rate lies in [kClampLow, kClampHigh] of the named one
     static constexpr double kClampHigh = 1.003;
     static constexpr double kTickHz = 60.0;              // the console's tick rate: more turns a second than this cannot have a tick in them
+    static constexpr int kUnknownSeconds = 5;            // so many seconds of play with no rate known at all, then the tick rate stands in
     static constexpr double kMinBelievedHz = 45.0;       // a measured rate under this, with no named rate, is a slow game and not a panel
 
     // mode: 0 never, 1 always, 2 automatic (from a text such as the environment's; null or empty = automatic)
@@ -95,7 +96,10 @@ public:
         if (steps > 0 && busy_s >= 0.0) { busy_sum_ += busy_s; ++busy_n_; }
         const double span = now_s - t0_;
         if (span < 1.0) return false;
-        const double hz = target_hz();
+        double hz = target_hz();
+        // Neither a named rate nor a quiet stretch yet: after kUnknownSeconds windows of play the tick rate stands in (a game that is slow from
+        // its first frame on a display without a named rate must not go without; a 50 Hz panel that keeps up has measured itself long before).
+        if (hz <= 0.0 && ticks_ >= kMinTicks && ++unknown_ > kUnknownSeconds) hz = kTickHz;
         const double rate = double(turns_) / span;
         const bool judged = hz > 0.0 && ticks_ >= kMinTicks;
         const bool fast = judged && rate >= kRateFraction * hz;
@@ -126,7 +130,7 @@ private:
     bool off_blocked_ = false;
     double named_hz_ = 0.0, last_swap_ = 0.0, measured_hz_ = 0.0;
     double run_time_ = 0.0;
-    int run_n_ = 0, best_n_ = 0;
+    int run_n_ = 0, best_n_ = 0, unknown_ = 0;
     std::vector<double> changes_;   // the times of the changes in the last minute
 };
 

@@ -144,6 +144,17 @@ int main() {
       const double good = s.panel_hz(); CHECK(std::fabs(good - 60.12) < 0.03, "ten quiet seconds measure a 60.12 Hz panel to a few hundredths");
       sim_jitter(s, 60.12, 0.5, 0.0008, 0.4, 3.0, t, true); sim_jitter(s, 60.12, 0.0, 0.0008, 0.4, 1.5, t);
       CHECK(s.panel_hz() == good, "a short quiet stretch after late frames does not replace the long one"); }
+    { // no named rate and a game that is slow and uneven from its first frame (40 turns a second on a 60 Hz panel: one, two, one, two periods): no
+      // quiet stretch ever measures the panel; after a few seconds the tick rate stands in and it comes on (it did with the old fixed number)
+      OverlapSwitch s(2); double t = 1000.0, owed = 0, first = 0;
+      for (int i = 0; i < 40 * 20; ++i) { const double p = (i % 2 ? 1.0 : 2.0) / 60.0; t += p; s.swapped(t, 0.003); owed += 60.0 * p; const int st = int(owed); owed -= st; if (s.turn(st, t, 0.014) && first == 0) first = t; }
+      CHECK(first - 1000.0 > 4.0 && first - 1000.0 < 10.0 && s.on(), "no named rate, a game that is slow and uneven from the start: on after a few seconds"); }
+    { // ... while a 50 Hz panel without a named rate that hitches for its first three seconds and keeps up from then on stays off
+      OverlapSwitch s(2); double t = 1000.0, owed = 0; int ch = 0;
+      for (int i = 0; i < 50; ++i) { const double p = (i % 3 ? 3.0 : 4.0) / 50.0; t += p; s.swapped(t, 0.003); owed += 60.0 * p; int st = int(owed); if (st > 4) st = 4; owed -= st; if (s.turn(st, t, 0.05)) ++ch; }
+      CHECK(t - 1000.0 > 3.0 && t - 1000.0 < 4.0, "(the hitch is three seconds long)");
+      sim_jitter(s, 50.0, 0.0, 0.0005, 0.3, 60.0, t);
+      CHECK(ch == 0 && !s.on() && std::fabs(s.panel_hz() - 50.0) < 0.1, "a 50 Hz panel with no named rate and a start hitch: measured as 50, never on"); }
     for (const double hz : {75.0, 120.0, 144.0}) {   // a panel faster than the ticks: 60 turns a second have a tick, and that is the game keeping up
         OverlapSwitch s(2); s.set_named_hz(hz); double t = 1000.0;
         CHECK(sim(s, hz, 0.0, 0.1, 40.0, t) == 0.0 && !s.on(), "a panel faster than 60 Hz: a game that keeps its 60 ticks never switches it on");
