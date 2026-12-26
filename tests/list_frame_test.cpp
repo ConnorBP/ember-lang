@@ -207,6 +207,18 @@ int main(int argc, char** argv) {
         for (const auto& f : l.fns) for (const auto& h : homes_of(f)) if (h.scope != 0) ++scoped;
         check(scoped > 20, "the nested program has homes inside scopes (" + std::to_string(scoped) + ")");
         check(audit(l.fns) == 0, "audit: no two live temporaries share a slot (nested walks, walk in if in walk, copy in a loop, break, return)");
+        // every frame byte an instruction names lies inside the frame the function reserves (the stack rule of a host counts frame_size)
+        int outside = 0;
+        for (const auto& f : l.fns)
+            for (const auto& b : f.blocks)
+                for (const auto& in : b.instrs) {
+                    if (in.meta.frame_off == 0) continue;
+                    const Type* t = (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript || in.op == ThinOp::CallIndirect ||
+                                     in.op == ThinOp::CallCrossModule) ? in.ret_type : in.meta.type;
+                    const int32_t bytes = (t && (t->is_slice || t->is_lambda)) ? 16 : 8;
+                    if (in.meta.frame_off > -bytes || -int64_t(in.meta.frame_off) > int64_t(f.frame.frame_size)) ++outside;
+                }
+        check(outside == 0, "every home and slot lies inside frame_size (" + std::to_string(outside) + " outside)");
         // control: a nested scope that may take its parent's slots must be caught by the same audit
         g_thin_lower_fault = 1;
         Lowered lf = lower(nested);

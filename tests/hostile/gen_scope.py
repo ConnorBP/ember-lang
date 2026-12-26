@@ -9,7 +9,7 @@ walked container, walks in both arms of an `if`, in `switch` and `match` arms an
 
 hostile_run compares them with the sharing on and off (`--modes i,ns:i,0,ns:0,1,ns:1,2,ns:2`): result, trap and units.
 
-usage: gen_scope.py --seed S --count N [--first I] --out FILE      (the file format of gen_hostile.py: one `//@@ name` per program)
+usage: gen_scope.py --seed S --count N [--first I] [--no-defer] --out FILE      (the file format of gen_hostile.py: one `//@@ name` per program)
 """
 import argparse, random
 
@@ -17,8 +17,9 @@ TEXTS = ['"a"', '"bb"', '"ROPE"', '"key4"', '"lantern"', '"a long key of thirty-
 
 
 class Gen:
-    def __init__(self, rng):
+    def __init__(self, rng, defers=True):
         self.rng = rng
+        self.defers = defers   # --no-defer: no `defer` (the WebAssembly emitter refuses its cleanup code, and such a program says nothing about it)
         self.n = 0
         self.fns = []          # (name, kind) helper functions made so far
         self.out = []
@@ -287,7 +288,7 @@ class Gen:
         sig = [s for s in sig if s not in ("BI", "AI", "AF")] or ["LI"]
         params = [(self.fresh("pa"), kind) for kind in sig]
         ctx = {"cont": list(glob) + params if r.randrange(3) else list(params), "ints": ["d"], "texts": [], "loop": False,
-               "walked": [], "trap": trap, "defer_ok": True, "local_ok": False}
+               "walked": [], "trap": trap, "defer_ok": self.defers, "local_ok": False}
         if not ctx["cont"]: ctx["cont"] = list(glob)
         body = self.block(ctx, 0, 1, r.randrange(2, 7))
         ps = ", ".join(f"{n}: {self.DECL[k]}" for n, k in params)
@@ -319,7 +320,7 @@ class Gen:
         for _ in range(r.randrange(1, 4)):
             name = self.fresh("top")
             ctx = {"cont": list(glob), "ints": ["t"], "texts": [], "loop": False, "walked": [], "trap": trap,
-                   "defer_ok": True, "local_ok": True}
+                   "defer_ok": self.defers, "local_ok": True}
             body = self.block(ctx, 0, 1, r.randrange(3, 12))
             o.append(f"fn {name}(t: i64) -> i64 {{")
             o.append("    let mut r: i64 = t;")
@@ -342,10 +343,11 @@ def main():
     ap.add_argument("--count", type=int, required=True)
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--no-defer", action="store_true")
     a = ap.parse_args()
     with open(a.out, "w") as f:
         for i in range(a.first, a.first + a.count):
-            g = Gen(random.Random(a.seed * 1000003 + i))
+            g = Gen(random.Random(a.seed * 1000003 + i), not a.no_defer)
             f.write(f"//@@ sc{a.seed}_{i}\n")
             f.write(g.program())
 

@@ -1511,7 +1511,8 @@ back: a **statement scope** is the extent of that block, and
 - the layout is only used when a check over every definition and use of every value shows that no value leaves the
   scope it was made in; otherwise the function is lowered again with every temporary on its own bytes (the layout of
   before). It is also not used when an IR pass manager, an inliner or GC roots are in use (a pass may move or reuse a
-  value across statements); `ember run --passes ...`, `emit-wasm` and the web console keep the old, larger frames.
+  value across statements); `ember run --passes ...` and `emit-wasm` with its default passes keep the old, larger frames. The console shares on every
+  back end (it lowers a cart once, without passes, for the interpreter, the native JIT and its WebAssembly route).
 
 Measured with `list_frame_test` (the frame of `main`, x64 lowering): 78 text walks 33,264 bytes before, 1,728 after;
 78 number walks 22,016 before, 960 after; 78 `push` 8,160 before, 144 after; 78 `ys = xs` 32,592 before, 320 after.
