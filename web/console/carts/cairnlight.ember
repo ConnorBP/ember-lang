@@ -8683,7 +8683,10 @@ fn land(x: f32, y: f32) -> i64 {
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.6;
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
         if (gl_glow > 0.0 && seen > 0.5 && !wet && gl_glow * 54.0 - 62.0 + h.y as f32 > dth * 4.0) { let q: i64 = gl_hue[col + 16] as i64; col = q & 15; b = b * vox_skin_light(q); }
-        if (seen < 0.5 && !wet && warm < 0.1) { let q: i64 = gl_hue[col] as i64; col = q & 15; b = b * vox_skin_light(q); }
+        // the shade's cooler hue by the ordered dither, never at a line: the more shade the more of it, and while the sun and the moon change over (their light is weak) the whole land
+        // (a face turned from the low sun, the changeover) takes it a little at a time and gives it back the same way, so the changeover is no hard step
+        let sunny: f32 = seen * clamp(gl_beams * 8.0, 0.0, 1.0) * clamp(facing * 5.0, 0.0, 1.0);   // a face the low sun only grazes is fading out of the sun, not cut out of it
+        if (!wet && warm < 0.1 && 1.0 - sunny > 0.1 + 0.8 * dth) { let q: i64 = gl_hue[col] as i64; col = q & 15; b = b * vox_skin_light(q); }
         if (wet) {
             if (side == 0 && gl_wet == 0) {
                 // the water seen from above: foam at the shore, depth decides the colour, waves with glints on their crests
