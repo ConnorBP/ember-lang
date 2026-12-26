@@ -530,6 +530,12 @@ function leadModel(m) {
     h.ticks(0, 5); h.press(A); h.settle(); h.ticks(0, 40);
     check(h.st.mode === 1 && countIn(FB(), 50, 129, 60, 1, C.DUSK) > 40, 'G6: START: SKIP on a story card stands on a dark label');
     check(!/ui_text_c\("START: SKIP", 132, STEEL\)/.test(srcOf('title.ember')), 'G6: no STEEL prompt left on the story cards (source)');
+    // the label names the key that speeds the typing up: A: FASTER (a wide label, wider than START: SKIP alone), and one A does what it says
+    check(countIn(FB(), 20, 129, 120, 1, C.DUSK) > 95 && /A: FASTER/.test(srcOf('title.ember')), 'G6: the story label says A: FASTER beside START: SKIP (label width ' + countIn(FB(), 20, 129, 120, 1, C.DUSK) + ')');
+    h.press(A); h.settle(); h.ticks(0, 30);
+    let seenFast = false;
+    for (let i = 0; i < 48; i++) { h.tick(0); if (countIn(FB(), 60, 129, 40, 1, C.DUSK) > 30 && countIn(FB(), 20, 129, 120, 1, C.DUSK) < 80) seenFast = true; }
+    check(h.st.mode === 1 && seenFast, 'G6: one A types the whole card at once and PRESS A shows (the card is still open: mode ' + h.st.mode + ')');
   }
   // 6b: a GOOD hit says early or late with a small arrow (up: the key was still above the line, down: it had passed); a BRIGHT hit has none
   {

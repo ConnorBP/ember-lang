@@ -114,6 +114,8 @@ async function rules(modjs, bundle) {
     S.setupNight(n, false); S.idle(1);
     const r = P.playPlan(S, refs[n]);
     const st = S.st(0), e = S.earlyCount(), part = st.score - r.glow * 1000;
+    const hoard = S.dawnScore(r.glow, 999, 0, e[1]);   // the same glow, 999 glimmers left unspent, no foe put out early (what not building earns)
+    ok(st.score > hoard, 'night ' + (n + 1) + ': the reference plan (' + st.score + ') scores above the same glow without building (' + hoard + ')');
     ok(r.win && part >= 100 && part <= 999, 'night ' + (n + 1) + ': the reference plan scores its glow plus ' + part + ' for early kills (' + Math.round(e[0] / e[1]) + ' pct of the way left), above the same glow without building');
   }
 }

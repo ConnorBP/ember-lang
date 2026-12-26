@@ -956,6 +956,9 @@ module.exports = async function run(ctx) {
     toDive(c);
     cmd(c, 6, 60 * 4000, 0);
     say(c.saves()[10] === WAIT, 'a lower score from the new campaign\'s Warden does not lower the waiting one (' + c.saves()[10] + ')');
+    say(c.saves()[11] === 5001 && c.saves()[12] === 8, 'the kill markers of the waiting score are not overwritten by the lower kill (' + c.saves()[11] + ', ' + c.saves()[12] + ')');
+    const rb = reboot(c, c.saves());
+    say(rb.wdpost === WAIT && c.saves()[10] === WAIT, 'after a reload the waiting score is still the earlier one (' + rb.wdpost + ')');
     // an old untimed save becomes a timed campaign
     const o = boot({ ...SAVE, 9: 0 });
     say(o.t.timed === 0, 'the old save was untimed');
@@ -971,6 +974,7 @@ module.exports = async function run(ctx) {
     { name: 'NEW GAME that keeps the relics', patches: ['    g_relic_mask = 0;\n    g_zone_unlock = 1;\n    g_best_depth = 0;', '    g_zone_unlock = 1;\n    g_best_depth = 0;'] },
     { name: 'NEW GAME that leaves the campaign untimed', patches: ['    g_camp_timed = true;\n    g_camp_ticks = 0;\n    g_clock_pad = 0;', '    g_camp_ticks = 0;\n    g_clock_pad = 0;'] },
     { name: 'a kill that lowers the waiting score', patches: ['    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill\n', ''] },
+    { name: 'a lower kill that overwrites the waiting score\'s markers', patches: ['    if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }\n', ''] },
     { name: 'a question shown on a fresh save', patches: ['if (btnp(BTN_B) && tw_has_campaign()) {', 'if (btnp(BTN_B)) {'] },
   ]);
 };

@@ -116,6 +116,8 @@ fn tw_board_score() -> i64 {
 // with no campaign time has no marker.
 fn tw_wd_mark() {
     if (!g_camp_timed) { return; }
+    // a better pair from an earlier campaign (a score still waiting to be sent after NEW GAME) is not overwritten by a lower kill
+    if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }
     g_wd_ticks = g_camp_ticks + 1;
     g_wd_mask = (g_relic_mask & 65535) + 1;
     g_wd_eticks = 0;
@@ -135,13 +137,20 @@ fn tw_wd_mark_end() {
     save(SAV_WARDEN_EMASK, g_wd_emask);
 }
 
-fn tw_wd_resolve() {
-    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+// the score the saved kill pair and dive-end pair make (the larger), 0 when there is no pair
+fn tw_wd_pair_score() -> i64 {
+    if (g_wd_ticks <= 0 || g_wd_mask <= 0) { return 0; }
     let mut sc: i64 = tw_score_at(g_wd_ticks - 1, g_wd_mask - 1);
     if (g_wd_eticks > 0 && g_wd_emask > 0) {
         let e: i64 = tw_score_at(g_wd_eticks - 1, g_wd_emask - 1);
         if (e > sc) { sc = e; }
     }
+    return sc;
+}
+
+fn tw_wd_resolve() {
+    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+    let sc: i64 = tw_wd_pair_score();
     g_wd_post = 0;
     tw_wd_keep(sc);
 }

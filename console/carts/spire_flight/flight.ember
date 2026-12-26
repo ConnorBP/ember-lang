@@ -328,7 +328,8 @@ fn fl_hurt_enemy(i: i64, d: i64) {
 }
 
 // true in the 16 ticks before a foe fires (t is the enemy's own clock g_et, x its position in FP): the drawing blinks a tell then.
-// The windows mirror the fire ticks and the x windows of fl_enemy_update(); a bellfly shows it while it dives in, before its one volley.
+// The windows mirror the fire ticks and the x windows of fl_enemy_update(). The Bellfly has no tell of its own (it fires within two ticks of
+// appearing): its lane is marked ahead of time instead, rd_bell_warn() in render.ember.
 fn fl_tell(k: i64, t: i64, x: i64) -> bool {
     if (k == EK_SPOUT) { return x < 150 * FP && x > 10 * FP && t % 90 >= 44 && t % 90 <= 59; }
     if (k == EK_CHAIN) { return x < 150 * FP && x > 10 * FP && t % 110 >= 54 && t % 110 <= 69; }
