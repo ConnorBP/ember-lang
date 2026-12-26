@@ -8401,7 +8401,7 @@ global gl_on: i64 = 0;              // this tick draws the world with the shader
 global gl_force: i64 = 0;           // tests: draw by the shaders even where the console has no graphics chip (the CPU works the pixels out)
 global gl_warm: i64 = 0;            // loading: the shaders draw one pixel of the loading picture's own colour, so the host builds them behind it
 global gl_light: i64 = 0;           // 0 FULL, 1 PLAIN (the setting LIGHT)
-global gl_reach: f32 = 2.0;          // how far you see, in blocks (gl_tick_setup). It begins small: while the game loads, two pixels of `land` are drawn so that its program is built, and
+global gl_reach: f32 = 2.0;          // how far you see, in blocks (gl_tick_setup). It is small while the game loads (gl_loading): two pixels of `land` are drawn so that its program is built, and
                                     // vox_see walks the whole screen for them (with 128 the loading picture fell to 37 a second on the handheld)
 global gl_fog0: f32 = 12.8;         // where the haze begins, in blocks, and how far from there to the end of the view (gl_fog_setup)
 global gl_fogw: f32 = 113.9;
@@ -8558,7 +8558,7 @@ fn gl_loading() {
     gl_wait += 1;
     vox_view();
     gl_sky_setup();
-    gl_warm = 1;
+    gl_reach = 2.0f; gl_warm = 1;   // (the reach is small at every loading, not only the first: the title has set the whole view by now, and another world or a new one is laid from there)
     shade(158, 142, 2, 2, land);
     gl_warm = 0;
 }

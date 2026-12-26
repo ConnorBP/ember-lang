@@ -4,6 +4,7 @@
 //   reach     a block wall seen on a steep ray, at most the setting's reach away, is drawn (a cut of the reach for climbing rays took the tops of cairns and peaks away)
 //   creature  a creature on open ground is drawn out to the shaders' reach, not only to the CPU renderer's 16 to 24 blocks
 //   water     under water the air meter's rings (TIDE) are on a dark backing and the view is the water's own colour, not the open sky
+//   loading   the reach of the two pixels drawn while a world is laid is small at every loading, also the next one from the title (control: the reset taken out)
 // ASCII only. Prints "cairnlight_gpu_fix_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -51,6 +52,23 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     const n = diff(base, fb(a.M));
     check(n > 150, 'reach: a wall ' + t + ' blocks away on a ray ' + pitch + ' degrees up shows at reach ' + reach + ' (' + n + ' pixels changed)');
   }
+  // reach along the diagonal: 147 blocks at 45 degrees cross 52 groups of 4 x 4 columns; vox_see walks 64 of them (a walk in a shader 48), so FARTHEST has no holes there.
+  // The eye stands high (above the hills between), the wall is narrow (13 blocks, every column of it beyond 48 groups) and so far out that the haze gives it the sky's own
+  // colour: it shows in the light plane. Control, run once by hand: a module whose vox_see walked 48 groups showed 0 pixels of it (this one about 40).
+  {
+    const o = { x: 40.5, z: 40.5, yaw: 45, pitch: 0 }, t = 147;
+    const high = (s) => { s.cmd(1, Math.round(o.x * 256), 56 * 256, Math.round(o.z * 256), Math.round(o.yaw * 4096 / 360) * 16, 0); settle(s, 3); };
+    const lpOf = (M) => M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+    const b = await open(2, o); high(b.s);
+    const a = await open(2, o);
+    const w = Math.floor(o.x + t * Math.SQRT1_2);
+    for (let dx = -6; dx <= 6; dx++) for (let y = 52; y <= 62; y++) { a.s.cmd(16, w + dx, y, w, 9); a.s.tick(0); }
+    high(a.s);
+    const fa = fb(a.M), fbase = fb(b.M), la = lpOf(a.M), lb = lpOf(b.M);
+    let n = 0;
+    for (let y = 60; y < 80; y++) for (let x = 65; x < 95; x++) { const i = y * 160 + x; if (fa[i] !== fbase[i] || Math.abs(la[i] - lb[i]) > 1) n++; }
+    check(n > 20, 'reach: a wall 147 blocks away along the diagonal shows at reach 160 (' + n + ' pixels of colour or light changed round the middle)');
+  }
   // creatures: one on open ground straight ahead, changed pixels against none
   for (const [view, ds] of [[0, [8, 22, 30]], [1, [26, 30]], [2, [30]]]) {
     // the game removes a creature beyond 48 blocks, and one past about 34 is under a pixel wide at this size (the pictures do not change): so only the near ones are compared here; the sprite reach itself (up to 128 blocks) is checked in the core (console_vox_checks.inc)) {
@@ -84,6 +102,43 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     let differ = 0; for (let x = 0; x < 160; x++) for (let y = 12; y < 60; y++) if (px(x, y) !== fa[y * 160 + x]) differ++;
     check(tide > 300, 'water: the view under water is the water\'s blue (' + tide + ' TIDE pixels in the top rows)');
     check(differ > 0.15 * 48 * 160, 'water: the view under water is not the open sky\'s picture (' + differ + ' of ' + 48 * 160 + ' pixels differ from the look above the sea; both are blue at the top)');
+  }
+  // loading: the two pixels of `land` that are drawn while a world is laid make the engine walk the whole screen (vox_see's pass), so the reach they are drawn with must be
+  // small at EVERY loading: the first, and the next one from the title (another world), where the title has set the whole view before
+  {
+    const fbits = new Float32Array(1), ibits = new Int32Array(fbits.buffer);
+    // the largest reach of the tick's shade calls that use vox_see (ec_shader_see_info: 2 + the uniform that holds it)
+    const reach = (M) => {
+      let best = -1;
+      for (let i = 0; i < M._ec_shade_count(); i++) {
+        const si = M._ec_shader_see_info(M._ec_shade_info(i, 0));
+        if (si < 2) continue;
+        ibits[0] = M.HEAP32[(M._ec_shade_uniforms(i) >> 2) + si - 2];
+        best = Math.max(best, fbits[0]);
+      }
+      return best;
+    };
+    const loads = async (src) => {
+      const M = await L.openModule(MODULE);
+      const s = new L.Sess(M);
+      s.start(L.instrument(src, 1));
+      let st = s.tick(0), first = -1, title = -1, second = -1, n2 = 0;
+      while (st.mode === 0) { first = Math.max(first, reach(M)); st = s.tick(0); }
+      for (let i = 0; i < 10; i++) { s.tick(0); title = Math.max(title, reach(M)); }
+      st = s.tick(1 << 1);   // RIGHT on the title: the next world is laid (this tick still drew the title)
+      while (st.mode === 0) { st = s.tick(0); if (st.mode === 0) { second = Math.max(second, reach(M)); n2++; } }
+      return { first, title, second, n2 };
+    };
+    const claims = (r) => r.first >= 0 && r.first <= 4 && r.title >= 64 && r.n2 > 10 && r.second >= 0 && r.second <= 4;
+    const r = await loads(SRC());
+    check(r.first >= 0 && r.first <= 4, 'loading: the first loading walks next to nothing (reach ' + r.first + ' blocks)');
+    check(r.title >= 64, 'loading: the title shows the whole view (reach ' + r.title + ' blocks)');
+    check(r.n2 > 10 && r.second >= 0 && r.second <= 4, 'loading: the next world from the title is laid with the small reach again (reach ' + r.second + ' blocks over ' + r.n2 + ' ticks)');
+    const line = '    gl_reach = 2.0f; gl_warm = 1;';
+    if (!process.env.CART_FILE && SRC().split(line).length === 2) {
+      const rc = await loads(SRC().replace(line, '    gl_warm = 1;'));
+      check(!claims(rc), 'control: without the reset in gl_loading the second loading walks the whole view, the claims FAIL (reach ' + rc.second + ' blocks)');
+    } else if (!process.env.CART_FILE) check(false, 'control: the line of gl_loading that resets the reach was not found exactly once');
   }
   if (failures) { console.log('cairnlight_gpu_fix_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_gpu_fix_test: PASS');

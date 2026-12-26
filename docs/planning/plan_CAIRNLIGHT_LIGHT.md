@@ -131,7 +131,7 @@ dark water. It is one smooth brightness: no tiles, no ovals. The sun is a spot a
 
 ## 6. Traps
 
-1. **Look at the loading picture's speed, too.** While the game loads, two pixels of `land` are drawn, but `vox_see` walks the whole screen for them: with `gl_reach` starting at 128 loading fell from 55 to 37 pictures a second. It starts at 2.0 and must stay small.
+1. **Look at the loading picture's speed, too.** While the game loads, two pixels of `land` are drawn, but `vox_see` walks the whole screen for them: with `gl_reach` starting at 128 loading fell from 55 to 37 pictures a second. It starts at 2.0 and `gl_loading` sets it to 2.0 again at every loading (the title has set the whole view before another world is laid; found in review, `cairnlight_gpu_fix_test` reads the reach of the loading's call).
 2. Every text that is shipped is measured (section "how"): two lines less can be slower.
 3. `sea` is built by one 2 x 2 call in the corner of the title's picture (`gl_sea_t` 30), **after** `shade(land)`: a call that a later one covers is dropped by the console and builds nothing (the first rough version did that). Look for the line `SHADER 1 compiled` in the native program's output. Without it the first dive stands still for 1.4 s.
 4. A clock that jumps needs up to 32 ticks until the sun map follows: do not photograph earlier.
