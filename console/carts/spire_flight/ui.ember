@@ -180,3 +180,20 @@ fn ui_num_w(n: i64) -> i64 {
     while (v >= 10) { v = v / 10; d += 1; }
     return d * 4;
 }
+
+// the finished mark: a small lit star centred on (x, y); with `ring` (the run without a continue) a blinking ring goes round it
+fn ui_finished_mark(x: i64, y: i64, ring: bool) {
+    color(AMBER);
+    rect(x - 4, y, 9, 1);
+    rect(x, y - 4, 1, 9);
+    color(GLOW);
+    rect(x - 2, y - 2, 5, 5);
+    color(SPARK);
+    rect(x - 1, y - 1, 3, 3);
+    color(FLAME);
+    rect(x - 3, y - 3, 1, 1); rect(x + 3, y - 3, 1, 1); rect(x - 3, y + 3, 1, 1); rect(x + 3, y + 3, 1, 1);
+    if (ring) {
+        color(((g_t / 10) & 1) == 0 ? GLOW : AMBER);
+        circb(x, y, 7);
+    }
+}

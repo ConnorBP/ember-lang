@@ -530,6 +530,29 @@ function leadModel(m) {
     h.ticks(0, 5); h.press(A); h.settle(); h.ticks(0, 40);
     check(h.st.mode === 1 && countIn(FB(), 50, 129, 60, 1, C.DUSK) > 40, 'G6: START: SKIP on a story card stands on a dark label');
     check(!/ui_text_c\("START: SKIP", 132, STEEL\)/.test(srcOf('title.ember')), 'G6: no STEEL prompt left on the story cards (source)');
+    // the label names the key that speeds the typing up: A: FASTER (a wide label, wider than START: SKIP alone), and one A does what it says
+    check(countIn(FB(), 20, 129, 120, 1, C.DUSK) > 95 && /A: FASTER/.test(srcOf('title.ember')), 'G6: the story label says A: FASTER beside START: SKIP (label width ' + countIn(FB(), 20, 129, 120, 1, C.DUSK) + ')');
+    h.press(A); h.settle(); h.ticks(0, 30);
+    let seenFast = false;
+    for (let i = 0; i < 48; i++) { h.tick(0); if (countIn(FB(), 60, 129, 40, 1, C.DUSK) > 30 && countIn(FB(), 20, 129, 120, 1, C.DUSK) < 80) seenFast = true; }
+    check(h.st.mode === 1 && seenFast, 'G6: one A types the whole card at once and PRESS A shows (the card is still open: mode ' + h.st.mode + ')');
+  }
+  // 6b: a GOOD hit says early or late with a small arrow (up: the key was still above the line, down: it had passed); a BRIGHT hit has none
+  {
+    const m = models[0], k0 = m.tl.keys.find((k) => k.kind === 'ink' && !k.tail), lx = 33 + k0.lane * 24;
+    const kt = k0.s * m.tps;
+    const arrowAt = (dt) => {
+      const g = freshAt(0);
+      const sched = { press: new Map([[kt + dt, LANE_MASK[k0.lane]]]), hold: new Map() };
+      playTo(g, sched, kt + dt + 9);
+      const fb = FB();
+      if (process.env.GK_PICS) { const sl = require('./spire_flight_bots/lib.cjs'); sl.writePng(path.join(process.env.GK_PICS, 'gk_' + (process.env.GK_TAG || 'x') + '_dt' + dt + '.png'), sl.toRgb(M, fb, 3), 480, 432); }   // pictures for the owner: GK_PICS=<folder>
+      return { good: g.st.good === 1 && g.st.bright === 0, bright: g.st.bright === 1, up: fb[130 * 160 + lx + 19] === C.AMBER && fb[132 * 160 + lx + 19] !== C.AMBER, down: fb[132 * 160 + lx + 19] === C.AMBER && fb[130 * 160 + lx + 19] !== C.AMBER };
+    };
+    const early = arrowAt(-5), late = arrowAt(5), exact = arrowAt(0);
+    check(early.good && early.up && !early.down, 'G6b: a GOOD hit 5 ticks early shows the up arrow (good ' + early.good + ', up ' + early.up + ', down ' + early.down + ')');
+    check(late.good && late.down && !late.up, 'G6b: a GOOD hit 5 ticks late shows the down arrow (good ' + late.good + ', up ' + late.up + ', down ' + late.down + ')');
+    check(exact.bright && !exact.up && !exact.down, 'G6b: a BRIGHT hit shows no arrow');
   }
   // 7: every song has its own card (what is new, with a drawn sample) and its own hall (sky, walls, floor)
   {

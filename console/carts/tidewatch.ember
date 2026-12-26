@@ -224,7 +224,10 @@ global g_wd_emask: i64 = 0;         // the relic mask + 1 at the end of the Ward
 global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its answer is not read yet (kept across dives)
 global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
+global g_wd_own: bool = false;      // this dive's kill wrote the saved kill markers (false: they are an earlier campaign's waiting score)
 global g_dives: i64 = 0;
+global g_new_ask: bool = false;     // the title asks "START A NEW CAMPAIGN?" (B on a title that has a save)
+global g_new_yes: bool = false;     // the confirm's choice: NO is chosen first, every time
 global g_gate_mask: i64 = 0;
 
 // ---- Harbour UI State ----
@@ -2659,12 +2662,39 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
+    if (tw_has_campaign()) { ui_center_text("B : NEW GAME", 112, FOG, VOID); }
+    if (g_new_ask) { draw_new_ask(); return; }
     // the score hint only while SELECT would post a saved Warden score; otherwise the plain hint
     if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint
     if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }
 }
 
+// the confirm over the title: NO is the first choice, A takes it, B is always NO
+fn draw_new_ask() {
+    light(100);
+    color(VOID);
+    rect(16, 44, 128, 62);
+    color(FLAME);
+    rectb(16, 44, 128, 62);
+    ui_center_text("START A NEW CAMPAIGN?", 50, FROST, VOID);
+    ui_center_text("THE OLD ONE IS LOST", 62, AMBER, VOID);
+    ui_center_text("BEST SCORE STAYS", 72, FOG, VOID);
+    ui_center_text(g_new_yes ? "  NO     > YES <" : "> NO <     YES", 86, g_new_yes ? FLAME : SPARK, VOID);
+    ui_center_text("A: CHOOSE   B: NO", 97, FOG, VOID);
+}
+
 fn tick_title() {
+    if (g_new_ask) {
+        if (btnp(LEFT) || btnp(RIGHT) || btnp(UP) || btnp(DOWN)) { g_new_yes = !g_new_yes; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_new_ask = false; g_new_yes = false; sfx_cursor(); }
+        else if (btnp(BTN_A) || btnp(START)) {
+            if (g_new_yes) { tw_new_campaign(); sfx_confirm(); } else { sfx_cursor(); }
+            g_new_ask = false;
+            g_new_yes = false;
+        }
+        return;
+    }
+    if (btnp(BTN_B) && tw_has_campaign()) { g_new_ask = true; g_new_yes = false; sfx_cursor(); return; }
     if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
         // initials entry while a saved Warden score is waiting (boot opened its latch for it), else browse only
         if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
@@ -3981,6 +4011,9 @@ fn tw_board_score() -> i64 {
 // with no campaign time has no marker.
 fn tw_wd_mark() {
     if (!g_camp_timed) { return; }
+    // a better pair from an earlier campaign (a score still waiting to be sent after NEW GAME) is not overwritten by a lower kill
+    if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }
+    g_wd_own = true;
     g_wd_ticks = g_camp_ticks + 1;
     g_wd_mask = (g_relic_mask & 65535) + 1;
     g_wd_eticks = 0;
@@ -3994,19 +4027,29 @@ fn tw_wd_mark() {
 // the end of the Warden's dive: the clock and the relics are saved beside the kill's (whatever the flag says)
 fn tw_wd_mark_end() {
     if (g_wd_ticks <= 0) { return; }
+    // the markers are an earlier campaign's waiting score (this dive's kill earned less, tw_wd_mark): its two pairs stay whole
+    // unless this dive ends above them, and then this dive's end becomes the one pair kept
+    if (!g_wd_own) { tw_wd_mark(); return; }
     g_wd_eticks = g_camp_ticks + 1;
     g_wd_emask = (g_relic_mask & 65535) + 1;
     save(SAV_WARDEN_ETICKS, g_wd_eticks);
     save(SAV_WARDEN_EMASK, g_wd_emask);
 }
 
-fn tw_wd_resolve() {
-    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+// the score the saved kill pair and dive-end pair make (the larger), 0 when there is no pair
+fn tw_wd_pair_score() -> i64 {
+    if (g_wd_ticks <= 0 || g_wd_mask <= 0) { return 0; }
     let mut sc: i64 = tw_score_at(g_wd_ticks - 1, g_wd_mask - 1);
     if (g_wd_eticks > 0 && g_wd_emask > 0) {
         let e: i64 = tw_score_at(g_wd_eticks - 1, g_wd_emask - 1);
         if (e > sc) { sc = e; }
     }
+    return sc;
+}
+
+fn tw_wd_resolve() {
+    if (TW_PAR_MEASURED == 0 || g_wd_ticks <= 0 || g_wd_mask <= 0) { return; }
+    let sc: i64 = tw_wd_pair_score();
     g_wd_post = 0;
     tw_wd_keep(sc);
 }
@@ -4015,8 +4058,34 @@ fn tw_wd_resolve() {
 // saves nothing.
 fn tw_wd_keep(score: i64) {
     if (score <= 0) { return; }
+    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill
     g_wd_post = score;
     save(SAV_WARDEN_POST, score);
+}
+
+// does the save hold a campaign worth starting over (anything beyond a fresh one)?
+fn tw_has_campaign() -> bool {
+    return g_dives > 0 || g_pearls > 0 || g_relic_mask != 0 || g_zone_unlock > 1 || g_lv_hull + g_lv_o2 + g_lv_thrust + g_lv_sonar > 4;
+}
+
+// NEW GAME: a new timed campaign from the first harbour. The best score and a Warden score still waiting to be sent
+// (slot 10, and the kill markers 11..14 it is made from) are kept; everything else of the old campaign is gone.
+fn tw_new_campaign() {
+    g_pearls = 0;
+    g_lv_hull = 1;
+    g_lv_o2 = 1;
+    g_lv_thrust = 1;
+    g_lv_sonar = 1;
+    g_relic_mask = 0;
+    g_zone_unlock = 1;
+    g_best_depth = 0;
+    g_dives = 0;
+    g_gate_mask = 0;
+    g_camp_timed = true;
+    g_camp_ticks = 0;
+    g_clock_pad = 0;
+    g_drop_zone = 0;
+    save_progress();
 }
 
 fn commit_score_live() {
@@ -4031,6 +4100,7 @@ fn start_dive(zone_id: i64) {
     lb_ui_run_begin();
     g_clock_pad = TW_CLOCK_SAVE_TICKS;
     g_dive_warden = false;
+    g_wd_own = false;
     g_dives += 1;
     player_init_dive();
     zone_enter(zone_id, false);
