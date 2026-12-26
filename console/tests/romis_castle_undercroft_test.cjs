@@ -104,6 +104,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: (1 << 10) | 3, 2: 593,
       S.start(INSTR, { seed: 1, saves: SAVE() }); toHub();
       S.tp(15, 125, 96); const R2 = new RT.Runner(S, world); R2.lag = 0; R2.lagQ = []; R2.s = S.st(0);
       let slamSafe = true, hpAtRubble = -1, hurtByRock = 0, sawRubble = false, prevSt = -1;
+      S.st(B);      // one cast: the first slam waits for Romi to move (a Romi who has done nothing at all is not slammed), and then Romi stands still
       for (let t = 0; t < 1500 && !hurtByRock; t++) {
         const s2 = S.st(0);
         if (s2.e5y === 1 && prevSt !== 1 && s2.e5p === 0) hpAtRubble = -2;
