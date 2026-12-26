@@ -46,7 +46,8 @@ static Lowered lower(const std::string& src) {
     std::unordered_map<std::string, int> slots;
     int si = 0;
     for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si; ++si; }
-    std::unordered_map<std::string, NativeSig> natives;
+    static std::deque<std::unordered_map<std::string, NativeSig>> native_tables;   // kept: the lowered calls point at their return types
+    auto& natives = native_tables.emplace_back();
     register_list_natives(natives);
     OpOverloadTable overloads;
     StructLayoutTable& layouts = layout_tables.emplace_back(build_struct_layouts(prog));
