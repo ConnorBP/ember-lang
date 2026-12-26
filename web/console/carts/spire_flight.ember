@@ -112,6 +112,8 @@ const EK_CHAIN: i64 = 6;         // Chain Lamp, hangs from the top
 const EK_CLOUD: i64 = 7;         // Hush Cloud, a sponge
 const EK_THIM: i64 = 8;          // Thimble flyer
 const EK_LAMP: i64 = 9;          // Lantern turret
+const BELL_WARN_T: i64 = 40;      // ticks the Bellfly lane is marked before it dives in
+const CLOUD_HINT_HP: i64 = 6;     // a Hush Cloud this hurt (of 12) shows the ring it will burst into
 const EK_GILT: i64 = 10;         // Gilt Beetle, armoured
 // ---- hazard kinds ----
 const HZ_WALL: i64 = 1;          // a spire or a chain: solid
@@ -133,6 +135,8 @@ const SAV_BEST: i64 = 3;         // 3..5: best score per stage (at most 999,999)
 const SAV_OPTIONS: i64 = 6;      // bits 0-3 music volume; 4 autofire on A hold is always on (spare); 5 screen shake
 const SAV_RUNBEST: i64 = 7;      // best whole-run score
 const SAV_CLEARS: i64 = 8;       // times the game was finished (capped)
+const SAV_CLEAN: i64 = 9;        // times the game was finished with no continue (capped)
+const SAV_NOCONT: i64 = 10;      // 1 while the run since NEW GAME has never reached a lost screen (a legacy save holds 0: unproven)
 const SAV_SUM: i64 = 31;         // checksum of slots 0..30
 const SAV_LEN: i64 = 32;
 const SAV_MAGIC_VALUE: i64 = 0x53464C01;
@@ -350,7 +354,9 @@ fn sv_clamp() {
     v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x3F;
     sv_cap(v, SAV_RUNBEST, SCORE_CAP);
     sv_cap(v, SAV_CLEARS, 9999);
-    for (let mut i: i64 = SAV_CLEARS + 1; i < SAV_SUM; i += 1) { v[i] = 0; }
+    sv_cap(v, SAV_CLEAN, 9999);
+    sv_cap(v, SAV_NOCONT, 1);
+    for (let mut i: i64 = SAV_NOCONT + 1; i < SAV_SUM; i += 1) { v[i] = 0; }
 }
 
 // read the block; a bad magic or checksum starts a new save in memory (nothing is written)
@@ -406,8 +412,13 @@ fn sv_has_progress() -> bool {
 // NEW GAME: everything back to zero except the options
 fn sv_new_game() {
     let keep: i64 = g_sv[SAV_OPTIONS];
+    let fin: i64 = g_sv[SAV_CLEARS];     // the finished marks stay: they are earned, and the goal line is chased in a new run
+    let clean: i64 = g_sv[SAV_CLEAN];
     sv_clear();
     g_sv[SAV_OPTIONS] = keep;
+    g_sv[SAV_CLEARS] = fin;
+    g_sv[SAV_CLEAN] = clean;
+    g_sv[SAV_NOCONT] = 1;                // a clean run until a lost screen shows
     g_sv[SAV_PROGRESS] = 4;              // the story is seen from now on
 }
 
@@ -417,6 +428,14 @@ fn sv_volume() -> i64 {
 
 fn sv_total() -> i64 {
     return g_sv[SAV_BEST] + g_sv[SAV_BEST + 1] + g_sv[SAV_BEST + 2];
+}
+
+// the run reached a lost screen (out of lives, or the boss left) or took RESTART CHECKPOINT in the pause menu: it can no longer count as "all stages without a continue"
+fn sv_note_lost() {
+    if (g_sv[SAV_NOCONT] != 0) {
+        g_sv[SAV_NOCONT] = 0;
+        sv_commit();
+    }
 }
 // --- end import: save.ember ---
 // --- begin import: ui.ember ---
@@ -601,6 +620,23 @@ fn ui_num_w(n: i64) -> i64 {
     let mut v: i64 = n;
     while (v >= 10) { v = v / 10; d += 1; }
     return d * 4;
+}
+
+// the finished mark: a small lit star centred on (x, y); with `ring` (the run without a continue) a blinking ring goes round it
+fn ui_finished_mark(x: i64, y: i64, ring: bool) {
+    color(AMBER);
+    rect(x - 4, y, 9, 1);
+    rect(x, y - 4, 1, 9);
+    color(GLOW);
+    rect(x - 2, y - 2, 5, 5);
+    color(SPARK);
+    rect(x - 1, y - 1, 3, 3);
+    color(FLAME);
+    rect(x - 3, y - 3, 1, 1); rect(x + 3, y - 3, 1, 1); rect(x - 3, y + 3, 1, 1); rect(x + 3, y + 3, 1, 1);
+    if (ring) {
+        color(((g_t / 10) & 1) == 0 ? GLOW : AMBER);
+        circb(x, y, 7);
+    }
 }
 // --- end import: ui.ember ---
 // --- begin import: scoreboard.ember ---
@@ -2338,7 +2374,8 @@ fn fl_hurt_enemy(i: i64, d: i64) {
 }
 
 // true in the 16 ticks before a foe fires (t is the enemy's own clock g_et, x its position in FP): the drawing blinks a tell then.
-// The windows mirror the fire ticks and the x windows of fl_enemy_update(); a bellfly shows it while it dives in, before its one volley.
+// The windows mirror the fire ticks and the x windows of fl_enemy_update(). The Bellfly has no tell of its own (it fires within two ticks of
+// appearing): its lane is marked ahead of time instead, rd_bell_warn() in render.ember.
 fn fl_tell(k: i64, t: i64, x: i64) -> bool {
     if (k == EK_SPOUT) { return x < 150 * FP && x > 10 * FP && t % 90 >= 44 && t % 90 <= 59; }
     if (k == EK_CHAIN) { return x < 150 * FP && x > 10 * FP && t % 110 >= 54 && t % 110 <= 69; }
@@ -2598,6 +2635,7 @@ fn fl_hurt(why: i64) {
     g_flash = 3;
     sfx_hurt();
     if (g_plives <= 0) {
+        sv_note_lost();
         g_fs = FS_LOST;
         g_fs_t = 0;
         g_over_reason = 0;
@@ -2889,7 +2927,7 @@ fn fl_pause_tick() {
     if (in_press(START) || in_cancel()) { g_fs = FS_PLAY; music_pause(0); ui_sfx_back(); return; }
     if (in_press(BTN_A)) {
         if (g_row == 0) { g_fs = FS_PLAY; music_pause(0); ui_sfx_ok(); }
-        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }
+        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); sv_note_lost(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }   // RESTART CHECKPOINT is a continue (fresh lives): the clean run ends
         else { music_pause(0); mode_enter(M_SELECT, 0); }
     }
 }
@@ -3148,6 +3186,7 @@ fn fl_boss_step() {
     if (g_bo_t == BOSS_TIMEOUT - 1200) { g_note = 13; g_note_t = 150; }     // twenty seconds before it flies off
     if (g_bo_t > BOSS_TIMEOUT) {
         // the boss leaves: a stage fail, retry from its door
+        sv_note_lost();
         g_fs = FS_LOST;
         g_fs_t = 0;
         g_over_reason = 1;
@@ -3415,6 +3454,15 @@ fn rd_enemy(i: i64) {
         color(FLAME);
         rect(x - w / 2 + 1, y + h / 2, w - 2, 1);
     }
+    // the Hush Cloud hints at its burst: once it is down to half, the six dots of the ring it will scatter orbit it (the burst
+    // leaves from the same angles, fl_kill)
+    if (k == EK_CLOUD && g_ehp[i] <= CLOUD_HINT_HP) {
+        for (let mut r: i64 = 0; r < 6; r += 1) {
+            let a: i64 = (g_et[i] + r * 32 / 6) & 31;
+            color(((g_et[i] / 4) & 1) == 0 ? SPARK : AMBER);
+            rect(x + DIRX[a] / 20 - 1, y + DIRY[a] / 32 - 1, 2, 2);
+        }
+    }
     // the tell: the foe blinks for 16 ticks before it fires. a blinking frame marks the shooter; an aimed foe adds a spot at its mouth
     if (fl_tell(k, g_et[i], g_ex[i])) {
         let on: bool = ((g_et[i] / 2) & 1) == 0;
@@ -3429,8 +3477,33 @@ fn rd_enemy(i: i64) {
     }
 }
 
+// a Bellfly dives in from the right and fires within two ticks, so its lane is marked at the screen edge BELL_WARN_T ticks ahead:
+// an arrow and a dotted lane that blink faster as the strike nears (reads the script rows still to come)
+fn rd_bell_warn() {
+    let n: i64 = fl_script_n(g_stage);
+    let mut r: i64 = g_sp;
+    while (r < n) {
+        let lead: i64 = fl_sc(g_stage, r * 5) - g_st_t;
+        if (lead > BELL_WARN_T) { break; }
+        if (fl_sc(g_stage, r * 5 + 1) == EK_BELL) {
+            let y: i64 = fl_sc(g_stage, r * 5 + 2);
+            let on: bool = ((lead / (lead < 12 ? 2 : 4)) & 1) == 0;
+            color(on ? SPARK : FLAME);
+            for (let mut d: i64 = 128; d < 148; d += 6) { rect(d, y, 3, 1); }
+            line(150, y, 156, y - 4);
+            line(150, y, 156, y + 4);
+            line(151, y, 157, y - 4);
+            line(151, y, 157, y + 4);
+            rect(144, y - 5, 2, 6);
+            rect(144, y + 3, 2, 2);
+        }
+        r += 1;
+    }
+}
+
 fn rd_enemies() {
     light(100);
+    rd_bell_warn();
     for (let mut i: i64 = 0; i < NE; i += 1) {
         if (g_ek[i] != 0) { rd_enemy(i); }
     }
@@ -3772,8 +3845,11 @@ fn rd_frame() {
 // SPIRE FLIGHT - drawing the three bosses (from primitives; hp bar and flash). Split from render.ember.
 
 // ---- bosses (drawn from primitives; hp bar and flash) ----
+// the hit flash: every colour of the boss steps up to its own lighter neighbour (the reds and ambers toward yellow, the greys toward white),
+// so the outline and the shapes stay readable. A flat SPARK fill read as a white box.
+const BOSS_LIT: i64[16] = [0, 2, 3, 4, 5, 6, 7, 14, 10, 11, 12, 13, 13, 14, 14, 15];
 fn rd_boss_flash() {
-    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
+    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, BOSS_LIT[c]); } }
 }
 
 fn rd_weathercock(x: i64, y: i64) {
@@ -4005,7 +4081,12 @@ fn title_draw() {
             else { ui_menu_row("SCOREBOARD", 84 + i * 10, g_row == i); }
         }
         if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
-        else { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
+        else if (g_sv[SAV_CLEARS] == 0) { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
+        else if (g_sv[SAV_CLEAN] == 0 && g_sv[SAV_NOCONT] == 1) { ui_text_c("GOAL: ALL STAGES WITHOUT A CONTINUE", 134, AMBER); }
+        else if (g_sv[SAV_CLEAN] == 0) { ui_text_c("GOAL: A NEW GAME WITH NO CONTINUE", 134, AMBER); }   // this run used one (or is older than the mark): only a new run counts
+        else { ui_text_c("ALL STAGES WITHOUT A CONTINUE: DONE", 134, GLOW); }
+        // the finished mark: a lit star on each side of the tale's name once the ending was seen, a ring round it for the clean run
+        if (g_sv[SAV_CLEARS] > 0) { ui_finished_mark(14, 66, g_sv[SAV_CLEAN] > 0); ui_finished_mark(146, 66, g_sv[SAV_CLEAN] > 0); }
     } else if (g_scr == SC_OPTIONS) {
         ui_panel(20, 80, 120, 52, SLATE);
         ui_text_c("OPTIONS", 84, GLOW);
@@ -4225,6 +4306,7 @@ fn ending_begin() {
     g_scene_t = 0;
     sv_set_field(SAV_PROGRESS, 3, 1, 1);
     g_sv[SAV_CLEARS] += 1;
+    if (g_sv[SAV_NOCONT] == 1 && g_run_cont == 0) { g_sv[SAV_CLEAN] += 1; }
     if (g_run_score > g_sv[SAV_RUNBEST]) { g_sv[SAV_RUNBEST] = g_run_score > SCORE_CAP ? SCORE_CAP : g_run_score; }
     sv_commit();
     lb_ui_run_end(g_run_score, 0);

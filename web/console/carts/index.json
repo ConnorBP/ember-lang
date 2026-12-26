@@ -63,8 +63,8 @@
   },
   {
    "id": "tidewatch",
-   "len": 138768,
-   "sha256": "94c5661ee15f6977d528ffc57a30298f4aa899c87deae3ac055483ef662698e9"
+   "len": 142031,
+   "sha256": "7c93bc01ffed6a2814157d73cf4ab318698a72d58d9b1b44dcb4ed2c0798a5a6"
   },
   {
    "id": "sunward",
@@ -83,18 +83,18 @@
   },
   {
    "id": "glasskey_hall",
-   "len": 146355,
-   "sha256": "0ad635c061124903857b02b20b99db9593fac307f4179c853bb970a9c9619cd6"
+   "len": 147356,
+   "sha256": "922eef87df021c44a283289ea005e8467639845ba7f4fb2c02ee373e8eb7d38e"
   },
   {
    "id": "lantern_wall",
-   "len": 163403,
-   "sha256": "2f16a4099dd31108e40292a01c3bd564123e9b4fbb4580bb8f6058d472f89f3a"
+   "len": 165295,
+   "sha256": "ae11f883486f6dbd50d47d3df0dabf5a6c3a397bec7c42d287f36aaed3ba8edb"
   },
   {
    "id": "spire_flight",
-   "len": 161834,
-   "sha256": "864aec0c6cd0fbec75a0d4e0a179ccab626c8806eb1ebce07953516fe754ce9b"
+   "len": 166258,
+   "sha256": "b146247d768af733e4237c7cf7f4924772ad01bc8ab6215b59e90bd3cbb3e0ac"
   },
   {
    "id": "romis_castle",
