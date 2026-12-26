@@ -1,0 +1,120 @@
+// WILDFIRE KARTS - the race as the player sees it: the view with every kart, ball, briar and lantern placed in it, then the HUD of hud.ember
+// filled from the race. Nothing here changes the race.
+
+global g_t: i64 = 0;
+global g_look: i64 = 0;              // how far the camera leans into a drift, a pixel a tick
+global g_pop: i64 = 0;               // ticks the place number stays large after it changed
+global g_last_place: i64 = 8;
+global g_say_t: i64 = 0;             // the line across the middle: its kind, numbers and the ticks it still stays
+global g_say_id: i64 = 0;
+global g_say_a: i64 = 0;
+global g_say_b: i64 = 0;
+global g_say_c: i64 = 0;
+const SAY_LAP: i64 = 1;
+const SAY_FINAL: i64 = 2;
+const SAY_ITEM: i64 = 3;
+const SAY_GO: i64 = 4;
+global g_flame_all: bool = false;    // all twelve flames: the exhaust is violet for good
+
+fn say(id: i64, a: i64, b: i64, c: i64, ticks: i64) { g_say_id = id; g_say_a = a; g_say_b = b; g_say_c = c; g_say_t = ticks; }
+
+// the picture of kart i: pose (0 straight, 1 steering, 2 drifting, 3 side on) + 4 for mirrored
+fn kart_pose(i: i64) -> i64 {
+    if (g_k[i].spin > 0) { let s: i64 = (g_k[i].spin / 6) % 4; return ((s & 1) == 1 ? 3 : 0) + (s >= 2 ? 4 : 0); }
+    if (g_k[i].dr != 0) { return 2 + (g_k[i].dr > 0 ? 4 : 0); }
+    if (g_k[i].st >= 8) { return 1 + 4; }
+    if (g_k[i].st <= 0 - 8) { return 1; }
+    return 0;
+}
+fn kart_hidden(i: i64) -> bool { return g_k[i].safe > 0 && g_k[i].spin == 0 && g_k[i].bell == 0 && (g_t & 3) < 2; }
+
+fn draw_race() {
+    let p: i64 = g_pk;
+    let pz: i64 = g_k[p].z / 256;
+    let cz: i64 = wrap(pz - CAMZ, g_len);
+    let want: i64 = g_k[p].dr * 10;
+    if (g_look < want) { g_look += 1; } else if (g_look > want) { g_look -= 1; }
+    draw_world(cz, (g_k[p].x * 7) / 8, g_look);
+    for (let mut r: i64 = 0; r < NROW; r += 1) {
+        let sg: i64 = TRK_LAMP[g_trk * NROW + r];
+        if (sg < 0) { continue; }
+        for (let mut c: i64 = 0; c < 3; c += 1) { if (g_lamp_t[r * 3 + c] == 0) { add(V_LAMP, 0, 0, rel(cz, sg * SEG + 100), (c - 1) * 560); } }
+    }
+    for (let mut d: i64 = 0; d < 8; d += 1) {
+        if (kart_hidden(d)) { continue; }
+        add(V_KART, d, kart_pose(d), rel(cz, g_k[d].z / 256), g_k[d].x);
+    }
+    for (let mut b: i64 = 0; b < g_nb; b += 1) { add(V_BALL, 0, 0, rel(cz, g_balls[b].z), g_balls[b].x); }
+    for (let mut r: i64 = 0; r < g_nr; r += 1) { add(V_BRIAR, 0, 0, rel(cz, g_briars[r].z), g_briars[r].x); }
+    draw_things(g_k[p].wheel);
+    let px: i64 = row_cx[76] + px_of(g_k[p].x, 76);
+    if (g_k[p].dr != 0) { draw_sparks(px, 130, g_k[p].dr, g_k[p].tier, g_t); }
+    if (g_k[p].boost > 0) { draw_boost(px, 130, g_t, (g_k[p].big > 0 || g_flame_all) ? 1 : 0); }
+    if (g_k[p].bell > 0) { draw_bell(px, 130, g_k[p].bell, g_t); }
+    // the nearest fireball behind the player, in a red box under its lane
+    let mut near: i64 = 99999;
+    let mut nb: i64 = 0 - 1;
+    for (let mut b: i64 = 0; b < g_nb; b += 1) {
+        let dd: i64 = rel(g_balls[b].z, pz);
+        if (g_balls[b].own != p && dd > 0 && dd <= 1200 && dd < near) { near = dd; nb = b; }
+    }
+    if (nb >= 0 && g_k[p].fin == 0) {
+        hud_behind(row_cx[76] + px_of(g_balls[nb].x, 76), near, g_balls[nb].big, g_t);
+        let fast: i64 = near < 400 ? 4 : (near < 800 ? 8 : 14);
+        if (g_t % (fast * 2) == 0) { sfx_warn(); }
+    }
+}
+
+// the upcoming board: nearest corner start still ahead, or the one we are in
+fn board_ahead() {
+    let pz: i64 = g_k[g_pk].z / 256;
+    let mut dist: i64 = 9999;
+    let mut kind: i64 = 0;
+    let mut right: i64 = 0;
+    for (let mut i: i64 = 0; i < g_nc; i += 1) {
+        let d: i64 = rel(pz, g_cseg[i] * SEG);
+        if (d > 0 - 600 && d < dist) { dist = d; kind = g_ckind[i]; right = g_cright[i]; }
+    }
+    hud_corner(kind, right, dist, g_t);
+}
+
+fn draw_say() {
+    if (g_say_t <= 0) { return; }
+    g_say_t -= 1;
+    let c: i64 = g_say_id == SAY_ITEM ? 12 : (g_say_id == SAY_FINAL ? 10 : 12);
+    color(0); rect(0, 40, 160, 24); color(c); rect(0, 40, 1 * 160, 1); rect(0, 63, 160, 1);
+    textscale(2);
+    if (g_say_id == SAY_LAP) { centre("LAP 2", 44, c); }
+    else if (g_say_id == SAY_FINAL) { centre("FINAL LAP", 44, c); }
+    else if (g_say_id == SAY_ITEM) {
+        let it: i64 = g_say_a;
+        if (it == PEPPER) { centre("HOT PEPPER", 44, c); } else if (it == BALL) { centre("FIREBALL", 44, c); } else if (it == BRIAR) { centre("BRIAR", 44, c); } else { centre("BELL GLASS", 44, c); }
+    } else { centre("GO", 44, 13); }
+    textscale(1);
+    if (g_say_id == SAY_LAP) { color(7); cursor(40, 57); text("LAP TIME "); clock_at(g_say_a, 40 + textw("LAP TIME "), 57, 7); }
+    else if (g_say_id == SAY_FINAL) {
+        if (g_say_b >= 0) {
+            color(7); cursor(20, 57); driver_name(g_say_b); text(g_say_c > 0 ? " IS " : " IS "); num(g_say_a / 10); text("."); num(g_say_a % 10); text(g_say_c > 0 ? " S BEHIND" : " S AHEAD");
+        } else { centre("ONE MORE LAP", 57, 7); }
+    } else if (g_say_id == SAY_ITEM) {
+        let it: i64 = g_say_a;
+        color(7); cursor(8, 57);
+        if (it == PEPPER) { text("A: A LONG PUSH"); } else if (it == BALL) { text("A: ROLLS AHEAD IN YOUR LANE"); } else if (it == BRIAR) { text("A: DROPS BEHIND YOU AND WAITS"); } else { text("A: STOPS ONE HIT"); }
+        if (g_say_b == 1) { cursor(120, 57); color(12); text("PLUS"); }
+    }
+}
+
+// the whole race screen after the view: HUD, the line across the middle
+fn draw_hud() {
+    let p: i64 = g_pk;
+    let lap: i64 = g_k[p].lap + 1;
+    hud_place(g_k[p].place, lap < 1 ? 1 : (lap > 3 ? 3 : lap), g_pop);
+    if (g_pop > 0) { g_pop -= 1; }
+    hud_item(g_k[p].item, g_k[p].ibig, g_k[p].roll, g_t);
+    board_ahead();
+    plate(129, 24, 29, 9); clock_at(g_race_t, 132, 26, 7);
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_at[i] = clamp_i64(((g_k[i].z / 256) * 1000) / g_len, 0, 999); }
+    hud_strip(g_at[..], p);
+    draw_say();
+}
+global g_at: i64[8];

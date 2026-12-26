@@ -1,6 +1,11 @@
-// WILDFIRE KARTS - LOOK BOOK. This is not the game: it drives a camera round the tracks and shows every screen with invented numbers, so the
-// look can be judged. The builder replaces this file; everything it imports is meant to stay (docs/planning/design_WILDFIRE_KARTS.md).
-//   LEFT / RIGHT  track or driver      UP / DOWN  page      A  faster      B  drift pose
+// WILDFIRE KARTS (cart id wildfire_karts): a kart race for Ember Pocket. One cup of four tracks, eight drivers from the Ember world, a drift
+// that has to be earned and four things to throw. Design: docs/planning/design_WILDFIRE_KARTS.md. The race itself is ported from
+// docs/planning/wildfire_karts/race_model.cjs (rules.ember and race.ember).
+//
+//   Drive:  LEFT RIGHT steer   DOWN brake   B held with LEFT or RIGHT drift   A use what you carry   START pause
+//   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
+//
+// Save slots: see save.ember (0 to 44; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
 import "colours.ember";
 import "tracks.ember";
 import "art_karts.ember";
@@ -14,99 +19,49 @@ import "hud.ember";
 import "cards.ember";
 import "title_logo.ember";
 import "menus.ember";
-
-global g_t: i64 = 0;
-global g_race_t: i64 = 0;
-global g_trk: i64 = 0;
-global g_len: i64 = 21000;
-global g_curve: i64[160];
-global g_page: i64 = 0;          // 0 race, 1 warning, 2 driver, 3 next race, 4 result, 5 cup, 6 podium, 7 why, 8 title, 9 lamps, 10 pause, 11 and 12 how to, 13 records
-global g_z: i64 = 0;
-global g_x: i64 = 0;
-global g_show: i64 = 0;
-global g_at: i64[8] = [430, 455, 390, 470, 520, 540, 350, 505];
-
-// the road of track t: the runs, smoothed twice so that a bend eases in and out
-fn load_road(t: i64) {
-    g_trk = t;
-    let n: i64 = TRK_N[t];
-    g_len = n * SEG;
-    let mut s: i64 = 0;
-    for (let mut i: i64 = 0; i < RUN_ROW / 2; i += 1) {
-        let c: i64 = TRK_RUN[t * RUN_ROW + i * 2 + 1];
-        for (let mut k: i64 = 0; k < TRK_RUN[t * RUN_ROW + i * 2]; k += 1) { g_curve[s] = c; s += 1; }
-    }
-    for (let mut p: i64 = 0; p < 2; p += 1) {
-        let first: i64 = g_curve[0];
-        let mut prev: i64 = g_curve[n - 1];
-        for (let mut i: i64 = 0; i < n; i += 1) {
-            let cur: i64 = g_curve[i];
-            let nx: i64 = i == n - 1 ? first : g_curve[i + 1];
-            g_curve[i] = (prev + 2 * cur + nx) / 4;
-            prev = cur;
-        }
-    }
-}
-fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
+import "audio.ember";
+import "save.ember";
+import "race.ember";
+import "rules.ember";
+import "render.ember";
+import "cup.ember";
+import "game.ember";
+import "screens.ember";
 
 @entry
 fn boot() -> i64 {
+    sv_load();
+    g_me = g_sv[2]; g_heat = g_sv[3] & 1;
     art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
-    load_road(0); load_race_art(0);
+    g_flame_all = true;
+    for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
+    load_road(0);
+    open_mode(M_TITLE);
     return 1;
 }
 
-fn open_page(p: i64) {
-    g_page = p; g_show = 0;
-    if (p == 2 || p == 6) { pal_cards(); art_faces(); }
-    else if (p == 8) { pal_menu(); title_logo_load(); load_road(0); }
-    else { load_race_art(g_trk); if (p == 4 || p == 5 || p == 7 || p > 10) { pal_cards(); } }
-}
-
-fn show_race(warn: bool) {
-    let cz: i64 = wrap(g_z - CAMZ, g_len);
-    let c: i64 = g_curve[g_z / SEG];
-    let dr: i64 = btn(5) ? (c >= 0 ? 1 : 0 - 1) : 0;
-    let look: i64 = dr * 10;
-    draw_world(cz, g_x * 7 / 8, look);
-    for (let mut i: i64 = 1; i < NROW * 3; i += 1) { let s: i64 = TRK_LAMP[g_trk * NROW + i / 3]; if (s >= 0) { add(V_LAMP, 0, 0, rel(cz, s * SEG + 100), (i % 3 - 1) * 560); } }
-    for (let mut i: i64 = 0; i < 8; i += 1) { if (i != g_me) { add(V_KART, i, (c > 12 || c < 0 - 12) ? (c > 0 ? 5 : 1) : 0, CAMZ - 40 + i * i * 26 + (i * 97) % 60, ((i * 391) % 1500) - 750); } }
-    add(V_BRIAR, 0, 0, 900, 0 - 300);
-    add(V_KART, g_me, dr != 0 ? (dr > 0 ? 6 : 2) : 0, CAMZ, g_x);
-    draw_things(g_t / 3);
-    let px: i64 = row_cx[76] + px_of(g_x, 76);
-    if (dr != 0) { draw_sparks(px, 130, dr, (g_t / 60) % 4, g_t); }
-    if (warn) { draw_boost(px, 130, g_t, 0); draw_bell(px, 130, 100, g_t); hud_behind(px + 24, 420, 1, g_t); hud_say("FINAL LAP", "COIL IS 0.8 S BEHIND", 12); }
-    let mut dist: i64 = 9999; let mut kind: i64 = 0; let mut right: i64 = 0;
-    for (let mut i: i64 = 0; i < NBOARD; i += 1) { let o: i64 = g_trk * 32 + i * 4; if (TRK_BOARD[o] >= 0) { let d: i64 = rel(g_z, TRK_BOARD[o] * SEG); if (d > 0 - 600 && d < dist) { dist = d; kind = TRK_BOARD[o + 2]; right = TRK_BOARD[o + 3]; } } }
-    hud_place(warn ? 1 : 4, warn ? 3 : 2, 0); hud_item(warn ? 1 : 2 + g_trk % 3, warn ? 1 : 0, 0, g_t); hud_corner(kind, right, dist, g_t);
-    plate(129, 24, 29, 9); clock_at(g_race_t + 2400, 132, 26, 7);
-    hud_strip(g_at[..], g_me);
+@on_reload
+fn reloaded() {
+    art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
+    g_tune = 0 - 1;
+    open_mode(g_mode == M_RACE ? M_NEXT : g_mode);
 }
 
 @on_tick
 fn tick() {
-    g_t += 1; g_race_t += 1; g_show += 1;
-    if (g_t == 1 && load(1) > 0) { g_z = load(1); g_x = load(2); g_me = load(3); }
-    if (g_page < 2 || g_page == 9) { let sp: i64 = btn(4) ? 14 : (load(1) > 0 ? 0 : 5); g_z = (g_z + sp) % g_len; g_sky += (g_curve[g_z / SEG] * sp) / 10; }
-    if (btnp(2)) { open_page((g_page + 13) % 14); }
-    if (btnp(3)) { open_page((g_page + 1) % 14); }
-    let step: i64 = (btnp(1) ? 1 : 0) - (btnp(0) ? 1 : 0);
-    if (step != 0) { if (g_page == 2 || g_page == 6) { g_me = (g_me + step + 8) % 8; } else { load_road((g_trk + step + 4) % 4); load_race_art(g_trk); g_z = load(1); } }
-    if (g_page < 2) { show_race(g_page == 1); return; }
-    for (let mut i: i64 = 0; i < 8; i += 1) { g_order[i] = (i * 3 + 3) % 8; let d: i64 = g_order[i]; g_pts[d] = 27 - i * 3 - i % 2; g_gain[d] = PLACE_PTS[(i * 5) % 8]; g_time[d] = 4600 + i * 71; g_was[d] = (i * 5) % 8 + 1; }
-    if (g_page == 2) { card_driver(g_me, g_t); }
-    else if (g_page == 3) { draw_world(wrap(g_t * 6, g_len), 0, 0); draw_things(0); card_next(g_trk + 1, g_t, 4, 21, g_trk == 0 ? 0 : 5710, g_trk == 0 ? 0 : 5); }
-    else if (g_page == 4) { cls(1); card_table(false, g_trk + 1, g_show / 6, g_t); card_coach("43 S IN THE GRASS.", "RED BOARD: BRAKE, OR HOLD B."); foot("A: CUP TABLE"); }
-    else if (g_page == 5) { cls(1); card_table(true, g_trk + 1, g_show / 6, g_t); card_coach("NEXT: LOTUS PIER.", "BARRELS ROLL ACROSS THE PIER."); foot("A: NEXT RACE"); }
-    else if (g_page == 6) { card_podium(4, g_t); foot("A: SEE WHY"); }
-    else if (g_page == 7) {
-        for (let mut i: i64 = 0; i < 4; i += 1) { g_why_place[i] = 2 + (i * 5) % 6; g_why_grass[i] = 90 + i * i * 130; g_why_hits[i] = (i * 7 + 1) % 4; g_why_push[i] = 9 - i * 2; }
-        card_why(4, 21, 3, 27, "WILDFIRE RIM: 21 S IN THE ASH.", "RED BOARD: HOLD B, OR BRAKE EARLY.");
-    }
-    else if (g_page == 8) { card_title((g_t / 60) % 4, false, false, g_t); }
-    else if (g_page == 9) { show_race(false); draw_lamps((g_t / 40) % 5, g_t); start_tip(g_trk); }
-    else if (g_page == 10) { show_race(false); card_pause(0); }
-    else if (g_page < 13) { card_how(g_page - 11, g_t); }
-    else { for (let mut i: i64 = 0; i < 3; i += 1) { g_rec_race[i] = TRK_PAR[i] + 40 - i * 90; g_rec_lap[i] = TRK_PAR[i] / 3 - 40; g_rec_fl[i] = 5 + i; } g_rec_cup[0] = 22100; g_rec_place[0] = 2; card_records(g_t); }
+    g_t += 1;
+    g_show += 1;
+    if (g_mode == M_RACE) { tick_race(); }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_DRIVER) { driver_tick(); }
+    else if (g_mode == M_NEXT) { next_tick(); }
+    else if (g_mode == M_RESULT) { result_tick(); }
+    else if (g_mode == M_FLAMES) { flames_tick(); }
+    else if (g_mode == M_CUP) { cup_tick(); }
+    else if (g_mode == M_PODIUM) { podium_tick(); }
+    else if (g_mode == M_WHY) { why_tick(); }
+    else if (g_mode == M_ENDING) { ending_tick(); }
+    else if (g_mode == M_RECORDS) { records_tick(); }
+    else if (g_mode == M_HOW) { how_tick(); }
+    else { ask_tick(); }
 }

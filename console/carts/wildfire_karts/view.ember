@@ -260,12 +260,12 @@ const V_BARREL: i64 = 6;
 const V_FIRE: i64 = 7;
 const V_GANTRY: i64 = 8;
 struct Vis { z: i64; kind: i64; a: i64; b: i64; lane: i64; }
-global g_vis: Vis[64];
+global g_vis: Vis[96];
 global g_nvis: i64 = 0;
 
 // z = units ahead of the camera; a, b = what the kind needs (kart: its number and pose + 4 * flip; board: kind and right; fire: 0 quiet 1 glowing 2 burning)
 fn add(kind: i64, a: i64, b: i64, z: i64, lane: i64) {
-    if (z < 239 || z > 5000 || g_nvis >= 64) { return; }
+    if (z < 239 || z > 5000 || g_nvis >= 96) { return; }
     let mut j: i64 = g_nvis;
     while (j > 0 && g_vis[j - 1].z < z) {
         g_vis[j].z = g_vis[j - 1].z; g_vis[j].kind = g_vis[j - 1].kind; g_vis[j].a = g_vis[j - 1].a; g_vis[j].b = g_vis[j - 1].b; g_vis[j].lane = g_vis[j - 1].lane;

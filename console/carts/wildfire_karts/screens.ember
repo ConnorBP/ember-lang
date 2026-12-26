@@ -1,0 +1,146 @@
+// WILDFIRE KARTS - one tick of every screen that is not the race: what the buttons do there, and which screen comes next.
+
+fn ask_tick() {
+    pal_menu();
+    draw_backdrop(g_t);
+    panel(30, 50, 100, 40, 12);
+    centre("START A NEW CUP?", 56, 12);
+    color(7); cursor(34, 65); text("THE CUP UNDER WAY IS LOST.");
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let x: i64 = 46 + i * 40;
+        if (g_ask == i) { color(12); rect(x - 3, 77, 28, 9); }
+        color(g_ask == i ? 0 : 7); cursor(x, 79); if (i == 0) { text("YES"); } else { text("NO"); }
+    }
+    if (btnp(0) || btnp(1)) { g_ask = 1 - g_ask; sfx_click(); }
+    if (btnp(5)) { open_mode(M_TITLE); }
+    if (btnp(4)) { if (g_ask == 0) { g_after = 0; open_mode(M_DRIVER); } else { open_mode(M_TITLE); } g_ask = 1; }
+}
+// the night road of the title, without its logo and menu: behind the ending and the question
+fn draw_backdrop(t: i64) {
+    color(2); rect(0, 0, 160, 58);
+    for (let mut i: i64 = 0; i < 20; i += 1) { pset((i * 53 + 7) % 160, (i * 31) % 52, (t / 20 + i) % 6 == 0 ? 7 : 6); }
+    hills(t / 6 % 1280, 4, 10, 1);
+    draw_road(0, (t * 8) % g_len, 0, 0);
+    for (let mut i: i64 = 7; i >= 1; i -= 1) {
+        let dy: i64 = 60 + (i % 2) * 9 - (i / 6) * 16;
+        let l: i64 = (i % 4) * 620 - 930 + sin32(t / 6 + i * 9);
+        draw_kart((i + 7) % 8, row_cx[dy] + px_of(l, dy), HZ + dy, dy, 0, 0, t / 3);
+    }
+}
+
+fn title_tick() {
+    card_title(g_sel, g_resume && !g_newcup, sv_wild_open(), g_t);
+    if (sv_wild_open()) { color(g_heat == 0 ? 11 : 10); cursor(118, 70); text(g_heat == 0 ? "WARM" : "WILD"); }
+    if (g_resume && g_sel == 0) { foot(g_newcup ? "LEFT RIGHT: GO ON   A: NEW CUP" : "LEFT RIGHT: NEW CUP  A: GO ON"); }
+    if (btnp(2)) { g_sel = (g_sel + 3) % 4; sfx_click(); }
+    if (btnp(3)) { g_sel = (g_sel + 1) % 4; sfx_click(); }
+    if (btnp(0) || btnp(1)) {
+        if (g_resume && g_sel == 0) { g_newcup = !g_newcup; sfx_click(); }
+        else if (sv_wild_open()) { g_heat = 1 - g_heat; g_sv[3] = g_heat; sfx_click(); }
+    }
+    if (btnp(4) || btnp(6)) {
+        if (g_sel == 0) {
+            if (g_resume && !g_newcup) { if (cup_load()) { open_mode(M_NEXT); } }
+            else if (g_resume) { g_ask = 1; open_mode(M_ASK); }
+            else { g_after = 0; g_me = g_sv[2]; open_mode(M_DRIVER); }
+        } else if (g_sel == 1) { g_after = 1; g_me = g_sv[2]; open_mode(M_DRIVER); }
+        else if (g_sel == 2) { open_mode(M_RECORDS); }
+        else { g_how = 0; open_mode(M_HOW); }
+    }
+}
+fn driver_tick() {
+    card_driver(g_me, g_t);
+    if (btnp(0)) { g_me = (g_me + 7) % 8; sfx_click(); }
+    if (btnp(1)) { g_me = (g_me + 1) % 8; sfx_click(); }
+    if (btnp(5)) { open_mode(M_TITLE); }
+    if (btnp(4)) {
+        g_sv[2] = g_me;
+        if (g_after == 0) { cup_new(); g_trk = 0; } else { g_cup = false; g_trk = 0; grid_first(); }
+        open_mode(M_NEXT);
+    }
+}
+fn next_tick() {
+    g_race_t = g_t;
+    draw_world(wrap(g_t * 6, g_len), 0, 0);
+    draw_things(0);
+    let place: i64 = cup_place_of(g_me);
+    card_next(g_cup ? g_cup_race + 1 : 1, g_t, place, g_pts[g_me], g_sv[28 + g_trk], g_sv[36 + g_trk]);
+    if (!g_cup) {
+        panel(4, 4, 152, 18, 12); color(12); cursor(9, 10); text("ONE RACE"); color(7); cursor(80, 10); text("LEFT RIGHT: TRACK");
+        let n: i64 = open_tracks();
+        if (btnp(0) || btnp(1)) { g_trk = (g_trk + (btnp(1) ? 1 : n - 1)) % n; load_road(g_trk); load_race_art(g_trk); tune_for(1 + g_trk); sfx_click(); }
+    }
+    if (btnp(5)) { open_mode(M_TITLE); }
+    if (btnp(4)) { race_begin(); }
+}
+fn result_tick() {
+    cls(1);
+    g_order = g_rord;
+    card_table(false, g_cup ? g_cup_race + 1 : g_trk + 1, g_show / 6, g_t);
+    card_coach(g_coach_kind, g_coach_n, g_coach_m, g_trk);
+    foot(g_show < 50 ? "A: SHOW ALL" : "A: ON");
+    if (btnp(4)) { if (g_show < 50) { g_show = 50; } else { after_result(); } }
+}
+fn flames_tick() {
+    cls(1);
+    panel(20, 30, 120, 70, 12);
+    centre("FLAMES", 36, 12);
+    color(7); cursor((160 - track_name_w(g_trk)) / 2, 48); track_name(g_trk);
+    let shown: i64 = (g_show > 20 ? 1 : 0) | (g_show > 40 ? 2 : 0) | (g_show > 60 ? 4 : 0);
+    card_flames(g_old_fl | (g_new_fl & shown), 54, 70);
+    if (g_show == 21 || g_show == 41 || g_show == 61) { sfx_ready(); }
+    foot("A: ON");
+    if (btnp(4) && g_show > 30) { g_new_fl = 0; next_after_flames(); }
+}
+fn next_line(t: i64, x: i64, y: i64) {
+    cursor(x, y); text("NEXT: "); track_name(t); cursor(x, y + 7);
+    if (t == 1) { text("BARRELS ROLL ACROSS THE PIER."); } else if (t == 2) { text("ICE: NO DRIFT, HARD TO STEER."); } else if (t == 3) { text("VENTS GLOW, THEN BURN."); } else { text("ARROWS ON THE ROAD PUSH YOU."); }
+}
+fn cup_tick() {
+    cls(1);
+    g_order = g_cord;
+    card_table(true, g_cup_race + 1, 8, g_t);
+    color(0); rect(0, 121, 160, 14); color(11); rect(0, 121, 160, 1); color(7);
+    if (g_cup_race < 3) { next_line(g_cup_race + 1, 6, 124); foot("A: NEXT RACE"); }
+    else { cursor(6, 124); text("THE CUP IS OVER."); cursor(6, 131); text("EIGHT DRIVERS, FOUR TRACKS."); foot("A: THE PODIUM"); }
+    if (btnp(4)) {
+        if (g_cup_race < 3) { g_cup_race += 1; g_trk = g_cup_race; grid_from_result(); open_mode(M_NEXT); }
+        else { g_order = g_cord; open_mode(M_PODIUM); }
+    }
+}
+fn podium_tick() {
+    g_order = g_cord;
+    card_podium(g_cup_place, g_t);
+    if (g_show == 30) { if (g_cup_place <= 3) { sfx_fanfare(); } }
+    foot("A: SEE WHY");
+    if (btnp(4) && g_show > 90) { open_mode(M_WHY); }
+}
+fn why_tick() {
+    let first: i64 = g_cord[0];
+    card_why(g_cup_place, g_pts[g_me], first, g_pts[first], g_coach_kind, g_coach_n, g_coach_m, g_why_worst);
+    if (btnp(4)) { if (g_cup_place <= 3) { g_end_page = 0; open_mode(M_ENDING); } else { open_mode(M_TITLE); } }
+}
+fn ending_tick() {
+    draw_backdrop(g_t);
+    panel(8, 62, 144, 62, 12);
+    color(7);
+    if (g_cup_place == 1) {
+        centre("THE LAST LANTERN OF THE RIM IS LIT.", 70, 12);
+        cursor(14, 82); text("ALL NIGHT THE EIGHT DRIVE HOME BY IT."); cursor(14, 94); text("THE CUP BURNS ON YOUR SHELF.");
+    } else {
+        cursor(14, 70); text("THE CUP WENT TO "); driver_name(g_cord[0]); text(".");
+        cursor(14, 82); text("BUT THE WHOLE ROAD KNOWS YOUR KART NOW."); cursor(14, 94); text("NEXT SUMMER, THEN.");
+    }
+    if (g_wild_new) { color(10); cursor(14, 108); text("THE WILD CUP IS OPEN."); }
+    foot("A: TITLE");
+    if (btnp(4) && g_show > 90) { open_mode(M_TITLE); }
+}
+fn records_tick() {
+    card_records(g_t);
+    if (btnp(5) || btnp(4)) { open_mode(M_TITLE); }
+}
+fn how_tick() {
+    card_how(g_how, g_t);
+    if (btnp(4)) { if (g_how == 0) { g_how = 1; } else { open_mode(M_TITLE); } }
+    if (btnp(5)) { if (g_how == 1) { g_how = 0; } else { open_mode(M_TITLE); } }
+}

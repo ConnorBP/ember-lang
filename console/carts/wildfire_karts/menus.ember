@@ -113,7 +113,7 @@ global g_why_place: i64[4];
 global g_why_grass: i64[4];       // ticks beside the road
 global g_why_hits: i64[4];        // hits taken
 global g_why_push: i64[4];        // drift pushes won
-fn card_why(place: i64, points: i64, first: i64, first_pts: i64, a: u8[], b: u8[]) {
+fn card_why(place: i64, points: i64, first: i64, first_pts: i64, kind: i64, n: i64, m: i64, tr: i64) {
     cls(1); panel(3, 2, 154, 23, 12);
     textscale(2); color(place <= 3 ? 12 : 7); cursor(8, 6); num(place); textscale(1); ordinal(place); color(7);
     cursor(38, 6); num(points); text(" POINTS"); color(6); cursor(38, 14); if (place == 1) { text("THE CUP IS YOURS"); } else { num(first_pts - points); text(" LESS THAN "); driver_name(first); }
@@ -126,6 +126,6 @@ fn card_why(place: i64, points: i64, first: i64, first_pts: i64, a: u8[], b: u8[
         color(g_why_hits[i] > 2 ? 10 : 7); cursor(122, y + 5); num(g_why_hits[i]);
         color(g_why_push[i] < 5 ? 10 : 13); cursor(142, y + 5); num(g_why_push[i]);
     }
-    panel(3, 101, 154, 29, 11); color(11); cursor(9, 106); text("NEXT TIME"); color(7); cursor(9, 114); text(a); cursor(9, 121); text(b);
+    panel(3, 101, 154, 29, 11); color(11); cursor(9, 106); text("NEXT TIME"); color(7); coach_text(kind, n, m, tr, 9, 114);
     foot("A: ON");
 }

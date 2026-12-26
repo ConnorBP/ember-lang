@@ -1,0 +1,54 @@
+// WILDFIRE KARTS - the save: slots 0 to 44 and a checksum in 44. A mirror lives in g_sv; the cart reads it at the start, writes it on events only
+// (before a race, after it, when a cup breaks off, a record), never every tick. 54 to 57 belong to the test harness, 58 to 63 to the scoreboard.
+//
+//   0 magic  1 version  2 driver  3 heat  4 bits: bit 0 WILD open, 1 to 8 tips read (2 bits each), 9 to 12 things explained
+//   5 cup under way: 0 none, else next race 1..4, +8 WILD, +16 * driver     6 to 13 cup points by driver     14 to 21 cup times by driver
+//   22 order of the last race 3 bits each    23 ticks driven in a race that was broken off    24 to 27 per race: place 4, grass seconds 10, hits 6, pushes 6 bits
+//   28 to 31 best race   32 to 35 best lap   36 to 39 flames (3 bits)   40, 41 best cup time WARM, WILD   42, 43 best cup place   44 checksum
+
+const SV_MAGIC: i64 = 0x574B31;
+const SV_LEN: i64 = 45;
+global g_sv: i64[45];
+
+fn sv_sum() -> i64 {
+    let mut h: i64 = 7771;
+    for (let mut i: i64 = 0; i < 44; i += 1) { h = ((h ^ (g_sv[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF; }
+    return h;
+}
+fn sv_new() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = 0; }
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1;
+}
+// every field back into its range: a hand-edited slot never reaches the game
+fn sv_clamp() {
+    g_sv[2] = g_sv[2] & 7; g_sv[3] = g_sv[3] & 1; g_sv[4] = g_sv[4] & 0x1FFF;
+    if (g_sv[5] < 0 || g_sv[5] > 8 * 2 + 4 + 16 * 7) { g_sv[5] = 0; }
+    if ((g_sv[5] & 7) > 4) { g_sv[5] = 0; }
+    for (let mut i: i64 = 6; i < 22; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    g_sv[22] = g_sv[22] & 0xFFFFFF;
+    if (g_sv[23] < 0 || g_sv[23] > 99999) { g_sv[23] = 0; }
+    for (let mut i: i64 = 24; i < 28; i += 1) { if (g_sv[i] < 0) { g_sv[i] = 0; } g_sv[i] = g_sv[i] & 0x3FFFFFF; }
+    for (let mut i: i64 = 28; i < 36; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 36; i < 40; i += 1) { g_sv[i] = g_sv[i] & 7; }
+    for (let mut i: i64 = 40; i < 42; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
+    for (let mut i: i64 = 42; i < 44; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 8) { g_sv[i] = 0; } }
+}
+// read the block; a wrong magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = load(i); }
+    if (g_sv[0] != SV_MAGIC || g_sv[1] != 1 || g_sv[44] != sv_sum()) { sv_new(); }
+    sv_clamp();
+}
+fn sv_commit() {
+    sv_clamp();
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1; g_sv[44] = sv_sum();
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { save(i, g_sv[i]); }
+}
+fn sv_bit(b: i64) -> bool { return ((g_sv[4] >> b) & 1) != 0; }
+fn sv_setbit(b: i64) { g_sv[4] = g_sv[4] | (1 << b); }
+// how often tip n was read (0 to 2)
+fn sv_tip(n: i64) -> i64 { return (g_sv[4] >> (1 + n * 2)) & 3; }
+fn sv_tip_read(n: i64) { let v: i64 = sv_tip(n); if (v < 2) { g_sv[4] = (g_sv[4] & ~(3 << (1 + n * 2))) | ((v + 1) << (1 + n * 2)); } }
+fn sv_wild_open() -> bool { return sv_bit(0); }
+fn sv_explained(item: i64) -> bool { return sv_bit(8 + item); }       // item 1..4
+fn sv_pack(place: i64, grass_s: i64, hits: i64, push: i64) -> i64 { return (place & 15) | ((clamp_i64(grass_s, 0, 1023)) << 4) | ((clamp_i64(hits, 0, 63)) << 14) | ((clamp_i64(push, 0, 63)) << 20); }
