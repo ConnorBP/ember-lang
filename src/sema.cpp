@@ -2990,6 +2990,9 @@ struct Checker {
     std::vector<GlobalDecl> tc_hidden_globals;
     void tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls);
     bool tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es);
+    // `keys(m)` / `values(m)` as the source of a list copy: 0 = not that call, 1 = keys, 2 = values (src = the map's path, mt its type),
+    // -1 = refused (reported). dst is the list the entries are copied into.
+    int tc_take_kv_source(ExprPtr& init, const Type* dst, ExprPtr& src, const Type*& mt);
     void tc_check_list_reentry();
     const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
     const Type* tc_items_deref(const Type* t) const {          // ... through one `*T` auto-deref
@@ -11682,12 +11685,30 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 // takes anything else keeps its normal resolution.
 bool Checker::tc_try_builtin_call(CallExpr& c) {
     const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
-                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve";
+                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve" || c.name == "resize";
     // An expression can be checked more than once (the index of a name that does not exist, a value tried against a wanted type): a call that is written out
     // already keeps what it got, and one that was refused (an error is reported) keeps its type without a second message.
     if (c.tc_lowered) return true;
     if (tc_refused_.count(&c)) return true;
     const bool is_map_fn = (c.name == "has" || c.name == "get") && tc_any_map();
+    if ((c.name == "keys" || c.name == "values") && tc_any_map() && c.module_alias.empty() && !c.indirect_target && !c.lambda_target &&
+        !natives->count(c.name) && !script_slots->count(c.name) && !lookup_var(c.name)) {
+        Expr* a0 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
+        const Type* mp = a0 && tc::is_pure_path(*a0) ? tc_peek(*a0) : nullptr;
+        if (tc_is_map(mp)) {   // anywhere but the right side of a list's `=` or `let`
+            const Type* want = c.name == "keys" ? tc_gmap_key(mp) : tc_glist_elem(mp);
+            const std::string mn = expr_chain_text(*a0);
+            if (want && (tc_is_textkey(want) || tc_is_textval(want)))
+                sema_err("the " + c.name + " of " + mn + " would be a list of texts, which lists do not hold yet: walk the map with `for (" +
+                    (c.name == "keys" ? "k" : "k, v") + " in " + mn + ")`", c.loc.line, c.loc.col);
+            else
+                sema_err(c.name + "(" + mn + ") only copies into a list: write `let xs: " + (want ? want->to_string() : std::string("T")) + "[..] = " +
+                    c.name + "(" + mn + ");` or `xs = " + c.name + "(" + mn + ");` first, and use xs", c.loc.line, c.loc.col);
+            c.ty = err_type();
+            tc_refused_.insert(&c);
+            return true;
+        }
+    }
     if ((c.name != "len" && c.name != "cap" && c.name != "pop" && c.name != "swap_remove" && !is_stmt_builtin && !is_map_fn) ||
         !c.module_alias.empty() || c.indirect_target || c.lambda_target)
         return false;
@@ -12620,6 +12641,40 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
 }
 
 
+// ---- GA-LANG-14 phase 4: keys(m) and values(m), copied into a list ----
+int Checker::tc_take_kv_source(ExprPtr& init, const Type* dst, ExprPtr& src, const Type*& mt) {
+    auto* c = init ? ast_as<CallExpr*>(init.get()) : nullptr;
+    if (!c || (c->name != "keys" && c->name != "values") || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return 0;
+    if (natives->count(c->name) || script_slots->count(c->name) || lookup_var(c->name)) return 0;
+    if (!current_ns.empty() && (natives->count(current_ns + "::" + c->name) || script_slots->count(current_ns + "::" + c->name))) return 0;
+    ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
+    const size_t nargs = c->receiver ? c->args.size() : (c->args.empty() ? 0 : c->args.size() - 1);
+    if (!a1 || !*a1 || !tc::is_pure_path(**a1)) return 0;
+    const Type* m = tc_peek(**a1);
+    if (!tc_is_map(m)) return 0;
+    const bool is_keys = c->name == "keys";
+    const Loc l = c->loc;
+    const std::string mname = expr_chain_text(**a1);
+    const Type* want = is_keys ? tc_gmap_key(m) : tc_glist_elem(m);
+    if (nargs != 0) { sema_err(c->name + " expects (map)", l.line, l.col); return -1; }
+    if (!want) return -1;
+    if (tc_is_textkey(want) || tc_is_textval(want)) {
+        sema_err(std::string(is_keys ? "the keys" : "the values") + " of " + mname + " would be a list of texts, which lists do not hold yet: "
+            "walk the map with `for (" + (is_keys ? "k" : "k, v") + " in " + mname + ")`", l.line, l.col);
+        return -1;
+    }
+    if (!dst || !tc_is_glist(dst) || tc_is_map(dst) || !tc_glist_elem(dst) || tc_glist_elem(dst)->to_string() != want->to_string()) {
+        const std::string lt = want->to_string() + "[..]";
+        sema_err(c->name + "(" + mname + ") is a list of " + want->to_string() + " copied into a growable list of that type: write `let xs: " + lt +
+            " = " + c->name + "(" + mname + ");` or `xs = " + c->name + "(" + mname + ");`", l.line, l.col);
+        return -1;
+    }
+    ExprPtr path = std::move(*a1);
+    src = std::move(path);
+    mt = m;
+    return is_keys ? 1 : 2;
+}
+
 // ---- GA-LANG-14 phase 2: local lists and copies ----
 
 // `let xs: T[..] = <init>;` becomes a reference to a hidden global place, emptied by the declaration, then filled:
@@ -12634,7 +12689,16 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
     bool has_init = ls.init != nullptr;
     const bool ismap = tc::is_map(lt);
     const Type* src_ty = nullptr;   // a copy of another map
-    if (ismap && al) {
+    int kv = 0;                     // keys(m) = 1 / values(m) = 2: the entries of a map copied into this list
+    const Type* kv_mt = nullptr;
+    if (has_init && !al) {
+        ExprPtr kvsrc;
+        kv = tc_take_kv_source(ls.init, lt, kvsrc, kv_mt);
+        if (kv > 0) ls.init = std::move(kvsrc);
+        else if (kv < 0) { ls.init.reset(); has_init = false; kv = 0; }
+    }
+    if (kv > 0) {
+    } else if (ismap && al) {
         sema_err("a map starts empty or is a copy of another map: `let " + ls.name + ": " + lt->to_string() + ";`, then `" + ls.name +
             "[k] = v;`", ls.init->loc.line, ls.init->loc.col);
         al = nullptr; ls.init.reset(); has_init = false;
@@ -12702,7 +12766,11 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
         const std::string iname = tc::temp_name("i", K), nname = tc::temp_name("n", K);
         pre.push_back(tc::let(nname, std::make_shared<Type>(type_i64()), tc::field(tc::clone_pure(*src), "len", l), false, l));
         Block body;
-        if (ismap && src_ty) {   // dst[key i] = value i, in the order of the source
+        if (kv > 0) {   // push(dst, keys[i]) or push(dst, values[i]) of the map, in its order
+            std::vector<ExprPtr> a; a.push_back(tc::ident(ls.name, l));
+            a.push_back(tc::index(kv == 1 ? tc_gmap_keys_view(*src, kv_mt, l) : tc_gmap_values_view(*src, kv_mt, l), tc::ident(iname, l), l));
+            body.stmts.push_back(tc::expr_stmt(tc::call("push", std::move(a), l), l));
+        } else if (ismap && src_ty) {   // dst[key i] = value i, in the order of the source
             ExprPtr keyx = tc_is_textkey(tc_gmap_key(src_ty)) ? tc_gmap_text_key(*src, src_ty, [&]() { return tc::ident(iname, l); }, l)
                                                               : tc::index(tc_gmap_keys_view(*src, src_ty, l), tc::ident(iname, l), l);
             // a text value is copied as the text it names in the source's letters, never as the {start, end} of them
@@ -12740,6 +12808,30 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
     auto& out = bs->block.stmts;
     ArrayLit* al = ast_as<ArrayLit*>(a->value.get());
     const bool ismap = tc_is_map(lt);
+    {   // ys = keys(m); ys = values(m);
+        ExprPtr kvsrc; const Type* kvmt = nullptr;
+        const int kvk = al ? 0 : tc_take_kv_source(a->value, lt, kvsrc, kvmt);
+        if (kvk < 0) { b.stmts[si] = std::move(bs); return true; }
+        if (kvk > 0) {
+            const int K = tc_counter++;
+            const std::string nname = tc::temp_name("n", K), iname = tc::temp_name("i", K);
+            auto call1 = [&](const char* name, ExprPtr x, ExprPtr y) {
+                std::vector<ExprPtr> av; av.push_back(std::move(x)); if (y) av.push_back(std::move(y));
+                return tc::expr_stmt(tc::call(name, std::move(av), l), l);
+            };
+            out.push_back(tc::let(nname, std::make_shared<Type>(type_i64()), tc::field(tc::clone_pure(*kvsrc), "len", l), false, l));
+            out.push_back(call1("reserve", tc::clone_pure(*a->target), tc::ident(nname, l)));
+            out.push_back(call1("clear", tc::clone_pure(*a->target), nullptr));
+            Block body;
+            body.stmts.push_back(call1("push", tc::clone_pure(*a->target),
+                tc::index(kvk == 1 ? tc_gmap_keys_view(*kvsrc, kvmt, l) : tc_gmap_values_view(*kvsrc, kvmt, l), tc::ident(iname, l), l)));
+            out.push_back(tc::for_stmt(tc::let(iname, std::make_shared<Type>(type_i64()), tc::int_lit(0, l), true, l),
+                tc::binary(BinExpr::Op::Lt, tc::ident(iname, l), tc::ident(nname, l), l),
+                tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add), std::move(body), l));
+            b.stmts[si] = std::move(bs);
+            return true;
+        }
+    }
     if (ismap && al) {
         sema_err("a map is emptied with clear(" + expr_chain_text(*a->target) + ") and filled with `" + expr_chain_text(*a->target) +
             "[k] = v;`, or copied from a map of the same type", a->loc.line, a->loc.col);

@@ -1,0 +1,46 @@
+// expect: 508154843
+// GA-LANG-14 phase 4: `ys = keys(m)` and `let ys: V[..] = values(m)` copy the keys or the values of a map into a list, in the order of the map.
+enum Kind : u8 { A, B, C }
+struct Loot { gold: i64; tag: u8; }
+global m: map[u16]Loot;
+global ks: u16[..];
+global vs: Loot[..];
+global kinds: map[Kind]f64;
+global kk: Kind[..];
+global ff: f64[..];
+global rows: map[i64]i64[2];
+global rv: i64[2][..];
+
+fn total(m: map[i64]i64) -> i64 {
+    let ys: i64[..] = values(m);
+    let xs: i64[..] = keys(m);
+    let mut s: i64 = 0;
+    for (i, y in ys) { s = s * 10 + y + xs[i]; }
+    return s;
+}
+global plain: map[i64]i64;
+fn main() -> i64 {
+    m[300] = Loot { gold: 5, tag: 1 };
+    m[7] = Loot { gold: 6, tag: 2 };
+    m[65535] = Loot { gold: 7, tag: 3 };
+    push(ks, 99);            // overwritten by the copy
+    ks = keys(m);
+    vs = values(m);
+    kinds[Kind::C] = 1.5; kinds[Kind::A] = 2.5;
+    kk = keys(kinds);
+    ff = values(kinds);
+    rows[4] = [1, 2]; rows[3] = [5, 6];
+    rv = values(rows);
+    plain[2] = 20; plain[1] = 10;
+    remove(plain, 2);
+    plain[5] = 50;
+    let mut s: i64 = 0;
+    for (i, k in ks) { s = s * 1000 + k as i64 + vs[i].gold; }
+    for (i, k in kk) { s = s * 10 + k as i64 + (ff[i] * 2.0) as i64; }
+    for (i, r in rv) { s += r[0] * 100 + r[1] + i; }
+    let local: u16[..] = keys(m);
+    let lv: Loot[..] = values(m);
+    s += len(local) + (lv[2].tag as i64) * 100000;
+    remove(m, 300);                       // the copies are lists of their own
+    return s % 1000000007 + len(ks) * 7 + total(plain);
+}

@@ -1,0 +1,4 @@
+// expect-error: is a list of i64
+global m: map[i64]i64;
+global n: map[i64]i64;
+fn main() -> i64 { m[1] = 1; n = keys(m); return 0; }
