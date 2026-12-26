@@ -3205,6 +3205,45 @@ int main() {
         }
     }
 
+    // The same rule at a join: the value is defined in the entry block, one arm clears its home, the duplicate is
+    // computed in the join. The walk of the dominator tree never sees the arm's clear.
+    {
+        Lowered none;
+        auto build = [&](bool take_clearing_arm) {
+            ThinFunction f;
+            f.name = "diamond";
+            f.frame.frame_size = 256; f.frame.rbx_save_offset = -8;
+            f.frame.next_local_off = 200; f.frame.arg_temps_base = -200;
+            f.ret_type = &type_i64();
+            f.frame.gc_ptr_frame_offs = {-24};
+            ThinBlock b0; b0.id = 0;
+            b0.instrs = {mk(ThinOp::ConstInt, 1, 0, 0, 5, -16), mk(ThinOp::Add, 2, 1, 0, 3, -24),
+                         mk(ThinOp::ConstInt, 6, 0, 0, take_clearing_arm ? 1 : 0, -64)};
+            b0.term.kind = TermKind::Branch; b0.term.cond = 6; b0.term.target = 1; b0.term.false_target = 2;
+            ThinBlock b1; b1.id = 1;
+            b1.instrs = {mk(ThinOp::ConstInt, 5, 0, 0, 0, -56), mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24)};
+            b1.term.kind = TermKind::Jmp; b1.term.target = 3;
+            ThinBlock b2; b2.id = 2;
+            b2.term.kind = TermKind::Jmp; b2.term.target = 3;
+            ThinBlock b3; b3.id = 3;
+            b3.instrs = {mk(ThinOp::Add, 9, 1, 0, 3, -32), mk(ThinOp::Add, 4, 9, 1, 0, -48)};
+            b3.term.kind = TermKind::Return; b3.term.ret = 4;
+            f.blocks = {b0, b1, b2, b3};
+            return f;
+        };
+        for (int arm = 0; arm < 2; ++arm) {
+            ThinFunction f = build(arm == 1);
+            bool t0 = false, t1 = false;
+            const int64_t before = interp_run(f, none, {}, &t0);
+            run_pass(ext_opt::GVNPass{}, f);
+            const int64_t got = interp_run(f, none, {}, &t1);
+            std::printf("  diamond arm=%d: before=%lld after=%lld\n", arm, (long long)before, (long long)got);
+            ck(!t0 && !t1 && before == 13 && got == 13,
+               arm ? "home rule: gvn keeps a value whose home an arm clears (join use, clearing arm taken)"
+                   : "home rule: gvn at a join (clearing arm not taken)");
+        }
+    }
+
     run_repair_pass_checks();
     run_round2_checks();
     run_round3_checks();

@@ -15,7 +15,7 @@
 // Slot number 0 means "no layout recorded" and never equals a call site's.
 // This file mirrors the interpreter's K1 classification (thin_interp.cpp:
 // push_param_words / call_words_match / call_rets_match); the two must stay
-// in step (tests/call_layout_test.cpp compares them on real programs).
+// in step (console/tests/jit_call_layout_test.cpp runs matching and mismatching calls on both).
 #pragma once
 #include <cstdint>
 #include <mutex>
