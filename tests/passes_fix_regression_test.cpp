@@ -3166,6 +3166,45 @@ int main() {
            "ssa: a copy of a value homed inside a struct-return destination is not promoted");
     }
 
+    // ─── Producer-Home Rule: cse / gvn never rename a use to a value whose
+    // GC-rooted home is cleared between the duplicate and the use ───
+    {
+        Lowered none;
+        for (int which = 0; which < 4; ++which) {
+            // which 0/1: the duplicate comes BEFORE the clear (cse merges it
+            // at once); 2/3: AFTER it (gvn has no producer-home check).
+            const bool after = which >= 2;
+            const bool use_gvn = (which & 1) != 0;
+            std::vector<ThinInstr> ins = {
+                mk(ThinOp::ConstInt, 1, 0, 0, 5, -16),
+                mk(ThinOp::Add, 2, 1, 0, 3, -24)};
+            ThinInstr dup = mk(ThinOp::Add, 9, 1, 0, 3, -32);
+            ThinInstr use3 = mk(ThinOp::Add, 3, 2, 0, 1, -40);
+            ThinInstr zero = mk(ThinOp::ConstInt, 5, 0, 0, 0, -56);
+            ThinInstr clr = mk(ThinOp::StoreFrame, 0, 5, 0, 0, -24);
+            ThinInstr fin = mk(ThinOp::Add, 4, 9, 3, 0, -48);
+            if (!after) ins.push_back(dup);
+            ins.push_back(use3); ins.push_back(zero); ins.push_back(clr);
+            if (after) ins.push_back(dup);
+            ins.push_back(fin);
+            ThinFunction f = one_block(ins, 4);
+            f.frame.gc_ptr_frame_offs = {-24};
+            f.ret_type = &type_i64();
+            bool t0 = false, t1 = false;
+            const int64_t before = interp_run(f, none, {}, &t0);
+            if (use_gvn) run_pass(ext_opt::GVNPass{}, f);
+            else         run_pass(ext_opt::CSEPass{}, f);
+            const int64_t got = interp_run(f, none, {}, &t1);
+            static const char* names[4] = {
+                "home rule: cse keeps a value whose home is cleared before a renamed use (dup before clear)",
+                "home rule: gvn keeps a value whose home is cleared before a renamed use (dup before clear)",
+                "home rule: cse keeps a value whose home is cleared before a renamed use (dup after clear)",
+                "home rule: gvn keeps a value whose home is cleared before a renamed use (dup after clear)"};
+            std::printf("  home rule %d: before=%lld (trap %d) after=%lld (trap %d)\n", which, (long long)before, int(t0), (long long)got, int(t1));
+            ck(!t0 && !t1 && before == 17 && got == before, names[which]);
+        }
+    }
+
     run_repair_pass_checks();
     run_round2_checks();
     run_round3_checks();

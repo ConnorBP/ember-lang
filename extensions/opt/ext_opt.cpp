@@ -758,6 +758,34 @@ bool writes_value_home(const ThinInstr& in, const ValueHomes& homes, VReg v) {
     return false;
 }
 
+// Producer-Home Rule, forward half. Renaming the uses of `old_vreg` (from
+// instrs[from] on, up to the first definition of either name, plus the
+// terminator when `term_use`) to `new_vreg` makes every renamed use read
+// `new_vreg`, whose frame home the emitters read. When an instruction between
+// the merge point and a renamed use writes that home (the lowering zeroes a
+// GC-rooted spill home right after the value's last use), the use would read
+// the cleared cell: the merge must be declined. An instruction that both
+// reads and writes (a use and its own home write) reads before it writes.
+// Shared by CSE and GVN.
+bool rename_reads_cleared_home(const std::vector<ThinInstr>& instrs, size_t from,
+                               VReg old_vreg, VReg new_vreg, bool term_use,
+                               const ValueHomes& homes) {
+    if (homes.find(new_vreg) == homes.end()) return false;
+    bool written = false;
+    size_t i = from;
+    for (; i < instrs.size(); ++i) {
+        const ThinInstr& use = instrs[i];
+        // replace_uses stops before an instruction defining either name.
+        if (use.dst == old_vreg || use.dst == new_vreg) return false;
+        bool uses = use.src1 == old_vreg || use.src2 == old_vreg;
+        for (VReg arg : use.args)
+            if (arg == old_vreg) uses = true;
+        if (uses && written) return true;
+        if (writes_value_home(use, homes, new_vreg)) written = true;
+    }
+    return term_use && written;
+}
+
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1571,6 +1599,18 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     break;
                 }
             }
+            if (rename_reads_cleared_home(
+                    blk.instrs, i + 1, old_dst, new_dst,
+                    !old_dst_redefined &&
+                        (blk.term.cond == old_dst || blk.term.ret == old_dst),
+                    cse_homes)) {
+                const uint64_t number = next_number++;
+                vreg_number[in.dst] = number;
+                representative[number] = in.dst;
+                expressions[key] = {number, in.dst};
+                ++i;
+                continue;
+            }
             replace_uses(i + 1, old_dst, new_dst);
             if (!old_dst_redefined && blk.term.cond == old_dst)
                 blk.term.cond = new_dst;
@@ -1998,6 +2038,35 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
         return false;
     };
 
+    // Producer-Home Rule at joins: a write of a representative's home in a
+    // sibling arm or a loop body is never seen by the dominator-scoped walk.
+    // A value counts as clobbered when any instruction other than its own
+    // producers writes its home (computed once, only if a join exists). Over a
+    // size budget every homed value counts, which only loses merges.
+    const ValueHomes gvn_homes = compute_value_homes(f);
+    std::unordered_set<VReg> clobbered_homes;
+    bool clobbered_ready = false;
+    auto home_clobbered = [&](VReg v) -> bool {
+        if (!clobbered_ready) {
+            clobbered_ready = true;
+            size_t n = 0;
+            for (const auto& b : f.blocks) n += b.instrs.size();
+            const bool all = n * gvn_homes.size() > 20000000;
+            for (const auto& kv : gvn_homes) {
+                if (all) { clobbered_homes.insert(kv.first); continue; }
+                for (const auto& b : f.blocks) {
+                    bool hit = false;
+                    for (const auto& w : b.instrs)
+                        if (w.dst != kv.first && writes_value_home(w, gvn_homes, kv.first)) {
+                            hit = true; break;
+                        }
+                    if (hit) { clobbered_homes.insert(kv.first); break; }
+                }
+            }
+        }
+        return clobbered_homes.count(v) != 0;
+    };
+
     // Process one block's instructions against the inherited (dominator-scoped)
     // expression table, then recurse into dominator-tree children.
     std::function<void(size_t)> process = [&](size_t bi) {
@@ -2024,7 +2093,8 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
                 const bool memory =
                     it->first.op == static_cast<uint16_t>(ThinOp::LoadFrame) ||
                     it->first.op == static_cast<uint16_t>(ThinOp::LoadGlobal);
-                if (memory || multi_def.count(it->second.representative))
+                if (memory || multi_def.count(it->second.representative) ||
+                    home_clobbered(it->second.representative))
                     it = expressions.erase(it);
                 else ++it;
             }
@@ -2047,6 +2117,16 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
                         it = expressions.erase(it);
                     else ++it;
                 }
+            }
+
+            // Producer-Home Rule: a representative whose frame home `in`
+            // overwrites (the lowering clears a GC-rooted spill home right
+            // after its last use) is read from that home by the emitters, so
+            // a later merge would read the cleared cell: stop offering it.
+            for (auto it = expressions.begin(); it != expressions.end(); ) {
+                if (writes_value_home(in, gvn_homes, it->second.representative))
+                    it = expressions.erase(it);
+                else ++it;
             }
 
             // Memory invalidation for this instruction's writes happens BEFORE
@@ -2189,6 +2269,21 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     old_dst_redefined = true;
                     break;
                 }
+            }
+
+            // Producer-Home Rule: decline when a renamed use would read the
+            // representative's home after something cleared it.
+            if (rename_reads_cleared_home(
+                    blk.instrs, i + 1, old_dst, new_dst,
+                    !old_dst_redefined &&
+                        (blk.term.cond == old_dst || blk.term.ret == old_dst),
+                    gvn_homes)) {
+                const uint64_t number = next_number++;
+                vreg_number[old_dst] = number;
+                representative[number] = old_dst;
+                expressions[key] = {number, old_dst, bi};
+                ++i;
+                continue;
             }
 
             // Eliminate the redundant computation and forward its uses within
