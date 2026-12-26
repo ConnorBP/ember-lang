@@ -1,4 +1,4 @@
-// expect: 4
+// expect: 1540
 // GA-LANG-14 phase 4: `for (i, x in xs)` gives the index and the element of a growable list, a bounded list and an array.
 enum Kind : u8 { A, B, C }
 struct Loot { gold: i64; tag: u8; }

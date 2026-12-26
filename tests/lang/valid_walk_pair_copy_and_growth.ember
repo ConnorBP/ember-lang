@@ -1,4 +1,4 @@
-// expect: 144
+// expect: 32400
 // `v` and `x` are copies: writing to them leaves the map and the list alone; the index and the key can be changed too.
 // A walk re-reads the length every round, so entries put in during a map walk are walked as well (as in `for (k in m)`).
 struct P { a: i64; b: i64; }

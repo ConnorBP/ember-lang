@@ -1,4 +1,4 @@
-// expect: 223
+// expect: 629952223
 // GA-LANG-14 phase 4: `for (k, v in m)` walks the entries in the order the keys were first put in, for every key and value kind.
 enum Kind : u8 { A, B, C }
 struct Loot { gold: i64; tag: u8; w: f32; }

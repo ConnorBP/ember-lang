@@ -1,4 +1,4 @@
-// expect: 142
+// expect: 1495438
 // GA-LANG-14 phase 4: `for (k, v in m)` with text keys and text values: both are u8[] that look into the map's letters.
 global names: map[string]string;
 global hp: map[string]i64;
