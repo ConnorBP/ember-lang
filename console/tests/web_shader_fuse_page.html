@@ -96,9 +96,9 @@ void main() {
           const i = y * 160 + x; heap[FB + i] = c; heap[LP + i] = rnd(101);
           heap[HU + i] = (rnd(3) && !(o.rect && (x < st.rx0 || x >= st.rx1 || y < st.ry0 || y >= st.ry1))) ? 16 : 0; heap[DZ + i * 2] = d & 255; heap[DZ + i * 2 + 1] = d >> 8; } }
     };
-    const fillSnap = (k) => { for (let i = 0; i < 23040; i++) { heap[SNAP + i] = (i * 5 + ((i / 160) | 0) + k) & 15; heap[SNAPLP + i] = (i % 7 === 0) ? 255 : (i * 11 + k) % 101; } };
+    const fillSnap = (k, lk) => { if (lk === undefined) lk = k; for (let i = 0; i < 23040; i++) { heap[SNAP + i] = (i * 5 + ((i / 160) | 0) + k) & 15; heap[SNAPLP + i] = (i % 7 === 0) ? 255 : (i * 11 + lk) % 101; } };
     const disp = (o) => ({ level: o.level, plane: o.plane ? heap.subarray(LP, LP + 23040) : null });
-    const frame = (o) => { if (o.snap) fillSnap(o.snapK || 0); st.snap = o.snap ? 1 : 0; st.plane = o.plane ? 1 : 0; st.away = o.sprites ? 1 : 0; R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp(o), M); return grab(); };
+    const frame = (o) => { if (o.snap) fillSnap(o.snapK || 0, o.snapLK); st.snap = o.snap ? 1 : 0; st.plane = o.plane ? 1 : 0; st.away = o.sprites ? 1 : 0; R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp(o), M); return grab(); };
     const scene = (name, o, expectFused) => {
       fill(o); seed = 777;
       R.setFuse(true); const a = frame(o); const fa = R.shadeInfo().fused, ea = R.gl.getError();
@@ -170,6 +170,13 @@ void main() {
         ok(up() === u0 + 1 && same(w0, w3) > 100 && same(w3, w3s) === 0, 'plane ' + pl + ': a changed picture beneath the call is sent (' + (up() - u0) + ' uploads) and is the separate passes\' window (' + same(w3, w3s) + ' pixels differ)');
         fill(o); seed = 777; const w4 = frame(o);
         ok(up() === u0 + 2 && same(w0, w4) === 0, 'plane ' + pl + ': the first picture again is sent again and is the first window');
+      }
+      { // the same colours beneath the call in another light: sent again, and it shows
+        const a = { level: 90, plane: true, hud: true, snap: true, snapK: 2 }, b = { level: 90, plane: true, hud: true, snap: true, snapK: 2, snapLK: 9 }, up = () => pipeRef.seeStat().snapUploads;
+        R.setFuse(true); fill(a); seed = 777; const wa = frame(a), u0 = up();
+        fill(b); seed = 777; const wb = frame(b), u1 = up();
+        R.setFuse(false); fill(b); seed = 777; const wbs = frame(b); R.setFuse(true);
+        ok(u1 === u0 + 1 && same(wa, wb) > 100 && same(wb, wbs) === 0, 'another light beneath the call with the same colours is sent (' + (u1 - u0) + ' uploads) and is the separate passes\' window (' + same(wb, wbs) + ' pixels differ, ' + same(wa, wb) + ' from the light before)');
       }
       { // from a light plane to none and back with the same colours: each texture holds its own, nothing stale
         const a = { level: 90, plane: true, hud: true, snap: true, snapK: 1 }, b = { level: 90, plane: false, hud: true, snap: true, snapK: 1 };
