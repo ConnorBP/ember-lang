@@ -25,6 +25,23 @@ check(new Set(Object.values(N)).size === 4, 'the four texts are different');
   const g = EPS.Guard(st, 't.'); g.lock('k1'); check(g.locked('k1'), 'a lock holds');
   g.tryAgain('k1'); check(!g.locked('k1'), 'TRY AGAIN lifts it');
 }
+{ // CARRY ON: the cause is not shown again over the same game (a note that came back would hide the screen of a slow device for ever), and it is logged once
+  check(typeof EPS.NoticeGate === 'function', 'shader.js gives EPS.NoticeGate');
+  const g = EPS.NoticeGate();
+  const a = g.look('cart1', 'slow');
+  check(a.show === true && a.log === true, 'a cause is shown and logged the first time');
+  const b = g.look('cart1', 'slow');
+  check(b.show === true && b.log === false, 'shown again while nobody answered (after TRY AGAIN, or pictures that went fast and slow again), logged once only');
+  g.carryOn('cart1', 'slow');
+  check(g.look('cart1', 'slow').show === false, 'after CARRY ON the same cause stays away from that game');
+  const c = g.look('cart1', 'stopped');
+  check(c.show === true && c.log === true, 'another cause is still told');
+  check(g.look('cart1', '').show === false && g.look('cart1', 'nosuch').show === false && g.look('cart1', 'constructor').show === false, 'nothing to say: nothing shown');
+  const d = g.look('cart2', 'slow');
+  check(d.show === true && d.log === true, 'another game is told afresh');
+  g.carryOn('cart2', '');
+  check(g.look('cart2', 'slow').show === true, 'CARRY ON without a cause silences nothing');
+}
 console.log(checks + ' checks, ' + fails + ' failed');
 console.log('shader_notice_test: ' + (fails ? 'FAIL' : 'PASS'));
 process.exit(fails ? 1 : 0);

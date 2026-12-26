@@ -102,12 +102,27 @@
     };
     return g;
   };
-  // What the page tells the player (plain words; the native program says the same through post_message): one text for each cause, and TRY AGAIN for all.
+  // What the page tells the player (plain words; the native program says the same through post_message): one text for each cause, with TRY AGAIN and CARRY ON for all.
   EPS.notices = {
     stopped: 'The graphics of this game stopped your device last time, so they are switched off and the game is drawn the plain way.',
     context: 'The graphics chip was reset twice while this game ran, so it is drawn the plain way now.',
     slow: 'The graphics of this game are too slow on this device: some pictures are skipped or the game is drawn the plain way.',
     refused: 'The graphics chip refused to build this game\'s shader, so the game is drawn the plain way.'
+  };
+  // When the page shows a text of EPS.notices, and when it writes it into the Log. The key names the game (the cart's id). A cause is written into the Log once
+  // for a game; after CARRY ON the same cause is not shown again over that game (it plays on, drawn the plain way or with pictures left out), a new game starts fresh.
+  EPS.NoticeGate = function () {
+    let key = null, quiet = {}, said = {};
+    const at = function (k) { if (k !== key) { key = k; quiet = {}; said = {}; } };
+    return {
+      look: function (k, kind) {
+        at(k);
+        if (!kind || !Object.prototype.hasOwnProperty.call(EPS.notices, kind)) return { show: false, log: false };
+        const log = !said[kind]; said[kind] = true;
+        return { show: !quiet[kind], log: log };
+      },
+      carryOn: function (k, kind) { at(k); if (kind) quiet[kind] = true; }
+    };
   };
   const VS = '#version 300 es\nin vec2 a_pos;\nvoid main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n';
   const RESOLVE_FS = [

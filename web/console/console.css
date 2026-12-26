@@ -2187,4 +2187,5 @@ html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: c
 .gpu-note[hidden] { display: none; }
 .gpu-msg { flex: 1 1 180px; overflow-wrap: anywhere; }
 .gpu-try { min-height: 40px; padding: 4px 14px; border-radius: 6px; border: 1px solid #ffb53d; background: #d4401c; color: #fff; font: 800 12px var(--sans); letter-spacing: .06em; cursor: pointer; }
+.gpu-carry { background: transparent; border-color: rgba(244,246,250,.55); }
 html.ph .gpu-try { min-height: 44px; }

@@ -2634,7 +2634,8 @@
     requestAnimationFrame(frame);
   }
   // The shader guard's news for the player (shader.js: stopped the device last time, too slow, refused to build): plain words over the screen, with TRY AGAIN.
-  let gpuNoteAt = 0, gpuNoteKind = '';
+  // CARRY ON closes the note for good for this game and this cause (the game plays on under it; a note that came back would hide the screen of a slow device for ever).
+  let gpuNoteAt = 0, gpuNoteKind = '', gpuGate = null;
   function updateGpuNote(now) {
     gpuNoteAt = now;
     const note = $('gpuNote');
@@ -2643,11 +2644,20 @@
     try { kind = renderer.shadeNotice() || ''; } catch (e) { kind = ''; }
     if (kind === gpuNoteKind) return;
     gpuNoteKind = kind;
-    if (!kind || !window.EPS || !EPS.notices || !EPS.notices[kind]) { note.hidden = true; return; }
+    if (!kind || !window.EPS || !EPS.notices || !EPS.notices[kind] || !EPS.NoticeGate) { note.hidden = true; return; }
+    if (!gpuGate) gpuGate = EPS.NoticeGate();
+    const g = gpuGate.look(cartId, kind);
+    if (g.log) addLog(EPS.notices[kind], 'warn');
+    if (!g.show) { note.hidden = true; return; }
     $('gpuMsg').textContent = EPS.notices[kind];
     note.dataset.kind = kind;
     note.hidden = false;
-    addLog(EPS.notices[kind], 'warn');
+  }
+  function gpuCarryOn() {
+    const note = $('gpuNote');
+    if (!note) return;
+    if (gpuGate && !note.hidden) gpuGate.carryOn(cartId, note.dataset.kind || '');
+    note.hidden = true;
   }
   function gpuTryAgain() {
     const note = $('gpuNote');
@@ -3086,7 +3096,7 @@
     showKeptStuck(id);
   }
   el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
-  { const gt = $('gpuTry'); if (gt) gt.addEventListener('click', gpuTryAgain); }
+  { const gt = $('gpuTry'); if (gt) gt.addEventListener('click', gpuTryAgain); const gc = $('gpuCarry'); if (gc) gc.addEventListener('click', gpuCarryOn); }
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
   // `manualTitle`: when the browser refuses the clipboard, a dialog shows the text selected under this title
   function copyOut(button, label, text, fallback, manualTitle) {

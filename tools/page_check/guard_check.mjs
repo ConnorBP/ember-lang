@@ -1,5 +1,5 @@
 // node guard_check.mjs : the shader guard's news reaches the player on the REAL console page (app.js updateGpuNote, shader.js EPS.notices, render.js shadeNotice):
-// each cause is forced and the page must say it in plain words with TRY AGAIN, and TRY AGAIN must lift it.
+// each cause is forced and the page must say it in plain words with TRY AGAIN and CARRY ON; TRY AGAIN must lift it, CARRY ON must close it for good.
 //   HS=/usr/bin/chromium OUT=/some/dir [PORT=9591 DBG=9593] node tools/page_check/guard_check.mjs [repo_root]
 // Causes: stopped (the marker of a run that stopped the device is in the guard's record: the cart is locked), slow (every picture counts as slow: the limits are
 // given through window.EPS_PACE_LIMITS), refused (the chip's compiler answers no for every shader). Desktop 1280x900 and a phone 390x844; pictures in OUT/shots.
@@ -56,9 +56,15 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     n = await note();
     check(n.kind === 'slow' && n.msg === N.slow, T('slow: in plain words (' + n.msg.slice(0, 60) + '...)'));
     await S.shot(label + '_guard_slow');
+    // the device stays slow: TRY AGAIN brings the note back (it is true again), CARRY ON closes it for good, and the Log holds the text once
+    await S.pressSel('#gpuTry'); await sleep(300);
+    check(await wait("!document.getElementById('gpuNote').hidden", 10000), T('slow: after TRY AGAIN on a device that is still slow the page says it again'));
+    const cb = await evj("(function () { const r = document.getElementById('gpuCarry').getBoundingClientRect(), b = document.getElementById('gpuNote').getBoundingClientRect(); return { h: r.height, in: r.right <= b.right + 1 && r.bottom <= b.bottom + 1, text: document.getElementById('gpuCarry').textContent }; })()");
+    check(cb.text === 'CARRY ON' && cb.h >= (mobile ? 44 : 38) && cb.in, T('slow: CARRY ON is a real target inside the note (' + Math.round(cb.h) + ' px)'));
+    await S.pressSel('#gpuCarry'); await sleep(4000);
+    check((await note()).hidden === true && (await ev("EP.App.renderer().shadeNotice()")) === 'slow', T('slow: after CARRY ON the note stays away while the game is still slow'));
+    check((await ev("Array.prototype.filter.call(document.querySelectorAll('#logList > *'), function (x) { return x.textContent.indexOf(" + JSON.stringify(N.slow.slice(0, 40)) + ") >= 0; }).length")) === 1, T('slow: the Log holds the text once'));
     await ev("window.EPS_PACE_LIMITS = undefined");
-    await S.pressSel('#gpuTry'); await sleep(500);
-    check((await note()).hidden === true, T('slow: TRY AGAIN hides the note'));
 
     // -- refused: the chip's compiler says no
     check(await S.boot(w, h, mobile), T('the page loads for the refused case'));
