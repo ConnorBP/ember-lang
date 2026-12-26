@@ -37,21 +37,21 @@ template <class T> constexpr GenRetK ret_kind_of() {
 
 // Folds every argument, in order and with its position, into one result.
 template <class R, class... A> R body(A... a) {
-    int64_t ai = 0x1234567;
+    uint64_t ai = 0x1234567;   // unsigned: the folding wraps and must not be a signed overflow
     double af = 0.5;
     size_t idx = 0;
     auto mix = [&](auto v) {
         ++idx;
         using V = decltype(v);
-        if constexpr (std::is_pointer_v<V>) ai = ai * 131 + int64_t(reinterpret_cast<uintptr_t>(v)) * int64_t(idx);
+        if constexpr (std::is_pointer_v<V>) ai = ai * 131 + uint64_t(reinterpret_cast<uintptr_t>(v)) * uint64_t(idx);
         else if constexpr (std::is_floating_point_v<V>) af = af * 1.25 + double(v) * double(idx);
-        else ai = ai * 131 + int64_t(v) * int64_t(idx);
+        else ai = ai * 131 + uint64_t(int64_t(v)) * uint64_t(idx);
     };
     (mix(a), ...);
-    if constexpr (std::is_void_v<R>) g_sink = double(ai % 1000003) + af;
-    else if constexpr (std::is_same_v<R, float>) return float(double(ai % 100003) * 0.001 + af);
-    else if constexpr (std::is_same_v<R, double>) return double(ai % 100003) * 0.001 + af;
-    else return ai ^ int64_t(af * 1000.0);
+    if constexpr (std::is_void_v<R>) g_sink = double(ai % 1000003u) + af;
+    else if constexpr (std::is_same_v<R, float>) return float(double(ai % 100003u) * 0.001 + af);
+    else if constexpr (std::is_same_v<R, double>) return double(ai % 100003u) * 0.001 + af;
+    else return int64_t(ai ^ uint64_t(int64_t(af * 1000.0)));
 }
 
 // The test value of argument i of kind T.

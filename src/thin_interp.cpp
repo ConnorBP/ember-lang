@@ -1000,30 +1000,30 @@ struct CallWord {
     const Type* t = nullptr;  // SlicePtr / Agg: the full type (element / layout identity)
 };
 
-// A vector that keeps its first N elements inline: a call's argument words and layout classes almost always fit, so a
-// call does not allocate. (Only what the interpreter uses: push_back, size, [], data, reserve.)
-template <class T, size_t N> class SmallVec {
+// A fixed-capacity vector whose storage comes from the invocation arena (zeroed, released in LIFO order by an ArenaScope):
+// a call's argument words and layout classes cost neither a heap allocation nor C++ stack, which keeps the native stack one
+// interpreted call needs as small as it was. Only what the interpreter uses: push_back, size, [], data.
+struct ArenaScope {
+    InterpArena::Mark mark;
+    ArenaScope() : mark(t_interp_arena.mark()) {}
+    ~ArenaScope() { t_interp_arena.rewind(mark); }
+    ArenaScope(const ArenaScope&) = delete;
+    ArenaScope& operator=(const ArenaScope&) = delete;
+};
+template <class T> class ArenaVec {
 public:
-    SmallVec() = default;
-    SmallVec(const SmallVec&) = delete;
-    SmallVec& operator=(const SmallVec&) = delete;
-    ~SmallVec() { if (p_ != inl_) delete[] p_; }
-    void push_back(const T& v) { if (n_ == cap_) grow(cap_ * 2); p_[n_++] = v; }
-    void reserve(size_t n) { if (n > cap_) grow(n); }
+    void init(size_t cap) { cap_ = cap; p_ = static_cast<T*>(t_interp_arena.alloc_zero(sizeof(T) * cap)); }
+    void push_back(const T& v) {
+        if (n_ >= cap_) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: call with more words than operands");
+        p_[n_++] = v;
+    }
     size_t size() const { return n_; }
     const T& operator[](size_t i) const { return p_[i]; }
     T* data() { return p_; }
     const T* data() const { return p_; }
 private:
-    void grow(size_t c) {
-        T* np = new T[c];
-        for (size_t i = 0; i < n_; ++i) np[i] = p_[i];
-        if (p_ != inl_) delete[] p_;
-        p_ = np; cap_ = c;
-    }
-    T inl_[N];
-    T* p_ = inl_;
-    size_t n_ = 0, cap_ = N;
+    T* p_ = nullptr;
+    size_t n_ = 0, cap_ = 0;
 };
 
 // Classify one declared param (callee side). Mirrors place_params' order.
@@ -1196,8 +1196,8 @@ static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
 // hidden dest encoding). The dest ptr is extracted + written to
 // *out_struct_ret_dest.
 struct MarshaledCall {
-    SmallVec<int64_t, 16> words;
-    SmallVec<CallWord, 16> kinds;      // parallel to words: the call site's layout (K1)
+    ArenaVec<int64_t> words;
+    ArenaVec<CallWord> kinds;      // parallel to words: the call site's layout (K1)
     void* struct_ret_dest = nullptr;  // the hidden dest for a struct-return callee
 };
 
@@ -1904,7 +1904,10 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // ret_struct check — registered struct or fixed-array return.)
                 bool ret_struct = is_registered_struct(in.ret_type, ic.structs()) ||
                                   (in.ret_type && in.ret_type->array_len > 0);
+                ArenaScope call_scope;   // the call's words live in the arena until the call is done
                 MarshaledCall mc;
+                mc.words.init(in.args.size() + 2);
+                mc.kinds.init(in.args.size() + 2);
                 marshal_call_args(ic, in, ret_struct, mc);
 
                 if (in.op == ThinOp::CallNative) {
@@ -1922,7 +1925,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     }
                     const NativeSig& sig = *sigp;
                     // Build the typed arg vals from the word array.
-                    SmallVec<NativeArgVal, 16> avals;
+                    ArenaVec<NativeArgVal> avals;
+                    avals.init(sig.params.size() * 2 + 1);
                     size_t wi = 0;
                     for (const Type& pte : sig.params) {
                         const Type* pt = &pte;
@@ -2075,13 +2079,17 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // target has another signature (or a malformed module); placing
                 // the words anyway forges slices / struct pointers / env ptrs.
                 {
-                    SmallVec<CallWord, 16> want;
-                    want.reserve(mc.kinds.size());
+                    // the callee's words are compared with the call site's as they are made (nothing is stored)
+                    struct WordMatcher {
+                        const ArenaVec<CallWord>& kinds; const StructLayoutTable* structs; size_t i = 0; bool ok = true;
+                        void push_back(const CallWord& w) {
+                            if (i >= kinds.size() || !call_words_match(kinds[i], w, structs)) ok = false;
+                            ++i;
+                        }
+                    } wm{mc.kinds, ic.structs()};
                     for (const auto& p : callee->frame.params)
-                        if (p.ty) push_param_words(p.ty, ic.structs(), want);
-                    bool ok = want.size() == mc.kinds.size();
-                    for (size_t w = 0; ok && w < want.size(); ++w)
-                        ok = call_words_match(mc.kinds[w], want[w], ic.structs());
+                        if (p.ty) push_param_words(p.ty, ic.structs(), wm);
+                    bool ok = wm.ok && wm.i == mc.kinds.size();
                     ok = ok && call_rets_match(in.ret_type, ret_struct, *callee, ic.structs());
                     if (ok && in.op == ThinOp::CallIndirect) {
                         // A lambda call passes {slot, env}: env is the hidden
