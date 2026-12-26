@@ -32,6 +32,8 @@ export function defaultFlags() {
   // (the checks that need a mouse, hover and a pointer: fine, run on chrome-headless-shell: headless=new loses the hover when touch emulation is switched off)
   const flags = ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'];
   if (!/headless-shell/.test(HS || '')) flags.push('--headless=new');
+  // a page the browser takes for hidden or covered stops its frames and slows its timers (a game 'at frame 0', no presented frames to measure)
+  flags.push('--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling');
   // (the software renderer is asked for by name: a newer Chrome gives a machine without a graphics chip no WebGL by itself, and the page's screen is then another canvas)
   if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
   return flags;

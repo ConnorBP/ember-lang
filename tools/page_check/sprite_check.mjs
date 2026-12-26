@@ -216,7 +216,7 @@ async function runModule(tag, hash, first) {
     const median = (a) => { const t = a.slice().sort((x, y) => x - y); return (t[(t.length - 1) >> 1] + t[t.length >> 1]) / 2; };
     const ivCount = () => ev('window.__ivs.length');
     const windowAfter = async (from, level0) => {
-      if (!(await wait('window.__ivs.length >= ' + (from + LAD.WINDOW), 30000))) throw new Error('no presented frames to measure (the display is not drawing)');
+      if (!(await wait('window.__ivs.length >= ' + (from + LAD.WINDOW), 60000))) throw new Error('no presented frames to measure (the display is not drawing)');
       const [frames, levels, spins] = await Promise.all(['__ivs', '__lvs', '__spins'].map((k) => evj('window.' + k + '.slice(' + from + ', ' + (from + LAD.WINDOW) + ')')));
       const kept = frames.map((v, j) => ({ v, s: spins[j], at: levels[j] })).filter((f) => level0 === undefined || f.at === level0);
       return { frames: windowsMean(kept.map((f) => f.v)), spin: trimmedMean(kept.map((f) => f.s)) };
