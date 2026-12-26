@@ -6,12 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 
 const HS = process.env.HS;
+
+// Every browser this process started is ended by its process number when the process ends, however it ends (normal exit, an exception,
+// Ctrl-C or a TERM): a check that fails or is stopped must not leave a browser running.
+const started = new Set();
+function endBrowsers() { for (const pid of started) { try { process.kill(pid, 'SIGKILL'); } catch (e) { /* already gone */ } } started.clear(); }
+process.on('exit', endBrowsers);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { endBrowsers(); process.exit(128); });
+process.on('uncaughtException', (e) => { console.error(e); endBrowsers(); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.error(e); endBrowsers(); process.exit(1); });
 // extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio, or
 // ['--autoplay-policy=user-gesture-required'] (it comes last, so it wins) for a page that must wait for a click before it can make sound
 export async function launch(dir, port, extra = []) {
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  started.add(p.pid); p.on('exit', () => started.delete(p.pid));
   p.stderr.resume();   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser
   let ver = null;
   for (let i = 0; i < 100 && !ver; i++) {
@@ -43,7 +53,7 @@ export async function launch(dir, port, extra = []) {
   };
   const shot = async (file, clip) => { const r = await send('Page.captureScreenshot', clip ? { format: 'png', clip: { ...clip, scale: 1 } } : { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
   const logs = () => events.filter((e) => e.method === 'Runtime.consoleAPICalled' || e.method === 'Runtime.exceptionThrown').map((e) => e.method === 'Runtime.exceptionThrown' ? 'EXC ' + JSON.stringify(e.params.exceptionDetails).slice(0, 300) : e.params.type + ' ' + e.params.args.map((a) => a.value).join(' '));
-  const close = () => { try { ws.close(); } catch (e) {} p.kill('SIGTERM'); };
+  const close = () => { try { ws.close(); } catch (e) {} try { p.kill('SIGTERM'); } catch (e) { /* gone */ } };
   return { send, ev, nav, key, shot, logs, close, events };
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

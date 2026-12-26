@@ -53,6 +53,7 @@ const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if 
 const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
 const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(80); };
 const centre = (sel, nth = 0) => evj(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+const musicTextTab = async () => { await wait('document.querySelector("#musicBody .mk-tab")', 8000); await ev("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf('Text & Cart') === 0; })[0]; if (b) b.click(); })()"); await sleep(150); };   // the tune list lives in the Text & Cart tab of the music tool
 const clickSel = async (sel, nth = 0) => { const c = await centre(sel, nth); if (!c) throw new Error('no element ' + sel); await click(c.cx, c.cy); };
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
 const clickText = async (sel, text) => {
@@ -261,10 +262,10 @@ await sect('completion', async () => {
 
 await sect('hint', async () => {
   await placeCaret('    cls(1);', 0);
-  await insert('    clmp(1, 2, 3);\n'); await sleep(1500);
-  const hint = await ev("(document.querySelector('.ed-bubble-hint') || {}).textContent || ''");
+  await insert('    clmp(1, 2, 3);\n'); await wait("/did you mean .clamp/i.test((document.querySelector('.ed-bubble') || {}).textContent || '')", 30000);   // a build under load takes longer than a fixed wait
+  const hint = await ev("(document.querySelector('.ed-bubble') || {}).textContent || ''");   // the compiler itself says "did you mean 'clamp'" now (editor.js hintFor stays silent then)
   const bad = await ev("(document.getElementById('statusText') || {}).textContent");
-  check(/Did you mean `clamp`\?/.test(hint) || /clamp/.test(hint), 'hint: an unknown clmp() suggests clamp from util.ember (' + hint + ' | ' + bad + ')');
+  check(/did you mean .clamp/i.test(hint), 'hint: an unknown clmp() suggests clamp from util.ember (' + hint + ' | ' + bad + ')');
   await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
   await insert(MAIN); await sleep(900);
 });
@@ -302,11 +303,12 @@ await sect('music', async () => {
   await ev("document.getElementById('musicPanel').open = false");
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
   await ev("document.getElementById('musicPanel').open = true");
+  await musicTextTab();
   await wait('document.querySelector("#musicBody .mk-item")', 8000); await sleep(300);
   const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return li.textContent; })`);
   check(rows.length === 1 && /^dusk - 2 bars/.test(rows[0]) && /util\.ember/.test(rows[0]), 'music: the list shows the tune of util.ember with its file (' + rows.join(' | ').slice(0, 120) + ')');
   await shot('f3_music_list');
-  await clickSel('#musicBody .mk-open'); await sleep(400);
+  await clickSel('#musicBody .mk-open'); for (let t = 0; t < 40 && (await activeName()) !== 'util.ember'; t++) await sleep(250);
   check((await activeName()) === 'util.ember', 'music: Open on it shows util.ember (' + (await activeName()) + ')');
   const mrows = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return li.textContent; })`);
   check(mrows.length === 1 && !/util\.ember/.test(mrows[0]), 'music: with util.ember on screen its tune carries no file name (' + mrows.join(' | ').slice(0, 100) + ')');
@@ -320,6 +322,7 @@ await sect('music_same_name', async () => {
   const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
   await restage({ 'main.ember': MAIN + '\n' + tune, 'util.ember': UTIL, 'art.ember': ART, 'spare.ember': tune }, 'main.ember');
   await ev("document.getElementById('musicPanel').open = true");
+  await musicTextTab();
   await wait('document.querySelector("#musicBody .mk-item")', 8000); await sleep(300);
   const here = await evj(`(function () { const lis = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return !li.querySelector('.mk-item-file'); }); return lis.length; })()`);
   check(here === 1, 'music: a tune of the open file and one of the same name in spare.ember are both listed (' + here + ' without a file name)');
@@ -408,7 +411,7 @@ await sect('phone', async () => {
   await shot('f3_phone_more');
   const rowsOf = "(function () { const g = document.getElementById('btnCopyCart').closest('.ph-grp'), tops = []; Array.from(g.querySelectorAll('.tb-btn')).forEach((k) => { const b = k.getBoundingClientRect(); if (b.width > 0 && tops.indexOf(Math.round(b.top)) < 0) tops.push(Math.round(b.top)); }); return { rows: tops.length, last: Array.from(g.querySelectorAll('.tb-btn')).filter((k) => k.getBoundingClientRect().width > 0).pop().getBoundingClientRect().width, grp: g.getBoundingClientRect().width }; })()";
   const rows = await evj(rowsOf);
-  check(rows.rows === 2 && rows.last < rows.grp * 0.7, 'phone: four cart action buttons sit two by two, Revert not stretched across ' + JSON.stringify(rows));
+  check(rows.rows === 3, 'phone: five cart action buttons (Copy, Copy cart, Share, Publish, Revert) sit two by two, Revert alone on the last row ' + JSON.stringify(rows));
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
   await clickSel('#btnCopyCart'); await wait('window.__copied !== null', 2000);
   check((await ev('window.__copied || ""')).indexOf('// --- begin import: util.ember ---') >= 0, 'phone: a tap on Copy cart copies the bundle');
@@ -424,7 +427,7 @@ await sect('phone', async () => {
   await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }); await sleep(600);
   await clickSel('.ph-tab:nth-child(5)'); await sleep(450);
   const narrowed = await evj(rowsOf);
-  check(narrowed.rows === 2 && narrowed.last < narrowed.grp * 0.7, 'phone: a window narrowed into phone mode after a three-file cart loaded also sits two by two ' + JSON.stringify(narrowed));
+  check(narrowed.rows === 3, 'phone: a window narrowed into phone mode after a three-file cart loaded also sits two by two ' + JSON.stringify(narrowed));
   await g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 });

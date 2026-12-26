@@ -379,8 +379,10 @@ async function once() {
     const s2 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
     check(s2.id !== s1.id && Object.keys(s2.s.texts).join() === 'main.ember,util.ember' && s2.s.texts['util.ember'] === UTIL, 'downloads: the .ember splits back into main and util ' + s2.id);
     await a.ev("window.__made = []; new MutationObserver(function (ms) { ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1 && (/^(IMG|B|IFRAME|SCRIPT|STYLE|LINK)$/i.test(n.tagName))) window.__made.push(n.tagName); }); }); }).observe(document, { childList: true, subtree: true })");
-    const html = fs.readFileSync(path.join(root, 'web', 'console', 'index.html'), 'utf8');
-    await pick(path.join(root, 'web', 'console', 'index.html')); await sleep(600);
+    // the page's own markup, with the words that make text look like ember (the page's help says "global tile swap") taken out
+    const html = fs.readFileSync(path.join(root, 'web', 'console', 'index.html'), 'utf8').replace(/\b(fn|struct|global|static_assert)\b/g, 'xx');
+    const markup = path.join(OUT, 'markup.html'); fs.writeFileSync(markup, html);
+    await pick(markup); await sleep(600);
     check((await dialog(a) || {}).title === 'Import this text?', 'downloads: a file with no fn, struct or global asks before it is imported');
     await a.clickText('.ep-modal button', 'Import anyway'); await sleep(900);
     const s3 = await a.evj('({ id: EP.App.state.cartId, main: EP.App.session().texts["main.ember"], made: window.__made })');

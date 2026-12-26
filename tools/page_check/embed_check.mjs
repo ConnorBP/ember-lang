@@ -171,6 +171,7 @@ async function frame(name, kind, o) {
         [['d-pad', '#dpad'], ['A', '#btnA'], ['B', '#btnB'], ['SELECT', '#btnSelect'], ['START', '#btnStart'], ['Sound', '#btnSound'], ['link', 'a.embed-open']].forEach(function (n) { polygon(n[0], d.querySelector(n[1])); });
         return out;
       }.bind(this))(),
+      keysH: (function () { const k = d.querySelector('.embed-keys'); return k && k.offsetParent ? k.getBoundingClientRect().height : 0; })(),   // the strip of keys under a bare screen (732aa9b2) is not part of the well
       info: shown(d.getElementById('infoBtn')), keymap: shown(d.getElementById('keymap')), soundBox: box(d.getElementById('btnSound')),
       linkBox: (function () { const a = d.querySelector('a.embed-open'); return a && shown(a) ? box(a) : null; })(),
       pads: Array.prototype.map.call(d.querySelectorAll('[data-bit]'), function (b) { return box(b); }).concat([box(d.getElementById('dpad'))]) };`));
@@ -218,7 +219,7 @@ async function frame(name, kind, o) {
   }
   if (o.layout === 'game') {
     check(s.editor === null && s.toolbar === null, name + ': game only: no editor or toolbar');
-    if (!o.shell) check(s.well.w >= s.inner.w - 1 && s.well.h >= s.inner.h - 1, name + ': the screen well fills the frame');
+    if (!o.shell) check(s.well.w >= s.inner.w - 1 && s.well.h >= s.inner.h - s.keysH - 1, name + ': the screen well fills the frame (less the strip of keys)');
   } else {
     check(inside(s.editor) && inside(s.toolbar) && inside(s.statusbar), name + ': the toolbar, editor and status bar are inside the frame ' + JSON.stringify({ editor: s.editor, toolbar: s.toolbar, status: s.statusbar }));
     check(s.toolbar && s.toolbar.h < 50, name + ': the toolbar is one row (' + (s.toolbar && Math.round(s.toolbar.h)) + ' px)');
