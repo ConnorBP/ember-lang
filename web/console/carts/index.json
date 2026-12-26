@@ -79,7 +79,7 @@
   {
    "id": "cairnlight",
    "len": 404872,
-   "sha256": "37bd42af6a5c01eb531a57e21e7c2b9987412f0428d013272f0458bbd0bfe010"
+   "sha256": "fa2fbbdf36be6bd8ba3934b29100bdf755c3f0f0e5eb7ab7f106a0d0f65b3df6"
   },
   {
    "id": "glasskey_hall",
@@ -93,8 +93,8 @@
   },
   {
    "id": "spire_flight",
-   "len": 166258,
-   "sha256": "b146247d768af733e4237c7cf7f4924772ad01bc8ab6215b59e90bd3cbb3e0ac"
+   "len": 166466,
+   "sha256": "57ccc6f2411e031bf0d0703dad080f79800867b0ee1487cc477ec07d094e8fd8"
   },
   {
    "id": "romis_castle",
@@ -135,6 +135,11 @@
    "id": "wildfire_karts",
    "len": 185430,
    "sha256": "3f1c2ab539147936cd0ffbb5640dd938237e3a3a9f0bd6e11335e31c052d313d"
+  },
+  {
+   "id": "ember_brawl",
+   "len": 371801,
+   "sha256": "da9747698bf1a1c4a706883dcf4a4d0f958c0dec4766786978dba5533913722e"
   }
  ]
 }

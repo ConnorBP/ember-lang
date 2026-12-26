@@ -232,6 +232,8 @@ html.ph .dx[data-look=handbook] .dx-rrow.on { box-shadow: inset 0 0 0 2px var(--
 html.ph .dx[data-look=handbook] .dx-orow, html.ph .dx[data-look=handbook] .dx-pages-btn { min-height: 40px; padding: 4px 12px; border-radius: 99px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
 html.ph .dx[data-look=handbook] .dx-view { padding: 0 4px 24px; }
 html.ph .dx[data-look=handbook] .dx-act { min-height: 44px; padding: 2px 14px; }
+.dx .dx-openex { margin: 0 0 0 8px; vertical-align: middle; white-space: nowrap; }
+html.ph .dx .dx-openex { display: block; margin: 6px 0; }
 html.ph .dx[data-look=handbook] .dx-res { padding: 8px; }
 html.ph .dx[data-look=handbook] .dx-acts { opacity: 1; }
 html.ph .dx[data-look=handbook] .dx-card .dx-act { min-height: 44px; }

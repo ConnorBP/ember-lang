@@ -1,0 +1,410 @@
+// EMBER BRAWL - the fight: one tick of two fighters, ported line by line from docs/planning/ember_brawl/brawl_model.cjs (`step` and what it calls).
+// Side 0 is the player, side 1 the rival; both arrive as button masks (LEFT 1, RIGHT 2, UP 4, DOWN 8, A 16, B 32). Places and speeds are 1/16 pixel.
+// Nothing here draws. Change balance in the model and write roster.ember again, never here.
+
+const FP: i64 = 16;
+const WALL_L: i64 = 12;
+const WALL_R: i64 = 228;
+const FAR: i64 = 128;
+const ROUND: i64 = 3600;
+const KEEP: i64 = 8;
+const FRESH: i64 = 8;
+const ST_FREE: i64 = 0;
+const ST_JUMP: i64 = 1;
+const ST_MOVE: i64 = 2;
+const ST_HURT: i64 = 3;
+const ST_GUARD: i64 = 4;
+const ST_FALL: i64 = 5;
+const ST_DOWN: i64 = 6;
+const ST_RISE: i64 = 7;
+const ST_HOLD: i64 = 8;
+const ST_HELD: i64 = 9;
+const ST_WIN: i64 = 10;
+const ST_OUT: i64 = 11;
+const I_L: i64 = 1;
+const I_R: i64 = 2;
+const I_U: i64 = 4;
+const I_D: i64 = 8;
+const I_A: i64 = 16;
+const I_B: i64 = 32;
+const I_FW: i64 = 64;                    // the head says forward and back; f_turn makes LEFT and RIGHT of it
+const I_BK: i64 = 128;
+const DOOR_T: i64 = 80;                  // ticks King Grate's door stays open after what opened it
+const EV_GUARD: i64 = 0;
+const EV_HIT: i64 = 1;
+const EV_GRAB: i64 = 2;
+const EV_CLASH: i64 = 3;
+
+global g_f: i64[2];                      // the fighters
+global g_lv: i64 = 0;                    // the rival's level
+global g_r: i64 = 1;                     // the model's random state
+global g_clock: i64 = 3600;
+global g_tick: i64 = 0;
+global g_stop: i64 = 0;
+global g_noguard: i64 = 0;               // test only: the rival never guards
+global g_head0: i64 = 0 - 1;             // -1: side 0 is a person; else the level of the head that leads it (tests)
+global g_x: i64[2];
+global g_y: i64[2];
+global g_vx: i64[2];
+global g_vy: i64[2];
+global g_face: i64[2] = [1, 0 - 1];
+global g_hp: i64[2];
+global g_st: i64[2];
+global g_t: i64[2];
+global g_mv: i64[2];
+global g_hit: i64[2];
+global g_stun: i64[2];
+global g_low: i64[2];
+global g_safe: i64[2];
+global g_chain: i64[2];
+global g_want: i64[2];
+global g_wantt: i64[2];
+global g_pad: i64[2];
+global g_back: i64[2] = [99, 99];
+global g_pa: i64[2] = [99, 99];
+global g_pb: i64[2] = [99, 99];
+global g_air: i64[2];
+global g_late: i64[2];
+global g_met: i64[2];
+global g_grown: i64[2];
+global g_lights: i64[2];
+global g_door: i64[2];
+global g_nid: i64[2];
+global g_goal: i64[2];
+global g_son: i64[2];                    // what flies: on, place, height, speed, move, age, number
+global g_sx: i64[2];
+global g_sy: i64[2];
+global g_svx: i64[2];
+global g_smv: i64[2];
+global g_st2: i64[2];
+global g_sid: i64[2];
+global g_took: i64[5];                   // health the player lost to: plain blows, low ones, from above, throws, what flies (all rounds of a fight)
+global g_fresh: i64 = 0;
+global g_best: i64 = 0;
+global g_evn: i64 = 0;                   // what happened this tick (for marks and sound); the game empties it
+global g_ev_k: i64[16];
+global g_ev_a: i64[16];
+global g_ev_w: i64[16];
+global g_ev_v: i64[16];
+
+fn f_min(a: i64, b: i64) -> i64 { return a < b ? a : b; }
+fn f_max(a: i64, b: i64) -> i64 { return a > b ? a : b; }
+fn f_abs(a: i64) -> i64 { return a < 0 ? 0 - a : a; }
+fn f_ev(k: i64, a: i64, w: i64, v: i64) {
+    if (g_evn < 16) { g_ev_k[g_evn] = k; g_ev_a[g_evn] = a; g_ev_w[g_evn] = w; g_ev_v[g_evn] = v; g_evn += 1; }
+}
+fn f_stat(p: i64, k: i64) -> i64 { return STAT[g_f[p] * 9 + k]; }
+// the row k of the move that side p is making
+fn f_mrow(p: i64, k: i64) -> i64 { return row(g_f[p], g_mv[p], k); }
+fn f_px(p: i64) -> i64 { return g_x[p] / FP; }
+
+// the first thing of a fight: fighters, level, seed (the model's fight()); a round begins with f_start
+fn f_fight(f0: i64, f1: i64, level: i64, seed: i64) {
+    g_f[0] = f0; g_f[1] = f1; g_lv = level; g_r = seed * 7919 + 1; g_clock = ROUND; g_tick = 0; g_stop = 0; g_head0 = 0 - 1;
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        g_x[p] = 0; g_y[p] = 0; g_vx[p] = 0; g_vy[p] = 0; g_face[p] = p == 0 ? 1 : 0 - 1; g_hp[p] = 0; g_st[p] = 0; g_t[p] = 0; g_mv[p] = 0; g_hit[p] = 0; g_stun[p] = 0; g_low[p] = 0;
+        g_safe[p] = 0; g_chain[p] = 0; g_want[p] = 0; g_wantt[p] = 0; g_pad[p] = 0; g_back[p] = 99; g_pa[p] = 99; g_pb[p] = 99; g_air[p] = 0; g_late[p] = 0; g_met[p] = 0; g_grown[p] = 0; g_lights[p] = 0;
+        g_door[p] = 0; g_nid[p] = 0; g_goal[p] = 0; g_son[p] = 0; g_sx[p] = 0; g_sy[p] = 0; g_svx[p] = 0; g_smv[p] = 0; g_st2[p] = 0; g_sid[p] = 0;
+        h_reset(p);
+    }
+    for (let mut i: i64 = 0; i < 5; i += 1) { g_took[i] = 0; }
+    g_fresh = 0; g_best = 0; g_evn = 0;
+    f_start();
+}
+fn f_start() {
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        g_x[p] = (p == 0 ? 84 : 156) * FP; g_y[p] = 0; g_vx[p] = 0; g_vy[p] = 0; g_face[p] = p == 0 ? 1 : 0 - 1; g_hp[p] = f_stat(p, 0); g_st[p] = ST_FREE; g_t[p] = 0; g_mv[p] = 0;
+        g_hit[p] = 0; g_stun[p] = 0; g_low[p] = 0; g_safe[p] = 0; g_chain[p] = 0; g_want[p] = 0; g_wantt[p] = 0; g_back[p] = 99; g_air[p] = 0; g_late[p] = 0; g_lights[p] = 0; g_door[p] = 0;
+        g_son[p] = 0;
+        h_round(p);
+    }
+    g_clock = ROUND; g_stop = 0;
+    // the model fills its history with [0, 0, 0, x0, 0, 0, x1, 0, ...]: side 1 starts with its place where its state would be. Kept as it is.
+    for (let mut i: i64 = 0; i < 64; i += 1) {
+        for (let mut k: i64 = 0; k < 12; k += 1) { g_hs[i * 12 + k] = 0; }
+        g_hs[i * 12 + 3] = g_x[0]; g_hs[i * 12 + 6] = g_x[1];
+    }
+}
+fn f_rnd(n: i64) -> i64 { g_r = (g_r * 48271) % 2147483647; return (g_r / 16) % n; }
+global g_xwind: i64 = 0;                 // practice only: the rival's wind-up is this many ticks longer (0 in a fight)
+fn f_wind(p: i64) -> i64 {
+    let w: i64 = f_mrow(p, W_WIND);
+    if (p == 1 && g_xwind != 0) { return w + g_xwind; }
+    if (g_grown[p] != 0) { return w * 2 / 3; }
+    if (p == 0 && g_head0 < 0) { return w; }
+    let e: i64 = HEAD[(p == 0 ? g_head0 : g_lv) * 8 + 7];
+    return w + (f_mrow(p, W_HOW) == GRAB ? e + 8 : (RANK[g_mv[p]] == 1 ? e / 2 : e));
+}
+
+// ---------------------------------------------------------------- one tick
+fn f_step(m0: i64, m1: i64) {
+    f_read(0, m0); f_read(1, m1);
+    g_tick += 1;
+    if (g_stop > 0) { g_stop -= 1; return; }
+    if (g_clock > 0) { g_clock -= 1; }
+    for (let mut p: i64 = 0; p < 2; p += 1) { f_act(p); }
+    for (let mut p: i64 = 0; p < 2; p += 1) { f_glide(p); }
+    f_apart();
+    // both blows are looked at before either counts, so two that land together both count
+    let h0: bool = f_touches(0);
+    let h1: bool = f_touches(1);
+    let w0: i64 = g_mv[0];
+    let w1: i64 = g_mv[1];
+    if (h0) { f_land(0, 1, w0, g_x[0], 0); }
+    if (h1) { f_land(1, 0, w1, g_x[1], 0); }
+    f_shots();
+}
+fn f_read(p: i64, m: i64) {
+    let was: i64 = g_pad[p];
+    g_pad[p] = m;
+    let fwd: i64 = g_face[p] > 0 ? I_R : I_L;
+    let bck: i64 = g_face[p] > 0 ? I_L : I_R;
+    if ((m & bck) != 0) { if (g_back[p] > 60) { g_back[p] = 0; } else if (g_back[p] < 60) { g_back[p] += 1; } } else { g_back[p] = 99; }
+    g_pa[p] = (m & I_A) != 0 && (was & I_A) == 0 ? 0 : f_min(99, g_pa[p] + 1);
+    g_pb[p] = (m & I_B) != 0 && (was & I_B) == 0 ? 0 : f_min(99, g_pb[p] + 1);
+    if (g_wantt[p] > 0) { g_wantt[p] -= 1; }
+    if (g_pa[p] == 0 || g_pb[p] == 0) {
+        let mut w: i64 = 0;
+        let b: bool = g_pb[p] == 0;
+        if (g_y[p] > 0) { w = b ? 6 : 5; }
+        else if (g_pa[p] <= 3 && g_pb[p] <= 3) { w = 7; }
+        else if ((m & I_D) != 0) { w = b ? 4 : 3; }
+        else if (b && (m & fwd) != 0) { w = 8; }
+        else if (b && (m & bck) != 0) { w = 9; }
+        else { w = b ? 2 : 1; }
+        g_want[p] = w; g_wantt[p] = KEEP;
+    }
+}
+fn f_begin(p: i64, w: i64, grown: bool) {
+    g_grown[p] = grown ? 1 : 0; g_st[p] = ST_MOVE; g_t[p] = 0; g_mv[p] = w; g_hit[p] = 0; g_late[p] = 0; g_want[p] = 0; g_wantt[p] = 0; g_nid[p] += 1;
+    g_low[p] = w == 3 || w == 4 ? 1 : 0;
+    g_lights[p] = RANK[w] == 1 ? g_lights[p] + 1 : g_lights[p];
+    if (g_y[p] <= 0) { g_vx[p] = 0; } else { g_air[p] = 1; }
+}
+fn f_free(p: i64) { g_st[p] = ST_FREE; g_t[p] = 0; g_mv[p] = 0; g_low[p] = 0; g_lights[p] = 0; }
+fn f_shoots(p: i64, w: i64) -> bool { return row(g_f[p], w, W_KIND) == K_SHOT; }
+fn f_act(p: i64) {
+    let s: i64 = g_st[p];
+    let o: i64 = 1 - p;
+    let m: i64 = g_pad[p];
+    if (g_safe[p] > 0) { g_safe[p] -= 1; }
+    if (g_door[p] > 0) { g_door[p] -= 1; }
+    if (s == ST_FREE) {
+        g_chain[p] = 0;
+        if (g_x[o] != g_x[p]) { g_face[p] = g_x[o] > g_x[p] ? 1 : 0 - 1; }
+        let fwd: i64 = g_face[p] > 0 ? I_R : I_L;
+        let bck: i64 = g_face[p] > 0 ? I_L : I_R;
+        if (g_wantt[p] > 0 && g_want[p] != 5 && g_want[p] != 6 && !(f_shoots(p, g_want[p]) && g_son[p] != 0)) { f_begin(p, g_want[p], false); return; }
+        if ((m & I_U) != 0) {
+            g_st[p] = ST_JUMP; g_t[p] = 0; g_air[p] = 0; g_low[p] = 0; g_nid[p] += 1; g_vy[p] = f_stat(p, 3);
+            g_vx[p] = ((m & fwd) != 0 ? f_stat(p, 4) : ((m & bck) != 0 ? 0 - f_stat(p, 4) : 0)) * g_face[p];
+            g_y[p] = 1; g_want[p] = 0; return;
+        }
+        g_low[p] = (m & I_D) != 0 ? 1 : 0;
+        g_vx[p] = g_low[p] != 0 ? 0 : ((m & fwd) != 0 ? f_stat(p, 1) * g_face[p] : ((m & bck) != 0 ? 0 - f_stat(p, 2) * g_face[p] : 0));
+        g_t[p] += 1;
+    } else if (s == ST_JUMP) {
+        g_t[p] += 1;
+        if (g_wantt[p] > 0 && g_air[p] == 0 && (g_want[p] == 5 || g_want[p] == 6)) { f_begin(p, g_want[p], false); }
+    } else if (s == ST_MOVE) { f_moving(p); }
+    else if (s == ST_HURT || s == ST_GUARD) {
+        g_stun[p] -= 1; g_t[p] += 1; g_vx[p] = g_vx[p] * 7 / 8;
+        if (g_stun[p] <= 0) { if (s == ST_HURT) { g_safe[p] = 0; } g_late[p] = 0; f_free(p); }
+    } else if (s == ST_DOWN) {
+        g_t[p] += 1; g_vx[p] = g_vx[p] * 3 / 4;
+        if (g_t[p] >= 26) { g_st[p] = ST_RISE; g_t[p] = 0; g_safe[p] = 24; g_chain[p] = 0; }
+    } else if (s == ST_RISE) { g_t[p] += 1; g_vx[p] = 0; if (g_t[p] >= 14) { f_free(p); } }
+    else if (s == ST_HOLD) { f_hold(p); }
+    else { g_t[p] += 1; }
+}
+fn f_moving(p: i64) {
+    let w: i64 = f_wind(p);
+    let o: i64 = 1 - p;
+    let k: i64 = f_mrow(p, W_KIND);
+    let air: bool = g_mv[p] == 5 || g_mv[p] == 6;
+    let t: i64 = g_t[p];
+    // a throw wins over the light or heavy blow that the first of the two buttons began
+    if (t <= 3 && g_wantt[p] > 0 && g_want[p] == 7 && !air && g_mv[p] != 7) { f_begin(p, 7, false); return; }
+    // a blow that touched turns into the next one
+    if (g_hit[p] > 0 && g_wantt[p] > 0 && g_want[p] > 0) {
+        let n: i64 = g_want[p];
+        let up: bool = RANK[n] > RANK[g_mv[p]] && RANK[n] < 9;
+        let again: bool = RANK[n] == 1 && RANK[g_mv[p]] == 1 && g_lights[p] < 3 && g_met[p] == 1 && t > g_hit[p] + 3;     // light goes on to light only when it hit, twice
+        if (!air && n != 5 && n != 6 && (up || again) && t <= g_hit[p] + 13 && !(f_shoots(p, n) && g_son[p] != 0)) { f_begin(p, n, true); return; }
+    }
+    if (g_y[p] <= 0) {
+        if (k == K_DASH || k == K_TANK) {
+            if (t == w) { g_vx[p] = f_mrow(p, W_AUX) * g_face[p]; }
+            if (t >= w + f_mrow(p, W_ACT) || g_hit[p] > 0) { g_vx[p] = g_vx[p] * 3 / 4; }
+        } else { g_vx[p] = g_vx[p] * 7 / 8; }
+    }
+    if (k == K_UP) { if (t == 0) { g_safe[p] = w + 4; } if (t == w) { g_vy[p] = f_mrow(p, W_AUX); g_y[p] = 1; g_vx[p] = 14 * g_face[p]; } }
+    if (k == K_SHOT && t == w) {
+        g_son[p] = 1; g_smv[p] = g_mv[p]; g_sx[p] = g_x[p] + g_face[p] * ((f_mrow(p, W_X0) + f_mrow(p, W_X1)) / 2) * FP; g_svx[p] = f_mrow(p, W_AUX) * g_face[p]; g_st2[p] = 0; g_sid[p] += 1; g_hit[p] = 0;
+    }
+    if (k == K_SLIP) {
+        if (t == 6) {
+            let side: i64 = g_x[p] < g_x[o] ? 1 : 0 - 1;
+            let mut q: i64 = f_px(o) + side * f_mrow(p, W_AUX);
+            if (q < WALL_L || q > WALL_R) { q = f_px(o) - side * f_mrow(p, W_AUX); }
+            g_goal[p] = q; g_safe[p] = w - 18;                                                    // the ring shows where
+        }
+        if (t == w - 12) { g_x[p] = g_goal[p] * FP; g_face[p] = g_x[o] > g_x[p] ? 1 : 0 - 1; }
+    }
+    if (g_f[p] == 4) {                                                                            // the king's door
+        if (g_mv[p] == 8 && t == 8) { g_door[p] = DOOR_T + w; }                                   // the coal is taken out of it
+        if (g_mv[p] == 9 && t == w) { g_door[p] = DOOR_T; }
+        if (k != K_SHOT && RANK[g_mv[p]] >= 2 && t == w + f_mrow(p, W_ACT)) { g_door[p] = DOOR_T - 20; }
+    }
+    if (f_mrow(p, W_HOW) == GRAB && t >= w && t < w + f_mrow(p, W_ACT) && f_grab(p)) { return; }
+    g_t[p] += 1;
+    let all: i64 = w + f_mrow(p, W_ACT) + f_mrow(p, W_REC) + (g_late[p] == 1 ? 12 : 0) + (g_met[p] == 2 && g_hit[p] > 0 && RANK[g_mv[p]] == 1 ? 6 : 0);     // a light blow bounces off a guard
+    if (air) { if (g_t[p] > w + f_mrow(p, W_ACT) + f_mrow(p, W_REC)) { g_t[p] = w + f_mrow(p, W_ACT) + f_mrow(p, W_REC); } }
+    else if (k == K_UP) { if (g_t[p] > w + f_mrow(p, W_ACT) && g_y[p] > 0) { g_t[p] = w + f_mrow(p, W_ACT); } else if (g_t[p] >= all && g_y[p] <= 0) { f_free(p); } }
+    else if (g_t[p] >= all) { f_free(p); }
+}
+fn f_glide(p: i64) {
+    if (g_st[p] == ST_HELD) { return; }
+    if (g_y[p] > 0) {
+        g_vy[p] -= g_st[p] == ST_FALL ? 5 : f_stat(p, 5); g_y[p] += g_vy[p];
+        if (g_y[p] <= 0 && g_vy[p] <= 0) {
+            g_y[p] = 0; g_vy[p] = 0;
+            if (g_st[p] == ST_FALL) { g_st[p] = g_hp[p] <= 0 ? ST_OUT : ST_DOWN; g_t[p] = 0; }
+            else if (g_st[p] == ST_JUMP) { g_vx[p] = 0; f_free(p); }
+            else if (g_st[p] == ST_MOVE) {
+                g_vx[p] = 0;
+                if (g_mv[p] == 5 || g_mv[p] == 6) {
+                    if (g_hit[p] > 0 && g_met[p] == 1) { f_free(p); }
+                    else { g_st[p] = ST_GUARD; g_stun[p] = f_mrow(p, W_REC) + (g_hit[p] > 0 ? 12 : 0); g_late[p] = 3; }      // an air blow that missed or was guarded: a stumble (late 3)
+                }
+            }
+        }
+    }
+    g_x[p] += g_vx[p];
+}
+fn f_apart() {
+    if (g_st[0] == ST_HELD || g_st[1] == ST_HELD) { f_clampx(); return; }
+    let mut d: i64 = g_x[1] - g_x[0];
+    let a: i64 = f_abs(d);
+    if (a > FAR * FP) { let e: i64 = (a - FAR * FP) / 2 + 1; let s: i64 = d > 0 ? 1 : 0 - 1; g_x[0] += s * e; g_x[1] -= s * e; }
+    let need: i64 = (f_stat(0, 6) + f_stat(1, 6)) * FP;
+    if (a < need && g_y[0] < 20 * FP && g_y[1] < 20 * FP && f_gone(0) + f_gone(1) == 0 && g_st[0] < ST_DOWN && g_st[1] < ST_DOWN) {
+        let e: i64 = (need - a) / 2 + 1;
+        let s: i64 = d > 0 ? 1 : (d < 0 ? 0 - 1 : g_face[0]);
+        g_x[0] -= s * e; g_x[1] += s * e; f_clampx();
+        d = f_abs(g_x[1] - g_x[0]);
+        if (d < need) { let q: i64 = s * (need - d); if (g_x[0] <= WALL_L * FP || g_x[0] >= WALL_R * FP) { g_x[1] += q; } else { g_x[0] -= q; } }
+    }
+    f_clampx();
+}
+fn f_clampx() { for (let mut p: i64 = 0; p < 2; p += 1) { g_x[p] = f_max(WALL_L * FP, f_min(WALL_R * FP, g_x[p])); } }
+// 1 while a slipping ghost is not there
+fn f_gone(p: i64) -> i64 { return g_st[p] == ST_MOVE && f_mrow(p, W_KIND) == K_SLIP && g_t[p] >= 6 && g_t[p] < f_wind(p) - 12 ? 1 : 0; }
+// can d be touched at all?
+fn f_open(d: i64) -> bool { return !(g_safe[d] > 0 || g_st[d] == ST_DOWN || g_st[d] == ST_RISE || g_st[d] >= ST_HOLD || f_gone(d) != 0 || g_st[d] == ST_FALL); }
+fn f_tall(d: i64) -> i64 { return g_low[d] != 0 && g_y[d] <= 0 ? f_stat(d, 8) : f_stat(d, 7); }
+// a box in pixels against the body of d
+fn f_meets(d: i64, x0: i64, x1: i64, y0: i64, y1: i64) -> bool {
+    let q: i64 = f_px(d);
+    let h: i64 = f_stat(d, 6);
+    let b: i64 = g_y[d] / FP;
+    return x1 >= q - h && x0 <= q + h && y1 >= b && y0 <= b + f_tall(d);
+}
+fn f_touches(a: i64) -> bool {
+    if (g_st[a] != ST_MOVE || g_hit[a] > 0) { return false; }
+    let w: i64 = f_wind(a);
+    let t: i64 = g_t[a] - 1;                                                                    // t was counted up already
+    let d: i64 = 1 - a;
+    if (f_mrow(a, W_HOW) == GRAB || f_mrow(a, W_KIND) == K_SHOT || t < w || t >= w + f_mrow(a, W_ACT) || !f_open(d)) { return false; }
+    let f: i64 = g_face[a];
+    let q: i64 = f_px(a);
+    let b: i64 = g_y[a] / FP;
+    let u: i64 = q + f * f_mrow(a, W_X0);
+    let v: i64 = q + f * f_mrow(a, W_X1);
+    return f_meets(d, f_min(u, v), f_max(u, v), b + f_mrow(a, W_Y0), b + f_mrow(a, W_Y1));
+}
+fn f_guards(d: i64, how: i64) -> bool {
+    if (g_st[d] == ST_GUARD && g_late[d] == 3) { return false; }                                // stumbling after a missed air blow
+    if (g_st[d] != ST_FREE && g_st[d] != ST_GUARD) { return false; }
+    if (g_noguard != 0 && d == 1) { return false; }
+    if (g_back[d] >= 99) { return false; }
+    let low: bool = (g_pad[d] & I_D) != 0;
+    return how == LOW ? low : (how == OVER ? !low : true);
+}
+// a blow (move w of side a) reaches d; ox = where it comes from
+fn f_land(a: i64, d: i64, w: i64, ox: i64, shot: i64) {
+    let f: i64 = g_f[a];
+    let how: i64 = row(f, w, W_HOW);
+    let from: i64 = g_x[d] >= ox ? 1 : 0 - 1;
+    let big: bool = RANK[w] >= 2;
+    if (shot == 0) { g_hit[a] = g_t[a]; g_met[a] = 1; }
+    // the defender faces the blow, also one that comes from behind
+    if (f_guards(d, how)) {
+        let fresh: bool = g_back[d] <= FRESH && (d == 0 || g_lv >= 5 || g_head0 >= 0);          // rivals know the fresh guard only on the upper WILD steps
+        if (shot == 0) { g_met[a] = 2; }
+        let mut c: i64 = RANK[w] == 3 ? f_max(1, row(f, w, W_DMG) / 5) : 0;
+        if (fresh) { c = 0; if (d == 0) { g_fresh += 1; } if (shot == 0) { g_late[a] = 1; } }
+        g_hp[d] = f_max(1, g_hp[d] - c);                                                        // a guard never loses a round
+        g_st[d] = ST_GUARD; g_t[d] = 0; g_mv[d] = 0; g_late[d] = 0; g_stun[d] = fresh ? 5 : row(f, w, W_GUARD); g_low[d] = (g_pad[d] & I_D) != 0 ? 1 : 0;
+        f_shove(a, d, from, fresh ? 10 : row(f, w, W_PUSH) * 2 / 5, shot);
+        g_stop = fresh ? 8 : 3; f_ev(EV_GUARD, a, w, fresh ? 1 : 0);
+        return;
+    }
+    // iron that has begun to run is not stopped by one blow
+    let tank: bool = g_st[d] == ST_MOVE && f_mrow(d, W_KIND) == K_TANK && g_t[d] >= 5 && g_t[d] < f_wind(d) + f_mrow(d, W_ACT) && g_air[d] != 7;
+    let mut dm: i64 = row(f, w, W_DMG);
+    let mut shut: bool = false;
+    g_chain[d] += 1;
+    dm = f_max(1, dm * SCALE[f_min(5, g_chain[d] - 1)] / 100);
+    if (g_f[d] == 4) { if (g_door[d] > 0) { dm = dm * 3 / 2; } else { dm = f_max(1, dm / 2); shut = !big || shot != 0; } }
+    g_hp[d] = f_max(0, g_hp[d] - dm);
+    if (d == 0) { g_took[shot != 0 ? 4 : how] += dm; } else { g_best = f_max(g_best, g_chain[d]); }
+    g_stop = STOP[w]; f_ev(EV_HIT, a, w, dm);
+    if (g_hp[d] > 0 && ((tank && dm < 12) || shut)) { if (tank) { g_air[d] = 7; } g_chain[d] = 0; return; }        // it goes on: the iron took it (once), or the door was shut
+    let fall: bool = row(f, w, W_FALL) != 0 || g_hp[d] <= 0 || g_y[d] > 0;
+    if (fall) { g_st[d] = ST_FALL; g_vy[d] = g_hp[d] <= 0 ? 74 : 56; g_y[d] = f_max(1, g_y[d]); g_vx[d] = from * f_max(28, row(f, w, W_PUSH) * 2 / 3); }
+    else { g_st[d] = ST_HURT; g_stun[d] = row(f, w, W_STUN); f_shove(a, d, from, row(f, w, W_PUSH), shot); }
+    g_t[d] = 0; g_mv[d] = 0; g_want[d] = 0; g_wantt[d] = 0; g_air[d] = 0; g_late[d] = 0;
+}
+// at the wall the one who struck is pushed away instead
+fn f_shove(a: i64, d: i64, from: i64, v: i64, shot: i64) {
+    let q: i64 = f_px(d);
+    if (shot == 0 && ((from < 0 && q <= WALL_L + 2) || (from > 0 && q >= WALL_R - 2))) { if (g_y[a] <= 0) { g_vx[a] = 0 - from * v; } g_vx[d] = 0; } else { g_vx[d] = from * v; }
+}
+fn f_grab(a: i64) -> bool {
+    let d: i64 = 1 - a;
+    let way: i64 = (f_px(d) - f_px(a)) * g_face[a];
+    if (g_y[d] > 0 || !f_open(d) || g_st[d] == ST_HURT || g_st[d] == ST_GUARD || way < 0 || way > f_mrow(a, W_X1)) { return false; }
+    g_st[a] = ST_HOLD; g_t[a] = 0; g_st[d] = ST_HELD; g_t[d] = 0; g_mv[d] = 0; g_vx[a] = 0; g_vx[d] = 0; g_stop = 4; g_hit[a] = 1; g_chain[d] = 1; f_ev(EV_GRAB, a, g_mv[a], 0);
+    return true;
+}
+fn f_hold(a: i64) {
+    let d: i64 = 1 - a;
+    let t: i64 = g_t[a];
+    if (t < 18) { g_x[d] = g_x[a] + g_face[a] * 16 * FP; g_y[d] = (t < 9 ? t * 2 : 18) * FP; g_face[d] = 0 - g_face[a]; }
+    if (t == 18) {
+        let mut dm: i64 = f_mrow(a, W_DMG);
+        if (g_f[d] == 4) { dm = g_door[d] > 0 ? dm * 3 / 2 : dm / 2; }
+        g_hp[d] = f_max(0, g_hp[d] - dm);
+        if (d == 0) { g_took[GRAB] += dm; }
+        g_st[d] = ST_FALL; g_t[d] = 0; g_vy[d] = 30; g_vx[d] = g_face[a] * 46; g_stop = 6; f_ev(EV_HIT, a, g_mv[a], dm);
+    }
+    g_t[a] += 1;
+    if (g_t[a] > 34) { f_free(a); }
+}
+fn f_shots() {
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_son[p] == 0) { continue; }
+        let d: i64 = 1 - p;
+        let f: i64 = g_f[p];
+        let w: i64 = g_smv[p];
+        g_st2[p] += 1; g_sx[p] += g_svx[p];
+        let c: i64 = g_st2[p] % 24;
+        let hop: i64 = f == 4 && w == 8 ? c * (24 - c) / 9 : 0;                                  // the king's coal hops 16 pixels high
+        g_sy[p] = hop;
+        let q: i64 = g_sx[p] / FP;
+        if (q < 0 || q > 240 || g_st2[p] > 150) { g_son[p] = 0; continue; }
+        if (g_son[d] != 0 && f_abs(g_sx[d] - g_sx[p]) < 10 * FP && row(g_f[d], g_smv[d], W_HOW) == row(f, w, W_HOW)) { g_son[p] = 0; g_son[d] = 0; f_ev(EV_CLASH, p, 0, 0); continue; }
+        if (f_open(d) && f_meets(d, q - 6, q + 6, row(f, w, W_Y0) + hop, row(f, w, W_Y1) + hop)) { g_son[p] = 0; f_land(p, d, w, g_sx[p] - g_svx[p] * 2, 1); }
+    }
+}

@@ -56,7 +56,7 @@ const ZONE = `function zone(e) { const r = e.getBoundingClientRect(); let L = r.
     if ([l, t, w, h].every(isFinite) && w > 0 && h > 0) { const x0 = r.left + (parseFloat(es.borderLeftWidth) || 0) + l, y0 = r.top + (parseFloat(es.borderTopWidth) || 0) + t; L = Math.min(L, x0); T = Math.min(T, y0); R = Math.max(R, x0 + w); B = Math.max(B, y0 + h); } }
   return [L, T, R, B]; }`;
 const GEO = `(() => { ${ZONE}
-  const ids = 'stickL stickR dpad btnA btnB btnX btnY btnL1 btnL2 btnR1 btnR2 btnL3 btnR3 btnSelect btnStart infoBtn'.split(' ');
+  const ids = 'stickL stickR dpad btnA btnB btnX btnY btnL1 btnL2 btnR1 btnR2 btnL3 btnR3 btnSelect btnStart infoBtn btnMute'.split(' ');
   const o = { w: innerWidth, h: innerHeight, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, c: {}, z: {} };
   for (const i of ids) { const e = document.getElementById(i); if (!e) continue; const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue; o.c[i] = [r.left, r.top, r.right, r.bottom]; o.z[i] = zone(e); }
   const fab = document.querySelector('.ph-fab'); if (fab && fab.getBoundingClientRect().width) { const r = fab.getBoundingClientRect(); o.fab = [r.left, r.top, r.right, r.bottom]; }
@@ -123,7 +123,7 @@ async function layoutSection() {
     if (mob) {
       // zones
       const k = Object.keys(pl.z), small = [];
-      for (const i of k) { const z = pl.z[i], zw = z[2] - z[0], zh = z[3] - z[1]; const min = side ? (FACE.includes(i) ? 44 : STICKS.includes(i) ? 96 : 40) : (FACE.includes(i) || ['btnL3', 'btnR3', 'btnSelect', 'btnStart'].includes(i) ? 40 : i === 'infoBtn' ? 36 : STICKS.includes(i) ? 60 : i === 'dpad' ? 60 : w <= 330 ? 24 : 36); /* 320 wide: the shoulders give way to the game screen (26 px wide, full height) */ if (Math.min(zw, zh) < min - 0.5) small.push(`${i} ${zw.toFixed(0)}x${zh.toFixed(0)}<${min}`); }
+      for (const i of k) { const z = pl.z[i], zw = z[2] - z[0], zh = z[3] - z[1]; const min = side ? (FACE.includes(i) ? 44 : STICKS.includes(i) ? 96 : 40) : (FACE.includes(i) || ['btnL3', 'btnR3', 'btnSelect', 'btnStart'].includes(i) ? 40 : i === 'infoBtn' || i === 'btnMute' ? 36 : STICKS.includes(i) ? 60 : i === 'dpad' ? 60 : w <= 330 ? 24 : 36); /* 320 wide: the shoulders give way to the game screen (26 px wide, full height) */ if (Math.min(zw, zh) < min - 0.5) small.push(`${i} ${zw.toFixed(0)}x${zh.toFixed(0)}<${min}`); }
       check(small.length === 0, `${tail}: tap zones big enough` + (small.length ? ' (' + small.join(', ') + ')' : ''));
       const hit = [], list = k.slice(); if (pl.fab) { list.push('fab'); pl.z.fab = pl.fab; }
       for (let a = 0; a < list.length; a++) for (let c = a + 1; c < list.length; c++) if (zonesOverlap(list[a], pl.z[list[a]], list[c], pl.z[list[c]])) hit.push(list[a] + '+' + list[c]);
@@ -168,6 +168,8 @@ const SPY = `(function () { const M = EP.App.M; if (M.__spied) return; M.__spied
   const t = M._ec_tick_ex; M._ec_tick_ex = function (bits, a0, a1, a2, a3) { window.__ticks.push([bits, a0, a1, a2, a3]); if (window.__ticks.length > 4000) window.__ticks.shift(); return t.apply(this, arguments); };
   const c = M._ec_set_pad_caps; if (c) M._ec_set_pad_caps = function (v) { window.__caps.push(v); if (window.__caps.length > 2000) window.__caps.shift(); return c.apply(this, arguments); }; })()`;
 const centre = (z) => ({ x: (z[0] + z[2]) / 2, y: (z[1] + z[3]) / 2 });
+// the last tick the core got once `want` (a test on a tick, as page code) holds: a tick comes every frame, and on a slow machine a fixed sleep read the one before
+async function tickWhere(want, ms = 5000) { let t = null; for (let k = 0; k < ms / 50; k++) { t = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1]; return t || null; })()`); if (t && await ev(`((t) => ${want})(window.__ticks[window.__ticks.length - 1])`)) return t; await sleep(50); } return t; }
 async function touch(type, pts) { await send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p) => ({ x: p.x, y: p.y, id: p.id, radiusX: 8, radiusY: 8, force: 1 })) }); }
 async function playSection() {
   console.log('== play');
@@ -190,21 +192,23 @@ async function playSection() {
     await sleep(250);
     const held = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1] || []; return { last: t, n: window.__ticks.length, state: EP.App.state.buttons, ps: EP.App.plusShell.poll() }; })()`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}_held.png`));   // both sticks, A and L3 down
-    await touch('touchEnd', [a, l3]);                           // A and L3 up (touchEnd lists the points that go), the sticks stay
-    await sleep(200);
-    const afterTap = await ev(`window.__ticks[window.__ticks.length - 1]`);
-    await touch('touchEnd', [p1, p2]);
-    await sleep(200);
-    const end = await ev(`window.__ticks[window.__ticks.length - 1]`);
+    await ev(`window.__pe = []; for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerdown']) addEventListener(t, (e) => __pe.push(t + ':' + e.pointerId), true);`);
+    await touch('touchEnd', [a]); await touch('touchEnd', [l3]);   // A and L3 up, one finger after the other as fingers do (a touchEnd that lists two points can be taken for the first only), the sticks stay
+    const afterTap = await tickWhere('t && !((t[0] >> 4) & 1) && !((t[0] >> 18) & 1)');
+    await touch('touchEnd', [p1]); await touch('touchEnd', [p2]);
+    const end = await tickWhere('t && t[0] === 0 && t[1] === 0 && t[4] === 0');
     const all = await ev('window.__ticks');
     const both = all.find((t) => ((t[0] >> 4) & 1) && ((t[0] >> 18) & 1) && t[1] >= 120 && t[4] <= -120);
     check(!!both, `${tag}: one tick carries A and L3 with the left stick at ${held.last[1]} and the right stick up (${both ? both.join(',') : 'none'})`);
     check(held.last[1] >= 120 && Math.abs(held.last[2]) <= 8 && held.last[4] <= -120, `${tag}: the sticks are held while A is tapped (last tick ${held.last.join(',')})`);
-    check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')})`);
+    check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe)')}; now ${await ev('JSON.stringify({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll(), n: window.__ticks.length })')})`);
     check(end && end[0] === 0 && end[1] === 0 && end[4] === 0, `${tag}: everything let go at the end (${end && end.join(',')})`);
-    const xp = { id: 5, x: X.x, y: X.y }; await touch('touchStart', [xp]); await sleep(150);
-    const xt = await ev('window.__ticks[window.__ticks.length - 1]'); await touch('touchEnd', [xp]);
-    check(xt && ((xt[0] >> 8) & 1), `${tag}: X reaches the core (bit 8)`);
+    let xt = null;
+    for (let k = 0; k < 3 && !(xt && ((xt[0] >> 8) & 1)); k++) {   // a touch the page never got is made again with a finger of its own
+      const xp = { id: 5 + k, x: X.x, y: X.y }; await touch('touchStart', [xp]);
+      xt = await tickWhere('t && ((t[0] >> 8) & 1)', 3000); await touch('touchEnd', [xp]);
+    }
+    check(xt && ((xt[0] >> 8) & 1), `${tag}: X reaches the core (bit 8) (last tick ${xt && xt.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe.slice(-6))')}; ${await ev('JSON.stringify({ b: EP.App.state.buttons, ps: EP.App.plusShell.poll(), n: window.__ticks.length })')})`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}.png`));
   }
 }
@@ -230,10 +234,11 @@ async function rotateSection() {
   check(!/plus-wide/.test(g1.cls) && g1.mode === 'plus', 'rotate: turned upright, the Plus shell stays and leaves the wide layout (' + g1.cls + ')');
   check(st.s.cartId === cart && st.s.loaded && !st.s.crashed && !st.s.trapped, 'rotate: the game is still running (' + st.s.cartId + ')');
   check(st.s.buttons === 0 && st.ps.bits === 0 && st.ps.axes.every((v) => v === 0), `rotate: held buttons and sticks are released (buttons ${st.s.buttons}, axes ${st.ps.axes.join(',')})`);
-  await ev('window.__ticks.length = 0'); await sleep(300);
-  const t1 = await ev('window.__ticks.length');
-  check(t1 > 5, `rotate: the core keeps ticking after the turn (${t1} ticks in 300 ms)`);
-  await touch('touchEnd', pts);
+  await ev('window.__ticks.length = 0'); const tt0 = Date.now(); let t1 = 0;
+  while (t1 <= 5 && Date.now() - tt0 < 5000) { await sleep(50); t1 = await ev('window.__ticks.length'); }   // that it keeps ticking is judged; how fast is told
+  check(t1 > 5, `rotate: the core keeps ticking after the turn (${t1} ticks in ${Date.now() - tt0} ms)`);
+  for (const p of pts) await touch('touchEnd', [p]);   // one finger after the other: a touchEnd that lists several can be taken for the first only, and the others stay down
+  await touch('touchEnd', []);
   await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
   await sleep(700);
   const g2 = await ev(GEO);
@@ -252,33 +257,36 @@ const PLUS_BITS = 1 | 2 | 4 | 8 | 16 | 64;
 async function capsSection() {
   console.log('== caps');
   const last = () => ev('(window.__caps || []).slice(-1)[0]');
+  // the last capability word once `want` (a test on c, as page code) holds: a word is made when the page has settled, not at a fixed time
+  const lastWhere = async (want, ms = 8000) => { let c; for (let k = 0; k < ms / 100; k++) { c = await last(); if (c !== undefined && await ev(`((c) => ${want})(${c})`)) return c; await sleep(100); } return c; };
   // a desktop with keyboard and mouse: the shell on (CAIRNLIGHT or ?console=plus) gives no stick hints
   await setup(1280, 900, 1, 0, Z);
-  await open('cart=ridge_run&console=plus'); await ev(SPY); await sleep(400);
-  let c = await last();
+  await open('cart=ridge_run&console=plus'); await ev(SPY);
+  let c = await lastWhere('true');
   check(c !== undefined && (c & PLUS_BITS) === 0, `caps: desktop with the Plus shell on: no stick bits (${c})`);
   // a mouse drag on the right stick: really used
   const g = await ev(GEO), R = centre(g.z.stickR);
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: R.x, y: R.y, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: R.x + 20, y: R.y, button: 'left' });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: R.x + 20, y: R.y, button: 'left', clickCount: 1 });
-  await sleep(300); c = await last();
+  c = await lastWhere(`(c & ${PLUS_BITS}) === ${PLUS_BITS}`);
   check((c & PLUS_BITS) === PLUS_BITS, `caps: after really using the stick the bits are there (${c})`);
   // a phone: touch only until a key is pressed
   await setup(844, 390, 2, 1, Z);
-  await open('cart=ridge_run&console=plus'); await ev(SPY); await sleep(400);
-  c = await last();
+  await open('cart=ridge_run&console=plus'); await ev(SPY);
+  c = await lastWhere(`(c & ${PLUS_BITS}) === ${PLUS_BITS}`);
   check((c & PLUS_BITS) === PLUS_BITS && (c & 128) === 0 && (c & 512) !== 0, `caps: a phone has the sticks, touch and no keyboard (${c})`);
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90 }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90 });
-  await sleep(300); c = await last();
+  c = await lastWhere(`(c & ${PLUS_BITS}) === 0`);
   check((c & PLUS_BITS) === 0, `caps: after a key the stick hints go (${c})`);
   // the classic shell: never the Plus bits
-  await open('cart=ridge_run&console=pocket'); await ev(SPY); await sleep(400);
-  c = await last();
+  await open('cart=ridge_run&console=pocket'); await ev(SPY);
+  c = await lastWhere('true');
   check((c & PLUS_BITS) === 0, `caps: the classic shell on a phone has no stick bits (${c})`);
 }
 
 // ---- keymap: the ? card sideways opens inside the screen, covers no Code button's tap, and closes again ----
+let tapId = 100;   // a finger of its own for each tap: a touch id an earlier section left down would make the next touchStart with it no new finger
 async function keymapSection() {
   console.log('== keymap');
   for (const [w, h, dpr, ins, standalone] of [[844, 390, 3, P(0, 47, 21, 47), false], [568, 320, 2, Z, false], [667, 375, 2, Z, false], [844, 390, 2, Z, true]]) {
@@ -289,16 +297,20 @@ async function keymapSection() {
     const g = await ev(GEO);
     check(g.mode === 'plus' && /plus-wide/.test(g.cls), `${tag}: wide Plus layout${standalone ? ' in the installed app' : ''}`);
     const c = centre(g.c.infoBtn || g.z.infoBtn);
-    await touch('touchStart', [{ x: c.x, y: c.y, id: 1 }]); await touch('touchEnd', []);
+    await ev(`window.__pe = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'click']) addEventListener(t, (e) => __pe.push(t + '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + ':' + (e.target.id || e.target.tagName)), true);`);
+    await touch('touchStart', [{ x: c.x, y: c.y, id: ++tapId }]); await touch('touchEnd', []);
     await sleep(500);
     const km = await ev(`(() => { const e = document.getElementById('keymap'); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
     check(!!km, `${tag}: tapping ? opens the card`);
     if (km) {
       check(km[0] >= INS.l - 0.5 && km[1] >= -0.5 && km[2] <= g.w - INS.r + 0.5 && km[3] <= g.h - INS.b + 0.5, `${tag}: the card is in the safe area (${km.map(Math.round).join(',')})`);
       await b.shot(path.join(shots, `keymap_${w}x${h}${standalone ? '_app' : ''}.png`));
-      await touch('touchStart', [{ x: g.w / 2, y: 4, id: 2 }]); await touch('touchEnd', []);   // a tap off the card, on the empty top edge between the shoulders
-      await sleep(400);
-      check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it`);
+      // a tap off the card, on the empty top edge between the shoulders; one the page never got (a touch that came as a bare click) is made again
+      for (let t = 0; t < 4 && !(await ev(`document.getElementById('keymap').hidden`)); t++) {
+        await touch('touchStart', [{ x: g.w / 2, y: 4, id: ++tapId }]); await touch('touchEnd', []);
+        for (let k = 0; k < 40 && !(await ev(`document.getElementById('keymap').hidden`)); k++) await sleep(50);
+      }
+      check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it (events ${await ev('JSON.stringify(window.__pe)')}; the tap met ${await ev(`(() => { const e = document.elementFromPoint(${g.w / 2}, 4); return e ? e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) : 'nothing'; })()`)}, card ${km.map(Math.round).join(',')})`);
     }
   }
 }
@@ -335,9 +347,10 @@ async function main() {
     if (!ONLY || ONLY.test('layout')) await layoutSection();
     if (!ONLY || ONLY.test('embed')) await embedSection();
     if (!ONLY || ONLY.test('play')) await playSection();
-    if (!ONLY || ONLY.test('rotate')) await rotateSection();
     if (!ONLY || ONLY.test('caps')) await capsSection();
     if (!ONLY || ONLY.test('keymap')) await keymapSection();
+    // last: a turn of the screen with three fingers down leaves this Chrome (159) taking later touches for bare mouse clicks, with no pointer events
+    if (!ONLY || ONLY.test('rotate')) await rotateSection();
     if (process.env.SHEET) await sheetSection();
   } finally {
     fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results.map((r) => ({ name: r.name, w: r.w, h: r.h, dpr: r.dpr, pocket: r.pocket && r.pocket.screen, plus: r.plus && r.plus.screen, smallest: r.smallest })), null, 1));

@@ -112,7 +112,8 @@ async function open(o = {}) {
   Mod.HEAPU8.set(b, Mod._ec_src_buffer(b.length));
   const rc = Mod._ec_load(b.length, 1);
   if (rc !== 0) throw new Error('load failed: ' + Mod.UTF8ToString(Mod._ec_diag_ptr(), Mod._ec_diag_len()).split('\n').slice(0, 3).join(' | '));
-  if (canC) for (let i = 0; i < 4000; i++) { Mod._ec_tick(0); const st = Mod._ec_wasm_step(50); if (st === 2 || st === 3) break; await new Promise((r) => setImmediate(r)); }
+  // compiled now, in this thread (-1): waiting for the compiler's own thread gave up on a busy machine, and the whole run then went through the interpreter (56 minutes instead of 6)
+  if (canC) { Mod._ec_tick(0); const st = Mod._ec_wasm_step(-1); Mod._ec_tick(0); if (st === 1 || (st === 2 && Mod._ec_stat(16) !== 3)) throw new Error('the cart did not get onto its compiled back end (status ' + st + ')'); }
   const slots = Mod._ec_saves() >> 2;
   const tick = (op, arg) => { Mod.HEAP32[slots + 50] = op; Mod.HEAP32[slots + 51] = arg; Mod._ec_log_clear(); const r = Mod._ec_tick(0); if (r !== 0) throw new Error('tick rc ' + r + ' ' + Mod.UTF8ToString(Mod._ec_diag_ptr(), Mod._ec_diag_len())); return Mod._ec_stat(1); };
   const report = () => { tick(6, 0); const t = Mod.UTF8ToString(Mod._ec_log_ptr(), Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x)).map(Number); const n = t[4]; const goals = []; for (let k = 0; k < n; k++) goals.push([t[5 + 2 * k], t[6 + 2 * k]]); return { won: t[0] === 1, steps: t[1], clay: t[2], digs: t[3], goals, lost: t[5 + 2 * n] }; };

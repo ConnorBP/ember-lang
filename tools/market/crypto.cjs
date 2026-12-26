@@ -10,8 +10,8 @@ const OFFICIAL_PUBKEYS = [OFFICIAL_PUBKEY_HEX];
 
 const MAX_SOURCE_BYTES = 1048576; // 1 MiB (matches ember::console::kMaxSourceBytes)
 const MAX_ICON_BYTES = 262144;    // 256 KiB (matches ember::console::kMaxBmpBytes)
-const RUNTIME_VERSION_STR = '1.2.0';
-const RUNTIME_VERSION_CODE = 10200;
+const RUNTIME_VERSION_STR = '1.3.0';
+const RUNTIME_VERSION_CODE = 10300;
 const RUNTIME_URL = 'https://ember.segfault.site/';
 
 // PKCS#8 DER prefix for a 32-byte raw Ed25519 private seed (RFC 8410)

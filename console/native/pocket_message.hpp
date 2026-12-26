@@ -47,24 +47,30 @@ struct MessageLine {
 struct MessageChoice {
     std::string label;
     int id = 0;
+    std::string value;                    // adjustable screens: what the row is set to, drawn at its right end between < and >
 };
 struct Message {
     std::string title;                    // drawn at double size (up to 17 letters)
     std::vector<MessageLine> lines;
-    std::vector<MessageChoice> choices;   // one to three
+    std::vector<MessageChoice> choices;   // one to three (adjustable: one to six)
+    bool adjustable = false;              // a settings screen: Left and Right change the selected row (take_adjust), the rows show their value
     int first = 0;                        // the choice that is selected when the screen opens
     int cancel_id = kMsgNone;             // chosen by B; kMsgNone: B does nothing
     void add(const std::string& t, Tone tone = Tone::Text) { lines.push_back({t, tone}); }
 };
 
 // The pad bits of the Ember Pocket buttons (the same values as pocket_host.hpp's kBtn*; repeated so this header stands alone).
-constexpr int kMsgBtnUp = 1 << 2, kMsgBtnDown = 1 << 3, kMsgBtnA = 1 << 4, kMsgBtnB = 1 << 5, kMsgBtnStart = 1 << 6;
+constexpr int kMsgBtnLeft = 1 << 0, kMsgBtnRight = 1 << 1, kMsgBtnUp = 1 << 2, kMsgBtnDown = 1 << 3, kMsgBtnA = 1 << 4, kMsgBtnB = 1 << 5, kMsgBtnStart = 1 << 6;
 
 // Letters of one line of the panel (4 pixels each).
 constexpr int kMsgLineChars = 34;
 // Break `text` into lines of at most `width` letters at the spaces (a longer word is cut). Upper case, ASCII only: the font has
 // nothing else, so any other byte becomes '?'.
 std::vector<std::string> wrap_message_text(const std::string& text, int width = kMsgLineChars);
+
+// Draw `text` (3x5 font, upper case) with its top left corner at (x, y) into a 160 x 144 picture of palette indices, on a box of colour `bg`
+// (the speed counter of the settings screen uses it on a copy of the game's picture).
+void stamp_text(uint8_t* idx, int x, int y, const std::string& text, int fg, int bg);
 
 class MessageScreen {
 public:
@@ -77,6 +83,10 @@ public:
     // One tick of the pad. Returns the chosen id, or kMsgNone. Up and Down move, A chooses, B chooses cancel_id (Start does not: it belongs to the menu chord, and a Start pressed a moment before Select would choose by accident).
     int step(int bits);
     int selected() const { return sel_; }
+    // Adjustable screens: Left (-1) or Right (+1) pressed on the selected row, once per press; 0 when there was none. `row` is that row.
+    int take_adjust(int* row = nullptr) { const int d = adjust_; adjust_ = 0; if (row) *row = sel_; return d; }
+    // Change what row `i` shows (its label and value) and redraw: the change is visible at once.
+    void set_row(int i, const std::string& label, const std::string& value);
     int choice_count() const { return int(msg_.choices.size()); }
 
     // What to show: 160 x 144 indices, the 16 colours as RGBA bytes, and the (all zero) glow table the display model wants.
@@ -96,7 +106,7 @@ private:
     uint8_t pal_[64] = {};
     bool active_ = false, changed_ = false;
     int sel_ = 0;
-    int prev_bits_ = 0, blocked_ = 0;
+    int prev_bits_ = 0, blocked_ = 0, adjust_ = 0;
 };
 
 }  // namespace ember::pocket

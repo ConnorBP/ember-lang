@@ -553,10 +553,10 @@ async function desktop(label) {
     await showTab('ref'); await sleep(300);
     await ev("document.getElementById('dx-g-Sound').scrollIntoView({ block: 'start' }); document.querySelector('.dx-view').scrollTop = document.querySelector('.dx-view').scrollTop;");
     await ev("(function () { const v = document.querySelector('.dx-view'), s = document.getElementById('dx-g-Sound'); v.scrollTop += s.getBoundingClientRect().top - v.getBoundingClientRect().top - 10; })()");
-    await sleep(500);
+    await wait("(document.querySelector('.dx-rrow.on .dx-rtxt') || {}).textContent === 'Sound'", 8000); await sleep(100);
     await shot('desktop_ref_rail_follows');
     check((await text('.dx-rrow.on .dx-rtxt')) === 'Sound', T('the Reference rail marks the group in view after a scroll: ' + await text('.dx-rrow.on .dx-rtxt')));
-    await ev("document.querySelector('.dx-view').scrollTop = 0"); await sleep(500);
+    await ev("document.querySelector('.dx-view').scrollTop = 0"); await wait("(document.querySelector('.dx-rrow.on .dx-rtxt') || {}).textContent === 'Screen'", 8000);
     check((await text('.dx-rrow.on .dx-rtxt')) === 'Screen', T('and back to Screen at the top'));
   });
   await section(T('keys and rails'), async () => {
@@ -626,6 +626,7 @@ async function desktop(label) {
   await section(T('width'), async () => {
     for (const [w, h, narrow] of [[980, 800, true], [700, 900, false], [600, 900, true], [1280, 900, false]]) {
       await setViewport(w, h, false); await sleep(400);
+      await wait('document.scrollingElement.scrollWidth <= innerWidth', 5000);   // the screen's column finds its new size a moment after the window
       const r = await evj("(function () { const d = document.querySelector('.dx'); return { n: d.classList.contains('dx-narrow'), w: d.clientWidth, so: document.scrollingElement.scrollWidth, iw: innerWidth, rail: getComputedStyle(document.querySelector('.dx-rail')).flexDirection }; })()");
       check(r.n === narrow && r.so <= r.iw, T(w + ' px page: the Docs is ' + (r.n ? 'narrow (the rail is a row)' : 'wide') + ', ' + r.w + ' px, no sideways scroll'));
       if (!narrow) continue;

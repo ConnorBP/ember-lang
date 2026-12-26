@@ -332,7 +332,7 @@
     var E = EP.Editor || {};
     if (natCache && natSrc === E.NATIVES) return natCache;
     var m = new Map();
-    [E.NATIVES || [], E.MATH || []].forEach(function (rows) {
+    [E.NATIVES || [], E.MATH || [], E.SHADER_FNS || []].forEach(function (rows) {
       rows.forEach(function (r) {
         var rm = /->\s*(.+)$/.exec(r[1]);
         m.set(r[0], { name: r[0], sig: r[1], desc: r[2], ret: rm ? rm[1].trim() : '' });

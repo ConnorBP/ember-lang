@@ -15,6 +15,7 @@
 #include "../core/ember_console.hpp"
 #include "../core/console_vox_region.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -188,6 +189,53 @@ inline bool region_erase_world(const fs::path& base, int64_t world) {
     return ok;
 }
 
+// The numbers of the worlds this cart has stored (at most kWorldsMax): the plain files of the folder that have exactly the name of a region file
+// (`<stem>.epr<world>_<rx>_<rz>` and `a` or `b`; not the temporary ones). The result is sorted, no number twice.
+inline bool region_list_worlds(const fs::path& base, std::vector<int64_t>* out) {
+    out->clear();
+    fs::path probe = base;
+    probe.replace_extension(".epr");
+    const fs::path dir = probe.has_parent_path() ? probe.parent_path() : fs::path(".");
+    const std::string head = probe.filename().string();   // "<stem>.epr"
+    auto num = [](const std::string& n, size_t* at, int64_t* v) {
+        size_t i = *at;
+        const bool neg = i < n.size() && n[i] == '-';
+        if (neg) ++i;
+        const size_t d0 = i;
+        uint64_t acc = 0;
+        while (i < n.size() && n[i] >= '0' && n[i] <= '9') {
+            if (i - d0 >= 19) return false;
+            acc = acc * 10 + uint64_t(n[i] - '0');
+            ++i;
+        }
+        if (i == d0) return false;
+        if (acc > (neg ? uint64_t(1) << 63 : (uint64_t(1) << 63) - 1)) return false;
+        *v = neg ? int64_t(0 - acc) : int64_t(acc);
+        *at = i;
+        return true;
+    };
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.compare(0, head.size(), head) != 0) continue;
+        size_t at = head.size();
+        int64_t w = 0, a = 0, b = 0;
+        if (!num(name, &at, &w) || at >= name.size() || name[at] != '_') continue;
+        ++at;
+        if (!num(name, &at, &a) || at >= name.size() || name[at] != '_') continue;
+        ++at;
+        if (!num(name, &at, &b) || at + 1 != name.size() || (name[at] != 'a' && name[at] != 'b')) continue;
+        std::error_code e2;
+        if (!fs::is_regular_file(fs::symlink_status(it->path(), e2)) || e2) continue;
+        out->push_back(w);
+    }
+    if (ec) return false;
+    std::sort(out->begin(), out->end());
+    out->erase(std::unique(out->begin(), out->end()), out->end());
+    if (out->size() > size_t(ember::console::vox::kWorldsMax)) out->resize(size_t(ember::console::vox::kWorldsMax));
+    return true;
+}
+
 // The host: one per process (owned by BlobHost).
 class RegionHost {
 public:
@@ -252,6 +300,10 @@ public:
                     len = int(x.data.size());
                 }
                 ec_reg_loaded(lo, hi, int(x.rx), int(x.rz), len > 0 || x.status != 1 ? x.status : 2, len);
+            } else if (x.kind == 4) {
+                int n = 0;
+                if (x.status == 1 && x.data.size() <= size_t(ember::console::vox::kWorldsMax) * 8) { std::memcpy(ec_reg_buffer(), x.data.data(), x.data.size()); n = int(x.data.size() / 8); }
+                ec_reg_listed(x.status == 1 ? 1 : 0, n);
             } else if (x.kind == 2) ec_reg_written(lo, hi, int(x.rx), int(x.rz), int(x.counter), x.status);
             else ec_reg_erased(lo, hi, x.status);
         }
@@ -290,6 +342,11 @@ private:
             Done d{j.kind, j.world, j.rx, j.rz, j.counter, 0, {}};
             const int forced = fault ? fault(j.kind, j.rx, j.rz) : 0;
             if (j.base.empty()) d.status = j.kind == 1 ? 3 : 0;
+            else if (j.kind == 4) {   // the list of the worlds
+                std::vector<int64_t> ws;
+                d.status = region_list_worlds(j.base, &ws) ? 1 : 0;
+                for (int64_t w : ws) for (int b = 0; b < 8; ++b) d.data.push_back(uint8_t(uint64_t(w) >> (8 * b)));
+            }
             else if (forced) d.status = forced;
             else if (j.kind == 1) {
                 RegionRead r = reader(j.base, j.world, j.rx, j.rz);

@@ -265,8 +265,7 @@ jobs:
 
   # ---- The page in a real browser: every check of tools/page_check that is not run beside its module above ----
   # A machine for each group: four browsers that draw by software on one small machine made every wait a matter of luck.
-  # ON TRIAL (TODO.md, "The page checks on GitHub"): the step may fail without stopping a merge until the checks are steady here; what failed is in the log and
-  # in a warning. Take `continue-on-error` out then.
+  # Steady on Chrome for Testing 159 with two cores (TODO.md, "The page checks on GitHub"): a failing check fails the job; what failed is in the log and in a warning.
   page-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -276,10 +275,11 @@ jobs:
         group:
           - tools/page_check/embed_check.mjs tools/page_check/files_check.mjs
           - tools/page_check/docs_check.mjs tools/page_check/tilemap_check.mjs tools/page_check/audio_wake_check.mjs
-          - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs
-          - tools/page_check/phone_check.mjs tools/page_check/crossfile_check.mjs
-          - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs
+          - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs tools/page_check/crossfile_check.mjs
+          - tools/page_check/phone_check.mjs
+          - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs tools/page_check/mute_check.mjs
           - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs
+          - tools/page_check/palette_check.mjs tools/page_check/examples_check.mjs tools/page_check/guard_check.mjs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -293,7 +293,6 @@ jobs:
         with:
           node-version: 22
       - name: The real page in a browser (tools/page_check, one group)
-        continue-on-error: true
         env:
           CI: "true"
           GROUP: ${{ matrix.group }}
@@ -305,13 +304,13 @@ jobs:
           for f in $GROUP; do
             name="$(basename "$f" _check.mjs)"; log="$RUNNER_TEMP/pc/$name.log"; rc=0; start="$(date +%s)"; port=$((port + 20))
             if [ "$name" = pwa_install ]; then
-              CHROME="$HS" timeout 900 node "$f" . "$RUNNER_TEMP/pc/$name" > "$log" 2>&1 || rc=$?
+              CHROME="$HS" timeout 1800 node "$f" . "$RUNNER_TEMP/pc/$name" > "$log" 2>&1 || rc=$?
             else
-              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 900 node "$f" . > "$log" 2>&1 || rc=$?
+              HS="$HS" OUT="$RUNNER_TEMP/pc/$name" PORT="$port" DBG="$((port + 2))" timeout 1800 node "$f" . > "$log" 2>&1 || rc=$?
             fi
             echo "$name: $rc (exit status), $(( $(date +%s) - start )) s"
             if [ "$rc" != 0 ]; then
-              bad=1; echo "::warning::page check $name failed (on trial, see the log)"; echo "::group::FAILED $name"; { grep -E '^(FAIL|checks:|.*threw)' "$log" || true; } | head -60; tail -n 15 "$log"; echo "::endgroup::"
+              bad=1; echo "::warning::page check $name failed (see the log)"; echo "::group::FAILED $name"; { grep -E '^(FAIL|checks:|.*threw)' "$log" || true; } | head -60; tail -n 15 "$log"; echo "::endgroup::"
             fi
           done
           exit "$bad"

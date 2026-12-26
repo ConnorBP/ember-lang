@@ -9,8 +9,8 @@ const MAX_SOURCE_BYTES = 1048576;
 const MAX_ICON_BYTES = 262144;
 const MAX_BODY_BYTES = 1572864;
 const MAX_SMALL_BODY_BYTES = 65536;
-const RUNTIME_VERSION_STR = '1.2.0';
-const RUNTIME_VERSION_CODE = 10200;
+const RUNTIME_VERSION_STR = '1.3.0';
+const RUNTIME_VERSION_CODE = 10300;
 const RUNTIME_URL = 'https://ember.segfault.site/';
 const RATE_MAX = 10;
 const RATE_WINDOW_SEC = 60;
@@ -59,7 +59,7 @@ const EMBER_NATIVES = new Set([
   'vox_draw', 'vox_pick', 'vox_at', 'vox_spr', 'vox_icon', 'body_set', 'body_size', 'body_vel', 'body_step',
   'body_get', 'vox_light', 'vox_base', 'vox_tidy', 'vox_pack', 'vox_unpack', 'vox_path', 'vox_toward', 'vox_relight',
   'blob_save', 'blob_load', 'blob_info', 'pad_caps', 'leaving', 'music_filter', 'gpu', 'away', 'vox_view', 'at',
-  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'vox_sun', 'thing_put', 'thing_get', 'thing_set', 'thing_del', 'thing_near', 'thing_nth', 'sget', 'abs', 'min', 'max',
+  'vox_endless', 'vox_ready', 'vox_face', 'far', 'vox_saved', 'vox_world', 'vox_world_erase', 'vox_sun', 'thing_put', 'thing_get', 'thing_set', 'thing_del', 'thing_near', 'thing_nth', 'sget', 'vox_world_count', 'vox_world_nth', 'abs', 'min', 'max',
   'clamp', 'sin', 'cos', 'sqrt', 'atan2', 'floor', 'ceil', 'len', 'print', 'println', 'print_i64', 'string_length',
   'string_substr', 'srand', 'ticks',
 ]);

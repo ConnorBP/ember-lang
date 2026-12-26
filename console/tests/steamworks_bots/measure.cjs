@@ -28,7 +28,7 @@ const lvs = []; for (const t of opt('--levels', '1-30').split(',')) { const m = 
     if (canC) M._ec_set_backend(backend === 'interp' ? 1 : 0);
     S.boot(src, 7);
     // let the background compile finish (the page does this between ticks)
-    if (canC && backend !== 'interp') for (let i = 0; i < 3000; i++) { S.tick(0); const st = M._ec_wasm_step(2); if (st === 2 || st === 3) break; if (i % 2 === 0) await new Promise((r) => setImmediate(r)); }
+    if (canC && backend !== 'interp') { S.tick(0); M._ec_wasm_step(-1); S.tick(0); }
     else for (let i = 0; i < 5; i++) S.tick(0);
     const be = canC ? M._ec_stat(16) : 0;
     S.enter(lv - 1);

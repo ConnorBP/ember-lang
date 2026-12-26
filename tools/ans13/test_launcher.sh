@@ -226,6 +226,16 @@ printf '\xef\xbb\xbfEMBER_POCKET_DISPLAY=off\r\nEMBER_POCKET_BORDER=full\r\n' > 
 run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
 check "display off and border full came through" 'grep -q -- "--border full --display off" $T/out.log || grep -q -- "--display off" $T/out.log && grep -q -- "--border full" $T/out.log'
 
+echo "== 9b. no ember.conf: no --border and no --display (the settings screen's stored choices are used); one of them named: only that one =="
+new_env noconf ark; make_fwdb "$T/fwdb.txt" 1000
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "no --border and no --display without ember.conf" '[ "$(grep -c "^args:" $T/out.log)" -ge 1 ] && ! grep "^args:" $T/out.log | grep -q -e "--border" -e "--display "'
+check "the other options are still there" 'grep "^args:" $T/out.log | grep -q -- "--fullscreen --status on --scripts-dir"'
+new_env oneconf ark; make_fwdb "$T/fwdb.txt" 1000
+printf 'EMBER_POCKET_DISPLAY=glow\n' > "$GD/ember.conf"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "the look is named: --display glow and no --border" 'grep "^args:" $T/out.log | grep -q -- "--display glow" && ! grep "^args:" $T/out.log | grep -q -e "--border"'
+
 echo "== 10. the probe runs on the EmuELEC layout and gives a verdict =="
 new_env probe emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 1000
 ( cd "$T" && env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" EMBER_POCKET_FWDB="$T/fwdb.txt" EP_PROC_INPUT_DEVICES="$SRC/testdata/ans13_input_devices.txt" bash "$SCRIPT_DIR/Ember Pocket Probe.sh" ) > "$T/probe_stdout.txt" 2>&1

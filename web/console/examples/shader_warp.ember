@@ -1,0 +1,18 @@
+global t: f32 = 0.0;
+global dizzy: f32 = 3.0;
+
+@shader
+fn warp(x: f32, y: f32) -> i64 {
+    return pget((x + sin(y * 0.12 + t) * dizzy) as i64, (y + cos(x * 0.1 + t) * dizzy) as i64);
+}
+
+@on_tick
+fn tick() {
+    t += 0.05;
+    cls(1);
+    color(9); circ(80, 72, 40);
+    color(12); rect(20, 20, 40, 30);
+    color(14); rectb(10, 10, 140, 124);
+    color(7); cursor(50, 66); text("WARPED");
+    if (dizzy > 0.0) { shade(warp); }
+}

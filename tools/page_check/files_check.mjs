@@ -63,6 +63,8 @@ const clickText = async (sel, text) => {
   if (!c) throw new Error('no ' + sel + ' with text ' + text + ' (have ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)) + ')');
   await click(c.cx, c.cy);
 };
+// a click goes to where the element was a moment before (a panel that is still opening moves it): a click that did nothing is given again
+const clickUntil = async (sel, text, done) => { for (let k = 0; k < 4; k++) { await clickText(sel, text); if (await wait(done, 4000)) return true; } return false; };
 const insert = async (t) => { await g.send('Input.insertText', { text: t }); await sleep(60); };
 const key = async (name, code, vk) => {
   const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
@@ -354,7 +356,7 @@ async function runModule(tag, hash) {
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'stuck: the original runs as one file ' + JSON.stringify(await names()));
     check(k.join() === ['stuck:hello', 'fstuck:hello'].sort().join(), 'stuck: every draft key moved to stuck keys ' + JSON.stringify(k));
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickText('#logList button.link', 'Restore stuck draft'); await wait("document.querySelectorAll('#fileTabs .ft-label').length >= 2", 15000); await sleep(300);
+    await clickUntil('#logList button.link', 'Restore stuck draft', "document.querySelectorAll('#fileTabs .ft-label').length >= 2"); await sleep(300);
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await sleep(150);
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
@@ -455,12 +457,12 @@ async function runModule(tag, hash) {
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: the page loads with a stuck draft, my edits and almost no room');
     await ev("document.getElementById('logPanel').open = true"); await sleep(100);
-    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    await clickUntil('#logList button.link', 'Restore stuck draft', "/did not take your edits/.test(document.getElementById('logList').textContent)"); await sleep(300);
     const after = { editor: (await text()) === mine, draft: (await lsGet('draft:hello')) === mine, stuck: (await lsGet('stuck:hello')) === stuck, prev: await lsGet('prev:hello') };
     check(after.editor && after.draft && after.stuck, 'full restore: a restore whose backup does not fit changes nothing ' + JSON.stringify(after));
     check(after.prev === null && /did not take your edits/.test(await ev("document.getElementById('logList').textContent")), 'full restore: no backup is claimed, and the Log says why');
     await unfillStorage();
-    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    await clickUntil('#logList button.link', 'Restore stuck draft', `!${byText('#logList button.link', 'Restore stuck draft')}`); await sleep(300);
     check((await text()) === stuck && (await lsGet('prev:hello')) === mine, 'full restore: with room it restores and keeps my edits');
     await wipeAndReload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: clean again');

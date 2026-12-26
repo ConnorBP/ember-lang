@@ -1,0 +1,21 @@
+global t: f32 = 0.0;
+
+@shader
+fn water(x: f32, y: f32) -> i64 {
+    let deep: f32 = y - 96.0;                                           // rows below the shore
+    let sway: f32 = sin(y * 0.9 + t * 3.0) * (1.0 + deep * 0.08);
+    if (sin(x * 0.21 + t) * sin(y * 0.7 - t) > 0.97) { return 7; }      // a glint
+    return lit(pget((x + sway) as i64, (191.0 - y) as i64), 85 - deep as i64);   // the shore, upside down and darker
+}
+
+@on_tick
+fn tick() {
+    t += 0.016;
+    cls(2);
+    color(13); circ(116, 34, 13);                                       // moon, hills, hut: ordinary drawing
+    color(3); circ(30, 118, 50); circ(100, 130, 48);
+    color(4); rect(0, 92, 160, 4);
+    color(10); rect(38, 80, 14, 12); color(12); rect(43, 84, 4, 5);
+    shade(0, 96, 160, 48, water);                                       // then the lake
+    color(7); cursor(4, 4); text("LAKE");                               // and text on top
+}

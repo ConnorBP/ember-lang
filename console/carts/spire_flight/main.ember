@@ -23,6 +23,7 @@ import "flight.ember";
 import "combat.ember";
 import "lifecycle.ember";
 import "bosses.ember";
+import "render_hud.ember";
 import "render.ember";
 import "render_boss.ember";
 import "screens.ember";

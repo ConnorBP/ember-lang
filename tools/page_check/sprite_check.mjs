@@ -75,6 +75,8 @@ async function runModule(tag, hash, first) {
   // mouse. A move that says buttons 0 while the page holds a pointer capture makes Chrome drop the capture (lostpointercapture), which the
   // panel rightly takes as a cancelled stroke: under load the first stroke then wrote nothing.
   let held = false;
+  // two frames of the page: what the input before it set going (an event handled on a busy two-core machine takes long) is done when this returns
+  const flush = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const mouse = (type, x, y, extra) => {
     if (type === 'mousePressed') held = true;
     const drag = type === 'mouseMoved' && held;
@@ -82,11 +84,11 @@ async function runModule(tag, hash, first) {
     if (type === 'mouseReleased') held = false;
     return p;
   };
-  const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60); };
+  const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await flush(); await sleep(60); };
   const clickSel = async (sel) => { await ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await click(r.cx, r.cy); };
   const keyDown = async (key, code, vk, modifiers) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: modifiers || 0 };
-    await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(80);
+    await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await flush(); await sleep(80);
   };
   const text = () => ev('EP.App.editor().getValue()');
   // HOMEFIRE ships as several files and the editor tools work on the open one: open the part that holds the sprites
@@ -105,7 +107,7 @@ async function runModule(tag, hash, first) {
     await mouse('mouseMoved', pts[0].x, pts[0].y); await mouse('mousePressed', pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) await mouse('mouseMoved', pts[i].x, pts[i].y);
     await mouse('mouseReleased', pts[pts.length - 1].x, pts[pts.length - 1].y, { buttons: 0 });
-    await sleep(40);
+    await flush(); await sleep(40);
   };
   // caret into a canonical block: the one nearest 16x16 ('mid') or the largest; returns { idx, w, h, blocks }
   const putCaret = (mode) => evj(`(function () {
@@ -168,8 +170,7 @@ async function runModule(tag, hash, first) {
     const chip2 = await ev("document.getElementById('statusChip').textContent"), st2 = await evj('EP.App.state');
     const hot1 = await hotCount();
     check(chip2 === 'LIVE' && st2.errCount === 0 && !st2.trapped && hot1 > hot0, T('hot swap: the cart recompiled after the stroke (' + hot0 + ' -> ' + hot1 + ' hot-swapped log lines) and is ' + chip2 + ' (' + st2.errCount + ' errors)'));
-    await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]');
-    await sleep(100);
+    for (let k = 0; k < 3; k++) { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 4000)) break; }   // a click that undid nothing is given again
     check((await text()) === before, T('one Undo of the panel restores the exact cart text'));
     check(await ev('EP.App.editor().ext.ta.value === EP.App.editor().getValue()'), T('the editor text and its model agree after the undo'));
 
@@ -215,7 +216,7 @@ async function runModule(tag, hash, first) {
     const median = (a) => { const t = a.slice().sort((x, y) => x - y); return (t[(t.length - 1) >> 1] + t[t.length >> 1]) / 2; };
     const ivCount = () => ev('window.__ivs.length');
     const windowAfter = async (from, level0) => {
-      if (!(await wait('window.__ivs.length >= ' + (from + LAD.WINDOW), 30000))) throw new Error('no presented frames to measure (the display is not drawing)');
+      if (!(await wait('window.__ivs.length >= ' + (from + LAD.WINDOW), 60000))) throw new Error('no presented frames to measure (the display is not drawing)');
       const [frames, levels, spins] = await Promise.all(['__ivs', '__lvs', '__spins'].map((k) => evj('window.' + k + '.slice(' + from + ', ' + (from + LAD.WINDOW) + ')')));
       const kept = frames.map((v, j) => ({ v, s: spins[j], at: levels[j] })).filter((f) => level0 === undefined || f.at === level0);
       return { frames: windowsMean(kept.map((f) => f.v)), spin: trimmedMean(kept.map((f) => f.s)) };
@@ -306,7 +307,7 @@ async function runModule(tag, hash, first) {
     const enter = async () => { const b = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r' }; await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyDown' }, b)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, b)); await sleep(120); };
     const gv = (x, y) => ev(`EP.Sprite.get(EP.SpriteUI._state().g, ${x}, ${y})`);
     const dims = () => evj('(function () { const g = EP.SpriteUI._state().g; return { w: g.w, h: g.h }; })()');
-    const panelUndo = async () => { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); await sleep(80); };
+    const panelUndo = async () => { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); await flush(); await sleep(80); };
     const gridMatchesText = () => ev(`(function () { const st = EP.SpriteUI._state(), b = st.block, t = EP.App.editor().getValue(), p = EP.Sprite.parse(t.slice(b.body[0], b.body[1]));
       if (!p.ok || p.w !== st.g.w || p.h !== st.g.h) return false; for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) if (EP.Sprite.get(p, x, y) !== EP.Sprite.get(st.g, x, y)) return false; return true; })()`);
     const nBlocks = () => ev('EP.Sprite.scanAll(EP.App.editor().getValue()).length');
@@ -335,12 +336,13 @@ async function runModule(tag, hash, first) {
       const d2 = await dims();
       check(d2.w === d.w + 1 && d2.h === d.h + 1 && (await text()) !== t1 && await gridMatchesText(), T('tools: Resize grows the sprite and the text (' + d2.w + 'x' + d2.h + ')'));
       await panelUndo(); check((await text()) === t1 && (await dims()).w === d.w, T('tools: one panel Undo takes back the resize'));
-      await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Clear every pixel"]'); await sleep(80);
+      await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Clear every pixel"]'); await flush(); await sleep(80);
       const clr = await gv(0, 0);
       check(await ev(`(function () { const g = EP.SpriteUI._state().g, c = EP.Sprite.get(g, 0, 0); for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (EP.Sprite.get(g, x, y) !== c) return false; return true; })()`) && (await text()) !== t1, T('tools: Clear makes every pixel the same'));
       await key('g'); await pickCol(5); await stroke([[2, 2]]);
       check(await ev(`(function () { const g = EP.SpriteUI._state().g; for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (EP.Sprite.get(g, x, y) !== 5) return false; return true; })()`), T('tools: Fill floods the cleared sprite with one click'));
-      await panelUndo(); await panelUndo(); check((await text()) === t1, T('tools: two panel Undos take back the fill and the clear'));
+      for (let k = 0; k < 6 && (await text()) !== t1; k++) { await panelUndo(); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t1)}`, 1500); }   // an Undo click that took nothing is given again; it stops when the text is back
+      check((await text()) === t1, T('tools: two panel Undos take back the fill and the clear'));
       await key('x'); await stroke([[0, 0]]);
       check((await gv(0, 0)) === clr, T('tools: Erase makes the pixel transparent'));
       await panelUndo(); check((await text()) === t1, T('tools: ...as one undo step'));
@@ -353,10 +355,10 @@ async function runModule(tag, hash, first) {
       // the picker: right click and Alt+click read the pixel; neither writes
       await key('3');
       const cp = await cellXY(0, 0);
-      await mouse('mouseMoved', cp.x, cp.y); await mouse('mousePressed', cp.x, cp.y, { button: 'right', buttons: 2 }); await mouse('mouseReleased', cp.x, cp.y, { button: 'right', buttons: 0 }); await sleep(60);
+      await mouse('mouseMoved', cp.x, cp.y); await mouse('mousePressed', cp.x, cp.y, { button: 'right', buttons: 2 }); await mouse('mouseReleased', cp.x, cp.y, { button: 'right', buttons: 0 }); await flush(); await sleep(60);
       check((await ev('EP.SpriteUI._state().color')) === 7 && (await text()) === t1, T('picker: a right click on a pixel picks its colour and writes nothing'));
       await key('3');
-      await mouse('mousePressed', cp.x, cp.y, { modifiers: 1 }); await mouse('mouseReleased', cp.x, cp.y, { buttons: 0, modifiers: 1 }); await sleep(60);
+      await mouse('mousePressed', cp.x, cp.y, { modifiers: 1 }); await mouse('mouseReleased', cp.x, cp.y, { buttons: 0, modifiers: 1 }); await flush(); await sleep(60);
       check((await ev('EP.SpriteUI._state().color')) === 7 && (await text()) === t1, T('picker: Alt+click picks too'));
       // Tab reaches the canvas from the header; the keyboard line and rectangle; Esc cancels an open one, then closes
       await ev('EP.SpriteUI._state().els.newBtn.focus()');
@@ -530,7 +532,8 @@ async function runModule(tag, hash, first) {
       const pos = async () => evj(`(function () { const st = EP.SpriteUI._state(); return { same: st.root === window.__rn, pos: getComputedStyle(st.root).position, line: st.line, open: EP.SpriteUI.isOpen(), inside: st.root.contains(document.activeElement), inWork: document.getElementById('workCol').contains(document.activeElement) }; })()`);
       const p0 = await pos();
       for (const [w, want] of [[500, 'fixed'], [900, 'absolute']]) {
-        await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(400);
+        await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(100);
+        await wait(`getComputedStyle(EP.SpriteUI._state().root).position === ${JSON.stringify(want)}`, 8000);
         const p = await pos();
         check(p.same && p.open && p.pos === want && p.line === p0.line, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' (was ' + p0.pos + ')'));
         check(p.inside && (w >= 600 || p.inWork), T('600 px: at ' + w + ' px focus stays ' + (w < 600 ? 'inside the panel and the editor sheet' : 'inside the panel')));

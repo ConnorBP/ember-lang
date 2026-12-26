@@ -67,6 +67,9 @@ cat > "$out/_headers" <<'HEADERS'
 /carts/*.ember
   ! Content-Type
   Content-Type: text/plain; charset=utf-8
+/examples/*.ember
+  ! Content-Type
+  Content-Type: text/plain; charset=utf-8
 /api/*
   Access-Control-Allow-Origin: *
   Cache-Control: no-store

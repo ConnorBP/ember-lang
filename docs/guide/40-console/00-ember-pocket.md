@@ -476,7 +476,7 @@ if (lb_available() != 0 && lb_status() == 2) {
 
 ### Blocks
 
-**Provisional.** The `vox_*` natives (91 to 106) may still change: two API changes are open (a cart-set shade table, and `vox_sky` night widened from 0..3 to 0..15; see `docs/ROADMAP.md`). A cart that uses them should expect to be rebuilt against the final API.
+**Final.** The `vox_*` natives, `at`, `far`, `thing_*` and the saving calls are final: their numbers, arguments and results stay as they are, so a game written against them runs on every later console. A game that needs one of the newer words says which console it needs in its header (`// @cart.min_runtime_version: 10300` for console 1.3.0, the one that has `@wake` and the list of stored worlds); a console of version 1.3.0 or newer that is older than the game says so ("this game needs Ember Pocket X.Y.Z or newer") instead of failing on an unknown word; a console older than 1.3.0 does not know the header and shows the compile error for the unknown word.
 
 A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays, each two screen rows). The console holds the world, so a cart never copies it: you build it with `vox_set`, `vox_box` and `vox_ball`, describe how each kind of block looks, point the camera, and call `vox_draw` once a tick. Positions and sizes are in 1/256 block, angles are 4,096 to a full turn, and `y` is up. A **cell** is one number, `x | y << 8 | z << 16`, each part 0 to 255.
 
@@ -583,7 +583,9 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_saved() -> i64` | in an endless world: 0 when everything the player changed is safely stored, else the sum of: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory), 4 a stored region is damaged (the land there is made new and the region is never overwritten), 8 some changes could not be kept, 16 the cart's world files have reached their total (new regions are not stored). See Remembering what the player built |
 | `vox_world(id: i64) -> i64` | the number the next `vox_endless` world is stored under (without it: the seed). Call it before `vox_endless` |
 | `vox_world_erase(id: i64) -> i64` | forgets everything stored for world `id`; the world in play starts again from the land rule |
-| `thing_put(kind: i64, x: i64, y: i64, z: i64, a: i64, b: i64, c: i64, d: i64) -> i64` | in an endless world: makes a thing (a cow, a crate, a crop) that is kept with the land it stands on; `kind` 1 to 255 means something to the cart only, `x y z` is its block (y 0 to 127), `a b c d` are four words of your own. The same kind at the same block with the same `d` is replaced (so the stacks of a crate differ in `d`). Returns its id (1 or more), or 0 when the piece is not in the window, the table is full (64 things a piece, 8,192 a region) or a land rule is running. See Things that sleep with their land |
+| `vox_world_count() -> i64` | how many worlds this cart has stored (the numbers its files are kept under). It is -1 until the store has answered (a few ticks the first time, and again after a `vox_world_erase`), 0 when nothing is stored or there is no store. Ask again each tick until it is not -1 |
+| `vox_world_nth(i: i64) -> i64` | the number of the `i`-th stored world, the smallest first; 0 for an `i` outside 0 to `vox_world_count() - 1` (so ask only after the count is known). A world is listed from the moment its first region is safely stored |
+| `thing_put(kind: i64, x: i64, y: i64, z: i64, a: i64, b: i64, c: i64, d: i64) -> i64` | in an endless world: makes a thing (a cow, a crate, a crop) that is kept with the land it stands on; `kind` 1 to 255 means something to the cart only, `x y z` is its block (y 0 to 127), `a b c d` are four words of your own. The same kind at the same block with the same `d` is replaced (so the stacks of a crate differ in `d`). Returns its id (1 or more), or 0 when the piece is not in the window, the table is full (64 things a piece, 8,192 a region), a land rule is running, or the thing it would replace has not been woken yet (see `@wake`). See Things that stay |
 | `thing_get(id: i64, field: i64) -> i64` | field 0 kind, 1 to 3 the block, 4 to 7 the four words, 8 the ticks since the thing last ran (what it slept; see below); 0 for an id that is gone |
 | `thing_set(id: i64, field: i64, value: i64) -> i64` | changes a word (4 to 7), the ticks since it ran (8), or moves the thing (1 to 3: into another piece that is in the window and has room; it is neither lost nor doubled). Returns 1, or 0 when refused |
 | `thing_del(id: i64) -> i64` | removes a thing for good. Returns 1, or 0 when it was gone |
@@ -639,20 +641,41 @@ A cart that calls `vox_endless` has to do nothing to keep the player's work: eve
 - The changes are kept by region of 512 x 512 blocks (32 x 32 pieces), each region a file of its own in two copies with a check sum (the web keeps the same bytes in the browser). Only a region that changed is written, at most every 30 seconds (1,800 ticks) and when the game stops, pauses or goes to the background. A kill in the middle of a save loses at most that save.
 - A region is loaded before the window needs a piece in it; until then the land there is not made and `vox_ready()` is small, so a piece never shows without the changes. A dug hole counts as much as a built block, also in the far map.
 - `vox_saved()` says when it is all safe (0) or what is wrong: bit 2 when the store (card or browser) is full or refuses a write (what was saved before is not touched, the changes stay in memory and are tried again), bit 4 for a region that is damaged (both copies; it is never overwritten), bit 8 when too many changes are held in memory to keep them all, bit 16 when the cart's world files have reached their total (see below).
-- Several worlds: a world is stored under its seed, or the number given to `vox_world(id)` before `vox_endless(seed)`. To start over, `vox_world_erase(id)`; keep the list of worlds in the cart's own save.
+- Several worlds: a world is stored under its seed, or the number given to `vox_world(id)` before `vox_endless(seed)`. The cart can list what is stored with `vox_world_count()` and `vox_world_nth(i)` (a menu of saved worlds, each with a button to erase it with `vox_world_erase(id)`); to start over, `vox_world_erase(id)`.
 - In a browser one window writes a world: a second window with it plays on and is told (bit 2, a line in the log); so is a browser that keeps nothing for the page.
 - A total for all of a cart's world files: 64 MiB on the card or in the browser's store (both copies of every region of every world; the same number on every host; each region is at most 2 MiB). When it is reached nothing already stored is lost or touched, a region that is not stored yet is not stored (and a stored one may not grow past the total), the changes stay in memory, `vox_saved()` has bit 16 (alone: bit 2 is for a store that refuses), and the log says it once (`saving: the world files of this cart reached their total limit ...`). The writes are tried again later, so erasing a world with `vox_world_erase(id)` makes room.
 - Costs: a lone block is about 3 bytes: 100 hours at a block a second is 1 MB at worst, 0.2 MB for walls. Walking alone writes nothing. Half an hour of a tower every 2 seconds and a pit every 5 in the endless example stores about 0.1 MB, (the figure is for one copy; the total counts two), so the total leaves room for some two hundred hours of that.
 
-##### Things that sleep with their land
+##### Things that stay
 
 A cow in a pen, a crate with nine stacks, a crop sown an hour ago: they are not blocks, but they belong to a place. `thing_put` makes one; it is kept in the same region file as the blocks of the piece it stands on (two copies, a check sum, written only when something changed, counted by `vox_saved()`; looking at a thing writes nothing). When its piece leaves the window the thing goes to sleep and costs the cart no time; when the piece comes back the thing is awake again, after the blocks are in. A thing of a piece 100 million blocks away is still there when the player returns, and after a week.
 
-- **Ids.** A thing has an id while it is awake. An id is never used twice in a session, and a thing that slept comes back with a new id: ask `thing_near` for the things round the player instead of keeping ids across a trip. `thing_get` answers 0 for an id that is gone.
-- **Time.** The game does not run while the player is away. Field 8 of `thing_get` says how many ticks have passed since the thing last ran, asleep or not; a cart catches a crop up with `age = age + thing_get(id, 8)` and then `thing_set(id, 8, 0)`. The ticks are those of the endless world and are played ticks only: a closed game has no clock, so a crop never grows by the days the game stood closed. The clock is stored with every region that is written; a program that starts again goes on from the newest region it loads, and a thing from an older file has slept until then (the same whichever file the store hands over first). What a thing had counted when its region was last written is kept; the ticks played after that write, in a region that stayed unchanged, are not counted.
-- **Limits.** 64 things a piece, 8,192 a region; a full table makes `thing_put` (and a move into the piece) answer 0 and nothing stored is lost. A crate with more than four words is several things with the same block and kind and the stack number in `d`.
-- **Not by the land rule.** `@land` cannot make things: the land is made again at every return, and a cow made by the rule would be a second cow each time. Wild creatures are not stored: derive them from the seed when the piece wakes.
+```ember
+const WHEAT: i64 = 1;                          // the kinds and the blocks are the game's own numbers
+const SEED: i64 = 5;
+const RIPE: i64 = 7;
+
+@wake
+fn woke(id: i64, kind: i64, slept: i64) {      // once for each thing when its piece comes back
+    if (kind == WHEAT) { grow(id); }           // the wheat grows by the ticks it slept
+}
+fn grow(id: i64) {
+    let s: i64 = thing_get(id, 8);             // the ticks since it last ran: a few awake, a whole walk asleep
+    thing_set(id, 4, thing_get(id, 4) + s);    // word a is its age
+    thing_set(id, 8, 0);                       // it has caught up
+    vox_set(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), thing_get(id, 4) >= 900 ? RIPE : SEED);
+}
+```
+
+`console/examples/farm.ember` is the whole game: sow wheat on the brown soil, walk 150 blocks away, come back, and the wheat is ripe; harvest it, put the grain in the crate; a cow walks in her pen. The screen says what to do next. The same walk gives the same pictures in the browser and on the handheld, from the same files.
+
+- **`@wake`.** `@wake fn woke(id: i64, kind: i64, slept: i64)` is called once for each thing when its piece comes back into the window: after the piece's blocks and light are in, before the first tick that can see the thing (until then `thing_near` does not list it), with `slept` the ticks it slept (the same number `thing_get(id, 8)` gives). At most 256 calls run in a tick, and the calls of one tick share a budget of 300,000 units (one call may use up to 200,000): a function that only catches a plant up wakes 256 things a tick, a costly one fewer. The rest wait (hidden) and `vox_ready()` says 0 until they are done, so a game that waits for `vox_ready` never sees an unwoken thing. A thing that waits cannot be replaced either: `thing_put` at its place answers 0 and changes nothing. A game that makes a thing once ("no crate here, so put one") looks only after `vox_ready()` covers the place, as `farm.ember` does: before that the stored crate may be there and not yet listed, and a thing that moves (a cow) would be made a second time beside the hidden one. When `woke` returns the thing counts as having run: field 8 is 0 again. A cart has at most one `@wake` function; a cart without one has things that wake unchanged, with field 8 still counting the ticks they slept. In a cart that has an `@wake` function the console sets field 8 to 0 after every call, whatever the kind, so `woke` must either use `slept` or leave the kind alone knowing the count is gone. In `woke` the blocks of the piece can be read and written with `vox_get` and `vox_set` (it is the place to put a plant's picture right, or to move a cow back out of the water); `thing_put` of a new thing and moves to other pieces are possible too. A function that traps is named in the log (`wake: the @wake function 'woke' failed for the thing ...`), the thing stays as it was and the others wake.
+- **Ids.** A thing has an id while it is awake. An id is never used twice in a session, and a thing that slept comes back with a new id: ask `thing_near` for the things round the player, or for the one at a known place (`thing_near(x, z, 0, kind)` finds the thing at a block), instead of keeping ids across a trip. `thing_get` answers 0 for an id that is gone.
+- **The catch-up rule.** The game does not run while the player is away. Field 8 of `thing_get` says how many ticks have passed since the thing last ran, asleep or not; a cart catches a crop up with `age = age + thing_get(id, 8)` and then `thing_set(id, 8, 0)`, so a plant is exactly as old as if the player had stood beside it all the time. It is cheaper than running a field that nobody sees, and it is exact. The ticks are those of the endless world and are played ticks only: a closed game has no clock, so a crop never grows by the days the game stood closed. The clock is stored with every region that is written; a program that starts again goes on from the newest region it loads, and a thing from an older file has slept until then (the same whichever file the store hands over first). What a thing had counted when its region was last written is kept; the ticks played after that write, in a region that stayed unchanged, are not counted. A hot swap of the program keeps every thing, asleep or awake, as it was; only the function that is called changes.
+- **Limits.** 64 things a piece, 8,192 a region; a full table makes `thing_put` (and a move into the piece) answer 0 and nothing stored is lost. A crate with more than four words is several things with the same block and kind and the stack number in `d`. The calls work in an endless world only, and `thing_put` only where the piece is in the window.
+- **Not by the land rule.** `@land` cannot make things: the land is made again at every return, and a cow made by the rule would be a second cow each time. Wild creatures are not stored: derive them from the seed when the piece wakes. A thing is not drawn by the console: the cart shows it, usually with a block of its own as `farm.ember` does (the block is kept with the piece, as the thing is).
 - **The file.** A region with things is written as format 2 (the pieces as before, then the things: a crop is about 8 bytes, a cow 12, a crate with nine stacks about 80); a region without things is written as format 1, byte for byte as before, and old files load unchanged.
+- **The worlds.** `vox_world_count()` and `vox_world_nth(i)` list the worlds the cart has stored (see Remembering what the player built), so a game can show its saved worlds and let the player erase one.
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 
@@ -669,8 +692,8 @@ A cow in a pen, a crate with nine stacks, a crop sown an hour ago: they are not 
 | `load(slot: i64) -> i64` | read a slot; 0 for slots outside 0..63 |
 | `trace(s: u8[])` | add a line to the log panel |
 | `tracen(v: i64)` | add a number as a line to the log panel |
-| `runtime_version() -> i64` | console runtime version code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `10200` for `1.2.0`) |
-| `runtime_draw_version(x: i64, y: i64) -> i64` | draw the current runtime version string (`v1.2.0`) at `(x, y)` |
+| `runtime_version() -> i64` | console runtime version code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `10300` for `1.3.0`) |
+| `runtime_draw_version(x: i64, y: i64) -> i64` | draw the current runtime version string (`v1.3.0`) at `(x, y)` |
 
 ### `ext_math`
 
@@ -880,7 +903,8 @@ voice(2, 9);  beep(440, 120);         // a steady triangle note
 ```
 
 Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms. Sound starts after your first click or
-key press (browsers insist), and the toolbar has a mute toggle and a volume slider.
+key press (browsers insist). The speaker button on the console (or the key M) mutes everything, say to listen to
+your own music, and is remembered; the toolbar has the same toggle and a volume slider.
 
 For short sounds such as a jingle, keep a sequencer in globals (a note array, an index and a countdown) and
 start one note every few ticks, as LAST EMBER's `tick_seq()` does. For background music, use a tune:

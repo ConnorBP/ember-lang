@@ -529,14 +529,14 @@ ok(R.gapEff(0.24, 2) === 0 && R.gapEff(0.24, 6) > 0.06, 'gapEff is off below 3x'
     forgive(L2, 'visible');
     ok(b2.failedRun === 1 && b2.resting === false && L2.status().failedRun === 0, 'forgive after one failure (not resting) zeroes the run: ' + b2.failedRun + ' -> ' + L2.status().failedRun);
   }
-  // the app's cart-load hook: coldLoadCart (cold load and a switch of carts) forgives, nothing else in app.js does, so a hot
+  // the app's cart-load hook: coldLoadCartNow (cold load and a switch of carts, once the game's text is there) forgives, nothing else in app.js does, so a hot
   // swap of edited source does not
   {
     const app = rd('web/console/app.js').toString('utf8');
     const calls = app.match(/\.forgive\(/g) || [];
-    const a = app.indexOf('function coldLoadCart('), b = app.indexOf('\n  }\n', a);
-    ok(calls.length === 1 && a > 0 && app.slice(a, b).indexOf("renderer.forgive('cart')") > 0, 'app.js forgives in exactly one place, coldLoadCart (not in the hot swap path): ' + calls.length);
-    ok(app.indexOf('function coldLoadCart(') > 0 && /coldLoadCart\(id\);\s*\n/.test(app) && /pickCart\(el\.cart\.value\)/.test(app) && /coldLoadCart\(id\);\s*\n\s*showKeptStuck\(id\)/.test(app) && /coldLoadCart\(prefs\.cart\)/.test(app),
+    const a = app.indexOf('function coldLoadCartNow('), b = app.indexOf('\n  }\n', a);
+    ok(calls.length === 1 && a > 0 && app.slice(a, b).indexOf("renderer.forgive('cart')") > 0, 'app.js forgives in exactly one place, coldLoadCartNow (not in the hot swap path): ' + calls.length);
+    ok(app.indexOf('function coldLoadCartNow(') > 0 && /coldLoadCart\(id\);\s*\n/.test(app) && /pickCart\(el\.cart\.value\)/.test(app) && /coldLoadCart\(id\);\s*\n\s*showKeptStuck\(id\)/.test(app) && /coldLoadCart\(prefs\.cart\)/.test(app),
        'coldLoadCart is the cart switch, the cart picker and the boot load');
   }
   // the page becoming visible again after being hidden forgives; a visible event without a hide before it does not
