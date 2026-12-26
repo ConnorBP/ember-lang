@@ -178,7 +178,13 @@ try {
     const ticks = await ev('EP.App.step(0, 120)');
     check(ticks === 120 && await ev('!EP.App.state.trapped && !EP.App.state.crashed'), 'offline: the cart runs 120 ticks (' + ticks + ')');
     check(await ev("EP.App.state.usingJS === false"), 'offline: it runs on the wasm EH module');
-    check(await ev("document.fonts.check('600 16px Archivo') && document.fonts.check('400 14px \"JetBrains Mono\"')"), 'offline: the page fonts come from the cache (' + await ev("[...document.fonts].filter((f) => f.status === 'loaded').length") + ' faces loaded)');
+    {
+      // the faces of fonts.css are used by the text of the page and must be loaded from the cache: wait for the fonts, then count loaded faces of each family (check() alone is also true for an undeclared family)
+      await ev("document.fonts.ready.then(() => true)");
+      const loaded = await ev("(async () => { await Promise.all(['600 16px Archivo', '400 14px \"JetBrains Mono\"'].map((f) => document.fonts.load(f, 'Ember 1'))); const n = {}; for (const f of document.fonts) if (f.status === 'loaded') n[f.family.replace(/\"/g, '')] = (n[f.family.replace(/\"/g, '')] || 0) + 1; return JSON.stringify(n); })()");
+      const n = JSON.parse(loaded);
+      check((n.Archivo || 0) >= 1 && (n['JetBrains Mono'] || 0) >= 1, 'offline: the page fonts come from the cache (loaded faces ' + loaded + ')');
+    }
     await sleep(600);
     await g.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 940, deviceScaleFactor: 1, mobile: false });
     await sleep(300);

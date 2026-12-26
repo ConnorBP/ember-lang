@@ -755,6 +755,23 @@ async function scWordsSigned(S) {
   const other = signedBody(base());
   other.meta_signature = other.signature;
   check((await post(other)).status === 400, t + 'the first signature is not taken for the second');
+  // the catalog delivers the second signature of an official release (a client checks the words with it); an entry that has none delivers none
+  {
+    const list = (await S.call('GET', '/api/v1/carts')).json.carts || [];
+    const mine = list.find((c) => c.slug === ok.slug);
+    check(mine && mine.meta_signature === signedBody(ok).meta_signature, t + 'the catalog entry of an official release carries its meta_signature');
+    const adm0 = await S.login('admin');
+    const noSecond = signedBody(base()); delete noSecond.meta_signature;
+    check((await S.call('POST', '/api/v1/carts', { body: noSecond, cookie: adm0.cookie, csrf: adm0.csrf })).status === 201, t + '(setup) an administrator publishes with the first signature only');
+    const list2 = (await S.call('GET', '/api/v1/carts')).json.carts || [];
+    const bare0 = list2.find((c) => c.slug === noSecond.slug);
+    check(bare0 && !('meta_signature' in bare0), t + 'an entry published without the second signature delivers none');
+    const wrongSecond = signedBody(base()); wrongSecond.meta_signature = '0'.repeat(128);
+    const rw = await S.call('POST', '/api/v1/carts', { body: wrongSecond, cookie: adm0.cookie, csrf: adm0.csrf });
+    const listW = (await S.call('GET', '/api/v1/carts')).json.carts || [];
+    const w0 = listW.find((c) => c.slug === wrongSecond.slug);
+    check(rw.status === 201 && w0 && !('meta_signature' in w0), t + 'a second signature that does not check out is not stored (' + rw.status + ')');
+  }
   // fields a release leaves out get the Market's defaults, and the signature over them matches
   const bare = cartBody('words_bare', 7, { author: 'Ember Team' });
   const bareSigned = signedBody(bare);
