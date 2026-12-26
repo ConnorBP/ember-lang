@@ -521,7 +521,7 @@ static std::string cli_trap_text(const ember::context_t& c) {
     const ember::TrapLocation loc = ember::effective_trap_loc(c);
     const std::string d = ember::effective_trap_detail(c);
     return loc.known ? ember::format_trap_message(d, r, loc)
-                     : d + " (" + ember::trap_reason_str(r) + ")";
+                     : ember::trap_detail_with_reason(d, r);
 }
 static void cli_print_trap(const std::string& detail, ember::TrapReason r,
                            const ember::TrapLocation& loc) {

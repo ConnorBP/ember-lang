@@ -1,0 +1,7 @@
+// expect-error: cannot keep a key or a text of a map in a field or an element: it looks into the map's letters, which move when the map changes. Keep the key and read the entry again where it is used, or copy the letters into a buffer of your own (`u8[..N]`)
+// expect-error-count: 1
+struct S { t: u8[]; }
+struct W { s: S; }
+global ks: map[string]i64;
+global m: map[string]string;
+fn main() -> i64 { ks["abc"] = 1; for (k in ks) { let mut s = S{t: ""}; s.t = k; s.t[0] = 120; } return 0; }

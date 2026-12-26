@@ -1,0 +1,9 @@
+// expect-error: function 'f' not all paths return a value: the switch on enum 'Dir' does not handle S; add the missing cases or a default
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn f(d: Dir) -> i64 {
+    switch (d) {
+        case Dir::N: return 1;
+        case Dir::E: return 2;
+    }
+}
+fn main() -> i64 { return f(Dir::N); }

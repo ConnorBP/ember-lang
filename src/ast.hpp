@@ -221,6 +221,12 @@ struct UnaryExpr final: Expr { enum class Op { Neg,Not,BitNot } op; ExprPtr oper
     EMBER_AST_ITERATIVE_TEARDOWN(UnaryExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
 struct CastExpr final : Expr { ExprPtr operand; std::shared_ptr<Type> to;
+    // A whole number cast to a typed enum (`n as E`) that is not a constant: sema fills the
+    // sorted, merged ranges of E's values and the trap text; every back end tests the number
+    // against the ranges and traps (reason: bounds check) when none holds.
+    bool enum_check = false;
+    std::vector<std::pair<int64_t, int64_t>> enum_ranges;
+    std::string enum_trap;
     EMBER_AST_ITERATIVE_TEARDOWN(CastExpr)
     void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
 // v1.0 Tier 2 first-class function refs (docs/planning/plan_FUNCTION_REFS.md §3.1): `&fn_name`
@@ -804,6 +810,8 @@ struct Program {
     std::vector<EnumDecl> enums;   // Tier 1 script-side enums (docs/planning/plan_ENUMS.md)
     std::vector<StaticAssertStmt> static_asserts;  // Tier 1 top-level static_assert (in-body ones live inside their fn's Block)
     std::vector<QualifiedTypeRef> qualified_type_refs;  // GA-LANG-03
+    // Calls the author wrote to a compiler-internal `__ember_*` name: the script cannot call them (sema reports "unknown function").
+    std::vector<QualifiedTypeRef> hidden_name_calls;
     // The name a list is called at an index position, for the message of an index out of range: key (line << 32 | col) of the index
     // expression, value "nums" or "level.walls"; "" when two lists are indexed at one position (the old text stays). Only growable and
     // bounded lists are noted; arrays and slices keep the plain message.

@@ -1,0 +1,2 @@
+// expect-error: unknown function '__ember_map_found'
+fn main() -> i64 { let s = f"{__ember_map_found(0)}"; return string_length(s); }

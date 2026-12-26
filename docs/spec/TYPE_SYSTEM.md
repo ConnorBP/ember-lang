@@ -158,7 +158,10 @@ script-visible concept simply don't exist).
      a user `fn len`, a native named `len`, or a callable-typed
      variable named `len` takes over the name `len(...)` in that
      function (the rule is function-wide, not scope-aware); a non-callable
-     local or global named `len` does not. A struct with a real field
+     local or global named `len` does not. The receiver form `x.len()` is
+     always the length: a script's own `fn len` (or native) takes over
+     only the plain call `len(x)` (a callable-typed local or struct field
+     named `len` still keeps `x.len()` out of the rewrite). A struct with a real field
      named `len` keeps `.len` meaning that field.
   3. A field of a host-mapped struct declared with slice type
      (host lays out `{ptr, len}` at a known offset matching this
@@ -479,6 +482,13 @@ release, and `--debug` is new):
   parse error).
 
 ## 8. Function signature types & `void` enforcement
+
+- **Parameters (2026-12, as the compiler has it).** A parameter is a mutable local of the callee: `n = n + 1`, `n += 1`, `++n`, `s.x = 4` and
+  `a[0] = 5` all compile (no `mut` on a parameter, and `let` does not apply to one). A scalar, a struct or a fixed array arrives as a copy
+  in the callee's frame, so the caller's value is never changed by it; a slice parameter holds the caller's pointer and length, so a write
+  through it (`v[0] = 6`) changes the caller's elements (sema tracks this for the escape and borrow rules, §4). `let x = p;` copies into a
+  binding that cannot be assigned; `let mut` allows it. Nothing here is checked against the intent (there is no "unused assignment to a
+  parameter" warning). Unchanged by the 2026-12 language-comfort round.
 
 - A function's type is `(param_types...) -> return_type`. **First-class
   function handles shipped in v1.0** (`../ROADMAP.md` Tier 2 ✓): `&fn_name`
@@ -1242,7 +1252,18 @@ is distinct from its backing integer: `Type::same` distinguishes `Color` from
   `can_implicitly_convert(Color, i64)` is false (int→enum is not implicit;
   only enum→int widens). A typed-enum value must come from a `Color::Variant`
   (or another `Color` binding). Explicit `as` does not synthesize int→enum
-  either (use a variant).
+  either (use a variant). *(Superseded by the next bullet: `n as E` is allowed.)*
+- **`n as E` (2026-12): a whole number to a typed enum, checked.** The operand is any plain integer type (not another enum,
+  not a float or bool). A constant operand (`try_eval_const_i64` folds it, casts of constants included) that is no value of `E` is a
+  compile error naming the values (`5 is not a value of enum 'Dir' (its values are 0, 1, 2); write a variant such as 'Dir::N'`). Any
+  other operand sets `CastExpr::enum_check` and the sorted, merged ranges of E's values (`enum_ranges`); every back end tests the number
+  against them (ThinIR: `Cmp` + branch to a `Trap` terminator in `thin_lower.cpp`, which the interpreter, the x64 and arm64 emitters and
+  the WebAssembly emitter already handle; the x64 tree walker `codegen.cpp` does the same compare chain) and traps with reason `bounds
+  check` and the text `enum cast: the number is not a value of enum 'E' (its values are ...)`. The number itself is not in the text (a
+  trap carries only a fixed text on every back end; naming the number needs a trap operand in each emitter, open). The ranges are cut
+  to what the operand type can hold first, so a `u64` with the top bit set or an `i8` -1 never matches a variant by wrapping. The cast
+  to an untyped enum, from a float, bool or another enum says how to write it (`go through a whole number: x as i64 as E`). Within
+  `static_assert`, `sizeof(E)` (the backing type's size) and `E::A as i64` fold.
 - **Comparison.** A typed-enum value may be compared to an integer literal
   (the enum widens to int for the compare); two typed-enum values of the same
   enum compare as their backing integers.
@@ -1639,4 +1660,4 @@ of a ternary) and passes it as a second string-literal argument of `__fstring_to
 two-argument form is touched by `Checker::check_fstring_spec`, which rewrites the call into the existing
 string natives (`string_format_i64`, `string_format_f64`, `string_pad_left/right`, `string_to_upper`) or
 `string_from_enum` (variant-name table baked in as a string literal). One-argument f-strings take the
-old path, so programs without a spec compile to the same code.
+old path, so programs without a spec compile to the same code. An alignment (`<` or `>`) with no width (`{n:>}`) is an error: the width is what the alignment is for.

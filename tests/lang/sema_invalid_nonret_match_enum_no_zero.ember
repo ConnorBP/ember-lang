@@ -1,0 +1,9 @@
+// expect-error: function 'f' not all paths return a value: the match on enum 'Lvl' handles every variant, but a zeroed value of it is no variant; add a '_' arm
+enum Lvl : i32 { Low = 1, High = 2 }
+fn f(l: Lvl) -> i64 {
+    match (l) {
+        Lvl::Low => { return 1; },
+        Lvl::High => { return 2; }
+    }
+}
+fn main() -> i64 { return f(Lvl::Low); }

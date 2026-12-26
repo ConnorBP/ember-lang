@@ -1,0 +1,3 @@
+// expect-error: let type mismatch (string = u8[]); a text of a map (or a `u8[]` buffer) is a `u8[]`, a view of letters, and not a `string` handle: write the variable or the parameter as `u8[]`
+global says: map[string]string;
+fn main() -> i64 { says["a"] = "abc"; let s: string = says["a"]; return 0; }

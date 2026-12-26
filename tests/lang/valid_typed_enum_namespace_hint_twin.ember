@@ -1,0 +1,4 @@
+// expect: 1
+// The valid twin of the untyped-enum hint: written the way the hint says, the binding is accepted.
+namespace M { enum Color : i32 { Red, Green } }
+fn main() -> i64 { let c: M::Color = M::Color::Green; return c as i64; }

@@ -58,6 +58,9 @@ TrapFrame make_trap_frame(const SourceMap* smap, const std::string& fn, uint32_t
 // "<detail> (<reason>)" without a location; with one:
 // "<file>:<line>:<col> in <fn>: <detail> (<reason>)<ops>".
 std::string format_trap_message(const std::string& detail, TrapReason reason, const TrapLocation& loc);
+// "<detail> (<reason>)", but a detail that already starts with the reason's own words (an assert's
+// "assertion failed: text") is not followed by the same words again.
+std::string trap_detail_with_reason(const std::string& detail, TrapReason reason);
 // One "called from <file>:<line>:<col> in <fn>" per caller (+ an omitted-frames line).
 std::vector<std::string> format_trap_callers(const TrapLocation& loc);
 

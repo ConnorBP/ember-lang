@@ -1,0 +1,4 @@
+// expect-error: arg 1 of 'f': expected string, got u8[]; a text of a map (or a `u8[]` buffer) is a `u8[]`, a view of letters, and not a `string` handle: write the variable or the parameter as `u8[]`
+global says: map[string]string;
+fn f(x: string) -> i64 { return 0; }
+fn main() -> i64 { says["a"] = "abc"; return f(says["a"]); }
