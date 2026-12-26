@@ -106,6 +106,16 @@ cp "$FIX/pocket_e2e_comm.ember" "$T/s_dmg/lost.ember"
 printf '%s\n' 'a record file of this folder was damaged and was moved aside' > "$T/s_dmg/.market_meta.damaged"
 e="$(run --scripts-dir "$T/s_dmg" --saves-dir "$T/sv_dmg" --cart lost --seed 42 --ticks 3 2>&1 >/dev/null)"
 case "$e" in *'backend: interpreter (community market cart)'*) ok "a game without a record in a folder with a damage marker runs on the interpreter" ;; *) bad "damage marker: $e" ;; esac
+# An export made by the page brings its own record file; the handheld's own record file stays, so a community game installed on the handheld is still one after unpacking.
+new_scripts "$T/s_exp"
+cp "$FIX/pocket_e2e_comm.ember" "$T/s_exp/onhand.ember"
+cp "$FIX/pocket_e2e_comm.ember" "$T/s_exp/frompage.ember"
+printf '%s' '{"onhand":{"version":"1.0.0","version_code":1,"official":false}}' > "$T/s_exp/.market_meta.json"
+printf '%s' '{"frompage":{"version":"1.0.0","version_code":1,"official":false}}' > "$T/s_exp/.market_meta.export.json"
+for g in onhand frompage; do
+    e="$(run --scripts-dir "$T/s_exp" --saves-dir "$T/sv_exp" --cart "$g" --seed 42 --ticks 3 2>&1 >/dev/null)"
+    case "$e" in *'backend: interpreter (community market cart)'*) ok "with an export's record file beside the handheld's own, $g runs on the interpreter" ;; *) bad "two record files, $g: $e" ;; esac
+done
 
 # ---- 4. the JIT quarantine marker ----------------------------------------------------------------------------------------------
 new_scripts "$T/q"; cp "$FIX/pocket_e2e_hello.ember" "$T/q/hello.ember"

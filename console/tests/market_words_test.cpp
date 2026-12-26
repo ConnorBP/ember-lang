@@ -124,7 +124,10 @@ int main() {
             for (int i = 0; i < 32 && xpub.size() == 64; ++i) xkey[i] = uint8_t(std::stoi(xpub.substr(size_t(i) * 2, 2), nullptr, 16));
             ec_market_set_dev_pubkey(xkey);
             using MR = ember::pocket::MarketRecord;
-            check(fs::exists(scripts + "/.market_meta.json"), "the zip holds the record file");
+            check(fs::exists(scripts + "/.market_meta.export.json"), "the zip holds its record file");
+            // the card held a community game installed on the handheld itself before the zip was unpacked over it: its record is still there, so it is still a community game
+            check(slurp(scripts + "/.market_meta.json").find("on_handheld") != std::string::npos, "export: unpacking leaves the handheld's own record file as it was");
+            check(ember::pocket::market_record_for(scripts, "on_handheld") == MR::Community, "export: a community game installed on the handheld is still a community game after unpacking");
             check(ember::pocket::market_record_for(scripts, "words_ok") == MR::Official, "export: the signed game with its record is official on the handheld");
             check(ember::pocket::market_record_for(scripts, "words_summary") == MR::Community, "export: a record with one word changed (the version code) is a community game");
             check(ember::pocket::market_record_for(scripts, "words_author") == MR::Official && !ember::pocket::market_record_words(scripts, "words_author").shown,
@@ -143,15 +146,15 @@ int main() {
             { std::ofstream f(game, std::ios::binary | std::ios::trunc); f << bytes; }
             check(ember::pocket::market_record_for(scripts, "words_ok") == MR::Official, "export: the bytes back: official again");
             // one word of the record changed on the card
-            std::string meta = slurp(scripts + "/.market_meta.json");
+            std::string meta = slurp(scripts + "/.market_meta.export.json");
             const size_t at = meta.find("\"version_code\": 100");
             check(at != std::string::npos, "export: the record names the version code");
             if (at != std::string::npos) {
                 std::string changed = meta;
                 changed.replace(at, std::strlen("\"version_code\": 100"), "\"version_code\": 101");
-                { std::ofstream f(scripts + "/.market_meta.json", std::ios::binary | std::ios::trunc); f << changed; }
+                { std::ofstream f(scripts + "/.market_meta.export.json", std::ios::binary | std::ios::trunc); f << changed; }
                 check(ember::pocket::market_record_for(scripts, "words_ok") == MR::Community, "export: one word of the exported record changed: community");
-                { std::ofstream f(scripts + "/.market_meta.json", std::ios::binary | std::ios::trunc); f << meta; }
+                { std::ofstream f(scripts + "/.market_meta.export.json", std::ios::binary | std::ios::trunc); f << meta; }
             }
             // a record of a game the zip does not carry is there for a card that holds the game already
             check(ember::pocket::market_record_for(scripts, "words_changelog") == MR::Community && !fs::exists(scripts + "/words_changelog.ember"), "export: a record without its game in the zip (the file is not there: community)");

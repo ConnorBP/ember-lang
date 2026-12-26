@@ -598,6 +598,74 @@ int main() {
         }
     }
 
+    // ---- a second record file, the one an export brings: it never replaces the handheld's own file, and both are read ----
+    {
+        namespace lm = ember::linux_market;
+        Tmp t;
+        const std::string dir = t.mkdir("two_files");
+        for (const char* n : {"mine_h.ember", "from_page.ember", "offi_page.ember", "both.ember", "plain.ember", ".market_meta.json", ".market_meta.export.json"}) t.files.push_back(dir + "/" + n);
+        const std::string src = "@on_tick\nfn tick() { cls(4); }\n";
+        auto spit = [](const std::string& p, const std::string& text) { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << text; };
+        auto record = [&](const std::string& slug, const std::string& text) {   // one official record with its proof, as text
+            std::string ms;
+            lm::MarketMetaRecord r;
+            r.version = "1.0.0"; r.version_code = 3; r.official = true;
+            r.proof = tk::proof_of(slug, "1.0.0", 3, text, tk::Words(), &ms);
+            r.meta_signature = ms;
+            return lm::market_record_to_json(slug, r);
+        };
+        // the handheld's own file: one community game installed there, and a community record for a game the page later brings as an official one
+        check(lm::install_cart_files(dir, "mine_h", bytes_of(src), {}, "1.0.0", 1, false) && lm::install_cart_files(dir, "both", bytes_of(src), {}, "1.0.0", 1, false), "two community installs on the handheld");
+        const std::string own_before = [&] { std::ifstream f(dir + "/.market_meta.json", std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); }();
+        // what unpacking an export adds: games and the export's record file
+        for (const char* n : {"from_page", "offi_page", "both", "plain"}) spit(dir + "/" + n + ".ember", src);
+        spit(dir + "/.market_meta.export.json", "{\n  \"from_page\": { \"version\": \"1.0.0\", \"version_code\": 2, \"official\": false },\n" + record("offi_page", src) + ",\n" + record("both", src) + "\n}\n");
+        check(market_record_for(dir, "mine_h") == MarketRecord::Community, "a community game installed on the handheld keeps its record beside an export's record file");
+        check(market_record_for(dir, "from_page") == MarketRecord::Community, "a community record in the export's file is read");
+        check(market_record_for(dir, "offi_page") == MarketRecord::Official && market_record_words(dir, "offi_page").shown, "an official record in the export's file proves itself, words too");
+        check(market_record_for(dir, "both") == MarketRecord::Official, "a record in either file that proves the bytes on disk makes the game official");
+        check(market_record_for(dir, "plain") == MarketRecord::None, "a game in neither file has no record");
+        BackendPolicy p;
+        p.scripts_dir = dir;
+        check(!choose_backend(disk_cart(dir, "mine_h"), p).jit && !choose_backend(disk_cart(dir, "from_page"), p).jit && choose_backend(disk_cart(dir, "offi_page"), p).jit,
+              "the backend follows: interpreter, interpreter, JIT");
+        spit(dir + "/both.ember", src + "// changed\n");
+        check(market_record_for(dir, "both") == MarketRecord::Community, "the bytes changed: no record proves them, community");
+        spit(dir + "/offi_page.ember", src + "// changed\n");
+        check(market_record_for(dir, "offi_page") == MarketRecord::Community && !market_record_words(dir, "offi_page").shown, "one byte of a game from an export changed: community, no words");
+        // an install on the handheld writes only its own file
+        check(lm::install_cart_files(dir, "mine_h", bytes_of(src), {}, "1.0.1", 2, false), "a later install on the handheld");
+        {
+            std::ifstream f(dir + "/.market_meta.export.json", std::ios::binary);
+            const std::string ex((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            check(ex.find("from_page") != std::string::npos && ex.find("mine_h") == std::string::npos, "an install on the handheld leaves the export's file alone");
+        }
+        // an export's file that is damaged fails closed for the folder, like the handheld's own
+        spit(dir + "/.market_meta.export.json", "{ not json");
+        check(market_record_for(dir, "mine_h") == MarketRecord::Unreadable && market_record_for(dir, "plain") == MarketRecord::Unreadable && !choose_backend(disk_cart(dir, "plain"), p).jit,
+              "a damaged export record file: every game of the folder on the interpreter");
+        (void)own_before;
+    }
+
+    // ---- the save slot of a built-in game is shared only with an official release that proves itself (or an older record, which keeps its saves) ----
+    {
+        namespace lm = ember::linux_market;
+        Tmp t;
+        const std::string dir = t.mkdir("slot");
+        for (const char* n : {"game.ember", "older.ember", "comm.ember", ".market_meta.json"}) t.files.push_back(dir + "/" + n);
+        const std::string src = "@on_tick\nfn tick() { cls(5); }\n";
+        auto spit = [](const std::string& p, const std::string& text) { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << text; };
+        check(signed_install(dir, "game", bytes_of(src), {}, "1.0.0", 3), "official install with proof");
+        check(lm::install_cart_files(dir, "older", bytes_of(src), {}, "1.0.0", 3, true), "an official install as an older client wrote it (no proof)");
+        check(lm::install_cart_files(dir, "comm", bytes_of(src), {}, "1.0.0", 3, false), "a community install");
+        check(disk_cart(dir, "game").is_official_market, "a proven official release may share the built-in game's save slot");
+        check(disk_cart(dir, "older").is_official_market && disk_cart(dir, "older").market_record == MarketRecord::Community, "an older record without proof keeps its save slot (and runs on the interpreter)");
+        check(!disk_cart(dir, "comm").is_official_market, "a community game never shares it");
+        spit(dir + "/game.ember", src + "// changed\n");
+        check(disk_cart(dir, "game").market_record == MarketRecord::Community && !disk_cart(dir, "game").is_official_market,
+              "one byte of the official game changed: it no longer reads or writes the built-in game's saves");
+    }
+
     // ---- big saves: a cart that saves every tick holds at most one waiting write per slot, and the pause between two writes of a slot ----
     {
         Tmp t;

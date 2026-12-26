@@ -984,17 +984,33 @@ inline bool update_market_meta_json(const fs::path& dir, const std::string& slug
     return atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
 }
 
-// The record of `slug` in `dir`/.market_meta.json, when the file is a usable one and has it.
-inline bool market_read_record(const fs::path& dir, const std::string& slug, MarketMetaRecord* out) {
-    std::ifstream in(dir / ".market_meta.json", std::ios::binary);
-    if (!in) return false;
+// The record files of a games folder. The first is this client's own (update_market_meta_json writes it at an install). The second comes with an export made by the
+// page for the handheld: unpacking an export over a card replaces only that one, so the records of the games installed on the handheld itself stay. Same format.
+inline const char* const kMarketRecordFiles[2] = {".market_meta.json", ".market_meta.export.json"};
+
+// What one record file says about `slug`.
+enum class RecordLookup { Absent, Found, Unreadable };
+inline RecordLookup market_lookup_record(const fs::path& file, const std::string& slug, MarketMetaRecord* out) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        // Only a file that is absent means "no record"; one that exists but cannot be opened fails closed.
+        std::error_code ec;
+        const bool exists = fs::exists(file, ec);
+        return (!ec && !exists) ? RecordLookup::Absent : RecordLookup::Unreadable;
+    }
     const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     JsonVal root;
-    if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return false;
+    if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return RecordLookup::Unreadable;
     const JsonVal* rec = root.get(slug);
-    if (!rec || rec->type != JsonVal::Obj) return false;
+    if (!rec) return RecordLookup::Absent;
+    if (rec->type != JsonVal::Obj) return RecordLookup::Unreadable;
     *out = market_record_from_json(*rec);
-    return true;
+    return RecordLookup::Found;
+}
+
+// The record of `slug` in `dir`/.market_meta.json (this client's own file), when the file is a usable one and has it.
+inline bool market_read_record(const fs::path& dir, const std::string& slug, MarketMetaRecord* out) {
+    return market_lookup_record(dir / kMarketRecordFiles[0], slug, out) == RecordLookup::Found;
 }
 
 // The hash of a cart file as it is on disk; false when it cannot be read (or is longer than a cart may be).
@@ -1232,18 +1248,11 @@ public:
         out_version_code = 0;
         if (!ember::console::lb_is_valid_game_slug(slug.c_str(), slug.size())) return false;
         if (!install_dir_.empty()) {
-            const fs::path meta_path = fs::path(install_dir_) / ".market_meta.json";
-            std::ifstream in(meta_path, std::ios::binary);
-            if (in) {
-                std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                JsonVal root;
-                if (JsonParser(raw).parse(root) && root.type == JsonVal::Obj) {
-                    if (const JsonVal* rec = root.get(slug)) {
-                        if (rec->type == JsonVal::Obj) {
-                            out_version_code = rec->int_or("version_code", 1);
-                            return true;
-                        }
-                    }
+            for (const char* file : kMarketRecordFiles) {   // this client's own record first, then the one an export brought
+                MarketMetaRecord rec;
+                if (market_lookup_record(fs::path(install_dir_) / file, slug, &rec) == RecordLookup::Found) {
+                    out_version_code = rec.version_code;
+                    return true;
                 }
             }
         }

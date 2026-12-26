@@ -20,7 +20,13 @@ class JitGuard;
 // as a JSON object, or a record that is not an object: Unreadable (fail closed). `official: true`: Official only when the record
 // carries its proof and both the record and the file on disk check against the pinned (or test) key; any other record: Community. A folder with a
 // damage marker: Community for a game without a record.
+// Two files are read: this client's own .market_meta.json and .market_meta.export.json, which an export made by the page brings (unpacking an export never replaces
+// the first). A record in either that proves official makes the game Official; either file unreadable: Unreadable.
 MarketRecord market_record_for(const std::filesystem::path& dir, const std::string& slug);
+
+// Whether a game of the Market under a built-in game's name uses that game's save slot: its record says official and `checked` (market_record_for of the same game) is
+// Official, or the record was made before it kept a proof (an older install keeps its saves where they are). A record whose proof does not check out does not.
+bool market_shares_builtin_save(const std::filesystem::path& dir, const std::string& slug, MarketRecord checked);
 
 // The words of an installed official game as its record keeps them: shown only when the second signature covers exactly them (and the first signature of the record checks out);
 // otherwise `shown` is false and every word is empty.

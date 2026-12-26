@@ -25,36 +25,11 @@ void say_once(const std::string& key, const std::string& line) {
 }
 }  // namespace
 
-MarketRecord market_record_for(const fs::path& dir, const std::string& slug) {
-    if (dir.empty() || slug.empty()) return MarketRecord::None;
-    const fs::path meta_path = dir / ".market_meta.json";
-    std::error_code mec;
-    // A folder whose record file was damaged keeps its games without a record on the interpreter (ember::linux_market::move_damaged_record_aside).
-    const bool marked = fs::exists(ember::linux_market::market_damage_marker(dir), mec) && !mec;
-    std::ifstream in(meta_path, std::ios::binary);
-    if (!in) {
-        // Only a file that is absent means "no record"; one that exists but cannot be opened (EACCES, EIO) fails closed.
-        std::error_code ec;
-        const bool exists = fs::exists(meta_path, ec);
-        if (!ec && !exists) return marked ? MarketRecord::Community : MarketRecord::None;
-        return MarketRecord::Unreadable;
-    }
-    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    ember::linux_market::JsonVal root;
-    if (!ember::linux_market::JsonParser(raw).parse(root) || root.type != ember::linux_market::JsonVal::Obj)
-        return MarketRecord::Unreadable;
-    const ember::linux_market::JsonVal* rec = root.get(slug);
-    if (!rec) return marked ? MarketRecord::Community : MarketRecord::None;
-    if (rec->type != ember::linux_market::JsonVal::Obj) return MarketRecord::Unreadable;
-    if (!rec->bool_or("official", false)) return MarketRecord::Community;
-    // "Official" is a signature check made again on every read: both the record and the file on disk must be what the Market signed.
-    const ember::linux_market::MarketMetaRecord mr = ember::linux_market::market_record_from_json(*rec);
-    if (!mr.proof.present()) {
-        say_once("old:" + dir.string() + "/" + slug, "MARKET RECORD slug=" + slug + ": an older record without its proof is a community record (interpreter) until the Market catalog is read again and renews it");
-        return MarketRecord::Community;
-    }
-    std::string have;
-    if (!ember::linux_market::market_file_sha256(dir / (slug + ".ember"), &have)) return MarketRecord::Community;
+namespace {
+using ember::linux_market::MarketMetaRecord;
+using ember::linux_market::RecordLookup;
+
+ember::console::MarketRecordClaim claim_of(const std::string& slug, const MarketMetaRecord& mr) {
     ember::console::MarketRecordClaim claim;
     claim.kind = mr.proof.kind;
     claim.slug = slug;
@@ -64,26 +39,75 @@ MarketRecord market_record_for(const fs::path& dir, const std::string& slug) {
     claim.icon_sha256_hex = mr.proof.icon_sha256;
     claim.pubkey_hex = mr.proof.pubkey;
     claim.sig_hex = mr.proof.signature;
-    if (have != mr.proof.sha256 || !ember::console::market_record_signature_ok(claim, have)) {
-        say_once("bad:" + dir.string() + "/" + slug + ":" + have, "MARKET RECORD slug=" + slug + ": the record or the file does not match the signature; the game runs as a community game (interpreter)");
-        return MarketRecord::Community;
+    return claim;
+}
+
+// One record that says official: true when it carries its proof and both the record and the file on disk are what the Market signed. `have` is the hash of the file
+// (computed once per call of market_record_for, on the first record that needs it; empty: not read yet, "-": the file cannot be read).
+bool record_proves_official(const fs::path& dir, const std::string& slug, const MarketMetaRecord& mr, std::string* have) {
+    if (!mr.official) return false;
+    if (!mr.proof.present()) {
+        say_once("old:" + dir.string() + "/" + slug, "MARKET RECORD slug=" + slug + ": an older record without its proof is a community record (interpreter) until the Market catalog is read again and renews it");
+        return false;
     }
-    return MarketRecord::Official;
+    if (have->empty() && !ember::linux_market::market_file_sha256(dir / (slug + ".ember"), have)) *have = "-";
+    if (*have == "-") return false;
+    if (*have != mr.proof.sha256 || !ember::console::market_record_signature_ok(claim_of(slug, mr), *have)) {
+        say_once("bad:" + dir.string() + "/" + slug + ":" + *have, "MARKET RECORD slug=" + slug + ": the record or the file does not match the signature; the game runs as a community game (interpreter)");
+        return false;
+    }
+    return true;
+}
+
+// What the record files of `dir` say about `slug`: the verdict and, when it is Official, the record that proved it.
+MarketRecord read_records(const fs::path& dir, const std::string& slug, MarketMetaRecord* proved) {
+    if (dir.empty() || slug.empty()) return MarketRecord::None;
+    MarketMetaRecord recs[2];
+    bool found[2] = {false, false};
+    for (int i = 0; i < 2; ++i) {
+        const RecordLookup l = ember::linux_market::market_lookup_record(dir / ember::linux_market::kMarketRecordFiles[i], slug, &recs[i]);
+        if (l == RecordLookup::Unreadable) return MarketRecord::Unreadable;   // either file: fail closed for the whole folder
+        found[i] = l == RecordLookup::Found;
+    }
+    // "Official" is a signature check made again on every read. A record that proves it speaks for the bytes on disk whichever file it is in; any other record makes the
+    // game a community game.
+    std::string have;
+    for (int i = 0; i < 2; ++i) {
+        if (found[i] && record_proves_official(dir, slug, recs[i], &have)) {
+            if (proved) *proved = recs[i];
+            return MarketRecord::Official;
+        }
+    }
+    if (found[0] || found[1]) return MarketRecord::Community;
+    // A folder whose record file was damaged keeps its games without a record on the interpreter (ember::linux_market::move_damaged_record_aside).
+    std::error_code mec;
+    const bool marked = fs::exists(ember::linux_market::market_damage_marker(dir), mec) && !mec;
+    return marked ? MarketRecord::Community : MarketRecord::None;
+}
+}  // namespace
+
+MarketRecord market_record_for(const fs::path& dir, const std::string& slug) {
+    return read_records(dir, slug, nullptr);
+}
+
+bool market_shares_builtin_save(const fs::path& dir, const std::string& slug, MarketRecord checked) {
+    if (dir.empty() || slug.empty()) return false;
+    for (const char* file : ember::linux_market::kMarketRecordFiles) {
+        MarketMetaRecord mr;
+        if (ember::linux_market::market_lookup_record(dir / file, slug, &mr) != RecordLookup::Found || !mr.official) continue;
+        if (checked == MarketRecord::Official || !mr.proof.present()) return true;
+    }
+    return false;
 }
 
 MarketRecordWords market_record_words(const fs::path& dir, const std::string& slug) {
     MarketRecordWords out;
-    ember::linux_market::MarketMetaRecord mr;
-    if (!ember::linux_market::market_read_record(dir, slug, &mr) || !mr.official || !mr.proof.present() || mr.meta_signature.empty()) return out;
-    if (market_record_for(dir, slug) != MarketRecord::Official) return out;
-    ember::console::MarketRecordClaim claim;
-    claim.kind = mr.proof.kind; claim.slug = slug; claim.version = mr.version; claim.version_code = mr.version_code;
-    claim.min_runtime_version = mr.proof.min_runtime_version; claim.icon_sha256_hex = mr.proof.icon_sha256;
-    claim.pubkey_hex = mr.proof.pubkey; claim.sig_hex = mr.proof.signature;
+    MarketMetaRecord mr;
+    if (read_records(dir, slug, &mr) != MarketRecord::Official || mr.meta_signature.empty()) return out;
     ember::console::MarketRecordWords w;
     w.title = mr.proof.title; w.author = mr.proof.author; w.tag = mr.proof.tag; w.summary = mr.proof.summary;
     w.changelog = mr.proof.changelog; w.shell = mr.proof.shell; w.meta_sig_hex = mr.meta_signature;
-    if (!ember::console::market_record_words_ok(claim, mr.proof.sha256, w)) {
+    if (!ember::console::market_record_words_ok(claim_of(slug, mr), mr.proof.sha256, w)) {
         say_once("words:" + dir.string() + "/" + slug, "MARKET RECORD slug=" + slug + ": the words of the record do not match their signature; the game is shown without them");
         return out;
     }

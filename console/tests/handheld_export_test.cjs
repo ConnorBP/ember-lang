@@ -242,7 +242,7 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
     const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
     const off = { slug: 'offi', version: '1.2.0', version_code: 7, official: true, sha256: sha(GAME_A), min_runtime_version: 10000, icon_sha256: 'none', pubkey: 'a'.repeat(64), signature: 'b'.repeat(128),
                   title: 'Offi', author: 'Ember Team', tag: 'ARCADE', summary: 'S', changelog: 'C', shell: 'pocket', meta_signature: 'c'.repeat(128) };
-    const read = (out) => { const z = path.join(TMP, 'rec_' + (counter++) + '.zip'); fs.writeFileSync(z, Buffer.from(out.bytes)); const r = run('unzip', ['-p', z, 'ports/emberpocket/scripts/.market_meta.json']); return r.status === 0 ? JSON.parse(r.stdout) : null; };
+    const read = (out) => { const z = path.join(TMP, 'rec_' + (counter++) + '.zip'); fs.writeFileSync(z, Buffer.from(out.bytes)); const r = run('unzip', ['-p', z, 'ports/emberpocket/scripts/.market_meta.export.json']); return r.status === 0 ? JSON.parse(r.stdout) : null; };
     const out = await H.build({ games: [
       { title: 'Offi', source: GAME_A, name: 'offi', market: true, marketRecord: off },
       { title: 'Changed', source: GAME_B, name: 'changed', market: true, marketRecord: Object.assign({}, off, { slug: 'changed' }) },      // not the signed bytes
@@ -252,6 +252,7 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
       sha256Hex: sha, gamesOnly: true, kit, runtime: rt.bytes });
     const rec = read(out);
     assert(rec, 'the zip holds the record file');
+    assert(out.files.indexOf('ports/emberpocket/scripts/.market_meta.json') < 0, 'the zip never holds the handheld\'s own record file (unpacking would replace the records of the games installed there)');
     eq(Object.keys(rec).sort(), ['changed', 'comm', 'later', 'nothing', 'offi'], 'one entry for each Market game, none for the own game, none for a name that is taken or not valid');
     eq([rec.offi.official, rec.offi.version, rec.offi.version_code, rec.offi.sha256, rec.offi.pubkey, rec.offi.signature, rec.offi.meta_signature, rec.offi.author, rec.offi.kind, rec.offi.shell],
        [true, '1.2.0', 7, off.sha256, off.pubkey, off.signature, off.meta_signature, 'Ember Team', 0, 'pocket'], 'an official game keeps its proof and its words');
@@ -268,7 +269,7 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
       eq(read(await H.build({ games: [{ title: 'Offi', source: GAME_A, name: 'offi', market: true, marketRecord: bad }], sha256Hex: sha, gamesOnly: true, kit, runtime: rt.bytes })).offi.official, false, 'a broken proof is community');
     // no Market game: no record file
     const plain = await H.build({ games: [{ title: 'Mine', source: GAME_A }], gamesOnly: true, kit, runtime: rt.bytes });
-    assert(plain.files.indexOf('ports/emberpocket/scripts/.market_meta.json') < 0 && plain.records === null, 'only the own games: no record file');
+    assert(plain.files.indexOf('ports/emberpocket/scripts/.market_meta.export.json') < 0 && plain.records === null, 'only the own games: no record file');
   });
 
   await test('refusals of build: no game, a huge game, no program', async () => {

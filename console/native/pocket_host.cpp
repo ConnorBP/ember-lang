@@ -378,8 +378,8 @@ bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& na
                 out.src = std::move(data);
                 out.is_bootloader = (name == "launcher" || name == "bootloader");
                 out.from_disk_override = out.is_bootloader;
-                out.is_official_market = ember::linux_market::is_market_cart_official(root, name);
                 out.market_record = market_record_for(root, name);   // offline: the JIT trust rule needs no MarketHost
+                out.is_official_market = market_shares_builtin_save(root, name, out.market_record);
                 out.override_dir = root.string();
                 out.override_path = canon.string();
                 out.script_path = canon.string();

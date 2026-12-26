@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // console/tests/handheld_record_fixture.cjs OUTDIR
 // An export for the handheld made as the page makes it (web/console/handheld_export.js build) with a Market release signed by a key made on the spot (never the real
-// one), unpacked into OUTDIR/card (the games folder of the zip) for the native test (market_words_test.cpp), which reads the records the handheld reads. Writes pubkey.txt
+// one), unpacked into OUTDIR/card (a card that already holds one game installed on the handheld itself) for the native test (market_words_test.cpp), which reads the records the handheld reads. Writes pubkey.txt
 // and cart.ember beside it. Needs the unzip program.
 'use strict';
 const fs = require('fs');
@@ -32,7 +32,11 @@ const { build, CART } = require(path.join(__dirname, 'market_words_fixture.cjs')
   ];
   const others = [{ name: 'words_changelog', record: official('words_changelog') }];
   const res = await H.build({ games, marketOthers: others, sha256Hex: CM.sha256Hex, gamesOnly: true });
-  fs.mkdirSync(path.join(out, 'card'), { recursive: true });
+  // the card already holds a community game that the handheld's own Market client installed, with the record that client wrote: unpacking must leave that record alone
+  const scripts = path.join(out, 'card', 'ports', 'emberpocket', 'scripts');
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.writeFileSync(path.join(scripts, 'on_handheld.ember'), CART + '// installed on the handheld\n');
+  fs.writeFileSync(path.join(scripts, '.market_meta.json'), '{\n  "on_handheld": { "version": "1.0.0", "version_code": 4, "official": false }\n}\n');
   const zip = path.join(out, 'export.zip');
   fs.writeFileSync(zip, Buffer.from(res.bytes));
   const r = cp.spawnSync('unzip', ['-qo', zip, '-d', path.join(out, 'card')], { encoding: 'utf8' });

@@ -5,8 +5,9 @@
  *   gameNames(titles | [{ title, name }]) -> [name]          unique file names (never "launcher")
  *   bmpFromIndexed(fb, w, h, palette16) / bmpFlat(rgb)       the 24 x 24 picture of a game
  *   build({ games: [{ title, source, name?, icon?, market?, marketRecord? }], marketOthers?, sha256Hex?, kit, runtime, gamesOnly, deflate }) -> Promise<Uint8Array>
- *   A game with `market: true` is from the Market: the zip also holds ports/emberpocket/scripts/.market_meta.json, the record the handheld reads (one entry for each such game, and one for each
- *   other Market game the page has, in marketOthers: [{ name, record }], so that unpacking over a card never drops a record). A record is written as official only when the page proved it
+ *   A game with `market: true` is from the Market: the zip also holds ports/emberpocket/scripts/.market_meta.export.json, records in the format of the handheld's own .market_meta.json (one
+ *   entry for each such game, and one for each other Market game the page has, in marketOthers: [{ name, record }], so that a later export does not drop the record of an earlier one). The
+ *   handheld reads both files; the zip never holds .market_meta.json itself, because unpacking would replace the records of the games installed on the handheld. A record is written as official only when the page proved it
  *   (marketRecord.official), its slug is the file name, and the hash of the exported source is the signed one (sha256Hex); every other Market game is written as a community game. The handheld
  *   checks both signatures again on every start. The user's own games get no record.
  * The zip is unpacked at the TOP of the games partition (the folder with gba, snes, ports ...):
@@ -211,7 +212,8 @@
     return bmpFlat(rgb);
   }
 
-  // ---- the record of the Market games (the file the handheld's player reads: .market_meta.json in the games folder) ----
+  // ---- the record of the Market games (a file the handheld's player reads beside its own .market_meta.json: .market_meta.export.json in the games folder) ----
+  var RECORD_FILE = '.market_meta.export.json';
   var HEX64 = /^[0-9a-f]{64}$/, HEX128 = /^[0-9a-f]{128}$/;
   function recordVersion(rec) { return rec && typeof rec.version === 'string' && /^[0-9A-Za-z.+-]{1,16}$/.test(rec.version) ? rec.version : '1.0.0'; }
   function recordCode(rec) { return rec && Number.isInteger(rec.version_code) && rec.version_code > 0 && rec.version_code < 2147483647 ? rec.version_code : 1; }
@@ -259,7 +261,7 @@
       if (icon) entries.push({ name: DIR + 'scripts/' + names[i] + '.bmp', data: icon });
     }
     var records = marketRecords(games, names, spec);
-    if (records) entries.push({ name: DIR + 'scripts/.market_meta.json', data: utf8(JSON.stringify(records, null, 2) + '\n') });
+    if (records) entries.push({ name: DIR + 'scripts/' + RECORD_FILE, data: utf8(JSON.stringify(records, null, 2) + '\n') });
     if (!spec.gamesOnly) {
       if (!spec.kit || !spec.runtime) return Promise.reject(new Error('the program or the launcher files are missing'));
       spec.kit.files.forEach(function (f) { entries.push(f); });
