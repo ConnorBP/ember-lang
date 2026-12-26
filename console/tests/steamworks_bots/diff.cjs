@@ -129,7 +129,7 @@ function cartSource(items) {
   const rc = M2._ec_load(b.length, 1);
   const diag = M2.UTF8ToString(M2._ec_diag_ptr(), M2._ec_diag_len());
   if (rc !== 0) { console.log('load failed', rc, diag.split('\n').slice(0, 5).join(' | ')); process.exit(1); }
-  let lastSt = -1; if (canC) for (let i = 0; i < 4000; i++) { M2._ec_tick(0); lastSt = M2._ec_wasm_step(50); if (lastSt === 2 || lastSt === 3) break; await new Promise((r) => setImmediate(r)); }
+  let lastSt = -1; if (canC) { M2._ec_tick(0); lastSt = M2._ec_wasm_step(-1); M2._ec_tick(0); if (lastSt === 1) { console.log('the cart did not get onto its compiled back end'); process.exit(1); } }   // -1: compiled now, in this thread
   if (canC) console.log('compile status', lastSt, M2.UTF8ToString(M2._ec_backend_reason()));
   const be = canC ? M2._ec_stat(16) : 0;
   const slots = M2._ec_saves() >> 2;
