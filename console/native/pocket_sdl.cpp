@@ -885,7 +885,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     ember::display::gl::GlCounts gl_counts_before = ember::display::gl::g_counts;
     std::vector<long long> gl_counts_d[4];
     long long gl_counts_pictures = 0, gl_counts_renders = 0;
-    const int* gl_counts_ticks = nullptr;   // (the tick count, set where it is made)
+    static const int kNoTick = 0;
+    const int* gl_counts_ticks = &kNoTick;   // (the tick count, set where it is made)
     int gl_counts_last_tick = -1;
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
@@ -893,7 +894,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (gl_counts_on) {
             const auto& n = ember::display::gl::g_counts;
             const long long rn = glp.sg.renders();
-            const int tk = gl_counts_ticks ? *gl_counts_ticks : 0;
+            const int tk = *gl_counts_ticks;
             // the first picture after a tick: it carries the tick's own work too (the walk pass, the grid fills, the arrays that changed); a picture drawn again for the same tick, or a plain one, is not counted
             const bool shaded = rn != gl_counts_renders && tk != gl_counts_last_tick;
             gl_counts_renders = rn; gl_counts_last_tick = tk;

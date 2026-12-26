@@ -234,7 +234,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     const nexts = lits(/hub_text_at\("(NEXT:[^"]+)", 105,/g);
     const wide = nexts.filter((t) => 10 + 4 * t.length - 1 > 150);
     check(nexts.length >= 20 && wide.length === 0, 'text: all ' + nexts.length + ' NEXT lines end inside the pause panel (x 150 at most)' + (wide.length ? ' (too wide: ' + wide.join(' | ') + ')' : ''));
-    const roofW = nexts.filter((t) => /WEST ALONG THE ROOF/.test(t)).length, roofE = nexts.filter((t) => /EAST ALONG THE ROOF/.test(t)).length;
+    const roofW = nexts.filter((t) => /WEST ALONG THE ROOF/.test(t)).length, roofE = nexts.filter((t) => /EAST ALONG ROOF TO THE BELFRY/.test(t)).length;
     check(roofW === 1 && roofE === 1, 'text: the roof has a west line and its own east line (' + roofW + ', ' + roofE + ')');
   }
 
