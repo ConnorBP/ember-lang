@@ -1,0 +1,195 @@
+// WILDFIRE KARTS - one kart, one tick: the physics of the design (docs/planning/wildfire_karts/race_model.cjs, function step, ported line by line),
+// the road it runs on, and the driver who steers the seven rivals (the model's `ahead` and `drive`). Whole numbers; Ember divides like the model.
+
+const TOP: i64 = 3584;                // 14 units a tick, in 1/256 unit
+const BRAKE: i64 = 64;
+const STEER_BITE: i64 = 10;           // that much more lock while the brake is down: braking turns the nose in
+const PUSH: i64 = 16;                 // tenths: a bend of 10 pushes 16 units a tick at top speed, growing with the square of the speed
+const DR_IN: i64 = 27;
+const DR_ST: i64 = 20;
+const DR_TOP: i64 = 95;
+const DR_SWING: i64 = 9;
+const DR_LOSS: i64 = 86;
+const BOOST_PCT: i64 = 124;
+const GRASS_PCT: i64 = 45;
+const EDGE: i64 = 1000;
+const WALL: i64 = 1700;
+const TIER_AT: i64[4] = [0, 120, 210, 300];
+const BOOST_T: i64[4] = [0, 32, 58, 92];     // ticks of push for a drift let go at that colour. The control of the test sets these to 0
+const SPIN_T: i64 = 46;
+const SAFE_T: i64 = 100;
+
+struct Kart {
+    d: i64; me: i64; x: i64; z: i64; spd: i64; st: i64;
+    dr: i64; sw: i64; ch: i64; tier: i64; boost: i64; lap: i64; grass: i64;
+    spin: i64; safe: i64; bell: i64; big: i64; ice: i64; acc: i64; turn: i64;
+    item: i64; ibig: i64; roll: i64; use: i64;
+    err: i64; errc: i64; errp: i64; skill: i64; dodge: i64;
+    hits: i64; fin: i64; place: i64; prog: i64; stut: i64; push: i64;
+    delay: i64; cough: i64; lapt: i64; top: i64; wheel: i64; est: i64; prey: i64;
+}
+global g_k: Kart[8];
+
+global g_curve: i64[160];
+global g_raw: i64[160];
+global g_trk: i64 = 0;
+global g_len: i64 = 21000;
+global g_nc: i64 = 0;                 // the corners of this track
+global g_cseg: i64[8];
+global g_clen: i64[8];
+global g_ckind: i64[8];
+global g_cright: i64[8];
+global g_cbend: i64[8];
+global g_boost_off: i64 = 0;          // 1: a drift gives no push (a control of the test)
+
+// the road of track t: the runs, then two rounds of smoothing so a bend eases in and out
+fn load_road(t: i64) {
+    g_trk = t;
+    let n: i64 = TRK_N[t];
+    g_len = n * SEG;
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < RUN_ROW / 2; i += 1) {
+        let c: i64 = TRK_RUN[t * RUN_ROW + i * 2 + 1];
+        for (let mut k: i64 = 0; k < TRK_RUN[t * RUN_ROW + i * 2]; k += 1) { g_curve[s] = c; g_raw[s] = c; s += 1; }
+    }
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        let first: i64 = g_curve[0];
+        let mut prev: i64 = g_curve[n - 1];
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let cur: i64 = g_curve[i];
+            let nx: i64 = i == n - 1 ? first : g_curve[i + 1];
+            g_curve[i] = (prev + 2 * cur + nx) / 4;
+            prev = cur;
+        }
+    }
+    g_nc = 0;
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) {
+        let o: i64 = t * 32 + i * 4;
+        if (TRK_BOARD[o] < 0) { continue; }
+        g_cseg[g_nc] = TRK_BOARD[o]; g_clen[g_nc] = TRK_BOARD[o + 1]; g_ckind[g_nc] = TRK_BOARD[o + 2]; g_cright[g_nc] = TRK_BOARD[o + 3];
+        g_cbend[g_nc] = g_raw[TRK_BOARD[o]];
+        g_nc += 1;
+    }
+}
+
+fn new_kart(i: i64, x: i64) {
+    g_k[i].d = i; g_k[i].me = 0; g_k[i].x = x; g_k[i].z = 0; g_k[i].spd = 0; g_k[i].st = 0;
+    g_k[i].dr = 0; g_k[i].sw = 0; g_k[i].ch = 0; g_k[i].tier = 0; g_k[i].boost = 0; g_k[i].lap = 0; g_k[i].grass = 0;
+    g_k[i].spin = 0; g_k[i].safe = 0; g_k[i].bell = 0; g_k[i].big = 0; g_k[i].ice = 0; g_k[i].acc = 44; g_k[i].turn = 30;
+    g_k[i].item = 0; g_k[i].ibig = 0; g_k[i].roll = 0; g_k[i].use = 0;
+    g_k[i].err = 0; g_k[i].errc = 0 - 1; g_k[i].errp = 0; g_k[i].skill = 50; g_k[i].dodge = 0;
+    g_k[i].hits = 0; g_k[i].fin = 0; g_k[i].place = 0; g_k[i].prog = 0; g_k[i].stut = 0; g_k[i].push = 0;
+    g_k[i].delay = 0; g_k[i].cough = 0; g_k[i].lapt = 0; g_k[i].top = 0; g_k[i].wheel = 0; g_k[i].est = 0; g_k[i].prey = 0 - 1;
+}
+
+// One tick of kart i. dir -1..1, drift and brake are the buttons, top is the kart's top speed in 1/256 unit a tick.
+// The order of the lines is the model's: spin, timers, target, wheel, drift start, drift, speed, sideways, along.
+fn kstep(i: i64, dir0: i64, drift0: bool, brake0: bool, top: i64) {
+    let mut dir: i64 = dir0;
+    let mut drift: bool = drift0;
+    let mut brake: bool = brake0;
+    let mut target: i64 = top;
+    if (g_k[i].spin > 0) { g_k[i].spin -= 1; dir = 0; drift = false; brake = false; target = (top * 30) / 100; }
+    if (g_k[i].safe > 0) { g_k[i].safe -= 1; }
+    if (g_k[i].bell > 0) { g_k[i].bell -= 1; }
+    if (g_k[i].big > 0) { g_k[i].big -= 1; }
+    if (g_k[i].boost > 0) { target = (top * BOOST_PCT) / 100; }
+    let off: bool = abs_i64(g_k[i].x) > EDGE;
+    if (off && g_k[i].big == 0) { target = (top * GRASS_PCT) / 100; g_k[i].grass += 1; g_k[i].boost = 0; }
+    g_k[i].st = clamp_i64(g_k[i].st + clamp_i64(dir * 16 - g_k[i].st, 0 - 4, 4), 0 - 16, 16);
+    if (g_k[i].dr == 0 && g_k[i].ice == 0 && drift && dir != 0 && g_k[i].spd > (top * 45) / 100 && !off) {
+        g_k[i].dr = dir; g_k[i].sw = DR_SWING; g_k[i].ch = 0; g_k[i].tier = 0; g_k[i].boost = 0;     // a drift ends a push
+    }
+    let c: i64 = g_curve[((g_k[i].z / 256) / SEG) % TRK_N[g_trk]];
+    if (g_k[i].dr != 0) {
+        target = (target * DR_TOP) / 100;
+        if (g_k[i].sw > 0) { g_k[i].sw -= 1; }
+        else if (c * g_k[i].dr >= 18 && g_k[i].ice == 0) {
+            g_k[i].ch += 3;
+            while (g_k[i].tier < 3 && g_k[i].ch >= TIER_AT[g_k[i].tier + 1]) { g_k[i].tier += 1; }
+        }
+        if (off || !drift) {
+            if (!off && g_k[i].tier > 0) { g_k[i].boost = BOOST_T[g_k[i].tier]; g_k[i].push += 1; }
+            else if (!off && g_k[i].sw == 0) { g_k[i].spd = (g_k[i].spd * DR_LOSS) / 100; g_k[i].stut += 1; }   // let go while the tail still swings out: nothing lost
+            g_k[i].dr = 0; g_k[i].ch = 0; g_k[i].tier = 0;
+        }
+    }
+    if (brake) { g_k[i].spd -= BRAKE; }
+    else if (g_k[i].spd < target) {
+        g_k[i].spd += (g_k[i].acc * (target + target / 3 - g_k[i].spd)) / target + (g_k[i].boost > 0 ? 90 : 0);
+        if (g_k[i].spd > target) { g_k[i].spd = target; }
+    }
+    if (g_k[i].spd > target) { g_k[i].spd -= off ? 36 : 14; if (g_k[i].spd < target) { g_k[i].spd = target; } }
+    if (g_k[i].spd < 0) { g_k[i].spd = 0; }
+    let mut side: i64 = 0;
+    if (g_k[i].dr != 0) { side = g_k[i].sw > 0 ? 0 - g_k[i].dr * 10 : g_k[i].dr * DR_IN + (g_k[i].st * DR_ST) / 16; }
+    else { side = (g_k[i].st * (g_k[i].turn + (brake ? STEER_BITE : 0))) / 16; }
+    if (g_k[i].ice > 0) { side = (side * 40) / 100; g_k[i].ice -= 1; }
+    let s: i64 = (g_k[i].spd * 100) / TOP;
+    let lat: i64 = (side * s) / 100 - (((c * PUSH * s) / 100) * s) / 1000;
+    g_k[i].x = clamp_i64(g_k[i].x + lat, 0 - WALL, WALL);
+    if (abs_i64(g_k[i].x) == WALL) { g_k[i].spd = (g_k[i].spd * 97) / 100; }
+    if (g_k[i].boost > 0) { g_k[i].boost -= 1; }
+    g_k[i].z += g_k[i].spd + (g_k[i].spd * ((g_k[i].x * c) / 1000)) / 800;       // the inside of a bend is the shorter way
+    g_k[i].wheel += g_k[i].spd / 600;
+    if (g_k[i].z >= g_len * 256) { g_k[i].z -= g_len * 256; g_k[i].lap += 1; }
+}
+
+// ---- the driver: what the next corner is, and what a kart does about it
+global g_a_c: i64 = 0;
+global g_a_d: i64 = 0;
+global g_a_end: i64 = 0;
+global g_in_dir: i64 = 0;             // the answer of brain(): a direction, whether B is down, whether the brake is down
+global g_in_drift: bool = false;
+global g_in_brake: bool = false;
+
+// the corner kart i meets next: g_a_c its number, g_a_d the units to its start (below 0 inside it), g_a_end to its end
+fn ahead(i: i64) {
+    let z: i64 = g_k[i].z / 256;
+    let mut bd: i64 = 1000000;
+    let mut best: i64 = 0;
+    for (let mut c: i64 = 0; c < g_nc; c += 1) {
+        let mut d: i64 = g_cseg[c] * SEG - z;
+        let e: i64 = d + g_clen[c] * SEG;
+        if (e < 0) { d += g_len; }
+        if (d < bd && (d >= 0 || e > 0)) { bd = d; best = c; }
+    }
+    g_a_c = best; g_a_d = bd; g_a_end = bd + g_clen[best] * SEG;
+}
+fn goto_x(i: i64, x: i64, dead: i64) -> i64 {
+    let e: i64 = x - g_k[i].x;
+    return e > dead ? 1 : (e < 0 - dead ? 0 - 1 : 0);
+}
+// the model's drive(): drifts = bit mask of the corner kinds it drifts, brakes when it sees it will run wide, line = to the inside first
+fn brain(i: i64, drifts_mask: i64, brakes: bool, line: bool) {
+    ahead(i);
+    let c: i64 = g_a_c;
+    let sg: i64 = g_cbend[c] > 0 ? 1 : 0 - 1;
+    let s: i64 = (g_k[i].spd * 100) / TOP;
+    let in_corner: bool = g_a_d <= 0 && g_a_end > 0;
+    let kind: i64 = g_ckind[c];
+    let drifts: bool = ((drifts_mask >> kind) & 1) != 0;
+    let half2: bool = kind == 3 && g_a_d < 0 - (g_clen[c] * SEG) / 2;
+    let sgn: i64 = half2 ? 0 - sg : sg;
+    let end: i64 = (kind == 3 && !half2) ? g_a_end - (g_clen[c] * SEG) / 2 : g_a_end;
+    g_in_dir = 0; g_in_drift = false; g_in_brake = false;
+    if (g_k[i].dr != 0) {
+        g_in_dir = goto_x(i, g_k[i].dr * 300, 80); g_in_drift = !(end < 120 || g_a_d > 100);
+        return;
+    }
+    if (drifts && g_k[i].boost == 0 && g_a_d < 60 && end > 450 && !half2) { g_in_dir = sg; g_in_drift = true; return; }
+    if (in_corner || g_a_d < 700) {
+        let mut brake: bool = false;
+        if (brakes && !(drifts && g_a_d > 0)) {
+            let push: i64 = (((abs_i64(g_cbend[c]) * PUSH * s) / 100) * s) / 1000;
+            let out: i64 = push - (28 * s) / 100;
+            let run: i64 = in_corner ? end : end - g_a_d;
+            let ticks: i64 = ((run < 0 ? 0 : run) * 256) / (g_k[i].spd > 900 ? g_k[i].spd : 900);
+            brake = g_a_d < 40 && out > 0 && out * ticks > 850 + sgn * g_k[i].x;
+        }
+        let goal: i64 = in_corner ? sgn * 700 : (drifts ? sg * 100 : (line ? sg * 650 : 0));
+        g_in_dir = goto_x(i, goal, 60); g_in_brake = brake;
+        return;
+    }
+    g_in_dir = goto_x(i, 0, 200);
+}

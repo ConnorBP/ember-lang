@@ -17,6 +17,7 @@ const Tool = require(path.join(REPO, 'tools', 'make_title_logos.cjs'));
 // game -> why its logo may sit on slots its own sprite() calls name
 const SHARES = {
   romis_castle: 'its 64 slots are the hub rooms\' banks, which the hub redefines when it opens; the logo reloads on every non-hub mode entry (title.ember)',
+  wildfire_karts: 'slots 40 to 63 are a bank that every screen loads for itself: the logo on the title, the faces on the driver card and the podium, the track\'s pictures in a race',
 };
 
 let failures = 0, checks = 0;

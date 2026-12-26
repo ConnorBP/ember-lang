@@ -1,0 +1,183 @@
+// WILDFIRE KARTS - the screens and how they follow each other: title, driver, next race, the race (lamps, run, the line, pause), result,
+// flames, cup table, podium, why, ending, records, how to drive.
+
+const M_TITLE: i64 = 0;
+const M_DRIVER: i64 = 1;
+const M_NEXT: i64 = 2;
+const M_RACE: i64 = 3;
+const M_RESULT: i64 = 4;
+const M_FLAMES: i64 = 5;
+const M_CUP: i64 = 6;
+const M_PODIUM: i64 = 7;
+const M_WHY: i64 = 8;
+const M_ENDING: i64 = 9;
+const M_RECORDS: i64 = 10;
+const M_HOW: i64 = 11;
+const M_ASK: i64 = 12;
+const RS_LAMPS: i64 = 0;
+const RS_RUN: i64 = 1;
+const RS_FINISH: i64 = 2;
+const RS_PAUSE: i64 = 3;
+
+global g_mode: i64 = 0;
+global g_show: i64 = 0;                 // ticks since the screen opened
+global g_rs: i64 = 0;
+global g_pre: i64 = 0;                  // ticks of the start sequence: lamps at 45, 90, 135, green at 180
+global g_fin_t: i64 = 0;                // ticks since the player crossed the line
+global g_sel: i64 = 0;
+global g_psel: i64 = 0;
+global g_resume: bool = false;
+global g_newcup: bool = false;
+global g_tune: i64 = 0 - 1;
+global g_start_b: i64 = 0;              // the first press of B around the start: 1 good, 2 too early
+global g_count: i64 = 0;                // the 20 second count when everybody but the player has finished
+global g_ask: i64 = 1;
+global g_how: i64 = 0;
+global g_end_page: i64 = 0;
+global g_big_prev: i64 = 0;
+global g_fast: i64 = 0;                 // only the tests set it: the race runs without drawing
+
+fn song_for(n: i64) { if (n != g_tune) { g_tune = n; audio_tune(n); } }
+fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
+
+fn open_mode(m: i64) {
+    g_mode = m; g_show = 0;
+    if (m == M_TITLE) { pal_menu(); title_logo_load(); load_road(0); song_for(0); g_resume = g_sv[5] != 0; g_newcup = false; g_heat = g_sv[3] & 1; }
+    else if (m == M_DRIVER || m == M_PODIUM) { pal_cards(); art_faces(); song_for(m == M_DRIVER ? 0 : 5); }
+    else if (m == M_NEXT) { load_road(g_trk); load_race_art(g_trk); song_for(1 + g_trk); }
+    else if (m == M_RESULT || m == M_FLAMES || m == M_CUP || m == M_WHY || m == M_RECORDS) { pal_cards(); song_for(5); if (m == M_RECORDS) { records_fill(); } if (m == M_WHY) { why_fill(); } }
+    else if (m == M_ENDING) { pal_menu(); load_road(0); song_for(5); }
+    else if (m == M_HOW) { pal_cards(); art_road(); art_signs(); song_for(0); }
+    else if (m == M_ASK) { pal_menu(); }
+}
+
+fn next_after_flames() {
+    if (g_cup) { g_order = g_cord; open_mode(M_CUP); } else { open_mode(M_TITLE); }
+}
+fn after_result() { if (g_new_fl != 0) { open_mode(M_FLAMES); } else { next_after_flames(); } }
+
+// ---- the race
+fn race_begin() {
+    load_race_art(g_trk);
+    race_setup(g_trk, g_me, 0);
+    g_mode = M_RACE; g_show = 0; g_rs = RS_LAMPS; g_pre = 0; g_fin_t = 0; g_start_b = 0; g_count = 0; g_look = 0; g_pop = 0; g_say_t = 0;
+    g_last_place = 8; g_lap_best = 0; g_lap_start = 0;
+    g_k[g_me].cough = 0;
+    song_for(1 + g_trk);
+    music_pause(0);
+}
+fn player_input() {
+    let l: bool = btn(0) || stick(0, 0) < 0 - 50;
+    let r: bool = btn(1) || stick(0, 0) > 50;
+    g_p_dir = (r ? 1 : 0) - (l ? 1 : 0);
+    g_p_drift = btn(5) || btn(11);
+    g_p_brake = btn(3) || stick(0, 1) > 50;
+    g_p_use = btnp(4) || btnp(8);
+}
+// the race goes on: events of the player's kart become lines across the screen
+// the road's own noises: a barrel rumbles as it nears, a vent flares when it begins to glow
+fn things_sound() {
+    let pz: i64 = g_k[g_pk].z / 256;
+    for (let mut h: i64 = 0; h < NTHING; h += 1) {
+        let o: i64 = g_trk * 45 + h * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        if (kind != TH_BARREL && kind != TH_FIRE) { continue; }
+        let d: i64 = rel(pz, TRK_THING[o + 1] * SEG + 100);
+        if (d < 0 || d > 1400) { continue; }
+        if (kind == TH_BARREL && g_t % 30 == 0 && d < 900) { sfx_rumble(); }
+        if (kind == TH_FIRE && fire_state(g_race_t, TRK_THING[o + 3]) == 1 && fire_state(g_race_t - 1, TRK_THING[o + 3]) == 0) { sfx_flare(); }
+    }
+}
+fn race_events() {
+    things_sound();
+    let p: i64 = g_pk;
+    if (g_k[p].place != g_last_place) { g_pop = 14; g_last_place = g_k[p].place; }
+    let lt: i64 = g_race_t - g_lap_start;
+    if (g_lap_ev > 0) {                                           // every lap counts for the best lap, the last one too
+        g_lap_start = g_race_t;
+        if (g_lap_best == 0 || lt < g_lap_best) { g_lap_best = lt; }
+    }
+    if (g_lap_ev > 0 && g_k[p].fin == 0) {
+        if (g_lap_ev == 1) { say(SAY_LAP, lt, 0, 0, 90); }
+        if (g_lap_ev == 2) {
+            let mut other: i64 = 0 - 1;
+            let mut dist: i64 = 0;
+            let pz: i64 = g_k[p].z / 256;
+            let pl: i64 = g_k[p].place;
+            for (let mut q: i64 = 0; q < 8; q += 1) { if (g_k[q].place == (pl > 1 ? pl - 1 : 2)) { other = q; dist = rel(pz, g_k[q].z / 256); } }
+            let sp: i64 = g_k[p].spd > 1500 ? g_k[p].spd : 1500;
+            say(SAY_FINAL, (abs_i64(dist) * 256 * 10) / (sp * 60), other, pl > 1 ? 0 : 1, 90);
+            audio_final_lap(g_trk + 1);
+        }
+        if (g_cup) { g_sv[23] = clamp_i64(g_carry + g_race_t, 0, 99999); sv_commit(); }
+    }
+    if (g_got_ev > 0 && !sv_explained(g_got_ev)) { sv_setbit(8 + g_got_ev); say(SAY_ITEM, g_got_ev, g_k[p].ibig, 0, 110); sv_commit(); }
+    if (g_hit_ev == 1) { sfx_hit(); } else if (g_hit_ev == 2) { sfx_bellbreak(); }
+    if (g_k[p].big > 0 && g_big_prev == 0) { audio_pepper(true); }
+    if (g_k[p].big == 0 && g_big_prev > 0) { audio_pepper(false); }
+    g_big_prev = g_k[p].big;
+}
+fn race_tick_all() {
+    player_input();
+    if (g_rs == RS_LAMPS) {
+        g_pre += 1;
+        if (g_pre == 45 || g_pre == 90 || g_pre == 135) { sfx_lamp(); }
+        if (btnp(5) || btnp(11)) {
+            if (g_start_b == 0) {
+                if (g_pre >= 166) { g_start_b = 1; } else if (g_pre >= 45) { g_start_b = 2; }
+            }
+        }
+        if (g_pre >= 180) { g_rs = RS_RUN; g_race_t = 0; sfx_green(); if (g_start_b == 1) { g_k[g_pk].boost = 45; } else if (g_start_b == 2) { g_k[g_pk].cough = 35; } sv_tip_read(g_trk); }
+        set_places();
+        return;
+    }
+    if (g_rs == RS_RUN && g_race_t < 12 && g_start_b == 0 && (btnp(5) || btnp(11))) { g_start_b = 1; g_k[g_pk].boost = 45; }
+    if (g_rs == RS_PAUSE) { return; }
+    race_tick();
+    race_events();
+    if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; g_say_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
+    if (g_rs == RS_RUN && g_nfin >= 7) { g_count += 1; if (g_count >= 1200) { g_k[g_pk].fin = g_race_t; g_nfin += 1; } } else { g_count = 0; }
+    if (g_rs == RS_FINISH) {
+        g_fin_t += 1;
+        if ((g_fin_t >= 150 && btnp(4)) || g_fin_t >= 360) { race_done(); }
+    }
+}
+fn race_done() {
+    race_results(); coach_pick(); sv_commit();
+    g_order = g_rord;
+    open_mode(M_RESULT);
+}
+
+fn draw_finish() {
+    let p: i64 = g_k[g_pk].place;
+    textscale(4); color(0); cursor(53, 33); num(p); ordinal(p);
+    color(place_col(p)); cursor(51, 31); num(p); ordinal(p); textscale(1);
+    if (g_fin_t >= 150) { foot("A: ON"); }
+}
+
+fn tick_race() {
+    race_tick_all();
+    if (g_fast == 0) {
+        draw_race();
+        draw_hud();
+        if (g_rs == RS_LAMPS) {
+            draw_lamps(g_pre < 45 ? 0 : (g_pre < 90 ? 1 : (g_pre < 135 ? 2 : 3)), g_t);
+            if (sv_tip(g_trk) < 2) { start_tip(g_trk); }
+        } else if (g_race_t < 40 && g_rs == RS_RUN) { draw_lamps(4, g_t); }
+        if (g_rs == RS_RUN && g_count > 0) { plate(46, 27, 68, 9); color(10); cursor(50, 29); text("LAST CALL "); num((1200 - g_count) / 60 + 1); }
+        if (g_rs == RS_FINISH) { draw_finish(); }
+        if (g_rs == RS_PAUSE) { card_pause(g_psel); }
+    }
+    if (g_rs == RS_RUN || g_rs == RS_LAMPS) {
+        if (btnp(6)) { g_pause_from = g_rs; g_rs = RS_PAUSE; g_psel = 0; music_pause(1); sfx_click(); }
+    } else if (g_rs == RS_PAUSE) { pause_tick(); }
+}
+global g_pause_from: i64 = 1;
+fn pause_tick() {
+    if (btnp(2)) { g_psel = (g_psel + 2) % 3; sfx_click(); }
+    if (btnp(3)) { g_psel = (g_psel + 1) % 3; sfx_click(); }
+    if (btnp(6) || (btnp(4) && g_psel == 0)) { g_rs = g_pause_from; music_pause(0); }
+    else if (btnp(4) && g_psel == 1) { carry_save(); race_begin(); }
+    else if (btnp(4)) { carry_save(); music_pause(0); open_mode(M_TITLE); }
+}

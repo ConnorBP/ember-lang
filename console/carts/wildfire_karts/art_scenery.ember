@@ -1,0 +1,287 @@
+// WILDFIRE KARTS - the roadside of the four tracks. Each has two kinds of scenery in three sizes, always in slots 56..61:
+//   56 tall thing near   57 mid   58 far      59 second thing near   60 mid   61 far
+// and, where the track has a moving danger, that in 62 (near) and 63 (far). art_scenery(t) loads the track's eight.
+
+const S_SC_A: i64 = 56;
+const S_SC_B: i64 = 59;
+const S_DANGER: i64 = 62;   // LOTUS PIER: the rolling barrel. WILDFIRE RIM: the fire column. The other two tracks: unused
+
+fn art_scenery(t: i64) {
+    if (t == 0) { art_sc_hearth(); }
+    else if (t == 1) { art_sc_pier(); }
+    else if (t == 2) { art_sc_frost(); }
+    else { art_sc_rim(); }
+}
+
+fn art_sc_hearth() {
+    // cottage, near
+    sprite(r"""
+        ......................0000....
+        ......................0660....
+        ....000000000000000000066000..
+        ...0aaaaaaaaaaaaaaaaaaa66aa0..
+        ..0aaa0aaaaa0aaaaa0aaaa00aaa0.
+        ..0aaaaaaaaaaaaaaaaaaaaaaaaa0.
+        .0a0aaaaa0aaaaa0aaaaa0aaaaa0a0
+        .0aaaaaaaaaaaaaaaaaaaaaaaaaaa0
+        0aaaa0aaaaa0aaaaa0aaaaa0aaaaaa
+        000000000000000000000000000000
+        .0777777777777777777777777660.
+        .0777777777777777777777777660.
+        .0770000000700000070000000660.
+        .0770cc1cc0701111070cc1cc0660.
+        .0770cc1cc0701bb1070cc1cc0660.
+        .077011111070b111070111110660.
+        .0770cc1cc0701111070cc1cc0660.
+        .0770cc1cc0701111070cc1cc0660.
+        .07700000007011c1070000000660.
+        .0777777777701111077777777660.
+        .0777777777701111077777777660.
+        .0666666666601111066666666660.
+        .0000000000000000000000000000.
+        ..dd.dd................dd.dd..
+        .dddddddd............dddddddd.
+        ..............................
+    """, 56);
+    // cottage, mid
+    sprite(r"""
+        .............00...
+        ...0000000000060..
+        ..0aaaaaaaaaa66a0.
+        .0aa0aaa0aaa0aaa0.
+        .0aaaaaaaaaaaaaaa0
+        0aa0aaa0aaa0aaa0a0
+        000000000000000000
+        .0777777777777770.
+        .0700007000700000.
+        .070cc0701070cc060
+        .070cc0701070cc060
+        .07000070107000060
+        .06666660106666660
+        .00000000000000000
+        .dddd........dddd.
+    """, 57);
+    // cottage, far
+    sprite(r"""
+        .......00.
+        .000000060
+        0aaaaaaaa0
+        0a0aa0aaa0
+        0000000000
+        .07c70c760
+        .077706760
+        .000000000
+    """, 58);
+    // apple tree, near
+    sprite(r"""
+        ........00000000........
+        ......00dddddddd00......
+        .....0dddddddddddd0.....
+        ...00dd99ddd99ddddd00...
+        ..0ddd99ddddd9ddddddd0..
+        ..0ddd9ddddddddaadddd0..
+        .0dddddddddddd9aaddddd0.
+        .0ddaaddd99dd999dddddd0.
+        0dddaad9999ddd9dddddddd0
+        0dddddd99dddddddddddddd0
+        0ddddddddddddd9dddddddd0
+        0ddddd9dd99dd999ddaaddd0
+        0dddddddddaadd9dddaaddd0
+        .0ddddddddaadddddddddd0.
+        .0dddaaddddddddddddddd0.
+        .0dddddddddddddddddddd0.
+        ..0ddddddddddaadddddd0..
+        ...00ddd0dddddd0ddd00...
+        .....0000dddddd0000.....
+        .........000000.........
+        .........016110.........
+        .........016110.........
+        .........016110.........
+        .........011110.........
+        .........016110.........
+        .........016110.........
+        .........011110.........
+        ........01111110........
+        .......0111111110.......
+        .......0000000000.......
+    """, 59);
+    // apple tree, mid
+    sprite(r"""
+        ....000000....
+        ..00dddddd00..
+        .0dd99dd9ddd0.
+        .0d9dddddddd0.
+        0dddddd9aaddd0
+        0ddaadddddddd0
+        0dddddd9ddddd0
+        0dddddddddddd0
+        .0ddddaaddad0.
+        .0dddddddddd0.
+        ..00dddddd00..
+        ....000000....
+        .....0110.....
+        .....0110.....
+        .....0110.....
+        .....0110.....
+        ....011110....
+        ....000000....
+    """, 60);
+    // apple tree, far
+    sprite(r"""
+        ..0000..
+        .0dddd0.
+        0d9dddd0
+        0ddddad0
+        0dadddd0
+        .0dddd0.
+        ..0000..
+        ...11...
+        ...11...
+        ...00...
+    """, 61);
+}
+
+fn art_sc_pier() {
+    // lantern post, near
+    sprite(r"""
+        ......0000......
+        .....011110.....
+        ..000000000000..
+        ..0111111111100.
+        ...0000000000...
+        ..0c7cc77cc7c0..
+        .0cc7cccccc7cc0.
+        .0c7cccaacccc70.
+        .0cc7cabbacccc0.
+        .0cc7cabbaccbc0.
+        .0cc77abbac7bb0.
+        .0bcc7ccccc7bb0.
+        ..0bb7cccc7bb0..
+        ...0000000000...
+        ....01111110....
+        .....000000.....
+        ......0660......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        ......0610......
+        .....006100.....
+        .....000000.....
+    """, 56);
+    // lantern post, mid
+    sprite(r"""
+        ...0000...
+        .00000000.
+        ..011110..
+        .0c7cc7c0.
+        0cc7aa7cc0
+        0cc7bb7cb0
+        0bc7cc7bb0
+        .0b7cc7b0.
+        ..000000..
+        ...0110...
+        ....00....
+        ....06....
+        ....06....
+        ....06....
+        ....06....
+        ....06....
+        ....06....
+        ...0000...
+    """, 57);
+    // lantern post, far
+    sprite(r"""
+        .0000.
+        0c77c0
+        0caab0
+        0bccb0
+        .0000.
+        ..00..
+        ..06..
+        ..06..
+        ..06..
+        ..00..
+    """, 58);
+    // reeds and lotus, near
+    sprite(r"""
+        .....00.....................
+        ....0bb0........00..........
+        ....0bb0.......0bb0.........
+        .00.0bb0..00...0bb0.........
+        0bb00bb0.0bb0..0bb0.........
+        0bb0.00..0bb0..0bb0.........
+        0bb0.0d0.0bb0...00..........
+        .00..0d0..00....0d0...00....
+        .0d0.0d0..0d0...0d0..0ee0...
+        .0d0.0d0..0d0..0d0..0eee00..
+        .0dd0.0d0.0d0..0d0.00e7e0e0.
+        ..0d0.0d0.0d0.0dd0.0e0770ee0
+        ..0d0.0d0.0d0.0d0.00ee7ee0e0
+        ..0dd00d00dd00d0.0ee0eeee0e0
+        ...0d00d00d0.0dd0.0eeeeeee0.
+        ...0d00dd0d0.0d0.00000000000
+        ...0dd0dddd00dd00ddddddddddd
+        ....0d0dddd0dd00ddddddd99dd0
+        ....0dddddddddd000dddddddd0.
+        ....00000000000...00000000..
+    """, 59);
+    // reeds and lotus, mid
+    sprite(r"""
+        ..0...00.........
+        .0b0.0bb0..0.....
+        .0b0.0bb0.0b0....
+        .0b0.0bb0.0b0..0.
+        ..0...00..0b0.0e0
+        ..0d0.0d0..0.0e7e
+        ..0d0.0d0.0d00ee0
+        ...0d00d00d0.0eee
+        ...0d0dd0dd00000.
+        ...0dd0ddd0ddddd0
+        ....0ddddd00ddd0.
+        ....0000000.000..
+    """, 60);
+    // reeds, far
+    sprite(r"""
+        .0..0.....
+        0b00b00...
+        0b00b0b0e0
+        .0d.0d00ee
+        .0d0dd0d0.
+        ..0ddd0dd0
+        ..0000.00.
+    """, 61);
+    // rolling barrel, near
+    sprite(r"""
+        ...00000000000000...
+        ..0bbb0bbbbbb0bbb0..
+        .0cccb0cccccc0cccb0.
+        0cbbcb0bbbbbb0bbbbb0
+        0bccba0aaaaaa0aaaab0
+        0cbbab0bbbbbb0bbbbb0
+        0b11ab0cccccc0ccccb0
+        0b11ab0bbbbbb0bbbbb0
+        0cbbab0aaaaaa0aaaab0
+        0bccba0bbbbbb0bbbbb0
+        0cbbab0bbbbbb0bbbbb0
+        .0aaab0aaaaaa0aaaa0.
+        ..0aaa0aaaaaa0aaa0..
+        ...00000000000000...
+    """, 62);
+    // rolling barrel, far
+    sprite(r"""
+        ..000000..
+        .0c0cc0c0.
+        0bb0bb0bb0
+        01a0aa0aa0
+        0bb0bb0bb0
+        .0a0aa0a0.
+        ..000000..
+    """, 63);
+}

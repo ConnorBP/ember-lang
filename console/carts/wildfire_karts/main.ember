@@ -1,0 +1,67 @@
+// WILDFIRE KARTS (cart id wildfire_karts): a kart race for Ember Pocket. One cup of four tracks, eight drivers from the Ember world, a drift
+// that has to be earned and four things to throw. Design: docs/planning/design_WILDFIRE_KARTS.md. The race itself is ported from
+// docs/planning/wildfire_karts/race_model.cjs (rules.ember and race.ember).
+//
+//   Drive:  LEFT RIGHT steer   DOWN brake   B held with LEFT or RIGHT drift   A use what you carry   START pause
+//   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
+//
+// Save slots: see save.ember (0 to 44; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
+import "colours.ember";
+import "tracks.ember";
+import "art_karts.ember";
+import "art_heads.ember";
+import "art_faces.ember";
+import "art_road.ember";
+import "art_scenery.ember";
+import "art_scenery2.ember";
+import "view.ember";
+import "hud.ember";
+import "cards.ember";
+import "title_logo.ember";
+import "menus.ember";
+import "audio.ember";
+import "save.ember";
+import "race.ember";
+import "rules.ember";
+import "render.ember";
+import "cup.ember";
+import "game.ember";
+import "screens.ember";
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    g_me = g_sv[2]; g_heat = g_sv[3] & 1;
+    art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
+    g_flame_all = true;
+    for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
+    load_road(0);
+    open_mode(M_TITLE);
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
+    g_tune = 0 - 1;
+    open_mode(g_mode == M_RACE ? M_NEXT : g_mode);
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    g_show += 1;
+    if (g_mode == M_RACE) { tick_race(); }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_DRIVER) { driver_tick(); }
+    else if (g_mode == M_NEXT) { next_tick(); }
+    else if (g_mode == M_RESULT) { result_tick(); }
+    else if (g_mode == M_FLAMES) { flames_tick(); }
+    else if (g_mode == M_CUP) { cup_tick(); }
+    else if (g_mode == M_PODIUM) { podium_tick(); }
+    else if (g_mode == M_WHY) { why_tick(); }
+    else if (g_mode == M_ENDING) { ending_tick(); }
+    else if (g_mode == M_RECORDS) { records_tick(); }
+    else if (g_mode == M_HOW) { how_tick(); }
+    else { ask_tick(); }
+}

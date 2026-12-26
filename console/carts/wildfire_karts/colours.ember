@@ -1,0 +1,63 @@
+// WILDFIRE KARTS - colours. The game changes its 16 colours with the track: ten slots are the same everywhere (the karts, the signs, the
+// HUD), six belong to the track. Call pal_track(t) once when a race loads and pal_menu() when a menu opens.
+//
+//   shared   0 VOID outline   1 COAL tyres, shadows   6 MIST metal   7 FROST white, text   10 FLAME   11 BLAZE   12 AMBER
+//            13 LEAF   14 PLUM   15 TIDE (Romi's, and nobody else's)
+//   track    2 SKY high   3 HAZE low sky, far hills   4 ROAD dark band   5 ROAD light band   8 GROUND dark band   9 GROUND light band
+
+// menus: a warm evening. This text is also the palette of the title logo (tools/make_title_logos.cjs reads the first one it finds).
+fn pal_menu() {
+    palette(r"""
+        0b0e14:VOID    2b2f42:COAL    20304e:SKY     38527a:HAZE
+        565a6c:ROADA   666b7e:ROADB   a3acbf:MIST    f6f3e8:FROST
+        4a1a22:GROUNDA 7c2a24:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+        ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+    """);
+}
+
+// the driver cards, the podium and the ending: as above, but the six track slots hold the skins and panels of the portraits
+//   2 PANEL   3 PANEL edge   4 SKIN   5 SKIN shadow   8 DARK red   9 deep GOLD
+fn pal_cards() {
+    palette(r"""
+        0b0e14:VOID    2b2f42:COAL    1d2740:PANEL   3b4a78:EDGE
+        f7c9a0:SKIN    d9925e:SKINB   a3acbf:MIST    f6f3e8:FROST
+        8a2420:WINE    c08428:GOLD    d9381e*2:FLAME f58220*3:BLAZE
+        ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+    """);
+}
+
+fn pal_track(t: i64) {
+    if (t == 0) {
+        // HEARTH LANE: a clear morning over meadows
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    7fb4d8:SKY     cfe3e2:HAZE
+            686c78:ROADA   757a86:ROADB   a3acbf:MIST    f6f3e8:FROST
+            4f8a3c:GROUNDA 64a045:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 2f7d46:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    } else if (t == 1) {
+        // LOTUS PIER: planks over a marsh, late dusk
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    4a2f5e:SKY     c0605a:HAZE
+            7a5a44:ROADA   8a694e:ROADB   a3acbf:MIST    f6f3e8:FROST
+            1f4a4c:GROUNDA 275a58:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    } else if (t == 2) {
+        // FROSTBELL PASS: a clear winter night
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    141a3c:SKY     34407a:HAZE
+            4c5470:ROADA   596282:ROADB   a3acbf:MIST    f6f3e8:FROST
+            b4c4dc:GROUNDA cddaea:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 2f7d58:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    } else {
+        // WILDFIRE RIM: the crater's edge
+        palette(r"""
+            0b0e14:VOID    2b2f42:COAL    2a0f1c:SKY     a8321e:HAZE
+            4a4250:ROADA   57505e:ROADB   a3acbf:MIST    f6f3e8:FROST
+            1c1418:GROUNDA 2c1a1c:GROUNDB d9381e*2:FLAME f58220*3:BLAZE
+            ffc840*4:AMBER 3fae52:LEAF    a45fd8:PLUM    56b6e6:TIDE
+        """);
+    }
+}

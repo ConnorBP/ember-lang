@@ -1,0 +1,128 @@
+// WILDFIRE KARTS - the karts, seen from behind. One chassis for all eight drivers, painted with pal():
+//   b (11) body colour   c (12) trim colour   2 and 3 tread lines: pal(2, 6) pal(3, 1) on even wheel steps, pal(2, 1) pal(3, 6) on odd ones
+// Draw order for one kart: shadow, the driver's head (art_heads.ember), then the chassis over it, then sparks and flames.
+// A sprite's foot is its last row; its middle column stands on the kart's x. All poses lean LEFT; flag 1 mirrors them.
+
+const S_K_L: i64 = 0;         // 28x15, large, straight
+const S_K_L_TURN: i64 = 1;    // 28x15, large, steering left (flip for right)
+const S_K_L_DRIFT: i64 = 2;   // 32x16, large, drifting left: tail out to the right
+const S_K_L_SIDE: i64 = 3;    // 32x14, large, side on: the second and fourth frame of a spin
+const S_K_M: i64 = 4;         // 20x11, middle, straight
+const S_K_M_TURN: i64 = 5;    // 20x11, middle, steering left
+const S_K_S: i64 = 6;         // 14x8, small
+const S_K_T: i64 = 39;         // 7x6, tiny: 7 is the driver, b the kart, c its trim (pal all three)
+
+fn art_karts() {
+    sprite(r"""
+        ..........00000000..........
+        .........0bbbbbbbb0.........
+        .........0bccccccb0.........
+        .00000...0bccccccb0...00000.
+        0111110.00bbbbbbbb00.0111110
+        02222200bbbbbbbbbbbb00222220
+        0111110bbbbbbbbbbbbbb0111110
+        0333330aaccccccccccaa0333330
+        0111110aaccccccccccaa0111110
+        0222220bbbbbbbbbbbbbb0222220
+        0111110666000660006660111110
+        0333330600110000110060333330
+        0111110666000660006660111110
+        .00000.00000000000000.00000.
+        ............................
+    """, S_K_L);
+    sprite(r"""
+        .............0000000........
+        ............0bbbbbbb0.......
+        ............0bbccccb0.......
+        ............0bbccccb0..0000.
+        ....00000000bbbbbbbb00011110
+        ..000111110bbbbbbbbbbb022220
+        .0bb0222220bbbbbbbbbbb011110
+        0bbb0111110accccccccca033330
+        00000333330accccccccca011110
+        01110111110bbbbbbbbbbb022220
+        0161022222060006660006011110
+        0111011111001100000110033330
+        .00003333306000666000600000.
+        ....011111000000000000......
+        .....00000..................
+    """, S_K_L_TURN);
+    sprite(r"""
+        .................0000000........
+        ................0bbbbbbb0.......
+        ................0bbbccccb0......
+        ................0bbbccccb0.0000.
+        .......000000000000bbbbbbb011110
+        ....000bbbbbb0111110bbbbbbb02220
+        ..00bbbbbbbb01122110bbbbbbb01110
+        .0bbbbbb777b01111110ccccca003330
+        0bb000b7ccc701133110ccccca001110
+        0b011107ccc701111110bbbbbbb02220
+        .0116110777b01122110006600601110
+        .0166610bbbb01111110100011003330
+        .0116110cccc0113311000660060000.
+        ..0111000000011111100000000.....
+        ...000.......0111110............
+        ..............00000.............
+    """, S_K_L_DRIFT);
+    sprite(r"""
+        ..................0000000.......
+        .................0bbbbbbb0......
+        .................0bccccbb0......
+        .......0000.....00bccccbb000....
+        ....000bbbb000000bbbb0000bbb00..
+        ..00bbbbb777bbbbbbb00111100bbb0.
+        .0bbb0000ccc7bbbbbb01111110bbb0.
+        0bbb011110cc7bbbbb01116611106660
+        000011661107bbbbbb0116666110a060
+        ...01666610bbbbbbb01166661106660
+        ...01666610ccccccc0111661110000.
+        ...011661100000000001111110.....
+        ....011110.........00111100.....
+        .....0000............0000.......
+    """, S_K_L_SIDE);
+    sprite(r"""
+        .......000000.......
+        ......0bbbbbb0......
+        .000..0bccccb0..000.
+        011100bbbbbbbb001110
+        02220bbbbbbbbbb02220
+        01110cc0acca0cc01110
+        03330bbbbbbbbbb03330
+        01110666666666601110
+        02220600000000602220
+        01110000000000001110
+        .000............000.
+    """, S_K_M);
+    sprite(r"""
+        .........00000......
+        ........0bbbbb0.....
+        ....000.0bbccb0.000.
+        ..001110bbbbbbb01110
+        .0b02220bbbbbbbb0220
+        0bb01110c0acc0ac0110
+        00003330bbbbbbbb0330
+        01001110666666660110
+        01002220000000060220
+        0000111000000000000.
+        ....000.............
+    """, S_K_M_TURN);
+    sprite(r"""
+        ....000000....
+        ...0bccccb0...
+        0000bbbbbb0000
+        010bbbbbbbb010
+        020cc0cc0cc020
+        01066666666010
+        03000000000030
+        000........000
+    """, S_K_S);
+    sprite(r"""
+        ..777..
+        ..777..
+        .0bbb0.
+        00bbb00
+        01ccc10
+        .00.00.
+    """, S_K_T);
+}
