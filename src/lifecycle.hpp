@@ -25,6 +25,7 @@
 // the real typed layout instead of a wrapped uint32 or `globals * 8`.
 #pragma once
 #include "ast.hpp"        // Program, FuncDecl, Annotation, Type, GlobalDecl, ArrayLit
+#include "ast_cast.hpp"
 #include "sema.hpp"       // StructLayoutTable
 #include "globals.hpp"    // global_value_bytes (the initializer's sizing rule, TC6)
 #include "context.hpp"    // DEFAULT_MAX_CALL_DEPTH (host_stack_depth_limit)
@@ -338,7 +339,7 @@ inline bool compute_host_globals_layout(const Program& prog, const StructLayoutT
     for (const auto& g : prog.globals) {
         if (!g.ty || !g.ty->is_slice || !g.init) continue;
         // only ever sees slice ArrayLits; repeat literals need a fixed-array type
-        auto* al = dynamic_cast<const ArrayLit*>(g.init.get());
+        auto* al = ast_as<const ArrayLit*>(g.init.get());
         if (!al) continue;
         uint64_t elem_sz = 0;
         if (!host_value_bytes_checked(g.ty->elem.get(), &structs, cap, elem_sz))

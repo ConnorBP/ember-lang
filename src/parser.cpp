@@ -5,6 +5,7 @@
 #include <set>
 #include <map>
 #include "safety.hpp"
+#include "ast_cast.hpp"
 
 namespace ember {
 
@@ -45,7 +46,7 @@ struct P {
             throw ParseError(std::string("a const ") + (tc::is_map(g.ty.get()) ? "map" : "list") + " would stay empty for ever: write `global " + g.name + ": " + g.ty->to_string() +
                              ";` and fill it in your @entry function", peek().line, peek().col);
         if (!g.init) return;
-        auto* al = dynamic_cast<ArrayLit*>(g.init.get());
+        auto* al = ast_as<ArrayLit*>(g.init.get());
         if (tc::is_map(g.ty.get()))
             throw ParseError("a map starts empty: fill it in your @entry function (`" + g.name + "[k] = v;`)",
                              g.init->loc.line, g.init->loc.col);
@@ -107,26 +108,26 @@ struct P {
     // `ty` is the expression's integer type; Prim::Void marks an untyped literal that adopts the other operand's.
     bool eval_const(const Expr* e, const std::string& ns, int depth, int64_t& out, Prim& ty) const {
         if (!e || depth > 64) return false;
-        if (auto il = dynamic_cast<const IntLit*>(e)) { out = il->v; ty = Prim::Void; return true; }
+        if (auto il = ast_as<const IntLit*>(e)) { out = il->v; ty = Prim::Void; return true; }
         auto ref = [&](const std::string& nm) {
             const ConstSize* c = find_const(nm, ns);
             if (!c || !eval_named(*c, depth, out)) return false;
             ty = c->prim; return true;
         };
-        if (auto id = dynamic_cast<const Ident*>(e)) return ref(id->name);
-        if (auto ea = dynamic_cast<const EnumAccessExpr*>(e)) return ref(ea->enum_name + "::" + ea->variant);
-        if (auto u = dynamic_cast<const UnaryExpr*>(e)) {
+        if (auto id = ast_as<const Ident*>(e)) return ref(id->name);
+        if (auto ea = ast_as<const EnumAccessExpr*>(e)) return ref(ea->enum_name + "::" + ea->variant);
+        if (auto u = ast_as<const UnaryExpr*>(e)) {
             int64_t v;
             if (u->op != UnaryExpr::Op::Neg || !eval_const(u->operand.get(), ns, depth + 1, v, ty)) return false;
             return !__builtin_sub_overflow(int64_t(0), v, &out) && fits(ty, out);
         }
-        if (auto c = dynamic_cast<const CastExpr*>(e)) {
+        if (auto c = ast_as<const CastExpr*>(e)) {
             int64_t v; Prim vt;
             if (!c->to || !c->to->struct_name.empty() || c->to->is_slice || c->to->array_len || c->to->elem) return false;
             if (!eval_const(c->operand.get(), ns, depth + 1, v, vt) || !wrap_to(c->to->prim, v, out)) return false;
             ty = c->to->prim; return true;
         }
-        if (auto b = dynamic_cast<const BinExpr*>(e)) {
+        if (auto b = ast_as<const BinExpr*>(e)) {
             int64_t l, r; Prim lt, rt;
             if (!eval_const(b->lhs.get(), ns, depth + 1, l, lt) || !eval_const(b->rhs.get(), ns, depth + 1, r, rt)) return false;
             if (lt != Prim::Void && rt != Prim::Void && lt != rt) return false;   // mixed types: not folded
@@ -1039,7 +1040,7 @@ struct P {
                 // one-token lookahead split is: `::` + Ident + not-`(` = enum
                 // variant access (EnumAccessExpr); `::` + Ident + `(` = the
                 // existing `mod::fn(args)` cross-module call path, unchanged.
-                auto id = dynamic_cast<Ident*>(e.get());
+                auto id = ast_as<Ident*>(e.get());
                 if (!id) throw ParseError("'::' must follow a module alias name", peek().line, peek().col);
                 adv(); // '::'
                 const Token& fn = expect(Tk::Ident, "name after '::'");
@@ -1088,13 +1089,13 @@ struct P {
                 //   mod::fn(args)         - cross-module call; e is already a CallExpr
                 //                          with module_alias set (built by the '::' case above)
                 std::unique_ptr<CallExpr> c;
-                if (dynamic_cast<CallExpr*>(e.get())) {
+                if (ast_as<CallExpr*>(e.get())) {
                     // mod::fn(args): take the half-built CallExpr, fill its args.
                     c = std::unique_ptr<CallExpr>(static_cast<CallExpr*>(e.release()));
-                } else if (auto id = dynamic_cast<Ident*>(e.get())) {
+                } else if (auto id = ast_as<Ident*>(e.get())) {
                     c = std::make_unique<CallExpr>();
                     c->name = id->name; c->loc = e->loc;
-                } else if (auto fld = dynamic_cast<FieldExpr*>(e.get())) {
+                } else if (auto fld = ast_as<FieldExpr*>(e.get())) {
                     c = std::make_unique<CallExpr>();
                     c->name = fld->field; c->loc = e->loc;
                     c->receiver = std::move(fld->base);
@@ -1571,8 +1572,8 @@ struct P {
     // A pattern end may be a negative literal (`-5`): fold `-` + integer literal into one literal.
     ExprPtr parse_pat_end() {
         ExprPtr e = parse_add();
-        if (auto* u = dynamic_cast<UnaryExpr*>(e.get()); u && u->op == UnaryExpr::Op::Neg)
-            if (auto* il = dynamic_cast<IntLit*>(u->operand.get()); il && il->v > 0 && !il->wide) {
+        if (auto* u = ast_as<UnaryExpr*>(e.get()); u && u->op == UnaryExpr::Op::Neg)
+            if (auto* il = ast_as<IntLit*>(u->operand.get()); il && il->v > 0 && !il->wide) {
                 auto folded = std::make_unique<IntLit>(*il);
                 folded->v = -il->v; folded->loc = e->loc;
                 return folded;
@@ -1618,8 +1619,8 @@ struct P {
         const Loc fl = loc(for_tok);
         const int n = for_range_counter++;
         const std::string hname = std::string("__tc$f") + std::to_string(n) + "h";
-        const bool lit_hi = dynamic_cast<IntLit*>(hi.get()) != nullptr;
-        const bool lit_lo = dynamic_cast<IntLit*>(lo.get()) != nullptr;
+        const bool lit_hi = ast_as<IntLit*>(hi.get()) != nullptr;
+        const bool lit_lo = ast_as<IntLit*>(lo.get()) != nullptr;
         std::unique_ptr<LetStmt> hoist;
         ExprPtr bound;
         if (lit_hi) {

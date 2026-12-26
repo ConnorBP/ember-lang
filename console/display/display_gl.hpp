@@ -25,6 +25,7 @@
 #include "display_core.hpp"
 #include "gles2_lite.hpp"
 #include "halo_cpu.hpp"
+#include "program_cache.hpp"
 
 namespace ember::display {
 
@@ -51,6 +52,14 @@ class DisplayGl : public Sink {
   // Compile and link the programs, create the textures, targets and vertex buffer. A palette/look set before init is kept and
   // uploaded here. On failure err says why and nothing is left allocated.
   bool init(const gl::Gles2& gl, std::string& err);
+  // Saved programs (the same files as ShaderGl's, program_cache.hpp): call BEFORE init, which then loads each of its programs from a saved
+  // binary when one fits (this driver, this build, this text) and else builds it and saves it. An empty dir, or a driver that cannot save
+  // programs, leaves things as they were. Nothing here touches GL until init.
+  void set_program_cache(const std::string& dir) { want_cache_dir_ = dir; }
+  // tests: replaces the driver's three strings in the key (another driver without another machine); empty = the real ones
+  void test_driver_id(const std::string& id) { driver_id_ = id; }
+  struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
+  const CacheStats& cache_stats() const { return cstats_; }
   // Free every GL object. Safe when not initialised; call it while the context is still current.
   void destroy();
   bool ready() const { return ready_; }
@@ -131,6 +140,8 @@ class DisplayGl : public Sink {
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool make_prog(const char* what, const std::string& vs, const std::string& fs, Prog& p, std::string& err);
+  ProgramCache::Key cache_key(const std::string& vs, const std::string& fs) const;
+  bool link_cached(const std::string& vs, const std::string& fs, unsigned& id, std::string& err, const char* what);
   unsigned make_tex(int w, int h, unsigned fmt, unsigned filter, const void* data);
   void make_target(Target& t, int w, int h, unsigned filter);
   void bind(int unit, unsigned tex);
@@ -148,6 +159,9 @@ class DisplayGl : public Sink {
 
   gl::Gles2 g_;
   bool ready_ = false;
+  ProgramCache cache_;
+  std::string want_cache_dir_, driver_id_;
+  CacheStats cstats_;
   Info info_;
   Prog cells_p_, emit_, blur_, halo_p_, win_, flat_, blit_;
   unsigned verts_ = 0, t_idx_ = 0, t_lvl_ = 0, t_lut_ = 0, t_black_ = 0;

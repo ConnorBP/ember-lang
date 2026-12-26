@@ -20,6 +20,7 @@
 #include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
+#include "ast_cast.hpp"
 
 namespace ember::console {
 bool g_shader_see_gpu = true;
@@ -32,7 +33,7 @@ using Slot = std::function<void(ExprPtr&)>;
 template <class T, class B> inline T* exact_as(B& n) { return typeid(n) == typeid(T) ? static_cast<T*>(&n) : nullptr; }
 
 // every expression slot directly below `e` (not `e` itself)
-void each_child(Expr& e, const Slot& f) {
+template <class F> void each_child(Expr& e, const F& f) {
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (exact_as<Ident>(e) || exact_as<IntLit>(e) || exact_as<FloatLit>(e) || exact_as<BoolLit>(e) || exact_as<StringLit>(e)) return;   // leaves
     if (auto* x = exact_as<BinExpr>(e)) { go(x->lhs); go(x->rhs); return; }
@@ -56,7 +57,7 @@ void each_child(Expr& e, const Slot& f) {
 }
 
 // the statement's expression slots, in source order, and `blk` for every nested block
-void each_stmt(Stmt& s, const Slot& f, const std::function<void(Block&)>& blk) {
+template <class F, class B> void each_stmt(Stmt& s, const F& f, const B& blk) {
     auto go = [&](ExprPtr& p) { if (p) f(p); };
     if (auto* x = exact_as<ExprStmt>(s)) { go(x->expr); return; }
     if (auto* x = exact_as<LetStmt>(s)) { go(x->init); return; }
@@ -81,12 +82,13 @@ void each_stmt(Stmt& s, const Slot& f, const std::function<void(Block&)>& blk) {
 }
 
 // post-order over every expression slot of a block (children first), statements in source order; `pre` runs on each statement first
-void walk_block(Block& b, const std::function<void(Stmt&)>& pre, const Slot& f);
-void walk_slot(ExprPtr& p, const Slot& f) {
+// (templates, not std::function: a call through std::function per node was a visible part of a Cairnlight load on the handheld)
+template <class P, class F> void walk_block(Block& b, const P& pre, const F& f);
+template <class F> void walk_slot(ExprPtr& p, const F& f) {
     each_child(*p, [&](ExprPtr& c) { walk_slot(c, f); });
     f(p);
 }
-void walk_block(Block& b, const std::function<void(Stmt&)>& pre, const Slot& f) {
+template <class P, class F> void walk_block(Block& b, const P& pre, const F& f) {
     for (StmtPtr& sp : b.stmts) {
         if (!sp) continue;
         pre(*sp);
@@ -110,24 +112,24 @@ ExprPtr call(const std::string& n, std::vector<ExprPtr> args, Loc l) {
 
 // a copy of the simple expressions a compound grid assignment repeats: names, numbers, fields and arithmetic. Null when it is anything else.
 ExprPtr clone_simple(const Expr& e) {
-    if (auto* x = dynamic_cast<const Ident*>(&e)) return ident(x->name, e.loc);
-    if (auto* x = dynamic_cast<const IntLit*>(&e)) { auto n = std::make_unique<IntLit>(); n->v = x->v; n->loc = e.loc; return n; }
-    if (auto* x = dynamic_cast<const FloatLit*>(&e)) { auto n = std::make_unique<FloatLit>(); n->v = x->v; n->is_f32 = x->is_f32; n->loc = e.loc; return n; }
-    if (auto* x = dynamic_cast<const FieldExpr*>(&e)) {
+    if (auto* x = ast_as<const Ident*>(&e)) return ident(x->name, e.loc);
+    if (auto* x = ast_as<const IntLit*>(&e)) { auto n = std::make_unique<IntLit>(); n->v = x->v; n->loc = e.loc; return n; }
+    if (auto* x = ast_as<const FloatLit*>(&e)) { auto n = std::make_unique<FloatLit>(); n->v = x->v; n->is_f32 = x->is_f32; n->loc = e.loc; return n; }
+    if (auto* x = ast_as<const FieldExpr*>(&e)) {
         auto b = clone_simple(*x->base);
         if (!b) return nullptr;
         auto n = std::make_unique<FieldExpr>();
         n->base = std::move(b); n->field = x->field; n->loc = e.loc;
         return n;
     }
-    if (auto* x = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* x = ast_as<const BinExpr*>(&e)) {
         auto l = clone_simple(*x->lhs), r = clone_simple(*x->rhs);
         if (!l || !r) return nullptr;
         auto n = std::make_unique<BinExpr>();
         n->op = x->op; n->lhs = std::move(l); n->rhs = std::move(r); n->loc = e.loc;
         return n;
     }
-    if (auto* x = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* x = ast_as<const UnaryExpr*>(&e)) {
         auto o = clone_simple(*x->operand);
         if (!o) return nullptr;
         auto n = std::make_unique<UnaryExpr>();
@@ -225,18 +227,18 @@ struct Prep {
     std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
 
     std::string infer(const Expr& e) {
-        if (dynamic_cast<const IntLit*>(&e)) return "i64";
-        if (dynamic_cast<const FloatLit*>(&e)) return "f32";
-        if (dynamic_cast<const BoolLit*>(&e)) return "bool";
-        if (auto* x = dynamic_cast<const Ident*>(&e)) {
+        if (ast_as<const IntLit*>(&e)) return "i64";
+        if (ast_as<const FloatLit*>(&e)) return "f32";
+        if (ast_as<const BoolLit*>(&e)) return "bool";
+        if (auto* x = ast_as<const Ident*>(&e)) {
             auto l = locals.find(x->name);
             if (l != locals.end()) return l->second;
             auto g = globals.find(x->name);
             if (g != globals.end()) return tag(g->second->ty.get());
             return "";
         }
-        if (auto* x = dynamic_cast<const FieldExpr*>(&e)) return field_tag(infer(*x->base), x->field);
-        if (auto* x = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* x = ast_as<const FieldExpr*>(&e)) return field_tag(infer(*x->base), x->field);
+        if (auto* x = ast_as<const CallExpr*>(&e)) {
             if (x->name == "__gget_f") return "f32";
             if (x->name == "__gget_i") return "i64";
             if ((x->name == "vec2" || x->name == "vec3") && !user_names.count(x->name)) return x->name;
@@ -256,7 +258,7 @@ struct Prep {
             }
             return "";
         }
-        if (auto* x = dynamic_cast<const BinExpr*>(&e)) {
+        if (auto* x = ast_as<const BinExpr*>(&e)) {
             if (wide)
                 switch (x->op) {
                 case BinExpr::Op::Eq: case BinExpr::Op::Neq: case BinExpr::Op::Lt: case BinExpr::Op::Le: case BinExpr::Op::Gt: case BinExpr::Op::Ge:
@@ -268,13 +270,13 @@ struct Prep {
             if (dim(r)) return r;
             return (wide && l.empty()) ? r : l;
         }
-        if (auto* x = dynamic_cast<const UnaryExpr*>(&e)) return infer(*x->operand);
-        if (auto* x = dynamic_cast<const TernaryExpr*>(&e)) return infer(*x->then_e);
-        if (auto* x = dynamic_cast<const CastExpr*>(&e)) return tag(x->to.get());
-        if (auto* x = dynamic_cast<const StructLit*>(&e)) return x->type_name;
-        if (auto* x = dynamic_cast<const AssignExpr*>(&e)) return infer(*x->target);
-        if (auto* x = dynamic_cast<const IndexExpr*>(&e)) {
-            if (auto* id = dynamic_cast<const Ident*>(x->base.get())) {
+        if (auto* x = ast_as<const UnaryExpr*>(&e)) return infer(*x->operand);
+        if (auto* x = ast_as<const TernaryExpr*>(&e)) return infer(*x->then_e);
+        if (auto* x = ast_as<const CastExpr*>(&e)) return tag(x->to.get());
+        if (auto* x = ast_as<const StructLit*>(&e)) return x->type_name;
+        if (auto* x = ast_as<const AssignExpr*>(&e)) return infer(*x->target);
+        if (auto* x = ast_as<const IndexExpr*>(&e)) {
+            if (auto* id = ast_as<const Ident*>(x->base.get())) {
                 auto g = globals.find(id->name);
                 if (g != globals.end() && g->second->ty && g->second->ty->elem) return tag(g->second->ty->elem.get());
             }
@@ -292,10 +294,10 @@ struct Prep {
             [&](Stmt& s) {
                 // `let w: u8[] = world[..];` makes w another name for the grid: `w[x, y, z]` works on the slice. (Every index of a big global
                 // array is charged its whole size, a slice is charged once, so game code that touches many cells takes the slice first.)
-                if (auto* l = dynamic_cast<LetStmt*>(&s))
-                    if (auto* v = dynamic_cast<ViewExpr*>(l->init.get()))
+                if (auto* l = ast_as<LetStmt*>(&s))
+                    if (auto* v = ast_as<ViewExpr*>(l->init.get()))
                         if (!v->lo && !v->hi)
-                            if (auto* b = dynamic_cast<Ident*>(v->base.get())) {
+                            if (auto* b = ast_as<Ident*>(v->base.get())) {
                                 auto g = globals.find(b->name);
                                 if (g != globals.end() && !g->second->grid.empty()) aliases[l->name] = b->name;
                             }
@@ -307,11 +309,11 @@ struct Prep {
     void note_lets(Block& b) {
         for (StmtPtr& sp : b.stmts) {
             if (!sp) continue;
-            if (auto* l = dynamic_cast<LetStmt*>(sp.get())) {
+            if (auto* l = ast_as<LetStmt*>(sp.get())) {
                 std::string t = l->ty && !l->ty->is_void() ? tag(l->ty.get()) : (l->init ? infer(*l->init) : "");
                 locals[l->name] = t;
             }
-            if (auto* fs = dynamic_cast<ForStmt*>(sp.get()))
+            if (auto* fs = ast_as<ForStmt*>(sp.get()))
                 if (fs->init) locals[fs->init->name] = fs->init->ty && !fs->init->ty->is_void() ? tag(fs->init->ty.get()) : "i64";
             each_stmt(*sp, [](ExprPtr&) {}, [&](Block& nb) { note_lets(nb); });
         }
@@ -350,7 +352,7 @@ struct Prep {
     std::string grid_name(const std::string& n, bool set) { return std::string(set ? "ember_grid_set_" : "ember_grid_get_") + n; }
 
     const GlobalDecl* grid_of(const Expr& base) {
-        auto* id = dynamic_cast<const Ident*>(&base);
+        auto* id = ast_as<const Ident*>(&base);
         if (!id) return nullptr;
         auto al = aliases.find(id->name);
         auto g = globals.find(al != aliases.end() ? al->second : id->name);
@@ -383,9 +385,9 @@ struct Prep {
     void rewrite_expr(ExprPtr& slot) {
         Expr& e = *slot;
         // grids
-        if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+        if (auto* ix = ast_as<IndexExpr*>(&e)) {
             if (g_fillers)
-                if (auto* id = dynamic_cast<Ident*>(ix->base.get())) {
+                if (auto* id = ast_as<Ident*>(ix->base.get())) {
                     auto fi = g_fillers->find(id->name);
                     if (fi != g_fillers->end() && !locals.count(id->name) && !globals.count(id->name)) {
                         if (ix->more.size() != 1) {
@@ -405,9 +407,9 @@ struct Prep {
             if (!ix->more.empty()) { if (auto c = grid_read(*ix)) slot = std::move(c); }
             return;
         }
-        if (auto* as = dynamic_cast<AssignExpr*>(&e)) {
+        if (auto* as = ast_as<AssignExpr*>(&e)) {
             // grid[x, y] = v  and  grid[x, y] += v
-            if (auto* c = dynamic_cast<CallExpr*>(as->target.get())) {
+            if (auto* c = ast_as<CallExpr*>(as->target.get())) {
                 const bool sl = c->name.rfind("ember_grid_gets_", 0) == 0;
                 if (sl || c->name.rfind("ember_grid_get_", 0) == 0) {
                     const std::string nm = c->name.substr(sl ? 16 : 15);
@@ -446,7 +448,7 @@ struct Prep {
             return;
         }
         if (!vec_on) return;
-        if (auto* b = dynamic_cast<BinExpr*>(&e)) {
+        if (auto* b = ast_as<BinExpr*>(&e)) {
             const std::string lt = infer(*b->lhs), rt = infer(*b->rhs);
             const std::string h = vec_helper(b->op, lt, rt);
             if (!h.empty()) { slot = make_vec_call(h, std::move(b->lhs), std::move(b->rhs), b->loc); return; }
@@ -454,13 +456,13 @@ struct Prep {
                 refuse(b->loc, "this operator is not defined for " + lt + " and " + rt + (dim(lt) ? "" : "") + ": + - * / work on vectors, and * / with a number");
             return;
         }
-        if (auto* u = dynamic_cast<UnaryExpr*>(&e)) {
+        if (auto* u = ast_as<UnaryExpr*>(&e)) {
             if (u->op == UnaryExpr::Op::Neg && dim(infer(*u->operand))) {
                 slot = make_vec_call("ember_v" + std::to_string(dim(infer(*u->operand))) + "neg", std::move(u->operand), nullptr, u->loc);
             }
             return;
         }
-        if (auto* c = dynamic_cast<CallExpr*>(&e)) {
+        if (auto* c = ast_as<CallExpr*>(&e)) {
             if (c->receiver || !c->module_alias.empty()) return;
             const std::string& n = c->name;
             if ((n == "vec2" || n == "vec3") && !user_names.count(n)) { c->name = "ember_" + n; return; }
@@ -503,32 +505,32 @@ struct Prep {
                 slot = ident(l->name, l->loc);
                 pending.push_back(std::move(l));
             };
-            const bool loop = dynamic_cast<WhileStmt*>(&st) || dynamic_cast<DoWhileStmt*>(&st) || dynamic_cast<ForStmt*>(&st);
+            const bool loop = ast_as<WhileStmt*>(&st) || ast_as<DoWhileStmt*>(&st) || ast_as<ForStmt*>(&st);
             each_stmt(st,
                 [&](ExprPtr& root) {
                     if (loop) return;   // a loop's condition runs every turn: a variable made before it would go stale (sema says what to write)
                     walk_slot(root, [&](ExprPtr& slot) {
-                        if (auto* c = dynamic_cast<CallExpr*>(slot.get())) {
+                        if (auto* c = ast_as<CallExpr*>(slot.get())) {
                             auto fi = funcs.find(c->name);
                             if (fi == funcs.end() || c->receiver) return;
                             for (size_t j = 0; j < c->args.size() && j < fi->second->params.size(); ++j) {
                                 const Type* pt = fi->second->params[j].ty.get();
                                 if (!is_struct_ty(pt)) continue;
                                 Expr* a = c->args[j].get();
-                                if (dynamic_cast<FieldExpr*>(a) || dynamic_cast<IndexExpr*>(a)) make_let(c->args[j], pt);
+                                if (ast_as<FieldExpr*>(a) || ast_as<IndexExpr*>(a)) make_let(c->args[j], pt);
                             }
-                        } else if (auto* f = dynamic_cast<FieldExpr*>(slot.get())) {
-                            if (auto* bc = dynamic_cast<CallExpr*>(f->base.get())) {
+                        } else if (auto* f = ast_as<FieldExpr*>(slot.get())) {
+                            if (auto* bc = ast_as<CallExpr*>(f->base.get())) {
                                 auto fi = funcs.find(bc->name);
                                 if (fi != funcs.end() && is_struct_ty(fi->second->ret.get())) make_let(f->base, fi->second->ret.get());
                             }
-                        } else if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
+                        } else if (auto* sl = ast_as<StructLit*>(slot.get())) {
                             auto sd = structs.find(sl->type_name);
                             if (sd == structs.end()) return;
                             for (auto& fld : sl->fields)
                                 for (const FieldDecl& fd : sd->second->fields)
-                                    if (fd.name == fld.first && is_struct_ty(fd.ty.get()) && !dynamic_cast<Ident*>(fld.second.get()) &&
-                                        !dynamic_cast<StructLit*>(fld.second.get()))
+                                    if (fd.name == fld.first && is_struct_ty(fd.ty.get()) && !ast_as<Ident*>(fld.second.get()) &&
+                                        !ast_as<StructLit*>(fld.second.get()))
                                         make_let(fld.second, fd.ty.get());
                         }
                     });
@@ -553,16 +555,16 @@ struct Prep {
         if (sp != seed.end()) al[sp->second.first] = sp->second.second;
         walk_block(f.body,
             [&](Stmt& st) {
-                if (auto* l = dynamic_cast<LetStmt*>(&st))
-                    if (auto* v = dynamic_cast<ViewExpr*>(l->init.get()))
+                if (auto* l = ast_as<LetStmt*>(&st))
+                    if (auto* v = ast_as<ViewExpr*>(l->init.get()))
                         if (!v->lo && !v->hi)
-                            if (auto* b = dynamic_cast<Ident*>(v->base.get())) {
+                            if (auto* b = ast_as<Ident*>(v->base.get())) {
                                 auto g = globals.find(b->name);
                                 if (g != globals.end() && !g->second->grid.empty()) al[l->name] = b->name;
                             }
             },
             [&](ExprPtr& slot) {
-                auto* c = dynamic_cast<CallExpr*>(slot.get());
+                auto* c = ast_as<CallExpr*>(slot.get());
                 if (!c || c->receiver || !c->module_alias.empty()) return;
                 fn(c, al);
             });
@@ -572,9 +574,9 @@ struct Prep {
     bool grid_param(const FuncDecl& f, const std::string& pname) {
         bool yes = false;
         walk_block(const_cast<FuncDecl&>(f).body, [](Stmt&) {}, [&](ExprPtr& sl) {
-            if (auto* ix = dynamic_cast<IndexExpr*>(sl.get()))
+            if (auto* ix = ast_as<IndexExpr*>(sl.get()))
                 if (!ix->more.empty())
-                    if (auto* b = dynamic_cast<Ident*>(ix->base.get())) if (b->name == pname) yes = true;
+                    if (auto* b = ast_as<Ident*>(ix->base.get())) if (b->name == pname) yes = true;
         });
         return yes;
     }
@@ -595,7 +597,7 @@ struct Prep {
                     for (size_t i = 0; i < c->args.size() && i < callee.params.size(); ++i) {
                         const Type* pt = callee.params[i].ty.get();
                         if (!pt || !pt->is_slice || !grid_param(callee, callee.params[i].name)) continue;
-                        auto* id = dynamic_cast<Ident*>(c->args[i].get());
+                        auto* id = ast_as<Ident*>(c->args[i].get());
                         if (!id) continue;
                         std::string grid;
                         bool slice = false;
@@ -615,7 +617,7 @@ struct Prep {
                 // a function that was copied for a grid and is called nowhere any more is dropped (its `grid[x, y]` has no grid in it)
                 std::set<std::string> called;
                 for (FuncDecl& f : prog.funcs)
-                    walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& sl) { if (auto* c = dynamic_cast<CallExpr*>(sl.get())) called.insert(c->name); });
+                    walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& sl) { if (auto* c = ast_as<CallExpr*>(sl.get())) called.insert(c->name); });
                 std::set<std::string> gone;
                 for (const FuncDecl& f : prog.funcs)
                     for (const Param& p : f.params) {
@@ -658,7 +660,7 @@ struct Prep {
                 else {
                     copy.params.erase(copy.params.begin() + long(n.pi));
                     walk_block(copy.body, [](Stmt&) {}, [&](ExprPtr& sl) {
-                        if (auto* id = dynamic_cast<Ident*>(sl.get()))
+                        if (auto* id = ast_as<Ident*>(sl.get()))
                             if (id->name == pname) id->name = n.grid;
                     });
                 }
@@ -676,7 +678,7 @@ struct Prep {
                     for (size_t i = 0; i < c->args.size() && i < callee.params.size(); ++i) {
                         const Type* pt = callee.params[i].ty.get();
                         if (!pt || !pt->is_slice || !grid_param(callee, callee.params[i].name)) continue;
-                        auto* id = dynamic_cast<Ident*>(c->args[i].get());
+                        auto* id = ast_as<Ident*>(c->args[i].get());
                         if (!id) continue;
                         auto a = al.find(id->name);
                         if (a != al.end()) {
@@ -739,18 +741,28 @@ bool too_deep_block(Block& b, int d) {
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
 const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_skin", "vox_skin_light", "vox_sunlit", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist", "vox_top", "vox_home"};
 
-bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
-    bool used = false;
-    for (const GlobalDecl& g : prog.globals) if (g.name == "vox") return false;   // the cart has its own `vox`
+// What the program names, found in ONE walk over every function (the pre-pass used to walk the whole program once for each of these questions):
+// whether `vox` appears as a name, and every call that is a plain call by name (no receiver, no module alias).
+struct Census {
+    bool vox_ident = false;
+    std::unordered_set<std::string> plain_calls;
+    bool calls(const char* n) const { return plain_calls.count(n) != 0; }
+};
+Census take_census(Program& prog) {
+    Census c;
     for (FuncDecl& f : prog.funcs)
         walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
-            if (auto* id = dynamic_cast<Ident*>(p.get())) { if (id->name == "vox") used = true; }
-            else if (auto* c = dynamic_cast<CallExpr*>(p.get())) {
-                if (c->receiver || !c->module_alias.empty()) return;
-                for (const char* n : kVoxCalls) if (c->name == n && !user_names.count(n)) used = true;
-            }
+            if (auto* id = ast_as<Ident*>(p.get())) { if (id->name == "vox") c.vox_ident = true; }
+            else if (auto* ce = ast_as<CallExpr*>(p.get())) { if (!ce->receiver && ce->module_alias.empty()) c.plain_calls.insert(ce->name); }
         });
-    return used;
+    return c;
+}
+
+bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names, const Census& census) {
+    for (const GlobalDecl& g : prog.globals) if (g.name == "vox") return false;   // the cart has its own `vox`
+    if (census.vox_ident) return true;
+    for (const char* n : kVoxCalls) if (census.calls(n) && !user_names.count(n)) return true;
+    return false;
 }
 
 const char* int_name(Prim p) {
@@ -787,7 +799,7 @@ std::string f32_literals(const std::string& in) {
     return out;
 }
 
-std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& user_names, bool vec_on, std::vector<ShaderDiag>& errs, Loc where) {
+std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& user_names, bool vec_on, std::vector<ShaderDiag>& errs, Loc where, const Census& census) {
     std::string t;
     auto have = [&](const char* n) { return user_names.count(n) != 0; };
     auto find_struct = [&](const char* n) -> const StructDecl* {
@@ -897,15 +909,11 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "}\n";
     auto called = [&](const char* nm) {
         bool yes = false;
-        for (FuncDecl& f : prog.funcs) walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) { if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == nm) yes = true; });
+        for (FuncDecl& f : prog.funcs) walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) { if (auto* c = ast_as<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == nm) yes = true; });
         return yes;
     };
     // vox_see is written only into a cart that calls it: the prelude's lines shift every other cart's `#line` numbers, and a shader that does not use it keeps its text byte for byte
-    bool see_called = false;
-    for (FuncDecl& f : prog.funcs)
-        walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
-            if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "vox_see") see_called = true;
-        });
+    const bool see_called = census.calls("vox_see");
     if (see_called && !have("vox_see") && !have("vox_walk")) {
         if (g_shader_see_gpu && has_far)   // a world with a far map: the engine's walk finishes on the far map (the chip's pass, the processor's see_far); the hit says which: `land`
             t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
@@ -1034,7 +1042,8 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
     for (const FuncDecl& f : prog.funcs) P.user_names.insert(f.name);
     for (const StructDecl& s : prog.structs) P.user_names.insert(s.name);
     P.vec_on = !P.user_names.count("vec2") && !P.user_names.count("vec3");
-    P.vox_on = vox_used(prog, P.user_names);
+    const Census census = take_census(prog);
+    P.vox_on = vox_used(prog, P.user_names, census);
     if (P.vox_on) {
         P.vox_decl.name = "vox";
         P.vox_decl.grid = {1, 1, 1};
@@ -1044,11 +1053,12 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         P.vox_decl.ty->array_len = 1;
         P.vox_decl.ty->elem = u8;
         // walk(vox, from, dir, reach) is the console's own walk
-        for (FuncDecl& f : prog.funcs)
+        if (census.calls("walk"))
+          for (FuncDecl& f : prog.funcs)
             walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
-                auto* c = dynamic_cast<CallExpr*>(slot.get());
+                auto* c = ast_as<CallExpr*>(slot.get());
                 if (!c || c->receiver || !c->module_alias.empty() || c->name != "walk" || c->args.size() != 4) return;
-                auto* id = dynamic_cast<Ident*>(c->args[0].get());
+                auto* id = ast_as<Ident*>(c->args[0].get());
                 if (!id || id->name != "vox") return;
                 c->name = "vox_walk";
                 c->args.erase(c->args.begin());
@@ -1072,7 +1082,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
             auto it = byn.find(n);
             if (it == byn.end()) continue;
             walk_block(it->second->body, [](Stmt&) {}, [&](ExprPtr& slot) {
-                if (auto* c = dynamic_cast<CallExpr*>(slot.get())) if (byn.count(c->name) && !reach.count(c->name)) work.push_back(c->name);
+                if (auto* c = ast_as<CallExpr*>(slot.get())) if (byn.count(c->name) && !reach.count(c->name)) work.push_back(c->name);
             });
         }
         for (const GlobalDecl& g : prog.globals) {
@@ -1087,13 +1097,13 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
             std::set<std::string> locals;
             for (const Param& pm : f.params) locals.insert(pm.name);
             walk_block(f.body, [&](Stmt& st) {
-                if (auto* l = dynamic_cast<LetStmt*>(&st)) locals.insert(l->name);
-                if (auto* fs = dynamic_cast<ForStmt*>(&st)) if (fs->init) locals.insert(fs->init->name);
+                if (auto* l = ast_as<LetStmt*>(&st)) locals.insert(l->name);
+                if (auto* fs = ast_as<ForStmt*>(&st)) if (fs->init) locals.insert(fs->init->name);
             }, [](ExprPtr&) {});
             walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
-                auto* ix = dynamic_cast<IndexExpr*>(slot.get());
+                auto* ix = ast_as<IndexExpr*>(slot.get());
                 if (!ix || !ix->more.empty()) return;
-                auto* id = dynamic_cast<Ident*>(ix->base.get());
+                auto* id = ast_as<Ident*>(ix->base.get());
                 if (!id || locals.count(id->name) || !arrs.count(id->name)) return;
                 arr_used.insert(id->name);
                 if (!arr_loc.count(id->name)) arr_loc[id->name] = ix->loc;
@@ -1138,12 +1148,7 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         gen += "fn ember_grid_set_" + g.name + "(" + params + ", v: " + el + ") { if (" + test + ") { return; } " + g.name + "[" + idx + "] = v; }\n";
     }
     {   // deep(colour, brightness, distance): lit() with a distance in bits 16..30, 1/128 block, stored +1 (0 means none)
-        bool uses_deep = false;
-        if (!P.user_names.count("deep"))
-            for (FuncDecl& f : prog.funcs)
-                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
-                    if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "deep") uses_deep = true;
-                });
+        const bool uses_deep = !P.user_names.count("deep") && census.calls("deep");
         if (uses_deep)
             gen += f32_literals("fn deep(c: i64, b: i64, d: f32) -> i64 {\n"
                                 "    let mut q: f32 = 0.0;\n"
@@ -1153,19 +1158,14 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                                 "}\n");
     }
     {   // smoothstep(a, b, x): GLSL's own word, as a helper of plain Ember (the same function runs on the CPU and is written for the chip); only when the cart uses it
-        bool uses = false;
-        if (!P.user_names.count("smoothstep"))
-            for (FuncDecl& f : prog.funcs)
-                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
-                    if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "smoothstep") uses = true;
-                });
+        const bool uses = !P.user_names.count("smoothstep") && census.calls("smoothstep");
         if (uses)
             gen += f32_literals("fn smoothstep(a: f32, b: f32, x: f32) -> f32 {\n"
                                 "    let t: f32 = min(max((x - a) / (b - a), 0.0), 1.0);\n"
                                 "    return t * t * (3.0 - 2.0 * t);\n"
                                 "}\n");
     }
-    if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
+    if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc, census);
     // (last: the lines the other generated functions report stay what they were)
     for (const GlobalDecl& g : prog.globals)
         if (arr_used.count(g.name))
@@ -1222,7 +1222,7 @@ ExprPtr int_lit(int64_t v, Loc l) { auto n = std::make_unique<IntLit>(); n->v = 
 ExprPtr float_lit(double v, Loc l) { auto n = std::make_unique<FloatLit>(); n->v = v; n->is_f32 = true; n->loc = l; return n; }
 ExprPtr mask31(ExprPtr e) {
     const Loc l = e->loc;
-    if (dynamic_cast<IntLit*>(e.get())) return e;   // a constant count is checked by the shader writer
+    if (ast_as<IntLit*>(e.get())) return e;   // a constant count is checked by the shader writer
     auto b = std::make_unique<BinExpr>();
     b->op = BinExpr::Op::And; b->loc = l; b->lhs = std::move(e); b->rhs = int_lit(31, l);
     return b;
@@ -1240,7 +1240,7 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
     Q.reindex();
     std::function<void(ExprPtr&)> slot = [&](ExprPtr& p) {
         each_child(*p, [&](ExprPtr& c) { slot(c); });
-        if (auto* id = dynamic_cast<Ident*>(p.get())) {   // a global whole number reaches the chip as an int: one past 32 bits is cut to the nearest (gpu_view), and the processor reads it the same way
+        if (auto* id = ast_as<Ident*>(p.get())) {   // a global whole number reaches the chip as an int: one past 32 bits is cut to the nearest (gpu_view), and the processor reads it the same way
             if (!Q.locals.count(id->name) && Q.globals.count(id->name) && Q.infer(*p) == "i64") {
                 const Loc l = p->loc;
                 std::vector<ExprPtr> a;
@@ -1249,7 +1249,7 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             }
             return;
         }
-        if (auto* b = dynamic_cast<BinExpr*>(p.get())) {
+        if (auto* b = ast_as<BinExpr*>(p.get())) {
             const bool shift = b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr;
             const bool arith = b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul || b->op == BinExpr::Op::Shl;
             if ((arith || shift) && Q.infer(*b) == "i64") {
@@ -1262,11 +1262,11 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             }
             return;
         }
-        if (auto* u = dynamic_cast<UnaryExpr*>(p.get())) {
+        if (auto* u = ast_as<UnaryExpr*>(p.get())) {
             if (u->op == UnaryExpr::Op::Neg && (Q.infer(*u->operand) == "i64" || Q.infer_wide(*u->operand) == "i64")) p = wrap32(std::move(p));
             return;
         }
-        if (auto* c = dynamic_cast<CastExpr*>(p.get())) {
+        if (auto* c = ast_as<CastExpr*>(p.get())) {
             if (is_int_type(c->to.get()) && Q.infer(*c->operand) == "f32") {
                 const Loc l = c->loc;
                 std::vector<ExprPtr> args;
@@ -1288,8 +1288,8 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             }
             return;
         }
-        if (auto* a = dynamic_cast<AssignExpr*>(p.get())) {
-            if (auto* tc = dynamic_cast<CallExpr*>(a->target.get()))   // the target of an assignment is a place, not a read: undo the global's 32-bit cut there (the check that refuses it comes later)
+        if (auto* a = ast_as<AssignExpr*>(p.get())) {
+            if (auto* tc = ast_as<CallExpr*>(a->target.get()))   // the target of an assignment is a place, not a read: undo the global's 32-bit cut there (the check that refuses it comes later)
                 if (tc->name == "__g32" && tc->args.size() == 1) a->target = std::move(tc->args[0]);
             if (!a->compound || Q.infer(*a->target) != "i64") return;
             const auto op = *a->compound;
@@ -1307,7 +1307,7 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
     std::function<void(Block&)> block = [&](Block& b) {
         for (StmtPtr& sp : b.stmts) {
             if (!sp) continue;
-            if (auto* fs = dynamic_cast<ForStmt*>(sp.get())) { block(fs->body); continue; }   // a loop's own counter stays as written
+            if (auto* fs = ast_as<ForStmt*>(sp.get())) { block(fs->body); continue; }   // a loop's own counter stays as written
             each_stmt(*sp, [&](ExprPtr& p) { slot(p); }, [&](Block& nb) { block(nb); });
         }
     };

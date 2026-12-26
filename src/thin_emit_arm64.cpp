@@ -5700,7 +5700,7 @@ CompiledFn emit_arm64(const ThinFunction& thf, const CodeGenCtx& ctx) {
     EmitCtx ec(thf, ctx);
     lt.to(LtPhase::Other);
     CompiledFn out = ec.emit();
-    lt.to(LtPhase::EmitDtor);
+    lt.to(LtPhase::EmitRun);   // (the time since the previous mark: the whole of `ec.emit()`; the destructor below is not timed, leaving it out saves nothing measurable)
 #ifndef NDEBUG
     // Debug-only dump: EMBER_DUMP_ARM64=<dir> writes <dir>/ember_arm64_<fn>.
     // {ir,bin} for every function. Never compiled into release builds, and

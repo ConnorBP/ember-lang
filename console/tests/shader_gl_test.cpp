@@ -920,7 +920,7 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
     ShaderGl g;
     std::string err;
     if (!g.init(table, err)) return r;
-    if (!cache_dir.empty()) g.set_program_cache(cache_dir, build);
+    if (!cache_dir.empty()) { g.set_program_cache(cache_dir); g.test_driver_id(build); }
     std::string src;
     if (!read_file(path, src)) return r;
     char* buf = ec_src_buffer(int(src.size()));
@@ -951,8 +951,22 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
     const std::vector<std::string> fl = files();   // before the other build writes its own: which file a folder lists first differs from system to system
     // the control: another build (or driver) is another key, so nothing is found
     const Run other = run_cart(cart, "b2", dir);
-    ok(other.st.loaded == 0 && other.st.built >= 1, "saved programs control: a key without the same build finds nothing");
-    ok(other.idx == none.idx, "saved programs: another key, the same picture");
+    ok(other.st.loaded == 0 && other.st.built >= 1, "saved programs control: another driver finds nothing");
+    ok(other.idx == none.idx, "saved programs: another driver, the same picture");
+    // a changed text: another cart's programs are not found under the first cart's key (their texts differ)
+    {
+      const std::string cart2 = repo + "/console/tests/shaders/plasma.ember";
+      const Run base2 = run_cart(cart2, "", "");
+      const Run text = run_cart(cart2, "b1", dir);
+      ok(base2.good && text.good && text.st.loaded == 0 && text.st.built >= 1, "saved programs control: a changed text finds nothing");
+      ok(text.idx == base2.idx, "saved programs: a changed text, the same picture as built without the cache");
+    }
+    // the real driver strings (no override) make their own key; the same real key finds its files the next time
+    {
+      const Run real1 = run_cart(cart, "", dir);
+      const Run real2 = run_cart(cart, "", dir);
+      ok(real1.st.loaded == 0 && real2.st.built == 0 && real2.st.loaded == real1.st.stored && real2.idx == none.idx, "saved programs: the real driver strings key the files, and a second start loads them");
+    }
     // a cut file, then a flipped byte, then a longer file, then an empty one: each refused, built again, same picture
     const std::string victim = fl[0];
     std::vector<uint8_t> orig;
@@ -982,6 +996,40 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
   }
   for (const std::string& f : files()) fs::remove(f);
   fs::remove(dir);
+
+  // The display's own programs (DisplayGl::set_program_cache before init): the first start builds and writes, the second loads every one, a flipped file is
+  // refused and rebuilt, and another build key finds nothing.
+  char tmpl2[] = "/tmp/ember_dpcache_XXXXXX";
+  if (!mkdtemp(tmpl2)) { ok(false, "display saved programs: a scratch folder"); return; }
+  const std::string dir2 = tmpl2;
+  auto files2 = [&]() { std::vector<std::string> v; for (auto& e : fs::directory_iterator(dir2)) v.push_back(e.path().string()); std::sort(v.begin(), v.end()); return v; };
+  auto start = [&](const std::string& build, const std::string& cache_dir, DisplayGl::CacheStats& st) {
+    DisplayGl d;
+    std::string err;
+    if (!cache_dir.empty()) { d.set_program_cache(cache_dir); d.test_driver_id(build); }
+    const bool up = d.init(table, err);
+    st = d.cache_stats();
+    d.destroy();
+    return up;
+  };
+  DisplayGl::CacheStats s0, s1, s2, s3, s4;
+  ok(start("d1", "", s0), "display saved programs: starts with no cache");
+  if (s0.built == 0 && !start("d1", dir2, s1)) { ok(false, "display saved programs: starts with a cache"); }
+  else if (s0.built == 0 && s1.built == 0 && s1.loaded == 0) { std::printf("SHADER_GL display program cache: SKIP (the driver has no program binaries)\n"); }
+  else {
+    ok(s1.built == 7 && s1.stored == 7 && s1.loaded == 0, "display saved programs: the first start builds and writes the seven");
+    ok(int(files2().size()) == 7, "display saved programs: one file for each program");
+    ok(start("d1", dir2, s2) && s2.loaded == 7 && s2.built == 0, "display saved programs: the second start loads all seven and builds none");
+    const std::string victim = files2()[0];   // before another build writes its own files
+    std::vector<uint8_t> orig;
+    { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
+    orig[orig.size() - 5] ^= 0x10;
+    { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)orig.data(), (std::streamsize)orig.size()); }
+    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 7, "display saved programs: a flipped file is refused and that program is built again");
+    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 7, "display saved programs control: another driver finds nothing");
+  }
+  for (const std::string& f : files2()) fs::remove(f);
+  fs::remove(dir2);
 }
 
 

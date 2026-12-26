@@ -1,6 +1,7 @@
 // console/native/pocket_sdl.cpp - SDL2 windowed frontend of the native Ember Pocket runtime.
 // Moved verbatim from console/linux/main.cpp (GA-POCKET-01).
 
+#include "load_timing.hpp"
 #include "pocket_sdl.hpp"
 
 #include "display_core.hpp"
@@ -531,10 +532,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     Uint32 init_flags = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
     if (!opt.no_audio) init_flags |= SDL_INIT_AUDIO;
-    if (SDL_Init(init_flags) != 0) {
+    ember::lt_event("sdl_init_begin");
+    if (SDL_Init(init_flags & SDL_INIT_VIDEO) != 0) {
         std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    ember::lt_event("sdl_video_done");
+    if (SDL_InitSubSystem(init_flags & (SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK)) != 0) {
+        std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    ember::lt_event("sdl_pads_done");
+    if ((init_flags & SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        std::fprintf(stderr, "error: SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    ember::lt_event("sdl_init_done");
     install_signal_handlers();
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
@@ -563,15 +576,31 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_Window* win = nullptr;
     if (opt.look != ember::display::kLookOff) {
         std::string stage, reason;
+        {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
+            const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
+            if (!(sc0 && std::string(sc0) == "off") && !opt.saves_dir.empty()) {
+                const std::string dir = (std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string();
+                glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
+            }
+        }
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
         if (use_gl) {
             int dw = 0, dh = 0;
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
             const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
+            ember::lt_event("gl_window_open");
+            if (ember::lt_on()) std::fprintf(stderr, "LTCACHE display loaded=%d built=%d stored=%d refused=%d load_ms=%.1f build_ms=%.1f; shader init loaded=%d built=%d\n", glp.dg.cache_stats().loaded, glp.dg.cache_stats().built, glp.dg.cache_stats().stored, glp.dg.cache_stats().refused, glp.dg.cache_stats().load_ms, glp.dg.cache_stats().build_ms, glp.sg.cache_stats().loaded, glp.sg.cache_stats().built);
             use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
+            ember::lt_event("gl_finish_done");
             if (!use_gl) glp.close();
         }
+        if (opt.wait_load && !opt.wait_load()) {   // the first cart did not load (the error is printed): nothing of the window is wanted
+            if (use_gl) glp.close();
+            SDL_Quit();
+            return 2;
+        }
+        ember::lt_event("load_joined");
         if (use_gl) {
             win = glp.win;
             // vox_see (plan_GPU_SHADERS, RAYS.md): the walk in a pass of its own where the context can draw it (RG32UI), else inside the shader. Before any cart loads.
@@ -586,7 +615,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
             if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
-                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
+                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string());
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
@@ -605,6 +634,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     SDL_Renderer* ren = nullptr;
     SDL_Texture* tex = nullptr;
+    if (opt.wait_load && !opt.wait_load()) {   // (the look-off path, which has no GL block above)
+        if (use_gl) glp.close();
+        else if (win) SDL_DestroyWindow(win);
+        SDL_Quit();
+        return 2;
+    }
     const int fb_w = ec_width();
     const int fb_h = ec_height();
     if (!use_gl) {
@@ -679,6 +714,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::fflush(stdout);
     }
 
+    ember::lt_event("model_ready");
+    // (Not before the load has joined: the lane filters compile Ember scripts and read the code generation level the load sets.)
     AudioSynth synth;
     if (!opt.no_audio) {
         if (synth.init(opt.quiet)) {
@@ -708,6 +745,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    ember::lt_event("audio_done");
     InputState input;
     input.init_from_env();
     input.quiet = opt.quiet;
@@ -847,7 +885,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
         }
-        if (swap) { SDL_GL_SwapWindow(win); glp.sg.pace_poll(); }
+        if (swap) { SDL_GL_SwapWindow(win); { static bool once = false; ember::lt_event_once("first_swap", once); } glp.sg.pace_poll(); }
     };
     // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
     // false when the CPU picture is to be used: no shader on the screen, an ES 2.0 context, a program that did not compile.
@@ -889,9 +927,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (glp.sg.ready()) {
             if (std::getenv("EMBER_SEE_CLEAR") && std::string(std::getenv("EMBER_SEE_CLEAR")) == "0") glp.sg.set_see_clear(false);
             if (std::getenv("EMBER_SEE_SKIP") && std::string(std::getenv("EMBER_SEE_SKIP")) == "0") glp.sg.set_see_skip(false);
-            const char* sc = std::getenv("EMBER_SHADER_CACHE");
-            if (!(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
-                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
+            // (the saved programs of the display and of the shader pipeline: loaded again from their files by bring_up, which recover() runs)
         }
         std::fill(shade_prog.begin(), shade_prog.end(), -1);
         std::fill(shade_hash.begin(), shade_hash.end(), uint64_t(0));
@@ -1076,6 +1112,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
                 const int loaded0 = glp.sg.cache_stats().loaded;
                 shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+                ember::lt_event("shader_program_added");
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
                 if (!opt.quiet) std::printf("SHADER %d %s in %.1f ms (%d bytes of GLSL)\n", k, glp.sg.cache_stats().loaded > loaded0 ? "loaded from its saved program" : "compiled on the GPU", double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
             }
@@ -1169,6 +1206,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             dst[i] = row(l)[fbp[i] & 15];
         }
     };
+    ember::lt_event("loop_begin");
     bool running = true;
     int chord_ticks = 0;
     bool wait_chord_release = false;
@@ -1493,6 +1531,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (ow > 0 && oh > 0) relayout(ow, oh);
     }
 
+    ember::lt_event("relayout_done");
     int shown_ladder_level = 0;
     // EMBER_POCKET_PERF=1: PERF per wall second and PERF_SUMMARY per minute and at exit, on stderr.
     const char* perf_env = std::getenv("EMBER_POCKET_PERF");
@@ -1519,6 +1558,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
+        { static bool once = false; ember::lt_event_once("loop_top", once); }
 
         // The loop time the ladder sees: taken at the top of the iteration (rAF's timestamp).
         const double t_top_ms = double(SDL_GetPerformanceCounter()) * 1000.0 / freq;
@@ -1695,6 +1735,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const double tk0 = draw_trace ? tnow() : 0.0;
             if (use_gl && !mscreen.active() && glp.sg.ready() && !shade_off && ec_shader_count() > 0) ec_shade_host(1);   // before() keeps its picture on the chip: the core must not work it out
             const int trc = ec_tick_ex(cart_buttons & 0xFFFFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
+            { static bool once = false; ember::lt_event_once("first_tick_done", once); }
             if (draw_trace) { const double tk = tnow() - tk0; dtr.tick += tk; dtr.tick_max = std::max(dtr.tick_max, tk); ++dtr.ticks; }
             ember::linux_save::blob_host().poll();
             if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }
@@ -1789,6 +1830,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();
             SDL_GL_SwapWindow(win);
+            { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();
             const uint64_t s1 = SDL_GetPerformanceCounter();
             swap_ms = double(s1 - s0) * 1000.0 / freq;

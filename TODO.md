@@ -1073,6 +1073,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #132: shaders read the picture of the tick before, Calm holds longer colour cycles, the Undercroft walk test (merged 2026-12-25).
 - [x] #133: maps with words as keys, games load faster on the handheld (merged 2026-12-25).
 - [x] #134: shaders with memory (filled grids), a lost graphics context comes back (merged 2026-12-25).
+- [x] #135: Cairnlight: sun shadows, textures at every distance, better shading (merged 2026-12-25).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
@@ -1142,6 +1143,55 @@ Repaired on the branch, each with a test that fails without it: a grid's shader 
 - [ ] Loading at every level: `sema` 1.0 s, lowering 0.95 s, `shader_prepare` 0.4 s (about ten whole-program walks through `std::function`), one `mmap` per function (25 ms); the 1.9 s of a Cairnlight start outside `ec_load` (display, shader set-up) was not looked at; web load times not measured. The load totals at level 2 vary by 20 to 220 ms from the front end between runs: more runs per cell would tell if level 2 is really slower in Cairnlight (+188 ms in the last bench, not in the emit part).
 - [ ] Level 2 as the default (plan 4.3): 1,800 ticks of every game, the language suite and the hostile sets under QEMU, a night of random programs, a Mac, a week of play. Point 5 is met for the emitting part.
 - [x] Rebuild the web modules and re-stamp `console/web_module_inputs.txt` (`src/` and `console/` changed).
+- [ ] `tools/ci/check_ci_coverage.py` prints 12 problems about scripts of other jobs (`filter_lane_test.sh`, `handheld_scores_test.cjs`, ...); this branch added no test name and no script.
+
+## What the player waits for (2026-12-25, branch `feat/load-time-2`, details in `docs/ROADMAP.md`, "What the player waits for")
+- [x] Tap to first picture on the handheld (windowed start, five runs, ms, medians): Cairnlight 5,099 to 2,159, Steamworks 3,720 to 1,416, Romi's Castle 3,572 to 1,433, ember_pong 1,973 to 796.
+- [x] `EMBER_LOAD_TIMING=1` also prints `LTEVENT name epoch_ms` for the points of a start (process start, scripts, cart resolved, SDL in three steps, GL, load joined, audio, first tick, first picture), `LTCACHE` for the saved GPU programs.
+- [x] The front end asked `dynamic_cast` hundreds of thousands of times (half of the whole Cairnlight load on the handheld): `ast_as<T*>` (`src/ast_cast.hpp`) gives the same answer with one pointer compare for the AST node classes. `ec_load` of Cairnlight 3,404 to 1,540 ms, Steamworks 2,191 to 975, Castle 2,030 to 931, ember_pong 540 to 250. Same machine code (digests of all carts at all levels), same diagnostics (the whole suite, also in a build that compares every answer with `dynamic_cast`).
+- [x] The display's seven GPU programs and the shader pipeline's two are saved as program binaries (the same `shader_programs` folder and key rules as the cart shaders) and loaded in 5 ms instead of 670 ms; the first start after an update builds them as before.
+- [x] The first cart loads on a thread while the window and the GPU come up (`EMBER_LOAD_OVERLAP=0` loads first, as before): 280 to 650 ms less.
+- [x] The launcher script (`tools/ans13/Ember Pocket.sh`) took 600 ms before the program started, 400 of them building the controller mapping text from the 257 KB firmware db; the text is kept in `sdlmap.cache` (key = hash of the files and the inherited strings): 220 ms.
+- [ ] Left in the start (ember_pong, ms): SDL pads 215 (joystick init), audio device 140 (lane filters compile Ember: not before the load joined, they read the code generation level the load sets), border and status bar raster 90, first picture 40, script 220. The pads could open on a thread of their own.
+- [ ] The launcher script's `sleep 1` after stopping the menu and its `--help` check (12 ms) were not changed; the first is not measured.
+- [ ] Thread safety of the overlap rests on: nothing before the join touches the console core, the loader thread has its own alternate signal stack, a failed load closes the window and exits 2. Not run on Mac or Windows.
+- [ ] Web modules: `src/` changed (front end type tests); the modules need a rebuild and a new `console/web_module_inputs.txt` (not done here).
+
+## Level 2 as the default: the conditions (2026-12-25, branch `feat/load-time-2`, plan_ARM_SPEED 4.3, details in `docs/ROADMAP.md`, "Conditions for level 2 as the default")
+- [x] Point 3, the old hostile sets at level 2: `tests/hostile/run_hostile.sh` (1,500 programs native, 150 under QEMU, modes i,0,2), `fixed.txt` (21) and `found/` (1): 0 differences, native and QEMU.
+- [x] Point 1, 1,800 ticks of all 27 carts, interpreter against the JIT, under QEMU (`cart_cmp.sh -n 1800 -a aarch64 -L 2`): 27 of 27 MATCH, also at levels 0 and 1. On the handheld in bench-sized pieces (folders `c1800_*`, level 2): 26 carts MATCH; Cairnlight's interpreter run does not fit in one bench, so its JIT summary line is compared with the QEMU one (equal).
+- [x] `emit_arm64_test` at levels 0, 1 and 2 under QEMU: PASS.
+- [x] Point 4, the script: `tests/hostile/run_night.sh` (eight hours, `nice -n 19`, one native and one QEMU process, one line an hour, stops at the first difference and keeps the programs); `tests/hostile/test_night.sh` runs it short and against a runner that reports a difference (in the `hostile-programs` CI job). Started by the coordinator, not by this branch.
+- [ ] The night run itself (command in the roadmap), then read its last line.
+- [x] The language suite at level 2 on the handheld's CPU (QEMU, `ember test tests/lang`): 1,333 of 1,333.
+- [ ] `ember test --in-process` fails 16 files on exit codes above 255 (the same on the PC at every level; the normal mode passes): make `--in-process` compare the exit code the way the spawned mode does.
+- [ ] Still open for 4.3: a Mac, a week of play.
+
+
+## Review of the fast start (2026-12-25, branch `review/fast-start`, details in `docs/ROADMAP.md`, "Review of the fast start")
+- [x] The loader thread had the default stack size: under `ulimit -s unlimited` (2 MiB with glibc) a large game went to the interpreter for the whole run (seen on the PC and on the ANS13). It now follows the main thread's room; test `pocket_start_thread`.
+- [x] The GLSL's numbers follow the C locale, and SDL's X11 start switches the locale for a moment while the first cart loads: they now always have a point; test in `shader_core_test` (skips where no comma locale is installed).
+- [x] `ast_as`: the 43 node classes are `final` and `ast_as` refuses to build for a listed class that is not.
+- [ ] The loader thread leaves its alternate signal stack switched on when it ends; a build with AddressSanitizer stops there unless `ASAN_OPTIONS=use_sigaltstack=0`. Switch it off (`SS_DISABLE`) at the end of the thread's work.
+- [ ] `getenv` on the loader thread against `setenv` in the window library: SDL 2.26's start (X11, offscreen, dummy) calls none; the window and the GL context, and the handhelds' SDL, were not logged. Reading the switches before the thread starts would close it.
+- [ ] "Tap to first picture" in the section above is the time from the process start. From the tap the launcher script (220 ms), its `sleep 1` and stopping the menu come on top, on both sides: on the ANS13 about 1.8 times as fast for a small game and 2.0 for a large one (stopping the menu not counted, it lowers both), not 2.4.
+- [ ] A first cart that does not load together with a window that cannot be made ends with status 1, not 2 as before.
+- [ ] Not run: Windows and Mac builds (the `dynamic_cast` macro, the exact type test across libraries, a 512 KiB thread default on Mac), the handheld's GPU driver with a damaged program file, ArkOS's stack limit for games.
+- [ ] Web modules: `src/ast.hpp`, `src/ast_cast.hpp` and `console/core/shader_glsl.cpp` changed again; the rebuild named in the section above covers them.
+
+## Fix round after the review of the fast start (2026-12-25, branch `feat/load-time-2`, details in `docs/ROADMAP.md`, "Fix round after the review")
+- [x] The loader thread switches its alternate signal stack off when its work ends (`remove_thread_altstack`, `SS_DISABLE`).
+- [x] The switches the load reads (timing, code generation level) are read before the thread starts. Checked with a `getenv` interposer on the host: the loader thread reads no variable at all; only the SDL side threads read `SDL_*` ones, and nothing of ours calls `setenv`.
+- [x] A cart that does not load is status 2 also when the window cannot be made (`test_start_thread.sh`: broken cart with a video driver that does not exist, with and without the thread; a good cart without a window stays 1).
+- [x] Tap to picture: the `sleep 1` after the menu stops waited for nothing (the stop returns when the menu's process is gone: 1.6 s on the ANS13, and nothing holds /dev/dri then). Now it polls every 20 ms for "no process holds the display", one second at most. From the script's first line to the first picture of ember_pong with the menu running: 5,630 ms before, 4,383 ms after (three runs each, alternating, one bench; medians). On ArkOS the script never had the sleep (it stops no menu), so nothing changes there.
+- [ ] What is left of the 4.4 s: the script runs twice (stage one 0.25 s, then the unit), `systemctl stop emustation` 1.6 s, the game 0.65 s to the first picture. The 1.6 s is the menu's own shutdown (TimeoutStopSec=3); the program could load its cart before the display is free, but that is a start that waits for the screen inside the program: not built.
+- [x] Saved GPU programs: the key is the program text, the driver's vendor, renderer, version (and GLSL version) and a format number of ours (`ProgramCache::kFormat`); the build date is gone, so an update that changes no text keeps the files (the first start after an update took 5.3 s, building nine programs). `shader_gl_test`: the same picture built, written and loaded; a changed text, another driver and a flipped or cut byte are refused and built again.
+- [ ] The files of the old key stay in the folder until the cap removes them (oldest first).
+- [x] `dynamic_cast` calls renamed to `ast_as<T>` by a script (no macro); the comparing build is the CMake option `EMBER_AST_CAST_CHECK` (it aborts when `ast_as` and `dynamic_cast` differ): the whole ctest, all carts at levels 0, 1, 2 (arm64 and x64): digests equal to the reference.
+- [x] `emit_dtor` (about 300 ms on the device) was not a destructor: the timing chain charged the whole `ec.emit()` call to it (renamed `emit_run`). Leaving the emit context undestroyed changed nothing (290 against 294 ms). Nothing to drop.
+- [x] The shader pre-pass: the walkers are templates (no `std::function` per node) and one census walk answers the "does the cart call X" questions: `sh_prepass` 217 to 185 ms on the device (Cairnlight), 114 to 96 (Romi's Castle).
+- [x] NOT built, taken out again: the SDL pads and the audio subsystem/device on threads of their own. `SDL_InitSubSystem` is not made for being called from several threads at once (its counters and the start of the events part, which video and joystick both ask for, have no lock); it gained 0.1 s in a small game and nothing in a large one, and a start that fails once in some thousand times costs more. The loader thread stays: it touches no SDL (`docs/ROADMAP.md`, "Fix round after the review", point 8).
+- [ ] The audio scheduler and the lane filters (130 ms) wait for the load because they compile Ember; they could run on the loader thread right after the load.
 
 ## Shader grids: the one fix round (2026-12-25, on `review/shader-grids`)
 

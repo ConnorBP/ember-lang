@@ -1,4 +1,5 @@
 // console/native/pocket_sdl_gl.cpp - see pocket_sdl_gl.hpp.
+#include "load_timing.hpp"
 #include "pocket_sdl_gl.hpp"
 
 #include <cstdlib>
@@ -65,6 +66,7 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
     made = up;
   }
   if (!made) { SDL_GL_ResetAttributes(); return false; }
+  ember::lt_event("gl_context_up");
   if (!bring_up(stage, reason)) { close(); return false; }
   return true;
 }
@@ -82,12 +84,16 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
     reason = "missing " + missing;
     return false;
   }
+  ember::lt_event("gl_entry_points");
+  // The saved programs (the display's own, the shader pipeline's): set here, so that a context made again after a loss loads them from their files too.
+  if (!program_dir_.empty()) { dg.set_program_cache(program_dir_); sg.preset_program_cache(program_dir_); }
   std::string err;
   if (!dg.init(gl, err)) {
     stage = "init";
     reason = err;
     return false;
   }
+  ember::lt_event("gl_display_init");
   if (es_major >= 3) {
     std::string e2;
     if (!sg.init(gl, e2)) sg_note = e2;
@@ -98,6 +104,7 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
   } else {
     sg_note = "the context is OpenGL ES 2.0";
   }
+  ember::lt_event("gl_shader_init");
   return true;
 }
 

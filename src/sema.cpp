@@ -21,6 +21,7 @@
 #include <string>
 #include <algorithm>
 #include <cstdio>
+#include "ast_cast.hpp"
 
 namespace ember {
 
@@ -82,11 +83,11 @@ constexpr int MAX_SEMA_PREPASS_DEPTH = 4000;
 // wrapping else block declares nothing (its only statement is the IfStmt).
 inline IfStmt* else_if_next(IfStmt& is) {
     if (!is.has_else || is.else_b.stmts.size() != 1) return nullptr;
-    return dynamic_cast<IfStmt*>(is.else_b.stmts[0].get());
+    return ast_as<IfStmt*>(is.else_b.stmts[0].get());
 }
 inline const IfStmt* else_if_next(const IfStmt& is) {
     if (!is.has_else || is.else_b.stmts.size() != 1) return nullptr;
-    return dynamic_cast<const IfStmt*>(is.else_b.stmts[0].get());
+    return ast_as<const IfStmt*>(is.else_b.stmts[0].get());
 }
 // Calls arm(cur) for every arm of the chain starting at `is` (cond +
 // then_b), then tail(else_b) once for a final plain else block, if any.
@@ -406,7 +407,7 @@ namespace {
 // D2 (--debug): the width a checked fold judges node `n` at: 64 for an untyped
 // node, 0 when the node is typed but not a plain signed int (never checked).
 static bool is_source_int_lit(const Expr* e) {
-    const auto* l = dynamic_cast<const IntLit*>(e);
+    const auto* l = ast_as<const IntLit*>(e);
     return l && !l->computed;
 }
 static int checked_fold_bits(const Expr& n) {
@@ -419,8 +420,8 @@ static int checked_fold_bits(const Expr& n) {
 }
 bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_i64");
-    if (auto* lit = dynamic_cast<const IntLit*>(&e)) { out = lit->v; return true; }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* lit = ast_as<const IntLit*>(&e)) { out = lit->v; return true; }
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t v;
         if (!try_eval_const_i64(*u->operand, v, checked)) return false;
         switch (u->op) {
@@ -435,7 +436,7 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
         default: return false; // Not (!) is bool-only, never reaches an int context
         }
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         int64_t l, r;
         if (!try_eval_const_i64(*b->lhs, l, checked)) return false;
         if (!try_eval_const_i64(*b->rhs, r, checked)) return false;
@@ -474,7 +475,7 @@ bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
         }
     }
     // `.len` of a fixed array / string literal (checked by sema): the constant N
-    if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+    if (auto* fl = ast_as<const FieldExpr*>(&e)) {
         if (fl->is_len && fl->len_const >= 0) { out = fl->len_const; return true; }
         return false;
     }
@@ -521,9 +522,9 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
     int64_t lo, hi;
     if (!int_type_range(e.ty, lo, hi)) return false;
     int64_t v = 0;
-    if (auto* lit = dynamic_cast<const IntLit*>(&e)) {
+    if (auto* lit = ast_as<const IntLit*>(&e)) {
         v = lit->v;
-    } else if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    } else if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t x;
         if (!try_eval_const_index_exact(*u->operand, x)) return false;
         if (u->op == UnaryExpr::Op::Neg) {
@@ -534,7 +535,7 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
         } else {
             return false;
         }
-    } else if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    } else if (auto* b = ast_as<const BinExpr*>(&e)) {
         int64_t l, r;
         if (!try_eval_const_index_exact(*b->lhs, l)) return false;
         if (!try_eval_const_index_exact(*b->rhs, r)) return false;
@@ -560,7 +561,7 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
             break;
         default: return false;   // Div/Mod/compare: never folded for elision
         }
-    } else if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+    } else if (auto* c = ast_as<const CastExpr*>(&e)) {
         if (!try_eval_const_index_exact(*c->operand, v)) return false;
     } else {
         return false;
@@ -575,14 +576,14 @@ static bool try_eval_const_index_exact(const Expr& e, int64_t& out) {
 // per CG::eval's FloatLit case and its BinExpr Float fold comment).
 bool try_eval_const_f32(const Expr& e, float& out) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_f32");
-    if (auto* lit = dynamic_cast<const FloatLit*>(&e)) { out = float(lit->v); return true; }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* lit = ast_as<const FloatLit*>(&e)) { out = float(lit->v); return true; }
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         float v;
         if (u->op != UnaryExpr::Op::Neg) return false;
         if (!try_eval_const_f32(*u->operand, v)) return false;
         out = -v; return true;
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         float l, r;
         if (!try_eval_const_f32(*b->lhs, l)) return false;
         if (!try_eval_const_f32(*b->rhs, r)) return false;
@@ -608,14 +609,14 @@ bool try_eval_const_f32(const Expr& e, float& out) {
 // the operand type + the absence of the `float(...)` cast on the literal.
 bool try_eval_const_f64(const Expr& e, double& out) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_f64");
-    if (auto* lit = dynamic_cast<const FloatLit*>(&e)) { out = lit->v; return true; }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* lit = ast_as<const FloatLit*>(&e)) { out = lit->v; return true; }
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         double v;
         if (u->op != UnaryExpr::Op::Neg) return false;
         if (!try_eval_const_f64(*u->operand, v)) return false;
         out = -v; return true;
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         double l, r;
         if (!try_eval_const_f64(*b->lhs, l)) return false;
         if (!try_eval_const_f64(*b->rhs, r)) return false;
@@ -632,8 +633,8 @@ bool try_eval_const_f64(const Expr& e, double& out) {
 
 bool try_eval_const_bool(const Expr& e, bool& out, bool checked) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::try_eval_const_bool");
-    if (auto* lit = dynamic_cast<const BoolLit*>(&e)) { out = lit->v; return true; }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* lit = ast_as<const BoolLit*>(&e)) { out = lit->v; return true; }
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         if (u->op != UnaryExpr::Op::Not) return false;
         bool v;
         if (!try_eval_const_bool(*u->operand, v, checked)) return false;
@@ -650,7 +651,7 @@ bool try_eval_const_bool(const Expr& e, bool& out, bool checked) {
     // "a passing constant assertion costs nothing once elided" philosophy.
     // A non-foldable side (Ident, runtime call, etc.) returns false and the
     // expression stays a genuine runtime value, exactly as before.
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         switch (b->op) {
         case BinExpr::Op::Eq: case BinExpr::Op::Neq:
         case BinExpr::Op::Lt: case BinExpr::Op::Le:
@@ -795,10 +796,10 @@ struct Checker {
     std::unordered_set<const StructLit*> global_init_structlits;
     void collect_global_init_structlits(const Expr& e) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::collect_global_init_structlits");
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             global_init_structlits.insert(sl);
             for (const auto& kv : sl->fields) if (kv.second) collect_global_init_structlits(*kv.second);
-        } else if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        } else if (auto* al = ast_as<const ArrayLit*>(&e)) {
             global_init_arraylits.insert(al);
             for (const auto& el : al->elements) if (el) collect_global_init_structlits(*el);
         }
@@ -944,17 +945,17 @@ struct Checker {
     bool const_aggregate_root(const Expr& target, std::string& chain, std::string& root) const {
         const Expr* r = &target;
         while (true) {
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) {
+            if (auto* fe = ast_as<const FieldExpr*>(r)) {
                 if (!fe->base || !fe->base->ty || fe->base->ty->is_gc_ref) return false;
                 r = fe->base.get(); continue;
             }
-            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+            if (auto* ix = ast_as<const IndexExpr*>(r)) {
                 const Type* bt = ix->base ? ix->base->ty : nullptr;
                 // A bounded list element `c[i]` is desugared to `c.items[..c.len][i]`: that slice view
                 // is the list's own storage, so look through it to the list path (GA-LANG-14).
                 if (bt && bt->is_slice) {
-                    auto* lv = dynamic_cast<const ViewExpr*>(ix->base.get());
-                    auto* itf = lv && !lv->lo && lv->base ? dynamic_cast<const FieldExpr*>(lv->base.get()) : nullptr;
+                    auto* lv = ast_as<const ViewExpr*>(ix->base.get());
+                    auto* itf = lv && !lv->lo && lv->base ? ast_as<const FieldExpr*>(lv->base.get()) : nullptr;
                     if (!itf || !itf->tc_internal) return false;
                     r = itf; continue;
                 }
@@ -963,7 +964,7 @@ struct Checker {
             }
             break;
         }
-        auto* id = dynamic_cast<const Ident*>(r);
+        auto* id = ast_as<const Ident*>(r);
         if (!id) return false;
         bool is_const = false;
         if (const Var* v = lookup_local_var(id->name)) {
@@ -977,18 +978,18 @@ struct Checker {
         return true;
     }
     static std::string expr_chain_text(const Expr& e) {
-        if (auto* id = dynamic_cast<const Ident*>(&e)) return id->name;
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) return id->name;
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) {
             if (fe->tc_internal) return expr_chain_text(*fe->base);   // a bounded list's synthesized `items`
             return expr_chain_text(*fe->base) + "." + fe->field;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
-        if (auto* ca = dynamic_cast<const CallExpr*>(&e)) if (ca->name.compare(0, 14, "ember_arr_get_") == 0) return ca->name.substr(14) + "[...]";   // the console's zero-outside read of `name[i]` in shader code
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
-            auto* bf = v->base ? dynamic_cast<const FieldExpr*>(v->base.get()) : nullptr;
+        if (auto* ix = ast_as<const IndexExpr*>(&e)) return expr_chain_text(*ix->base) + "[...]";
+        if (auto* ca = ast_as<const CallExpr*>(&e)) if (ca->name.compare(0, 14, "ember_arr_get_") == 0) return ca->name.substr(14) + "[...]";   // the console's zero-outside read of `name[i]` in shader code
+        if (auto* v = ast_as<const ViewExpr*>(&e)) {
+            auto* bf = v->base ? ast_as<const FieldExpr*>(v->base.get()) : nullptr;
             if (bf && bf->tc_internal && !v->lo) return expr_chain_text(*v->base);   // list element / view desugar
         }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e))
+        if (auto* v = ast_as<const ViewExpr*>(&e))
             return v->base ? expr_chain_text(*v->base) + "[" + (v->lo ? "i" : "") + ".." + (v->hi ? "j" : "") + "]" : "?";
         return "?";
     }
@@ -997,7 +998,7 @@ struct Checker {
     // `C[..]` whose base chain roots at a const binding, a local carrying such a view, or a
     // ternary of these. "" otherwise.
     std::string const_view_source(const Expr& e) const {
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+        if (auto* v = ast_as<const ViewExpr*>(&e)) {
             const Type* bt = v->base ? v->base->ty : nullptr;
             // A sub-slice of a const view (`s[a..b]` with `s` a const view, or
             // `C[..][1..]`) views the same const storage (GA-LANG-04 x GA-SAFE-01b).
@@ -1006,13 +1007,13 @@ struct Checker {
             std::string chain, root;
             return const_aggregate_root(*v->base, chain, root) ? root : "";
         }
-        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) {
             const Var* lv = lookup_local_var(id->name);
             return lv ? lv->const_view_of : "";
         }
         // the letters of a map's keys: a key is read, never written (a write would make a lookup miss it)
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return "a key of a map";
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+        if (auto* fe = ast_as<const FieldExpr*>(&e); fe && fe->tc_internal && fe->field == "b") return "a key of a map";
+        if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             std::string a = t->then_e ? const_view_source(*t->then_e) : "";
             return !a.empty() ? a : (t->else_e ? const_view_source(*t->else_e) : "");
         }
@@ -1037,12 +1038,12 @@ struct Checker {
         const Expr* r = &target;
         const Expr* last = r;   // the hop adjacent to the root
         while (true) {
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { last = r; r = fe->base.get(); continue; }
-            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) { last = r; r = ix->base.get(); continue; }
+            if (auto* fe = ast_as<const FieldExpr*>(r)) { last = r; r = fe->base.get(); continue; }
+            if (auto* ix = ast_as<const IndexExpr*>(r)) { last = r; r = ix->base.get(); continue; }
             break;
         }
         if (last == r) return false;
-        auto* lix = dynamic_cast<const IndexExpr*>(last);
+        auto* lix = ast_as<const IndexExpr*>(last);
         if (!lix) return false;
         // `r` is a local holding a const view, or a view expression of const storage
         // written in place (`C[..][0] = v`, `C[1..][0] = v`, `s[1..][0] = v`).
@@ -1095,7 +1096,7 @@ struct Checker {
     // sees ordinary native calls.
     const Type* check_fstring_spec(CallExpr& c, Expr& e, const Type* it) {
         auto fail = [&](const std::string& m) { sema_err(m, c.loc.line, c.loc.col); e.ty = err_type(); return e.ty; };
-        auto* spec_lit = dynamic_cast<StringLit*>(c.args[1].get());
+        auto* spec_lit = ast_as<StringLit*>(c.args[1].get());
         const std::string spec = spec_lit ? spec_lit->s : std::string();
         char align = 0, type = 0; bool zero = false; int64_t width = 0, prec = -1;
         size_t k = 0;
@@ -1224,8 +1225,8 @@ struct Checker {
         if (multi) new_form = true;
         const char* what = is_match ? "match pattern" : "case value";
         auto lit_of = [&](Expr& e, int64_t& out) {
-            if (auto* il = dynamic_cast<IntLit*>(&e)) { out = il->v; return true; }
-            if (auto* bl = dynamic_cast<BoolLit*>(&e)) { out = bl->v ? 1 : 0; return true; }
+            if (auto* il = ast_as<IntLit*>(&e)) { out = il->v; return true; }
+            if (auto* bl = ast_as<BoolLit*>(&e)) { out = bl->v ? 1 : 0; return true; }
             return false;
         };
         auto one = [&](ExprPtr& lo, ExprPtr& hi) {
@@ -1239,7 +1240,7 @@ struct Checker {
             const Type* pt = check_expr(*lo, subj_ty);
             // GA-DIAG-05: a value outside the switch type's range can never match
             auto out_of_range = [&](Expr& ex) {
-                auto* il = dynamic_cast<IntLit*>(&ex);
+                auto* il = ast_as<IntLit*>(&ex);
                 if (!il || il->wide || !is_num_int(subj_ty) || !subj_ty->enum_name.empty() ||
                     !subj_ty->struct_name.empty() || int_value_fits(il->v, subj_ty->prim)) return false;
                 std::string rlo, rhi; int_range(subj_ty, rlo, rhi);
@@ -1657,13 +1658,13 @@ struct Checker {
         if (ex) {
             const std::string t = expr_chain_text(*ex);
             if (t != "?") src = t;
-            else if (dynamic_cast<const IntLit*>(ex) || dynamic_cast<const FloatLit*>(ex)) src = "";
+            else if (ast_as<const IntLit*>(ex) || ast_as<const FloatLit*>(ex)) src = "";
             else src = "";   // no short text for it: the hints below use a generic word
         }
         const std::string w = want->to_string();
         if (num(want) && num(got)) {
             if (want->is_float() && got->is_int() && src.empty()) {
-                const auto* il = dynamic_cast<const IntLit*>(ex);
+                const auto* il = ast_as<const IntLit*>(ex);
                 return "; an integer literal is not a float: write it with a decimal point (e.g. " +
                        (il ? std::to_string(il->v) : std::string("3")) + ".0)";
             }
@@ -1692,9 +1693,9 @@ struct Checker {
         if (h.empty() && want && got && ex) {
             const bool got_text = got->is_slice && got->elem && got->elem->prim == Prim::U8;
             const bool want_text = want->is_slice && want->elem && want->elem->prim == Prim::U8;
-            if (auto* sl = dynamic_cast<const StringLit*>(ex); sl && got_text && is_num_int(want) && !want->is_bool() && sl->s.size() == 1)
+            if (auto* sl = ast_as<const StringLit*>(ex); sl && got_text && is_num_int(want) && !want->is_bool() && sl->s.size() == 1)
                 return "; a text in double quotes is not a character: write it in single quotes, like 'A'";
-            if (auto* il = dynamic_cast<const IntLit*>(ex); il && il->is_char && want_text)
+            if (auto* il = ast_as<const IntLit*>(ex); il && il->is_char && want_text)
                 return "; a character in single quotes is not a text: write it in double quotes, like \"A\"";
         }
         return h.empty() ? conv_hint(want, got, ex) : h;
@@ -1813,14 +1814,14 @@ struct Checker {
     // that cannot be folded (division, a named const, a typed operand) is
     // left to the ordinary rules. Idempotent: the result is a typed IntLit.
     static bool is_untyped_int_const_tree(const Expr& e, bool& has_op) {
-        if (auto* l = dynamic_cast<const IntLit*>(&e))
+        if (auto* l = ast_as<const IntLit*>(&e))
             return !l->computed && !l->wide && (!l->ty || (l->ty->prim == Prim::I64 && l->ty->enum_name.empty()));
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) {
             if (u->op != UnaryExpr::Op::Neg && u->op != UnaryExpr::Op::BitNot) return false;
             has_op = true;
             return is_untyped_int_const_tree(*u->operand, has_op);
         }
-        if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+        if (auto* b = ast_as<const BinExpr*>(&e)) {
             switch (b->op) {
             case BinExpr::Op::Add: case BinExpr::Op::Sub: case BinExpr::Op::Mul:
             case BinExpr::Op::And: case BinExpr::Op::Or: case BinExpr::Op::Xor:
@@ -1847,9 +1848,9 @@ struct Checker {
         }
     }
     static bool tree_has_bitnot(const Expr& e) {
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e))
+        if (auto* u = ast_as<const UnaryExpr*>(&e))
             return u->op == UnaryExpr::Op::BitNot || tree_has_bitnot(*u->operand);
-        if (auto* b = dynamic_cast<const BinExpr*>(&e)) return tree_has_bitnot(*b->lhs) || tree_has_bitnot(*b->rhs);
+        if (auto* b = ast_as<const BinExpr*>(&e)) return tree_has_bitnot(*b->lhs) || tree_has_bitnot(*b->rhs);
         return false;
     }
     static int int_bits(const Type* t) {
@@ -1896,15 +1897,15 @@ struct Checker {
     // A divisor of 0 is NOT folded (it must still trap at run time); -1 is, except for MIN / -1.
     static bool fold_untyped_tree(const Expr& e, int64_t& out) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::fold_untyped_tree");
-        if (auto* lit = dynamic_cast<const IntLit*>(&e)) { out = lit->v; return true; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+        if (auto* lit = ast_as<const IntLit*>(&e)) { out = lit->v; return true; }
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) {
             int64_t v;
             if (!fold_untyped_tree(*u->operand, v)) return false;
             if (u->op == UnaryExpr::Op::Neg) { out = int64_t(uint64_t(0) - uint64_t(v)); return true; }
             if (u->op == UnaryExpr::Op::BitNot) { out = ~v; return true; }
             return false;
         }
-        auto* b = dynamic_cast<const BinExpr*>(&e);
+        auto* b = ast_as<const BinExpr*>(&e);
         if (!b) return false;
         int64_t l, r;
         if (!fold_untyped_tree(*b->lhs, l) || !fold_untyped_tree(*b->rhs, r)) return false;
@@ -1936,8 +1937,8 @@ struct Checker {
     }
     // The `/` or `%` node of an untyped literal tree whose divisor folds to 0 (nullptr if none).
     static const Expr* zero_divisor_node(const Expr& e) {
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return zero_divisor_node(*u->operand);
-        auto* b = dynamic_cast<const BinExpr*>(&e);
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) return zero_divisor_node(*u->operand);
+        auto* b = ast_as<const BinExpr*>(&e);
         if (!b) return nullptr;
         if (auto* z = zero_divisor_node(*b->lhs)) return z;
         if (auto* z = zero_divisor_node(*b->rhs)) return z;
@@ -1980,7 +1981,7 @@ struct Checker {
         tc_swap(slot);   // GA-LANG-14: a handled len / cap builtin call becomes its lowered node
         // Integer literals retain contextual adaptation (including a fitting
         // literal's signedness); non-literal values obey widening-only.
-        if (dynamic_cast<IntLit*>(slot.get()) && want && want->same(*got)) return got;
+        if (ast_as<IntLit*>(slot.get()) && want && want->same(*got)) return got;
         if (!can_implicitly_convert(want, got)) return got;
         if (!want->same(*got)) {
             auto cast = std::make_unique<CastExpr>();
@@ -2358,16 +2359,16 @@ struct Checker {
         if (t->is_fn_handle) {
             // intra-module `&fn` only: a cross-module handle embeds a
             // process-local module id that cannot be baked into the block.
-            auto* h = dynamic_cast<const FnHandleExpr*>(&e);
+            auto* h = ast_as<const FnHandleExpr*>(&e);
             if (!h || h->is_cross_module || h->slot < 0) bad();
             return;
         }
         if (t->is_lambda) {
-            auto* le = dynamic_cast<const LambdaExpr*>(&e);
+            auto* le = ast_as<const LambdaExpr*>(&e);
             if (!le || le->slot < 0 || !le->captures.empty()) bad();
             return;
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             if (!structs) return;
             auto it = structs->find(sl->type_name);
             if (it == structs->end()) return;
@@ -2378,7 +2379,7 @@ struct Checker {
             }
             return;
         }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        if (auto* al = ast_as<const ArrayLit*>(&e)) {
             if (!t->elem) return;
             for (const auto& el : al->elements)
                 if (el) check_global_init_callables(*el, t->elem.get(), loc);
@@ -2396,7 +2397,7 @@ struct Checker {
             // slice, which is exactly what the load-time initializer leaves in
             // the block ({0,0}); it is the only way to spell an embedded slice
             // field in a global struct literal (every field must be named).
-            if (auto* lit = dynamic_cast<const StringLit*>(&e); lit && lit->s.empty()) return;
+            if (auto* lit = ast_as<const StringLit*>(&e); lit && lit->s.empty()) return;
             sema_err("a slice nested inside a global's aggregate initializer cannot be initialized "
                 "at load (it has no backing storage in the globals block); leave it out of the "
                 "initializer and assign it at runtime; omit the slice field (or initialize u8[] "
@@ -2406,7 +2407,7 @@ struct Checker {
                 e.loc.line ? e.loc.col : loc.col);
             return;
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             if (!structs) return;
             auto it = structs->find(sl->type_name);
             if (it == structs->end()) return;
@@ -2415,7 +2416,7 @@ struct Checker {
                 if (fit != it->second.fields.end() && kv.second)
                     check_global_init_embedded_slices(*kv.second, fit->second.ty, false, loc);
             }
-        } else if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        } else if (auto* al = ast_as<const ArrayLit*>(&e)) {
             if (!t->elem) return;
             for (const auto& el : al->elements)
                 if (el) check_global_init_embedded_slices(*el, t->elem.get(), false, loc);
@@ -2542,7 +2543,7 @@ struct Checker {
     // value, so that by the time check_expr runs there are NO EnumAccessExpr
     // nodes left anywhere in the program. This is what lets codegen, the
     // const-folder (try_eval_const_i64), the switch case-value literal-check
-    // (sema.cpp's SwitchStmt `dynamic_cast<IntLit*>`), and globals.hpp's
+    // (sema.cpp's SwitchStmt `ast_as<IntLit*>`), and globals.hpp's
     // initializer evaluator all treat an enum variant as an ordinary i32
     // literal - they never see an EnumAccessExpr. Running this as a sema-
     // internal pass (NOT deferred to codegen) is what makes the rewrite visible
@@ -2554,7 +2555,7 @@ struct Checker {
         if (!slot) return;
         if (len_pass) rewrite_len_slot(slot);   // Pass 1.8 shares this slot walker
         if (tc_pass) tc_swap(slot);             // GA-LANG-14: handled len / cap builtins
-        if (auto* ea = (len_pass || tc_pass) ? nullptr : dynamic_cast<EnumAccessExpr*>(slot.get())) {
+        if (auto* ea = (len_pass || tc_pass) ? nullptr : ast_as<EnumAccessExpr*>(slot.get())) {
             // Tier 1 namespaces: Foo::x where Foo is a namespace (not an enum)
             // is a namespace-global access. Rewrite to an Ident with the
             // qualified name so check_expr resolves it as a global.
@@ -2619,39 +2620,39 @@ struct Checker {
             return;
         }
         // recurse into every child ExprPtr slot of compound nodes
-        if (auto* b = dynamic_cast<BinExpr*>(slot.get())) {
+        if (auto* b = ast_as<BinExpr*>(slot.get())) {
             lower_enum_access_expr(b->lhs); lower_enum_access_expr(b->rhs);
-        } else if (auto* u = dynamic_cast<UnaryExpr*>(slot.get())) {
+        } else if (auto* u = ast_as<UnaryExpr*>(slot.get())) {
             lower_enum_access_expr(u->operand);
-        } else if (auto* c = dynamic_cast<CastExpr*>(slot.get())) {
+        } else if (auto* c = ast_as<CastExpr*>(slot.get())) {
             lower_enum_access_expr(c->operand);
-        } else if (auto* c = dynamic_cast<CallExpr*>(slot.get())) {
+        } else if (auto* c = ast_as<CallExpr*>(slot.get())) {
             if (c->receiver) lower_enum_access_expr(c->receiver);
             if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
             if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
             for (auto& a : c->args) lower_enum_access_expr(a);
-        } else if (auto* ix = dynamic_cast<IndexExpr*>(slot.get())) {
+        } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
             lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
-        } else if (auto* fl = dynamic_cast<FieldExpr*>(slot.get())) {
+        } else if (auto* fl = ast_as<FieldExpr*>(slot.get())) {
             lower_enum_access_expr(fl->base);
-        } else if (auto* v = dynamic_cast<ViewExpr*>(slot.get())) {
+        } else if (auto* v = ast_as<ViewExpr*>(slot.get())) {
             lower_enum_access_expr(v->base);
             if (v->lo) lower_enum_access_expr(v->lo);
             if (v->hi) lower_enum_access_expr(v->hi);
-        } else if (auto* a = dynamic_cast<AssignExpr*>(slot.get())) {
+        } else if (auto* a = ast_as<AssignExpr*>(slot.get())) {
             lower_enum_access_expr(a->target); lower_enum_access_expr(a->value);
-        } else if (auto* t = dynamic_cast<TernaryExpr*>(slot.get())) {
+        } else if (auto* t = ast_as<TernaryExpr*>(slot.get())) {
             lower_enum_access_expr(t->cond);
             lower_enum_access_expr(t->then_e);
             lower_enum_access_expr(t->else_e);
-        } else if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
+        } else if (auto* sl = ast_as<StructLit*>(slot.get())) {
             for (auto& kv : sl->fields) lower_enum_access_expr(kv.second);
-        } else if (auto* ne = dynamic_cast<NewExpr*>(slot.get())) {
+        } else if (auto* ne = ast_as<NewExpr*>(slot.get())) {
             for (auto& kv : ne->fields) lower_enum_access_expr(kv.second);
             for (auto& a : ne->args) lower_enum_access_expr(a);
-        } else if (auto* d = dynamic_cast<DerefExpr*>(slot.get())) {
+        } else if (auto* d = ast_as<DerefExpr*>(slot.get())) {
             lower_enum_access_expr(d->operand);
-        } else if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
+        } else if (auto* al = ast_as<ArrayLit*>(slot.get())) {
             for (auto& el : al->elements) lower_enum_access_expr(el);
         }
         // leaves (IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr): no children
@@ -2672,14 +2673,14 @@ struct Checker {
     static bool len_callable_type(const Type* t) { return t && (t->is_lambda || t->is_fn_handle); }
     static bool len_init_not_callable(const Expr* e, bool struct_callable) {
         if (!e) return false;
-        if (dynamic_cast<const IntLit*>(e) || dynamic_cast<const FloatLit*>(e) ||
-            dynamic_cast<const BoolLit*>(e) || dynamic_cast<const StringLit*>(e) ||
-            dynamic_cast<const BinExpr*>(e) || dynamic_cast<const UnaryExpr*>(e)) return true;
-        if (auto* c = dynamic_cast<const CallExpr*>(e))
+        if (ast_as<const IntLit*>(e) || ast_as<const FloatLit*>(e) ||
+            ast_as<const BoolLit*>(e) || ast_as<const StringLit*>(e) ||
+            ast_as<const BinExpr*>(e) || ast_as<const UnaryExpr*>(e)) return true;
+        if (auto* c = ast_as<const CallExpr*>(e))
             return c->name == "len" && c->module_alias.empty() && !c->indirect_target && !c->lambda_target &&
                    ((!c->receiver && c->args.size() == 1) || (c->receiver && c->args.empty()));
-        if (auto* f = dynamic_cast<const FieldExpr*>(e)) return f->field == "len" && !struct_callable;
-        if (auto* ca = dynamic_cast<const CastExpr*>(e)) return !len_callable_type(ca->to.get());
+        if (auto* f = ast_as<const FieldExpr*>(e)) return f->field == "len" && !struct_callable;
+        if (auto* ca = ast_as<const CastExpr*>(e)) return !len_callable_type(ca->to.get());
         return false;
     }
     void len_scan_block(Block& b, bool& hit) const {
@@ -2691,28 +2692,28 @@ struct Checker {
                        : len_callable_type(ls.ty.get())) hit = true;
     }
     void len_scan_stmt(Stmt& s, bool& hit) const {
-        if (auto* ls = dynamic_cast<LetStmt*>(&s)) { len_scan_let(*ls, hit); return; }
-        if (auto* is = dynamic_cast<IfStmt*>(&s)) {
+        if (auto* ls = ast_as<LetStmt*>(&s)) { len_scan_let(*ls, hit); return; }
+        if (auto* is = ast_as<IfStmt*>(&s)) {
             for_each_if_arm(*is, [&](IfStmt& arm) { len_scan_block(arm.then_b, hit); },
                             [&](Block& eb) { len_scan_block(eb, hit); });
-        } else if (auto* ws = dynamic_cast<WhileStmt*>(&s)) { len_scan_block(ws->body, hit);
-        } else if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { len_scan_block(bs->block, hit);
-        } else if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
+        } else if (auto* ws = ast_as<WhileStmt*>(&s)) { len_scan_block(ws->body, hit);
+        } else if (auto* bs = ast_as<BlockStmt*>(&s)) { len_scan_block(bs->block, hit);
+        } else if (auto* fs = ast_as<ForStmt*>(&s)) {
             if (fs->init) len_scan_let(*fs->init, hit);
             len_scan_block(fs->body, hit);
-        } else if (auto* dw = dynamic_cast<DoWhileStmt*>(&s)) { len_scan_block(dw->body, hit);
-        } else if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) {
+        } else if (auto* dw = ast_as<DoWhileStmt*>(&s)) { len_scan_block(dw->body, hit);
+        } else if (auto* fe = ast_as<ForEachStmt*>(&s)) {
             if (fe->var == "len") hit = true;       // element type unknown here: assume callable
             len_scan_block(fe->body, hit);
-        } else if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
+        } else if (auto* sw = ast_as<SwitchStmt*>(&s)) {
             for (auto& c : sw->cases) len_scan_block(c.body, hit);
-        } else if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
+        } else if (auto* ms = ast_as<MatchStmt*>(&s)) {
             for (auto& arm : ms->arms) {
                 for (auto& spf : arm.struct_pat.fields)
                     if (spf.name == "len" && !spf.literal && len_struct_callable) hit = true;
                 len_scan_block(arm.body, hit);
             }
-        } else if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) {
+        } else if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
             len_scan_block(tc->try_body, hit); len_scan_block(tc->catch_body, hit);
         }
     }
@@ -2732,7 +2733,7 @@ struct Checker {
     bool len_callable_global_root = false;                  // a fn-typed global named len outside every namespace
     std::unordered_set<std::string> len_callable_global_ns;   // ... and the namespaces that hold one
     void rewrite_len_slot(ExprPtr& slot) {
-        auto* c = dynamic_cast<CallExpr*>(slot.get());
+        auto* c = ast_as<CallExpr*>(slot.get());
         if (!c || c->name != "len" || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
         if (len_post) {
             // After type-checking: resolve a receiver-form `x.len()` the checker
@@ -2743,7 +2744,7 @@ struct Checker {
             fe->loc = c->loc; fe->field = "len"; fe->from_len_call = true; fe->is_len = true;
             fe->base = std::move(c->receiver);
             const Type* bt = fe->base->ty;
-            if (auto* slit = dynamic_cast<const StringLit*>(fe->base.get())) fe->len_const = int64_t(slit->s.size());
+            if (auto* slit = ast_as<const StringLit*>(fe->base.get())) fe->len_const = int64_t(slit->s.size());
             else if (bt && !bt->is_slice && bt->array_len > 0) fe->len_const = int64_t(bt->array_len);
             fe->ty = intern(type_i64());
             slot = std::move(fe);
@@ -2900,21 +2901,21 @@ struct Checker {
     // Track direct lambdas and aliases so escape sites can reject them while
     // still allowing synchronous by-value lambda arguments.
     bool is_by_ref_capturing_lambda(const Expr& e) const {
-        if (auto* le = dynamic_cast<const LambdaExpr*>(&e)) {
+        if (auto* le = ast_as<const LambdaExpr*>(&e)) {
             return !le->ref_capture_names.empty() ||
                    std::any_of(le->capture_by_ref.begin(), le->capture_by_ref.end(),
                                [](bool v) { return v; });
         }
-        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) {
             const Var* v = lookup_local_var(id->name);
             return v && v->ty && v->ty->is_lambda && v->lambda_has_by_ref_capture;
         }
-        if (auto* cast = dynamic_cast<const CastExpr*>(&e))
+        if (auto* cast = ast_as<const CastExpr*>(&e))
             return is_by_ref_capturing_lambda(*cast->operand);
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+        if (auto* t = ast_as<const TernaryExpr*>(&e))
             return is_by_ref_capturing_lambda(*t->then_e) ||
                    is_by_ref_capturing_lambda(*t->else_e);
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e))
+        if (auto* a = ast_as<const AssignExpr*>(&e))
             return !a->compound && a->value && is_by_ref_capturing_lambda(*a->value);
         return false;
     }
@@ -2960,7 +2961,7 @@ struct Checker {
         // refuse to compile a marked fn without GC envs. Only a lambda LITERAL
         // with no captures is provably env-free; any other source (a local,
         // a param, an alias, a ternary) is assumed to carry captures.
-        const auto* lit = dynamic_cast<const LambdaExpr*>(&e);
+        const auto* lit = ast_as<const LambdaExpr*>(&e);
         if (!(lit && lit->captures.empty()) && current_func)
             current_func->lambda_env_escapes = true;
         sema_warn("lambda " + destination +
@@ -2994,8 +2995,8 @@ struct Checker {
     // call; returns the inferred element type or nullptr.
     const Type* infer_array_elem_ty_from_init(const Expr* init) {
         if (!init) return nullptr;
-        if (auto* c = dynamic_cast<const CallExpr*>(init)) return infer_array_elem_ty_from_call(c);
-        if (auto* cast = dynamic_cast<const CastExpr*>(init)) return infer_array_elem_ty_from_init(cast->operand.get());
+        if (auto* c = ast_as<const CallExpr*>(init)) return infer_array_elem_ty_from_call(c);
+        if (auto* cast = ast_as<const CastExpr*>(init)) return infer_array_elem_ty_from_init(cast->operand.get());
         return nullptr;
     }
     // Infer the element type for a for-each iterable expression: an inline
@@ -3004,10 +3005,10 @@ struct Checker {
     // assignment). Returns nullptr if the iterable is not a provable array
     // handle (the caller then rejects it as a non-iterable).
     const Type* infer_iterable_array_elem_ty(const Expr& iter) {
-        if (auto* c = dynamic_cast<const CallExpr*>(&iter)) {
+        if (auto* c = ast_as<const CallExpr*>(&iter)) {
             if (const Type* t = infer_array_elem_ty_from_call(c)) return t;
         }
-        if (auto* id = dynamic_cast<const Ident*>(&iter)) {
+        if (auto* id = ast_as<const Ident*>(&iter)) {
             if (const Var* v = lookup_local_var(id->name)) {
                 if (v->array_elem_ty) return v->array_elem_ty;
             }
@@ -3174,14 +3175,14 @@ struct Checker {
         if (!top || top->is_slice || top->array_len == 0) return false;
         const Expr* r = &base;
         while (true) {
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) {
+            if (auto* fe = ast_as<const FieldExpr*>(r)) {
                 const Type* st = type_of(*fe->base);
                 if (!st || st->is_slice || st->array_len > 0 || !is_registered_struct(st)) return false;
                 r = fe->base.get();
                 continue;
             }
-            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
-                if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
+            if (auto* ix = ast_as<const IndexExpr*>(r)) {
+                if (auto* inner = ast_as<const ViewExpr*>(ix->base.get())) {
                     const Type* at = type_of(*inner->base);
                     if (!at || at->is_slice || at->array_len == 0) return false;
                     r = inner->base.get();   // element of a view = element of the viewed array
@@ -3192,7 +3193,7 @@ struct Checker {
                 r = ix->base.get();
                 continue;
             }
-            auto* id = dynamic_cast<const Ident*>(r);
+            auto* id = ast_as<const Ident*>(r);
             return id && is_global(id->name);
         }
     }
@@ -3206,7 +3207,7 @@ struct Checker {
     // global storage (view_base_in_globals); an ArrayLit never is.
     bool is_local_array_view(const Expr& e) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::is_local_array_view");
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+        if (auto* vw = ast_as<const ViewExpr*>(&e)) {
             // GA-LANG-04: a sub-slice / `s[..]` of a SLICE borrows whatever the
             // slice borrows: answer for the base value itself.
             if (vw->base->ty && vw->base->ty->is_slice) return is_local_array_view(*vw->base);
@@ -3216,28 +3217,28 @@ struct Checker {
         }
         // A slice-typed ArrayLit materializes into a compiler frame temp
         // (alloc_arr_temp + MakeSlice): `return [1,2,3];` would dangle.
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        if (auto* al = ast_as<const ArrayLit*>(&e)) {
             if (al->ty && al->ty->is_slice) return true;
             for (const auto& el : al->elements)
                 if (el && is_local_array_view(*el)) return true;
             return false;
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             for (const auto& kv : sl->fields)
                 if (kv.second && is_local_array_view(*kv.second)) return true;
             return false;
         }
-        if (auto* cast = dynamic_cast<const CastExpr*>(&e))
+        if (auto* cast = ast_as<const CastExpr*>(&e))
             return is_local_array_view(*cast->operand);
         // A field/element read of a tainted aggregate (or of a slice that
         // points at this frame) may itself be a stack-backed slice.
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) {
             // GA-LANG-14 phase 2: `xs[..]` of a growable list is the slice `xs.s[0].v`; the list can move when it grows, so the
             // view stays in the frame (it may go down into calls and locals, never into a return, a global or a field).
             if (fe->tc_internal && (fe->field == "v" || fe->field == "b")) return true;
             return type_contains_slice(e.ty) && is_local_array_view(*fe->base);
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e))
+        if (auto* ix = ast_as<const IndexExpr*>(&e))
             return type_contains_slice(e.ty) && is_local_array_view(*ix->base);
         // A StringLit that resolved to slice<u8> (NOT promoted to a `string`
         // handle via implicit_to_string) backs into a compiler-hidden stack
@@ -3249,16 +3250,16 @@ struct Checker {
         // struct type), so this returns false for it — correct (the handle is
         // owned and persistent). sl->ty is set in the StringLit check_expr
         // case before any guard can run.
-        if (auto* sl = dynamic_cast<const StringLit*>(&e))
+        if (auto* sl = ast_as<const StringLit*>(&e))
             return sl->ty && sl->ty->is_slice;
-        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) {
             for (int i = int(scopes.size()) - 1; i >= 0; --i)
                 for (const auto& v : scopes[size_t(i)])
                     if (v.name == id->name) return v.local_array_view;
         }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+        if (auto* t = ast_as<const TernaryExpr*>(&e))
             return is_local_array_view(*t->then_e) || is_local_array_view(*t->else_e);
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e))
+        if (auto* a = ast_as<const AssignExpr*>(&e))
             return !a->compound && a->value && is_local_array_view(*a->value);
         // C5 propagation (Stage 2): a direct named script call whose callee
         // BORROWS one of its slice params into the return value, called with a
@@ -3273,7 +3274,7 @@ struct Checker {
         // handle or a host slice), never an alias of the caller's frame. Only
         // direct named script calls (not indirect / cross-module — those can't
         // be proven to borrow) propagate.
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             // Resolved by qualified key (XK-NS-RETAIN): after check_expr the
             // name is already qualified; the namespace context covers a call
             // inspected before its own check.
@@ -3354,7 +3355,7 @@ struct Checker {
     // walks up to 64 levels per node an expression walk visits.)
     const Type* prepass_path_type(const Expr& e, const PrepassEnv& env, int depth = 0) const {
         if (depth > 64) return nullptr;
-        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) {
             br_tick(br_name_units(id->name.size()));
             if (env.locals.count(id->name)) {
                 auto it = env.types.find(id->name);
@@ -3363,7 +3364,7 @@ struct Checker {
             const std::string gk = global_key_in(id->name, prepass_gns);
             return !gk.empty() ? globals.find(gk)->second.ty : nullptr;
         }
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) {
             br_tick(br_name_units(fe->field.size()));
             const Type* bt = prepass_path_type(*fe->base, env, depth + 1);
             if (bt) br_tick(bt->struct_name.size() >> 6);   // the layout lookup hashes it
@@ -3375,15 +3376,15 @@ struct Checker {
             auto f = L.fields.find(fe->field);
             return f != L.fields.end() ? f->second.ty : nullptr;
         }
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+        if (auto* vw = ast_as<const ViewExpr*>(&e)) {
             br_tick();
             // a view of a slice is that same slice type (array bases stay unknown here)
             const Type* bt = prepass_path_type(*vw->base, env, depth + 1);
             return (bt && bt->is_slice) ? bt : nullptr;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&e)) {
             br_tick();
-            if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
+            if (auto* inner = ast_as<const ViewExpr*>(ix->base.get())) {
                 const Type* bt = prepass_path_type(*inner->base, env, depth + 1);
                 if (bt && bt->is_slice && bt->elem) return bt->elem.get();
                 if (bt && !bt->is_slice && bt->array_len > 0 && bt->elem) return bt->elem.get();
@@ -3407,37 +3408,37 @@ struct Checker {
                          const PrepassEnv& env) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::expr_refs_alias");
         br_tick();   // one metered step per node visited (compute_borrow_retain)
-        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) {
             br_tick(id->name.size() >> 6);
             return names.count(id->name) != 0;
         }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e))
+        if (auto* v = ast_as<const ViewExpr*>(&e))
             return expr_refs_alias(*v->base, names, env);
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) {
             if (!prepass_may_hold_slice(prepass_path_type(e, env))) return false;
             return expr_refs_alias(*fe->base, names, env);
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&e)) {
             if (!prepass_may_hold_slice(prepass_path_type(e, env))) return false;
             return expr_refs_alias(*ix->base, names, env);
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             for (const auto& kv : sl->fields)
                 if (kv.second && expr_refs_alias(*kv.second, names, env)) return true;
             return false;
         }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        if (auto* al = ast_as<const ArrayLit*>(&e)) {
             for (const auto& el : al->elements)
                 if (el && expr_refs_alias(*el, names, env)) return true;
             return false;
         }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+        if (auto* t = ast_as<const TernaryExpr*>(&e))
             return expr_refs_alias(*t->then_e, names, env) || expr_refs_alias(*t->else_e, names, env);
-        if (auto* cast = dynamic_cast<const CastExpr*>(&e))
+        if (auto* cast = ast_as<const CastExpr*>(&e))
             return expr_refs_alias(*cast->operand, names, env);
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e))
+        if (auto* a = ast_as<const AssignExpr*>(&e))
             return !a->compound && a->value && expr_refs_alias(*a->value, names, env);
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             // RC44: the result of a call whose body is not resolved here (a
             // fn handle / lambda value, cross-module, retaining native) may
             // be one of its slice arguments: borrowed if any possible target
@@ -3496,7 +3497,7 @@ struct Checker {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_stmt_for_escapes");
         ++out.nodes;
         const Stmt* s = &st;
-        if (auto* rs = dynamic_cast<const ReturnStmt*>(s)) {
+        if (auto* rs = ast_as<const ReturnStmt*>(s)) {
             if (rs->value) {
                 out.return_values.push_back(rs->value.get());
                 // F65: a retaining call INSIDE the return value
@@ -3506,25 +3507,25 @@ struct Checker {
             return;
         }
         // F65: try/catch bodies, throw and yield values.
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(s)) {
+        if (auto* tc = ast_as<const TryCatchStmt*>(s)) {
             scan_body_for_escapes(tc->try_body, out);
             if (!tc->catch_name.empty()) out.names.push_back(tc->catch_name);
             scan_body_for_escapes(tc->catch_body, out);
             return;
         }
-        if (auto* th = dynamic_cast<const ThrowStmt*>(s)) {
+        if (auto* th = ast_as<const ThrowStmt*>(s)) {
             if (th->value) scan_expr_for_escapes(*th->value, out);
             return;
         }
-        if (auto* ys = dynamic_cast<const YieldStmt*>(s)) {
+        if (auto* ys = ast_as<const YieldStmt*>(s)) {
             if (ys->value) {
                 out.return_values.push_back(ys->value.get());   // a yield hands the value out
                 scan_expr_for_escapes(*ys->value, out);
             }
             return;
         }
-        if (auto* es = dynamic_cast<const ExprStmt*>(s)) { scan_expr_for_escapes(*es->expr, out); return; }
-        if (auto* ls = dynamic_cast<const LetStmt*>(s)) {
+        if (auto* es = ast_as<const ExprStmt*>(s)) { scan_expr_for_escapes(*es->expr, out); return; }
+        if (auto* ls = ast_as<const LetStmt*>(s)) {
             out.lets.push_back({ls->name, ls->ty.get(), ls->init.get(), ls->const_kw});
             out.names.push_back(ls->name);
             if (ls->init) scan_expr_for_escapes(*ls->init, out);
@@ -3532,33 +3533,33 @@ struct Checker {
         }
         // A defer may carry an AssignExpr (defer g = s;) that stores at
         // block exit, or a retaining call.
-        if (auto* ds = dynamic_cast<const DeferStmt*>(s)) { if (ds->expr) scan_expr_for_escapes(*ds->expr, out); return; }
-        if (auto* dl = dynamic_cast<const DeleteStmt*>(s)) { if (dl->expr) scan_expr_for_escapes(*dl->expr, out); return; }
-        if (auto* is = dynamic_cast<const IfStmt*>(s)) {
+        if (auto* ds = ast_as<const DeferStmt*>(s)) { if (ds->expr) scan_expr_for_escapes(*ds->expr, out); return; }
+        if (auto* dl = ast_as<const DeleteStmt*>(s)) { if (dl->expr) scan_expr_for_escapes(*dl->expr, out); return; }
+        if (auto* is = ast_as<const IfStmt*>(s)) {
             for_each_if_arm(*is, [&](const IfStmt& arm) {
                 if (arm.cond) scan_expr_for_escapes(*arm.cond, out);
                 scan_body_for_escapes(arm.then_b, out);
             }, [&](const Block& eb) { scan_body_for_escapes(eb, out); });
             return;
         }
-        if (auto* ws = dynamic_cast<const WhileStmt*>(s)) {
+        if (auto* ws = ast_as<const WhileStmt*>(s)) {
             if (ws->cond) scan_expr_for_escapes(*ws->cond, out);
             scan_body_for_escapes(ws->body, out);
             return;
         }
-        if (auto* fs = dynamic_cast<const ForStmt*>(s)) {
+        if (auto* fs = ast_as<const ForStmt*>(s)) {
             if (fs->init) scan_stmt_for_escapes(*fs->init, out);
             if (fs->cond) scan_expr_for_escapes(*fs->cond, out);
             if (fs->step) scan_expr_for_escapes(*fs->step, out);
             scan_body_for_escapes(fs->body, out);
             return;
         }
-        if (auto* dw = dynamic_cast<const DoWhileStmt*>(s)) {
+        if (auto* dw = ast_as<const DoWhileStmt*>(s)) {
             scan_body_for_escapes(dw->body, out);
             if (dw->cond) scan_expr_for_escapes(*dw->cond, out);
             return;
         }
-        if (auto* fe = dynamic_cast<const ForEachStmt*>(s)) {
+        if (auto* fe = ast_as<const ForEachStmt*>(s)) {
             if (fe->iter) {
                 scan_expr_for_escapes(*fe->iter, out);
                 out.binds.push_back({fe->var, fe->iter.get()});
@@ -3568,13 +3569,13 @@ struct Checker {
             scan_body_for_escapes(fe->body, out);
             return;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(s)) { scan_body_for_escapes(bs->block, out); return; }
-        if (auto* sw = dynamic_cast<const SwitchStmt*>(s)) {
+        if (auto* bs = ast_as<const BlockStmt*>(s)) { scan_body_for_escapes(bs->block, out); return; }
+        if (auto* sw = ast_as<const SwitchStmt*>(s)) {
             if (sw->subject) scan_expr_for_escapes(*sw->subject, out);
             for (const auto& c : sw->cases) scan_body_for_escapes(c.body, out);
             return;
         }
-        if (auto* ms = dynamic_cast<const MatchStmt*>(s)) {
+        if (auto* ms = ast_as<const MatchStmt*>(s)) {
             if (ms->subject) scan_expr_for_escapes(*ms->subject, out);
             for (const auto& arm : ms->arms) {
                 if (arm.has_struct_pat)
@@ -3595,7 +3596,7 @@ struct Checker {
     void scan_expr_for_escapes(const Expr& e, BorrowScan& out) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_expr_for_escapes");
         ++out.nodes;
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
+        if (auto* a = ast_as<const AssignExpr*>(&e)) {
             if (a->target) out.write_targets.push_back(a->target.get());
             if (!a->compound && a->target && a->value)
                 out.stores.push_back({a->target.get(), a->value.get()});
@@ -3604,13 +3605,13 @@ struct Checker {
             if (a->target) scan_expr_for_escapes(*a->target, out);
             return;
         }
-        if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+        if (auto* b = ast_as<const BinExpr*>(&e)) {
             scan_expr_for_escapes(*b->lhs, out);
             scan_expr_for_escapes(*b->rhs, out);
             return;
         }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) { scan_expr_for_escapes(*u->operand, out); return; }
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) { scan_expr_for_escapes(*u->operand, out); return; }
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             out.script_calls.push_back(c);
             if (c->receiver) scan_expr_for_escapes(*c->receiver, out);
             for (const auto& a : c->args) scan_expr_for_escapes(*a, out);
@@ -3618,35 +3619,35 @@ struct Checker {
             if (c->lambda_target) scan_expr_for_escapes(*c->lambda_target, out);
             return;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&e)) {
             scan_expr_for_escapes(*ix->base, out);
             scan_expr_for_escapes(*ix->index, out);
             return;
         }
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) { scan_expr_for_escapes(*fe->base, out); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) { scan_expr_for_escapes(*fe->base, out); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             if (t->cond) scan_expr_for_escapes(*t->cond, out);
             scan_expr_for_escapes(*t->then_e, out);
             scan_expr_for_escapes(*t->else_e, out);
             return;
         }
-        if (auto* cast = dynamic_cast<const CastExpr*>(&e)) { scan_expr_for_escapes(*cast->operand, out); return; }
+        if (auto* cast = ast_as<const CastExpr*>(&e)) { scan_expr_for_escapes(*cast->operand, out); return; }
         // F65: struct/array literal fields can hold retaining calls.
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             for (const auto& kv : sl->fields) if (kv.second) scan_expr_for_escapes(*kv.second, out);
             return;
         }
-        if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+        if (auto* ne = ast_as<const NewExpr*>(&e)) {
             for (const auto& kv : ne->fields) if (kv.second) scan_expr_for_escapes(*kv.second, out);
             for (const auto& a : ne->args) if (a) scan_expr_for_escapes(*a, out);
             return;
         }
-        if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+        if (auto* d = ast_as<const DerefExpr*>(&e)) {
             if (d->operand) scan_expr_for_escapes(*d->operand, out);
             return;
         }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        if (auto* al = ast_as<const ArrayLit*>(&e)) {
             for (const auto& el : al->elements) if (el) scan_expr_for_escapes(*el, out);
             return;
         }
@@ -3659,11 +3660,11 @@ struct Checker {
     static std::string assign_root_name(const Expr& target) {
         const Expr* r = &target;
         while (true) {
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
-            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) { r = ix->base.get(); continue; }
+            if (auto* fe = ast_as<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+            if (auto* ix = ast_as<const IndexExpr*>(r)) { r = ix->base.get(); continue; }
             break;
         }
-        auto* id = dynamic_cast<const Ident*>(r);
+        auto* id = ast_as<const Ident*>(r);
         return id ? id->name : std::string();
     }
     // May a store to `target` write memory that outlives this call? True for a
@@ -3673,15 +3674,15 @@ struct Checker {
     bool store_target_may_escape(const Expr& target, const PrepassEnv& env) const {
         const Expr* r = &target;
         while (true) {
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
-            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+            if (auto* fe = ast_as<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+            if (auto* ix = ast_as<const IndexExpr*>(r)) {
                 const Type* bt = prepass_path_type(*ix->base, env);
                 if (!bt || bt->is_slice) return true;
                 r = ix->base.get(); continue;
             }
             break;
         }
-        auto* id = dynamic_cast<const Ident*>(r);
+        auto* id = ast_as<const Ident*>(r);
         if (!id) return true;
         if (is_global_in(id->name, prepass_gns)) return true;
         return false;
@@ -3732,37 +3733,37 @@ struct Checker {
         // DepthGuard fails the compile on absurd nesting: a missed name would
         // make the closure unsound, so never silently truncate.
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::collect_ident_names");
-        if (auto* id = dynamic_cast<const Ident*>(&e)) { out.insert(id->name); return; }
-        if (auto* b = dynamic_cast<const BinExpr*>(&e)) { collect_ident_names(*b->lhs, out); collect_ident_names(*b->rhs, out); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) { collect_ident_names(*u->operand, out); return; }
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) { out.insert(id->name); return; }
+        if (auto* b = ast_as<const BinExpr*>(&e)) { collect_ident_names(*b->lhs, out); collect_ident_names(*b->rhs, out); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) { collect_ident_names(*u->operand, out); return; }
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             if (c->receiver) collect_ident_names(*c->receiver, out);
             for (const auto& a : c->args) if (a) collect_ident_names(*a, out);
             if (c->indirect_target) collect_ident_names(*c->indirect_target, out);
             if (c->lambda_target) collect_ident_names(*c->lambda_target, out);
             return;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) { collect_ident_names(*ix->base, out); collect_ident_names(*ix->index, out); return; }
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) { collect_ident_names(*fe->base, out); return; }
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) { collect_ident_names(*v->base, out); if (v->lo) collect_ident_names(*v->lo, out); if (v->hi) collect_ident_names(*v->hi, out); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&e)) { collect_ident_names(*ix->base, out); collect_ident_names(*ix->index, out); return; }
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) { collect_ident_names(*fe->base, out); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&e)) { collect_ident_names(*v->base, out); if (v->lo) collect_ident_names(*v->lo, out); if (v->hi) collect_ident_names(*v->hi, out); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             if (t->cond) collect_ident_names(*t->cond, out);
             collect_ident_names(*t->then_e, out); collect_ident_names(*t->else_e, out); return;
         }
-        if (auto* cast = dynamic_cast<const CastExpr*>(&e)) { collect_ident_names(*cast->operand, out); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
+        if (auto* cast = ast_as<const CastExpr*>(&e)) { collect_ident_names(*cast->operand, out); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&e)) {
             if (a->target) collect_ident_names(*a->target, out);
             if (a->value) collect_ident_names(*a->value, out);
             return;
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) { for (const auto& kv : sl->fields) if (kv.second) collect_ident_names(*kv.second, out); return; }
-        if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) { for (const auto& kv : sl->fields) if (kv.second) collect_ident_names(*kv.second, out); return; }
+        if (auto* ne = ast_as<const NewExpr*>(&e)) {
             for (const auto& kv : ne->fields) if (kv.second) collect_ident_names(*kv.second, out);
             for (const auto& a : ne->args) if (a) collect_ident_names(*a, out);
             return;
         }
-        if (auto* d = dynamic_cast<const DerefExpr*>(&e)) { if (d->operand) collect_ident_names(*d->operand, out); return; }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) { for (const auto& el : al->elements) if (el) collect_ident_names(*el, out); return; }
+        if (auto* d = ast_as<const DerefExpr*>(&e)) { if (d->operand) collect_ident_names(*d->operand, out); return; }
+        if (auto* al = ast_as<const ArrayLit*>(&e)) { for (const auto& el : al->elements) if (el) collect_ident_names(*el, out); return; }
     }
     PrepassGraph build_prepass_graph(const BorrowScan& scan, const PrepassEnv& env) const {
         PrepassGraph g;
@@ -3772,7 +3773,7 @@ struct Checker {
             std::string root = assign_root_name(*st.first);
             if (root.empty() || !env.locals.count(root)) continue;
             const Type* want = nullptr;
-            if (dynamic_cast<const Ident*>(st.first)) {
+            if (ast_as<const Ident*>(st.first)) {
                 auto it = env.types.find(root);
                 if (it != env.types.end()) want = it->second;
             } else {
@@ -4299,8 +4300,8 @@ struct Checker {
                             // the chain must index a slice (a plain `s = x` or a field of a by-value
                             // struct copy is not a write through the view)
                             for (const Expr* r = t;;) {
-                                if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
-                                if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+                                if (auto* fe = ast_as<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+                                if (auto* ix = ast_as<const IndexExpr*>(r)) {
                                     const Type* bt = prepass_path_type(*ix->base, wi.env);
                                     if (!bt || bt->is_slice) { w = true; break; }
                                     r = ix->base.get(); continue;
@@ -4356,7 +4357,7 @@ struct Checker {
         // A name counts as global only if no local, parameter, capture or
         // binding of the same name exists ANYWHERE in the fn (flow-insensitive,
         // so never less conservative than the scoped check).
-        if (auto* vw = dynamic_cast<const ViewExpr*>(&e)) {
+        if (auto* vw = ast_as<const ViewExpr*>(&e)) {
             // GA-LANG-04: a view of a SLICE base is as local as the base is.
             // An unknown base type keeps the conservative answer (local).
             const Type* bt = prepass_path_type(*vw->base, env);
@@ -4367,15 +4368,15 @@ struct Checker {
                     return !env.locals.count(n) && !env.captures.count(n) && is_global_in(n, prepass_gns);
                 });
         }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        if (auto* al = ast_as<const ArrayLit*>(&e)) {
             if (!want || want->is_slice) return true;          // frame-temp backed slice literal
             for (const auto& el : al->elements)
                 if (el && prepass_may_local_view(*el, T, env, want->elem.get())) return true;
             return false;
         }
-        if (dynamic_cast<const StringLit*>(&e))
+        if (ast_as<const StringLit*>(&e))
             return !want || want->is_slice;                    // slice<u8> literal: frame temp
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             const StructLayout* L = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
             for (const auto& kv : sl->fields) {
                 const Type* ft = nullptr;
@@ -4384,23 +4385,23 @@ struct Checker {
             }
             return false;
         }
-        if (auto* id = dynamic_cast<const Ident*>(&e)) return T.count(id->name) != 0;
-        if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) return T.count(id->name) != 0;
+        if (auto* fe = ast_as<const FieldExpr*>(&e)) {
             if (!prepass_may_hold_slice(prepass_path_type(e, env))) return false;
             return prepass_may_local_view(*fe->base, T, env, nullptr);
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+        if (auto* ix = ast_as<const IndexExpr*>(&e)) {
             if (!prepass_may_hold_slice(prepass_path_type(e, env))) return false;
             return prepass_may_local_view(*ix->base, T, env, nullptr);
         }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+        if (auto* t = ast_as<const TernaryExpr*>(&e))
             return prepass_may_local_view(*t->then_e, T, env, want) ||
                    prepass_may_local_view(*t->else_e, T, env, want);
-        if (auto* cast = dynamic_cast<const CastExpr*>(&e))
+        if (auto* cast = ast_as<const CastExpr*>(&e))
             return prepass_may_local_view(*cast->operand, T, env, nullptr);
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e))
+        if (auto* a = ast_as<const AssignExpr*>(&e))
             return !a->compound && a->value && prepass_may_local_view(*a->value, T, env, nullptr);
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             auto ssi = script_sigs.find(resolve_script_call_key(*c, prepass_ns));
             if (ssi == script_sigs.end()) return false;
             for (size_t j : ssi->second.borrowed_params) {
@@ -4434,35 +4435,35 @@ struct Checker {
     std::string prepass_const_view_root(const Expr& e, const std::unordered_map<std::string, std::string>& roots,
                                         const PrepassEnv& env, const std::unordered_set<std::string>& const_locals) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::prepass_const_view_root");
-        if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+        if (auto* v = ast_as<const ViewExpr*>(&e)) {
             const Type* bt = v->base ? prepass_path_type(*v->base, env) : nullptr;
             // A sub-slice of a const view is a const view (see const_view_source). The base
             // may be a slice-typed local or another view expression.
-            if (v->base && (dynamic_cast<const ViewExpr*>(v->base.get()) || (bt && bt->is_slice)))
+            if (v->base && (ast_as<const ViewExpr*>(v->base.get()) || (bt && bt->is_slice)))
                 return prepass_const_view_root(*v->base, roots, env, const_locals);
             if (!bt || bt->is_slice || bt->is_gc_ref || bt->array_len == 0) return "";
             const Expr* r = v->base.get();
             while (true) {
-                if (auto* fe = dynamic_cast<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
-                if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+                if (auto* fe = ast_as<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
+                if (auto* ix = ast_as<const IndexExpr*>(r)) {
                     const Type* ibt = prepass_path_type(*ix->base, env);
                     if (!ibt || ibt->is_slice || ibt->is_gc_ref || ibt->array_len == 0) return "";
                     r = ix->base.get(); continue;
                 }
                 break;
             }
-            auto* id = dynamic_cast<const Ident*>(r);
+            auto* id = ast_as<const Ident*>(r);
             if (!id) return "";
             if (env.locals.count(id->name) || env.captures.count(id->name))
                 return const_locals.count(id->name) ? id->name : "";
             const GlobalVar* gi = find_global_in(id->name, prepass_gns);
             return gi && gi->is_const ? id->name : "";
         }
-        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+        if (auto* id = ast_as<const Ident*>(&e)) {
             auto it = roots.find(id->name);
             return (it != roots.end() && env.locals.count(id->name)) ? it->second : "";
         }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+        if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             std::string a = t->then_e ? prepass_const_view_root(*t->then_e, roots, env, const_locals) : "";
             return !a.empty() ? a : (t->else_e ? prepass_const_view_root(*t->else_e, roots, env, const_locals) : "");
         }
@@ -4578,18 +4579,18 @@ struct Checker {
     }
 
     static bool is_lvalue(const Expr& e) {
-        return dynamic_cast<const Ident*>(&e) || dynamic_cast<const IndexExpr*>(&e) ||
-               dynamic_cast<const FieldExpr*>(&e) || dynamic_cast<const DerefExpr*>(&e);
+        return ast_as<const Ident*>(&e) || ast_as<const IndexExpr*>(&e) ||
+               ast_as<const FieldExpr*>(&e) || ast_as<const DerefExpr*>(&e);
     }
     static bool is_addressable_place(const Expr& target) {
         const Expr* r = &target;
         while (true) {
-            if (dynamic_cast<const DerefExpr*>(r)) return true;  // GC heap storage behind pointer
-            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) {
+            if (ast_as<const DerefExpr*>(r)) return true;  // GC heap storage behind pointer
+            if (auto* fe = ast_as<const FieldExpr*>(r)) {
                 if (fe->base && fe->base->ty && fe->base->ty->is_gc_ref) return true;  // heap struct field
                 r = fe->base.get(); continue;
             }
-            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+            if (auto* ix = ast_as<const IndexExpr*>(r)) {
                 const Type* bt = ix->base ? ix->base->ty : nullptr;
                 if (bt && bt->array_len > 0 && !bt->is_slice) { r = ix->base.get(); continue; }
                 return true;   // slice / handle element: storage lives behind the base value
@@ -4597,7 +4598,7 @@ struct Checker {
             break;
         }
         if (!r) return true;   // malformed base: already reported elsewhere
-        return dynamic_cast<const Ident*>(r) != nullptr;
+        return ast_as<const Ident*>(r) != nullptr;
     }
 
     // --- expression type-check. returns resolved type (or nullptr on error).
@@ -4671,17 +4672,17 @@ struct Checker {
         return false;
     }
     static bool stmt_breaks_out(const Stmt& st) {
-        if (dynamic_cast<const BreakStmt*>(&st)) return true;
-        if (auto* is = dynamic_cast<const IfStmt*>(&st)) {
+        if (ast_as<const BreakStmt*>(&st)) return true;
+        if (auto* is = ast_as<const IfStmt*>(&st)) {
             bool hit = false;
             for_each_if_arm(*is, [&](const IfStmt& arm) { if (block_breaks_out(arm.then_b)) hit = true; },
                                  [&](const Block& eb) { if (block_breaks_out(eb)) hit = true; });
             return hit;
         }
-        if (auto* bs = dynamic_cast<const BlockStmt*>(&st)) return block_breaks_out(bs->block);
-        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&st))
+        if (auto* bs = ast_as<const BlockStmt*>(&st)) return block_breaks_out(bs->block);
+        if (auto* tc = ast_as<const TryCatchStmt*>(&st))
             return block_breaks_out(tc->try_body) || block_breaks_out(tc->catch_body);
-        if (auto* ms = dynamic_cast<const MatchStmt*>(&st)) {
+        if (auto* ms = ast_as<const MatchStmt*>(&st)) {
             for (const auto& arm : ms->arms) if (block_breaks_out(arm.body)) return true;
             return false;
         }
@@ -4693,7 +4694,7 @@ struct Checker {
         for (int depth = 0; depth < 256; ++depth) {
             if (cur->stmts.empty()) return nullptr;
             const Stmt* last = cur->stmts.back().get();
-            auto* bs = dynamic_cast<const BlockStmt*>(last);
+            auto* bs = ast_as<const BlockStmt*>(last);
             if (!bs) return last;
             if (bs->block.stmts.empty()) return last;
             cur = &bs->block;
@@ -4706,11 +4707,11 @@ struct Checker {
     // in `if (c) { return 1; } else { return 2; }`).
     static bool stmt_never_falls_through(const Stmt* s, int depth = 0) {
         if (!s || depth > 64) return false;
-        if (dynamic_cast<const ReturnStmt*>(s) || dynamic_cast<const BreakStmt*>(s) ||
-            dynamic_cast<const ContinueStmt*>(s)) return true;
-        if (auto* bs = dynamic_cast<const BlockStmt*>(s))
+        if (ast_as<const ReturnStmt*>(s) || ast_as<const BreakStmt*>(s) ||
+            ast_as<const ContinueStmt*>(s)) return true;
+        if (auto* bs = ast_as<const BlockStmt*>(s))
             return !bs->block.stmts.empty() && stmt_never_falls_through(bs->block.stmts.back().get(), depth + 1);
-        if (auto* is = dynamic_cast<const IfStmt*>(s)) {
+        if (auto* is = ast_as<const IfStmt*>(s)) {
             if (!is->has_else) return false;
             return !is->then_b.stmts.empty() && stmt_never_falls_through(is->then_b.stmts.back().get(), depth + 1) &&
                    !is->else_b.stmts.empty() && stmt_never_falls_through(is->else_b.stmts.back().get(), depth + 1);
@@ -4901,7 +4902,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     }
     struct DepthRestore { int& d; ~DepthRestore() { --d; } } dr{check_depth};
     // default: literals get expected type via adaptation where applicable
-    if (auto* lit = dynamic_cast<IntLit*>(&e)) {
+    if (auto* lit = ast_as<IntLit*>(&e)) {
         if (expected) adapt_int_lit(*lit, expected);
         if (!lit->ty) lit->ty = intern(make_prim(lit->is_char ? Prim::U8 : Prim::I64));   // 'A' is a u8 unless the context asks for another integer type
         if (lit->wide && lit->ty->prim != Prim::U64 && !defer_wide_check)
@@ -4910,7 +4911,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = lit->ty;
         return e.ty;
     }
-    if (auto* lit = dynamic_cast<FloatLit*>(&e)) {
+    if (auto* lit = ast_as<FloatLit*>(&e)) {
         // `f` suffix is authoritative (f32); else adapt to expected or default f64
         if (lit->is_f32) lit->ty = intern(make_prim(Prim::F32));
         else if (expected && expected->prim == Prim::F32) lit->ty = intern(make_prim(Prim::F32));
@@ -4921,8 +4922,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 "use a smaller number, or make the variable f64", lit->loc.line, lit->loc.col);
         e.ty = lit->ty; return e.ty;
     }
-    if (auto* lit = dynamic_cast<BoolLit*>(&e)) { e.ty = lit->ty = &type_bool(); return e.ty; }
-    if (auto* nl = dynamic_cast<NullLit*>(&e)) {
+    if (auto* lit = ast_as<BoolLit*>(&e)) { e.ty = lit->ty = &type_bool(); return e.ty; }
+    if (auto* nl = ast_as<NullLit*>(&e)) {
         if (prog) prog->uses_gc_heap = true;
         if (expected && expected->is_gc_ref) {
             e.ty = nl->ty = expected;
@@ -4931,7 +4932,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* ne = dynamic_cast<NewExpr*>(&e)) {
+    if (auto* ne = ast_as<NewExpr*>(&e)) {
         if (prog) prog->uses_gc_heap = true;
         // Resolve named type inside alloc_ty (structs, typed enums, handles, nested `*T`).
         std::function<void(Type&)> resolve_alloc = [&](Type& t) {
@@ -5061,7 +5062,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(make_gc_ref(std::make_shared<Type>(*aty)));
         return e.ty;
     }
-    if (auto* d = dynamic_cast<DerefExpr*>(&e)) {
+    if (auto* d = ast_as<DerefExpr*>(&e)) {
         const Type* bt = check_expr(*d->operand);
         if (!bt || !bt->is_gc_ref || !bt->elem) {
             sema_err("cannot dereference non-pointer type '" + (bt ? bt->to_string() : std::string("?")) + "'",
@@ -5072,7 +5073,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(*bt->elem);
         return e.ty;
     }
-    if (auto* lit = dynamic_cast<StringLit*>(&e)) {
+    if (auto* lit = ast_as<StringLit*>(&e)) {
         // string literal -> slice<u8> (rodata, docs/spec/MEMORY_AND_GC.md Section 6). Bake a
         // stable-address copy into the Program's rodata store so codegen can
         // emit an absolute pointer immediate (same lifetime contract as the
@@ -5135,7 +5136,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* id = dynamic_cast<Ident*>(&e)) {
+    if (auto* id = ast_as<Ident*>(&e)) {
         if (const Var* ov = lookup_local_var(id->name); ov && ov->from_outer_frame) {
             sema_err("lambda body references '" + id->name + "' from an enclosing frame without "
                 "capturing it", id->loc.line, id->loc.col);
@@ -5167,10 +5168,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     // The handle IS the slot index, baked as an i64 literal — a COMPILE-TIME
     // reification, not a runtime value. We stash the slot on the AST node for
     // codegen; the first-class-ness lives at the CALL site (handle(args)), not here.
-    if (auto* le = dynamic_cast<LambdaExpr*>(&e)) {
+    if (auto* le = ast_as<LambdaExpr*>(&e)) {
         return check_lambda(*le);
     }
-    if (auto* h = dynamic_cast<FnHandleExpr*>(&e)) {
+    if (auto* h = ast_as<FnHandleExpr*>(&e)) {
         // v1.0 Tier 2 cross-module handle `&mod::fn` (docs/MODULES.md + plan_FUNCTION_REFS.md):
         // resolve against the host-provided ModuleExportTable, stamp the
         // target module's registry id + the fn's slot, and build a
@@ -5266,7 +5267,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 h->loc.line, h->loc.col);
             e.ty = err_type(); return e.ty;
         }
-        auto* id = dynamic_cast<Ident*>(h->operand.get());
+        auto* id = ast_as<Ident*>(h->operand.get());
         if (!id) {
             sema_err("'&' may only be applied to a function name, not an expression", h->loc.line, h->loc.col);
             e.ty = err_type(); return e.ty;
@@ -5322,7 +5323,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         t.recorded_ret = std::make_shared<Type>(*target->ret);
         e.ty = intern(t); return e.ty;
     }
-    if (auto* c = dynamic_cast<CallExpr*>(&e)) {
+    if (auto* c = ast_as<CallExpr*>(&e)) {
         // v1.0 Tier 2 first-class call (docs/planning/plan_FUNCTION_REFS.md §4.3): handle(args).
         // The target is a RUNTIME i64 fn handle, not a compile-time-known name.
         // Type the target; it must be a fn handle. If it carries a recorded sig,
@@ -5764,7 +5765,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const StructLayout* layout = is_registered_struct(sty) ? &structs->at(sty->struct_name) : nullptr;
                 if (c->name == "len" && c->args.empty() && len_struct_callable && rty) {
                     // GA-LANG-04: `x.len()` left for the type (see rewrite_len_slot).
-                    const bool lenable = dynamic_cast<const StringLit*>(c->receiver.get()) ||
+                    const bool lenable = ast_as<const StringLit*>(c->receiver.get()) ||
                         rty->is_slice || (rty->array_len > 0 && !rty->is_gc_ref);
                     if (lenable && !layout) {
                         c->len_pending = true;
@@ -6013,8 +6014,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                      c->loc.line, c->loc.col);
                         }
                     } else if (c->name == "assert_eq_str") {
-                        auto* sa = dynamic_cast<StringLit*>(c->args[0].get());
-                        auto* sb = dynamic_cast<StringLit*>(c->args[1].get());
+                        auto* sa = ast_as<StringLit*>(c->args[0].get());
+                        auto* sb = ast_as<StringLit*>(c->args[1].get());
                         if (sa && sb) {
                             if (sa->s == sb->s) c->elided = true;
                             else sema_err("assert_eq_str(\"" + sa->s + "\", \"" + sb->s +
@@ -6177,7 +6178,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         e.ty = ret_ty; return ret_ty;
     }
-    if (auto* b = dynamic_cast<BinExpr*>(&e)) {
+    if (auto* b = ast_as<BinExpr*>(&e)) {
         // Left-spine pre-check (stack-overflow hardening): a flat chain
         // `a + b + c + ...` (or an f-string, which desugars to one) is a
         // left-leaning BinExpr spine, and checking it by plain recursion costs
@@ -6194,7 +6195,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             prechecked_lhs.erase(cached);
         } else {
             std::vector<BinExpr*> spine;
-            for (auto* x = dynamic_cast<BinExpr*>(b->lhs.get()); x; x = dynamic_cast<BinExpr*>(x->lhs.get())) {
+            for (auto* x = ast_as<BinExpr*>(b->lhs.get()); x; x = ast_as<BinExpr*>(x->lhs.get())) {
                 if (prechecked_lhs.count(x)) break;
                 spine.push_back(x);
             }
@@ -6209,7 +6210,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             } else {
                 // a literal lhs is re-checked with the rhs type below, which is
                 // where a wide (u64-only) literal gets its type
-                const bool lit_lhs = dynamic_cast<IntLit*>(b->lhs.get()) != nullptr;
+                const bool lit_lhs = ast_as<IntLit*>(b->lhs.get()) != nullptr;
                 const bool saved = defer_wide_check;
                 if (lit_lhs) defer_wide_check = true;
                 // a float literal expression takes the wanted float type (`let f: f32 = 0.5 * 0.5`)
@@ -6228,7 +6229,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // rhs-gets-lhs's-type path above - without this, string
         // concatenation would silently only work in one operand order, which
         // is surprising since `+` reads as commutative for strings.
-        if (dynamic_cast<IntLit*>(b->lhs.get()) || dynamic_cast<FloatLit*>(b->lhs.get()) || dynamic_cast<StringLit*>(b->lhs.get())) {
+        if (ast_as<IntLit*>(b->lhs.get()) || ast_as<FloatLit*>(b->lhs.get()) || ast_as<StringLit*>(b->lhs.get())) {
             lt = check_expr(*b->lhs, rt);
         }
         // comparison/logical produce bool; arithmetic require same numeric type
@@ -6456,11 +6457,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         e.ty = lt; return e.ty;
     }
-    if (auto* u = dynamic_cast<UnaryExpr*>(&e)) {
+    if (auto* u = ast_as<UnaryExpr*>(&e)) {
         // `-9223372036854775808`: the literal is 2^63 (wide) and its negation is
         // exactly INT64_MIN, a legal i64.
         if (u->op == UnaryExpr::Op::Neg)
-            if (auto* wl = dynamic_cast<IntLit*>(u->operand.get()); wl && wl->wide && wl->v == INT64_MIN) wl->wide = false;
+            if (auto* wl = ast_as<IntLit*>(u->operand.get()); wl && wl->wide && wl->v == INT64_MIN) wl->wide = false;
         const Type* ot = check_expr(*u->operand, u->op == UnaryExpr::Op::Neg && expected && expected->is_float() ? expected : nullptr);
         if (is_err_ty(ot)) { e.ty = u->op == UnaryExpr::Op::Not ? &type_bool() : ot; return e.ty; }
         if (u->op == UnaryExpr::Op::Not) {
@@ -6475,10 +6476,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* c = dynamic_cast<CastExpr*>(&e)) {
+    if (auto* c = ast_as<CastExpr*>(&e)) {
         // `18446744073709551615 as u64`: the cast names the type of a wide literal
         const Type* to = intern(*c->to);
-        const auto* wide_op = dynamic_cast<const IntLit*>(c->operand.get());
+        const auto* wide_op = ast_as<const IntLit*>(c->operand.get());
         const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
         // Explicit v1 cast matrix.  No representation reinterpretation is
         // permitted: slices, aggregates, opaque handles, bool, and function
@@ -6503,13 +6504,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 "' to '" + to->to_string() + "'", c->loc.line, c->loc.col);
             e.ty = err_type(); return e.ty;   // the failed cast stays quiet at its use
         } else if (same && is_by_value_aggregate(from) &&
-                   (aggregate_cast_init != &e || !dynamic_cast<const Ident*>(c->operand.get()))) {
+                   (aggregate_cast_init != &e || !ast_as<const Ident*>(c->operand.get()))) {
             sema_err("same-type aggregate casts are only supported as direct local initializers from a local variable",
                 c->loc.line, c->loc.col);
         }
         e.ty = to; return e.ty;
     }
-    if (auto* t = dynamic_cast<TernaryExpr*>(&e)) {
+    if (auto* t = ast_as<TernaryExpr*>(&e)) {
         const Type* ct = check_expr(*t->cond);
         if (!ct->is_bool() && !is_err_ty(ct)) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
         // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
@@ -6530,9 +6531,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 t->loc.line, t->loc.col);
         e.ty = tt; return e.ty;
     }
-    if (auto* a = dynamic_cast<AssignExpr*>(&e)) {
+    if (auto* a = ast_as<AssignExpr*>(&e)) {
         if (!a->compound && !a->tc_init_store && tc_any_map()) {   // GA-LANG-14 phase 3: `m[k] = v` inserts: only as a statement
-            if (auto* tix = dynamic_cast<IndexExpr*>(a->target.get()); tix && !tix->tc_list && tix->more.empty() && tc::is_pure_path(*tix->base)) {
+            if (auto* tix = ast_as<IndexExpr*>(a->target.get()); tix && !tix->tc_list && tix->more.empty() && tc::is_pure_path(*tix->base)) {
                 const Type* mt = tc_peek(*tix->base);
                 if (tc_is_map(mt)) {
                     check_expr(*a->value);
@@ -6556,13 +6557,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = lt;
             return e.ty;
         }
-        if (auto* lf = dynamic_cast<FieldExpr*>(a->target.get()); lf && lf->is_len) {
+        if (auto* lf = ast_as<FieldExpr*>(a->target.get()); lf && lf->is_len) {
             sema_err(std::string("cannot assign to ") + (lf->len_const >= 0 ? "array" : "slice") + " '.len'",
                 a->loc.line, a->loc.col);
             e.ty = lt;
             return e.ty;
         }
-        if (auto* lf = dynamic_cast<FieldExpr*>(a->target.get());
+        if (auto* lf = ast_as<FieldExpr*>(a->target.get());
             lf && lf->field == "len" && !lf->tc_internal && lf->base && tc_items_deref(lf->base->ty)) {
             sema_err("cannot assign to a bounded list's '.len'; use push/pop/insert/remove/clear",
                 a->loc.line, a->loc.col);
@@ -6584,7 +6585,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // slice VIEW of a const aggregate (`C[..]`) written through is the indirect hole
         // (GA-SAFE-01b) and is not covered here. A non-mut `let` aggregate stays writable
         // (GA-SAFE-10 is undecided).
-        if (!a->tc_init_store && !dynamic_cast<Ident*>(a->target.get())) {
+        if (!a->tc_init_store && !ast_as<Ident*>(a->target.get())) {
             std::string chain, root;
             if (const_aggregate_root(*a->target, chain, root))
                 sema_err("cannot modify '" + chain + "': '" + root +
@@ -6593,7 +6594,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("cannot modify '" + expr_chain_text(*a->target) + "': '" + root +
                     "' is const (const aggregates are deeply immutable)", a->loc.line, a->loc.col);
         }
-        if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
+        if (auto* tid = ast_as<Ident*>(a->target.get())) {
             if (const Var* v = lookup_local_var(tid->name)) {
                 if (v->decl_let && v->decl_let->range_var && !a->tc_init_store)
                     sema_err("cannot assign to '" + tid->name + "': it is the loop variable of a "
@@ -6618,7 +6619,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // and the write would land in the block the list just left. The value is worked out first or not at all.
             bool list_target = false;
             AstVisitor tv;
-            tv.ef = [&](const Expr& x) { if (auto* ix = dynamic_cast<const IndexExpr*>(&x); ix && ix->tc_list) list_target = true; };
+            tv.ef = [&](const Expr& x) { if (auto* ix = ast_as<const IndexExpr*>(&x); ix && ix->tc_list) list_target = true; };
             tv.expr(*a->target);
             if (list_target && tc_may_run_code(*a->value))
                 sema_err("the value of this assignment calls a function, and the list may move while it runs: compute it into a local "
@@ -6629,11 +6630,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 mismatch_hint(lt, rt, a->value.get()), a->loc.line, a->loc.col);
         // GA-SAFE-01b: a const view stored anywhere but a plain local taints / escapes.
         const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
-        if (!cv_src.empty() && !(dynamic_cast<Ident*>(a->target.get()) &&
+        if (!cv_src.empty() && !(ast_as<Ident*>(a->target.get()) &&
                                  lookup_local_var(static_cast<Ident*>(a->target.get())->name)))
             sema_warn("const data escapes as a mutable slice ('" + cv_src + "' is const)",
                 a->value->loc.line, a->value->loc.col);
-        if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
+        if (auto* tid = ast_as<Ident*>(a->target.get())) {
             const bool local_view = is_local_view_value(rt, *a->value);
             const bool by_ref_lambda = rt && rt->is_lambda &&
                                        is_by_ref_capturing_lambda(*a->value);
@@ -6676,15 +6677,15 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             bool through_slice = false;   // F7: does the store dereference a slice?
             bool through_heap  = false;   // Tier 3: does the store write into a GC heap object?
             while (true) {
-                if (auto* fe = dynamic_cast<const FieldExpr*>(root)) {
+                if (auto* fe = ast_as<const FieldExpr*>(root)) {
                     if (fe->base && fe->base->ty && fe->base->ty->is_gc_ref) through_heap = true;
                     root = fe->base.get(); continue;
                 }
-                if (auto* de = dynamic_cast<const DerefExpr*>(root)) {
+                if (auto* de = ast_as<const DerefExpr*>(root)) {
                     through_heap = true;
                     root = de->operand.get(); continue;
                 }
-                if (auto* ix = dynamic_cast<const IndexExpr*>(root)) {
+                if (auto* ix = ast_as<const IndexExpr*>(root)) {
                     if (ix->base->ty && ix->base->ty->is_slice) through_slice = true;
                     root = ix->base.get(); continue;
                 }
@@ -6704,7 +6705,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("cannot store a slice/view derived from a stack local through a slice "
                     "(the slice's backing memory may outlive this frame)",
                     a->loc.line, a->loc.col);
-            else if (auto* rid = dynamic_cast<const Ident*>(root)) {
+            else if (auto* rid = ast_as<const Ident*>(root)) {
                 if (Var* rv = lookup_local_var(rid->name)) {
                     // F7: a store into a LOCAL aggregate taints it (it now
                     // holds a stack-backed slice; its own escape is caught by
@@ -6764,7 +6765,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         e.ty = lt; return e.ty;
     }
-    if (auto* s = dynamic_cast<SizeofExpr*>(&e)) {
+    if (auto* s = ast_as<SizeofExpr*>(&e)) {
         int64_t size = frame_byte_width(*s->ty, structs);
         if (!s->ty->struct_name.empty() && (!structs || !structs->count(s->ty->struct_name)))
             sema_err("unknown type '" + s->ty->struct_name + "' in sizeof", s->loc.line, s->loc.col);
@@ -6773,7 +6774,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         else s->resolved = uint64_t(size);
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
-    if (auto* o = dynamic_cast<OffsetofExpr*>(&e)) {
+    if (auto* o = ast_as<OffsetofExpr*>(&e)) {
         if (tc::is_bounded(o->ty.get())) {
             sema_err("offsetof is not supported on a bounded list type", o->loc.line, o->loc.col);
         } else if (!o->ty->is_struct() || !structs || !structs->count(o->ty->struct_name)) {
@@ -6787,7 +6788,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
-    if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+    if (auto* ix = ast_as<IndexExpr*>(&e)) {
         if (!ix->more.empty()) sema_err("an index with commas, `a[x, y]`, is for an array marked `@grid(w, h)` in a cart with a `@shader`", e.loc.line, e.loc.col);
         // base[index]: base must be a fixed array T[N] or a slice T[]
         // (codegen Section index-expr - CG::eval's IndexExpr case).
@@ -6798,7 +6799,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // A BOUNDED view that is indexed at once is exempt: ThinIR roots the base (durable) for any view with
         // lo/hi, so `p.a[..n][f()]` survives a collection in f. The plain `[..]` view is not rooted, so it is
         // not exempt (GCV-1).
-        if (auto* vb = dynamic_cast<ViewExpr*>(ix->base.get())) vb->indexed = (vb->lo || vb->hi);
+        if (auto* vb = ast_as<ViewExpr*>(ix->base.get())) vb->indexed = (vb->lo || vb->hi);
         const Type* bt = check_expr(*ix->base);
         if (tc_is_map(bt) && !ix->tc_list) {   // GA-LANG-14 phase 3: `m[k]` is `m.s[0].v[__ember_map_at(m.s[..], k)]`: the key must be there
             const Type* K = tc_gmap_key(bt);
@@ -6894,7 +6895,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* v = dynamic_cast<ViewExpr*>(&e)) {
+    if (auto* v = ast_as<ViewExpr*>(&e)) {
         // arr[..]: fixed array T[N] -> slice T[]. Codegen takes the address of
         // any addressable fixed array (a local, a global, a struct field or an
         // element); whether the slice may outlive this frame is decided by
@@ -6906,7 +6907,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // a string literal base is a u8[] (not an implicit string handle)
         if (tc_path_budget_spent(e.loc)) { e.ty = err_type(); return e.ty; }
         ExprPtr tc_pristine = tc::is_pure_path(*v->base) ? tc::clone_pure(*v->base) : nullptr;   // GA-LANG-14
-        const Type* bt = dynamic_cast<StringLit*>(v->base.get())
+        const Type* bt = ast_as<StringLit*>(v->base.get())
             ? check_expr(*v->base, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))))
             : check_expr(*v->base);
         if (tc_is_map(bt)) {   // GA-LANG-14 phase 3
@@ -6993,13 +6994,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         return e.ty;
     }
-    if (auto* fl = dynamic_cast<FieldExpr*>(&e)) {
+    if (auto* fl = ast_as<FieldExpr*>(&e)) {
         // struct field read (base.field). Note: obj.method(args) never
         // reaches here - the parser desugars that to a CallExpr with
         // `receiver` set (docs/spec/BINDING_API.md sec 3) before sema ever sees a bare
         // FieldExpr for a method call; only a genuine field access lands here.
         // a field of a struct-returning call (`mkc(4).pos`): the call result is a temporary the field is read from
-        const Type* bt = check_expr(*fl->base, nullptr, dynamic_cast<const CallExpr*>(fl->base.get()) != nullptr);
+        const Type* bt = check_expr(*fl->base, nullptr, ast_as<const CallExpr*>(fl->base.get()) != nullptr);
         // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
@@ -7046,7 +7047,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             return e.ty;
         }
         if (!layout && fl->field == "len" && bt) {
-            const auto* slit = dynamic_cast<const StringLit*>(fl->base.get());
+            const auto* slit = ast_as<const StringLit*>(fl->base.get());
             if (slit) {
                 fl->is_len = true; fl->len_const = int64_t(slit->s.size());
             } else if (bt->is_slice) {
@@ -7083,7 +7084,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = fit->second.ty; // stable: owned by Program::structs' FieldDecl, alive as long as prog
         return e.ty;
     }
-    if (auto* sl = dynamic_cast<StructLit*>(&e)) {
+    if (auto* sl = ast_as<StructLit*>(&e)) {
         const StructLayout* layout = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
         if (!layout) {
             {
@@ -7148,7 +7149,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(st);
         return e.ty;
     }
-    if (auto* al = dynamic_cast<ArrayLit*>(&e)) {
+    if (auto* al = ast_as<ArrayLit*>(&e)) {
         // Array literal `[ expr, expr, ... ]` (chunk c2). v1 does NOT infer array
         // types from elements - an ArrayLit requires a declared target type
         // (`expected`) at the let-init / arg site, which is the ONLY place this
@@ -7329,7 +7330,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         throw SemaError{"recursion depth exceeded (statement too deeply nested)", s.loc.line, s.loc.col};
     }
     struct DepthRestore { int& d; ~DepthRestore() { --d; } } dr{check_depth};
-    if (auto* ls = dynamic_cast<LetStmt*>(&s)) {
+    if (auto* ls = ast_as<LetStmt*>(&s)) {
         // V6-DoS mitigation: reject any local whose frame width exceeds the
         // per-frame byte budget BEFORE codegen emits a `sub rsp, <huge>`.
         // The confirmed exploit was `let a: u8[65536];` -> SIGSEGV (no cap).
@@ -7378,8 +7379,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // {slot, env_ptr} fits + g(...) dispatches as a lambda call. The
         // upgrade is on ls->ty (the shared_ptr), permanent for this binding.
         if (!ls->is_auto && ls->ty && ls->ty->is_fn_handle && ls->ty->has_recorded_sig &&
-            ls->init && dynamic_cast<LambdaExpr*>(ls->init.get())) {
-            auto* le = dynamic_cast<LambdaExpr*>(ls->init.get());
+            ls->init && ast_as<LambdaExpr*>(ls->init.get())) {
+            auto* le = ast_as<LambdaExpr*>(ls->init.get());
             if (le->ret && ls->ty->recorded_ret && ls->ty->recorded_ret->same(*le->ret) &&
                 ls->ty->recorded_params.size() == le->params.size()) {
                 bool sig_match = true;
@@ -7399,7 +7400,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         const bool tc_tmp = ls->name.rfind("__tc$", 0) == 0;
         const size_t tc_errs_before = errs.size();
         const Type* adopt_ty = nullptr;   // GA-LANG-16: `for (i in 0..n)`: the literal end takes n's type
-        if (!ls->adopt_from.empty() && ls->is_auto && dynamic_cast<IntLit*>(ls->init.get()))
+        if (!ls->adopt_from.empty() && ls->is_auto && ast_as<IntLit*>(ls->init.get()))
             adopt_ty = lookup_var(ls->adopt_from);
         const Type* init_ty = expected_ty ? check_value(ls->init, expected_ty, true)
                                           : check_expr(*ls->init, adopt_ty, true);
@@ -7428,7 +7429,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         } else {
             decl_ty = expected_ty;
             if (tc_tmp && (ls->name[5] == 'k' || ls->name[5] == 'x') && decl_ty && decl_ty->is_slice && ls->init) {
-                if (auto* sl = dynamic_cast<const StringLit*>(ls->init.get()); sl && sl->s.size() > 255)
+                if (auto* sl = ast_as<const StringLit*>(ls->init.get()); sl && sl->s.size() > 255)
                     sema_err("a key of a map can have 255 bytes, this literal has " + std::to_string(sl->s.size()), ls->init->loc.line, ls->init->loc.col);
             }
             if (!types_compatible(decl_ty, init_ty) && tc_tmp && (ls->name[5] == 'k' || ls->name[5] == 'x') && decl_ty && decl_ty->is_slice && init_ty)
@@ -7450,7 +7451,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         // `let b = a;` where `a` is an array handle propagates the tag.
         const Type* arr_elem = infer_array_elem_ty_from_init(ls->init.get());
         if (!arr_elem) {
-            if (auto* id = dynamic_cast<const Ident*>(ls->init.get())) {
+            if (auto* id = ast_as<const Ident*>(ls->init.get())) {
                 if (const Var* v = lookup_local_var(id->name)) arr_elem = v->array_elem_ty;
             }
         }
@@ -7469,12 +7470,12 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             if (Var* nv = lookup_local_var(ls->name)) nv->const_view_of = let_cv;
         return;
     }
-    if (auto* sa = dynamic_cast<StaticAssertStmt*>(&s)) {
+    if (auto* sa = ast_as<StaticAssertStmt*>(&s)) {
         check_static_assert(*sa);
         return;
     }
-    if (auto* es = dynamic_cast<ExprStmt*>(&s)) { check_expr(*es->expr); tc_swap(es->expr); return; }
-    if (auto* rs = dynamic_cast<ReturnStmt*>(&s)) {
+    if (auto* es = ast_as<ExprStmt*>(&s)) { check_expr(*es->expr); tc_swap(es->expr); return; }
+    if (auto* rs = ast_as<ReturnStmt*>(&s)) {
         returns = true;
         if (rs->value) {
             const Type* vt = check_value(rs->value, ret_ty, true);
@@ -7510,7 +7511,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         }
         return;
     }
-    if (auto* is = dynamic_cast<IfStmt*>(&s)) {
+    if (auto* is = ast_as<IfStmt*>(&s)) {
         // The whole else-if chain in one loop (else_if_next): the statement
         // returns iff every arm's then-block returns AND the chain ends in a
         // plain else block that returns (the recursive form computed
@@ -7535,36 +7536,36 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         returns = has_final_else && all_ret;
         return;
     }
-    if (auto* ws = dynamic_cast<WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<WhileStmt*>(&s)) {
         const Type* ct = check_expr(*ws->cond);
         if (!ct->is_bool() && !is_err_ty(ct)) sema_err("while condition must be bool", ws->loc.line, ws->loc.col);
         ++loop_depth; push_scope(); bool r=false; check_block(ws->body, ret_ty, r); pop_scope(); --loop_depth;
         return; // while doesn't guarantee return (condition may be false first)
     }
-    if (dynamic_cast<BreakStmt*>(&s)) {
+    if (ast_as<BreakStmt*>(&s)) {
         if (loop_depth == 0 && switch_depth == 0)
             sema_err("break is only valid inside a loop or switch", s.loc.line, s.loc.col);
         return;
     }
-    if (dynamic_cast<ContinueStmt*>(&s)) {
+    if (ast_as<ContinueStmt*>(&s)) {
         if (loop_depth == 0)
             sema_err("continue is only valid inside a loop", s.loc.line, s.loc.col);
         return;
     }
-    if (auto* bs = dynamic_cast<BlockStmt*>(&s)) {
+    if (auto* bs = ast_as<BlockStmt*>(&s)) {
         push_scope(); check_block(bs->block, ret_ty, returns); pop_scope(); return;
     }
-    if (auto* ds = dynamic_cast<DeferStmt*>(&s)) {
+    if (auto* ds = ast_as<DeferStmt*>(&s)) {
         // Cleanup runs while this lexical Block's locals remain live, so the
         // ordinary left-to-right declaration-before-use and scope lookup are
         // sufficient. The expression result is discarded.
         check_expr(*ds->expr);
         return;
     }
-    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) {
+    if (auto* dl = ast_as<DeleteStmt*>(&s)) {
         if (prog) prog->uses_gc_heap = true;
         const Type* dt = check_expr(*dl->expr);
-        if (auto* dix = dynamic_cast<IndexExpr*>(dl->expr.get()); dix && dix->tc_list && (!dt || !dt->is_gc_ref))
+        if (auto* dix = ast_as<IndexExpr*>(dl->expr.get()); dix && dix->tc_list && (!dt || !dt->is_gc_ref))
             sema_err("`delete` frees a GC pointer; to take an entry out of a list or map write remove(the list or map, the index or key)",
                 dl->loc.line, dl->loc.col);
         else if (!dt || !dt->is_gc_ref)
@@ -7572,14 +7573,14 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 (dt ? dt->to_string() : std::string("?")) + "'", dl->loc.line, dl->loc.col);
         return;
     }
-    if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
+    if (auto* fs = ast_as<ForStmt*>(&s)) {
         ++loop_depth;
         push_scope();
         if (fs->init) check_stmt(*fs->init, ret_ty, returns);
         if (fs->init && fs->init->range_var == 2) {   // `a..=MAX` would wrap and never end
             const Var* rv = lookup_local_var(fs->init->name);
-            auto* rc = dynamic_cast<BinExpr*>(fs->cond.get());
-            auto* rl = rc ? dynamic_cast<IntLit*>(rc->rhs.get()) : nullptr;
+            auto* rc = ast_as<BinExpr*>(fs->cond.get());
+            auto* rl = rc ? ast_as<IntLit*>(rc->rhs.get()) : nullptr;
             if (rv && rv->ty && rl) {
                 int64_t mx = INT64_MAX;
                 switch (rv->ty->prim) {
@@ -7600,14 +7601,14 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         --loop_depth;
         return;
     }
-    if (auto* ds = dynamic_cast<DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<DoWhileStmt*>(&s)) {
         ++loop_depth;
         push_scope(); bool r=false; check_block(ds->body, ret_ty, r); pop_scope();
         --loop_depth;
         if (ds->cond) { const Type* ct = check_expr(*ds->cond); if(!ct->is_bool() && !is_err_ty(ct)) sema_err("do-while cond must be bool", ds->loc.line, ds->loc.col); }
         return;
     }
-    if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) {
+    if (auto* fe = ast_as<ForEachStmt*>(&s)) {
         // for (x in iter): the iterable() hook (Tier 1). Two iterable kinds:
         //   1. a slice T[]              -> x gets the slice's element type
         //   2. an array<T> handle (i64) -> x gets the inferred element type
@@ -7662,7 +7663,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         --loop_depth;
         return;
     }
-    if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
+    if (auto* sw = ast_as<SwitchStmt*>(&s)) {
         const Type* subj_ty = check_expr(*sw->subject);
         if (!is_num_int(subj_ty) && !subj_ty->is_bool())
             sema_err("switch subject must be an integer or bool (got " + subj_ty->to_string() + ")",
@@ -7719,7 +7720,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         }
         return;
     }
-    if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<MatchStmt*>(&s)) {
         const Type* subj_ty = check_expr(*ms->subject);
         // Tier 1 struct destructure: the subject can be a struct (for struct
         // patterns) OR an int/bool (for literal patterns). A match with struct
@@ -7851,7 +7852,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     // sema error — it's a valid runtime behavior (unwinds to the host as a
     // TrapReason::UnhandledThrow, mirroring runtime_error), so no enclosing-
     // try check is performed here.
-    if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) {
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         push_scope();
         bool try_ret = false;
         check_block(tc->try_body, ret_ty, try_ret);
@@ -7869,7 +7870,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     // throw expr must be i64. throw is a terminator (like return), so it
     // sets `returns=true` — check_block's unreachable-code guard flags any
     // statement after a throw in the same block.
-    if (auto* th = dynamic_cast<ThrowStmt*>(&s)) {
+    if (auto* th = ast_as<ThrowStmt*>(&s)) {
         if (th->assert_trap) { returns = true; return; }   // GA-LANG-08: a failed assert traps, nothing to check
         const Type* vt = check_expr(*th->value);
         if (!is_num_int(vt) || !is_plain_integer(vt))
@@ -7884,7 +7885,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     // A void yield (`yield;`) is allowed only if the coroutine's yield type
     // is void. yield does NOT terminate the fn (unlike return) — execution
     // suspends + resumes on next().
-    if (auto* ys = dynamic_cast<YieldStmt*>(&s)) {
+    if (auto* ys = ast_as<YieldStmt*>(&s)) {
         if (!current_func) {
             sema_err("yield outside a function", ys->loc.line, ys->loc.col);
             return;
@@ -8152,7 +8153,7 @@ bool realtime_safe_native(const std::string& name) {
 
 void Checker::validate_realtime_expr(const Expr& e) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::validate_realtime_expr");
-    if (auto* call = dynamic_cast<const CallExpr*>(&e)) {
+    if (auto* call = ast_as<const CallExpr*>(&e)) {
         const std::string& binding = call->native_binding_name.empty()
                                        ? call->name : call->native_binding_name;
         if (const char* reason = realtime_forbidden_call_reason(binding)) {
@@ -8186,7 +8187,7 @@ void Checker::validate_realtime_expr(const Expr& e) {
         for (const auto& arg : call->args) validate_realtime_expr(*arg);
         return;
     }
-    if (auto* lambda = dynamic_cast<const LambdaExpr*>(&e)) {
+    if (auto* lambda = ast_as<const LambdaExpr*>(&e)) {
         const bool by_ref = !lambda->ref_capture_names.empty() ||
                             std::any_of(lambda->capture_by_ref.begin(),
                                         lambda->capture_by_ref.end(),
@@ -8200,7 +8201,7 @@ void Checker::validate_realtime_expr(const Expr& e) {
         }
         return; // the synthetic lambda body is checked as its own function
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         // Security audit F193: an operator overload lowers to a native call
         // (string `+` -> string_add allocates and locks); classify it exactly
         // like a named native call. (is_overload is set by the type check,
@@ -8218,105 +8219,105 @@ void Checker::validate_realtime_expr(const Expr& e) {
         }
         validate_realtime_expr(*b->lhs); validate_realtime_expr(*b->rhs); return;
     }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         validate_realtime_expr(*u->operand); return;
     }
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+    if (auto* c = ast_as<const CastExpr*>(&e)) {
         validate_realtime_expr(*c->operand); return;
     }
-    if (auto* h = dynamic_cast<const FnHandleExpr*>(&e)) {
+    if (auto* h = ast_as<const FnHandleExpr*>(&e)) {
         if (h->operand) validate_realtime_expr(*h->operand);
         return;
     }
-    if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+    if (auto* ix = ast_as<const IndexExpr*>(&e)) {
         validate_realtime_expr(*ix->base); validate_realtime_expr(*ix->index); return;
     }
-    if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+    if (auto* fl = ast_as<const FieldExpr*>(&e)) {
         validate_realtime_expr(*fl->base); return;
     }
-    if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+    if (auto* v = ast_as<const ViewExpr*>(&e)) {
         validate_realtime_expr(*v->base);
         if (v->lo) validate_realtime_expr(*v->lo);
         if (v->hi) validate_realtime_expr(*v->hi);
         return;
     }
-    if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
+    if (auto* a = ast_as<const AssignExpr*>(&e)) {
         validate_realtime_expr(*a->target); validate_realtime_expr(*a->value); return;
     }
-    if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+    if (auto* t = ast_as<const TernaryExpr*>(&e)) {
         validate_realtime_expr(*t->cond); validate_realtime_expr(*t->then_e);
         validate_realtime_expr(*t->else_e); return;
     }
-    if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+    if (auto* sl = ast_as<const StructLit*>(&e)) {
         for (const auto& field : sl->fields) validate_realtime_expr(*field.second);
         return;
     }
-    if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+    if (auto* ne = ast_as<const NewExpr*>(&e)) {
         sema_err("@realtime violation: 'new' heap allocation is not allowed in @realtime functions",
             ne->loc.line, ne->loc.col);
         for (const auto& kv : ne->fields) if (kv.second) validate_realtime_expr(*kv.second);
         for (const auto& a : ne->args) if (a) validate_realtime_expr(*a);
         return;
     }
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+    if (auto* d = ast_as<const DerefExpr*>(&e)) {
         if (d->operand) validate_realtime_expr(*d->operand);
         return;
     }
-    if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+    if (auto* al = ast_as<const ArrayLit*>(&e)) {
         for (const auto& element : al->elements) validate_realtime_expr(*element);
     }
 }
 
 void Checker::validate_realtime_stmt(const Stmt& s) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::validate_realtime_stmt");
-    if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+    if (auto* ls = ast_as<const LetStmt*>(&s)) {
         if (ls->init) validate_realtime_expr(*ls->init);
         return;
     }
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+    if (auto* es = ast_as<const ExprStmt*>(&s)) {
         validate_realtime_expr(*es->expr); return;
     }
-    if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {
+    if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
         if (rs->value) validate_realtime_expr(*rs->value);
         return;
     }
-    if (auto* sa = dynamic_cast<const StaticAssertStmt*>(&s)) {
+    if (auto* sa = ast_as<const StaticAssertStmt*>(&s)) {
         validate_realtime_expr(*sa->cond); return;
     }
-    if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+    if (auto* is = ast_as<const IfStmt*>(&s)) {
         for_each_if_arm(*is, [&](const IfStmt& arm) {
             validate_realtime_expr(*arm.cond); validate_realtime_block(arm.then_b);
         }, [&](const Block& eb) { validate_realtime_block(eb); });
         return;
     }
-    if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<const WhileStmt*>(&s)) {
         validate_realtime_expr(*ws->cond); validate_realtime_block(ws->body); return;
     }
-    if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+    if (auto* fs = ast_as<const ForStmt*>(&s)) {
         if (fs->init) validate_realtime_stmt(*fs->init);
         if (fs->cond) validate_realtime_expr(*fs->cond);
         if (fs->step) validate_realtime_expr(*fs->step);
         validate_realtime_block(fs->body); return;
     }
-    if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
         validate_realtime_block(ds->body); validate_realtime_expr(*ds->cond); return;
     }
-    if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) {
+    if (auto* fe = ast_as<const ForEachStmt*>(&s)) {
         validate_realtime_expr(*fe->iter); validate_realtime_block(fe->body); return;
     }
-    if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
+    if (auto* ds = ast_as<const DeferStmt*>(&s)) {
         validate_realtime_expr(*ds->expr); return;
     }
-    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+    if (auto* dl = ast_as<const DeleteStmt*>(&s)) {
         sema_err("@realtime violation: 'delete' is not allowed in @realtime functions",
             dl->loc.line, dl->loc.col);
         if (dl->expr) validate_realtime_expr(*dl->expr);
         return;
     }
-    if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) {
+    if (auto* bs = ast_as<const BlockStmt*>(&s)) {
         validate_realtime_block(bs->block); return;
     }
-    if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+    if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
         validate_realtime_expr(*sw->subject);
         for (const auto& c : sw->cases) {
             if (c.value) validate_realtime_expr(*c.value);
@@ -8324,7 +8325,7 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         }
         return;
     }
-    if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<const MatchStmt*>(&s)) {
         validate_realtime_expr(*ms->subject);
         for (const auto& arm : ms->arms) {
             if (arm.pattern) validate_realtime_expr(*arm.pattern);
@@ -8335,21 +8336,21 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         }
         return;
     }
-    if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+    if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
         sema_err("@realtime violation: try/catch statement (forbidden in realtime functions)",
             tc->loc.line, tc->loc.col);
         validate_realtime_block(tc->try_body);
         validate_realtime_block(tc->catch_body);
         return;
     }
-    if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+    if (auto* th = ast_as<const ThrowStmt*>(&s)) {
         if (th->assert_trap) return;   // an assert is a plain trap: allowed in realtime code
         sema_err("@realtime violation: throw statement (forbidden in realtime functions)",
             th->loc.line, th->loc.col);
         if (th->value) validate_realtime_expr(*th->value);
         return;
     }
-    if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) {
+    if (auto* ys = ast_as<const YieldStmt*>(&s)) {
         errs.push_back({"@realtime violation: yield/coroutine suspension (forbidden in realtime functions)",
             ys->loc.line, ys->loc.col});
         if (ys->value) validate_realtime_expr(*ys->value);
@@ -8408,37 +8409,37 @@ void Checker::validate_realtime_cycles() {
 void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
                                     std::vector<std::string>& out) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::collect_captures_expr");
-    if (auto* id = dynamic_cast<const Ident*>(&e)) {
+    if (auto* id = ast_as<const Ident*>(&e)) {
         // Is this name a local in an ENCLOSING scope (below the lambda's own),
         // and not shadowed by a body-local declaration in scope here?
         cap_note_ref(id->name, lambda_scope_start, out);
         return;
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         collect_captures_expr(*b->lhs, lambda_scope_start, out);
         collect_captures_expr(*b->rhs, lambda_scope_start, out);
         return;
     }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         collect_captures_expr(*u->operand, lambda_scope_start, out);
         return;
     }
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+    if (auto* c = ast_as<const CastExpr*>(&e)) {
         collect_captures_expr(*c->operand, lambda_scope_start, out);
         return;
     }
-    if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+    if (auto* t = ast_as<const TernaryExpr*>(&e)) {
         collect_captures_expr(*t->cond, lambda_scope_start, out);
         collect_captures_expr(*t->then_e, lambda_scope_start, out);
         collect_captures_expr(*t->else_e, lambda_scope_start, out);
         return;
     }
-    if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
+    if (auto* a = ast_as<const AssignExpr*>(&e)) {
         if (a->target) collect_captures_expr(*a->target, lambda_scope_start, out);
         if (a->value) collect_captures_expr(*a->value, lambda_scope_start, out);
         return;
     }
-    if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+    if (auto* c = ast_as<const CallExpr*>(&e)) {
         // F18: `inner(y)` where `inner` is an enclosing LOCAL (a lambda or fn
         // handle) parses as a named call; sema later promotes it to a
         // lambda/indirect call through the local. The name must be captured
@@ -8458,16 +8459,16 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
         for (auto& arg : c->args) collect_captures_expr(*arg, lambda_scope_start, out);
         return;
     }
-    if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+    if (auto* ix = ast_as<const IndexExpr*>(&e)) {
         collect_captures_expr(*ix->base, lambda_scope_start, out);
         collect_captures_expr(*ix->index, lambda_scope_start, out);
         return;
     }
-    if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+    if (auto* fl = ast_as<const FieldExpr*>(&e)) {
         collect_captures_expr(*fl->base, lambda_scope_start, out);
         return;
     }
-    if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+    if (auto* v = ast_as<const ViewExpr*>(&e)) {
         collect_captures_expr(*v->base, lambda_scope_start, out);
         if (v->lo) collect_captures_expr(*v->lo, lambda_scope_start, out);
         if (v->hi) collect_captures_expr(*v->hi, lambda_scope_start, out);
@@ -8478,20 +8479,20 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
     // collects its OWN captures against its own scope start; a FnHandleExpr's
     // operand is a fn name, not a local). StructLit/ArrayLit recurse via their
     // field/element exprs:
-    if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+    if (auto* sl = ast_as<const StructLit*>(&e)) {
         for (auto& kv : sl->fields) collect_captures_expr(*kv.second, lambda_scope_start, out);
         return;
     }
-    if (auto* ne = dynamic_cast<const NewExpr*>(&e)) {
+    if (auto* ne = ast_as<const NewExpr*>(&e)) {
         for (auto& kv : ne->fields) if (kv.second) collect_captures_expr(*kv.second, lambda_scope_start, out);
         for (auto& a : ne->args) if (a) collect_captures_expr(*a, lambda_scope_start, out);
         return;
     }
-    if (auto* d = dynamic_cast<const DerefExpr*>(&e)) {
+    if (auto* d = ast_as<const DerefExpr*>(&e)) {
         if (d->operand) collect_captures_expr(*d->operand, lambda_scope_start, out);
         return;
     }
-    if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+    if (auto* al = ast_as<const ArrayLit*>(&e)) {
         for (auto& el : al->elements) collect_captures_expr(*el, lambda_scope_start, out);
         return;
     }
@@ -8509,7 +8510,7 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
     // time) are simply not found below `lambda_scope_start`, so they are not
     // wrongly added to THIS lambda's captures; they become the nested lambda's
     // own captures when IT is checked.
-    if (auto* nle = dynamic_cast<const LambdaExpr*>(&e)) {
+    if (auto* nle = ast_as<const LambdaExpr*>(&e)) {
         // K1-LAMBDA-DECOY: only a compiler-generated, top-level is_lambda fn
         // is a lambda body (a user `N::__lambda_0` must never be picked).
         FuncDecl* nlf = find_lambda_body(nle->synthetic_fn_name);
@@ -8530,46 +8531,46 @@ void Checker::collect_captures_expr(const Expr& e, size_t lambda_scope_start,
 void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
                                     std::vector<std::string>& out) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::collect_captures_stmt");
-    if (dynamic_cast<const StaticAssertStmt*>(&s)) return;
-    if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+    if (ast_as<const StaticAssertStmt*>(&s)) return;
+    if (auto* ls = ast_as<const LetStmt*>(&s)) {
         if (ls->init) collect_captures_expr(*ls->init, lambda_scope_start, out);
         cap_declare(ls->name);   // F28: visible to the rest of this block
         return;
     }
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+    if (auto* es = ast_as<const ExprStmt*>(&s)) {
         collect_captures_expr(*es->expr, lambda_scope_start, out);
         return;
     }
-    if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {
+    if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
         if (rs->value) collect_captures_expr(*rs->value, lambda_scope_start, out);
         return;
     }
-    if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) {
+    if (auto* ds = ast_as<const DeferStmt*>(&s)) {
         collect_captures_expr(*ds->expr, lambda_scope_start, out);
         return;
     }
-    if (auto* dl = dynamic_cast<const DeleteStmt*>(&s)) {
+    if (auto* dl = ast_as<const DeleteStmt*>(&s)) {
         if (dl->expr) collect_captures_expr(*dl->expr, lambda_scope_start, out);
         return;
     }
-    if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+    if (auto* is = ast_as<const IfStmt*>(&s)) {
         for_each_if_arm(*is, [&](const IfStmt& arm) {
             collect_captures_expr(*arm.cond, lambda_scope_start, out);
             collect_captures_block(arm.then_b, lambda_scope_start, out);
         }, [&](const Block& eb) { collect_captures_block(eb, lambda_scope_start, out); });
         return;
     }
-    if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<const WhileStmt*>(&s)) {
         collect_captures_expr(*ws->cond, lambda_scope_start, out);
         collect_captures_block(ws->body, lambda_scope_start, out);
         return;
     }
-    if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
         collect_captures_block(ds->body, lambda_scope_start, out);
         collect_captures_expr(*ds->cond, lambda_scope_start, out);
         return;
     }
-    if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) {
+    if (auto* fe = ast_as<const ForEachStmt*>(&s)) {
         collect_captures_expr(*fe->iter, lambda_scope_start, out);
         cap_shadow.emplace_back();
         cap_declare(fe->var);
@@ -8577,7 +8578,7 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
         cap_shadow.pop_back();
         return;
     }
-    if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+    if (auto* fs = ast_as<const ForStmt*>(&s)) {
         cap_shadow.emplace_back();   // the for-init var's scope wraps the loop
         if (fs->init) collect_captures_stmt(*fs->init, lambda_scope_start, out);
         if (fs->cond) collect_captures_expr(*fs->cond, lambda_scope_start, out);
@@ -8586,16 +8587,16 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
         cap_shadow.pop_back();
         return;
     }
-    if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) {
+    if (auto* bs = ast_as<const BlockStmt*>(&s)) {
         collect_captures_block(bs->block, lambda_scope_start, out);
         return;
     }
-    if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+    if (auto* sw = ast_as<const SwitchStmt*>(&s)) {
         collect_captures_expr(*sw->subject, lambda_scope_start, out);
         for (auto& c : sw->cases) collect_captures_block(c.body, lambda_scope_start, out);
         return;
     }
-    if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<const MatchStmt*>(&s)) {
         collect_captures_expr(*ms->subject, lambda_scope_start, out);
         for (auto& arm : ms->arms) {
             cap_shadow.emplace_back();   // struct-pattern bindings scope the arm
@@ -8608,7 +8609,7 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
         }
         return;
     }
-    if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) {
+    if (auto* tc = ast_as<const TryCatchStmt*>(&s)) {
         collect_captures_block(tc->try_body, lambda_scope_start, out);
         cap_shadow.emplace_back();
         cap_declare(tc->catch_name);
@@ -8616,12 +8617,12 @@ void Checker::collect_captures_stmt(const Stmt& s, size_t lambda_scope_start,
         cap_shadow.pop_back();
         return;
     }
-    if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+    if (auto* th = ast_as<const ThrowStmt*>(&s)) {
         if (th->value) collect_captures_expr(*th->value, lambda_scope_start, out);
         return;
     }
     // YieldStmt (#21): recurse into the yielded value (may capture).
-    if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) {
+    if (auto* ys = ast_as<const YieldStmt*>(&s)) {
         if (ys->value) collect_captures_expr(*ys->value, lambda_scope_start, out);
         return;
     }
@@ -8908,48 +8909,48 @@ void Checker::upgrade_lambda_params_block(Block& b, std::unordered_set<std::stri
 }
 void Checker::upgrade_lambda_params_stmt(Stmt& s, std::unordered_set<std::string>& lam_locals) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::upgrade_lambda_params_stmt");
-    if (auto* ls = dynamic_cast<LetStmt*>(&s)) {
+    if (auto* ls = ast_as<LetStmt*>(&s)) {
         if (ls->init) upgrade_lambda_params_expr(*ls->init, lam_locals);
         // track `let X = <LambdaExpr>` so a later `callee(..., X, ...)` upgrades
         // the callee's param (the lambda value flows through X).
-        if (ls->init && dynamic_cast<LambdaExpr*>(ls->init.get()))
+        if (ls->init && ast_as<LambdaExpr*>(ls->init.get()))
             lam_locals.insert(ls->name);
         // K1: `let Y = X;` where X is a lambda flow aliases it (an untyped
         // let infers the lambda type from X).
         else if (ls->init && ls->is_auto) {
-            if (auto* id = dynamic_cast<Ident*>(ls->init.get()))
+            if (auto* id = ast_as<Ident*>(ls->init.get()))
                 if (lam_locals.count(id->name)) lam_locals.insert(ls->name);
         }
         return;
     }
-    if (auto* es = dynamic_cast<ExprStmt*>(&s)) { upgrade_lambda_params_expr(*es->expr, lam_locals); return; }
-    if (auto* rs = dynamic_cast<ReturnStmt*>(&s)) { if (rs->value) upgrade_lambda_params_expr(*rs->value, lam_locals); return; }
-    if (auto* ds = dynamic_cast<DeferStmt*>(&s)) { upgrade_lambda_params_expr(*ds->expr, lam_locals); return; }
-    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) { if (dl->expr) upgrade_lambda_params_expr(*dl->expr, lam_locals); return; }
-    if (auto* is = dynamic_cast<IfStmt*>(&s)) {
+    if (auto* es = ast_as<ExprStmt*>(&s)) { upgrade_lambda_params_expr(*es->expr, lam_locals); return; }
+    if (auto* rs = ast_as<ReturnStmt*>(&s)) { if (rs->value) upgrade_lambda_params_expr(*rs->value, lam_locals); return; }
+    if (auto* ds = ast_as<DeferStmt*>(&s)) { upgrade_lambda_params_expr(*ds->expr, lam_locals); return; }
+    if (auto* dl = ast_as<DeleteStmt*>(&s)) { if (dl->expr) upgrade_lambda_params_expr(*dl->expr, lam_locals); return; }
+    if (auto* is = ast_as<IfStmt*>(&s)) {
         for_each_if_arm(*is, [&](IfStmt& arm) {
             upgrade_lambda_params_expr(*arm.cond, lam_locals);
             upgrade_lambda_params_block(arm.then_b, lam_locals);
         }, [&](Block& eb) { upgrade_lambda_params_block(eb, lam_locals); });
         return;
     }
-    if (auto* ws = dynamic_cast<WhileStmt*>(&s)) { upgrade_lambda_params_expr(*ws->cond, lam_locals); upgrade_lambda_params_block(ws->body, lam_locals); return; }
-    if (auto* ds = dynamic_cast<DoWhileStmt*>(&s)) { upgrade_lambda_params_block(ds->body, lam_locals); upgrade_lambda_params_expr(*ds->cond, lam_locals); return; }
-    if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) { upgrade_lambda_params_expr(*fe->iter, lam_locals); upgrade_lambda_params_block(fe->body, lam_locals); return; }
-    if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
+    if (auto* ws = ast_as<WhileStmt*>(&s)) { upgrade_lambda_params_expr(*ws->cond, lam_locals); upgrade_lambda_params_block(ws->body, lam_locals); return; }
+    if (auto* ds = ast_as<DoWhileStmt*>(&s)) { upgrade_lambda_params_block(ds->body, lam_locals); upgrade_lambda_params_expr(*ds->cond, lam_locals); return; }
+    if (auto* fe = ast_as<ForEachStmt*>(&s)) { upgrade_lambda_params_expr(*fe->iter, lam_locals); upgrade_lambda_params_block(fe->body, lam_locals); return; }
+    if (auto* fs = ast_as<ForStmt*>(&s)) {
         if (fs->init) upgrade_lambda_params_stmt(*fs->init, lam_locals);
         if (fs->cond) upgrade_lambda_params_expr(*fs->cond, lam_locals);
         if (fs->step) upgrade_lambda_params_expr(*fs->step, lam_locals);
         upgrade_lambda_params_block(fs->body, lam_locals);
         return;
     }
-    if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { upgrade_lambda_params_block(bs->block, lam_locals); return; }
-    if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
+    if (auto* bs = ast_as<BlockStmt*>(&s)) { upgrade_lambda_params_block(bs->block, lam_locals); return; }
+    if (auto* sw = ast_as<SwitchStmt*>(&s)) {
         upgrade_lambda_params_expr(*sw->subject, lam_locals);
         for (auto& c : sw->cases) upgrade_lambda_params_block(c.body, lam_locals);
         return;
     }
-    if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<MatchStmt*>(&s)) {
         upgrade_lambda_params_expr(*ms->subject, lam_locals);
         for (auto& arm : ms->arms) {
             if (arm.guard) upgrade_lambda_params_expr(*arm.guard, lam_locals);
@@ -8957,13 +8958,13 @@ void Checker::upgrade_lambda_params_stmt(Stmt& s, std::unordered_set<std::string
         }
         return;
     }
-    if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) { upgrade_lambda_params_block(tc->try_body, lam_locals); upgrade_lambda_params_block(tc->catch_body, lam_locals); return; }
-    if (auto* th = dynamic_cast<ThrowStmt*>(&s)) { if (th->value) upgrade_lambda_params_expr(*th->value, lam_locals); return; }
-    if (auto* ys = dynamic_cast<YieldStmt*>(&s)) { if (ys->value) upgrade_lambda_params_expr(*ys->value, lam_locals); return; }
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) { upgrade_lambda_params_block(tc->try_body, lam_locals); upgrade_lambda_params_block(tc->catch_body, lam_locals); return; }
+    if (auto* th = ast_as<ThrowStmt*>(&s)) { if (th->value) upgrade_lambda_params_expr(*th->value, lam_locals); return; }
+    if (auto* ys = ast_as<YieldStmt*>(&s)) { if (ys->value) upgrade_lambda_params_expr(*ys->value, lam_locals); return; }
 }
 void Checker::upgrade_lambda_params_expr(Expr& e, const std::unordered_set<std::string>& lam_locals) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::upgrade_lambda_params_expr");
-    if (auto* c = dynamic_cast<CallExpr*>(&e)) {
+    if (auto* c = ast_as<CallExpr*>(&e)) {
         if (c->receiver) upgrade_lambda_params_expr(*c->receiver, lam_locals);
         if (c->indirect_target) upgrade_lambda_params_expr(*c->indirect_target, lam_locals);
         if (c->lambda_target) upgrade_lambda_params_expr(*c->lambda_target, lam_locals);
@@ -8982,9 +8983,9 @@ void Checker::upgrade_lambda_params_expr(Expr& e, const std::unordered_set<std::
                     for (size_t i = 0; i < c->args.size(); ++i) {
                         // An arg is a lambda flow if it is directly a LambdaExpr
                         // OR an Ident naming a `let X = <lambda>` local.
-                        LambdaExpr* le = dynamic_cast<LambdaExpr*>(c->args[i].get());
+                        LambdaExpr* le = ast_as<LambdaExpr*>(c->args[i].get());
                         if (!le) {
-                            if (auto* id = dynamic_cast<Ident*>(c->args[i].get())) {
+                            if (auto* id = ast_as<Ident*>(c->args[i].get())) {
                                 if (lam_locals.count(id->name)) {
                                     // find the let's lambda to get its sig
                                     // (walk this fn's body for the let — but we
@@ -9035,21 +9036,21 @@ void Checker::upgrade_lambda_params_expr(Expr& e, const std::unordered_set<std::
         }
         return;
     }
-    if (auto* b = dynamic_cast<BinExpr*>(&e)) { upgrade_lambda_params_expr(*b->lhs, lam_locals); upgrade_lambda_params_expr(*b->rhs, lam_locals); return; }
-    if (auto* u = dynamic_cast<UnaryExpr*>(&e)) { upgrade_lambda_params_expr(*u->operand, lam_locals); return; }
-    if (auto* c = dynamic_cast<CastExpr*>(&e)) { upgrade_lambda_params_expr(*c->operand, lam_locals); return; }
-    if (auto* t = dynamic_cast<TernaryExpr*>(&e)) { upgrade_lambda_params_expr(*t->cond, lam_locals); upgrade_lambda_params_expr(*t->then_e, lam_locals); upgrade_lambda_params_expr(*t->else_e, lam_locals); return; }
-    if (auto* a = dynamic_cast<AssignExpr*>(&e)) { if (a->target) upgrade_lambda_params_expr(*a->target, lam_locals); if (a->value) upgrade_lambda_params_expr(*a->value, lam_locals); return; }
-    if (auto* ix = dynamic_cast<IndexExpr*>(&e)) { upgrade_lambda_params_expr(*ix->base, lam_locals); upgrade_lambda_params_expr(*ix->index, lam_locals); return; }
-    if (auto* fl = dynamic_cast<FieldExpr*>(&e)) { upgrade_lambda_params_expr(*fl->base, lam_locals); return; }
-    if (auto* sl = dynamic_cast<StructLit*>(&e)) { for (auto& kv : sl->fields) upgrade_lambda_params_expr(*kv.second, lam_locals); return; }
-    if (auto* ne = dynamic_cast<NewExpr*>(&e)) {
+    if (auto* b = ast_as<BinExpr*>(&e)) { upgrade_lambda_params_expr(*b->lhs, lam_locals); upgrade_lambda_params_expr(*b->rhs, lam_locals); return; }
+    if (auto* u = ast_as<UnaryExpr*>(&e)) { upgrade_lambda_params_expr(*u->operand, lam_locals); return; }
+    if (auto* c = ast_as<CastExpr*>(&e)) { upgrade_lambda_params_expr(*c->operand, lam_locals); return; }
+    if (auto* t = ast_as<TernaryExpr*>(&e)) { upgrade_lambda_params_expr(*t->cond, lam_locals); upgrade_lambda_params_expr(*t->then_e, lam_locals); upgrade_lambda_params_expr(*t->else_e, lam_locals); return; }
+    if (auto* a = ast_as<AssignExpr*>(&e)) { if (a->target) upgrade_lambda_params_expr(*a->target, lam_locals); if (a->value) upgrade_lambda_params_expr(*a->value, lam_locals); return; }
+    if (auto* ix = ast_as<IndexExpr*>(&e)) { upgrade_lambda_params_expr(*ix->base, lam_locals); upgrade_lambda_params_expr(*ix->index, lam_locals); return; }
+    if (auto* fl = ast_as<FieldExpr*>(&e)) { upgrade_lambda_params_expr(*fl->base, lam_locals); return; }
+    if (auto* sl = ast_as<StructLit*>(&e)) { for (auto& kv : sl->fields) upgrade_lambda_params_expr(*kv.second, lam_locals); return; }
+    if (auto* ne = ast_as<NewExpr*>(&e)) {
         for (auto& kv : ne->fields) if (kv.second) upgrade_lambda_params_expr(*kv.second, lam_locals);
         for (auto& a : ne->args) if (a) upgrade_lambda_params_expr(*a, lam_locals);
         return;
     }
-    if (auto* d = dynamic_cast<DerefExpr*>(&e)) { if (d->operand) upgrade_lambda_params_expr(*d->operand, lam_locals); return; }
-    if (auto* al = dynamic_cast<ArrayLit*>(&e)) { for (auto& el : al->elements) upgrade_lambda_params_expr(*el, lam_locals); return; }
+    if (auto* d = ast_as<DerefExpr*>(&e)) { if (d->operand) upgrade_lambda_params_expr(*d->operand, lam_locals); return; }
+    if (auto* al = ast_as<ArrayLit*>(&e)) { for (auto& el : al->elements) upgrade_lambda_params_expr(*el, lam_locals); return; }
     // a nested LambdaExpr is checked on its own; its body's lambda-arg calls
     // are upgraded when THIS walk reaches the nested lambda's synthetic fn's
     // body (the outer loop visits all prog->funcs including nested synthetic
@@ -9121,13 +9122,13 @@ static bool ce_checked_overflow(bool on, const Ctx& ctx, ::ember::checked::Op op
 }
 
 bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, std::string& err) {
-    if (auto* lit = dynamic_cast<const IntLit*>(&e)) {
+    if (auto* lit = ast_as<const IntLit*>(&e)) {
         out = lit->v; return true;
     }
-    if (auto* lit = dynamic_cast<const BoolLit*>(&e)) {
+    if (auto* lit = ast_as<const BoolLit*>(&e)) {
         out = lit->v ? 1 : 0; return true;
     }
-    if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+    if (auto* u = ast_as<const UnaryExpr*>(&e)) {
         int64_t v;
         if (!ce_eval_expr(*u->operand, v, ctx, err)) return false;
         switch (u->op) {
@@ -9142,7 +9143,7 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         }
         return false;
     }
-    if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+    if (auto* b = ast_as<const BinExpr*>(&e)) {
         // short-circuit logical ops
         if (b->op == BinExpr::Op::LAnd) {
             int64_t l;
@@ -9204,7 +9205,7 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         default: return false;
         }
     }
-    if (auto* id = dynamic_cast<const Ident*>(&e)) {
+    if (auto* id = ast_as<const Ident*>(&e)) {
         for (int i = int(ctx.scopes.size()) - 1; i >= 0; --i) {
             auto it = ctx.scopes[size_t(i)].find(id->name);
             if (it != ctx.scopes[size_t(i)].end()) { out = it->second; return true; }
@@ -9212,7 +9213,7 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         err = "constexpr: unknown variable '" + id->name + "'";
         return false;
     }
-    if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+    if (auto* c = ast_as<const CallExpr*>(&e)) {
         // Only direct calls to constexpr script fns with all-constant args.
         // Indirect / native / cross-module / method calls are not foldable.
         if (c->is_indirect || c->receiver || !c->module_alias.empty()) return false;
@@ -9232,19 +9233,19 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         }
         return eval_constexpr_fn(*fn, arg_vals, out, err, ctx.depth + 1);
     }
-    if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+    if (auto* t = ast_as<const TernaryExpr*>(&e)) {
         int64_t c;
         if (!ce_eval_expr(*t->cond, c, ctx, err)) return false;
         return ce_eval_expr(c ? *t->then_e : *t->else_e, out, ctx, err);
     }
-    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+    if (auto* c = ast_as<const CastExpr*>(&e)) {
         // int-to-int casts: evaluate the operand (i64 holds all integer widths)
         if (!c->to || !is_num_int(c->to)) return false;
         return ce_eval_expr(*c->operand, out, ctx, err);
     }
-    if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
+    if (auto* a = ast_as<const AssignExpr*>(&e)) {
         // Only Ident targets are supported in the i64 interpreter.
-        auto* id = dynamic_cast<Ident*>(a->target.get());
+        auto* id = ast_as<Ident*>(a->target.get());
         if (!id) return false;
         int64_t rhs;
         if (!ce_eval_expr(*a->value, rhs, ctx, err)) return false;
@@ -9326,11 +9327,11 @@ bool Checker::ce_eval_block(const Block& b, ConstEvalCtx& ctx, std::string& err)
 }
 
 bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& err) {
-    if (auto* es = dynamic_cast<const ExprStmt*>(&s)) {
+    if (auto* es = ast_as<const ExprStmt*>(&s)) {
         int64_t v;
         return ce_eval_expr(*es->expr, v, ctx, err);
     }
-    if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+    if (auto* ls = ast_as<const LetStmt*>(&s)) {
         int64_t v = 0;
         if (ls->init) {
             if (!ce_eval_expr(*ls->init, v, ctx, err)) return false;
@@ -9339,7 +9340,7 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         ctx.scopes.back()[ls->name] = v;
         return true;
     }
-    if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+    if (auto* is = ast_as<const IfStmt*>(&s)) {
         // else-if arms in a loop (else_if_next), not one nested
         // ce_eval_block + ce_eval_stmt per arm. Each skipped arm is still
         // charged one step, as the nested statement was.
@@ -9353,7 +9354,7 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
             cur = nx;
         }
     }
-    if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<const WhileStmt*>(&s)) {
         while (true) {
             int64_t c;
             if (!ce_eval_expr(*ws->cond, c, ctx, err)) return false;
@@ -9374,7 +9375,7 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         }
         return true;
     }
-    if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+    if (auto* fs = ast_as<const ForStmt*>(&s)) {
         // for-init runs in a scope that wraps the whole loop (the loop var
         // persists across iterations, same as runtime semantics)
         ctx.scopes.emplace_back();
@@ -9404,7 +9405,7 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         ctx.scopes.pop_back();
         return true;
     }
-    if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<const DoWhileStmt*>(&s)) {
         while (true) {
             ctx.broke = false; ctx.continued = false;
             if (!ce_eval_block(ds->body, ctx, err)) return false;
@@ -9420,7 +9421,7 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         }
         return true;
     }
-    if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) {
+    if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
         if (rs->value) {
             if (!ce_eval_expr(*rs->value, ctx.result, ctx, err)) return false;
         } else {
@@ -9429,15 +9430,15 @@ bool Checker::ce_eval_stmt_impl(const Stmt& s, ConstEvalCtx& ctx, std::string& e
         ctx.returned = true;
         return true;
     }
-    if (dynamic_cast<const BreakStmt*>(&s)) {
+    if (ast_as<const BreakStmt*>(&s)) {
         ctx.broke = true;
         return true;
     }
-    if (dynamic_cast<const ContinueStmt*>(&s)) {
+    if (ast_as<const ContinueStmt*>(&s)) {
         ctx.continued = true;
         return true;
     }
-    if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) {
+    if (auto* bs = ast_as<const BlockStmt*>(&s)) {
         return ce_eval_block(bs->block, ctx, err);
     }
     // SwitchStmt, MatchStmt, ForEachStmt, DeferStmt: not supported in the
@@ -9496,20 +9497,20 @@ void Checker::ce_fn_value_range(const FuncDecl& fn, int64_t& lo, int64_t& hi) {
     std::function<void(const Expr&)> walk_e;
     std::function<void(const Block&)> walk_b;
     std::function<void(const Stmt&)> walk_s = [&](const Stmt& st) {
-        if (auto* ls = dynamic_cast<const LetStmt*>(&st)) {
+        if (auto* ls = ast_as<const LetStmt*>(&st)) {
             if (!ls->is_auto && ls->ty) narrow(ls->ty.get());
             if (ls->init) walk_e(*ls->init);
-        } else if (auto* es = dynamic_cast<const ExprStmt*>(&st)) { walk_e(*es->expr);
-        } else if (auto* rs = dynamic_cast<const ReturnStmt*>(&st)) { if (rs->value) walk_e(*rs->value);
-        } else if (auto* is = dynamic_cast<const IfStmt*>(&st)) {
+        } else if (auto* es = ast_as<const ExprStmt*>(&st)) { walk_e(*es->expr);
+        } else if (auto* rs = ast_as<const ReturnStmt*>(&st)) { if (rs->value) walk_e(*rs->value);
+        } else if (auto* is = ast_as<const IfStmt*>(&st)) {
             for_each_if_arm(*is, [&](const IfStmt& arm) { walk_e(*arm.cond); walk_b(arm.then_b); },
                             [&](const Block& eb) { walk_b(eb); });
-        } else if (auto* ws = dynamic_cast<const WhileStmt*>(&st)) { walk_e(*ws->cond); walk_b(ws->body);
-        } else if (auto* ds = dynamic_cast<const DoWhileStmt*>(&st)) { walk_b(ds->body); if (ds->cond) walk_e(*ds->cond);
-        } else if (auto* fs = dynamic_cast<const ForStmt*>(&st)) {
+        } else if (auto* ws = ast_as<const WhileStmt*>(&st)) { walk_e(*ws->cond); walk_b(ws->body);
+        } else if (auto* ds = ast_as<const DoWhileStmt*>(&st)) { walk_b(ds->body); if (ds->cond) walk_e(*ds->cond);
+        } else if (auto* fs = ast_as<const ForStmt*>(&st)) {
             if (fs->init) walk_s(*fs->init); if (fs->cond) walk_e(*fs->cond); if (fs->step) walk_e(*fs->step);
             walk_b(fs->body);
-        } else if (auto* bs = dynamic_cast<const BlockStmt*>(&st)) { walk_b(bs->block); }
+        } else if (auto* bs = ast_as<const BlockStmt*>(&st)) { walk_b(bs->block); }
         // other statements make ce_eval_stmt fail anyway
     };
     walk_b = [&](const Block& b) {
@@ -9518,13 +9519,13 @@ void Checker::ce_fn_value_range(const FuncDecl& fn, int64_t& lo, int64_t& hi) {
     };
     walk_e = [&](const Expr& e) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ce_fn_value_range");
-        if (auto* lit = dynamic_cast<const IntLit*>(&e)) { narrow(lit->ty); return; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) { walk_e(*u->operand); return; }
-        if (auto* b = dynamic_cast<const BinExpr*>(&e)) { walk_e(*b->lhs); walk_e(*b->rhs); return; }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) { walk_e(*t->cond); walk_e(*t->then_e); walk_e(*t->else_e); return; }
-        if (auto* c = dynamic_cast<const CastExpr*>(&e)) { narrow(c->to.get()); walk_e(*c->operand); return; }
-        if (auto* a = dynamic_cast<const AssignExpr*>(&e)) { if (a->target) walk_e(*a->target); if (a->value) walk_e(*a->value); return; }
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* lit = ast_as<const IntLit*>(&e)) { narrow(lit->ty); return; }
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) { walk_e(*u->operand); return; }
+        if (auto* b = ast_as<const BinExpr*>(&e)) { walk_e(*b->lhs); walk_e(*b->rhs); return; }
+        if (auto* t = ast_as<const TernaryExpr*>(&e)) { walk_e(*t->cond); walk_e(*t->then_e); walk_e(*t->else_e); return; }
+        if (auto* c = ast_as<const CastExpr*>(&e)) { narrow(c->to.get()); walk_e(*c->operand); return; }
+        if (auto* a = ast_as<const AssignExpr*>(&e)) { if (a->target) walk_e(*a->target); if (a->value) walk_e(*a->value); return; }
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             if (const FuncDecl* f = ce_find_fn(resolve_script_call_key(*c, gns_of(fn))))
                 if (f->is_constexpr) narrow(f->ret.get());
             for (const auto& a : c->args) walk_e(*a);
@@ -9548,7 +9549,7 @@ void Checker::ce_fn_value_range(const FuncDecl& fn, int64_t& lo, int64_t& hi) {
 // ============================================================================
 
 void Checker::try_fold_constexpr_call(ExprPtr& slot, bool refund_failed_attempts) {
-    auto* c = dynamic_cast<CallExpr*>(slot.get());
+    auto* c = ast_as<CallExpr*>(slot.get());
     if (!c) return;
     // skip indirect / cross-module / method calls
     if (c->is_indirect || c->receiver || !c->module_alias.empty()) return;
@@ -9573,14 +9574,14 @@ void Checker::try_fold_constexpr_call(ExprPtr& slot, bool refund_failed_attempts
         bool arg_ok = true, has_shr = false;
         std::function<void(const Expr&)> lit_range = [&](const Expr& x) {
             safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::constexpr_arg_range");
-            if (auto* lit = dynamic_cast<const IntLit*>(&x)) {
+            if (auto* lit = ast_as<const IntLit*>(&x)) {
                 int64_t tl, th;
                 if (lit->ty && int_type_range(lit->ty, tl, th)) {
                     alo = std::max(alo, tl); ahi = std::min(ahi, th);
                     if (lit->v < tl || lit->v > th) arg_ok = false;
                 }
-            } else if (auto* u = dynamic_cast<const UnaryExpr*>(&x)) { lit_range(*u->operand);
-            } else if (auto* b = dynamic_cast<const BinExpr*>(&x)) {
+            } else if (auto* u = ast_as<const UnaryExpr*>(&x)) { lit_range(*u->operand);
+            } else if (auto* b = ast_as<const BinExpr*>(&x)) {
                 // Add/Sub/Mul/bitwise/Shl are modular, so an in-range final
                 // value equals the width-normalized runtime value; Shr is not.
                 if (b->op == BinExpr::Op::Shr) has_shr = true;
@@ -9624,42 +9625,42 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
     if (!slot) return;
     // recurse into children first (bottom-up: inner constexpr calls fold
     // before outer ones, so square(square(7)) folds inner→49 then outer→2401)
-    if (auto* b = dynamic_cast<BinExpr*>(slot.get())) {
+    if (auto* b = ast_as<BinExpr*>(slot.get())) {
         lower_constexpr_calls_expr(b->lhs);
         lower_constexpr_calls_expr(b->rhs);
-    } else if (auto* u = dynamic_cast<UnaryExpr*>(slot.get())) {
+    } else if (auto* u = ast_as<UnaryExpr*>(slot.get())) {
         lower_constexpr_calls_expr(u->operand);
-    } else if (auto* c = dynamic_cast<CastExpr*>(slot.get())) {
+    } else if (auto* c = ast_as<CastExpr*>(slot.get())) {
         lower_constexpr_calls_expr(c->operand);
-    } else if (auto* c = dynamic_cast<CallExpr*>(slot.get())) {
+    } else if (auto* c = ast_as<CallExpr*>(slot.get())) {
         if (c->receiver) lower_constexpr_calls_expr(c->receiver);
         for (auto& a : c->args) lower_constexpr_calls_expr(a);
-    } else if (auto* ix = dynamic_cast<IndexExpr*>(slot.get())) {
+    } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
         lower_constexpr_calls_expr(ix->base);
         lower_constexpr_calls_expr(ix->index);
-    } else if (auto* fl = dynamic_cast<FieldExpr*>(slot.get())) {
+    } else if (auto* fl = ast_as<FieldExpr*>(slot.get())) {
         lower_constexpr_calls_expr(fl->base);
-    } else if (auto* v = dynamic_cast<ViewExpr*>(slot.get())) {
+    } else if (auto* v = ast_as<ViewExpr*>(slot.get())) {
         lower_constexpr_calls_expr(v->base);
         if (v->lo) lower_constexpr_calls_expr(v->lo);
         if (v->hi) lower_constexpr_calls_expr(v->hi);
-    } else if (auto* a = dynamic_cast<AssignExpr*>(slot.get())) {
+    } else if (auto* a = ast_as<AssignExpr*>(slot.get())) {
         lower_constexpr_calls_expr(a->target);
         lower_constexpr_calls_expr(a->value);
-    } else if (auto* t = dynamic_cast<TernaryExpr*>(slot.get())) {
+    } else if (auto* t = ast_as<TernaryExpr*>(slot.get())) {
         lower_constexpr_calls_expr(t->cond);
         lower_constexpr_calls_expr(t->then_e);
         lower_constexpr_calls_expr(t->else_e);
-    } else if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
+    } else if (auto* sl = ast_as<StructLit*>(slot.get())) {
         for (auto& kv : sl->fields) lower_constexpr_calls_expr(kv.second);
-    } else if (auto* ne = dynamic_cast<NewExpr*>(slot.get())) {
+    } else if (auto* ne = ast_as<NewExpr*>(slot.get())) {
         for (auto& kv : ne->fields) lower_constexpr_calls_expr(kv.second);
         for (auto& a : ne->args) lower_constexpr_calls_expr(a);
-    } else if (auto* d = dynamic_cast<DerefExpr*>(slot.get())) {
+    } else if (auto* d = ast_as<DerefExpr*>(slot.get())) {
         lower_constexpr_calls_expr(d->operand);
-    } else if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
+    } else if (auto* al = ast_as<ArrayLit*>(slot.get())) {
         for (auto& el : al->elements) lower_constexpr_calls_expr(el);
-    } else if (auto* fn = dynamic_cast<FnHandleExpr*>(slot.get())) {
+    } else if (auto* fn = ast_as<FnHandleExpr*>(slot.get())) {
         lower_constexpr_calls_expr(fn->operand);
     }
     // AFTER children are folded, check if THIS node is a foldable constexpr call
@@ -9668,54 +9669,54 @@ void Checker::lower_constexpr_calls_expr(ExprPtr& slot) {
 
 void Checker::lower_constexpr_calls_stmt(Stmt& s) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_constexpr_calls_stmt");
-    if (auto* ls = dynamic_cast<LetStmt*>(&s)) {
+    if (auto* ls = ast_as<LetStmt*>(&s)) {
         if (ls->init) lower_constexpr_calls_expr(ls->init);
         return;
     }
-    if (auto* sa = dynamic_cast<StaticAssertStmt*>(&s)) {
+    if (auto* sa = ast_as<StaticAssertStmt*>(&s)) {
         if (sa->cond) lower_constexpr_calls_expr(sa->cond);
         return;
     }
-    if (auto* es = dynamic_cast<ExprStmt*>(&s)) { lower_constexpr_calls_expr(es->expr); return; }
-    if (auto* rs = dynamic_cast<ReturnStmt*>(&s)) {
+    if (auto* es = ast_as<ExprStmt*>(&s)) { lower_constexpr_calls_expr(es->expr); return; }
+    if (auto* rs = ast_as<ReturnStmt*>(&s)) {
         if (rs->value) lower_constexpr_calls_expr(rs->value);
         return;
     }
-    if (auto* is = dynamic_cast<IfStmt*>(&s)) {
+    if (auto* is = ast_as<IfStmt*>(&s)) {
         for_each_if_arm(*is, [&](IfStmt& arm) {
             lower_constexpr_calls_expr(arm.cond);
             lower_constexpr_calls_block(arm.then_b);
         }, [&](Block& eb) { lower_constexpr_calls_block(eb); });
         return;
     }
-    if (auto* ws = dynamic_cast<WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<WhileStmt*>(&s)) {
         lower_constexpr_calls_expr(ws->cond);
         lower_constexpr_calls_block(ws->body);
         return;
     }
-    if (dynamic_cast<BreakStmt*>(&s)) return;
-    if (dynamic_cast<ContinueStmt*>(&s)) return;
-    if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { lower_constexpr_calls_block(bs->block); return; }
-    if (auto* ds = dynamic_cast<DeferStmt*>(&s)) { lower_constexpr_calls_expr(ds->expr); return; }
-    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) { lower_constexpr_calls_expr(dl->expr); return; }
-    if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
+    if (ast_as<BreakStmt*>(&s)) return;
+    if (ast_as<ContinueStmt*>(&s)) return;
+    if (auto* bs = ast_as<BlockStmt*>(&s)) { lower_constexpr_calls_block(bs->block); return; }
+    if (auto* ds = ast_as<DeferStmt*>(&s)) { lower_constexpr_calls_expr(ds->expr); return; }
+    if (auto* dl = ast_as<DeleteStmt*>(&s)) { lower_constexpr_calls_expr(dl->expr); return; }
+    if (auto* fs = ast_as<ForStmt*>(&s)) {
         if (fs->init) lower_constexpr_calls_stmt(*fs->init);
         if (fs->cond) lower_constexpr_calls_expr(fs->cond);
         if (fs->step) lower_constexpr_calls_expr(fs->step);
         lower_constexpr_calls_block(fs->body);
         return;
     }
-    if (auto* ds = dynamic_cast<DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<DoWhileStmt*>(&s)) {
         lower_constexpr_calls_block(ds->body);
         if (ds->cond) lower_constexpr_calls_expr(ds->cond);
         return;
     }
-    if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) {
+    if (auto* fe = ast_as<ForEachStmt*>(&s)) {
         lower_constexpr_calls_expr(fe->iter);
         lower_constexpr_calls_block(fe->body);
         return;
     }
-    if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
+    if (auto* sw = ast_as<SwitchStmt*>(&s)) {
         lower_constexpr_calls_expr(sw->subject);
         for (auto& c : sw->cases) {
             if (!c.is_default) { lower_constexpr_calls_expr(c.value); lower_constexpr_calls_expr(c.value_hi); for (auto& a : c.alts) { lower_constexpr_calls_expr(a.lo); lower_constexpr_calls_expr(a.hi); } }
@@ -9723,7 +9724,7 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
         }
         return;
     }
-    if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<MatchStmt*>(&s)) {
         lower_constexpr_calls_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) { lower_constexpr_calls_expr(arm.pattern); lower_constexpr_calls_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_constexpr_calls_expr(a.lo); lower_constexpr_calls_expr(a.hi); } }
@@ -9749,54 +9750,54 @@ void Checker::lower_constexpr_calls_block(Block& b) {
 // claims hold because by the time check_stmt runs, the rewrite is done).
 void Checker::lower_enum_access_stmt(Stmt& s) {
     safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::lower_enum_access_stmt");
-    if (auto* ls = dynamic_cast<LetStmt*>(&s)) {
+    if (auto* ls = ast_as<LetStmt*>(&s)) {
         if (ls->init) lower_enum_access_expr(ls->init);
         return;
     }
-    if (auto* sa = dynamic_cast<StaticAssertStmt*>(&s)) {
+    if (auto* sa = ast_as<StaticAssertStmt*>(&s)) {
         if (sa->cond) lower_enum_access_expr(sa->cond);
         return;
     }
-    if (auto* es = dynamic_cast<ExprStmt*>(&s)) { lower_enum_access_expr(es->expr); return; }
-    if (auto* rs = dynamic_cast<ReturnStmt*>(&s)) {
+    if (auto* es = ast_as<ExprStmt*>(&s)) { lower_enum_access_expr(es->expr); return; }
+    if (auto* rs = ast_as<ReturnStmt*>(&s)) {
         if (rs->value) lower_enum_access_expr(rs->value);
         return;
     }
-    if (auto* is = dynamic_cast<IfStmt*>(&s)) {
+    if (auto* is = ast_as<IfStmt*>(&s)) {
         for_each_if_arm(*is, [&](IfStmt& arm) {
             lower_enum_access_expr(arm.cond);
             lower_enum_access_block(arm.then_b);
         }, [&](Block& eb) { lower_enum_access_block(eb); });
         return;
     }
-    if (auto* ws = dynamic_cast<WhileStmt*>(&s)) {
+    if (auto* ws = ast_as<WhileStmt*>(&s)) {
         lower_enum_access_expr(ws->cond);
         lower_enum_access_block(ws->body);
         return;
     }
-    if (dynamic_cast<BreakStmt*>(&s)) return;
-    if (dynamic_cast<ContinueStmt*>(&s)) return;
-    if (auto* bs = dynamic_cast<BlockStmt*>(&s)) { lower_enum_access_block(bs->block); return; }
-    if (auto* ds = dynamic_cast<DeferStmt*>(&s)) { lower_enum_access_expr(ds->expr); return; }
-    if (auto* dl = dynamic_cast<DeleteStmt*>(&s)) { lower_enum_access_expr(dl->expr); return; }
-    if (auto* fs = dynamic_cast<ForStmt*>(&s)) {
+    if (ast_as<BreakStmt*>(&s)) return;
+    if (ast_as<ContinueStmt*>(&s)) return;
+    if (auto* bs = ast_as<BlockStmt*>(&s)) { lower_enum_access_block(bs->block); return; }
+    if (auto* ds = ast_as<DeferStmt*>(&s)) { lower_enum_access_expr(ds->expr); return; }
+    if (auto* dl = ast_as<DeleteStmt*>(&s)) { lower_enum_access_expr(dl->expr); return; }
+    if (auto* fs = ast_as<ForStmt*>(&s)) {
         if (fs->init) lower_enum_access_stmt(*fs->init);
         if (fs->cond) lower_enum_access_expr(fs->cond);
         if (fs->step) lower_enum_access_expr(fs->step);
         lower_enum_access_block(fs->body);
         return;
     }
-    if (auto* ds = dynamic_cast<DoWhileStmt*>(&s)) {
+    if (auto* ds = ast_as<DoWhileStmt*>(&s)) {
         lower_enum_access_block(ds->body);
         if (ds->cond) lower_enum_access_expr(ds->cond);
         return;
     }
-    if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) {
+    if (auto* fe = ast_as<ForEachStmt*>(&s)) {
         lower_enum_access_expr(fe->iter);
         lower_enum_access_block(fe->body);
         return;
     }
-    if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
+    if (auto* sw = ast_as<SwitchStmt*>(&s)) {
         lower_enum_access_expr(sw->subject);
         for (auto& c : sw->cases) {
             if (!c.is_default) { lower_enum_access_expr(c.value); lower_enum_access_expr(c.value_hi); for (auto& a : c.alts) { lower_enum_access_expr(a.lo); lower_enum_access_expr(a.hi); } }
@@ -9804,7 +9805,7 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
         }
         return;
     }
-    if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
+    if (auto* ms = ast_as<MatchStmt*>(&s)) {
         lower_enum_access_expr(ms->subject);
         for (auto& arm : ms->arms) {
             if (!arm.is_wildcard) { lower_enum_access_expr(arm.pattern); lower_enum_access_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_enum_access_expr(a.lo); lower_enum_access_expr(a.hi); } }
@@ -9815,13 +9816,13 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
         }
         return;
     }
-    if (auto* tc = dynamic_cast<TryCatchStmt*>(&s)) {
+    if (auto* tc = ast_as<TryCatchStmt*>(&s)) {
         lower_enum_access_block(tc->try_body);
         lower_enum_access_block(tc->catch_body);
         return;
     }
-    if (auto* th = dynamic_cast<ThrowStmt*>(&s)) { if (th->value) lower_enum_access_expr(th->value); return; }
-    if (auto* ys = dynamic_cast<YieldStmt*>(&s)) { if (ys->value) lower_enum_access_expr(ys->value); return; }
+    if (auto* th = ast_as<ThrowStmt*>(&s)) { if (th->value) lower_enum_access_expr(th->value); return; }
+    if (auto* ys = ast_as<YieldStmt*>(&s)) { if (ys->value) lower_enum_access_expr(ys->value); return; }
 }
 
 void Checker::lower_enum_access_block(Block& b) {
@@ -9938,16 +9939,16 @@ struct ConstFolder {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstFolder::fold");
         using K = ConstValue::Kind;
         const bool single = e.ty && e.ty->prim == Prim::F32;
-        if (auto* lit = dynamic_cast<const IntLit*>(&e)) {
+        if (auto* lit = ast_as<const IntLit*>(&e)) {
             out = (e.ty && e.ty->is_float()) ? make_float(double(lit->v), single)
                                              : make_int(wrap_to_int_type(lit->v, e.ty));
             return true;
         }
-        if (auto* lit = dynamic_cast<const FloatLit*>(&e)) { out = make_float(lit->v, single || lit->is_f32); return true; }
-        if (auto* lit = dynamic_cast<const BoolLit*>(&e)) { out = make_bool(lit->v); return true; }
-        if (auto* sz = dynamic_cast<const SizeofExpr*>(&e)) { out = make_int(int64_t(sz->resolved)); return true; }
-        if (auto* off = dynamic_cast<const OffsetofExpr*>(&e)) { out = make_int(int64_t(off->resolved)); return true; }
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+        if (auto* lit = ast_as<const FloatLit*>(&e)) { out = make_float(lit->v, single || lit->is_f32); return true; }
+        if (auto* lit = ast_as<const BoolLit*>(&e)) { out = make_bool(lit->v); return true; }
+        if (auto* sz = ast_as<const SizeofExpr*>(&e)) { out = make_int(int64_t(sz->resolved)); return true; }
+        if (auto* off = ast_as<const OffsetofExpr*>(&e)) { out = make_int(int64_t(off->resolved)); return true; }
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) {
             ConstValue v;
             if (!fold(*u->operand, v)) return false;
             switch (u->op) {
@@ -9969,24 +9970,24 @@ struct ConstFolder {
             }
             return fail("uses an operator that is not a compile-time constant here");
         }
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+        if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             ConstValue cond;
             if (!fold(*t->cond, cond)) return false;
             if (cond.kind != K::Bool) return fail("has a non-boolean ternary condition");
             return fold(cond.b ? *t->then_e : *t->else_e, out);
         }
-        if (auto* c = dynamic_cast<const CastExpr*>(&e)) return fold_cast(*c, out);
-        if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+        if (auto* c = ast_as<const CastExpr*>(&e)) return fold_cast(*c, out);
+        if (auto* b = ast_as<const BinExpr*>(&e)) {
             if (b->is_overload) return fail("calls an overloaded operator");
             return fold_binary(*b, out);
         }
-        if (auto* fl = dynamic_cast<const FieldExpr*>(&e)) {
+        if (auto* fl = ast_as<const FieldExpr*>(&e)) {
             if (fl->is_len && fl->len_const >= 0) { out = make_int(fl->len_const); return true; }
             return fail("is not a compile-time constant");
         }
-        if (auto* id = dynamic_cast<const Ident*>(&e))
+        if (auto* id = ast_as<const Ident*>(&e))
             return fail("names '" + id->name + "', which is not a compile-time constant");
-        if (auto* call = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* call = ast_as<const CallExpr*>(&e)) {
             if (failure.empty()) failed_call = call;
             return fail("calls '" + call->name + "', which is not a constexpr call with constant arguments");
         }
@@ -10186,19 +10187,19 @@ struct ConstInitPass {
     // Visits every child slot that can hold a foldable sub-expression.
     template <class F> static void for_each_child(Expr& e, F&& visit) {
         if (is_leaf_literal(e)) return;
-        if (auto* b = dynamic_cast<BinExpr*>(&e)) { visit(b->lhs); visit(b->rhs); }
-        else if (auto* u = dynamic_cast<UnaryExpr*>(&e)) visit(u->operand);
-        else if (auto* ca = dynamic_cast<CastExpr*>(&e)) visit(ca->operand);
-        else if (auto* t = dynamic_cast<TernaryExpr*>(&e)) { visit(t->cond); visit(t->then_e); visit(t->else_e); }
-        else if (auto* call = dynamic_cast<CallExpr*>(&e)) { for (auto& a : call->args) visit(a); }
-        else if (auto* sl = dynamic_cast<StructLit*>(&e)) { for (auto& f : sl->fields) visit(f.second); }
-        else if (auto* al = dynamic_cast<ArrayLit*>(&e)) { for (auto& el : al->elements) visit(el); }
+        if (auto* b = ast_as<BinExpr*>(&e)) { visit(b->lhs); visit(b->rhs); }
+        else if (auto* u = ast_as<UnaryExpr*>(&e)) visit(u->operand);
+        else if (auto* ca = ast_as<CastExpr*>(&e)) visit(ca->operand);
+        else if (auto* t = ast_as<TernaryExpr*>(&e)) { visit(t->cond); visit(t->then_e); visit(t->else_e); }
+        else if (auto* call = ast_as<CallExpr*>(&e)) { for (auto& a : call->args) visit(a); }
+        else if (auto* sl = ast_as<StructLit*>(&e)) { for (auto& f : sl->fields) visit(f.second); }
+        else if (auto* al = ast_as<ArrayLit*>(&e)) { for (auto& el : al->elements) visit(el); }
     }
 
     void collect_names(Expr& e, std::vector<size_t>& deps) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::collect_names");
         if (is_leaf_literal(e)) return;
-        if (auto* id = dynamic_cast<Ident*>(&e)) {
+        if (auto* id = ast_as<Ident*>(&e)) {
             auto it = find_dep(id->name);
             if (it != by_name.end()) deps.push_back(it->second);
             return;
@@ -10214,7 +10215,7 @@ struct ConstInitPass {
         if (!slot) return;
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::substitute");
         if (is_leaf_literal(*slot)) return;
-        if (auto* id = dynamic_cast<Ident*>(slot.get())) {
+        if (auto* id = ast_as<Ident*>(slot.get())) {
             auto it = find_dep(id->name);
             if (it == by_name.end() || !prog.globals[it->second].is_const) return;
             if (failed[it->second]) { blocked = true; return; }
@@ -10226,7 +10227,7 @@ struct ConstInitPass {
             return;
         }
         for_each_child(*slot, [&](ExprPtr& child) { substitute(child, changed, blocked); });
-        if (auto* call = dynamic_cast<CallExpr*>(slot.get())) {
+        if (auto* call = ast_as<CallExpr*>(slot.get())) {
             fold_constexpr_args(c.prepass_ns, *call, changed);
             if (retrying) c.try_fold_constexpr_call(slot, true);
         }
@@ -10280,8 +10281,8 @@ struct ConstInitPass {
     }
 
     static bool is_plain_literal(const Expr& e) {
-        return dynamic_cast<const IntLit*>(&e) || dynamic_cast<const FloatLit*>(&e) ||
-               dynamic_cast<const BoolLit*>(&e);
+        return ast_as<const IntLit*>(&e) || ast_as<const FloatLit*>(&e) ||
+               ast_as<const BoolLit*>(&e);
     }
 
     void report(const GlobalDecl& g, const Expr& at, const std::string& what) {
@@ -10323,7 +10324,7 @@ struct ConstInitPass {
             return true;
         }
         bool ok = true;
-        if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
+        if (auto* sl = ast_as<StructLit*>(slot.get())) {
             if (!c.structs) return true;
             auto sit = c.structs->find(sl->type_name);
             if (sit == c.structs->end()) return true;
@@ -10334,7 +10335,7 @@ struct ConstInitPass {
             }
             return ok;
         }
-        if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
+        if (auto* al = ast_as<ArrayLit*>(slot.get())) {
             const Type* fold_elem = want->elem.get();
             if (!fold_elem) {
                 const Type* li = c.tc_items(want);   // GA-LANG-14: a bounded list folds against its element type
@@ -10345,7 +10346,7 @@ struct ConstInitPass {
             return ok;
         }
         if (want->is_gc_ref) {
-            if (dynamic_cast<NullLit*>(slot.get())) return true;
+            if (ast_as<NullLit*>(slot.get())) return true;
             if (g.is_const) report(g, *slot, "must be 'null' for a const GC pointer global");
             return false;
         }
@@ -10357,7 +10358,7 @@ struct ConstInitPass {
                                  "and would start as zeros");
                 return false;
             }
-            const auto* string_lit = dynamic_cast<StringLit*>(slot.get());
+            const auto* string_lit = ast_as<StringLit*>(slot.get());
             if (opaque_handle && !leaf && string_lit && !string_lit->s.empty()) {
                 report(g, *slot, "holds a string literal inside a struct or array, which is not baked; "
                                  "use a separate string const");
@@ -10448,39 +10449,39 @@ struct ConstInitPass {
     const Expr* unfoldable_part(const Expr& e, bool value_pos) {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::unfoldable_part");
         if (is_leaf_literal(e)) return nullptr;
-        if (auto* sl = dynamic_cast<const StructLit*>(&e)) {
+        if (auto* sl = ast_as<const StructLit*>(&e)) {
             for (auto& f : sl->fields)
                 if (f.second)
                     if (const Expr* bad = unfoldable_part(*f.second, true)) return bad;
             return nullptr;
         }
-        if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
+        if (auto* al = ast_as<const ArrayLit*>(&e)) {
             for (auto& el : al->elements)
                 if (el)
                     if (const Expr* bad = unfoldable_part(*el, true)) return bad;
             return nullptr;
         }
-        if (dynamic_cast<const CallExpr*>(&e) || dynamic_cast<const BinExpr*>(&e) ||
-            dynamic_cast<const UnaryExpr*>(&e) || dynamic_cast<const CastExpr*>(&e) ||
-            dynamic_cast<const TernaryExpr*>(&e))
+        if (ast_as<const CallExpr*>(&e) || ast_as<const BinExpr*>(&e) ||
+            ast_as<const UnaryExpr*>(&e) || ast_as<const CastExpr*>(&e) ||
+            ast_as<const TernaryExpr*>(&e))
             return &e;
-        if (dynamic_cast<const Ident*>(&e) || dynamic_cast<const FieldExpr*>(&e) ||
-            dynamic_cast<const IndexExpr*>(&e)) {
+        if (ast_as<const Ident*>(&e) || ast_as<const FieldExpr*>(&e) ||
+            ast_as<const IndexExpr*>(&e)) {
             // a chain `K`, `K.f`, `K[i].f` rooted at a const global (globals.hpp resolves it)
             const Expr* cur = &e;
             for (;;) {
-                if (auto* f = dynamic_cast<const FieldExpr*>(cur)) {
+                if (auto* f = ast_as<const FieldExpr*>(cur)) {
                     if (f->base && tc::is_bounded(f->base->ty)) return &e;   // GA-LANG-14: a list's len is not folded (phase 1)
                     cur = f->base.get();
                 }
-                else if (auto* ix = dynamic_cast<const IndexExpr*>(cur)) {
+                else if (auto* ix = ast_as<const IndexExpr*>(cur)) {
                     int64_t iv;
                     if (!ix->index_is_const && !(ix->index && try_eval_const_i64(*ix->index, iv, c.checked_arith_))) return &e;
                     cur = ix->base.get();
                 } else break;
                 if (!cur) return &e;
             }
-            auto* id = dynamic_cast<const Ident*>(cur);
+            auto* id = ast_as<const Ident*>(cur);
             if (!id) return &e;
             auto it = find_dep(id->name);
             if (it == by_name.end() || !prog.globals[it->second].is_const) return &e;
@@ -10492,18 +10493,18 @@ struct ConstInitPass {
     // GA-LANG-04: does `e` read the run-time length of a slice (`.len` / len())?
     static bool reads_slice_len(const Expr& e, int depth = 0) {
         if (depth > 64) return false;
-        if (auto* f = dynamic_cast<const FieldExpr*>(&e))
+        if (auto* f = ast_as<const FieldExpr*>(&e))
             return (f->is_len && f->len_const < 0) || (f->base && reads_slice_len(*f->base, depth + 1));
-        if (auto* b = dynamic_cast<const BinExpr*>(&e))
+        if (auto* b = ast_as<const BinExpr*>(&e))
             return reads_slice_len(*b->lhs, depth + 1) || reads_slice_len(*b->rhs, depth + 1);
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return reads_slice_len(*u->operand, depth + 1);
-        if (auto* c = dynamic_cast<const CastExpr*>(&e)) return reads_slice_len(*c->operand, depth + 1);
-        if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+        if (auto* u = ast_as<const UnaryExpr*>(&e)) return reads_slice_len(*u->operand, depth + 1);
+        if (auto* c = ast_as<const CastExpr*>(&e)) return reads_slice_len(*c->operand, depth + 1);
+        if (auto* t = ast_as<const TernaryExpr*>(&e))
             return reads_slice_len(*t->cond, depth + 1) || reads_slice_len(*t->then_e, depth + 1) ||
                    reads_slice_len(*t->else_e, depth + 1);
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&e))
+        if (auto* ix = ast_as<const IndexExpr*>(&e))
             return reads_slice_len(*ix->base, depth + 1) || reads_slice_len(*ix->index, depth + 1);
-        if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
+        if (auto* c = ast_as<const CallExpr*>(&e)) {
             for (auto& a : c->args) if (a && reads_slice_len(*a, depth + 1)) return true;
         }
         return false;
@@ -10659,29 +10660,29 @@ SemaResult sema(Program& prog,
             std::function<void(Block&)> resolve_block = [&](Block& b) {
                 safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::resolve_block");
                 for (auto& s : b.stmts) {
-                    if (auto* ls = dynamic_cast<LetStmt*>(s.get())) {
+                    if (auto* ls = ast_as<LetStmt*>(s.get())) {
                         if (ls->ty) resolve_type(*ls->ty);
                     }
-                    if (auto* is = dynamic_cast<IfStmt*>(s.get()))
+                    if (auto* is = ast_as<IfStmt*>(s.get()))
                         for_each_if_arm(*is, [&](IfStmt& arm) { resolve_block(arm.then_b); },
                                         [&](Block& eb) { resolve_block(eb); });
-                    if (auto* ws = dynamic_cast<WhileStmt*>(s.get())) resolve_block(ws->body);
-                    if (auto* fs = dynamic_cast<ForStmt*>(s.get())) {
+                    if (auto* ws = ast_as<WhileStmt*>(s.get())) resolve_block(ws->body);
+                    if (auto* fs = ast_as<ForStmt*>(s.get())) {
                         // the `for (let i: T = ..; ..)` init is a LetStmt too
                         if (fs->init && fs->init->ty) resolve_type(*fs->init->ty);
                         resolve_block(fs->body);
                     }
-                    if (auto* tc = dynamic_cast<TryCatchStmt*>(s.get())) {
+                    if (auto* tc = ast_as<TryCatchStmt*>(s.get())) {
                         resolve_block(tc->try_body);
                         resolve_block(tc->catch_body);
                     }
-                    if (auto* ds = dynamic_cast<DoWhileStmt*>(s.get())) resolve_block(ds->body);
-                    if (auto* fe = dynamic_cast<ForEachStmt*>(s.get())) resolve_block(fe->body);
-                    if (auto* sw = dynamic_cast<SwitchStmt*>(s.get()))
+                    if (auto* ds = ast_as<DoWhileStmt*>(s.get())) resolve_block(ds->body);
+                    if (auto* fe = ast_as<ForEachStmt*>(s.get())) resolve_block(fe->body);
+                    if (auto* sw = ast_as<SwitchStmt*>(s.get()))
                         for (auto& c : sw->cases) resolve_block(c.body);
-                    if (auto* ms = dynamic_cast<MatchStmt*>(s.get()))
+                    if (auto* ms = ast_as<MatchStmt*>(s.get()))
                         for (auto& arm : ms->arms) resolve_block(arm.body);
-                    if (auto* bs = dynamic_cast<BlockStmt*>(s.get())) resolve_block(bs->block);
+                    if (auto* bs = ast_as<BlockStmt*>(s.get())) resolve_block(bs->block);
                 }
             };
             resolve_block(fn.body);
@@ -10700,8 +10701,8 @@ SemaResult sema(Program& prog,
     // 8-byte fn-handle slot and a stored lambda's env_ptr is truncated/lost.
     for (auto& g : prog.globals) {
         if (g.init && g.ty && g.ty->is_fn_handle && g.ty->has_recorded_sig &&
-            dynamic_cast<LambdaExpr*>(g.init.get())) {
-            auto* le = dynamic_cast<LambdaExpr*>(g.init.get());
+            ast_as<LambdaExpr*>(g.init.get())) {
+            auto* le = ast_as<LambdaExpr*>(g.init.get());
             if (le->ret && g.ty->recorded_ret && g.ty->recorded_ret->same(*le->ret) &&
                 g.ty->recorded_params.size() == le->params.size()) {
                 bool sig_match = true;
@@ -10882,8 +10883,8 @@ SemaResult sema(Program& prog,
         // another global, a view `arr[..]` - was silently left as the empty
         // slice on every backend. The empty string literal IS the empty
         // slice the block starts with, so it stays legal.
-        if (want && want->is_slice && g.init && !dynamic_cast<const ArrayLit*>(g.init.get())) {
-            const auto* lit = dynamic_cast<const StringLit*>(g.init.get());
+        if (want && want->is_slice && g.init && !ast_as<const ArrayLit*>(g.init.get())) {
+            const auto* lit = ast_as<const StringLit*>(g.init.get());
             if (!(lit && lit->s.empty()))
                 c.sema_err("slice global '" + g.name + "' initializer must be an array literal "
                       "(`[a, b, ...]`); a string literal, another global or a view is not baked "
@@ -10927,7 +10928,7 @@ SemaResult sema(Program& prog,
             sz = (sz + 7) & ~int64_t(7);   // hosts align every global slot to 8
             if (t && t->is_slice && g.init) {
                 // only ever sees slice ArrayLits; repeat literals need a fixed-array type
-                if (auto* al = dynamic_cast<const ArrayLit*>(g.init.get())) {
+                if (auto* al = ast_as<const ArrayLit*>(g.init.get())) {
                     int64_t es = c.final_value_bytes(t->elem.get());
                     if (es < 0) es = 8;
                     if (es >= Checker::VB_TOO_LARGE) { over = true; break; }
@@ -11091,21 +11092,21 @@ SemaResult sema(Program& prog,
 // Anything else (slice target, count mismatch, callable elements, ...) is left for the
 // ArrayLit check to report.
 void Checker::tc_rewrite_stmt(Block& b, size_t si) {
-    if (auto* es = dynamic_cast<ExprStmt*>(b.stmts[si].get())) {
+    if (auto* es = ast_as<ExprStmt*>(b.stmts[si].get())) {
         if (tc_rewrite_assert(b, si, *es)) return;
         if (tc_gmap_rewrite_assign(b, si, *es)) return;
         if (tc_rewrite_list_assign(b, si, *es)) return;
         tc_rewrite_list_call(b, si, *es);
         return;
     }
-    if (auto* ll = dynamic_cast<LetStmt*>(b.stmts[si].get()); ll && ll->ty && tc::is_growable(ll->ty.get()) && !ll->tc_list_local) {
+    if (auto* ll = ast_as<LetStmt*>(b.stmts[si].get()); ll && ll->ty && tc::is_growable(ll->ty.get()) && !ll->tc_list_local) {
         tc_rewrite_list_let(b, si, *ll);
         return;
     }
-    if (auto* fe = dynamic_cast<ForEachStmt*>(b.stmts[si].get())) { tc_rewrite_foreach(b, si, *fe); return; }
-    auto* ls = dynamic_cast<LetStmt*>(b.stmts[si].get());
+    if (auto* fe = ast_as<ForEachStmt*>(b.stmts[si].get())) { tc_rewrite_foreach(b, si, *fe); return; }
+    auto* ls = ast_as<LetStmt*>(b.stmts[si].get());
     if (!ls || !ls->init || ls->is_auto || !ls->ty) return;
-    auto* al = dynamic_cast<ArrayLit*>(ls->init.get());
+    auto* al = ast_as<ArrayLit*>(ls->init.get());
     if (!al) return;
     if (const Type* items = tc_items(ls->ty.get())) { tc_rewrite_blist_let(b, si, *ls, *al, *items); return; }
     if (!al->repeat || al->elements.size() != 1) return;
@@ -11321,25 +11322,25 @@ ExprPtr Checker::tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, L
 // R2.6 (widened): is the STORAGE of this checked place inside a GC object?
 bool Checker::tc_gc_storage(const Expr& e) const {
     auto fixed_or_list = [&](const Type* t) { return t && !t->is_slice && !t->is_gc_ref && (t->array_len > 0 || tc_items(t)); };
-    if (dynamic_cast<const DerefExpr*>(&e)) return true;
-    if (auto* f = dynamic_cast<const FieldExpr*>(&e)) {
+    if (ast_as<const DerefExpr*>(&e)) return true;
+    if (auto* f = ast_as<const FieldExpr*>(&e)) {
         if (!f->base || !f->base->ty) return false;
         if (f->base->ty->is_gc_ref) return true;
         return tc_gc_storage(*f->base);
     }
-    if (auto* i = dynamic_cast<const IndexExpr*>(&e)) {
+    if (auto* i = ast_as<const IndexExpr*>(&e)) {
         if (!i->base || !i->base->ty) return false;
-        if (fixed_or_list(i->base->ty) || dynamic_cast<const ViewExpr*>(i->base.get())) return tc_gc_storage(*i->base);
+        if (fixed_or_list(i->base->ty) || ast_as<const ViewExpr*>(i->base.get())) return tc_gc_storage(*i->base);
         return false;
     }
-    if (auto* v = dynamic_cast<const ViewExpr*>(&e)) {
+    if (auto* v = ast_as<const ViewExpr*>(&e)) {
         if (!v->base || !v->base->ty) return false;
         // a view of a view (the exempt indexed `c[a..b]`, or a list's lowered `c.items[..c.len]`) stays in GC storage (GCV-5)
-        return (fixed_or_list(v->base->ty) || dynamic_cast<const ViewExpr*>(v->base.get())) ? tc_gc_storage(*v->base) : false;
+        return (fixed_or_list(v->base->ty) || ast_as<const ViewExpr*>(v->base.get())) ? tc_gc_storage(*v->base) : false;
     }
     // pop(L) / L.pop(): the lowered form `L.items[..L.len][...]` is only swapped in after checking, so look through it (GCV-2)
-    if (auto* c = dynamic_cast<const CallExpr*>(&e)) return c->tc_lowered && tc_gc_storage(*c->tc_lowered);
-    if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
+    if (auto* c = ast_as<const CallExpr*>(&e)) return c->tc_lowered && tc_gc_storage(*c->tc_lowered);
+    if (auto* t = ast_as<const TernaryExpr*>(&e))
         return (t->then_e && tc_gc_storage(*t->then_e)) || (t->else_e && tc_gc_storage(*t->else_e));
     return false;
 }
@@ -11444,11 +11445,11 @@ bool Checker::tc_try_pop(CallExpr& c) {
 // `let __tc$kK = <index>;` temp (appended to `out`, left to right), so the path can be cloned and
 // re-read without re-evaluating its indexes.
 static void tc_freeze_path(Expr& e, std::vector<StmtPtr>& out, int& counter) {
-    if (auto* f = dynamic_cast<FieldExpr*>(&e)) { tc_freeze_path(*f->base, out, counter); return; }
-    if (auto* d = dynamic_cast<DerefExpr*>(&e)) { tc_freeze_path(*d->operand, out, counter); return; }
-    if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+    if (auto* f = ast_as<FieldExpr*>(&e)) { tc_freeze_path(*f->base, out, counter); return; }
+    if (auto* d = ast_as<DerefExpr*>(&e)) { tc_freeze_path(*d->operand, out, counter); return; }
+    if (auto* ix = ast_as<IndexExpr*>(&e)) {
         tc_freeze_path(*ix->base, out, counter);
-        if (dynamic_cast<IntLit*>(ix->index.get())) return;
+        if (ast_as<IntLit*>(ix->index.get())) return;
         const Loc il = ix->index->loc;
         const std::string tmp = tc::temp_name("k", counter++);
         out.push_back(tc::let(tmp, nullptr, std::move(ix->index), false, il));
@@ -11508,7 +11509,7 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
 // the assert's line:col and text. A program that defines its own `assert` (a function, native or
 // variable) keeps calling that.
 bool Checker::tc_rewrite_assert(Block& b, size_t si, ExprStmt& es) {
-    auto* c = dynamic_cast<CallExpr*>(es.expr.get());
+    auto* c = ast_as<CallExpr*>(es.expr.get());
     if (!c || c->name != "assert" || !c->module_alias.empty() || c->indirect_target || c->lambda_target || c->receiver)
         return false;
     if (natives->count("assert") || script_slots->count("assert") || lookup_var("assert")) return false;
@@ -11525,7 +11526,7 @@ bool Checker::tc_rewrite_assert(Block& b, size_t si, ExprStmt& es) {
         return bad("assert takes a condition and an optional text: `assert(cond);` or `assert(cond, \"what must hold\");`", c->loc);
     std::string detail = "assertion failed";
     if (c->args.size() == 2) {
-        auto* sl = dynamic_cast<StringLit*>(c->args[1].get());
+        auto* sl = ast_as<StringLit*>(c->args[1].get());
         if (!sl)
             return bad("the text of an assert must be a string literal, like `assert(n > 0, \"n must be positive\");`", c->args[1]->loc);
         detail += ": " + sl->s;
@@ -11540,7 +11541,7 @@ bool Checker::tc_rewrite_assert(Block& b, size_t si, ExprStmt& es) {
 }
 
 void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
-    auto* c = dynamic_cast<CallExpr*>(es.expr.get());
+    auto* c = ast_as<CallExpr*>(es.expr.get());
     if (!c || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
     enum Kind { Push, Insert, Remove, RemoveSwap, Clear } kind;
     size_t want;
@@ -11723,7 +11724,7 @@ bool Checker::tc_may_run_code(const Expr& e) const {
     bool found = false;
     AstVisitor av;
     av.ef = [&](const Expr& x) {
-        if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
+        if (auto* c = ast_as<const CallExpr*>(&x)) {
             if (c->tc_lowered) return;
             // a native runs no script code, except the four that hand the turn to a coroutine or a worker
             if (!c->is_native || c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" ||
@@ -11990,7 +11991,7 @@ bool Checker::tc_check_map_key(ExprPtr& key, const Type* K) {
     if (!K) return true;
     if (tc_is_textkey(K)) {
         const Type* u8s = intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
-        if (auto* sl = dynamic_cast<const StringLit*>(key.get()); sl && sl->s.size() > 255) {
+        if (auto* sl = ast_as<const StringLit*>(key.get()); sl && sl->s.size() > 255) {
             sema_err("a key of a map can have 255 bytes, this literal has " + std::to_string(sl->s.size()), key->loc.line, key->loc.col);
             return false;
         }
@@ -12040,9 +12041,9 @@ ExprPtr Checker::tc_gmap_key_arg(ExprPtr key, const Type* K, Loc l) {
 // slot it names (the block is looked up after the native ran: it may have moved).
 bool Checker::tc_gmap_rewrite_assign(Block& b, size_t si, ExprStmt& es) {
     if (!tc_any_map()) return false;
-    auto* a = dynamic_cast<AssignExpr*>(es.expr.get());
+    auto* a = ast_as<AssignExpr*>(es.expr.get());
     if (!a || a->compound || a->tc_init_store || !a->target) return false;
-    auto* ix = dynamic_cast<IndexExpr*>(a->target.get());
+    auto* ix = ast_as<IndexExpr*>(a->target.get());
     if (!ix || ix->tc_list || !ix->more.empty() || !ix->base || !tc::is_pure_path(*ix->base)) return false;
     const Type* mt = tc_peek(*ix->base);
     if (!tc_is_map(mt)) return false;
@@ -12103,7 +12104,7 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
                 c.ty = isget ? (elem ? intern(*elem) : intern(type_i64())) : &type_bool();
                 return true;
             }
-            if (isget && !textk && !tc::is_pure_index_expr(*key) && !dynamic_cast<const IntLit*>(key.get())) {
+            if (isget && !textk && !tc::is_pure_index_expr(*key) && !ast_as<const IntLit*>(key.get())) {
                 sema_err("the key of get(...) is used twice: compute it into a local first (`let k = ...; get(" + mname + ", k, d)`)",
                     key->loc.line, key->loc.col);
                 c.ty = elem ? intern(*elem) : intern(type_i64());
@@ -12200,7 +12201,7 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
     const Type* lt = ls.ty.get();
     if (!tc_is_glist(lt)) return;   // the synthesized struct is not known (reported once by tc_validate_glists)
     // the shapes of the initializer
-    ArrayLit* al = ls.init ? dynamic_cast<ArrayLit*>(ls.init.get()) : nullptr;
+    ArrayLit* al = ls.init ? ast_as<ArrayLit*>(ls.init.get()) : nullptr;
     bool has_init = ls.init != nullptr;
     const bool ismap = tc::is_map(lt);
     const Type* src_ty = nullptr;   // a copy of another map
@@ -12262,11 +12263,11 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
         // a copy of another list: n first, then every element pushed
         const Expr* root = src.get();
         while (root) {
-            if (auto* f = dynamic_cast<const FieldExpr*>(root)) root = f->base.get();
-            else if (auto* ix = dynamic_cast<const IndexExpr*>(root)) root = ix->base.get();
+            if (auto* f = ast_as<const FieldExpr*>(root)) root = f->base.get();
+            else if (auto* ix = ast_as<const IndexExpr*>(root)) root = ix->base.get();
             else break;
         }
-        if (auto* rid = dynamic_cast<const Ident*>(root); rid && rid->name == ls.name)
+        if (auto* rid = ast_as<const Ident*>(root); rid && rid->name == ls.name)
             sema_err("'" + ls.name + "' copies a list of the same name: give the new list another name", ls.loc.line, ls.loc.col);
         const int K = tc_counter++;
         const std::string iname = tc::temp_name("i", K), nname = tc::temp_name("n", K);
@@ -12296,7 +12297,7 @@ void Checker::tc_rewrite_list_let(Block& b, size_t si, LetStmt& ls) {
 
 // `ys = xs;` (a copy of the elements) and `xs = [a, b];` as statements. Not a list assignment: returns false.
 bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
-    auto* a = dynamic_cast<AssignExpr*>(es.expr.get());
+    auto* a = ast_as<AssignExpr*>(es.expr.get());
     if (!a || a->compound || a->tc_init_store || !a->target || !tc::is_pure_path(*a->target)) return false;
     const Type* lt = tc_peek(*a->target);
     if (!tc_is_list(lt)) return false;
@@ -12305,7 +12306,7 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
     auto bs = std::make_unique<BlockStmt>();
     bs->loc = es.loc;
     auto& out = bs->block.stmts;
-    ArrayLit* al = dynamic_cast<ArrayLit*>(a->value.get());
+    ArrayLit* al = ast_as<ArrayLit*>(a->value.get());
     const bool ismap = tc_is_map(lt);
     if (ismap && al) {
         sema_err("a map is emptied with clear(" + expr_chain_text(*a->target) + ") and filled with `" + expr_chain_text(*a->target) +
@@ -12359,8 +12360,8 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
             tc::assign(tc::ident(iname, l), tc::int_lit(1, l), l, false, BinExpr::Op::Add), std::move(body), l));
         // `xs = xs` spelled with one name and no index is known to be the same list: nothing to do
         std::function<bool(const Expr&)> no_index = [&](const Expr& e) {
-            if (dynamic_cast<const Ident*>(&e)) return true;
-            if (auto* f = dynamic_cast<const FieldExpr*>(&e)) return f->base && no_index(*f->base);
+            if (ast_as<const Ident*>(&e)) return true;
+            if (auto* f = ast_as<const FieldExpr*>(&e)) return f->base && no_index(*f->base);
             return false;
         };
         if (no_index(*a->target) && no_index(*a->value) && expr_chain_text(*a->target) == expr_chain_text(*a->value)) out.clear();
@@ -12386,13 +12387,13 @@ void Checker::tc_check_list_reentry() {
     for (size_t i = 0; i < nf; ++i) {
         AstVisitor av;
         av.ef = [&](const Expr& x) {
-            if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
+            if (auto* c = ast_as<const CallExpr*>(&x)) {
                 if (c->script_slot >= 0) { auto it = by_slot.find(c->script_slot); if (it != by_slot.end()) edges[i].push_back(it->second); }
                 if (c->indirect_target || c->lambda_target || c->is_lambda_call) { reaches_handles[i] = true; calls_handles[i] = true; }
                 if (c->is_native && (c->name == "coroutine_next" || c->name == "thread_join")) reaches_handles[i] = true;
-            } else if (auto* fh = dynamic_cast<const FnHandleExpr*>(&x)) {
+            } else if (auto* fh = ast_as<const FnHandleExpr*>(&x)) {
                 if (fh->slot >= 0) { auto it = by_slot.find(fh->slot); if (it != by_slot.end()) taken.push_back(it->second); }
-            } else if (auto* lam = dynamic_cast<const LambdaExpr*>(&x)) {
+            } else if (auto* lam = ast_as<const LambdaExpr*>(&x)) {
                 if (lam->slot >= 0) { auto it = by_slot.find(lam->slot); if (it != by_slot.end()) taken.push_back(it->second); }
             }
         };
@@ -12458,7 +12459,7 @@ void Checker::tc_check_list_reentry() {
 }
 
 void Checker::tc_swap(ExprPtr& slot) {
-    auto* c = dynamic_cast<CallExpr*>(slot.get());
+    auto* c = ast_as<CallExpr*>(slot.get());
     if (!c || !c->tc_lowered) return;
     ExprPtr low = std::move(c->tc_lowered);
     slot = std::move(low);

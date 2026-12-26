@@ -220,6 +220,45 @@ new_env probe emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 1000
 check "probe.txt written next to the data" '[ -s $GD/probe.txt ]'
 check "probe: the safety timer would be OFF for play_joystick" 'grep -q "verdict: the safety timer would be OFF" $GD/probe.txt'
 
+echo "== 11. the mapping text is kept (sdlmap.cache) and used again; a changed db, a cut cache or another inherited mapping builds it again =="
+new_env mapc ark; make_fwdb "$T/fwdb.txt" 260000
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+cp "$T/out.log.map" "$T/map1.txt"
+check "first start builds it (no cache used) and writes sdlmap.cache" '! LOGF | grep -q "from sdlmap.cache" && [ -s $GD/sdlmap.cache ]'
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "second start uses the cache and exports the same text" 'LOGF | grep -q "pad mappings: .* (from sdlmap.cache)" && cmp -s "$T/out.log.map" "$T/map1.txt"'
+printf '%s\n' "19000000aa00000000000000000000aa,Added Pad,a:b0,b:b1,platform:Linux," >> "$T/fwdb.txt"
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a changed firmware db is built again, with the new line" '! LOGF | grep -q "from sdlmap.cache" && grep -q "Added Pad" "$T/out.log.map"'
+head -c 3000 "$GD/sdlmap.cache" > "$GD/sdlmap.cut" && cp "$GD/sdlmap.cut" "$GD/sdlmap.cache"
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a cut cache is refused and built again, with the full text" '! LOGF | grep -q "from sdlmap.cache" && grep -q "Added Pad" "$T/out.log.map" && [ "$(wc -c < "$T/out.log.map")" -gt 3000 ]'
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 SDL_GAMECONTROLLERCONFIG="19000000bb00000000000000000000bb,Inherited Pad,a:b0,platform:Linux,"
+check "another inherited mapping is another key: built again, with that line" '! LOGF | grep -q "from sdlmap.cache" && grep -q "Inherited Pad" "$T/out.log.map"'
+chmod 555 "$GD" 2>/dev/null
+: > "$T/out.log"; run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1
+check "a folder that cannot be written still starts the game" '[ "$(grep -c "^args:" $T/out.log)" -ge 1 ]'
+chmod 755 "$GD" 2>/dev/null
+
+echo "== 12. after the menu stops, the script waits for the display to be free (polled), not a fixed second =="
+new_env waitd emuelec; mkdir -p "$T/escfg"; make_fwdb "$T/fwdb.txt" 3000
+make_cmd "$T/bin" fuser 'n=$(cat "$T/state/fuser.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$T/state/fuser.n"; [ "$n" -lt "${STUB_FUSER_HELD:-0}" ]'
+sed -i "s|\$T/state|$T/state|g" "$T/bin/fuser"
+ echo 0 > "$T/state/fuser.n"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=3
+check "held three times, then free: it says free after 3 polls" 'LOGF | grep -q "the display is free after [0-9]* ms (3 polls)"'
+echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=0
+check "free at once: no wait (0 polls)" 'LOGF | grep -q "the display is free after [0-9]* ms (0 polls)"'
+echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=100000
+check "never free: it goes on after about a second and says so" 'LOGF | grep -q "the display is still held after 1[0-9][0-9][0-9] ms ([0-9]* polls): going on"'
+make_cmd "$T/bin" date 'case "$*" in *%N*) echo "$('"$(command -v date)"' +%s)%N" ;; *) exec '"$(command -v date)"' "$@" ;; esac'
+echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=100000
+check "never free and a clock without nanoseconds: 60 polls, then it goes on and starts the game" 'LOGF | grep -q "the display is still held after 0 ms (60 polls): going on" && [ "$(grep -c "^args:" $T/out.log)" -ge 1 ]'
+check "no fixed sleep of a second is left after the menu stops" '! grep -q "^  sleep 1$" "$SCRIPT_DIR/Ember Pocket.sh"'
+
 echo
 echo "launcher test: $PASS passed, $FAIL failed (files kept under $ROOT)"
 [ "$FAIL" = 0 ]
