@@ -1327,7 +1327,7 @@ fn things_probe() {
     // a piece that leaves while its thing moves
     int64_t nn = 0;
     for (int i = 0; i < 40; ++i) { const int64_t q = t_put(7, 10 + (i & 15), 30, 10, i); nn += q > 0; }
-    ok(nn == 16 || nn == 40, "forty puts at sixteen blocks make sixteen things when the same kind, block and d replace (" + std::to_string(nn) + " made)");
+    ok(nn == 40 && vox::things_awake() == 2 + 16, "forty puts at sixteen blocks all answer an id and make sixteen things: the same kind, block and d replace (" + std::to_string(vox::things_awake() - 2) + " made)");
   }
   // ---- full tables: 64 a piece, 8,192 a region
   {
