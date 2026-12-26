@@ -32,13 +32,15 @@ export function defaultFlags() {
   // (the checks that need a mouse, hover and a pointer: fine, run on chrome-headless-shell: headless=new loses the hover when touch emulation is switched off)
   const flags = ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'];
   if (!/headless-shell/.test(HS || '')) flags.push('--headless=new');
-  if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu');
+  // (the software renderer is asked for by name: a newer Chrome gives a machine without a graphics chip no WebGL by itself, and the page's screen is then another canvas)
+  if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
   return flags;
 }
 // extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio, or
 // ['--autoplay-policy=user-gesture-required'] (it comes last, so it wins) for a page that must wait for a click before it can make sound
 export async function launch(dir, port, extra = []) {
-  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  // a fresh profile each time, beside the last one: the browser before may still be writing into its own (nothing is taken away here)
+  fs.mkdirSync(path.dirname(dir), { recursive: true }); dir = fs.mkdtempSync(dir + '-');
   const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...defaultFlags(), ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   started.add(p.pid); p.on('exit', () => started.delete(p.pid));
