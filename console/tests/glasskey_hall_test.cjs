@@ -541,7 +541,7 @@ function leadModel(m) {
       playTo(g, sched, kt + dt + 9);
       const fb = FB();
       if (process.env.GK_PICS) { const sl = require('./spire_flight_bots/lib.cjs'); sl.writePng(path.join(process.env.GK_PICS, 'gk_' + (process.env.GK_TAG || 'x') + '_dt' + dt + '.png'), sl.toRgb(M, fb, 3), 480, 432); }   // pictures for the owner: GK_PICS=<folder>
-      return { good: g.st.good === 1 && g.st.bright === 0, bright: g.st.bright === 1, up: fb[130 * 160 + lx + 18] === C.AMBER && fb[132 * 160 + lx + 18] !== C.AMBER, down: fb[132 * 160 + lx + 18] === C.AMBER && fb[130 * 160 + lx + 18] !== C.AMBER };
+      return { good: g.st.good === 1 && g.st.bright === 0, bright: g.st.bright === 1, up: fb[130 * 160 + lx + 19] === C.AMBER && fb[132 * 160 + lx + 19] !== C.AMBER, down: fb[132 * 160 + lx + 19] === C.AMBER && fb[130 * 160 + lx + 19] !== C.AMBER };
     };
     const early = arrowAt(-5), late = arrowAt(5), exact = arrowAt(0);
     check(early.good && early.up && !early.down, 'G6b: a GOOD hit 5 ticks early shows the up arrow (good ' + early.good + ', up ' + early.up + ', down ' + early.down + ')');

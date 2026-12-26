@@ -2471,19 +2471,21 @@ fn kd_pops() {
     }
 }
 
-// a 5 x 5 arrow at (ax, 129): up for early, down for late
+// a 5 x 3 chevron at (ax, 130): ^ for early, v for late
 fn kd_pop_arrow(ax: i64, up: bool, col: i64) {
     color(col);
     if (up) {
-        rect(ax + 2, 129, 1, 1);
-        rect(ax + 1, 130, 3, 1);
-        rect(ax, 131, 5, 1);
-        rect(ax + 2, 132, 1, 2);
+        rect(ax + 2, 130, 1, 1);
+        rect(ax + 1, 131, 1, 1);
+        rect(ax + 3, 131, 1, 1);
+        rect(ax, 132, 1, 1);
+        rect(ax + 4, 132, 1, 1);
     } else {
-        rect(ax + 2, 129, 1, 2);
-        rect(ax, 131, 5, 1);
-        rect(ax + 1, 132, 3, 1);
-        rect(ax + 2, 133, 1, 1);
+        rect(ax, 130, 1, 1);
+        rect(ax + 4, 130, 1, 1);
+        rect(ax + 1, 131, 1, 1);
+        rect(ax + 3, 131, 1, 1);
+        rect(ax + 2, 132, 1, 1);
     }
 }
 
