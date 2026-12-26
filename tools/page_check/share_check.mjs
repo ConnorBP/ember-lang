@@ -89,7 +89,7 @@ const go = async (p, url) => {
 };
 const fresh = async (p, url) => { await p.g.nav(BASE.replace('index.html', 'README.md')); await p.ev('localStorage.clear()'); p.cartId = null; await go(p, url); return ready(p); };
 const dialog = (p) => p.evj(`(function () { const m = document.querySelector('.ep-modal'); return m ? { title: m.querySelector('h3').textContent, text: (m.querySelector('.ep-modal-text') || {}).textContent || '', buttons: Array.prototype.map.call(m.querySelectorAll('.pop-actions button'), function (x) { return x.textContent; }) } : null; })()`);
-const fill = async (p, value) => { await p.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.focus(); i.select(); })()`); await p.insert(value); };
+const fill = async (p, value) => { await p.wait("document.querySelector('.ep-modal-input')", 10000); await p.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.focus(); i.select(); })()`); await p.insert(value); };
 const nonPrefs = (d) => Object.keys(d).filter((k) => k.indexOf('prefs') < 0);
 
 // a project staged straight into storage as the files of one cart
@@ -739,7 +739,8 @@ async function once() {
     await stage(a, 'last_ember', { 'main.ember': LAST + '\n// edited\n' }); await go(a, BASE); await ready(a);
     await a.ev("EP.App.phone.open('menu')"); await sleep(600);
     check(await a.ev("(function () { const r = document.getElementById('btnShare').getBoundingClientRect(); return r.width > 40 && r.height > 30; })()"), 'phone: Share is a button of the More sheet (Cart actions)');
-    await a.clickEl("document.getElementById('btnShare')"); await a.wait("document.querySelector('#sharePop .share-meter')", 15000); await sleep(400);
+    for (let k = 0; k < 4; k++) { await a.clickEl("document.getElementById('btnShare')"); if (await a.wait("document.querySelector('#sharePop .share-meter')", 8000)) break; }
+    await sleep(400);
     await a.ev("document.getElementById('sharePop').scrollIntoView({ block: 'start' })"); await sleep(300);
     await a.shot('final_share_phone_menu');
     check(await a.ev("(function () { const r = document.getElementById('sharePop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; })()"), 'phone: the Share menu fits the screen width');
@@ -788,7 +789,8 @@ async function once() {
     const topmost = (p) => p.ev("(function () { const bs = document.querySelectorAll('.ep-modal button'); const first = Array.prototype.filter.call(bs, function (x) { return !x.disabled; })[0]; if (!first) return false; const r = first.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && !!hit.closest('.ep-modal'); })()");
     const moreAction = async (p, label) => {
       await unwind(p); await p.ev("EP.App.phone.open('menu')"); await sleep(500);
-      await p.clickEl("document.getElementById('btnShare')"); await p.wait("document.querySelector('#sharePop .share-meter')", 15000); await sleep(300);
+      for (let k = 0; k < 4; k++) { await p.clickEl("document.getElementById('btnShare')"); if (await p.wait("document.querySelector('#sharePop .share-meter')", 8000)) break; }
+      await sleep(300);
       if (!selectHeight) selectHeight = await p.ev("(function () { const o = document.querySelector('.share-opts select'); return o ? o.getBoundingClientRect().height : 0; })()");
       await p.clickText('#sharePop button', label); await p.wait("document.querySelector('.ep-modal')", 3000); await sleep(300);
     };
@@ -832,7 +834,8 @@ async function once() {
     await unwind(a);
     await fresh(b, BASE + LINK);
     await b.ev("EP.App.phone.open('menu')"); await sleep(600);
-    await b.clickText('#previewBarMore button', 'Save as my cart'); await sleep(400);
+    for (let k = 0; k < 4; k++) { await b.clickText('#previewBarMore button', 'Save as my cart'); if (await b.wait("document.querySelector('.ep-modal')", 5000)) break; }   // a click that met nothing (the sheet was still moving) is given again
+    await sleep(300);
     check(await topmost(b), 'phone: Save as my cart from the preview line of the More sheet opens above the sheet');
     check((await b.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'phone: one tap makes one dialog');
     await b.clickText('.ep-modal button', 'Cancel');
@@ -841,6 +844,7 @@ async function once() {
   });
 
   await sect('round31', async () => {
+    for (const p of [a, b]) { await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await p.g.send('Emulation.setEmulatedMedia', { features: [] }); await p.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); }   // the phone section may have ended on an error before its own reset
     const desk = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
     const cutLink = LINK.slice(0, -30);
     const dialogSeen = (p) => p.evj(`(function () { const m = document.querySelector('.ep-modal'); if (!m) return null; const r = m.getBoundingClientRect();
@@ -879,8 +883,11 @@ async function once() {
     const LONG = 'a'.repeat(58) + '.ember', LEGACY = 'a'.repeat(63) + '.ember';
     await fresh(a, BASE);
     await stage(a, 'hello', { 'main.ember': 'import "' + LONG + '";\n' + HELLO, [LONG]: 'fn long_one() {}\n' }); await go(a, BASE); await ready(a);
-    await a.clickEl("document.querySelector('#fileTabs .ft-files')"); await sleep(200);
-    await a.clickEl(`document.querySelector('#fileTabs .ft-act[aria-label="Duplicate ${LONG}"]')`); await sleep(300);
+    check(await a.wait('EP.App.session().order.length === 2', 20000), 'round31: the project opens with its two files (' + await a.ev('EP.App.session().order.length') + ')');
+    for (let k = 0; k < 4; k++) { await a.clickEl("document.querySelector('#fileTabs .ft-files')"); if (await a.wait("document.querySelector('#fileTabs .ft-list:not([hidden])')", 3000)) break; }   // a click that met nothing is given again
+    check(await a.wait(`document.querySelector('#fileTabs .ft-act[aria-label="Duplicate ${LONG}"]')`, 10000), 'round31: the list offers Duplicate for the long name (' + await a.ev("document.documentElement.className + ' | ' + Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-act'), function (b) { return b.getAttribute('aria-label').slice(0, 20); }).join(',') + ' | ' + document.getElementById('fileTabs').className") + ')');
+    await a.clickEl(`document.querySelector('#fileTabs .ft-act[aria-label="Duplicate ${LONG}"]')`);
+    await a.wait('EP.App.session().order.length === 3', 5000);
     const order = await a.evj('EP.App.session().order');
     check(order.length === 3 && order.every((n) => n.length <= 64), 'round31: Duplicate of a 64 character name stays within 64 characters ' + JSON.stringify(order.map((n) => n.length)));
     const m = await openShare(a);

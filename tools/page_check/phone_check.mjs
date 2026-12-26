@@ -285,7 +285,8 @@ async function main() {
         const fp0 = await frame(); await sleep(400); const fp1 = await frame();
         check((await ev('document.getElementById("btnRun").textContent')) === 'Run' && fp1 === fp0, T('Pause pauses the game and the button says Run (frame ' + fp1 + ')'));
         await tapSel('#btnRun'); await wait('!EP.App.state.paused', 2000);
-        const fr0 = await frame(); await sleep(600); const fr1 = await frame();
+        const fr0 = await frame(); const tr0 = Date.now(); await wait(`EP.App.M._ec_stat(0) > ${fr0 + 10}`, 15000); const fr1 = await frame();
+        info('the game under the sheet ran ' + (fr1 - fr0) + ' frames in ' + (Date.now() - tr0) + ' ms');   // the speed is told, that it runs is judged
         check(fr1 > fr0 + 10, T('Run resumes it, and the game runs under the sheet (frame ' + fr0 + ' to ' + fr1 + ')'));
         await tapSel('#btnReset'); await sleep(250);
         const fz = await frame();

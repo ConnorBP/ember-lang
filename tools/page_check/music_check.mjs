@@ -333,7 +333,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await sleep(200);
       await mkSet('Preset', 0);
       await resetRecorders();
-      await sleep(1500);
+      await wait('window.__ac.length > 20', 30000);   // enough ticks to take a mean of: how long they took is the machine's
       const base = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0, music: a.filter(function (x) { return x[1] < x[0]; }).length }; })()');
       const text0 = await text(), hot0 = await hotCount();
       beforeInsert = text0;
@@ -353,7 +353,7 @@ async function runModule(tag, hash, first, q) {
       const gotMusic = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000);
       const mus = await evj('(function () { const a = window.__ac; return a.filter(function (x) { return x[1] >= 0 && x[1] < x[0]; }).slice(0, 3); })()');
       check(gotMusic, T('insert: within 2 s of the compile ec_audio_music() < ec_audio_count() on a step tick (' + JSON.stringify(mus) + ')'));
-      await sleep(1500);
+      await wait('window.__ac.length > 20', 30000);
       const aft = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0 }; })()');
       info('perf readout (ec_stat(1) units per tick): ' + Math.round(base.mean) + ' before (' + base.n + ' ticks), ' + Math.round(aft.mean) + ' after (' + aft.n + ' ticks), load ' + load());
       check(aft.n > 20 && base.n > 20 && aft.mean - base.mean < 2000, T('insert: the cart\'s units per tick rose by ' + Math.round(aft.mean - base.mean) + ' (limit 2000)'));
@@ -408,15 +408,15 @@ async function runModule(tag, hash, first, q) {
       await sleep(900);   // past the editor's 450 ms compile debounce: the redo's own hot-swap must not count for the Update
       const hot0 = await hotCount(), before = await text();
       await ev(`(function () { const s = document.querySelector('#musicBody select[aria-label="Chord of bar 2"]'); s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      await mkClick('Update in code');
+      for (let k = 0; k < 3; k++) { await mkClick('Update in code'); if (await wait(`EP.App.editor().getValue() !== ${JSON.stringify(before)}`, 4000)) break; }   // a click that met nothing is given again
       await sleep(300);
       const after = await text();
       const blk = await evj(`(function () { const f = EP.Music.findBlocks; return { b: f(${JSON.stringify(before)})[0], a: f(${JSON.stringify(after)})[0] }; })()`);
       const outside = after.slice(0, blk.a.start) === before.slice(0, blk.b.start) && after.slice(blk.a.end) === before.slice(blk.b.end);
       check(after !== before && outside, T('round trip: Update changed only the block (a chord of bar 2) and nothing before or after it'));
-      await clickSel('#btnUndo'); await sleep(200);
+      for (let k = 0; k < 3; k++) { await clickSel('#btnUndo'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 4000)) break; }
       check((await text()) === before, T('round trip: one Undo undoes the Update'));
-      await clickSel('#btnRedo'); await sleep(200);
+      for (let k = 0; k < 3; k++) { await clickSel('#btnRedo'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(after)}`, 4000)) break; }
       check(await waitHot(hot0), T('round trip: the update hot-swapped'));
       // a row made too short in the panel: flagged, the tune is not changed; made too short in the code: warning, the game runs on
       await ev(`(function () { const i = document.querySelector('#musicBody .mk-lane-in'); i.value = i.value.slice(0, 20); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);

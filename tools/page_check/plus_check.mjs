@@ -168,6 +168,8 @@ const SPY = `(function () { const M = EP.App.M; if (M.__spied) return; M.__spied
   const t = M._ec_tick_ex; M._ec_tick_ex = function (bits, a0, a1, a2, a3) { window.__ticks.push([bits, a0, a1, a2, a3]); if (window.__ticks.length > 4000) window.__ticks.shift(); return t.apply(this, arguments); };
   const c = M._ec_set_pad_caps; if (c) M._ec_set_pad_caps = function (v) { window.__caps.push(v); if (window.__caps.length > 2000) window.__caps.shift(); return c.apply(this, arguments); }; })()`;
 const centre = (z) => ({ x: (z[0] + z[2]) / 2, y: (z[1] + z[3]) / 2 });
+// the last tick the core got once `want` (a test on a tick, as page code) holds: a tick comes every frame, and on a slow machine a fixed sleep read the one before
+async function tickWhere(want, ms = 5000) { let t = null; for (let k = 0; k < ms / 50; k++) { t = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1]; return t || null; })()`); if (t && await ev(`((t) => ${want})(window.__ticks[window.__ticks.length - 1])`)) return t; await sleep(50); } return t; }
 async function touch(type, pts) { await send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p) => ({ x: p.x, y: p.y, id: p.id, radiusX: 8, radiusY: 8, force: 1 })) }); }
 async function playSection() {
   console.log('== play');
@@ -190,20 +192,19 @@ async function playSection() {
     await sleep(250);
     const held = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1] || []; return { last: t, n: window.__ticks.length, state: EP.App.state.buttons, ps: EP.App.plusShell.poll() }; })()`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}_held.png`));   // both sticks, A and L3 down
-    await touch('touchEnd', [a, l3]);                           // A and L3 up (touchEnd lists the points that go), the sticks stay
-    await sleep(200);
-    const afterTap = await ev(`window.__ticks[window.__ticks.length - 1]`);
-    await touch('touchEnd', [p1, p2]);
-    await sleep(200);
-    const end = await ev(`window.__ticks[window.__ticks.length - 1]`);
+    await ev(`window.__pe = []; for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerdown']) addEventListener(t, (e) => __pe.push(t + ':' + e.pointerId), true);`);
+    await touch('touchEnd', [a]); await touch('touchEnd', [l3]);   // A and L3 up, one finger after the other as fingers do (a touchEnd that lists two points can be taken for the first only), the sticks stay
+    const afterTap = await tickWhere('t && !((t[0] >> 4) & 1) && !((t[0] >> 18) & 1)');
+    await touch('touchEnd', [p1]); await touch('touchEnd', [p2]);
+    const end = await tickWhere('t && t[0] === 0 && t[1] === 0 && t[4] === 0');
     const all = await ev('window.__ticks');
     const both = all.find((t) => ((t[0] >> 4) & 1) && ((t[0] >> 18) & 1) && t[1] >= 120 && t[4] <= -120);
     check(!!both, `${tag}: one tick carries A and L3 with the left stick at ${held.last[1]} and the right stick up (${both ? both.join(',') : 'none'})`);
     check(held.last[1] >= 120 && Math.abs(held.last[2]) <= 8 && held.last[4] <= -120, `${tag}: the sticks are held while A is tapped (last tick ${held.last.join(',')})`);
-    check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')})`);
+    check(afterTap && !((afterTap[0] >> 4) & 1) && !((afterTap[0] >> 18) & 1) && afterTap[1] >= 120, `${tag}: A and L3 let go, the left stick still held (${afterTap && afterTap.join(',')}; pointer events ${await ev('JSON.stringify(window.__pe)')})`);
     check(end && end[0] === 0 && end[1] === 0 && end[4] === 0, `${tag}: everything let go at the end (${end && end.join(',')})`);
-    const xp = { id: 5, x: X.x, y: X.y }; await touch('touchStart', [xp]); await sleep(150);
-    const xt = await ev('window.__ticks[window.__ticks.length - 1]'); await touch('touchEnd', [xp]);
+    const xp = { id: 5, x: X.x, y: X.y }; await touch('touchStart', [xp]);
+    const xt = await tickWhere('t && ((t[0] >> 8) & 1)'); await touch('touchEnd', [xp]);
     check(xt && ((xt[0] >> 8) & 1), `${tag}: X reaches the core (bit 8)`);
     await b.shot(path.join(shots, `play_${label}_${w}x${h}.png`));
   }
@@ -230,9 +231,9 @@ async function rotateSection() {
   check(!/plus-wide/.test(g1.cls) && g1.mode === 'plus', 'rotate: turned upright, the Plus shell stays and leaves the wide layout (' + g1.cls + ')');
   check(st.s.cartId === cart && st.s.loaded && !st.s.crashed && !st.s.trapped, 'rotate: the game is still running (' + st.s.cartId + ')');
   check(st.s.buttons === 0 && st.ps.bits === 0 && st.ps.axes.every((v) => v === 0), `rotate: held buttons and sticks are released (buttons ${st.s.buttons}, axes ${st.ps.axes.join(',')})`);
-  await ev('window.__ticks.length = 0'); await sleep(300);
-  const t1 = await ev('window.__ticks.length');
-  check(t1 > 5, `rotate: the core keeps ticking after the turn (${t1} ticks in 300 ms)`);
+  await ev('window.__ticks.length = 0'); const tt0 = Date.now(); let t1 = 0;
+  while (t1 <= 5 && Date.now() - tt0 < 5000) { await sleep(50); t1 = await ev('window.__ticks.length'); }   // that it keeps ticking is judged; how fast is told
+  check(t1 > 5, `rotate: the core keeps ticking after the turn (${t1} ticks in ${Date.now() - tt0} ms)`);
   await touch('touchEnd', pts);
   await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
   await sleep(700);
@@ -252,33 +253,36 @@ const PLUS_BITS = 1 | 2 | 4 | 8 | 16 | 64;
 async function capsSection() {
   console.log('== caps');
   const last = () => ev('(window.__caps || []).slice(-1)[0]');
+  // the last capability word once `want` (a test on c, as page code) holds: a word is made when the page has settled, not at a fixed time
+  const lastWhere = async (want, ms = 8000) => { let c; for (let k = 0; k < ms / 100; k++) { c = await last(); if (c !== undefined && await ev(`((c) => ${want})(${c})`)) return c; await sleep(100); } return c; };
   // a desktop with keyboard and mouse: the shell on (CAIRNLIGHT or ?console=plus) gives no stick hints
   await setup(1280, 900, 1, 0, Z);
-  await open('cart=ridge_run&console=plus'); await ev(SPY); await sleep(400);
-  let c = await last();
+  await open('cart=ridge_run&console=plus'); await ev(SPY);
+  let c = await lastWhere('true');
   check(c !== undefined && (c & PLUS_BITS) === 0, `caps: desktop with the Plus shell on: no stick bits (${c})`);
   // a mouse drag on the right stick: really used
   const g = await ev(GEO), R = centre(g.z.stickR);
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: R.x, y: R.y, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: R.x + 20, y: R.y, button: 'left' });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: R.x + 20, y: R.y, button: 'left', clickCount: 1 });
-  await sleep(300); c = await last();
+  c = await lastWhere(`(c & ${PLUS_BITS}) === ${PLUS_BITS}`);
   check((c & PLUS_BITS) === PLUS_BITS, `caps: after really using the stick the bits are there (${c})`);
   // a phone: touch only until a key is pressed
   await setup(844, 390, 2, 1, Z);
-  await open('cart=ridge_run&console=plus'); await ev(SPY); await sleep(400);
-  c = await last();
+  await open('cart=ridge_run&console=plus'); await ev(SPY);
+  c = await lastWhere(`(c & ${PLUS_BITS}) === ${PLUS_BITS}`);
   check((c & PLUS_BITS) === PLUS_BITS && (c & 128) === 0 && (c & 512) !== 0, `caps: a phone has the sticks, touch and no keyboard (${c})`);
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90 }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90 });
-  await sleep(300); c = await last();
+  c = await lastWhere(`(c & ${PLUS_BITS}) === 0`);
   check((c & PLUS_BITS) === 0, `caps: after a key the stick hints go (${c})`);
   // the classic shell: never the Plus bits
-  await open('cart=ridge_run&console=pocket'); await ev(SPY); await sleep(400);
-  c = await last();
+  await open('cart=ridge_run&console=pocket'); await ev(SPY);
+  c = await lastWhere('true');
   check((c & PLUS_BITS) === 0, `caps: the classic shell on a phone has no stick bits (${c})`);
 }
 
 // ---- keymap: the ? card sideways opens inside the screen, covers no Code button's tap, and closes again ----
+let tapId = 100;   // a finger of its own for each tap: a touch id an earlier section left down would make the next touchStart with it no new finger
 async function keymapSection() {
   console.log('== keymap');
   for (const [w, h, dpr, ins, standalone] of [[844, 390, 3, P(0, 47, 21, 47), false], [568, 320, 2, Z, false], [667, 375, 2, Z, false], [844, 390, 2, Z, true]]) {
@@ -289,16 +293,17 @@ async function keymapSection() {
     const g = await ev(GEO);
     check(g.mode === 'plus' && /plus-wide/.test(g.cls), `${tag}: wide Plus layout${standalone ? ' in the installed app' : ''}`);
     const c = centre(g.c.infoBtn || g.z.infoBtn);
-    await touch('touchStart', [{ x: c.x, y: c.y, id: 1 }]); await touch('touchEnd', []);
+    await touch('touchStart', [{ x: c.x, y: c.y, id: ++tapId }]); await touch('touchEnd', []);
     await sleep(500);
     const km = await ev(`(() => { const e = document.getElementById('keymap'); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
     check(!!km, `${tag}: tapping ? opens the card`);
     if (km) {
       check(km[0] >= INS.l - 0.5 && km[1] >= -0.5 && km[2] <= g.w - INS.r + 0.5 && km[3] <= g.h - INS.b + 0.5, `${tag}: the card is in the safe area (${km.map(Math.round).join(',')})`);
       await b.shot(path.join(shots, `keymap_${w}x${h}${standalone ? '_app' : ''}.png`));
-      await touch('touchStart', [{ x: g.w / 2, y: 4, id: 2 }]); await touch('touchEnd', []);   // a tap off the card, on the empty top edge between the shoulders
-      await sleep(400);
-      check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it`);
+      await ev(`window.__pe = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'click']) addEventListener(t, (e) => __pe.push(t + '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + ':' + (e.target.id || e.target.tagName)), true);`);
+      await touch('touchStart', [{ x: g.w / 2, y: 4, id: ++tapId }]); await touch('touchEnd', []);   // a tap off the card, on the empty top edge between the shoulders
+      for (let k = 0; k < 60 && !(await ev(`document.getElementById('keymap').hidden`)); k++) await sleep(50);
+      check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it (events ${await ev('JSON.stringify(window.__pe)')}; the tap met ${await ev(`(() => { const e = document.elementFromPoint(${g.w / 2}, 4); return e ? e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) : 'nothing'; })()`)}, card ${km.map(Math.round).join(',')})`);
     }
   }
 }
