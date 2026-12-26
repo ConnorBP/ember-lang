@@ -270,6 +270,12 @@ struct ListStore::Impl {
             }
         }
         Place& pl = it->second;
+        if (kind == 4) {   // any map (found)
+            if (!pl.is_map()) {
+                refuse(&pl, TrapReason::BoundsCheck, std::string(op) + ": '" + pl.p.name + "' is not a map");
+                return nullptr;
+            }
+        } else
         if (kind == 3) {   // a map whose values are texts (any kind of key)
             if (!pl.is_map() || !pl.text_values()) {
                 refuse(&pl, TrapReason::BoundsCheck, std::string(op) + ": '" + pl.p.name + "' is not a map of texts");
@@ -280,7 +286,7 @@ struct ListStore::Impl {
             refuse(&pl, TrapReason::BoundsCheck, std::string(op) + ": the map '" + pl.p.name + "' has " + (pl.text_keys() ? "text keys" : "number keys"));
             return nullptr;
         }
-        if (kind != 3 && kind >= 0 && pl.is_map() != (kind >= 1) && !LIST_FAULT(LF_NoPlaceCheck)) {   // a list native on a map place, or the other way round
+        if (kind != 3 && kind != 4 && kind >= 0 && pl.is_map() != (kind >= 1) && !LIST_FAULT(LF_NoPlaceCheck)) {   // a list native on a map place, or the other way round
             refuse(&pl, TrapReason::BoundsCheck, std::string(op) + ": '" + pl.p.name + "' is " + (pl.is_map() ? "a map" : "a list"));
             return nullptr;
         }
@@ -887,7 +893,10 @@ int64_t ListStore::set_len(const uint8_t* place, int64_t plen, int64_t n) {
         }
         pl->len = 0;
         pl->build_probes = 0;
-        pl->blen = 0; pl->blive = 0; pl->found = -1;
+        // text values: the letters stay where they lie (a copy `ys = xs` of a map into itself reads the texts it is clearing); they count
+        // as free, and the next full block moves the live ones. Keys alone start again at 0.
+        if (pl->text_values()) pl->blive = 0; else pl->blen = 0, pl->blive = 0;
+        pl->found = -1;
         impl_->publish(*pl);
         return 0;
     }
@@ -1149,7 +1158,7 @@ int64_t ListStore::text_set_found(const uint8_t* place, int64_t plen, const uint
 
 int64_t ListStore::text_found(const uint8_t* place, int64_t plen) {
     std::lock_guard<std::mutex> g(impl_->mu);
-    auto* pl = impl_->acquire(place, plen, "found", 2);
+    auto* pl = impl_->acquire(place, plen, "found", 4);
     if (!pl) return -1;
     if (pl->found < 0 || pl->found >= pl->len) return impl_->refuse(pl, TrapReason::BoundsCheck, "the map '" + pl->p.name + "' has no key found");
     return pl->found;
