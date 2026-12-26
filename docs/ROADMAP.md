@@ -3945,3 +3945,12 @@ Open: see TODO.
 ## Page checks in CI (2026-12-26, branch `fix/page-checks`)
 
 The 14 of 18 page checks that no job ran had gone stale: phone_check's 267 points were one cause (the page boots the launcher unless `?cart=` names a cart), the others were counts and places that changed on purpose (docs natives 83 to 166, 21 guide pages, 14 buttons, the Music tool's tabs, five cart buttons in the phone menu, the Plus shell's hidden keys, carts of more files). Four real faults of the page came out: the sprite panel left a wide sprite clipped after its stage settled (the zoom now keeps fitting until the user zooms), the embed code view's screen shrank to 160 px (shell as a flex container), the strip of keys widened the screen column (editor 138 px, page 743 px wide), and the Publish button showed in embeds. CI now runs all of them in the `wasm` job (four groups at once) and `check_page_checks_in_ci.py` keeps it so.
+
+## One pass for a call that has the picture beneath it (2026-12-25, branch `feat/one-pass-leaves`)
+
+A picture with exactly one `shade` call used to take the one-pass way only when the call had nothing beneath it. A call that keeps the game's pixel (a shader that may return a negative number, or reads the picture with `pget`) went the long way: upload of the snapshot, a merge into a texture, the shader into its own target, a fix-up pass, two merges, then the display's first pass. The fused main now reads the game's pixel from a snapshot texture (`u_snap`) where the shader leaves a pixel, and the call fuses like any other; Calm and calls in twos or more stay as they were. Because that fall-back is the same picture, no picture test could see it, a test now counts the draw calls, framebuffer switches and texture uploads of a picture against a list per game (`pocket_gl_counts`), so a game that falls back to the long way fails by its numbers. Measured on the handheld and listed in TODO.md; the web host has the same path (`web/console/shader.js`), to be checked against rebuilt modules at landing.
+
+- [x] Counters in `Gles2` (`GlCounts`), `GLCOUNT` line with `EMBER_GL_COUNTS=1`, `console/linux/test_gl_counts.sh`, `console/tests/gl_counts.txt`, ctest `pocket_gl_counts`.
+- [x] `u_snap` in the fused main, one upload of colour and light, `pget` from the same texture; `vox_leave` example.
+- [x] Knobs for tests and benches: `EMBER_SHADER_KEEP_PICTURE=1` (every call keeps the picture), `EMBER_NO_FUSE_SNAP=1` (a call with a snapshot takes the long way).
+- [ ] At landing: web modules and `web_shader` (see TODO.md).

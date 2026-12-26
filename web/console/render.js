@@ -363,6 +363,7 @@
       setSeeSkip: function (on) { if (eps) eps.setSeeSkip(on); },   // tests: the walk pass of vox_see left out while its input stays (default on)   // the last shader frame: was it one fused pass (tests, the bench)
       hostBeforeTick: hostBeforeTick, shadeTick: shadeTick,   // before(): the app tells the renderer about each tick (see shadeDraw)
       readLast: function () { return eps ? eps.readLast() : null; }, readBack: function () { return eps ? eps.readBack() : null; }, readGrid: function (k) { return eps ? eps.readGrid(k) : null; }, setGridControl: function (on) { if (eps) eps.setGridControl(on); }, setLastControl: function (on) { if (eps) eps.setLastControl(on); },   // tests
+      setFlatUnder: function (on) { if (eps) eps.setFlatUnder(on); },   // tests: off draws a call over a flat picture the long way, for the comparison
       setFuse: function (on) { fuseOn = !!on; },            // tests: off draws the separate passes, for the comparison
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};

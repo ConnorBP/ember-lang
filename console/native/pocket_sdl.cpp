@@ -878,9 +878,33 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
     bool overlap_pending = false;   // a frame is drawn and flushed, not swapped yet
     void (*gl_flush)() = nullptr;
+    // EMBER_GL_COUNTS=1: what a picture costs in GL work (draws, framebuffer switches, texture uploads and their bytes). The median of the first pictures after a tick with shader
+    // calls, from the third on, is printed once at the end as a GLCOUNT line (a median: a picture that sends the world's rows once must not decide it). The count
+    // is of calls, not of time: console/linux/test_gl_counts.sh keeps a list of it per game.
+    const bool gl_counts_on = std::getenv("EMBER_GL_COUNTS") != nullptr;
+    ember::display::gl::GlCounts gl_counts_before = ember::display::gl::g_counts;
+    std::vector<long long> gl_counts_d[4];
+    long long gl_counts_pictures = 0, gl_counts_renders = 0;
+    const int* gl_counts_ticks = nullptr;   // (the tick count, set where it is made)
+    int gl_counts_last_tick = -1;
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
+        if (gl_counts_on) {
+            const auto& n = ember::display::gl::g_counts;
+            const long long rn = glp.sg.renders();
+            const int tk = gl_counts_ticks ? *gl_counts_ticks : 0;
+            // the first picture after a tick: it carries the tick's own work too (the walk pass, the grid fills, the arrays that changed); a picture drawn again for the same tick, or a plain one, is not counted
+            const bool shaded = rn != gl_counts_renders && tk != gl_counts_last_tick;
+            gl_counts_renders = rn; gl_counts_last_tick = tk;
+            if (shaded && ++gl_counts_pictures >= 3) {
+                gl_counts_d[0].push_back(n.draws - gl_counts_before.draws);
+                gl_counts_d[1].push_back(n.switches - gl_counts_before.switches);
+                gl_counts_d[2].push_back(n.uploads - gl_counts_before.uploads);
+                gl_counts_d[3].push_back(n.bytes - gl_counts_before.bytes);
+            }
+            gl_counts_before = n;
+        }
         if (swap && overlap.on()) {
             if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
             if (gl_flush) { gl_flush(); overlap_pending = true; return; }
@@ -1125,7 +1149,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
             c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
             c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
-            c.fuse_ok = (ec_shader_info(k, 1) & 3) == 0 && !opt.calm && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
+            c.fuse_ok = ((ec_shader_info(k, 1) & 3) == 0 || c.snap_fb) && !(c.snap_fb && std::getenv("EMBER_NO_FUSE_SNAP")) && !opt.calm && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
             c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
             for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
         }
@@ -1211,6 +1235,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     int chord_ticks = 0;
     bool wait_chord_release = false;
     int total_ticks = 0;
+    gl_counts_ticks = &total_ticks;
     int launch_count = 0;
     ember::console::ScriptFrame scripted;
     int exit_code = 0;
@@ -2012,6 +2037,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         exit_code = 1;
     }
 
+    if (gl_counts_on) {
+        long long med[4] = {0, 0, 0, 0};
+        for (int i = 0; i < 4; ++i) if (!gl_counts_d[i].empty()) { auto& v = gl_counts_d[i]; std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); med[i] = v[v.size() / 2]; }
+        if (std::getenv("EMBER_GL_COUNTS_HIST")) { std::map<long long, int> h; for (long long v : gl_counts_d[0]) ++h[v]; for (auto& kv : h) std::fprintf(stderr, "GLHIST passes=%lld x%d\n", kv.first, kv.second); }
+        std::printf("GLCOUNT pictures=%lld shader_pictures=%lld fused=%lld passes=%lld switches=%lld uploads=%lld bytes=%lld\n", gl_counts_pictures, glp.sg.renders(), glp.sg.fused_frames(), med[0], med[1], med[2], med[3]);
+    }
     if (opt.explicit_ticks && !opt.quiet) {
         const uint8_t* fb = ec_framebuffer();
         const uint32_t fb_hash = fb ? fnv1a_32(fb, size_t(fb_w) * size_t(fb_h)) : 0u;

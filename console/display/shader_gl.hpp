@@ -173,6 +173,7 @@ class ShaderGl {
   unsigned draw_fused(unsigned lut_tex, double level);
   bool fused_pending() const { return pend_valid_; }
   long long fused_frames() const { return fused_frames_; }
+  long long renders() const { return (long long)frame_no_; }   // the pictures with shader calls drawn so far (render() calls)
   unsigned idx_tex() const { return o_idx_.tex; }
   unsigned lvl_tex() const { return o_lvl_.tex; }
   // The merged picture, 160x144 each, for the Calm model and tests (a synchronous read of the GPU's result).
@@ -186,7 +187,8 @@ class ShaderGl {
     std::vector<int> locs;
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
-    int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    bool snap_ok = false;   // the text has the fused main that reads the game's pixel from u_snap (the driver may drop the uniform when the shader can never return a negative number)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
@@ -207,7 +209,7 @@ class ShaderGl {
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
-    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1;
+    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1, u_under[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1};
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool link(const std::string& fs, unsigned& id, std::string& err, bool cacheable = false);
@@ -266,6 +268,8 @@ class ShaderGl {
   int last_epoch_ = -1;
   int slot_serial_[kMaxCalls] = {}, slot_of_[kMaxCalls] = {0, 1, 2, 3, 4, 5, 6, 7};
   bool slot_frozen_[kMaxCalls] = {};
+  float under_[kMaxCalls][2] = {};   // per slot: the flat colour and light beneath a call that was drawn without a fix-up pass (the merge shows it where the shader left a pixel)
+  bool flat_under_ = true;
   void last_reset();
   struct GridT { int w = 0, h = 0; unsigned tex[2] = {0, 0}, fbo[2] = {0, 0}; int cur = 0; };
   GridT grids_[kMaxGrids];
@@ -285,7 +289,11 @@ class ShaderGl {
   void (*draw_buffers_)(int, const unsigned*) = nullptr;
   Target f_cells_;                 // the fused pass's first attachment (the display's cells); its framebuffer carries o_idx_ and o_lvl_ too
   unsigned f_fbo_ = 0;
-  bool pend_valid_ = false, pend_plane_ = false, pend_away_ = false;
+  bool pend_valid_ = false, pend_plane_ = false, pend_away_ = false, pend_snap_ = false;
+  std::vector<uint8_t> snap_il_;   // the snapshot's colour and light, interleaved for one upload (t_sfb_)
+  std::vector<uint8_t> snap_fb_sent_, snap_lp_sent_;   // the snapshot as it was sent last (in t_sfb_ with light, in t_slp_ without): the same one is not sent again
+  bool snap_sent_ = false, snap_sent_lp_ = false;
+  unsigned pend_snap_tex_ = 0;
   CallDesc pend_;
   long long fused_frames_ = 0;
   bool fuse_failed_ = false;

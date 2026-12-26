@@ -3896,6 +3896,17 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                # What a picture costs in GL work (draw calls, framebuffer switches, texture uploads, bytes) for every bundled game with a shader and every shader
+                # example, against the list console/tests/gl_counts.txt (--update rewrites it): a picture that takes the long way through the pipeline fails here.
+                add_test(NAME pocket_gl_counts
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_gl_counts.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_gl_counts PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+                # The count test's own script against a stand-in binary and list (no graphics chip): it passes for the list's numbers with a long log behind
+                # the lines it reads, fails and names the game for one more upload, says "better" for one fewer, and skips only without a software EGL device.
+                add_test(NAME pocket_gl_counts_script
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_gl_counts_script.sh ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_gl_counts.sh)
+                set_tests_properties(pocket_gl_counts_script PROPERTIES TIMEOUT 120)
                 # The program's own message screens (a game that stopped, the pause screen, lifecycle events, quit signals) through the real
                 # binary: flat pictures on SDL's dummy driver, then the screen shaders on a software EGL device (those cases skip without one).
                 add_test(NAME pocket_messages_e2e

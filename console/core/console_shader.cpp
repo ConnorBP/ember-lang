@@ -18,6 +18,7 @@
 #include "shader_ast.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -478,7 +479,10 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         uint64_t h = 1469598103934665603ull;
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }
         e.hash = h;
-        e.needs_pic = e.g.reads_pict || e.g.can_leave || e.g.ret_dyn;   // (ret_dyn: the processor keeps the game's pixel for any negative number, as the chip does)
+        // (ret_dyn: the processor keeps the game's pixel for any negative number, as the chip does)
+        // EMBER_SHADER_KEEP_PICTURE=1 (tests and benches): every call keeps the picture under it, as if its shader could leave a pixel, whatever it returns
+        static const bool keep_all = std::getenv("EMBER_SHADER_KEEP_PICTURE") != nullptr;
+        e.needs_pic = e.g.reads_pict || e.g.can_leave || e.g.ret_dyn || keep_all;
         for (const auto& tc : e.g.turn_cost) {
             if (size_t(tc.first) >= out.turn_cost.size()) out.turn_cost.resize(size_t(tc.first) + 1, 0);
             out.turn_cost[size_t(tc.first)] = tc.second;

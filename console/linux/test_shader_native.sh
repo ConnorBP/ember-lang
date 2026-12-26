@@ -64,7 +64,8 @@ echo "  [ok] pause: the grids on the chip are kept over the pause screen (GPU wi
 # A lost graphics context (EMBER_TEST_LOSE_CONTEXT=N: the program drops its context at tick N and makes a new one; the CPU run forgets what only the chip held,
 # as the core does at that moment): the chip's window after the new context must equal the CPU's, for carts whose pictures depend on what the chip kept
 # (the picture before, grids a shader fills). Control: a chip that lost its context while the CPU run did not must differ, so the test cannot be blind.
-for c in grid_water last_halves last_drift; do
+# (return_neg, leave_moving, leave_flat: the picture beneath a call is sent to the chip only when it changed, so the new context must be sent it again)
+for c in grid_water last_halves last_drift return_neg leave_moving leave_flat; do
     [ -f "$T/scripts/$c.ember" ] || continue
     NT=30; L=12; [ "$c" = grid_water ] && { NT=70; L=50; }   # (the water's first drop falls at tick 40)
     export NT
