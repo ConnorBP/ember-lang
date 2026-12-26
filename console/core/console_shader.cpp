@@ -1197,6 +1197,17 @@ void n_shade(int64_t rect, int64_t idx) {
     if (se.needs_pic) {
         c.snap_fb.assign(d.fb, d.fb + kFbBytes);
         if (c.plane) c.snap_lp.assign(d.lp, d.lp + kFbBytes);
+        if (!se.g.reads_pict && !se.g.can_leave) {
+            // The shader never says -1, it only returns a number that may turn out negative: it keeps what the game drew under it in this tick. The calls of
+            // earlier ticks (a cart that never clears its screen) count as colour 0 here: kept, they would pile up to eight, and a chip would draw them all
+            // in every picture (a plain colour effect fell from 61 to 47 pictures a second on the RK3326).
+            int remap[256];
+            bool old = false;
+            for (int i = 0; i < 256; ++i) remap[i] = i;
+            for (size_t j = 0; j < g_calls.size(); ++j)
+                if (g_calls[j].frame != c.frame) { remap[kHoleBase + int(j)] = 0; old = true; }
+            if (old) for (uint8_t& px : c.snap_fb) px = uint8_t(remap[px]);
+        }
     }
     const uint8_t hole = uint8_t(kHoleBase + int(g_calls.size()));
     for (int y = c.y0; y < c.y1; ++y) {
