@@ -2859,6 +2859,7 @@ struct Checker {
     std::vector<ExprPtr> tc_probes;                            // peek clones kept alive until sema ends
     bool tc_pass = false;                                      // slot-walker mode: swap handled builtin calls
     bool tc_calls_made = false;                                // any CallExpr got a tc_lowered
+    std::unordered_set<const CallExpr*> tc_refused_;           // has / get calls an error was reported for: not checked (and not reported) again
     const Type* tc_peek(const Expr& path);
     ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
     bool tc_gc_storage(const Expr& checked_base) const;
@@ -11360,6 +11361,10 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 bool Checker::tc_try_builtin_call(CallExpr& c) {
     const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
                                  c.name == "remove_swap" || c.name == "clear" || c.name == "reserve";
+    // An expression can be checked more than once (the index of a name that does not exist, a value tried against a wanted type): a call that is written out
+    // already keeps what it got, and one that was refused (an error is reported) keeps its type without a second message.
+    if (c.tc_lowered) return true;
+    if (tc_refused_.count(&c)) return true;
     const bool is_map_fn = (c.name == "has" || c.name == "get") && tc_any_map();
     if ((c.name != "len" && c.name != "cap" && c.name != "pop" && c.name != "swap_remove" && !is_stmt_builtin && !is_map_fn) ||
         !c.module_alias.empty() || c.indirect_target || c.lambda_target)
@@ -12102,15 +12107,18 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
             ExprPtr key = std::move(c.args[ab]);
             ExprPtr dflt = isget ? std::move(c.args[ab + 1]) : nullptr;
             const bool textk = tc_is_textkey(K);
-            if (K && !tc_check_map_key(key, K)) {
+            auto refused = [&]() {   // the arguments go back where they were: later passes walk the call
+                c.args[ab] = std::move(key);
+                if (isget) c.args[ab + 1] = std::move(dflt);
                 c.ty = isget ? (elem ? intern(*elem) : intern(type_i64())) : &type_bool();
+                tc_refused_.insert(&c);
                 return true;
-            }
+            };
+            if (K && !tc_check_map_key(key, K)) return refused();
             if (isget && !textk && !tc::is_pure_index_expr(*key) && !ast_as<const IntLit*>(key.get())) {
                 sema_err("the key of get(...) is used twice: compute it into a local first (`let k = ...; get(" + mname + ", k, d)`)",
                     key->loc.line, key->loc.col);
-                c.ty = elem ? intern(*elem) : intern(type_i64());
-                return true;
+                return refused();
             }
             auto place = [&]() {
                 return tc_gmap_place_args(*arg1, lt, nullptr, l);

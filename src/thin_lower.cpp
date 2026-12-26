@@ -2106,7 +2106,7 @@ struct ThinLowerer {
     void emit_cleanup_scope(size_t index, Loc loc) {
         const auto& reached = cleanup_scopes[index].reached_sites;
         for (auto it = reached.rbegin(); it != reached.rend(); ++it)
-            emit_defer_site(*it, loc);
+            if (defer_sites[*it].lowered) emit_defer_site(*it, loc);   // a defer that stands below this exit has not run: nothing to do, and its names do not exist yet
         if (ctx.use_gc_env && cur_block().term.kind == TermKind::None) {
             for (int32_t off : cleanup_scopes[index].gc_slots)
                 emit_zero_gc_slot(off, loc);
