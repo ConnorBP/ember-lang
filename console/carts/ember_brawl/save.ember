@@ -1,0 +1,51 @@
+// EMBER BRAWL - the save: slots 0 to 24 and a checksum in 24; 54 to 57 belong to the test harness, 58 to 63 to the scoreboard. A mirror lives in g_sv;
+// the cart writes it on events (before and after a fight, a record, a changed setting), never every tick.
+//
+//   0 magic  1 version  2 bits: 0 WILD open, 1 the first-time question was asked, 2 practice done, 3 Romi's calls OFF, 4 last heat
+//   3 fighter last chosen   4 a ladder under way: 0 none, else step 1 to 5, + 8 WILD, + 16 * fighter   5 its score so far   6 longest chain ever
+//   8 to 23 records: per fighter WARM step, WARM score, WILD step, WILD score (step 6 = the king fell; the cards read them from rec)   24 checksum
+
+const SV_MAGIC: i64 = 0x45424C;
+const SV_LEN: i64 = 25;
+const SV_TOP: i64 = 99999;               // a score stops here
+global g_sv: i64[25];
+
+fn sv_clampn(v: i64, a: i64, b: i64) -> i64 { return v < a ? a : (v > b ? b : v); }
+fn sv_sum() -> i64 {
+    let mut h: i64 = 4421;
+    for (let mut i: i64 = 0; i < 24; i += 1) { h = ((h ^ (g_sv[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF; }
+    return h;
+}
+fn sv_new() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = 0; }
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1;
+}
+// every field back into its range: a hand-edited slot never reaches the game
+fn sv_clamp() {
+    g_sv[2] = g_sv[2] & 31; g_sv[3] = sv_clampn(g_sv[3], 0, 3);
+    let l: i64 = g_sv[4];
+    if (l < 0 || l > 63 || (l & 7) < 1 || (l & 7) > 5 || (l >> 4) > 3 || (l & 8) != 0 && ((g_sv[2] & 1) == 0)) { g_sv[4] = 0; g_sv[5] = 0; }
+    g_sv[5] = sv_clampn(g_sv[5], 0, SV_TOP); g_sv[6] = sv_clampn(g_sv[6], 0, 99);
+    for (let mut i: i64 = 8; i < 24; i += 1) {
+        if (i % 2 == 0) { g_sv[i] = sv_clampn(g_sv[i], 0, 6); } else { g_sv[i] = sv_clampn(g_sv[i], 0, SV_TOP); }
+    }
+}
+// read the block; a wrong magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = load(i); }
+    if (g_sv[0] != SV_MAGIC || g_sv[1] != 1 || g_sv[24] != sv_sum()) { sv_new(); }
+    sv_clamp();
+    sv_to_rec();
+}
+fn sv_to_rec() { for (let mut i: i64 = 0; i < 16; i += 1) { rec[i] = g_sv[8 + i]; } }
+fn sv_commit() {
+    for (let mut i: i64 = 0; i < 16; i += 1) { g_sv[8 + i] = rec[i]; }
+    sv_clamp();
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1; g_sv[24] = sv_sum();
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { save(i, g_sv[i]); }
+}
+fn sv_bit(b: i64) -> bool { return ((g_sv[2] >> b) & 1) != 0; }
+fn sv_setbit(b: i64, on: bool) { if (on) { g_sv[2] = g_sv[2] | (1 << b); } else { g_sv[2] = g_sv[2] & ~(1 << b); } }
+// a record: fighter f, heat h: the step reached and the best score
+fn sv_reach(f: i64, h: i64, step: i64) { let i: i64 = f * 4 + h * 2; if (step > rec[i]) { rec[i] = step; } }
+fn sv_best(f: i64, h: i64, score: i64) { let i: i64 = f * 4 + h * 2 + 1; if (score > rec[i]) { rec[i] = sv_clampn(score, 0, SV_TOP); } }

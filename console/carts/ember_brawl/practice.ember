@@ -1,0 +1,3 @@
+// EMBER BRAWL - practice (a stub until it is written)
+fn practice_begin() { new_ladder(); }
+fn practice_tick() { open_mode(M_TITLE); }

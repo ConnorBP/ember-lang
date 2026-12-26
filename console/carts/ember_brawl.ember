@@ -1,6 +1,11 @@
-// EMBER BRAWL (cart id ember_brawl) - LOOK BOOK: every screen, stage, figure and sign with invented numbers, so that the game can be seen before it
-// is written. The builder replaces THIS file and adds the game; every other file stays. Design: docs/planning/design_EMBER_BRAWL.md.
-//   LEFT RIGHT  page     UP DOWN  what the page shows (fighter, stage, step)     A  on the figures page: the next pose, on WHO FIGHTS the small question     B  the other colours
+// EMBER BRAWL (cart id ember_brawl): a fighter for Ember Pocket. Four fighters from the Ember world, a ladder of four fights and a king, one player.
+// Design: docs/planning/design_EMBER_BRAWL.md. The fight is ported from docs/planning/ember_brawl/brawl_model.cjs (fight.ember and head.ember).
+//
+//   Fight:  LEFT RIGHT walk (away from the rival is the guard)   UP jump   DOWN crouch   A light   B heavy   A and B (or X) throw
+//           forward and B, back and B: the two specials   START pause, the list of moves
+//   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
+//
+// Save slots: see save.ember (0 to 24; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
 // --- begin import: colours.ember ---
 // EMBER BRAWL - colours. Twelve slots are the same everywhere (the fighters, the signs, the HUD), four belong to the stage: 2 3 4 5.
 // Call pal_stage(st) once when a fight loads and pal_menu() when a menu opens.
@@ -11086,102 +11091,586 @@ fn sfx_coin() {
     au_seq_start(0);
 }
 // --- end import: audio.ember ---
+// --- begin import: save.ember ---
+// EMBER BRAWL - the save: slots 0 to 24 and a checksum in 24; 54 to 57 belong to the test harness, 58 to 63 to the scoreboard. A mirror lives in g_sv;
+// the cart writes it on events (before and after a fight, a record, a changed setting), never every tick.
+//
+//   0 magic  1 version  2 bits: 0 WILD open, 1 the first-time question was asked, 2 practice done, 3 Romi's calls OFF, 4 last heat
+//   3 fighter last chosen   4 a ladder under way: 0 none, else step 1 to 5, + 8 WILD, + 16 * fighter   5 its score so far   6 longest chain ever
+//   8 to 23 records: per fighter WARM step, WARM score, WILD step, WILD score (step 6 = the king fell; the cards read them from rec)   24 checksum
 
-const PAGES: i64 = 13;
-global page: i64 = 0;
-global pick: i64 = 0;
-global pose: i64 = 0;
-global coat: i64 = 0;
-global t: i64 = 0;                       // since the page opened
-global clock: i64 = 0;
+const SV_MAGIC: i64 = 0x45424C;
+const SV_LEN: i64 = 25;
+const SV_TOP: i64 = 99999;               // a score stops here
+global g_sv: i64[25];
 
-fn open_page() {
-    t = 0; pick = pick % 5; if (pick < 0) { pick += 5; }
-    if (page == 1) { au_stage(pick); } else if (page == 0) { au_title(); } else { au_select(); }
-    if (page == 1 || page == 2) { load_stage(page == 1 ? pick : 4); }
-    else if (page == 11) { load_stage(pick); }
-    else if (page == 12) { load_stage(1); }
-    else { pal_menu(); if (page == 0) { title_logo_load(); } }
+fn sv_clampn(v: i64, a: i64, b: i64) -> i64 { return v < a ? a : (v > b ? b : v); }
+fn sv_sum() -> i64 {
+    let mut h: i64 = 4421;
+    for (let mut i: i64 = 0; i < 24; i += 1) { h = ((h ^ (g_sv[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF; }
+    return h;
 }
+fn sv_new() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = 0; }
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1;
+}
+// every field back into its range: a hand-edited slot never reaches the game
+fn sv_clamp() {
+    g_sv[2] = g_sv[2] & 31; g_sv[3] = sv_clampn(g_sv[3], 0, 3);
+    let l: i64 = g_sv[4];
+    if (l < 0 || l > 63 || (l & 7) < 1 || (l & 7) > 5 || (l >> 4) > 3 || (l & 8) != 0 && ((g_sv[2] & 1) == 0)) { g_sv[4] = 0; g_sv[5] = 0; }
+    g_sv[5] = sv_clampn(g_sv[5], 0, SV_TOP); g_sv[6] = sv_clampn(g_sv[6], 0, 99);
+    for (let mut i: i64 = 8; i < 24; i += 1) {
+        if (i % 2 == 0) { g_sv[i] = sv_clampn(g_sv[i], 0, 6); } else { g_sv[i] = sv_clampn(g_sv[i], 0, SV_TOP); }
+    }
+}
+// read the block; a wrong magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = load(i); }
+    if (g_sv[0] != SV_MAGIC || g_sv[1] != 1 || g_sv[24] != sv_sum()) { sv_new(); }
+    sv_clamp();
+    sv_to_rec();
+}
+fn sv_to_rec() { for (let mut i: i64 = 0; i < 16; i += 1) { rec[i] = g_sv[8 + i]; } }
+fn sv_commit() {
+    for (let mut i: i64 = 0; i < 16; i += 1) { g_sv[8 + i] = rec[i]; }
+    sv_clamp();
+    g_sv[0] = SV_MAGIC; g_sv[1] = 1; g_sv[24] = sv_sum();
+    for (let mut i: i64 = 0; i < SV_LEN; i += 1) { save(i, g_sv[i]); }
+}
+fn sv_bit(b: i64) -> bool { return ((g_sv[2] >> b) & 1) != 0; }
+fn sv_setbit(b: i64, on: bool) { if (on) { g_sv[2] = g_sv[2] | (1 << b); } else { g_sv[2] = g_sv[2] & ~(1 << b); } }
+// a record: fighter f, heat h: the step reached and the best score
+fn sv_reach(f: i64, h: i64, step: i64) { let i: i64 = f * 4 + h * 2; if (step > rec[i]) { rec[i] = step; } }
+fn sv_best(f: i64, h: i64, score: i64) { let i: i64 = f * 4 + h * 2 + 1; if (score > rec[i]) { rec[i] = sv_clampn(score, 0, SV_TOP); } }
+// --- end import: save.ember ---
+// --- begin import: game.ember ---
+// EMBER BRAWL - the game: modes, a fight from the first banner to the last (rounds, K.O., time, draws), the ladder, points, save. The fight itself is
+// fight.ember (the model's step) and the rival's head is head.ember; this file only feeds them buttons and counts.
+
+const M_TITLE: i64 = 0;
+const M_PICK: i64 = 1;
+const M_NEXT: i64 = 2;
+const M_FIGHT: i64 = 3;
+const M_POINTS: i64 = 4;
+const M_WHY: i64 = 5;
+const M_ENDING: i64 = 6;
+const M_RECORDS: i64 = 7;
+const M_HOW: i64 = 8;
+const M_PRACTICE: i64 = 9;
+const FS_INTRO: i64 = 0;                 // ROUND n: the pad walks, nothing strikes, the rival waits
+const FS_PLAY: i64 = 1;                  // FIGHT! for 30 ticks over it; the clock runs from here
+const FS_KO: i64 = 2;
+const FS_TIME: i64 = 3;
+const FS_RESULT: i64 = 4;                // YOU WIN, YOU LOSE
+const END_T: i64 = 130;                  // ticks from the last blow to the next round
+
+global g_mode: i64 = 0;
+global g_age: i64 = 0;                     // ticks since the screen opened
+global g_sel: i64 = 0;                   // the line on the title; on a question the answer
+global g_ask: i64 = 0 - 1;               // a question over the screen: 0 first time, 1 leave the ladder, 2 give up the other ladder; -1 none
+global g_asel: i64 = 0;
+global g_me: i64 = 0;                    // the player's fighter
+global g_foe: i64 = 0;
+global g_step: i64 = 0;                  // 0 to 4
+global g_wstep: i64 = 0;                 // the step of the fight just won
+global g_heat: i64 = 0;                  // 0 WARM, 1 WILD
+global g_score: i64 = 0;                 // of this ladder
+global g_calls: bool = true;             // Romi's calls
+global g_wild_was: bool = false;         // the WILD ladder was open before this king fell
+global g_pause: i64 = 0;                 // 0 no, 1 the pause card, 2 asking to leave
+global g_pview: i64 = 0;                 // the pause card shows 0 mine, 1 the rival's
+global g_psel: i64 = 0;
+global g_fs: i64 = 0;
+global g_ft: i64 = 0;                    // ticks since the fight phase began
+global g_round: i64 = 1;
+global g_rw: i64[2];                     // rounds won
+global g_drawn: i64 = 0;                 // a draw has been played again
+global g_res: i64 = 0;                   // how the round came out: 1 the player, -1 the rival, 0 a draw
+global g_won: bool = false;
+global g_pt_h: i64 = 0;                  // sums over the rounds the player won
+global g_pt_s: i64 = 0;
+global g_pt_f: i64 = 0;
+global g_was: i64[2];                    // what the red part of the bar still shows
+global g_wt: i64[2];
+global g_hitn: i64[5];                   // how often each kind of blow has hit the player in this fight
+global g_cheer: i64 = 0;
+global g_shake: i64 = 0;
+global g_look: i64 = 1;
+global g_fresht: i64 = 99;
+global g_flash: i64[2];
+global g_cn: i64[2];                     // the chain counter of each striker: blows, harm, ticks since
+global g_cd: i64[2];
+global g_ct: i64[2] = [99, 99];
+global g_prevy: i64[2];
+global g_prevn: i64[2];
+global g_sign: i64 = 0 - 1;              // how the rival's wind-up has to be answered, or -1
+global g_sign_n: i64 = 0;                // the number of the move the sign belongs to
+global g_anim: i64 = 0;                  // a clock for the pictures, never stopped
+global g_nodraw: i64 = 0;                // test only: nothing is drawn in a fight
+
+fn pad_mask() -> i64 {
+    let mut m: i64 = 0;
+    for (let mut i: i64 = 0; i < 6; i += 1) { if (btn(i)) { m = m | (1 << i); } }
+    if (btnp(8)) { m = (m & 15) | 48; }                                              // X throws, like A and B together
+    return m;
+}
+fn foe_of(me: i64, step: i64) -> i64 { return LADDER[me * 5 + step]; }
+fn level_of(step: i64, heat: i64) -> i64 { return step + heat * 3; }
+fn ladder_code() -> i64 { return g_step + 1 + g_heat * 8 + g_me * 16; }
+fn save_ladder(score: i64) { g_sv[3] = g_me; g_sv[4] = ladder_code(); g_sv[5] = score; sv_setbit(4, g_heat == 1); sv_commit(); }
+fn leave_ladder() { g_sv[4] = 0; g_sv[5] = 0; sv_commit(); }
+
+fn open_mode(m: i64) {
+    g_mode = m; g_age = 0; g_ask = 0 - 1; g_pause = 0; g_sel = m == M_TITLE ? g_sel : 0;
+    palreset(); fig_forget();
+    if (m == M_FIGHT) { load_stage(g_foe); au_stage(g_foe); }
+    else {
+        pal_menu();
+        if (m == M_TITLE) { title_logo_load(); au_title(); }
+        else if (m == M_RECORDS || m == M_HOW) { au_title(); }
+        else { au_select(); }
+    }
+}
+
+// ---------------------------------------------------------------- a fight
+fn begin_fight() {
+    g_foe = foe_of(g_me, g_step);
+    f_fight(g_me, g_foe, level_of(g_step, g_heat), 1 + rnd(100000));
+    g_round = 1; g_rw[0] = 0; g_rw[1] = 0; g_drawn = 0; g_pt_h = 0; g_pt_s = 0; g_pt_f = 0;
+    for (let mut i: i64 = 0; i < 5; i += 1) { g_hitn[i] = 0; }
+    save_ladder(g_score / 2);                                                         // a console switched off now counts as a lost try
+    sv_reach(g_me, g_heat, g_step + 1); sv_commit();
+    open_mode(M_FIGHT);
+    begin_round();
+}
+fn begin_round() {
+    f_start();
+    for (let mut p: i64 = 0; p < 2; p += 1) { g_was[p] = g_hp[p]; g_wt[p] = 0; g_flash[p] = 0; g_cn[p] = 0; g_cd[p] = 0; g_ct[p] = 99; g_prevy[p] = 0; g_prevn[p] = g_nid[p]; }
+    g_fs = FS_INTRO; g_ft = 0; g_cheer = 0; g_shake = 0; g_fresht = 99; g_sign = 0 - 1; g_sign_n = 0 - 1; fx_clear(); h_note();
+    sfx_round(g_round);
+}
+// one tick of a fight; the buttons of the pad are read here
+fn fight_tick() {
+    g_ft += 1;
+    let m: i64 = pad_mask();
+    if (g_fs == FS_INTRO) {
+        f_step(m & (I_L | I_R | I_D), 0); h_note(); after_step();
+        if (g_ft >= 50) { g_fs = FS_PLAY; g_ft = 0; g_clock = ROUND; sfx_fight(); }
+    } else if (g_fs == FS_PLAY) {
+        let m1: i64 = h_head(1, g_lv);
+        f_step(m, m1); h_note(); after_step();
+        if (g_hp[0] <= 0 || g_hp[1] <= 0) { end_round(FS_KO); }
+        else if (g_clock <= 0) { end_round(FS_TIME); }
+    } else if (g_fs == FS_KO || g_fs == FS_TIME) {
+        let slow: bool = g_fs == FS_KO && g_ft >= 14 && g_ft < 54;
+        if (g_fs == FS_KO && g_ft < 14) { g_flash[0] = 0; g_flash[1] = 0; }
+        else if (!slow || g_ft % 2 == 0) { f_step(0, 0); h_note(); after_step(); }
+        if (g_fs == FS_KO && g_ft == 14) { au_intensity(0); }
+        if (g_ft >= END_T) { round_done(); }
+    } else {
+        f_step(0, 0); h_note(); after_step();
+        if (g_ft >= 70) { if (g_won) { fight_won(); } else { fight_lost(); } }
+    }
+    fight_marks();
+}
+fn end_round(kind: i64) {
+    g_fs = kind; g_ft = 0;
+    let a: i64 = g_hp[0] * f_stat(1, 0);
+    let b: i64 = g_hp[1] * f_stat(0, 0);
+    g_res = a > b ? 1 : (a < b ? 0 - 1 : 0);
+    if (kind == FS_KO) { sfx_ko(); } 
+    au_stinger(g_res > 0 ? 0 : 1);
+}
+fn round_done() {
+    if (g_res == 0) {
+        if (g_drawn == 0) { g_drawn = 1; begin_round(); return; }                      // the first draw is played again; the second goes to the rival
+        g_res = 0 - 1;
+    }
+    if (g_res > 0) { g_rw[0] += 1; g_pt_h += g_hp[0]; g_pt_s += g_clock / 60; if (g_hp[0] >= f_stat(0, 0)) { g_pt_f += 1; } } else { g_rw[1] += 1; }
+    if (g_rw[0] >= 2 || g_rw[1] >= 2) { g_won = g_rw[0] >= 2; g_fs = FS_RESULT; g_ft = 0; au_stinger(g_won ? 2 : 1); }
+    else { g_round += 1; begin_round(); }
+}
+fn fight_won() {
+    let best: i64 = g_best;
+    g_wstep = g_step;
+    pt_n[0] = g_pt_h; pt_v[0] = g_pt_h * 5; pt_n[1] = g_pt_s; pt_v[1] = g_pt_s * 5;
+    pt_n[2] = best; pt_v[2] = best > 1 ? (best - 1) * (best - 1) * 50 : 0;
+    pt_n[3] = g_fresh; pt_v[3] = g_fresh * 50; pt_n[4] = g_pt_f; pt_v[4] = g_pt_f * 500;
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < 5; i += 1) { sum += pt_v[i]; }
+    g_score = sv_clampn(g_score + sum, 0, SV_TOP);
+    sv_best(g_me, g_heat, g_score);
+    if (best > g_sv[6]) { g_sv[6] = sv_clampn(best, 0, 99); }
+    if (g_step >= 4) {                                                                // the king fell
+        g_wild_was = sv_bit(0);
+        sv_reach(g_me, g_heat, 6); sv_setbit(0, true); g_sv[4] = 0; g_sv[5] = 0; sv_commit();
+    } else { g_step += 1; save_ladder(g_score); }
+    open_mode(M_POINTS);
+    if (g_step >= 4) { au_stinger(4); }
+}
+fn fight_lost() {
+    for (let mut i: i64 = 0; i < 5; i += 1) { why_n[i] = g_took[i]; }
+    open_mode(M_WHY);
+}
+// --- end import: game.ember ---
+// --- begin import: render.ember ---
+// EMBER BRAWL - what a fight looks like: poses from the state, marks and sounds from what happened in the tick, the camera, the signs, the king's door.
+// Rule: nothing here changes the fight; it reads g_* and draws. Colour 15 is Romi's (hud.ember).
+
+const HIT_W: i64[3] = [10, 17, 28];
+const HIT_H: i64[3] = [8, 17, 28];
+const HIT_T: i64[3] = [7, 9, 12];
+global fx_k: i64[10];                    // marks: 0 none, 1 a burst (v = size), 2 a guard (v = 0 right, 1 left), 3 dust
+global fx_x: i64[10];                    // the arena's pixels
+global fx_y: i64[10];
+global fx_t: i64[10];
+global fx_v: i64[10];
+global fx_n: i64 = 0;
+
+fn fx_clear() { for (let mut i: i64 = 0; i < 10; i += 1) { fx_k[i] = 0; } }
+fn fx_add(k: i64, x: i64, y: i64, v: i64) {
+    fx_n = (fx_n + 1) % 10;
+    fx_k[fx_n] = k; fx_x[fx_n] = x; fx_y[fx_n] = y; fx_t[fx_n] = 0; fx_v[fx_n] = v;
+}
+fn body_mid(d: i64) -> i64 { return FLOOR_Y - g_y[d] / FP - f_stat(d, 7) * 6 / 10; }
+
+// the special's number for sfx_special by fighter and move 8 or 9
+fn special_sfx(f: i64, w: i64) -> i64 {
+    if (f == 0) { return w == 8 ? 1 : 2; } if (f == 1) { return w == 8 ? 7 : 4; } if (f == 2) { return w == 8 ? 0 : 2; }
+    if (f == 3) { return 3; } return w == 8 ? 0 : 5;
+}
+fn sign_sound(how: i64) {
+    voice(1, 5);
+    if (how == LOW) { tone(880, 1320, 60); } else if (how == OVER) { tone(1320, 880, 60); } else { tone(660, 660, 90); }
+}
+
+// what happened in the tick that was just stepped: marks, sounds, counters
+fn after_step() {
+    for (let mut i: i64 = 0; i < g_evn; i += 1) {
+        let a: i64 = g_ev_a[i];
+        let d: i64 = 1 - a;
+        let w: i64 = g_ev_w[i];
+        let from: i64 = g_x[d] >= g_x[a] ? 1 : 0 - 1;
+        if (g_ev_k[i] == EV_HIT) {
+            let sz: i64 = RANK[w] == 1 ? 0 : (RANK[w] == 2 ? 1 : 2);
+            let how: i64 = row(g_f[a], w, W_HOW);
+            fx_add(1, f_px(d) - from * 4, body_mid(d), sz);
+            g_flash[d] = 2; g_look = a == 0 ? 0 - 1 : 1;
+            if (g_st[d] == ST_FALL || g_hp[d] <= 0) { sfx_hit(3); } else { sfx_hit(sz); }
+            if (RANK[w] >= 2) { g_cheer = 40; }
+            if (RANK[w] == 3 || g_hp[d] <= 0) { g_shake = 6; }
+            let n: i64 = g_chain[d];
+            if (n <= 1) { g_cd[a] = 0; }
+            g_cd[a] += g_ev_v[i]; g_cn[a] = n; g_ct[a] = 0;
+            if (n >= 2) { sfx_combo(n); }
+            if (d == 0) { g_hitn[row(g_f[a], w, W_KIND) == K_SHOT ? 4 : how] += 1; }
+        } else if (g_ev_k[i] == EV_GUARD) {
+            fx_add(2, f_px(d) + (from > 0 ? 0 - 12 : 12), FLOOR_Y - (g_low[d] != 0 ? 12 : 22), from > 0 ? 1 : 0);
+            sfx_block(); g_look = a == 0 ? 0 - 1 : 1;
+            if (g_ev_v[i] != 0) { sfx_coin(); if (d == 0) { g_fresht = 0; } }
+        } else if (g_ev_k[i] == EV_GRAB) { sfx_throw(); }
+        else { sfx_hit(0); }
+    }
+    g_evn = 0;
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_nid[p] != g_prevn[p]) {
+            g_prevn[p] = g_nid[p];
+            if (g_st[p] == ST_JUMP) { if (p == 0) { sfx_jump(); } }
+            else if (g_st[p] == ST_MOVE) {
+                let w: i64 = g_mv[p];
+                if (w >= 8) { sfx_special(special_sfx(g_f[p], w)); } else if (w != 7) { sfx_whiff(RANK[w] == 1 ? 0 : 1); }
+                if (p == 1) { let how: i64 = row(g_f[1], w, W_HOW); if (how != MID && w != 5 && w != 6) { sign_sound(how); } }
+                if (f_mrow(p, W_KIND) == K_DASH) { fx_add(3, f_px(p) - g_face[p] * 8, FLOOR_Y, g_face[p] > 0 ? 1 : 0); }
+            }
+        }
+        if (g_prevy[p] > 0 && g_y[p] <= 0) { fx_add(3, f_px(p), FLOOR_Y, 0); if (p == 0) { sfx_land(); } }
+        g_prevy[p] = g_y[p];
+    }
+}
+// the clocks of the marks, the red part of the bars, the sign over the rival
+fn fight_marks() {
+    if (g_cheer > 0) { g_cheer -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_fresht < 99) { g_fresht += 1; }
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_flash[p] > 0) { g_flash[p] -= 1; }
+        if (g_ct[p] < 99) { g_ct[p] += 1; }
+        if (g_hp[p] < g_was[p]) { if (g_wt[p] > 0) { g_wt[p] -= 1; } else { g_was[p] -= 1; } } else { g_was[p] = g_hp[p]; g_wt[p] = 30; }
+    }
+    for (let mut i: i64 = 0; i < 10; i += 1) { if (fx_k[i] != 0) { fx_t[i] += 1; if (fx_t[i] > 12) { fx_k[i] = 0; } } }
+    // the sign: from the first tick of the rival's move, until the blow has run
+    g_sign = 0 - 1;
+    if (g_st[1] == ST_MOVE && g_mv[1] != 5 && g_mv[1] != 6 && g_t[1] < f_wind(1) + f_mrow(1, W_ACT)) {
+        let how: i64 = f_mrow(1, W_HOW);
+        if (how != MID) { g_sign = how; g_sign_n = g_nid[1]; }
+    }
+}
+// Romi's words at the foot: the sign says it in words on the first steps, and later for what hit you twice; the king's open door; a slip
+fn call_how() -> i64 {
+    if (!g_calls) { return 0 - 1; }
+    if (g_foe == 4 && g_door[1] > 40 && g_step >= 4 && g_fs == FS_PLAY) { return 4; }
+    if (g_sign >= 0 && (g_step < 2 || g_hitn[g_sign] >= 2)) { return g_f[1] == 3 && g_mv[1] == 8 ? 5 : g_sign; }
+    return 0 - 1;
+}
+
+fn pose_of(p: i64) -> i64 {
+    let o: i64 = 1 - p;
+    let s: i64 = g_st[p];
+    let t: i64 = g_t[p];
+    if ((g_fs == FS_KO || g_fs == FS_TIME) && g_ft >= 60 && g_res == (p == 0 ? 1 : 0 - 1) && (s == ST_FREE || s == ST_JUMP)) { return P_WIN; }
+    if (g_fs == FS_RESULT && g_won == (p == 0) && (s == ST_FREE || s == ST_JUMP)) { return P_WIN; }
+    if (s == ST_FREE) {
+        let bck: i64 = g_face[p] > 0 ? I_L : I_R;
+        if ((g_pad[p] & bck) != 0 && (g_st[o] == ST_MOVE || g_son[o] != 0)) { return (g_pad[p] & I_D) != 0 ? P_GUARDL : P_GUARD; }
+        if (g_low[p] != 0) { return P_CROUCH; }
+        if (g_vx[p] != 0) { return P_WALK0 + (g_tick / 8) % 2; }
+        return P_IDLE0 + (g_anim / 14) % 2;
+    }
+    if (s == ST_JUMP) { return P_JUMP; }
+    if (s == ST_MOVE) {
+        let w: i64 = f_wind(p);
+        let m: i64 = g_mv[p];
+        let act: i64 = f_mrow(p, W_ACT);
+        if (f_mrow(p, W_KIND) == K_SLIP) {
+            if (t < 6) { return P_S1WIND; }
+            if (t < w - 12) { return 0 - 1; }                                           // nobody there: the ring on the floor shows where
+            if (t < w) { return P_HWIND; }
+            return t < w + act + f_mrow(p, W_REC) / 2 ? P_S1HIT : P_S1WIND;
+        }
+        if (t < w) { return WIND_POSE[m]; }
+        return t < w + act + f_mrow(p, W_REC) / 2 ? HIT_POSE[m] : WIND_POSE[m];
+    }
+    if (s == ST_GUARD) { return g_late[p] == 3 ? P_CROUCH : (g_low[p] != 0 ? P_GUARDL : P_GUARD); }
+    if (s == ST_HURT || s == ST_HELD) { return P_HURT; }
+    if (s == ST_FALL) { return P_FALL; }
+    if (s == ST_DOWN || s == ST_OUT) { return P_DOWN; }
+    if (s == ST_RISE) { return P_CROUCH; }
+    if (s == ST_HOLD) { return t < 18 ? P_GRAB : P_HHIT; }
+    return P_IDLE0;
+}
+fn draw_one(p: i64, cam: i64) {
+    let k: i64 = pose_of(p);
+    if (k < 0) { return; }
+    let mut x: i64 = f_px(p) - cam;
+    let y: i64 = FLOOR_Y - g_y[p] / FP;
+    if (g_stop > 0 && (g_st[p] == ST_HURT || g_st[p] == ST_GUARD || g_st[p] == ST_HELD)) { x += (g_tick & 1) * 2 - 1; }
+    if (g_flash[p] > 0) { fig_dress(2, g_f[p]); } else if (p == 1 && g_f[1] == g_f[0]) { fig_dress(1, g_f[1]); }
+    fig_draw(p, g_f[p], k, x, y, g_face[p], false);
+    palreset();
+    if (g_f[p] == 4 && g_door[p] > 0 && k != P_FALL && k != P_DOWN) {                    // the king's door stands open over his belly
+        let dx: i64 = DOOR_AT[k * 2];
+        let dy: i64 = DOOR_AT[k * 2 + 1];
+        spr((g_anim / 4) % 2 == 0 ? S_DOOR0 : S_DOOR1, g_face[p] > 0 ? x + dx - 6 : x - dx - 9, y + dy - 5, g_face[p] > 0 ? 0 : 1);
+    }
+}
+fn draw_marks(cam: i64) {
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        if (fx_k[i] == 0) { continue; }
+        let x: i64 = fx_x[i] - cam;
+        let t: i64 = fx_t[i];
+        if (fx_k[i] == 1) { let s: i64 = fx_v[i]; if (t < HIT_T[s]) { spr(S_HIT_S + s, x - HIT_W[s] / 2, fx_y[i] - HIT_H[s] / 2, 0); } }
+        else if (fx_k[i] == 2) { if (t < 8) { spr(t < 4 ? S_BLOCK0 : S_BLOCK1, x - 4, fx_y[i] - 5, fx_v[i]); } }
+        else { if (t < 10) { spr(t < 5 ? S_DUST0 : S_DUST1, x - 6, fx_y[i] - 4, 0); } }
+    }
+}
+fn shadow(x: i64, w: i64) { color(0); rect(x - w, FLOOR_Y - 1, w * 2, 3); }
+// the whole picture of a fight (also the pause behind its card and the K.O.)
+fn draw_fight() {
+    if (g_nodraw != 0) { return; }
+    let x0: i64 = f_px(0);
+    let x1: i64 = f_px(1);
+    let cam: i64 = sv_clampn((x0 + x1) / 2 - 80, 0, 80);
+    let sh: i64 = g_shake > 0 ? (g_shake % 2 == 0 ? 2 : 0 - 2) : 0;
+    stage_back(g_foe, cam, g_anim, g_cheer);
+    camera(sh, 0);
+    romi(80, 22, g_look, g_anim);
+    shadow(x0 - cam, f_stat(0, 6) + 3); shadow(x1 - cam, f_stat(1, 6) + 3);
+    if (g_son[0] != 0 || g_son[1] != 0) { draw_shots(cam); }
+    if (g_st[1] == ST_MOVE && f_mrow(1, W_KIND) == K_SLIP && g_t[1] >= 6 && g_t[1] < f_wind(1) - 12) { spr(S_RING, g_goal[1] - cam - 7, FLOOR_Y - 2, 0); }
+    if (g_st[1] == ST_MOVE) { draw_one(0, cam); draw_one(1, cam); } else { draw_one(1, cam); draw_one(0, cam); }
+    draw_marks(cam);
+    if (g_sign >= 0) {
+        let sx: i64 = g_t[1] >= 6 && g_t[1] < f_wind(1) - 12 && g_f[1] == 3 && g_mv[1] == 8 ? g_goal[1] : x1;
+        hud_sign(g_sign, sx - cam, FLOOR_Y - g_y[1] / FP, f_stat(1, 7), g_anim);
+    }
+    camera(0, 0);
+    if (g_fresht < 26) { hud_fresh(x0 - cam, FLOOR_Y - 40, g_fresht); }
+    hud_bars(g_f[0], g_f[1], g_hp[0], g_was[0], g_hp[1], g_was[1], (g_clock + 59) / 60, g_rw[0], g_rw[1], g_door[1] > 0 ? 1 : 0, g_anim);
+    let ch: i64 = call_how();
+    if (ch >= 0) { hud_call(ch); } else { hud_foot(g_step, g_step >= 4 ? 0 - 1 : LADDER[g_me * 5 + g_step + 1]); }
+    for (let mut p: i64 = 0; p < 2; p += 1) { if (g_ct[p] < 60) { hud_chain(p, g_cn[p], g_cd[p], g_ct[p]); } }
+    draw_banner();
+}
+// flying things: two pictures, 5 ticks each
+fn draw_shots(cam: i64) {
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_son[p] == 0) { continue; }
+        let w: i64 = g_smv[p];
+        let f: i64 = g_f[p];
+        let fl: i64 = g_svx[p] < 0 ? 1 : 0;
+        let a: i64 = (g_st2[p] / 5) % 2;
+        let sx: i64 = g_sx[p] / FP - cam;
+        let y: i64 = FLOOR_Y - row(f, w, W_Y0) - g_sy[p];
+        if (f == 2 && w == 8) { spr(S_BOLT0 + a, sx - 9, y - 4, fl); }
+        else if (f == 3) { spr(S_HAND0 + a, sx - 6, y - 7, fl); }
+        else if (f == 4 && w == 8) { spr(S_COAL0 + a, sx - 8, y - 12, fl); }
+        else { spr(S_WAVE0 + a, sx - 8, FLOOR_Y - 14, fl); }
+    }
+}
+fn draw_banner() {
+    if (g_fs == FS_INTRO) { hud_banner(0, g_round, g_ft); }
+    else if (g_fs == FS_PLAY) { if (g_ft < 30) { hud_banner(1, 0, g_ft); } }
+    else if (g_fs == FS_KO) {
+        if (g_ft < 60) { hud_banner(2, 0, g_ft); }
+        else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
+    } else if (g_fs == FS_TIME) {
+        if (g_ft < 60) { hud_banner(3, 0, g_ft); } else if (g_res == 0) { hud_banner(5, 0, g_ft - 60); }
+        else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
+    } else { hud_banner(g_won ? 7 : 8, 0, g_ft); }
+}
+// --- end import: render.ember ---
+// --- begin import: screens.ember ---
+// EMBER BRAWL - the screens between the fights: what the buttons do on each card (the cards themselves are cards.ember), the questions, the pause.
+
+// a question over the screen: returns -1 while it is open, else the line chosen (0 the upper)
+fn ask_poll() -> i64 {
+    if (btnp(2) || btnp(3)) { g_asel = 1 - g_asel; sfx_ui_move(); }
+    if (btnp(4)) { sfx_ui_ok(); g_ask = 0 - 1; return g_asel; }
+    if (btnp(5)) { sfx_ui_back(); let k: i64 = g_ask; g_ask = 0 - 1; return k == 0 ? 1 : 0; }
+    return 0 - 1;
+}
+fn ask_open(kind: i64) { g_ask = kind; g_asel = 0; }
+fn go_pick() { g_sel = 0; open_mode(M_PICK); }
+fn new_ladder() { g_step = 0; g_score = 0; g_me = sv_clampn(g_sv[3], 0, 3); go_pick(); }
+
+fn title_tick() {
+    let go: bool = g_sv[4] != 0;
+    if (g_ask >= 0) {
+        let k: i64 = g_ask;
+        let r: i64 = ask_poll();
+        if (r >= 0) {
+            if (k == 0) { sv_setbit(1, true); sv_commit(); if (r == 0) { practice_begin(); } else { new_ladder(); } }
+            else if (k == 2) { if (r == 1) { leave_ladder(); new_ladder(); } }
+        }
+        card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age); ask_box(k, g_asel);
+        return;
+    }
+    if (btnp(3)) { g_sel = (g_sel + 1) % 5; sfx_ui_move(); }
+    if (btnp(2)) { g_sel = (g_sel + 4) % 5; sfx_ui_move(); }
+    if ((btnp(0) || btnp(1)) && g_sel == 0 && sv_bit(0) && !go) { g_heat = 1 - g_heat; sfx_ui_move(); }
+    if ((btnp(0) || btnp(1)) && g_sel == 4) { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); sfx_ui_move(); }
+    if (btnp(5) && g_sel == 0 && go) { ask_open(2); }
+    if (btnp(4)) {
+        sfx_ui_ok();
+        if (g_sel == 0) {
+            if (go) { resume_ladder(); }
+            else if (!sv_bit(1)) { ask_open(0); }
+            else { new_ladder(); }
+        }
+        else if (g_sel == 1) { practice_begin(); }
+        else if (g_sel == 2) { open_mode(M_RECORDS); }
+        else if (g_sel == 3) { g_me = sv_clampn(g_sv[3], 0, 3); open_mode(M_HOW); }
+        else { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); }
+    }
+    card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age);
+}
+fn resume_ladder() {
+    let l: i64 = g_sv[4];
+    g_step = (l & 7) - 1; g_heat = (l >> 3) & 1; g_me = (l >> 4) & 3; g_score = g_sv[5];
+    open_mode(M_NEXT);
+}
+fn pick_tick() {
+    if (btnp(1)) { g_me = (g_me + 1) % 4; g_age = 0; sfx_ui_move(); }
+    if (btnp(0)) { g_me = (g_me + 3) % 4; g_age = 0; sfx_ui_move(); }
+    if (btnp(5)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    if (btnp(4)) { sfx_ui_ok(); g_sv[3] = g_me; g_step = 0; g_score = 0; save_ladder(0); open_mode(M_NEXT); return; }
+    card_pick(g_me, rec[g_me * 4 + g_heat * 2], g_age);
+}
+fn next_tick() {
+    if (btnp(4)) { sfx_ui_ok(); begin_fight(); return; }
+    card_next(g_me, g_step, g_heat == 1, g_age);
+}
+fn points_tick() {
+    if (btnp(4)) {
+        if (g_age < 130) { g_age = 130; }
+        else if (g_wstep >= 4) { sfx_ui_ok(); open_mode(M_ENDING); return; }
+        else { sfx_ui_ok(); open_mode(M_NEXT); return; }
+    }
+    card_points(g_me, g_wstep, g_score, g_age);
+}
+fn why_tick() {
+    if (btnp(4)) { sfx_ui_ok(); g_score = g_score / 2; begin_fight(); return; }
+    if (btnp(5)) { sfx_ui_back(); au_stinger(3); leave_ladder(); open_mode(M_TITLE); return; }
+    card_why(g_foe, g_score / 2, g_age);
+}
+fn ending_tick() {
+    if (btnp(4) && g_age > 90) { sfx_ui_ok(); open_mode(M_TITLE); return; }
+    card_ending(g_me, g_wild_was, g_score, g_age);
+}
+fn records_tick() {
+    if (btnp(5) || btnp(4)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    card_records(g_sv[6], g_age);
+}
+fn how_tick() {
+    if (btnp(1)) { g_me = (g_me + 1) % 5; sfx_ui_move(); }
+    if (btnp(0)) { g_me = (g_me + 4) % 5; sfx_ui_move(); }
+    if (btnp(5)) { sfx_ui_back(); open_mode(M_TITLE); return; }
+    card_moves(g_me, false);
+}
+
+// ---- a fight: START stops it; the card shows the moves, RIGHT the rival's, B asks whether to leave
+fn fight_screen() {
+    if (g_pause == 0) {
+        if (btnp(6)) { g_pause = 1; g_pview = 0; au_pause(1); sfx_ui_ok(); }
+        else { fight_tick(); }
+        draw_fight();
+        return;
+    }
+    draw_fight();
+    if (g_ask >= 0) {
+        let r: i64 = ask_poll();
+        card_moves(g_pview == 0 ? g_f[0] : g_f[1], true); ask_box(1, g_asel);
+        if (r == 1) { au_pause(0); au_stinger(3); leave_ladder(); open_mode(M_TITLE); g_pause = 0; }
+        return;
+    }
+    if (btnp(1)) { g_pview = 1; sfx_ui_move(); }
+    if (btnp(0)) { g_pview = 0; sfx_ui_move(); }
+    if (btnp(4) || btnp(6)) { g_pause = 0; au_pause(0); sfx_ui_ok(); }
+    if (btnp(5)) { ask_open(1); }
+    card_moves(g_pview == 0 ? g_f[0] : g_f[1], true);
+}
+// --- end import: screens.ember ---
+// --- begin import: practice.ember ---
+// EMBER BRAWL - practice (a stub until it is written)
+fn practice_begin() { new_ladder(); }
+fn practice_tick() { open_mode(M_TITLE); }
+// --- end import: practice.ember ---
 
 @entry
 fn boot() -> i64 {
-    art_common(); page = load(0); pick = load(1); pose = load(2); open_page();
-    for (let mut i: i64 = 0; i < 5; i += 1) { pt_n[i] = i == 0 ? 61 : (i == 1 ? 34 : (i == 2 ? 4 : (i == 3 ? 3 : 0))); pt_v[i] = i == 0 ? 610 : (i == 1 ? 340 : (i == 2 ? 400 : (i == 3 ? 150 : 0))); why_n[i] = i == 1 ? 74 : 12 + i * 9; }
-    for (let mut i: i64 = 0; i < 16; i += 1) { rec[i] = i == 0 ? 6 : (i == 1 ? 14250 : (i == 2 ? 2 : (i == 3 ? 3110 : (i == 4 ? 3 : (i == 5 ? 5230 : 0))))); }
+    sv_load();
+    g_calls = !sv_bit(3); g_heat = sv_bit(4) && sv_bit(0) ? 1 : 0; g_me = sv_clampn(g_sv[3], 0, 3);
+    art_common();
+    open_mode(M_TITLE);
     return 1;
 }
 @on_reload
-fn reloaded() { art_common(); fig_forget(); open_page(); }
-
-fn shadow(x: i64, w: i64) { color(0); rect(x - w, FLOOR_Y - 1, w * 2, 3); }
-
-// a made-up exchange: the right one winds up, strikes, is guarded, is struck
-fn page_fight(st: i64) {
-    let p: i64 = clock % 300;
-    let foe: i64 = st == 4 ? 4 : st;
-    let me: i64 = (st + 1) % 4;
-    let cam: i64 = 40 + WAVE[(clock / 40) & 31] / 2;
-    stage_back(st, cam, clock, p >= 150 && p < 190 ? 190 - p : 0);
-    romi(80, 22, p < 150 ? 1 : 0 - 1, clock);
-    let mut a: i64 = (clock / 14) % 2;
-    let mut b: i64 = (clock / 16) % 2;
-    let mut how: i64 = 0 - 1;
-    let ax: i64 = 118 - cam;
-    let mut bx: i64 = 158 - cam;
-    if (p < 60) { b = P_WALK0 + (p / 8) % 2; bx += (60 - p) / 3; }
-    else if (p < 96) { b = P_CHWIND; how = LOW; if (p > 84) { a = P_GUARDL; } }
-    else if (p < 112) { b = P_CHHIT; a = P_GUARDL; }
-    else if (p > 120 && p < 126) { a = P_LWIND; } else if (p >= 126 && p < 136) { a = P_LHIT; b = P_HURT; }
-    else if (p >= 136 && p < 148) { a = P_HWIND; b = P_HURT; } else if (p >= 148 && p < 164) { a = P_HHIT; b = P_HURT; bx += 4; }
-    else if (p >= 164 && p < 200) { b = P_FALL; bx += (p - 164) / 2; } else if (p >= 200 && p < 240) { b = P_DOWN; bx += 18; } else if (p >= 240) { b = P_CROUCH; bx += 18; }
-    let up: i64 = p >= 164 && p < 200 ? (p - 164) * (200 - p) / 12 : 0;
-    shadow(ax, 11); shadow(bx, 12);
-    fig_draw(1, foe, b, bx, FLOOR_Y - up, 0 - 1, false);
-    let k: i64 = b;
-    if (foe == 4 && p > 96 && p < 164) { let dx: i64 = DOOR_AT[k * 2]; let dy: i64 = DOOR_AT[k * 2 + 1]; spr(clock / 4 % 2 == 0 ? S_DOOR0 : S_DOOR1, bx - dx - 9, FLOOR_Y + dy - 5, 1); }
-    fig_draw(0, me, a, ax, FLOOR_Y, 1, false);
-    if (how >= 0) { hud_sign(how, bx, FLOOR_Y, STAT[foe * 9 + 7], clock); }
-    if (p >= 97 && p < 104) { spr(S_BLOCK0, ax + 14, FLOOR_Y - 16, 0); }
-    if (p >= 97) { hud_fresh(ax, FLOOR_Y - 40, p - 97); }
-    if (p >= 126 && p < 132) { spr(S_HIT_S, bx - 14, FLOOR_Y - 30, 0); } if (p >= 148 && p < 156) { spr(S_HIT_L, bx - 22, FLOOR_Y - 42, 0); }
-    hud_bars(me, foe, 70, 82, p < 126 ? 90 : (p < 148 ? 85 : 76), p < 160 ? 90 : 76, 60 - clock / 60 % 60, 1, 0, foe == 4 && p > 96 && p < 200 ? 1 : 0, clock);
-    if (p >= 126) { hud_chain(0, p < 148 ? 1 : 3, p < 148 ? 5 : 27, p < 148 ? p - 126 : p - 148); }
-    if (how >= 0) { hud_call(how); } else { hud_foot(st, st == 4 ? 0 - 1 : LADDER[me * 5 + (st < 4 ? st + 1 : 4)]); }
+fn reloaded() {
+    art_common(); fig_forget();
+    open_mode(g_mode == M_FIGHT || g_mode == M_PRACTICE ? M_TITLE : g_mode);
 }
-
 @on_tick
 fn tick() {
-    t += 1; clock += 1; au_tick();
-    let was: i64 = page * 8 + pick;
-    if (btnp(1)) { page = (page + 1) % PAGES; pick = 0; } if (btnp(0)) { page = (page + PAGES - 1) % PAGES; pick = 0; }
-    if (btnp(3)) { pick = (pick + 1) % 5; } if (btnp(2)) { pick = (pick + 4) % 5; }
-    if (page * 8 + pick != was) { open_page(); }
-    if (btnp(4)) { pose = (pose + 1) % 25; } if (btnp(5)) { coat = (coat + 1) % 3; }
-    if (page == 0) { card_title(pick, false, true, 0, true, t); }
-    else if (page == 1) { page_fight(pick); }
-    else if (page == 2) {                                                          // every figure, every pose
-        cls(3); color(5); rect(0, 118, 160, 26); fig_dress(coat, pick);
-        fig_draw(0, pick, pose, 44, 118, 1, false); fig_draw(1, pick, pose, 112, 118, 0 - 1, false); palreset();
-        color(7); cursor(4, 4); fighter_name(pick); text("  POSE "); num(pose);
-    }
-    else if (page == 3) { card_pick(pick % 4, pick == 1 ? 6 : 3, t); if (btn(4)) { ask_box(pick % 3, t / 40 % 2); } }
-    else if (page == 4) { card_next(pick % 4, pick, false, t); }
-    else if (page == 5) { card_points(pick % 4, pick, 12340, t); }
-    else if (page == 6) { card_why(pick, 2170, t); }
-    else if (page == 7) { card_moves(pick, true); }
-    else if (page == 8) { card_ending(pick % 4, false, 14250, t); }
-    else if (page == 9) { card_records(5, t); }
-    else if (page == 10) {                                                         // the signs and what flies, on their own
-        cls(3); for (let mut i: i64 = 0; i < 29; i += 1) { spr(8 + i, 4 + i % 6 * 26, 4 + i / 6 * 28, 0); }
-    }
-    else if (page == 11) {                                                         // the big words
-        stage_back(pick, 40, clock, 0); shadow(56, 11); shadow(104, 11);
-        let w: i64 = (t / 50) % 9; fig_draw(0, pick % 4, w == 7 ? P_WIN : 0, 56, FLOOR_Y, 1, false); fig_draw(1, (pick + 1) % 5, w == 2 || w == 7 ? P_DOWN : 0, 104, FLOOR_Y, 0 - 1, false);
-        romi(80, 24, 1, clock); hud_bars(pick % 4, (pick + 1) % 5, 90, 90, 100, 100, 60, 0, 0, 0, clock); hud_foot(0, 2); hud_banner(w, 1 + (t / 450) % 3, t % 50);
-    }
-    else {                                                                         // practice: KETTLE holds still and strikes on call (FLINT, if you are KETTLE)
-        stage_back(1, 40, clock, 0); shadow(50, 11); fig_draw(0, pick % 4, (clock / 14) % 2, 50, FLOOR_Y - 14, 1, false); fig_draw(1, pick % 4 == 1 ? 0 : 1, (clock / 15) % 2, 118, FLOOR_Y - 14, 0 - 1, false);
-        romi(24, 34, 1, clock); hud_task((t / 90) % 13, 13, t % 90 > 60 ? t % 90 - 60 : 0);
-    }
+    g_age += 1; g_anim += 1; au_tick();
+    if (g_mode == M_FIGHT) { fight_screen(); }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_PICK) { pick_tick(); }
+    else if (g_mode == M_NEXT) { next_tick(); }
+    else if (g_mode == M_POINTS) { points_tick(); }
+    else if (g_mode == M_WHY) { why_tick(); }
+    else if (g_mode == M_ENDING) { ending_tick(); }
+    else if (g_mode == M_RECORDS) { records_tick(); }
+    else if (g_mode == M_HOW) { how_tick(); }
+    else { practice_tick(); }
 }

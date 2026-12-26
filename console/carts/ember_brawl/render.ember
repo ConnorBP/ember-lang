@@ -1,0 +1,214 @@
+// EMBER BRAWL - what a fight looks like: poses from the state, marks and sounds from what happened in the tick, the camera, the signs, the king's door.
+// Rule: nothing here changes the fight; it reads g_* and draws. Colour 15 is Romi's (hud.ember).
+
+const HIT_W: i64[3] = [10, 17, 28];
+const HIT_H: i64[3] = [8, 17, 28];
+const HIT_T: i64[3] = [7, 9, 12];
+global fx_k: i64[10];                    // marks: 0 none, 1 a burst (v = size), 2 a guard (v = 0 right, 1 left), 3 dust
+global fx_x: i64[10];                    // the arena's pixels
+global fx_y: i64[10];
+global fx_t: i64[10];
+global fx_v: i64[10];
+global fx_n: i64 = 0;
+
+fn fx_clear() { for (let mut i: i64 = 0; i < 10; i += 1) { fx_k[i] = 0; } }
+fn fx_add(k: i64, x: i64, y: i64, v: i64) {
+    fx_n = (fx_n + 1) % 10;
+    fx_k[fx_n] = k; fx_x[fx_n] = x; fx_y[fx_n] = y; fx_t[fx_n] = 0; fx_v[fx_n] = v;
+}
+fn body_mid(d: i64) -> i64 { return FLOOR_Y - g_y[d] / FP - f_stat(d, 7) * 6 / 10; }
+
+// the special's number for sfx_special by fighter and move 8 or 9
+fn special_sfx(f: i64, w: i64) -> i64 {
+    if (f == 0) { return w == 8 ? 1 : 2; } if (f == 1) { return w == 8 ? 7 : 4; } if (f == 2) { return w == 8 ? 0 : 2; }
+    if (f == 3) { return 3; } return w == 8 ? 0 : 5;
+}
+fn sign_sound(how: i64) {
+    voice(1, 5);
+    if (how == LOW) { tone(880, 1320, 60); } else if (how == OVER) { tone(1320, 880, 60); } else { tone(660, 660, 90); }
+}
+
+// what happened in the tick that was just stepped: marks, sounds, counters
+fn after_step() {
+    for (let mut i: i64 = 0; i < g_evn; i += 1) {
+        let a: i64 = g_ev_a[i];
+        let d: i64 = 1 - a;
+        let w: i64 = g_ev_w[i];
+        let from: i64 = g_x[d] >= g_x[a] ? 1 : 0 - 1;
+        if (g_ev_k[i] == EV_HIT) {
+            let sz: i64 = RANK[w] == 1 ? 0 : (RANK[w] == 2 ? 1 : 2);
+            let how: i64 = row(g_f[a], w, W_HOW);
+            fx_add(1, f_px(d) - from * 4, body_mid(d), sz);
+            g_flash[d] = 2; g_look = a == 0 ? 0 - 1 : 1;
+            if (g_st[d] == ST_FALL || g_hp[d] <= 0) { sfx_hit(3); } else { sfx_hit(sz); }
+            if (RANK[w] >= 2) { g_cheer = 40; }
+            if (RANK[w] == 3 || g_hp[d] <= 0) { g_shake = 6; }
+            let n: i64 = g_chain[d];
+            if (n <= 1) { g_cd[a] = 0; }
+            g_cd[a] += g_ev_v[i]; g_cn[a] = n; g_ct[a] = 0;
+            if (n >= 2) { sfx_combo(n); }
+            if (d == 0) { g_hitn[row(g_f[a], w, W_KIND) == K_SHOT ? 4 : how] += 1; }
+        } else if (g_ev_k[i] == EV_GUARD) {
+            fx_add(2, f_px(d) + (from > 0 ? 0 - 12 : 12), FLOOR_Y - (g_low[d] != 0 ? 12 : 22), from > 0 ? 1 : 0);
+            sfx_block(); g_look = a == 0 ? 0 - 1 : 1;
+            if (g_ev_v[i] != 0) { sfx_coin(); if (d == 0) { g_fresht = 0; } }
+        } else if (g_ev_k[i] == EV_GRAB) { sfx_throw(); }
+        else { sfx_hit(0); }
+    }
+    g_evn = 0;
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_nid[p] != g_prevn[p]) {
+            g_prevn[p] = g_nid[p];
+            if (g_st[p] == ST_JUMP) { if (p == 0) { sfx_jump(); } }
+            else if (g_st[p] == ST_MOVE) {
+                let w: i64 = g_mv[p];
+                if (w >= 8) { sfx_special(special_sfx(g_f[p], w)); } else if (w != 7) { sfx_whiff(RANK[w] == 1 ? 0 : 1); }
+                if (p == 1) { let how: i64 = row(g_f[1], w, W_HOW); if (how != MID && w != 5 && w != 6) { sign_sound(how); } }
+                if (f_mrow(p, W_KIND) == K_DASH) { fx_add(3, f_px(p) - g_face[p] * 8, FLOOR_Y, g_face[p] > 0 ? 1 : 0); }
+            }
+        }
+        if (g_prevy[p] > 0 && g_y[p] <= 0) { fx_add(3, f_px(p), FLOOR_Y, 0); if (p == 0) { sfx_land(); } }
+        g_prevy[p] = g_y[p];
+    }
+}
+// the clocks of the marks, the red part of the bars, the sign over the rival
+fn fight_marks() {
+    if (g_cheer > 0) { g_cheer -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_fresht < 99) { g_fresht += 1; }
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_flash[p] > 0) { g_flash[p] -= 1; }
+        if (g_ct[p] < 99) { g_ct[p] += 1; }
+        if (g_hp[p] < g_was[p]) { if (g_wt[p] > 0) { g_wt[p] -= 1; } else { g_was[p] -= 1; } } else { g_was[p] = g_hp[p]; g_wt[p] = 30; }
+    }
+    for (let mut i: i64 = 0; i < 10; i += 1) { if (fx_k[i] != 0) { fx_t[i] += 1; if (fx_t[i] > 12) { fx_k[i] = 0; } } }
+    // the sign: from the first tick of the rival's move, until the blow has run
+    g_sign = 0 - 1;
+    if (g_st[1] == ST_MOVE && g_mv[1] != 5 && g_mv[1] != 6 && g_t[1] < f_wind(1) + f_mrow(1, W_ACT)) {
+        let how: i64 = f_mrow(1, W_HOW);
+        if (how != MID) { g_sign = how; g_sign_n = g_nid[1]; }
+    }
+}
+// Romi's words at the foot: the sign says it in words on the first steps, and later for what hit you twice; the king's open door; a slip
+fn call_how() -> i64 {
+    if (!g_calls) { return 0 - 1; }
+    if (g_foe == 4 && g_door[1] > 40 && g_step >= 4 && g_fs == FS_PLAY) { return 4; }
+    if (g_sign >= 0 && (g_step < 2 || g_hitn[g_sign] >= 2)) { return g_f[1] == 3 && g_mv[1] == 8 ? 5 : g_sign; }
+    return 0 - 1;
+}
+
+fn pose_of(p: i64) -> i64 {
+    let o: i64 = 1 - p;
+    let s: i64 = g_st[p];
+    let t: i64 = g_t[p];
+    if ((g_fs == FS_KO || g_fs == FS_TIME) && g_ft >= 60 && g_res == (p == 0 ? 1 : 0 - 1) && (s == ST_FREE || s == ST_JUMP)) { return P_WIN; }
+    if (g_fs == FS_RESULT && g_won == (p == 0) && (s == ST_FREE || s == ST_JUMP)) { return P_WIN; }
+    if (s == ST_FREE) {
+        let bck: i64 = g_face[p] > 0 ? I_L : I_R;
+        if ((g_pad[p] & bck) != 0 && (g_st[o] == ST_MOVE || g_son[o] != 0)) { return (g_pad[p] & I_D) != 0 ? P_GUARDL : P_GUARD; }
+        if (g_low[p] != 0) { return P_CROUCH; }
+        if (g_vx[p] != 0) { return P_WALK0 + (g_tick / 8) % 2; }
+        return P_IDLE0 + (g_anim / 14) % 2;
+    }
+    if (s == ST_JUMP) { return P_JUMP; }
+    if (s == ST_MOVE) {
+        let w: i64 = f_wind(p);
+        let m: i64 = g_mv[p];
+        let act: i64 = f_mrow(p, W_ACT);
+        if (f_mrow(p, W_KIND) == K_SLIP) {
+            if (t < 6) { return P_S1WIND; }
+            if (t < w - 12) { return 0 - 1; }                                           // nobody there: the ring on the floor shows where
+            if (t < w) { return P_HWIND; }
+            return t < w + act + f_mrow(p, W_REC) / 2 ? P_S1HIT : P_S1WIND;
+        }
+        if (t < w) { return WIND_POSE[m]; }
+        return t < w + act + f_mrow(p, W_REC) / 2 ? HIT_POSE[m] : WIND_POSE[m];
+    }
+    if (s == ST_GUARD) { return g_late[p] == 3 ? P_CROUCH : (g_low[p] != 0 ? P_GUARDL : P_GUARD); }
+    if (s == ST_HURT || s == ST_HELD) { return P_HURT; }
+    if (s == ST_FALL) { return P_FALL; }
+    if (s == ST_DOWN || s == ST_OUT) { return P_DOWN; }
+    if (s == ST_RISE) { return P_CROUCH; }
+    if (s == ST_HOLD) { return t < 18 ? P_GRAB : P_HHIT; }
+    return P_IDLE0;
+}
+fn draw_one(p: i64, cam: i64) {
+    let k: i64 = pose_of(p);
+    if (k < 0) { return; }
+    let mut x: i64 = f_px(p) - cam;
+    let y: i64 = FLOOR_Y - g_y[p] / FP;
+    if (g_stop > 0 && (g_st[p] == ST_HURT || g_st[p] == ST_GUARD || g_st[p] == ST_HELD)) { x += (g_tick & 1) * 2 - 1; }
+    if (g_flash[p] > 0) { fig_dress(2, g_f[p]); } else if (p == 1 && g_f[1] == g_f[0]) { fig_dress(1, g_f[1]); }
+    fig_draw(p, g_f[p], k, x, y, g_face[p], false);
+    palreset();
+    if (g_f[p] == 4 && g_door[p] > 0 && k != P_FALL && k != P_DOWN) {                    // the king's door stands open over his belly
+        let dx: i64 = DOOR_AT[k * 2];
+        let dy: i64 = DOOR_AT[k * 2 + 1];
+        spr((g_anim / 4) % 2 == 0 ? S_DOOR0 : S_DOOR1, g_face[p] > 0 ? x + dx - 6 : x - dx - 9, y + dy - 5, g_face[p] > 0 ? 0 : 1);
+    }
+}
+fn draw_marks(cam: i64) {
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        if (fx_k[i] == 0) { continue; }
+        let x: i64 = fx_x[i] - cam;
+        let t: i64 = fx_t[i];
+        if (fx_k[i] == 1) { let s: i64 = fx_v[i]; if (t < HIT_T[s]) { spr(S_HIT_S + s, x - HIT_W[s] / 2, fx_y[i] - HIT_H[s] / 2, 0); } }
+        else if (fx_k[i] == 2) { if (t < 8) { spr(t < 4 ? S_BLOCK0 : S_BLOCK1, x - 4, fx_y[i] - 5, fx_v[i]); } }
+        else { if (t < 10) { spr(t < 5 ? S_DUST0 : S_DUST1, x - 6, fx_y[i] - 4, 0); } }
+    }
+}
+fn shadow(x: i64, w: i64) { color(0); rect(x - w, FLOOR_Y - 1, w * 2, 3); }
+// the whole picture of a fight (also the pause behind its card and the K.O.)
+fn draw_fight() {
+    if (g_nodraw != 0) { return; }
+    let x0: i64 = f_px(0);
+    let x1: i64 = f_px(1);
+    let cam: i64 = sv_clampn((x0 + x1) / 2 - 80, 0, 80);
+    let sh: i64 = g_shake > 0 ? (g_shake % 2 == 0 ? 2 : 0 - 2) : 0;
+    stage_back(g_foe, cam, g_anim, g_cheer);
+    camera(sh, 0);
+    romi(80, 22, g_look, g_anim);
+    shadow(x0 - cam, f_stat(0, 6) + 3); shadow(x1 - cam, f_stat(1, 6) + 3);
+    if (g_son[0] != 0 || g_son[1] != 0) { draw_shots(cam); }
+    if (g_st[1] == ST_MOVE && f_mrow(1, W_KIND) == K_SLIP && g_t[1] >= 6 && g_t[1] < f_wind(1) - 12) { spr(S_RING, g_goal[1] - cam - 7, FLOOR_Y - 2, 0); }
+    if (g_st[1] == ST_MOVE) { draw_one(0, cam); draw_one(1, cam); } else { draw_one(1, cam); draw_one(0, cam); }
+    draw_marks(cam);
+    if (g_sign >= 0) {
+        let sx: i64 = g_t[1] >= 6 && g_t[1] < f_wind(1) - 12 && g_f[1] == 3 && g_mv[1] == 8 ? g_goal[1] : x1;
+        hud_sign(g_sign, sx - cam, FLOOR_Y - g_y[1] / FP, f_stat(1, 7), g_anim);
+    }
+    camera(0, 0);
+    if (g_fresht < 26) { hud_fresh(x0 - cam, FLOOR_Y - 40, g_fresht); }
+    hud_bars(g_f[0], g_f[1], g_hp[0], g_was[0], g_hp[1], g_was[1], (g_clock + 59) / 60, g_rw[0], g_rw[1], g_door[1] > 0 ? 1 : 0, g_anim);
+    let ch: i64 = call_how();
+    if (ch >= 0) { hud_call(ch); } else { hud_foot(g_step, g_step >= 4 ? 0 - 1 : LADDER[g_me * 5 + g_step + 1]); }
+    for (let mut p: i64 = 0; p < 2; p += 1) { if (g_ct[p] < 60) { hud_chain(p, g_cn[p], g_cd[p], g_ct[p]); } }
+    draw_banner();
+}
+// flying things: two pictures, 5 ticks each
+fn draw_shots(cam: i64) {
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        if (g_son[p] == 0) { continue; }
+        let w: i64 = g_smv[p];
+        let f: i64 = g_f[p];
+        let fl: i64 = g_svx[p] < 0 ? 1 : 0;
+        let a: i64 = (g_st2[p] / 5) % 2;
+        let sx: i64 = g_sx[p] / FP - cam;
+        let y: i64 = FLOOR_Y - row(f, w, W_Y0) - g_sy[p];
+        if (f == 2 && w == 8) { spr(S_BOLT0 + a, sx - 9, y - 4, fl); }
+        else if (f == 3) { spr(S_HAND0 + a, sx - 6, y - 7, fl); }
+        else if (f == 4 && w == 8) { spr(S_COAL0 + a, sx - 8, y - 12, fl); }
+        else { spr(S_WAVE0 + a, sx - 8, FLOOR_Y - 14, fl); }
+    }
+}
+fn draw_banner() {
+    if (g_fs == FS_INTRO) { hud_banner(0, g_round, g_ft); }
+    else if (g_fs == FS_PLAY) { if (g_ft < 30) { hud_banner(1, 0, g_ft); } }
+    else if (g_fs == FS_KO) {
+        if (g_ft < 60) { hud_banner(2, 0, g_ft); }
+        else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
+    } else if (g_fs == FS_TIME) {
+        if (g_ft < 60) { hud_banner(3, 0, g_ft); } else if (g_res == 0) { hud_banner(5, 0, g_ft - 60); }
+        else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
+    } else { hud_banner(g_won ? 7 : 8, 0, g_ft); }
+}
