@@ -477,6 +477,9 @@ wave3_vox_wall() {
   local sub_rc=0 t_cl=$SECONDS
   # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
   node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { show_log 20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
+  # shader_examples_move_test: every shader example still moves after 25 ticks (a picture that stands still passes all the other tests)
+  node "$ROOT/console/tests/shader_examples_move_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/shader_move.log" 2>&1 || { show_log 20 "$LOGDIR/shader_move.log"; echo "::error::shader_examples_move_test failed"; sub_rc=1; }
+  grep -q '^shader_examples_move_test: PASS' "$LOGDIR/shader_move.log" || { echo "::error::shader_examples_move_test printed no PASS line"; sub_rc=1; }
   echo "== vox_wall_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
