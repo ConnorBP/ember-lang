@@ -233,6 +233,9 @@ fn hub_kite_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[]) 
     let r: i64 = ph % 30;
     let s: i64 = HUB_SINE[(q & 1) == 0 ? r : 30 - r];
     ey[i] = ez[i] + (q >= 2 ? -s : s);
+    // Bell Crown: the upper Kite (flying east) passes out of sight behind the Hush veil (x 120 on) and cannot touch anything there, so it never reaches the alcove plank behind the veil;
+    // its timing is unchanged, only its height is out of the room while it is behind the veil
+    if (ev[i] > 0 && g_hub_room == 7 && px >= 120) { ey[i] = -40; }
 }
 
 // is there ground (a solid tile or a plank) right under a box of this width whose feet are at y?
@@ -309,9 +312,14 @@ fn hub_moth_step(i: i64, ex: i64[], ey: i64[], eyf: i64[]) {
 
 // the Inkspout drips a drop every 90 ticks (it cannot be killed): the drop falls 1.5 px/t from the nozzle until it meets a solid tile or leaves the room
 // et counts the ticks; ez is the drop's y in sub-pixels, or -1 when none falls
+// the drip period: 90 ticks everywhere, 150 on the Gutter Walk (room 18), where a Romi who has just learned Hover practises it under three spouts
+fn hub_spout_period() -> i64 {
+    return g_hub_room == 18 ? SPOUT_T_GUTTER : SPOUT_T;
+}
+
 fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
     et[i] += 1;
-    if (et[i] >= SPOUT_T) {
+    if (et[i] >= hub_spout_period()) {
         et[i] = 0;
         ez[i] = (ey[i] + 8) * FP;
         return;

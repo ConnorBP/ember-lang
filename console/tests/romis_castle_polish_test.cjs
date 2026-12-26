@@ -19,7 +19,7 @@ const SE = 128;
 const WANT = process.env.ROMI_POL || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
-const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else if (op == 41) {\n        hub_ending(); rc_inner();\n    } else if (op == 42) {\n        tracen(pol_score()); tracen(g_lb_score); tracen(g_sv[SAV_TIME]); tracen(g_sv[SAV_FIN_BEST]);\n    } else {\n        rc_inner();');
+const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else if (op == 41) {\n        hub_ending(); rc_inner();\n    } else if (op == 43) {\n        g_hub_hp = 1; g_hub_inv = 0; hub_hurt(1);\n    } else if (op == 42) {\n        tracen(pol_score()); tracen(g_lb_score); tracen(g_sv[SAV_TIME]); tracen(g_sv[SAV_FIN_BEST]);\n    } else {\n        rc_inner();');
 if (INSTR.indexOf('op == 40') < 0) throw new Error('the harness op did not insert');
 let fails = 0;
 const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + msg); };
@@ -37,7 +37,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     // the four shrines: room, x (left edge of Romi's box), feet; and the gift bit each teaches
     const SH = [['Flutter', 7, 133, 72, 1], ['Glide', 10, 85, 40, 2], ['Dash', 15, 77, 120, 4], ['Hover', 18, 21, 48, 8]];
     for (const [nm, room, x, feet, bit] of SH) {
-      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 21), 2: 4 | (3 << 3) }));     // the last lantern is the Spire Stair's (4): the way home resets it to the Foyer's
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 21), 2: 3 | (3 << 3) }));     // the last lantern is the Spire Stair's (3, room 17): the way home leaves it
       let s = S.tp(room, x, feet); s = S.idle(10);
       check(s.room === room && s.ground === 1, 'home: ' + nm + ': Romi stands at the shrine in room ' + room + ' (room ' + s.room + ')');
       s = S.st(U); s = S.idle(5);
@@ -48,7 +48,14 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
       s = S.idle(30);
       check(s.room === 3 && s.mode === 1, 'home: ' + nm + ': kneeling at the used shrine leads to the Foyer in ' + (t + 24) + ' ticks (room ' + s.room + ')');
       check(t + 24 + 30 < 1200, 'home: ' + nm + ': well under 20 seconds (' + ((t + 54) / 60).toFixed(1) + ' s)');
-      check(s.hp === s.maxhp && (S.slot(2) & 7) === 0, 'home: ' + nm + ': hearts are full and the Foyer lantern is the wake point (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
+      check(s.hp === s.maxhp && (S.slot(2) & 7) === 3, 'home: ' + nm + ': hearts are full and the saved lantern (the retry point, the Spire Stair) is left alone (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
+      if (nm === 'Hover') {      // the retry itself: after the kneel Romi falls in the Belfry (harness op 43: one heart and a hit) and wakes at the Spire Stair lantern, and so does a cold boot
+        const kept = S.slots().slice(0, 32).map((v, i) => [i, v]);
+        s = S.tp(16, 60, 120); S.idle(5); S.setSlot(54, 43); S.rawOp = true; S.tick(0); S.rawOp = false; S.setSlot(54, 0); s = S.idle(200);
+        check(s.mode === 1 && s.room === 17 && s.hp === s.maxhp, 'home: after the kneel a fall in the Belfry wakes Romi at the Spire Stair lantern, not in the Foyer (room ' + s.room + ')');
+        boot(kept); s = S.st(0);
+        check(s.room === 17, 'home: and a cold boot after the kneel continues at the Spire Stair lantern (room ' + s.room + ')');
+      }
     }
     // UP held through a hover landing: Romi falls on the Hover shrine holding UP (hovering all the way) and stays; a long hold from a jump never counts
     boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 4 | (3 << 3) }));
@@ -77,7 +84,8 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     let s = S.tp(13, 4, 120); s = S.idle(30);
     check(s.hmsg === 0 && (S.slot(24) & 1) === 0, 'toast: on the west ledge (past the pool) nothing is said');
     s = S.tp(13, 140, 120); s = S.idle(3);
-    check(s.hmsgid === 15 && s.hmsg > 0, 'toast: standing on the east ledge, before the pool, the Cistern says HOLE: WEST (msgt ' + s.hmsg + ')');
+    check(s.hmsg === 0 && S.slot(24) % 2 === 0, 'toast: the Cistern name card shows first, the hole line does not replace it (msgt ' + s.hmsg + ')');
+    { let t = 0; while (s.hmsgid !== 15 && t++ < 200) s = S.st(0); check(t > 80 && t < 130 && s.hmsg > 0, 'toast: once the name card is gone the Cistern says GLIDE TO HOLE, then HOLE IS WEST (after ' + t + ' ticks)'); }
     check((S.slot(24) & 1) === 1, 'toast: and the Cistern bit is saved (SAV_WING_C ' + S.slot(24) + ')');
     s = S.tp(3, 40, 120); S.idle(200); s = S.tp(13, 140, 120); s = S.idle(3);
     check(s.hmsg === 0, 'toast: not again (msgt ' + s.hmsg + ')');
@@ -116,7 +124,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
 
 
   if (want('next')) {
-    // NX ids: 1 Flutter 2 Glide 3 chalk 4 Foyer door 5 cellar west 6 stair up 7 hole 8 root west 9 lantern 10 dash shrine 11 roof west 12 hover shrine 13 veil 14 belfry 15 rope 16 clapper 17 socket 18 gate 19 lamps 20 lit
+    // NX ids: 1 Flutter 2 Glide 3 chalk 4 Foyer door 5 cellar west 6 stair up 7 hole 8 root west 9 lantern 10 dash shrine 11 roof west 12 hover shrine 13 veil 14 belfry 15 rope 16 clapper 17 socket 18 gate 19 lamps 20 lit 21 roof east
     const P = (g, extra) => (1 << 10) | (1 << 15) | (1 << 21) | g | (extra || 0);
     const cases = [
       ['no gift', P(0), 0, 3, 1, 7], ['Flutter: Glide next', P(1), 0, 3, 2, 10],
@@ -125,7 +133,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
       ['Dash, in the Cistern', P(3), 1 << 16, 13, 7, 15], ['Dash, in the Root Tunnel', P(3), 1 << 16, 14, 8, 15],
       ['Dash, in the Cobweb Hall with the Cobwarden', P(3), 1 << 16, 15, 9, 15], ['Dash, in the Cobweb Hall after it', P(3, 1 << 17), 1 << 16, 15, 10, 15],
       ['Hover, outside', P(7), 1 << 16, 3, 13, 18], ['Hover, on the Belfry side', P(7), 1 << 16, 17, 11, 18], ['Hover, on the Gutter Walk', P(7), 1 << 16, 18, 12, 18],
-      ['all gifts, away from the Belfry', P(15), 1 << 16, 3, 14, 16], ['all gifts, in the Belfry, bell asleep', P(15), 1 << 16, 16, 15, 16],
+      ['all gifts, away from the Belfry', P(15), 1 << 16, 3, 14, 16], ['all gifts, on the Spire Stair: east along the roof', P(15), 1 << 16, 17, 21, 16], ['all gifts, on the Gutter Walk: east along the roof', P(15), 1 << 16, 18, 21, 16], ['all gifts, on the Broken Bridge', P(15), 1 << 16, 19, 14, 16], ['all gifts, in the Belfry, bell asleep', P(15), 1 << 16, 16, 15, 16],
       ['crest held, in the Banner Hall', P(31), 1 << 16, 6, 18, 20], ['crest held, at the Crown Gate', P(31), 1 << 16, 20, 18, 21], ['crest held, in the Throne', P(31), 1 << 16, 21, 19, 21],
       ['the Gloam beaten', P(31 | (1 << 9)), 1 << 16, 3, 20, -1]];
     for (const [nm, prog, sec, room, nx, groom] of cases) {
@@ -139,6 +147,95 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     S.tp(16, 105, 120); S.idle(8); S.st(U); S.idle(3);
     const g2 = goal();
     check(g2.bell === 1 && g2.next === 17, 'next: the bell awake: hover in a lamp (state ' + g2.bell + ', line ' + g2.next + ')');
+  }
+
+  if (want('cobweb')) {
+    // Cobweb Hall: the first slam waits until Romi has moved, and its tell is in view for 45 ticks at least (e5y is the Cobwarden's state: 0 walking, 1 tell, 2 slam; e5t its timer)
+    const prog = SAVE({ 1: 7 | (1 << 10) | (1 << 15) | (1 << 21), 4: 1 << 16, 2: 3 | (3 << 3) });
+    boot(prog); let s = S.tp(15, 148, 120); s = S.idle(2);
+    let slam = 0, tell = 0, minhp = s.hp;
+    for (let i = 0; i < 900; i++) { s = S.st(0); if (s.e5y === 1) tell++; if (s.e5y === 2) slam++; minhp = Math.min(minhp, s.hp); }
+    check(s.room === 15 && s.e5hp === 1 && slam === 0 && tell === 0 && minhp === s.maxhp, 'cobweb: a Romi who stands still at the door is never slammed in 900 ticks (slam ticks ' + slam + ', tell ticks ' + tell + ', hearts ' + minhp + '/' + s.maxhp + ')');
+    s = S.st(L); let t1 = 0, first = 0;
+    for (let i = 0; i < 400 && !first; i++) { s = S.st(0); if (s.e5y === 1) t1++; if (s.e5y === 2) first = i + 1; }
+    check(first > 0 && t1 >= 45, 'cobweb: once Romi moves the first slam comes after a tell of ' + t1 + ' ticks (45 at least)');
+    // the real way in: Romi walks through the door from the Root Tunnel with LEFT held, keeps it held a few ticks more, lets go and stands. The held direction is not a move.
+    for (const hold of [0, 1, 6]) {
+      boot(prog); s = S.tp(14, 10, 120); s = S.idle(5);
+      let w = 0; while (s.room === 14 && w++ < 100) s = S.st(L);
+      for (let i = 0; i < hold; i++) s = S.st(L);
+      const x0 = s.x >> 8; slam = 0; tell = 0; minhp = s.hp;
+      for (let i = 0; i < 900; i++) { s = S.st(0); if (s.e5y === 1) tell++; if (s.e5y === 2) slam++; minhp = Math.min(minhp, s.hp); }
+      check(s.room === 15 && x0 > 140 && slam === 0 && tell === 0 && minhp === s.maxhp, 'cobweb: a Romi who walks in through the door, holds LEFT ' + hold + ' ticks more and then stands still is never slammed in 900 ticks (x ' + x0 + ', slam ticks ' + slam + ', tell ticks ' + tell + ', hearts ' + minhp + '/' + s.maxhp + ')');
+    }
+    // and a Romi who walks on (LEFT never let go: no fresh press) is in the fight after 16 px
+    boot(prog); s = S.tp(14, 10, 120); s = S.idle(5);
+    { let w = 0; while (s.room === 14 && w++ < 100) s = S.st(L); for (let i = 0; i < 30; i++) s = S.st(L); first = 0; t1 = 0;
+      for (let i = 0; i < 400 && !first; i++) { s = S.st(0); if (s.e5y === 1) t1++; if (s.e5y === 2) first = i + 1; }
+      check(first > 0 && t1 >= 45, 'cobweb: a Romi who walks on into the hall is in the fight: the first slam comes after a tell of ' + t1 + ' ticks (slam at +' + first + ')'); }
+  }
+
+  if (want('spout')) {
+    // an Inkspout's drip period (the ticks between two drops of one spout, read from the spout's drop y, e*z, going from -1 to a drop): 90 in the Cistern, 150 on the Gutter Walk (Hover's room)
+    const period = (room, x, feet, ent) => {
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 17), 2: 4 | (3 << 3) }));
+      let s = S.tp(room, x, feet), prev = s['e' + ent + 'z'], starts = [];
+      for (let i = 0; i < 700; i++) { s = S.st(0); const z = s['e' + ent + 'z']; if (prev < 0 && z >= 0) starts.push(i); prev = z; }
+      return starts.length >= 3 ? starts[2] - starts[1] : 0;
+    };
+    const cis = period(13, 140, 120, 1), gut = period(18, 20, 48, 3);
+    check(cis === 90 && gut === 150, 'spout: the Cistern spout drips every ' + cis + ' ticks (90 as before), a Gutter Walk spout every ' + gut + ' (150)');
+  }
+
+  if (want('alcove')) {
+    // Bell Crown's alcove plank (behind the Hush veil, under the ceiling gap to the Belfry): a Romi who falls back onto it from the Belfry gap is never reached by a Paper Kite, however long they wait
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+    let s = S.tp(7, 140, 16), minhp = s.hp, y0 = s.y;
+    for (let i = 0; i < 1200; i++) { s = S.st(0); minhp = Math.min(minhp, s.hp); }
+    check(s.room === 7 && (s.y >> 8) < 24 && minhp === s.maxhp, 'alcove: 1200 ticks on the alcove plank cost no heart (room ' + s.room + ', y ' + (s.y >> 8) + ', hearts ' + minhp + '/' + s.maxhp + ')');
+  }
+
+  if (want('pot')) {
+    // a Rattlepot (kind 8) in the Banner Hall (room 6) is drawn in amber and glow, against the armour's grey; the same pot in the Wine Cellar (room 11) keeps its iron
+    const potPx = (room, x, feet) => {
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+      let s = S.tp(room, x, feet); s = S.idle(30);
+      for (let n = 0; n < 5; n++) if (s['e' + n + 'k'] === 8) {
+        const px = s['e' + n + 'x'], py = 16 + s['e' + n + 'y'], f = S.fb(); let c = 0;
+        for (let y = py - 2; y < py + 12; y++) for (let x2 = px - 2; x2 < px + 12; x2++) if (y >= 16 && y < 144 && x2 >= 0 && x2 < 160 && (f[y * 160 + x2] === 12 || f[y * 160 + x2] === 13)) c++;
+        return c;
+      }
+      return -1;
+    };
+    const banner = potPx(6, 100, 120), cellar = potPx(11, 100, 120);
+    check(banner >= 20 && cellar >= 0 && cellar < 8, 'pot: the Banner Hall pot has ' + banner + ' amber/glow pixels, the Wine Cellar pot ' + cellar);
+  }
+
+  if (want('cat')) {
+    // the Map Room's creature reads as a sleeping Dustling: far off it blinks its eyes open now and then (pixel 90,133 goes dark for 14 of 160 ticks); near, it sits up as the Dustling puff and its pupils turn toward Romi
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+    let s = S.tp(9, 10, 120); S.idle(130);
+    let open = 0, shut = 0;
+    for (let i = 0; i < 330; i++) { S.st(0); const v = S.fb()[133 * 160 + 90]; if (v === 0) open++; else if (v === 4) shut++; }
+    check(open >= 20 && open <= 40 && shut >= 250, 'cat: far off the eyes blink open now and then (' + open + ' of 330 ticks open, ' + shut + ' shut)');
+    s = S.tp(9, 68, 120); S.idle(6); let f = S.fb();
+    const leftPupil = f[131 * 160 + 89] === 0 && f[131 * 160 + 91] !== 0;
+    s = S.tp(9, 112, 120); S.idle(6); f = S.fb();
+    const rightPupil = f[131 * 160 + 91] === 0 && f[131 * 160 + 89] !== 0;
+    check(leftPupil && rightPupil, 'cat: near, the eyes turn to Romi (left of it: ' + leftPupil + ', right of it: ' + rightPupil + ')');
+  }
+
+  if (want('text')) {
+    // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
+    const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };
+    const toasts = lits(/ui_text_band\("([^"]+)", 5,/g).concat(lits(/ui_text_band\(first \? "([^"]+)" : "[^"]+", 5,/g), lits(/ui_text_band\(first \? "[^"]+" : "([^"]+)", 5,/g));      // the two-line toasts too
+    const bad = toasts.filter((t) => t.length > 13);
+    check(toasts.length >= 30 && bad.length === 0, 'text: all ' + toasts.length + ' HUD toasts are 13 letters at most, between the seventh heart and the crests' + (bad.length ? ' (too long: ' + bad.join(' | ') + ')' : ''));
+    const nexts = lits(/hub_text_at\("(NEXT:[^"]+)", 105,/g);
+    const wide = nexts.filter((t) => 10 + 4 * t.length - 1 > 150);
+    check(nexts.length >= 20 && wide.length === 0, 'text: all ' + nexts.length + ' NEXT lines end inside the pause panel (x 150 at most)' + (wide.length ? ' (too wide: ' + wide.join(' | ') + ')' : ''));
+    const roofW = nexts.filter((t) => /WEST ALONG THE ROOF/.test(t)).length, roofE = nexts.filter((t) => /EAST ALONG THE ROOF/.test(t)).length;
+    check(roofW === 1 && roofE === 1, 'text: the roof has a west line and its own east line (' + roofW + ', ' + roofE + ')');
   }
 
   if (want('map')) {
@@ -216,6 +313,13 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     const done = subtitle(S.fb(), 13);
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30);
     const open = subtitle(S.fb(), 13), fog = subtitle(S.fb(), 5);
+    // an old finished save has no best time: the title says BEST: PLAY AGAIN (63 px wide), a new game says nothing there, and a time is never made up
+    const bestRow = (f) => { let n = 0, x0 = 999, x1 = 0; for (let y = 134; y < 144; y++) for (let x = 0; x < 160; x++) if (f[y * 160 + x] !== 0 && f[y * 160 + x] === 5) { n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return { n, w: n ? x1 - x0 + 1 : 0 }; };
+    const FIN = 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9);
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: FIN }) }); S.idle(30); const noBest = bestRow(S.fb());
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: FIN, 6: 3725 }) }); S.idle(30); const withBest = bestRow(S.fb());
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30); const unfinished = bestRow(S.fb());
+    check(noBest.w === 63 && withBest.w > 0 && withBest.w !== 63 && unfinished.n === 0, 'finish: an old finished save without a best time says BEST: PLAY AGAIN (' + noBest.w + ' px wide, ' + noBest.n + ' px), one with a time shows the time (' + withBest.w + ' px), an unfinished one nothing (' + unfinished.n + ')');
     check(done >= 30 && open === 0 && fog >= 30, 'finish: the finished badge: the title of a lit castle says so in glow (' + done + ' px against ' + open + '), an unfinished one keeps its grey subtitle (' + fog + ' px)');
   }
 

@@ -138,8 +138,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    // under the panel: the best finishing time, once the castle has been lit
-    if (pol_finished() && g_sv[SAV_FIN_BEST] > 0) { pol_best_line(); }
+    // under the panel: the best finishing time, once the castle has been lit (an old finished save has none: it says so)
+    if (pol_finished()) { pol_best_line(); }
 }
 
 // ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----

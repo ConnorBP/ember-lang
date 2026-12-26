@@ -141,6 +141,7 @@ const POT_HOP_VX: i64 = 232;
 const POT_G: i64 = 40;
 const MOTH_V: i64 = 102;         // a Mothling drifts 0.4 px/t toward Romi within 64 px
 const MOTH_SEE: i64 = 64;
+const SPOUT_T_GUTTER: i64 = 150;   // the Gutter Walk's spouts are slower (the Hover lesson's room)
 const SPOUT_T: i64 = 90;         // an Inkspout drips a drop every 90 ticks (a bead shows for the last 20)
 const DROP_V: i64 = 384;
 const WEB_VY: i64 = 336;         // the fastest rise in a cobweb (half a jump)
@@ -742,7 +743,7 @@ fn ui_toast2(m: i64, first: bool) {
     else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
     else if (m == 17) { ui_text_band("START: GOAL", 5, GLOW); }
     else if (m == 14) { ui_text_band("KNEEL: HOME", 5, GLOW); }
-    else if (m == 15) { ui_text_band("HOLE: WEST", 5, GLOW); }
+    else if (m == 15) { ui_text_band(first ? "GLIDE TO HOLE" : "HOLE IS WEST", 5, GLOW); }      // two lines of 13 letters at most: the band is that wide
     else if (m == 16) { ui_text_band("NEEDS DASH", 5, GLOW); }
     else { ui_text_band("HUSH VEIL", 5, FROST); }
 }
@@ -1800,8 +1801,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    // under the panel: the best finishing time, once the castle has been lit
-    if (pol_finished() && g_sv[SAV_FIN_BEST] > 0) { pol_best_line(); }
+    // under the panel: the best finishing time, once the castle has been lit (an old finished save has none: it says so)
+    if (pol_finished()) { pol_best_line(); }
 }
 
 // ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
@@ -3672,17 +3673,25 @@ fn hub_life_dust(x0: i64, y0: i64, w: i64, h: i64) {
     }
 }
 
-// the cat of the Map Room sleeps on the floor by the globe; when Romi comes within 40 px it sits up and turns to Romi, and looks up if Romi is higher
+// the creature of the Map Room (a sleeping Dustling: the same grey puff and dot eyes as the Dustlings of the castle, harmless) dozes on the floor by the globe: its eyes are shut lines,
+// and every 160 ticks it blinks them open for 14. When Romi comes within 40 px it sits up as the puff itself and its eyes turn to Romi (a step toward them, up if Romi is higher).
 fn hub_life_cat() {
     let dx: i64 = hub_px() + 3 - 92;
     if (dx < 40 && dx > -40) {
-        spr(39, 88, 126, dx < 0 ? 1 : 0);
-        if (hub_py() < 90) { color(FROST); pset(dx < 0 ? 89 : 94, 129, FROST); }
+        spr(40 + (g_hub_anim / 20) % 2, 88, 128, 0);
+        color(FOG);
+        rect(90, 131, 1, 1);
+        rect(93, 131, 1, 1);
+        let ex: i64 = dx < -8 ? -1 : (dx > 8 ? 1 : 0);
+        let ey: i64 = hub_py() < 90 ? -1 : 0;
+        pset(90 + ex, 131 + ey, 0);
+        pset(93 + ex, 131 + ey, 0);
     } else {
         color(FOG);
         rect(88, 132, 9, 4);
         rect(89, 130, 2, 2);
         pset(95, 130, MIST);
+        if (g_hub_anim % 160 < 14) { pset(90, 133, 0); pset(93, 133, 0); } else { pset(90, 133, STEEL); pset(93, 133, STEEL); }
         pset(g_hub_anim / 30 % 2 == 0 ? 97 : 98, 126 - (g_hub_anim / 6) % 4, STEEL);
     }
 }
@@ -5653,7 +5662,7 @@ fn hub_c_enter(r: i64) {
 // ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
     if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
-    if (g_hub_room == 13 && g_hub_ground && hub_px() >= 128 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg2(15); }      // standing on the east ledge: the way on is the hole across the pool
+    if (g_hub_room == 13 && g_hub_ground && hub_px() >= 128 && g_hub_msg_t == 0 && g_hub_name_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg2(15); }      // standing on the east ledge: the Cistern's name card shows first, then the way on is the hole across the pool
     if (g_hub_room == 11) { hub_c_pots(); }
     else if (g_cw_on && g_hub_room == 15) { hub_cw_tick(); }
 }
@@ -5745,6 +5754,8 @@ global g_cw_hp: i64 = 3;
 global g_cw_wx: i64[2] = [0, 0];        // the shockwaves' x in sub-pixels (the centre)
 global g_cw_wd: i64[2] = [0, 0];        // 1 east, -1 west, 0 none
 global g_cw_n: i64 = 0;                 // attacks begun this fight (odd: the rubble)
+global g_cw_door: i64 = -1;             // where Romi stood (x) when the fight began; -1 not seen yet, -2 Romi has moved since: the first slam waits for that
+const CW_TELL1: i64 = 48;               // the first slam's tell: its warning is in view for 45 ticks at least
 global g_cw_k: i64 = 0;                 // the attack of this cycle: 0 slam, 1 rubble
 global g_cw_mx: i64[3] = [0, 0, 0];     // the marks' centres (0: none) and the rocks' tops (-1: not falling)
 global g_cw_my: i64[3] = [-1, -1, -1];
@@ -5753,7 +5764,7 @@ fn hub_cw_start() {
     g_cw_on = sv_field(SAV_PROGRESS, 17, 1) == 0;
     g_cw_st = 0; g_cw_t = 0; g_cw_hp = 3; g_cw_f = 1;
     g_cw_x = 64 * FP;
-    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0;
+    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0; g_cw_door = -1;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_mx[i] = 0; g_cw_my[i] = -1; }
     if (g_cw_on) { g_hub_ek[0] = EK_NONE; }      // the shrine waits for the Cobwarden's fall
     hub_cw_mirror();
@@ -5768,6 +5779,7 @@ fn hub_cw_mirror() {
 }
 
 fn hub_cw_tick() {
+    if (g_cw_door != -2) { hub_cw_wake(); }
     hub_cw_waves();
     g_cw_t += 1;
     let st: i64 = g_cw_st;
@@ -5783,6 +5795,15 @@ fn hub_cw_tick() {
     hub_cw_mirror();
 }
 
+// has Romi moved since the fight began? A fresh press of a move button, or 16 px away from where Romi came in. A direction still held from the walk through the
+// door is not a fresh press, so a Romi who comes in, lets go within those 16 px and stands still is never slammed.
+fn hub_cw_wake() {
+    let rx: i64 = hub_px();
+    if (g_cw_door == -1) { g_cw_door = rx < 0 ? 0 : rx; return; }
+    let d: i64 = rx - g_cw_door;
+    if (d >= 16 || d <= -16 || in_press(LEFT) || in_press(RIGHT) || in_press(BTN_A) || in_press(BTN_B)) { g_cw_door = -2; }
+}
+
 // walking: face Romi and close in (0.4 px a tick), then the tell
 fn hub_cw_walk(ph: i64) {
     let cx: i64 = (g_cw_x >> 8) + 16;
@@ -5792,7 +5813,8 @@ fn hub_cw_walk(ph: i64) {
         let nx: i64 = g_cw_x + (g_cw_f == 1 ? -100 : 100);
         if (nx >= CW_XMIN * FP && nx <= CW_XMAX * FP) { g_cw_x = nx; }
     }
-    if (g_cw_t >= CW_WALK[ph]) { hub_cw_begin(); }
+    // the first attack of a fight waits until Romi has moved: a Romi who stands still at the door is never slammed
+    if (g_cw_t >= CW_WALK[ph] && (g_cw_n > 0 || g_cw_door == -2)) { hub_cw_begin(); }
 }
 
 // the tell begins: this cycle's attack is the slam or the rubble; the rubble's marks are set now, on where Romi stands
@@ -5811,7 +5833,7 @@ fn hub_cw_begin() {
 fn hub_cw_tell(ph: i64) {
     if (g_cw_k == 1) {
         if (g_cw_t >= CW_RTELL[ph]) { g_cw_st = 6; g_cw_t = 0; for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_my[i] = 8; } sfx_thunk(); }
-    } else if (g_cw_t >= CW_TELL[ph]) { hub_cw_slam(); }
+    } else if (g_cw_t >= (g_cw_n == 1 ? CW_TELL1 : CW_TELL[ph])) { hub_cw_slam(); }
 }
 
 // the rocks fall in the marked columns; a rock that meets Romi hurts and breaks, a rock at the floor breaks
@@ -6181,9 +6203,9 @@ fn hub_d_toast(m: i64) {
     else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
     else if (m == 38) { ui_text_band("A CRACK STAYS", 5, GLOW); }
     else if (m == 39) { ui_text_band("2 CRACKS STAY", 5, GLOW); }
-    else if (m == 34) { ui_text_band("HOVER IN A LAMP", 5, GLOW); }
+    else if (m == 34) { ui_text_band("HOVER IN LAMP", 5, GLOW); }
     else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
-    else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }
+    else if (m == 37) { ui_text_band("HOLD A: GLIDE", 5, GLOW); }
     else if (m == 36) { ui_text_band("HOLD A: RIDE", 5, GLOW); }
 }
 
@@ -9119,6 +9141,9 @@ fn hub_kite_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[]) 
     let r: i64 = ph % 30;
     let s: i64 = HUB_SINE[(q & 1) == 0 ? r : 30 - r];
     ey[i] = ez[i] + (q >= 2 ? -s : s);
+    // Bell Crown: the upper Kite (flying east) passes out of sight behind the Hush veil (x 120 on) and cannot touch anything there, so it never reaches the alcove plank behind the veil;
+    // its timing is unchanged, only its height is out of the room while it is behind the veil
+    if (ev[i] > 0 && g_hub_room == 7 && px >= 120) { ey[i] = -40; }
 }
 
 // is there ground (a solid tile or a plank) right under a box of this width whose feet are at y?
@@ -9195,9 +9220,14 @@ fn hub_moth_step(i: i64, ex: i64[], ey: i64[], eyf: i64[]) {
 
 // the Inkspout drips a drop every 90 ticks (it cannot be killed): the drop falls 1.5 px/t from the nozzle until it meets a solid tile or leaves the room
 // et counts the ticks; ez is the drop's y in sub-pixels, or -1 when none falls
+// the drip period: 90 ticks everywhere, 150 on the Gutter Walk (room 18), where a Romi who has just learned Hover practises it under three spouts
+fn hub_spout_period() -> i64 {
+    return g_hub_room == 18 ? SPOUT_T_GUTTER : SPOUT_T;
+}
+
 fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
     et[i] += 1;
-    if (et[i] >= SPOUT_T) {
+    if (et[i] >= hub_spout_period()) {
         et[i] = 0;
         ez[i] = (ey[i] + 8) * FP;
         return;
@@ -9279,7 +9309,8 @@ global g_hub_menu: i64 = 0;
 // where Romi wakes: at the last lantern once its room has been visited and that visit was saved (g_sv_rooms_c is the rooms word
 // as last written, so a quit to the title wakes where a cold boot would), otherwise in G0 where the game starts
 fn hub_wake_room() -> i64 {
-    let lant: i64 = sv_field(SAV_POS, 0, 7);
+    let mut lant: i64 = sv_field(SAV_POS, 0, 7);
+    if (g_hub_home_wake) { lant = 0; }      // the kneel for home: the Foyer lantern this once, the saved lantern (the retry point) stays
     let room: i64 = HUB_LANT_ROOM[lant];
     if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv_rooms_c >> room) & 1) == 1) { return room; }
     return HUB_START_ROOM;
@@ -9348,6 +9379,7 @@ fn hub_enter() {
     g_hub_chk = true;
     g_hub_web = false;
     let r: i64 = hub_wake_room();
+    g_hub_home_wake = false;
     hub_load_whole(r);
     if (r == HUB_START_ROOM) {
         hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));
@@ -9581,8 +9613,21 @@ fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64) {
     else if (k == EK_DUST) { spr(40 + ((g_hub_anim / 12) % 2), x, y, flip); }
     else if (k == EK_SNAIL) { spr(42 + ((g_hub_anim / 16) % 2), x, y, flip); }
     else if (k == EK_KITE) { spr(44 + ((g_hub_anim / 10) % 2), x, y, flip); }
-    else if (k == EK_POT) { let ez: i64[] = g_hub_ez[..]; spr(48 + (ez[i] == 0 ? 0 : 1), x, y, 0); }
+    else if (k == EK_POT) { hub_draw_pot(i, x, y); }
     else if (k == EK_MOTH) { spr(50 + ((g_hub_anim / 6) % 2), x, y, 0); }
+}
+
+// the Rattlepot: in the Banner Hall (room 6) its iron is drawn in amber and glow, so it never reads as part of the grey suit of armour in the niche (the zone's palette is put back after)
+fn hub_draw_pot(i: i64, x: i64, y: i64) {
+    let ez: i64[] = g_hub_ez[..];
+    let f: i64 = 48 + (ez[i] == 0 ? 0 : 1);
+    if (g_hub_room != 6) { spr(f, x, y, 0); return; }
+    pal(4, AMBER);
+    pal(6, GLOW);
+    spr(f, x, y, 0);
+    let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
+    pal(4, HUB_ZPAL[z * 6 + 3]);
+    pal(6, HUB_ZPAL[z * 6 + 4]);
 }
 
 // the shield shines white and the spear is drawn back during the tell; the shield burns red while it is alarmed (flashing red and white for GUARD_BANG ticks as it
@@ -9686,9 +9731,10 @@ fn hub_draw_spout(i: i64, x: i64, y: i64) {
     let wax: bool = ev[i] != 0;
     if (!wax) { spr(52, x, y, 0); }
     let c0: i64 = wax ? FROST : MIST;      // wax is white, so it is never read as a torch flame
-    if (et[i] >= SPOUT_T - 20) {
+    let per: i64 = hub_spout_period();
+    if (et[i] >= per - 20) {
         color(c0);
-        rect(x + 2, y + 8, 4, 1 + (et[i] - (SPOUT_T - 20)) / 5);
+        rect(x + 2, y + 8, 4, 1 + (et[i] - (per - 20)) / 5);
     }
     if (ez[i] >= 0) {      // the drop is drawn the size of its hitbox (4x5)
         color(c0);
@@ -10226,6 +10272,7 @@ const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
 const POL_GOAL: i64 = 3;         // the first-time toast in the Moat Garden that says where the goal is kept (START)
+global g_hub_home_wake: bool = false;    // the next wake is the kneel's way home: the Foyer, not the saved lantern
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
 
 fn pol_seen(b: i64) -> bool {
@@ -10259,9 +10306,7 @@ fn hub_home_kneel() {
 }
 
 fn hub_go_home() {
-    sv_set_field(SAV_POS, 0, 7, 0);
-    sv_set_field(SAV_PROGRESS, 15, 1, 1);
-    sv_commit();
+    g_hub_home_wake = true;      // Romi wakes at the Foyer lantern once; the saved lantern (where a death or a retry starts) is left alone
     play_jingle(STING_LANTERN);
     mode_enter(M_HUB, 1);
 }
@@ -10307,6 +10352,7 @@ const NX_SOCKET: i64 = 17;
 const NX_GATE: i64 = 18;
 const NX_LAMPS: i64 = 19;
 const NX_LIT: i64 = 20;
+const NX_ROOF_E: i64 = 21;      // Hover is Romi's and the crest is not: from the Spire Stair or the Gutter Walk the Belfry is east, along the roof
 
 fn pol_next_id(g: i64) -> i64 {
     let r: i64 = g_hub_room;
@@ -10315,7 +10361,7 @@ fn pol_next_id(g: i64) -> i64 {
     if (g == 2) { return pol_next_dash(r); }
     if (g == 3) { return pol_in(16, 17) ? NX_ROOF_W : (r == 18 ? NX_HOVER_SHRINE : NX_VEIL); }
     if (g == 5) { return NX_LIT; }
-    if (!gl_crest()) { return r != 16 ? NX_BELFRY : (g_hd_st == 0 ? NX_ROPE : (g_hd_st == 2 ? NX_CLAPPER : NX_SOCKET)); }
+    if (!gl_crest()) { if (pol_in(17, 18)) { return NX_ROOF_E; } return r != 16 ? NX_BELFRY : (g_hd_st == 0 ? NX_ROPE : (g_hd_st == 2 ? NX_CLAPPER : NX_SOCKET)); }
     return r == 21 ? NX_LAMPS : NX_GATE;
 }
 
@@ -10349,7 +10395,8 @@ fn hub_draw_next2(n: i64) {
     if (n == NX_ROOF_W) { hub_text_at("NEXT: HOVER. WEST ALONG THE ROOF", 105, GLOW); }
     else if (n == NX_HOVER_SHRINE) { hub_text_at("NEXT: KNEEL AT THE HOVER SHRINE", 105, GLOW); }
     else if (n == NX_VEIL) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
-    else if (n == NX_BELFRY) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
+    else if (n == NX_ROOF_E) { hub_text_at("NEXT: EAST ALONG THE ROOF, THEN UP", 105, GLOW); }
+    else if (n == NX_BELFRY) { hub_text_at("NEXT: BELFRY, UP FROM BELL CROWN", 105, GLOW); }
     else if (n == NX_ROPE) { hub_text_at("NEXT: BELLMAW. UP AT THE ROPE", 105, GLOW); }
     else if (n == NX_CLAPPER) { hub_text_at("NEXT: STRIKE THE CLAPPER TWICE", 105, GLOW); }
     else if (n == NX_SOCKET) { hub_text_at("NEXT: HOVER IN A GLOWING LAMP", 105, GLOW); }
@@ -10440,6 +10487,11 @@ fn pol_title_badge() {
 
 fn pol_best_line() {
     color(FOG);
+    if (g_sv[SAV_FIN_BEST] == 0) {      // a save finished before the best time was kept: no time is invented
+        cursor(ui_cx(textw("BEST: PLAY AGAIN")), 137);
+        text("BEST: PLAY AGAIN");
+        return;
+    }
     cursor(ui_cx(textw("BEST 0:00:00")), 137);
     text("BEST ");
     ui_hms(g_sv[SAV_FIN_BEST]);

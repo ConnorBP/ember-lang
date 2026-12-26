@@ -90,17 +90,25 @@ fn hub_life_dust(x0: i64, y0: i64, w: i64, h: i64) {
     }
 }
 
-// the cat of the Map Room sleeps on the floor by the globe; when Romi comes within 40 px it sits up and turns to Romi, and looks up if Romi is higher
+// the creature of the Map Room (a sleeping Dustling: the same grey puff and dot eyes as the Dustlings of the castle, harmless) dozes on the floor by the globe: its eyes are shut lines,
+// and every 160 ticks it blinks them open for 14. When Romi comes within 40 px it sits up as the puff itself and its eyes turn to Romi (a step toward them, up if Romi is higher).
 fn hub_life_cat() {
     let dx: i64 = hub_px() + 3 - 92;
     if (dx < 40 && dx > -40) {
-        spr(39, 88, 126, dx < 0 ? 1 : 0);
-        if (hub_py() < 90) { color(FROST); pset(dx < 0 ? 89 : 94, 129, FROST); }
+        spr(40 + (g_hub_anim / 20) % 2, 88, 128, 0);
+        color(FOG);
+        rect(90, 131, 1, 1);
+        rect(93, 131, 1, 1);
+        let ex: i64 = dx < -8 ? -1 : (dx > 8 ? 1 : 0);
+        let ey: i64 = hub_py() < 90 ? -1 : 0;
+        pset(90 + ex, 131 + ey, 0);
+        pset(93 + ex, 131 + ey, 0);
     } else {
         color(FOG);
         rect(88, 132, 9, 4);
         rect(89, 130, 2, 2);
         pset(95, 130, MIST);
+        if (g_hub_anim % 160 < 14) { pset(90, 133, 0); pset(93, 133, 0); } else { pset(90, 133, STEEL); pset(93, 133, STEEL); }
         pset(g_hub_anim / 30 % 2 == 0 ? 97 : 98, 126 - (g_hub_anim / 6) % 4, STEEL);
     }
 }
