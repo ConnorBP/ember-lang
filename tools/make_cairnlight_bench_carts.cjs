@@ -7,6 +7,7 @@
 //   day        the cairn's meadow at noon, a circle of 11 blocks               night   the same at night with 48 lamps set in a ring
 //   dusk       the same with the sun low (long shadows, the glow of dusk)       forest  dense trees, a circle of 6 blocks
 //   cave       the small isle's cave with its emberstone, standing, turning      steep   the foot of the highest hill, standing, turning
+//   under      the eye under the open sea, looking up (the surface seen from below)
 //   lake       the west beach looking out over the sea, standing, turning to and fro (a view full of water, for the water's cost)
 //   stand, standdig, nightstand   the meadow with nobody walking: looking level by day, looking down by day (the hand's own cost), at night with the lamp ring (the three the hand test uses)
 //   reeds, mixed, reedsnight, tufts   the day (or night) meadow of 'day' with a field of plants over 30 x 30 blocks, half of the cells: all reeds, or the five kinds (the cost of the cross blocks)
@@ -38,6 +39,7 @@ const SCENES = {
   stand: { world: 1, cx: 60, cz: 70, r: 0, time: 9000, sway: 350, pitch: 0 },
   standdig: { world: 1, cx: 60, cz: 70, r: 0, time: 9000, sway: 350, pitch: -40 },
   nightstand: { world: 1, cx: 60, cz: 70, r: 0, time: 31000, lamps: true, sway: 350, pitch: 0 },
+  under: { world: 1, cx: 245, cz: 128, r: 0, y: 11, time: 9000, sway: 270, pitch: 30 },   // the eye under the open sea, looking up at the surface
   reedsnight: { world: 1, cx: 60, cz: 70, r: 11, time: 31000, lamps: true, plants: 'reeds' },
 };
 // the stills of the view sheet (names vs_<scene>_v<40|80|112>): a fixed place, direction and clock, nothing moves; render them with the real binary and --dump-window-ppm

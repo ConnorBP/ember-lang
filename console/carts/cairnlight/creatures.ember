@@ -374,7 +374,7 @@ fn c_bite(i: i64) {
     }
     let r: i64 = c_step(i);
     // a Gnawl eats what is in front of it: loam, sand and boards, never slate
-    if (k == K_GNAWL && (r & 6) != 0 && (g_time & 15) == 0) { gnaw(i); }
+    if (k == K_GNAWL && (r & 6) != 0 && hit_t(g_time, 16, 0)) { gnaw(i); }
 }
 fn gnaw(i: i64) {
     let dx: i64 = g_px - c_x(i);
@@ -394,9 +394,13 @@ fn gnaw(i: i64) {
 }
 
 // ---- each kind ----
+// A creature that took turns thinks after g_gap ticks of walking on: its clocks are credited for those ticks (c_t and c_a count real ticks), and a test of a moment (every 120th
+// tick, the 16th of the game clock) asks whether the moment passed in the gap (hit_t), so nothing runs slower than when everybody thinks every tick.
+global g_gap: i64 = 0;
+fn hit_t(t: i64, n: i64, k: i64) -> bool { return (((t - k) % n) + n) % n <= g_gap; }
 fn think_tuft(i: i64) {
     let b: i64 = 24 + i;
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     let dx: i64 = c_x(i) - g_px;
     let dz: i64 = c_z(i) - g_pz;
     let d2: i64 = dx * dx + dz * dz;
@@ -408,7 +412,7 @@ fn think_tuft(i: i64) {
         c_walk(i, c_x(i) + (dx * 800) / d, c_z(i) + (dz * 800) / d, 215, false);
         if (c_t[i] > 80) { c_st[i] = 0; c_t[i] = 0; }
     } else {
-        if (c_t[i] % 120 == 1) { c_hx[i] = c_x(i) + (rnd(9) - 4) * 256; c_hz[i] = c_z(i) + (rnd(9) - 4) * 256; if (rnd(3) == 0) { c_hx[i] = c_x(i); c_hz[i] = c_z(i); } }
+        if (hit_t(c_t[i], 120, 1)) { c_hx[i] = c_x(i) + (rnd(9) - 4) * 256; c_hz[i] = c_z(i) + (rnd(9) - 4) * 256; if (rnd(3) == 0) { c_hx[i] = c_x(i); c_hz[i] = c_z(i); } }
         c_walk(i, c_hx[i], c_hz[i], c_speed(K_TUFT), false);
         if (d2 < 12 * 256 * 12 * 256 && c_a[i] <= g_time) { hint_show(H_TUFT); }
     }
@@ -419,13 +423,13 @@ fn think_rimer(i: i64) {
     if (night_level() < 3) { c_kill(i, false); return; }
     if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
+    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1 + g_gap; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);
     if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }
 }
 fn think_wing(i: i64) {
     let b: i64 = 24 + i;
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     if (night_level() < 3 || c_t[i] > 1500) { c_k[i] = 0; return; }
     // the nearest light it can put out
     let mut best: i64 = 0 - 1;
@@ -458,7 +462,7 @@ fn think_gnawl(i: i64) {
     if (g_slept != 0 && d2p(i) > 8 * 256 * 8 * 256) { c_step(i); return; }
     // by day in the open it goes under: it leaves when the sky is overhead
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
-    if (l >= 0 && ((l >> 4) & 7) >= 6 && night_level() < 3) { c_a[i] += 1; if (c_a[i] > 300) { c_k[i] = 0; return; } }
+    if (l >= 0 && ((l >> 4) & 7) >= 6 && night_level() < 3) { c_a[i] += 1 + g_gap; if (c_a[i] > 300) { c_k[i] = 0; return; } }
     c_bite(i);
 }
 fn think_drift(i: i64) {
@@ -482,7 +486,7 @@ fn think_slag(i: i64) {
     c_bite(i);
 }
 fn think_toll(i: i64) {
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     body_vel(24 + i, 0, body_get(24 + i, 4), 0);
     c_step(i);
     if (g_toll_stuffed != 0) { return; }
@@ -508,12 +512,12 @@ fn sees(i: i64) -> bool {
     return true;
 }
 fn think_stilt(i: i64) {
-    c_t[i] += 1;
-    if (c_t[i] % 150 == 1) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
+    c_t[i] += 1 + g_gap;
+    if (hit_t(c_t[i], 150, 1)) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
     c_walk(i, c_hx[i], c_hz[i], c_speed(K_STILT), false);
     c_step(i);
     // it digs where it stands on sand by the water: a lump of clay
-    if (c_t[i] % 400 == 200) {
+    if (hit_t(c_t[i], 400, 200)) {
         let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
         if (vox_get(x, y - 1, z) == B_SAND && (vox_get(x + 1, y - 1, z) == B_WATER || vox_get(x - 1, y - 1, z) == B_WATER || vox_get(x, y - 1, z + 1) == B_WATER || vox_get(x, y - 1, z - 1) == B_WATER)) {
             drop_out(I_CLAY, 1, x, y + 1, z);
@@ -522,41 +526,87 @@ fn think_stilt(i: i64) {
     }
 }
 fn think_moss(i: i64) {
-    c_t[i] += 1;
+    c_t[i] += 1 + g_gap;
     if (g_ms_tame != 0) {
         // it follows whoever fed it, a few blocks behind
         let dx: i64 = g_px - c_x(i); let dz: i64 = g_pz - c_z(i);
         if (dx * dx + dz * dz > 4 * 256 * 4 * 256) { c_walk(i, g_px, g_pz, 100, false); } else { body_vel(24 + i, 0, body_get(24 + i, 4), 0); }
         if (dx * dx + dz * dz > 30 * 256 * 30 * 256) { body_set(24 + i, g_px + 300, g_py, g_pz + 300); }
     } else {
-        if (c_t[i] % 220 == 1) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
+        if (hit_t(c_t[i], 220, 1)) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
         c_walk(i, c_hx[i], c_hz[i], c_speed(K_MOSS), false);
     }
     c_step(i);
 }
 
+// Thinking in turns: of the creatures that are not busy with you, at most a third think in one tick (never fewer than one), the ones near you most often; the others keep
+// walking the way they last decided (c_step moves them), and none waits more than 6 ticks for its turn. A creature that is winding up, recovering, staggered or within
+// four blocks always thinks, so a blow lands exactly when it did. The tests read g_think_n (this tick), g_think_max (the most in one tick) and g_gap_max (the longest wait).
+const THINK_GAP: i64 = 5;
+global c_since: i64[16];          // ticks since this creature last thought
+global g_think_n: i64 = 0;
+global g_think_max: i64 = 0;
+global g_gap_max: i64 = 0;
+global g_think_all: i64 = 0;      // tests: every creature thinks every tick (the control)
+fn think_one(i: i64) {
+    let k: i64 = c_k[i];
+    if (k == K_TUFT) { think_tuft(i); }
+    else if (k == K_RIMER) { think_rimer(i); }
+    else if (k == K_WING) { think_wing(i); }
+    else if (k == K_GNAWL) { think_gnawl(i); }
+    else if (k == K_TOLL) { think_toll(i); }
+    else if (k == K_DRIFT) { think_drift(i); }
+    else if (k == K_SLAG) { think_slag(i); }
+    else if (k == K_STILT) { think_stilt(i); }
+    else { think_moss(i); }
+    if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
+}
 fn creatures_tick() {
     weather_tick();
     spawn_tick();
     spawn_peaceful();
     field_tick();
-    // a Toll's bell calls everything near it: everything walks to where you were
+    // first the bookkeeping, and who is about
+    let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NC; i += 1) {
         let k: i64 = c_k[i];
-        if (k == 0) { continue; }
+        if (k == 0) { c_since[i] = 0; continue; }
         c_age[i] += 1;
         if (c_flash[i] > 0) { c_flash[i] -= 1; }
         // far from you they are gone (a tamed Mossback and a Toll stay)
-        if (d2p(i) > 48 * 256 * 48 * 256 && k != K_TOLL && !(k == K_MOSS && g_ms_tame != 0)) { c_k[i] = 0; continue; }
-        if (k == K_TUFT) { think_tuft(i); }
-        else if (k == K_RIMER) { think_rimer(i); }
-        else if (k == K_WING) { think_wing(i); }
-        else if (k == K_GNAWL) { think_gnawl(i); }
-        else if (k == K_TOLL) { think_toll(i); }
-        else if (k == K_DRIFT) { think_drift(i); }
-        else if (k == K_SLAG) { think_slag(i); }
-        else if (k == K_STILT) { think_stilt(i); }
-        else { think_moss(i); }
-        if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
+        if (d2p(i) > 48 * 256 * 48 * 256 && k != K_TOLL && !(k == K_MOSS && g_ms_tame != 0)) { c_k[i] = 0; c_since[i] = 0; continue; }
+        n += 1;
     }
+    // who thinks now: the busy and the near always; then the ones that have waited longest (the near ones count double), up to a third of all
+    let mut now: i64 = 0;           // a bit a creature
+    let mut free: i64 = max_i64(1, n / 3);
+    let mut cand: i64 = 0;
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] == 0) { continue; }
+        let d2: i64 = d2p(i);
+        if (g_think_all != 0 || (c_st[i] >= 1 && c_st[i] <= 3) || d2 < 4 * 256 * 4 * 256) { now = now | (1 << i); }
+        else { cand = cand | (1 << i); }
+    }
+    while (free > 0 && cand != 0) {
+        let mut best: i64 = 0 - 1;
+        let mut bs: i64 = 0 - 1;
+        for (let mut i: i64 = 0; i < NC; i += 1) {
+            if (((cand >> i) & 1) == 0) { continue; }
+            let d2: i64 = d2p(i);
+            let w: i64 = d2 < 12 * 256 * 12 * 256 ? 4 : (d2 < 24 * 256 * 24 * 256 ? 2 : 1);
+            let sc: i64 = (c_since[i] + 1) * w + (c_since[i] >= THINK_GAP ? 1000 : 0);
+            if (sc > bs) { bs = sc; best = i; }
+        }
+        now = now | (1 << best);
+        cand = cand & (0 - 1 - (1 << best));
+        free -= 1;
+    }
+    let mut thought: i64 = 0;
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] == 0) { continue; }
+        if (((now >> i) & 1) != 0) { g_gap = c_since[i]; c_since[i] = 0; thought += 1; think_one(i); g_gap = 0; }
+        else { c_since[i] += 1; g_gap_max = max_i64(g_gap_max, c_since[i]); c_step(i); }
+    }
+    g_think_n = thought;
+    g_think_max = max_i64(g_think_max, thought);
 }

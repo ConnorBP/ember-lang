@@ -14,4 +14,10 @@ module.exports = [
   { name: 'w10_under_water', world: 1, at: [8.5, 'g', 44.5], yaw: 90, pitch: 6, time: 9000, dy: -2 },
   { name: 'w11_sun_glints', world: 1, at: [19.5, 'g', 46.5], yaw: 285, pitch: -16, time: 24000, dy: 2 },
   { name: 'w12_corner', world: 1, at: [76.5, 'g', 82.5], yaw: 40, pitch: -20, time: 9000, dy: 2 },
+  // the eye under the sea (x 245.5, z 128.5 is open sea; y is the eye's height, the body sinks to the bed in the settling ticks)
+  { name: 'w13_under_up', world: 1, at: [245.5, 11.2, 128.5], yaw: 270, pitch: 30, time: 9000, view: 1, settle: 3 },
+  { name: 'w14_under_up_steep', world: 1, at: [245.5, 11.2, 128.5], yaw: 270, pitch: 60, time: 9000, view: 1, settle: 3 },
+  { name: 'w15_under_level', world: 1, at: [245.5, 11.2, 128.5], yaw: 270, pitch: 4, time: 9000, view: 1, settle: 3 },
+  { name: 'w16_under_dusk', world: 1, at: [245.5, 11.2, 128.5], yaw: 270, pitch: 30, time: 26500, view: 1, settle: 3 },
+  { name: 'w17_under_night', world: 1, at: [245.5, 11.2, 128.5], yaw: 270, pitch: 30, time: 33000, view: 1, settle: 3 },
 ];

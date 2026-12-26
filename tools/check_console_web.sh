@@ -451,6 +451,21 @@ wave2_cairnlight_survive() {
   # cairnlight_gpu_fix_test: the shader renderer's reach (steep rays too), creatures out to that reach, the air meter readable under water
   node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
   grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { show_log 20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_wet_view_test: the surface seen from under the sea (a light moving ceiling, darker with depth), the open sea by day a step lighter
+  node "$ROOT/console/tests/cairnlight_wet_view_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_wet_view.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_wet_view_test: PASS' "$LOGDIR/cairnlight_wet_view.log" || { show_log 20 "$LOGDIR/cairnlight_wet_view.log"; echo "::error::cairnlight_wet_view_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_shade_fade_test: the shade's hue comes in by dither as the evening sun weakens, not at one line
+  node "$ROOT/console/tests/cairnlight_shade_fade_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_shade_fade.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_shade_fade.log"; echo "::error::cairnlight_shade_fade_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_shade_fade_test: PASS' "$LOGDIR/cairnlight_shade_fade.log" || { show_log 20 "$LOGDIR/cairnlight_shade_fade.log"; echo "::error::cairnlight_shade_fade_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_make_page_test: the make page's five groups, L1 and R1, every recipe reachable, the goal's next recipe, the remembered group
+  node "$ROOT/console/tests/cairnlight_make_page_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_make_page.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_make_page.log"; echo "::error::cairnlight_make_page_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_make_page_test: PASS' "$LOGDIR/cairnlight_make_page.log" || { show_log 20 "$LOGDIR/cairnlight_make_page.log"; echo "::error::cairnlight_make_page_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_think_test: creatures think in turns (at most a third in one tick, none waits more than 6 ticks), the worst tick is cheaper
+  node "$ROOT/console/tests/cairnlight_think_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_think.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_think.log"; echo "::error::cairnlight_think_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_think_test: PASS' "$LOGDIR/cairnlight_think.log" || { show_log 20 "$LOGDIR/cairnlight_think.log"; echo "::error::cairnlight_think_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_label_test: the selected thing's label says what it is for (item_use) where that fits, for two seconds after a change
+  node "$ROOT/console/tests/cairnlight_label_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_label.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_label_test: PASS' "$LOGDIR/cairnlight_label.log" || { show_log 20 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
   node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
   grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }

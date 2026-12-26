@@ -288,6 +288,7 @@ fn view_from_save(code: i64) -> i64 {
 }
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
+    g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
     g_set_inv = load(2) != 0 ? 1 : 0;
@@ -301,7 +302,7 @@ fn load_settings() {
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 100 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
