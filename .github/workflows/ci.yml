@@ -33,12 +33,10 @@
 #                  so the per-test __lsan_do_recoverable_leak_check() that
 #                  `ember_cli test` runs in each child (F165) is a no-op here:
 #                  no CI job leak-checks EXECUTED scripts yet.
-#   sanitizer-linux — Linux + g++ ASAN+UBSAN on the parts that never execute
-#                  JIT code: parse + sema over tests/lang
-#                  (EMBER_LANG_FRONTEND_ONLY=1) and the .em loader hardening
-#                  test; plus an ADVISORY LeakSanitizer pass over the same
-#                  frontend run (no leak baseline exists yet). `ember_cli test`
-#                  does not run here, so its LSan hook is never reached on CI
+#   sanitizer-linux — Linux + g++ ASAN+UBSAN+LSAN: the whole lang suite EXECUTED
+#                  through ember_cli (JIT code on x64 Linux), a leak or a sanitizer
+#                  report fails it (tools/ci/lsan_suppressions.txt lists accepted
+#                  leaks, empty today), plus the .em loader hardening test.
 #   cppcheck     — static analysis (Linux for speed); fails on error/portability
 #   clang-tidy   — ADVISORY static bug-finding via compile_commands.json (Linux);
 #                  prints findings, never fails the workflow
@@ -543,7 +541,9 @@ jobs:
   # clean baseline lets it become a gate.
   sanitizer-linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The build of ember_cli under ASan+UBSan is the long part (about 30 minutes of one loaded core here, 153 steps); the run of the whole language suite
+    # is about 2 minutes. Not measured on a runner yet: if the job goes over 25 minutes, split the build (cache) from the run.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install build deps
@@ -558,22 +558,34 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
             -DEMBER_BUILD_VST3=OFF \
             -B build_asan
-      - name: Build (frontend-only targets)
-        run: cmake --build build_asan -j $(nproc) --target ember_check sema_check em_loader_hardening_test
-      - name: Parse + sema over tests/lang under ASAN+UBSAN
+      - name: Build (the checkers, the command line and the loader test)
+        run: cmake --build build_asan -j $(nproc) --target ember_check sema_check ember_cli em_loader_hardening_test
+      # The whole language suite EXECUTED (every run fixture goes through ember_cli's code generator: JIT code on x64 Linux, the natives and the
+      # stores around it) under AddressSanitizer + UBSan + LeakSanitizer; a sanitizer report, a leak or a wrong verdict fails the step.
+      # (The ThinIR interpreter has no ember_cli switch on Linux; the console carts on it run in the wasm and macos-arm64 jobs.)
+      # Leaks that are known and accepted go into tools/ci/lsan_suppressions.txt, each with its reason; the list is empty today.
+      - name: Language suite executed under ASAN+UBSAN+LSAN
         env:
-          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:print_stacktrace=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/ci/lsan_suppressions.txt:print_suppressions=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
-          # run_lang_tests.sh fails on any wrong verdict; ember_check /
-          # sema_check exit 1 for a diagnostic, so a sanitizer abort (134) on
-          # an `err` fixture is a failure too.
-          EMBER_LANG_FRONTEND_ONLY=1 bash tests/run_lang_tests.sh build_asan > fe.log 2>&1 \
-            || { grep -v '^PASS' fe.log | tail -80; exit 1; }
-          tail -3 fe.log
-          passed=$(sed -n 's|^\([0-9][0-9]*\) passed, 0 failed, 0 skipped$|\1|p' fe.log | tail -1)
-          echo "frontend checks passed: ${passed:-none}"
-          if [ -z "$passed" ] || [ "$passed" -lt 500 ]; then echo "::error::frontend suite ran ${passed:-no} checks (expected >= 500)"; exit 1; fi
+          # run_lang_tests.sh fails on any wrong verdict; a sanitizer abort (134) or a leak (23) on a fixture is a failure too.
+          bash tests/run_lang_tests.sh build_asan > lang.log 2>&1 \
+            || { grep -v '^PASS' lang.log | tail -80; exit 1; }
+          tail -3 lang.log
+          if grep -q '^NOTE  EMBER_LANG_FRONTEND_ONLY' lang.log; then echo "::error::the suite ran frontend only"; exit 1; fi
+          passed=$(sed -n 's|^\([0-9][0-9]*\) passed, 0 failed, 0 skipped$|\1|p' lang.log | tail -1)
+          echo "language checks passed: ${passed:-none}"
+          if [ -z "$passed" ] || [ "$passed" -lt 2000 ]; then echo "::error::language suite ran ${passed:-no} checks (expected >= 2000, 2311 when this was written)"; exit 1; fi
+      # The tooth: reads at and past the end of arrays through the natives. Nothing in tests/lang reads that far, so a native whose bounds check is
+      # off by a few bytes passed the suite above (checked on 2026-12-26 with a deliberately broken array_get_u8: the suite stayed green).
+      - name: Native reads past the end of an array under ASAN
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:print_stacktrace=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/ci/lsan_suppressions.txt
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ./build_asan/ember_cli run tests/sanitizer/array_reads_past_end.ember
       - name: .em loader hardening (no execution) under ASAN+UBSAN
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:print_stacktrace=1
@@ -581,14 +593,6 @@ jobs:
         run: |
           cd build_asan
           ctest -R '^em_loader_hardening$' --timeout 120 --output-on-failure
-      - name: LeakSanitizer over the frontend run (ADVISORY)
-        continue-on-error: true
-        env:
-          ASAN_OPTIONS: detect_leaks=1:print_stacktrace=1
-        run: |
-          EMBER_LANG_FRONTEND_ONLY=1 bash tests/run_lang_tests.sh build_asan > lsan.log 2>&1 \
-            || { grep -v '^PASS' lsan.log | tail -80; exit 1; }
-          tail -3 lsan.log
 
   # ---- Static analysis: cppcheck (Linux) ----
   cppcheck:
