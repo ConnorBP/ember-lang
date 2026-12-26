@@ -1075,6 +1075,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #134: shaders with memory (filled grids), a lost graphics context comes back (merged 2026-12-25).
 - [x] #135: Cairnlight: sun shadows, textures at every distance, better shading (merged 2026-12-25).
 - [x] #136: games start faster on the native console (merged 2026-12-25).
+- [x] #137: the site's own fonts, exact shader rules, a total for world files, pinned actions (merged 2026-12-26).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
@@ -1334,3 +1335,10 @@ Later, with the reason:
 - [ ] Not tried: `ember live` (a reload while a coroutine holds a text), and two threads that read one map of texts (`ember run` only; the console has neither).
 - [x] The allowance reached in the middle of a write, seen from the language: `console_headless_test` swaps a reader cart in after the stop (a replaced entry keeps its text; a new key is there with the empty text).
 - [ ] At landing: as the section above (web modules, `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`: the guide changed again); `hostile_scopes` and `hostile_programs_tval` run new programs for their seeds. This branch stands on `feat/smaller-frames` as it was at the join, plus the allowlist rows of `valid_defer_below_early_exit` taken from that branch (without them `backend_conf_corpus` fails here); the branch itself has since taken master and rebuilt web modules, so join again and run the tests once more before the merge.
+
+## Lists and maps: smaller frames, and two repairs beside them (2026-12-26)
+
+- [x] Statements on lists and maps share the frame bytes of their temporaries: 78 walks over a map with words as keys need 1,728 bytes instead of 33,264, and 400 of them fit (refused before). Checked with more than 20,000 random programs with the sharing on and off, on the interpreter and every JIT level.
+- [x] A `return`, `break` or `continue` above a `defer` that reads a local was refused ("unresolved identifier"): the defers below an exit are left out there now, in both code generators (`valid_defer_below_early_exit`).
+- [x] A `has` or `get` with a wrong key inside an index that is checked twice is reported once and stays whole; no internal name shows in a message (`sema_invalid_map_get_checked_again`, `sema_invalid_map_get_named_as_written`).
+- [ ] Broken programs as a test: a generator that nests has, get, index, len, pop and wrong names (42,000 of them ran without a crash by hand) should run a small fixed set in CI.
