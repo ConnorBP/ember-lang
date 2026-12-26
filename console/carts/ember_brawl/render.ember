@@ -219,10 +219,10 @@ fn draw_banner() {
     if (g_fs == FS_INTRO) { hud_banner(0, g_round, g_ft); }
     else if (g_fs == FS_PLAY) { if (g_ft < 30) { hud_banner(1, 0, g_ft); } }
     else if (g_fs == FS_KO) {
-        if (g_ft < 60) { hud_banner(2, 0, g_ft); }
+        if (g_ft < 60) { hud_banner(2, 0, g_ft); } else if (g_res == 0) { hud_banner(g_drawn == 0 ? 5 : 6, 0, g_ft - 60); }
         else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
     } else if (g_fs == FS_TIME) {
-        if (g_ft < 60) { hud_banner(3, 0, g_ft); } else if (g_res == 0) { hud_banner(5, 0, g_ft - 60); }
+        if (g_ft < 60) { hud_banner(3, 0, g_ft); } else if (g_res == 0) { hud_banner(g_drawn == 0 ? 5 : 6, 0, g_ft - 60); }      // the second draw is the rival's round: say so
         else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
     } else { hud_banner(g_won ? 7 : 8, 0, g_ft); }
 }

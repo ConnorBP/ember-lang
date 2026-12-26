@@ -4,6 +4,7 @@
 //                    op 1 fight(a = f0 + 8 f1 + 64 level, b = seed, c = head0 or -1)    op 2 a new round (f_start)
 //                    op 3 one tick of f_step with the masks of slots 55 and 56, then the dump
 //                    op 4 one tick with heads: side 1 by h_head(1, level), side 0 by h_head(0, head0) or by the mask in slot 55
+//                    op 12 the clock becomes a; the health of side 0 becomes b and of side 1 c (each only when above 0)
 //   dump             tick, r, clock, stop, fresh, best, took[5], per side the fields of FIELDS, the head's fields and its memory, then both masks
 'use strict';
 const path = require('path');
@@ -60,6 +61,8 @@ fn tick() {
         eb_m0 = g_head0 >= 0 ? h_head(0, g_head0) : load(55);
         eb_m1 = h_head(1, g_lv);
         f_step(eb_m0, eb_m1); h_note(); g_evn = 0; eb_dump();
+    } else if (op == 12) {
+        g_clock = load(55); if (load(56) > 0) { g_hp[0] = load(56); } if (load(57) > 0) { g_hp[1] = load(57); }
     } else if (op == 5) {
         g_nodraw = load(55);
     } else if (op == 9) {
@@ -119,6 +122,8 @@ class Sess extends sf.Sess {
   op(op, a, b, c) { this.setSlot(54, op); this.setSlot(55, a || 0); this.setSlot(56, b || 0); this.setSlot(57, c === undefined ? 0 : c); const n = this.tick(0); [54, 55, 56, 57].forEach((i) => this.setSlot(i, 0)); return parse(n); }
   fight(f0, f1, lv, seed, head0) { return this.op(1, f0 + 8 * f1 + 64 * lv, seed, head0 === undefined ? -1 : head0); }
   round() { return this.op(2); }
+  // the clock and the health of both (0 leaves a health as it is)
+  bell(clock, hp0, hp1) { return this.op(12, clock, hp0 || 0, hp1 || 0); }
   stepRaw(m0, m1) { return this.op(3, m0, m1); }
   // one tick with heads; m0 is used when side 0 is a person (head0 -1)
   stepHeads(m0) { this.setSlot(54, 4); this.setSlot(55, m0 || 0); const n = this.tick(0); this.setSlot(54, 0); this.setSlot(55, 0); return parse(n); }

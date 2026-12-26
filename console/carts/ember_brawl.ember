@@ -10254,10 +10254,10 @@ fn hud_chain(side: i64, n: i64, dmg: i64, t: i64) {
 }
 fn hud_fresh(x: i64, y: i64, t: i64) { if (t < 26) { if (t < 8) { spr(S_FRESH, x - 7, y - 8, 0); } say("FRESH!", x, y - 16 - t / 4, 1, 7); } }
 
-// the big words. kind 0 ROUND n, 1 FIGHT, 2 K.O., 3 TIME, 4 FLAWLESS, 5 DRAW: AGAIN, 6 LAST ROUND, 7 YOU WIN, 8 YOU LOSE
+// the big words. kind 0 ROUND n, 1 FIGHT, 2 K.O., 3 TIME, 4 FLAWLESS, 5 DRAW: ONCE MORE, 6 the second draw: the rival's round, 7 YOU WIN, 8 YOU LOSE
 fn hud_banner(kind: i64, n: i64, t: i64) {
     let y: i64 = 50 - (t < 5 ? (5 - t) * 6 : 0);
-    let h: i64 = kind == 2 ? 30 : (kind == 4 || kind == 5 ? 18 : 24);
+    let h: i64 = kind == 2 ? 30 : (kind == 4 || kind == 5 || kind == 6 ? 18 : 24);
     let y1: i64 = kind == 1 ? 44 : (kind == 2 ? 40 : (kind == 4 ? 69 : 46));
     let open: i64 = t < 6 ? h * t / 6 : h;                                          // a dark band opens under the word, so it reads on every stage
     color(0); rect(0, y1 + (h - open) / 2, 160, open); color(kind == 2 ? 10 : 12); rect(0, y1 + (h - open) / 2, 160, 1); rect(0, y1 + (h + open) / 2 - 1, 160, 1);
@@ -10267,6 +10267,7 @@ fn hud_banner(kind: i64, n: i64, t: i64) {
     else if (kind == 3) { say("TIME", 80, y, 3, 7); }
     else if (kind == 4) { say("FLAWLESS", 80, y + 22, 2, 13); }
     else if (kind == 5) { say("DRAW: ONCE MORE", 80, y, 2, 7); }
+    else if (kind == 6) { say("DRAW: RIVAL'S ROUND", 80, y, 2, 7); }
     else if (kind == 7) { say("YOU WIN", 80, y, 3, 12); }
     else { say("YOU LOSE", 80, y, 3, 7); }
 }
@@ -10280,6 +10281,9 @@ fn hud_task(n: i64, all: i64, done: i64) {
     for (let mut i: i64 = 0; i < all; i += 1) { color(i < n || (i == n && done > 0) ? 13 : 1); rect(156 - (all - i) * 7, 124, 5, 3); }
     if (done > 0) { color(13); cursor(4, 131); text("DONE!"); } else { task_text(n); }
 }
+// practice: the two buttons that are not a task, in the strip at the head of the screen where a fight has its bars (the stage begins under it, so
+// without this the strip would keep what the screen before had drawn there)
+fn hud_task_keys() { color(0); rect(0, 0, 160, 18); color(6); cursor((160 - textw("START: LEAVE    SELECT: SKIP")) / 2, 6); text("START: LEAVE    SELECT: SKIP"); }
 fn task_line(a: u8[], b: u8[]) { color(7); cursor(4, 130); text(a); color(15); cursor(4, 137); text(b); }
 fn task_text(n: i64) {
     if (n == 0) { task_line("WALK UP TO YOUR RIVAL", "HOLD THE ARROW TOWARDS THEM"); }
@@ -11191,6 +11195,7 @@ global g_round: i64 = 1;
 global g_rw: i64[2];                     // rounds won
 global g_drawn: i64 = 0;                 // a draw has been played again
 global g_res: i64 = 0;                   // how the round came out: 1 the player, -1 the rival, 0 a draw
+global g_bell: i64[2];                   // the health when the round ended: nothing that lands after the bell counts
 global g_won: bool = false;
 global g_pt_h: i64 = 0;                  // sums over the rounds the player won
 global g_pt_s: i64 = 0;
@@ -11271,6 +11276,7 @@ fn fight_tick() {
         let slow: bool = g_fs == FS_KO && g_ft >= 14 && g_ft < 54;
         if (g_fs == FS_KO && g_ft < 14) { g_flash[0] = 0; g_flash[1] = 0; }
         else if (!slow || g_ft % 2 == 0) { f_step(0, 0); h_note(); after_step(); }
+        g_hp[0] = g_bell[0]; g_hp[1] = g_bell[1];
         if (g_ft >= END_T) { round_done(); }
     } else {
         f_step(0, 0); h_note(); after_step();
@@ -11283,6 +11289,8 @@ fn end_round(kind: i64) {
     let a: i64 = g_hp[0] * f_stat(1, 0);
     let b: i64 = g_hp[1] * f_stat(0, 0);
     g_res = a > b ? 1 : (a < b ? 0 - 1 : 0);
+    // the bell: what flies is gone and nobody can be touched, so a blow on its way takes no health, no FLAWLESS and no points
+    g_son[0] = 0; g_son[1] = 0; g_safe[0] = 250; g_safe[1] = 250; g_bell[0] = g_hp[0]; g_bell[1] = g_hp[1];
     if (kind == FS_KO) { sfx_ko(); } 
     au_stinger(g_res > 0 ? 0 : 1);
 }
@@ -11540,10 +11548,10 @@ fn draw_banner() {
     if (g_fs == FS_INTRO) { hud_banner(0, g_round, g_ft); }
     else if (g_fs == FS_PLAY) { if (g_ft < 30) { hud_banner(1, 0, g_ft); } }
     else if (g_fs == FS_KO) {
-        if (g_ft < 60) { hud_banner(2, 0, g_ft); }
+        if (g_ft < 60) { hud_banner(2, 0, g_ft); } else if (g_res == 0) { hud_banner(g_drawn == 0 ? 5 : 6, 0, g_ft - 60); }
         else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
     } else if (g_fs == FS_TIME) {
-        if (g_ft < 60) { hud_banner(3, 0, g_ft); } else if (g_res == 0) { hud_banner(5, 0, g_ft - 60); }
+        if (g_ft < 60) { hud_banner(3, 0, g_ft); } else if (g_res == 0) { hud_banner(g_drawn == 0 ? 5 : 6, 0, g_ft - 60); }      // the second draw is the rival's round: say so
         else if (g_res > 0 && g_hp[0] >= f_stat(0, 0)) { hud_banner(4, 0, g_ft - 60); }
     } else { hud_banner(g_won ? 7 : 8, 0, g_ft); }
 }
@@ -11729,7 +11737,7 @@ fn pr_check() -> bool {
 }
 fn practice_tick() {
     if (pr_end != 0) {
-        draw_world(); color(0); rect(0, 120, 160, 24); color(12); rect(0, 120, 160, 1);
+        draw_world(); color(0); rect(0, 0, 160, 18); rect(0, 120, 160, 24); color(12); rect(0, 120, 160, 1);
         say("ALL THERE IS TO KNOW", 80, 126, 1, 12); color(6); cursor((160 - textw("A: TITLE")) / 2, 136); text("A: TITLE");
         if (btnp(4)) { sfx_ui_ok(); open_mode(M_TITLE); }
         return;
@@ -11744,7 +11752,7 @@ fn practice_tick() {
         if (btnp(7)) { pr_next(); }
         else if (pr_check()) { pr_done = 1; sfx_unlock(); }
     } else { pr_done += 1; if (pr_done > 60) { pr_next(); } }
-    if (pr_end == 0) { draw_world(); hud_task(pr_k, PR_TASKS, pr_done); } 
+    if (pr_end == 0) { draw_world(); hud_task(pr_k, PR_TASKS, pr_done); hud_task_keys(); }
 }
 fn pr_next() {
     if (pr_k + 1 >= PR_TASKS) { pr_end = 1; sv_setbit(2, true); sv_commit(); au_stinger(4); return; }

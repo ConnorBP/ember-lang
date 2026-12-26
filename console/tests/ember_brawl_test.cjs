@@ -11,6 +11,8 @@
 //   5. every practice task can be done, with every fighter, by buttons
 //   6. leave and go on: the step, the score and the records survive a restart; a ladder left asks first; 60,000 ticks of random buttons never trap and log
 //      nothing, also from a damaged save
+//   7. after the bell nothing counts: a flame on its way when the time runs out takes no health and no FLAWLESS; the second draw says whose round it is;
+//      practice names the two buttons that are not a task (START leaves, SELECT skips), and they do that
 // EB_ONLY=a,b runs only those sections. ASCII only. Prints "ember_brawl_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -355,6 +357,64 @@ const mseed = (s) => { let x = s; return () => { x = (Math.imul(x, 1103515245) +
     tryRandom(wrong.map((x, i) => [i, x]), 'a save with a wrong checksum', 3);
     // the harness slots are never written
     check(S.slot(54) === 0 && S.slot(55) === 0 && S.slot(56) === 0 && S.slot(57) === 0, 'the cart never writes the harness slots');
+  }
+
+  if (want('bell')) {
+    // ---- 7a. FLINT against WICK (step 2): the time runs out while WICK's flame flies at a FLINT who stands and has all health. The round is FLINT's, and
+    // what lands after the bell takes nothing: the health stays, the round is FLAWLESS
+    const full = (f) => model.STAT[f][0];
+    const toFight = (step, seed, draw) => {
+      S.start(SRC, { saves: [], seed }); S.noDraw(!draw); S.op(6, 0, step, 0);
+      let c = S.st(0); for (let i = 0; i < 5; i++) c = S.st(0);
+      c = S.st(A); for (let i = 0; i < 400 && !(c.mode === M_FIGHT && c.fs === FS_PLAY && c.ft >= 2); i++) c = S.st(0);
+      return c;
+    };
+    let c = toFight(1, 800, false), flew = false;
+    check(c.mode === M_FIGHT && c.fs === FS_PLAY && c.f[1] === 2, 'FLINT stands against WICK (rival ' + c.f[1] + ')');
+    for (let i = 0; i < 3000 && !flew; i++) {
+      c = S.st(0);
+      if (c.fs !== FS_PLAY) { for (let k = 0; k < 400 && c.fs !== FS_PLAY; k++) c = S.st(0); continue; }
+      // the flame is in the air, on its way to FLINT and still more than 30 pixels off, and FLINT stands
+      const s1 = c.sides[1], s0 = c.sides[0], gap = Math.abs(s1.sx - s0.x) / 16;
+      if (s1.sOn !== 0 && s1.smv === 8 && s0.st === 0 && s0.y === 0 && gap > 30 && gap < 90 && Math.sign(s1.svx) === Math.sign(s0.x - s1.sx)) flew = true;
+    }
+    check(flew, 'WICK let a flame fly at FLINT');
+    S.bell(1, full(0), 1); c = S.st(0);
+    check(c.fs === 3 && c.res === 1, 'the time ran out and the round is FLINT\'s (phase ' + c.fs + ', result ' + c.res + ')');
+    let low = full(0), struck = 0;
+    for (let i = 0; i < 128 && c.fs === 3; i++) { c = S.st(0); low = Math.min(low, c.sides[0].hp); for (const e of c.ev) if (e.k === 1 && e.a === 1) struck++; }
+    check(low === full(0) && struck === 0, 'nothing lands after the bell: FLINT keeps all health (lowest ' + low + ' of ' + full(0) + ', blows that landed ' + struck + ')');
+    for (let i = 0; i < 10 && c.rw0 === 0; i++) c = S.st(0);
+    check(c.rw0 === 1 && c.ptf === 1, 'the round counts as FLAWLESS (rounds ' + c.rw0 + ', flawless ' + c.ptf + ')');
+    // ---- 7b. two draws: the first says ONCE MORE and is played again, the second says that it is the rival's round, in other words than the first
+    const band = () => { const fb = S.fb(); let h = 0; for (let y = 46; y < 64; y++) for (let x = 0; x < 160; x++) h = (Math.imul(h, 31) + fb[y * 160 + x]) | 0; return h; };
+    c = toFight(0, 801, true);
+    const draw = () => { S.bell(1, full(0), full(c.f[1])); c = S.st(0); for (let i = 0; i < 200 && !(c.fs === 3 && c.ft === 90); i++) c = S.st(0); return band(); };
+    const b1 = draw();
+    check(c.fs === 3 && c.res === 0, 'both have all health when the time runs out: a draw');
+    for (let i = 0; i < 400 && !(c.fs === FS_PLAY && c.ft >= 2); i++) c = S.st(0);
+    check(c.round === 1 && c.rw0 === 0 && c.rw1 === 0, 'the first draw is played again (round ' + c.round + ', ' + c.rw0 + ':' + c.rw1 + ')');
+    const b2 = draw();
+    check(c.fs === 3 && c.res === 0, 'a second draw');
+    check(b1 !== b2, 'the second draw does not say ONCE MORE again: its words are other words');
+    for (let i = 0; i < 400 && !(c.fs === FS_PLAY && c.ft >= 2); i++) c = S.st(0);
+    check(c.round === 2 && c.rw0 === 0 && c.rw1 === 1, 'and the round is the rival\'s (round ' + c.round + ', ' + c.rw0 + ':' + c.rw1 + ')');
+    // ---- 7c. practice: the head of the screen is a dark strip with words (START: LEAVE, SELECT: SKIP); SELECT skips a task, START leaves
+    // (practice is opened from the title, by buttons: the logo stood where the strip is, and nothing of it may be left)
+    S.start(SRC, { saves: [], seed: 802 }); S.noDraw(false);
+    c = S.st(0); for (let i = 0; i < 20; i++) c = S.st(0);
+    c = S.st(A); c = S.st(0); c = S.st(0);
+    check(c.ask === 0 && c.asel === 0, 'the first A on a new save asks FIRST TIME HERE? with PRACTICE chosen');
+    c = S.st(A); for (let i = 0; i < 10; i++) c = S.st(0);
+    check(c.mode === M_PRACTICE && c.prk === 0, 'A opens practice on task 1');
+    const fb = S.fb(); let words = 0, other = 0;
+    for (let i = 0; i < 18 * 160; i++) { if (fb[i] === 6) words++; else if (fb[i] !== 0) other++; }
+    check(words >= 60 && other === 0, 'practice shows a dark strip with words at the head of the screen (' + words + ' pixels of words, ' + other + ' of something else)');
+    c = S.st(128); c = S.st(0);
+    check(c.mode === M_PRACTICE && c.prk === 1, 'SELECT skips a task (task ' + (c.prk + 1) + ')');
+    c = S.st(ST_BTN); c = S.st(0);
+    check(c.mode === M_TITLE, 'START leaves practice (mode ' + c.mode + ')');
+    check(S.other.length === 0, 'the bell, the draws and practice logged nothing');
   }
 
   console.log('checks ' + checks + ', failures ' + failures + ', ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');

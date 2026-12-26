@@ -75,10 +75,10 @@ fn hud_chain(side: i64, n: i64, dmg: i64, t: i64) {
 }
 fn hud_fresh(x: i64, y: i64, t: i64) { if (t < 26) { if (t < 8) { spr(S_FRESH, x - 7, y - 8, 0); } say("FRESH!", x, y - 16 - t / 4, 1, 7); } }
 
-// the big words. kind 0 ROUND n, 1 FIGHT, 2 K.O., 3 TIME, 4 FLAWLESS, 5 DRAW: AGAIN, 6 LAST ROUND, 7 YOU WIN, 8 YOU LOSE
+// the big words. kind 0 ROUND n, 1 FIGHT, 2 K.O., 3 TIME, 4 FLAWLESS, 5 DRAW: ONCE MORE, 6 the second draw: the rival's round, 7 YOU WIN, 8 YOU LOSE
 fn hud_banner(kind: i64, n: i64, t: i64) {
     let y: i64 = 50 - (t < 5 ? (5 - t) * 6 : 0);
-    let h: i64 = kind == 2 ? 30 : (kind == 4 || kind == 5 ? 18 : 24);
+    let h: i64 = kind == 2 ? 30 : (kind == 4 || kind == 5 || kind == 6 ? 18 : 24);
     let y1: i64 = kind == 1 ? 44 : (kind == 2 ? 40 : (kind == 4 ? 69 : 46));
     let open: i64 = t < 6 ? h * t / 6 : h;                                          // a dark band opens under the word, so it reads on every stage
     color(0); rect(0, y1 + (h - open) / 2, 160, open); color(kind == 2 ? 10 : 12); rect(0, y1 + (h - open) / 2, 160, 1); rect(0, y1 + (h + open) / 2 - 1, 160, 1);
@@ -88,6 +88,7 @@ fn hud_banner(kind: i64, n: i64, t: i64) {
     else if (kind == 3) { say("TIME", 80, y, 3, 7); }
     else if (kind == 4) { say("FLAWLESS", 80, y + 22, 2, 13); }
     else if (kind == 5) { say("DRAW: ONCE MORE", 80, y, 2, 7); }
+    else if (kind == 6) { say("DRAW: RIVAL'S ROUND", 80, y, 2, 7); }
     else if (kind == 7) { say("YOU WIN", 80, y, 3, 12); }
     else { say("YOU LOSE", 80, y, 3, 7); }
 }
@@ -101,6 +102,9 @@ fn hud_task(n: i64, all: i64, done: i64) {
     for (let mut i: i64 = 0; i < all; i += 1) { color(i < n || (i == n && done > 0) ? 13 : 1); rect(156 - (all - i) * 7, 124, 5, 3); }
     if (done > 0) { color(13); cursor(4, 131); text("DONE!"); } else { task_text(n); }
 }
+// practice: the two buttons that are not a task, in the strip at the head of the screen where a fight has its bars (the stage begins under it, so
+// without this the strip would keep what the screen before had drawn there)
+fn hud_task_keys() { color(0); rect(0, 0, 160, 18); color(6); cursor((160 - textw("START: LEAVE    SELECT: SKIP")) / 2, 6); text("START: LEAVE    SELECT: SKIP"); }
 fn task_line(a: u8[], b: u8[]) { color(7); cursor(4, 130); text(a); color(15); cursor(4, 137); text(b); }
 fn task_text(n: i64) {
     if (n == 0) { task_line("WALK UP TO YOUR RIVAL", "HOLD THE ARROW TOWARDS THEM"); }

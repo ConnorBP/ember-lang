@@ -67,7 +67,7 @@ fn pr_check() -> bool {
 }
 fn practice_tick() {
     if (pr_end != 0) {
-        draw_world(); color(0); rect(0, 120, 160, 24); color(12); rect(0, 120, 160, 1);
+        draw_world(); color(0); rect(0, 0, 160, 18); rect(0, 120, 160, 24); color(12); rect(0, 120, 160, 1);
         say("ALL THERE IS TO KNOW", 80, 126, 1, 12); color(6); cursor((160 - textw("A: TITLE")) / 2, 136); text("A: TITLE");
         if (btnp(4)) { sfx_ui_ok(); open_mode(M_TITLE); }
         return;
@@ -82,7 +82,7 @@ fn practice_tick() {
         if (btnp(7)) { pr_next(); }
         else if (pr_check()) { pr_done = 1; sfx_unlock(); }
     } else { pr_done += 1; if (pr_done > 60) { pr_next(); } }
-    if (pr_end == 0) { draw_world(); hud_task(pr_k, PR_TASKS, pr_done); } 
+    if (pr_end == 0) { draw_world(); hud_task(pr_k, PR_TASKS, pr_done); hud_task_keys(); }
 }
 fn pr_next() {
     if (pr_k + 1 >= PR_TASKS) { pr_end = 1; sv_setbit(2, true); sv_commit(); au_stinger(4); return; }
