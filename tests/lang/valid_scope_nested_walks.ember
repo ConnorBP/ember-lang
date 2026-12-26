@@ -1,0 +1,34 @@
+// expect: 70
+// The temporaries of a walk are reused by the next statement, never by what runs inside its body: a walk in a walk, a walk in an
+// `if` in a walk, three levels, over number maps, text maps and lists, each round reading what the outer rounds hold.
+global a: map[u32]i64;
+global b: map[u32]i64;
+global t: map[string]i64;
+global xs: i64[..];
+
+fn main() -> i64 {
+    a[1] = 2; a[2] = 3; a[3] = 5;
+    b[10] = 7; b[20] = 11;
+    t["x"] = 100; t["yy"] = 200; t["zzz"] = 300;
+    push(xs, 4); push(xs, 6);
+    let mut s: i64 = 0;
+    for (k in a) {
+        for (j in b) {
+            s += a[k] * b[j];                         // (2+3+5) * (7+11) = 180
+            for (x in xs) { s += x * a[k]; }          // (4+6) * (2+3+5) * 2 = 200
+        }
+    }
+    for (k in t) {
+        if (t[k] > 100) {
+            for (j in a) {
+                if (a[j] > 2) {
+                    for (w in t) { s += t[w] + a[j] + len(w); }   // 2 keys of t, 2 keys of a: (600 + 3 * a + 6) each = 2472
+                }
+            }
+        }
+    }
+    // second pass over the same shapes, after the scopes above have been given back
+    for (k in t) { s += t[k]; }                       // 600
+    for (j in b) { s += b[j]; }                       // 18
+    return s - 3400;                                  // 3470 - 3400
+}

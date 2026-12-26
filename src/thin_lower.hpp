@@ -130,6 +130,14 @@ struct FuncDecl;  // from ast.hpp (included via thin_ir.hpp)
 // empty and non_serializable is set (see the fallback note above).
 ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx);
 
+// Statement scopes of list and map code share their frame bytes (BlockStmt::tc_scope, thin_lower.cpp). TESTS ONLY:
+//   g_thin_lower_no_share  1 = every temporary keeps its own bytes, as before (the "before" numbers of list_frame_test)
+//   g_thin_lower_fault     1 = a nested scope may take the slots its parent still holds (a control that must be caught)
+//                          2 = the sharing check reports a violation, so the function is lowered again without sharing
+// Both are read when a function is lowered; they are plain globals the production hosts never write.
+extern bool g_thin_lower_no_share;
+extern int g_thin_lower_fault;
+
 // The longest call chain of a module (functions of one module, by slot): the number of script calls below the deepest function, a
 // function that calls a native counting as one more level. -1 when the graph has a cycle or a call it cannot see (an indirect call, a
 // call into another module, a script slot not in `fns`). With a result N >= 0 no call nests deeper than N + 1 levels, so the depth

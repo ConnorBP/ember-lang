@@ -317,6 +317,8 @@ struct ThinInstr {
     // instead of CodeGenCtx::fn_allowlist_base, so a function with indirect
     // sites of different signatures validates each site against its own class.
     int64_t call_allowlist_base = 0;
+    // LOWERING ONLY, NOT SERIALIZED: the statement scope (see BlockStmt::tc_scope) this instruction belongs to; 0 = none.
+    uint32_t tc_scope = 0;
 };
 
 // Block terminator. Every ThinBlock has term.kind != TermKind::None (the
@@ -338,6 +340,7 @@ struct ThinTerm {
                               // instruction's). Not serialized.
     uint32_t trap_text = 0;   // GA-LANG-08: id of the trap's detail text (intern_trap_text; 0 = the plain
                               // "trap"). Not serialized: a loaded .em keeps the reason, loses the text.
+    uint32_t tc_scope = 0;    // LOWERING ONLY, NOT SERIALIZED: see ThinInstr::tc_scope
 };
 
 // Process-lifetime table of trap detail strings (an assert's "assertion failed: text"). Ids are
@@ -371,6 +374,8 @@ struct ThinFramePlan {
     int32_t struct_ret_ptr_offset = 0;     // hidden return-ptr slot (0 = none)
     int32_t arg_temps_base = 0;            // arg-temp area base offset
     int32_t next_local_off = 0;            // next free local offset (grows down)
+    int32_t spill_base = 0;                // NOT SERIALIZED: bytes below rbp where the homes of vregs start (below the locals and arg temps)
+    std::vector<uint32_t> tc_scope_parent; // NOT SERIALIZED: statement scopes of list and map code, [id] = enclosing scope (0 = none); the audit of list_frame_test reads it
     bool returns_struct_by_ptr = false;    // hidden word-0 return ptr in use
     // One entry per spilled incoming parameter (matches compile_func's
     // per-word param spill). word0 = the first word index this param occupies;

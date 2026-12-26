@@ -37,6 +37,9 @@
 
 namespace ember {
 
+bool g_thin_lower_no_share = false;
+int g_thin_lower_fault = 0;
+
 namespace {
 
 // Bit-preserving uint64_t -> int64_t (matches codegen.cpp's bit_cast_i64).
@@ -273,8 +276,74 @@ struct ThinLowerer {
     }
     int32_t lambda_env_off = 0;  // frame slot offset of the __env param
 
-    ThinLowerer(const CodeGenCtx& c, const FuncDecl& fn) : ctx(c), f(fn) {
+    ThinLowerer(const CodeGenCtx& c, const FuncDecl& fn, bool allow_share = true) : ctx(c), f(fn) {
         obf = c.obf;
+        // Statement scopes (BlockStmt::tc_scope) share frame bytes only where nothing can stretch a value past its
+        // statement: no IR pass manager or inliner (cse, licm and inlining move or reuse values across statements)
+        // and no GC roots in the frame. Else the layout is the one every function had before.
+        share_slots = allow_share && !c.pass_manager && !c.inline_funcs && !c.use_gc_env && !g_thin_lower_no_share;
+    }
+
+    // ─────────────── reusable temporaries of list and map statements ───────────────
+    //
+    // The code sema writes for ONE statement on a list or a map (a walk, push, put, a copy) sits in a BlockStmt with
+    // tc_scope set. Everything it keeps in the frame (hidden `let`s, value homes, the home of every vreg) is dead when that
+    // block ends, so the next statement, and a sibling block, takes the same bytes. The rule:
+    //   * the extent of a scope is its own slots plus the LARGEST of its nested scopes: a nested scope (a walk inside the
+    //     body of a walk, a copy inside a loop body) starts AFTER the slots its parent already holds, never on them;
+    //   * a slot goes back to the pool only when its scope has closed;
+    //   * only memory the lowering itself writes and reads is pooled (a let, a slice home, an address home); a user
+    //     aggregate, a string or array literal buffer, a lambda environment or a view target never is, because a view of it
+    //     may outlive the statement;
+    //   * every vreg remembers the scope it was made in. Before the homes of the vregs are laid out, every use is checked:
+    //     a vreg used outside the scope subtree it was made in (a later pass, a join, a lowering cache) makes the lowering
+    //     start over with sharing off, so a layout the check cannot prove is never used.
+    bool share_slots = false;
+    bool share_violation = false;
+    uint32_t cur_scope = 0;
+    struct TcScopeInfo {
+        uint32_t parent = 0;
+        std::vector<std::pair<int32_t, std::string>> pooled;   // slots handed out while the scope was open
+    };
+    std::vector<TcScopeInfo> tc_scopes = std::vector<TcScopeInfo>(1);   // [0] = no scope
+    std::unordered_map<std::string, std::vector<int32_t>> free_pool;    // class -> free slots
+    std::vector<uint32_t> vreg_scope;                                   // vreg -> scope it was made in
+    void note_vreg_scope(VReg v) {
+        if (!share_slots) return;
+        if (vreg_scope.size() <= size_t(v)) vreg_scope.resize(size_t(v) + 64, 0);
+        vreg_scope[v] = cur_scope;
+    }
+    uint32_t scope_of_vreg(VReg v) const { return size_t(v) < vreg_scope.size() ? vreg_scope[v] : 0; }
+    bool scope_encloses(uint32_t outer, uint32_t inner) const {   // outer == inner, or outer contains inner
+        if (outer == 0) return true;
+        for (uint32_t s = inner; s != 0; s = tc_scopes[s].parent)
+            if (s == outer) return true;
+        return false;
+    }
+    void open_tc_scope() {
+        TcScopeInfo si; si.parent = cur_scope;
+        tc_scopes.push_back(std::move(si));
+        const uint32_t id = uint32_t(tc_scopes.size() - 1);
+        // fault control (tests only): the nested scope may take the slots its parent still holds
+        if (g_thin_lower_fault == 1 && cur_scope != 0)
+            for (auto& pr : tc_scopes[cur_scope].pooled) free_pool[pr.second].push_back(pr.first);
+        cur_scope = id;
+    }
+    void close_tc_scope() {
+        TcScopeInfo& si = tc_scopes[cur_scope];
+        for (auto& pr : si.pooled) free_pool[pr.second].push_back(pr.first);
+        cur_scope = si.parent;
+    }
+    // A frame slot for a value the lowering writes and reads itself: pooled while a statement scope is open.
+    int32_t alloc_scoped(const std::string& n, const Type* t) {
+        if (!share_slots || cur_scope == 0) return alloc_local(n, t);
+        const std::string key = std::to_string(local_width_bytes(t, ctx.structs)) + ":" + (t ? t->to_string() : std::string());
+        auto& fl = free_pool[key];
+        int32_t off;
+        if (!fl.empty()) { off = fl.back(); fl.pop_back(); }
+        else { off = alloc_local(n, t); if (lowering_failed) return off; }
+        tc_scopes[cur_scope].pooled.push_back({off, key});
+        return off;
     }
 
     // ─────────────── type helpers (mechanical copies of CG) ───────────────
@@ -515,6 +584,7 @@ struct ThinLowerer {
 
     VReg new_vreg(const Type* ty = nullptr) {
         VReg v = next_vreg++;
+        note_vreg_scope(v);
         if (ty) vreg_types[v] = ty;
         return v;
     }
@@ -522,7 +592,7 @@ struct ThinLowerer {
     VReg new_slice_vregs(const Type* ty) {
         VReg ptr = next_vreg++;
         VReg len = next_vreg++;  // consecutive
-        (void)len;
+        note_vreg_scope(ptr); note_vreg_scope(len);
         if (ty) { vreg_types[ptr] = ty; vreg_types[len] = &type_i64(); }
         return ptr;
     }
@@ -548,26 +618,26 @@ struct ThinLowerer {
     // (a push may reallocate). Populate the instr fully BEFORE any other emit.
     ThinInstr& emit(ThinOp op, VReg dst = 0, VReg src1 = 0, VReg src2 = 0, Loc loc = {}) {
         ThinInstr in;
-        in.op = op; in.dst = dst; in.src1 = src1; in.src2 = src2; in.loc = loc;
+        in.op = op; in.dst = dst; in.src1 = src1; in.src2 = src2; in.loc = loc; in.tc_scope = cur_scope;
         if (++instr_total == MAX_LOWERED_INSTRS + 1)
             fail("the function needs more than " + std::to_string(MAX_LOWERED_INSTRS) + " IR instructions; split the function");
-        cur_block().instrs.push_back(std::move(in));
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
         return cur_block().instrs.back();
     }
     void set_term_jmp(uint32_t target) {
-        ThinTerm t; t.kind = TermKind::Jmp; t.target = target;
+        ThinTerm t; t.kind = TermKind::Jmp; t.target = target; t.tc_scope = cur_scope;
         cur_block().term = t;
     }
     void set_term_branch(VReg cond, uint32_t tt, uint32_t ft) {
-        ThinTerm t; t.kind = TermKind::Branch; t.cond = cond; t.target = tt; t.false_target = ft;
+        ThinTerm t; t.kind = TermKind::Branch; t.cond = cond; t.target = tt; t.false_target = ft; t.tc_scope = cur_scope;
         cur_block().term = t;
     }
     void set_term_return(VReg ret) {
-        ThinTerm t; t.kind = TermKind::Return; t.ret = ret;
+        ThinTerm t; t.kind = TermKind::Return; t.ret = ret; t.tc_scope = cur_scope;
         cur_block().term = t;
     }
     void set_term_trap(uint8_t reason, Loc loc = Loc{}, uint32_t text = 0) {
-        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc; t.trap_text = text;
+        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc; t.trap_text = text; t.tc_scope = cur_scope;
         cur_block().term = t;
     }
 
@@ -1521,7 +1591,7 @@ struct ThinLowerer {
     // a home). Park it in an 8-byte slot and reload, so the returned vreg is
     // frame-backed and survives later loads, calls and chunked copies.
     VReg durable_addr(VReg a, Loc loc, bool is_gc_root = false) {
-        int32_t slot = alloc_local("__addr$" + std::to_string(temp_counter++), &type_i64());
+        int32_t slot = alloc_scoped("__addr$" + std::to_string(temp_counter++), &type_i64());
         if (is_gc_root && ctx.use_gc_env) {
             add_gc_ptr_slot(slot);
             stmt_gc_temps.push_back(slot);
@@ -1699,7 +1769,7 @@ struct ThinLowerer {
         in.meta.type = &type_i64();
         in.meta.width = 8;
         emit_depth_check(loc);
-        cur_block().instrs.push_back(std::move(in));
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
     }
 
     VReg emit_gc_alloc_obj(int64_t size, const std::vector<uint32_t>& ref_offs,
@@ -1734,7 +1804,7 @@ struct ThinLowerer {
             in.meta.width = 8;
             in.meta.frame_off = home_slot;
             emit_depth_check(loc);
-            cur_block().instrs.push_back(std::move(in));
+            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
             return dst;
         }
         const NativeSig* sb = native_named("__ember_gc_ref_begin");
@@ -1748,7 +1818,7 @@ struct ThinLowerer {
             in.native_fn = sb ? sb->fn_ptr : nullptr;
             in.ret_type = &type_i64(); in.meta.type = &type_i64(); in.meta.width = 8;
             emit_depth_check(loc);
-            cur_block().instrs.push_back(std::move(in));
+            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
         }
         for (uint32_t off : ref_offs) {
             VReg ov = new_vreg(&type_i64());
@@ -1762,7 +1832,7 @@ struct ThinLowerer {
             in.native_fn = sa ? sa->fn_ptr : nullptr;
             in.ret_type = &type_i64(); in.meta.type = &type_i64(); in.meta.width = 8;
             emit_depth_check(loc);
-            cur_block().instrs.push_back(std::move(in));
+            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
         }
         VReg sz = new_vreg(&type_i64());
         ThinInstr& sz_in = emit(ThinOp::ConstInt, sz, 0, 0, loc);
@@ -1776,7 +1846,7 @@ struct ThinLowerer {
         in.ret_type = rty; in.meta.type = rty; in.meta.width = 8;
         in.meta.frame_off = home_slot;
         emit_depth_check(loc);
-        cur_block().instrs.push_back(std::move(in));
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
         return dst;
     }
 
@@ -1790,7 +1860,7 @@ struct ThinLowerer {
         in.native_fn = sig ? sig->fn_ptr : nullptr;
         in.ret_type = &type_i64(); in.meta.type = &type_i64(); in.meta.width = 8;
         emit_depth_check(loc);
-        cur_block().instrs.push_back(std::move(in));
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
     }
     // K4: give a slice/lambda pair a durable 16-byte frame home. A pair fresh
     // out of a call / MakeSlice / computed load lives only in the result
@@ -1805,7 +1875,7 @@ struct ThinLowerer {
             fail("slice/lambda value with no lowering");
             return v;
         }
-        int32_t tmp = alloc_local("__slhome$" + std::to_string(temp_counter++), v.ty);
+        int32_t tmp = alloc_scoped("__slhome$" + std::to_string(temp_counter++), v.ty);
         if (ctx.use_gc_env && v.ty && v.ty->is_lambda) stmt_gc_temps.push_back(tmp + 8);
         ThinInstr& st = emit(ThinOp::StoreFrame, 0, v.vreg, 0, loc);
         st.meta.frame_off = tmp; st.meta.type = v.ty; st.meta.width = 8;
@@ -2274,7 +2344,7 @@ struct ThinLowerer {
                     locals_area += local_width_bytes(et, ctx.structs);  // var
                     sum_bytes(fe->body);
                 }
-                if (auto* bs = ast_as<const BlockStmt*>(s.get())) sum_bytes(bs->block);
+                if (auto* bs = ast_as<const BlockStmt*>(s.get())) { if (!(bs->tc_scope && share_slots)) sum_bytes(bs->block); }   // a shared scope is sized by the lowering itself
                 if (auto* fs = ast_as<const ForStmt*>(s.get())) {
                     if (fs->init) locals_area += local_width_bytes(fs->init->init ? fs->init->init->ty : fs->init->ty.get(), ctx.structs);
                     sum_bytes(fs->body);
@@ -2512,6 +2582,33 @@ struct ThinLowerer {
             return out;
         }
 
+        // Statement scopes (see share_slots): prove every vreg stays inside the scope subtree it was made in, or lower again
+        // without sharing. The check reads every def and every use, so it does not depend on how the lowering was written.
+        if (share_slots && tc_scopes.size() > 1) {
+            if (g_thin_lower_fault == 2) { share_violation = true; return out; }   // test control: the retry path
+            auto outside = [&](VReg v, uint32_t at) {
+                if (v == 0) return false;
+                const uint32_t sv = scope_of_vreg(v);
+                if (sv != 0 && !scope_encloses(sv, at)) return true;
+                auto it = vreg_types.find(v);
+                if (it != vreg_types.end() && is_pair_type(it->second)) {   // the length of a slice is the next vreg
+                    const uint32_t sl = scope_of_vreg(v + 1);
+                    if (sl != 0 && !scope_encloses(sl, at)) return true;
+                }
+                return false;
+            };
+            for (const auto& blk : out.blocks) {
+                for (const auto& in : blk.instrs) {
+                    bool bad = outside(in.dst, in.tc_scope) || outside(in.src1, in.tc_scope) || outside(in.src2, in.tc_scope);
+                    for (VReg a : in.args) bad = bad || outside(a, in.tc_scope);
+                    if (bad) { share_violation = true; return out; }
+                }
+                if (outside(blk.term.cond, blk.term.tc_scope) || outside(blk.term.ret, blk.term.tc_scope)) {
+                    share_violation = true; return out;
+                }
+            }
+        }
+
         // ── Post-lowering vreg spill pass (the IR-emit correctness fix) ──
         // The emit's vreg-materialization model is "a VReg is either frame-backed
         // (reloadable from its frame slot) or the current rax_vreg". A producing
@@ -2653,8 +2750,26 @@ struct ThinLowerer {
         };
         std::unordered_map<VReg, int32_t> vreg_pair_slot;
         std::unordered_map<VReg, int32_t> gc_vreg_clear_slot;
-        for (auto& blk : out.blocks) {
-            for (auto& in : blk.instrs) {
+        // Homes of vregs made inside a statement scope: laid out below, after the homes of all other vregs (a scope's extent
+        // is its own homes plus the largest of its nested scopes).
+        const bool layered = share_slots && tc_scopes.size() > 1;
+        struct Deferred { size_t bi, ii; VReg v; };
+        std::vector<Deferred> deferred;
+        std::unordered_map<VReg, int32_t> deferred_size;   // vreg -> bytes, first definition fixes it
+        for (size_t bi = 0; bi < out.blocks.size(); ++bi) {
+            auto& blk = out.blocks[bi];
+            for (size_t ii = 0; ii < blk.instrs.size(); ++ii) {
+                auto& in = blk.instrs[ii];
+                if (layered && scope_of_vreg(in.dst) != 0) {
+                    int32_t sz = 0;
+                    if (pair_home_type(in)) sz = 16;
+                    else if (is_plain_scalar_dst(in)) sz = 8;
+                    if (sz) {
+                        deferred_size.emplace(in.dst, sz);
+                        deferred.push_back({bi, ii, in.dst});
+                        continue;
+                    }
+                }
                 if (const Type* pt = pair_home_type(in)) {
                     auto it = vreg_pair_slot.find(in.dst);
                     int32_t slot;
@@ -2707,6 +2822,37 @@ struct ThinLowerer {
                 }
             }
         }
+        if (!deferred.empty()) {
+            std::vector<int64_t> own(tc_scopes.size(), 0), start(tc_scopes.size(), 0), cursor(tc_scopes.size(), 0);
+            for (const auto& kv : deferred_size) own[scope_of_vreg(kv.first)] += kv.second;
+            const int64_t scoped_base = spill_top;
+            int64_t top_max = scoped_base;
+            for (size_t sc = 1; sc < tc_scopes.size(); ++sc) {
+                const uint32_t par = tc_scopes[sc].parent;   // a parent always has a smaller id
+                start[sc] = par == 0 ? scoped_base : (g_thin_lower_fault == 1 ? start[par] : start[par] + own[par]);
+                top_max = std::max(top_max, start[sc] + own[sc]);
+            }
+            std::unordered_map<VReg, int32_t> slot_of;
+            for (const auto& d : deferred) {
+                auto it = slot_of.find(d.v);
+                if (it == slot_of.end()) {
+                    const uint32_t sc = scope_of_vreg(d.v);
+                    const int32_t sz = deferred_size[d.v];
+                    cursor[sc] += sz;
+                    int32_t slot32 = 0;
+                    if (!checked_frame_cast(start[sc] + cursor[sc], slot32)) {
+                        fail("stack frame exceeds supported maximum (spill slot overflow)");
+                        out.blocks[d.bi].instrs[d.ii].meta.frame_off = 0;
+                        continue;
+                    }
+                    it = slot_of.emplace(d.v, -slot32).first;
+                }
+                out.blocks[d.bi].instrs[d.ii].meta.frame_off = it->second;
+            }
+            spill_top = top_max;
+        }
+        out.frame.spill_base = int32_t(spill_base);
+        for (const auto& si : tc_scopes) out.frame.tc_scope_parent.push_back(si.parent);
         // Precise GC liveness: clear single-block GC-rooted VReg spill slots
         // right after their last use so dead expression temporaries never pin
         // unreachable objects across a mid-function `gc_collect()`.
@@ -3467,7 +3613,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             in.meta.type = ret_ty; in.meta.width = value_bytes(ret_ty, ctx.structs);
             in.meta.frame_off = handle_slot;  // pin_int_dst stores rax here
             emit_depth_check(loc);
-            cur_block().instrs.push_back(std::move(in));
+            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
             return { LoweredValue::Scalar, res, 0, ret_ty };
         }
         return { LoweredValue::Slice, ptr, 0, ex.ty };
@@ -3697,7 +3843,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // code indexed the moved-from in.arg_frame_offs -> null deref).
             const VReg res_dst = in.dst;
             const int32_t res_off = in.arg_frame_offs.empty() ? 0 : in.arg_frame_offs[0];
-            cur_block().instrs.push_back(std::move(in));
+            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
             if (ret_ty && ret_ty->is_slice)         return home_slice({ LoweredValue::Slice, res_dst, 0, ret_ty }, loc);
             if (ret_ty && is_registered_struct_ty(ret_ty)) return { LoweredValue::Aggregate, 0, res_off, ret_ty };
             if (!ret_ty || ret_ty->is_void())       return { LoweredValue::Scalar, 0, 0, ret_ty };
@@ -3955,7 +4101,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 in.meta.type = &type_i64(); in.meta.width = 8;
                 in.meta.frame_off = env_ptr_slot;
                 emit_depth_check(loc);
-                cur_block().instrs.push_back(std::move(in));
+                { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
             }
             // spill env_ptr to its frame slot immediately (further capture
             // loads clobber volatile regs).
@@ -4752,7 +4898,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         VReg nl = new_vreg(&type_i64());
         ThinInstr& sb = emit(ThinOp::Sub, nl, hi, lo, loc);
         sb.meta.type = &type_i64(); sb.meta.width = 8;
-        int32_t tmp = alloc_local("__subslice$" + std::to_string(temp_counter++), st);
+        int32_t tmp = alloc_scoped("__subslice$" + std::to_string(temp_counter++), st);
         ThinInstr& sp = emit(ThinOp::StoreFrame, 0, np, 0, loc);
         sp.meta.frame_off = tmp; sp.meta.type = &type_i64(); sp.meta.width = 8;
         ThinInstr& sl = emit(ThinOp::StoreFrame, 0, nl, 0, loc);
@@ -5272,7 +5418,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
         emit_depth_check(loc);
     }
     const VReg res_dst = in.dst;  // read before the move
-    cur_block().instrs.push_back(std::move(in));
+    { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
     for (int32_t go : copy_gc_words) emit_zero_gc_slot(go, loc);
     if (keyed_tmp != 0) {
         // TC64: hand the (possibly still zero) result to the real destination.
@@ -5398,6 +5544,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // name bound at the end (binding first made the initializer read the
         // new, still-uninitialized slot).
         auto reserve = [&](const Type* t) {
+            // the hidden lets of a list or map statement (`__tc$...`) are pooled; a user's let never is
+            if (share_slots && ls->name.compare(0, 5, "__tc$") == 0)
+                return alloc_scoped("__let$" + std::to_string(temp_counter++), t);
             return alloc_local("__let$" + std::to_string(temp_counter++), t);
         };
         auto bind = [&](int32_t off, const Type* t) {
@@ -5560,7 +5709,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         in.ret_type = &type_i64();
         in.meta.type = &type_i64(); in.meta.width = 8;
         emit_depth_check(loc);
-        cur_block().instrs.push_back(std::move(in));
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
         // res (the native's discarded i64 return) is left unused — the value
         // was stashed on the coroutine by the native. Continue to the next stmt.
         return;
@@ -5984,7 +6133,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 in.ret_type = &type_i64();
                 in.meta.type = &type_i64(); in.meta.width = 8;
                 emit_depth_check(loc);
-                cur_block().instrs.push_back(std::move(in));
+                { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
                 ThinInstr& st = emit(ThinOp::StoreFrame, 0, len_res, 0, loc);
                 st.meta.frame_off = len_off; st.meta.type = &type_i64(); st.meta.width = 8;
             }
@@ -6040,7 +6189,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 in.meta.type = ret_ty; in.meta.width = value_bytes(ret_ty, ctx.structs);
                 if (ret_ty->is_float()) in.meta.is_f32 = (ret_ty->prim == Prim::F32) ? 1 : 0;
                 emit_depth_check(loc);
-                cur_block().instrs.push_back(std::move(in));
+                { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
                 LoweredValue elem_lv{ LoweredValue::Scalar, res, 0, ret_ty };
                 store_scalar_local(elem_lv, var_off, loc);
                 loops.push_back({latch, exit_bb, false, cleanup_scopes.size(), active_try_depth});
@@ -6573,7 +6722,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         new_and_enter();
         return;
     }
-    if (auto* bs = ast_as<const BlockStmt*>(&s)) { lower_block(bs->block); return; }
+    if (auto* bs = ast_as<const BlockStmt*>(&s)) {
+        if (bs->tc_scope && share_slots) { open_tc_scope(); lower_block(bs->block); close_tc_scope(); }
+        else lower_block(bs->block);
+        return;
+    }
     if (ast_as<const BreakStmt*>(&s)) {
         if (!loops.empty()) {
             emit_cleanups_to(loops.back().cleanup_depth, loc);
@@ -6609,7 +6762,12 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
 } // namespace
 
 ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx) {
-    ThinLowerer lw(ctx, f);
+    {
+        ThinLowerer lw(ctx, f);
+        ThinFunction r = lw.run();
+        if (!lw.share_violation) return r;
+    }
+    ThinLowerer lw(ctx, f, /*allow_share=*/false);   // the sharing check refused the layout: every temporary keeps its own bytes
     return lw.run();
 }
 

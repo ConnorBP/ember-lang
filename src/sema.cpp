@@ -11473,7 +11473,7 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
     const Loc l = fe.loc;
     const int K = tc_counter++;
     auto bs = std::make_unique<BlockStmt>();
-    bs->loc = l;
+    bs->loc = l; bs->tc_scope = true;
     auto& out = bs->block.stmts;
     ExprPtr path = std::move(fe.iter);
     tc_freeze_path(*path, out, tc_counter);
@@ -11563,7 +11563,7 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     const size_t have = c->args.size() - argbase;
     const Loc l = c->loc;
     auto bs = std::make_unique<BlockStmt>();
-    bs->loc = es.loc;
+    bs->loc = es.loc; bs->tc_scope = true;
     if (have != want) {
         sema_err(usage, l.line, l.col);
         b.stmts[si] = std::move(bs);   // empty block: no follow-up error from the normal path
@@ -11871,7 +11871,7 @@ bool Checker::tc_glist_rewrite_call(Block& b, size_t si, ExprStmt& es, CallExpr&
     const size_t have = c.args.size() - argbase;
     const Loc l = c.loc;
     auto bs = std::make_unique<BlockStmt>();
-    bs->loc = es.loc;
+    bs->loc = es.loc; bs->tc_scope = true;
     if (ismap && (kind == Push || kind == Insert || kind == RemoveSwap)) {
         sema_err(kind == Push ? "a map has no push: write `" + expr_chain_text(*a1) + "[k] = v;` (it adds the key when it is new)" :
                  kind == Insert ? "a map has no insert: write `" + expr_chain_text(*a1) + "[k] = v;`; a map keeps the order its keys were first put in" :
@@ -12053,7 +12053,7 @@ bool Checker::tc_gmap_rewrite_assign(Block& b, size_t si, ExprStmt& es) {
     const Loc l = a->loc;
     const Loc kl = ix->index->loc, vl = a->value->loc;
     auto bs = std::make_unique<BlockStmt>();
-    bs->loc = es.loc;
+    bs->loc = es.loc; bs->tc_scope = true;
     auto& out = bs->block.stmts;
     const int N = tc_counter++;
     ExprPtr path = std::move(ix->base);
@@ -12304,7 +12304,7 @@ bool Checker::tc_rewrite_list_assign(Block& b, size_t si, ExprStmt& es) {
     const Loc l = a->loc;
     const Type* el = tc_glist_elem(lt);
     auto bs = std::make_unique<BlockStmt>();
-    bs->loc = es.loc;
+    bs->loc = es.loc; bs->tc_scope = true;
     auto& out = bs->block.stmts;
     ArrayLit* al = ast_as<ArrayLit*>(a->value.get());
     const bool ismap = tc_is_map(lt);
