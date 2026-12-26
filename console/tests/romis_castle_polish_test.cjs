@@ -142,6 +142,18 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check(g2.bell === 1 && g2.next === 17, 'next: the bell awake: hover in a lamp (state ' + g2.bell + ', line ' + g2.next + ')');
   }
 
+  if (want('cobweb')) {
+    // Cobweb Hall: the first slam waits until Romi has moved, and its tell is in view for 45 ticks at least (e5y is the Cobwarden's state: 0 walking, 1 tell, 2 slam; e5t its timer)
+    const prog = SAVE({ 1: 7 | (1 << 10) | (1 << 15) | (1 << 21), 4: 1 << 16, 2: 3 | (3 << 3) });
+    boot(prog); let s = S.tp(15, 148, 120); s = S.idle(2);
+    let slam = 0, tell = 0, minhp = s.hp;
+    for (let i = 0; i < 900; i++) { s = S.st(0); if (s.e5y === 1) tell++; if (s.e5y === 2) slam++; minhp = Math.min(minhp, s.hp); }
+    check(s.room === 15 && s.e5hp === 1 && slam === 0 && tell === 0 && minhp === s.maxhp, 'cobweb: a Romi who stands still at the door is never slammed in 900 ticks (slam ticks ' + slam + ', tell ticks ' + tell + ', hearts ' + minhp + '/' + s.maxhp + ')');
+    s = S.st(L); let t1 = 0, first = 0;
+    for (let i = 0; i < 400 && !first; i++) { s = S.st(0); if (s.e5y === 1) t1++; if (s.e5y === 2) first = i + 1; }
+    check(first > 0 && t1 >= 45, 'cobweb: once Romi moves the first slam comes after a tell of ' + t1 + ' ticks (45 at least)');
+  }
+
   if (want('text')) {
     // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
     const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };

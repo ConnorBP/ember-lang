@@ -26,6 +26,8 @@ global g_cw_hp: i64 = 3;
 global g_cw_wx: i64[2] = [0, 0];        // the shockwaves' x in sub-pixels (the centre)
 global g_cw_wd: i64[2] = [0, 0];        // 1 east, -1 west, 0 none
 global g_cw_n: i64 = 0;                 // attacks begun this fight (odd: the rubble)
+global g_cw_moved: bool = false;        // Romi has pressed a move button since the fight began: the first slam waits for it
+const CW_TELL1: i64 = 48;               // the first slam's tell: its warning is in view for 45 ticks at least
 global g_cw_k: i64 = 0;                 // the attack of this cycle: 0 slam, 1 rubble
 global g_cw_mx: i64[3] = [0, 0, 0];     // the marks' centres (0: none) and the rocks' tops (-1: not falling)
 global g_cw_my: i64[3] = [-1, -1, -1];
@@ -34,7 +36,7 @@ fn hub_cw_start() {
     g_cw_on = sv_field(SAV_PROGRESS, 17, 1) == 0;
     g_cw_st = 0; g_cw_t = 0; g_cw_hp = 3; g_cw_f = 1;
     g_cw_x = 64 * FP;
-    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0;
+    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0; g_cw_moved = false;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_mx[i] = 0; g_cw_my[i] = -1; }
     if (g_cw_on) { g_hub_ek[0] = EK_NONE; }      // the shrine waits for the Cobwarden's fall
     hub_cw_mirror();
@@ -49,6 +51,7 @@ fn hub_cw_mirror() {
 }
 
 fn hub_cw_tick() {
+    if (in_held(LEFT) || in_held(RIGHT) || in_held(BTN_A) || in_held(BTN_B)) { g_cw_moved = true; }
     hub_cw_waves();
     g_cw_t += 1;
     let st: i64 = g_cw_st;
@@ -73,7 +76,8 @@ fn hub_cw_walk(ph: i64) {
         let nx: i64 = g_cw_x + (g_cw_f == 1 ? -100 : 100);
         if (nx >= CW_XMIN * FP && nx <= CW_XMAX * FP) { g_cw_x = nx; }
     }
-    if (g_cw_t >= CW_WALK[ph]) { hub_cw_begin(); }
+    // the first attack of a fight waits until Romi has moved: a Romi who stands still at the door is never slammed
+    if (g_cw_t >= CW_WALK[ph] && (g_cw_n > 0 || g_cw_moved)) { hub_cw_begin(); }
 }
 
 // the tell begins: this cycle's attack is the slam or the rubble; the rubble's marks are set now, on where Romi stands
@@ -92,7 +96,7 @@ fn hub_cw_begin() {
 fn hub_cw_tell(ph: i64) {
     if (g_cw_k == 1) {
         if (g_cw_t >= CW_RTELL[ph]) { g_cw_st = 6; g_cw_t = 0; for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_my[i] = 8; } sfx_thunk(); }
-    } else if (g_cw_t >= CW_TELL[ph]) { hub_cw_slam(); }
+    } else if (g_cw_t >= (g_cw_n == 1 ? CW_TELL1 : CW_TELL[ph])) { hub_cw_slam(); }
 }
 
 // the rocks fall in the marked columns; a rock that meets Romi hurts and breaks, a rock at the floor breaks
