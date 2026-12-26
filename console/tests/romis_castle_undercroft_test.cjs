@@ -144,7 +144,11 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: (1 << 10) | 3, 2: 593,
     step('back in the Wine Cellar', ok && Rn.s.room === 11);
     ok = ok && Rn.goto(node(12, 120, 0, 122), 80);
     step('down the gap to the Cellar Stair', ok && Rn.s.room === 12);
+    // the Cellar Stair: the walk shoots the two Candlesnails first (hunt on; it stays off in the Wine Cellar, where the Rattlepot's hunt walks the bot into the gap), so the stair leg is quick and leaves hearts
+    const t12 = Rn.masks.length; Rn.noHunt = false;
     ok = ok && Rn.goto(node(11, 120, 83, 138), 120);
+    Rn.noHunt = true;
+    check(Rn.s.hp >= 2 && Rn.masks.length - t12 < 12000, 'walk: the stair leg ends with at least two hearts and takes under 12,000 ticks (hearts ' + Rn.s.hp + ', ' + (Rn.masks.length - t12) + ' ticks)');
     step('up the stairs (webs burnt, snails fought) to the Wine Cellar', ok && Rn.s.room === 11);
   }
 
