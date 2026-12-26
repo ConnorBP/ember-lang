@@ -1569,6 +1569,68 @@ void things_review_tests(bool measure) {
   vox::reg_test_knob(0, 0);
 }
 
+// ------------------------------------------------------------------ the farm an author writes from the guide (console/tests/fixtures/things_farm.ember) on every back end
+// The save slots are read every 25 ticks; every back end must give the same numbers. At home the crops' ages must be the ticks since they were sown (the ticks they slept while
+// the camera was 600 blocks away are counted), the crate has its nine stacks and the cow walked. Then the program starts again from the stored regions: the things are there.
+void things_farm_test(const std::string& repo) {
+  std::string src;
+  if (FILE* f = std::fopen((repo + "/console/tests/fixtures/things_farm.ember").c_str(), "rb")) { int c; while ((c = std::fgetc(f)) != EOF) src.push_back(char(c)); std::fclose(f); }
+  ok(!src.empty(), "review: the farm cart is read");
+  if (src.empty()) return;
+  struct Out { std::vector<int32_t> trace; MemHost h; int backend = -1, level = -1; bool loaded = false; };
+  auto run = [&](int be, int level, int ticks, const MemHost* from, Out* o) {
+    vox::reg_test_knob(0, 0);
+    ec_set_codegen_level(level);
+    o->loaded = load_cart(src, be);
+    if (!o->loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); return; }
+    o->backend = ec_stat(16); o->level = ec_stat(19);
+    for (int i = 0; i < 64; ++i) ec_saves()[i] = 0;
+    ec_reg_attach(1);
+    if (from) o->h = *from;
+    for (int t = 0; t < ticks; ++t) {
+      ec_tick(0);
+      o->h.poll();
+      if (t % 25 == 24) for (int i = 0; i < 8; ++i) o->trace.push_back(ec_saves()[i]);
+    }
+    for (int i = 0; i < 8; ++i) { ec_reg_flush(); o->h.poll(); o->h.poll(); if (!ec_reg_busy()) break; }
+  };
+  const int kTicks = 5300;   // two walks away and back, and 500 ticks at home
+  Out base;
+  run(1, 0, kTicks, nullptr, &base);
+  ok(base.loaded && base.backend == 0, "review: the farm cart loads on the interpreter");
+  if (!base.loaded) return;
+  if (std::getenv("FARM_TRACE")) for (size_t i = 0; i + 8 <= base.trace.size(); i += 8) std::fprintf(stderr, "t %zu: near %d wrong %d cow %d saved %d\n", i / 8 * 25 + 24, base.trace[i], base.trace[i + 3], base.trace[i + 4], base.trace[i + 2]);
+  const int32_t* sv = ec_saves();
+  int64_t stacks = 0;
+  for (int64_t s = 0; s < 9; ++s) stacks += (100 + s) * (s + 1);
+  ok(sv[0] == 70 && sv[5] == stacks && sv[7] == 0, "review: at home the farm has its 60 crops, nine stacks and the cow, and the refused calls answered 0 (" + std::to_string(sv[0]) + " things, stacks " + std::to_string(sv[5]) + ", refused " + std::to_string(sv[7]) + ")");
+  ok(sv[3] == 0 && sv[1] > 60 * 4000, "review: every crop's age is the ticks since it was sown, the ticks it slept included (" + std::to_string(sv[3]) + " wrong, sum " + std::to_string(sv[1]) + ")");
+  ok(sv[6] == 2 && sv[2] <= 1 && sv[4] != -20, "review: two walks were made, nothing is lost or damaged, the cow walked (round " + std::to_string(sv[6]) + ", vox_saved " + std::to_string(sv[2]) + ", cow at " + std::to_string(sv[4]) + ")");
+  bool away = false;
+  for (size_t i = 0; i + 8 <= base.trace.size(); i += 8) if (base.trace[i] == 0 && i > 8 * 30) away = true;
+  ok(away, "review: while the camera was away no thing was near (they slept)");
+  for (int level = 0; level <= 2; ++level) {
+    Out j;
+    run(0, level, kTicks, nullptr, &j);
+    ok(j.loaded && j.backend != 0 && j.level == level, "review: the farm cart runs on the JIT, level " + std::to_string(level) + " (back end " + std::to_string(j.backend) + ")");
+    size_t diff = j.trace.size() == base.trace.size() ? base.trace.size() : 0;
+    for (size_t i = 0; i < j.trace.size() && i < base.trace.size(); ++i) if (j.trace[i] != base.trace[i]) { diff = i; break; }
+    ok(j.trace == base.trace, "review: the farm is the same on the JIT level " + std::to_string(level) + " as on the interpreter, tick by tick (first difference at tick " + std::to_string(diff / 8 * 25) + ", slot " + std::to_string(diff % 8) + ")");
+    bool same_files = j.h.mem == base.h.mem;
+    ok(same_files, "review: and its region files are the same bytes (" + std::to_string(j.h.mem.size()) + " regions)");
+  }
+  ec_set_codegen_level(0);
+  // the program starts again from the stored regions
+  bool fmt2 = false;
+  for (const auto& e : base.h.mem) fmt2 = fmt2 || (e.second.size() > 2 && e.second[2] == 2);
+  ok(fmt2, "review: the farm's region is stored as format 2");
+  Out again;
+  run(1, 0, 200, &base.h, &again);
+  sv = ec_saves();
+  ok(again.loaded && sv[0] == 70 && sv[5] == stacks, "review: after the program starts again the 70 things are there (" + std::to_string(sv[0]) + ", stacks " + std::to_string(sv[5]) + ")");
+  vox::reg_test_knob(0, 0);
+}
+
 // ------------------------------------------------------------------ the same world on native and on the web: the bytes of a region with things
 // The test cart of the region tests (region_test_cart.hpp) puts a field of crops, a crate of nine stacks and a cow into world 777, the region is stored, and the bytes are pinned
 // in console/tests/fixtures/region_things.bin; region_store_test.cjs builds the same world in the web module and must write the same bytes, and loading the native file must
@@ -1649,7 +1711,7 @@ void things_fixture_test(const std::string& repo, bool write) {
 int main(int argc, char** argv) {
   std::string repo; bool write_things = false, review = false;
   for (int i = 1; i < argc; ++i) { if (!std::strcmp(argv[i], "--repo") && i + 1 < argc) repo = argv[++i]; else if (!std::strcmp(argv[i], "--write-things-fixture")) write_things = true; else if (!std::strcmp(argv[i], "--review")) review = true; }
-  if (review) { things_review_tests(true); std::printf("review: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
+  if (review) { things_review_tests(true); if (!repo.empty()) things_farm_test(repo); std::printf("review: %d checks, %d failed\n", g_checks, g_fails); return g_fails ? 1 : 0; }
   if (write_things) { things_fixture_test(repo, true); return g_fails ? 1 : 0; }
   path_field_tests();
   places_tests();
@@ -1668,7 +1730,7 @@ int main(int argc, char** argv) {
   cart_tests();
   things_tests();
   things_review_tests(false);
-  if (!repo.empty()) things_fixture_test(repo, false);
+  if (!repo.empty()) { things_farm_test(repo); things_fixture_test(repo, false); }
   if (g_fails) { std::fprintf(stderr, "vox_endless_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_endless_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;
