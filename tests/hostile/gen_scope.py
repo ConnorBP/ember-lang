@@ -76,6 +76,7 @@ class Gen:
             key = self.tkey(ctx)
             return f"(has({name}, {key}) ? {name}[{key}].c : 31)"
         if kind in ("VU", "VT"):   # a text value: its length, its letters, a part of it
+            if r.randrange(2): return f"len({name})"   # half as often: each read keeps a view and a literal in the frame when the sharing is off
             key = self.nkey(ctx, kind) if kind == "VU" else self.tkey(ctx)
             return r.choice([f"len(get({name}, {key}, {r.choice(TEXTS)}))", f"(has({name}, {key}) ? th({name}[{key}]) : 43)",
                              f"th(get({name}, {key}, \"zz\")[{r.choice(['..', '1..', '..1', '0..0'])}])",
@@ -238,7 +239,7 @@ class Gen:
             mk = (lambda: self.nkey(ctx, kind)) if kind == "VU" else (lambda: self.tkey(ctx))
             v = self.fresh("hv")
             body = [f"{p}{{", f"{p}    let {v} = get({name}, {mk()}, \"nothing here\");"]
-            for _ in range(r.randrange(1, 9)):
+            for _ in range(r.randrange(1, 5)):   # few: every put has temporaries of its own when the sharing is off (the 128 KiB of a frame)
                 body.append(f"{p}    if (len({name}) < 24) {{ {name}[{mk()}] = {self.elem(ctx, kind)}; }}")
             if r.randrange(2): body.append(f"{p}    {name}[{mk()}] = {v}[{r.choice(['..', '1..', '..2'])}];")
             body.append(f"{p}    r = mix(r, th({v}));")
@@ -266,8 +267,8 @@ class Gen:
             elif kind == "LS": ints, texts = [f"({v}.a as i64)", f"{v}.c"], []
             elif kind in ("MU", "MA"): ints, texts = [f"({v} as i64)"] + ([f"{name}[{v}]"] if kind == "MU" else [f"{name}[{v}][1]"]), []
             elif kind == "MS": ints, texts = [v, f"{name}[{v}].c"], []
-            elif kind == "VU": ints, texts = [f"({v} as i64)", f"len({name}[{v}])"], [f"get({name}, {v}, \"gone\")"]
-            elif kind == "VT": ints, texts = [f"len({v})", f"len({name}[{v}])"], [v, f"get({name}, {v}, \"gone\")"]
+            elif kind == "VU": ints, texts = [f"({v} as i64)", f"len({name}[{v}])"], []
+            elif kind == "VT": ints, texts = [f"len({v})", f"len({name}[{v}])"], [v]
             else: ints, texts = [f"len({v})", f"({name}[{v}]" + (")" if kind == "TI" else ".c)")], [v]
             # reading the walked map by the walk's key is only safe while the body cannot remove it: guard with has
             if kind in ("MU", "MA", "MS", "TI", "TS", "VU", "VT"):

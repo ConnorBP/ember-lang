@@ -1329,5 +1329,6 @@ Later, with the reason:
 - [ ] `get(m, k, d)[0] = c` is refused with `cannot modify '?[...]'`: name the map.
 - [ ] A new key whose text is refused (memory, budget) stays in the map with the empty text; the spec says only that an old value is put back. Say so, or take the key out again.
 - [ ] The scenario `tval` cannot show the store faults 14 and 20 (a text one move old as the source of a set); `list_store_test` has them. A statement that forces one move between the read and the set would.
+- [ ] `console_run --watch` shows a map of texts as its keys only (`says=3{"MIRA","OSK","WREN"}`); a map of numbers shows `key:value`. Show the texts (cut to a few letters).
 - [ ] Not tried: `ember live` (a reload while a coroutine holds a text), and two threads that read one map of texts (`ember run` only; the console has neither).
 - [ ] At landing: as the section above (web modules, `console/web_module_inputs.txt`, `node tools/embed_console_docs.cjs`: the guide changed again); `hostile_scopes` and `hostile_programs_tval` run new programs for their seeds.
