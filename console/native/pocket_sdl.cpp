@@ -982,7 +982,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             { static bool once = false; ember::lt_event_once("first_swap", once); }
             glp.sg.pace_poll();
             const uint64_t sw1 = SDL_GetPerformanceCounter();
-            overlap.swapped(double(sw1) / pc_hz);
+            overlap.swapped(double(sw1) / pc_hz, double(sw1 - sw0) / pc_hz);
             turn_wait_s += double(sw1 - sw0) / pc_hz;
         }
     };
@@ -1935,7 +1935,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();
             const uint64_t s1 = SDL_GetPerformanceCounter();
-            overlap.swapped(double(s1) / freq);
+            overlap.swapped(double(s1) / freq, double(s1 - s0) / freq);
             turn_wait_s += double(s1 - s0) / freq;
             swap_ms = double(s1 - s0) * 1000.0 / freq;
             double dd = double(s1 - prev_counter) / freq;

@@ -26,7 +26,8 @@ public:
     static constexpr double kFlapSeconds = 30.0;
     static constexpr int kRunSwaps = 60;                 // one-period intervals in a row that make a quiet stretch (a second: the first one is over before the switch can come on)
     static constexpr int kRunSwapsMax = 600;             // a stretch is not followed further than this (ten seconds)
-    static constexpr double kGapWindow = 0.3;            // an interval within this part of the period is one period long
+    static constexpr double kGapWindow = 0.1;            // an interval within this part of the period is one period long (the handheld's quiet ones: within 5 percent)
+    static constexpr double kWaitFraction = 0.25;        // a swap that waited this part of a period at least waited for the vertical sync
     static constexpr double kClampLow = 0.97;            // the measured rate lies in [kClampLow, kClampHigh] of the named one
     static constexpr double kClampHigh = 1.003;
     static constexpr double kTickHz = 60.0;              // the console's tick rate: more turns a second than this cannot have a tick in them
@@ -44,21 +45,22 @@ public:
     int mode() const { return mode_; }
     // The rate the system names for the display (0 = unknown).
     void set_named_hz(double hz) { named_hz_ = hz > 0.0 ? hz : 0.0; }
-    // A buffer swap returned at `now_s` (monotonic seconds). The swap waits for the vertical sync, so two returns are a whole number of panel
-    // periods apart, give or take a millisecond or two. The panel's rate is taken from a QUIET stretch only: kRunSwaps intervals in a row that
-    // are each one period long (within kGapWindow of the named period; of the stretch's own mean where no rate is named), the longest seen. Then the rate is
-    // intervals over time, and the jitter of the single returns cancels (what one interval has too much the next has too little). A stretch
-    // with late frames says nothing reliable (a late frame's swap returns in the middle of a period, and a percentile or a rounding of such
-    // intervals reads up to one percent wrong either way), so it is not used and the last quiet stretch stands: the rate belongs to the panel.
-    void swapped(double now_s) {
+    // A buffer swap returned at `now_s` (monotonic seconds) after `waited_s` inside the swap (negative: unknown). A swap that waits returns at the
+    // vertical sync, so two such returns are one panel period apart, give or take a millisecond. The panel's rate is taken from a QUIET stretch
+    // only: at least kRunSwaps intervals in a row that are each one period long (within kGapWindow of the named period; of the stretch's own mean
+    // where no rate is named) and whose swap waited (kWaitFraction of the period at least), the longest stretch seen. Its rate is intervals
+    // over time: what one interval has too much the next has too little, and the two ends matter the less the longer it is. Anything else says
+    // nothing about the panel and is not used (measured on the handheld: a swap that need not wait returns after 3.5 ms of its own work, in
+    // the middle of a period; a late frame makes intervals of 12 to 24 ms; a game that is steadily a little slow paces the swaps itself and would
+    // read as a slower panel, which would make the switch deaf to that very game). The last quiet stretch stands: the rate belongs to the panel.
+    void swapped(double now_s, double waited_s = -1.0) {
         if (last_swap_ > 0.0) {
             const double d = now_s - last_swap_;
             const double ref = named_hz_ > 0.0 ? 1.0 / named_hz_ : (run_n_ > 0 ? run_time_ / run_n_ : d);
-            if (d > 0.0 && d >= ref * (1.0 - kGapWindow) && d <= ref * (1.0 + kGapWindow)) {
+            const bool waited = waited_s < 0.0 || waited_s >= kWaitFraction * ref;
+            if (d > 0.0 && waited && d >= ref * (1.0 - kGapWindow) && d <= ref * (1.0 + kGapWindow)) {
                 run_time_ += d;
                 ++run_n_;
-                // The longer the stretch, the better its rate (its two ends are each up to kGapWindow of a period off: one percent of 60 intervals,
-                // a tenth of that of 600): the longest stretch seen so far gives the rate, a stretch as long as that one renews it.
                 if (run_n_ >= kRunSwaps && run_n_ >= best_n_) { measured_hz_ = double(run_n_) / run_time_; best_n_ = run_n_; }
                 if (run_n_ >= kRunSwapsMax) { run_n_ = 0; run_time_ = 0.0; }
             } else {
