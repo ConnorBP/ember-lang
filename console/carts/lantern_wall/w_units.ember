@@ -45,6 +45,12 @@ fn w_early_points() -> i64 {
 
 // a new enemy at (x, y) in 1/256 px, walking to cell c
 fn w_spawn(e: i64[], kind: i64, x: i64, y: i64, c: i64) -> bool {
+    return w_spawn_from(e, kind, x, y, c, w_lamp_len(x, y));
+}
+
+// d0 is the way to the lantern its early share is measured against: its own at the gate; an escort takes its ram's, so
+// dust shed beside the lantern does not count as stopped early (letting the ram come close would pay otherwise)
+fn w_spawn_from(e: i64[], kind: i64, x: i64, y: i64, c: i64, d0: i64) -> bool {
     let i: i64 = w_free_slot(e);
     if (i < 0) { return false; }
     let b: i64 = i * ES;
@@ -60,7 +66,7 @@ fn w_spawn(e: i64[], kind: i64, x: i64, y: i64, c: i64) -> bool {
     e[b + EF_ST] = SIEGE_SPAWN_T;
     e[b + EF_FL] = 0;
     e[b + EF_AGE] = 0;
-    e[b + EF_D0] = w_lamp_len(x, y);
+    e[b + EF_D0] = d0;
     g_w_spawned += 1;
     return true;
 }
@@ -227,8 +233,8 @@ fn w_siege_escort(e: i64[], i: i64) {
     let b: i64 = i * ES;
     e[b + EF_ST] = SIEGE_SPAWN_T;
     let c: i64 = e[b + EF_CELL];
-    w_spawn(e, E_DUST, e[b + EF_X], e[b + EF_Y], c);
-    w_spawn(e, E_DUST, e[b + EF_X], e[b + EF_Y], c);
+    w_spawn_from(e, E_DUST, e[b + EF_X], e[b + EF_Y], c, e[b + EF_D0]);
+    w_spawn_from(e, E_DUST, e[b + EF_X], e[b + EF_Y], c, e[b + EF_D0]);
     w_fx_add(3, e[b + EF_X] >> 8, e[b + EF_Y] >> 8, 14, 0, 12);
 }
 
