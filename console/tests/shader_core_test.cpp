@@ -985,6 +985,34 @@ int main(int argc, char** argv) {
     ok(lines >= 1 && lines <= 16, "stopped pixel: sixty pictures of it put a few lines into the log, not sixty (" + std::to_string(lines) + ")");
   }
 
+  // ---- a fill that stops on the processor says in the log that the rest of the grid is 0 (it gives up after eight stops in a row) ----
+  {
+    const std::string src =
+        "@grid(8, 8) @shader fn g(x: i64, y: i64) -> i64 { return 100 / (x - x); }\n"
+        "@shader fn v(x: f32, y: f32) -> i64 { return 1 + g[1, 1] % 7; }\n"
+        "@on_tick fn tick() { fill(g); shade(v); }\n";
+    char tmpl[] = "/tmp/shader_core_stderr.XXXXXX";
+    const int fd = mkstemp(tmpl);
+    ok(fd >= 0, "stopped fill: a file for stderr");
+    std::string said;
+    if (fd >= 0) {
+      std::fflush(stderr);
+      const int keep = dup(2);
+      dup2(fd, 2);
+      ok(load(src) >= 0, "stopped fill: the cart loads (got: " + diag().substr(0, 120) + ")");
+      for (int i = 0; i < 3; ++i) { ec_tick(0); (void)ec_framebuffer(); }
+      std::fflush(stderr);
+      dup2(keep, 2);
+      close(keep);
+      char b[2048]; ssize_t n;
+      lseek(fd, 0, SEEK_SET);
+      while ((n = read(fd, b, sizeof b)) > 0) said.append(b, size_t(n));
+      close(fd);
+      unlink(tmpl);
+    }
+    ok(said.find("the rest of the grid is 0") != std::string::npos, "stopped fill: the log says the rest of the grid is 0 (got: " + said.substr(0, 300) + ")");
+  }
+
   {   // a shader that asks the block world draws in an endless one as in a bounded one (the pictures themselves: shader_endless_test)
     auto drawn = [&](const char* make) {
       const std::string src = std::string(
