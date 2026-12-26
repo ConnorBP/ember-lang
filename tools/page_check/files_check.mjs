@@ -623,7 +623,8 @@ async function runModule(tag, hash) {
     check(await wait('EP.App.state.loaded', 90000), 'split: an older one-file draft of HOMEFIRE loads');
     await waitCart('homefire');
     check((await fileCount()) === 'Files (1)' && (await text()) === one && JSON.stringify(await keys()) === '["draft:homefire"]', 'split: it is one file, as it was saved, and nothing is written (' + await fileCount() + ')');
-    await selectAllAndType(one + '// more\n'); await settle();
+    // typed at the end: a paste of the whole 230 KB cart takes the page minutes on a busy machine, and the check is about the list of files
+    await ev('(function () { const e = EP.App.editor(); e.focus(); const ta = e.textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await insert('// more\n'); await settle();
     await reload();
     check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (1)' && (await text()).endsWith('// more\n'), 'split: an edit of that draft keeps it one file');
     await clickSel('#btnRevert'); await sleep(150);

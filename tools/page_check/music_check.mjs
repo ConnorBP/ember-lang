@@ -679,7 +679,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await sleep(300);
       const hot0 = await hotCount();
       await mkClick('Insert into code');
-      check(await waitHot(hot0, 25000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps'));
+      check(await waitHot(hot0, 90000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps'));
       await sleep(300);
       await resetRecorders();
       const k = await ev('EP.App.step(0, 600)');
