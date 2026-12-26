@@ -103,6 +103,19 @@ async function rules(modjs, bundle) {
   };
   const rich = blinkSet(60), poor = blinkSet(10);
   ok(rich.has(12) && rich.has(13) && !poor.has(12), 'HUD: the glimmer number blinks AMBER/GLOW at night when a loft is affordable, and not when it is not');
+  // the dawn score: glow x 1000 plus a part of 0..999 that early kills raise; unspent glimmers count for nothing
+  S.setupNight(2, false); S.idle(1);
+  const sc = (glow, gold, early, spawned) => S.dawnScore(glow, gold, early, spawned);
+  ok(sc(7, 0, 0, 40) === 7000 && sc(7, 900, 0, 40) === 7000, 'score: glimmers left unspent add nothing (0 foes early: ' + sc(7, 0, 0, 40) + ' with none left, ' + sc(7, 900, 0, 40) + ' with 900)');
+  ok(sc(7, 0, 4000, 40) === 7000 + Math.floor(Math.floor(4000 / 40) * 999 / 100), 'score: the early part is the average percent of the way left, scaled to 999 (' + sc(7, 0, 4000, 40) + ')');
+  ok(sc(7, 0, 0, 40) < sc(7, 0, 2000, 40) && sc(7, 0, 2000, 40) < sc(7, 0, 4000, 40) && sc(10, 0, 0, 40) > sc(7, 0, 4000, 40), 'score: earlier kills pay more, and one more glow still outweighs the whole early part');
+  // every night: the reference plan's early part is a real reward (at least 100 of 999), and the points are the glow plus exactly that part
+  for (let n = 0; n < 8; n++) {
+    S.setupNight(n, false); S.idle(1);
+    const r = P.playPlan(S, refs[n]);
+    const st = S.st(0), e = S.earlyCount(), part = st.score - r.glow * 1000;
+    ok(r.win && part >= 100 && part <= 999, 'night ' + (n + 1) + ': the reference plan scores its glow plus ' + part + ' for early kills (' + Math.round(e[0] / e[1]) + ' pct of the way left), above the same glow without building');
+  }
 }
 
 // the ending's sunrise and lanterns

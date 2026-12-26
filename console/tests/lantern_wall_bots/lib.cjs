@@ -96,6 +96,13 @@ fn tick() {
         tracen(w_alive());
     } else if (op == 16) {
         tracen(g_w_end_t); tracen(g_w_msg); tracen(g_w_gate_t);
+    } else if (op == 17) {
+        // the dawn score of a won night from a made-up end state: glow (low byte of arg0), glimmers (the rest of arg0), the early sum arg1, foes appeared arg2
+        g_w_glow = load(55) & 255; g_w_gold = load(55) >> 8; g_w_early = load(56); g_w_spawned = load(57);
+        w_finish(true);
+        tracen(g_w_score);
+    } else if (op == 18) {
+        tracen(g_w_early); tracen(g_w_spawned);
     } else if (op == 14) {
         w_remember();
         tracen(g_w_lmap);
@@ -196,6 +203,8 @@ class Sess {
   leaks() { return this.op(12); }
   foe(k) { return this.op(13, k); }
   remember() { return this.op(14); }
+  dawnScore(glow, gold, early, spawned) { return this.op(17, glow | (gold << 8), early, spawned)[0]; }
+  earlyCount() { return this.op(18); }
   setGold(g) { return this.op(8, g); }
   spawn(kind, cell, n) { return this.op(15, kind, cell, n)[0]; }
   endInfo() { return this.op(16); }

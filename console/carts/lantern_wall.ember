@@ -205,6 +205,7 @@ const EF_BASH: i64 = 8;
 const EF_ST: i64 = 9;       // siege: ticks to the next escort
 const EF_FL: i64 = 10;      // hit flash
 const EF_AGE: i64 = 11;
+const EF_D0: i64 = 12;       // its straight-line distance to the lantern when it appeared (the score counts how far out each foe was put out)
 // --- end import: constants.ember ---
 // --- begin import: w_globals.ember ---
 // LANTERN WALL - the board's globals: terrain, buildings, distance fields, the enemy pool, the night script and the effect ring.
@@ -1849,6 +1850,8 @@ global g_w_lmap: i64 = -1;       // the map of the remembered layout (REBUILD LA
 global g_w_leak_t: i64 = 0;      // the shake after a leak
 global g_w_leak_by: i64[7] = [0, 0, 0, 0, 0, 0, 0];
 global g_w_kills: i64 = 0;
+global g_w_early: i64 = 0;       // the sum over the foes put out of how far from the lantern they still were, in percent of their start distance (0..100 each)
+global g_w_spawned: i64 = 0;     // foes that appeared this night (escorts too)
 global g_w_nrow: i64 = 0;
 global g_w_wave: i64 = 0;        // the wave being sent
 global g_w_nwave: i64 = 0;
@@ -2409,6 +2412,24 @@ fn w_free_slot(e: i64[]) -> i64 {
     return -1;
 }
 
+// the straight-line length to the lantern in 1/256 px (the same measure the fliers use)
+fn w_lamp_len(x: i64, y: i64) -> i64 {
+    let ax: i64 = abs_i64((w_x(g_w_lamp) * CELL + 8) * 256 - x);
+    let ay: i64 = abs_i64((w_y(g_w_lamp) * CELL + 8) * 256 - y);
+    return max_i64(ax, ay) + (min_i64(ax, ay) * 3) / 8;
+}
+
+// the night's second score part, 0..999: the earlier foes are put out (the farther from the lantern, as a share of the way they
+// had to walk), the more it pays; a foe that is never put out adds nothing. Good building raises it; glimmers left unspent do not.
+fn w_early_pct() -> i64 {
+    if (g_w_spawned <= 0) { return 0; }
+    return g_w_early / g_w_spawned;
+}
+
+fn w_early_points() -> i64 {
+    return min_i64(999, w_early_pct() * 999 / 100);
+}
+
 // a new enemy at (x, y) in 1/256 px, walking to cell c
 fn w_spawn(e: i64[], kind: i64, x: i64, y: i64, c: i64) -> bool {
     let i: i64 = w_free_slot(e);
@@ -2426,6 +2447,8 @@ fn w_spawn(e: i64[], kind: i64, x: i64, y: i64, c: i64) -> bool {
     e[b + EF_ST] = SIEGE_SPAWN_T;
     e[b + EF_FL] = 0;
     e[b + EF_AGE] = 0;
+    e[b + EF_D0] = w_lamp_len(x, y);
+    g_w_spawned += 1;
     return true;
 }
 
@@ -2448,6 +2471,7 @@ fn w_kill(e: i64[], i: i64) {
     let y: i64 = e[b + EF_Y] >> 8;
     g_w_gold += EN_GOLD[k];
     g_w_kills += 1;
+    g_w_early += min_i64(100, w_lamp_len(e[b + EF_X], e[b + EF_Y]) * 100 / max_i64(1, e[b + EF_D0]));
     e[b + EF_K] = 0;
     w_fx_add(2, x, y, 0, 0, 14);
     w_fx_add(4, x, y - 6, EN_GOLD[k], 0, 28);
@@ -3464,19 +3488,24 @@ fn w_draw_dawn() {
         num(g_w_night + 1);
         for (let mut i: i64 = 0; i < 3; i += 1) { spr(i < g_w_stars ? 47 : 48, 60 + i * 14, 54, 0); }
         color(FROST);
-        cursor(26, 68);
+        cursor(26, 63);
         text("GLOW LEFT ");
         num(g_w_glow);
-        text("  GLIMMERS ");
-        num(g_w_gold);
-        cursor(26, 78);
+        cursor(26, 71);
+        text("FOES STOPPED EARLY ");
+        num(w_early_pct());
+        text(" PCT");
+        cursor(26, 79);
         text("SCORE ");
         color(GLOW);
         num(g_w_score);
         if (g_w_newbest) { color(AMBER); text("  NEW BEST"); }
         else { color(FOG); text("  BEST "); num(g_w_best); }
+        color(FOG);
+        cursor(26, 87);
+        text("SCORE: GLOW X1000 + EARLY");
         color(AMBER);
-        cursor(26, 90);
+        cursor(26, 96);
         if (g_w_night + 1 == NIGHTS) { text("THE WALL HAS HELD."); }
         else { text("NEXT: NIGHT "); num(g_w_night + 2); }
         color(GLOW);
@@ -3584,6 +3613,8 @@ fn w_enter(arg: i64) {
     g_w_t = 0;
     g_w_wave = 0;
     g_w_kills = 0;
+    g_w_early = 0;
+    g_w_spawned = 0;
     g_w_spd = 1;
     g_w_win = 0;
     g_w_msgt = 0;
@@ -3641,7 +3672,7 @@ fn w_finish(win: bool) {
     }
     let n: i64 = g_w_night;
     g_w_stars = 1 + (g_w_glow >= 7 ? 1 : 0) + (g_w_glow >= GLOW_MAX ? 1 : 0);
-    g_w_score = g_w_glow * 1000 + min_i64(g_w_gold, 999);
+    g_w_score = g_w_glow * 1000 + w_early_points();
     g_w_best = g_sv[SAV_BEST + n];
     g_w_newbest = g_w_score > g_w_best;
     if (g_w_newbest) { g_sv[SAV_BEST + n] = g_w_score; }
