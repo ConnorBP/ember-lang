@@ -639,6 +639,37 @@ bool worlds_ok(bool naive) {
   return fresh && back && n1 > 0 && n12 > 0 && m1 == 0 && m12 == n12 && erased_now && list_ok && list_after;
 }
 
+// a list that was asked for before an erase is not taken after it: the game asks for the list, the player erases world 12 in the same tick, the game asks again.
+// The first answer was read before the erase and still names world 12; taken, the menu would show a world that is gone until the next erase.
+bool list_not_stale() {
+  vox::reg_test_knob(0, 0);
+  Dir d;
+  Host h;
+  h.base = d.base();
+  const Plan p{20, 21, 40, 36};
+  if (!start(h, 0, 0)) return false;
+  cmd(9, 12); tick(h, 4); settle(h);
+  cmd(1, p.px, 8, p.pz, p.px + 7, 19, p.pz + 7, 0); tick(h, 3);
+  cmd(9, 1); tick(h, 4); settle(h);
+  cmd(1, p.tx, 20, p.tz, p.tx + 2, 44, p.tz + 2, 7); tick(h, 3);
+  h.flush();
+  int64_t c0 = vox::reg_world_count();
+  for (int t = 0; t < 40 && c0 == -1; ++t) { tick(h); c0 = vox::reg_world_count(); }
+  const bool both = c0 == 2;
+  vox::reg_erase_world(5);                             // (an erase of a world that is not stored: the list is to be asked again)
+  const int64_t a1 = vox::reg_world_count();           // the first list is on its way
+  const int64_t e = vox::reg_erase_world(12);
+  const int64_t a2 = vox::reg_world_count();           // asked again after the erase
+  int64_t c1 = a2;
+  for (int t = 0; t < 80 && c1 == -1; ++t) { tick(h); c1 = vox::reg_world_count(); }
+  tick(h, 6);                                          // (every answer is in)
+  const int64_t c2 = vox::reg_world_count();
+  const bool good = both && a1 == -1 && e == 1 && a2 == -1 && c1 == 1 && c2 == 1 && vox::reg_world_nth(0) == 1 && vox::reg_world_nth(1) == 0;
+  stop(h);
+  std::printf("list after an erase: both %d a1 %d e %d a2 %d c1 %d c2 %d first %d\n", both, int(a1), int(e), int(a2), int(c1), int(c2), int(vox::reg_world_nth(0)));
+  return good;
+}
+
 // the names the list of worlds reads: only exact region files; a temporary file, a stranger and a cut name are not worlds
 bool list_names_ok(bool lax) {
   Dir d;
@@ -971,6 +1002,7 @@ int main(int argc, char** argv) {
   // ---- several worlds
   ok(worlds_ok(false), "worlds 1 and 12 side by side: each has its own land and changes, erasing world 1 leaves world 12's files");
   control("worlds: an erase by the start of the name takes world 12 along", !worlds_ok(true));
+  ok(list_not_stale(), "worlds: a list asked for before an erase is not taken after it (the erased world is not listed)");
   ok(list_names_ok(false), "the list of the stored worlds reads exact region file names only (a temporary file, a stranger, a cut name and a folder are not worlds; a negative number is)");
   control("worlds: a list that takes a temporary file as a world", !list_names_ok(true));
 

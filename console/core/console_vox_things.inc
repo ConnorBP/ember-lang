@@ -148,6 +148,9 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
         if (f == g_th.end()) continue;
         Th& t = f->second;
         if (t.kind == kind && t.x == x && t.y == y && t.z == z && t.w[3] == d) {
+            // A thing that has not been woken yet (the cart has a @wake function that has not run for it, so thing_near does not list it) is not replaced: the cart
+            // cannot see it, and the put of a game that makes its crate once ("none here, so make one") would wipe the stored crate it is about to be handed. The answer is 0.
+            if (t.pend) return 0;
             if (t.w[0] != a || t.w[1] != b || t.w[2] != c || t.last != g_clock) { t.w[0] = a; t.w[1] = b; t.w[2] = c; t.last = g_clock; reg_note(cx, cz); }
             t.here = true;
             return id;

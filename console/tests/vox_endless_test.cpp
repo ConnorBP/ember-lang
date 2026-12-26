@@ -1922,6 +1922,77 @@ fn wake_probe() {
     std::string two = cart + "\n@wake\nfn woke2(id: i64, kind: i64, slept: i64) { }\n";
     ok(!load_cart(two, 1), "two @wake functions are refused");
   }
+  // ---- the calls of one tick share a budget: a function that runs to its limit for every thing does not get 256 such calls in a tick (51 million units beside a tick of 2 million)
+  {
+    std::string t = cart;
+    const std::string cnt = "    save(0, load(0) + 1);";
+    t.replace(t.find(cnt), cnt.size(), cnt + "\n    let mut spin: i64 = 0;\n    while (true) { spin += 1; }");
+    const bool loaded = load_cart(t, 0);
+    ok(loaded, "a @wake function that never returns loads");
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    int ticks = 0;
+    for (; ticks < 12000 && ec_saves()[11] == 0; ++ticks) ec_tick(0);
+    const int32_t* sv = ec_saves();
+    ok(sv[11] == 1 && sv[0] == 500, "@wake at its limit: every thing is still asked for once (" + std::to_string(sv[0]) + " calls)");
+    ok(sv[8] >= 1 && sv[8] <= 2, "@wake at its limit: the calls of a tick share a budget, so two of 200,000 units run in a tick and not 256 (" + std::to_string(sv[8]) + " was the most)");
+  }
+  // ---- a thing that has not been woken is not replaced: a game that makes its crate when it sees none ("thing_near says 0, so thing_put") asks while the piece is being made,
+  // when its stored crate is there and hidden; the put must not wipe what the crate holds
+  {
+    std::string c2 = std::string(kCartCommon) + R"EMB(
+@land
+fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
+global stage: i64 = 0;
+global c: i64 = 0;
+global bx: i64 = 0;
+global bz: i64 = 0;
+@wake
+fn woke(id: i64, kind: i64, slept: i64) { save(0, load(0) + 1); }
+fn crate_x(k: i64) -> i64 { return bx - 40 + (k % 5) * 16 + 5; }
+fn crate_z(k: i64) -> i64 { return bz - 40 + (k / 5) * 16 + 5; }
+fn crates(first: bool) {
+    let mut found: i64 = 0;
+    let mut wrong: i64 = 0;
+    for (let mut k: i64 = 0; k < 25; k += 1) {
+        let x: i64 = crate_x(k);
+        let z: i64 = crate_z(k);
+        if (thing_near(x, z, 0, 2) == 0) {
+            if (thing_put(2, x, 40, z, first ? 1000 + k : 0, 0, 0, 0) > 0 && !first) { save(2, load(2) + 1); }
+        } else {
+            found += 1;
+            if (thing_get(thing_nth(0), 4) != 1000 + k) { wrong += 1; }
+        }
+    }
+    save(3, found);
+    save(4, wrong);
+}
+fn clobber_probe() {
+    let r: i64 = vox_ready();
+    if (stage == 0 && r >= 90 && frame() > 100) { bx = px / 256; bz = pz / 256; crates(true); stage = 1; c = 0; }
+    else if (stage == 1) { c += 1; if (c >= 20) { px = px + 1000000 * 256; stage = 2; c = 0; } }
+    else if (stage == 2) { c += 1; if (c >= 400) { px = px - 1000000 * 256; stage = 3; c = 0; } }
+    else if (stage == 3) {
+        crates(false);
+        c += 1;
+        if (r >= 90 && c > 30) { stage = 4; save(11, 1); }
+    }
+}
+)EMB";
+    c2.replace(c2.find("fn tick() {\n") + 12, 0, "    clobber_probe();\n");
+    { const size_t q = c2.find("global dx: i64 = 40;"); c2.replace(q, 20, "global dx: i64 = 0;"); }
+    for (int be = 1; be >= 0; --be) {
+      const std::string tag = std::string(" (") + (be ? "interpreter" : "default back end") + ")";
+      const bool loaded = load_cart(c2, be);
+      ok(loaded, "the cart that makes its crates once loads" + tag);
+      if (!loaded) { std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr()); continue; }
+      for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+      for (int t = 0; t < 12000 && ec_saves()[11] == 0; ++t) ec_tick(0);
+      const int32_t* sv = ec_saves();
+      ok(sv[11] == 1 && sv[0] == 25 && sv[3] == 25, "@wake: the 25 crates come back and are woken once each (" + std::to_string(sv[3]) + " found, " + std::to_string(sv[0]) + " woken)" + tag);
+      ok(sv[2] == 0 && sv[4] == 0, "@wake: a put at the place of a crate that has not been woken answers 0 and the crate keeps what it holds (" + std::to_string(sv[2]) + " puts taken, " + std::to_string(sv[4]) + " crates wiped)" + tag);
+    }
+    vox::wake_set_active(false);
+  }
 }
 
 

@@ -1117,15 +1117,20 @@ bool land_rule(void* ctx, int64_t x0, int64_t z0, int64_t* units) {
     return true;
 }
 
-// @wake: the things whose pieces are ready wake, at most 256 a tick (the rest wait, hidden, and vox_ready says 0 until they are done)
+// @wake: the things whose pieces are ready wake, at most 256 a tick (the rest wait, hidden, and vox_ready says 0 until they are done).
+// The calls of one tick share a budget as the land rule's pieces do: a cheap function (a plant that grows by the ticks it slept) wakes 256 things in a tick, a costly one
+// fewer, so the work a cart gets outside its tick stays small whatever it writes. One call always runs.
 constexpr int kWakesTick = 256;
-constexpr int64_t kWakeBudget = 200000;   // one call at most
+constexpr int64_t kWakeBudget = 200000;       // one call at most
+constexpr int64_t kWakeTickBudget = 300000;   // the calls of one tick together: no further call starts once this is spent
+constexpr int64_t kWakeCallCost = 100;        // the console's own work for one call
 void wake_things(Module& m) {
     if (m.wake_slot < 0) return;
-    int64_t id = 0, kind = 0, slept = 0;
-    for (int n = 0; n < kWakesTick && vox::wake_take(&id, &kind, &slept); ++n) {
+    int64_t id = 0, kind = 0, slept = 0, spent = 0;
+    for (int n = 0; n < kWakesTick && spent < kWakeTickBudget && vox::wake_take(&id, &kind, &slept); ++n) {
         wake_current_set(id, kind, slept);
         const CallOutcome o = run_slot(m, m.wake_slot, kWakeBudget, "@wake");
+        spent += o.used + kWakeCallCost;
         if (o.trapped) {
             device_log_text("wake: the @wake function '" + m.wake_name + "' failed for the thing " + std::to_string(id) + " (kind " + std::to_string(kind) + ", slept " + std::to_string(slept) + " ticks) after " + std::to_string(o.used) + " units: " + o.message);
             continue;   // the thing stays as it was, awake and unchanged

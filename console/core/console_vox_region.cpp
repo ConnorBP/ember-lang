@@ -89,6 +89,7 @@ std::deque<Job> g_out;
 int g_wl_state = 0;                  // 0 not asked (or to be asked again), 1 asked, 2 here
 std::vector<int64_t> g_wl;           // ascending, no number twice
 int64_t g_wl_retry = 0;              // a failed list is asked again at this tick
+int g_wl_old = 0;                    // lists asked for before an erase and not answered yet: their answers are from before it and are not taken
 Job g_cur;
 std::vector<uint8_t> g_buf;
 int64_t g_tick = 0, g_last_save = -(int64_t(1) << 40), g_counter = 0;
@@ -527,7 +528,7 @@ void reg_attach(bool on) {
         g_out.clear();
         g_orphans_open = g_erases_open = 0;
         g_cur = Job();
-        g_wl_state = 0; g_wl.clear(); g_wl_retry = 0;
+        g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0;
         regs_clear();
         things_reset_awake();
         g_nedits = g_bytes = 0;
@@ -576,6 +577,7 @@ int64_t reg_erase_world(int64_t id) {
         else ++it;
     }
     Job j;
+    if (g_wl_state == 1) ++g_wl_old;   // a list that is on its way was asked for before this erase: it may still name the world, so its answer is dropped
     g_wl_state = 0;   // the list is asked for again (after the erase: the host does its jobs in order)
     g_wl.erase(std::remove(g_wl.begin(), g_wl.end(), id), g_wl.end());
     j.kind = kRegErase;
@@ -829,6 +831,7 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
     }
 }
 void reg_listed(int status, int count) {
+    if (g_wl_old > 0) { --g_wl_old; return; }   // the answer to a list asked for before an erase (the host answers in the order it was asked)
     if (g_wl_state != 1) return;
     if (status == 1 && count >= 0 && count <= kWorldsMax && g_buf.size() >= size_t(count) * 8) {
         std::vector<int64_t> v;
@@ -869,7 +872,7 @@ RegStats reg_stats() {
 void reg_test_knob(int which, int value) {
     if (which == 0) {   // forget everything (a new test)
         std::memset(g_knob, 0, sizeof g_knob);
-        regs_clear(); things_reset_awake(); th_state().wake_on = false; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
+        regs_clear(); things_reset_awake(); th_state().wake_on = false; g_wl_state = 0; g_wl.clear(); g_wl_retry = 0; g_wl_old = 0; g_th_next = 0; g_clock = 0; g_out.clear(); g_stats = RegStats(); g_att = false; g_tick = 0; g_last_save = -(int64_t(1) << 40); g_counter = 0;
         g_nedits = g_bytes = g_orphans_open = g_erases_open = 0; g_lost = g_full_said = g_dmg_said = g_lock_said = g_limit_said = false; g_world_set = false; g_msg_ready = false;
         return;
     }
