@@ -2050,6 +2050,7 @@ bool shape_ok(const NativeSig& s, std::string* why) {
     } else if (all('I')) {
         if (n <= 3) ok = true;                              // returns I, D, F or V
         else if (n == 4) ok = is('I') || is('V');
+        else if (n <= 8) ok = is('I');                      // thing_put (the interpreter's dispatcher takes up to eight int64 words)
     } else if (all('D')) {
         if (n == 1 || n == 2) ok = is('D') || is('I');
         else if (n == 3) ok = is('D');
