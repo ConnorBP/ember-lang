@@ -446,7 +446,13 @@ static bool test_permission_policy(const std::string& bundler, const std::string
                                    const fs::path& tmp) {
     const fs::path src = tmp / "permissions.ember", out = tmp / "permissions.exe";
     const fs::path log = tmp / "permissions.log";
+    // console output is free: a program that only prints is bundled and runs without a permission
     if (!write_source(src, "fn main() -> i64 { print(\"\"); return 0; }\n")) return false;
+    if (bundle(bundler, stub, src.string(), out.string(), "") != 0 || run_bundled(out.string()) != 0) {
+        std::fprintf(stderr, "  permissions: a program that prints needs no permission\n"); return false;
+    }
+    // a file native does need one
+    if (!write_source(src, "fn main() -> i64 { return file_exists(\"no such file\"); }\n")) return false;
     std::string args = quote(src.string()) + " " + quote(out.string()) + " --stub " + quote(stub);
     int rc = run_captured(bundler, args, log);
     const std::string denied = read_text(log);
