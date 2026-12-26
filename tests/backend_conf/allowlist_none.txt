@@ -221,6 +221,7 @@ valid_for_each_single.ember	refused:aggregate_slot
 valid_foreach_blist.ember	native-skip:gc-heap
 valid_foreach_blist_coroutine.ember	frontend
 valid_foreach_fixed_array.ember	refused:CopyBytes
+valid_foreach_remove_while_walking_map.ember	refused:aggregate_slot
 valid_fstring_format_specs.ember	frontend
 valid_fstring_spec_align_width.ember	refused:native:string_format_i64,native:string_length
 valid_fstruct_abi_s12.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
