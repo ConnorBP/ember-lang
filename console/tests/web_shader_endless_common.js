@@ -22,6 +22,7 @@ const EPART = window.EPART, PAGE = window.EPAGE;
     }
     const cart = await (await fetch('../tests/shaders_vox/endless_view.ember')).text();
     const repl = (t, a, b) => { const i = t.indexOf(a); ok(i >= 0, 'text to change is there: ' + a.slice(0, 30)); return i < 0 ? t : t.slice(0, i) + b + t.slice(i + a.length); };
+    let sunCart = false;   // the cart with its light taken from the sun map (vox_sun, vox_sunlit)
     const cartFor = (p) => {
       let t = cart;
       t = repl(t, 'const DX: i64 = 0;', 'const DX: i64 = ' + p.dx + ';');
@@ -31,6 +32,11 @@ const EPART = window.EPART, PAGE = window.EPAGE;
       t = repl(t, 'const YAW: i64 = 0;', 'const YAW: i64 = ' + p.yaw + ';');
       if (p.walk) t = repl(t, '@on_tick\nfn tick() {\n    cls(0);\n    vox_cam(PX + DX * 256, PY, PZ + DZ * 256);', 'global g_t: i64 = 0;\n\n@on_tick\nfn tick() {\n    cls(0);\n    if (g_t < ' + (p.stop || 1000000) + ') { g_t += 1; }\n    vox_cam(PX + DX * 256 + g_t * ' + p.walk + ', PY, PZ + DZ * 256);');
       if (p.see) t = repl(t, 'walk(vox, eye, d, REACH)', 'vox_see(x, y, REACH)');
+      if (sunCart) {
+        t = repl(t, '    let s: f32 = vox_clear(h.at, sun, 64.0f);', '    let s: f32 = vox_sunlit(h);');
+        t = repl(t, '    return lit(c, clamp(b as i64, 0, 100));', '    return lit(9 + ((s * 5.99f) as i64), 100);');
+        t = repl(t, 'fn tick() {\n    cls(0);', 'fn tick() {\n    cls(0);\n    vox_sun(500, 800, 300);');
+      }
       return t;
     };
     const pose = (o) => Object.assign({ dx: 0, dz: 0, px: 40, pz: 40, yaw: 0, walk: 0, stop: 0, see: false }, o);
@@ -183,6 +189,23 @@ const EPART = window.EPART, PAGE = window.EPAGE;
         ok(df.ok && eq && colours(g) >= 5, 'after a walk of ' + stop + ' blocks the chip draws the processor\'s picture and its pieces equal the window');
         ok(same(g, fr), 'after a walk of ' + stop + ' blocks the chip\'s picture is the one of a world made fresh there, to the bit');
       }
+    }
+    // 4b. the sun map in an endless world: at places far out, at the seam, and after a walk (the sweep's home against the call's)
+    if (typeof M._ec_shade_sun === 'function') {
+      sunCart = true;
+      let sb = 0, sn = 0, lit = 0;
+      const sunPoses = [pose({ yaw: 300 }), pose({ yaw: 300, dx: 100000000, dz: -50000000 }), pose({ yaw: 300, dx: -3000000, dz: -77777760 }),
+                        pose({ yaw: 300, dx: 768, dz: 512, px: 3, pz: 3 }), pose({ yaw: 700, walk: 256, stop: 300 }), pose({ yaw: 700, walk: 256, stop: 700 })];
+      for (const p of sunPoses) {
+        const g = gpuPic(p), c = cpuPic(p), df = cmp(g, c);
+        sn++; if (!df.ok) { sb++; say('  sun endless pose ' + JSON.stringify(p) + ': ' + df.n + ' px differ, light ' + df.light); }
+        let kinds = 0; for (let k = 9; k <= 14; k++) { let n = 0; for (let i = 0; i < g.idx.length; i++) if (g.idx[i] === k) n++; if (n > 40) kinds++; }
+        if (kinds >= 2) lit++;
+      }
+      say('SUN_ENDLESS_WEB ' + sn + ' pictures, ' + sb + ' differ from the processor, ' + lit + ' with shadows');
+      ok(sb === 0, 'the sun map in an endless world: the chip draws the processor\'s picture (' + sb + ' of ' + sn + ' differ)');
+      ok(lit >= sn - 1, 'the pictures hold shadows (' + lit + ' of ' + sn + ')');
+      sunCart = false;
     }
     // 5. the cart starts again without the host being told, and a lost and restored context
     {

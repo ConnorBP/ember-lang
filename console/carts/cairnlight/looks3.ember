@@ -145,9 +145,9 @@ fn load_textures_f() {
 }
 
 fn load_blocks_c() {
-    blk(B_MUD, false, 0);
-    blk(B_SNOW, true, 0);
-    blk(B_ICE, false, 0);
+    blk(B_MUD, false, 512);
+    blk(B_SNOW, true, 512);
+    blk(B_ICE, false, 512);
     blk(B_SKYIRON, false, 0);
     blk(B_SPROUT, false, BF_CROSS);
     blk(B_RIMEKALE, false, BF_CROSS);

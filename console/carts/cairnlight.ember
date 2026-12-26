@@ -413,33 +413,33 @@ fn side_tex(id: i64) -> i64 {
 fn load_textures_a() {
     vox_tex(r"""
         44e44444
-        44444144
+        44444444
         144444e4
-        44e44444
-        44444414
+        44444444
+        44444444
         e4444444
-        44414e44
+        44444444
         44444444
     """, T_TURF_TOP);
     vox_tex(r"""
-        4e414e44
-        14441414
-        88b88188
-        81888b88
-        88188818
-        b8888818
-        88188b88
-        18888188
+        4e444e44
+        44441444
+        88888188
+        88888888
+        88888888
+        b8888888
+        88888b88
+        88888888
     """, T_TURF_SIDE);
     vox_tex(r"""
-        88b88188
-        81888b88
-        88188818
+        88888188
+        88888888
+        88888888
         b8888818
-        88188b88
-        18b88188
+        88888b88
+        88888888
         88818888
-        81888b81
+        88888888
     """, T_LOAM);
     vox_tex(r"""
         33335333
@@ -452,14 +452,14 @@ fn load_textures_a() {
         35333332
     """, T_SLATE);
     vox_tex(r"""
-        ddddbddd
-        dbddddbd
         dddddddd
-        ddbddddd
         dddddbdd
-        bddddddd
-        dddbdddd
-        dddddddb
+        dddddddd
+        dbdddddd
+        dddddddd
+        dddddddd
+        ddddddbd
+        dddddddd
     """, T_SAND);
     vox_tex(r"""
         ffff6fff
@@ -558,17 +558,17 @@ fn load_textures_b() {
 
 // a block: texture on the four sides, texture on top, flags (1 liquid, 2 glowing, 4 holes, 8 not a target)
 fn load_blocks() {
-    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 0);
-    vox_block(B_LOAM, T_LOAM, T_LOAM, 0);
-    vox_block(B_SLATE, T_SLATE, T_SLATE, 0);
-    vox_block(B_SAND, T_SAND, T_SAND, 0);
+    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 512);
+    vox_block(B_LOAM, T_LOAM, T_LOAM, 512);
+    vox_block(B_SLATE, T_SLATE, T_SLATE, 512);
+    vox_block(B_SAND, T_SAND, T_SAND, 512);
     vox_block(B_WATER, T_WATER, T_WATER, 1);
     vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
     vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
     vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
     vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
     vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
-    vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
+    vox_block(B_KEEL, T_KEEL, T_KEEL, 512);
 }
 
 fn load_sprites() {
@@ -2362,8 +2362,8 @@ fn load_blocks_b() {
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);
     blk(B_GLASS, false, 4);
-    blk(B_TINSTONE, false, 0);
-    blk(B_COPPERSTONE, false, 0);
+    blk(B_TINSTONE, false, 512);
+    blk(B_COPPERSTONE, false, 512);
     blk(B_LAMP, false, 2 + 14 * 16);
     blk(B_LAMP_OUT, false, 0);
     blk(B_GLAZED, false, 2 + 14 * 16);
@@ -2696,9 +2696,9 @@ fn load_textures_f() {
 }
 
 fn load_blocks_c() {
-    blk(B_MUD, false, 0);
-    blk(B_SNOW, true, 0);
-    blk(B_ICE, false, 0);
+    blk(B_MUD, false, 512);
+    blk(B_SNOW, true, 512);
+    blk(B_ICE, false, 512);
     blk(B_SKYIRON, false, 0);
     blk(B_SPROUT, false, BF_CROSS);
     blk(B_RIMEKALE, false, BF_CROSS);
@@ -8291,7 +8291,11 @@ global gl_fogw: f32 = 15.2;
 global gl_sun: vec3;                // the direction to the sun, one long
 global gl_moon: vec3;
 global gl_day: f32 = 1.0;           // how much daylight there is: 1 noon, 0 night
+global gl_sun_ok: i64 = 0;          // 1 once the map of the shadows is ready for the sun's direction
 global gl_sunk: f32 = 1.0;          // how strongly the sun lights things: 0 at the horizon
+global gl_beam: vec3;               // the light that throws the shadows: the sun, or the moon at night; gl_beams how strong it is
+global gl_beams: f32 = 1.0;
+global gl_glow: f32 = 0.0;            // how warm the sun's light is: 1 when it stands low
 global gl_dusk: f32 = 0.0;          // 1 when the sun stands on the horizon: the glow of dusk and dawn
 global gl_sx: f32 = 1.0;            // the sun's direction on the ground, one long
 global gl_sz: f32 = 0.0;
@@ -8304,8 +8308,6 @@ global gl_mz: i64 = 0 - 1;
 global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
-const GL_SUN_EXACT: i64 = 0;        // 0: the sun by sample points (fast); 1: the exact shadow walk, vox_clear
-const GL_SHADOW: f32 = 24.0;        // how far a shadow ray looks for the sun, in blocks
 
 const GL_PI: f32 = 3.14159265;
 
@@ -8335,15 +8337,33 @@ fn gl_sky_setup() {
     if (tt < 28800) { th = GL_PI * tt as f32 / 28800.0f; } else { th = GL_PI + GL_PI * (tt - 28800) as f32 / 14400.0f; }
     let sx: f32 = cos(th);
     let sy: f32 = sin(th);
-    gl_sun = normalize(vec3(sx, sy * 1.1f, 0.34f + 0.2f * sx));
+    // it keeps to one upright plane (x to z as 1 to 0.42) all day: shadows grow and shrink and never turn, so nothing crawls over the land
+    gl_sun = normalize(vec3(sx, sy * 1.1f, sx * 0.42f));
     gl_moon = vec3(0.0f - gl_sun.x, 0.0f - gl_sun.y, 0.0f - gl_sun.z);
     let hl: f32 = sqrt(gl_sun.x * gl_sun.x + gl_sun.z * gl_sun.z) + 0.0001f;
     gl_sx = gl_sun.x / hl;
     gl_sz = gl_sun.z / hl;
     let n: f32 = gl_night();
     gl_day = 1.0f - n;
+    // the light that throws the shadows: the sun, or the moon (it stands opposite); they change over at the horizon, where both are dark. What a face gets of it is counted from a
+    // place a little to the south when it stands high, so that at noon the south sides are lit and not only the tops
+    // The shadows never grow longer than two and a half times what throws them: a lower sun would lay the whole valley in the shade of its hills for a third of the day
+    // the sun map (vox_sun) is swept along one fixed azimuth: the light stays in the plane x : z = 1 : 0.42 and only its height changes, so the lines of the map never turn and a
+    // shadow's edge only creeps one way. x and z are given as the whole numbers 1000 and 420 and the height alone moves: each rounded by itself (sx * 1000, sx * 420) let the
+    // plane swing by a thousandth from sweep to sweep, and every shadow's edge went there and back four times a second. The lowest height is 0.4 of the way along x.
+    let sgn: i64 = sx >= 0.0f ? 1 : 0 - 1;
+    let axs: f32 = max(abs(sx), 0.0001f);
+    if (sy >= 0.0f) {
+        gl_sun_ok = vox_sun(sgn * 1000, (min(max(sy * 1.1f / axs, 0.4f), 48.0f) * 1000.0f) as i64, sgn * 420);
+        gl_beam = normalize(vec3(sx, sy * 1.1f, sx * 0.42f + 0.34f * sy * sy));
+    } else {
+        gl_sun_ok = vox_sun(0 - sgn * 1000, (min(max(0.0f - sy * 1.1f / axs, 0.4f), 48.0f) * 1000.0f) as i64, 0 - sgn * 420);
+        gl_beam = normalize(vec3(0.0f - sx, 0.0f - sy * 1.1f, 0.34f * sy * sy - sx * 0.42f));
+    }
     gl_sunk = clamp(gl_sun.y * 4.0f, 0.0f, 1.0f) * (1.0f - 0.6f * n);
+    gl_beams = sy >= 0.0f ? 0.66f * gl_sunk : 0.2f * n * clamp(0.0f - gl_sun.y * 4.0f, 0.0f, 1.0f);
     gl_dusk = clamp(1.0f - abs(gl_sun.y) * 4.5f, 0.0f, 1.0f);
+    gl_glow = clamp((0.42f - gl_sun.y) * 4.0f, 0.0f, 1.0f) * clamp(gl_sun.y * 12.0f, 0.0f, 1.0f);   // the gold comes down from the tops, and goes up them again
     gl_cloud = clamp(0.3f + 0.22f * sin(day_index() as f32 * 2.1f) + (g_ashfall != 0 ? 0.35f : 0.0f), 0.1f, 0.95f);
     gl_lantern = 6.0f + 5.0f * n;
 }
@@ -8365,6 +8385,7 @@ fn gl_fog_setup() {
 // the camera, the pointed-at block and the great flame, for this tick
 fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
+    gl_hue_fill();
     gl_reach = gl_reach_now();
     gl_fog_setup();
     gl_wet = g_wet >= 2 ? 1 : 0;
@@ -8402,6 +8423,7 @@ fn gl_loading() {
     if (gl_on == 0) { return; }
     gl_wait += 1;
     vox_view();
+    gl_sky_setup();
     gl_warm = 1;
     shade(158, 142, 2, 2, land);
     gl_warm = 0;
@@ -8513,6 +8535,9 @@ fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
 }
 
 // ---- the land ----
+// the colour's cooler, deeper neighbour in the shade, and the light that keeps its brightness
+global gl_hue: u8[32];
+fn gl_hue_fill() { if (gl_hue[0] != 0) { return; } gl_hue[0] = 128 as u8; gl_hue[1] = 129 as u8; gl_hue[2] = 130 as u8; gl_hue[3] = 131 as u8; gl_hue[4] = 132 as u8; gl_hue[5] = 243 as u8; gl_hue[6] = 197 as u8; gl_hue[7] = 166 as u8; gl_hue[8] = 136 as u8; gl_hue[9] = 137 as u8; gl_hue[10] = 138 as u8; gl_hue[11] = 248 as u8; gl_hue[12] = 140 as u8; gl_hue[13] = 141 as u8; gl_hue[14] = 244 as u8; gl_hue[15] = 143 as u8; gl_hue[16] = 128 as u8; gl_hue[17] = 129 as u8; gl_hue[18] = 130 as u8; gl_hue[19] = 131 as u8; gl_hue[20] = 14 as u8; gl_hue[21] = 133 as u8; gl_hue[22] = 93 as u8; gl_hue[23] = 157 as u8; gl_hue[24] = 11 as u8; gl_hue[25] = 137 as u8; gl_hue[26] = 138 as u8; gl_hue[27] = 139 as u8; gl_hue[28] = 140 as u8; gl_hue[29] = 141 as u8; gl_hue[30] = 142 as u8; gl_hue[31] = 143 as u8; }
 // the warm colour a lamp's light turns a surface into (ordered dither, the more light the more of it)
 fn warmed(c: i64) -> i64 {
     if (c == C_MOSS || c == C_LICHEN) { return c; }   // turf only brightens (its two greens swapped for brown and sand showed as coarse stripes)
@@ -8528,15 +8553,6 @@ fn gl_plant(id: i64) -> bool { return id == B_REEDS || id == B_SPROUT || id == B
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
     if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
-    return 1.0;
-}
-// the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block
-fn gl_sun_ray(p: vec3, d: vec3, o: f32, n: i64, step: f32) -> f32 {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (i >= n) { return 1.0; }
-        let q: vec3 = p + d * (o + i as f32 * step);
-        if (gl_solid(floor(q.x) as i64, floor(q.y) as i64, floor(q.z) as i64) > 0.5) { return 0.0; }
-    }
     return 1.0;
 }
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
@@ -8586,7 +8602,8 @@ fn land(x: f32, y: f32) -> i64 {
     if (h.id == 0) { return sky_px(d, x, y); }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);
-    let col0: i64 = vox_paint(h);
+    let skin: i64 = vox_skin(h, 1.2);       // the block's own picture, at every distance
+    let col0: i64 = skin & 15;
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
     let wet: bool = (kind & 1) != 0;
@@ -8608,11 +8625,11 @@ fn land(x: f32, y: f32) -> i64 {
         b = 1.0;
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else {
-        let face: f32 = side == 0 || cross ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
+        let face: f32 = cross ? 1.0 - 0.35 * h.v : side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
         let corner: f32 = plain || cross ? 0.0 : lt.z;
-        let ao: f32 = 1.0 - 0.5 * corner;
-        let amb: f32 = sk * (0.29 + 0.27 * gl_day) * face * ao;
+        let ao: f32 = 1.0 - 0.62 * corner;
+        let amb: f32 = sk * (0.29 + 0.27 * gl_day - 0.07 * gl_sunk) * face * ao;
         let mut lamp: f32 = 0.0;
         if (lp > 0.0) {
             let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
@@ -8621,27 +8638,23 @@ fn land(x: f32, y: f32) -> i64 {
         // the lantern you carry
         let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
         let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
-        // the sun: only where nothing stands between the point and the sun
-        let mut sun: f32 = 0.0;
-        let facing: f32 = max(dot(n, gl_sun), 0.0);
-        if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
-            let mut seen: f32 = 0.0;
-            if (plain || cross) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
-            else if (sk > 0.12) {
-                // by 8 sample points along the sun's ray (the default). GL_SUN_EXACT 1 uses the exact vox_clear instead: whole shadows, no speckle, but on the handheld
-                // the day tour held 57.5 frames a second on average (29 of 48 seconds under 59) against 60.4 (1 under 59); the cause was not found
-                if (GL_SUN_EXACT == 1) { seen = vox_clear(h.at, gl_sun, GL_SHADOW); }
-                else { seen = gl_sun_ray(h.at + n * 0.5, gl_sun, 0.6 + 0.9 * dth * 2.0 / 1.5, 8, 2.0); }
-            }
-            sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
-        }
-        // moonlight on the faces that look to the moon (the open night is readable), and a little fill in the day's shade (a shaded face is never black)
-        let moon: f32 = max(dot(n, gl_moon), 0.0) * (1.0 - gl_day) * clamp((sk - 0.3) * 2.0, 0.0, 1.0) * 0.14 * (0.55 + 0.45 * ao);
+        // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit)
+        let mut seen: f32 = 0.0;
+        let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
+        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = vox_sunlit(h); }   // water never uses it
+        let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
+        // and a little fill in the day's shade (a shaded face is never black)
         let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
-        b = 0.075 + amb + lamp + carried + sun * 0.66 + moon + fill;
+        // while the sun stands low it gives the ground little (it only grazes it), so the long shadows of the evening would fade just when they are longest: the shade is
+        // deepened with the glow instead (up to three tenths, smoothly with the shadow's soft edge; none by day, none once the sun is down)
+        b = (0.075 + amb + fill) * (1.0 - 0.3 * gl_glow * (1.0 - seen)) + lamp + carried + sun;
+        b = min(b, 1.0) * vox_skin_light(skin) * (0.92 + 0.08 * (hash(h.x, h.y, h.z) as f32 * 0.0000152587890625));   // no two blocks quite alike
+        // (the gold of the low sun comes down the land as a line of height; it fades in over four blocks by the ordered dither, so a whole plain never changes colour in one tick)
         // lamp light is warm: the colours near a light turn toward gold
-        let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;
+        let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.6;
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
+        if (gl_glow > 0.0 && seen > 0.5 && !wet && gl_glow * 54.0 - 62.0 + h.y as f32 > dth * 4.0) { let q: i64 = gl_hue[col + 16] as i64; col = q & 15; b = b * vox_skin_light(q); }
+        if (seen < 0.5 && !wet && warm < 0.1) { let q: i64 = gl_hue[col] as i64; col = q & 15; b = b * vox_skin_light(q); }
         if (wet) {
             if (side == 0 && gl_wet == 0) {
                 // the water seen from above: foam at the shore, depth decides the colour, waves with glints on their crests

@@ -65,6 +65,52 @@ inline void pal_rgba_plane_plain(const uint8_t* fb, const uint8_t* plane, uint32
     }
 }
 
+
+// ---- the sun map (console/core/console_vox_sun.cpp) ---------------------------------------------------------------------------------
+// One step of a line class through a row of occluders, all heights whole numbers of 16 bits (1/256 block; a wrap-round of a sum is the same in the twin and in
+// the vector version). For every j in [0, M): s[j] is the height up to which the line lies in shadow, [b0[j], b1[j]] one band above it (an arch, a crown; kSunNone0
+// and kSunNone1 when there is none). The light first falls d2 over the whole row; then what stands in column j + dj (when dj is not 0: the line is leaving into the next
+// column after d1) and in column j shades the line. g, k, t: the ground's top, the band's underside and its top of each column; they must be readable from index
+// -1 to M (one more on either side); s, b0, b1 are read and written only in [0, M).
+constexpr int16_t kSunNone0 = 20000, kSunNone1 = -12000;
+inline void sun_cell(int16_t& S, int16_t& B0, int16_t& B1, int16_t g0, int16_t k0, int16_t t0, int16_t g1, int16_t k1, int16_t t1, bool two, int16_t d1, int16_t d2) {
+    int16_t c = int16_t(S - d2), q = int16_t(B1 - d2), p = int16_t(B0 - d2);
+    const bool no = q <= 0;
+    c = c > 0 ? c : int16_t(0); p = no ? kSunNone0 : p; q = no ? kSunNone1 : q;
+    auto one = [&](int16_t G1, int16_t K1, int16_t T1, int16_t up, int16_t low) {
+        const int16_t g2 = int16_t(G1 - up), n0 = int16_t(K1 - low), n1 = int16_t(T1 - up);
+        const bool apart = (n0 > q) | (n1 < p), more = int16_t(n1 - n0) > int16_t(q - p);
+        const int16_t lo = p < n0 ? p : n0, hi = q > n1 ? q : n1, wp = more ? n0 : p, wq = more ? n1 : q;
+        c = c > g2 ? c : g2; p = apart ? wp : lo; q = apart ? wq : hi;
+    };
+    if (two) one(g1, k1, t1, d1, d2);
+    one(g0, k0, t0, 0, two ? d1 : d2);
+    const bool in = p <= c, up = in & (q > c);   // a band that has come down to the ground's shadow is part of it
+    S = up ? q : c; B0 = in ? kSunNone0 : p; B1 = in ? kSunNone1 : q;
+}
+inline void sun_step_plain(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) {
+    for (int j = 0; j < M; ++j) sun_cell(s[j], b0[j], b1[j], g[j], k[j], t[j], g[j + dj], k[j + dj], t[j + dj], dj != 0, d1, d2);
+}
+// The columns of one row as the sun sees them: three planes of 256 bytes (the ground's top, the band's underside and its top of each column), read from column `first` on
+// and round at 256; for j in [0, M) (M at most 256): g[j] = ground << 8, k[j] = underside << 8 and t[j] = top << 8 (all as the 16-bit numbers they wrap to), the band being
+// none (kSunNone0, kSunNone1) where its top is 0 or `bands` is false.
+inline void sun_gather_plain(const uint8_t* gp, const uint8_t* kp, const uint8_t* tp, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) {
+    for (int j = 0; j < M; ++j) {
+        const int c = (j + first) & 255;
+        const bool no = tp[c] == 0 || !bands;
+        g[j] = int16_t(gp[c] << 8); k[j] = no ? kSunNone0 : int16_t(kp[c] << 8); t[j] = no ? kSunNone1 : int16_t(tp[c] << 8);
+    }
+}
+// n words of a row of the map: shadow top (1/64 block, at most 4095) in bits 20..31, the band's underside and top (1/16 block, 0 to 1023) in bits 10..19 and 0..9.
+// s must not be negative (it never is: the step keeps it at 0 or more).
+inline void sun_pack_plain(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) {
+    for (int j = 0; j < n; ++j) {
+        const int a = s[j] >> 2, p = b0[j] >> 4, q = b1[j] >> 4;
+        const uint32_t a1 = uint32_t(a > 4095 ? 4095 : a), q1 = uint32_t(q < 0 ? 0 : q > 1023 ? 1023 : q), p1 = uint32_t(p < 0 ? 0 : p > 1023 ? 1023 : p);
+        out[j] = (a1 << 20) | (p1 << 10) | q1;
+    }
+}
+
 #ifdef KERN_NEON
 inline int spr_row_neon(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) {
     int count = 0, i = 0;
@@ -165,15 +211,79 @@ inline void pal_rgba_plane_neon(const uint8_t* fb, const uint8_t* plane, uint32_
     pal_rgba_plane_plain(fb + i, plane + i, dst + i, n - i, shown, rows);
 }
 
+// eight lanes at a time on whole blocks, the tail through the same cell as the twin; the loads and stores are those of the twin (no access outside [0, M) of s, b0, b1)
+inline void sun_step_neon(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) {
+    const int16x8_t zero = vdupq_n_s16(0), none0 = vdupq_n_s16(kSunNone0), none1 = vdupq_n_s16(kSunNone1), vd2 = vdupq_n_s16(d2), vd1 = vdupq_n_s16(d1);
+    int j = 0;
+    for (; j + 8 <= M; j += 8) {
+        int16x8_t c = vsubq_s16(vld1q_s16(s + j), vd2), q = vsubq_s16(vld1q_s16(b1 + j), vd2), p = vsubq_s16(vld1q_s16(b0 + j), vd2);
+        const uint16x8_t no = vcleq_s16(q, zero);
+        c = vmaxq_s16(c, zero); p = vbslq_s16(no, none0, p); q = vbslq_s16(no, none1, q);
+        auto one = [&](int16x8_t G1, int16x8_t K1, int16x8_t T1, int16x8_t up, int16x8_t low) {
+            const int16x8_t g2 = vsubq_s16(G1, up), n0 = vsubq_s16(K1, low), n1 = vsubq_s16(T1, up);
+            const uint16x8_t apart = vorrq_u16(vcgtq_s16(n0, q), vcltq_s16(n1, p)), more = vcgtq_s16(vsubq_s16(n1, n0), vsubq_s16(q, p));
+            const int16x8_t lo = vminq_s16(p, n0), hi = vmaxq_s16(q, n1), wp = vbslq_s16(more, n0, p), wq = vbslq_s16(more, n1, q);
+            c = vmaxq_s16(c, g2); p = vbslq_s16(apart, wp, lo); q = vbslq_s16(apart, wq, hi);
+        };
+        if (dj != 0) one(vld1q_s16(g + j + dj), vld1q_s16(k + j + dj), vld1q_s16(t + j + dj), vd1, vd2);
+        one(vld1q_s16(g + j), vld1q_s16(k + j), vld1q_s16(t + j), zero, dj != 0 ? vd1 : vd2);
+        const uint16x8_t in = vcleq_s16(p, c);
+        vst1q_s16(s + j, vbslq_s16(in, vmaxq_s16(q, c), c));   // (in and q > c) ? q : c
+        vst1q_s16(b0 + j, vbslq_s16(in, none0, p)); vst1q_s16(b1 + j, vbslq_s16(in, none1, q));
+    }
+    for (; j < M; ++j) sun_cell(s[j], b0[j], b1[j], g[j], k[j], t[j], g[j + dj], k[j + dj], t[j + dj], dj != 0, d1, d2);
+}
+inline void sun_gather_neon(const uint8_t* gp, const uint8_t* kp, const uint8_t* tp, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) {
+    const int16x8_t none0 = vdupq_n_s16(kSunNone0), none1 = vdupq_n_s16(kSunNone1);
+    int j = 0;
+    while (j < M) {   // runs that do not wrap round at 256 columns: blocks of 16 (the planes are plain runs of bytes), the rest by the twin
+        const int at = (j + first) & 255, run = (M - j < 256 - at) ? M - j : 256 - at;
+        int i = 0;
+        for (; i + 16 <= run; i += 16) {
+            const uint8x16_t a = vld1q_u8(gp + at + i), lo = vld1q_u8(kp + at + i), hi = vld1q_u8(tp + at + i);
+            const int8x16_t none = vreinterpretq_s8_u8(bands ? vceqq_u8(hi, vdupq_n_u8(0)) : vdupq_n_u8(255));   // 0xff where there is no band
+            const int16x8_t nl = vmovl_s8(vget_low_s8(none)), nh = vmovl_s8(vget_high_s8(none));   // 0xff of a byte becomes 0xffff
+            const uint16x8_t ml = vreinterpretq_u16_s16(nl), mh = vreinterpretq_u16_s16(nh);
+            int16_t* gd = g + j + i; int16_t* kd = k + j + i; int16_t* td = t + j + i;
+            vst1q_s16(gd, vreinterpretq_s16_u16(vshll_n_u8(vget_low_u8(a), 8))); vst1q_s16(gd + 8, vreinterpretq_s16_u16(vshll_n_u8(vget_high_u8(a), 8)));
+            vst1q_s16(kd, vbslq_s16(ml, none0, vreinterpretq_s16_u16(vshll_n_u8(vget_low_u8(lo), 8)))); vst1q_s16(kd + 8, vbslq_s16(mh, none0, vreinterpretq_s16_u16(vshll_n_u8(vget_high_u8(lo), 8))));
+            vst1q_s16(td, vbslq_s16(ml, none1, vreinterpretq_s16_u16(vshll_n_u8(vget_low_u8(hi), 8)))); vst1q_s16(td + 8, vbslq_s16(mh, none1, vreinterpretq_s16_u16(vshll_n_u8(vget_high_u8(hi), 8))));
+        }
+        sun_gather_plain(gp, kp, tp, at + i, run - i, bands, g + j + i, k + j + i, t + j + i);
+        j += run;
+    }
+}
+inline void sun_pack_neon(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) {
+    const int16x8_t zero = vdupq_n_s16(0), m1023 = vdupq_n_s16(1023), m4095 = vdupq_n_s16(4095);
+    int j = 0;
+    for (; j + 8 <= n; j += 8) {
+        const int16x8_t a = vminq_s16(vshrq_n_s16(vld1q_s16(s + j), 2), m4095);
+        const int16x8_t p = vminq_s16(vmaxq_s16(vshrq_n_s16(vld1q_s16(b0 + j), 4), zero), m1023), q = vminq_s16(vmaxq_s16(vshrq_n_s16(vld1q_s16(b1 + j), 4), zero), m1023);
+        const uint16x8_t ua = vreinterpretq_u16_s16(a), up = vreinterpretq_u16_s16(p), uq = vreinterpretq_u16_s16(q);
+        // the word is a << 20 | p << 10 | q: its high half is a << 4 | p >> 6, its low half (p << 10) | q (the shift drops the bits of p that went up), stored as pairs
+        uint16x8x2_t w;
+        w.val[0] = vorrq_u16(vshlq_n_u16(up, 10), uq);
+        w.val[1] = vorrq_u16(vshlq_n_u16(ua, 4), vshrq_n_u16(up, 6));
+        vst2q_u16(reinterpret_cast<uint16_t*>(out + j), w);   // little-endian: low half first
+    }
+    sun_pack_plain(s + j, b0 + j, b1 + j, n - j, out + j);
+}
+
 inline int spr_row(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) { return spr_row_neon(fb, lp, src, n, rev, pal, level); }
 inline int spr_row2(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) { return spr_row2_neon(fb, lp, src, n, rev, pal, level); }
 inline void pal_rgba(const uint8_t* fb, uint32_t* dst, int n, const uint32_t colours[16]) { pal_rgba_neon(fb, dst, n, colours); }
 inline void pal_rgba_plane(const uint8_t* fb, const uint8_t* plane, uint32_t* dst, int n, int shown, const uint32_t rows[101][16]) { pal_rgba_plane_neon(fb, plane, dst, n, shown, rows); }
+inline void sun_step(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) { sun_step_neon(g, k, t, dj, d1, d2, M, s, b0, b1); }
+inline void sun_pack(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) { sun_pack_neon(s, b0, b1, n, out); }
+inline void sun_gather(const uint8_t* gp, const uint8_t* kp, const uint8_t* tp, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) { sun_gather_neon(gp, kp, tp, first, M, bands, g, k, t); }
 #else
 inline int spr_row(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) { return spr_row_plain(fb, lp, src, n, rev, pal, level); }
 inline int spr_row2(uint8_t* fb, uint8_t* lp, const uint8_t* src, int n, bool rev, const uint8_t pal[16], uint8_t level) { return spr_row2_plain(fb, lp, src, n, rev, pal, level); }
 inline void pal_rgba(const uint8_t* fb, uint32_t* dst, int n, const uint32_t colours[16]) { pal_rgba_plain(fb, dst, n, colours); }
 inline void pal_rgba_plane(const uint8_t* fb, const uint8_t* plane, uint32_t* dst, int n, int shown, const uint32_t rows[101][16]) { pal_rgba_plane_plain(fb, plane, dst, n, shown, rows); }
+inline void sun_step(const int16_t* g, const int16_t* k, const int16_t* t, int dj, int16_t d1, int16_t d2, int M, int16_t* s, int16_t* b0, int16_t* b1) { sun_step_plain(g, k, t, dj, d1, d2, M, s, b0, b1); }
+inline void sun_pack(const int16_t* s, const int16_t* b0, const int16_t* b1, int n, uint32_t* out) { sun_pack_plain(s, b0, b1, n, out); }
+inline void sun_gather(const uint8_t* gp, const uint8_t* kp, const uint8_t* tp, int first, int M, bool bands, int16_t* g, int16_t* k, int16_t* t) { sun_gather_plain(gp, kp, tp, first, M, bands, g, k, t); }
 #endif
 
 }  // namespace kern

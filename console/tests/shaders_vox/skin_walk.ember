@@ -1,0 +1,70 @@
+// vox_skin on a walk: a meadow of loose blocks (two textures) and the eye moving forward 18/256 of a block each tick (a walking pace). console/tests/shader_gl_test.cpp draws
+// the pictures of 24 ticks one after the other and counts the pixels whose colour goes A, B, A in three pictures one step apart: the smaller pictures of a block must not make the
+// land blink (CALM is the least width of a texel in pixels; the shipped game uses 1.2).
+const CALM: f32 = 1.2;
+global g_t: i64 = 0;
+
+fn hrand(s: i64) -> i64 {
+    let a: i64 = (s * 1103515245 + 12345) & 2147483647;
+    let b: i64 = (a * 1103515245 + 12345) & 2147483647;
+    return (b >> 8) & 8388607;
+}
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 60.0);
+    if (h.id == 0) { return lit(1, 100); }
+    return lit(vox_skin(h, CALM) & 15, 100);
+}
+
+@entry
+fn boot() -> i64 { return 1; }
+
+fn at(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 1) {
+        vox_new(64, 16, 128);
+        vox_tex(r"""
+            33433333
+            34333343
+            33333433
+            43343333
+            33333343
+            33433433
+            34333333
+            33333433
+        """, 0);
+        vox_tex(r"""
+            55555655
+            55655555
+            65555556
+            55555555
+            55565555
+            55555565
+            55655555
+            56555655
+        """, 1);
+        vox_block(1, 0, 0, 512);
+        vox_block(2, 1, 1, 512);
+        vox_box(at(0, 0, 0), at(63, 3, 127), 1, 0 - 1);
+        vox_sky(1, 2, 0, 0);
+    }
+    if (g_t >= 2 && g_t < 66) {
+        let z: i64 = (g_t - 2) * 2;
+        for (let mut x: i64 = 0; x < 64; x += 1) {
+            for (let mut k: i64 = 0; k < 2; k += 1) {
+                let r: i64 = hrand(x * 4001 + (z + k) * 31) % 100;
+                if (r < 14) { vox_set(x, 4, z + k, 2); }
+                if (r < 3) { vox_set(x, 5, z + k, 2); }
+            }
+        }
+    }
+    vox_relight();
+    vox_cam(32 * 256, 6 * 256 + 128, 8 * 256 + (g_t - 66) * 18);
+    vox_look(0, 0 - 120, 40, 0);
+    vox_view();
+    shade(land);
+}

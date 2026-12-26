@@ -402,8 +402,8 @@ fn load_blocks_b() {
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);
     blk(B_GLASS, false, 4);
-    blk(B_TINSTONE, false, 0);
-    blk(B_COPPERSTONE, false, 0);
+    blk(B_TINSTONE, false, 512);
+    blk(B_COPPERSTONE, false, 512);
     blk(B_LAMP, false, 2 + 14 * 16);
     blk(B_LAMP_OUT, false, 0);
     blk(B_GLAZED, false, 2 + 14 * 16);

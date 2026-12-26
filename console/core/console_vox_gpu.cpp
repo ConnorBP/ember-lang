@@ -4,6 +4,7 @@
 #include "console_vox.hpp"
 #include "console_vox_far.hpp"
 #include "console_vox_internal.hpp"
+#include "console_vox_sun.hpp"
 #include "ember_console.hpp"
 
 #include <algorithm>
@@ -42,7 +43,19 @@ void touch_all() {
     heights_reset();
 }
 void look_changed() { ++g_look_ver; }
-uint32_t look_version() { return g_look_ver; }
+static bool g_skin_wanted = false;
+static uint32_t g_pal_sig = 0;
+uint32_t look_version() {
+    if (g_skin_wanted) {   // the smaller pictures depend on the palette's brightness: a cart that sets its colours remakes them
+        const uint8_t* pal = ec_palette_rgba();
+        uint32_t h = 2166136261u;
+        for (int i = 0; i < 64; ++i) { h ^= pal[i]; h *= 16777619u; }
+        if (h != g_pal_sig) { g_pal_sig = h; ++g_look_ver; }
+    }
+    return g_look_ver;
+}
+void want_skin() { if (!g_skin_wanted) { g_skin_wanted = true; ++g_look_ver; } }
+void unwant_skin() { g_skin_wanted = false; }
 
 // ------------------------------------------------------------------ the cells
 // An endless world's places are counted from home (console_vox_gpu.hpp): while a shader's pixels are worked out the ints of its call say how.
@@ -101,6 +114,14 @@ int64_t column_top(int64_t x, int64_t z) {
     heights_sync();
     const uint8_t* m = heights_data();
     return m ? int64_t(m[(size_t(x) * kMapW + size_t(z)) * 4]) - 1 : -1;
+}
+int column_over(int64_t x, int64_t z) {
+    const State& S = state();
+    if (!S.cells) return 255;
+    if (S.endless) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
+    else { x = x < 0 ? 0 : x > 255 ? 255 : x; z = z < 0 ? 0 : z > 255 ? 255 : z; }
+    heights_sync();
+    return heights_data()[(size_t(x) * kMapW + size_t(z)) * 4 + 2];
 }
 int64_t home_low(int which) {
     const State& S = state();
@@ -162,6 +183,7 @@ void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
 }  // namespace
 
 void heights_reset() {
+    sun_reset();
     for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
     for (uint32_t& s : g_map_stamp) s = g_stamp;
     g_hs_seen = 0;
@@ -200,6 +222,7 @@ void heights_sync() {
             const int x = int(col / sz), z = int(col % sz);
             uint8_t b[3];
             column_bytes(S.cells + col * sy, sy, b);
+            sun_column(x, z, S.cells + col * sy, sy);
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2]) {
                 t[0] = b[0]; t[1] = b[1]; t[2] = b[2];
@@ -258,7 +281,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -279,11 +302,62 @@ int paint_main(int id, int side) {
     return ti >= kTextures ? 6 : state().texmain[ti];
 }
 
+// ---- the smaller pictures of a texture (vox_skin) ----
+// Sizes 8, 4, 2, 1 along u and along v, each with each: a sheet of 15 x 15 texels in rows of 16 (size s starts at 16 - 2 s). A texel of a smaller picture has the colour
+// most of the texels it stands for have (a tie goes to the colour that is rarer in the whole picture, so a joint stays a line), and a light that makes it as bright as they
+// are together: bits 0..3 the colour, bits 4..7 the light, (8 + (n & 7)) << (n >> 3) sixteenths (n 8 is 1.0, 0.5 to 1.875). Whole numbers: the same on both sides.
+inline float skin_light(int n) { return float((8 + (n & 7)) << (n >> 3)) * 0.0625f; }
+static uint8_t g_skin[kTextures][256];
+static uint32_t g_skin_ver = 0;
+const uint8_t* skins() {
+    const uint32_t ver = look_version();
+    if (g_skin_ver != ver) {
+        const State& S = state();
+        const uint8_t* pal = ec_palette_rgba();
+        int lum[16];
+        for (int c = 0; c < 16; ++c) lum[c] = 77 * pal[c * 4] + 150 * pal[c * 4 + 1] + 29 * pal[c * 4 + 2] + 256;
+        for (int t = 0; t < kTextures; ++t) {
+            std::memset(g_skin[t], 0, 256);
+            if (!S.texset[t]) continue;
+            int f[64], n[16] = {};
+            for (int i = 0; i < 64; ++i) { f[i] = S.tex[t][i] < 16 ? S.tex[t][i] : S.texmain[t]; ++n[f[i]]; }
+            float mean = 0.0f; for (int i = 0; i < 64; ++i) mean += float(lum[f[i]]) * 0.015625f;
+            for (int h = 8; h; h >>= 1) for (int w = 8; w; w >>= 1) for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                const int cw = 8 / w, ch = 8 / h; int v[16] = {}, sum = 0, best = -1;
+                for (int j = 0; j < ch; ++j) for (int i = 0; i < cw; ++i) { const int c = f[(y * ch + j) * 8 + x * cw + i]; ++v[c]; sum += lum[c]; }
+                for (int c = 0; c < 16; ++c) if (v[c] && (best < 0 || v[c] > v[best] || (v[c] == v[best] && n[c] < n[best]))) best = c;   // the most frequent; a tie goes to the colour that is rarer in the whole picture
+                const float cell = float(sum) / float(cw * ch), m = cw * ch == 1 ? cell : mean + (cell - mean) * 0.6f;   // a smaller picture is a little calmer than the truth
+                bool tie = false;
+                for (int c = 0; c < 16; ++c) tie = tie || (c != best && v[c] == v[best]);
+                const float want = std::min(m / float(lum[best]), tie ? 1.125f : 1.875f); int k = 0;   // (a dark spot that won a tie stays dark: it is not lit up to the mean)
+                for (int q = 1; q < 16; ++q) if (std::fabs(skin_light(q) - want) < std::fabs(skin_light(k) - want)) k = q;
+                g_skin[t][(16 - 2 * h + y) * 16 + 16 - 2 * w + x] = uint8_t(best | (k << 4));
+            }
+        }
+        g_skin_ver = ver;
+    }
+    return &g_skin[0][0];
+}
+int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm) {
+    const int ti = tex_of(id, side);
+    if (ti >= kTextures) return 6 | 128;
+    if (side == kSideCross) return paint(id, side, u, v, near_face(far, d[0], d[1], d[2], side)) | 128;
+    const float ax = std::fabs(d[0]), ay = std::fabs(d[1]), az = std::fabs(d[2]);
+    const float c = std::max(side == 1 ? ax : (side == 2 ? az : ay), 0.0001f), wu = side == 1 ? az : ax, wv = side == 1 || side == 2 ? ay : az;
+    uint32_t r = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u; r ^= r >> 13;
+    const float k = far * 16.0f / focal * calm * (0.8f + float(int(r & 15u)) * 0.025f) / c, ku = std::max(wu, c) * k, kv = std::max(wv, c) * k;
+    const int lu = (ku >= 1.0f) + (ku >= 2.0f) + (ku >= 4.0f), lv = (kv >= 1.0f) + (kv >= 2.0f) + (kv >= 4.0f);
+    int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    if ((block_flags(id) & kKindLoose) != 0) { uu = (uu + int((r >> 4) & 7u)) & 7; if (side == 0 || side == 3) vv = (vv + int((r >> 8) & 7u)) & 7; }
+    return skins()[size_t(ti) * 256 + size_t((16 - (16 >> lv) + (vv >> lv)) * 16 + 16 - (16 >> lu) + (uu >> lu))];
+}
+
 void look_pack(uint8_t* out) {
     const State& S = state();
     std::memset(out, 0, size_t(kLookW) * kLookH);
     for (int t = 0; t < kTextures; ++t) {
         std::memcpy(out + size_t(t) * kLookW, S.tex[t], 64);
+        if (g_skin_wanted) std::memcpy(out + size_t(176 + t) * kLookW, skins() + size_t(t) * 256, 256);
         out[size_t(160) * kLookW + t] = S.texmain[t];
         out[size_t(165) * kLookW + t] = S.texset[t] ? 1 : 0;
         out[size_t(164) * kLookW + t] = S.texrows[t];
@@ -918,7 +992,7 @@ int gpu_display() { return P.disp; }
 uint32_t gpu_display_gen() { return P.disp >= 0 ? P.gen[P.disp] : 1; }
 bool gpu_ready() { return P.ready; }
 bool gpu_settled() { return P.ready && P.once[0] && P.once[1] && P.once[2]; }
-void gpu_reset() { P.forget(); P.rows = 0; }
+void gpu_reset() { P.forget(); P.rows = 0; sun_resend(); }   // (the sun map's textures died with the rest)
 int64_t gpu_stat(int which) {
     switch (which) {
     case 0: return P.last_calls;
@@ -936,6 +1010,7 @@ int64_t gpu_stat(int which) {
 // ------------------------------------------------------------------ the ABI
 using namespace ember::console;
 
+// 12 the look table's height in rows (its width is 256)
 // 0 a world exists, 1 2 3 its sides, 4 the highest block (y + 1), 5 rows of 2,048 bytes, 6 the version of the look table, 7 the copy to draw from
 // (-1: none yet), 8 the drawn copy holds every change made before the last plan (1/0)
 EC_API int ec_vox_info(int which) {
@@ -948,6 +1023,7 @@ EC_API int ec_vox_info(int which) {
     case 4: return vox::world_top();
     case 5: return S.cells ? vox::gpu_rows() : 0;
     case 6: return int(vox::look_version());
+    case 12: return vox::kLookH;
     case 7: return vox::gpu_display();
     case 8: return vox::gpu_ready() ? 1 : 0;
     case 11: return vox::gpu_settled() ? 1 : 0;
