@@ -1,6 +1,6 @@
 // expect: 60
-// 120 walks over a text map in ONE function: each used to keep over 400 bytes of frame (50 KB, over what the console's native JIT takes), now they share one set.
-// (list_frame_test lowers 400 of them. Passes make the compile time of one function grow fast, and the arm64 code of one function reaches 300.)
+// 60 walks over a text map in ONE function: each used to keep over 400 bytes of frame (25 KB together), now they share one set.
+// (list_frame_test lowers 78 and 400 of them and checks the frame numbers. Passes make the compile time of one function grow fast, and the arm64 code of one function reaches 300.)
 global ages: map[string]i64;
 global tot: i64;
 fn main() -> i64 {
@@ -66,65 +66,5 @@ fn main() -> i64 {
     for (k in ages) { tot += ages[k] + len(k); }
     for (k in ages) { tot += ages[k] + len(k); }
     for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    for (k in ages) { tot += ages[k] + len(k); }
-    return tot / 12;                          // 120 * (1 + 1 + 2 + 2) = 720
+    return tot / 6;                           // 60 * (1 + 1 + 2 + 2) = 360
 }
