@@ -18,7 +18,7 @@
 #endif
 
 #define EMBER_POCKET_VERSION_MAJOR 1
-#define EMBER_POCKET_VERSION_MINOR 2
+#define EMBER_POCKET_VERSION_MINOR 3
 #define EMBER_POCKET_VERSION_PATCH 0
 
 namespace ember::console {
@@ -28,7 +28,7 @@ constexpr int kRuntimeVersionMajor = EMBER_POCKET_VERSION_MAJOR;
 constexpr int kRuntimeVersionMinor = EMBER_POCKET_VERSION_MINOR;
 constexpr int kRuntimeVersionPatch = EMBER_POCKET_VERSION_PATCH;
 constexpr int kRuntimeVersion = kRuntimeVersionMajor * 10000 + kRuntimeVersionMinor * 100 + kRuntimeVersionPatch;
-constexpr const char* kRuntimeVersionStr = "1.2.0";
+constexpr const char* kRuntimeVersionStr = "1.3.0";
 
 constexpr int kScreenW = 160;
 constexpr int kScreenH = 144;
@@ -208,7 +208,7 @@ EC_API void ec_blob_taken(int slot);
 EC_API void ec_blob_done(int slot, int counter, int ok);
 EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
 // The regions of an endless block world (console_vox_region.hpp): the host calls ec_reg_attach(1) after loading a cart, then after each tick takes the core's requests with
-// ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
+// ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase, 4 list the worlds; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
 // ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused: damaged, 4 another window writes this world, 5 no store in this browser),
 // ec_reg_erased. ec_reg_flush() asks for all changes to be written at once (the game stops, pauses, goes to the background); ec_reg_busy() is 1 until they are safe.
 EC_API void ec_reg_attach(int on);
@@ -220,6 +220,7 @@ EC_API uint8_t* ec_reg_buffer(void);
 EC_API void ec_reg_loaded(int wlo, int whi, int rx, int rz, int status, int len);
 EC_API void ec_reg_written(int wlo, int whi, int rx, int rz, int counter, int status);
 EC_API void ec_reg_erased(int wlo, int whi, int ok);
+EC_API void ec_reg_listed(int status, int count);   // the answer to request 4 (list the worlds): status 1 and `count` world numbers as little endian 64 bit words at the start of ec_reg_buffer(); 0 failed
 EC_API void ec_reg_flush(void);
 EC_API int ec_reg_busy(void);
 EC_API int ec_reg_saved(void);

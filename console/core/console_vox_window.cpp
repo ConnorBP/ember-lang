@@ -187,7 +187,7 @@ int64_t finish_light(int s) {
 }
 // The place where a piece is ready (its cells, its things and its light are in): the later `@wake` call of a thing's function goes here (it is called once for each thing that
 // woke with the piece, with the ticks it slept). Nothing runs here yet: a thing without a wake function wakes unchanged and the cart asks for the ticks (thing_get field 8).
-void piece_ready(int, int64_t, int64_t) {}
+void piece_ready(int, int64_t cx, int64_t cz) { things_ready(cx, cz); }
 int64_t finish(int s, int64_t cx, int64_t cz) { const int64_t u = finish_cells(s, cx, cz) + finish_light(s); piece_ready(s, cx, cz); return u; }
 
 int64_t piece_of_cam(int64_t v) { return fl_shr(v, 12); }   // 1/256 block -> piece
@@ -519,6 +519,7 @@ int64_t ready_radius(int64_t* units) {
     State& S = mut();
     if (!S.cells || !S.endless) return 0;
     *units = 1 + 324 / 8;
+    if (wake_pending() > 0) return 0;   // things of the pieces are still to be woken (@wake runs for at most 256 a tick): the world is not ready
     return ready_radius_at(S.cx, S.cz, 0);
 }
 
