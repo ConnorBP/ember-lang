@@ -72,6 +72,34 @@ if [ -x "$build/backend_conf_runner_lf" ]; then
   done
 fi
 
+# maps with words as VALUES (h_textval_*): a text held across a rewrite, a remove, a clear, growth and moves; a copy of a map into itself; a text
+# rewritten 100,000 times. Faults 1 to 3 (old block freed, half block, no second block) must kill one on each back end. The faults of the values
+# themselves must change what a program does: 17 (the letters of a replaced or removed value never count as free: the memory grows), 18 (the
+# value entries are left behind when the letters move), 19 (a value that fits is written over the old letters, so a text read before changes).
+if [ -x "$build/backend_conf_runner_lf" ]; then
+  for fault in 1 2 3; do
+    for be in --no-jit --no-interp; do
+      killed=0
+      for f in "$here"/h_textval_*.ember; do
+        EMBER_LIST_GUARD=1 EMBER_LIST_FAULT=$fault "$build/backend_conf_runner_lf" --passes default $be "$f" >/dev/null 2>&1
+        [ $? -ne 0 ] && killed=$((killed + 1))
+      done
+      if [ $killed -eq 0 ]; then echo "FAIL: fault $fault survived the text value programs on $be"; fail=1; else echo "ok: fault $fault killed $killed text value program(s) on $be"; fi
+    done
+  done
+  for fault in 17 18 19; do
+    for be in --no-jit --no-interp; do
+      changed=0
+      for f in "$here"/h_textval_*.ember; do
+        a=$(EMBER_LIST_GUARD=1 "$build/backend_conf_runner_lf" --passes default $be "$f" 2>&1)
+        b=$(EMBER_LIST_GUARD=1 EMBER_LIST_FAULT=$fault "$build/backend_conf_runner_lf" --passes default $be "$f" 2>&1)
+        [ "$a" != "$b" ] && changed=$((changed + 1))
+      done
+      if [ $changed -eq 0 ]; then echo "FAIL: store fault $fault of the text values survived on $be"; fail=1; else echo "ok: store fault $fault changed $changed text value program(s) on $be"; fi
+    done
+  done
+fi
+
 # keys chosen to collide cost what they take: the budget ends the call (fault 7, probes not charged, must let it run to the end).
 # budget_map_collide: 30,000 colliding keys put in. budget_map_rebuild: removes among 1,500 colliding keys (each rebuilds the index table).
 # budget_text_collide: 10,000 texts with one 64-bit hash. budget_text_long: 1,400,000 lookups of a 255-byte key.

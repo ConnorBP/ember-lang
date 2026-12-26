@@ -1,0 +1,28 @@
+// Hostile: a text held across a replacement (shorter, same size, longer, empty), a remove, a clear and new entries. The memory stays valid; the
+// held text keeps its letters until the block has moved twice.
+global m: map[string]string;
+global buf: u8[..64];
+fn mk(n: i64, c: u8) {
+    clear(buf);
+    for (let mut i: i64 = 0; i < n; i += 1) { push(buf, c + (i % 5) as u8); }
+}
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    mk(30, 'a'); m["one"] = buf[..];
+    mk(10, 'q'); m["two"] = buf[..];
+    let held = m["one"];
+    mk(30, 'z'); m["one"] = buf[..];                 // the same size: the old letters must stay where they were
+    for (c in held) { s += c as i64; }
+    mk(5, 'k'); m["one"] = buf[..];
+    for (c in held) { s += c as i64; }
+    m["one"] = "";
+    for (c in held) { s += c as i64; }
+    remove(m, "one");
+    for (c in held) { s += c as i64; }
+    clear(m);
+    for (c in held) { s += c as i64; }
+    for (let mut i: i64 = 0; i < 40; i += 1) { mk(20 + i, 'm'); m[buf[..]] = buf[..]; }
+    s += len(held);
+    for (k in m) { s += len(m[k]); }
+    return (s + len(m)) % 997;
+}

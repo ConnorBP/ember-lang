@@ -1,0 +1,20 @@
+// Hostile: the text of an entry is a view into the map's letters. While it is held the same entry is rewritten with longer and longer
+// texts and many entries are put in: the letters grow (64 bytes, 128, ...) and move; the old blocks stay, so reading the view afterwards
+// must touch only memory that is still there, and the values of the live entries must follow every move.
+global m: map[i64]string;
+global buf: u8[..300];
+fn mk(n: i64, c: u8) {
+    clear(buf);
+    for (let mut i: i64 = 0; i < n; i += 1) { push(buf, c + (i % 7) as u8); }
+}
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    mk(100, 'a'); m[1] = buf[..];
+    let held = m[1];
+    for (let mut i: i64 = 2; i < 300; i += 1) { mk(40 + (i % 50), 'b'); m[i] = buf[..]; }
+    for (let mut r: i64 = 0; r < 200; r += 1) { mk(100 + r, 'c'); m[1] = buf[..]; }
+    for (c in held) { s += c as i64; }
+    s += len(held);
+    for (k in m) { s += len(m[k]); s += m[k][0] as i64; }
+    return (s + len(m)) % 997;
+}

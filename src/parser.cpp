@@ -422,6 +422,8 @@ struct P {
                     expect(Tk::RBracket, "']' after the key type of a map");
                     auto vty = parse_type();
                     const std::string name = "map[" + kty->to_string() + "]" + vty->to_string();
+                    // A value `string` is a text the map keeps a copy of: `map$text { a, e }` (start and end in the letters, the core's `b`).
+                    const bool text_val = !vty->is_slice && vty->array_len == 0 && vty->struct_name == "string" && vty->prim == Prim::Void;
                     const std::string core = name + "$c";
                     *t = Type{};
                     t->prim = Prim::Void;
@@ -439,13 +441,21 @@ struct P {
                             fld("a", Prim::U32); fld("e", Prim::U32); fld("h", Prim::U64);
                             tc_structs_->push_back(std::move(kd));
                         }
+                        if (text_val && tc_names_->insert("map$text").second) {
+                            StructDecl vd; vd.name = "map$text"; vd.synthesized = true; vd.loc = ql;
+                            for (const char* n : {"a", "e"}) {
+                                FieldDecl f; f.name = n; f.ty = std::make_shared<Type>(make_prim(Prim::U32)); vd.fields.push_back(std::move(f));
+                            }
+                            tc_structs_->push_back(std::move(vd));
+                        }
                         std::shared_ptr<Type> kelem = kty;
                         if (text_key) { kelem = std::make_shared<Type>(); kelem->prim = Prim::Void; kelem->struct_name = "map$key"; }
                         FieldDecl kf; kf.name = "k"; kf.ty = std::make_shared<Type>(make_slice(kelem));
+                        if (text_val) { vty = std::make_shared<Type>(); vty->prim = Prim::Void; vty->struct_name = "map$text"; }
                         FieldDecl vf; vf.name = "v"; vf.ty = std::make_shared<Type>(make_slice(vty));
                         cd.fields.push_back(std::move(kf));
                         cd.fields.push_back(std::move(vf));
-                        if (text_key) {
+                        if (text_key || text_val) {
                             FieldDecl bf; bf.name = "b"; bf.ty = std::make_shared<Type>(make_slice(std::make_shared<Type>(make_prim(Prim::U8))));
                             cd.fields.push_back(std::move(bf));
                         }
