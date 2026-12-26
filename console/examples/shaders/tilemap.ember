@@ -81,7 +81,7 @@ fn tiles(x: f32, y: f32) -> i64 {
 fn boot() -> i64 {
     art();
     for (let mut i: i64 = 0; i < 360; i += 1) {
-        let h: i64 = (i * 7 + (i / 20) * 13) % 11;
+        let h: i64 = hash(i, 5) % 11;   // the same land on every machine
         level[i] = (h < 6 ? 0 : (h < 8 ? 1 : (h < 10 ? 2 : 3))) as u8;
     }
     return 1;
