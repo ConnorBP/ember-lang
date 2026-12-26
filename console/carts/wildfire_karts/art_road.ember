@@ -1,0 +1,240 @@
+// WILDFIRE KARTS - what stands on the road: the four things you can carry (the icon of the HUD is also the thing on the road when it
+// is near), the item lanterns, and the corner boards. Loaded with every race (slots 40..55), because menus put other pictures there.
+// Corner boards point LEFT; flag 1 mirrors them. The large boards are also the corner display in the HUD.
+
+const S_I_PEPPER: i64 = 40;  // 12x12, HOT PEPPER: the boost
+const S_I_BALL: i64 = 41;    // 12x12, FIREBALL: the shell; also drawn on the road at the large size
+const S_I_BRIAR: i64 = 42;   // 12x12, BRIAR: the trap; also drawn on the road at the large size
+const S_I_BELL: i64 = 43;    // 12x12, BELL GLASS: the shield
+const S_BALL_S: i64 = 44;    // 6x6, fireball, far
+const S_BRIAR_S: i64 = 45;   // 7x7, briar, far
+const S_BOX_L: i64 = 46;     // 14x16, item lantern, near
+const S_BOX_S: i64 = 47;     // 7x9, item lantern, far
+const S_SG_L: i64 = 48;      // 26x15, corner boards, near, +0 BEND: one chevron, green: flat out
+const S_SG_L_2: i64 = 49;    // 26x15, +1 CORNER: two chevrons, amber: set up, or drift
+const S_SG_L_3: i64 = 50;    // 26x15, +2 HAIRPIN: three chevrons, red: drift it, or brake hard
+const S_SG_L_4: i64 = 51;    // 26x15, +3 ZIGZAG: left, then right at once, white: brake or cut straight through
+const S_SG_S: i64 = 52;      // 13x9, corner boards, far, in the same order
+const S_SG_S_2: i64 = 53;    // 13x9
+const S_SG_S_3: i64 = 54;    // 13x9
+const S_SG_S_4: i64 = 55;    // 13x9
+
+fn art_road() {
+    sprite(r"""
+        ........000.
+        .......0dd0.
+        ......0dd00.
+        ...0000ddd0.
+        ..0a77aa0d0.
+        .0a7aaaaa00.
+        .0a7aaaab0..
+        .0aaaaabb0..
+        ..0aaaab0.0.
+        ...0aaab00a0
+        ....0aaaaab0
+        .....000000.
+    """, S_I_PEPPER);
+    sprite(r"""
+        ....0000....
+        ..00abba00..
+        .0abbccbba0.
+        .0bbc77cbb0.
+        0abc7777cba0
+        0abc7777cba0
+        0abbc77cbba0
+        0aabbccbbaa0
+        .0aabbbbaa0.
+        .01aaaaaa10.
+        ..00111100..
+        ....0000....
+    """, S_I_BALL);
+    sprite(r"""
+        .....0......
+        .0..070...0.
+        070.0e0..070
+        .0e00e00.e0.
+        ..0eeeee0e0.
+        .00e1ee1ee00
+        077ee11eee70
+        .00e1ee1ee0.
+        ..0ee1eee00.
+        .0e0eeee0e0.
+        070.0000.070
+        .0........0.
+    """, S_I_BRIAR);
+    sprite(r"""
+        .....00.....
+        ....0cc0....
+        ...000000...
+        ..07777660..
+        .0777..6660.
+        .077....660.
+        .077....660.
+        .077....660.
+        .077....660.
+        0777....6660
+        0cccccccccc0
+        .0000000000.
+    """, S_I_BELL);
+    sprite(r"""
+        .0000.
+        0bccb0
+        0c77c0
+        0bccb0
+        0abba0
+        .0000.
+    """, S_BALL_S);
+    sprite(r"""
+        0.070.0
+        .0e0e0.
+        00eee00
+        7ee1ee7
+        00eee00
+        .0e0e0.
+        0.000.0
+    """, S_BRIAR_S);
+    sprite(r"""
+        .....0000.....
+        .....0..0.....
+        ...00000000...
+        ..0110110110..
+        .000000000000.
+        .0ccc7777ccc0.
+        0ccc77aa77ccc0
+        0cc77abba77cc0
+        0cc77abbba7cc0
+        0cc7abccba7cc0
+        0cc7abc7ba7cc0
+        0bcc7abcb77cb0
+        .0bbc7777cbb0.
+        .000000000000.
+        ..0110110110..
+        ...00000000...
+    """, S_BOX_L);
+    sprite(r"""
+        ..000..
+        .01110.
+        0c777c0
+        0c7a7c0
+        07aba70
+        07bcb70
+        0b777b0
+        .01110.
+        ..000..
+    """, S_BOX_S);
+}
+
+fn art_signs() {
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07dddddddddddddddddddddd70
+        07ddddddddddd000dddddddd70
+        07dddddddddd000ddddddddd70
+        07ddddddddd000dddddddddd70
+        07dddddddd000ddddddddddd70
+        07ddddddd000dddddddddddd70
+        07dddddddd000ddddddddddd70
+        07ddddddddd000dddddddddd70
+        07dddddddddd000ddddddddd70
+        07ddddddddddd000dddddddd70
+        07dddddddddddddddddddddd70
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L);
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07cccccccccccccccccccccc70
+        07cccccccc000cccc000cccc70
+        07ccccccc000cccc000ccccc70
+        07cccccc000cccc000cccccc70
+        07ccccc000cccc000ccccccc70
+        07cccc000cccc000cccccccc70
+        07ccccc000cccc000ccccccc70
+        07cccccc000cccc000cccccc70
+        07ccccccc000cccc000ccccc70
+        07cccccccc000cccc000cccc70
+        07cccccccccccccccccccccc70
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L_2);
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07aaaaaaaaaaaaaaaaaaaaaa70
+        07aaaaa000aaa000aaa000aa70
+        07aaaa000aaa000aaa000aaa70
+        07aaa000aaa000aaa000aaaa70
+        07aa000aaa000aaa000aaaaa70
+        07a000aaa000aaa000aaaaaa70
+        07aa000aaa000aaa000aaaaa70
+        07aaa000aaa000aaa000aaaa70
+        07aaaa000aaa000aaa000aaa70
+        07aaaaa000aaa000aaa000aa70
+        07aaaaaaaaaaaaaaaaaaaaaa70
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L_3);
+    sprite(r"""
+        ..0000000000000000000000..
+        .077777777777777777777770.
+        07777777777777777777777770
+        07777777700077000777777770
+        07777777000777700077777770
+        07777770007777770007777770
+        07777700077777777000777770
+        07777000777777777700077770
+        07777700077777777000777770
+        07777770007777770007777770
+        07777777000777700077777770
+        07777777700077000777777770
+        07777777777777777777777770
+        .077777777777777777777770.
+        ..0000000000000000000000..
+    """, S_SG_L_4);
+    sprite(r"""
+        0000000000000
+        0ddddddddddd0
+        0dddddd0dddd0
+        0ddddd0ddddd0
+        0dddd0dddddd0
+        0ddddd0ddddd0
+        0dddddd0dddd0
+        0ddddddddddd0
+        0000000000000
+    """, S_SG_S);
+    sprite(r"""
+        0000000000000
+        0ccccccccccc0
+        0cccc0ccc0cc0
+        0ccc0ccc0ccc0
+        0cc0ccc0cccc0
+        0ccc0ccc0ccc0
+        0cccc0ccc0cc0
+        0ccccccccccc0
+        0000000000000
+    """, S_SG_S_2);
+    sprite(r"""
+        0000000000000
+        0aaaaaaaaaaa0
+        0aaa0aa0aa0a0
+        0aa0aa0aa0aa0
+        0a0aa0aa0aaa0
+        0aa0aa0aa0aa0
+        0aaa0aa0aa0a0
+        0aaaaaaaaaaa0
+        0000000000000
+    """, S_SG_S_3);
+    sprite(r"""
+        0000000000000
+        0777777777770
+        0777707077770
+        0777077707770
+        0770777770770
+        0777077707770
+        0777707077770
+        0777777777770
+        0000000000000
+    """, S_SG_S_4);
+}

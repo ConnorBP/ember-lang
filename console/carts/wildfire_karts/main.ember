@@ -1,0 +1,26 @@
+// WILDFIRE KARTS - ART VIEWER. This file is not the game: it shows the art and drives a camera over the road, so the look can be
+// judged and the numbers of the design tried. The builder replaces it (docs/planning/design_WILDFIRE_KARTS.md) and may take the road
+// code. LEFT / RIGHT change the track, UP / DOWN the page, A drives, B holds a drift pose.
+import "colours.ember";
+import "art_karts.ember";
+import "art_heads.ember";
+import "art_road.ember";
+import "art_scenery.ember";
+
+global g_t: i64 = 0;
+
+@entry
+fn boot() -> i64 {
+    pal_track(0);
+    art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
+    art_road(); art_signs(); art_scenery(0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    cls(4);
+    spr(0, 10, 10, 0);
+    spr(56, 60, 10, 0);
+}
