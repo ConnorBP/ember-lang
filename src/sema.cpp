@@ -2946,6 +2946,12 @@ struct Checker {
         if (it == prog->index_names.end()) prog->index_names.emplace(key, name);
         else if (it->second != name) it->second.clear();   // two lists at one position: the old text stays
     }
+    // An index position whose stop must keep the plain text: `pool[f()]` is checked as element 0 of the view `items[i..len]`, so the
+    // numbers of its stop (index 0, length len - i) are not the ones the author wrote.
+    void forget_index_name(Loc l) {
+        if (!prog) return;
+        prog->index_names[(uint64_t(l.line) << 32) | uint64_t(l.col)].clear();
+    }
     // maps with words as keys (`map[string]V`): the key entries are `map$key { a, e, h }` and the core has a third slice `b` (the letters)
     static bool tc_is_textkey(const Type* K) { return K && K->prim == Prim::Void && K->struct_name == "map$key"; }
     // maps with words as values (`map[K]string`): the value entries are `map$text { a, e }`, the letters are the core's `b`, as for keys.
@@ -7153,6 +7159,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 vw->lo = std::move(ix->index);
                 ix->index = tc::int_lit(0, ix->loc);
                 pre_it = nullptr;
+                forget_index_name(ix->loc);
             }
         }
         const Type* it = pre_it ? pre_it : check_expr(*ix->index);

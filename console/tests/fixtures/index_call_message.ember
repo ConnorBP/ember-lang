@@ -1,0 +1,9 @@
+// index_call_message: an index that calls a function, on a bounded list (tools/perf/test_console_run_watch.sh). The length is read after
+// the call, and the check is made on a view that starts at the index, so a stop keeps the plain text: its numbers would not be the
+// index and the length the author wrote.
+global pool: i64[..4];
+fn two() -> i64 { push(pool, 1); push(pool, 2); return 2; }
+@on_tick
+fn tick() {
+    num(pool[two()]);
+}

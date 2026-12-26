@@ -32,6 +32,9 @@ for be in "--backend interp" "--backend jit --jit-level 0" "--backend jit --jit-
   [ "$g" = "bounds check: index 10 is outside the list 'lv.walls' (1 elements)" ] && ok "bounded list of a struct names itself ($be)" || bad "bounded list message ($be): $g"
   g="$(run "$IDX" --ticks 3 $be --input 1:1 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
   [ "$g" = "bounds check: index out of range" ] && ok "an array keeps the plain text ($be)" || bad "array message ($be): $g"
+  # pool[f()] one past the end: never the numbers of the view it is checked on ("index 0 is outside the list 'pool' (0 elements)")
+  g="$(run "$REPO/console/tests/fixtures/index_call_message.ember" --ticks 3 $be --input none 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
+  [ "$g" = "bounds check: index out of range" ] && ok "an index that calls a function keeps the plain text ($be)" || bad "index call message ($be): $g"
 done
 [ $fail = 0 ] && echo "console_run_watch: ok"
 exit $fail
