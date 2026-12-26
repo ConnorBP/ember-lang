@@ -13,6 +13,10 @@
 //   "ER" 1 | world i64 | rx i32 | rz i32 | v pieces | per piece (ascending index = (cz & 31) * 32 + (cx & 31)): v index delta (index - last - 1),
 //   v length, runs, v farmask (16 bits), per set bit h (0..64) and block (0..127)
 // runs: per run v gap, v block (0 air, 1..127), v length; the cell number is (x * 16 + z) * 64 + y of the piece, strictly ascending.
+// A region with things (console_vox_things.inc, docs/planning/design_SLEEPING_THINGS.md) is written as format 2: the same bytes up to the end of the pieces, but with "ER" 2,
+// and after the pieces a second section: v clock (the world's tick when the region was written), v pieces with things, per piece (ascending index): v index delta, v count (1..64),
+// per thing: u8 kind (1..255), u16 place (x | z << 4 | y << 8: x and z inside the piece, y 0..127), four words as zig-zag varints of 64 bits, v ticks since the thing last ran (at the clock).
+// At most 8,192 things a region. A region without things is written as format 1, byte for byte as before; a format 1 file reads as it always did.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +28,10 @@ namespace ember::console::vox {
 constexpr int kRegSide = 32;                    // pieces a region is wide
 constexpr int kRegMaxBytes = 2 * 1024 * 1024;   // the most a region's bytes may be (also the most the core takes from a host)
 constexpr int64_t kRegTotalBytes = int64_t(64) * 1024 * 1024;   // the most all the regions of one cart may take on the card or in the browser's store (both copies of every region, all worlds; the same number on every host)
+constexpr int kThingsPiece = 64;                // things a piece holds, at most
+constexpr int kThingsRegion = 8192;             // things a region holds, at most
+constexpr int kThingsTotal = 65536;             // things of one cart in memory (awake and asleep), at most
+constexpr int kThingsNear = 1024;               // the longest list thing_near makes
 constexpr int kRegSaveTicks = 1800;             // at most one save of changed regions in this many ticks (30 seconds at 60 ticks a second)
 
 // request kinds (ec_reg_next)
@@ -55,6 +63,19 @@ int64_t reg_edit_count();                                  // changed cells kept
 const char* reg_take_message();                            // a line for the log (or null)
 void reg_flush();                                          // save everything that changed now (the game stops, pauses, goes away)
 bool reg_busy();                                           // something is queued, being written, or waiting to be written
+// the things (console_vox_things.inc): the calls of the natives (every number is an i64; `*units` gets the work done) and the window's two moments
+int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int64_t b, int64_t c, int64_t d, int64_t* units);   // id (1 or more), 0 when refused (no piece there, table full)
+int64_t thing_get(int64_t id, int64_t field, int64_t* units);              // field 0 kind, 1..3 place, 4..7 words, 8 ticks since it last ran; 0 for an id that is gone
+int64_t thing_set(int64_t id, int64_t field, int64_t value, int64_t* units);   // 1 done, 0 refused (field 4..7 words, 8 ticks, 1..3 moves it; a move into a piece that is not here or is full is refused)
+int64_t thing_del(int64_t id, int64_t* units);                             // 1 removed, 0 it was gone
+int64_t thing_near(int64_t x, int64_t z, int64_t r, int64_t kind, int64_t* units);   // how many awake things of this kind (0: any) are within r blocks; nearest first, then by id
+int64_t thing_nth(int64_t i, int64_t* units);                              // the id of the i-th of the last thing_near (0 past the end)
+void things_sleep(int64_t cx, int64_t cz);                                 // a piece leaves the window: its things go to sleep in its region
+void things_wake(int64_t cx, int64_t cz);                                  // a piece comes into the window: the things that slept in its region are awake (with new ids)
+void things_sleep_all();                                                   // the world is closing: every awake thing goes to sleep in its region
+int64_t things_awake();                                                    // for the tests: things awake
+int64_t things_asleep();                                                   // for the tests: things asleep in memory
+int64_t things_clock();                                                    // for the tests: the world's tick count
 // the host's side
 int reg_next(int64_t out[6]);                              // 0 nothing; else the kind; out: world, rx, rz, counter, length, 0
 const uint8_t* reg_req_data();                             // the bytes of the write just returned by reg_next (valid until the next call)
@@ -65,9 +86,13 @@ void reg_erased(int64_t world, int ok);
 // for the tests
 struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0; };
 RegStats reg_stats();
-void reg_test_knob(int which, int value);   // 1 a changed region is saved whatever (and a looked-at one too): the control of "land that was only looked at writes nothing"; 2 the loader does not check; 3 the interval in ticks; 4 every loaded region is written at each save, changed or not: control; 5 the most packed bytes kept in memory (a small number: the control of the cap)
+void reg_test_knob(int which, int value);   // 1 a changed region is saved whatever (and a looked-at one too): the control of "land that was only looked at writes nothing"; 2 the loader does not check; 3 the interval in ticks; 4 every loaded region is written at each save, changed or not: control; 5 the most packed bytes kept in memory (a small number: the control of the cap); 6 a piece that leaves forgets its things (the control of \"things survive leaving\"); 7 the loader does not check the things section
 bool reg_test_has(int64_t rx, int64_t rz);   // the region is in memory
 bool reg_parse_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<std::pair<int, Edits>>* out);
+// a thing as the file holds it (for the tests): the piece index, the kind, the place inside the piece, the words, the ticks since it ran
+struct StoredThing { int piece = 0; int kind = 0, x = 0, y = 0, z = 0; int64_t w[4] = {0, 0, 0, 0}; int64_t ago = 0; };
+bool reg_parse_things_for_test(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, std::vector<StoredThing>* out, int64_t* clock);
+void reg_encode_things_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, const std::vector<StoredThing>& things, int64_t clock, std::vector<uint8_t>* out);
 // the codec, for the tests and the fuzz
 bool reg_validate(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz);
 void reg_encode_for_test(int64_t world, int64_t rx, int64_t rz, const std::vector<std::pair<int, Edits>>& pieces, std::vector<uint8_t>* out);

@@ -27,10 +27,25 @@ fn rule_body(x0: i64, z0: i64) {
 fn make(x0: i64, z0: i64) { rule_body(x0, z0); }
 @far
 fn look(x: i64, z: i64) -> i64 { return far(20, 2); }
+// the things: an order free hash (the sum over the things of a mix of their kind, place and words; not their ids, not the ticks) and how many
+fn things_hash() -> i64 {
+    let n: i64 = thing_near(0, 0, 16000000, 0);
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let id: i64 = thing_nth(i);
+        let mut m: i64 = 7;
+        for (let mut f: i64 = 0; f < 8; f += 1) { m = (m * 1000003 + thing_get(id, f)) & 1099511627775; }
+        sum = (sum + m) & 1099511627775;
+    }
+    return (sum * 4099 + n) & 2147483647;
+}
 fn command() {
     let op: i64 = load(12);
     if (op == 1) { vox_box(at(load(4), load(5), load(6)), at(load(7), load(8), load(9)), load(10), -1); }
     if (op == 2) { vox_set(load(4), load(5), load(6), load(7)); }
+    if (op == 3) { save(31, thing_put(load(4), load(5), load(6), load(7), load(8), load(9), load(10), load(13))); }
+    if (op == 4) { save(31, things_hash()); save(32, thing_near(0, 0, 16000000, 0)); }
+    if (op == 5) { save(31, thing_set(load(4), load(5), load(6))); }
     if (op == 9) { vox_world(load(4)); vox_endless(seed); }
     if (op == 10) { save(31, vox_world_erase(load(4))); }
 }

@@ -118,6 +118,7 @@ int64_t evict(int s, LightSeeds** deferred = nullptr) {
         Edits v;
         collect_edits(s, &v);
         if (!v.empty() && !reg_put(W.rcx[s], W.rcz[s], v, s)) { /* beyond the cap the changes are lost; the piece comes back as the land rule makes it */ }
+        things_sleep(W.rcx[s], W.rcz[s]);   // the things standing on the piece go to sleep in its region (console_vox_things.inc)
         tb.clear();
         tb.shrink_to_fit();
     }
@@ -148,6 +149,7 @@ int64_t finish_cells(int s, int64_t cx, int64_t cz) {
     int64_t units = 1500;   // 256 columns
     {
         Edits kept;
+        things_wake(cx, cz);   // the things that slept in the region of this piece are awake from now on (before the first tick that sees the piece)
         if (reg_take(cx, cz, &kept)) {
             std::vector<uint8_t>& tb = W.touched[s];
             tb.assign(size_t(1) << (kLocalBits - 3), 0);
@@ -183,7 +185,10 @@ int64_t finish_light(int s) {
     g_prof.ns[2] += t2 - t1; g_prof.worst_ns[2] = std::max(g_prof.worst_ns[2], t2 - t1);
     return lu;
 }
-int64_t finish(int s, int64_t cx, int64_t cz) { return finish_cells(s, cx, cz) + finish_light(s); }
+// The place where a piece is ready (its cells, its things and its light are in): the later `@wake` call of a thing's function goes here (it is called once for each thing that
+// woke with the piece, with the ticks it slept). Nothing runs here yet: a thing without a wake function wakes unchanged and the cart asks for the ticks (thing_get field 8).
+void piece_ready(int, int64_t, int64_t) {}
+int64_t finish(int s, int64_t cx, int64_t cz) { const int64_t u = finish_cells(s, cx, cz) + finish_light(s); piece_ready(s, cx, cz); return u; }
 
 int64_t piece_of_cam(int64_t v) { return fl_shr(v, 12); }   // 1/256 block -> piece
 
@@ -471,6 +476,7 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
             if (done) {
                 touch_piece(s);
                 W.busy[s] = false;
+                piece_ready(s, J.cx, J.cz);
                 J.on = false;
                 ++*made; ++g_prof.pieces;
                 learn(3, std::max<int64_t>(u, W.est[3] / 2) );
