@@ -1782,20 +1782,35 @@
   const heldBack = new Set();           // carts whose stored project hung the compiler but could not be set aside: the original runs once
   // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
   // Opens a cart. A game whose text is not here yet is fetched first (a newer request, or a failure that sends the player to the launcher, ends the wait).
-  let coldSeq = 0;
+  let coldSeq = 0, coldSign = 0, coldShown = false;
+  // While a game's text is on its way the screen says LOADING, so that a press of A in the launcher is seen to have been taken (the status line is
+  // not on screen in a phone or a frame). Only after a moment: a text that comes at once shows nothing. The page's own start keeps its sign.
+  function coldWaiting(on) {
+    clearTimeout(coldSign); coldSign = 0;
+    if (on) coldSign = setTimeout(function () { coldSign = 0; if (el.loading.hidden) { coldShown = true; el.loading.hidden = false; } }, 250);
+    else if (coldShown) { coldShown = false; el.loading.hidden = true; }
+  }
   function coldLoadCart(id) {
     const seq = ++coldSeq, c = cartById(id);
+    coldWaiting(false);
     if (!c || !c.lazy) { coldLoadCartNow(id); return; }
     say2('Loading ' + c.title + ' ...');
+    coldWaiting(true);
     cartTextReady(c).then(function () {
       if (seq !== coldSeq) return;
+      coldWaiting(false);
+      if (cartReady) { persistDraft(); persistView(); }   // the cart on screen stayed open during the wait: what was typed meanwhile is its own
       coldLoadCartNow(id); rebuildPicker();
     }, function (e) {
       if (seq !== coldSeq) return;
-      const why = String((e && e.message) || e);
+      coldWaiting(false);
+      const why = String((e && e.message) || e), hasLauncher = carts.some(function (x) { return x.id === 'launcher'; });
+      const runs = cartReady && loaded && !crashed && cartId === 'launcher';   // asked for from the launcher, which still runs: it stays as it is
       addLog('could not load ' + id + ': ' + why, 'err');
-      say2('Could not load ' + c.title + ': ' + why + (carts.some(function (x) { return x.id === 'launcher'; }) ? ' Back at the launcher.' : ''), 'err');
-      if (id !== 'launcher' && carts.some(function (x) { return x.id === 'launcher'; })) { prefs.cart = 'launcher'; el.cart.value = 'launcher'; coldLoadCartNow('launcher'); rebuildPicker(); }
+      say2('Could not load ' + c.title + ': ' + why + (hasLauncher ? ' Back at the launcher.' : ''), 'err');
+      if (id !== 'launcher' && hasLauncher) { prefs.cart = 'launcher'; el.cart.value = 'launcher'; if (!runs) coldLoadCartNow('launcher'); rebuildPicker(); }
+      // the Log and the status line are below the fold, and not there at all in a phone: the player is told on the page
+      if (shareUi && !EMBED) shareUi.ask({ title: 'Could not load ' + c.title, text: c.title + ' could not be fetched (' + why + '). Check your connection and open it again.', notice: true });
     });
   }
   function coldLoadCartNow(id) {
