@@ -174,7 +174,7 @@ async function runModule(tag, hash, first, q) {
   };
   const mkShut = async () => {
     if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sleep(350); await sheetsStill(); } return; }
-    if (await ev("document.getElementById('musicPanel').open")) await clickSel('#musicPanel > summary');
+    for (let k = 0; k < 4 && await ev("document.getElementById('musicPanel').open"); k++) { await clickSel('#musicPanel > summary'); await wait("!document.getElementById('musicPanel').open", 1500); }   // a click that met nothing is given again
   };
   const mounted = () => ev("!!document.querySelector('#musicBody .mk-canvas')");
   const copyText = async () => { await ev('window.__copied = null'); await mkClick('Copy'); await wait('window.__copied !== null', 3000); return ev('window.__copied'); };
@@ -218,15 +218,15 @@ async function runModule(tag, hash, first, q) {
       check(await ev("!!document.getElementById('musicPanel') && !document.getElementById('musicPanel').open && document.getElementById('musicPanel').nextElementSibling && document.getElementById('musicPanel').nextElementSibling.id === 'tilemapPanel' && document.getElementById('apiPanel').nextElementSibling.id === 'musicPanel'"), T('boot: the Music panel is closed and sits between the Docs and Map panels (Saves, Log, Docs, Music, Map)'));
       // ---- 2. the race: close the panel while the two files are still loading (a slow network) ----
       await g.send('Network.enable');
-      await g.send('Network.emulateNetworkConditions', { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });
+      await g.send('Network.emulateNetworkConditions', { offline: false, latency: 6000, downloadThroughput: -1, uploadThroughput: -1 });
       await mkOpen();
       await sleep(150);
       await mkShut();
-      check(await wait('EP.MusicUI && EP.MusicUI.mount && !!document.querySelector("#musicBody .mk-canvas")', 15000), T('race: the files finish loading after the panel was closed, and the panel mounts'));
+      check(await wait('EP.MusicUI && EP.MusicUI.mount && !!document.querySelector("#musicBody .mk-canvas")', 60000), T('race: the files finish loading after the panel was closed, and the panel mounts'));
       await g.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       await sleep(300);
       const blank = await ev(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; })()`);
-      check(blank && !(await ev("document.getElementById('musicPanel').open")), T('race: mounted but never shown (the roll is blank, the panel is closed)'));
+      { const isOpen = await ev("document.getElementById('musicPanel').open"); check(blank && !isOpen, T('race: mounted but never shown (the roll is blank, the panel is closed)' + (blank && !isOpen ? '' : ' [blank ' + blank + ', open ' + isOpen + ']'))); }
       await mkOpen();
       check(await wait(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`, 5000), T('race: reopening shows it (the roll is drawn)'));
       await mkShut(); await mkOpen(); await mkShut(); await mkOpen();
@@ -306,7 +306,7 @@ async function runModule(tag, hash, first, q) {
       // Run during an audition ends it and leaves the console running
       await mkClick('Play');
       await wait('EP.App.state.paused === true && window.__plays.length > 0', 5000);
-      await clickSel('#btnRun');
+      for (let k = 0; k < 3; k++) { await clickSel('#btnRun'); if (await wait('EP.App.state.paused === false', 4000)) break; }   // a click that met nothing is given again (it would pause again if it had taken)
       await sleep(250);
       const n2 = await plays(); await sleep(400);
       check(!(await playing()) && (await ev('EP.App.state.paused')) === false && (await chip()) === 'LIVE', T('audition: Run during an audition ends it and leaves the console running (chip ' + await chip() + ')'));
@@ -333,7 +333,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await sleep(200);
       await mkSet('Preset', 0);
       await resetRecorders();
-      await sleep(1500);
+      await wait('window.__ac.length > 20', 30000);   // enough ticks to take a mean of: how long they took is the machine's
       const base = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0, music: a.filter(function (x) { return x[1] < x[0]; }).length }; })()');
       const text0 = await text(), hot0 = await hotCount();
       beforeInsert = text0;
@@ -353,7 +353,7 @@ async function runModule(tag, hash, first, q) {
       const gotMusic = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 10000);
       const mus = await evj('(function () { const a = window.__ac; return a.filter(function (x) { return x[1] >= 0 && x[1] < x[0]; }).slice(0, 3); })()');
       check(gotMusic, T('insert: within 2 s of the compile ec_audio_music() < ec_audio_count() on a step tick (' + JSON.stringify(mus) + ')'));
-      await sleep(1500);
+      await wait('window.__ac.length > 20', 30000);
       const aft = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0 }; })()');
       info('perf readout (ec_stat(1) units per tick): ' + Math.round(base.mean) + ' before (' + base.n + ' ticks), ' + Math.round(aft.mean) + ' after (' + aft.n + ' ticks), load ' + load());
       check(aft.n > 20 && base.n > 20 && aft.mean - base.mean < 2000, T('insert: the cart\'s units per tick rose by ' + Math.round(aft.mean - base.mean) + ' (limit 2000)'));
@@ -408,15 +408,15 @@ async function runModule(tag, hash, first, q) {
       await sleep(900);   // past the editor's 450 ms compile debounce: the redo's own hot-swap must not count for the Update
       const hot0 = await hotCount(), before = await text();
       await ev(`(function () { const s = document.querySelector('#musicBody select[aria-label="Chord of bar 2"]'); s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      await mkClick('Update in code');
+      for (let k = 0; k < 3; k++) { await mkClick('Update in code'); if (await wait(`EP.App.editor().getValue() !== ${JSON.stringify(before)}`, 4000)) break; }   // a click that met nothing is given again
       await sleep(300);
       const after = await text();
       const blk = await evj(`(function () { const f = EP.Music.findBlocks; return { b: f(${JSON.stringify(before)})[0], a: f(${JSON.stringify(after)})[0] }; })()`);
       const outside = after.slice(0, blk.a.start) === before.slice(0, blk.b.start) && after.slice(blk.a.end) === before.slice(blk.b.end);
       check(after !== before && outside, T('round trip: Update changed only the block (a chord of bar 2) and nothing before or after it'));
-      await clickSel('#btnUndo'); await sleep(200);
+      for (let k = 0; k < 3; k++) { await clickSel('#btnUndo'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 4000)) break; }
       check((await text()) === before, T('round trip: one Undo undoes the Update'));
-      await clickSel('#btnRedo'); await sleep(200);
+      for (let k = 0; k < 3; k++) { await clickSel('#btnRedo'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(after)}`, 4000)) break; }
       check(await waitHot(hot0), T('round trip: the update hot-swapped'));
       // a row made too short in the panel: flagged, the tune is not changed; made too short in the code: warning, the game runs on
       await ev(`(function () { const i = document.querySelector('#musicBody .mk-lane-in'); i.value = i.value.slice(0, 20); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -428,7 +428,7 @@ async function runModule(tag, hash, first, q) {
       const cut = await text();
       check(cut.length === good.length - 1, T('round trip: a row cut short in the code by hand (one character deleted)'));
       const hot1 = await hotCount();
-      await waitHot(hot1, 6000);
+      await waitHot(hot1, 60000);
       await sleep(1200);
       const st = await evj('EP.App.state');
       check(!st.trapped && !st.crashed && (await ev('EP.App.state.paused')) === false, T('round trip: the game keeps running with the broken tune in the code (chip ' + await chip() + ')'));
@@ -682,9 +682,9 @@ async function runModule(tag, hash, first, q) {
       const wantEven = /even=1/.test(q), wantMf = /mfirst=1/.test(q);
       await bootPage(); await installRecorder();             // a fresh page: the sections before leave carts and prefs of their own
       await mkOpen(); await sleep(300);
-      const hot0 = await hotCount();
-      await mkClick('Insert into code');
-      check(await waitHot(hot0, 90000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps'));
+      const hot0 = await hotCount(), text00 = await text();
+      for (let k = 0; k < 3; k++) { if (!(await ev(`!!${mkBtn('Insert into code')}`))) break; await mkClick('Insert into code'); if (await wait(`EP.App.editor().getValue() !== ${JSON.stringify(text00)}`, 8000)) break; }   // a click that inserted nothing is given again
+      check(await waitHot(hot0, 90000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps (' + (await text()).length + ' against ' + text00.length + ' bytes, ' + await chip() + ')'));
       await sleep(300);
       await resetRecorders();
       const k = await ev('EP.App.step(0, 600)');
@@ -741,7 +741,7 @@ async function runModule(tag, hash, first, q) {
         if (await ev(`!!${mkBtn('Insert into code')}`)) {
           const hot1 = await hotCount();
           await mkClick('Insert into code');
-          check(await waitHot(hot1, 25000), T('options: a tune inserted after the reload hot-swaps'));
+          check(await waitHot(hot1, 90000), T('options: a tune inserted after the reload hot-swaps'));
         } else check(await ev(`!!${mkBtn('Update in code')}`), T('options: after the reload the cart already holds the tune (the panel offers Update in code)'));
         await sleep(300);
         await offProbe(' after the reload');

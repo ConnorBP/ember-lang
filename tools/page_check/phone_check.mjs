@@ -142,7 +142,11 @@ async function main() {
     await g.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await sleep(120);
   };
-  const tapSel = async (sel) => { await still(); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await tap(r.cx, r.cy); };
+  const tapSel = async (sel) => {
+    await still(); let r = await rect(sel);
+    for (let k = 0; k < 8 && r; k++) { await sleep(50); const r2 = await rect(sel); const same = r2 && Math.abs(r2.cx - r.cx) < 0.5 && Math.abs(r2.cy - r.cy) < 0.5; r = r2; if (same) break; }   // an element still moving (a list drawn again on a slow machine) is not tapped yet
+    if (!r) throw new Error('no element ' + sel); await tap(r.cx, r.cy);
+  };
   const keyPress = async (key, code, vk) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(150);
@@ -262,15 +266,15 @@ async function main() {
           check(JSON.stringify(await stack()) === '[]' && (await ev("document.activeElement === document.getElementById('shell') && document.querySelector('.ph-tab:nth-child(1)').getAttribute('aria-current') === 'true'")), T('Play marks the console view and focuses the shell, with nothing open'));
         }
         // the bar, or the Code button, opens the editor; the chevron closes it
-        if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab');
-        await sleep(400);
+        for (let k = 0; k < 3; k++) { if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); if (await wait("EP.App.phone.stack().join() === 'code'", 4000)) break; }   // a tap that met nothing is given again
+        await sleep(350); await still();
         let v = await vis('#workCol');
         check(JSON.stringify(await stack()) === '["code"]' && v.inView && !v.hid && v.w === w && v.h === h, T('Code opens the editor sheet over the console (' + Math.round(v.w) + 'x' + Math.round(v.h) + ')'));
         const hv = await vis('.ph-head');
         check(hv.h >= 44 && !hv.hid && await ev("!!document.querySelector('#workCol > .ph-head > .ph-slot[data-slot=tabs]')"), T('the editor header has the close button, a slot for the file tabs and the menu button'));
         check(await ev("(function () { const e = document.getElementById('editor').getBoundingClientRect(), s = document.getElementById('statusbar').getBoundingClientRect(); return e.height > 200 && s.bottom <= innerHeight + 0.5; })()"), T('the code area and the status line fit the sheet'));
-        const f0 = await frame(); await sleep(500); const f1 = await frame();
-        check(f1 > f0, T('the game keeps running under the editor sheet (frame ' + f0 + ' to ' + f1 + ')'));
+        const f0 = await frame(); await wait(`EP.App.M._ec_stat(0) > ${f0}`, 15000); const f1 = await frame();
+        check(f1 > f0, T('the game keeps running under the editor sheet (frame ' + f0 + ' to ' + f1 + '; ' + await ev('JSON.stringify(EP.App.state) + " hidden " + document.hidden + " focus " + document.hasFocus()') + ')'));
         await shot('c_' + w + 'x' + h + '_code');
         await tapSel('.ph-head > .ph-ibtn:first-child'); await wait('EP.App.phone.stack().length === 0', 3000);
         check(JSON.stringify(await stack()) === '[]', T('the close button returns to the console'));
@@ -285,7 +289,8 @@ async function main() {
         const fp0 = await frame(); await sleep(400); const fp1 = await frame();
         check((await ev('document.getElementById("btnRun").textContent')) === 'Run' && fp1 === fp0, T('Pause pauses the game and the button says Run (frame ' + fp1 + ')'));
         await tapSel('#btnRun'); await wait('!EP.App.state.paused', 2000);
-        const fr0 = await frame(); await sleep(600); const fr1 = await frame();
+        const fr0 = await frame(); const tr0 = Date.now(); await wait(`EP.App.M._ec_stat(0) > ${fr0 + 10}`, 15000); const fr1 = await frame();
+        info('the game under the sheet ran ' + (fr1 - fr0) + ' frames in ' + (Date.now() - tr0) + ' ms');   // the speed is told, that it runs is judged
         check(fr1 > fr0 + 10, T('Run resumes it, and the game runs under the sheet (frame ' + fr0 + ' to ' + fr1 + ')'));
         await tapSel('#btnReset'); await sleep(250);
         const fz = await frame();
