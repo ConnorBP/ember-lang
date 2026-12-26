@@ -1745,6 +1745,7 @@ global g_k_scan: i64 = 0;
 global g_k_hold: i64[4] = [0, 0, 0, 0];      // the tick a held lane's tail is due (0 = no hold)
 global g_k_pop_k: i64[4] = [0, 0, 0, 0];     // a judgement popped above a lane: its kind and its age
 global g_k_pop_t: i64[4] = [0, 0, 0, 0];
+global g_k_pop_d: i64[4] = [0, 0, 0, 0];     // a GOOD hit's timing: -1 early (the key was still above the line), 1 late, 0 none
 global g_k_flash: i64[4] = [0, 0, 0, 0];     // a socket's flash and the sparkle streaking to it
 global g_k_cast_t: i64 = 0;
 global g_k_hurt_t: i64 = 0;
@@ -1889,6 +1890,7 @@ fn kp_pop(lane: i64, kind: i64) {
     let pt: i64[] = g_k_pop_t[..];
     pk[lane] = kind;
     pt[lane] = POP_LIFE;
+    g_k_pop_d[lane] = 0;
 }
 
 // the shared bookkeeping of a key that was hit
@@ -1906,6 +1908,7 @@ fn kp_hit(lane: i64, s: i64, ad: i64) {
         g_k_good += 1;
         g_k_score += 50 + cb;
         kp_pop(lane, 2);
+        g_k_pop_d[lane] = g_k_rt < s * g_k_tps + g_off ? -1 : 1;
     }
     if (g_k_score > SCORE_CAP) { g_k_score = SCORE_CAP; }
     g_k_cast_t = 8;
@@ -2452,7 +2455,12 @@ fn kd_pops() {
         color(lit ? GLOW : VOID);
         rect(x + 1, 127, LANE_W - 2, 10);
         if (k == 1) { kd_pop_text("BRIGHT", x + 11, lit ? VOID : GLOW); }
-        else if (k == 2) { kd_pop_text("GOOD", x + 11, lit ? VOID : AMBER); }
+        else if (k == 2) {
+            // GOOD says early or late with a small arrow: UP when the key was still above the line (press later), DOWN when it had passed
+            let d: i64 = g_k_pop_d[l];
+            kd_pop_text("GOOD", d == 0 ? x + 11 : x + 9, lit ? VOID : AMBER);
+            if (d != 0) { kd_pop_arrow(x + 17, d < 0, lit ? VOID : AMBER); }
+        }
         else if (k == 3) { kd_pop_text("MISS", x + 11, FOG); }
         else if (k == 4) { kd_pop_text("CRACK", x + 11, FLAME); }
         else if (k == 5) { kd_pop_text("EARLY", x + 11, FOG); }
@@ -2460,6 +2468,22 @@ fn kd_pops() {
         else if (k == 7) { kd_pop_text("HELD", x + 11, lit ? VOID : GLOW); }
         else if (k == 8) { kd_pop_text("DROP", x + 11, FLAME); }
         else { kd_pop_text("LATE", x + 11, FOG); }
+    }
+}
+
+// a 5 x 5 arrow at (ax, 129): up for early, down for late
+fn kd_pop_arrow(ax: i64, up: bool, col: i64) {
+    color(col);
+    if (up) {
+        rect(ax + 2, 129, 1, 1);
+        rect(ax + 1, 130, 3, 1);
+        rect(ax, 131, 5, 1);
+        rect(ax + 2, 132, 1, 2);
+    } else {
+        rect(ax + 2, 129, 1, 2);
+        rect(ax, 131, 5, 1);
+        rect(ax + 1, 132, 3, 1);
+        rect(ax + 2, 133, 1, 1);
     }
 }
 
@@ -3233,7 +3257,7 @@ fn scene_draw() {
     if (n >= total) {
         if ((g_t / 24) % 2 == 0) { ui_label_c("PRESS A", 131, GLOW); }
     } else {
-        ui_label_c("START: SKIP", 131, FROST);
+        ui_label_c("A: FASTER   START: SKIP", 131, FROST);
     }
 }
 

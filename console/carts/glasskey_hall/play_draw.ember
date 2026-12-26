@@ -197,7 +197,12 @@ fn kd_pops() {
         color(lit ? GLOW : VOID);
         rect(x + 1, 127, LANE_W - 2, 10);
         if (k == 1) { kd_pop_text("BRIGHT", x + 11, lit ? VOID : GLOW); }
-        else if (k == 2) { kd_pop_text("GOOD", x + 11, lit ? VOID : AMBER); }
+        else if (k == 2) {
+            // GOOD says early or late with a small arrow: UP when the key was still above the line (press later), DOWN when it had passed
+            let d: i64 = g_k_pop_d[l];
+            kd_pop_text("GOOD", d == 0 ? x + 11 : x + 9, lit ? VOID : AMBER);
+            if (d != 0) { kd_pop_arrow(x + 17, d < 0, lit ? VOID : AMBER); }
+        }
         else if (k == 3) { kd_pop_text("MISS", x + 11, FOG); }
         else if (k == 4) { kd_pop_text("CRACK", x + 11, FLAME); }
         else if (k == 5) { kd_pop_text("EARLY", x + 11, FOG); }
@@ -205,6 +210,22 @@ fn kd_pops() {
         else if (k == 7) { kd_pop_text("HELD", x + 11, lit ? VOID : GLOW); }
         else if (k == 8) { kd_pop_text("DROP", x + 11, FLAME); }
         else { kd_pop_text("LATE", x + 11, FOG); }
+    }
+}
+
+// a 5 x 5 arrow at (ax, 129): up for early, down for late
+fn kd_pop_arrow(ax: i64, up: bool, col: i64) {
+    color(col);
+    if (up) {
+        rect(ax + 2, 129, 1, 1);
+        rect(ax + 1, 130, 3, 1);
+        rect(ax, 131, 5, 1);
+        rect(ax + 2, 132, 1, 2);
+    } else {
+        rect(ax + 2, 129, 1, 2);
+        rect(ax, 131, 5, 1);
+        rect(ax + 1, 132, 3, 1);
+        rect(ax + 2, 133, 1, 1);
     }
 }
 

@@ -40,6 +40,7 @@ global g_k_scan: i64 = 0;
 global g_k_hold: i64[4] = [0, 0, 0, 0];      // the tick a held lane's tail is due (0 = no hold)
 global g_k_pop_k: i64[4] = [0, 0, 0, 0];     // a judgement popped above a lane: its kind and its age
 global g_k_pop_t: i64[4] = [0, 0, 0, 0];
+global g_k_pop_d: i64[4] = [0, 0, 0, 0];     // a GOOD hit's timing: -1 early (the key was still above the line), 1 late, 0 none
 global g_k_flash: i64[4] = [0, 0, 0, 0];     // a socket's flash and the sparkle streaking to it
 global g_k_cast_t: i64 = 0;
 global g_k_hurt_t: i64 = 0;
@@ -184,6 +185,7 @@ fn kp_pop(lane: i64, kind: i64) {
     let pt: i64[] = g_k_pop_t[..];
     pk[lane] = kind;
     pt[lane] = POP_LIFE;
+    g_k_pop_d[lane] = 0;
 }
 
 // the shared bookkeeping of a key that was hit
@@ -201,6 +203,7 @@ fn kp_hit(lane: i64, s: i64, ad: i64) {
         g_k_good += 1;
         g_k_score += 50 + cb;
         kp_pop(lane, 2);
+        g_k_pop_d[lane] = g_k_rt < s * g_k_tps + g_off ? -1 : 1;
     }
     if (g_k_score > SCORE_CAP) { g_k_score = SCORE_CAP; }
     g_k_cast_t = 8;
