@@ -1540,8 +1540,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (rc == -1 || rc == -3) {   // the old game runs on, untouched; the player reads why
             if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 3);
             else std::fprintf(stderr, "watch: not swapped: %s\n", diag.c_str());
-        } else if (rc == -2 && ec_stat(12) != 0) {
-            show_stop();
+        } else if (rc == -2) {   // loaded, but @on_reload (or a cold @entry) stopped: a trap shows the stop screen, a plain refusal the swap message
+            if (ec_stat(12) != 0) show_stop();
+            else if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 3);
+            else std::fprintf(stderr, "watch: the new version declined to start: %s\n", diag.c_str());
         }
     };
     // ---- the settings screen (opened from the pause screen with SELECT, or F2) ----
@@ -1554,16 +1556,19 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         v.speed = speed_now;
         return v;
     };
-    auto persist_settings = [&]() {   // the whole file is read again first: lines of other programs or newer versions stay
+    auto persist_settings = [&](int row) {   // only the row that changed: a start script's one-off choice (--calm, an environment variable) is not stored by touching another row
         const std::string path = ember::pocket::settings_path(opt.saves_dir);
         ember::pocket::SettingsFile f;
-        ember::pocket::load_settings(path, &f);
+        ember::pocket::load_settings(path, &f);   // read again first: lines of other programs or newer versions stay
         ember::pocket::StoredSettings st;
-        st.volume = volume_now;
-        st.look = ember::display::look_name(look_now);
-        st.border = border_now == sh::Border::Handheld ? "handheld" : "full";
-        st.calm = calm_now;
-        st.speed = speed_now;
+        switch (row) {
+            case kSetVolume: st.volume = volume_now; break;
+            case kSetLook: st.look = ember::display::look_name(look_now); break;
+            case kSetBorder: st.border = border_now == sh::Border::Handheld ? "handheld" : "full"; break;
+            case kSetCalm: st.calm = calm_now; break;
+            case kSetSpeed: st.speed = speed_now; break;
+            default: return;
+        }
         std::error_code mk;
         std::filesystem::create_directories(opt.saves_dir, mk);
         if (!ember::pocket::save_settings(path, st, f) && !opt.quiet) std::fprintf(stderr, "warning: the settings could not be written to %s\n", path.c_str());
@@ -1605,7 +1610,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (!opt.quiet) { std::printf("SETTING row=%d volume=%d look=%s border=%s calm=%d speed=%d\n", row, volume_now, ember::display::look_name(look_now),
                                       border_now == sh::Border::Handheld ? "handheld" : "full", calm_now ? 1 : 0, speed_now ? 1 : 0); std::fflush(stdout); }
-        persist_settings();
+        persist_settings(row);
     };
     std::function<void(int)> show_settings;
     show_settings = [&](int first) {

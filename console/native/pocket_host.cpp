@@ -1280,24 +1280,43 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
 
     {   // The choices kept by the settings screen (pocket_settings.hpp): the command line wins, then the environment, then the file, then the default.
         const StoredSettings st = load_settings(settings_path(opt.saves_dir));
-        auto env_has = [](const char* name, bool (*ok)(const std::string&)) { const char* e = std::getenv(name); return e && *e && ok(e); };
-        if (!opt.border_explicit && !env_has("EMBER_POCKET_BORDER", [](const std::string& v) { return v == "handheld" || v == "full"; }) && st.border)
-            opt.border = *st.border == "handheld" ? ember::shell::Border::Handheld : ember::shell::Border::Full;
-        int fl = 0;
-        if (!opt.look_explicit && !env_has("EMBER_POCKET_DISPLAY", [](const std::string& v) { int l; return ember::display::parse_look(v, l); }) &&
-            st.look && ember::display::parse_look(*st.look, fl)) opt.look = fl;
-        if (!opt.calm_explicit && !env_has("EMBER_POCKET_CALM", [](const std::string& v) { return v == "0" || v == "1"; }) && st.calm) opt.calm = *st.calm;
-        if (!opt.volume_explicit) {
-            const char* e = std::getenv("EMBER_POCKET_VOLUME");
-            int v = 0;
-            if (e && *e && parse_int_arg(e, v) && v >= 0 && v <= 10) opt.volume = v;
-            else if (st.volume) opt.volume = *st.volume;
-        }
-        if (!opt.speed_explicit) {
-            const char* e = std::getenv("EMBER_POCKET_SHOW_SPEED");
-            if (e && (std::strcmp(e, "0") == 0 || std::strcmp(e, "1") == 0)) opt.show_speed = e[0] == '1';
-            else if (st.speed) opt.show_speed = *st.speed;
-        }
+        auto env = [](const char* name) -> std::optional<std::string> { const char* e = std::getenv(name); if (e && *e) return std::string(e); return std::nullopt; };
+        using ember::shell::Border;
+        auto border_of = [](const std::string& v) -> std::optional<Border> {
+            if (v == "handheld") return Border::Handheld;
+            if (v == "full") return Border::Full;
+            return std::nullopt;
+        };
+        std::optional<Border> b_cli, b_env, b_file;
+        if (opt.border_explicit) b_cli = opt.border;
+        if (const auto e = env("EMBER_POCKET_BORDER")) b_env = border_of(*e);
+        if (st.border) b_file = border_of(*st.border);
+        opt.border = pick<Border>(b_cli, b_env, b_file, defaults.border);
+
+        std::optional<int> l_cli, l_env, l_file;
+        int lv = 0;
+        if (opt.look_explicit) l_cli = opt.look;
+        if (const auto e = env("EMBER_POCKET_DISPLAY"); e && ember::display::parse_look(*e, lv)) l_env = lv;
+        if (st.look && ember::display::parse_look(*st.look, lv)) l_file = lv;
+        int look_default = 2;
+        ember::display::parse_look(defaults.display ? defaults.display : "soft", look_default);
+        opt.look = pick<int>(l_cli, l_env, l_file, look_default);
+
+        std::optional<bool> c_cli, c_env;
+        if (opt.calm_explicit) c_cli = opt.calm;
+        if (const auto e = env("EMBER_POCKET_CALM"); e && (*e == "0" || *e == "1")) c_env = (*e == "1");
+        opt.calm = pick<bool>(c_cli, c_env, st.calm, false);
+
+        std::optional<int> v_cli, v_env;
+        int vv = 0;
+        if (opt.volume_explicit) v_cli = opt.volume;
+        if (const auto e = env("EMBER_POCKET_VOLUME"); e && parse_int_arg(e->c_str(), vv) && vv >= 0 && vv <= kVolumeMax) v_env = vv;
+        opt.volume = pick<int>(v_cli, v_env, st.volume, kVolumeDefault);
+
+        std::optional<bool> s_cli, s_env;
+        if (opt.speed_explicit) s_cli = opt.show_speed;
+        if (const auto e = env("EMBER_POCKET_SHOW_SPEED"); e && (*e == "0" || *e == "1")) s_env = (*e == "1");
+        opt.show_speed = pick<bool>(s_cli, s_env, st.speed, false);
     }
 
     // The backend policy (pocket_backend.hpp): the JIT by default; --interp or EMBER_POCKET_INTERP=1 forces the interpreter.
