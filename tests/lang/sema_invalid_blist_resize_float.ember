@@ -1,0 +1,4 @@
+// expect-error: array index must be an integer (got f64)
+// The count of a bounded list's resize is a whole number, like an index: a float is refused, never cut to a whole number.
+global pool: i64[..4];
+fn main() -> i64 { push(pool, 1); resize(pool, 2.5); return len(pool); }

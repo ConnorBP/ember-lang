@@ -12057,7 +12057,9 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
             tern->loc = il;
             tern->cond = bin(BinExpr::Op::Neq, id("i", il), num(0, il), il);
             tern->then_e = tc::index(itemsOf(il), bin(BinExpr::Op::Sub, id("i", il), num(1, il), il), il);
-            tern->else_e = tc::index(itemsOf(il), num(0, il), il);
+            // (the count itself, which is 0 here, is the index of this arm: an index must be a whole number, so `resize(pool, 2.5)` is
+            // refused like `remove(pool, 2.5)` and is never cut to 2 by the cast above)
+            tern->else_e = tc::index(itemsOf(il), id("x", il), il);
             stmt(std::move(tern), il);
         }
         out.push_back(tc::let(tc::temp_name("z", K), elemt(), nullptr, false, l));   // no initializer: every back end zero-fills it
