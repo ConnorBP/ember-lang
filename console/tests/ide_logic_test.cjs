@@ -245,7 +245,7 @@ section('lexer: 130,000 lines (whole-file flips, mass delete)');
 
 section('lexer: the names of the cart colours (code colours)');
 {
-  const CART = 'const T: i64 = 5;\nfn load() {\n    palette(r"""\n        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a*3:SLATE\n        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST\n        3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER\n        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE\n    """);\n}\nfn f() { color(FOG); let x: i64 = MOSS + TIDE; // EMBER\n}\n';
+  const CART = 'const TAU: i64 = 5;\nfn load() {\n    palette(r"""\n        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a*3:SLATE\n        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST\n        3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER\n        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE\n    """);\n}\nfn f() { color(FOG); let x: i64 = MOSS + TIDE; // EMBER\n}\n';
   const slots = Lex.paletteSlots(CART);
   eq([slots.VOID, slots.SLATE, slots.MOSS, slots.TIDE, slots.NIGHT], [0, 3, 4, 15, 1], 'paletteSlots gives each name its slot from the first 16 tokens');
   const sixteen = (a) => 'palette("' + a.concat(Array(16 - a.length).fill('000000')).join(' ') + '");';
@@ -260,7 +260,7 @@ section('lexer: the names of the cart colours (code colours)');
   check(/<span class="str">[^<]*151b27:<\/span><span class="pn sw-1">NIGHT<\/span>/.test(html) && /<span class="pn sw-6">MIST<\/span>/.test(html), 'a name in the palette text is drawn with its slot');
   check(/<span class="pn sw-5">FOG<\/span>/.test(html) && /<span class="pn sw-4">MOSS<\/span> \+ <span class="pn sw-15">TIDE<\/span>/.test(html), 'a name used in the code is drawn with its slot');
   check(/<span class="com">\/\/ EMBER<\/span>/.test(html), 'a name inside a comment stays a comment');
-  check(/const T/.test(html) && !/sw-\d+">T</.test(html), 'a name the cart did not give a colour is plain');
+  check(/<span class="const">TAU<\/span>/.test(html), 'a name the cart did not give a colour is plain');
   check(Lex.lexBlock('color(FOG);', true).indexOf('pn sw') < 0 && Lex.tokens('color(FOG);', 0, { text: 'x', lineStart: 0 }).tokens.every((t) => t[0].indexOf('pn') < 0), 'the guide code blocks never take the cart colours');
   check(html !== before, 'the names change the lines');
   const h2 = Lex.Highlighter(); h2.update(CART);

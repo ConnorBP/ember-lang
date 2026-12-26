@@ -392,7 +392,7 @@
       var open = m.index + m[0].length, close = s.indexOf(m[1], open);
       if (close < 0) continue;
       var toks = s.slice(open, close).split(/\s+/).filter(function (x) { return x; }), ok = toks.length === 16, i;
-      for (i = 0; ok && i < 16; i++) ok = /^#?[0-9a-fA-F]{6}(\*[0-6])?(:[A-Za-z0-9_]{1,12})?$/.test(toks[i]);
+      for (i = 0; ok && i < 16; i++) ok = /^#?[0-9a-fA-F]{6}(\*[0-6])?(:[A-Z][A-Z0-9_]{0,9})?$/.test(toks[i]);
       if (!ok) continue;
       for (i = 0; i < 16; i++) {
         var nm = /:([A-Z][A-Z0-9_]{0,9})$/.exec(toks[i]);
