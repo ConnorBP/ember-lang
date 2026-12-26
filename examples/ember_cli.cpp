@@ -284,7 +284,7 @@ static void register_standard_bindings(
     ext_array::register_natives(natives); ext_math::register_natives(natives);
     ext_map::register_natives(natives);
     ember::ext_sync::register_natives(natives); ember::ext_lifecycle::register_natives(natives);
-    ember::ext_io::register_natives(natives);
+    ember::ext_io::register_natives(natives, /*console_free=*/true);
     ember::ext_coroutine::register_natives(natives);
     ember::ext_call_raw::register_natives(natives);
     ember::ext_audio::register_natives(natives);
@@ -395,7 +395,8 @@ static void usage(FILE* out) {
         "                     UINT64_MAX accepted; malformed/overflow rejected.\n"
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
-        "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --ffi              grant FFI permission: enable files, folders, processes, read_line\n"
+        "                     and native code (print/println need no flag)\n"
         "  --debug            debug build: signed + - * neg ++ -- += -= *= trap 'integer overflow'\n"
         "                     (default: release, wraps); .em modules are mode-checked on load.\n"
         "                     A runtime trap also reports 'file:line:col in fn', the operands\n"
@@ -2474,7 +2475,9 @@ static int run_test_command(const std::string& dir, bool in_process = false,
             // the cross-test state leak on macOS (a coroutine test can SegFault
             // on a dangling pointer from an earlier test). Use only for triage.
             RunResult result = run_here();
-            actual = result.exit_code;
+            // A child's exit code is cut to 8 bits by the OS; do the same here
+            // so both modes judge `// expect: N` (N > 255) alike.
+            actual = result.exit_code & 0xFF;
             status = result.status; status_known = true;
             entry_value = result.entry_ret;
         } else {
