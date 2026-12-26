@@ -78,7 +78,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await S.pressSel('#gpuTry');
     await sleep(3000);
     const nr = await note();
-    check(nr.kind !== 'refused', T('refused: TRY AGAIN builds it again, the refusal is gone' + (nr.hidden ? '' : ' (the software chip of this machine may say "slow" now: ' + nr.kind + ')')));
+    check((nr.hidden || nr.kind !== 'refused') && (await ev("EP.App.renderer().shadeNotice()")) !== 'refused', T('refused: TRY AGAIN builds it again, the refusal is gone' + (nr.hidden ? '' : ' (the software chip of this machine may say "slow" now: ' + nr.kind + ')')));
     check(await ev("!EP.App.renderer().shadeInfo().error"), T('refused: no error is left'));
     check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
   });
