@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <vector>
 
 namespace ember::console {
@@ -248,6 +251,28 @@ bool official_key_of(const MarketState& s, const MarketEntry& e, ember::ed25519:
     return ct_equal(pub->data(), kOfficialReleasePubKey, 32) || (s.has_dev_pubkey && ct_equal(pub->data(), s.dev_pubkey.data(), 32));
 }
 
+// The second signature of an entry over its words: true when it checks out against `pub` (the entry's own key, already known to be an official one).
+bool meta_signature_good(const MarketEntry& e, const ember::ed25519::PubKey& pub, const char* title, const char* author, const char* tag, const char* summary,
+                         const char* changelog, const char* shell, const char* meta_sig_hex) {
+    ember::ed25519::Sig sig{};
+    if (!meta_sig_hex || std::strlen(meta_sig_hex) != 128 || !parse_hex_bytes(meta_sig_hex, sig.data(), 64)) return false;
+    std::string p = "ember-market-meta-v1\n" + market_canonical_payload(e.kind, e.slug, e.version, e.version_code, e.min_runtime_version, e.sha256_hex,
+                                                                        e.icon_sha256_hex.empty() ? "none" : e.icon_sha256_hex);
+    p += "title:";
+    bool good = market_quote(title, &p);
+    p += "\nauthor:";
+    good = good && market_quote(author, &p);
+    p += "\ntag:";
+    good = good && market_quote(tag ? tag : (e.kind == 1 ? "SYSTEM" : "GAME"), &p);
+    p += "\nsummary:";
+    good = good && market_quote(summary, &p);
+    p += "\nchangelog:";
+    good = good && market_quote(changelog, &p);
+    p += "\nshell:";
+    p += (shell && std::strcmp(shell, "plus") == 0) ? "plus\n" : "pocket\n";
+    return good && ember::ed25519::verify(sig, reinterpret_cast<const uint8_t*>(p.data()), p.size(), pub);
+}
+
 // The cart already on disk under this entry's slug in host mode (not a built-in), or null. A file the Market did not put there
 // (no record) is the user's own: no entry may replace it. An official install is replaced only by an official, newer entry.
 const CatalogEntry* installed_host_cart(const MarketEntry& e) {
@@ -458,6 +483,72 @@ int market_add_entry(int kind, const char* slug, const char* title, const char* 
     return idx;
 }
 
+// ---- the record of an installed cart proves itself: the same two signatures, checked again over what is on disk ----
+namespace {
+std::mutex g_record_mtx;
+std::atomic<int> g_record_checks{0};
+std::map<std::string, int> g_record_cache;   // inputs of a check -> 1 right, 0 wrong; one entry per file hash and record, so a start does not check twice
+
+MarketEntry entry_of_claim(const MarketRecordClaim& c, const std::string& sha) {
+    MarketEntry e;
+    e.kind = c.kind;
+    e.slug = c.slug;
+    e.version = c.version;
+    e.version_code = c.version_code;
+    e.min_runtime_version = c.min_runtime_version;
+    e.sha256_hex = sha;
+    e.icon_sha256_hex = c.icon_sha256_hex.empty() ? "none" : c.icon_sha256_hex;
+    e.pubkey_hex = c.pubkey_hex;
+    e.sig_hex = c.sig_hex;
+    return e;
+}
+std::string claim_key(const MarketState& s, const MarketRecordClaim& c, const std::string& sha, const std::string& words) {
+    std::string k = std::to_string(c.kind) + "|" + c.slug + "|" + c.version + "|" + std::to_string(c.version_code) + "|" + std::to_string(c.min_runtime_version) + "|" + sha + "|" +
+                    c.icon_sha256_hex + "|" + c.pubkey_hex + "|" + c.sig_hex + "|dev:";
+    if (s.has_dev_pubkey) k.append(reinterpret_cast<const char*>(s.dev_pubkey.data()), 32);
+    return k + "|" + words;
+}
+int cached_check(const std::string& key, int (*compute)(const void*), const void* arg) {
+    {
+        std::lock_guard<std::mutex> lk(g_record_mtx);
+        const auto it = g_record_cache.find(key);
+        if (it != g_record_cache.end()) return it->second;
+    }
+    const int r = compute(arg);
+    ++g_record_checks;
+    std::lock_guard<std::mutex> lk(g_record_mtx);
+    if (g_record_cache.size() > 512) g_record_cache.clear();
+    g_record_cache[key] = r;
+    return r;
+}
+}  // namespace
+
+int market_record_checks_made() { return g_record_checks.load(); }
+
+bool market_record_signature_ok(const MarketRecordClaim& c, const std::string& actual_sha256_hex) {
+    MarketState& s = mstate();
+    struct Arg { const MarketState* s; const MarketRecordClaim* c; const std::string* sha; } a{&s, &c, &actual_sha256_hex};
+    return cached_check(claim_key(s, c, actual_sha256_hex, std::string()), [](const void* p) {
+        const Arg& x = *static_cast<const Arg*>(p);
+        const MarketEntry e = entry_of_claim(*x.c, *x.sha);
+        return verify_official_signature(*x.s, e, *x.sha) ? 1 : 0;
+    }, &a) == 1;
+}
+
+bool market_record_words_ok(const MarketRecordClaim& c, const std::string& actual_sha256_hex, const MarketRecordWords& w) {
+    MarketState& s = mstate();
+    struct Arg { const MarketState* s; const MarketRecordClaim* c; const std::string* sha; const MarketRecordWords* w; } a{&s, &c, &actual_sha256_hex, &w};
+    const std::string words = w.title + "\x1f" + w.author + "\x1f" + w.tag + "\x1f" + w.summary + "\x1f" + w.changelog + "\x1f" + w.shell + "\x1f" + w.meta_sig_hex;
+    return cached_check(claim_key(s, c, actual_sha256_hex, words), [](const void* p) {
+        const Arg& x = *static_cast<const Arg*>(p);
+        const MarketEntry e = entry_of_claim(*x.c, *x.sha);
+        ember::ed25519::PubKey pub{};
+        if (!official_key_of(*x.s, e, &pub)) return 0;
+        const MarketRecordWords& w2 = *x.w;
+        return meta_signature_good(e, pub, w2.title.c_str(), w2.author.c_str(), w2.tag.c_str(), w2.summary.c_str(), w2.changelog.c_str(), w2.shell.c_str(), w2.meta_sig_hex.c_str()) ? 1 : 0;
+    }, &a) == 1;
+}
+
 int market_set_entry_words(int idx, const char* title, const char* author, const char* tag, const char* summary,
                            const char* changelog, const char* shell, const char* meta_sig_hex) {
     MarketState& s = mstate();
@@ -468,25 +559,7 @@ int market_set_entry_words(int idx, const char* title, const char* author, const
     if (!meta_sig_hex || meta_sig_hex[0] == '\0') return 0;      // none: as it was (older entries have none)
     ember::ed25519::PubKey pub{};
     if (!official_key_of(s, e, &pub)) return 0;                  // not an official key: the words are nobody's to vouch for
-    bool good = false;
-    ember::ed25519::Sig sig{};
-    if (std::strlen(meta_sig_hex) == 128 && parse_hex_bytes(meta_sig_hex, sig.data(), 64)) {
-        std::string p = "ember-market-meta-v1\n" + market_canonical_payload(e.kind, e.slug, e.version, e.version_code, e.min_runtime_version, e.sha256_hex,
-                                                                            e.icon_sha256_hex.empty() ? "none" : e.icon_sha256_hex);
-        p += "title:";
-        good = market_quote(title, &p);
-        p += "\nauthor:";
-        good = good && market_quote(author, &p);
-        p += "\ntag:";
-        good = good && market_quote(tag ? tag : (e.kind == 1 ? "SYSTEM" : "GAME"), &p);
-        p += "\nsummary:";
-        good = good && market_quote(summary, &p);
-        p += "\nchangelog:";
-        good = good && market_quote(changelog, &p);
-        p += "\nshell:";
-        p += (shell && std::strcmp(shell, "plus") == 0) ? "plus\n" : "pocket\n";
-        good = good && ember::ed25519::verify(sig, reinterpret_cast<const uint8_t*>(p.data()), p.size(), pub);
-    }
+    const bool good = meta_signature_good(e, pub, title, author, tag, summary, changelog, shell, meta_sig_hex);
     if (good) { e.meta_sig_hex = meta_sig_hex; return 1; }
     const bool was = e.official_verified;
     e.words_wrong = true;

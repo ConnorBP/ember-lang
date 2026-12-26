@@ -3584,7 +3584,9 @@
   function handheldGames() {
     return carts.filter(function (c) { return c.id !== 'launcher' && !c.preview; }).map(function (c) {
       const project = c.id === cartId ? currentProject() : cartStore.projectOf(c.id, cartStore.read(c.id, origOf(c)));
-      return { id: c.id, title: c.user ? c.title : c.title, user: !!c.user, project: project, current: c.id === cartId };
+      const slug = !c.user && c.market ? (c.marketSlug || c.slug || c.id) : '';
+      return { id: c.id, title: c.title, user: !!c.user, project: project, current: c.id === cartId, market: !!slug, slug: slug,
+               record: slug && cartMarket && typeof cartMarket.exportRecord === 'function' ? cartMarket.exportRecord(slug) : null };
     }).sort(function (a, b) { return (b.current ? 2 : 0) + (b.user ? 1 : 0) - ((a.current ? 2 : 0) + (a.user ? 1 : 0)); });
   }
   // the picture of the game on screen as a 24 x 24 BMP, or null (nothing running, a blank frame)
@@ -3609,9 +3611,9 @@
       choices.push({ value: 'games', label: 'Only the games. Use this when Ember Pocket is on the card already.' });
       return shareUi.ask({
         title: 'Export for handheld',
-        text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld.' +
+        text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld. Games from the Market come with their record, and the handheld checks its signature again each time a game starts: a game that changed is run as a community game.' +
           (have ? '' : '\n\nThe player program is not on this site yet, so this export holds only the games: the card needs Ember Pocket on it already.'),
-        checks: games.map(function (g) { return { value: g.id, label: g.title + (g.user ? '' : ' (ready-made)'), checked: g.current }; }),
+        checks: games.map(function (g) { return { value: g.id, label: g.title + (g.user ? '' : g.market ? (g.record && g.record.official ? ' (from the Market, official)' : ' (from the Market, community)') : ' (ready-made)'), checked: g.current }; }),
         requireCheck: true,
         choices: choices,
         buttons: [{ label: 'Make the zip', value: 'make', kind: 'primary' }]
@@ -3624,13 +3626,15 @@
           const b = EP.CartFiles.bundleOf(g.project);
           if (b.ok === false) broken.push(g.title);
           const icon = g.current ? handheldPicture() : null;
-          return { title: g.title, source: b.text, icon: icon, name: g.user ? undefined : g.id };
+          return { title: g.title, source: b.text, icon: icon, name: g.user ? undefined : (g.market ? g.slug : g.id), market: g.market, marketRecord: g.record };
         });
         if (broken.length) { refuse('Export for handheld', 'An import is broken in ' + broken.join(', ') + ': fix it before the export.'); return null; }
         say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about ' + mb + ' MB) and checking it...'));
         return (gamesOnly ? Promise.resolve({ ok: true, bytes: null }) : H.loadRuntime(io)).then(function (rt) {
           if (!rt.ok) { refuse('Export for handheld', rt.reason); return null; }
-          return H.build({ games: list, kit: r[1], runtime: rt.bytes, gamesOnly: gamesOnly, deflate: H.browserDeflate() }).then(function (out) {
+          const chosenSlugs = chosen.filter(function (g) { return g.market; }).map(function (g) { return g.slug; });
+          const others = cartMarket && typeof cartMarket.installedSlugs === 'function' ? cartMarket.installedSlugs().filter(function (sl) { return chosenSlugs.indexOf(sl) < 0; }).map(function (sl) { return { name: sl, record: cartMarket.exportRecord(sl) }; }) : [];
+          return H.build({ games: list, marketOthers: others, sha256Hex: EP.CartMarket && EP.CartMarket.sha256Hex, kit: r[1], runtime: rt.bytes, gamesOnly: gamesOnly, deflate: H.browserDeflate() }).then(function (out) {
             download('ember-pocket-handheld.zip', out.bytes, 'application/zip');
             return shareUi.ask({
               title: 'Your handheld zip is ready',
