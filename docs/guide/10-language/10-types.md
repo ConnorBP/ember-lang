@@ -214,7 +214,8 @@ and writes an element (checked against `len`), `c[..]` and `c[a..b]` give a `T[]
 builtin list. `T[..]` (growable, next section) is the list that has no fixed capacity; `map[K]V` (a map, after that) is the same idea for lookups by key.
 
 An index may call a function that changes the list: in `parts[spawn()]` the length is read after `spawn()` has run, so a part
-it pushed can be read at once (a list inside a `*T` box is the exception: there the length is still read first).
+it pushed can be read at once. Two kinds of list are the exception, and there the length is still read first: a list inside a `*T` box,
+and a list inside an element of a growable list or a value of a map (the call could make that grow, and the element would move).
 
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.

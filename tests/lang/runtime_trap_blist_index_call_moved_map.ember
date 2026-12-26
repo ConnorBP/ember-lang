@@ -1,0 +1,11 @@
+// expect-trap: bounds check
+// The same for a bounded list inside a value of a map: the index call adds keys, the values move, the index stops (a read this time).
+struct E { pool: i64[..4]; }
+global m: map[i64]E;
+fn spawn() -> i64 {
+    let mut i: i64 = 1;
+    while (i < 2000) { let e: E; m[i] = e; i += 1; }
+    push(m[0].pool, 9);
+    return len(m[0].pool) - 1;
+}
+fn main() -> i64 { let e: E; m[0] = e; push(m[0].pool, 7); return m[0].pool[spawn()]; }

@@ -1385,7 +1385,9 @@ a[i]`; assign to a local first (`let e = pop(c); return e;`). Likewise for
 **Index calls.** `c[f()]` where the index runs script code reads `len` after the index was worked out: it is written as the view
 `c.items[f()..c.len][0]` (a view takes base, lower bound, upper bound in that order; the lower bound traps when negative or above `len`,
 element 0 traps when it equals `len`). A list inside a GC box keeps the old order, because the call could drop the box the length
-would be read through.
+would be read through; so does a list inside an element of a growable list or a value of a map, because the call could grow that and
+move the element (the new order would read the new length and write the block the element left). A stop of the rewritten form
+keeps the plain text "index out of range": the numbers of the view are not the index and length the author wrote.
 
 `for (x in c)` over a bounded list or a fixed array variable path is desugared
 in sema into an index loop (§13.2). For a list the loop **re-reads `len` on
@@ -1517,8 +1519,9 @@ and takes the memory from the quota); for a bounded list it checks `n` with one 
 zeroes the places from the old length up and sets the length. `keys(m)`/`values(m)` are not values: they are accepted only as the
 right side of `ys = keys(m);` or `let ys: K[..] = keys(m);` (the same for `values` and the value type), and lower to the length of the map,
 `reserve` and `clear` (assignment only), and a loop of `push` of the unchecked key (value) view in the order of the map. Maps with text keys
-or text values are refused (a list of texts does not exist yet). A user function named `keys`, `values` or `resize` keeps its meaning
-for arguments that are not a map or list path.
+or text values are refused (a list of texts does not exist yet). A program's own `keys`, `values` or `resize` (a function, a native or a
+variable, also a function of the namespace the call is in) keeps its meaning for every call: these words came with phase 4, and an
+older program may already have them.
 
 Growth doubles from 8 elements; `reserve` on a list without memory gives exactly `n`; `clear` keeps the memory.
 Costs (budget units, same on every back end): `l[i]` 9, `len` 8, `push` 25, `pop` 16, `insert` about 30,

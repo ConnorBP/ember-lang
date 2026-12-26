@@ -3016,6 +3016,13 @@ struct Checker {
     const Type* tc_peek(const Expr& path);
     ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
     bool tc_gc_storage(const Expr& checked_base) const;
+    bool tc_list_storage(const Expr& checked_base) const;
+    // `resize` is a word of phase 4: a program written before it may have its own `resize` (a function, a native, a variable), and
+    // that one keeps its meaning, as for `keys` and `values`.
+    bool tc_own_resize() {
+        if (natives->count("resize") || script_slots->count("resize") || lookup_var("resize")) return true;
+        return !current_ns.empty() && (natives->count(current_ns + "::resize") || script_slots->count(current_ns + "::resize"));
+    }   // the place lies in an element of a growable list or in a value of a map (it moves when that grows)
     bool tc_arg_is_list(CallExpr& c);
     bool tc_try_builtin_call(CallExpr& c);
     void tc_swap(ExprPtr& slot);
@@ -7149,7 +7156,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
             bt = ix->base->ty;
             pre_it = check_expr(*ix->index);
-            if (tc_may_run_code(*ix->index) && !tc_gc_storage(*ix->base)) {   // (a list inside a GC box keeps the old order: the call may drop the box the length would be read from)
+            // (a list inside a GC box keeps the old order: the call may drop the box the length would be read from. So does a list inside an
+            // element of a growable list or a value of a map: the call may grow that and move the element, and the new order would then read
+            // the new length and write the old block, a lost write where the old order stops with a bounds check)
+            if (tc_may_run_code(*ix->index) && !tc_gc_storage(*ix->base) && !tc_list_storage(*ix->base)) {
                 // `pool[spawn()]`: the length is read AFTER the index ran (the call may push or remove). `items[..len][i]` reads the
                 // length first, so it is written `items[i..len][0]`: a view works out its bounds in the order base, lo, hi, and traps
                 // when i < 0 or i > len; the element 0 of it traps when i == len.
@@ -11674,6 +11684,16 @@ ExprPtr Checker::tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, L
     return vw;
 }
 
+// Is the STORAGE of this checked place inside an element of a growable list or a value of a map? Such a place moves when the list or
+// map grows, so nothing that was worked out from it may be used after script code ran.
+bool Checker::tc_list_storage(const Expr& e) const {
+    if (auto* f = ast_as<const FieldExpr*>(&e)) return f->base && tc_list_storage(*f->base);
+    if (auto* i = ast_as<const IndexExpr*>(&e)) return i->tc_list || (i->base && tc_list_storage(*i->base));
+    if (auto* v = ast_as<const ViewExpr*>(&e)) return v->base && tc_list_storage(*v->base);
+    if (auto* c = ast_as<const CallExpr*>(&e)) return c->tc_lowered && tc_list_storage(*c->tc_lowered);
+    return false;
+}
+
 // R2.6 (widened): is the STORAGE of this checked place inside a GC object?
 bool Checker::tc_gc_storage(const Expr& e) const {
     auto fixed_or_list = [&](const Type* t) { return t && !t->is_slice && !t->is_gc_ref && (t->array_len > 0 || tc_items(t)); };
@@ -11717,9 +11737,11 @@ bool Checker::tc_try_builtin_call(CallExpr& c) {
     // already keeps what it got, and one that was refused (an error is reported) keeps its type without a second message.
     if (c.tc_lowered) return true;
     if (tc_refused_.count(&c)) return true;
+    if (c.name == "resize" && tc_own_resize()) return false;
     const bool is_map_fn = (c.name == "has" || c.name == "get") && tc_any_map();
     if ((c.name == "keys" || c.name == "values") && tc_any_map() && c.module_alias.empty() && !c.indirect_target && !c.lambda_target &&
-        !natives->count(c.name) && !script_slots->count(c.name) && !lookup_var(c.name)) {
+        !natives->count(c.name) && !script_slots->count(c.name) && !lookup_var(c.name) &&
+        (current_ns.empty() || (!natives->count(current_ns + "::" + c.name) && !script_slots->count(current_ns + "::" + c.name)))) {   // a function of this namespace keeps its name
         Expr* a0 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
         const Type* mp = a0 && tc::is_pure_path(*a0) ? tc_peek(*a0) : nullptr;
         if (tc_is_map(mp)) {   // anywhere but the right side of a list's `=` or `let`
@@ -11976,7 +11998,7 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
     else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
     else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
-    else if (c->name == "resize") { kind = Resize; want = 1; usage = "resize expects (list, count)"; }
+    else if (c->name == "resize") { if (tc_own_resize()) return; kind = Resize; want = 1; usage = "resize expects (list, count)"; }
     else if (c->name != "reserve") return;
     ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
     if (!a1 || !tc::is_pure_path(**a1)) return;

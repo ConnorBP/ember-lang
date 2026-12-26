@@ -13,6 +13,8 @@ runtime_struct_reassign_loop.ember	refused:struct_arg,struct_return
 runtime_struct_reassign_multi.ember	refused:struct_arg,struct_return
 runtime_struct_reassign_single.ember	refused:struct_arg,struct_return
 runtime_trap_assert_not_caught.ember	refused:CatchCleanup,TryCatch
+runtime_trap_blist_index_call_moved.ember	refused:aggregate_slot
+runtime_trap_blist_index_call_moved_map.ember	refused:aggregate_slot
 runtime_trap_blist_index_call_negative.ember	refused:aggregate_slot
 runtime_trap_blist_index_call_past_len.ember	refused:aggregate_slot
 runtime_trap_blist_view_past_len.ember	refused:aggregate_param,aggregate_slot
@@ -288,6 +290,7 @@ valid_global_view_two_levels.ember	refused:aggregate_param,aggregate_return,aggr
 valid_ir_string.ember	refused:ConstStringRef,native:string_from_slice,native:string_length
 valid_ir_struct.ember	refused:aggregate_param,struct_arg,struct_return
 valid_keys_user_fn_collision.ember	refused:aggregate_param,aggregate_slot
+valid_keys_user_fn_namespace.ember	refused:aggregate_param,aggregate_slot
 valid_keys_values_copy.ember	refused:aggregate_param,aggregate_slot
 valid_keys_values_targets.ember	refused:aggregate_param,aggregate_slot
 valid_lambda.ember	refused:aggregate_slot
@@ -345,6 +348,7 @@ valid_ns_types_import.ember	refused:aggregate_param,struct_arg,struct_return
 valid_obf_str_encrypt.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
 valid_repeat_local.ember	refused:CopyBytes
 valid_resize_lists.ember	refused:aggregate_param,aggregate_slot
+valid_resize_user_fn.ember	refused:aggregate_param,aggregate_slot
 valid_ssa_tco_pipeline.ember	refused:CatchCleanup,TryCatch
 valid_store_array_clear_releases_quota.ember	refused:native:array_clear,native:array_length,native:array_new
 valid_store_array_resize0_releases_quota.ember	refused:native:array_length,native:array_new,native:array_resize

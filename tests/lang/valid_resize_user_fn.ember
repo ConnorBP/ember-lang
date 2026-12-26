@@ -1,0 +1,11 @@
+// expect: 2754
+// A program's own `resize` keeps its meaning, at the top level and inside a namespace, also when its first argument is a list (a
+// program written before phase 4 may have one, and it need not fill with zeros).
+global xs: i64[..];
+global ys: i64[..];
+fn resize(l: i64[..], n: i64) { push(l, n); push(l, n); }
+namespace util {
+    fn resize(l: i64[..], n: i64) { while (len(l) < n) { push(l, 4); } }
+    fn go(l: i64[..]) { resize(l, 5); }
+}
+fn main() -> i64 { resize(xs, 7); util::go(ys); return len(xs) * 1000 + xs[0] * 100 + len(ys) * 10 + ys[4]; }
