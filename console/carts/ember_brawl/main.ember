@@ -1,0 +1,69 @@
+// EMBER BRAWL (cart id ember_brawl): a fighter for Ember Pocket. Four fighters from the Ember world, a ladder of four fights and a king, one player.
+// Design: docs/planning/design_EMBER_BRAWL.md. The fight is ported from docs/planning/ember_brawl/brawl_model.cjs (fight.ember and head.ember).
+//
+//   Fight:  LEFT RIGHT walk (away from the rival is the guard)   UP jump   DOWN crouch   A light   B heavy   A and B (or X) throw
+//           forward and B, back and B: the two specials   START pause, the list of moves
+//   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
+//
+// Save slots: see save.ember (0 to 24; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
+import "colours.ember";
+import "roster.ember";
+import "fight.ember";
+import "head.ember";
+import "art_common.ember";
+import "art_flint1.ember";
+import "art_flint2.ember";
+import "art_flint3.ember";
+import "art_kettle1.ember";
+import "art_kettle2.ember";
+import "art_kettle3.ember";
+import "art_wick1.ember";
+import "art_wick2.ember";
+import "art_wick3.ember";
+import "art_nix1.ember";
+import "art_nix2.ember";
+import "art_nix3.ember";
+import "art_grate1.ember";
+import "art_grate2.ember";
+import "art_grate3.ember";
+import "art_grate4.ember";
+import "art_grate5.ember";
+import "figures.ember";
+import "stages.ember";
+import "title_logo.ember";
+import "hud.ember";
+import "cards.ember";
+import "audio.ember";
+import "save.ember";
+import "game.ember";
+import "render.ember";
+import "screens.ember";
+import "practice.ember";
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    g_calls = !sv_bit(3); g_heat = sv_bit(4) && sv_bit(0) ? 1 : 0; g_me = sv_clampn(g_sv[3], 0, 3);
+    art_common();
+    open_mode(M_TITLE);
+    return 1;
+}
+@on_reload
+fn reloaded() {
+    art_common(); fig_forget();
+    open_mode(g_mode == M_FIGHT || g_mode == M_PRACTICE ? M_TITLE : g_mode);
+}
+@on_tick
+fn tick() {
+    g_age += 1; g_anim += 1; au_tick();
+    if (g_mode == M_FIGHT) { fight_screen(); }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_PICK) { pick_tick(); }
+    else if (g_mode == M_NEXT) { next_tick(); }
+    else if (g_mode == M_POINTS) { points_tick(); }
+    else if (g_mode == M_WHY) { why_tick(); }
+    else if (g_mode == M_ENDING) { ending_tick(); }
+    else if (g_mode == M_RECORDS) { records_tick(); }
+    else if (g_mode == M_HOW) { how_tick(); }
+    else { practice_tick(); }
+}

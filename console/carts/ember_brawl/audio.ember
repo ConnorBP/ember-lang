@@ -1,0 +1,551 @@
+// EMBER BRAWL - sound: the title and the menu tune, a tune for each of the five stages (each with a `fury` section), stingers, effects.
+//   au_title() au_select() au_stage(st) au_intensity(level) au_stinger(kind) au_stop() au_pause(on) au_tick() every tick
+//   tune_*  one function per tune     sfx_*  one effect each (only the K.O. ducks the music)
+
+// ---------------------------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------------------------
+
+global g_au_mode: i64 = 0;      // 0 nothing, 1 stage tune, 2 title, 3 select
+global g_au_stage: i64 = 0;
+global g_au_level: i64 = -1;    // last applied intensity level (-1 = nothing applied yet)
+global g_au_seq_i: i64 = -1;    // jingle sequencer: index into AU_SEQ (-1 = idle)
+global g_au_seq_t: i64 = 0;     // ticks until the next jingle note
+
+// Ticks per step of every stage's main and fury section (kept in sync with the tune texts below).
+const AU_TPS: i64[5]  = [7, 8, 9, 7, 6];
+const AU_FTPS: i64[5] = [6, 7, 8, 6, 5];
+
+// Jingle notes: hz0, hz1, ms, wave, vol, wait (ticks to the next note; -1 = last note).
+// Zero ducking - the jingles are plain tones over the beat.
+const AU_SEQ: i64[96] = [
+    // 0: coin
+    988, 988, 45, 1, 8, 3,
+    1319, 1319, 150, 1, 8, -1,
+    // 12: unlock / record
+    523, 523, 60, 1, 8, 3,
+    659, 659, 60, 1, 8, 3,
+    784, 784, 60, 1, 8, 3,
+    1047, 1047, 60, 1, 8, 3,
+    1319, 1568, 240, 1, 9, -1,
+    // 42: ROUND 1
+    523, 523, 70, 1, 8, 6,
+    784, 784, 200, 1, 9, -1,
+    // 54: ROUND 2
+    523, 523, 70, 1, 8, 5,
+    659, 659, 70, 1, 8, 5,
+    880, 880, 200, 1, 9, -1,
+    // 72: ROUND 3
+    523, 523, 60, 1, 8, 4,
+    659, 659, 60, 1, 8, 4,
+    784, 784, 60, 1, 8, 4,
+    1047, 1175, 220, 1, 9, -1
+];
+
+fn au_seq_start(i: i64) {
+    g_au_seq_i = i;
+    g_au_seq_t = 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tunes
+// ---------------------------------------------------------------------------------------------
+
+// @tune title begin  gen=1 mood=tense seed=11 rolls=0.0.0.0.0
+// Title theme: A minor, 112 bpm, pulse lead.
+fn tune_title() {
+    music(r"""tune title tps 8 key A mode minor lead pulse 7
+lead   4...4.2.0...2.4.|5...4.2.1.......|6...5.4.2...4.5.|4...2.1.0...----|7...6.4.7...9.7.|8...7.5.3...5.7.|7...5.4.5...7.8.|9...8.7.4.......
+bass   r...r.o.r...f.o.|r...r.o.r...f.o.|r...r.o.r...f.o.|r...r.o.r...t.f.|r...r.o.r...f.o.|r...f.o.r...f.t.|r...r.o.r...f.o.|r...f...t...f...
+arp    --------3...----|3...----3...----|--------3...----|3...----4...----|--------3...----|3...----3...----|--------3...----|3...----4...----
+drums  1...4...3...4.1.|1...4...3...4.1.|1...4...3...4.1.|1...4...3.4.62..|1...4...3...4.1.|1...4...3...4.1.|1...4...3...4.1.|1...4...3.4.62..
+chords 05643545
+vary lead every 4 for 2 mode ornament seed 1101
+vary arp every 8 for 2 mode drift seed 1103
+    """);
+}
+// @tune title end
+
+// @tune select begin  gen=1 mood=upbeat seed=12 rolls=0.0.0.0.0
+// Character select: F major, 112 bpm, bouncy heroic pulse lead.
+fn tune_select() {
+    music(r"""tune select tps 8 key F mode major lead pulse 8
+lead   0...2.4.7...4.2.|4...2.1.4...6.4.|5...7.9.7...5.4.|3...5.7.5...3.2.|0...2.4.7...9.7.|4...6.8.7...6.4.|3...5.7.8...7.5.|4.4.6.4.1.2.4...
+bass   r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.o.f.r.
+arp    3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----
+drums  5.4.2.4.5.4.2.41|5.4.2.4.5.4.2.41|5.4.2.4.5.4.2.41|5.4.2.4.5.4.2.41|5.4.2.4.5.4.2.41|5.4.2.4.5.4.2.41|5.4.2.4.5.4.2.41|5.4.2.4.5.4.62.6
+chords 04530434
+vary lead every 4 for 2 mode motif seed 1201
+vary drums every 4 for 1 mode fill seed 1203
+    """);
+}
+// @tune select end
+
+// @tune attic begin  gen=1 mood=tense seed=20 rolls=0.0.0.0.0
+// THE MOON ATTIC: E phrygian, 128 bpm, low drums; fury = saw lead, 150 bpm.
+fn tune_attic() {
+    music(r"""tune attic tps 7 key E mode phrygian lead pulse 6
+lead   0.......1...0...|3.......1...0...|1.......3...4.3.|0...1.0.4.......|0.......1.3.4...|4.......5...4.3.|3...4.5.7.......|7...5.4.3.1.0...
+bass   r.....r.r...o...|r.....r.r...f...|r.....r.r...f...|r.....r.r...t.f.|r.....r.r...o...|r.....r.r...f...|r.....r.r...f...|r.r...r.f.t.r...
+arp    2.......--------|--------2.......|2.......--------|--------2...----|2.......--------|--------2.......|2.......--------|--------3...----
+drums  1.....1.3...1.3.|1.....1.1...3.3.|1.....1.3...1.3.|1.1...1.3.1.3.33|1.....1.3...1.3.|1.....1.1...3.3.|1.....1.3...1.3.|1.1...1.3.1.3.33
+chords 00105210
+vary lead every 4 for 2 mode ornament seed 2001
+vary drums every 4 for 1 mode fill seed 2003
+vary arp every 8 for 2 mode drift seed 2005
+section fury tps 6 key E mode phrygian lead saw 7
+lead   0.0.1.0.3.1.0.1.|3.3.4.3.5.4.3.1.|7.5.4.3.1.0.1.3.|4.3.1.0.1.3.4.5.
+bass   r.r.r.r.o.r.r.r.|r.r.r.r.o.r.r.r.|r.r.r.r.o.r.r.r.|r.r.o.r.f.r.t.r.
+arp    2.......2.......|2.......2.......|2.......2.......|2.......3.......
+drums  5.5.3.5.5.5.3.5.|5.5.3.5.5.5.3.5.|5.5.3.5.5.5.3.5.|5.5.3.5.3.3.3.33
+chords 0106
+    """);
+}
+// @tune attic end
+
+// @tune kitchen begin  gen=1 mood=upbeat seed=21 rolls=0.0.0.0.0
+// THE GREAT KITCHEN: G mixolydian, 112 bpm, an oom-pah of pots; fury = saw lead, 128 bpm.
+fn tune_kitchen() {
+    music(r"""tune kitchen tps 8 key G mode mixolydian lead pulse 7
+lead   2...4.4.2...0.2.|3...5.5.3...2.3.|2...4.4.7...4.2.|1...3.4.1...----|2...4.4.2...0.2.|1...3.5.4...3.1.|3...5.7.5...3.4.|2.2.4.2.0.......
+bass   r...f...r...f...|r...f...r...f...|r...f...r.o.f.t.|r...f...r...f...|r...f...r...f...|r...f...r.o.f.t.|r...f...r...f...|r...f...r...f...
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...
+drums  5...2.4.5...2.4.|5...2.4.5...2.4.|5...2.4.5...2.4.|5...2.4.5...2.62|5...2.4.5...2.4.|5...2.4.5...2.4.|5...2.4.5...2.4.|5...2.4.5...2.62
+chords 03040603
+vary lead every 4 for 2 mode motif seed 2101
+vary drums every 8 for 1 mode fill seed 2103
+section fury tps 7 key G mode mixolydian lead saw 6
+lead   2.2.4.4.7.4.2.0.|1.1.3.3.6.3.1.-.|3.3.5.5.7.5.3.1.|4.4.6.6.8.6.4.2.
+bass   r.r.f.r.r.r.f.r.|r.r.f.r.r.r.f.r.|r.r.f.r.r.r.f.r.|r.r.f.r.o.r.f.t.
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...
+drums  5.4.2.4.5.5.2.4.|5.4.2.4.5.5.2.4.|5.4.2.4.5.5.2.4.|5.4.2.4.5.5.62.2
+chords 0634
+    """);
+}
+// @tune kitchen end
+
+// @tune fair begin  gen=1 mood=upbeat seed=23 rolls=0.0.0.0.0
+// THE LANTERN FAIR: D dorian, 128 bpm, bouncy festival; fury = pentatonic square lead, 150 bpm.
+fn tune_fair() {
+    music(r"""tune fair tps 7 key D mode dorian lead pulse 8
+lead   4.4.-.2.4.-.5.4.|3.3.-.1.3.-.5.3.|4.7.-.5.4.-.2.0.|1.1.-.3.4.-.1.-.|4.4.-.2.4.-.5.7.|5.5.-.3.5.-.7.5.|6.6.-.4.6.-.8.6.|7.5.4.2.0.......
+bass   r.-.r.-.o.-.r.-.|r.-.r.-.o.-.r.-.|r.-.r.-.o.-.r.-.|r.-.r.-.f.-.r.-.|r.-.r.-.o.-.r.-.|r.-.r.-.o.-.r.-.|r.-.r.-.o.-.r.-.|r.-.r.-.f.-.r.-.
+arp    3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----|3...----3...----
+drums  1.4.2.4.1.4.2.41|1.4.2.4.1.4.2.41|1.4.2.4.1.4.2.41|1.4.2.4.1.4.2.41|1.4.2.4.1.4.2.41|1.4.2.4.1.4.2.41|1.4.2.4.1.4.2.41|1.4.2.4.1.4.62.6
+chords 03040360
+vary lead every 4 for 2 mode ornament seed 2301
+vary arp every 8 for 2 mode drift seed 2303
+section fury tps 6 key D mode pentatonic lead square 8
+lead   4.4.7.4.5.4.2.4.|5.5.8.5.7.5.4.5.|4.4.7.4.5.4.2.0.|2.4.5.7.9.7.5.4.
+bass   r.r.o.r.r.r.o.r.|r.r.o.r.r.r.o.r.|r.r.o.r.r.r.o.r.|r.r.o.r.f.f.o.r.
+arp    3...3...3...3...|3...3...3...3...|3...3...3...3...|3...3...3...3...
+drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.4.62.6
+chords 0430
+    """);
+}
+// @tune fair end
+
+// @tune chapel begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
+// THE CANDLE CHAPEL: F# lydian, 100 bpm, sparse triangle bells; fury = phrygian pulse lead, 112 bpm.
+fn tune_chapel() {
+    music(r"""tune chapel tps 9 key F# mode lydian lead triangle 8
+lead   4.......7...6.4.|6.......4.......|5.......7...9.7.|6.......4...3.1.|4.......7...9.7.|6...8.9.7...6.4.|5...4.2.1.......|0.......2...4...
+bass   r.......f.......|r.......o.......|r.......f.......|r.......o.......|r.......f.......|r.......o.......|r.......t.......|r.......f.......
+arp    4...----4...----|4...----4...----|4...----4...----|4...----4...----|4...----4...----|4...----4...----|4...----4...----|4...----4...----
+drums  5...4...2...4...|1...4...2...4...|5...4...2...4...|1...4...2...4...|5...4...2...4...|1...4...2...4...|5...4...2...4...|1...4...2.4.6...
+chords 04510415
+vary lead every 4 for 2 mode drift seed 2401
+vary arp every 4 for 2 mode ornament seed 2403
+section fury tps 8 key F# mode phrygian lead pulse 7
+lead   7.6.4.6.7.9.7.6.|8.7.5.7.8.a.8.7.|7.6.4.6.7.9.7.6.|5.4.2.4.5.7.5.4.
+bass   r...r...o...r...|r...r...o...r...|r...r...o...r...|r...r.o.f...t...
+arp    3.......3.......|3.......3.......|3.......3.......|4.......3.......
+drums  5...4.2.5...4.2.|5...4.2.5...4.2.|5...4.2.5...4.2.|5...4.2.5.2.62.2
+chords 0105
+    """);
+}
+// @tune chapel end
+
+// @tune hall begin  gen=1 mood=tense seed=25 rolls=0.0.0.0.0
+// THE FURNACE HALL: B phrygian, 150 bpm saw lead that varies a lot; fury = 180 bpm.
+fn tune_hall() {
+    music(r"""tune hall tps 6 key B mode phrygian lead saw 7
+lead   0.0.0.1.0.3.1.0.|1.1.1.3.1.4.3.1.|0.0.0.1.0.3.4.5.|5.5.5.7.5.4.3.1.|7.7.7.8.7.5.4.3.|8.8.8.a.8.7.5.4.|6.6.6.8.6.5.4.2.|0.1.3.4.5.7.8.a.
+bass   r.r.r.o.r.r.r.o.|r.r.r.o.r.r.r.o.|r.r.r.o.r.r.r.o.|r.r.r.o.r.r.r.o.|r.r.r.o.r.r.r.o.|r.r.r.o.r.r.r.o.|r.r.r.o.r.r.r.o.|r.r.o.r.f.f.o.t.
+arp    2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......3.......
+drums  5.5.3.5.5.5.3.5.|5.5.3.5.5.5.3.5.|5.5.3.5.5.5.3.5.|5.5.3.5.3.3.3.33|5.5.3.5.5.5.3.5.|5.5.3.5.5.5.3.5.|5.5.3.5.5.5.3.5.|5.5.3.5.3.3.3.33
+chords 01056106
+vary lead every 4 for 2 mode motif seed 2501
+vary drums every 2 for 1 mode fill seed 2503
+vary arp every 8 for 2 mode drift seed 2505
+vary bass every 8 for 1 mode fill seed 2507
+section fury tps 5 key B mode phrygian lead saw 8
+lead   0.0.1.0.3.1.0.1.|1.1.3.1.4.3.1.0.|5.5.7.5.8.7.5.4.|a.8.7.5.4.3.1.0.
+bass   r.r.r.r.o.r.r.o.|r.r.r.r.o.r.r.o.|r.r.r.r.o.r.r.o.|r.r.o.r.f.f.o.t.
+arp    2.......2.......|2.......2.......|2.......2.......|2.......3.......
+drums  7.5.3.5.7.5.3.5.|7.5.3.5.7.5.3.5.|7.5.3.5.7.5.3.5.|7.5.3.5.3.3.3.33
+chords 0156
+    """);
+}
+// @tune hall end
+
+// ---------------------------------------------------------------------------------------------
+// Music control
+// ---------------------------------------------------------------------------------------------
+
+fn au_play_stage_tune(id: i64) {
+    if (id == 0) { tune_fair(); }
+    else if (id == 1) { tune_kitchen(); }
+    else if (id == 2) { tune_chapel(); }
+    else if (id == 3) { tune_attic(); }
+    else { tune_hall(); }
+}
+
+fn au_title() {
+    if (g_au_mode == 1) { music_stop(); }
+    g_au_mode = 2;
+    g_au_level = -1;
+    tune_title();
+}
+
+fn au_select() {
+    if (g_au_mode == 1) { music_stop(); }
+    g_au_mode = 3;
+    g_au_level = -1;
+    tune_select();
+}
+
+// Applies one intensity level: section (bar-quantized), tempo, lane mix, transpose and drum variation.
+//   0 calm: main, soft arp/drums          1 tense: main pushed one tps faster, fuller mix
+//   2 low health: fury section            3 last stand: fury, faster still, +2 semitones, drum fills every bar
+fn au_apply_level(lv: i64) {
+    let s: i64 = g_au_stage;
+    g_au_level = lv;
+    if (lv >= 2) { music_section("fury", 1); } else { music_section("main", 1); }
+
+    if (lv == 1) { music_tempo(max_i64(AU_TPS[s] - 1, 3)); }
+    else if (lv == 3) { music_tempo(max_i64(AU_FTPS[s] - 1, 5)); }
+    else { music_tempo(0); }
+
+    if (lv == 3) {
+        music_transpose(2, -1);
+        music_vary(3, 1, 1, 3);
+    } else {
+        music_transpose(0, -1);
+        music_vary(3, -1, 0, 0);
+    }
+
+    if (lv == 0) {
+        music_lane(0, 12); music_lane(1, 13); music_lane(2, 7);  music_lane(3, 10);
+    } else if (lv == 1) {
+        music_lane(0, 13); music_lane(1, 14); music_lane(2, 11); music_lane(3, 13);
+    } else if (lv == 2) {
+        music_lane(0, 15); music_lane(1, 15); music_lane(2, 14); music_lane(3, 15);
+    } else {
+        music_lane(-1, 15);
+    }
+}
+
+fn au_stage(id: i64) {
+    g_au_stage = clamp_i64(id, 0, 4);
+    g_au_mode = 1;
+    music_stop();                      // clean slate: no leftover section, tempo, lanes or transpose
+    au_play_stage_tune(g_au_stage);
+    g_au_level = -1;
+    au_apply_level(0);
+}
+
+// Called every tick: a single compare when nothing changed.
+fn au_intensity(level: i64) {
+    if (g_au_mode != 1) { return; }
+    let lv: i64 = clamp_i64(level, 0, 3);
+    if (lv == g_au_level) { return; }
+    au_apply_level(lv);
+}
+
+fn au_stop() {
+    music_stop();
+    g_au_mode = 0;
+    g_au_level = -1;
+    g_au_seq_i = -1;
+}
+
+fn au_pause(on: i64) {
+    music_pause(on);
+}
+
+// Jingle sequencer: at most one note per tick.
+fn au_tick() {
+    if (g_au_seq_i < 0) { return; }
+    if (g_au_seq_t > 0) { g_au_seq_t -= 1; return; }
+    let i: i64 = g_au_seq_i;
+    voice(AU_SEQ[i + 3], AU_SEQ[i + 4]);
+    tone(AU_SEQ[i], AU_SEQ[i + 1], AU_SEQ[i + 2]);
+    let w: i64 = AU_SEQ[i + 5];
+    if (w < 0) {
+        g_au_seq_i = -1;
+    } else {
+        g_au_seq_t = w;
+        g_au_seq_i = i + 6;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stingers (music_cue plays them over a paused main tune, which goes on afterwards): 0 round won, 1 round lost, 2 fight won, 3 ladder lost, 4 record
+// ---------------------------------------------------------------------------------------------
+
+fn au_stinger(kind: i64) {
+    if (kind == 0) {
+        // round win: bright rising major fanfare
+        music_cue(r"""tune stwin tps 4 key C mode major lead pulse 10
+lead   0.2.4.7.9...----
+bass   r...f...o...----
+arp    --------3...----
+drums  1...2...3.......
+chords 0
+        """, 0);
+    } else if (kind == 1) {
+        // round lose: falling minor
+        music_cue(r"""tune stlose tps 6 key A mode minor lead pulse 9
+lead   7...5...4...2...
+bass   r.......f.......
+drums  1.......1.......
+chords 0
+        """, 0);
+    } else if (kind == 2) {
+        // match victory: two-bar triumphant fanfare
+        music_cue(r"""tune stvict tps 5 key C mode major lead pulse 10
+lead   0.2.4.7.9.7.9.b.|c...e...c.e.----
+bass   r...f...o...f...|r...t...o...----
+arp    ----3...----3...|3...------------
+drums  1...5.2.1...5.2.|3.......3.3.3...
+chords 04
+        """, 0);
+    } else if (kind == 3) {
+        // game over: music off, slow sinking minor dirge
+        music_stop();
+        g_au_mode = 0;
+        g_au_level = -1;
+        music_cue(r"""tune stover tps 10 key D mode minor lead saw 8
+lead   4...3...1...0...|0...............
+bass   r.......o.......|r...............
+drums  1.......1.......|1...............
+chords 00
+        """, 0);
+    } else if (kind == 4) {
+        // new record / unlock: sparkling climb
+        music_cue(r"""tune strecord tps 4 key E mode major lead pulse 10
+lead   0.2.4.7.9.b.e...
+bass   r...f...o...f...
+arp    3...3...3...3...
+drums  1...5...5...3.3.
+chords 0
+        """, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// SFX (<= 6 notes each, well inside the 32 notes per tick budget)
+// ---------------------------------------------------------------------------------------------
+
+fn sfx_ui_move() {
+    voice(0, 5);
+    tone(880, 990, 25);
+}
+
+fn sfx_ui_ok() {
+    voice(1, 7);
+    tone(660, 990, 70);
+    voice(0, 5);
+    tone(990, 1320, 90);
+}
+
+fn sfx_ui_back() {
+    voice(0, 5);
+    tone(660, 440, 60);
+    voice(2, 5);
+    tone(330, 220, 70);
+}
+
+// power: 0 light, 1 medium, 2 heavy, 3 launch / knockdown
+fn sfx_hit(power: i64) {
+    if (power <= 0) {
+        voice(4, 6);
+        tone(900, 300, 40);
+        voice(0, 5);
+        tone(220, 120, 35);
+    } else if (power == 1) {
+        voice(4, 9);
+        tone(700, 200, 70);
+        voice(2, 8);
+        tone(160, 70, 70);
+    } else if (power == 2) {
+        voice(4, 12);
+        tone(500, 120, 120);
+        voice(3, 9);
+        tone(140, 50, 130);
+        voice(2, 10);
+        tone(90, 45, 150);
+    } else {
+        voice(4, 14);
+        tone(400, 60, 220);
+        voice(3, 11);
+        tone(200, 40, 240);
+        voice(0, 8);
+        tone(1200, 200, 100);
+        voice(2, 12);
+        tone(80, 35, 260);
+    }
+}
+
+fn sfx_block() {
+    voice(0, 7);
+    tone(1800, 1400, 40);
+    voice(4, 5);
+    tone(2500, 1500, 30);
+    voice(2, 6);
+    tone(300, 260, 50);
+}
+
+// kind: 0 punch, 1 kick
+fn sfx_whiff(kind: i64) {
+    if (kind == 0) {
+        voice(4, 4);
+        tone(1400, 500, 70);
+    } else {
+        voice(4, 5);
+        tone(1000, 350, 100);
+        voice(2, 3);
+        tone(300, 150, 90);
+    }
+}
+
+fn sfx_throw() {
+    voice(4, 7);
+    tone(600, 200, 110);
+    voice(3, 5);
+    tone(260, 120, 130);
+    voice(2, 8);
+    tone(120, 60, 140);
+}
+
+// kind: 0 a flame flies, 1 a dash, 2 a rising flame, 3 slipping away, 4 a grab, 5 the stamp, 6 what flies lands, 7 iron runs
+fn sfx_special(kind: i64) {
+    if (kind == 0) {
+        voice(4, 6);
+        tone(300, 1200, 160);
+        voice(3, 7);
+        tone(220, 880, 180);
+        voice(1, 5);
+        tone(440, 1320, 140);
+    } else if (kind == 1) {
+        voice(4, 7);
+        tone(2200, 400, 150);
+        voice(3, 4);
+        tone(500, 150, 130);
+    } else if (kind == 2) {
+        voice(4, 8);
+        tone(200, 1400, 260);
+        voice(3, 8);
+        tone(110, 660, 280);
+        voice(1, 5);
+        tone(330, 1650, 220);
+    } else if (kind == 3) {
+        voice(0, 6);
+        tone(1800, 300, 90);
+        voice(1, 6);
+        tone(300, 2000, 120);
+        voice(2, 6);
+        tone(900, 1800, 150);
+    } else if (kind == 4) {
+        voice(2, 9);
+        tone(180, 120, 60);
+        voice(4, 8);
+        tone(500, 200, 50);
+        voice(0, 6);
+        tone(440, 330, 40);
+    } else if (kind == 5) {
+        voice(4, 14);
+        tone(200, 40, 300);
+        voice(2, 13);
+        tone(90, 35, 320);
+        voice(3, 9);
+        tone(140, 45, 260);
+    } else if (kind == 6) {
+        voice(4, 10);
+        tone(900, 150, 150);
+        voice(3, 8);
+        tone(400, 100, 140);
+        voice(0, 6);
+        tone(1500, 400, 90);
+    } else {
+        voice(3, 6);
+        tone(300, 900, 120);
+        voice(4, 5);
+        tone(1200, 1900, 160);
+        voice(3, 6);
+        tone(500, 1100, 140);
+    }
+}
+
+fn sfx_jump() {
+    voice(1, 6);
+    tone(260, 620, 80);
+    voice(4, 3);
+    tone(900, 400, 40);
+}
+
+fn sfx_land() {
+    voice(4, 5);
+    tone(160, 60, 40);
+    voice(2, 6);
+    tone(110, 60, 50);
+}
+
+// KO: the one big sound that is allowed to take the arp and drums down for a moment.
+fn sfx_ko() {
+    voice(4, 14);
+    tone(700, 50, 500);
+    voice(3, 12);
+    tone(220, 40, 600);
+    voice(2, 12);
+    tone(110, 30, 700);
+    voice(0, 8);
+    tone(880, 110, 420);
+    music_duck(900);
+}
+
+// ROUND n (1..3): announcer-ish rising bleeps, played by the jingle sequencer (see au_tick).
+fn sfx_round(n: i64) {
+    if (n <= 1) { au_seq_start(42); }
+    else if (n == 2) { au_seq_start(54); }
+    else { au_seq_start(72); }
+}
+
+fn sfx_fight() {
+    voice(3, 9);
+    tone(392, 392, 60);
+    voice(1, 8);
+    tone(784, 1047, 120);
+    voice(3, 10);
+    tone(1047, 1568, 260);
+    voice(4, 5);
+    tone(1500, 600, 120);
+}
+
+fn sfx_combo(n: i64) {
+    let step: i64 = clamp_i64(n, 2, 12);
+    let base: i64 = 523 + step * 52;
+    voice(1, 7);
+    tone(base, base + 160, 70);
+    voice(0, 5);
+    tone(base * 2, base * 2 + 200, 55);
+}
+
+fn sfx_unlock() {
+    au_seq_start(12);
+}
+
+fn sfx_coin() {
+    au_seq_start(0);
+}

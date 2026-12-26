@@ -135,6 +135,11 @@
    "id": "wildfire_karts",
    "len": 185430,
    "sha256": "3f1c2ab539147936cd0ffbb5640dd938237e3a3a9f0bd6e11335e31c052d313d"
+  },
+  {
+   "id": "ember_brawl",
+   "len": 370653,
+   "sha256": "cc57f46569162f479634ce341babe5337ebb702b4f7a33e0c6810120e272cee4"
   }
  ]
 }

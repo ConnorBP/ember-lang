@@ -1,0 +1,217 @@
+// EMBER BRAWL - the figures: 5 fighters x 25 poses. A pose is up to four tiles; they are loaded into the four slots of a side only when the
+// pose changes, so the art of all 125 poses needs eight sprite slots. x is the middle between the feet, y the floor under them.
+const P_IDLE0: i64 = 0;
+const P_IDLE1: i64 = 1;
+const P_WALK0: i64 = 2;
+const P_WALK1: i64 = 3;
+const P_CROUCH: i64 = 4;
+const P_JUMP: i64 = 5;
+const P_GUARD: i64 = 6;
+const P_GUARDL: i64 = 7;
+const P_HURT: i64 = 8;
+const P_FALL: i64 = 9;
+const P_DOWN: i64 = 10;
+const P_WIN: i64 = 11;
+const P_LWIND: i64 = 12;
+const P_LHIT: i64 = 13;
+const P_HWIND: i64 = 14;
+const P_HHIT: i64 = 15;
+const P_CLHIT: i64 = 16;
+const P_CHWIND: i64 = 17;
+const P_CHHIT: i64 = 18;
+const P_AHIT: i64 = 19;
+const P_GRAB: i64 = 20;
+const P_S1WIND: i64 = 21;
+const P_S1HIT: i64 = 22;
+const P_S2WIND: i64 = 23;
+const P_S2HIT: i64 = 24;
+
+// per pose four tiles: dx + 128, (dy + 128) << 8, width << 16; 0 = no tile
+const FIG_T: i64[500] = [
+    1592693, 1860213, 0, 0,   // flint IDLE0
+    1462134, 1925492, 0, 0,   // flint IDLE1
+    1724019, 2056818, 0, 0,   // flint WALK0
+    1854581, 1207418, 0, 0,   // flint WALK1
+    1333623, 1862005, 0, 0,   // flint CROUCH
+    1330041, 1531512, 0, 0,   // flint JUMP
+    1593458, 1729651, 0, 0,   // flint GUARD
+    1071731, 1794931, 0, 0,   // flint GUARDL
+    1331572, 1732726, 0, 0,   // flint HURT
+    1135461, 2054518, 0, 0,   // flint FALL
+    2126689, 1470593, 0, 0,   // flint DOWN
+    1723251, 1532277, 0, 0,   // flint WIN
+    1592691, 1729909, 0, 0,   // flint LWIND
+    1527414, 744845, 1928820, 0,   // flint LHIT
+    1461362, 1401207, 0, 0,   // flint HWIND
+    1069165, 2120317, 880761, 0,   // flint HHIT
+    1006200, 1794932, 553103, 0,   // flint CLHIT
+    1463407, 1602162, 0, 0,   // flint CHWIND
+    1530986, 2061423, 1014158, 0,   // flint CHHIT
+    1460851, 1927800, 0, 0,   // flint AHIT
+    1855353, 1994611, 0, 0,   // flint GRAB
+    1399412, 1926511, 0, 0,   // flint S1WIND
+    1464933, 1991803, 0, 0,   // flint S1HIT
+    1138289, 1729907, 0, 0,   // flint S2WIND
+    1527159, 1404272, 0, 0,   // flint S2HIT
+    746347, 2120310, 1473142, 0,   // kettle IDLE0
+    812139, 2055287, 1473654, 0,   // kettle IDLE1
+    811883, 2120311, 1930867, 0,   // kettle WALK0
+    746347, 2054262, 1538171, 0,   // kettle WALK1
+    747883, 2122102, 0, 0,   // kettle CROUCH
+    745323, 2052726, 813419, 1599863,   // kettle JUMP
+    811625, 2120309, 1472886, 0,   // kettle GUARD
+    747881, 2122100, 0, 0,   // kettle GUARDL
+    1070957, 1137533, 1009768, 1599607,   // kettle HURT
+    874345, 1134459, 1661800, 1465217,   // kettle FALL
+    1136491, 1465212, 1275509, 0,   // kettle DOWN
+    939627, 1854841, 748651, 1666166,   // kettle WIN
+    811626, 2120310, 1603700, 0,   // kettle LWIND
+    2120301, 1073549, 1668469, 0,   // kettle LHIT
+    874351, 1399676, 812904, 1992564,   // kettle HWIND
+    2120047, 1139343, 2126450, 0,   // kettle HHIT
+    1597804, 1533316, 0, 0,   // kettle CLHIT
+    682856, 2122098, 0, 0,   // kettle CHWIND
+    1925486, 1271947, 0, 0,   // kettle CHHIT
+    1071723, 1855867, 1273460, 1011335,   // kettle AHIT
+    876909, 2119546, 1799796, 0,   // kettle GRAB
+    2052464, 682087, 1926001, 0,   // kettle S1WIND
+    2120303, 811663, 1995122, 356752,   // kettle S1HIT
+    681065, 2053747, 619885, 2127222,   // kettle S2WIND
+    1267069, 1794415, 1270666, 0,   // kettle S2HIT
+    1987194, 1732209, 0, 0,   // wick IDLE0
+    1921915, 555377, 1663353, 0,   // wick IDLE1
+    1659771, 546196, 1929072, 0,   // wick WALK0
+    1921402, 1665906, 0, 0,   // wick WALK1
+    1138039, 1666696, 1997167, 293261,   // wick CROUCH
+    2115962, 1598834, 0, 0,   // wick JUMP
+    1726070, 1733745, 0, 0,   // wick GUARD
+    1597046, 1997167, 0, 0,   // wick GUARDL
+    1071473, 615568, 1862257, 944781,   // wick HURT
+    1330284, 1005696, 1074289, 1270913,   // wick FALL
+    1992812, 617354, 0, 0,   // wick DOWN
+    1723001, 1796721, 0, 0,   // wick WIN
+    938871, 1730161, 681611, 0,   // wick LWIND
+    1070203, 1664907, 1733489, 0,   // wick LHIT
+    1461611, 1729393, 0, 0,   // wick HWIND
+    1070462, 551331, 1797489, 2125196,   // wick HHIT
+    941691, 1994863, 1470861, 0,   // wick CLHIT
+    1006964, 684389, 1994863, 0,   // wick CHWIND
+    1073020, 2061167, 1996174, 0,   // wick CHHIT
+    1002619, 2123122, 947346, 0,   // wick AHIT
+    873598, 684913, 2122363, 0,   // wick GRAB
+    1068660, 1732209, 0, 0,   // wick S1WIND
+    742509, 1333633, 1859953, 0,   // wick S1HIT
+    941945, 422037, 1995631, 1012621,   // wick S2WIND
+    1590892, 1266052, 2122861, 814477,   // wick S2HIT
+    1857141, 1208693, 0, 0,   // nix IDLE0
+    1856885, 1142647, 0, 0,   // nix IDLE1
+    1791863, 1601905, 0, 0,   // nix WALK0
+    1791351, 1274738, 0, 0,   // nix WALK1
+    1467249, 748167, 0, 0,   // nix CROUCH
+    2052720, 1336182, 0, 0,   // nix JUMP
+    1857394, 1142900, 0, 0,   // nix GUARD
+    2122607, 0, 0, 0,   // nix GUARDL
+    1791601, 1536374, 0, 0,   // nix HURT
+    610429, 1397873, 940678, 0,   // nix FALL
+    1731945, 1141379, 0, 0,   // nix DOWN
+    1266543, 1004930, 1466485, 0,   // nix WIN
+    1857396, 1273461, 0, 0,   // nix LWIND
+    1463927, 549267, 1536114, 0,   // nix LHIT
+    1595244, 811396, 1077110, 0,   // nix HWIND
+    1005436, 548246, 1925745, 942739,   // nix HHIT
+    1926000, 553363, 0, 0,   // nix CLHIT
+    552812, 1860468, 0, 0,   // nix CHWIND
+    1663854, 1470855, 0, 0,   // nix CHHIT
+    1004154, 1662066, 748171, 0,   // nix AHIT
+    1201783, 1138825, 1209459, 0,   // nix GRAB
+    1726835, 1012856, 0, 0,   // nix S1WIND
+    1332597, 941961, 1339505, 815243,   // nix S1HIT
+    1923443, 1600624, 0, 0,   // nix S2WIND
+    1006203, 1795442, 0, 0,   // nix S2HIT
+    1004140, 1918843, 2058093, 290956,   // grate IDLE0
+    938861, 1919099, 485484, 2123891,   // grate IDLE1
+    1069932, 1984636, 747626, 2123893,   // grate WALK0
+    1721970, 676492, 2056813, 615052,   // grate WALK1
+    678258, 1592956, 1991276, 1008266,   // grate CROUCH
+    739954, 1524349, 223342, 2055025,   // grate JUMP
+    742509, 1984376, 549483, 2122355,   // grate GUARD
+    1724014, 940424, 1994347, 749193,   // grate GUARDL
+    612202, 1853811, 616041, 2057842,   // grate HURT
+    2115940, 1002884, 1334886, 2055802,   // grate FALL
+    1072750, 1861473, 2123645, 0,   // grate DOWN
+    1984369, 411791, 484715, 1992050,   // grate WIN
+    1853295, 807819, 354157, 2123634,   // grate LWIND
+    1853555, 1267087, 1926765, 681610,   // grate LHIT
+    1853290, 1069702, 1926765, 487050,   // grate HWIND
+    1657466, 547219, 1794668, 2122375,   // grate HHIT
+    1658998, 679311, 1927021, 1664906,   // grate CLHIT
+    678763, 1855094, 2057064, 1008519,   // grate CHWIND
+    681841, 2052731, 1995373, 1733259,   // grate CHHIT
+    1655671, 676240, 2054765, 1006220,   // grate AHIT
+    1591413, 1070733, 1925997, 1336202,   // grate GRAB
+    1854315, 1070471, 550505, 2123377,   // grate S1WIND
+    675688, 1525874, 2056809, 618120,   // grate S1HIT
+    1984110, 413836, 1533293, 943492,   // grate S2WIND
+    1070702, 1461630, 1139818, 2122875   // grate S2HIT
+];
+
+// the middle of KING GRATE's belly door in every pose: dx, dy
+const DOOR_AT: i64[50] = [2, -26, 2, -26, 3, -25, 3, -27, 3, -19, 4, -31, 1, -27, 1, -19, 1, -26, -2, -32, 0, -14, 2, -26, 2, -26, 5, -26, 0, -27, 8, -24, 5, -18, -1, -20, 7, -16, 5, -31, 4, -25, 0, -23, -1, -26, 1, -27, 5, -21];
+
+global fig_f: i64[2] = [0 - 1, 0 - 1];       // which fighter and pose lie in the slots of each side
+global fig_k: i64[2] = [0 - 1, 0 - 1];
+
+fn fig_forget() { fig_f[0] = 0 - 1; fig_f[1] = 0 - 1; }     // after a hot swap or when something else used slots 0 to 7
+
+fn fig_art(f: i64, k: i64, s: i64) {
+    if (f == 0) {
+        if (k <= 10) { art_flint1(k, s); }
+        else if (k <= 20) { art_flint2(k, s); }
+        else { art_flint3(k, s); }
+    }
+    else if (f == 1) {
+        if (k <= 8) { art_kettle1(k, s); }
+        else if (k <= 16) { art_kettle2(k, s); }
+        else { art_kettle3(k, s); }
+    }
+    else if (f == 2) {
+        if (k <= 10) { art_wick1(k, s); }
+        else if (k <= 20) { art_wick2(k, s); }
+        else { art_wick3(k, s); }
+    }
+    else if (f == 3) {
+        if (k <= 12) { art_nix1(k, s); }
+        else if (k <= 23) { art_nix2(k, s); }
+        else { art_nix3(k, s); }
+    }
+    else if (f == 4) {
+        if (k <= 5) { art_grate1(k, s); }
+        else if (k <= 11) { art_grate2(k, s); }
+        else if (k <= 16) { art_grate3(k, s); }
+        else if (k <= 22) { art_grate4(k, s); }
+        else { art_grate5(k, s); }
+    }
+}
+
+// side 0 or 1, fighter 0 to 4, pose, feet at (x, y), face 1 right or -1 left, big = double size
+fn fig_draw(side: i64, f: i64, k: i64, x: i64, y: i64, face: i64, big: bool) {
+    let s: i64 = side * 4;
+    if (fig_f[side] != f || fig_k[side] != k) { fig_art(f, k, s); fig_f[side] = f; fig_k[side] = k; }
+    let z: i64 = big ? 2 : 1;
+    let fl: i64 = (face > 0 ? 0 : 1) + (big ? 4 : 0);
+    let at: i64 = (f * 25 + k) * 4;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let v: i64 = FIG_T[at + i];
+        if (v == 0) { return; }
+        let dx: i64 = ((v & 255) - 128) * z;
+        let w: i64 = (v >> 16) * z;
+        spr(s + i, face > 0 ? x + dx : x - dx - w, y + (((v >> 8) & 255) - 128) * z, fl);
+    }
+}
+
+// colours of a figure f: 0 its own, 1 the twin (your own fighter against you: ash and violet), 2 white for the moment of a blow. palreset() after it
+fn fig_dress(d: i64, f: i64) {
+    if (d == 1 && f == 3) { pal(7, 14); pal(6, 1); pal(14, 1); pal(10, 12); }
+    else if (d == 1) { pal(9, 6); pal(13, 14); pal(10, 14); pal(11, 6); pal(12, 7); pal(8, 1); }
+    else if (d == 2) { for (let mut c: i64 = 1; c < 16; c += 1) { pal(c, 7); } }
+}

@@ -126,38 +126,39 @@ echo "== [2/5] Live D-Pad + A/START navigation launching all $GAMES shipped game
 #   1: cairnlight    (Right, A)
 #   2: cinder_run    (2x Right, A)
 #   3: drift_rock    (3x Right, A)
-#   4: ember_pinball (Down, A)
-#   5: ember_pong    (Down, Right, START)
-#   6: glasskey_hall (Down, 2x Right, A)
-#   7: hello         (Down, 3x Right, A)
-#   8: homefire      (2x Down, A)
-#   9: iron_crater   (2x Down, Right, A)
-#  10: kiln_stack    (2x Down, 2x Right, A)
-#  11: lantern_cross (2x Down, 3x Right, A)
-#  12: lantern_wall  (3x Down, A)
-#  13: last_ember    (3x Down, Right, A)
-#  14: mosskeep      (3x Down, 2x Right, A)
-#  15: prism_break   (3x Down, 3x Right, A)
-#  16: ridge_run     (4x Down, A)
-#  17: romis_castle  (4x Down, Right, A)
-#  18: room_404      (4x Down, 2x Right, A)
-#  19: spire_flight  (4x Down, 3x Right, A)
-#  20: steamworks    (5x Down, A)
-#  21: sunward       (5x Down, Right, A)
-#  22: tidewatch     (5x Down, 2x Right, A)
-#  23: updraft       (5x Down, 3x Right, A)
-#  24: warmlings     (6x Down, A)
-#  25: wildfire_karts (6x Down, Right, A)
-#  26: wyrm_grid     (6x Down, 2x Right, A)
-CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wildfire_karts wyrm_grid)
+#   4: ember_brawl   (Down, A)
+#   5: ember_pinball (Down, Right, A)
+#   6: ember_pong    (Down, 2x Right, START)
+#   7: glasskey_hall (Down, 3x Right, A)
+#   8: hello         (2x Down, A)
+#   9: homefire      (2x Down, Right, A)
+#  10: iron_crater   (2x Down, 2x Right, A)
+#  11: kiln_stack    (2x Down, 3x Right, A)
+#  12: lantern_cross (3x Down, A)
+#  13: lantern_wall  (3x Down, Right, A)
+#  14: last_ember    (3x Down, 2x Right, A)
+#  15: mosskeep      (3x Down, 3x Right, A)
+#  16: prism_break   (4x Down, A)
+#  17: ridge_run     (4x Down, Right, A)
+#  18: romis_castle  (4x Down, 2x Right, A)
+#  19: room_404      (4x Down, 3x Right, A)
+#  20: spire_flight  (5x Down, A)
+#  21: steamworks    (5x Down, Right, A)
+#  22: sunward       (5x Down, 2x Right, A)
+#  23: tidewatch     (5x Down, 3x Right, A)
+#  24: updraft       (6x Down, A)
+#  25: warmlings     (6x Down, Right, A)
+#  26: wildfire_karts(6x Down, 2x Right, A)
+#  27: wyrm_grid     (6x Down, 3x Right, A)
+CARTS=(blaze_maze cairnlight cinder_run drift_rock ember_brawl ember_pinball ember_pong glasskey_hall hello homefire iron_crater kiln_stack lantern_cross lantern_wall last_ember mosskeep prism_break ridge_run romis_castle room_404 spire_flight steamworks sunward tidewatch updraft warmlings wildfire_karts wyrm_grid)
 INPUTS=(
     "10:16,11:0"
     "10:2,11:0,16:16,17:0"
     "10:2,11:0,14:2,15:0,20:16,21:0"
     "10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
     "10:8,11:0,16:16,17:0"
-    "10:8,11:0,14:2,15:0,20:64,21:0"
-    "10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
+    "10:8,11:0,14:2,15:0,20:16,21:0"
+    "10:8,11:0,14:2,15:0,18:2,19:0,24:64,25:0"
     "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0"
     "10:8,11:0,14:8,15:0,20:16,21:0"
     "10:8,11:0,14:8,15:0,18:2,19:0,24:16,25:0"
@@ -178,9 +179,10 @@ INPUTS=(
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,36:16,37:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,40:16,41:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,38:2,39:0,44:16,45:0"
+    "10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:8,31:0,34:2,35:0,38:2,39:0,42:2,43:0,48:16,49:0"
 )
 
-for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26; do
+for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27; do
     cart="${CARTS[$idx]}"
     spec="${INPUTS[$idx]}"
     cart_saves="$TMP_DIR/saves_$cart"
