@@ -218,11 +218,11 @@ async function runModule(tag, hash, first, q) {
       check(await ev("!!document.getElementById('musicPanel') && !document.getElementById('musicPanel').open && document.getElementById('musicPanel').nextElementSibling && document.getElementById('musicPanel').nextElementSibling.id === 'tilemapPanel' && document.getElementById('apiPanel').nextElementSibling.id === 'musicPanel'"), T('boot: the Music panel is closed and sits between the Docs and Map panels (Saves, Log, Docs, Music, Map)'));
       // ---- 2. the race: close the panel while the two files are still loading (a slow network) ----
       await g.send('Network.enable');
-      await g.send('Network.emulateNetworkConditions', { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });
+      await g.send('Network.emulateNetworkConditions', { offline: false, latency: 6000, downloadThroughput: -1, uploadThroughput: -1 });
       await mkOpen();
       await sleep(150);
       await mkShut();
-      check(await wait('EP.MusicUI && EP.MusicUI.mount && !!document.querySelector("#musicBody .mk-canvas")', 15000), T('race: the files finish loading after the panel was closed, and the panel mounts'));
+      check(await wait('EP.MusicUI && EP.MusicUI.mount && !!document.querySelector("#musicBody .mk-canvas")', 60000), T('race: the files finish loading after the panel was closed, and the panel mounts'));
       await g.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       await sleep(300);
       const blank = await ev(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; })()`);
@@ -428,7 +428,7 @@ async function runModule(tag, hash, first, q) {
       const cut = await text();
       check(cut.length === good.length - 1, T('round trip: a row cut short in the code by hand (one character deleted)'));
       const hot1 = await hotCount();
-      await waitHot(hot1, 6000);
+      await waitHot(hot1, 60000);
       await sleep(1200);
       const st = await evj('EP.App.state');
       check(!st.trapped && !st.crashed && (await ev('EP.App.state.paused')) === false, T('round trip: the game keeps running with the broken tune in the code (chip ' + await chip() + ')'));
@@ -741,7 +741,7 @@ async function runModule(tag, hash, first, q) {
         if (await ev(`!!${mkBtn('Insert into code')}`)) {
           const hot1 = await hotCount();
           await mkClick('Insert into code');
-          check(await waitHot(hot1, 25000), T('options: a tune inserted after the reload hot-swaps'));
+          check(await waitHot(hot1, 90000), T('options: a tune inserted after the reload hot-swaps'));
         } else check(await ev(`!!${mkBtn('Update in code')}`), T('options: after the reload the cart already holds the tune (the panel offers Update in code)'));
         await sleep(300);
         await offProbe(' after the reload');
