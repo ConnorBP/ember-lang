@@ -118,7 +118,14 @@ const nPages = () => ev('EP.DOCS.pages.length');   // the guide's pages and the 
 const nKeyRows = () => ev("Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length >= 2; }).length");
 const nKeyGroups = () => ev("1 + Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length === 1; }).length");
 const HOME_PARTS = fs.readdirSync(path.join(root, 'console', 'carts', 'homefire')).filter((n) => /\.ember$/.test(n)).length;
-const showTab = async (name) => { await pressSel(tabBtn(name)); await sleep(250); };
+// a click on the tab: the insert message (a toast over the panel) can cover the tab for a few seconds, so a click that did not select it is made again
+const showTab = async (name) => {
+  for (let k = 0; k < 6; k++) {
+    await pressSel(tabBtn(name)); await sleep(250);
+    if (await ev(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`)) return;
+    await sleep(1500);
+  }
+};
 const attr = (sel, a) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.getAttribute(${JSON.stringify(a)}) : null; })()`);
 const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 const text = (sel) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.textContent : null; })()`);
