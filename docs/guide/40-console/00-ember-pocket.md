@@ -651,6 +651,10 @@ A cart that calls `vox_endless` has to do nothing to keep the player's work: eve
 A cow in a pen, a crate with nine stacks, a crop sown an hour ago: they are not blocks, but they belong to a place. `thing_put` makes one; it is kept in the same region file as the blocks of the piece it stands on (two copies, a check sum, written only when something changed, counted by `vox_saved()`; looking at a thing writes nothing). When its piece leaves the window the thing goes to sleep and costs the cart no time; when the piece comes back the thing is awake again, after the blocks are in. A thing of a piece 100 million blocks away is still there when the player returns, and after a week.
 
 ```ember
+const WHEAT: i64 = 1;                          // the kinds and the blocks are the game's own numbers
+const SEED: i64 = 5;
+const RIPE: i64 = 7;
+
 @wake
 fn woke(id: i64, kind: i64, slept: i64) {      // once for each thing when its piece comes back
     if (kind == WHEAT) { grow(id); }           // the wheat grows by the ticks it slept
