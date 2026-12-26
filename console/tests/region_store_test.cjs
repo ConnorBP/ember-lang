@@ -187,6 +187,29 @@ async function worldsModule(M) {
   check(s.getSlot(0) === -1, 'the module: the cart gets -1 until the store has answered (' + s.getSlot(0) + ')');
   await s.tick(10);
   check(s.getSlot(0) === 3 && s.getSlot(1) === -3 && s.getSlot(2) === 7 && s.getSlot(3) === 12 && s.getSlot(4) === 0, 'the module: the cart reads three worlds, ascending, and 0 past the end (' + [0, 1, 2, 3, 4].map((i) => s.getSlot(i)).join(',') + ')');
+  // a menu of worlds: the player erases world 12 and the menu is drawn in the same tick (it asks for the list again). The erase waits for its lock, so a host that
+  // starts the list at once reads the store before the erase and the menu shows the erased world from then on.
+  const menu = '@on_tick\nfn t() { if (load(8) == 1) { save(8, 2); vox_world_erase(12); }\n save(0, vox_world_count()); save(1, vox_world_nth(0)); save(2, vox_world_nth(1)); save(3, vox_world_nth(2)); }\n';
+  const runMenu = async (Driver) => {
+    const be2 = new MemBackend();
+    for (const [w, rx] of [['7', 0], ['7', 1], ['-3', 0], ['12', 2]]) be2.m.set('m:reg:' + w + ':' + rx + ':0:a', { world: w, rx: rx, rz: 0, counter: 1, crc: 0, bytes: new Uint8Array([1]) });
+    const s2 = new Session(M, be2, 'm:');
+    if (s2.start(menu) < 0) return null;
+    if (Driver) { s2.driver.unbind(); s2.driver = new Driver(M, s2.store); s2.driver.bind(); }
+    await s2.tick(10);
+    const before = s2.getSlot(0);
+    s2.setSlot(8, 1);
+    await s2.tick(1);
+    const asked = s2.getSlot(0);
+    await s2.tick(20);
+    return { before: before, asked: asked, count: s2.getSlot(0), list: [1, 2, 3].map((i) => s2.getSlot(i)).join(','), stored: [...be2.m.keys()].some((k) => k.startsWith('m:reg:12:')) };
+  };
+  const mr = await runMenu(null);
+  check(mr && mr.before === 3 && mr.asked === -1 && mr.count === 2 && mr.list === '-3,7,0' && !mr.stored, 'the module: an erase and a list in the same tick: the erased world is gone from the store and from the list (' + JSON.stringify(mr) + ')');
+  // the control: a driver whose list does not wait for the erases before it
+  class EagerDriver extends RegionDriver { constructor(M2, st) { super(M2, st); Object.defineProperty(this, 'erases', { get: function () { return Promise.resolve(); }, set: function () {} }); } }
+  const me = await runMenu(EagerDriver);
+  control(me && me.count === 3, 'a host that lists the worlds without waiting for the erase before it (' + JSON.stringify(me) + ')');
 }
 
 // console/examples/farm.ember on the web module: the same scripted walk as the native test (vox_endless_test.cpp, farm_play): sow four plots, walk 150 blocks away, wait, come

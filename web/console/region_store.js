@@ -168,7 +168,7 @@
   const releasing = new Map();   // lock name -> the promise that is done when this page has let the lock go (a cart that is loaded again asks for it again)
   class RegionDriver {
     // opts: { locks: navigator.locks or null, lockPrefix: string, unavailable: () => bool (this browser keeps nothing) }
-    constructor(M, store, opts) { this.M = M; this.store = store; this.open = 0; this.gen = 0; this.o = opts || {}; this.held = new Map(); }
+    constructor(M, store, opts) { this.M = M; this.store = store; this.open = 0; this.gen = 0; this.o = opts || {}; this.held = new Map(); this.erases = Promise.resolve(); }
     ok() { return this.M && typeof this.M._ec_reg_pull === 'function'; }
     bind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(1); }
     unbind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(0); this.release(); }
@@ -237,7 +237,8 @@
             return self.store.write(world, rx, rz, bytes);
           }).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
         } else if (kind === 4) {   // the list of the stored worlds (asked by vox_world_count)
-          job = this.store.worlds().then(function (ws) {
+          // after every erase asked for before it: an erase waits for its lock first, and a list that overtook it would still name the erased world
+          job = this.erases.then(function () { return self.store.worlds(); }).then(function (ws) {
             if (gen !== self.gen) return;
             if (!ws) { M._ec_reg_listed(0, 0); return; }
             const p = M._ec_reg_buffer();
@@ -248,6 +249,8 @@
         } else {
           job = this.haveLock(world).then(function (mine) { return mine ? self.store.erase(world) : false; })
             .then(function (okk) { if (gen === self.gen) M._ec_reg_erased(lo, hi, okk ? 1 : 0); });
+          const done = job.then(function () {}, function () {}), before = this.erases;
+          this.erases = before.then(function () { return done; });
         }
         this.open++;
         job.then(function () { self.open--; }, function () { self.open--; });
