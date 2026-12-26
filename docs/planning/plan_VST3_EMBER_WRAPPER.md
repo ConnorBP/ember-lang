@@ -312,3 +312,7 @@ This project will stress-test ember in ways game-engine embedding doesn't:
 - ember live: examples/ember_cli.cpp (run_live_command, ~line 1289)
 - ember float support: src/thin_emit.cpp (FAdd/FSub/FMul/FDiv, SSE emission)
 - ember native binding: src/binding_builder.hpp (BindingBuilder::add)
+
+## State of the boxes (checked 2026-12-26)
+
+41 of 48 boxes of this plan are done, although they were never ticked: examples/vst3_wrapper (events, sidechain, f64, state, crossfade, 11 example scripts), vst_dsp_harness, vst3_stress/fuzz/soak, realtime_sema, docs/VST3_PLUGIN_GUIDE.md, submodule; validator and pluginval in filter-plugin.yml.

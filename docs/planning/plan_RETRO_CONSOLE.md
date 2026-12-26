@@ -2974,3 +2974,7 @@ independent Python hash, not run on Linux.
   The server also exposes a compact quick-reference resource. It covers the EMBER language subset the console
   accepts and the console environment: the natives (2.5), palette (2.2), input bits (2.4), limits (2.12) and
   lifecycle (2.13). `console_run` (2.19) and the C ABI (2.15) are the natural backends.
+
+## State of the boxes (checked 2026-12-26)
+
+28 boxes of this plan are done, although they were never ticked: Console core, web page and first carts since bb260d48; console_headless_test, console_abi_test, check_console_web.sh. Some boxes are overtaken (Homebrew paths; golden.txt now exists on purpose).
