@@ -273,8 +273,8 @@ async function main() {
         const hv = await vis('.ph-head');
         check(hv.h >= 44 && !hv.hid && await ev("!!document.querySelector('#workCol > .ph-head > .ph-slot[data-slot=tabs]')"), T('the editor header has the close button, a slot for the file tabs and the menu button'));
         check(await ev("(function () { const e = document.getElementById('editor').getBoundingClientRect(), s = document.getElementById('statusbar').getBoundingClientRect(); return e.height > 200 && s.bottom <= innerHeight + 0.5; })()"), T('the code area and the status line fit the sheet'));
-        const f0 = await frame(); await sleep(500); const f1 = await frame();
-        check(f1 > f0, T('the game keeps running under the editor sheet (frame ' + f0 + ' to ' + f1 + ')'));
+        const f0 = await frame(); await wait(`EP.App.M._ec_stat(0) > ${f0}`, 15000); const f1 = await frame();
+        check(f1 > f0, T('the game keeps running under the editor sheet (frame ' + f0 + ' to ' + f1 + '; ' + await ev('JSON.stringify(EP.App.state) + " hidden " + document.hidden + " focus " + document.hasFocus()') + ')'));
         await shot('c_' + w + 'x' + h + '_code');
         await tapSel('.ph-head > .ph-ibtn:first-child'); await wait('EP.App.phone.stack().length === 0', 3000);
         check(JSON.stringify(await stack()) === '[]', T('the close button returns to the console'));
