@@ -1,0 +1,49 @@
+// DIALOGUE - a table of things people say. A map whose VALUES are texts, `map[string]string`, keeps its own copy of every text you
+// give it (`says["MIRA"] = "HELLO"`), so the text you pass can go away at once, and a new text may be longer or shorter than the old
+// one. `says[name]` is a text that looks into the map: use it in its round (draw it, measure it, compare it, hand it to a function), and
+// read it again after you put new texts in. It cannot be returned, kept in a global or written into.
+//   UP / DOWN pick a person   A  hear the next line of the story   B  make them quiet
+// The map of numbers, `lines`, holds the story: `says[who] = lines[n]` copies one text from one map to the other.
+
+global says: map[string]string;   // what each person says now
+global lines: map[u32]string;     // the lines of the story, by number
+global cur: i64 = 0;
+global step: u32 = 0;
+global ready: bool = false;
+
+fn setup() {
+    says["MIRA"] = "HELLO, TRAVELLER.";
+    says["OSK"] = "THE BRIDGE IS OUT.";
+    says["WREN"] = "...";
+    lines[0] = "HAVE YOU SEEN THE LIGHT?";
+    lines[1] = "IT WAS GONE BY MORNING.";
+    lines[2] = "NO ONE GOES UP THERE.";
+    lines[3] = "BEST STAY WITH THE FIRE.";
+    ready = true;
+}
+
+@on_tick
+fn tick() {
+    if (!ready) { setup(); }
+    let n: i64 = len(says);
+    if (btnp(2) && cur > 0) { cur -= 1; }
+    if (btnp(3) && cur < n - 1) { cur += 1; }
+
+    let mut pick: u8[] = "";
+    let mut row: i64 = 0;
+    cls(1);
+    color(10); cursor(8, 6); text("VILLAGE");
+    for (k in says) {
+        let y: i64 = 24 + row * 30;
+        if (row == cur) { color(12); rect(4, y - 2, 152, 10); color(1); pick = k; } else { color(7); }
+        cursor(8, y); text(k);
+        color(9); cursor(8, y + 11); text(says[k]);
+        row += 1;
+    }
+    if (btnp(4)) {
+        says[pick] = lines[step % 4];        // the text of another map: copied into this one's letters
+        step += 1;
+    }
+    if (btnp(5)) { says[pick] = ""; }
+    color(5); cursor(8, 118); text("A HEAR  B HUSH");
+}

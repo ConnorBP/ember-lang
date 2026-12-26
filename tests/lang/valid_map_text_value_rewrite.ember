@@ -1,0 +1,15 @@
+// expect: 52
+// One entry rewritten 100,000 times with 200 to 300 bytes each: about 25 MB of text against the allowance of the lists and maps of the
+// program. The letters of a replaced text are free and are reused (the block moves, it does not grow), so this runs to the end.
+global m: map[u32]string;
+global src: u8[..300];
+fn main() -> i64 {
+    for (let mut j: i64 = 0; j < 300; j += 1) { push(src, 'a' + (j % 26) as u8); }
+    m[7] = "start";
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 100000; i += 1) {
+        m[7] = src[(i % 20)..(200 + (i % 100))];
+        s += len(m[7]);
+    }
+    return s / 1000000 + 28;   // s is 24,000,000: the lengths average 240
+}

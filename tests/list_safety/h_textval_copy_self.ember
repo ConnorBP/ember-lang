@@ -1,0 +1,21 @@
+// Hostile: `a = b` where both names are the same map (two reference parameters). The copy clears the target and fills it from the source
+// while reading the texts it is overwriting: every entry must come back as it was.
+global m: map[i64]string;
+global buf: u8[..64];
+fn mk(n: i64, c: u8) {
+    clear(buf);
+    for (let mut i: i64 = 0; i < n; i += 1) { push(buf, c + (i % 5) as u8); }
+}
+fn cp(a: map[i64]string, b: map[i64]string) { a = b; }
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 30; i += 1) { mk(5 + i, 'a' + (i % 3) as u8); m[i] = buf[..]; }
+    for (let mut i: i64 = 0; i < 30; i += 3) { mk(50 - i, 'x'); m[i] = buf[..]; }   // dead letters between the live ones
+    let mut before: i64 = 0;
+    for (k in m) { for (c in m[k]) { before += c as i64; } before += len(m[k]); }
+    cp(m, m);
+    cp(m, m);
+    let mut after: i64 = 0;
+    for (k in m) { for (c in m[k]) { after += c as i64; } after += len(m[k]); }
+    if (before != after || len(m) != 30) { return 1; }
+    return 77;
+}

@@ -1,0 +1,25 @@
+// expect: 87
+// A map whose values are texts: `lines[3] = "..."`. The map keeps its own copy of the letters (the literal can go), a new text goes to the
+// end of the letters, and `lines[k]` is a u8[] that looks into them (the rules of the key of a walk: it may go into calls and locals).
+global lines: map[u32]string;
+fn count(t: u8[]) -> i64 { let mut n: i64 = 0; for (c in t) { if (c == 'l') { n += 1; } } return n; }
+fn main() -> i64 {
+    lines[3] = "hello world";           // 3 l
+    lines[7] = "yo";
+    lines[3] = "HELLO";                 // replaced: 5 letters, none of them 'l'
+    lines[9] = "all ill";               // 4 l
+    let mut tot: i64 = len(lines[3]) * 10;                    // 50
+    tot += len(lines[7]);                                     // 52
+    tot += count(lines[9]);                                   // 56
+    let t = lines[7];                   // a view of the letters: it reads right after other keys are put in
+    for (let mut i: u32 = 20; i < 60; i += 1) { lines[i] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; }
+    tot += len(t) + (t[0] as i64) - ('y' as i64);             // 58
+    tot += len(get(lines, 7, "none"));                        // 60
+    tot += len(get(lines, 8, "none")) * 5;                    // 80
+    if (has(lines, 9) && !has(lines, 10)) { tot += 3; }       // 83
+    remove(lines, 9);
+    tot += len(lines) - 40;             // 3, 7 and the forty: 42 entries; 85
+    lines[3] = lines[7];                // a copy of the other text (it reads the letters of the map itself)
+    tot += len(lines[3]);               // 87
+    return tot;
+}

@@ -675,8 +675,9 @@ int main(int argc, char** argv) {
             // remove keeps the others' texts (the entries behind move up)
             CHECK(s.text_set(M, 1, 0, K(b), 2) == 0);
             CHECK(s.map_remove(M, 1, 7) == 0 && tp(g, 16).kn == 1 && val(g, 16, 0) == "h");
-            // clear: the letters start again
-            CHECK(s.set_len(M, 1, 0) == 0 && tp(g, 16).bn == 0);
+            // clear: the letters stay where they lie (they count as free); a text read before still reads
+            const int64_t bn_before = tp(g, 16).bn;
+            CHECK(s.set_len(M, 1, 0) == 0 && tp(g, 16).bn == bn_before && tp(g, 16).kn == 0);
             CHECK(s.map_put(M, 1, 1) == 0 && val(g, 16, 0) == "" && s.text_set_found(M, 1, K(b), 2) == 0 && val(g, 16, 0) == b);
             // a pair changed by the host
             uint64_t save; std::memcpy(&save, g.data() + 16 + 32, 8);
@@ -718,6 +719,26 @@ int main(int argc, char** argv) {
             }
             CHECK(s.block_allocations() == blocks);
             for (int i = 0; i < 20; ++i) CHECK(val(g, 16, i) == text(i, 99));
+        }
+        // 2b. 100,000 rewrites of ONE entry (and 1,000 of a 5,000-byte text): the free letters are reused, the memory stays where it was
+        {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            q->bytes_limit = 1 << 20;   // a leak of the free letters would stop at this limit
+            ListStore s(g.data(), g.size(), {{16, 8, 8, "m", 2}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            CHECK(s.map_put(M, 1, 1) == 0);
+            uint64_t held = 0;
+            for (int i = 0; i < 100000; ++i) {
+                const std::string t(size_t(1 + (i * 37) % 90), char('a' + i % 26));
+                CHECK(s.text_set(M, 1, 0, K(t), int64_t(t.size())) == 0);
+                if (i == 1000) held = s.bytes_held();
+                if (i % 9973 == 0) CHECK(val(g, 16, 0) == t);
+            }
+            CHECK(held > 0 && s.bytes_held() == held);
+            const std::string big(5000, 'B');
+            for (int i = 0; i < 1000; ++i) CHECK(s.text_set(M, 1, 0, K(big), 5000) == 0);
+            CHECK(val(g, 16, 0) == big && s.bytes_held() < (1 << 18));
         }
         // 3. work and memory: the letters are charged, a text over the allowance is refused and leaves the map whole
         {

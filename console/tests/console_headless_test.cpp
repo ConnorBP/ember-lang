@@ -914,7 +914,7 @@ static void sec_migration() {
             cold_start_defaults();
             check(load(mk("ages[\"ab\"] = 1; for (k in ages) { hit = blob_load(k, 0); }"), 1) == -1, "text maps: blob_load into the key of a walk is refused");
             const std::string d1(ec_diag_ptr(), size_t(ec_diag_len()));
-            check(contains(d1, "'blob_load' writes through parameter 1; 'a key of a map' is const"), "text maps: the refusal names blob_load and the key (got: " + d1.substr(0, 160) + ")");
+            check(contains(d1, "'blob_load' writes through parameter 1; 'a key or a text of a map' is const"), "text maps: the refusal names blob_load and the key (got: " + d1.substr(0, 160) + ")");
             const std::string head = "global ages: map[string]i64;\nglobal hit: i64;\n";
             check(load(head + "fn fill(s: u8[]) { hit = blob_load(s, 0); }\n@on_tick\nfn tick() { ages[\"ab\"] = 1; for (k in ages) { fill(k); } }\n", 1) == -1,
                   "text maps: a helper that hands the key to blob_load is refused");
@@ -948,6 +948,74 @@ static void sec_migration() {
         check(gi("gold") == 45, "text maps: buying the rope costs 5 gold (gold " + std::to_string(gi("gold")) + ")");
         ec_tick(32); ec_tick(0);       // B: sell it back
         check(gi("gold") == 50, "text maps: selling it gives the gold back (gold " + std::to_string(gi("gold")) + ")");
+    }
+    {   // maps with texts as values: map[K]string keeps its own copy of the letters (plan_MAP_STRING_KEYS.md 2.5)
+        auto fld = [&](const char* name, int64_t off) {
+            int64_t v = -777;
+            if (!dbg::read_global_field_i64(name, off, &v)) return int64_t(-777);
+            return v;
+        };
+        auto mk = [&](const char* body) {
+            return std::string("global lines: map[u32]string;\nglobal words: map[string]string;\nglobal buf: u8[..300];\nglobal total: i64;\nglobal hit: i64;\n"
+                               "fn fill(n: i64, seed: i64) { clear(buf); for (let mut i: i64 = 0; i < n; i += 1) { push(buf, 97 + ((seed * 7 + i * 3) % 26) as u8); } }\n"
+                               "@on_tick\nfn tick() {\n") + body + "\n}\n";
+        };
+        cold_start_defaults();
+        check(load(mk("fill(50 + total % 200, total); lines[(total % 3) as u32] = buf[..]; words[\"w\"] = lines[(total % 3) as u32]; total += 1;"), 1) == 0,
+              "text values: the cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        for (int i = 0; i < 6; ++i) ec_tick(0);
+        check(gi("total") == 6 && fld("lines", 8) == 3 && fld("words", 8) == 1, "text values: 6 ticks put 3 numbered texts and one named text");
+        // the same entries rewritten for 20,000 ticks: the free letters are reused (the letters stay a few KiB, no stop at the 16 MiB)
+        bool ok = true;
+        for (int i = 0; i < 20000 && ok; ++i) ok = ec_tick(0) == 0;
+        check(ok && fld("lines", 8) == 3, "text values: 20,000 rewrites of three entries run on");
+        check(fld("lines", 40) > 0 && fld("lines", 40) < 16384 && fld("words", 40) < 16384, "text values: the letters stay small (" + std::to_string(fld("lines", 40)) + ", " + std::to_string(fld("words", 40)) + " bytes)");
+        // a changed tick body, the same declarations: the entries and the letters are kept
+        const int64_t n_before = fld("lines", 8), letters_before = fld("lines", 40);
+        check(load(mk("hit = len(lines[1]) * 1000 + len(words[\"w\"]);"), 0) == 1 && ec_stat(9) == 0, "text values: a swap with the same declarations resets nothing");
+        check(fld("lines", 8) == n_before && fld("lines", 40) == letters_before, "text values: the swap kept the entries and the letters");
+        ec_tick(0);
+        check(gi("hit") / 1000 >= 50 && gi("hit") % 1000 >= 50, "text values: after the swap the texts are read from the kept letters (hit " + std::to_string(gi("hit")) + ")");
+        check(ec_reset() == 0 && fld("lines", 8) == 0 && fld("lines", 40) == 0 && fld("words", 8) == 0, "text values: ec_reset empties the maps and the letters");
+        // a text of a map that is not there: the message names the map and the key
+        check(load(mk("lines[1] = \"abc\"; hit = len(lines[2]);"), 0) >= 0, "text values: the missing-key cart loads");
+        ec_tick(0);
+        {
+            const std::string msg(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(msg, "the map 'lines' has no key 2: test with has(lines, k) or read with get(lines, k, d)"),
+                  "text values: a key that is not there stops with its name (got: " + msg.substr(0, 160) + ")");
+        }
+        // a text of a map cannot be written: a native that writes its slice (blob_load) refuses it, directly and through a helper
+        {
+            cold_start_defaults();
+            check(load(mk("lines[1] = \"ab\"; hit = blob_load(lines[1], 0);"), 1) == -1, "text values: blob_load into a text of a map is refused");
+            const std::string d1(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(contains(d1, "'blob_load' writes through parameter 1; 'a key or a text of a map' is const"), "text values: the refusal names blob_load (got: " + d1.substr(0, 160) + ")");
+            check(load(mk("lines[1] = \"ab\"; hit = blob_load(get(lines, 1, \"x\"), 0);"), 1) == -1, "text values: blob_load into get(...) of a map is refused");
+            check(load(mk("lines[1] = \"ab\"; hit = blob_load(buf[..], 0);"), 1) == 0, "text values: blob_load into the cart's own buffer loads");
+        }
+        // the 16 MiB: new numbered texts of 300 bytes each; a cart that never stops adding them ends with a message that names the map
+        check(load(std::string("global lines: map[u32]string;\nglobal buf: u8[..300];\nglobal total: u32;\n@on_tick\nfn tick() {\n"
+                               "  for (let mut i: i64 = 0; i < 40; i += 1) {\n    clear(buf);\n    for (let mut j: i64 = 0; j < 300; j += 1) { push(buf, 'a'); }\n"
+                               "    lines[total] = buf[..]; total += 1;\n  }\n}\n"), 0) >= 0,
+              "text values: the quota cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        int vtrapped = 0;
+        for (int i = 0; i < 6000 && !vtrapped; ++i) vtrapped = ec_tick(0) != 0;
+        const std::string vmsg(ec_diag_ptr(), size_t(ec_diag_len()));
+        check(vtrapped && contains(vmsg, "the map 'lines' needs") && contains(vmsg, "bytes"),
+              "text values: at the quota the cart stops, and the message names the map (got: " + vmsg.substr(0, 200) + ")");
+        // the example cart: a village whose people say what the story gives them
+        std::string talk;
+        check(read_file(g_repo + "/console/examples/dialogue.ember", &talk), "text values: read the dialogue example");
+        cold_start_defaults();
+        check(load(talk, 1) == 0, "text values: the dialogue example loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+        ec_tick(0);
+        check(fld("says", 8) == 3 && fld("lines", 8) == 4, "text values: the village has three people and four lines");
+        const int64_t l0 = fld("says", 40);
+        ec_tick(16); ec_tick(0);       // A: the first person hears the first line
+        check(fld("says", 8) == 3 && fld("says", 40) > l0, "text values: a line of the story is copied into the first person's text");
+        for (int i = 0; i < 3000; ++i) { ec_tick(16); ec_tick(0); ec_tick(32); ec_tick(0); }   // hear, hush, hear, hush
+        check(fld("says", 8) == 3 && fld("says", 40) < 4096, "text values: 3,000 times heard and hushed, the letters stay small (" + std::to_string(fld("says", 40)) + ")");
     }
     {   // struct
         start_base();

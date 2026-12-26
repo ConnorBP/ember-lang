@@ -1,0 +1,6 @@
+// expect-error: the callee retains the pointer
+// A function that keeps its slice parameter in a global cannot be given the text of an entry.
+global m: map[u32]string;
+global keep: u8[];
+fn hold(t: u8[]) -> i64 { keep = t; return 0; }
+fn main() -> i64 { m[1] = "abc"; return hold(m[1]); }

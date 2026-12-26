@@ -1,0 +1,23 @@
+// expect: 59
+// Words as keys AND texts as values: a small dialogue table. Both keys and values are copied into the map's own letters.
+global says: map[string]string;
+global buf: u8[..32];
+fn greet(who: u8[]) -> i64 { return len(says[who]); }
+fn main() -> i64 {
+    says["cat"] = "meow";
+    says["dog"] = "woof woof";
+    says["fox"] = "what does the fox say";
+    let mut tot: i64 = greet("cat") + greet("dog") + greet("fox");      // 4 + 9 + 21 = 34
+    clear(buf);
+    push(buf, 'c'); push(buf, 'o'); push(buf, 'w');
+    says[buf[..]] = "moo";                                              // the key is copied: the buffer can change at once
+    clear(buf);
+    push(buf, 'x');
+    tot += len(says["cow"]);                                            // 37
+    says["cat"] = says["dog"];                                          // the text of another entry
+    tot += len(says["cat"]);                                            // 46
+    for (k in says) { tot += len(says[k]) - len(k) * 2; }               // (9-6) + (9-6) + (21-6) + (3-6) = 18: 64
+    says["dog"] = "";
+    tot -= 5 + len(says["dog"]);                                        // 59
+    return tot;
+}

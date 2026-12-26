@@ -95,7 +95,9 @@ function makeListStore(meta, mem, places, host) {
     return at;
   };
   const isMap = (pl) => pl.p.ksz !== 0;
-  const isText = (pl) => pl.p.text === 1;   // a map with words as keys: entries { a: u32, e: u32, h: u64 }, a third pair for the letters
+  const isText = (pl) => (pl.p.text & 1) !== 0;   // a map with words as keys: entries { a: u32, e: u32, h: u64 }
+  const isTextVal = (pl) => (pl.p.text & 2) !== 0;   // a map with texts as values: entries { a: u32, e: u32 } in the values block
+  const hasLetters = (pl) => pl.p.text !== 0;       // either one: a third pair for the letters
   const pairOf = (pl) => (pl.blk ? { ptr: BigInt(pl.blk), len: BigInt(pl.len) } : { ptr: 0n, len: 0n });
   // a list holds one pair {ptr, len}; a map two: the keys, then the values
   const publish = (pl) => {
@@ -103,24 +105,25 @@ function makeListStore(meta, mem, places, host) {
     if (isMap(pl)) {
       d.setBigUint64(pl.addr, q.ptr ? BigInt(pl.kblk) : 0n, true); d.setBigInt64(pl.addr + 8, q.len, true);
       d.setBigUint64(pl.addr + 16, q.ptr, true); d.setBigInt64(pl.addr + 24, q.len, true);
-      if (isText(pl)) { d.setBigUint64(pl.addr + 32, q.ptr ? BigInt(pl.bblk) : 0n, true); d.setBigInt64(pl.addr + 40, q.ptr ? BigInt(pl.blen) : 0n, true); }
+      if (hasLetters(pl)) { d.setBigUint64(pl.addr + 32, q.ptr ? BigInt(pl.bblk) : 0n, true); d.setBigInt64(pl.addr + 40, q.ptr ? BigInt(pl.blen) : 0n, true); }
     } else { d.setBigUint64(pl.addr, q.ptr, true); d.setBigInt64(pl.addr + 8, q.len, true); }
   };
-  // kind: 'list' (default), 'map', 'any'
+  // kind: 'list' (default), 'map' (number keys), 'tmap' (text keys), 'anymap' (any map), 'tval' (a map with text values), 'any'
   const acquire = (place, plen, kind) => {
     kind = kind || 'list';
     if (plen !== 1n) { raise('bounds check'); return null; }
     const pl = byOff.get(place);
     if (!pl) { raise('bounds check'); return null; }
-    if (kind !== 'any' && isMap(pl) !== (kind === 'map' || kind === 'tmap')) { raise('bounds check'); return null; }
-    if (isMap(pl) && kind !== 'any' && isText(pl) !== (kind === 'tmap')) { raise('bounds check'); return null; }
+    if (kind !== 'any' && isMap(pl) !== (kind === 'map' || kind === 'tmap' || kind === 'anymap' || kind === 'tval')) { raise('bounds check'); return null; }
+    if (kind === 'tval' && !isTextVal(pl)) { raise('bounds check'); return null; }
+    if (isMap(pl) && (kind === 'map' || kind === 'tmap') && isText(pl) !== (kind === 'tmap')) { raise('bounds check'); return null; }
     const d = dv(), q = pairOf(pl);
     let same, zero;
     if (isMap(pl)) {
       const a = d.getBigUint64(place, true), b = d.getBigInt64(place + 8, true), c = d.getBigUint64(place + 16, true), e = d.getBigInt64(place + 24, true);
       same = a === (q.ptr ? BigInt(pl.kblk) : 0n) && b === q.len && c === q.ptr && e === q.len;
       zero = a === 0n && b === 0n && c === 0n && e === 0n;
-      if (isText(pl)) {
+      if (hasLetters(pl)) {
         same = same && d.getBigUint64(place + 32, true) === (q.ptr ? BigInt(pl.bblk) : 0n) && d.getBigInt64(place + 40, true) === (q.ptr ? BigInt(pl.blen) : 0n);
         zero = zero && d.getBigUint64(place + 32, true) === 0n && d.getBigInt64(place + 40, true) === 0n;
       }
@@ -265,10 +268,18 @@ function makeListStore(meta, mem, places, host) {
     const m = new Uint8Array(mem.buffer), d = dv();
     let pos = 0;
     for (let i = 0; i < pl.len; ++i) {
-      const t = entryAt(pl, i), len = t.e - t.a;
-      if (len) m.copyWithin(to + pos, pl.bblk + t.a, pl.bblk + t.a + len);
-      d.setUint32(pl.kblk + i * 16, pos, true); d.setUint32(pl.kblk + i * 16 + 4, pos + len, true);
-      pos += len;
+      if (isText(pl)) {
+        const t = entryAt(pl, i), len = t.e - t.a;
+        if (len) m.copyWithin(to + pos, pl.bblk + t.a, pl.bblk + t.a + len);
+        d.setUint32(pl.kblk + i * 16, pos, true); d.setUint32(pl.kblk + i * 16 + 4, pos + len, true);
+        pos += len;
+      }
+      if (isTextVal(pl)) {
+        const va = d.getUint32(pl.blk + i * 8, true), len = d.getUint32(pl.blk + i * 8 + 4, true) - va;
+        if (len) m.copyWithin(to + pos, pl.bblk + va, pl.bblk + va + len);
+        d.setUint32(pl.blk + i * 8, pos, true); d.setUint32(pl.blk + i * 8 + 4, pos + len, true);
+        pos += len;
+      }
     }
     return pos;
   };
@@ -353,16 +364,39 @@ function makeListStore(meta, mem, places, host) {
       const esz = pl.p.esz, ksz = 16, at = r.at, after = pl.len - at - 1;
       if (!charge(Math.floor(after * (esz + ksz) / 16) + Math.floor(pl.tcap / 16) + Math.floor(pl.buildProbes / 4))) return -1n;
       const gone = entryAt(pl, at);
+      const goneV = isTextVal(pl) ? dv().getUint32(pl.blk + at * 8 + 4, true) - dv().getUint32(pl.blk + at * 8, true) : 0;
       if (after) {
         const m = new Uint8Array(mem.buffer);
         m.copyWithin(pl.kblk + at * ksz, pl.kblk + (at + 1) * ksz, pl.kblk + (at + 1 + after) * ksz);
         m.copyWithin(pl.blk + at * esz, pl.blk + (at + 1) * esz, pl.blk + (at + 1 + after) * esz);
       }
       pl.blive -= gone.e - gone.a;
+      if (goneV) pl.blive -= goneV;
       pl.len -= 1; pl.found = -1; rebuild(pl); publish(pl); return 0n;
     },
+    __ember_map_set_text: (place, plen, tp, tn) => {
+      const pl = acquire(place, plen, 'tval'); if (!pl) return -1n;
+      if (pl.found < 0 || pl.found >= pl.len) return oob(pl);
+      const idx = pl.found;
+      if (tn < 0n || tn > BigInt(MAXLETTERS)) return raise('out of memory');
+      const n = Number(tn);
+      if (!charge16(n)) return -1n;
+      const d = dv(), oa = d.getUint32(pl.blk + idx * 8, true), oldlen = d.getUint32(pl.blk + idx * 8 + 4, true) - oa;
+      const zero = () => { d.setUint32(pl.blk + idx * 8, 0, true); d.setUint32(pl.blk + idx * 8 + 4, 0, true); };
+      if (n === 0) { zero(); pl.blive -= oldlen; return 0n; }
+      zero(); pl.blive -= oldlen;
+      if (!ensureLetters(pl, n)) {
+        d.setUint32(pl.blk + idx * 8, oa, true); d.setUint32(pl.blk + idx * 8 + 4, oa + oldlen, true); pl.blive += oldlen;
+        publish(pl); return -1n;
+      }
+      const m = new Uint8Array(mem.buffer);
+      m.copyWithin(pl.bblk + pl.blen, Number(tp), Number(tp) + n);
+      d.setUint32(pl.blk + idx * 8, pl.blen, true); d.setUint32(pl.blk + idx * 8 + 4, pl.blen + n, true);
+      pl.blen += n; pl.blive += n;
+      publish(pl); return 0n;
+    },
     __ember_map_found: (place, plen) => {
-      const pl = acquire(place, plen, 'tmap'); if (!pl) return -1n;
+      const pl = acquire(place, plen, 'anymap'); if (!pl) return -1n;
       if (pl.found < 0 || pl.found >= pl.len) return oob(pl);
       return BigInt(pl.found);
     },
@@ -416,7 +450,7 @@ function makeListStore(meta, mem, places, host) {
       if (isMap(pl)) {   // clear is all a map has
         if (n !== 0n) return oob(pl);
         if (pl.len > 0 && pl.table) { if (!charge(Math.floor(pl.tcap * 4 / 16))) return -1n; pl.table.fill(0); }
-        pl.len = 0; pl.buildProbes = 0; pl.blen = 0; pl.blive = 0; pl.found = -1; publish(pl); return 0n;
+        pl.len = 0; pl.buildProbes = 0; if (!isTextVal(pl)) pl.blen = 0; pl.blive = 0; pl.found = -1; publish(pl); return 0n;
       }
       if (n > BigInt(pl.len)) {
         if (n > BigInt(MAXE)) return raise('out of memory');
@@ -444,12 +478,14 @@ function makeListStore(meta, mem, places, host) {
       const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
       const r = lookup(pl, canon(pl, key));
       if (!chargeProbes(r.probes)) return -1n;
+      pl.found = r.at;
       return BigInt(r.at);
     },
     __ember_map_at: (place, plen, key) => {
       const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
       const r = lookup(pl, canon(pl, key));
       if (!chargeProbes(r.probes)) return -1n;
+      pl.found = r.at;
       if (r.at < 0) return oob(pl);
       return BigInt(r.at);
     },
@@ -458,7 +494,7 @@ function makeListStore(meta, mem, places, host) {
       const k = canon(pl, key);
       let r = lookup(pl, k);
       if (!chargeProbes(r.probes)) return -1n;
-      if (r.at >= 0) return BigInt(r.at);
+      if (r.at >= 0) { pl.found = r.at; return BigInt(r.at); }
       const grows = pl.len + 1 > pl.cap;
       if (!ensureMap(pl, pl.len + 1, false)) return -1n;
       if (grows) r = lookup(pl, k);   // the table is new: the slot is looked up there
@@ -467,7 +503,7 @@ function makeListStore(meta, mem, places, host) {
       for (let b = 0; b < ksz; ++b) m[pl.kblk + at * ksz + b] = Number((k >> BigInt(8 * b)) & 0xffn);
       m.fill(0, pl.blk + at * esz, pl.blk + (at + 1) * esz);
       pl.table[r.slot] = at + 1;
-      pl.len += 1; publish(pl); return BigInt(at);
+      pl.len += 1; pl.found = at; publish(pl); return BigInt(at);
     },
     __ember_map_remove: (place, plen, key) => {
       const pl = acquire(place, plen, 'map'); if (!pl) return -1n;
@@ -476,12 +512,14 @@ function makeListStore(meta, mem, places, host) {
       if (r.at < 0) return 0n;
       const esz = pl.p.esz, ksz = pl.p.ksz, at = r.at, after = pl.len - at - 1;
       if (!charge(Math.floor(after * (esz + ksz) / 16) + Math.floor(pl.tcap / 16) + Math.floor(pl.buildProbes / 4))) return -1n;
+      const goneV = isTextVal(pl) ? dv().getUint32(pl.blk + at * 8 + 4, true) - dv().getUint32(pl.blk + at * 8, true) : 0;
       if (after) {
         const m = new Uint8Array(mem.buffer);
         m.copyWithin(pl.kblk + at * ksz, pl.kblk + (at + 1) * ksz, pl.kblk + (at + 1 + after) * ksz);
         m.copyWithin(pl.blk + at * esz, pl.blk + (at + 1) * esz, pl.blk + (at + 1 + after) * esz);
       }
-      pl.len -= 1; rebuild(pl); publish(pl); return 0n;
+      if (goneV) pl.blive -= goneV;
+      pl.len -= 1; pl.found = -1; rebuild(pl); publish(pl); return 0n;
     },
   };
   // the hash of the globals: the block with the 16 bytes of every pair zeroed, then each list's length and element bytes

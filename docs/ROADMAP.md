@@ -3923,3 +3923,15 @@ Open: the rest of the 4.4 s (the script twice, the menu's 1.6 s stop), the audio
 **B. `map[K]string`, stage 1.** The store holds text values (see TODO). The language side is not built: a clean tested store stage first, because the sema places to change are many (parse_type, the validators, index read and assignment, `get`, `has`, `remove`, walks, copies) and each needs a hostile test of its own.
 
 Open: see TODO.
+
+## `map[K]string`: the language (2026-12-25, branch `feat/map-text-values-2`)
+
+**Built.** `map[K]string` for every key type, on the store of stage one. In the parser the value type `string` makes the compiler's `map$text {a, e}` for the entries and a letters slice `b` (shared with text keys). In sema the read `m[k]` and `get(m, k, d)` is a `u8[]` view `b[v[at].a .. v[found].e]` (`IndexExpr::tc_lowered`, swapped into the tree after checking, so no lowerer sees it); the escape rules are the rules of the key of a walk (`const_view_source`, `is_local_array_view`, `const_view_write_root` follow `tc_lowered`). `m[k] = text` is `put` then `__ember_map_set_text(place, text)`; the text is copied first, so `m[a] = m[b]` in one map is safe. Copies copy the texts a value names. `op=` and writing into a text are errors.
+
+**Free letters.** A text that is replaced or removed is counted dead (`blive`) and stays where it lies, so a view held over the change still reads the old, valid letters; compaction or growth reclaims. A rewritten entry therefore cannot eat the allowance: 100,000 rewrites hold constant memory (tested at store level and in a hostile program).
+
+**Tests as they went.** `ember_cli test tests/lang` 1379 of 1381 at every JIT level (the two failures need `--trust-test-flags` and were failing before); the new fixtures give the same exit code on the tree walker and JIT levels 0, 1 and 2 on x64; `console_headless_test` passes (20,000 rewrites, quota, hot swap, `blob_load` refusal, the dialogue example). Hostile and arm64 results: see the diary and the report.
+
+**Not done.** The wasm emitter refuses lists and maps, so the JavaScript twin could only be checked by reading. List-model control 19 and 17 are not visible to a model (see TODO).
+
+Open: see TODO.

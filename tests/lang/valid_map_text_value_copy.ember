@@ -1,0 +1,24 @@
+// expect: 77
+// ys = xs, let c = xs, and a copy of a map into itself (two reference parameters that are one map): the texts come across, not the
+// positions of the source's letters.
+global a: map[u32]string;
+global b: map[string]string;
+global c: map[string]string;
+fn cp(x: map[u32]string, y: map[u32]string) { x = y; }
+fn total(m: map[u32]string) -> i64 { let mut t: i64 = 0; for (k in m) { for (ch in m[k]) { t += ch as i64; } t += len(m[k]); } return t; }
+fn main() -> i64 {
+    for (let mut i: u32 = 0; i < 20; i += 1) { a[i] = "some text"; a[i] = "another text here"; }
+    a[5] = "x";
+    let want = total(a);
+    cp(a, a);
+    cp(a, a);
+    if (total(a) != want || len(a) != 20) { return 1; }
+    b["one"] = "uno"; b["two"] = "dos";
+    c = b;
+    b["one"] = "changed in the source";
+    let d: map[string]string = c;
+    c["three"] = "tres";
+    if (len(c["one"]) != 3 || len(d["two"]) != 3 || len(d) != 2 || len(c) != 3) { return 2; }
+    if (len(b["one"]) != 21) { return 3; }
+    return 77;
+}

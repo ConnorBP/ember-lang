@@ -1,0 +1,3 @@
+// expect-error: is const
+global m: map[u32]string;
+fn main() -> i64 { m[1] = "abc"; let t = m[1]; t[0] = 120; return 0; }

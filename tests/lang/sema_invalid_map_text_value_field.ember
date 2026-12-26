@@ -1,0 +1,5 @@
+// expect-error: cannot store a slice/view derived from a stack local into a field/element of a global
+struct S { t: u8[]; }
+global m: map[string]string;
+global s: S;
+fn main() -> i64 { m["a"] = "abc"; s.t = m["a"]; return 0; }

@@ -1,0 +1,4 @@
+// expect-trap: the map 'lines' has no key 2: test with has(lines, k) or read with get(lines, k, d)
+// Reading the text of an entry that is not there stops, like any map read.
+global lines: map[u32]string;
+fn main() -> i64 { lines[1] = "abc"; return len(lines[2]); }
