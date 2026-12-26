@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <chrono>
+#include <ctime>
 #include <set>
 #include "ember_console.hpp"
 #include "console_shader_scan.hpp"
@@ -619,6 +620,26 @@ int main(int argc, char** argv) {
     }
   }
 
+  // ---- a cart that never clears its screen: a shader whose value only may be negative keeps one call alive, not eight; one that says -1 keeps the picture of
+  //      the ticks before (it asked for it), and what the game drew in the same tick is kept by both ----
+  {
+    const struct { const char* what; const char* ret; int calls; } rows[] = {
+        {"a colour that may be negative", "return 11 + (sin(x * 0.08) * 3.0) as i64;", 1}, {"a remainder", "let mut a: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { a += i; } return a % 16;", 1},
+        {"a plain colour", "return 7;", 1}, {"-1 beside a colour", "return x > 80.0 ? -1 : 7;", 8},
+    };
+    for (const auto& w : rows) {
+      ok(load("@shader fn s(x: f32, y: f32) -> i64 { " + std::string(w.ret) + " }\n@on_tick fn tick() { shade(s); }\n") >= 0, std::string("never cleared, ") + w.what + ": the cart loads (got: " + diag().substr(0, 160) + ")");
+      for (int t = 0; t < 12; ++t) ec_tick(0);
+      ok(ec_shade_count() == w.calls, std::string("never cleared, ") + w.what + ": " + std::to_string(w.calls) + " calls are kept after twelve ticks (got " + std::to_string(ec_shade_count()) + ")");
+    }
+    ok(load("global k: i64 = 0;\n@shader fn a(x: f32, y: f32) -> i64 { return 5; }\n@shader fn b(x: f32, y: f32) -> i64 { let v: i64 = x as i64 - 80; return v; }\n"
+            "@on_tick fn tick() { k += 1; if (k % 2 == 1) { shade(a); color(9); rect(0, 0, 160, 20); } shade(b); }\n") >= 0, "never cleared: a call under a call loads (got: " + diag().substr(0, 160) + ")");
+    ec_tick(0);
+    ok(ec_framebuffer()[10 * 160 + 10] == 9 && ec_framebuffer()[60 * 160 + 10] == 5, "never cleared: what was drawn in the same tick shows where the value is negative");
+    ec_tick(0);
+    ok(ec_framebuffer()[60 * 160 + 10] == 0, "never cleared: a call of the tick before counts as colour 0 (got " + std::to_string(ec_framebuffer()[60 * 160 + 10]) + ")");
+  }
+
   // ---- `frame()` in the game's own code of a cart with a shader is the device's count (it was 0 there: the name is the shader's in the whole cart, and the
   //      shader's count was only set while a pixel was worked out; wyrm_grid and kiln_stack blink and decay by it) ----
   {
@@ -1145,9 +1166,9 @@ int main(int argc, char** argv) {
               "@on_tick fn tick() { shade(s); }\n") < 0 && diag().find("the limit is") != std::string::npos, "before hostile: a loop of 100,000 reads a pixel is refused by the step limit (" + diag().substr(0, 120) + ")");
       ok(load("@shader fn s(x: f32, y: f32) -> i64 { let mut a: i64 = 0; for (let mut i: i64 = 0; i < 100; i += 1) { a += before(i, i); } return a % 16; }\n"
               "@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: a loop of 100 reads loads");
-      const auto t1 = std::chrono::steady_clock::now();
+      const std::clock_t t1 = std::clock();   // the processor time of this program: neighbours on the machine do not count
       for (int t = 0; t < 3; ++t) { ec_tick(0); (void)ec_framebuffer()[0]; }
-      const double ms2 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+      const double ms2 = double(std::clock() - t1) * 1000.0 / CLOCKS_PER_SEC;
       ok(ms2 < 15000, "before hostile: a loop of 100 reads a pixel, drawn after every tick, ends in time (" + std::to_string(int(ms2)) + " ms for 3 ticks)");
       // a load, a switch of cart and a reset all drop the picture: no cart sees another's
       ok(load("@shader fn s(x: f32, y: f32) -> i64 { return 9; }\n@on_tick fn tick() { shade(s); }\n") >= 0, "before hostile: the next cart loads");
