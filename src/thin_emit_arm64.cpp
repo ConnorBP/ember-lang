@@ -38,6 +38,7 @@
 // yet supported") — NEVER silently miscompile.
 
 #include "thin_emit.hpp"
+#include "call_layout.hpp"
 #include "codegen.hpp"    // CodeGenCtx
 #include "engine.hpp"     // CompiledFn, CompiledNativeBinding
 #include "context.hpp"    // TrapReason, context_offsets
@@ -5492,6 +5493,30 @@ struct EmitCtx {
             // test bit 63: lsr x9, x10, 63 ; cbnz x9, cross
             e.lsr_imm(XReg::x9, XReg::x10, 63);
             e.cbnz64(XReg::x9, cross);
+        }
+        // Layout check (K1, as the interpreter does): the slot's layout number
+        // must equal the one this call site was compiled for. x10 = handle,
+        // already range-checked by the guard above (a slot count and an
+        // allowlist are required for the check to be emitted at all).
+        if (ctx.fn_layouts && ctx.fn_layout_base != 0 && ctx.fn_slot_count > 0 &&
+            (in.call_allowlist_base != 0 || ctx.fn_allowlist_base != 0)) {
+            auto vit = vregs.find(in.src1);
+            const bool caller_lambda = vit != vregs.end() && vit->second.type && vit->second.type->is_lambda;
+            const uint32_t want = ctx.fn_layouts->intern(
+                FnLayoutTable::call_layout_key(in, caller_lambda, structs()));
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "function-layout table storage is process-local";
+            Label layout_ok = e.alloc_label();
+            e.mov_reg_imm64(XReg::x11, ctx.fn_layout_base);
+            e.lsl_imm(XReg::x12, XReg::x10, 2);          // x12 = handle * 4
+            e.add_reg(XReg::x11, XReg::x11, XReg::x12);
+            e.ldr32(XReg::x12, XReg::x11, 0);            // x12 = slot's layout number (zero-extended)
+            e.mov_reg_imm64(XReg::x13, int64_t(want));
+            e.cmp_reg(XReg::x12, XReg::x13);
+            e.b_cond(ArmCond::eq, layout_ok);
+            emit_trap(int(TrapReason::BadCallTarget),
+                      "call-target signature mismatch: the callee's parameter/return layout does not match the call site");
+            e.bind(layout_ok);
         }
         // intra: x11 = [dispatch_base + handle*8]
         e.ldr_literal_ptr(XReg::x11, AbsFixup::DispatchTableBase);

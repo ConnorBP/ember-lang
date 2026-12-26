@@ -394,6 +394,7 @@ list(APPEND EMBER_FRONTEND_SOURCES
     src/keyed_hot_reload.cpp
     src/aapcs64_classify.cpp
     src/sysv_x64_classify.cpp
+    src/call_layout.cpp
 )
 # (No sources are excluded under EMBER_WASM_INTERP — see comment above. The
 # EMBER_WASM_INTERP macro gates the platform/engine/jit_memory stubs, not the
@@ -3596,6 +3597,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_compile_definitions(jit_level_test PRIVATE
             EMBER_JIT_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/console/tests/jit_level0_golden.txt"
             EMBER_JIT_LEVEL_DEFAULT_FOR_TEST=${EMBER_JIT_LEVEL_DEFAULT})
+        # The JIT checks the layout of an indirect call like the interpreter's K1 (FnLayoutTable, src/call_layout.hpp).
+        add_executable(jit_call_layout_test
+            console/tests/jit_call_layout_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(jit_call_layout_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME jit_call_layout COMMAND jit_call_layout_test)
+        set_tests_properties(jit_call_layout PROPERTIES TIMEOUT 300)
         add_test(NAME jit_level COMMAND jit_level_test)
         set_tests_properties(jit_level PROPERTIES TIMEOUT 600)
         if(CMAKE_CROSSCOMPILING_EMULATOR)
