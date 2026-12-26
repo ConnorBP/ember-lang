@@ -1,0 +1,23 @@
+// expect: 70
+// A coroutine holds the text of an entry over a yield; the caller rewrites, then clears the map in between. The view stays readable: it
+// shows the old letters until the block has moved twice (here it still does after the rewrites), and other letters, never other memory,
+// after that.
+global m: map[u32]string;
+fn gen(n: i64) -> i64 {
+    let t = m[1];
+    let mut s: i64 = 0;
+    yield len(t);
+    for (c in t) { s += c as i64; }
+    yield s % 100;
+    return len(t);
+}
+fn main() -> i64 {
+    m[1] = "abcdefghijklmnopqrst";
+    let co = coroutine_start(&gen, 0);
+    let mut r: i64 = coroutine_next(co);                              // 20
+    for (let mut i: u32 = 0; i < 100; i += 1) { m[1] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; m[100 + i] = "c"; }
+    r += coroutine_next(co);                                          // 30: the letters of the view are still the old ones (2130 % 100)
+    clear(m);
+    r += coroutine_next(co);
+    return r;
+}

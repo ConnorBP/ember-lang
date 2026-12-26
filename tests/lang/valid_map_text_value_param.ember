@@ -1,0 +1,18 @@
+// expect: 54
+// A map of texts through a reference parameter and a local map (a hidden global that starts empty each time), and a map in a struct.
+struct Game { says: map[u32]string; hp: i64; }
+global g: Game;
+fn fill(m: map[u32]string, n: u32) { for (let mut i: u32 = 0; i < n; i += 1) { m[i] = "twelve chars"; } }
+fn sum(m: map[u32]string) -> i64 { let mut t: i64 = 0; for (k in m) { t += len(m[k]); } return t; }
+fn local_use(n: u32) -> i64 {
+    let mut loc: map[u32]string;
+    loc[0] = "ab";
+    fill(loc, n);
+    return sum(loc) + len(loc[0]);
+}
+fn main() -> i64 {
+    fill(g.says, 3);
+    g.says[1] = "ab";
+    let t = sum(g.says);                         // 12 + 2 + 12 = 26
+    return t + local_use(1) + local_use(0);      // 26 + (12 + 12) + (2 + 2)
+}

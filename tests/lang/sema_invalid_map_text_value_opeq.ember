@@ -1,0 +1,3 @@
+// expect-error: it has no `op=`
+global m: map[u32]string;
+fn main() -> i64 { m[1] = "abc"; m[1] += "x"; return 0; }

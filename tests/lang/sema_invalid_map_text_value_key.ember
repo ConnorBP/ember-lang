@@ -1,0 +1,3 @@
+// expect-error: let type mismatch (u32 = u8[])
+global m: map[u32]string;
+fn main() -> i64 { m["x"] = "abc"; return 0; }

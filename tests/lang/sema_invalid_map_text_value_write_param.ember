@@ -1,0 +1,4 @@
+// expect-error: writes through parameter 1
+global m: map[u32]string;
+fn clobber(t: u8[]) -> i64 { t[0] = 0; return 0; }
+fn main() -> i64 { m[1] = "abc"; return clobber(m[1]); }

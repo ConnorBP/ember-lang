@@ -1,0 +1,4 @@
+// expect-error: cannot store a slice/view derived from a stack local in a global
+global m: map[u32]string;
+global keep: u8[];
+fn main() -> i64 { m[1] = "abc"; keep = get(m, 1, "zz"); return 0; }

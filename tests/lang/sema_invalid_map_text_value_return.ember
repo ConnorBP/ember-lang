@@ -1,0 +1,5 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// The text of an entry looks into the map's letters: it may go into calls and locals, never into a return.
+global m: map[u32]string;
+fn f() -> u8[] { return m[1]; }
+fn main() -> i64 { m[1] = "abc"; return len(f()); }
