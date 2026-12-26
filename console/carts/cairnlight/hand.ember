@@ -12,7 +12,8 @@
 
 global g_set_hand: i64 = 1;      // 1 = the hand is shown (the settings screen, saved in slot 10)
 global g_lab_key: i64 = 0 - 1;   // slot * 256 + thing of the last tick; a change starts the bright label and the dip
-global g_lab_t: i64 = 0;         // ticks the label stays bright
+global g_lab_t: i64 = 0;         // ticks the label stays bright (two seconds after a change)
+global g_lab_long: i64 = 0;      // 1: the bright label says what the thing is for (item_use) because that fits the width; 0: the short hint of the button
 global g_hd_dip: i64 = 0;
 global g_hd_show: i64 = 0;       // the thing in the hand (changes in the middle of a dip)
 global g_hd_push: i64 = 0;
@@ -105,7 +106,7 @@ fn hand_tick() {
     if (key != g_lab_key) {
         if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; g_hd_lv = hand_light_target(); }
         g_lab_key = key;
-        g_lab_t = 90;
+        g_lab_t = 120;
     }
     if (g_lab_t > 0) { g_lab_t -= 1; }
     if (g_hd_dip > 0) { g_hd_dip -= 1; if (g_hd_dip <= 7) { g_hd_show = id; } } else { g_hd_show = id; }
@@ -279,6 +280,11 @@ fn lab_use(id: i64) -> i64 {
     if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" USE"); }
     return 0 - 5000;
 }
+// what the bright label adds after the name: the longer text when it fits, else the button's short hint
+fn lab_tail(id: i64) -> i64 {
+    if (g_lab_long != 0) { return item_use(id); }
+    return lab_use(id);
+}
 fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     cursor(x, y);
     color(c1);
@@ -286,7 +292,7 @@ fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     if (bright && id != 0) {
         cursor(e + 6, y);
         color(c2);
-        lab_use(id);
+        lab_tail(id);
     }
 }
 fn draw_label() {
@@ -298,7 +304,14 @@ fn draw_label() {
     // the width: the name, and while bright what the button does
     cursor(0 - 100, y);
     let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
-    if (bright && id != 0) { cursor(e + 6, y); let u: i64 = lab_use(id); if (u > 0 - 1000) { e = u; } }
+    g_lab_long = 0;
+    if (bright && id != 0) {
+        // the short hint (it also tells the game that the button was shown), then the longer text if it says something and the whole label still fits
+        let st: i64 = e + 6;
+        cursor(st, y); let u: i64 = lab_use(id);
+        cursor(st, y); let ul: i64 = item_use(id);
+        if (ul > st && ul + 100 <= 140) { g_lab_long = 1; e = ul; } else if (u > 0 - 1000) { e = u; }
+    }
     let w: i64 = e + 100;
     let mid: i64 = 8 + g_sel * 18 + 9;
     let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);

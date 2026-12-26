@@ -463,6 +463,9 @@ wave2_cairnlight_survive() {
   # cairnlight_think_test: creatures think in turns (at most a third in one tick, none waits more than 6 ticks), the worst tick is cheaper
   node "$ROOT/console/tests/cairnlight_think_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_think.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_think.log"; echo "::error::cairnlight_think_test failed"; sub_rc=1; }
   grep -q '^cairnlight_think_test: PASS' "$LOGDIR/cairnlight_think.log" || { show_log 20 "$LOGDIR/cairnlight_think.log"; echo "::error::cairnlight_think_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_label_test: the selected thing's label says what it is for (item_use) where that fits, for two seconds after a change
+  node "$ROOT/console/tests/cairnlight_label_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_label.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_label_test: PASS' "$LOGDIR/cairnlight_label.log" || { show_log 20 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
   node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
   grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }
