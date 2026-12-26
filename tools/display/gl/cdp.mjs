@@ -17,8 +17,21 @@ process.on('uncaughtException', (e) => { console.error(e); endBrowsers(); proces
 process.on('unhandledRejection', (e) => { console.error(e); endBrowsers(); process.exit(1); });
 // A full Chrome or Chromium (not chrome-headless-shell) is started headless, and on CI (CI=true) without the sandbox and the shared-memory
 // folder a container runner lacks. Switches a caller passes in extra come after these and win.
+// Switching touch emulation off (Emulation.setTouchEmulationEnabled enabled:false) takes the mouse away again in Chromium headless: hover: none and
+// pointer: fine false although the browser was started with them (--blink-settings above), and Emulation.setEmulatedMedia cannot give them back
+// (it knows no pointer or hover feature). A desktop page asks matchMedia('(hover: hover)') before it opens a card on hover, so after such a switch
+// the plain queries of a mouse are answered true by a script that runs in every new document (and is removed when touch is switched on).
+const MOUSE_SHIM = `(function () {
+  var mm = window.matchMedia.bind(window), plain = /^\\s*\\((any-)?(hover: hover|pointer: fine)\\)\\s*$/;
+  window.matchMedia = function (q) {
+    if (!plain.test(String(q))) return mm(q);
+    return { matches: true, media: String(q), onchange: null, addEventListener: function () {}, removeEventListener: function () {}, addListener: function () {}, removeListener: function () {}, dispatchEvent: function () { return false; } };
+  };
+})();`;
 export function defaultFlags() {
-  const flags = /headless-shell/.test(HS || '') ? [] : ['--headless=new'];
+  // (the checks that need a mouse, hover and a pointer: fine, run on chrome-headless-shell: headless=new loses the hover when touch emulation is switched off)
+  const flags = ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'];
+  if (!/headless-shell/.test(HS || '')) flags.push('--headless=new');
   if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu');
   return flags;
 }
@@ -44,11 +57,24 @@ export async function launch(dir, port, extra = []) {
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } else if (d.method) events.push(d); };
   const ANSWER_ENV = +process.env.CDP_ANSWER_MS;
   const ANSWER_MS = Number.isFinite(ANSWER_ENV) && ANSWER_ENV > 0 && ANSWER_ENV <= 2147483647 ? ANSWER_ENV : 300000;
-  const send = (method, params = {}) => new Promise((r, j) => {
+  let send = (method, params = {}) => new Promise((r, j) => {
     const i = ++id, timer = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer in ' + ANSWER_MS / 1000 + ' s (1-minute load ' + os.loadavg()[0].toFixed(1) + ')')); }, ANSWER_MS);
     pend.set(i, (d) => { clearTimeout(timer); r(d); });
     ws.send(JSON.stringify({ id: i, method, params }));
   });
+  // a switch of touch emulation: off when it was never on does nothing; off after on (the mouse is gone, see MOUSE_SHIM) installs the shim; on removes it
+  const rawSend = send; let touchOn = false, shimId = null;
+  send = async (method, params = {}) => {
+    if (method === 'Emulation.setTouchEmulationEnabled') {
+      if (!params.enabled && !touchOn) return { id: 0, result: {} };
+      touchOn = !!params.enabled;
+      const r = await rawSend(method, params);
+      if (touchOn && shimId) { await rawSend('Page.removeScriptToEvaluateOnNewDocument', { identifier: shimId }); shimId = null; }
+      if (!touchOn && !shimId) { const x = await rawSend('Page.addScriptToEvaluateOnNewDocument', { source: MOUSE_SHIM }); shimId = x.result && x.result.identifier; }
+      return r;
+    }
+    return rawSend(method, params);
+  };
   await send('Page.enable'); await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
   const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 400)); return r.result && r.result.result ? r.result.result.value : undefined; };

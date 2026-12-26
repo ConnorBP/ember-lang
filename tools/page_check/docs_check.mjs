@@ -250,7 +250,7 @@ async function desktop(label) {
     const t = await centre('.dx-example .nat.dx-term', (await count('.dx-example .nat.dx-term')) >> 1);
     check(!!t, T('the example holds terms'));
     await hover(t.cx, t.cy);
-    check(await ev("!document.querySelector('.dx-card').hidden"), T('hovering a term opens its card'));
+    check(await ev("!document.querySelector('.dx-card').hidden"), T('hovering a term opens its card (at ' + Math.round(t.cx) + ',' + Math.round(t.cy) + ' is ' + await ev('(function () { const e = document.elementFromPoint(' + t.cx + ', ' + t.cy + '); return e && (e.className + " " + e.tagName) + " hover " + matchMedia("(hover: hover)").matches; })()') + ')'));
     await ev("document.querySelector('.dx-view').scrollTop += 70"); await sleep(200);
     check(await ev("(function () { const c = document.querySelector('.dx-card'), t = document.querySelector('.dx-term.open'); if (c.hidden) return true; const a = c.getBoundingClientRect(), b = t.getBoundingClientRect(); return Math.abs(a.top - (b.bottom + 6)) < 12 || Math.abs(a.bottom - (b.top - 6)) < 12; })()"), T('a card follows its term while the view scrolls, or closes when the term is gone'));
     await ev("document.querySelector('.dx-view').scrollTop -= 70"); await sleep(200);
