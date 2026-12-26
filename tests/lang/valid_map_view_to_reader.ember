@@ -1,0 +1,18 @@
+// expect: 0
+// Functions that only read take a key or a text of a map: directly, through another reader, and a helper that copies it into another map.
+global says: map[u32]string;
+global notes: map[string]string;
+fn count(t: u8[], c: i64) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < len(t); i += 1) { if (t[i] as i64 == c) { n += 1; } } return n; }
+fn twice(t: u8[], c: i64) -> i64 { return count(t, c) + count(t[1..], c); }
+fn keep(who: u8[], what: u8[]) { notes[who] = what; }
+fn main() -> i64 {
+    says[1] = "banana"; notes["x"] = "aa";
+    if (count(says[1], 97) != 3 || twice(says[1], 97) != 6) { return 1; }
+    for (k in notes) { if (count(k, 120) != 1) { return 2; } }
+    keep(says[1], says[1][0..3]);
+    if (count(notes["banana"], 110) != 1) { return 3; }
+    let mut own: u8[..8]; let t = says[1];
+    for (let mut i: i64 = 0; i < len(t); i += 1) { push(own, t[i]); }
+    own[0] = 66;
+    return own[0] == 66 && says[1][0] == 98 ? 0 : 4;
+}

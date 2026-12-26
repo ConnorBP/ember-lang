@@ -1106,6 +1106,11 @@ struct Checker {
         if (sig && sig->written_params.count(pos1 - 1))
             sema_err(label + " writes through parameter " + n + "; '" + root + "' is const",
                 arg.loc.line, arg.loc.col);
+        else if (sig && root == MAP_VIEW && sig->may_write_params.count(pos1 - 1))
+            // plain const data only warns here; the letters of a map move and are used again, so a view of them goes only to a function that is
+            // seen to read it and nothing else (one that returns its parameter would give the letters back as a slice that can be written)
+            sema_err(label + " may write through parameter " + n + " or give it back; " + MAP_VIEW + " goes only to a function that just reads it. "
+                "Copy the letters into a buffer of your own (`u8[..N]`) first", arg.loc.line, arg.loc.col);
         else if (!sig || sig->may_write_params.count(pos1 - 1))
             sema_warn(label + " may write through parameter " + n + "; '" + root +
                 "' is const (cannot be proven read-only)", arg.loc.line, arg.loc.col);
