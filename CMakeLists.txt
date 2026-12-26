@@ -3994,7 +3994,7 @@ if(NOT EMBER_WASM_INTERP)   # (the wasm builds have no Threads::Threads and run 
 add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
 target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
 target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
-foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19)
     add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/list_store_faults_test -DARGS=guard
         -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)

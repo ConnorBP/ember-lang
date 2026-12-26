@@ -630,6 +630,132 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // ---- maps with text values (place text bit 2): the value is {start, end} of letters in the place's own block ----
+    {
+        struct TPair { uint64_t kp; int64_t kn; uint64_t vp; int64_t vn; uint64_t bp; int64_t bn; };
+        struct TVal { uint32_t a, e; };
+        auto tp = [&](const std::vector<uint8_t>& b, size_t off) { TPair r; std::memcpy(&r, b.data() + off, 48); return r; };
+        context_t vctx;
+        StoreContextScope vscope(&vctx);
+        auto clr = [&] { clear_pending_trap(&vctx); vctx.budget_remaining = INT64_MAX; };
+        auto K = [](const std::string& k) { return reinterpret_cast<const uint8_t*>(k.data()); };
+        auto val = [&](const std::vector<uint8_t>& b, size_t off, int64_t i) {
+            TPair p = tp(b, off);
+            TVal v; std::memcpy(&v, reinterpret_cast<const uint8_t*>(p.vp) + i * 8, 8);
+            return std::string(reinterpret_cast<const char*>(p.bp) + v.a, v.e - v.a);
+        };
+        // 1. number keys, text values: set, replace (shorter, longer, empty), remove, clear
+        {
+            std::vector<uint8_t> g(128, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 8, "lines", 2}, {80, 8, 8, "nums", 0}, {144, 8, 0, "xs"}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            CHECK(s.map_put(M, 1, 7) == 0);
+            CHECK(val(g, 16, 0) == "");                               // a new entry holds the empty text
+            const std::string a = "hello world", b = "yo", c(300, 'z');
+            CHECK(s.text_set_found(M, 1, K(a), int64_t(a.size())) == 0 && val(g, 16, 0) == a);
+            const TPair p0 = tp(g, 16);
+            const std::string seen(reinterpret_cast<const char*>(p0.bp) + 0, a.size());   // a text read before (a view)
+            CHECK(s.text_set(M, 1, 0, K(b), 2) == 0 && val(g, 16, 0) == b);
+            CHECK(std::string(reinterpret_cast<const char*>(p0.bp), a.size()) == seen);   // the old letters stayed where they were
+            CHECK(s.text_set(M, 1, 0, K(c), int64_t(c.size())) == 0 && val(g, 16, 0) == c);
+            CHECK(s.text_set(M, 1, 0, K(a), 0) == 0 && val(g, 16, 0) == "");
+            CHECK(s.map_put(M, 1, 8) == 1 && s.text_set_found(M, 1, K(a), int64_t(a.size())) == 0 && val(g, 16, 1) == a && val(g, 16, 0) == "");
+            // the same text as a view of the map's own letters
+            const TPair p1 = tp(g, 16);
+            TVal v1; std::memcpy(&v1, reinterpret_cast<const uint8_t*>(p1.vp) + 8, 8);
+            CHECK(s.text_set(M, 1, 0, reinterpret_cast<const uint8_t*>(p1.bp) + v1.a, int64_t(v1.e - v1.a)) == 0 && val(g, 16, 0) == a && val(g, 16, 1) == a);
+            // wrong index, wrong place, wrong length
+            CHECK(s.text_set(M, 1, 2, K(a), 1) == -1); clr();
+            CHECK(s.text_set(M, 1, -1, K(a), 1) == -1); clr();
+            CHECK(s.text_set(M, 1, 0, K(a), -1) == -1); clr();
+            CHECK(s.text_set(g.data() + 80, 1, 0, K(a), 1) == -1); clr();   // a map of numbers
+            CHECK(s.text_set(g.data() + 144, 1, 0, K(a), 1) == -1); clr();  // a list
+            CHECK(s.text_set_found(M, 1, K(a), 1) == 0);                    // found is the last put: entry 1
+            CHECK(val(g, 16, 1) == "h");
+            // remove keeps the others' texts (the entries behind move up)
+            CHECK(s.text_set(M, 1, 0, K(b), 2) == 0);
+            CHECK(s.map_remove(M, 1, 7) == 0 && tp(g, 16).kn == 1 && val(g, 16, 0) == "h");
+            // clear: the letters start again
+            CHECK(s.set_len(M, 1, 0) == 0 && tp(g, 16).bn == 0);
+            CHECK(s.map_put(M, 1, 1) == 0 && val(g, 16, 0) == "" && s.text_set_found(M, 1, K(b), 2) == 0 && val(g, 16, 0) == b);
+            // a pair changed by the host
+            uint64_t save; std::memcpy(&save, g.data() + 16 + 32, 8);
+            const uint64_t other = save + 8;
+            std::memcpy(g.data() + 16 + 32, &other, 8);
+            CHECK(s.text_set(M, 1, 0, K(a), 1) == -1); clr();
+            std::memcpy(g.data() + 16 + 32, &save, 8);
+            CHECK(s.text_set(M, 1, 0, K(a), 1) == 0);
+        }
+        // 2. many replacements: the letters are reused (the block does not grow), every value stays what it was set to, in a text-key map too
+        {
+            std::vector<uint8_t> g(64, 0);
+            ListStore s(g.data(), g.size(), {{16, 8, 16, "m", 3}}, std::make_shared<StoreQuota>(), &A);
+            uint8_t* M = g.data() + 16;
+            auto key = [](int i) { return "k" + std::to_string(i); };
+            auto text = [](int i, int round) { return std::string(size_t(5 + (i * 7 + round * 3) % 40), char('a' + (i + round) % 26)); };
+            for (int i = 0; i < 20; ++i) CHECK(s.text_put(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+            uint64_t blocks = 0;
+            for (int round = 0; round < 200; ++round) {
+                for (int i = 0; i < 20; ++i) {
+                    const std::string t = text(i, round);
+                    CHECK(s.text_find(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+                    CHECK(s.text_set_found(M, 1, K(t), int64_t(t.size())) == 0);
+                    for (int j = 0; j <= i; ++j) CHECK(val(g, 16, j) == text(j, round));   // the letters may have moved: all follow
+                }
+                if (round == 20) blocks = s.block_allocations();
+            }
+            CHECK(s.block_allocations() == blocks);   // 3800 replacements later: no block more
+            for (int i = 0; i < 20; ++i) CHECK(val(g, 16, i) == text(i, 199));
+            for (int i = 0; i < 20; ++i) CHECK(s.text_find(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+            // remove frees the value letters too: removing and putting all keys again does not grow the block
+            for (int rep = 0; rep < 100; ++rep) {
+                for (int i = 0; i < 20; ++i) CHECK(s.text_remove(M, 1, K(key(i)), int64_t(key(i).size())) == 0);
+                for (int i = 0; i < 20; ++i) {
+                    CHECK(s.text_put(M, 1, K(key(i)), int64_t(key(i).size())) == i);
+                    const std::string t = text(i, rep);
+                    CHECK(s.text_set_found(M, 1, K(t), int64_t(t.size())) == 0);
+                }
+            }
+            CHECK(s.block_allocations() == blocks);
+            for (int i = 0; i < 20; ++i) CHECK(val(g, 16, i) == text(i, 99));
+        }
+        // 3. work and memory: the letters are charged, a text over the allowance is refused and leaves the map whole
+        {
+            std::vector<uint8_t> g(64, 0);
+            auto q = std::make_shared<StoreQuota>();
+            ListStore s(g.data(), g.size(), {{16, 8, 8, "m", 2}}, q, &A);
+            uint8_t* M = g.data() + 16;
+            vctx.budget_remaining = int64_t(1) << 40;
+            CHECK(s.map_put(M, 1, 1) == 0);
+            const std::string big(4096, 'q');
+            int64_t before = vctx.budget_remaining;
+            CHECK(s.text_set_found(M, 1, K(big), 4096) == 0);
+            CHECK(before - vctx.budget_remaining >= 4096 / 16);        // the copy is charged
+            vctx.budget_remaining = 100;
+            CHECK(s.text_set_found(M, 1, K(big), 4096) == -1 && vctx.pending_trap == TrapReason::BudgetExceeded);
+            clr();
+            CHECK(val(g, 16, 0) == big);                                // nothing changed
+            q->bytes_limit = q->bytes_used.load() + 100;
+            const std::string big2(8192, 'r');
+            CHECK(s.text_set_found(M, 1, K(big2), 8192) == -1);
+            clr();
+            CHECK(val(g, 16, 0) == big);                                // the refusal put the old value back
+            q->bytes_limit = int64_t(1) << 30;
+            CHECK(s.text_set_found(M, 1, K(big2), 8192) == 0 && val(g, 16, 0) == big2);   // with room again it works
+            clr();
+        }
+        // 4. hot swap: the values follow
+        {
+            std::vector<uint8_t> g1(64, 0), g2(64, 0);
+            ListStore a(g1.data(), g1.size(), {{16, 8, 8, "m", 2}}, std::make_shared<StoreQuota>(), &A);
+            for (int i = 0; i < 30; ++i) { CHECK(a.map_put(g1.data() + 16, 1, i) == i); const std::string t = "value" + std::to_string(i); CHECK(a.text_set_found(g1.data() + 16, 1, K(t), int64_t(t.size())) == 0); }
+            ListStore b(g2.data(), g2.size(), {{16, 8, 8, "m", 2}}, std::make_shared<StoreQuota>(), &A);
+            CHECK(b.adopt(a, 16, 16));
+            for (int i = 0; i < 30; ++i) CHECK(val(g2, 16, i) == "value" + std::to_string(i));
+            const std::string t = "after";
+            CHECK(b.text_set(g2.data() + 16, 1, 3, K(t), 5) == 0 && val(g2, 16, 3) == "after" && val(g2, 16, 4) == "value4");
+        }
+    }
     if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
     return fails ? 1 : 0;
 }
