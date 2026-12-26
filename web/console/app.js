@@ -194,6 +194,25 @@
     if (f.origFiles) c.origFiles = f.origFiles;
     c.lazy = false;
   }
+  // The module holds no text of a fetched game to hash, so the page gives it the SHA-256 of each one's baseline text (from the list that the fetched texts are
+  // checked against): the Market's unsigned official entries of the shipped games read official by the console's own check as before. The Market's catalog
+  // is not refreshed before this has been done (a failed list leaves the module without them: those entries then read as community, nothing worse).
+  let baselinesP = null;
+  function giveBaselines() {
+    if (!cartFetch || !M || typeof M._ec_catalog_baseline_sha !== 'function' || typeof M._ec_market_buffer !== 'function') return Promise.resolve();
+    return cartFetch.list().then(function (m) {
+      m.forEach(function (e) {
+        const a = enc.encode(e.id), b = enc.encode(e.sha256);
+        safe(function () {
+          const base = M._ec_market_buffer(a.length + b.length + 2);
+          if (!base) return;
+          M.HEAPU8.set(a, base); M.HEAPU8[base + a.length] = 0;
+          M.HEAPU8.set(b, base + a.length + 1); M.HEAPU8[base + a.length + 1 + b.length] = 0;
+          M._ec_catalog_baseline_sha(base, base + a.length + 1);
+        });
+      });
+    }).catch(function (e) { addLog('the list of games could not be fetched: ' + String((e && e.message) || e), 'warn'); });
+  }
   function cartTextReady(c) {                           // a Promise that settles when the text of c is in (rejects with a reason when it cannot be had)
     if (!c || !c.lazy) return Promise.resolve(c);
     if (!cartFetch) return Promise.reject(new Error('the games cannot be fetched here'));
@@ -4137,6 +4156,7 @@
       }
       if (carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
         cartFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex });
+        baselinesP = giveBaselines();
       }
       // Keep the bootloader first so it sits at the top of the cart picker and acts as the default embed cart.
       const li = carts.findIndex(function (c) { return c.id === 'launcher'; });
@@ -4192,7 +4212,7 @@
         onLog: addLog,
       });
       cartMarket.restoreInstalled();
-      if (!EMBED && cartMarket.enabled()) marketBootRefresh = cartMarket.refresh();
+      if (!EMBED && cartMarket.enabled()) marketBootRefresh = (baselinesP || Promise.resolve()).then(function () { return cartMarket.refresh(); });
     }
     // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
     // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.

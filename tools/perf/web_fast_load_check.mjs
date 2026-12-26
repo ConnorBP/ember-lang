@@ -1,6 +1,6 @@
 // node tools/perf/web_fast_load_check.mjs [repo_root]   HS=/usr/bin/chromium OUT=<fresh empty folder> SITE=<staged site whose modules are the lazy ones> [PORT=9821 DBG=9823]
 // The page with a web module that holds the launcher only (the games are carts/NAME.ember, checked against carts/index.json), in a real browser:
-//   A  the launcher starts and every game is fetched once, quietly, after the first picture;
+//   A  the launcher starts, the module is given the baseline hash of every game, and every game is fetched once, quietly, after the first picture;
 //   B  a game is opened from the picker: it runs, and it is compiled to WebAssembly (a bundled game stays official);
 //   C  with the network gone, another game opens from what the page holds;
 //   D  one changed byte in a fetched game (control): the game is refused, the page says so and stays in the launcher, and the next try with the right file works;
@@ -45,6 +45,11 @@ const fresh = async (query) => {   // a new visit: empty storage, the server as 
 const state = () => ev('JSON.stringify(EP.App.state)').then(JSON.parse);
 const pick = (id) => ev("(function () { var s = document.getElementById('cartPick'); s.value = '" + id + "'; s.dispatchEvent(new Event('change')); return s.value; })()");
 const gamesFetched = () => hits.filter((u) => /^\/carts\/[a-z0-9_]+\.ember$/.test(u));
+// counts the page's hand-over of the games' baseline hashes to the module (app.js giveBaselines): the module holds no text to hash
+await g.send('Page.enable');
+await g.send('Page.addScriptToEvaluateOnNewDocument', { source: `(function () { var f; Object.defineProperty(window, 'createEmberConsole', { configurable: true, get: function () { return f; },
+  set: function (v) { f = function () { return v.apply(this, arguments).then(function (M) { var o = M._ec_catalog_baseline_sha; window.__baseCalls = [];
+    if (o) M._ec_catalog_baseline_sha = function (a, b) { var r = o(a, b); window.__baseCalls.push(r); return r; }; return M; }); }; } }); })();` });
 try {
   const idx = JSON.parse(fs.readFileSync(path.join(SITE, 'carts', 'index.json'), 'utf8')), N = idx.carts.length;
   // A
@@ -56,6 +61,8 @@ try {
   for (let t = 0; t < 60 && gamesFetched().length < N; t++) await sleep(500);
   const names = gamesFetched().map((u) => u);
   check(names.length === N && new Set(names).size === N, 'A: every game was fetched once, quietly (' + names.length + ' of ' + N + ')');
+  check(await wait('window.__baseCalls && window.__baseCalls.length === ' + N), 'A: the page handed the module the baseline hash of all ' + N + ' games');
+  check((await ev('window.__baseCalls.every(function (r) { return r === 1; })')) === true, 'A: and the module took every one');
   // B
   await pick('ember_pong');
   check(await wait('EP.App.state.loaded && EP.App.state.cartId === "ember_pong"'), 'B: a game opened from the picker runs');

@@ -253,6 +253,14 @@ async function main() {
     check(bad.length === 0 && idx.carts.length === lazyIds.length, 'web/console/carts holds every fetched game as in console/carts, as carts/index.json says' + (bad.length ? ' (stale: ' + bad.join(', ') + '; run node tools/build_web_carts.cjs)' : ''));
   }
 
+  if (lazyIds.length && typeof M._ec_catalog_baseline_sha === 'function') {
+    const put = (name, hex) => { const a = Buffer.from(name + '\0' + hex + '\0'), q = M._ec_market_buffer(a.length); M.HEAPU8.set(a, q); return M._ec_catalog_baseline_sha(q, q + Buffer.byteLength(name) + 1); };
+    const good = 'ab'.repeat(32);
+    check(put('hello', good) === 1 && put('homefire', good) === 1, 'ec_catalog_baseline_sha takes the hash of a game whose text the page fetches');
+    check(put('launcher', good) === 0 && put('nosuchgame', good) === 0, 'it takes none for the launcher (its text is in the module) or for a name that is not a shipped game');
+    check(put('hello', 'AB'.repeat(32)) === 0 && put('hello', 'ab'.repeat(31)) === 0 && put('hello', 'zz'.repeat(32)) === 0, 'it refuses a hash that is not 64 lower case hex digits');
+  }
+
   if (!live) {
     console.log('golden absent (' + goldenPath + '): run the native console_headless_test --write-golden to create it');
     return 1;

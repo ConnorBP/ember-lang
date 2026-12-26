@@ -2,6 +2,7 @@
 #include "console_catalog.hpp"
 #include "console_carts.hpp"
 #include "console_internal.hpp"
+#include "console_market.hpp"
 #include "ember_console.hpp"
 
 #include <algorithm>
@@ -757,6 +758,45 @@ bool catalog_builtin_baseline(const char* name, size_t len,
         }
     }
     return false;
+}
+
+namespace {
+std::unordered_map<std::string, std::string>& baseline_shas() {
+    static std::unordered_map<std::string, std::string> m;
+    return m;
+}
+}  // namespace
+
+bool catalog_set_baseline_sha(const char* name, size_t len, const char* sha_hex) {
+    if (!name || len == 0 || !sha_hex) return false;
+    if (std::strlen(sha_hex) != 64) return false;
+    for (int i = 0; i < 64; ++i) {
+        const char c = sha_hex[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    for (int i = 0; i < kEmbeddedCartCount; ++i) {
+        const EmbeddedCart& ec = kEmbeddedCarts[i];
+        if (!ec.name || is_bootloader_id(ec.name) || ec.full_len == 0) continue;   // only a text that is kept outside the program
+        if (std::strlen(ec.name) == len && std::memcmp(ec.name, name, len) == 0) {
+            baseline_shas()[std::string(name, len)] = std::string(sha_hex, 64);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool catalog_baseline_sha(const char* name, size_t len, std::string& out_hex) {
+    const char* src = nullptr;
+    size_t slen = 0;
+    if (!catalog_builtin_baseline(name, len, &src, &slen, nullptr)) return false;
+    if (src && slen > 0) {
+        out_hex = sha256_hex(reinterpret_cast<const uint8_t*>(src), slen);
+        return true;
+    }
+    auto it = baseline_shas().find(std::string(name, len));
+    if (it == baseline_shas().end()) return false;
+    out_hex = it->second;
+    return true;
 }
 
 bool catalog_is_builtin_cart(const char* name, size_t len) {

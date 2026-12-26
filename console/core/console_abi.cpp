@@ -229,6 +229,10 @@ EC_API int ec_catalog_upsert_cart(const char* name, const char* title, const cha
     const size_t ilen = (icon_bmp && icon_len > 0) ? size_t(icon_len) : 0;
     return ember::console::catalog_upsert_cart(name, title, src, size_t(src_len), version_code, icon_bmp, ilen);
 }
+EC_API int ec_catalog_baseline_sha(const char* name, const char* sha256_hex) {
+    if (!name || !sha256_hex) return 0;
+    return ember::console::catalog_set_baseline_sha(name, std::strlen(name), sha256_hex) ? 1 : 0;
+}
 EC_API int ec_catalog_cart_version_code(int i) {
     return ember::console::catalog_cart_version_code(i);
 }
