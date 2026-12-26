@@ -226,7 +226,7 @@ async function runModule(tag, hash, first, q) {
       await g.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       await sleep(300);
       const blank = await ev(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; })()`);
-      check(blank && !(await ev("document.getElementById('musicPanel').open")), T('race: mounted but never shown (the roll is blank, the panel is closed)'));
+      { const isOpen = await ev("document.getElementById('musicPanel').open"); check(blank && !isOpen, T('race: mounted but never shown (the roll is blank, the panel is closed)' + (blank && !isOpen ? '' : ' [blank ' + blank + ', open ' + isOpen + ']'))); }
       await mkOpen();
       check(await wait(`(function () { const c = document.querySelector('#musicBody .mk-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`, 5000), T('race: reopening shows it (the roll is drawn)'));
       await mkShut(); await mkOpen(); await mkShut(); await mkOpen();
