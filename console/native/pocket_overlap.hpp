@@ -25,6 +25,7 @@ public:
     static constexpr int kMaxChangesPerMinute = 2;
     static constexpr double kFlapSeconds = 30.0;
     static constexpr int kRunSwaps = 60;                 // one-period intervals in a row that make a quiet stretch (a second: the first one is over before the switch can come on)
+    static constexpr int kRunSwapsMax = 600;             // a stretch is not followed further than this (ten seconds)
     static constexpr double kGapWindow = 0.3;            // an interval within this part of the period is one period long
     static constexpr double kClampLow = 0.97;            // the measured rate lies in [kClampLow, kClampHigh] of the named one
     static constexpr double kClampHigh = 1.003;
@@ -45,7 +46,7 @@ public:
     void set_named_hz(double hz) { named_hz_ = hz > 0.0 ? hz : 0.0; }
     // A buffer swap returned at `now_s` (monotonic seconds). The swap waits for the vertical sync, so two returns are a whole number of panel
     // periods apart, give or take a millisecond or two. The panel's rate is taken from a QUIET stretch only: kRunSwaps intervals in a row that
-    // are each one period long (within kGapWindow of the named period; of the stretch's own mean where no rate is named). Then the rate is
+    // are each one period long (within kGapWindow of the named period; of the stretch's own mean where no rate is named), the longest seen. Then the rate is
     // intervals over time, and the jitter of the single returns cancels (what one interval has too much the next has too little). A stretch
     // with late frames says nothing reliable (a late frame's swap returns in the middle of a period, and a percentile or a rounding of such
     // intervals reads up to one percent wrong either way), so it is not used and the last quiet stretch stands: the rate belongs to the panel.
@@ -55,7 +56,11 @@ public:
             const double ref = named_hz_ > 0.0 ? 1.0 / named_hz_ : (run_n_ > 0 ? run_time_ / run_n_ : d);
             if (d > 0.0 && d >= ref * (1.0 - kGapWindow) && d <= ref * (1.0 + kGapWindow)) {
                 run_time_ += d;
-                if (++run_n_ >= kRunSwaps) { measured_hz_ = double(run_n_) / run_time_; run_n_ = 0; run_time_ = 0.0; }
+                ++run_n_;
+                // The longer the stretch, the better its rate (its two ends are each up to kGapWindow of a period off: one percent of 60 intervals,
+                // a tenth of that of 600): the longest stretch seen so far gives the rate, a stretch as long as that one renews it.
+                if (run_n_ >= kRunSwaps && run_n_ >= best_n_) { measured_hz_ = double(run_n_) / run_time_; best_n_ = run_n_; }
+                if (run_n_ >= kRunSwapsMax) { run_n_ = 0; run_time_ = 0.0; }
             } else {
                 run_n_ = 0; run_time_ = 0.0;
             }
@@ -119,7 +124,7 @@ private:
     bool off_blocked_ = false;
     double named_hz_ = 0.0, last_swap_ = 0.0, measured_hz_ = 0.0;
     double run_time_ = 0.0;
-    int run_n_ = 0;
+    int run_n_ = 0, best_n_ = 0;
     std::vector<double> changes_;   // the times of the changes in the last minute
 };
 
