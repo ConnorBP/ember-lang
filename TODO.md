@@ -1076,6 +1076,7 @@ Done (details in `docs/ROADMAP.md`, "Cairnlight View Distance"): options row VIE
 - [x] #135: Cairnlight: sun shadows, textures at every distance, better shading (merged 2026-12-25).
 - [x] #136: games start faster on the native console (merged 2026-12-25).
 - [x] #137: the site's own fonts, exact shader rules, a total for world files, pinned actions (merged 2026-12-26).
+- [x] #138: lists and maps with smaller frames, `defer` below an early exit, the shader repair, every open box checked (merged 2026-12-26).
 - [x] The endless example builds: B makes a tower ten blocks ahead, SELECT digs a pit, and the screen says SAVED, SAVING or NOT SAVED.
 - [x] `web_shader_far_page` looks every 24th tick while the far map fills (60 seconds instead of more than nine minutes on a slow runner).
 - [x] `pocket_display_e2e`, check "flat presenter, Calm on": fixed timing (`EMBER_POCKET_FIXED_STEP=1`), no wall clock any more.
