@@ -190,6 +190,20 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check(banner >= 20 && cellar >= 0 && cellar < 8, 'pot: the Banner Hall pot has ' + banner + ' amber/glow pixels, the Wine Cellar pot ' + cellar);
   }
 
+  if (want('cat')) {
+    // the Map Room's creature reads as a sleeping Dustling: far off it blinks its eyes open now and then (pixel 90,133 goes dark for 14 of 160 ticks); near, it sits up as the Dustling puff and its pupils turn toward Romi
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+    let s = S.tp(9, 10, 120); S.idle(130);
+    let open = 0, shut = 0;
+    for (let i = 0; i < 330; i++) { S.st(0); const v = S.fb()[133 * 160 + 90]; if (v === 0) open++; else if (v === 4) shut++; }
+    check(open >= 20 && open <= 40 && shut >= 250, 'cat: far off the eyes blink open now and then (' + open + ' of 330 ticks open, ' + shut + ' shut)');
+    s = S.tp(9, 68, 120); S.idle(6); let f = S.fb();
+    const leftPupil = f[131 * 160 + 89] === 0 && f[131 * 160 + 91] !== 0;
+    s = S.tp(9, 112, 120); S.idle(6); f = S.fb();
+    const rightPupil = f[131 * 160 + 91] === 0 && f[131 * 160 + 89] !== 0;
+    check(leftPupil && rightPupil, 'cat: near, the eyes turn to Romi (left of it: ' + leftPupil + ', right of it: ' + rightPupil + ')');
+  }
+
   if (want('text')) {
     // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
     const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };
