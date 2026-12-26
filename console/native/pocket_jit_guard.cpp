@@ -197,6 +197,7 @@ int JitGuard::strikes(const std::string& key) const {
 void JitGuard::load_list() {
     strikes_.clear();
     level0_.clear();
+    stale_.clear();
     std::ifstream f(quarantine_path(), std::ios::binary);
     if (!f) return;
     std::string line;
@@ -214,6 +215,10 @@ void JitGuard::load_list() {
             if (line.size() > 7) level0_.insert(line.substr(7));
             continue;
         }
+        if (line.compare(0, 6, "stale ") == 0) {   // one stale marker without a crash record (the keys start with a hex digit: no clash)
+            if (line.size() > 6) stale_.insert(line.substr(6));
+            continue;
+        }
         const size_t sp = line.rfind(' ');
         if (sp == std::string::npos || sp == 0) continue;
         const int n = std::atoi(line.c_str() + sp + 1);
@@ -227,6 +232,7 @@ void JitGuard::save_list() {
     for (const auto& kv : strikes_)
         if (kv.second > 0) text += kv.first + " " + std::to_string(kv.second) + "\n";
     for (const std::string& k : level0_) text += "level0 " + k + "\n";
+    for (const std::string& k : stale_) text += "stale " + k + "\n";
     const std::string tmp = quarantine_path() + ".tmp";
     if (!write_file_sync(tmp, text)) return;
     std::error_code ec;
@@ -269,16 +275,32 @@ void JitGuard::init(const std::string& saves_dir) {
         return;
     }
     if (had_marker) {
-        if (had_record && !stale_key.empty() && crash_key == stale_key && read_marker_level(booting_path()) > 0) {
+        const bool matching_record = had_record && !stale_key.empty() && crash_key == stale_key;
+        const int level = read_marker_level(booting_path());
+        if (matching_record && level > 0) {
             // A crash above level 0: the cart goes to level 0 and keeps the JIT; no strike, no interpreter load.
             level0_.insert(stale_key);
+            stale_.erase(stale_key);
+            save_list();
+        } else if (matching_record) {
+            interp_once_ = stale_key;   // a crash at level 0: one interpreter load and a strike
+            ++strikes_[stale_key];
+            stale_.erase(stale_key);
+            save_list();
+        } else if (!stale_key.empty() && stale_.count(stale_key) != 0) {
+            // The second stale marker without a record for this cart and no clean run between (tick_clean forgets the first): a hang, not a
+            // flat battery. One strike at the level it was made at: above level 0 the cart moves to level 0, at level 0 it is a strike.
+            stale_.erase(stale_key);
+            if (level > 0) {
+                level0_.insert(stale_key);
+            } else {
+                interp_once_ = stale_key;
+                ++strikes_[stale_key];
+            }
             save_list();
         } else {
-            interp_once_ = stale_key;   // a stale marker costs one interpreter load, a strike only with a matching crash record
-            if (had_record && !stale_key.empty() && crash_key == stale_key) {
-                ++strikes_[stale_key];
-                save_list();
-            }
+            interp_once_ = stale_key;   // the first one costs one interpreter load and is remembered
+            if (!stale_key.empty()) { stale_.insert(stale_key); save_list(); }
         }
     }
     std::error_code rec;
@@ -331,7 +353,9 @@ void JitGuard::disarm() {
 void JitGuard::tick_clean() {
     if (!armed_) return;
     if (++clean_ < clean_ticks_) return;
-    if (strikes_.erase(key_) > 0) save_list();   // a clean session resets the count
+    const bool had_strikes = strikes_.erase(key_) > 0;
+    const bool had_stale = stale_.erase(key_) > 0;
+    if (had_strikes || had_stale) save_list();   // a clean session resets the counts
     disarm();
 }
 
