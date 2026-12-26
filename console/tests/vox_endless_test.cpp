@@ -1813,6 +1813,41 @@ WakeRun wake_core_run(bool knob_twice, bool knob_early) {
   vox::wake_set_active(false);
   return r;
 }
+// A thing whose piece is here but not ready (its light is still being made, over several ticks) is hidden: thing_near does not list it, and a put at its place does not
+// replace it. The pieces are made in small stages, and after every stage the test does what a cart could do in a tick of its own.
+struct HiddenRun { int64_t window = 0, seen_early = 0, puts_taken = 0, value = -1, woken = 0; };
+HiddenRun wake_hidden_run() {
+  HiddenRun r;
+  TW w;
+  w.start();
+  fill_farm();   // the crop at (0, 30, 0) holds 7
+  w.flush();
+  w.go(100000000, -50000000);
+  w.ticks(300);
+  vox::wake_set_active(true);
+  cam_at(0, 30, 0);
+  bool woke0 = false;
+  for (int i = 0; i < 4000 && r.woken < 510; ++i) {
+    vox::reg_tick(); w.h.poll();
+    int made = 0;
+    vox::land_step(4000, &land_rule, &w.L, &made);
+    // the cart's tick, before the things of this stage are woken
+    if (!woke0 && vox::win_resident_slot(0)) {
+      ++r.window;
+      int64_t u = 0;
+      if (vox::thing_near(0, 0, 0, 1, &u) > 0) ++r.seen_early;
+      else if (t_put(1, 0, 30, 0, 999999, 0, 0, 0) > 0) ++r.puts_taken;
+    }
+    int64_t id, kind, slept;
+    while (vox::wake_take(&id, &kind, &slept)) {
+      ++r.woken;
+      if (kind == 1 && t_get(id, 1) == 0 && t_get(id, 3) == 0) { woke0 = true; r.value = t_get(id, 4); }
+      vox::wake_done(id);
+    }
+  }
+  vox::wake_set_active(false);
+  return r;
+}
 void wake_tests() {
   // ---- the core: each thing once, when its piece is whole, with the ticks it slept
   {
@@ -1820,6 +1855,10 @@ void wake_tests() {
     ok(r.n == 510 && int64_t(r.times.size()) == 510, "@wake: 510 things (500 crops, nine stacks, a cow) are asked for, each id once (" + std::to_string(r.n) + " asked, " + std::to_string(r.times.size()) + " ids)");
     ok(r.notwhole == 0, "@wake: a thing is asked for only when its piece is ready (blocks and light made): " + std::to_string(r.notwhole) + " asked too early");
     ok(r.slept_bad == 0, "@wake: the ticks slept are exactly the ticks of the clock since the thing last ran (" + std::to_string(r.slept_bad) + " differ)");
+    const HiddenRun hd = wake_hidden_run();
+    ok(hd.window >= 2, "@wake: the piece of the first crop is here for some stages before its things are woken (" + std::to_string(hd.window) + " stages; the two checks below need them)");
+    ok(hd.seen_early == 0, "@wake: thing_near does not list a thing whose woke has not run (" + std::to_string(hd.seen_early) + " stages listed it)");
+    ok(hd.puts_taken == 0 && hd.value == 7 && hd.woken == 510, "@wake: a put at the place of a thing that has not been woken answers 0, and the thing wakes with what it held (" + std::to_string(hd.puts_taken) + " puts taken, it holds " + std::to_string(hd.value) + ")");
     const WakeRun twice = wake_core_run(true, false);
     int64_t more = 0;
     for (const auto& e : twice.times) more += e.second > 1;
@@ -1936,6 +1975,20 @@ fn wake_probe() {
     ok(sv[11] == 1 && sv[0] == 500, "@wake at its limit: every thing is still asked for once (" + std::to_string(sv[0]) + " calls)");
     ok(sv[8] >= 1 && sv[8] <= 2, "@wake at its limit: the calls of a tick share a budget, so two of 200,000 units run in a tick and not 256 (" + std::to_string(sv[8]) + " was the most)");
   }
+  // ---- 256 a tick: the first 150 calls run to their limit (two a tick) while the other pieces come in and their things queue up behind them; then the calls are cheap
+  {
+    std::string t = cart;
+    const std::string cnt = "    save(0, load(0) + 1);";
+    const size_t w0 = t.find("@wake\nfn woke("), w1 = t.find("fn put_some()");
+    t.replace(w0, w1 - w0, "@wake\nfn woke(id: i64, kind: i64, slept: i64) {\n" + cnt + "\n    let mut spin: i64 = 0;\n    while (load(0) <= 150) { spin += 1; }\n}\n");
+    const bool loaded = load_cart(t, 0);
+    ok(loaded, "a @wake function that is slow for the first 150 things loads");
+    for (int i = 0; i < 16; ++i) ec_saves()[i] = 0;
+    for (int tk = 0; tk < 12000 && ec_saves()[11] == 0; ++tk) ec_tick(0);
+    const int32_t* sv = ec_saves();
+    ok(sv[11] == 1 && sv[0] == 500, "@wake with a queue: every thing is asked for once (" + std::to_string(sv[0]) + " calls)");
+    ok(sv[8] > 200 && sv[8] <= 256, "@wake with a queue of more than 256 things: 256 are asked for in a tick, the rest in the next (" + std::to_string(sv[8]) + " was the most)");
+  }
   // ---- a thing that has not been woken is not replaced: a game that makes its crate when it sees none ("thing_near says 0, so thing_put") asks while the piece is being made,
   // when its stored crate is there and hidden; the put must not wipe what the crate holds
   {
@@ -1961,6 +2014,7 @@ fn crates(first: bool) {
         } else {
             found += 1;
             if (thing_get(thing_nth(0), 4) != 1000 + k) { wrong += 1; }
+            if (!first && thing_get(thing_nth(0), 8) > c + 2) { save(5, load(5) + 1); }   // (c: the ticks since the camera came back)
         }
     }
     save(3, found);
@@ -1990,6 +2044,7 @@ fn clobber_probe() {
       const int32_t* sv = ec_saves();
       ok(sv[11] == 1 && sv[0] == 25 && sv[3] == 25, "@wake: the 25 crates come back and are woken once each (" + std::to_string(sv[3]) + " found, " + std::to_string(sv[0]) + " woken)" + tag);
       ok(sv[2] == 0 && sv[4] == 0, "@wake: a put at the place of a crate that has not been woken answers 0 and the crate keeps what it holds (" + std::to_string(sv[2]) + " puts taken, " + std::to_string(sv[4]) + " crates wiped)" + tag);
+      ok(sv[5] == 0, "@wake: when woke has returned the thing has run: field 8 counts from there, not from the 400 ticks it slept (" + std::to_string(sv[5]) + " looks at a crate that still counted them)" + tag);
     }
     vox::wake_set_active(false);
   }

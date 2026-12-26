@@ -653,7 +653,10 @@ bool list_not_stale() {
   cmd(9, 1); tick(h, 4); settle(h);
   cmd(1, p.tx, 20, p.tz, p.tx + 2, 44, p.tz + 2, 7); tick(h, 3);
   h.flush();
+  for (int t = 0; t < 40 && (vox::reg_busy() || vox::reg_saved() != 0); ++t) tick(h);
   int64_t c0 = vox::reg_world_count();
+  // a question about the worlds is no unsaved change: the game is not "saving" and the console need not wait for it before it closes
+  const bool quiet = c0 == -1 && !vox::reg_busy() && vox::reg_saved() == 0;
   for (int t = 0; t < 40 && c0 == -1; ++t) { tick(h); c0 = vox::reg_world_count(); }
   const bool both = c0 == 2;
   vox::reg_erase_world(5);                             // (an erase of a world that is not stored: the list is to be asked again)
@@ -664,9 +667,9 @@ bool list_not_stale() {
   for (int t = 0; t < 80 && c1 == -1; ++t) { tick(h); c1 = vox::reg_world_count(); }
   tick(h, 6);                                          // (every answer is in)
   const int64_t c2 = vox::reg_world_count();
-  const bool good = both && a1 == -1 && e == 1 && a2 == -1 && c1 == 1 && c2 == 1 && vox::reg_world_nth(0) == 1 && vox::reg_world_nth(1) == 0;
+  const bool good = quiet && both && a1 == -1 && e == 1 && a2 == -1 && c1 == 1 && c2 == 1 && vox::reg_world_nth(0) == 1 && vox::reg_world_nth(1) == 0;
   stop(h);
-  std::printf("list after an erase: both %d a1 %d e %d a2 %d c1 %d c2 %d first %d\n", both, int(a1), int(e), int(a2), int(c1), int(c2), int(vox::reg_world_nth(0)));
+  std::printf("list after an erase: quiet %d both %d a1 %d e %d a2 %d c1 %d c2 %d first %d\n", quiet, both, int(a1), int(e), int(a2), int(c1), int(c2), int(vox::reg_world_nth(0)));
   return good;
 }
 
