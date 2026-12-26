@@ -3713,8 +3713,15 @@ struct Checker {
         if (auto* fe = ast_as<const ForEachStmt*>(s)) {
             if (fe->iter) {
                 scan_expr_for_escapes(*fe->iter, out);
-                out.binds.push_back({fe->var, fe->iter.get()});
-                out.bind_is_foreach.push_back(true);
+                if (fe->var2.empty()) {
+                    out.binds.push_back({fe->var, fe->iter.get()});
+                    out.bind_is_foreach.push_back(true);
+                } else {   // `for (i, x in xs)`, `for (k, v in m)`: the element (the value) is the second name; the first is an index or a key
+                    out.binds.push_back({fe->var, fe->iter.get()});
+                    out.bind_is_foreach.push_back(false);
+                    out.binds.push_back({fe->var2, fe->iter.get()});
+                    out.bind_is_foreach.push_back(true);
+                }
             }
             out.names.push_back(fe->var);
             if (!fe->var2.empty()) out.names.push_back(fe->var2);
@@ -12042,15 +12049,16 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
         stmt(tc::assign(lenW(l), bin(BinExpr::Op::Sub, id("n", l), num(1, l), l), l, false), l);
         break;
     }
-    case Resize: {   // `items[..i]` traps when i is negative or above the capacity; the places from the old length up are zeroed
+    case Resize: {   // `i != 0 ? items[i - 1] : items[0]` traps when i is negative or above the capacity (items is only indexed: a list in a GC box has no views); the places from the old length up are zeroed
         out.push_back(tc::let(tc::temp_name("x", K), nullptr, std::move(arg_i), false, il));
         out.push_back(tc::let(tc::temp_name("i", K), i64t(), tc::cast(id("x", il), i64t(), il), false, il));
         {
-            auto vw = std::make_unique<ViewExpr>();
-            vw->loc = il;
-            vw->base = itemsOf(il);
-            vw->hi = id("i", il);
-            out.push_back(tc::let(tc::temp_name("w", K), nullptr, std::move(vw), false, il));
+            auto tern = std::make_unique<TernaryExpr>();
+            tern->loc = il;
+            tern->cond = bin(BinExpr::Op::Neq, id("i", il), num(0, il), il);
+            tern->then_e = tc::index(itemsOf(il), bin(BinExpr::Op::Sub, id("i", il), num(1, il), il), il);
+            tern->else_e = tc::index(itemsOf(il), num(0, il), il);
+            stmt(std::move(tern), il);
         }
         out.push_back(tc::let(tc::temp_name("z", K), elemt(), nullptr, false, l));   // no initializer: every back end zero-fills it
         out.push_back(tc::let(tc::temp_name("j", K), i64t(), lenR(l), true, l));
@@ -12700,7 +12708,7 @@ int Checker::tc_take_kv_source(ExprPtr& init, const Type* dst, ExprPtr& src, con
             "walk the map with `for (" + (is_keys ? "k" : "k, v") + " in " + mname + ")`", l.line, l.col);
         return -1;
     }
-    if (!dst || !tc_is_glist(dst) || tc_is_map(dst) || !tc_glist_elem(dst) || tc_glist_elem(dst)->to_string() != want->to_string()) {
+    if (!dst || !tc_is_list(dst) || tc_is_map(dst) || !tc_glist_elem(dst) || tc_glist_elem(dst)->to_string() != want->to_string()) {
         const std::string lt = want->to_string() + "[..]";
         sema_err(c->name + "(" + mname + ") is a list of " + want->to_string() + " copied into a growable list of that type: write `let xs: " + lt +
             " = " + c->name + "(" + mname + ");` or `xs = " + c->name + "(" + mname + ");`", l.line, l.col);

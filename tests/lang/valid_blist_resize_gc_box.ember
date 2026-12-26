@@ -1,0 +1,13 @@
+// expect: 648
+// resize of a bounded list inside a GC box: the list is only indexed, never viewed.
+struct Box { parts: i64[..6]; n: i64; }
+global g: *Box = null;
+fn main() -> i64 {
+    g = new Box();
+    push(g.parts, 4); push(g.parts, 5);
+    resize(g.parts, 1);
+    resize(g.parts, 4);
+    let mut s: i64 = g.parts[0] * 10 + len(g.parts);
+    for (i, x in g.parts) { s += i * 100 + x; }
+    return s;
+}
