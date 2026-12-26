@@ -95,6 +95,18 @@ seq="$(grep '^backend:' "$T/trust.err" | sed -e 's/backend: jit-.*/jit/' -e 's/b
 [ "$seq" = "jit community jit " ] && ok "launcher (jit) -> community cart (interpreter) -> game (jit) in one process" || bad "backend sequence '$seq': $(cat "$T/trust.err")"
 grep -q 'LAUNCH t=10 target=comm' "$T/trust.out" && grep -q 'BOOT pocket_e2e_game' "$T/trust.out" || bad "the trust run did not launch comm and then the game: $(cat "$T/trust.out")"
 
+# A record that says official but keeps no proof (made before the proof existed) is a community record at the start; so is a game in a folder whose record file was damaged and moved aside.
+new_scripts "$T/s_old"
+cp "$FIX/pocket_e2e_comm.ember" "$T/s_old/old.ember"
+printf '%s' '{"old":{"version":"1.0.0","version_code":1,"official":true}}' > "$T/s_old/.market_meta.json"
+e="$(run --scripts-dir "$T/s_old" --saves-dir "$T/sv_old" --cart old --seed 42 --ticks 3 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (community market cart)'*) ok "an older official record without its proof runs on the interpreter" ;; *) bad "older record: $e" ;; esac
+new_scripts "$T/s_dmg"
+cp "$FIX/pocket_e2e_comm.ember" "$T/s_dmg/lost.ember"
+printf '%s\n' 'a record file of this folder was damaged and was moved aside' > "$T/s_dmg/.market_meta.damaged"
+e="$(run --scripts-dir "$T/s_dmg" --saves-dir "$T/sv_dmg" --cart lost --seed 42 --ticks 3 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (community market cart)'*) ok "a game without a record in a folder with a damage marker runs on the interpreter" ;; *) bad "damage marker: $e" ;; esac
+
 # ---- 4. the JIT quarantine marker ----------------------------------------------------------------------------------------------
 new_scripts "$T/q"; cp "$FIX/pocket_e2e_hello.ember" "$T/q/hello.ember"
 QS="$T/q_saves"; mkdir -p "$QS"
