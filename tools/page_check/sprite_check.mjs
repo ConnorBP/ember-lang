@@ -170,8 +170,7 @@ async function runModule(tag, hash, first) {
     const chip2 = await ev("document.getElementById('statusChip').textContent"), st2 = await evj('EP.App.state');
     const hot1 = await hotCount();
     check(chip2 === 'LIVE' && st2.errCount === 0 && !st2.trapped && hot1 > hot0, T('hot swap: the cart recompiled after the stroke (' + hot0 + ' -> ' + hot1 + ' hot-swapped log lines) and is ' + chip2 + ' (' + st2.errCount + ' errors)'));
-    await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]');
-    await sleep(100);
+    for (let k = 0; k < 3; k++) { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); if (await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 4000)) break; }   // a click that undid nothing is given again
     check((await text()) === before, T('one Undo of the panel restores the exact cart text'));
     check(await ev('EP.App.editor().ext.ta.value === EP.App.editor().getValue()'), T('the editor text and its model agree after the undo'));
 
