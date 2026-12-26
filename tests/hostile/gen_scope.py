@@ -276,6 +276,8 @@ class Gen:
             body = self.block(ctx, depth + 1, ind + 1)
             c = self.pick(ctx, ("LI",))
             d = f"{p}    defer H2 = mix(H2, {self.call(ctx, 1)});" if self.fns and r.randrange(2) else f"{p}    defer H2 = mix(H2, r);"
+            if c and r.randrange(3) == 0:   # a deferred element write: a list statement that runs at every way out of the block
+                d = f"{p}    defer {c[0]}[len({c[0]}) - 1] = r & 1023;"
             return [f"{p}{{", d] + body + [f"{p}}}"]
         if k == 38 and ctx["local_ok"]:
             kind = r.choice(["LI", "MU", "TI", "LB"])
