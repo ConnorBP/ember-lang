@@ -141,6 +141,7 @@ const POT_HOP_VX: i64 = 232;
 const POT_G: i64 = 40;
 const MOTH_V: i64 = 102;         // a Mothling drifts 0.4 px/t toward Romi within 64 px
 const MOTH_SEE: i64 = 64;
+const SPOUT_T_GUTTER: i64 = 150;   // the Gutter Walk's spouts are slower (the Hover lesson's room)
 const SPOUT_T: i64 = 90;         // an Inkspout drips a drop every 90 ticks (a bead shows for the last 20)
 const DROP_V: i64 = 384;
 const WEB_VY: i64 = 336;         // the fastest rise in a cobweb (half a jump)
@@ -9199,9 +9200,14 @@ fn hub_moth_step(i: i64, ex: i64[], ey: i64[], eyf: i64[]) {
 
 // the Inkspout drips a drop every 90 ticks (it cannot be killed): the drop falls 1.5 px/t from the nozzle until it meets a solid tile or leaves the room
 // et counts the ticks; ez is the drop's y in sub-pixels, or -1 when none falls
+// the drip period: 90 ticks everywhere, 150 on the Gutter Walk (room 18), where a Romi who has just learned Hover practises it under three spouts
+fn hub_spout_period() -> i64 {
+    return g_hub_room == 18 ? SPOUT_T_GUTTER : SPOUT_T;
+}
+
 fn hub_spout_step(i: i64, ex: i64[], ey: i64[], et: i64[], ez: i64[]) {
     et[i] += 1;
-    if (et[i] >= SPOUT_T) {
+    if (et[i] >= hub_spout_period()) {
         et[i] = 0;
         ez[i] = (ey[i] + 8) * FP;
         return;
@@ -9692,9 +9698,10 @@ fn hub_draw_spout(i: i64, x: i64, y: i64) {
     let wax: bool = ev[i] != 0;
     if (!wax) { spr(52, x, y, 0); }
     let c0: i64 = wax ? FROST : MIST;      // wax is white, so it is never read as a torch flame
-    if (et[i] >= SPOUT_T - 20) {
+    let per: i64 = hub_spout_period();
+    if (et[i] >= per - 20) {
         color(c0);
-        rect(x + 2, y + 8, 4, 1 + (et[i] - (SPOUT_T - 20)) / 5);
+        rect(x + 2, y + 8, 4, 1 + (et[i] - (per - 20)) / 5);
     }
     if (ez[i] >= 0) {      // the drop is drawn the size of its hitbox (4x5)
         color(c0);

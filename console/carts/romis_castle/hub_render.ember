@@ -124,9 +124,10 @@ fn hub_draw_spout(i: i64, x: i64, y: i64) {
     let wax: bool = ev[i] != 0;
     if (!wax) { spr(52, x, y, 0); }
     let c0: i64 = wax ? FROST : MIST;      // wax is white, so it is never read as a torch flame
-    if (et[i] >= SPOUT_T - 20) {
+    let per: i64 = hub_spout_period();
+    if (et[i] >= per - 20) {
         color(c0);
-        rect(x + 2, y + 8, 4, 1 + (et[i] - (SPOUT_T - 20)) / 5);
+        rect(x + 2, y + 8, 4, 1 + (et[i] - (per - 20)) / 5);
     }
     if (ez[i] >= 0) {      // the drop is drawn the size of its hitbox (4x5)
         color(c0);

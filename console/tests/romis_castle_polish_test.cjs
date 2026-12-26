@@ -154,6 +154,18 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check(first > 0 && t1 >= 45, 'cobweb: once Romi moves the first slam comes after a tell of ' + t1 + ' ticks (45 at least)');
   }
 
+  if (want('spout')) {
+    // an Inkspout's drip period (the ticks between two drops of one spout, read from the spout's drop y, e*z, going from -1 to a drop): 90 in the Cistern, 150 on the Gutter Walk (Hover's room)
+    const period = (room, x, feet, ent) => {
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 17), 2: 4 | (3 << 3) }));
+      let s = S.tp(room, x, feet), prev = s['e' + ent + 'z'], starts = [];
+      for (let i = 0; i < 700; i++) { s = S.st(0); const z = s['e' + ent + 'z']; if (prev < 0 && z >= 0) starts.push(i); prev = z; }
+      return starts.length >= 3 ? starts[2] - starts[1] : 0;
+    };
+    const cis = period(13, 140, 120, 1), gut = period(18, 20, 48, 3);
+    check(cis === 90 && gut === 150, 'spout: the Cistern spout drips every ' + cis + ' ticks (90 as before), a Gutter Walk spout every ' + gut + ' (150)');
+  }
+
   if (want('text')) {
     // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
     const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };
