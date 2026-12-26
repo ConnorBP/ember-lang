@@ -7,8 +7,11 @@
 #include "blob_store.hpp"
 #include "console_blob.hpp"
 #include "ember_console.hpp"
+#include "console_market.hpp"
+#include "ed25519_ember.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -71,6 +74,47 @@ struct Tmp {
         for (auto it = dirs.rbegin(); it != dirs.rend(); ++it) ::rmdir(it->c_str());
     }
 };
+
+
+// ---- signed installs: the test makes its own key (never a real one) and names it the test key of the console ----
+namespace tk {
+static ember::ed25519::PubKey g_pub{};
+static ember::ed25519::PrivKey g_priv{};
+static std::string hex(const uint8_t* d, size_t n) { static const char* h = "0123456789abcdef"; std::string o; for (size_t i = 0; i < n; ++i) { o.push_back(h[d[i] >> 4]); o.push_back(h[d[i] & 15]); } return o; }
+static void init() {
+    std::array<uint8_t, 32> seed{};
+    for (size_t i = 0; i < seed.size(); ++i) seed[i] = uint8_t(7 * i + 3);
+    ember::ed25519::keypair_from_seed(seed, g_pub, g_priv);
+    ec_market_set_dev_pubkey(g_pub.data());
+}
+static std::string sign(const std::string& payload) {
+    ember::ed25519::Sig sig{};
+    if (!ember::ed25519::sign(reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), g_pub, g_priv, sig)) return std::string(128, '0');
+    return hex(sig.data(), 64);
+}
+static std::string quote(const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o.push_back('\\'); o.push_back(c); } return o + "\""; }
+struct Words { std::string title = "Game", author = "Ember Team", tag = "ARCADE", summary = "A summary", changelog = "First release", shell = "pocket"; };
+// the proof and second signature of a release of `src`, as the Market would hand them over
+static ember::linux_market::MarketProof proof_of(const std::string& slug, const std::string& ver, int vc, const std::string& src, const Words& w, std::string* meta_sig) {
+    ember::linux_market::MarketProof p;
+    p.sha256 = ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size());
+    p.pubkey = hex(g_pub.data(), 32);
+    const std::string first = ember::console::market_canonical_payload(0, slug, ver, vc, 10000, p.sha256, "none");
+    p.signature = sign(first);
+    p.title = w.title; p.author = w.author; p.tag = w.tag; p.summary = w.summary; p.changelog = w.changelog; p.shell = w.shell;
+    *meta_sig = sign("ember-market-meta-v1\n" + first + "title:" + quote(w.title) + "\nauthor:" + quote(w.author) + "\ntag:" + quote(w.tag) + "\nsummary:" + quote(w.summary) +
+                     "\nchangelog:" + quote(w.changelog) + "\nshell:" + w.shell + "\n");
+    return p;
+}
+}  // namespace tk
+// An official install of `src` under `slug`, the record with its proof (fail_after as install_cart_files).
+static bool signed_install(const std::string& dir, const std::string& slug, const std::vector<uint8_t>& src, const std::vector<uint8_t>& icon, const std::string& ver, int vc,
+                           int fail_after = 0, const tk::Words& w = tk::Words()) {
+    std::string ms;
+    const ember::linux_market::MarketProof p = tk::proof_of(slug, ver, vc, std::string(src.begin(), src.end()), w, &ms);
+    return ember::linux_market::install_cart_files(dir, slug, src, icon, ver, vc, true, fail_after, ms, &p);
+}
+static std::vector<uint8_t> bytes_of(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 static const char* kHelloSrc = "@on_tick\nfn tick() { cls(1); }\n";
 
@@ -155,6 +199,7 @@ static double since_ms(std::chrono::steady_clock::time_point t0) {
 #endif
 
 int main() {
+    tk::init();
 #if defined(__unix__)
     status_tests::check_worker();   // the handheld status bar's worker, one pass at a time
 #endif
@@ -163,14 +208,11 @@ int main() {
         Tmp t;
         const std::string scripts = t.mkdir("scripts");
         t.put("scripts/plain.ember", kHelloSrc);                 // no record at all
-        t.put("scripts/offi.ember", kHelloSrc);
-        t.put("scripts/comm.ember", kHelloSrc);
-        t.put("scripts/last_ember.ember", kHelloSrc);            // same name as an embedded cart
         t.put("scripts/launcher.ember", kHelloSrc);              // a bootloader override
-        t.put("scripts/.market_meta.json",
-              "{\"offi\":{\"version\":\"1.0.0\",\"version_code\":1,\"official\":true},"
-              "\"comm\":{\"version\":\"1.0.0\",\"version_code\":1,\"official\":false},"
-              "\"last_ember\":{\"version\":\"1.0.0\",\"version_code\":1,\"official\":false}}");
+        for (const char* n : {"offi", "comm", "last_ember", ".market_meta.json"}) t.files.push_back(scripts + "/" + n + (n[0] == '.' ? "" : ".ember"));
+        check(signed_install(scripts, "offi", bytes_of(kHelloSrc), {}, "1.0.0", 1), "an official install with its proof");
+        check(ember::linux_market::install_cart_files(scripts, "comm", bytes_of(kHelloSrc), {}, "1.0.0", 1, false), "a community install");
+        check(ember::linux_market::install_cart_files(scripts, "last_ember", bytes_of(kHelloSrc), {}, "1.0.0", 1, false), "a community install named as an embedded cart");   // same name as an embedded cart
         BackendPolicy p;
         p.scripts_dir = scripts;
 
@@ -276,7 +318,7 @@ int main() {
 
         // market_record_for directly.
         t.put("scripts/.market_meta.json", "{\"a\":{\"official\":true},\"b\":{\"version\":\"1\"}}");
-        check(market_record_for(scripts, "a") == MarketRecord::Official, "market_record_for: official true");
+        check(market_record_for(scripts, "a") == MarketRecord::Community, "market_record_for: official true without its proof is community");
         check(market_record_for(scripts, "b") == MarketRecord::Community, "market_record_for: a record without official is community");
         check(market_record_for(scripts, "zzz") == MarketRecord::None, "market_record_for: no record for the slug");
         check(market_record_for(t.root + "/nowhere", "a") == MarketRecord::None, "market_record_for: no meta file");
@@ -292,11 +334,9 @@ int main() {
             if (!find_embedded_cart(g, e)) { check(false, std::string("embedded cart ") + g); continue; }
             t.put(std::string("scripts/") + g + ".ember", e.src);
         }
-        t.put("scripts/comm.ember", kHelloSrc);
-        t.put("scripts/offi.ember", kHelloSrc);
-        t.put("scripts/.market_meta.json",
-              "{\"comm\":{\"version\":\"1.0.0\",\"version_code\":1,\"official\":false},"
-              "\"offi\":{\"version\":\"1.0.0\",\"version_code\":1,\"official\":true}}");
+        for (const char* n : {"comm.ember", "offi.ember", ".market_meta.json"}) t.files.push_back(scripts + "/" + n);
+        check(ember::linux_market::install_cart_files(scripts, "comm", bytes_of(kHelloSrc), {}, "1.0.0", 1, false), "packaged: a community install");
+        check(signed_install(scripts, "offi", bytes_of(kHelloSrc), {}, "1.0.0", 1), "packaged: an official install");
         BackendPolicy p;
         p.scripts_dir = scripts;
         for (const char* g : {"ridge_run", "cinder_run", "last_ember", "launcher", "offi"}) {
@@ -324,27 +364,27 @@ int main() {
             return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         };
         // fresh official install, interrupted after step 1, then after step 2, then complete
-        check(!ember::linux_market::install_cart_files(dir, slug, new_src, icon, "1.0.0", 1, true, 1), "fail_after=1 reports the failure");
+        check(!signed_install(dir, slug, new_src, icon, "1.0.0", 1, 1), "fail_after=1 reports the failure");
         check(market_record_for(dir, slug) == MarketRecord::Community && !fs::exists(cart),
               "crash after the provisional record: community, and no cart on disk");
-        check(!ember::linux_market::install_cart_files(dir, slug, new_src, icon, "1.0.0", 1, true, 2), "fail_after=2 reports the failure");
+        check(!signed_install(dir, slug, new_src, icon, "1.0.0", 1, 2), "fail_after=2 reports the failure");
         check(market_record_for(dir, slug) == MarketRecord::Community && read_cart() == "new\n",
               "crash after the cart is written: the record is still community (never official before the flag step)");
-        check(ember::linux_market::install_cart_files(dir, slug, new_src, icon, "1.0.0", 1, true), "a complete install succeeds");
+        check(signed_install(dir, slug, new_src, icon, "1.0.0", 1), "a complete install succeeds");
         check(market_record_for(dir, slug) == MarketRecord::Official && read_cart() == "new\n", "complete: official record and the new bytes");
 
         // community -> official upgrade over old community source, interrupted at each step
         const std::vector<uint8_t> comm_src = {'o', 'l', 'd', '\n'};
         (void)ember::linux_market::install_cart_files(dir, slug, comm_src, icon, "0.9.0", 1, false);
         check(market_record_for(dir, slug) == MarketRecord::Community && read_cart() == "old\n", "community install: community record, old bytes");
-        (void)ember::linux_market::install_cart_files(dir, slug, new_src, icon, "1.0.0", 2, true, 1);
+        (void)signed_install(dir, slug, new_src, icon, "1.0.0", 2, 1);
         check(market_record_for(dir, slug) == MarketRecord::Community && read_cart() == "old\n",
               "upgrade interrupted after step 1: still community over the old community bytes");
-        (void)ember::linux_market::install_cart_files(dir, slug, new_src, icon, "1.0.0", 2, true, 2);
+        (void)signed_install(dir, slug, new_src, icon, "1.0.0", 2, 2);
         check(market_record_for(dir, slug) == MarketRecord::Community && read_cart() == "new\n",
               "upgrade interrupted after step 2: new bytes, still community");
         // official -> community replacement interrupted after the record: never official over community bytes
-        (void)ember::linux_market::install_cart_files(dir, slug, new_src, icon, "1.0.0", 2, true);
+        (void)signed_install(dir, slug, new_src, icon, "1.0.0", 2);
         (void)ember::linux_market::install_cart_files(dir, slug, comm_src, icon, "0.9.0", 3, false, 1);
         check(market_record_for(dir, slug) != MarketRecord::Official, "a community replacement interrupted early never leaves an official record");
         (void)ember::linux_market::install_cart_files(dir, slug, comm_src, icon, "0.9.0", 3, false, 2);
@@ -363,7 +403,7 @@ int main() {
         t.files.push_back(dir + "/comm.ember");
         t.files.push_back(dir + "/.market_meta.json");
         check(lm::install_over_record_error(dir, "offi", false, 900) == 0, "no record file: a first install may go on");
-        (void)lm::install_cart_files(dir, "offi", src, icon, "1.0.0", 5, true);
+        (void)signed_install(dir, "offi", src, icon, "1.0.0", 5);
         (void)lm::install_cart_files(dir, "comm", src, icon, "1.0.0", 5, false);
         check(lm::install_over_record_error(dir, "offi", false, 900) == ec::kMarketErrBadSig,
               "an unsigned entry may not replace an official install, whatever its version");
@@ -407,23 +447,31 @@ int main() {
                       market_record_for(dir, "comm") == MarketRecord::Community,
                   "a quote in an old record's version stays inside its string after the rewrite");
         }
-        // a record file that does not parse is left alone: no install rebuilds it, the directory stays fail-closed
+        // a record file that does not parse is moved aside under a number; the folder's games without a record stay on the interpreter until they are installed again
         for (const char* damage : {"", "{ not json", "[1]", "{\"bad\": 5}", "{\"a\":{\"official\":false},\"b\":7}"}) {
             Tmp t;
             const std::string dir = t.mkdir("market");
-            t.files.push_back(dir + "/other.ember");
-            t.files.push_back(dir + "/comm.ember");
+            for (const char* n : {"other.ember", "comm.ember", "mine.ember", ".market_meta.json", ".market_meta.json.bad1", ".market_meta.json.bad2", ".market_meta.damaged"}) t.files.push_back(dir + "/" + n);
             t.put("market/.market_meta.json", damage);
-            check(!lm::install_cart_files(dir, "other", src, icon, "1.0.0", 1, true),
-                  std::string("install over an unreadable record file is refused (") + damage + ")");
-            check(slurp(dir + "/.market_meta.json") == damage, "the unreadable record file is left untouched");
-            check(!fs::exists(dir + "/other.ember"), "no cart is written when the record file is unreadable");
+            t.put("market/comm.ember", "x\n");   // installed by the Market before the file was damaged: its record is gone
+            t.put("market/mine.ember", "x\n");
             BackendPolicy p;
             p.scripts_dir = dir;
-            t.put("market/comm.ember", kHelloSrc);
-            CartSource cs = disk_cart(dir, "comm");
-            if (std::string(damage).find("\"bad\"") == std::string::npos && std::string(damage).find("\"b\"") == std::string::npos)
-                check(!choose_backend(cs, p).jit, std::string("a file that does not parse keeps the directory on the interpreter (") + damage + ")");
+            if (std::string(damage).find(':') == std::string::npos)   // a file that does not parse at all (the others fail closed only for the slug they name)
+              check(!choose_backend(disk_cart(dir, "comm"), p).jit,
+                  std::string("a damaged record file keeps the folder on the interpreter before anything is moved (") + damage + ")");
+            check(signed_install(dir, "other", src, icon, "1.0.0", 1), std::string("install over a damaged record file goes on (") + damage + ")");
+            check(slurp(dir + "/.market_meta.json.bad1") == damage, "the damaged file is kept aside, as it was, under a number");
+            check(fs::exists(dir + "/.market_meta.damaged"), "a marker is written");
+            check(market_record_for(dir, "other") == MarketRecord::Official, "the game installed again is official again");
+            check(market_record_for(dir, "comm") == MarketRecord::Community && !choose_backend(disk_cart(dir, "comm"), p).jit,
+                  "a game of the folder without a record stays on the interpreter");
+            check(market_record_for(dir, "mine") == MarketRecord::Community, "so does every other game of that folder");
+            // a second damage gets the next number
+            t.put("market/.market_meta.json", "{ again");
+            check(signed_install(dir, "other", src, icon, "1.0.1", 2), "a second damage is moved aside as well");
+            check(slurp(dir + "/.market_meta.json.bad2") == "{ again" && slurp(dir + "/.market_meta.json.bad1") == damage, "under the next number; the first stays");
+            check(market_record_for(dir, "other") == MarketRecord::Official, "and the game is official after the new install");
         }
         // the sequence from the review: community, a version that used to break the file, then another install
         {
@@ -433,7 +481,7 @@ int main() {
             t.files.push_back(dir + "/.market_meta.json");
             check(lm::install_cart_files(dir, "older", src, icon, "0.1.0", 1, false), "older installs");
             check(!lm::install_cart_files(dir, "comm", src, icon, "1\"", 1, false), "comm with version 1\" is refused");
-            check(lm::install_cart_files(dir, "third", src, icon, "1.0.0", 1, true), "third installs");
+            check(signed_install(dir, "third", src, icon, "1.0.0", 1), "third installs");
             check(market_record_for(dir, "older") == MarketRecord::Community, "older keeps its community record");
             check(market_record_for(dir, "third") == MarketRecord::Official, "third is official");
         }
@@ -443,13 +491,110 @@ int main() {
             const std::string dir = t.mkdir("market");
             t.files.push_back(dir + "/game.ember");
             t.files.push_back(dir + "/.market_meta.json");
-            check(lm::install_cart_files(dir, "game", src, icon, "1.0.0", 1, true), "official install");
+            check(signed_install(dir, "game", src, icon, "1.0.0", 1), "official install");
             const std::string blocker = t.mkdir("market/.market_meta.json.tmp");
             (void)blocker;
             const std::vector<uint8_t> comm = {'c', 'o', 'm', 'm', '\n'};
             check(!lm::install_cart_files(dir, "game", comm, icon, "0.9.0", 2, false), "install fails when the provisional record cannot be written");
             check(slurp(dir + "/game.ember") == "x\n", "the cart bytes are untouched when the provisional record failed");
             check(market_record_for(dir, "game") == MarketRecord::Official, "and the record still describes those bytes");
+        }
+    }
+
+    // ---- the record proves itself at every read: the file's bytes, the record's words, an old record, the words kept with it ----
+    {
+        namespace lm = ember::linux_market;
+        Tmp t;
+        const std::string dir = t.mkdir("proof");
+        for (const char* n : {"game.ember", "sib.ember", ".market_meta.json"}) t.files.push_back(dir + "/" + n);
+        const std::string src = "@on_tick\nfn tick() { cls(2); }\n";
+        auto slurp = [](const std::string& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
+        auto spit = [](const std::string& p, const std::string& text) { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << text; };
+        auto replace_once = [](std::string s, const std::string& a, const std::string& b) { const size_t at = s.find(a); if (at != std::string::npos) s.replace(at, a.size(), b); return s; };
+        check(signed_install(dir, "game", bytes_of(src), {}, "1.0.0", 3), "official install with proof");
+        check(signed_install(dir, "sib", bytes_of(src), {}, "1.0.0", 3), "a second official install in the same file");
+        check(market_record_for(dir, "game") == MarketRecord::Official, "a signed game with an unchanged record and file is official");
+        const std::string good_record = slurp(dir + "/.market_meta.json");
+        check(good_record.find("\"signature\"") != std::string::npos && good_record.find("\"pubkey\"") != std::string::npos && good_record.find("\"sha256\"") != std::string::npos,
+              "the record keeps the hash, the key and the signature");
+        // asking again does not check again
+        const int before = ember::console::market_record_checks_made();
+        for (int i = 0; i < 5; ++i) (void)market_record_for(dir, "game");
+        check(ember::console::market_record_checks_made() == before, "the same file and record are checked once");
+        // one byte of the game changed
+        spit(dir + "/game.ember", replace_once(src, "cls(2)", "cls(3)"));
+        check(market_record_for(dir, "game") == MarketRecord::Community, "one byte of an official game changed: community");
+        check(market_record_for(dir, "sib") == MarketRecord::Official, "the other game of the file is not touched");
+        BackendPolicy p;
+        p.scripts_dir = dir;
+        check(!choose_backend(disk_cart(dir, "game"), p).jit, "a changed game runs on the interpreter");
+        spit(dir + "/game.ember", src);
+        check(market_record_for(dir, "game") == MarketRecord::Official, "the same bytes again: official again");
+        // one word of the record changed: the version, the version code, the key, the signature, the hash, the picture's hash
+        const std::string vc_word = "\"version_code\": 3";
+        for (const std::pair<std::string, std::string>& ch : {std::make_pair<std::string, std::string>("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\""), std::make_pair<std::string, std::string>("\"version_code\": 3", "\"version_code\": 4"),
+                                                               std::make_pair<std::string, std::string>("\"min_runtime_version\": 10000", "\"min_runtime_version\": 10001"),
+                                                               std::make_pair<std::string, std::string>("\"icon_sha256\": \"none\"", "\"icon_sha256\": \"" + std::string(64, 'a') + "\"")}) {
+            spit(dir + "/.market_meta.json", replace_once(good_record, ch.first, ch.second));
+            check(market_record_for(dir, "game") == MarketRecord::Community, std::string("a record with one word changed (") + ch.first + ") is community");
+        }
+        (void)vc_word;
+        {   // a signature of another key
+            std::string m = good_record;
+            const size_t at = m.find("\"signature\": \"") + 14;
+            m[at] = m[at] == 'a' ? 'b' : 'a';
+            spit(dir + "/.market_meta.json", m);
+            check(market_record_for(dir, "game") == MarketRecord::Community, "a signature with one digit changed is community");
+        }
+        {   // the same record with `official` forced to true over community bytes: the hash the record names is not the file's
+            spit(dir + "/.market_meta.json", good_record);
+            spit(dir + "/game.ember", src + "\n");
+            check(market_record_for(dir, "game") == MarketRecord::Community, "a file longer by one byte: community");
+            spit(dir + "/game.ember", src);
+        }
+        // without the test key the same record is no official one (the pinned key signed nothing here)
+        spit(dir + "/.market_meta.json", good_record);
+        ec_market_set_dev_pubkey(nullptr);
+        check(market_record_for(dir, "game") == MarketRecord::Community, "a record signed by a key the console does not know is community");
+        tk::init();
+        check(market_record_for(dir, "game") == MarketRecord::Official, "with the test key set again it is official again (the memory of checks does not keep the old answer)");
+        // an older record: official without a proof
+        spit(dir + "/.market_meta.json", "{\n  \"game\": { \"version\": \"1.0.0\", \"version_code\": 3, \"official\": true }\n}\n");
+        check(market_record_for(dir, "game") == MarketRecord::Community, "an older record without its proof is community");
+        check(!choose_backend(disk_cart(dir, "game"), p).jit, "and runs on the interpreter");
+        // the catalog is read again: the record is renewed when the file is the signed one, with no download
+        {
+            lm::FetchedEntry fe;
+            fe.slug = "game"; fe.version = "1.0.0"; fe.version_code = 3;
+            std::string ms;
+            const lm::MarketProof pr = tk::proof_of("game", "1.0.0", 3, src, tk::Words(), &ms);
+            fe.sha256 = pr.sha256; fe.pubkey = pr.pubkey; fe.signature = pr.signature; fe.title = pr.title; fe.author = pr.author; fe.tag = pr.tag; fe.summary = pr.summary;
+            fe.changelog = pr.changelog; fe.shell = pr.shell; fe.meta_signature = ms; fe.icon_sha256 = "none";
+            lm::FetchedEntry other = fe;
+            other.version_code = 4;
+            check(!lm::market_renew_record(dir, other), "an entry of another version does not renew the record");
+            spit(dir + "/game.ember", src + " ");
+            check(!lm::market_renew_record(dir, fe), "a file that is not the signed one is not renewed");
+            check(market_record_for(dir, "game") == MarketRecord::Community, "and stays community");
+            spit(dir + "/game.ember", src);
+            check(lm::market_renew_record(dir, fe), "the signed file under an old record is renewed");
+            check(market_record_for(dir, "game") == MarketRecord::Official, "the renewed record is official");
+            check(!lm::market_renew_record(dir, fe), "a record that has its proof is not written again");
+        }
+        // the words kept with the record: shown when they are the signed ones, else the game shows without them
+        {
+            const MarketRecordWords w = market_record_words(dir, "game");
+            check(w.shown && w.author == "Ember Team" && w.summary == "A summary" && w.changelog == "First release" && w.title == "Game" && w.tag == "ARCADE", "the signed words are shown");
+            const std::string rec = slurp(dir + "/.market_meta.json");
+            for (const char* word : {"Ember Team", "ARCADE", "A summary", "First release", "\"title\": \"Game\""}) {
+                spit(dir + "/.market_meta.json", replace_once(rec, word, std::string(word) == "\"title\": \"Game\"" ? "\"title\": \"Gamf\"" : "Someone Else"));
+                const MarketRecordWords x = market_record_words(dir, "game");
+                check(!x.shown && x.author.empty() && x.summary.empty() && x.title.empty(), std::string("a changed word (") + word + ") shows the game without its words");
+                check(market_record_for(dir, "game") == MarketRecord::Official, "the first signature does not cover the words: the game stays official");
+            }
+            spit(dir + "/.market_meta.json", rec);
+            check(market_record_words(dir, "game").shown, "the record as it was shows its words again");
+            check(!market_record_words(dir, "nosuch").shown, "a game without a record has no words");
         }
     }
 

@@ -17,9 +17,18 @@ namespace ember::pocket {
 class JitGuard;
 
 // What <dir>/.market_meta.json says about `slug`. No file, or no record for the slug: None. A file that does not parse
-// as a JSON object, or a record that is not an object: Unreadable (fail closed). `official: true`: Official; any other
-// record: Community.
+// as a JSON object, or a record that is not an object: Unreadable (fail closed). `official: true`: Official only when the record
+// carries its proof and both the record and the file on disk check against the pinned (or test) key; any other record: Community. A folder with a
+// damage marker: Community for a game without a record.
 MarketRecord market_record_for(const std::filesystem::path& dir, const std::string& slug);
+
+// The words of an installed official game as its record keeps them: shown only when the second signature covers exactly them (and the first signature of the record checks out);
+// otherwise `shown` is false and every word is empty.
+struct MarketRecordWords {
+    bool shown = false;
+    std::string title, author, tag, summary, changelog;
+};
+MarketRecordWords market_record_words(const std::filesystem::path& dir, const std::string& slug);
 
 struct BackendPolicy {
     bool force_interp = false;

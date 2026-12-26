@@ -817,11 +817,21 @@ inline bool atomic_write_bytes(const fs::path& dest, const uint8_t* data, size_t
     return true;
 }
 
+// What a record keeps of the entry the cart was installed from, so that the load can check both signatures again over what is on disk (pocket_backend.cpp, market_record_for).
+struct MarketProof {
+    int kind = 0;
+    int min_runtime_version = 10000;
+    std::string sha256, icon_sha256 = "none", pubkey, signature;   // the first signature and what it covers (the hash is the one the entry named)
+    std::string title, author, tag, summary, changelog, shell = "pocket";   // the words the second signature covers
+    bool present() const { return sha256.size() == 64 && pubkey.size() == 64 && signature.size() == 128; }
+};
+
 struct MarketMetaRecord {
     std::string version = "1.0.0";
     int version_code = 1;
     bool official = false;
     std::string meta_signature;   // the second signature of the entry (over its words) when it checked out; empty for a record made before it existed
+    MarketProof proof;            // empty (present() false) for a record made before the proof existed: such a record is never official at load
 };
 
 inline bool is_market_cart_official(const fs::path& dir, const std::string& slug) {
@@ -839,6 +849,12 @@ inline bool is_market_cart_official(const fs::path& dir, const std::string& slug
 // The second signature as a record keeps it: exactly 128 lower case hex digits and nothing else (it is written between quotes, and read by a plain text walk).
 inline bool is_record_meta_signature(const std::string& s) {
     if (s.size() != 128) return false;
+    for (const unsigned char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    return true;
+}
+
+inline bool is_lower_hex_of(const std::string& s, size_t n) {
+    if (s.size() != n) return false;
     for (const unsigned char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
     return true;
 }
@@ -863,15 +879,70 @@ inline bool is_valid_record_version(const std::string& v) {
     return true;
 }
 
+// One record of the file as the reader sees it (every key optional; what is missing keeps its default).
+inline MarketMetaRecord market_record_from_json(const JsonVal& v) {
+    MarketMetaRecord mr;
+    mr.version = v.str_or("version", "1.0.0");
+    mr.version_code = v.int_or("version_code", 1);
+    mr.official = v.bool_or("official", false);
+    { const std::string ms = v.str_or("meta_signature", ""); if (is_record_meta_signature(ms)) mr.meta_signature = ms; }
+    MarketProof& pr = mr.proof;
+    const std::string sha = v.str_or("sha256", ""), isha = v.str_or("icon_sha256", "none"), pk = v.str_or("pubkey", ""), sg = v.str_or("signature", "");
+    if (is_lower_hex_of(sha, 64) && is_lower_hex_of(pk, 64) && is_lower_hex_of(sg, 128) && (isha == "none" || is_lower_hex_of(isha, 64))) {
+        pr.sha256 = sha; pr.icon_sha256 = isha; pr.pubkey = pk; pr.signature = sg;
+        pr.kind = v.int_or("kind", 0) == 1 ? 1 : 0;
+        pr.min_runtime_version = v.int_or("min_runtime_version", 10000);
+        pr.title = v.str_or("title"); pr.author = v.str_or("author"); pr.tag = v.str_or("tag");
+        pr.summary = v.str_or("summary"); pr.changelog = v.str_or("changelog");
+        pr.shell = v.str_or("shell", "pocket") == "plus" ? "plus" : "pocket";
+    }
+    return mr;
+}
+
+inline std::string market_record_to_json(const std::string& slug, const MarketMetaRecord& r) {
+    std::string o = "  \"" + json_escape(slug) + "\": { \"version\": \"" + json_escape(r.version) +
+                    "\", \"version_code\": " + std::to_string(r.version_code) +
+                    ", \"official\": " + (r.official ? "true" : "false") +
+                    (r.meta_signature.empty() ? std::string() : ", \"meta_signature\": \"" + r.meta_signature + "\"");
+    if (r.proof.present()) {
+        const MarketProof& p = r.proof;
+        o += ", \"kind\": " + std::to_string(p.kind) + ", \"min_runtime_version\": " + std::to_string(p.min_runtime_version) +
+             ", \"sha256\": \"" + p.sha256 + "\", \"icon_sha256\": \"" + p.icon_sha256 + "\", \"pubkey\": \"" + p.pubkey + "\", \"signature\": \"" + p.signature +
+             "\", \"title\": \"" + json_escape(p.title) + "\", \"author\": \"" + json_escape(p.author) + "\", \"tag\": \"" + json_escape(p.tag) +
+             "\", \"summary\": \"" + json_escape(p.summary) + "\", \"changelog\": \"" + json_escape(p.changelog) + "\", \"shell\": \"" + p.shell + "\"";
+    }
+    return o + " }";
+}
+
+// The file that marks a games folder whose record file was damaged: a game of that folder without a record of its own is run as a community game (on the
+// interpreter) until it is installed again (market_record_for reads it).
+inline fs::path market_damage_marker(const fs::path& dir) { return dir / ".market_meta.damaged"; }
+
+// The file `meta_path` holds no usable records: moves it aside under the first free number (".bad1", ".bad2", ...) and writes the marker. True when both
+// are done; on false the file stays where it was (the reader keeps failing closed for the whole folder).
+inline bool move_damaged_record_aside(const fs::path& meta_path) {
+    std::error_code ec;
+    fs::path aside;
+    for (int n = 1; n < 1000; ++n) {
+        fs::path cand = meta_path;
+        cand += ".bad" + std::to_string(n);
+        if (!fs::exists(cand, ec) && !ec) { aside = cand; break; }
+    }
+    if (aside.empty()) return false;
+    static const char kNote[] = "a record file of this folder was damaged and was moved aside; games without a record run on the interpreter until they are installed again\n";
+    if (!atomic_write_bytes(market_damage_marker(meta_path.parent_path()), reinterpret_cast<const uint8_t*>(kNote), sizeof kNote - 1)) return false;   // marker first: a crash between the two steps keeps the folder on the interpreter
+    fs::rename(meta_path, aside, ec);
+    return !ec;
+}
+
 // Rewrites one record of `dir`/.market_meta.json (the other records are kept). Returns false, and writes nothing, when the
-// slug or version is not acceptable, or when the file exists but is not a JSON object whose every entry is an object: such
-// a file is the fail-closed state of market_record_for (every Market cart in the directory on the interpreter) and a
-// rewrite from an empty set would silently drop the other carts' records, handing them the JIT. The user clears that
-// state by deleting the file, after which every community Market cart already installed in `dir` has no record and runs on the
-// JIT until it is reinstalled (the TODO item "Market record file integrity" tracks a signature re-check at load).
+// slug or version is not acceptable, or when the file exists but cannot be opened. A file that opens but is not a JSON object whose
+// every entry is an object is damaged: it is moved aside (market_record_for keeps every game without a record of its own on the
+// interpreter, because the marker is written first) and the record is written into a new file. Only an official record with
+// a proof (`proof`) can be official at load.
 inline bool update_market_meta_json(const fs::path& dir, const std::string& slug,
                                     const std::string& version, int version_code, bool official = false,
-                                    const std::string& meta_signature = std::string()) {
+                                    const std::string& meta_signature = std::string(), const MarketProof* proof = nullptr) {
     if (slug.empty() || !is_valid_record_version(version)) return false;
     for (const unsigned char c : slug)
         if (!(std::islower(c) || std::isdigit(c) || c == '_' || c == '-')) return false;
@@ -882,34 +953,58 @@ inline bool update_market_meta_json(const fs::path& dir, const std::string& slug
         std::ifstream in(meta_path, std::ios::binary);
         if (in) {
             std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();
             JsonVal root;
-            if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return false;
-            for (const auto& kv : root.oval) {
-                if (kv.second.type != JsonVal::Obj) return false;
-                MarketMetaRecord mr;
-                mr.version = kv.second.str_or("version", "1.0.0");
-                mr.version_code = kv.second.int_or("version_code", 1);
-                mr.official = kv.second.bool_or("official", false);
-                { const std::string ms = kv.second.str_or("meta_signature", ""); if (is_record_meta_signature(ms)) mr.meta_signature = ms; }
-                records[kv.first] = std::move(mr);
+            bool damaged = !JsonParser(raw).parse(root) || root.type != JsonVal::Obj;
+            if (!damaged)
+                for (const auto& kv : root.oval)
+                    if (kv.second.type != JsonVal::Obj) damaged = true;
+            if (damaged) {
+                if (!move_damaged_record_aside(meta_path)) return false;
+            } else {
+                for (const auto& kv : root.oval) records[kv.first] = market_record_from_json(kv.second);
             }
         } else if (fs::exists(meta_path, ec)) {
             return false;   // present but unreadable: do not rebuild it from nothing
         }
     }
-    records[slug] = MarketMetaRecord{version, version_code, official, official && is_record_meta_signature(meta_signature) ? meta_signature : std::string()};
+    MarketMetaRecord nr{version, version_code, official, official && is_record_meta_signature(meta_signature) ? meta_signature : std::string(), MarketProof{}};
+    if (official && proof && proof->present() && is_lower_hex_of(proof->sha256, 64) && is_lower_hex_of(proof->pubkey, 64) && is_lower_hex_of(proof->signature, 128) &&
+        (proof->icon_sha256 == "none" || is_lower_hex_of(proof->icon_sha256, 64)))
+        nr.proof = *proof;
+    records[slug] = std::move(nr);
     std::string out = "{\n";
     size_t i = 0;
     for (const auto& kv : records) {
-        out += "  \"" + json_escape(kv.first) + "\": { \"version\": \"" + json_escape(kv.second.version) +
-               "\", \"version_code\": " + std::to_string(kv.second.version_code) +
-               ", \"official\": " + (kv.second.official ? "true" : "false") +
-               (kv.second.meta_signature.empty() ? std::string() : ", \"meta_signature\": \"" + kv.second.meta_signature + "\"") + " }";
+        out += market_record_to_json(kv.first, kv.second);
         if (++i < records.size()) out += ",";
         out += "\n";
     }
     out += "}\n";
     return atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
+}
+
+// The record of `slug` in `dir`/.market_meta.json, when the file is a usable one and has it.
+inline bool market_read_record(const fs::path& dir, const std::string& slug, MarketMetaRecord* out) {
+    std::ifstream in(dir / ".market_meta.json", std::ios::binary);
+    if (!in) return false;
+    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    JsonVal root;
+    if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return false;
+    const JsonVal* rec = root.get(slug);
+    if (!rec || rec->type != JsonVal::Obj) return false;
+    *out = market_record_from_json(*rec);
+    return true;
+}
+
+// The hash of a cart file as it is on disk; false when it cannot be read (or is longer than a cart may be).
+inline bool market_file_sha256(const fs::path& file, std::string* hex) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return false;
+    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (raw.size() > size_t(ember::console::kMaxSourceBytes)) return false;
+    *hex = ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
+    return true;
 }
 
 // The record on disk speaks for an installed cart that the console's catalog does not list as a file of the games folder (the
@@ -941,14 +1036,14 @@ inline int install_over_record_error(const fs::path& dir, const std::string& slu
 // provisional record stays).
 inline bool install_cart_files(const fs::path& dir, const std::string& slug, const std::vector<uint8_t>& src,
                                const std::vector<uint8_t>& icon, const std::string& version, int version_code,
-                               bool official, int fail_after = 0, const std::string& meta_signature = std::string()) {
+                               bool official, int fail_after = 0, const std::string& meta_signature = std::string(), const MarketProof* proof = nullptr) {
     if (!update_market_meta_json(dir, slug, version, version_code, /*official=*/false)) return false;   // nothing written yet
     if (fail_after == 1) return false;
     if (!atomic_write_bytes(dir / (slug + ".ember"), src.data(), src.size())) return false;
     if (!icon.empty()) atomic_write_bytes(dir / (slug + ".bmp"), icon.data(), icon.size());
     if (fail_after == 2) return false;
     // The cart is in place; a failure here leaves the provisional (community) record, which is the safe side.
-    return update_market_meta_json(dir, slug, version, version_code, official, meta_signature);
+    return update_market_meta_json(dir, slug, version, version_code, official, meta_signature, proof);
 }
 
 // ------------------------------------------------------------------ MarketHost
@@ -1016,6 +1111,33 @@ inline int add_fetched_entry(const FetchedEntry& fe, FetchedEntry* kept) {
     return idx;
 }
 
+
+// What the record of an installed official release keeps (the entry as the client holds it after add_fetched_entry: `meta_signature` only when it checked out).
+inline MarketProof market_proof_of(const FetchedEntry& fe) {
+    MarketProof p;
+    p.kind = fe.kind == 1 ? 1 : 0;
+    p.min_runtime_version = fe.min_runtime_version;
+    p.sha256 = fe.sha256;
+    p.icon_sha256 = (fe.icon_sha256.empty() ? std::string("none") : fe.icon_sha256);
+    p.pubkey = fe.pubkey;
+    p.signature = fe.signature;
+    p.title = fe.title; p.author = fe.author; p.tag = fe.tag; p.summary = fe.summary; p.changelog = fe.changelog;
+    p.shell = fe.shell == "plus" ? "plus" : "pocket";
+    return p;
+}
+
+// A record made before the proof existed says official but cannot prove it, so the start runs it on the interpreter. When the catalog names the same release as an
+// official one (the caller has asked the console: `fe` is an entry that checked out as official) and the file on disk is exactly the signed file, the record is written
+// again with the proof: no new download. True when the record was renewed.
+inline bool market_renew_record(const fs::path& dir, const FetchedEntry& fe) {
+    if (fe.kind != 0) return false;
+    MarketMetaRecord rec;
+    if (!market_read_record(dir, fe.slug, &rec) || !rec.official || rec.proof.present() || rec.version_code != fe.version_code) return false;
+    std::string have;
+    if (!market_file_sha256(dir / (fe.slug + ".ember"), &have) || have != fe.sha256) return false;
+    const MarketProof proof = market_proof_of(fe);
+    return update_market_meta_json(dir, fe.slug, rec.version, rec.version_code, true, fe.meta_signature, &proof);
+}
 
 struct RefreshResult {
     bool done = false;
@@ -1470,6 +1592,15 @@ private:
         if (ir.done) apply_install(ir);
     }
 
+    void renew_old_records() {
+        if (install_dir_.empty()) return;
+        for (size_t i = 0; i < cached_entries_.size(); ++i) {
+            if (ec_market_entry_official(int(i)) != 1) continue;
+            if (market_renew_record(fs::path(install_dir_), cached_entries_[i]) && !quiet_)
+                std::printf("MARKET RENEW slug=%s: the record was made before it kept its proof; the file is the signed one, the record is written again\n", cached_entries_[i].slug.c_str());
+        }
+    }
+
     void apply_refresh(const RefreshResult& r) {
         if (r.err != 0) {
             ec_market_set_state(ember::console::kMarketError, r.err);
@@ -1494,6 +1625,7 @@ private:
                 cached_entries_.push_back(std::move(kept));
             }
         }
+        renew_old_records();
         ec_market_set_state(ember::console::kMarketReady, 0);
         if (!quiet_) {
             std::printf("MARKET REFRESH count=%d latest_rt=%d\n", ec_market_entry_count(), r.latest_runtime);
@@ -1535,7 +1667,9 @@ private:
         const std::string icon_sha = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].icon_sha256 : std::string("none");
         const bool icon_ok = kind == 0 && market_icon_writable(r.icon_bytes, icon_sha);
         const std::string meta_sig = (is_official && size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].meta_signature : std::string();
-        if (!install_cart_files(dest_dir, slug, r.src_bytes, icon_ok ? r.icon_bytes : no_icon, ver, vc, is_official, 0, meta_sig)) {
+        MarketProof proof;
+        if (is_official && size_t(r.idx) < cached_entries_.size()) proof = market_proof_of(cached_entries_[size_t(r.idx)]);
+        if (!install_cart_files(dest_dir, slug, r.src_bytes, icon_ok ? r.icon_bytes : no_icon, ver, vc, is_official, 0, meta_sig, &proof)) {
             ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrStorage);
             return;
         }

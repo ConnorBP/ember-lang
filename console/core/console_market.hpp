@@ -81,6 +81,27 @@ int market_get_last_installed_idx();
 void market_clear_entries();
 int market_set_dev_pubkey(const uint8_t* pub32);
 
+// What an installed cart's record keeps of the entry it was installed from: the fields the first signature covers, the key and the signature.
+struct MarketRecordClaim {
+    int kind = 0;
+    std::string slug, version;
+    int version_code = 0;
+    int min_runtime_version = 10000;
+    std::string icon_sha256_hex;   // "none" when the release has no picture
+    std::string pubkey_hex, sig_hex;
+};
+// The words the second signature covers, as kept with the record.
+struct MarketRecordWords {
+    std::string title, author, tag, summary, changelog, shell, meta_sig_hex;
+};
+// True when the first signature of the record is right for the bytes on disk (`actual_sha256_hex` is their hash) and its key is the pinned (or the test) key. The answers are
+// remembered per input, so the same file is checked once.
+bool market_record_signature_ok(const MarketRecordClaim& c, const std::string& actual_sha256_hex);
+// How many record checks were really made (not answered from the memory of earlier ones); for tests.
+int market_record_checks_made();
+// True when the second signature of the record covers exactly these words (and the key is an official one).
+bool market_record_words_ok(const MarketRecordClaim& c, const std::string& actual_sha256_hex, const MarketRecordWords& w);
+
 int market_add_entry(int kind, const char* slug, const char* title, const char* author,
                      const char* tag, const char* version, int version_code,
                      int min_runtime_version, int size_bytes, const char* sha256_hex,

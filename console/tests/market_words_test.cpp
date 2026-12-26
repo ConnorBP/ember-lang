@@ -80,7 +80,8 @@ int main() {
             // the record of an install: the second signature only for an official release whose second signature checked out; the readers of the file all still read it
             const std::vector<uint8_t> src(cart.begin(), cart.end()), no_icon;
             const std::string slug = fe.slug;
-            check(install_cart_files(dir, slug, src, no_icon, fe.version, fe.version_code, official, 0, kept.meta_signature), fe.slug + ": the record is written");
+            const MarketProof proof = market_proof_of(kept);
+            check(install_cart_files(dir, slug, src, no_icon, fe.version, fe.version_code, official, 0, kept.meta_signature, &proof), fe.slug + ": the record is written");
             const std::string text = slurp(dir + "/.market_meta.json");
             JsonVal rec_root;
             check(parse(text, rec_root), fe.slug + ": the record file is JSON");
@@ -89,13 +90,15 @@ int main() {
             check(rec && rec->str_or("meta_signature", "") == (want_kept ? fe.meta_signature : std::string()), fe.slug + ": the record " + (want_kept ? "keeps" : "has no") + " second signature");
             check(ember::pocket::market_record_for(dir, slug) == (official ? ember::pocket::MarketRecord::Official : ember::pocket::MarketRecord::Community), fe.slug + ": the JIT trust rule reads the record the same way");
             check(is_market_cart_official(dir, slug) == official, fe.slug + ": is_market_cart_official agrees");
+            // the words kept with the record are shown only when the second signature covers them (an entry whose words had no signature has none to show)
+            check(ember::pocket::market_record_words(dir, slug).shown == want_kept, fe.slug + ": the words of the record are " + (want_kept ? "shown" : "not shown"));
         }
         if (pass == 0) {
             check(right >= 2 && none >= 2 && wrong >= 8, "the catalog has right, missing and wrong second signatures (" + std::to_string(right) + ", " + std::to_string(none) + ", " + std::to_string(wrong) + ")");
             // the older record is still there, and every reader still reads the file with the new key in it
             const std::string text = slurp(dir + "/.market_meta.json");
             check(text.find("\"old_cart\": { \"version\": \"1.0.0\", \"version_code\": 3, \"official\": true }") != std::string::npos && !has_sig(text.substr(0, text.find("\"words_"))), "an older record without the key is written back as it was");
-            check(ember::pocket::market_record_for(dir, "old_cart") == ember::pocket::MarketRecord::Official, "the JIT trust rule reads the older record");
+            check(ember::pocket::market_record_for(dir, "old_cart") == ember::pocket::MarketRecord::Community, "the JIT trust rule reads an older record (no proof) as a community record");
             // the console's own reader of the file (the catalog of the games folder: plain text walk): a record with the key in it and one without
             ember::console::catalog_set_scripts_dir(dir.c_str());
             int found = 0;
