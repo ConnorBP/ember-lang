@@ -839,6 +839,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       // sprites with distances that cross the edge of the rectangle (the away planes are used; they never mark a pixel outside the one call)
       {vd + "sprites.ember", "shade(land);", "shade(30, 20, 100, 90, land);", "", ""}};
   int fused_cases = 0, compared = 0;
+  bool err_done = false;
   for (const Case& cs : cases) {
     std::string src;
     if (!read_file(cs.file, src)) { ok(false, "fused: read " + cs.file); continue; }
@@ -893,6 +894,21 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
         std::vector<uint8_t> D;
         if (window(2, level, true, D, nullptr)) ok(D != O, "fused control: " + tag + ": a palette taken over in the frame is seen by the comparison");
+      }
+      if (variant == 0 && fb > 0 && !err_done) {   // a GL error in the fused pass: it is not tried again every frame (the display drew from the frame before), and the plain pass draws
+        err_done = true;
+        std::vector<uint8_t> E1, E2, E3;
+        long long f1 = -1, f2 = -1, f3 = -1;
+        sg.test_force_fused_error(true);
+        const bool w1 = window(2, level, false, E1, &f1);
+        sg.test_force_fused_error(false);   // (the driver is fine again from here on, but a pass that failed stays off)
+        const bool failed = sg.fuse_failed();
+        const bool w2 = window(2, level, false, E2, &f2);
+        ok(w1 && w2 && f1 == 0 && failed && f2 == 0 && sg.fuse_failed(), "fused error: one GL error turns the fused pass off, it is not tried again (" + std::to_string(f1) + ", " + std::to_string(f2) + " fused frames)");
+        ok(w2 && E2 == O, "fused error: the frame after the error is the separate passes' window");
+        sg.test_clear_fuse_failed();   // the context is made again: the fused pass is back
+        const bool w3 = window(2, level, false, E3, &f3);
+        ok(w3 && f3 > 0 && E3 == O, "fused error: after the failure is cleared the fused pass draws again and the same window (" + std::to_string(f3) + ")");
       }
     }
     ec_shade_host(0);

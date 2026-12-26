@@ -173,6 +173,11 @@ class ShaderGl {
   unsigned draw_fused(unsigned lut_tex, double level);
   bool fused_pending() const { return pend_valid_; }
   long long fused_frames() const { return fused_frames_; }
+  // A GL error in the fused pass turns the fused pass off (until the context is made again): the display then draws as it does without it, not from last frame's texture.
+  bool fuse_failed() const { return fuse_failed_; }
+  // For tests: make the fused passes fail as if the driver had given an error; and clear a failure as a new context does.
+  void test_force_fused_error(bool on) { force_fused_error_ = on; }
+  void test_clear_fuse_failed() { fuse_failed_ = false; }
   long long renders() const { return (long long)frame_no_; }   // the pictures with shader calls drawn so far (render() calls)
   unsigned idx_tex() const { return o_idx_.tex; }
   unsigned lvl_tex() const { return o_lvl_.tex; }
@@ -297,6 +302,7 @@ class ShaderGl {
   CallDesc pend_;
   long long fused_frames_ = 0;
   bool fuse_failed_ = false;
+  bool force_fused_error_ = false;
   int vox_rows_[3] = {0, 0, 0};
   int look_ver_ = -1, vox_display_ = -1, vox_dims_[4] = {0, 0, 0, 0};
   long long vox_calls_ = 0, vox_bytes_ = 0;

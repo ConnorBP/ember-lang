@@ -1127,8 +1127,8 @@ bool ShaderGl::last_read_back(uint8_t* idx, uint8_t* lvl) {
 
 // The fused pass's target: three attachments, made once (false: the context cannot, the frame is drawn as before).
 bool ShaderGl::make_fused_target() {
+  if (fuse_failed_) return false;   // (a pass that gave an error is not tried again, whether or not its target was made)
   if (f_fbo_) return true;
-  if (fuse_failed_) return false;
   f_cells_.tex = make_tex(kW, kH, RGBA, nullptr);
   g_.GenFramebuffers(1, &f_fbo_);
   g_.bind_fbo(FRAMEBUFFER, f_fbo_);
@@ -1178,7 +1178,7 @@ unsigned ShaderGl::draw_fused(unsigned lut_tex, double level) {
   g_.Clear(COLOR_BUFFER_BIT);
   g_.draw(TRIANGLE_STRIP, 0, 4);
   g_.bind_fbo(FRAMEBUFFER, 0);
-  if (g_.GetError() != NO_ERROR_) return 0;
+  if (g_.GetError() != NO_ERROR_ || force_fused_error_) { fuse_failed_ = true; return 0; }   // not tried again every frame (a driver that errors each time would otherwise draw from the frame before)
   ++fused_frames_;
   return f_cells_.tex;
 }

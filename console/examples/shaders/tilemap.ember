@@ -1,0 +1,99 @@
+// A tile map drawn by a shader. Four tiles are sprites (8 x 8); the map says which tile goes where (20 x 18 tiles); for each pixel the shader looks up
+// its tile and reads one pixel of it with `sget(id, x, y)`: 0 to 15, or -1 where the sprite is clear (the pixel then stays what the game drew under it).
+// The sprites are uploaded when they change, the map is a `u8` array like any other. Try a tile of your own in `sprite(...)`, or move the map with the ARROWS.
+global level: u8[360];
+global scroll: i64 = 0;
+
+fn art() {
+    sprite(r"""
+        33333333
+        33233333
+        33333323
+        33333333
+        32333333
+        33333233
+        33323333
+        33333333
+    """, 0);
+    water(0);
+    sprite(r"""
+        88888888
+        8ccccccc
+        88888888
+        c8cccccc
+        88888888
+        8ccccccc
+        88888888
+        c8cccccc
+    """, 2);
+    sprite(r"""
+        ..dddd..
+        .dddedd.
+        dddddddd
+        dedddddd
+        .dddddd.
+        ...99...
+        ...99...
+        ..9999..
+    """, 3);
+}
+
+// the water tile has two pictures; defining a sprite again sends only that sprite's rows to the graphics chip
+fn water(phase: i64) {
+    if (phase == 0) {
+        sprite(r"""
+            55555555
+            5a555a55
+            55555555
+            555a5555
+            55555a55
+            5a555555
+            55555555
+            555a5a55
+        """, 1);
+    } else {
+        sprite(r"""
+            55555555
+            555a5555
+            55555a55
+            55555555
+            5a555a55
+            55555555
+            555a5a55
+            5a555555
+        """, 1);
+    }
+}
+
+// the tile of a map cell; the map wraps, so it can scroll without end
+fn tile(tx: i64, ty: i64) -> i64 {
+    return level[((ty + 18) % 18) * 20 + ((tx + 20) % 20)] as i64;
+}
+
+@shader
+fn tiles(x: f32, y: f32) -> i64 {
+    let px: i64 = (x as i64) + scroll;
+    let py: i64 = y as i64;
+    return sget(tile(px / 8, py / 8), px & 7, py & 7);   // a clear pixel of a tree gives -1: what the game drew there stays
+}
+
+@entry
+fn boot() -> i64 {
+    art();
+    for (let mut i: i64 = 0; i < 360; i += 1) {
+        let h: i64 = (i * 7 + (i / 20) * 13) % 11;
+        level[i] = (h < 6 ? 0 : (h < 8 ? 1 : (h < 10 ? 2 : 3))) as u8;
+    }
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    if (btn(0)) { scroll = (scroll + 159) % 160; }
+    if (btn(1)) { scroll = (scroll + 1) % 160; }
+    if (frame() % 8 == 3) { water((frame() / 8 + 1) % 2); }   // the sea moves
+    if (frame() % 4 == 0) { scroll = (scroll + 1) % 160; }   // it drifts by itself
+    cls(11);
+    shade(tiles);
+    color(7); cursor(2, 2); text("TILES");
+}

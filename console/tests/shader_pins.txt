@@ -28,6 +28,7 @@ console/examples/shaders/pond.ember 2 4574 2505507f55766308
 console/examples/shaders/sand.ember 0 10567 b27f029cd577dc0c
 console/examples/shaders/sand.ember 1 11178 728cc8b3d64bfa88
 console/examples/shaders/sunlit.ember 0 24904 2dcec706f1b5b55e
+console/examples/shaders/tilemap.ember 0 4743 01d38c54a97d88a7
 console/examples/shaders/tunnel.ember 0 5107 9ed563641751bad1
 console/examples/shaders/voxel.ember 0 6893 329eafaca9fe7bb7
 console/examples/shaders/warp.ember 0 4068 68681be1cd36d514
@@ -59,6 +60,7 @@ console/tests/shaders/noise.ember 0 11663 0c7f754d7a8e3e34
 console/tests/shaders/plasma.ember 0 3967 99d874f38d98ec10
 console/tests/shaders/return_neg.ember 0 3942 77e214bd07b683c1
 console/tests/shaders/smoothstep.ember 0 4624 fda9e4c1832f29a7
+console/tests/shaders/switch_pick.ember 0 6399 6fcc7a4f7f2fd488
 console/tests/shaders/turns.ember 0 10309 e1117f59386fede8
 console/tests/shaders/vectors.ember 0 6106 a546975411ec488a
 console/tests/shaders/vox_leave.ember 0 24134 5d7c73445fa05ba7
@@ -67,6 +69,7 @@ console/tests/shaders/vox_top.ember 0 21350 1258436d74ebfd34
 console/tests/shaders/warp.ember 0 4068 68681be1cd36d514
 console/tests/shaders/water.ember 0 4322 52086e5428458757
 console/tests/shaders/words32.ember 0 11757 1e459207d72c68e5
+console/tests/shaders/zero_div.ember 0 4318 e8b5eedcbcadf524
 console/tests/shaders_vox/big.ember refused
 console/tests/shaders_vox/changes.ember 0 23875 f6caa084dfa940d5
 console/tests/shaders_vox/endless_view.ember 0 31478 f7e85a1d9fed7bc9

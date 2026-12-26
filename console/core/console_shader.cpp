@@ -1,5 +1,6 @@
 // console_shader.cpp - see console_shader.hpp. Four parts: the compile-time pre-pass, the hidden natives, the frame list of
 // `shade` calls with the CPU version that resolves them, and the ec_shade_* ABI hosts that draw shaders themselves use.
+#include <set>
 #include "load_timing.hpp"
 #include "console_shader.hpp"
 #include "console_noise.hpp"
@@ -170,8 +171,6 @@ std::string shader_plain_message(const std::string& msg) {
         return msg + ": write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
     // The language may add a guess of its own ("; did you mean 'pget'?"); here the shader's advice is the better one.
     auto unknown = [&](const char* name) { const std::string m = std::string("unknown function '") + name + "'"; return msg == m || msg.rfind(m + ";", 0) == 0; };
-    if (unknown("sget"))
-        return msg.substr(0, msg.find(';')) + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
     if (unknown("before") || unknown("before_light"))
         return msg.substr(0, msg.find(';')) + ": only a shader can read the picture of the tick before (the game cannot). Write it inside an `@shader` function, or read the screen with `pget` while you draw";
     if (unknown("walk"))
@@ -656,6 +655,9 @@ int64_t n_bits(int64_t a) { return __builtin_popcount(uint32_t(uint64_t(a))); }
 int64_t n_low_bit(int64_t a) { const uint32_t v = uint32_t(uint64_t(a)); return v == 0 ? -1 : __builtin_ctz(v); }
 // the clamp of the chip's float to int cast (e_f2i); a NaN is the lowest whole number, as measured on Mesa and Mali (J7, plan 10.13); for a float the pre-pass could not type before (shader_wrap32)
 float n_sat(float x) { return x != x ? -2147483648.0f : x < -2147483648.0f ? -2147483648.0f : (x > 2147483520.0f ? 2147483520.0f : x); }
+// `/` and `%` of whole numbers in shader code when the divisor may be 0 (shader_wrap32): 0, as the chip's e_idiv and e_imod give; the lowest 32-bit number by -1 stays itself
+int64_t n_zdiv(int64_t a, int64_t b) { return b == 0 ? 0 : (b == -1 ? (a == -2147483648LL ? a : -a) : a / b); }
+int64_t n_zmod(int64_t a, int64_t b) { return (b == 0 || b == -1) ? 0 : a % b; }
 int64_t n_g32(int64_t v) { return v > 2147483647 ? 2147483647 : (v < -2147483648LL ? -2147483648LL : v); }   // a global whole number as the chip gets it (gpu_view)
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
 // `frame()` is this one name in every function of a cart with a shader: in a pixel it is the tick of its `shade` call (what the chip gets as u_view.z),
@@ -835,6 +837,15 @@ bool g_state_host = false;               // the side that drew when the last tic
 std::vector<ShadeCall> g_fills;          // the `fill` calls of this tick, in order, not yet worked out (the processor does it at the end of the tick, a chip draws them first)
 bool g_any_grid = false;                 // some shader of the set fills a grid
 int g_fills_logged = 0;
+// The messages an author needs go to the cart's log (the page and the native program show it), once per cart and cause, with the shader's name and line.
+std::set<std::string> g_said;
+void shader_say(const std::string& cause, const ShaderEntry* se, const std::string& text) {
+    const std::string key = cause + (se ? "/" + se->name : std::string());
+    if (!g_said.insert(key).second) return;
+    const std::string line = "shader" + (se ? " '" + se->name + "' (line " + std::to_string(se->loc.line) + ")" : std::string()) + ": " + text;
+    std::fprintf(stderr, "console: %s\n", line.c_str());
+    device_log_text(line);
+}
 std::shared_ptr<const LastPic> g_last;   // the picture shown at the end of the last tick (kept here only while the processor draws; a host that draws keeps it on the chip)
 int g_last_epoch = 1;                    // goes up whenever the picture before is forgotten (a load, a hot swap, a reset): a host clears what it holds
 bool g_any_last = false;                 // some shader of the set reads before()
@@ -964,8 +975,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
                 if (!reported) {
                     reported = true;
                     if (g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)   // the screen says it in every picture, the log a few times
-                    std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d%s%s%s: its pixel is colour 0\n", se.name.c_str(), x, y,
-                                 g_stop_line > 0 ? (" (line " + std::to_string(g_stop_line) + ": ").c_str() : "", g_stop_reason.c_str(), g_stop_line > 0 ? ")" : "");
+                    shader_say("stop" + std::to_string(g_stop_line) + g_stop_reason, &se, "stopped on the CPU at pixel " + std::to_string(x) + "," + std::to_string(y) + (g_stop_line > 0 ? " (line " + std::to_string(g_stop_line) + ": " + g_stop_reason + ")" : std::string()) + ": its pixel is colour 0");
                     g_stop_for_label = g_stop_reason.find("budget") == std::string::npos && g_stop_line > 0 ? g_stop_line : 0;
                 }
             }
@@ -979,7 +989,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
         }
     if (g_picture_units_left <= 0) {   // the work limit of the picture: what is left of it is colour 0
-        if (!g_picture_limit_hit) std::fprintf(stderr, "console: shader '%s' and the others of this picture are too heavy for the processor: the rest of the picture is colour 0, and the cart's later pictures are drawn without shaders\n", se.name.c_str());
+        if (!g_picture_limit_hit) shader_say("heavy", &se, "and the others of this picture are too heavy for the processor: the rest of the picture is colour 0, and the cart's later pictures are drawn without shaders");
         g_picture_limit_hit = true;
         g_cpu_stopped = true;
     }
@@ -1036,17 +1046,16 @@ void run_fills() {
                     if (!reported) {
                         reported = true;
                         if (g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)
-                            std::fprintf(stderr, "console: grid shader '%s' stopped on the CPU at cell %d,%d%s%s%s: its cell is 0\n", se.name.c_str(), x, y,
-                                         g_stop_line > 0 ? (" (line " + std::to_string(g_stop_line) + ": ").c_str() : "", g_stop_reason.c_str(), g_stop_line > 0 ? ")" : "");
+                            shader_say("gstop" + std::to_string(g_stop_line) + g_stop_reason, &se, "grid shader stopped on the CPU at cell " + std::to_string(x) + "," + std::to_string(y) + (g_stop_line > 0 ? " (line " + std::to_string(g_stop_line) + ": " + g_stop_reason + ")" : std::string()) + ": its cell is 0");
                     }
                 }
                 gb.nxt[size_t(y) * size_t(gb.w) + size_t(x)] = uint32_t(v);
             }
         if (fails >= 8 && g_stop_lines_logged < kStopLinesPerModule && ++g_stop_lines_logged > 0)   // the loops give up after eight stops in a row: every cell after them stays 0
-            std::fprintf(stderr, "console: grid shader '%s' stopped on eight cells in a row: the rest of the grid is 0\n", se.name.c_str());
+            shader_say("eight", &se, "grid shader stopped on eight cells in a row: the rest of the grid is 0");
         if (g_picture_units_left <= 0) {   // the work limit: this fill stops where it was, the grid keeps what it held and the cart's later fills are not tried
             whole = false;
-            if (!g_picture_limit_hit) std::fprintf(stderr, "console: grid shader '%s' and the others of this picture are too heavy for the processor: the grid stays as it was, and the cart's later pictures are not worked out\n", se.name.c_str());
+            if (!g_picture_limit_hit) shader_say("heavygrid", &se, "grid shader and the others of this picture are too heavy for the processor: the grid stays as it was, and the cart's later pictures are not worked out");
             g_picture_limit_hit = true;
             g_cpu_stopped = true;
         }
@@ -1120,7 +1129,7 @@ void n_shade(int64_t rect, int64_t idx) {
         if (g_calls.size() >= size_t(kMaxShadeCalls)) {
             if (!g_over_logged) {
                 g_over_logged = true;
-                std::fprintf(stderr, "console: more than %d shade calls in one picture: the later ones draw nothing (a shader that reads the picture and a cart that never clears it with `cls` build each tick on the one before: after 8 ticks nothing more can be kept)\n", kMaxShadeCalls);
+                shader_say("over", &g_set->list[size_t(idx)], "more than " + std::to_string(kMaxShadeCalls) + " shade calls in one picture: the later ones draw nothing (a shader that reads the picture and a cart that never clears it with `cls` build each tick on the one before: after 8 ticks nothing more can be kept)");
             }
             return;
         }
@@ -1164,14 +1173,13 @@ void n_shade(int64_t rect, int64_t idx) {
             c.pw = std::max(c.pw, 2); c.ph = std::max(c.ph, 2);
             mine = work(se, w, h, c.pw, c.ph);
             if (sum + mine <= kShaderFrameCostLimit) {
-                if (!g_cost_logged) std::fprintf(stderr, "console: `%s` is drawn in pixels of %d x %d, the picture may take %lld ms\n", se.name.c_str(), c.pw, c.ph, (long long)((sum + mine) / 1000000));
+                if (!g_cost_logged) shader_say("coarse", &se, "drawn in pixels of " + std::to_string(c.pw) + " x " + std::to_string(c.ph) + ", the picture may take " + std::to_string((long long)((sum + mine) / 1000000)) + " ms");
                 g_picture_coarse = true;
                 g_cost_logged = true;
             }
         }
         if (sum + mine > kShaderFrameCostLimit) {
-            if (!g_cost_logged) std::fprintf(stderr, "console: `%s` is left out: the pictures of this tick may take %lld ms, the limit is %lld ms\n", se.name.c_str(), (long long)((sum + mine) / 1000000),
-                         (long long)(kShaderFrameCostLimit / 1000000));
+            if (!g_cost_logged) shader_say("cut", &se, "left out: the pictures of this tick may take " + std::to_string((long long)((sum + mine) / 1000000)) + " ms, the limit is " + std::to_string((long long)(kShaderFrameCostLimit / 1000000)) + " ms");
             g_picture_cut = true;
             g_cost_logged = true;
             return;
@@ -1231,14 +1239,13 @@ void n_fill(int64_t idx) {
     const ShaderEntry& se = g_set->list[size_t(idx)];
     if (se.grid < 0 || size_t(se.grid) >= g_grids.size()) return;
     if (g_fills.size() >= size_t(kMaxShadeCalls)) {
-        if (g_fills_logged++ < 4) std::fprintf(stderr, "console: more than %d fill calls in one picture: the later ones do nothing\n", kMaxShadeCalls);
+        if (g_fills_logged++ < 4) shader_say("fillover", &se, "more than " + std::to_string(kMaxShadeCalls) + " fill calls in one picture: the later ones do nothing");
         return;
     }
     int64_t sum = 0;   // the work of all fills of one picture, counted like the shade calls' (plan 10.1): over the limit, the fill is left out
     for (const ShadeCall& o : g_fills) { const ShaderEntry& oe = g_set->list[size_t(o.shader)]; sum += int64_t(oe.gw) * oe.gh * std::max<int64_t>(oe.g.cost, 1); }
     if (sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1) > kShaderFrameCostLimit) {
-        if (!g_cost_logged) std::fprintf(stderr, "console: `fill(%s)` is left out: the fills of this tick may take %lld ms, the limit is %lld ms\n", se.name.c_str(),
-                                         (long long)((sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1)) / 1000000), (long long)(kShaderFrameCostLimit / 1000000));
+        if (!g_cost_logged) shader_say("fillcut", &se, "`fill` is left out: the fills of this tick may take " + std::to_string((long long)((sum + int64_t(se.gw) * se.gh * std::max<int64_t>(se.g.cost, 1)) / 1000000)) + " ms, the limit is " + std::to_string((long long)(kShaderFrameCostLimit / 1000000)) + " ms");
         g_picture_cut = true;
         g_cost_logged = true;
         return;
@@ -1298,6 +1305,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_fill_units_used = 0;
     g_stop_lines_logged = 0;
     g_cost_logged = false;
+    g_said.clear();
 }
 
 // The picture before is forgotten, and so is what the live calls saw of it: they are drawn again from an empty picture (a host that lost its graphics context
@@ -1484,6 +1492,8 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__fract", F, {F}, (void*)&n_fract);
     b.add("__sat", F, {F}, (void*)&n_sat);
     b.add("__g32", I, {I}, (void*)&n_g32);
+    b.add("__zdiv", I, {I, I}, (void*)&n_zdiv);
+    b.add("__zmod", I, {I, I}, (void*)&n_zmod);
     // the type-dispatched ones: sema picks min_f32 / min_i64 by the arguments (see the `__min` hook in sema.cpp); these
     // entries make the names exist
     b.add("__min", I, {I, I}, (void*)&n_lit);
@@ -1573,6 +1583,7 @@ EC_API int ec_shader_array_id(int k, int a) {
 }
 EC_API const uint8_t* ec_shader_array_data(int k, int a) {
     const ShaderEntry* s = shader_at(k);
+    if (s && a >= 0 && size_t(a) < s->g.arrays.size() && s->g.arrays[size_t(a)].off == kSpriteSheetOff) return device_sprite_sheet();
     return (s && g_globals && a >= 0 && size_t(a) < s->g.arrays.size()) ? g_globals + s->g.arrays[size_t(a)].off : nullptr;
 }
 // What the work limit of one picture did since the last call of this function (plan 10.1): bit 0 a call drawn in 2 x 2, bit 1 a call left out. Clears.

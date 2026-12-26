@@ -1,0 +1,69 @@
+// switch in a shader: the first label that fits, `default` wherever it stands when none does, an empty label shares the next body,
+// `|` and `..=` labels, `break` in the middle of a case, `return` in a case, `continue` that belongs to the loop around the switch, a bool subject
+fn pick(v: i64) -> i64 {
+    let mut r: i64 = 0;
+    switch (v) {
+        case 0:
+        case 1:
+            r = 10;
+            break;
+        case 2 | 3:
+            r = 20;
+            break;
+        default:
+            r = 99;
+            break;
+        case 5..=7:
+            if (v == 6) {
+                r = 66;
+                break;
+            } else {
+                r = 50 + v;
+                break;
+            }
+        case -1:
+            return 77;
+    }
+    return r + 1;
+}
+
+fn loopy(v: i64) -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        switch ((v + i) % 4) {
+            case 0:
+                continue;
+            case 1:
+                s += 1;
+                break;
+            default:
+                s += 10;
+                break;
+        }
+        s += 100;
+    }
+    return s;
+}
+
+fn flag(v: i64) -> i64 {
+    switch (v > 3) {
+        case true:
+            return 3;
+        case false:
+            return 1;
+    }
+    return 0;
+}
+
+@shader
+fn sw(x: f32, y: f32) -> i64 {
+    let v: i64 = ((x as i64) / 10) % 11 - 2;      // -2 to 8
+    let w: i64 = (y as i64) / 12;
+    return (pick(v) + loopy(w) / 7 + flag(v) * 2) & 15;
+}
+
+@on_tick
+fn tick() {
+    cls(0);
+    shade(sw);
+}
