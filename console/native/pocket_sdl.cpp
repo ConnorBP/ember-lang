@@ -942,7 +942,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     const double pc_hz = SDL_GetPerformanceFrequency() > 0 ? double(SDL_GetPerformanceFrequency()) : 1000000.0;
     double turn_wait_s = 0.0;       // the time of this turn spent waiting (the buffer swap, the sleep for the next tick): what is left of the turn is its work
     double turn_top_s = 0.0;        // when this turn began
-    bool panel_logged = false;      // the panel's rate is printed once, when enough swaps are seen
+    bool panel_logged = false;      // the panel's rate is printed once, when a quiet stretch of swaps has measured it
     { SDL_DisplayMode dm; if (win && SDL_GetWindowDisplayMode(win, &dm) == 0 && dm.refresh_rate > 0) overlap.set_named_hz(double(dm.refresh_rate)); }   // the rate the system names; the swaps measure the real one
     void (*gl_flush)() = nullptr;
     // EMBER_GL_COUNTS=1: what a picture costs in GL work (draws, framebuffer switches, texture uploads and their bytes). The median of the first pictures after a tick with shader
@@ -2061,7 +2061,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (perf_on) f_present_ms += swap_ms;
         {
             const double now_s = double(SDL_GetPerformanceCounter()) / freq;
-            if (!panel_logged && !opt.quiet && overlap.swaps_seen() >= ember::pocket::OverlapSwitch::kMinSwaps) {
+            if (!panel_logged && !opt.quiet && overlap.measured()) {
                 panel_logged = true;
                 std::printf("DISPLAY panel named_hz=%.1f measured_hz=%.2f\n", overlap.named_hz(), overlap.panel_hz());
                 std::fflush(stdout);

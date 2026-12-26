@@ -1,8 +1,8 @@
 // When the main loop ticks while the GPU draws (plan_ARM_SPEED round two, item 1; used by pocket_sdl.cpp, tested by pocket_overlap_test).
 // A game that cannot hold the panel's rate still runs about 60 ticks a second (up to 4 a turn catch up), so the switch counts the turns
 // that ticked, not the ticks: two seconds in a row under kRateFraction (98.8 percent) of the PANEL's rate (or of the tick rate where the panel
-// is faster than the ticks: a 144 Hz panel) of a window that ran at least kMinTicks ticks switch it on. The panel's rate is measured from the swaps (the intervals between two returns of the buffer swap, which
-// waits for the vertical sync), clamped to what the system names for the display (a 59.1 Hz panel is named 60); without a measurement the
+// is faster than the ticks: a 144 Hz panel) of a window that ran at least kMinTicks ticks switch it on. The panel's rate is measured from the swaps (a quiet
+// stretch of the returns of the buffer swap, which waits for the vertical sync), clamped to what the system names for the display (a 59.1 Hz panel is named 60); without a measurement the
 // named rate stands; without either the switch never comes on by itself (a 50 Hz panel must not trip it). It switches off again after
 // kGoodSecondsToOff good seconds in a row (the rate kept, and the busy time of a turn at most kRoomFraction of the panel's period: room to
 // spare), and changes at most kMaxChangesPerMinute times a minute (a switch-off only when no change happened in the last minute, so the
@@ -10,7 +10,6 @@
 // mistake (the busy time cannot see the GPU's share): that cart then stays on until it ends.
 #pragma once
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -25,7 +24,8 @@ public:
     static constexpr double kRoomFraction = 0.5;         // the mean busy time of a turn (all but the waits) at most this part of the panel's period
     static constexpr int kMaxChangesPerMinute = 2;
     static constexpr double kFlapSeconds = 30.0;
-    static constexpr int kMinSwaps = 30;                 // intervals needed before the measured rate is believed
+    static constexpr int kRunSwaps = 60;                 // one-period intervals in a row that make a quiet stretch (a second: the first one is over before the switch can come on)
+    static constexpr double kGapWindow = 0.3;            // an interval within this part of the period is one period long
     static constexpr double kClampLow = 0.97;            // the measured rate lies in [kClampLow, kClampHigh] of the named one
     static constexpr double kClampHigh = 1.003;
     static constexpr double kTickHz = 60.0;              // the console's tick rate: more turns a second than this cannot have a tick in them
@@ -43,33 +43,35 @@ public:
     int mode() const { return mode_; }
     // The rate the system names for the display (0 = unknown).
     void set_named_hz(double hz) { named_hz_ = hz > 0.0 ? hz : 0.0; }
-    // A buffer swap returned at `now_s` (monotonic seconds). The swap waits for the vertical sync, so two returns are a whole number of panel periods apart.
+    // A buffer swap returned at `now_s` (monotonic seconds). The swap waits for the vertical sync, so two returns are a whole number of panel
+    // periods apart, give or take a millisecond or two. The panel's rate is taken from a QUIET stretch only: kRunSwaps intervals in a row that
+    // are each one period long (within kGapWindow of the named period; of the stretch's own mean where no rate is named). Then the rate is
+    // intervals over time, and the jitter of the single returns cancels (what one interval has too much the next has too little). A stretch
+    // with late frames says nothing reliable (a late frame's swap returns in the middle of a period, and a percentile or a rounding of such
+    // intervals reads up to one percent wrong either way), so it is not used and the last quiet stretch stands: the rate belongs to the panel.
     void swapped(double now_s) {
         if (last_swap_ > 0.0) {
             const double d = now_s - last_swap_;
-            if (d > 0.002 && d < 0.1) { gaps_[next_gap_ % kGapRing] = d; ++next_gap_; }
+            const double ref = named_hz_ > 0.0 ? 1.0 / named_hz_ : (run_n_ > 0 ? run_time_ / run_n_ : d);
+            if (d > 0.0 && d >= ref * (1.0 - kGapWindow) && d <= ref * (1.0 + kGapWindow)) {
+                run_time_ += d;
+                if (++run_n_ >= kRunSwaps) { measured_hz_ = double(run_n_) / run_time_; run_n_ = 0; run_time_ = 0.0; }
+            } else {
+                run_n_ = 0; run_time_ = 0.0;
+            }
         }
         last_swap_ = now_s;
     }
-    int swaps_seen() const { return int(std::min<uint64_t>(next_gap_, kGapRing)); }
+    // True once a quiet stretch has been seen.
+    bool measured() const { return measured_hz_ > 0.0; }
     double named_hz() const { return named_hz_; }
-    // The panel's rate from the swap intervals. A single interval is a poor measure: the return of the swap jitters by a millisecond or two, so the
-    // shortest intervals are shorter than a period. The 10th percentile is therefore only a first guess of the period; every interval is then
-    // counted as the whole number of periods nearest to it, and the rate is periods over time (the jitter cancels: the intervals follow one another).
-    // Clamped to the named rate; the named rate before enough swaps are seen; 0 when neither is known. With no named rate a result under
-    // kMinBelievedHz is not a panel but a game that takes two periods for every frame: the tick rate stands in for it then.
+    // The panel's rate: the measured one, clamped to the named one; the named one before a quiet stretch was seen; 0 when neither is known.
+    // With no named rate a result under kMinBelievedHz is not a panel but a game that takes two periods for every frame: the tick rate
+    // stands in for it then.
     double panel_hz() const {
-        const int n = int(std::min<uint64_t>(next_gap_, kGapRing));
-        if (n < kMinSwaps) return named_hz_;
-        std::vector<double> v(gaps_, gaps_ + n);
-        std::nth_element(v.begin(), v.begin() + n / 10, v.end());
-        const double guess = v[size_t(n / 10)];
-        double time = 0.0, periods = 0.0;
-        for (int i = 0; i < n; ++i) { const double k = std::floor(gaps_[i] / guess + 0.5); time += gaps_[i]; periods += k < 1.0 ? 1.0 : k; }
-        double hz = periods / time;
-        if (named_hz_ > 0.0) hz = std::min(std::max(hz, named_hz_ * kClampLow), named_hz_ * kClampHigh);
-        else if (hz < kMinBelievedHz) hz = kTickHz;
-        return hz;
+        if (measured_hz_ <= 0.0) return named_hz_;
+        if (named_hz_ > 0.0) return std::min(std::max(measured_hz_, named_hz_ * kClampLow), named_hz_ * kClampHigh);
+        return measured_hz_ < kMinBelievedHz ? kTickHz : measured_hz_;
     }
     // The rate the game is held to: the panel's, but never more than the tick rate (a game ticks kTickHz times a second, so on a 75 or 144 Hz
     // panel only that many turns a second have a tick in them, and that is no slow game).
@@ -106,7 +108,6 @@ public:
     }
 
 private:
-    static constexpr uint64_t kGapRing = 128;
     int mode_;
     bool on_;
     bool started_ = false;
@@ -116,9 +117,9 @@ private:
     int busy_n_ = 0;
     double off_at_ = 0.0;
     bool off_blocked_ = false;
-    double named_hz_ = 0.0, last_swap_ = 0.0;
-    double gaps_[kGapRing] = {};
-    uint64_t next_gap_ = 0;
+    double named_hz_ = 0.0, last_swap_ = 0.0, measured_hz_ = 0.0;
+    double run_time_ = 0.0;
+    int run_n_ = 0;
     std::vector<double> changes_;   // the times of the changes in the last minute
 };
 

@@ -43,8 +43,9 @@ static double sim(OverlapSwitch& s, double panel_hz, double miss, double busy_fr
     return first;
 }
 
-// As sim(), with the return of every swap `jitter_s` early or late at most (a fixed pseudo-random row): what a real swap looks like.
-static double sim_jitter(OverlapSwitch& s, double panel_hz, double miss, double jitter_s, double busy_frac, double seconds, double& t) {
+// As sim(), with the return of every swap `jitter_s` early or late at most (a fixed pseudo-random row): what a real swap looks like. With
+// `mid_period` a late frame is two swaps: one that returns at once somewhere inside the period, and the next that waits for the rest of it.
+static double sim_jitter(OverlapSwitch& s, double panel_hz, double miss, double jitter_s, double busy_frac, double seconds, double& t, bool mid_period = false) {
     const double T = 1.0 / panel_hz;
     double ideal = t, miss_acc = 0, owed = 0, first = 0;
     const double end = t + seconds;
@@ -56,6 +57,10 @@ static double sim_jitter(OverlapSwitch& s, double panel_hz, double miss, double 
         ideal += periods * T;
         r = r * 1664525u + 1013904223u;
         t = ideal + (double(r >> 8) / double(1u << 24) * 2.0 - 1.0) * jitter_s;
+        if (periods == 2 && mid_period) {   // a late frame: its swap does not wait, it returns in the middle of the period; the next one waits for the rest
+            r = r * 1664525u + 1013904223u;
+            s.swapped(t - (0.1 + 0.8 * double(r >> 8) / double(1u << 24)) * T);
+        }
         s.swapped(t);
         owed += 60.0 * periods * T;
         const int steps = int(owed);
@@ -114,8 +119,19 @@ int main() {
         CHECK(sim_jitter(s50, 50.0, 0.0, jit, 0.3, 40.0, t50) == 0.0 && std::fabs(s50.panel_hz() - 50.0) < 0.15, "a 50 Hz panel with jittering swaps: 50, and off");
         OverlapSwitch s60(2); s60.set_named_hz(60.0); double t60 = 1000.0;
         CHECK(sim_jitter(s60, 60.0, 0.0, jit, 0.3, 40.0, t60) == 0.0 && std::fabs(s60.panel_hz() - 60.0) < 0.15, "a 60 Hz panel with jittering swaps: 60, and off");
-        OverlapSwitch sl(2); sl.set_named_hz(60.0); double tl = 1000.0; const double at = sim_jitter(sl, 59.1, 0.05, jit, 0.3, 20.0, tl) - 1000.0;
+        // three quiet seconds measure the panel, then 5 percent of the turns are late: on, and the late frames do not move the measured rate
+        OverlapSwitch sl(2); sl.set_named_hz(60.0); double tl = 1000.0; sim_jitter(sl, 59.1, 0.0, jit, 0.3, 3.0, tl); const double t_late = tl;
+        const double at = sim_jitter(sl, 59.1, 0.05, jit, 0.3, 20.0, tl) - t_late;
         CHECK(at > 1.5 && at < 5.0 && sl.on() && std::fabs(sl.panel_hz() - 59.1) < 0.15, "a 59.1 Hz panel with jittering swaps and 5 percent late turns: on, and still measured as 59.1");
+        // late from its first frame: no quiet stretch, the named rate stands, and it comes on
+        OverlapSwitch sn(2); sn.set_named_hz(60.0); double tn = 1000.0; const double atn = sim_jitter(sn, 59.1, 0.05, jit, 0.3, 20.0, tn) - 1000.0;
+        CHECK(atn > 1.5 && atn < 5.0 && sn.on() && !sn.measured() && sn.panel_hz() == 60.0, "late from the first frame: nothing is measured, the named rate stands, on");
+    }
+    for (const double miss : {0.02, 0.05, 0.3}) {   // late frames whose swap returns in the middle of a period (what the handheld's driver does) do not move the rate
+        OverlapSwitch s(2); s.set_named_hz(60.0); double t = 1000.0; sim_jitter(s, 59.1, 0.0, 0.001, 0.3, 3.0, t); sim_jitter(s, 59.1, miss, 0.001, 0.3, 60.0, t, true);
+        CHECK(s.measured() && std::fabs(s.panel_hz() - 59.1) < 0.15, "a 59.1 Hz panel, late frames returning mid-period: measured as 59.1");
+        OverlapSwitch s60(2); s60.set_named_hz(60.0); double t60 = 1000.0; sim_jitter(s60, 60.0, 0.0, 0.001, 0.3, 3.0, t60); sim_jitter(s60, 60.0, miss, 0.001, 0.3, 60.0, t60, true);
+        CHECK(s60.measured() && std::fabs(s60.panel_hz() - 60.0) < 0.15, "a 60 Hz panel, late frames returning mid-period: measured as 60");
     }
     for (const double hz : {75.0, 120.0, 144.0}) {   // a panel faster than the ticks: 60 turns a second have a tick, and that is the game keeping up
         OverlapSwitch s(2); s.set_named_hz(hz); double t = 1000.0;
