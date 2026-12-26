@@ -271,8 +271,8 @@
     cv.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
     cv.addEventListener('wheel', onWheel, { passive: false });
     E.wIn.addEventListener('keydown', onFieldKey); E.hIn.addEventListener('keydown', onFieldKey);
-    if (win.ResizeObserver) { try { new win.ResizeObserver(function () { if (st.open) { fitCanvas(); schedule(); } }).observe(E.stage); } catch (e) { /* no observer: the window resize listener covers it */ } }
-    win.addEventListener('resize', function () { if (st && st.open) { fitCanvas(); schedule(); } });
+    if (win.ResizeObserver) { try { new win.ResizeObserver(function () { if (st.open) { fitCanvas(); if (st.fitted && st.g) fitZoom(); schedule(); } }).observe(E.stage); } catch (e) { /* no observer: the window resize listener covers it */ } }
+    win.addEventListener('resize', function () { if (st && st.open) { fitCanvas(); if (st.fitted && st.g) fitZoom(); schedule(); } });
     // theme tokens are read again when the theme changes (2.10)
     var de = st.doc.documentElement;
     if (win.MutationObserver && de) { try { new win.MutationObserver(function () { readTokens(); schedule(); }).observe(de, { attributes: true, attributeFilter: ['data-theme'] }); } catch (e2) { /* optional */ } }
@@ -333,7 +333,7 @@
     st.needFit = !st.sw || !st.sh;
     st.zoom = clamp(Math.floor(Math.min(sw / st.g.w, sh / st.g.h)), 1, 32);
     st.ox = st.oy = 0;
-    st.centre = true;
+    st.centre = true; st.fitted = true;                 // until the user zooms: a stage that settles after the open (or is resized) refits it
     clampView();
   }
   function clampView() {
@@ -348,7 +348,7 @@
     nz = clamp(nz, 1, 32);
     if (nz === st.zoom) return;
     var u = (px - st.ox) / st.zoom, v = (py - st.oy) / st.zoom;
-    st.zoom = nz;
+    st.zoom = nz; st.fitted = false;
     st.centre = false;
     st.ox = px - u * nz; st.oy = py - v * nz;
     clampView();
