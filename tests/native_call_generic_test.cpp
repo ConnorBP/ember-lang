@@ -162,6 +162,15 @@ std::vector<Case> all_cases() {
     return cases;
 }
 
+struct ThrownThroughCall { int64_t sum; };
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+int64_t throws_twelve(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h, int64_t i, int64_t j,
+                      int64_t k, int64_t l) {
+    throw ThrownThroughCall{a + b + c + d + e + f + g + h + i + j + k + l};
+}
+
 bool close_enough(const Case& c, const GenRet& a, const GenRet& b) {
     switch (c.ret) {
         case GenRetK::Void: return std::memcmp(&a.f, &b.f, 8) == 0;
@@ -203,6 +212,23 @@ int main(int argc, char** argv) {
     GenArg many[17];
     GenRet r;
     if (native_call_generic(cases[0].fn, many, 17, GenRetK::Int, r)) { std::printf("FAIL: 17 arguments were accepted\n"); ++bad; }
+    // An exception a native throws passes through the general call to the caller (a native may refuse an allocation or run
+    // script code that traps), with arguments on the stack, and the values the caller keeps over the call are still there.
+    {
+        GenArg a[12];
+        for (int i = 0; i < 12; ++i) a[i] = GenArg{GenArgK::Int, uint64_t(i + 1)};
+        volatile uint64_t k1 = 0x1111, k2 = 0x2222, k3 = 0x3333;
+        uint64_t l1 = k1, l2 = k2, l3 = k3;
+        bool caught = false;
+        try {
+            GenRet er;
+            native_call_generic(reinterpret_cast<void*>(&throws_twelve), a, 12, GenRetK::Int, er);
+        } catch (const ThrownThroughCall& e) {
+            caught = e.sum == 78;   // 1 + 2 + ... + 12: every argument arrived before the throw
+        }
+        if (!caught) { std::printf("FAIL: an exception thrown by the callee did not arrive with its value\n"); ++bad; }
+        if (l1 + l2 + l3 != k1 + k2 + k3 || l1 != 0x1111 || l3 != 0x3333) { std::printf("FAIL: the caller's values changed over a throwing call\n"); ++bad; }
+    }
     std::printf("native_call_generic: %zu signatures, %d failed%s\n", cases.size(), bad, swap ? " (swap control)" : "");
     if (swap && swapped == 0) { std::printf("control did not swap anything\n"); return 2; }
     return bad ? 1 : 0;
