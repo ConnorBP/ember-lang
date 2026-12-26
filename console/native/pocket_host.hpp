@@ -6,6 +6,7 @@
 #pragma once
 
 #include <csignal>
+#include <filesystem>
 #include <functional>
 #include <cstdint>
 #include <map>
@@ -76,6 +77,13 @@ struct Options {
     bool look_explicit = false;    // --display was given
     bool calm = false;             // --calm / EMBER_POCKET_CALM=1: the Calm flash gain (never changes headless pixels)
     bool calm_explicit = false;    // --calm was given
+    int volume = 7;                // --volume 0..10 / EMBER_POCKET_VOLUME / settings file; 7 is the old loudness
+    bool volume_explicit = false;  // --volume was given
+    bool show_speed = false;       // --show-speed on|off / EMBER_POCKET_SHOW_SPEED / settings file: the speed counter
+    bool speed_explicit = false;   // --show-speed was given
+    std::string watch_path;        // --watch: the game file whose changes are swapped into the running game (empty: off)
+    bool watch = false;
+    int watch_ms = 200;            // how often the file's time and size are looked at (EMBER_POCKET_WATCH_MS, tests)
     bool status = true;            // --status on|off / EMBER_POCKET_STATUS: the handheld status bar (only with --border handheld); default on
     bool status_explicit = false;  // --status was given
     std::string dump_screen_state; // --dump-screen-state PATH: the final screen state (see write_screen_state)
@@ -83,6 +91,41 @@ struct Options {
     bool messages_explicit = false;   // --messages was given (with --ticks the screens are off by default: a stopped game ends the run with exit code 70)
     int test_message_tick = -1;    // testing: --test-message TICK shows the interface's example message (see pocket_message.hpp) at that tick
     std::string lifecycle_script;  // testing: "t:bg|fg|term|low;..." the system's own lifecycle events (background, foreground, low memory) at tick t
+};
+
+// ---- --watch: the game file is looked at every watch_ms; a change that has stood still for one more look is swapped in ----
+// (time and size only: an editor that writes in several steps is waited out, and the game is never read half written.)
+class FileWatch {
+public:
+    void start(const std::string& path) { path_ = path; seen_ = stamp(); pending_ = false; }
+    bool active() const { return !path_.empty(); }
+    // Call every tick with the program's clock; true once when the file changed and then held still for one more look.
+    bool poll(int64_t now_ms, int every_ms) {
+        if (path_.empty() || now_ms < next_ms_) return false;
+        next_ms_ = now_ms + every_ms;
+        const Stamp s = stamp();
+        if (!s.ok) return false;   // an editor that replaces the file leaves a gap: no change yet
+        if (s.t != seen_.t || s.size != seen_.size) { seen_ = s; pending_ = true; return false; }
+        if (pending_) { pending_ = false; return true; }
+        return false;
+    }
+    const std::string& path() const { return path_; }
+private:
+    struct Stamp { bool ok = false; long long t = 0; long long size = 0; };
+    Stamp stamp() const {
+        Stamp s;
+        std::error_code ec;
+        const auto t = std::filesystem::last_write_time(path_, ec);
+        if (ec) return s;
+        const auto sz = std::filesystem::file_size(path_, ec);
+        if (ec) return s;
+        s.ok = true; s.t = (long long)t.time_since_epoch().count(); s.size = (long long)sz;
+        return s;
+    }
+    std::string path_;
+    Stamp seen_;
+    bool pending_ = false;
+    int64_t next_ms_ = 0;
 };
 
 // ---- Cart lookup & loading ----
@@ -117,6 +160,10 @@ bool resolve_bootloader_cart(const std::string& scripts_dir, const std::string& 
 bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& name, CartSource& out);
 bool find_catalog_cart_by_index(int idx, CartSource& out);
 bool find_embedded_cart(const std::string& name, CartSource& out);
+// The hot swap of --watch: read the game's file again and load it into the running core with the core's state-keeping swap (ec_load flags 0, as
+// console_run --swap does). Returns the core's answer: 0 or 1 swapped, -1 the new source does not compile (the old program runs on, untouched),
+// -2 it loaded and its @on_reload or @entry trapped, -3 the file could not be read. `diag` is the core's report. On 0..2 `cart.src` is the new text.
+int hot_swap_cart(CartSource& cart, std::string& diag, bool cold = false);
 bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet,
                              bool& watchdog_armed, ember::linux_market::MarketHost* market);
 bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet,

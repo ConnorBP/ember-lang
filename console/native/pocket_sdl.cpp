@@ -11,6 +11,7 @@
 #include "pocket_backend.hpp"
 #include "pocket_jit_guard.hpp"
 #include "pocket_message.hpp"
+#include "pocket_settings.hpp"
 #include "pocket_stop.hpp"
 #include "pocket_overlap.hpp"
 #include "pocket_perf.hpp"
@@ -27,6 +28,7 @@
 #include "shell_raster.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -735,7 +737,19 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     msink.dg = use_gl ? &glp.dg : nullptr;
     ember::display::ScreenModel model(msink);
     model.set_screen(opt.look);
-    model.set_calm(opt.calm);
+    // The choices of the settings screen, live: what the window shows now (they start as the command line, the environment or the file said).
+    ember::shell::Border border_now = opt.border;
+    bool calm_now = opt.calm;
+    int look_now = opt.look;
+    int volume_now = opt.volume;
+    bool speed_now = opt.show_speed;
+    // The speed counter: the pictures of the game per wall second, as a small number in the top left corner of the game's own picture (a game
+    // drawn by GPU shaders is not stamped: its picture does not pass through here; SPEED lines on stdout say the number there).
+    std::array<uint8_t, size_t(kMsgW) * size_t(kMsgH)> speed_fb{};
+    std::string speed_text = "-- FPS";
+    int speed_pics = 0;
+    uint64_t speed_t0 = SDL_GetPerformanceCounter();
+    model.set_calm(calm_now);
     // The cart's own 16 colours and their glow (ec_palette_rgba / ec_palette_glow), read each frame just before the model's
     // draw(). The model only marks the frame; the draw that follows shows it (no second draw). A new build, a Reset or a frame
     // counter that went back is a cold start (launch, return to the launcher): the colours snap instead of fading with Calm.
@@ -743,6 +757,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // backlight and no light plane; the game's picture and palette are not read.
     MessageScreen mscreen;
     const bool messages_on = opt.messages && (!opt.explicit_ticks || opt.messages_explicit);
+    const bool focus_pause = [&]() {   // EMBER_POCKET_FOCUS_PAUSE=on|off; else decided by the video driver's name (pocket_settings.hpp); EMBER_POCKET_FOCUS_DRIVER names one for tests
+        const char* e = std::getenv("EMBER_POCKET_FOCUS_PAUSE");
+        if (e && std::strcmp(e, "on") == 0) return true;
+        if (e && std::strcmp(e, "off") == 0) return false;
+        const char* d = std::getenv("EMBER_POCKET_FOCUS_DRIVER");
+        return ember::pocket::focus_pause_applies(d && *d ? d : SDL_GetCurrentVideoDriver());
+    }();
     // post_message(m, cb): ask for a message screen from anywhere (the shader code above, which is declared before the screens' own
     // lambdas, included). The next tick of the main loop shows it and later calls cb(id); with the screens off, cb(kMsgNone) at once.
     struct PendingMessage { bool set = false; Message m; std::function<void(int)> cb; } pending_msg;
@@ -763,7 +784,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     sync_palette();
     // The picture the display shows: a message screen's, or the game's.
-    auto cur_fb = [&]() -> const uint8_t* { return mscreen.active() ? mscreen.indices() : ec_framebuffer(); };
+    auto cur_fb = [&]() -> const uint8_t* {
+        if (mscreen.active()) return mscreen.indices();
+        const uint8_t* f = ec_framebuffer();
+        if (!speed_now || !f) return f;
+        std::memcpy(speed_fb.data(), f, speed_fb.size());
+        const uint8_t* pal = ec_palette_rgba();
+        int hi = 0, lo = 0;
+        long bh = -1, bl = 1L << 30;
+        for (int i = 0; pal && i < 16; ++i) {
+            const long l = 3L * pal[i * 4] + 6L * pal[i * 4 + 1] + pal[i * 4 + 2];
+            if (l > bh) { bh = l; hi = i; }
+            if (l < bl) { bl = l; lo = i; }
+        }
+        ember::pocket::stamp_text(speed_fb.data(), 1, 1, speed_text, hi, lo);
+        return speed_fb.data();
+    };
     auto cur_level = [&](const uint8_t* d) { return mscreen.active() ? 100 : (d ? int(d[1]) : 100); };
     auto cur_plane = [&](const uint8_t* d) -> const uint8_t* { return (!mscreen.active() && d && d[2]) ? ec_light_plane() : nullptr; };
     if (use_gl && !opt.quiet) {
@@ -827,7 +863,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     sh::PointerSet ps;  // mouse (id -1) and fingers; acts in full mode only
     bool hints_on = (SDL_GetNumTouchDevices() == 0);
     border_state.hints_on = hints_on;
-    struct LifeEvent { int tick; Uint32 type; };
+    struct LifeEvent { int tick; Uint32 type; int win = 0; };   // win: the SDL_WINDOWEVENT_* of a focus event
     std::vector<LifeEvent> life_events;   // --lifecycle-script "t:bg|fg|term;..."
     {
         const std::string& ls = opt.lifecycle_script;
@@ -840,8 +876,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const size_t c = item.find(':');
             if (c == std::string::npos) continue;
             const std::string w = item.substr(c + 1);
-            life_events.push_back({std::atoi(item.substr(0, c).c_str()),
-                                   w == "bg" ? Uint32(SDL_APP_WILLENTERBACKGROUND) : w == "fg" ? Uint32(SDL_APP_DIDENTERFOREGROUND) : Uint32(SDL_APP_TERMINATING)});
+            const int at = std::atoi(item.substr(0, c).c_str());
+            if (w == "blur" || w == "focus") {   // the window loses / gets the focus (tests: the dummy and offscreen drivers never send it)
+                life_events.push_back({at, Uint32(SDL_WINDOWEVENT), w == "blur" ? int(SDL_WINDOWEVENT_FOCUS_LOST) : int(SDL_WINDOWEVENT_FOCUS_GAINED)});
+                continue;
+            }
+            life_events.push_back({at, w == "bg" ? Uint32(SDL_APP_WILLENTERBACKGROUND) : w == "fg" ? Uint32(SDL_APP_DIDENTERFOREGROUND) : Uint32(SDL_APP_TERMINATING)});
         }
     }
     size_t next_life_event = 0;
@@ -862,13 +902,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::unique_ptr<ember::pocket::StatusBar> status;
     const char* trace_env = std::getenv("EMBER_POCKET_STATUS_TRACE");   // tests: one STATUS line on stderr per row upload
     const bool status_trace = trace_env && std::strcmp(trace_env, "1") == 0;
-    if (opt.status && opt.border == sh::Border::Handheld) {
-        status.reset(new ember::pocket::StatusBar(ember::pocket::status_root_from_env(), market.enabled(), opt.calm));
+    auto ensure_status = [&]() {   // also when the settings screen changes the border to handheld
+        if (status || !opt.status || border_now != sh::Border::Handheld) return;
+        status.reset(new ember::pocket::StatusBar(ember::pocket::status_root_from_env(), market.enabled(), calm_now));
         if (market.enabled()) status->set_busy_source([&market]() { return market.busy(); });   // else the worker never needs to look at the Market
         status->set_title(ember::pocket::cart_display_title(current));
         if (!opt.dump_window_ppm.empty()) status->freeze_busy();
         status->start();
-    }
+    };
+    ensure_status();
     bool border_changed = false;   // the border pixels changed since the loop last presented (GL)
     bool relaid = false;           // a relayout happened since the loop last presented (GL)
     auto has_border = [&]() { return use_gl ? glp.dg.has_border() : tex_border != nullptr; };
@@ -884,7 +926,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         relaid = true;
         if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
         if (use_gl) glp.dg.clear_border();
-        lay = sh::layout_shell(opt.border, w, h, opt.fit_scale, opt.status);
+        lay = sh::layout_shell(border_now, w, h, opt.fit_scale, opt.status);
         if (lay.mode != sh::Mode::Bare) {
             bool got = false;
             if (use_gl) {
@@ -915,7 +957,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
                 }
             }
-            if (!got) lay = sh::layout_bare(opt.border, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
+            if (!got) lay = sh::layout_bare(border_now, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
         }
         if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
@@ -1225,7 +1267,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
             c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
             c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
-            c.fuse_ok = ((ec_shader_info(k, 1) & 3) == 0 || c.snap_fb) && !(c.snap_fb && std::getenv("EMBER_NO_FUSE_SNAP")) && !opt.calm && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
+            c.fuse_ok = ((ec_shader_info(k, 1) & 3) == 0 || c.snap_fb) && !(c.snap_fb && std::getenv("EMBER_NO_FUSE_SNAP")) && !calm_now && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
             c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
             for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
         }
@@ -1259,7 +1301,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // compares to see that something changed; the display draws the shader textures set above.
         static const bool readback = std::getenv("EMBER_SHADER_READBACK") != nullptr;   // the old behaviour, to measure against
         const double tp0 = draw_trace ? tnow() : 0.0;
-        if (opt.calm || readback) {
+        if (calm_now || readback) {
             glp.sg.read_back(shade_idx.data(), shade_lvl.data());
             const double tp1 = draw_trace ? tnow() : 0.0;                              // DRAWTRACE: [ec_framebuffer=] is the read-back (the wait for the GPU), [model.draw=] the model
             model.mark_dirty();
@@ -1280,7 +1322,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // (render.js draw2d).
     auto fill_flat = [&](uint32_t* dst) {
         if (mscreen.active()) { mscreen.render_rgba(dst); return; }
-        if (!opt.calm) { render_fb_rgba(dst, fb_w, fb_h); return; }
+        auto stamp_flat = [&]() {   // the speed counter on the flat picture: white digits on black, from the same bitmap the GL path uses
+            if (!speed_now || fb_w != kMsgW || fb_h != kMsgH) return;
+            std::array<uint8_t, size_t(kMsgW) * size_t(kMsgH)> tmp{};
+            ember::pocket::stamp_text(tmp.data(), 1, 1, speed_text, 1, 0);
+            const int bw = std::min(kMsgW, int(speed_text.size()) * 4 + 2);
+            for (int y = 1; y < 8; ++y)
+                for (int x = 1; x < 1 + bw; ++x) dst[y * kMsgW + x] = tmp[size_t(y * kMsgW + x)] == 1 ? 0xFFFFFFFFu : 0xFF000000u;
+        };
+        if (!calm_now) { render_fb_rgba(dst, fb_w, fb_h); stamp_flat(); return; }
         // The last picture the model adopted: the colour guard may be holding back the live one (before the first draw, the live one).
         const uint8_t* fbp = model.shown_fb() ? model.shown_fb() : ec_framebuffer();
         const uint8_t* d = ec_display();
@@ -1305,6 +1355,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (plane && plane[i] <= 100) l = plane[i];
             dst[i] = row(l)[fbp[i] & 15];
         }
+        stamp_flat();
     };
     ember::lt_event("loop_begin");
     bool running = true;
@@ -1325,6 +1376,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     uint64_t prev_counter = SDL_GetPerformanceCounter();
     double accum = 0.0;
 
+    bool select_was_down = false, select_with_start = false;   // the pause screen's SELECT: a lone press opens the settings
     bool request_menu_return = false;
     bool request_pause = false;    // the pause key, a tap of the menu chord or the system: consumed by the tick loop
     bool exposed = false;          // an EXPOSED / SIZE_CHANGED / SHOWN / RESTORED window event: GL re-presents
@@ -1466,6 +1518,101 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             else if (id == kMsgMenu) request_menu_return = true;
         }, 2);
     };
+    // ---- --watch: a changed game file is swapped into the running game ----
+    ember::pocket::FileWatch watcher;
+    if (opt.watch && current.from_direct_file && !current.script_path.empty() && !current.is_bootloader) watcher.start(current.script_path);
+    else if (opt.watch) std::fprintf(stderr, "watch: %s is not a game file; nothing is watched\n", opt.watch_path.c_str());
+    const bool watch_cold = std::getenv("EMBER_POCKET_WATCH_COLD") != nullptr;   // tests only: restart instead of swapping (the control that must fail)
+    auto do_swap = [&]() {
+        std::string diag;
+        const int rc = hot_swap_cart(current, diag, watch_cold);
+        if (!opt.quiet) {
+            std::printf("SWAP rc=%d kept=%d added=%d reset=%d\n", rc, ec_stat(7), ec_stat(8), ec_stat(9));
+            if (rc < 0 || !diag.empty()) std::fwrite(diag.data(), 1, diag.size(), stdout);
+            std::fflush(stdout);
+        }
+        if (rc == -1 || rc == -3) {   // the old game runs on, untouched; the player reads why
+            if (messages_on) show_message(swap_failed_message(diag.data(), int(diag.size())), nullptr, 3);
+            else std::fprintf(stderr, "watch: not swapped: %s\n", diag.c_str());
+        } else if (rc == -2 && ec_stat(12) != 0) {
+            show_stop();
+        }
+    };
+    // ---- the settings screen (opened from the pause screen with SELECT, or F2) ----
+    auto settings_view = [&]() {
+        SettingsView v;
+        v.volume = volume_now;
+        v.look = ember::display::look_name(look_now);
+        v.border = border_now == sh::Border::Handheld ? "handheld" : "full";
+        v.calm = calm_now;
+        v.speed = speed_now;
+        return v;
+    };
+    auto persist_settings = [&]() {   // the whole file is read again first: lines of other programs or newer versions stay
+        const std::string path = ember::pocket::settings_path(opt.saves_dir);
+        ember::pocket::SettingsFile f;
+        ember::pocket::load_settings(path, &f);
+        ember::pocket::StoredSettings st;
+        st.volume = volume_now;
+        st.look = ember::display::look_name(look_now);
+        st.border = border_now == sh::Border::Handheld ? "handheld" : "full";
+        st.calm = calm_now;
+        st.speed = speed_now;
+        std::error_code mk;
+        std::filesystem::create_directories(opt.saves_dir, mk);
+        if (!ember::pocket::save_settings(path, st, f) && !opt.quiet) std::fprintf(stderr, "warning: the settings could not be written to %s\n", path.c_str());
+    };
+    // One change of row `row` by `delta` (-1 or +1); every change shows at once and is kept in the file.
+    auto apply_setting = [&](int row, int delta) {
+        switch (row) {
+            case kSetVolume:
+                volume_now = std::clamp(volume_now + delta, 0, ember::pocket::kVolumeMax);
+                if (synth.sched) synth.sched->user_gain.store(ember::pocket::volume_gain(volume_now), std::memory_order_relaxed);
+                break;
+            case kSetLook: {
+                int n = look_now;
+                for (int k = 0; k < (delta > 0 ? 1 : 3); ++k) n = ember::display::next_look(n);   // off -> crisp -> soft -> glow -> off; left is three steps on
+                look_now = n;
+                if (use_gl) model.set_screen(n);
+                else if (!warned_look) {
+                    warned_look = true;
+                    std::fprintf(stderr, gl_failed ? "display: screen looks need OpenGL ES 2.0; drawing the flat screen\n"
+                                                   : "display: screen looks need a restart without --display off\n");
+                }
+                break;
+            }
+            case kSetBorder:
+                border_now = border_now == sh::Border::Handheld ? sh::Border::Full : sh::Border::Handheld;
+                ensure_status();
+                if (lay_w > 0) relayout(lay_w, lay_h);
+                break;
+            case kSetCalm:
+                calm_now = !calm_now;
+                model.set_calm(calm_now);
+                model.mark_dirty();
+                break;
+            case kSetSpeed:
+                speed_now = !speed_now;
+                model.mark_dirty();
+                break;
+            default: return;
+        }
+        if (!opt.quiet) { std::printf("SETTING row=%d volume=%d look=%s border=%s calm=%d speed=%d\n", row, volume_now, ember::display::look_name(look_now),
+                                      border_now == sh::Border::Handheld ? "handheld" : "full", calm_now ? 1 : 0, speed_now ? 1 : 0); std::fflush(stdout); }
+        persist_settings();
+    };
+    std::function<void(int)> show_settings;
+    show_settings = [&](int first) {
+        if (!messages_on || mscreen.active()) return;
+        Message m = settings_message(settings_view());
+        m.first = std::clamp(first, 0, kSetRows - 1);
+        show_message(m, [&](int id) {
+            const int row = id - kSetRowBase;
+            if (row == kSetBack || row < 0) { show_pause(); return; }
+            apply_setting(row, 1);   // A changes the row too: a pad that has no Left and Right to hand still works
+            show_settings(row);
+        }, 4);
+    };
     // The system's own events (SDL_APP_*: a phone's home button, a closed lid on a platform that tells us): the save is written, the sound
     // stops, and on return the game waits on its pause screen (no jump in time: the clock restarts when the screen closes).
     auto lifecycle_background = [&]() {
@@ -1515,6 +1662,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     input.key_bits = 0;
                     ps.clear();
+                    // A lost focus pauses the game and writes the save (coming back does not resume: the player does). Only where there is a window
+                    // system to lose it to: on the handhelds' own video drivers a focus event is false, and a pause by it would stop a game for nothing.
+                    if (focus_pause && messages_on && !current.is_bootloader && !mscreen.active()) show_pause();
                 }
                 switch (ev.window.event) {
                     case SDL_WINDOWEVENT_HIDDEN:
@@ -1543,6 +1693,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         request_menu_return = true;
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_P) {
                         request_pause = true;
+                    } else if (ev.key.keysym.scancode == SDL_SCANCODE_F2) {
+                        if (msg_kind == 2) { hide_message(); show_settings(0); }
+                        else if (msg_kind == 0) { show_settings(0); }
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F11) {
                         Uint32 f = SDL_GetWindowFlags(win);
                         const bool now_fs = (f & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
@@ -1725,9 +1878,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 SDL_Event le;
                 std::memset(&le, 0, sizeof(le));
                 le.type = life_events[next_life_event].type;
+                if (le.type == SDL_WINDOWEVENT) { le.window.event = Uint8(life_events[next_life_event].win); le.window.windowID = SDL_GetWindowID(win); }
                 handle_event(le);
             }
 
+            if (watcher.active() && !mscreen.active() && current.script_path == watcher.path() &&
+                watcher.poll(int64_t(SDL_GetTicks()), opt.watch_ms)) do_swap();
             if (pending_msg.set && !mscreen.active()) {
                 pending_msg.set = false;
                 show_message(pending_msg.m, std::move(pending_msg.cb), 3);
@@ -1777,8 +1933,29 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 if (msg_kind == 2) answer_message(kMsgResume);
                 else show_pause();
             }
+            // SELECT alone, let go, on the pause screen opens the settings (a press that was part of the Select+Start chord does not: the chord is
+            // the pause key, and thumbs rarely land together).
+            {
+                const bool sel = (raw_buttons & kBtnSelect) != 0;
+                if (sel && (raw_buttons & kBtnStart)) select_with_start = true;
+                if (!sel && select_was_down) {
+                    const bool clean = !select_with_start;
+                    select_with_start = false;
+                    if (clean && msg_kind == 2 && !request_menu_return && !request_pause) { hide_message(); show_settings(0); }
+                }
+                select_was_down = sel;
+            }
             if (mscreen.active() && !request_menu_return) {
                 const int id = mscreen.step(raw_buttons & 0xFF & ~kBtnMenuChord);
+                if (msg_kind == 4 && mscreen.active()) {   // Left and Right change the row at once
+                    int row = 0;
+                    if (const int d = mscreen.take_adjust(&row)) {
+                        apply_setting(row, d);
+                        std::string label, value;
+                        ember::pocket::settings_row_text(settings_view(), row, label, value);
+                        mscreen.set_row(row, label, value);
+                    }
+                }
                 if (id != kMsgNone) answer_message(id);
                 if (mscreen.take_changed()) model.mark_dirty();
                 if (!request_menu_return) {
@@ -1952,6 +2129,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         clamp_backlog(accum, tick_sec);
         model.clock(steps);   // the cart frames run this turn (also 0): the clock of Calm's colour guard, before any draw() below
         const double perf_draw0 = perf_on ? perf_now_ms() : 0.0;
+        if (steps > 0) ++speed_pics;
+        {   // once a second: the number of pictures; the line on stdout says it where the corner cannot
+            const uint64_t tn = SDL_GetPerformanceCounter();
+            if (double(tn - speed_t0) / freq >= 1.0) {
+                const double secs = double(tn - speed_t0) / freq;
+                const int fps = int(double(speed_pics) / secs + 0.5);
+                speed_t0 = tn;
+                speed_pics = 0;
+                if (speed_now) {
+                    const std::string t = std::to_string(fps) + " FPS";
+                    if (t != speed_text) { speed_text = t; model.mark_dirty(); }
+                    if (!opt.quiet) { std::printf("SPEED pictures=%d\n", fps); std::fflush(stdout); }
+                }
+            }
+        }
         f_draw_ms = f_present_ms = 0.0;
 
         int out_w = init_w, out_h = init_h;
@@ -1961,7 +2153,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             continue;
         }
         if (!use_gl) {
-            if (opt.calm) {   // Calm: the model slews the shown level and limits flashes; the flat picture follows it
+            if (calm_now) {   // Calm: the model slews the shown level and limits flashes; the flat picture follows it
                 sync_palette();
                 const uint8_t* d = ec_display();
                 if (cur_fb()) model.draw(cur_fb(), cur_level(d), cur_plane(d));
@@ -2204,8 +2396,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     if (!opt.dump_screen_state.empty()) {
         const uint8_t* d = ec_display();
-        const int shown_level = (use_gl || opt.calm) ? model.shown() : (d ? int(d[1]) : 100);
-        if (!write_screen_state(opt.dump_screen_state, model.look(), model.ladder_level(), opt.calm, float(model.gain()), shown_level)) {
+        const int shown_level = (use_gl || calm_now) ? model.shown() : (d ? int(d[1]) : 100);
+        if (!write_screen_state(opt.dump_screen_state, model.look(), model.ladder_level(), calm_now, float(model.gain()), shown_level)) {
             std::fprintf(stderr, "error: failed to write screen state '%s'\n", opt.dump_screen_state.c_str());
             exit_code = 1;
         }

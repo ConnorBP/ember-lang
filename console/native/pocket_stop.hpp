@@ -29,7 +29,24 @@ Message stop_message(const TrapInfo& t, const StopOptions& o);
 // A game that did not start (a trap in @entry, a compile or load error): `diag` is the core's report (the trap record if there is one, else
 // the first error record). The launcher is already running; the message has one choice, OK.
 Message start_failed_message(const std::string& cart_id, const char* diag, int len);
+// --watch: a changed game file that did not swap in (it does not compile, or its @on_reload failed): the line and the reason; the old game goes on after OK.
+Message swap_failed_message(const char* diag, int len);
 // Resume, start again, menu. `can_menu` false: no menu choice.
 Message pause_message(bool can_menu);
+
+// The settings screen (opened from the pause screen with SELECT): one row per choice, Left and Right change it, A changes it too, B and BACK return.
+// Row i has the id kSetRowBase + i; the rows' texts come from the values in `v` (what the rows show right now).
+constexpr int kSetVolume = 0, kSetLook = 1, kSetBorder = 2, kSetCalm = 3, kSetSpeed = 4, kSetBack = 5, kSetRows = 6;
+constexpr int kSetRowBase = kMsgUserBase + 40;
+struct SettingsView {
+    int volume = 7;                  // 0..10
+    std::string look = "soft";       // off crisp soft glow
+    std::string border = "full";     // handheld full
+    bool calm = false;
+    bool speed = false;
+};
+// The text of row `i` (label, value) for the view: the screen is built from it, and set_row() redraws one row with it.
+void settings_row_text(const SettingsView& v, int i, std::string& label, std::string& value);
+Message settings_message(const SettingsView& v);
 
 }  // namespace ember::pocket

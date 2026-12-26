@@ -149,6 +149,8 @@ public:
     int64_t tick_offset(int64_t k) const { return tick_offset(k, sr_); }
 
     std::atomic<bool> muted{false};
+    // The player's loudness choice (pocket_settings.hpp volume_gain): a factor on the master gain; 1.0 is the old loudness exactly, so the pins stay.
+    std::atomic<float> user_gain{1.0f};
     bool even = true;   // false: the old behaviour, a note starts at the next callback
 
     // The web's master gain (volume 0.7 * 0.6) and the DynamicsCompressor behind it. Off: the master gain only, with
@@ -834,9 +836,10 @@ private:
                 }
             }
         }
+        const float master = kMaster * user_gain.load(std::memory_order_relaxed);
         for (int i = 0; i < n; ++i) {
             const float sum = music_bus_[i] + sfx_[i];
-            float y = sum * kMaster;
+            float y = sum * master;
             if (master_stage_) y = comp_.process(y);
             out[from + i] = std::clamp(y, -1.0f, 1.0f);
         }
@@ -868,8 +871,9 @@ private:
                 if (cnt < n) vc.active = false;
                 for (int i = 0; i < cnt; ++i) sum_[i] += vx_[i];
             }
+            const float master = kMaster * user_gain.load(std::memory_order_relaxed);
             for (int i = 0; i < n; ++i) {
-                float y = sum_[i] * kMaster;
+                float y = sum_[i] * master;
                 if (master_stage_) y = comp_.process(y);
                 out[c + i] = std::clamp(y, -1.0f, 1.0f);   // a safety net only: the compressor keeps the game under ~0.9
             }
