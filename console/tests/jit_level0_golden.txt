@@ -55,5 +55,7 @@ room_404 x64 8c401f6049c2f286 fns=124 bytes=1218335 hash=aefce032fe3f5697
 room_404 arm64 8c401f6049c2f286 fns=124 bytes=1242118 hash=93f8412a5891801a
 wildfire_karts x64 32a6933c53d7829a fns=197 bytes=1294863 hash=31917bd7a927bf5b
 wildfire_karts arm64 32a6933c53d7829a fns=197 bytes=1226579 hash=6c991e4e8e433ea1
+ember_brawl x64 8821a4b10f17eecd fns=234 bytes=1944756 hash=e52cb633c23268d0
+ember_brawl arm64 8821a4b10f17eecd fns=234 bytes=2000056 hash=b7d38825cc7cdc5c
 launcher x64 11070e419e67e4d4 fns=44 bytes=309502 hash=92ec28630dc61456
 launcher arm64 11070e419e67e4d4 fns=44 bytes=283223 hash=9418697007040e37
