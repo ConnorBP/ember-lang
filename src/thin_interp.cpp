@@ -688,6 +688,16 @@ static NativeArgVal classify_native_arg(const Type* ty, int64_t word) {
     return v;
 }
 
+// The shape query (interp_native_shape_typed) walks the same dispatcher with a null function pointer: every call site then
+// calls a function of exactly its own type that does nothing, so the query calls no native and never calls through a
+// pointer of another type (in WebAssembly such a call is a trap, and the console's own check runs there too).
+template <class R, class... A> static R native_probe_fn(A...) { return R(); }
+template <class F> struct NativeProbe;
+template <class R, class... A> struct NativeProbe<R (*)(A...)> {
+    static R (*get())(A...) { return &native_probe_fn<R, A...>; }
+};
+#define NATIVE_FN(F) (fn_ptr ? (F)fn_ptr : NativeProbe<F>::get())
+
 // One thunk per (return, argument kinds): the arguments come from the NativeArgVal words in their own C types.
 template <class T> static T native_arg_as(const NativeArgVal& v) {
     if constexpr (std::is_same_v<T, double>) return v.d;
@@ -697,6 +707,11 @@ template <class T> static T native_arg_as(const NativeArgVal& v) {
 template <class R, class... A, size_t... Ix>
 static void mixed_call(void* fn, const NativeArgVal* a, NativeCallResult& r, std::index_sequence<Ix...>) {
     using Fn = R (*)(A...);
+    if (!fn) {   // the shape query: the shape exists, nothing is called
+        r.kind = std::is_void_v<R> ? NativeCallResult::K::None
+               : std::is_floating_point_v<R> ? NativeCallResult::K::Float : NativeCallResult::K::Int;
+        return;
+    }
     if constexpr (std::is_void_v<R>) {
         reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...);
         r.kind = NativeCallResult::K::None;
@@ -762,10 +777,10 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     // int64_t call for arities up to 4; float/double/mixed use explicit cases.
 
     if (nargs == 0) {
-        if (ret_is_int())  { using F=int64_t(*)(); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(); return r; }
-        if (ret_is_double()){using F=double(*)();  r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(); return r; }
-        if (ret_is_float()) {using F=float(*)();   r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)()); return r; }
-        if (ret_is_void())  { using F=void(*)();   ((F)fn_ptr)(); r.kind=NativeCallResult::K::None; return r; }
+        if (ret_is_int())  { using F=int64_t(*)(); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(); return r; }
+        if (ret_is_double()){using F=double(*)();  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(); return r; }
+        if (ret_is_float()) {using F=float(*)();   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)()); return r; }
+        if (ret_is_void())  { using F=void(*)();   NATIVE_FN(F)(); r.kind=NativeCallResult::K::None; return r; }
     }
     // Pointer-first-arg path: a native whose first param is a raw C pointer
     // (a slice's {ptr} word). The ONLY such native in the standard set is
@@ -779,24 +794,24 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         void* p0 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[0].i));
         if (nargs == 2 && args[1].kind == NArgK::I) {
             // string_from_slice(uint8_t* p, int64_t len) -> int64_t handle
-            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0, ARG_I(1)); return r; }
-            if (ret_is_void())  { using F=void(*)(void*, int64_t);   ((F)fn_ptr)(p0, ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0, ARG_I(1)); return r; }
+            if (ret_is_void())  { using F=void(*)(void*, int64_t);   NATIVE_FN(F)(p0, ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
         }
         if (nargs == 1) {
             // (void*) -> int64_t  (no standard native uses this; kept for safety)
-            if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0); return r; }
         }
         if (nargs == 4 && args[1].kind == NArgK::I && args[2].kind == NArgK::P && args[3].kind == NArgK::I && ret_is_int()) {
             // two slices (pointer, length, pointer, length) -> int64_t: the maps with text keys and the comparison of two texts. Both
             // pointers go through pointer-typed parameters, for the reason above.
             void* p2 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[2].i));
             using F = int64_t(*)(void*, int64_t, void*, int64_t);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(p0, ARG_I(1), p2, ARG_I(3)); return r;
+            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(p0, ARG_I(1), p2, ARG_I(3)); return r;
         }
         if (nargs == 3 && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
             // (void*, int64_t, int64_t) -> int64_t
-            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t, int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0, ARG_I(1), ARG_I(2)); return r; }
-            if (ret_is_void())  { using F=void(*)(void*, int64_t, int64_t);   ((F)fn_ptr)(p0, ARG_I(1), ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t, int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0, ARG_I(1), ARG_I(2)); return r; }
+            if (ret_is_void())  { using F=void(*)(void*, int64_t, int64_t);   NATIVE_FN(F)(p0, ARG_I(1), ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
         }
     }
     // For nargs 1-4, dispatch on the arg-kind pattern. All-int (the most
@@ -807,31 +822,31 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::I) { all_int = false; break; }
     if (all_int) {
         if (nargs == 1) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0)); return r; }
-            if (ret_is_double()){using F=double(*)(int64_t);  r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_I(0)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_I(0))); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t);   ((F)fn_ptr)(ARG_I(0)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0)); return r; }
+            if (ret_is_double()){using F=double(*)(int64_t);  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0)); return r; }
+            if (ret_is_float()) {using F=float(*)(int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0))); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t);   NATIVE_FN(F)(ARG_I(0)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 2) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1)); return r; }
-            if (ret_is_double()){using F=double(*)(int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_I(0),ARG_I(1)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t,int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_I(0),ARG_I(1))); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1)); return r; }
+            if (ret_is_double()){using F=double(*)(int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0),ARG_I(1)); return r; }
+            if (ret_is_float()) {using F=float(*)(int64_t,int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0),ARG_I(1))); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 3) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
-            if (ret_is_double()){using F=double(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t,int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2))); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_double()){using F=double(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
+            if (ret_is_float()) {using F=float(*)(int64_t,int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2))); return r; }
         } else if (nargs == 4) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 5 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4)); return r;
         } else if (nargs == 6 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5)); return r;
         } else if (nargs == 7 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6)); return r;
         } else if (nargs == 8 && ret_is_int()) {   // thing_put (kind, x, y, z and four words)
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6),ARG_I(7)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6),ARG_I(7)); return r;
         }
     }
     // All-double path (f64 natives like add_d).
@@ -839,13 +854,13 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::D) { all_double = false; break; }
     if (all_double) {
         if (nargs == 1) {
-            if (ret_is_double()){using F=double(*)(double); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_D(0)); return r; }
-            if (ret_is_int())  { using F=int64_t(*)(double); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_D(0)); return r; }
+            if (ret_is_double()){using F=double(*)(double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0)); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(double); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_D(0)); return r; }
         } else if (nargs == 2) {
-            if (ret_is_double()){using F=double(*)(double,double); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_D(0),ARG_D(1)); return r; }
-            if (ret_is_int())  { using F=int64_t(*)(double,double); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_D(0),ARG_D(1)); return r; }
+            if (ret_is_double()){using F=double(*)(double,double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0),ARG_D(1)); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(double,double); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_D(0),ARG_D(1)); return r; }
         } else if (nargs == 3) {
-            if (ret_is_double()){using F=double(*)(double,double,double); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_D(0),ARG_D(1),ARG_D(2)); return r; }
+            if (ret_is_double()){using F=double(*)(double,double,double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0),ARG_D(1),ARG_D(2)); return r; }
         }
     }
     // All-float path (f32 natives like add_f, f32add).
@@ -853,13 +868,13 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::F) { all_float = false; break; }
     if (all_float) {
         if (nargs == 1) {
-            if (ret_is_float()) {using F=float(*)(float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0))); return r; }
+            if (ret_is_float()) {using F=float(*)(float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0))); return r; }
         } else if (nargs == 2) {
-            if (ret_is_float()) {using F=float(*)(float,float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0),ARG_F(1))); return r; }
-            if (ret_is_void())  { using F=void(*)(float,float); ((F)fn_ptr)(ARG_F(0),ARG_F(1)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_float()) {using F=float(*)(float,float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0),ARG_F(1))); return r; }
+            if (ret_is_void())  { using F=void(*)(float,float); NATIVE_FN(F)(ARG_F(0),ARG_F(1)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 3) {
-            if (ret_is_float()) {using F=float(*)(float,float,float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0),ARG_F(1),ARG_F(2))); return r; }
-            if (ret_is_int())   {using F=int64_t(*)(float,float,float); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_F(0),ARG_F(1),ARG_F(2)); return r; }   // __vox_seefar
+            if (ret_is_float()) {using F=float(*)(float,float,float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0),ARG_F(1),ARG_F(2))); return r; }
+            if (ret_is_int())   {using F=int64_t(*)(float,float,float); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_F(0),ARG_F(1),ARG_F(2)); return r; }   // __vox_seefar
         }
     }
     // Mixed paths (array_set_f32: I,I,F->void; array_get_f32: I,I->F;
@@ -868,24 +883,24 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         // I, F -> F  (array_get_f32)
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::F && ret_is_float()) {
             using F = float(*)(int64_t, float);
-            r.kind = NativeCallResult::K::Float; r.f = double(((F)fn_ptr)(ARG_I(0), ARG_F(1))); return r;
+            r.kind = NativeCallResult::K::Float; r.f = double(NATIVE_FN(F)(ARG_I(0), ARG_F(1))); return r;
         }
         // I, F -> void (array_push_f32)
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::F && ret_is_void()) {
             using F = void(*)(int64_t, float);
-            ((F)fn_ptr)(ARG_I(0), ARG_F(1)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_F(1)); r.kind = NativeCallResult::K::None; return r;
         }
     }
     if (nargs == 3) {
         // I, I, F -> void (array_set_f32)
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::F && ret_is_void()) {
             using F = void(*)(int64_t, int64_t, float);
-            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_F(2)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_F(2)); r.kind = NativeCallResult::K::None; return r;
         }
         // I, I, F -> F
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::F && ret_is_float()) {
             using F = float(*)(int64_t, int64_t, float);
-            r.kind = NativeCallResult::K::Float; r.f = double(((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_F(2))); return r;
+            r.kind = NativeCallResult::K::Float; r.f = double(NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_F(2))); return r;
         }
         // I, I, I -> F (array_get_f32 is 2 args; keep for safety)
     }
@@ -893,12 +908,12 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         // F -> I / handle(I) (e.g. string_from_f32: f32 -> string handle)
         if (args[0].kind == NArgK::F && ret_is_int()) {
             using F = int64_t(*)(float);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_F(0)); return r;
+            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(ARG_F(0)); return r;
         }
         // D -> I (f64->i64 native, rare)
         if (args[0].kind == NArgK::D && ret_is_int()) {
             using F = int64_t(*)(double);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_D(0)); return r;
+            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(ARG_D(0)); return r;
         }
     }
     // Audio / raw-buffer shapes (conformance W0): audio_store_sample (I,I,I,F)->V, audio_store_sample_f64 (I,I,I,D)->V,
@@ -906,20 +921,20 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     if (nargs == 4 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
         if (args[3].kind == NArgK::F) {
             using F = void(*)(int64_t, int64_t, int64_t, float);
-            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_F(3)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_F(3)); r.kind = NativeCallResult::K::None; return r;
         }
         if (args[3].kind == NArgK::D) {
             using F = void(*)(int64_t, int64_t, int64_t, double);
-            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_D(3)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_D(3)); r.kind = NativeCallResult::K::None; return r;
         }
     }
     if (nargs == 3 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::D) {
         using F = void(*)(int64_t, int64_t, double);
-        ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_D(2)); r.kind = NativeCallResult::K::None; return r;
+        NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_D(2)); r.kind = NativeCallResult::K::None; return r;
     }
     if (nargs == 6 && all_int && ret_is_void()) {
         using F = void(*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_I(3), ARG_I(4), ARG_I(5)); r.kind = NativeCallResult::K::None; return r;
+        NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_I(3), ARG_I(4), ARG_I(5)); r.kind = NativeCallResult::K::None; return r;
     }
     // Every other mix of whole numbers (I), doubles (D) and floats (F) up to four arguments, with any return: one thunk per
     // shape, picked by the argument kinds. (In WebAssembly a call through a pointer must match the callee's types exactly,
@@ -2690,10 +2705,6 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
     return r.i;
 }
 
-namespace {
-int64_t shape_probe_stub() { return 0; }
-}
-
 bool interp_native_shape_typed(const NativeSig& sig) {
     std::vector<NativeArgVal> av;
     for (const Type& t : sig.params) {
@@ -2702,9 +2713,8 @@ bool interp_native_shape_typed(const NativeSig& sig) {
         else av.push_back(classify_native_arg(&t, 0));
     }
     if (sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len > 0 || !sig.ret.struct_name.empty()) return false;
-    // A stub that takes nothing and returns zero: calling it through a typed pointer of another shape is harmless on the
-    // native targets this runs on (the query is for tests; WebAssembly never calls it).
-    NativeCallResult r = call_native_typed(reinterpret_cast<void*>(&shape_probe_stub), sig, av.data(), av.size());
+    // A null function pointer: the dispatcher picks the shape and calls nothing of the native (NATIVE_FN, mixed_call).
+    NativeCallResult r = call_native_typed(nullptr, sig, av.data(), av.size());
     return r.kind != NativeCallResult::K::Unsupported;
 }
 

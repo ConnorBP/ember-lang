@@ -15,6 +15,9 @@ namespace {
 int g_fail = 0;
 void ok(bool c, const std::string& what) { if (!c) { std::printf("FAIL: %s\n", what.c_str()); ++g_fail; } }
 
+int g_marker_calls = 0;
+int64_t marker_native(int64_t a, float b) { ++g_marker_calls; return a + int64_t(b); }
+
 Type of(char k) {
     switch (k) {
         case 'I': return type_i64();
@@ -52,6 +55,17 @@ int main() {
     ok(!typed("IFIFI", 'I'), "five mixed words are not in the typed list");
     ok(!typed("IIIIIIIII", 'I'), "nine whole numbers are not in the typed list");
     ok(!typed("DDDDD", 'D'), "five doubles are not in the typed list");
+    // The query calls nothing of the native, whatever pointer the native carries (in WebAssembly a call through a pointer of
+    // another type is a trap: the console's check, which runs there too, must never make one).
+    {
+        NativeSig s;
+        s.name = "shape_marker";
+        s.ret = type_i64();
+        s.params = {type_i64(), type_f32()};
+        s.fn_ptr = reinterpret_cast<void*>(&marker_native);
+        ok(interp_native_shape_typed(s), "the marker's shape is in the typed list");
+        ok(g_marker_calls == 0, "the shape query does not call the native");
+    }
     std::printf("interp_native_shapes: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }
