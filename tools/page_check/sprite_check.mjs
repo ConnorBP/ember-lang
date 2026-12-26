@@ -75,6 +75,8 @@ async function runModule(tag, hash, first) {
   // mouse. A move that says buttons 0 while the page holds a pointer capture makes Chrome drop the capture (lostpointercapture), which the
   // panel rightly takes as a cancelled stroke: under load the first stroke then wrote nothing.
   let held = false;
+  // two frames of the page: what the input before it set going (an event handled on a busy two-core machine takes long) is done when this returns
+  const flush = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const mouse = (type, x, y, extra) => {
     if (type === 'mousePressed') held = true;
     const drag = type === 'mouseMoved' && held;
@@ -82,11 +84,11 @@ async function runModule(tag, hash, first) {
     if (type === 'mouseReleased') held = false;
     return p;
   };
-  const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60); };
+  const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await flush(); await sleep(60); };
   const clickSel = async (sel) => { await ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await click(r.cx, r.cy); };
   const keyDown = async (key, code, vk, modifiers) => {
     const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: modifiers || 0 };
-    await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(80);
+    await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await flush(); await sleep(80);
   };
   const text = () => ev('EP.App.editor().getValue()');
   // HOMEFIRE ships as several files and the editor tools work on the open one: open the part that holds the sprites
@@ -105,7 +107,7 @@ async function runModule(tag, hash, first) {
     await mouse('mouseMoved', pts[0].x, pts[0].y); await mouse('mousePressed', pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) await mouse('mouseMoved', pts[i].x, pts[i].y);
     await mouse('mouseReleased', pts[pts.length - 1].x, pts[pts.length - 1].y, { buttons: 0 });
-    await sleep(40);
+    await flush(); await sleep(40);
   };
   // caret into a canonical block: the one nearest 16x16 ('mid') or the largest; returns { idx, w, h, blocks }
   const putCaret = (mode) => evj(`(function () {
@@ -306,7 +308,7 @@ async function runModule(tag, hash, first) {
     const enter = async () => { const b = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r' }; await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyDown' }, b)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, b)); await sleep(120); };
     const gv = (x, y) => ev(`EP.Sprite.get(EP.SpriteUI._state().g, ${x}, ${y})`);
     const dims = () => evj('(function () { const g = EP.SpriteUI._state().g; return { w: g.w, h: g.h }; })()');
-    const panelUndo = async () => { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); await sleep(80); };
+    const panelUndo = async () => { await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); await flush(); await sleep(80); };
     const gridMatchesText = () => ev(`(function () { const st = EP.SpriteUI._state(), b = st.block, t = EP.App.editor().getValue(), p = EP.Sprite.parse(t.slice(b.body[0], b.body[1]));
       if (!p.ok || p.w !== st.g.w || p.h !== st.g.h) return false; for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) if (EP.Sprite.get(p, x, y) !== EP.Sprite.get(st.g, x, y)) return false; return true; })()`);
     const nBlocks = () => ev('EP.Sprite.scanAll(EP.App.editor().getValue()).length');
@@ -353,10 +355,10 @@ async function runModule(tag, hash, first) {
       // the picker: right click and Alt+click read the pixel; neither writes
       await key('3');
       const cp = await cellXY(0, 0);
-      await mouse('mouseMoved', cp.x, cp.y); await mouse('mousePressed', cp.x, cp.y, { button: 'right', buttons: 2 }); await mouse('mouseReleased', cp.x, cp.y, { button: 'right', buttons: 0 }); await sleep(60);
+      await mouse('mouseMoved', cp.x, cp.y); await mouse('mousePressed', cp.x, cp.y, { button: 'right', buttons: 2 }); await mouse('mouseReleased', cp.x, cp.y, { button: 'right', buttons: 0 }); await flush(); await sleep(60);
       check((await ev('EP.SpriteUI._state().color')) === 7 && (await text()) === t1, T('picker: a right click on a pixel picks its colour and writes nothing'));
       await key('3');
-      await mouse('mousePressed', cp.x, cp.y, { modifiers: 1 }); await mouse('mouseReleased', cp.x, cp.y, { buttons: 0, modifiers: 1 }); await sleep(60);
+      await mouse('mousePressed', cp.x, cp.y, { modifiers: 1 }); await mouse('mouseReleased', cp.x, cp.y, { buttons: 0, modifiers: 1 }); await flush(); await sleep(60);
       check((await ev('EP.SpriteUI._state().color')) === 7 && (await text()) === t1, T('picker: Alt+click picks too'));
       // Tab reaches the canvas from the header; the keyboard line and rectangle; Esc cancels an open one, then closes
       await ev('EP.SpriteUI._state().els.newBtn.focus()');
@@ -530,7 +532,8 @@ async function runModule(tag, hash, first) {
       const pos = async () => evj(`(function () { const st = EP.SpriteUI._state(); return { same: st.root === window.__rn, pos: getComputedStyle(st.root).position, line: st.line, open: EP.SpriteUI.isOpen(), inside: st.root.contains(document.activeElement), inWork: document.getElementById('workCol').contains(document.activeElement) }; })()`);
       const p0 = await pos();
       for (const [w, want] of [[500, 'fixed'], [900, 'absolute']]) {
-        await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(400);
+        await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(100);
+        await wait(`getComputedStyle(EP.SpriteUI._state().root).position === ${JSON.stringify(want)}`, 8000);
         const p = await pos();
         check(p.same && p.open && p.pos === want && p.line === p0.line, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' (was ' + p0.pos + ')'));
         check(p.inside && (w >= 600 || p.inWork), T('600 px: at ' + w + ' px focus stays ' + (w < 600 ? 'inside the panel and the editor sheet' : 'inside the panel')));
