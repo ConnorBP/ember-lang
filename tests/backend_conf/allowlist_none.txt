@@ -442,3 +442,6 @@ valid_map_text_value_rewrite.ember	refused:aggregate_slot
 valid_map_text_value_words.ember	refused:aggregate_param,aggregate_slot
 valid_map_text_value_yield.ember	frontend
 valid_map_value_string.ember	refused:aggregate_param,aggregate_slot
+runtime_trap_local_map_name.ember	refused:aggregate_slot
+valid_map_text_value_helper.ember	refused:aggregate_param,aggregate_slot
+valid_map_text_value_helper_ref.ember	refused:aggregate_param,aggregate_slot
