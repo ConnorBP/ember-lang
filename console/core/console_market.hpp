@@ -44,7 +44,9 @@ struct MarketEntry {
     std::string icon_sha256_hex;
     std::string pubkey_hex;
     std::string sig_hex;
+    std::string meta_sig_hex;   // the second signature (over the words), kept only when it checked out; empty when the entry had none
     bool official_verified = false;
+    bool words_wrong = false;   // a second signature was present and did not check out: the entry is no official release in any rule (not shown as one, not installed as one)
     bool has_icon = false;
     DecodedIcon icon;
 };
@@ -83,6 +85,12 @@ int market_add_entry(int kind, const char* slug, const char* title, const char* 
                      const char* tag, const char* version, int version_code,
                      int min_runtime_version, int size_bytes, const char* sha256_hex,
                      const char* icon_sha256_hex, const char* pubkey_hex, const char* sig_hex);
+// The words of an entry as the server delivered them (not shortened, not defaulted) and its second signature (meta_sig_hex, over title, author, tag, summary, changelog
+// and shell, made with the same key as the first). Returns 0 when there is no second signature (the entry stays as it was), 1 when it checks out against the pinned (or
+// the test) key, 2 when it is present and wrong and the entry was official (it no longer is), 3 when it is present and wrong and the entry was not official anyway.
+// A second signature on an entry whose key is not an official one means nothing: 0.
+int market_set_entry_words(int idx, const char* title, const char* author, const char* tag, const char* summary,
+                           const char* changelog, const char* shell, const char* meta_sig_hex);
 int market_set_entry_icon(int idx, const uint8_t* bmp_data, size_t bmp_len);
 int market_verify_download(int idx, const char* src, size_t len);
 

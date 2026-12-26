@@ -266,6 +266,14 @@ EC_API int ec_market_add_entry(int kind, const char* slug, const char* title, co
                                             min_runtime_version, size_bytes, sha256_hex,
                                             icon_sha256_hex, pubkey_hex, sig_hex);
 }
+EC_API int ec_market_set_entry_words(int idx, const char* title, const char* author, const char* tag, const char* summary,
+                                     const char* changelog, const char* shell, const char* meta_sig_hex) {
+    return ember::console::market_set_entry_words(idx, title, author, tag, summary, changelog, shell, meta_sig_hex);
+}
+EC_API const char* ec_market_entry_meta_sig(int idx) {
+    const auto* e = ember::console::market_entry_at(idx);
+    return e ? e->meta_sig_hex.c_str() : "";
+}
 EC_API int ec_market_set_entry_icon(int idx, const uint8_t* bmp_data, int bmp_len) {
     if (!bmp_data || bmp_len <= 0) return 0;
     return ember::console::market_set_entry_icon(idx, bmp_data, size_t(bmp_len));
