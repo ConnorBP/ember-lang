@@ -137,21 +137,69 @@ static int64_t normalize_int(int64_t v, const Type* t) {
 }
 
 // ─── the interpreter frame + vreg state ───
+// Per-thread bump arena for one interpreter invocation's blocks (the frame and
+// the two dense VReg tables). Blocks are handed out zeroed and released in
+// LIFO order by the owning InterpCtx (its destructor rewinds to the mark taken
+// on entry, also while a trap unwinds). Chunks never move, so a pointer into a
+// live block stays valid across nested calls; they are kept for reuse, so a
+// call does not allocate once the thread has reached its deepest recursion.
+struct InterpArena {
+    struct Chunk { std::unique_ptr<uint8_t[]> mem; size_t size = 0; size_t used = 0; };
+    std::vector<Chunk> chunks;
+    size_t cur = 0;   // index of the chunk being filled
+    struct Mark { size_t chunk; size_t used; };
+    Mark mark() const { return {cur, chunks.empty() ? 0 : chunks[cur].used}; }
+    void rewind(Mark m) {
+        for (size_t i = m.chunk + 1; i <= cur && i < chunks.size(); ++i) chunks[i].used = 0;
+        cur = m.chunk;
+        if (!chunks.empty()) chunks[cur].used = m.used;
+    }
+    void* alloc_zero(size_t n) {
+        n = (n + 15) & ~size_t(15);
+        if (n == 0) n = 16;
+        for (;;) {
+            if (!chunks.empty()) {
+                Chunk& c = chunks[cur];
+                if (c.size - c.used >= n) {
+                    void* p = c.mem.get() + c.used;
+                    c.used += n;
+                    std::memset(p, 0, n);
+                    return p;
+                }
+                if (cur + 1 < chunks.size()) { ++cur; chunks[cur].used = 0; continue; }
+            }
+            Chunk c;
+            c.size = std::max<size_t>(n, size_t(1) << 20);
+            c.mem.reset(new uint8_t[c.size + 16]);
+            // 16-align the usable start
+            uintptr_t a = reinterpret_cast<uintptr_t>(c.mem.get());
+            size_t pad = (16 - (a & 15)) & 15;
+            (void)pad;
+            c.used = 0;
+            chunks.push_back(std::move(c));
+            cur = chunks.size() - 1;
+        }
+    }
+};
+thread_local InterpArena t_interp_arena;
+
 struct InterpFrame {
     // The frame buffer: frame_size bytes, addressed as base + frame_off (off
     // is negative). Allocated on the C++ heap (survives recursive calls; the
     // callee's frame is a separate buffer).
-    std::vector<uint8_t> buf;
+    uint8_t* buf_ = nullptr;   // zeroed block from the invocation arena (InterpArena)
     int32_t frame_size = 0;
-    explicit InterpFrame(int32_t sz) : buf(size_t(sz > 0 ? sz : 0), 0), frame_size(sz) {}
+    InterpFrame() = default;
+    uint8_t* data() { return buf_; }
+    const uint8_t* data() const { return buf_; }
 
     // Raw byte pointer to a frame slot: base + off (off negative).
     uint8_t* addr(int32_t off) {
         // off is rbp-negative (<=0); base + off indexes into the buffer.
-        return buf.data() + intptr_t(frame_size) + intptr_t(off);
+        return buf_ + intptr_t(frame_size) + intptr_t(off);
     }
     const uint8_t* addr(int32_t off) const {
-        return buf.data() + intptr_t(frame_size) + intptr_t(off);
+        return buf_ + intptr_t(frame_size) + intptr_t(off);
     }
     // True when [off, off+len) lies inside the frame buffer.
     bool in_range(int32_t off, int64_t len) const {
@@ -261,6 +309,44 @@ thread_local Loc t_interp_trap_loc{0, 0};
 thread_local int t_interp_trap_nops = 0;
 thread_local int64_t t_interp_trap_ops[2] = {0, 0};
 
+// The per-function side tables of the interpreter, kept on the ThinFunction
+// itself (so they die with it: a swapped or dropped module frees them).
+} // namespace (anonymous)
+struct ThinFunction::InterpSide {
+    uint32_t nv = 0;                         // VReg table size: max VReg + 2
+    size_t n_instrs = 0;                     // fingerprint of the function the tables were made for
+    int32_t frame_size = 0;
+    std::shared_ptr<gc::GcFrameMap> gc_map;  // null when the function has no GC roots
+};
+namespace {
+const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
+    size_t n = f.blocks.size() + f.frame.gc_ptr_frame_offs.size();
+    for (const ThinBlock& b : f.blocks) n += b.instrs.size();
+    ThinFunction::InterpSide* sd = f.interp_side.p.get();
+    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size) return *sd;
+    auto ns = std::make_shared<ThinFunction::InterpSide>();
+    ns->n_instrs = n;
+    ns->frame_size = f.frame.frame_size;
+    VReg mx = 0;
+    auto see = [&](VReg v) { if (v > mx) mx = v; };
+    for (const ThinBlock& b : f.blocks) {
+        for (const ThinInstr& in : b.instrs) {
+            see(in.dst); see(in.src1); see(in.src2);
+            for (VReg a : in.args) see(a);
+        }
+        see(b.term.cond); see(b.term.ret);
+    }
+    ns->nv = mx + 2;
+    if (!f.frame.gc_ptr_frame_offs.empty()) {
+        ns->gc_map = std::make_shared<gc::GcFrameMap>();
+        ns->gc_map->offs = f.frame.gc_ptr_frame_offs;
+    } else if (f.frame.gc_rec_off != 0) {
+        ns->gc_map = std::make_shared<gc::GcFrameMap>();
+    }
+    f.interp_side.p = ns;
+    return *ns;
+}
+
 // ─── the interpreter context (one per interpret_thin invocation) ───
 struct InterpCtx {
     const ThinFunction& thf;
@@ -271,8 +357,21 @@ struct InterpCtx {
     const InterpHandleRecords* handle_records;
 
     InterpFrame frame;
-    std::unordered_map<VReg, VRegInfo> vregs;
-    std::unordered_map<VReg, VRegValue> val_vals;  // fallback for frame_off==0
+    // Dense per-invocation tables indexed by VReg (zeroed block from the
+    // arena; an all-zero entry is exactly what an absent map entry was).
+    VRegInfo* vinfo = nullptr;
+    VRegValue* vval = nullptr;
+    uint32_t nv = 0;
+    const VRegInfo& vi(VReg v) const { static const VRegInfo z{}; return v < nv ? vinfo[v] : z; }
+    VRegInfo& vw(VReg v) {
+        if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
+        return vinfo[v];
+    }
+    const VRegValue& vv(VReg v) const { static const VRegValue z{}; return v < nv ? vval[v] : z; }
+    VRegValue& vvw(VReg v) {
+        if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
+        return vval[v];
+    }
 
     // The catch stack for THIS invocation. A Throw restores to the top entry.
     // Cross-frame throws unwind through the C++ call stack: each interpret_thin
@@ -288,7 +387,8 @@ struct InterpCtx {
     // survives recursive calls (built once per function). For simplicity +
     // thread-safety in the native single-threaded test, we build it fresh per
     // invocation when needed (cheap: a vector of int32_t).
-    std::shared_ptr<gc::GcFrameMap> gc_map;
+    gc::GcFrameMap* side_gc_map = nullptr;   // the function's map, kept in its side table
+    InterpArena::Mark arena_mark{};
 
     // The struct-return dest (the hidden return-ptr slot), or null.
     void* struct_ret_dest = nullptr;
@@ -302,12 +402,21 @@ struct InterpCtx {
               context_t* e, const InterpCrossModuleTables* cm,
               const InterpHandleRecords* hr, void* srd)
         : thf(f), dispatch(d), ctx(c), ectx(e), cross_module_tables(cm),
-          handle_records(hr), frame(f.frame.frame_size), struct_ret_dest(srd) {
+          handle_records(hr), struct_ret_dest(srd) {
+        const ThinFunction::InterpSide& sd = interp_side_of(f);
+        arena_mark = t_interp_arena.mark();
+        const int32_t fs = f.frame.frame_size;
+        frame.frame_size = fs;
+        frame.buf_ = static_cast<uint8_t*>(t_interp_arena.alloc_zero(size_t(fs > 0 ? fs : 0)));
+        nv = sd.nv;
+        vinfo = static_cast<VRegInfo*>(t_interp_arena.alloc_zero(sizeof(VRegInfo) * nv));
+        vval = static_cast<VRegValue*>(t_interp_arena.alloc_zero(sizeof(VRegValue) * nv));
+        side_gc_map = sd.gc_map.get();
         // (in the body: a throwing member init never leaves depth bumped)
         lits = t_lit_arena;
         if (lits) lit_depth = lits->depth++;
     }
-    ~InterpCtx() { if (lits) --lits->depth; }
+    ~InterpCtx() { if (lits) --lits->depth; t_interp_arena.rewind(arena_mark); }
     InterpCtx(const InterpCtx&) = delete;
     InterpCtx& operator=(const InterpCtx&) = delete;
 
@@ -326,45 +435,44 @@ struct InterpCtx {
     // ─── vreg read/write (mirror emit_arm64's load_int_vreg / pin_int_dst) ───
     // Read a scalar int vreg's value (normalized to its type width).
     int64_t read_int_vreg(VReg v) {
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            int64_t raw = frame.load64(it->second.frame_off);
-            return normalize_int(raw, it->second.type);
+        const VRegInfo& vr = vi(v);
+        if (vr.frame_off != 0) {
+            int64_t raw = frame.load64(vr.frame_off);
+            return normalize_int(raw, vr.type);
         }
         // fallback: the value table (emit_arm64's "in x9" case)
-        auto vit = val_vals.find(v);
-        if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Int)
-            return normalize_int(vit->second.i, it != vregs.end() ? it->second.type : nullptr);
+        const VRegValue& vl = vv(v);
+        if (vl.kind == VRegValue::K::Int)
+            return normalize_int(vl.i, vr.type);
         return undefined_read(v);
     }
     // Read a float vreg's value (f32 or f64 per its type).
     double read_float_vreg(VReg v) {
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
-            return is_f32 ? double(frame.load_f32(it->second.frame_off))
-                          : frame.load_f64(it->second.frame_off);
+        const VRegInfo& vr = vi(v);
+        if (vr.frame_off != 0) {
+            bool is_f32 = vr.type && vr.type->prim == Prim::F32;
+            return is_f32 ? double(frame.load_f32(vr.frame_off))
+                          : frame.load_f64(vr.frame_off);
         }
-        auto vit = val_vals.find(v);
-        if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Float)
-            return vit->second.f;
+        const VRegValue& vl = vv(v);
+        if (vl.kind == VRegValue::K::Float)
+            return vl.f;
         return double(undefined_read(v));
     }
     // Read a slice/lambda vreg's {ptr, len} (two consecutive frame words).
     // v is the ptr vreg; the len lives at the same frame_off + 8 (emit_arm64's
     // pin_slice_dst convention) OR in v+1's frame slot.
     void read_slice_vreg(VReg v, int64_t& ptr, int64_t& len) {
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            ptr = frame.load64(it->second.frame_off);
-            len = frame.load64(it->second.frame_off + 8);
+        const VRegInfo& vr = vi(v);
+        if (vr.frame_off != 0) {
+            ptr = frame.load64(vr.frame_off);
+            len = frame.load64(vr.frame_off + 8);
             return;
         }
-        auto vit = val_vals.find(v);
-        if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Int) {
-            ptr = vit->second.i;
-            auto lit = val_vals.find(v + 1);
-            len = (lit != val_vals.end()) ? lit->second.i : 0;
+        const VRegValue& vl = vv(v);
+        if (vl.kind == VRegValue::K::Int) {
+            ptr = vl.i;
+            len = vv(v + 1).i;
             return;
         }
         ptr = undefined_read(v); len = 0;
@@ -378,11 +486,12 @@ struct InterpCtx {
         int32_t off = meta.frame_off;
         if (off != 0) {
             frame.store64(off, norm);
-            vregs[dst] = {off, ty};
+            vw(dst) = {off, ty};
         } else {
-            vregs[dst] = {0, ty};
-            val_vals[dst].kind = VRegValue::K::Int;
-            val_vals[dst].i = norm;
+            vw(dst) = {0, ty};
+            VRegValue& vl = vvw(dst);
+            vl.kind = VRegValue::K::Int;
+            vl.i = norm;
         }
     }
     // Write a float dst vreg (mirrors pin_float_dst).
@@ -398,35 +507,37 @@ struct InterpCtx {
         if (off != 0) {
             if (is_f32) frame.store_f32(off, float(val));
             else        frame.store_f64(off, val);
-            vregs[dst] = {off, ty};
+            vw(dst) = {off, ty};
         } else {
-            vregs[dst] = {0, ty};
-            val_vals[dst].kind = VRegValue::K::Float;
-            val_vals[dst].f = val;
+            vw(dst) = {0, ty};
+            VRegValue& vl = vvw(dst);
+            vl.kind = VRegValue::K::Float;
+            vl.f = val;
         }
     }
     // Write a slice/lambda dst vreg {ptr, len} (mirrors pin_slice_dst).
     void write_slice_dst(VReg dst, const ThinMeta& meta, const Type* ty,
                          int64_t ptr, int64_t len) {
         if (dst == 0) return;
-        vregs[dst].type = ty;
+        vw(dst).type = ty;
+        vw(dst + 1);   // range check before any store
         int32_t off = meta.frame_off;
         if (off != 0) {
             frame.store64(off, ptr);
             frame.store64(off + 8, len);
-            vregs[dst].frame_off = off;
-            vregs[dst + 1].frame_off = off + 8;
-            vregs[dst + 1].type = ty;
+            vw(dst).frame_off = off;
+            vw(dst + 1).frame_off = off + 8;
+            vw(dst + 1).type = ty;
         } else {
-            vregs[dst].frame_off = 0;
+            vw(dst).frame_off = 0;
             // the len word's entry too: a stale frame_off left on dst+1 (a
             // param seed, an earlier homed def) would win over the value
             // table in read_int_vreg(dst + 1) — the word a BoundsCheck reads
-            vregs[dst + 1] = {0, ty};
-            val_vals[dst].kind = VRegValue::K::Int;
-            val_vals[dst].i = ptr;
-            val_vals[dst + 1].kind = VRegValue::K::Int;
-            val_vals[dst + 1].i = len;
+            vw(dst + 1) = {0, ty};
+            vvw(dst).kind = VRegValue::K::Int;
+            vvw(dst).i = ptr;
+            vvw(dst + 1).kind = VRegValue::K::Int;
+            vvw(dst + 1).i = len;
         }
     }
 
@@ -454,15 +565,12 @@ struct InterpCtx {
         if (thf.frame.gc_ptr_frame_offs.empty() && thf.frame.gc_rec_off == 0) return;
         // Build the per-function GcFrameMap (cheap; cached would need a
         // thread-local side map — fresh per invocation is fine for W0).
-        gc_map = std::make_shared<gc::GcFrameMap>();
-        if (!thf.frame.gc_ptr_frame_offs.empty())
-            gc_map->offs = thf.frame.gc_ptr_frame_offs;
         gc_rec.prev = ectx->gc_frame_head;
         // frame_base is the rbp/x29-equivalent (the TOP of the frame buffer):
         // gc_ptr_frame_offs are negative, so the collector's base + off must
         // land inside [buf.data(), buf.data() + frame_size).
         gc_rec.frame_base = frame.addr(0);
-        gc_rec.map = gc_map.get();
+        gc_rec.map = side_gc_map;
         ectx->gc_frame_head = &gc_rec;
     }
     void gc_unlink_frame() {
@@ -1141,7 +1249,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             case ThinOp::Move: {
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
                 // recover src1's type if not stamped
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 if (ty && ty->is_float()) {
                     ic.write_float_dst(in.dst, in.meta, ty, ic.read_float_vreg(in.src1));
                 } else if (ty && (ty->is_slice || ty->is_lambda)) {
@@ -1216,7 +1324,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.gc_root_slot(in.meta.frame_off);
                 if (rooted && in.dst != 0) {
                     // homed at the rooted slot (no store back: see above)
-                    ic.vregs[in.dst] = {in.meta.frame_off, ty};
+                    ic.vw(in.dst) = {in.meta.frame_off, ty};
                     // keep val_vals[dst]: a pair consumer of dst-1 reads its second
                     // word from the pair's own snapshot here (the emitters read both
                     // words from the pair home); scalar reads use the home first.
@@ -1227,7 +1335,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             }
             case ThinOp::StoreFrame: {
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 if (in.src2 != 0) {
                     // computed-address store: [src2-ptr + frame_off] = src1
                     int64_t base = ic.read_int_vreg(in.src2);
@@ -1287,7 +1395,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // [src2 + meta.frame_off] = src1 (indirect store). Mirrors
                 // emit_arm64 StoreAddr.
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 int64_t base = ic.read_int_vreg(in.src2);
                 uint8_t* p = reinterpret_cast<uint8_t*>(intptr_t(base)) + in.meta.frame_off;
                 if (ty && ty->is_float()) {
@@ -1333,7 +1441,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             }
             case ThinOp::StoreGlobal: {
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 int64_t gbase = ic.ctx.globals_base;
                 uint8_t* gp = reinterpret_cast<uint8_t*>(intptr_t(gbase)) + in.meta.addend;
                 if (ty && ty->is_float()) {
@@ -1574,7 +1682,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             // ── cast ──
             case ThinOp::Cast: {
                 const Type* from = nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end()) from = it->second.type; }
+                from = ic.vi(in.src1).type;
                 const Type* to = in.meta.type;
                 if (!from) from = to;
                 bool from_int = from && from->is_int() && !from->is_fn_handle && from->struct_name.empty();
@@ -1823,9 +1931,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         // handle would take the caller's first argument as its
                         // env pointer; a plain fn reached through a lambda
                         // value would see the env pointer as an integer.
-                        auto it = ic.vregs.find(in.src1);
-                        const bool caller_lambda = it != ic.vregs.end() && it->second.type &&
-                                                   it->second.type->is_lambda;
+                        const Type* cty = ic.vi(in.src1).type;
+                        const bool caller_lambda = cty && cty->is_lambda;
                         ok = caller_lambda == is_lambda_body(*callee);
                     }
                     if (!ok) {
@@ -1890,9 +1997,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
                     VReg a0 = in.args.empty() ? 0 : in.args[0];
                     if (a0 == 0 && afo0 != -1) {
-                        ic.vregs[in.dst] = {afo0, in.ret_type};
+                        ic.vw(in.dst) = {afo0, in.ret_type};
                     } else {
-                        ic.vregs[in.dst] = {0, in.ret_type};
+                        ic.vw(in.dst) = {0, in.ret_type};
                     }
                 }
                 break;
@@ -1915,9 +2022,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t base;
                 // base: slice ptr (src1 is slice), vreg-held address, global, or local
                 if (in.src1 != 0) {
-                    auto it = ic.vregs.find(in.src1);
-                    if (it != ic.vregs.end() && it->second.type &&
-                        (it->second.type->is_slice || it->second.type->is_lambda)) {
+                    const Type* sty = ic.vi(in.src1).type;
+                    if (sty && (sty->is_slice || sty->is_lambda)) {
                         int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
                         base = ptr;
                     } else {
@@ -2100,7 +2206,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (in.meta.frame_off != 0) {
                     ic.frame.store64(in.meta.frame_off, tv);
                     // record the catch_name vreg (dst) at the slot
-                    if (in.dst != 0) ic.vregs[in.dst] = {in.meta.frame_off, &type_i64()};
+                    if (in.dst != 0) ic.vw(in.dst) = {in.meta.frame_off, &type_i64()};
                 }
                 break;
             }
