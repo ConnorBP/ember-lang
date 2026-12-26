@@ -165,7 +165,7 @@ const PEPPER = 1, BALL = 2, BRIAR = 3, BELL = 4;
 const ODDS = [[8, 12, 45, 35, 0], [18, 30, 27, 25, 0], [24, 36, 20, 20, 5], [30, 36, 14, 20, 15], [36, 34, 10, 20, 30], [42, 32, 6, 20, 45], [50, 30, 0, 20, 60], [56, 26, 0, 18, 75]];
 const BOXROWS = [[9, 42, 62, 97], [7, 35, 71, 99, 119], [8, 39, 67, 85, 101], [7, 35, 65, 109, 125]];     // segment of each row, three lanterns side by side
 // what lies on the road besides: [kind, segment, lane, a, b]
-//   PAD   a strip that pushes: half width 220, 40 ticks of boost
+//   PAD   a strip that pushes: half width 220, 240 long, 40 ticks of boost
 //   BARREL rolls from edge to edge and back; a = its start in the 300 tick round
 //   ICE   a = its last segment, b = its right edge (lane = its left edge): steering 40 percent, a drift neither starts nor gathers sparks
 //   FIRE  a = its start in the 180 tick round: 90 quiet, 45 glowing, 45 burning
@@ -242,7 +242,7 @@ function race(ti, order, player, pstyle, rnd, opt) {
       // pads, ice, barrels, fire
       if (o.things !== false) for (const h of THINGS[ti]) {
         const d = rel(h[1] * SEG + 100, z);
-        if (h[0] === PAD) { if (Math.abs(d) < 60 && Math.abs(k.x - h[2]) < 220 && k.spin === 0 && k.boost < 40) k.boost = 40; }
+        if (h[0] === PAD) { if (Math.abs(d) < 120 && Math.abs(k.x - h[2]) < 220 && k.spin === 0 && k.boost < 40) k.boost = 40; }
         else if (h[0] === ICE) { if (z >= h[1] * SEG && z < (h[3] + 1) * SEG && k.x > h[2] && k.x < h[4]) k.ice = 2; }
         else if (Math.abs(d) < 50) { const x = h[0] === BARREL ? barrelX(t, h[3]) : h[2]; if ((h[0] === BARREL || fireOn(t, h[3])) && Math.abs(k.x - x) < 200) hit(k); }
       }

@@ -139,7 +139,7 @@ fn draw_road(t: i64, cam_z: i64, cam_x: i64, look: i64) {
     }
 }
 
-// ---- things on the road
+// ---- things on the road: y is the row they stand on
 const SEAT: i64[4] = [0, 2, 4, 5];           // how far the seat of each large pose stands right of the sprite's middle
 const DRV_BODY: i64[8] = [15, 12, 13, 14, 10, 7, 11, 1];
 const DRV_TRIM: i64[8] = [7, 10, 12, 12, 1, 14, 7, 13];
@@ -204,3 +204,136 @@ fn draw_sign(k: i64, right: i64, x: i64, y: i64, dy: i64) {
     else if (dy >= 6) { color(SIGN_COL[k]); rect(x - 2, y - 5, 5, 3); }
 }
 const SIGN_COL: i64[4] = [7, 12, 10, 14];
+
+// ---- flat things painted on the road, right after draw_road: each row knows its own distance, so they lie in perspective by themselves
+// from and to: units ahead of the camera; l0, l1: lanes; kind TH_PAD or TH_ICE
+fn draw_patch(kind: i64, from: i64, to: i64, l0: i64, l1: i64) {
+    if (to < 239 || from > 3000) { return; }
+    let d0: i64 = row_of(to < 239 ? 239 : to);
+    let d1: i64 = row_of(from < 239 ? 239 : from);
+    for (let mut dy: i64 = d0 < 7 ? 7 : d0; dy <= d1; dy += 1) {
+        let y: i64 = HZ + dy;
+        let x0: i64 = row_cx[dy] + px_of(l0, dy);
+        let w: i64 = px_of(l1 - l0, dy);
+        let u: i64 = ZK / dy - from;
+        if (kind == TH_PAD) {
+            // two broad arrow heads that run forward, black on amber, their tips away from the player
+            color(12); rect(x0, y, w, 1);
+            let k: i64 = wrap(u - g_t * 4, 120);
+            let m: i64 = x0 + w / 2;
+            if (k < 90) { let a: i64 = (w * (90 - k)) / 190; let b: i64 = w / 5 + 1; color(10); rect(m - a, y, b, 1); rect(m + a - b, y, b, 1); if (k > 60) { rect(m - a, y, a * 2, 1); } }
+            color(0); rect(x0, y, 1 + w / 24, 1); rect(x0 + w - 1 - w / 24, y, 1 + w / 24, 1);
+        } else {
+            color(6); rect(x0, y, w, 1);
+            color(7); let g: i64 = wrap(u * 3 + dy * 7, 97); rect(x0 + (w * g) / 110, y, w / 9 + 1, 1);
+            if (dy > 20) { color(3); rect(x0, y, 1, 1); rect(x0 + w - 1, y, 1, 1); }
+        }
+    }
+}
+// the gantry over the start line: two posts and a chequered beam, `w` lanes wide
+fn draw_gantry(x: i64, y: i64, dy: i64) {
+    let half: i64 = px_of(1220, dy);
+    let h: i64 = (dy * 11) / 10;
+    let t: i64 = dy / 7 + 1;
+    let pw: i64 = dy / 18 + 1;
+    if (dy < 6) { return; }
+    color(0); rect(x - half - 1, y - h - t, pw + 2, h + t); rect(x + half - pw - 1, y - h - t, pw + 2, h + t);
+    color(10); rect(x - half, y - h, pw, h); rect(x + half - pw, y - h, pw, h);
+    color(0); rect(x - half - 1, y - h - t - 1, half * 2 + 2, t + 2);
+    let n: i64 = 16;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let a: i64 = x - half + (half * 2 * i) / n;
+        let b: i64 = x - half + (half * 2 * (i + 1)) / n;
+        color((i & 1) == 0 ? 7 : 0); rect(a, y - h - t, b - a, t / 2 + 1);
+        color((i & 1) == 0 ? 0 : 7); rect(a, y - h - t + t / 2, b - a, t - t / 2);
+    }
+}
+
+// ---- everything that stands, sorted far to near. add() what you have, then draw_things()
+const V_KART: i64 = 0;
+const V_SCENE: i64 = 1;
+const V_LAMP: i64 = 2;
+const V_BOARD: i64 = 3;
+const V_BRIAR: i64 = 4;
+const V_BALL: i64 = 5;
+const V_BARREL: i64 = 6;
+const V_FIRE: i64 = 7;
+const V_GANTRY: i64 = 8;
+struct Vis { z: i64; kind: i64; a: i64; b: i64; lane: i64; }
+global g_vis: Vis[64];
+global g_nvis: i64 = 0;
+
+// z = units ahead of the camera; a, b = what the kind needs (kart: its number and pose + 4 * flip; board: kind and right; fire: 0 quiet 1 glowing 2 burning)
+fn add(kind: i64, a: i64, b: i64, z: i64, lane: i64) {
+    if (z < 239 || z > 5000 || g_nvis >= 64) { return; }
+    let mut j: i64 = g_nvis;
+    while (j > 0 && g_vis[j - 1].z < z) {
+        g_vis[j].z = g_vis[j - 1].z; g_vis[j].kind = g_vis[j - 1].kind; g_vis[j].a = g_vis[j - 1].a; g_vis[j].b = g_vis[j - 1].b; g_vis[j].lane = g_vis[j - 1].lane;
+        j -= 1;
+    }
+    g_vis[j].z = z; g_vis[j].kind = kind; g_vis[j].a = a; g_vis[j].b = b; g_vis[j].lane = lane;
+    g_nvis += 1;
+}
+fn draw_fire(st: i64, x: i64, y: i64, dy: i64) {
+    let w: i64 = px_of(200, dy);
+    color(0); rect(x - w, y - 1, w * 2, 2);
+    if (st == 0) { color(8); rect(x - w / 2, y - 1, w, 1); if (dy > 14) { color(6); rect(x - 1 + sin32(g_t / 4) / 60, y - dy / 3 - g_t % 7, 2, 2); } return; }
+    if (st == 1) { color((g_t & 4) == 0 ? 12 : 10); rect(x - w * 3 / 4, y - 2, w * 3 / 2, 3); for (let mut i: i64 = 0; i < 4; i += 1) { rect(x - w / 2 + (i * w) / 3, y - 3 - (g_t * 2 + i * 9) % (dy / 3 + 2), 1, 2); } return; }
+    if (dy >= 26) { spr(S_DANGER, x - 8, y - 31, (g_t / 4) & 1); } else if (dy >= 9) { spr(S_DANGER + 1, x - 4, y - 13, (g_t / 4) & 1); } else { color(12); rect(x - 1, y - 6, 3, 6); }
+}
+fn draw_things(wheel: i64) {
+    for (let mut i: i64 = 0; i < g_nvis; i += 1) {
+        let dy: i64 = row_of(g_vis[i].z);
+        let y: i64 = HZ + dy;
+        let x: i64 = row_cx[dy] + px_of(g_vis[i].lane, dy);
+        let k: i64 = g_vis[i].kind;
+        let a: i64 = g_vis[i].a;
+        let b: i64 = g_vis[i].b;
+        if (k == V_GANTRY) { draw_gantry(x, y, dy); continue; }
+        if (x < 0 - 20 || x > 180) { continue; }
+        if (k == V_KART) { draw_kart(a, x, y, dy, b & 3, b >> 2, wheel); }
+        else if (k == V_SCENE) { draw_scenery(a, x, y, dy); }
+        else if (k == V_LAMP) { draw_box(x, y, dy); }
+        else if (k == V_BOARD) { draw_sign(a, b, x, y, dy); }
+        else if (k == V_FIRE) { draw_fire(a, x, y, dy); }
+        else if (k == V_BRIAR) { if (dy >= 34) { spr(S_I_BRIAR, x - 6, y - 11, 0); } else if (dy >= 10) { spr(S_BRIAR_S, x - 3, y - 6, 0); } else { color(14); rect(x - 1, y - 2, 3, 2); } }
+        else if (k == V_BALL) { if (dy >= 34) { color(1); rect(x - 5, y, 10, 1); spr(S_I_BALL, x - 6, y - 12, (g_t / 3) & 3); } else if (dy >= 10) { spr(S_BALL_S, x - 3, y - 6, 0); } else { color(12); rect(x - 1, y - 2, 2, 2); } }
+        else if (k == V_BARREL) { if (dy >= 26) { color(1); rect(x - 9, y, 18, 1); spr(S_DANGER, x - 10, y - 13, (g_t / 5) & 1); } else if (dy >= 9) { spr(S_DANGER + 1, x - 5, y - 6, 0); } else { color(11); rect(x - 2, y - 3, 4, 3); } }
+    }
+}
+
+// ---- the world round the camera: scenery every 260 units on both sides, boards, lanterns and things out of the tables
+fn rel(from: i64, to: i64) -> i64 { let d: i64 = wrap(to - from, g_len); return d > g_len / 2 ? d - g_len : d; }
+fn barrel_x(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 300; return q < 150 ? 12 * q - 900 : 900 - 12 * (q - 150); }
+fn fire_state(t: i64, p: i64) -> i64 { let q: i64 = (t + p) % 180; return q < 90 ? 0 : (q < 135 ? 1 : 2); }
+
+fn draw_world(cam_z: i64, cam_x: i64, look: i64) {
+    let t: i64 = g_trk;
+    draw_sky(t);
+    draw_road(t, cam_z, cam_x, look);
+    g_nvis = 0;
+    for (let mut i: i64 = 0; i < NTHING; i += 1) {
+        let o: i64 = t * 45 + i * 5;
+        let kind: i64 = TRK_THING[o];
+        if (kind == 0) { break; }
+        let z: i64 = rel(cam_z, TRK_THING[o + 1] * SEG + 100);
+        if (kind == TH_PAD) { draw_patch(kind, z - 120, z + 120, TRK_THING[o + 2] - 220, TRK_THING[o + 2] + 220); }
+        else if (kind == TH_ICE) { let z0: i64 = z - 100; draw_patch(kind, z0, z0 + (TRK_THING[o + 3] + 1 - TRK_THING[o + 1]) * SEG, TRK_THING[o + 2], TRK_THING[o + 4]); }
+        else if (kind == TH_BARREL) { add(V_BARREL, 0, 0, z, barrel_x(g_race_t, TRK_THING[o + 3])); }
+        else { add(V_FIRE, fire_state(g_race_t, TRK_THING[o + 3]), 0, z, TRK_THING[o + 2]); }
+    }
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) {              // a board stands 500 units before its corner, on the outside of it
+        let o: i64 = t * 32 + i * 4;
+        if (TRK_BOARD[o] >= 0) { add(V_BOARD, TRK_BOARD[o + 2], TRK_BOARD[o + 3], rel(cam_z, TRK_BOARD[o] * SEG - 500), TRK_BOARD[o + 3] == 1 ? 0 - 1330 : 1330); }
+    }
+    add(V_GANTRY, 0, 0, rel(cam_z, 40), 0);
+    let n0: i64 = cam_z / 260;
+    for (let mut i: i64 = 1; i < 14; i += 1) {
+        let n: i64 = (n0 + i) % (g_len / 260);
+        let z: i64 = rel(cam_z, n * 260);
+        // every fifth thing is the rarer one: a cottage, reeds, a bell, basalt
+        let rare: i64 = t == 0 ? 0 : 1;
+        add(V_SCENE, n % 5 == 0 ? rare : 1 - rare, 0, z, 0 - 1560 - (n * 7 % 4) * 190);
+        add(V_SCENE, n % 5 == 3 ? rare : 1 - rare, 0, z - 120, 1560 + (n * 5 % 4) * 190);
+    }
+}

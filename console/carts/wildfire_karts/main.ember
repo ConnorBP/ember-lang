@@ -1,68 +1,98 @@
-// WILDFIRE KARTS - ART VIEWER (temporary test scene)
+// WILDFIRE KARTS - LOOK BOOK. This is not the game: it drives a camera round the tracks and shows every screen with invented numbers, so the
+// look can be judged. The builder replaces this file; everything it imports is meant to stay (docs/planning/design_WILDFIRE_KARTS.md).
+//   LEFT / RIGHT  track or driver      UP / DOWN  page      A  faster      B  drift pose
 import "colours.ember";
+import "tracks.ember";
 import "art_karts.ember";
 import "art_heads.ember";
+import "art_faces.ember";
 import "art_road.ember";
 import "art_scenery.ember";
 import "view.ember";
+import "hud.ember";
+import "cards.ember";
 
 global g_t: i64 = 0;
+global g_race_t: i64 = 0;
 global g_trk: i64 = 0;
-global g_len: i64 = 24000;
-global g_curve: i64[176];
+global g_len: i64 = 21000;
+global g_curve: i64[160];
+global g_page: i64 = 0;          // 0 race, 1 warning and hit, 2 driver, 3 next race, 4 result, 5 cup, 6 podium
+global g_z: i64 = 0;
+global g_x: i64 = 0;
+global g_show: i64 = 0;
+global g_at: i64[8] = [430, 455, 390, 470, 520, 540, 350, 505];
 
-fn load_track(t: i64) {
-    g_trk = t; pal_track(t); art_scenery(t);
-    for (let mut i: i64 = 0; i < 120; i += 1) {
-        g_curve[i] = (i >= 10 && i < 18) ? 0 - 22 : ((i >= 30 && i < 36) ? 32 : 0);
+// the road of track t: the runs, smoothed twice so that a bend eases in and out
+fn load_road(t: i64) {
+    g_trk = t;
+    let n: i64 = TRK_N[t];
+    g_len = n * SEG;
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < RUN_ROW / 2; i += 1) {
+        let c: i64 = TRK_RUN[t * RUN_ROW + i * 2 + 1];
+        for (let mut k: i64 = 0; k < TRK_RUN[t * RUN_ROW + i * 2]; k += 1) { g_curve[s] = c; s += 1; }
+    }
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        let first: i64 = g_curve[0];
+        let mut prev: i64 = g_curve[n - 1];
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let cur: i64 = g_curve[i];
+            let nx: i64 = i == n - 1 ? first : g_curve[i + 1];
+            g_curve[i] = (prev + 2 * cur + nx) / 4;
+            prev = cur;
+        }
     }
 }
+fn load_race_art(t: i64) { pal_track(t); art_road(); art_signs(); art_scenery(t); }
 
 @entry
 fn boot() -> i64 {
     art_karts(); art_heads_large(); art_heads_middle(); art_heads_small(); art_heads_tiny();
-    art_road(); art_signs(); load_track(load(0));
+    load_road(0); load_race_art(0);
     return 1;
 }
 
-fn put(kind: i64, a: i64, b: i64, z: i64, l: i64) {
-    let dy: i64 = row_of(z);
-    if (dy < DY_FAR || z < 239) { return; }
-    let x: i64 = row_cx[dy] + px_of(l, dy);
-    let y: i64 = HZ + dy;
-    if (x < -20 || x > 180) { return; }
-    if (kind == 0) { draw_kart(a, x, y, dy, b & 3, b >> 2, g_t / 3); }
-    else if (kind == 1) { draw_scenery(a, x, y, dy); }
-    else if (kind == 2) { draw_box(x, y, dy); }
-    else if (kind == 3) { draw_sign(a, b, x, y, dy); }
-    else if (kind == 4) { spr(dy >= 34 ? S_I_BRIAR : S_BRIAR_S, x - (dy >= 34 ? 6 : 3), y - (dy >= 34 ? 11 : 6), 0); }
-    else if (kind == 5) { spr(dy >= 34 ? S_I_BALL : S_BALL_S, x - (dy >= 34 ? 6 : 3), y - (dy >= 34 ? 11 : 5), 0); }
-    else if (kind == 6) { spr(dy >= 26 ? S_DANGER : S_DANGER + 1, x - (g_trk == 3 ? (dy >= 26 ? 8 : 4) : (dy >= 26 ? 10 : 5)), y - (g_trk == 3 ? (dy >= 26 ? 31 : 13) : (dy >= 26 ? 13 : 6)), 0); }
+fn open_page(p: i64) {
+    g_page = p; g_show = 0;
+    if (p == 2 || p == 6) { pal_cards(); art_faces(); } else { load_race_art(g_trk); }
+}
+
+fn show_race(warn: bool) {
+    let cz: i64 = wrap(g_z - CAMZ, g_len);
+    let c: i64 = g_curve[g_z / SEG];
+    let dr: i64 = btn(5) ? (c >= 0 ? 1 : 0 - 1) : 0;
+    let look: i64 = dr * 10;
+    draw_world(cz, g_x * 7 / 8, look);
+    for (let mut i: i64 = 1; i < NROW * 3; i += 1) { let s: i64 = TRK_LAMP[g_trk * NROW + i / 3]; if (s >= 0) { add(V_LAMP, 0, 0, rel(cz, s * SEG + 100), (i % 3 - 1) * 560); } }
+    for (let mut i: i64 = 0; i < 8; i += 1) { if (i != g_me) { add(V_KART, i, (c > 12 || c < 0 - 12) ? (c > 0 ? 5 : 1) : 0, CAMZ - 40 + i * i * 26 + (i * 97) % 60, ((i * 391) % 1500) - 750); } }
+    add(V_BRIAR, 0, 0, 900, 0 - 300);
+    add(V_KART, g_me, dr != 0 ? (dr > 0 ? 6 : 2) : 0, CAMZ, g_x);
+    draw_things(g_t / 3);
+    let px: i64 = row_cx[76] + px_of(g_x, 76);
+    if (dr != 0) { draw_sparks(px, 130, dr, (g_t / 60) % 4, g_t); }
+    if (warn) { draw_boost(px, 130, g_t, 0); draw_bell(px, 130, 100, g_t); hud_behind(px + 24, 420, 1, g_t); hud_say("FINAL LAP", "COIL IS 0.8 S BEHIND", 12); }
+    let mut dist: i64 = 9999; let mut kind: i64 = 0; let mut right: i64 = 0;
+    for (let mut i: i64 = 0; i < NBOARD; i += 1) { let o: i64 = g_trk * 32 + i * 4; if (TRK_BOARD[o] >= 0) { let d: i64 = rel(g_z, TRK_BOARD[o] * SEG); if (d > 0 - 600 && d < dist) { dist = d; kind = TRK_BOARD[o + 2]; right = TRK_BOARD[o + 3]; } } }
+    hud_place(warn ? 1 : 4, warn ? 3 : 2, 0); hud_item(warn ? 1 : 2 + g_trk % 3, warn ? 1 : 0, 0, g_t); hud_corner(kind, right, dist, g_t);
+    plate(129, 24, 29, 9); clock_at(g_race_t + 2400, 132, 26, 7);
+    hud_strip(g_at[..], g_me);
 }
 
 @on_tick
 fn tick() {
-    g_t += 1;
-    if (g_t == 1 || load(5) != g_trk) { load_track(load(5)); }
-    let cz: i64 = load(1);
-    let cx: i64 = load(2);
-    let pose: i64 = load(3);
-    let look: i64 = load(4);
-    g_sky = load(6);
-    draw_sky(g_trk);
-    draw_road(g_trk, cz, cx, look);
-    // far to near
-    for (let mut z: i64 = 5000 - cz % 260; z > 240; z -= 260) {
-        let n: i64 = (cz + z) / 260;
-        put(1, (n % 5 == 0) == (g_trk == 0) ? 0 : 1, 0, z, 0 - 1550 - (n * 7 % 4) * 170);
-        put(1, (n % 4 == 1) == (g_trk == 0) ? 0 : 1, 0, z - 130, 1550 + (n * 5 % 4) * 170);
-        if (n % 14 == 9) { put(3, n / 14 % 4, 1, z, 0 - 1300); }
-        if (n == cz / 260 + 6) { put(2, 0, 0, z, 0 - 560); put(2, 0, 0, z, 0); put(2, 0, 0, z, 560); }
-        if (n == cz / 260 + 9) { put(6, 0, 0, z, 300); }
-        if (n == cz / 260 + 5) { put(4, 0, 0, z, 0 - 750); }
-        if (n == cz / 260 + 3) { put(5, 0, 0, z, 800); }
-    }
-    put(0, 6, 0, 1500, 0 - 200); put(0, 5, 0, 1050, 350); put(0, 4, 0, 760, 0 - 520); put(0, 3, 0, 560, 480); put(0, 2, 1, 430, 0 - 420); put(0, 1, 0, 330, 640);
-    put(0, load(7), pose, 280, cx);
-    color(0); rect(0, 0, 0, 0);
+    g_t += 1; g_race_t += 1; g_show += 1;
+    if (g_t == 1 && load(1) > 0) { g_z = load(1); g_x = load(2); g_me = load(3); }
+    if (g_page < 2) { let sp: i64 = btn(4) ? 14 : (load(1) > 0 ? 0 : 5); g_z = (g_z + sp) % g_len; g_sky += (g_curve[g_z / SEG] * sp) / 10; }
+    if (btnp(2)) { open_page((g_page + 6) % 7); }
+    if (btnp(3)) { open_page((g_page + 1) % 7); }
+    let step: i64 = (btnp(1) ? 1 : 0) - (btnp(0) ? 1 : 0);
+    if (step != 0) { if (g_page == 2 || g_page == 6) { g_me = (g_me + step + 8) % 8; } else { load_road((g_trk + step + 4) % 4); load_race_art(g_trk); g_z = load(1); } }
+    if (g_page < 2) { show_race(g_page == 1); return; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_order[i] = (i * 3 + 3) % 8; let d: i64 = g_order[i]; g_pts[d] = 27 - i * 3 - i % 2; g_gain[d] = PLACE_PTS[(i * 5) % 8]; g_time[d] = 4600 + i * 71; g_was[d] = (i * 5) % 8 + 1; }
+    if (g_page == 2) { card_driver(g_me, g_t); }
+    else if (g_page == 3) { draw_world(wrap(g_t * 6, g_len), 0, 0); draw_things(0); card_next(g_trk + 1, g_t, 4, 21, g_trk == 0 ? 0 : 5710, g_trk == 0 ? 0 : 5); }
+    else if (g_page == 4) { cls(1); card_table(false, g_trk + 1, g_show / 6, g_t); card_coach("43 S IN THE GRASS.", "RED BOARD: BRAKE, OR HOLD B."); foot("A: CUP TABLE"); }
+    else if (g_page == 5) { cls(1); card_table(true, g_trk + 1, g_show / 6, g_t); card_coach("NEXT: LOTUS PIER.", "BARRELS ROLL ACROSS THE PIER."); foot("A: NEXT RACE"); }
+    else { card_podium(4, g_t); foot("A: SEE WHY"); }
 }
