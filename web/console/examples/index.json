@@ -16,6 +16,13 @@
    "sha256": "c32ad1a551c216722dac9fb754105c07367c62a0d3f5aef48822996f9f0f53ad"
   },
   {
+   "id": "farm",
+   "title": "Farm",
+   "group": "games",
+   "len": 13562,
+   "sha256": "33184bc179678e6d1ffaf5d8fffd818b6f253784bbb549472fb760e0073143aa"
+  },
+  {
    "id": "inventory",
    "title": "Inventory",
    "group": "games",

@@ -13,7 +13,7 @@
   var TYPES = new Set('bool string i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void vec2 vec3'.split(' '));
   // the functions of a cart with an @shader (shader.md): drawn like natives, but not in the NATIVES table (a cart that calls them needs a shader)
   var SHADERW = new Set('shade fill lit dither before before_light fract mix normalize cross dot length dist sin cos tan atan2 sqrt exp log pow abs min floor smoothstep clamp max noise perlin layers hash hills hills3 bits low_bit walk vox_see vox_paint vox_skin vox_skin_light vox_glow vox_glow_sky vox_glow_lamp vox_light3 vox_clear vox_sunlit vox_ray vox_pos vox_dist vox_eye vox_depth deep vox_top vox_home'.split(' '));
-  var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
+  var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event', '@wake', '@far', '@shader', '@grid', '@realtime', '@noinline', '@inline', '@param', '@plugin', '@preset', '@sidechain', '@export', '@obf', '@obf_keyed']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
   var NATIVES = new Set(('cls color pset pget sget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
@@ -22,7 +22,7 @@
     'runtime_version runtime_draw_version ' +
     'lb_available lb_status lb_board lb_fetch lb_submit lb_count lb_rank lb_score lb_draw_name lb_name_char lb_my_rank ' +
     'vox_new vox_get vox_set vox_box vox_ball vox_tex vox_block vox_cam vox_look vox_sky vox_mark vox_draw vox_pick vox_at vox_spr vox_icon ' +
-    'body_set body_size body_vel body_step body_get vox_light vox_relight vox_base vox_tidy vox_pack vox_unpack vox_path vox_toward blob_save blob_load blob_info pad_caps leaving gpu away vox_view at vox_endless vox_ready vox_face vox_saved vox_world vox_world_erase vox_sun thing_put thing_get thing_set thing_del thing_near thing_nth far').split(' '));
+    'body_set body_size body_vel body_step body_get vox_light vox_relight vox_base vox_tidy vox_pack vox_unpack vox_path vox_toward blob_save blob_load blob_info pad_caps leaving gpu away vox_view at vox_endless vox_ready vox_face vox_saved vox_world vox_world_count vox_world_nth vox_world_erase vox_sun thing_put thing_get thing_set thing_del thing_near thing_nth far').split(' '));
 
   var CLASSES = ['kw', 'decl', 'type', 'str', 'num', 'com', 'nat', 'ann', 'const', 'def', 'err', 'sw', 'sw-dot'];
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);
