@@ -134,6 +134,15 @@ const plain = (e) => e.replace(/\?v=.*$/, '');
 check(precache.every((e) => e === './' || staged.includes(plain(e))), 'every precache entry is a staged file');
 check(precache[0] === './' && new Set(precache).size === precache.length, 'the page is the first entry, once, and no entry repeats');
 check(precache.every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(plain(e)) && (!/\.(js|css)$/.test(plain(e)) || e.endsWith('?v=' + stamp))), 'every script and stylesheet is keyed as the page asks for it, with ?v=' + stamp);
+{
+  // the page's fonts are files of the site, offline too: no stylesheet, script or font URL points at another host
+  const fcss = read(path.join(site, 'fonts.css'));
+  const woffs = [...fcss.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
+  check(woffs.length > 0 && woffs.every((u) => /^fonts\/[a-z0-9-]+\.woff2$/.test(u) && staged.includes(u) && precache.includes(u)), 'fonts.css names only staged woff2 files under fonts/, all precached (' + woffs.length + ' faces)');
+  check(/<link rel="stylesheet" href="fonts\.css\?v=[0-9a-f]+">/.test(index) && precache.includes('fonts.css?v=' + stamp), 'index.html loads fonts.css stamped, and the worker precaches it');
+  check(!/(?:href|src)\s*=\s*["']\s*(?:https?:)?\/\//i.test(index) && !/https?:\/\//.test(fcss), 'the staged page links no other host');
+  check(/font-display:\s*swap/.test(fcss) && staged.includes('fonts/OFL-Archivo.txt') && staged.includes('fonts/OFL-JetBrainsMono.txt'), 'fonts swap in, and each family ships its licence');
+}
 check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === 'sw.js'), 'the wasm2js fallback and the worker itself are not precached');
 const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js');
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
@@ -273,7 +282,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   check(rejected, 'a cache miss with no network fails as a network error, not as a made-up 404');
 
   check(!w.fetchEvent(SCOPE + 'app.js', { method: 'POST' }).used(), 'a POST is left alone');
-  check(!w.fetchEvent('https://fonts.googleapis.com/css2?family=Archivo').used() && !w.fetchEvent(ORIGIN + '/app.js?v=' + VERSION).used(), 'another origin and a path outside the scope are left alone');
+  check(!w.fetchEvent('https://example.com/fonts.css').used() && !w.fetchEvent(ORIGIN + '/app.js?v=' + VERSION).used(), 'another origin and a path outside the scope are left alone');
   check(!w.fetchEvent(SCOPE + 'sw.js').used(), 'the worker\'s own file is left alone');
 
   if (failures) { console.log('pwa_site_test: FAILED ' + failures + ' of ' + checks); process.exit(1); }

@@ -178,7 +178,7 @@ try {
     const ticks = await ev('EP.App.step(0, 120)');
     check(ticks === 120 && await ev('!EP.App.state.trapped && !EP.App.state.crashed'), 'offline: the cart runs 120 ticks (' + ticks + ')');
     check(await ev("EP.App.state.usingJS === false"), 'offline: it runs on the wasm EH module');
-    check(await ev('document.fonts.size === 0'), 'offline: no web font loaded, the page is in its system fonts (' + await ev('document.fonts.size') + ' faces)');
+    check(await ev("document.fonts.check('600 16px Archivo') && document.fonts.check('400 14px \"JetBrains Mono\"')"), 'offline: the page fonts come from the cache (' + await ev("[...document.fonts].filter((f) => f.status === 'loaded').length") + ' faces loaded)');
     await sleep(600);
     await g.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 940, deviceScaleFactor: 1, mobile: false });
     await sleep(300);
