@@ -2091,6 +2091,32 @@ void farm_example_test(const std::string& repo, bool write_fixture) {
     ok(j.ok && j == a, "farm: the same game on the JIT level " + std::to_string(level) + " as on the interpreter");
   }
   ec_set_codegen_level(0);
+  // a hot swap keeps the things as they were, asleep or awake: one swap while the plant is awake, one while it sleeps (the new text has another line for the walk)
+  {
+    FarmRun r;
+    std::string v2 = src, v3 = src;
+    v2.replace(v2.find("WALK FAR, THEN COME BACK"), 24, "GO FOR A LONG WALK AWAY!");
+    v3.replace(v3.find("WALK FAR, THEN COME BACK"), 24, "GO FOR A WALK, COME BACK");
+    auto swap = [&](const std::string& t) { char* sb = ec_src_buffer(int(t.size())); std::memcpy(sb, t.data(), t.size()); return ec_load(int(t.size()), 0) >= 0; };
+    bool good = r.start(src, 1, nullptr, 0) && r.ready();
+    if (good) {
+      r.tick(1 << 0, 26);
+      r.press(4);
+      r.tick(0, 4);
+      const int64_t before = vox::things_awake();
+      good = swap(v2);
+      r.tick(0, 3);
+      ok(good && vox::things_awake() == before && farm_block(8, 4) == 5, "farm: a hot swap while the plant is awake keeps it (things " + std::to_string(vox::things_awake()) + " of " + std::to_string(before) + ")");
+      r.tick(1 << 0, 552 + 0);
+      const int64_t far_awake = vox::things_awake();
+      good = swap(v3);
+      r.tick(0, 1100);
+      ok(good && far_awake == 0, "farm: a hot swap while the things sleep");
+      r.tick(1 << 1, 26 + 552 + 0);
+      r.tick(0, 60);
+      ok(vox::things_awake() == before && farm_block(8, 4) == 7, "farm: and after both swaps the plant wakes ripe, with every thing there (things " + std::to_string(vox::things_awake()) + " of " + std::to_string(before) + ", block " + std::to_string(farm_block(8, 4)) + ")");
+    } else ok(false, "farm: the hot swap run starts");
+  }
   // the control: without @wake the plants stand unwoken for a while (the block is the old one)
   {
     std::string nowake = src;
