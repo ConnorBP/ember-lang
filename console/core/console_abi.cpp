@@ -119,6 +119,7 @@ EC_API uint8_t* ec_reg_buffer(void) { return ember::console::vox::reg_buffer(); 
 EC_API void ec_reg_loaded(int wlo, int whi, int rx, int rz, int status, int len) { ember::console::vox::reg_loaded(reg_world64(wlo, whi), rx, rz, status, len); }
 EC_API void ec_reg_written(int wlo, int whi, int rx, int rz, int counter, int status) { ember::console::vox::reg_written(reg_world64(wlo, whi), rx, rz, counter, status); }
 EC_API void ec_reg_erased(int wlo, int whi, int ok) { ember::console::vox::reg_erased(reg_world64(wlo, whi), ok); }
+EC_API void ec_reg_listed(int status, int count) { ember::console::vox::reg_listed(status, count); }
 EC_API void ec_reg_flush(void) { ember::console::vox::reg_flush(); }
 EC_API int ec_reg_busy(void) { return ember::console::vox::reg_busy() ? 1 : 0; }
 EC_API int ec_reg_saved(void) { return int(ember::console::vox::reg_saved()); }

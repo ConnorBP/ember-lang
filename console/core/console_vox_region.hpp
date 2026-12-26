@@ -35,7 +35,8 @@ constexpr int kThingsNear = 1024;               // the longest list thing_near m
 constexpr int kRegSaveTicks = 1800;             // at most one save of changed regions in this many ticks (30 seconds at 60 ticks a second)
 
 // request kinds (ec_reg_next)
-enum { kRegNone = 0, kRegLoad = 1, kRegWrite = 2, kRegErase = 3 };
+enum { kRegNone = 0, kRegLoad = 1, kRegWrite = 2, kRegErase = 3, kRegList = 4 };
+constexpr int kWorldsMax = 1024;   // the most worlds a list holds
 // vox_saved bits
 enum { kSavedOpen = 1, kSavedFull = 2, kSavedDamaged = 4, kSavedLost = 8, kSavedLimit = 16 };
 // the status of reg_written that means the cart's total (kRegTotalBytes) is reached: a region that is not stored yet is not stored (what is stored is never touched)
@@ -89,6 +90,9 @@ uint8_t* reg_buffer();                                     // kRegMaxBytes of ro
 void reg_loaded(int64_t world, int64_t rx, int64_t rz, int status, int len);   // 0 none stored, 1 stored, 2 damaged, 3 could not be read (asked again later)
 void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int status);   // 1 safe, 0 failed, 2 the store is full, 3 refused (the region is damaged), 6 the cart's total is reached
 void reg_erased(int64_t world, int ok);
+void reg_listed(int status, int count);                    // the answer to a list (kRegList): status 1 and count world numbers as little endian 64 bit words in reg_buffer(); 0 failed (asked again later)
+int64_t reg_world_count();                                 // vox_world_count: the worlds stored (-1 while the host has not answered, 0 without a host)
+int64_t reg_world_nth(int64_t i);                          // vox_world_nth: the i-th world number, ascending (0 past the end or while not here)
 // for the tests
 struct RegStats { int64_t loads = 0, writes = 0, bytes_written = 0, regions = 0, dirty = 0, decoded = 0, rejected = 0, worst_decode_ns = 0, worst_save_ns = 0, worst_tick_ns = 0; };
 RegStats reg_stats();

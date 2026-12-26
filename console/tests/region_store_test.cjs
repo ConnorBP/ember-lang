@@ -161,6 +161,34 @@ async function limitTests() {
   check((await b.write('9', 2, 0, new Uint8Array(60).fill(2))) === 6, 'a fresh page counts what the store already holds');
 }
 
+// the list of the stored worlds (vox_world_count, vox_world_nth): the records alone, then the module's calls over the same store
+async function worldsTests() {
+  const be = new MemBackend();
+  const rec = (w, rx, rz, c) => ({ world: w, rx: rx, rz: rz, counter: c, crc: 0, bytes: new Uint8Array([1]) });
+  for (const [w, rx, rz, c] of [['7', 0, 0, 'a'], ['7', 1, -2, 'b'], ['-3', 0, 0, 'a'], ['12', 5, 5, 'a'], ['9223372036854775807', 0, 0, 'a']]) be.m.set('w:reg:' + w + ':' + rx + ':' + rz + ':' + c, rec(w, rx, rz, 1));
+  be.m.set('w:reg:8:0:a', rec('8', 0, 0, 1));             // a cut key
+  be.m.set('w:reg:6:x:0:a', rec('6', 0, 0, 1));            // not a number
+  be.m.set('w:reg:99999999999999999999:0:0:a', rec('1', 0, 0, 1));   // too long for 64 bits
+  be.m.set('w:regj:5:0:0', rec('5', 0, 0, 1));             // the journal is no world
+  be.m.set('other:reg:4:0:0:a', rec('4', 0, 0, 1));        // another cart
+  const rs = new RegionStore(be, 'w:');
+  const ws = await rs.worlds();
+  check(ws && ws.map(String).join(',') === '-3,7,12,9223372036854775807', 'worlds(): the exact keys only, ascending, no number twice (' + (ws && ws.map(String).join(',')) + ')');
+  const lax = [...be.m.keys()].filter((k) => k.startsWith('w:')).length;
+  control(lax > ws.length, 'a listing that takes every key as a world');
+}
+async function worldsModule(M) {
+  const src = '@on_tick\nfn t() { save(0, vox_world_count()); save(1, vox_world_nth(0)); save(2, vox_world_nth(1)); save(3, vox_world_nth(2)); save(4, vox_world_nth(3)); }\n';
+  const be = new MemBackend();
+  for (const [w, rx] of [['7', 0], ['7', 1], ['-3', 0], ['12', 2]]) be.m.set('l:reg:' + w + ':' + rx + ':0:a', { world: w, rx: rx, rz: 0, counter: 1, crc: 0, bytes: new Uint8Array([1]) });
+  const s = new Session(M, be, 'l:');
+  if (s.start(src) < 0) { console.log('region_store_test: the module has no vox_world_count yet: the list of worlds is skipped until the web modules are rebuilt'); return; }
+  await s.tick(1);
+  check(s.getSlot(0) === -1, 'the module: the cart gets -1 until the store has answered (' + s.getSlot(0) + ')');
+  await s.tick(10);
+  check(s.getSlot(0) === 3 && s.getSlot(1) === -3 && s.getSlot(2) === 7 && s.getSlot(3) === 12 && s.getSlot(4) === 0, 'the module: the cart reads three worlds, ascending, and 0 past the end (' + [0, 1, 2, 3, 4].map((i) => s.getSlot(i)).join(',') + ')');
+}
+
 // the control: one record per region, written in place
 class NaiveStore extends RegionStore {
   write(world, rx, rz, bytes) {
@@ -369,6 +397,7 @@ async function cuts(M, src) {
 (async function main() {
   await recordsTests();
   await limitTests();
+  await worldsTests();
   const factory = require(modulePath);
   const M = await factory();
   if (typeof M._ec_reg_pull !== 'function') {
@@ -383,6 +412,7 @@ async function cuts(M, src) {
     console.log('region_store_test: ' + (failures ? 'FAIL' : 'PASS') + ' (' + checks + ' checks, ' + failures + ' failed)');
     process.exit(failures ? 1 : 0);
   }
+  await worldsModule(M);
   await sameWorld(M, src);
   await sameThings(M, src);
   await cuts(M, src);

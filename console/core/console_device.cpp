@@ -179,7 +179,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -1566,6 +1566,17 @@ int64_t n_vox_world_erase(int64_t id) {
     { int64_t a = 0, b = 0; if (vox::land_active(&a, &b)) return 0; }
     return vox::reg_erase_world(id);
 }
+// vox_world_count(): how many worlds the cart has stored (-1 until the answer is here, a few ticks; 0 without a store); vox_world_nth(i): the number of the i-th, ascending (0 outside 0..count-1)
+int64_t n_vox_world_count() {
+    Work wk;
+    wk.extra = 1;
+    return vox::reg_world_count();
+}
+int64_t n_vox_world_nth(int64_t i) {
+    Work wk;
+    wk.extra = 1;
+    return vox::reg_world_nth(i);
+}
 // the things that sleep with their land (console_vox_things.inc): a record of a kind, a block and four words, kept with the piece it stands in; see the guide's "Things that sleep"
 int64_t n_thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int64_t b, int64_t c, int64_t d) {
     Work wk;
@@ -2023,6 +2034,8 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_thing_near>(m, "thing_near", I, {I, I, I, I});        // 146
     reg<&n_thing_nth>(m, "thing_nth", I, {I});                   // 147
     reg<&n_sget>(m, "sget", I, {I, I, I});                       // 148 (after the others: a native's number is its place in this list)
+    reg<&n_vox_world_count>(m, "vox_world_count", I, {});        // 149 (the worlds the cart has stored: -1 until the host has answered)
+    reg<&n_vox_world_nth>(m, "vox_world_nth", I, {I});           // 150
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

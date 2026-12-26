@@ -10,6 +10,7 @@
 //   timing    what a save and a load cost in a tick (printed)
 // Prints "vox_region_test: PASS" on success.
 #include <algorithm>
+#include <fstream>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -115,6 +116,11 @@ struct Host {
         ++writes;
         if (fail_status == 0) mem[key] = p.data;
         ec_reg_written(lo, hi, int(p.rx), int(p.rz), int(p.counter), fail_status == 0 ? 1 : fail_status);
+      } else if (p.kind == 4) {   // the list of the worlds
+        std::vector<int64_t> ws;
+        for (const auto& e : mem) if (ws.empty() || ws.back() != std::get<0>(e.first)) ws.push_back(std::get<0>(e.first));
+        for (size_t i = 0; i < ws.size(); ++i) for (int b = 0; b < 8; ++b) ec_reg_buffer()[i * 8 + size_t(b)] = uint8_t(uint64_t(ws[i]) >> (8 * b));
+        ec_reg_listed(1, int(ws.size()));
       } else {
         for (auto it = mem.begin(); it != mem.end();) { if (std::get<0>(it->first) == p.world) it = mem.erase(it); else ++it; }
         ec_reg_erased(lo, hi, 1);
@@ -601,6 +607,11 @@ bool worlds_ok(bool naive) {
   cmd(9, 1); tick(h, 4); settle(h);
   const bool back = vox::get(p.tx, 30, p.tz) == 7 && vox::get(p.px + 3, 12, p.pz + 3) == 1;   // world 1 has its tower and not world 12's pit
   h.flush();
+  // the list of the stored worlds: -1 until the host has answered, then the two numbers, ascending
+  const int64_t first_ask = vox::reg_world_count();
+  int64_t cnt = first_ask;
+  for (int t = 0; t < 40 && cnt == -1; ++t) { tick(h); cnt = vox::reg_world_count(); }
+  const bool list_ok = first_ask == -1 && cnt == 2 && vox::reg_world_nth(0) == 1 && vox::reg_world_nth(1) == 12 && vox::reg_world_nth(2) == 0;
   int n1 = 0, n12 = 0;
   for (const fs::path& f : d.files()) {
     const std::string nm = f.filename().string();
@@ -617,9 +628,30 @@ bool worlds_ok(bool naive) {
     if (nm.find(".epr12_") != std::string::npos) ++m12;
   }
   const bool erased_now = !naive ? vox::get(p.tx, 30, p.tz) == 0 : true;   // the window started again from the land rule
+  bool list_after = true;
+  if (!naive) {   // after the erase the list is asked again and holds world 12 only
+    int64_t c2 = vox::reg_world_count();
+    for (int t = 0; t < 40 && c2 == -1; ++t) { tick(h); c2 = vox::reg_world_count(); }
+    list_after = c2 == 1 && vox::reg_world_nth(0) == 12;
+  }
   stop(h);
-  if (!naive) std::printf("worlds: fresh %d back %d n1 %d n12 %d m1 %d m12 %d erased_now %d\n", fresh, back, n1, n12, m1, m12, erased_now);
-  return fresh && back && n1 > 0 && n12 > 0 && m1 == 0 && m12 == n12 && erased_now;
+  if (!naive) std::printf("worlds: fresh %d back %d n1 %d n12 %d m1 %d m12 %d erased_now %d list %d after %d\n", fresh, back, n1, n12, m1, m12, erased_now, list_ok, list_after);
+  return fresh && back && n1 > 0 && n12 > 0 && m1 == 0 && m12 == n12 && erased_now && list_ok && list_after;
+}
+
+// the names the list of worlds reads: only exact region files; a temporary file, a stranger and a cut name are not worlds
+bool list_names_ok(bool lax) {
+  Dir d;
+  for (const char* n : {"world.epr-5_0_0a", "world.epr7_-1_2b", "world.epr7_0_0a", "world.epr9_0_0a.tmp", "world.epr8_x_0a", "other.epr3_0_0a", "world.epr6_0_0", "world.epr12_3_4a"}) { std::ofstream f(fs::path(d.path) / n); f << "x"; }
+  std::error_code ec;
+  fs::create_directory(fs::path(d.path) / "world.epr4_0_0a", ec);   // a folder is no region
+  std::vector<int64_t> ws;
+  ls::region_list_worlds(d.base(), &ws);
+  const std::vector<int64_t> want = {-5, 7, 12};
+  if (lax) { ws.push_back(9); std::sort(ws.begin(), ws.end()); }   // the control: a listing that takes the temporary file as a world
+  const bool same = ws == want;
+  { std::error_code e2; fs::remove(fs::path(d.path) / "world.epr4_0_0a", e2); }
+  return same;
 }
 
 // ------------------------------------------------------------------ what a save and a load cost in a tick
@@ -939,6 +971,8 @@ int main(int argc, char** argv) {
   // ---- several worlds
   ok(worlds_ok(false), "worlds 1 and 12 side by side: each has its own land and changes, erasing world 1 leaves world 12's files");
   control("worlds: an erase by the start of the name takes world 12 along", !worlds_ok(true));
+  ok(list_names_ok(false), "the list of the stored worlds reads exact region file names only (a temporary file, a stranger, a cut name and a folder are not worlds; a negative number is)");
+  control("worlds: a list that takes a temporary file as a world", !list_names_ok(true));
 
   // ---- what 100 hours of building cost
   {

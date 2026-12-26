@@ -1112,6 +1112,11 @@ struct MemHost {
         const uint8_t* d = vox::reg_req_data();
         mem[key] = std::vector<uint8_t>(d, d + out[4]);
         vox::reg_written(out[0], out[1], out[2], out[3], 1);
+      } else if (kind == vox::kRegList) {
+        std::vector<int64_t> ws;
+        for (const auto& e : mem) if (ws.empty() || ws.back() != std::get<0>(e.first)) ws.push_back(std::get<0>(e.first));
+        for (size_t i = 0; i < ws.size(); ++i) for (int b = 0; b < 8; ++b) vox::reg_buffer()[i * 8 + size_t(b)] = uint8_t(uint64_t(ws[i]) >> (8 * b));
+        vox::reg_listed(1, int(ws.size()));
       } else {
         for (auto it = mem.begin(); it != mem.end();) { if (std::get<0>(it->first) == out[0]) it = mem.erase(it); else ++it; }
         vox::reg_erased(out[0], 1);

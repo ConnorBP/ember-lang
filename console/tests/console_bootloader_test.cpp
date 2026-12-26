@@ -443,9 +443,9 @@ void test_market_crypto_isolation_and_ui() {
           "SHA-256 'abc' matches NIST vector");
 
     // 2. Runtime version constants & C ABI
-    check(ec_runtime_version() == 10200, "ec_runtime_version is 10200");
-    check(std::string(ec_runtime_version_ptr(), size_t(ec_runtime_version_len())) == "1.2.0",
-          "ec_runtime_version_ptr is 1.2.0");
+    check(ec_runtime_version() == 10300, "ec_runtime_version is 10300");
+    check(std::string(ec_runtime_version_ptr(), size_t(ec_runtime_version_len())) == "1.3.0",
+          "ec_runtime_version_ptr is 1.3.0");
 
     // 3. Deterministic Ed25519 dev keypair for signing
     std::array<uint8_t, 32> seed{};
@@ -564,8 +564,19 @@ fn boot() -> i64 {
 fn tick() { cls(0); runtime_draw_version(4, 4); }
 )";
     check(load_cart(game_probe) == 0, "non-bootloader probe cart loads");
+    {   // a game that asks for a newer console than this one is refused with a plain message; one that asks for this version loads
+        const std::string need = "// @cart.min_runtime_version: 10400\n@on_tick\nfn tick() { cls(1); }\n";
+        const int rc_new = load_cart(need);
+        const std::string dg(ec_diag_ptr(), size_t(ec_diag_len()));
+        check(rc_new < 0 && dg.find("this game needs Ember Pocket 1.4.0 or newer; this console is 1.3.0") != std::string::npos,
+              "a game that asks for console 1.4.0 is refused with a clear message (" + dg + ")");
+        const std::string same = "// @cart.min_runtime_version: 10300\n@on_tick\nfn tick() { cls(1); }\n";
+        const int rc_plain = load_cart("@on_tick\nfn tick() { cls(1); }\n");
+        check(rc_plain >= 0 && load_cart(same) == rc_plain, "a game that asks for the console it runs on loads (" + std::to_string(rc_plain) + ": " + std::string(ec_diag_ptr(), size_t(ec_diag_len())) + ")");
+        check(load_cart(game_probe) == 0, "(the probe cart again)");
+    }
     int64_t rt = 0, av = -1, cnt = -1, ref = -1, inst = -1;
-    check(debug::read_global_i64("g_rt", &rt) && rt == 10200, "runtime_version returns 10200 in games");
+    check(debug::read_global_i64("g_rt", &rt) && rt == 10300, "runtime_version returns 10300 in games");
     check(debug::read_global_i64("g_avail", &av) && av == 0, "market_available is 0 in non-bootloader mode");
     check(debug::read_global_i64("g_cnt", &cnt) && cnt == 0, "market_count is 0 in non-bootloader mode");
     check(debug::read_global_i64("g_ref", &ref) && ref == 0, "market_refresh is 0 in non-bootloader mode");
@@ -1223,7 +1234,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") g_repo = argv[i + 1];
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 148, "148 console natives registered");
+    check(debug::console_native_names().size() == 150, "150 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();

@@ -735,10 +735,10 @@ async function main() {
   // ---- runtime version & WASM Ed25519 market ABI cross-verification ----
   {
     const MC = require(path.join(repo, 'tools', 'market', 'crypto.cjs'));
-    check(typeof M._ec_runtime_version === 'function' && M._ec_runtime_version() === 10200,
-      'ec_runtime_version() returns 10200');
-    check(M.UTF8ToString(M._ec_runtime_version_ptr(), M._ec_runtime_version_len()) === '1.2.0',
-      'ec_runtime_version_ptr() returns 1.2.0');
+    check(typeof M._ec_runtime_version === 'function' && M._ec_runtime_version() === 10300,
+      'ec_runtime_version() returns 10300');
+    check(M.UTF8ToString(M._ec_runtime_version_ptr(), M._ec_runtime_version_len()) === '1.3.0',
+      'ec_runtime_version_ptr() returns 1.3.0');
     check(typeof M._ec_market_buffer === 'function' && typeof M._ec_market_add_entry === 'function' &&
       typeof M._ec_market_verify_download === 'function',
       'cart market ABI functions are exported');

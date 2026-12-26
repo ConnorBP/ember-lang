@@ -13,6 +13,7 @@
 #include "console_vox_region.hpp"
 #include "console_wasm.hpp"
 #include "console_shader.hpp"
+#include "console_catalog.hpp"
 #include "console_land.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "trap_locs.hpp"
@@ -1039,6 +1040,10 @@ int runtime_load(const char* src, size_t len, int flags) {
     if (len > size_t(kMaxSourceBytes)) {
         sink.add("load", 0, 0,
                  "source too large (" + std::to_string(len) + " bytes, max " + std::to_string(kMaxSourceBytes) + ")");
+    } else if (const int need = parse_cart_header_meta(src ? src : "", src ? len : 0).min_runtime_version; need > kRuntimeVersion) {
+        // a game that asks for a newer console than this one: said plainly, before anything is compiled (its natives may be unknown here)
+        auto ver = [](int v) { return std::to_string(v / 10000) + "." + std::to_string(v / 100 % 100) + "." + std::to_string(v % 100); };
+        sink.add("load", 1, 1, "this game needs Ember Pocket " + ver(need) + " or newer; this console is " + std::string(kRuntimeVersionStr) + ". Update the console to play it.");
     } else {
         nm = compile(std::string(src ? src : "", src ? len : 0), sink, /*want_jit=*/true);
     }

@@ -8,6 +8,7 @@
   'use strict';
   const MAX_BYTES = 2 * 1024 * 1024;
   const MAX_TOTAL = 64 * 1024 * 1024;   // the most all the records of one cart may hold (both copies of every region, all worlds); the number of kRegTotalBytes in console/core/console_vox_region.hpp
+  const MAX_WORLDS = 1024;              // the most worlds a list holds (kWorldsMax in console/core/console_vox_region.hpp)
   const SAVED_LIMIT_STATUS = 6;         // what the core is told when a write would pass it
 
   function crc32(u8) {
@@ -127,6 +128,22 @@
       if (res === 0) { k[target] = counter; if (this.sizes) this.sizes.set(tkey, copy.length); this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
       return res === 0 ? 1 : (res === 2 ? 2 : 0);
     }
+    // the worlds this cart has stored: the numbers in the exact shape of its keys, ascending, no number twice, at most MAX_WORLDS (an array of BigInt; null when the store cannot be listed)
+    worlds() {
+      return this.run(async () => {
+        let ks;
+        try { ks = await this.b.keys(this.ns); } catch (e) { return null; }
+        const seen = new Set();
+        for (const k of ks) {
+          const m = /^(-?\d+):-?\d+:-?\d+:[ab]$/.exec(k.slice(this.ns.length));
+          if (!m || m[1].length > 20) continue;
+          const v = BigInt(m[1]);
+          if (v >= -(2n ** 63n) && v < 2n ** 63n) seen.add(v);
+        }
+        const list = [...seen].sort(function (a, b) { return a < b ? -1 : (a > b ? 1 : 0); });
+        return list.slice(0, MAX_WORLDS);
+      });
+    }
     // every record of one world, by the exact shape of its keys
     erase(world) {
       return this.run(async () => {
@@ -219,6 +236,15 @@
             if (!mine) return 4;
             return self.store.write(world, rx, rz, bytes);
           }).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
+        } else if (kind === 4) {   // the list of the stored worlds (asked by vox_world_count)
+          job = this.store.worlds().then(function (ws) {
+            if (gen !== self.gen) return;
+            if (!ws) { M._ec_reg_listed(0, 0); return; }
+            const p = M._ec_reg_buffer();
+            const dv = new DataView(M.HEAPU8.buffer, p, ws.length * 8 || 8);
+            for (let i = 0; i < ws.length; i++) dv.setBigInt64(i * 8, ws[i], true);
+            M._ec_reg_listed(1, ws.length);
+          });
         } else {
           job = this.haveLock(world).then(function (mine) { return mine ? self.store.erase(world) : false; })
             .then(function (okk) { if (gen === self.gen) M._ec_reg_erased(lo, hi, okk ? 1 : 0); });
@@ -232,7 +258,7 @@
     busy() { return this.ok() ? !!this.M._ec_reg_busy() : false; }
   }
 
-  const api = { RegionStore: RegionStore, RegionDriver: RegionDriver, crc32: crc32, worldString: worldString, MAX_BYTES: MAX_BYTES, MAX_TOTAL: MAX_TOTAL };
+  const api = { RegionStore: RegionStore, RegionDriver: RegionDriver, crc32: crc32, worldString: worldString, MAX_BYTES: MAX_BYTES, MAX_TOTAL: MAX_TOTAL, MAX_WORLDS: MAX_WORLDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.EmberRegionStore = api;
 })(typeof window !== 'undefined' ? window : this);
