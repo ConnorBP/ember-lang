@@ -19,7 +19,7 @@ const SE = 128;
 const WANT = process.env.ROMI_POL || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
-const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else if (op == 41) {\n        hub_ending(); rc_inner();\n    } else if (op == 42) {\n        tracen(pol_score()); tracen(g_lb_score); tracen(g_sv[SAV_TIME]); tracen(g_sv[SAV_FIN_BEST]);\n    } else {\n        rc_inner();');
+const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else if (op == 41) {\n        hub_ending(); rc_inner();\n    } else if (op == 43) {\n        g_hub_hp = 1; g_hub_inv = 0; hub_hurt(1);\n    } else if (op == 42) {\n        tracen(pol_score()); tracen(g_lb_score); tracen(g_sv[SAV_TIME]); tracen(g_sv[SAV_FIN_BEST]);\n    } else {\n        rc_inner();');
 if (INSTR.indexOf('op == 40') < 0) throw new Error('the harness op did not insert');
 let fails = 0;
 const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + msg); };
@@ -37,7 +37,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     // the four shrines: room, x (left edge of Romi's box), feet; and the gift bit each teaches
     const SH = [['Flutter', 7, 133, 72, 1], ['Glide', 10, 85, 40, 2], ['Dash', 15, 77, 120, 4], ['Hover', 18, 21, 48, 8]];
     for (const [nm, room, x, feet, bit] of SH) {
-      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 21), 2: 4 | (3 << 3) }));     // the last lantern is the Spire Stair's (4): the way home leaves it
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 21), 2: 3 | (3 << 3) }));     // the last lantern is the Spire Stair's (3, room 17): the way home leaves it
       let s = S.tp(room, x, feet); s = S.idle(10);
       check(s.room === room && s.ground === 1, 'home: ' + nm + ': Romi stands at the shrine in room ' + room + ' (room ' + s.room + ')');
       s = S.st(U); s = S.idle(5);
@@ -48,7 +48,14 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
       s = S.idle(30);
       check(s.room === 3 && s.mode === 1, 'home: ' + nm + ': kneeling at the used shrine leads to the Foyer in ' + (t + 24) + ' ticks (room ' + s.room + ')');
       check(t + 24 + 30 < 1200, 'home: ' + nm + ': well under 20 seconds (' + ((t + 54) / 60).toFixed(1) + ' s)');
-      check(s.hp === s.maxhp && (S.slot(2) & 7) === 4, 'home: ' + nm + ': hearts are full and the saved lantern (the retry point, the Spire Stair) is left alone (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
+      check(s.hp === s.maxhp && (S.slot(2) & 7) === 3, 'home: ' + nm + ': hearts are full and the saved lantern (the retry point, the Spire Stair) is left alone (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
+      if (nm === 'Hover') {      // the retry itself: after the kneel Romi falls in the Belfry (harness op 43: one heart and a hit) and wakes at the Spire Stair lantern, and so does a cold boot
+        const kept = S.slots().slice(0, 32).map((v, i) => [i, v]);
+        s = S.tp(16, 60, 120); S.idle(5); S.setSlot(54, 43); S.rawOp = true; S.tick(0); S.rawOp = false; S.setSlot(54, 0); s = S.idle(200);
+        check(s.mode === 1 && s.room === 17 && s.hp === s.maxhp, 'home: after the kneel a fall in the Belfry wakes Romi at the Spire Stair lantern, not in the Foyer (room ' + s.room + ')');
+        boot(kept); s = S.st(0);
+        check(s.room === 17, 'home: and a cold boot after the kneel continues at the Spire Stair lantern (room ' + s.room + ')');
+      }
     }
     // UP held through a hover landing: Romi falls on the Hover shrine holding UP (hovering all the way) and stays; a long hold from a jump never counts
     boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 4 | (3 << 3) }));
@@ -152,6 +159,20 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     s = S.st(L); let t1 = 0, first = 0;
     for (let i = 0; i < 400 && !first; i++) { s = S.st(0); if (s.e5y === 1) t1++; if (s.e5y === 2) first = i + 1; }
     check(first > 0 && t1 >= 45, 'cobweb: once Romi moves the first slam comes after a tell of ' + t1 + ' ticks (45 at least)');
+    // the real way in: Romi walks through the door from the Root Tunnel with LEFT held, keeps it held a few ticks more, lets go and stands. The held direction is not a move.
+    for (const hold of [0, 1, 6]) {
+      boot(prog); s = S.tp(14, 10, 120); s = S.idle(5);
+      let w = 0; while (s.room === 14 && w++ < 100) s = S.st(L);
+      for (let i = 0; i < hold; i++) s = S.st(L);
+      const x0 = s.x >> 8; slam = 0; tell = 0; minhp = s.hp;
+      for (let i = 0; i < 900; i++) { s = S.st(0); if (s.e5y === 1) tell++; if (s.e5y === 2) slam++; minhp = Math.min(minhp, s.hp); }
+      check(s.room === 15 && x0 > 140 && slam === 0 && tell === 0 && minhp === s.maxhp, 'cobweb: a Romi who walks in through the door, holds LEFT ' + hold + ' ticks more and then stands still is never slammed in 900 ticks (x ' + x0 + ', slam ticks ' + slam + ', tell ticks ' + tell + ', hearts ' + minhp + '/' + s.maxhp + ')');
+    }
+    // and a Romi who walks on (LEFT never let go: no fresh press) is in the fight after 16 px
+    boot(prog); s = S.tp(14, 10, 120); s = S.idle(5);
+    { let w = 0; while (s.room === 14 && w++ < 100) s = S.st(L); for (let i = 0; i < 30; i++) s = S.st(L); first = 0; t1 = 0;
+      for (let i = 0; i < 400 && !first; i++) { s = S.st(0); if (s.e5y === 1) t1++; if (s.e5y === 2) first = i + 1; }
+      check(first > 0 && t1 >= 45, 'cobweb: a Romi who walks on into the hall is in the fight: the first slam comes after a tell of ' + t1 + ' ticks (slam at +' + first + ')'); }
   }
 
   if (want('spout')) {
@@ -207,7 +228,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
   if (want('text')) {
     // every line that is drawn must fit where it is drawn. The font is 4 px a letter (3 + 1), so a text of n letters is 4n - 1 px wide (the title check in romis_castle_test measures it).
     const lits = (re) => { const o = []; let m; while ((m = re.exec(bundle))) o.push(m[1]); return o; };
-    const toasts = lits(/ui_text_band\("([^"]+)", 5,/g);
+    const toasts = lits(/ui_text_band\("([^"]+)", 5,/g).concat(lits(/ui_text_band\(first \? "([^"]+)" : "[^"]+", 5,/g), lits(/ui_text_band\(first \? "[^"]+" : "([^"]+)", 5,/g));      // the two-line toasts too
     const bad = toasts.filter((t) => t.length > 13);
     check(toasts.length >= 30 && bad.length === 0, 'text: all ' + toasts.length + ' HUD toasts are 13 letters at most, between the seventh heart and the crests' + (bad.length ? ' (too long: ' + bad.join(' | ') + ')' : ''));
     const nexts = lits(/hub_text_at\("(NEXT:[^"]+)", 105,/g);

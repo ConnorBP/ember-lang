@@ -5754,7 +5754,7 @@ global g_cw_hp: i64 = 3;
 global g_cw_wx: i64[2] = [0, 0];        // the shockwaves' x in sub-pixels (the centre)
 global g_cw_wd: i64[2] = [0, 0];        // 1 east, -1 west, 0 none
 global g_cw_n: i64 = 0;                 // attacks begun this fight (odd: the rubble)
-global g_cw_moved: bool = false;        // Romi has pressed a move button since the fight began: the first slam waits for it
+global g_cw_door: i64 = -1;             // where Romi stood (x) when the fight began; -1 not seen yet, -2 Romi has moved since: the first slam waits for that
 const CW_TELL1: i64 = 48;               // the first slam's tell: its warning is in view for 45 ticks at least
 global g_cw_k: i64 = 0;                 // the attack of this cycle: 0 slam, 1 rubble
 global g_cw_mx: i64[3] = [0, 0, 0];     // the marks' centres (0: none) and the rocks' tops (-1: not falling)
@@ -5764,7 +5764,7 @@ fn hub_cw_start() {
     g_cw_on = sv_field(SAV_PROGRESS, 17, 1) == 0;
     g_cw_st = 0; g_cw_t = 0; g_cw_hp = 3; g_cw_f = 1;
     g_cw_x = 64 * FP;
-    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0; g_cw_moved = false;
+    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0; g_cw_door = -1;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_mx[i] = 0; g_cw_my[i] = -1; }
     if (g_cw_on) { g_hub_ek[0] = EK_NONE; }      // the shrine waits for the Cobwarden's fall
     hub_cw_mirror();
@@ -5779,7 +5779,7 @@ fn hub_cw_mirror() {
 }
 
 fn hub_cw_tick() {
-    if (in_held(LEFT) || in_held(RIGHT) || in_held(BTN_A) || in_held(BTN_B)) { g_cw_moved = true; }
+    if (g_cw_door != -2) { hub_cw_wake(); }
     hub_cw_waves();
     g_cw_t += 1;
     let st: i64 = g_cw_st;
@@ -5795,6 +5795,15 @@ fn hub_cw_tick() {
     hub_cw_mirror();
 }
 
+// has Romi moved since the fight began? A fresh press of a move button, or 16 px away from where Romi came in. A direction still held from the walk through the
+// door is not a fresh press, so a Romi who comes in, lets go within those 16 px and stands still is never slammed.
+fn hub_cw_wake() {
+    let rx: i64 = hub_px();
+    if (g_cw_door == -1) { g_cw_door = rx < 0 ? 0 : rx; return; }
+    let d: i64 = rx - g_cw_door;
+    if (d >= 16 || d <= -16 || in_press(LEFT) || in_press(RIGHT) || in_press(BTN_A) || in_press(BTN_B)) { g_cw_door = -2; }
+}
+
 // walking: face Romi and close in (0.4 px a tick), then the tell
 fn hub_cw_walk(ph: i64) {
     let cx: i64 = (g_cw_x >> 8) + 16;
@@ -5805,7 +5814,7 @@ fn hub_cw_walk(ph: i64) {
         if (nx >= CW_XMIN * FP && nx <= CW_XMAX * FP) { g_cw_x = nx; }
     }
     // the first attack of a fight waits until Romi has moved: a Romi who stands still at the door is never slammed
-    if (g_cw_t >= CW_WALK[ph] && (g_cw_n > 0 || g_cw_moved)) { hub_cw_begin(); }
+    if (g_cw_t >= CW_WALK[ph] && (g_cw_n > 0 || g_cw_door == -2)) { hub_cw_begin(); }
 }
 
 // the tell begins: this cycle's attack is the slam or the rubble; the rubble's marks are set now, on where Romi stands
