@@ -10,6 +10,7 @@
 //   * the interpreter (ec_set_backend(1)) gives the same verdict for every probe.
 #include "ember_console.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -23,7 +24,9 @@ static void check(bool c, const std::string& m) {
     std::fprintf(stderr, "FAIL: %s\n", m.c_str());
 }
 
+static bool g_trace = std::getenv("JCL_TRACE") != nullptr;
 static int load(const std::string& src) {
+    if (g_trace) std::fprintf(stderr, "load\n");
     char* buf = ec_src_buffer(int(src.size()));
     if (!buf) return -1;
     std::memcpy(buf, src.data(), src.size());
@@ -68,7 +71,9 @@ static const char* kSrc =
     "  if (which == 7) { let k: i64 = 40; let f = fn(x: i64) -> i64 { return x + k; }; lam = f(2); }\n"
     "}\n";
 
-struct Probe { const char* name; int which; const char* handle; const char* target; int64_t reached; };
+// reached: what the callee returns when the call gets to it (0: the callee cannot return a marker); `crashes`: the unchecked
+// call reads through the forged struct pointer and kills the process on some hosts (AArch64), so it is not run unchecked.
+struct Probe { const char* name; int which; const char* handle; const char* target; int64_t reached; bool crashes; };
 
 static void run_all(const char* label) {
     check(load(kSrc) == 0, std::string(label) + ": the cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
@@ -82,6 +87,7 @@ static void run_all(const char* label) {
     for (int w : ok_which) {
         fresh();
         dbg::write_global_i64("which", w);
+        if (g_trace) std::fprintf(stderr, "match %d\n", w);
         const int r = ec_tick(0);
         check(r == 0, std::string(label) + ": the matching call " + std::to_string(w) + " does not trap");
     }
@@ -99,25 +105,27 @@ int main() {
     const bool jit = ec_stat(16) == 1 || ec_stat(16) == 2;
     // ---- probes ----
     const Probe probes[] = {
-        {"ints -> slice",        0, "H3", "rd",    7},
-        {"slice -> two ints",    1, "HS", "leak",  8},
-        {"int -> struct ptr",    2, "H1", "peek",  9},
-        {"arity (1 word for 3)", 2, "H1", "three", 5},
-        {"slice u8 for i64",     1, "HS", "sl8",   11},
-        {"int word -> f64",      3, "H2", "fsum",  0},
-        {"struct return vs int", 5, "HB", "mktwo", 0},
+        {"ints -> slice",        0, "H3", "rd",    7, false},
+        {"slice -> two ints",    1, "HS", "leak",  8, false},
+        {"int -> struct ptr",    2, "H1", "peek",  9, true},
+        {"arity (1 word for 3)", 2, "H1", "three", 5, false},
+        {"slice u8 for i64",     1, "HS", "sl8",   11, false},
+        {"int word -> f64",      3, "H2", "fsum",  0, false},
+        {"struct return vs int", 5, "HB", "mktwo", 0, true},
     };
     for (int variant = 0; variant < 3; ++variant) {
         // variant 0: checked JIT; variant 1: the check left out (JIT only); variant 2: the interpreter
         if (variant == 1) { if (!jit) continue; dbg::set_jit_layout_check(false); }
         if (variant == 2) ec_set_backend(1);
         for (const Probe& p : probes) {
+            if (variant == 1 && p.crashes) continue;
             check(load(kSrc) == 0, "probe load");
             const int slot = dbg::function_slot(p.target);
             check(slot >= 0, std::string("slot of ") + p.target);
             dbg::write_global_i64(p.handle, slot);
             dbg::write_global_i64("which", p.which);
             dbg::write_global_i64("out", -1);
+            if (g_trace) std::fprintf(stderr, "probe %s variant %d\n", p.name, variant);
             const int r = ec_tick(0);
             const std::string msg = std::string(ec_diag_ptr(), size_t(ec_diag_len()));
             if (variant != 1) {

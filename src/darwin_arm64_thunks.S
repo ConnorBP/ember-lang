@@ -43,6 +43,13 @@
 // therefore reads 0, never the entry address, &ctx, a host value left in a
 // dead register, or a host pointer as its result destination. The entry is
 // kept in x9 (caller-saved scratch, never an argument register).
+//
+// Stack arguments: the thunk passes at most two words, but a callee declared
+// with 9 or more words (x0..x7 then the stack) would read [sp], [sp+8] ... at
+// its entry. Without more, those are the thunk's own saved x19/x20 (the host's
+// registers) and x29/x30. Each thunk therefore reserves and zeroes eight stack
+// words (64 bytes, sp stays 16-aligned) right below its saved registers before
+// the call, so such a callee reads 0 (emit_arm64_test 6c-thunk).
 
 #if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
 #if defined(__APPLE__)            // Mach-O: C symbols carry a leading '_'; no .type/.size
@@ -84,7 +91,13 @@ EMBER_SYM(ember_call_void_thunk):
     movi    v5.2d, #0
     movi    v6.2d, #0
     movi    v7.2d, #0
+    sub     sp, sp, #64               // eight zeroed stack-argument words: a 9+-word callee reads 0
+    stp     xzr, xzr, [sp]            // (never the thunk's saved x19/x20/x29/x30 above them)
+    stp     xzr, xzr, [sp, #16]
+    stp     xzr, xzr, [sp, #32]
+    stp     xzr, xzr, [sp, #48]
     blr     x9                        // call entry(void)
+    add     sp, sp, #64
     ldp     x19, x20, [sp], #16       // restore caller's x19 + x20
     ldp     x29, x30, [sp], #16       // restore fp, lr
     ret                                 // result in x0
@@ -116,7 +129,13 @@ EMBER_SYM(ember_call_i64_thunk):
     movi    v5.2d, #0
     movi    v6.2d, #0
     movi    v7.2d, #0
+    sub     sp, sp, #64               // eight zeroed stack-argument words: a 9+-word callee reads 0
+    stp     xzr, xzr, [sp]            // (never the thunk's saved x19/x20/x29/x30 above them)
+    stp     xzr, xzr, [sp, #16]
+    stp     xzr, xzr, [sp, #32]
+    stp     xzr, xzr, [sp, #48]
     blr     x9                        // call entry(a)
+    add     sp, sp, #64
     ldp     x19, x20, [sp], #16
     ldp     x29, x30, [sp], #16
     ret
@@ -148,7 +167,13 @@ EMBER_SYM(ember_call_i64_i64_thunk):
     movi    v5.2d, #0
     movi    v6.2d, #0
     movi    v7.2d, #0
+    sub     sp, sp, #64               // eight zeroed stack-argument words: a 9+-word callee reads 0
+    stp     xzr, xzr, [sp]            // (never the thunk's saved x19/x20/x29/x30 above them)
+    stp     xzr, xzr, [sp, #16]
+    stp     xzr, xzr, [sp, #32]
+    stp     xzr, xzr, [sp, #48]
     blr     x9                        // call entry(a, b)
+    add     sp, sp, #64
     ldp     x19, x20, [sp], #16
     ldp     x29, x30, [sp], #16
     ret
