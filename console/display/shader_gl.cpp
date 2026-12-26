@@ -610,7 +610,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
   p.u_vox = U("u_vox");
-  p.u_fuse = U("u_fuse"); p.u_snap = U("u_snap"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
+  p.u_fuse = U("u_fuse"); p.u_snap = U("u_snap"); p.snap_ok = glsl.find("u_snap") != std::string::npos; p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
   p.u_last = U("u_last");
@@ -845,7 +845,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   }
   // (a call with a picture beneath it fuses, too: the fused main reads the game's pixel from the snapshot where the shader returns a negative number)
   if (n_calls == 1 && draw_buffers_ && !keep_last_ && calls[0].fuse_ok && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
-      progs_[size_t(calls[0].prog)].u_fuse >= 0 && (!calls[0].snap_fb || progs_[size_t(calls[0].prog)].u_snap >= 0) && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
+      progs_[size_t(calls[0].prog)].u_fuse >= 0 && (!calls[0].snap_fb || progs_[size_t(calls[0].prog)].snap_ok) && !reads_grid(progs_[size_t(calls[0].prog)]) && make_fused_target()) {
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];

@@ -8,7 +8,7 @@
    display's first pass, with three attachments: the display's cells, the colour index and the light. The caller asks for it with
    frame.defer = pipe.fuseTargets() of the display; render then only prepares and returns { idx, lvl, fuse(level) }, and the display calls
    fuse(level) where it would draw P0. Without WebGL2 (EPS.create gives null), without three colour attachments, with a program that has no
-   u_fuse or no u_snap (an older module), with Calm or a second call, everything runs as before. A call with a picture under it (a shader that may leave a pixel, or reads one with pget) fuses too: the program reads the game's pixel from a snapshot texture (u_snap) where it returns a negative number. */
+   u_fuse or no u_snap in its text (an older module), with Calm or a second call, everything runs as before. A call with a picture under it (a shader that may leave a pixel, or reads one with pget) fuses too: the program reads the game's pixel from a snapshot texture (u_snap) where it returns a negative number. */
 (function () {
   'use strict';
   const EPS = (window.EPS = window.EPS || {});
@@ -420,6 +420,7 @@
                   grid: [0, 1, 2, 3].map(function (k) { return loc(p, 'u_grid' + k); }), vh: loc(p, 'u_vh'), last: loc(p, 'u_last'), ve: loc(p, 'u_ve[0]'), hit: loc(p, 'u_hit'), aim: loc(p, 'u_aim'), reach: loc(p, 'u_reach'), far: loc(p, 'u_far'), sun: loc(p, 'u_sun'), sunp: loc(p, 'u_sunp[0]'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { snap: loc(p, 'u_snap'), fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
+      o.snapOk = glsl.indexOf('u_snap') >= 0;   // the text has the fused main that reads the game's pixel from u_snap (the driver drops the uniform when the shader can never return a negative number)
       o.readsGrid = o.grid.some(function (g) { return !!g; });
       if (o.readsGrid && (o.vh || o.hit || o.far || o.aim)) {   // the units 3 to 6 of the block world's tables are the grids' (the chip's host has other numbers): say so, the processor draws it
         gl.deleteProgram(p); addProgram.error = 'a shader that reads a grid and the block world together is not on the chip yet'; return -1;
@@ -611,7 +612,7 @@
       }
       if (frame.defer && n === 1 && calls.length === 1 && !keepLast) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
-        if (ft && c.fusable && !pr.readsGrid && (!c.snapFb || pr.fuseOn.snap) && frame.defer.lut) {   // (a picture beneath the call: a program of an older module has no u_snap and is drawn the long way)
+        if (ft && c.fusable && !pr.readsGrid && (!c.snapFb || pr.snapOk) && frame.defer.lut) {   // (a picture beneath the call: a program of an older module has no u_snap and is drawn the long way)
           if (c.see) seePass(c);
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);

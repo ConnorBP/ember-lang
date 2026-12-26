@@ -188,6 +188,7 @@ class ShaderGl {
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
     int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    bool snap_ok = false;   // the text has the fused main that reads the game's pixel from u_snap (the driver may drop the uniform when the shader can never return a negative number)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
