@@ -1378,13 +1378,14 @@ unchanged; no new instruction, trap reason or context field exists.
 
 **Frame budget.** Bounded locals count against the 32 KiB frame budget like
 fixed arrays do, so put big pools in `global` declarations. The list builtins
-and literals are desugared into plain code, and each struct-valued `push`,
-`insert`, `pop` call site and each list-literal element keeps one temporary copy
-of the value in the frame for the rest of the function (it is not shared between
-call sites). A function with many such sites for a large element (for example 40
-`push(pool, proto)` of a 1000-byte struct) can therefore exceed the budget even
-though the list itself is global; the error names the bounded-list operation.
-Split such a function, or move the sites into helpers.
+and literals are desugared into plain code. A statement on a list or a map (a
+`push`, `insert`, `pop` or `remove` call, `xs[i] = v`, `m[k] = v`, `ys = xs`, a
+`for` walk) keeps its temporaries only while it runs: the next statement, and a
+sibling block, reuses the same frame bytes (section 17.6). The temporary copy of
+a struct-valued list-literal element in a `let` still lives to the end of the
+function, so a function with very many such `let`s of a large element can still
+exceed the budget; the error names the bounded-list operation. Split such a
+function, or move the sites into helpers.
 
 **Mutability.** Declare a list you mutate with `let mut`. Writes to a `const`
 list (`c[i] = v`, `push`, `pop`, `insert`, `remove`, `remove_swap`, `clear`) and
@@ -1493,6 +1494,31 @@ register the natives rejects a program with a list ("growable lists are not avai
 program with a list; `bundle` and `link` do. Hot swap (console): a global of the same list type keeps its elements (the new module
 adopts the old blocks); a struct that holds a list starts over. On the WebAssembly back end the self-contained form
 refuses lists (`aggregate_slot`) and the imported-memory form runs them with host natives that behave the same.
+
+### 17.6 Frame bytes of list and map statements (2026-12)
+
+Every statement on a list or a map is written by the compiler as a block of plain code with hidden `let`s (the
+frozen index, the walk's counter, the element value, the key as a text), and the code of a walk or a `put` makes its
+own value homes in the frame. These temporaries are dead when the statement ends. The lowering therefore gives them
+back: a **statement scope** is the extent of that block, and
+
+- a scope holds its own slots **plus the largest of its nested scopes**: a walk inside the body of a walk, a list copy in
+  a loop body or a `put` inside a walk starts after the slots the outer statement holds and never on them;
+- sibling statements, and the statements one after the other in a block, start at the same place;
+- only memory the lowering writes and reads itself is given back (hidden `let`s, slice and address homes, the homes of
+  intermediate values). A user variable, a string or array literal buffer, a lambda environment and anything a view may
+  point into is never shared;
+- the layout is only used when a check over every definition and use of every value shows that no value leaves the
+  scope it was made in; otherwise the function is lowered again with every temporary on its own bytes (the layout of
+  before). It is also not used when an IR pass manager, an inliner or GC roots are in use (a pass may move or reuse a
+  value across statements); `ember run --passes ...`, `emit-wasm` and the web console keep the old, larger frames.
+
+Measured with `list_frame_test` (the frame of `main`, x64 lowering): 78 text walks 33,264 bytes before, 1,728 after;
+78 number walks 22,016 before, 960 after; 78 `push` 8,160 before, 144 after; 78 `ys = xs` 32,592 before, 320 after.
+400 text walks were refused (`stack frame ... exceeds the 131072-byte limit`) and lower in 6,880 bytes. What each extra
+statement still costs is its string literals (decrypt buffers) and the walk variable of a text map (16 bytes). The
+tree-walking compiler of the Windows command line (`codegen.cpp`) sizes its frame before it compiles and does not share:
+its frames are as before, which is always safe.
 
 ## 18. Maps `map[K]V` (typed containers phase 3, 2026-12)
 
