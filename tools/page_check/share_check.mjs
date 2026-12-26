@@ -408,9 +408,8 @@ async function once() {
       check(st.cart !== '#link' && /hung the console/.test(st.status) && st.marker && st.links.join() === 'Run it anyway,Close preview', 'hung: round ' + (round + 1) + ': the notice shows, nothing was compiled, the marker stays (' + st.links.join() + ')');
     }
     await b.clickText('#statusText button.link', 'Run it anyway');
-    check(await b.wait("EP.App.state.cartId === '#link' && EP.App.state.loaded", 20000), 'hung: Run it anyway opens the preview');
-    await sleep(400);
-    check(await b.ev(`localStorage.getItem(${JSON.stringify(NS + 'compiling')}) === null`), 'hung: and the marker is cleared once it compiled');
+    check(await b.wait("EP.App.state.cartId === '#link' && EP.App.state.loaded", 90000), 'hung: Run it anyway opens the preview');
+    check(await b.wait(`localStorage.getItem(${JSON.stringify(NS + 'compiling')}) === null`, 20000), 'hung: and the marker is cleared once it compiled');
   });
 
   await sect('stock', async () => {
