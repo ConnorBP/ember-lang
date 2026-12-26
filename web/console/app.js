@@ -1989,6 +1989,7 @@
   }
   // brings the kept edits back; the text it replaces goes to the same backup key (a swap), never dropped
   function restorePrev(id, bound) {
+    if (afterText(id, function () { restorePrev(id, bound); })) return;
     const t = store.get(keyPrev(id));
     if (typeof t !== 'string') { setStatus(['those earlier edits are no longer in browser storage']); return; }
     if (t !== bound) { outOfDate(); return; }
@@ -3661,7 +3662,7 @@
 
   // ---- Export for handheld (web/console/handheld_export.js): a zip for the SD card of an ArkOS or EmuELEC handheld ----
   function handheldGames() {
-    return carts.filter(function (c) { return c.id !== 'launcher' && !c.preview; }).map(function (c) {
+    return carts.filter(function (c) { return c.id !== 'launcher' && !c.preview && !c.lazy; }).map(function (c) {   // a game whose text could not be fetched is left out
       const project = c.id === cartId ? currentProject() : cartStore.projectOf(c.id, cartStore.read(c.id, origOf(c)));
       const slug = !c.user && c.market ? (c.marketSlug || c.slug || c.id) : '';
       return { id: c.id, title: c.title, user: !!c.user, project: project, current: c.id === cartId, market: !!slug, slug: slug,

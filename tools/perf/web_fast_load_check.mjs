@@ -3,9 +3,11 @@
 //   A  the launcher starts, the module is given the baseline hash of every game, and every game is fetched once, quietly, after the first picture;
 //   B  a game is opened from the picker: it runs, and it is compiled to WebAssembly (a bundled game stays official);
 //   C  with the network gone, another game opens from what the page holds;
-//   D  one changed byte in a fetched game (control): the game is refused, the page says so and stays in the launcher, and the next try with the right file works;
+//   D1 a game whose first copy is one byte off starts after one more request past the caches; D2 (control) a game that is off every time is refused, the page says
+//      so and stays in the launcher, and the next try with the right file works;
 //   E  ?cart=NAME opens a game that is not in the module at the start;
-//   F  a list that does not match its files (a half-updated site): same as D.
+//   F  a list that does not match its files (a half-updated site): same as D2;
+//   G  the same with the pure-JavaScript module (?js=1); H  the scoreboard of a fetched game (SITE_OLD: a staged site with a module that holds every text).
 // Serves SITE, gzip is not needed here. Never the user's browser.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -17,14 +19,14 @@ const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT to a fresh folde
 const SITE = process.env.SITE ? path.resolve(process.env.SITE) : null; if (!SITE) throw new Error('set SITE to a staged site (tools/stage_console_site.sh) with the web modules built from this tree');
 const PORT = +(process.env.PORT || 9821), DBG = +(process.env.DBG || 9823);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.ember': 'text/plain', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
-let mutate = null;   // (pathname, bytes) -> bytes: a change to what the server sends, per phase
+let mutate = null;   // (pathname, bytes, search) -> bytes: a change to what the server sends, per phase
 const hits = [];
 const srv = http.createServer((q, r) => {
   const url = new URL(q.url, 'http://x'); let u = decodeURIComponent(url.pathname); if (u.endsWith('/')) u += 'index.html';
   const f = path.join(SITE, u);
   if (!f.startsWith(SITE + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
   hits.push(u);
-  let body = fs.readFileSync(f); if (mutate) body = mutate(u, body);
+  let body = fs.readFileSync(f); if (mutate) body = mutate(u, body, url.search);
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(body);
 }).listen(PORT, '127.0.0.1');
 const ORIGIN = 'http://127.0.0.1:' + PORT;
@@ -73,19 +75,45 @@ try {
   await pick('hello');
   check(await wait('EP.App.state.loaded && EP.App.state.cartId === "hello"'), 'C: with the network gone another game opens from what the page holds');
   check(!/err:/.test(await logText()), 'C: and the log holds no error');
-  // D
+  // D1: a bad copy once (a cache that holds one): the page asks again past the caches and the game runs
+  let again = 0;
+  // every copy under the first address is one byte off (a cache that holds a bad copy; the worker's own install may ask for it too); the second address (&again=1) is right
+  mutate = (u, b, search) => { if (u === '/carts/ember_pong.ember' && /again=1/.test(search)) { again++; return b; } if (u === '/carts/ember_pong.ember') { const c = Buffer.from(b); c[100] ^= 1; return c; } return b; };
+  await fresh('?cart=ember_pong');
+  check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "ember_pong"'), 'D1: a game whose first copy is one byte off still starts (asked again under another address)');
+  check(again === 1, 'D1: the second try was made once (' + again + ')');
+  // D2: the same byte off every time (control): refused, the launcher runs, the log says so, the next try with the right file runs the game
   mutate = (u, b) => { if (u === '/carts/ember_pong.ember') { const c = Buffer.from(b); c[100] ^= 1; return c; } return b; };
   await fresh('?cart=ember_pong');
-  check(await wait('window.EP && EP.App && EP.App.state.loaded'), 'D: the page starts although the asked-for game was changed by one byte');
+  check(await wait('window.EP && EP.App && EP.App.state.loaded'), 'D2: the page starts although the asked-for game is changed by one byte every time');
   const sd = await state(), lg = await logText();
-  check(sd.cartId === 'launcher', 'D: it is the launcher that runs, not the changed game (' + sd.cartId + ')');
-  check(/ember_pong/.test(lg) && /SHA-256/.test(lg) && /err/.test(lg), 'D: the log says that the game was refused');
+  check(sd.cartId === 'launcher', 'D2: it is the launcher that runs, not the changed game (' + sd.cartId + ')');
+  check(/ember_pong/.test(lg) && /SHA-256/.test(lg) && /err/.test(lg), 'D2: the log says that the game was refused');
   mutate = null;
   await pick('ember_pong');
-  check(await wait('EP.App.state.loaded && EP.App.state.cartId === "ember_pong"'), 'D: the next try with the right file runs the game');
+  check(await wait('EP.App.state.loaded && EP.App.state.cartId === "ember_pong"'), 'D2: the next try with the right file runs the game');
   // E
   await fresh('?cart=ember_pong');
   check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "ember_pong"'), 'E: ?cart=NAME opens a game that the module does not hold');
+  // G: the pure-JavaScript fallback module takes the same way
+  await fresh('?js=1&cart=hello');
+  check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "hello" && EP.App.state.usingJS'), 'G: the pure-JavaScript module (?js=1) opens a game that it does not hold');
+  // H: the scoreboard of a fetched game: the same answer as a module that holds every text (SITE_OLD)
+  const lbProbe = async (site, label) => {
+    await fresh('?cart=mosskeep');
+    await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "mosskeep"');
+    return ev('JSON.stringify({ lb: EP.App.M._ec_lb_available(), bl: EP.App.M._ec_bootloader_mode(), vc: EP.App.M._ec_catalog_cart_version_code(0) })');
+  };
+  const lbNew = await lbProbe();
+  if (process.env.SITE_OLD) {
+    const srv2 = http.createServer((q, r) => { let u = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (u.endsWith('/')) u += 'index.html'; const f = path.join(path.resolve(process.env.SITE_OLD), u); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT + 1, '127.0.0.1');
+    await g.send('Page.navigate', { url: 'about:blank' }); await sleep(200);
+    await g.send('Page.navigate', { url: 'http://127.0.0.1:' + (PORT + 1) + '/index.html?cart=mosskeep' });
+    await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "mosskeep"');
+    const lbOld = await ev('JSON.stringify({ lb: EP.App.M._ec_lb_available(), bl: EP.App.M._ec_bootloader_mode(), vc: EP.App.M._ec_catalog_cart_version_code(0) })');
+    srv2.close();
+    check(lbNew === lbOld, 'H: the scoreboard and catalog answers of a fetched game equal those of a module that holds the text (' + lbNew + ' / ' + lbOld + ')');
+  } else console.log('note H: ' + lbNew + ' (set SITE_OLD to a site with the module that holds every text to compare)');
   // F
   mutate = (u, b) => { if (u === '/carts/index.json') { const j = JSON.parse(b.toString()); j.carts.find((c) => c.id === 'hello').sha256 = '0'.repeat(64); return Buffer.from(JSON.stringify(j)); } return b; };
   await fresh();

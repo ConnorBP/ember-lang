@@ -38,18 +38,32 @@
         p = list().then(function (m) {
           const e = m.get(id);
           if (!e) throw new Error('the list of games does not hold ' + id);
-          return getBytes(base + 'carts/' + id + '.ember?v=' + e.sha256.slice(0, 16)).then(function (u8) {
+          const url = base + 'carts/' + id + '.ember?v=' + e.sha256.slice(0, 16);
+          // a text that fails the check is asked for once more under another address (the worker's cache and the browser's hold nothing under it) and past the browser's cache (one of them may hold a bad copy), and refused when that fails too
+          const check = function (u8) {
             if (u8.length !== e.len) throw new Error(id + ' has ' + u8.length + ' bytes, the list says ' + e.len + ': refused');
             if (sha256Hex(u8) !== e.sha256) throw new Error(id + ' does not match its SHA-256 in the list: refused');
-            return new TextDecoder().decode(u8);
-          });
+            return u8;
+          };
+          return getBytes(url).then(check).catch(function (first) {
+            if (!/refused/.test(String(first && first.message))) throw first;
+            return getBytes(url + '&again=1', { cache: 'reload' }).then(check).catch(function () { throw first; });
+          }).then(function (u8) { return new TextDecoder().decode(u8); });
         });
         texts.set(id, p);
         p.catch(function () { if (texts.get(id) === p) texts.delete(id); });   // a refused or failed text is fetched again at the next try
       }
       return p;
     }
-    return { list: list, text: text, loaded: function (id) { return texts.has(id); } };
+    // the addresses the page asks for, for a worker that keeps them (the list, and each game with the start of its hash)
+    function urls() {
+      return list().then(function (m) {
+        const out = [base + 'carts/index.json'];
+        m.forEach(function (e) { out.push(base + 'carts/' + e.id + '.ember?v=' + e.sha256.slice(0, 16)); });
+        return out;
+      });
+    }
+    return { list: list, text: text, urls: urls, loaded: function (id) { return texts.has(id); } };
   }
   const api = { create: create };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

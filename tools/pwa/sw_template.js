@@ -26,6 +26,15 @@ async function precache() {
       const response = await fetch(new Request(url, { cache: 'reload' }));
       if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
       if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
+      // a game (carts/NAME.ember?v=<start of its SHA-256>) is kept only when its bytes match the address: a half-updated site cannot be installed
+      const game = /^carts\/[a-z0-9_]+\.ember\?v=([0-9a-f]{16})$/.exec(entry);
+      if (game) {
+        const bytes = await response.arrayBuffer();
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+        if (digest.slice(0, 16) !== game[1]) throw new Error(entry + ' does not match its address');
+        await cache.put(url, new Response(bytes, { status: 200, headers: { 'content-type': response.headers.get('content-type') || 'text/plain' } }));
+        return;
+      }
       await cache.put(url, response);
     }));
   } catch (error) {
@@ -43,26 +52,6 @@ async function page(request) {
   } catch (error) { /* offline */ }
   const cache = await caches.open(CACHE);
   return (await cache.match(SCOPE, { ignoreVary: true })) || failed || Response.error();
-}
-
-// The games the page fetches (carts/NAME.ember?v=<start of its SHA-256>, and the list carts/index.json): not precached, so that a first visit does not
-// download them twice. A game's address names its content, so a cached one is always right; the list is asked for first and the cached one serves offline.
-async function game(event, url) {
-  const request = event.request;
-  const cache = await caches.open(CACHE);
-  if (url.pathname.endsWith('.ember')) {
-    const hit = await cache.match(request, { ignoreVary: true });
-    if (hit) return hit;
-  }
-  try {
-    const response = await fetch(request);
-    if (response.ok && response.type === 'basic') event.waitUntil(cache.put(request, response.clone()));
-    return response;
-  } catch (error) {
-    const old = await cache.match(request, { ignoreVary: true });
-    if (old) return old;
-    throw error;
-  }
 }
 
 async function asset(event, url) {
@@ -91,6 +80,5 @@ self.addEventListener('fetch', function (event) {
     if (PAGE_PATHS.includes(url.pathname)) event.respondWith(page(request));
     return;
   }
-  if (url.pathname.startsWith(SCOPE_PATH + 'carts/')) { event.respondWith(game(event, url)); return; }
   event.respondWith(asset(event, url));
 });

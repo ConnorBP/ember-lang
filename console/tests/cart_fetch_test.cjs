@@ -15,12 +15,14 @@ function check(c, m) { checks++; console.log((c ? 'ok   ' : 'FAIL ') + m); if (!
 async function refused(p) { try { await p; return null; } catch (e) { return String((e && e.message) || e); } }
 
 // a fake site: files maps a path below carts/ to bytes; every request is counted
-function site(files, log) {
-  return (url) => {
+function site(files, log, badOnce) {   // badOnce: a game whose first answer (unless asked past the caches) is one byte off
+  const sent = new Set();
+  return (url, init) => {
     const u = String(url).replace(/\?.*$/, ''), name = u.replace(/^carts\//, '');
-    log.push(String(url));
+    log.push(String(url) + (init && init.cache ? ' [' + init.cache + ']' : ''));
     if (!files.has(name)) return Promise.resolve({ ok: false, status: 404 });
-    const b = files.get(name);
+    let b = files.get(name);
+    if (badOnce && name === badOnce && !sent.has(name) && !(init && init.cache === 'reload')) { sent.add(name); b = Uint8Array.from(b); b[10] ^= 1; }
     return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)) });
   };
 }
@@ -38,7 +40,7 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(log.filter((u) => /index\.json/.test(u)).length === 1, 'the list is asked for once');
     const n = log.length; await f.text(idx.carts[0].id);
     check(log.length === n && f.loaded(idx.carts[0].id), 'a game that is in is not fetched again');
-    check(log.every((u) => /index\.json$/.test(u) || /\.ember\?v=[0-9a-f]{16}$/.test(u)), 'a game is asked for with the start of its hash in the address (a new version is a new address)');
+    check(log.every((u) => /index\.json( \[no-cache\])?$/.test(u) || /\.ember\?v=[0-9a-f]{16}$/.test(u)), 'a game is asked for with the start of its hash in the address (a new version is a new address)');
   }
   const id = 'hello';
   { // one changed byte (same length)
@@ -49,6 +51,14 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(!f.loaded(id), 'a refused game is not kept');
     files.set(id + '.ember', new Uint8Array(fs.readFileSync(path.join(WC, id + '.ember'))));
     check((await f.text(id)).length > 0, 'and the right file is taken at the next try');
+  }
+  { // a bad copy in a cache: the first answer is wrong, the one past the caches is right
+    const log = [], f = CF.create({ fetch: site(realFiles(), log, id + '.ember'), sha256Hex });
+    const t = await f.text(id);
+    check(t.length > 0 && Buffer.from(t, 'utf8').equals(fs.readFileSync(path.join(REPO, 'console', 'carts', id + '.ember'))), 'a game whose first copy is wrong is fetched once more past every cache, and runs');
+    check(log.filter((u) => /hello\.ember/.test(u)).length === 2 && /\[reload\]$/.test(log[log.length - 1]), 'exactly one more request, with cache: reload');
+    const u = await f.urls();
+    check(u[0] === 'carts/index.json' && u.length === idx.carts.length + 1 && u.every((x) => /^carts\/(index\.json|[a-z0-9_]+\.ember\?v=[0-9a-f]{16})$/.test(x)), 'urls(): the list and every game, as the page asks for them');
   }
   { // a cut text
     const files = realFiles(); files.set(id + '.ember', files.get(id + '.ember').slice(0, 100));

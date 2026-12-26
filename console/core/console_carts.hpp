@@ -7,8 +7,8 @@ struct EmbeddedCart {
     int len;
     const uint8_t* icon;
     int icon_len;
-    // 0: src holds the whole text. Else the text lives outside the program (the web module: the page fetches it) and src holds only its
-    // first bytes, enough for the @cart.* header, len their number; full_len is the length of the whole text.
+    // 0: src holds the whole text. Else (1) the text lives outside the program (the web module: the page fetches it) and src holds only its
+    // first bytes, enough for the @cart.* header, len their number. The length of the whole text is not kept: it is not an input of the module.
     int full_len;
 };
 extern const EmbeddedCart kEmbeddedCarts[];
