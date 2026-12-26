@@ -291,7 +291,7 @@ async function runModule(tag, hash, first) {
 
     // ---- the rest of plan 6.3: tools, keys, New, read-only, resize, Revert, cart switch, LAST EMBER ------------------------------
     const hotN = hotCount;
-    const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 160))); try { await restore(); } catch (e2) { /* the next section starts from whatever is left */ } } };
+    const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 400))); try { await restore(); } catch (e2) { /* the next section starts from whatever is left */ } } };
     const orig = await text();
     const closePanel = async () => { if (await panelOpen()) await ev('EP.SpriteUI.close("user")'); };
     const restore = async (to) => { await closePanel(); await ev('EP.App.editor().setValue(' + JSON.stringify(to === undefined ? orig : to) + ')'); await sleep(250); };
@@ -823,7 +823,7 @@ async function runModule(tag, hash, first) {
       await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] });
       try {
-        await g.nav(URL0 + '?touch=1' + hash);
+        await g.nav(URL0 + '?touch=1&cart=homefire' + hash);
         await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(800);
         await ev("EP.App.phone && EP.App.phone.open('code')"); await sleep(500);   // the editor is a sheet of the phone shell
         const touch = (type, pts) => g.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: p.id === undefined ? i : p.id, radiusX: 2, radiusY: 2, force: 1 })) });

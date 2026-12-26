@@ -77,7 +77,7 @@ export async function launch(dir, port, extra = []) {
   };
   await send('Page.enable'); await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
-  const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 400)); return r.result && r.result.result ? r.result.result.value : undefined; };
+  const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) { const d = r.result.exceptionDetails; throw new Error('eval: ' + ((d.exception && d.exception.description) || d.text || '').split('\n')[0] + ' ' + JSON.stringify({ line: d.lineNumber, col: d.columnNumber }) + ' in ' + String(expr).slice(Math.max(0, (d.columnNumber || 0) - 40), (d.columnNumber || 0) + 60).replace(/\s+/g, ' ')); } return r.result && r.result.result ? r.result.result.value : undefined; };
   const nav = async (url) => { await send('Page.navigate', { url }); await sleep(300); for (let i = 0; i < 100; i++) { if ((await ev('document.readyState')) === 'complete') break; await sleep(100); } };
   const KEYS = { up: ['ArrowUp', 38], down: ['ArrowDown', 40], left: ['ArrowLeft', 37], right: ['ArrowRight', 39], a: ['z', 90, 'KeyZ'], b: ['x', 88, 'KeyX'], start: ['Enter', 13], select: ['Shift', 16] };
   const key = async (k, holdMs = 90) => {
