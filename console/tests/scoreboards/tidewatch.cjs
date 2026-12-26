@@ -959,6 +959,30 @@ module.exports = async function run(ctx) {
     say(c.saves()[11] === 5001 && c.saves()[12] === 8, 'the kill markers of the waiting score are not overwritten by the lower kill (' + c.saves()[11] + ', ' + c.saves()[12] + ')');
     const rb = reboot(c, c.saves());
     say(rb.wdpost === WAIT && c.saves()[10] === WAIT, 'after a reload the waiting score is still the earlier one (' + rb.wdpost + ')');
+    // a waiting score whose dive-end pair (slots 13, 14: a relic picked up after the kill) is its better half: a lower kill in the
+    // new campaign and the end of that dive leave both pairs alone, so a reload makes the same score again
+    const END = expected(5400, 15);
+    const e1 = boot({ ...SAVE, 10: END, 13: 5401, 14: 16 });
+    say(END > WAIT && e1.t.wdpost === END, 'a waiting score made from its dive-end pair loads as that (' + e1.t.wdpost + ')');
+    e1.c.tick(B); e1.c.tick(0); e1.c.tick(R); e1.c.tick(0); e1.c.tick(A); e1.c.run(2, 0);
+    toDive(e1.c);
+    cmd(e1.c, 6, 60 * 4000, 0);
+    cmd(e1.c, 7, 0, 0);
+    let ev = e1.c.saves();
+    say(ev[10] === END && ev[11] === 5001 && ev[12] === 8 && ev[13] === 5401 && ev[14] === 16, 'the end of a lower Warden dive leaves the waiting score and both its marker pairs alone (' + [ev[10], ev[11], ev[12], ev[13], ev[14]].join(', ') + ')');
+    let er = reboot(e1.c, e1.c.saves());
+    say(er.wdpost === END && e1.c.saves()[10] === END, 'after a reload the waiting score is still the one its dive end made (' + er.wdpost + ')');
+    // the other way round: the new campaign's kill earns less than the waiting score, but its dive ends above it (relics picked up
+    // after the kill): the higher score waits, and a reload makes it again
+    const e2 = boot({ ...SAVE, 10: END, 13: 5401, 14: 16 });
+    e2.c.tick(B); e2.c.tick(0); e2.c.tick(R); e2.c.tick(0); e2.c.tick(A); e2.c.run(2, 0);
+    toDive(e2.c);
+    cmd(e2.c, 6, 5400, 7);
+    cmd(e2.c, 7, 0, 31);
+    const UP = expected(5400, 31);
+    say(UP > END && e2.c.saves()[10] === UP, 'a dive end above the waiting score replaces it (' + e2.c.saves()[10] + ')');
+    er = reboot(e2.c, e2.c.saves());
+    say(er.wdpost === UP && e2.c.saves()[10] === UP, 'after a reload the higher score still waits (' + er.wdpost + ')');
     // an old untimed save becomes a timed campaign
     const o = boot({ ...SAVE, 9: 0 });
     say(o.t.timed === 0, 'the old save was untimed');
@@ -975,6 +999,8 @@ module.exports = async function run(ctx) {
     { name: 'NEW GAME that leaves the campaign untimed', patches: ['    g_camp_timed = true;\n    g_camp_ticks = 0;\n    g_clock_pad = 0;', '    g_camp_ticks = 0;\n    g_clock_pad = 0;'] },
     { name: 'a kill that lowers the waiting score', patches: ['    if (score < g_wd_post) { return; }   // a score still waiting from an earlier campaign is not lowered by a later kill\n', ''] },
     { name: 'a lower kill that overwrites the waiting score\'s markers', patches: ['    if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }\n', ''] },
+    { name: 'a dive end that overwrites the waiting score\'s dive-end pair', patches: ['    if (!g_wd_own) { tw_wd_mark(); return; }\n', ''] },
+    { name: 'a dive end above the waiting score that is not kept in the markers', patches: ['    if (!g_wd_own) { tw_wd_mark(); return; }', '    if (!g_wd_own) { return; }'] },
     { name: 'a question shown on a fresh save', patches: ['if (btnp(BTN_B) && tw_has_campaign()) {', 'if (btnp(BTN_B)) {'] },
   ]);
 };

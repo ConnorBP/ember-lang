@@ -118,6 +118,7 @@ fn tw_wd_mark() {
     if (!g_camp_timed) { return; }
     // a better pair from an earlier campaign (a score still waiting to be sent after NEW GAME) is not overwritten by a lower kill
     if (tw_wd_pair_score() >= tw_score_at(g_camp_ticks, g_relic_mask)) { return; }
+    g_wd_own = true;
     g_wd_ticks = g_camp_ticks + 1;
     g_wd_mask = (g_relic_mask & 65535) + 1;
     g_wd_eticks = 0;
@@ -131,6 +132,9 @@ fn tw_wd_mark() {
 // the end of the Warden's dive: the clock and the relics are saved beside the kill's (whatever the flag says)
 fn tw_wd_mark_end() {
     if (g_wd_ticks <= 0) { return; }
+    // the markers are an earlier campaign's waiting score (this dive's kill earned less, tw_wd_mark): its two pairs stay whole
+    // unless this dive ends above them, and then this dive's end becomes the one pair kept
+    if (!g_wd_own) { tw_wd_mark(); return; }
     g_wd_eticks = g_camp_ticks + 1;
     g_wd_emask = (g_relic_mask & 65535) + 1;
     save(SAV_WARDEN_ETICKS, g_wd_eticks);
@@ -201,6 +205,7 @@ fn start_dive(zone_id: i64) {
     lb_ui_run_begin();
     g_clock_pad = TW_CLOCK_SAVE_TICKS;
     g_dive_warden = false;
+    g_wd_own = false;
     g_dives += 1;
     player_init_dive();
     zone_enter(zone_id, false);

@@ -208,6 +208,7 @@ global g_wd_emask: i64 = 0;         // the relic mask + 1 at the end of the Ward
 global g_wd_wait: bool = false;     // a post of g_wd_post was queued and its answer is not read yet (kept across dives)
 global g_clock_pad: i64 = 0;        // ticks added to the saved campaign clock while a dive runs (TW_CLOCK_SAVE_TICKS, else 0)
 global g_dive_warden: bool = false; // the Warden fell during this dive (opens the Scoreboard on the summary)
+global g_wd_own: bool = false;      // this dive's kill wrote the saved kill markers (false: they are an earlier campaign's waiting score)
 global g_dives: i64 = 0;
 global g_new_ask: bool = false;     // the title asks "START A NEW CAMPAIGN?" (B on a title that has a save)
 global g_new_yes: bool = false;     // the confirm's choice: NO is chosen first, every time
