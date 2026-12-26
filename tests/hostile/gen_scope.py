@@ -176,6 +176,8 @@ class Gen:
             name, kind = c
             cap = 5 if kind == "BI" else r.choice([3, 5, 9])
             j = r.randrange(8)
+            if j == 0 and kind != "BI":   # the value is an element of the very list that may grow
+                return [f"{p}if (len({name}) > 0 && len({name}) < {cap}) {{ push({name}, {name}[(({self.simple(ctx)}) & 1023) % len({name})]); }}"]
             if j < 3: return [f"{p}if (len({name}) < {cap}) {{ push({name}, {self.elem(ctx, kind)}); }}"]
             if j == 3: return [f"{p}if (len({name}) > 0) {{ pop({name}); }}"]
             if j == 4: return [f"{p}if (len({name}) > 1) {{ remove({name}, (({self.simple(ctx)}) & 1023) % len({name})); }}"]
@@ -191,6 +193,9 @@ class Gen:
             if kind in ("TI", "TS"): key = self.tkey(ctx)
             else: key = self.nkey(ctx, kind)
             j = r.randrange(8)
+            if j == 0:   # the value is another entry of the very map that may grow
+                key2 = self.tkey(ctx) if kind in ("TI", "TS") else self.nkey(ctx, kind)
+                return [f"{p}if (has({name}, {key2})) {{ {name}[{key}] = {name}[{key2}]; }}"]
             if j < 5: return [f"{p}{name}[{key}] = {self.elem(ctx, kind)};"]
             if j < 7: return [f"{p}remove({name}, {key});"]
             return [f"{p}if (len({name}) > 6) {{ clear({name}); }}"]
