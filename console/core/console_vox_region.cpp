@@ -37,6 +37,7 @@ struct Th {
     int64_t w[4] = {0, 0, 0, 0};
     int64_t last = 0;
     uint8_t kind = 0;
+    bool here = false;   // `last` was set in this run of the program (a put, or the cart set the ticks): it is on this run's clock, and moves with the clock when a newer file raises it. A thing as a file gave it keeps the file's time. Not stored.
 };
 typedef std::map<int, std::vector<Th>> ThingMap;   // by piece index in the region; every vector holds 1..64 things
 

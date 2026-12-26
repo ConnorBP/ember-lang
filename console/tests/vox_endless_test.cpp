@@ -1085,7 +1085,17 @@ static void path_field_tests() {
 struct MemHost {
   std::map<std::tuple<int64_t, int64_t, int64_t>, std::vector<uint8_t>> mem;
   int writes = 0, loads = 0;
+  // a slow store, for the tests of the order of loads: the answer to the load of region (hold_rx, hold_rz) comes hold_polls polls late
+  bool hold = false, held = false;
+  int64_t hold_rx = 0, hold_rz = 0, held_world = 0;
+  int hold_polls = 0;
+  void answer_load(int64_t world, int64_t rx, int64_t rz) {
+    const auto it = mem.find(std::make_tuple(world, rx, rz));
+    if (it == mem.end()) vox::reg_loaded(world, rx, rz, 0, 0);
+    else { std::memcpy(vox::reg_buffer(), it->second.data(), it->second.size()); vox::reg_loaded(world, rx, rz, 1, int(it->second.size())); }
+  }
   void poll() {
+    if (held && --hold_polls <= 0) { held = false; hold = false; answer_load(held_world, hold_rx, hold_rz); }
     int64_t out[6];
     for (int guard = 0; guard < 256; ++guard) {
       const int kind = vox::reg_next(out);
@@ -1093,6 +1103,7 @@ struct MemHost {
       const auto key = std::make_tuple(out[0], out[1], out[2]);
       if (kind == vox::kRegLoad) {
         ++loads;
+        if (hold && !held && out[1] == hold_rx && out[2] == hold_rz) { held = true; held_world = out[0]; continue; }
         const auto it = mem.find(key);
         if (it == mem.end()) vox::reg_loaded(out[0], out[1], out[2], 0, 0);
         else { std::memcpy(vox::reg_buffer(), it->second.data(), it->second.size()); vox::reg_loaded(out[0], out[1], out[2], 1, int(it->second.size())); }
@@ -1542,6 +1553,44 @@ void things_review_tests(bool measure) {
     ok(g != f && vox::reg_validate(g.data(), g.size(), 31, 0, 0), "review: the file written after the largest clock is still a file the loader takes");
     TW w2; w2.h = w.h; w2.start();
     ok(vox::things_awake() == 2 && (vox::reg_saved() & vox::kSavedDamaged) == 0, "review: and after a restart both things are there, nothing damaged (" + std::to_string(vox::things_awake()) + ")");
+  }
+  vox::reg_test_knob(0, 0);
+  // ---- the ticks a thing slept do not depend on which region's answer comes first after a restart (a slow store on one host, a fast one on another)
+  {
+    TW w;
+    w.start();
+    const int64_t a = t_put(1, 5, 30, 5, 1);     // region 0 0
+    ok(a >= 1, "review: a thing in region 0 0");
+    w.flush();
+    w.ticks(5000);
+    const int64_t b = t_put(1, -5, 30, 5, 2);    // region -1 0, written 5,000 ticks later; region 0 0 is not written again
+    ok(b >= 1 && t_get(a, 8) >= 5000, "review: a thing in region -1 0, 5,000 ticks later (the first has been quiet for " + std::to_string(t_get(a, 8)) + ")");
+    w.flush();
+    int64_t slept[2] = {0, 0}, fresh[2] = {0, 0};
+    for (int order = 0; order < 2; ++order) {
+      vox::reg_test_knob(0, 0);
+      TW w2;
+      w2.h.mem = w.h.mem;
+      w2.h.hold = true; w2.h.hold_rx = order == 0 ? -1 : 0; w2.h.hold_rz = 0; w2.h.hold_polls = 150;   // the other region's answer comes first
+      w2.start();
+      w2.go(0, 0, 300);
+      int64_t u = 0;
+      const int64_t n = vox::thing_near(5, 5, 0, 1, &u);
+      slept[order] = n == 1 ? t_get(vox::thing_nth(0, &u), 8) : -1;
+      const int64_t m = vox::thing_near(-5, 5, 0, 1, &u);
+      fresh[order] = m == 1 ? t_get(vox::thing_nth(0, &u), 8) : -1;
+    }
+    ok(slept[0] >= 5000 && slept[1] >= 5000 && slept[0] < 5600 && slept[1] < 5600, "review: after a restart the thing of the older file has slept the 5,000 ticks, whichever region's answer came first (" + std::to_string(slept[0]) + " and " + std::to_string(slept[1]) + ")");
+    ok(fresh[0] >= 0 && fresh[1] >= 0 && fresh[0] < 600 && fresh[1] < 600, "review: and the thing of the newer file has not (" + std::to_string(fresh[0]) + " and " + std::to_string(fresh[1]) + ")");
+    // a thing made in this session, before a region with a newer clock comes in, is not made older by the jump of the clock (awake or asleep in memory)
+    vox::reg_test_knob(0, 0);
+    TW w3;
+    w3.h.mem = w.h.mem;
+    w3.h.hold = true; w3.h.hold_rx = -1; w3.h.hold_rz = 0; w3.h.hold_polls = 150;
+    w3.start(31, 300, 5);          // region 0 0 only is near enough to be made at once; the newer region is still on its way
+    const int64_t c = t_put(4, 300, 30, 5, 3);
+    w3.go(300, 5, 300);
+    ok(c >= 1 && t_get(c, 8) < 700, "review: a thing made before the newer region came in is not older by the clock's jump (" + std::to_string(t_get(c, 8)) + ")");
   }
   vox::reg_test_knob(0, 0);
   // ---- the work of the calls is charged: a full window of things (16,384), the calls a hostile cart would repeat

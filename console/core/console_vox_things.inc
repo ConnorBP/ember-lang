@@ -29,12 +29,17 @@ void things_reset_awake() { g_th.clear(); g_thp.clear(); g_thr.clear(); g_near.c
 void regs_clear() { g_regs.clear(); g_sleep_total = 0; }
 inline bool same_key(const Key& a, const Key& b) { return a.rx == b.rx && a.rz == b.rz; }
 
-// the clock of a region that was written later than this world's clock: the world goes on from there. Awake things do not slept the jump (they are here), so they move with it.
+// the clock of a region that was written later than this world's clock: the world goes on from there. A thing whose time was set in this run (a put, the cart's own
+// thing_set of field 8) did not sleep the jump: it moves with the clock, awake or asleep in memory. A thing as its file gave it keeps the file's time: it has slept since then,
+// and so the answer does not depend on which region's file came first (a slow store and a fast one give the same ticks).
 void clock_raise(int64_t c) {
     if (c <= g_clock) return;
     const int64_t j = c - g_clock;
     g_clock = c;
-    for (auto& e : g_th) e.second.last += j;
+    for (auto& e : g_th) if (e.second.here) e.second.last += j;
+    for (auto& r : g_regs)
+        for (auto& p : r.second.things)
+            for (Th& t : p.second) if (t.here) t.last += j;
 }
 // a piece of this region is in the window (also a piece the camera has jumped away from and that has not gone yet)
 bool region_in_window(const Key& k) {
@@ -137,6 +142,7 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
         Th& t = f->second;
         if (t.kind == kind && t.x == x && t.y == y && t.z == z && t.w[3] == d) {
             if (t.w[0] != a || t.w[1] != b || t.w[2] != c || t.last != g_clock) { t.w[0] = a; t.w[1] = b; t.w[2] = c; t.last = g_clock; reg_note(cx, cz); }
+            t.here = true;
             return id;
         }
     }
@@ -150,6 +156,7 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
     t.x = x; t.y = y; t.z = z;
     t.w[0] = a; t.w[1] = b; t.w[2] = c; t.w[3] = d;
     t.last = g_clock;
+    t.here = true;
     g_th[t.id] = t;
     list.push_back(t.id);
     *units += 24;   // a new record
@@ -185,6 +192,7 @@ int64_t thing_set(int64_t id, int64_t field, int64_t value, int64_t* units) {
     if (field == 8) {
         const int64_t want = g_clock - std::min<int64_t>(std::max<int64_t>(value, 0), g_clock);   // it cannot have been quiet for longer than the world is old
         if (t.last != want) { t.last = want; reg_note(cx, cz); }
+        t.here = true;
         return 1;
     }
     if (field < 1 || field > 3) return 0;
