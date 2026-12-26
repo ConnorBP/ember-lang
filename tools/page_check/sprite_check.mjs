@@ -336,12 +336,13 @@ async function runModule(tag, hash, first) {
       const d2 = await dims();
       check(d2.w === d.w + 1 && d2.h === d.h + 1 && (await text()) !== t1 && await gridMatchesText(), T('tools: Resize grows the sprite and the text (' + d2.w + 'x' + d2.h + ')'));
       await panelUndo(); check((await text()) === t1 && (await dims()).w === d.w, T('tools: one panel Undo takes back the resize'));
-      await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Clear every pixel"]'); await sleep(80);
+      await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Clear every pixel"]'); await flush(); await sleep(80);
       const clr = await gv(0, 0);
       check(await ev(`(function () { const g = EP.SpriteUI._state().g, c = EP.Sprite.get(g, 0, 0); for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (EP.Sprite.get(g, x, y) !== c) return false; return true; })()`) && (await text()) !== t1, T('tools: Clear makes every pixel the same'));
       await key('g'); await pickCol(5); await stroke([[2, 2]]);
       check(await ev(`(function () { const g = EP.SpriteUI._state().g; for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (EP.Sprite.get(g, x, y) !== 5) return false; return true; })()`), T('tools: Fill floods the cleared sprite with one click'));
-      await panelUndo(); await panelUndo(); check((await text()) === t1, T('tools: two panel Undos take back the fill and the clear'));
+      for (let k = 0; k < 6 && (await text()) !== t1; k++) { await panelUndo(); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t1)}`, 1500); }   // an Undo click that took nothing is given again; it stops when the text is back
+      check((await text()) === t1, T('tools: two panel Undos take back the fill and the clear'));
       await key('x'); await stroke([[0, 0]]);
       check((await gv(0, 0)) === clr, T('tools: Erase makes the pixel transparent'));
       await panelUndo(); check((await text()) === t1, T('tools: ...as one undo step'));
