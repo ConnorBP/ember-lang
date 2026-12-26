@@ -116,7 +116,7 @@ async function bench(modulePath) {
   }
   function runCart(src, mask, n) { fresh(); const rc = load(src, 1); if (rc !== 0) throw new Error('cart load rc ' + rc); return ticks(mask, n); }
   const best = (f, k) => { let b = null; for (let i = 0; i < k; i++) { const r = f(); if (b === null || r.mean < b.mean) b = r; } return b; };
-  const cartSrc = (i) => new TextDecoder().decode(M.HEAPU8.slice(M._ec_cart_src_ptr(i), M._ec_cart_src_ptr(i) + M._ec_cart_src_len(i)));
+  const cartSrc = (i) => require('./cart_text.cjs').cartSource(M, i);
 
   const emptyTick = '\n@on_tick\nfn tick() { }\n';
   const entry = (body) => '@entry\nfn boot() -> i64 {\n' + body + '    return 1;\n}\n';

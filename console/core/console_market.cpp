@@ -463,15 +463,12 @@ int market_add_entry(int kind, const char* slug, const char* title, const char* 
 
     // Pre-loaded official shipped carts linked in the catalog verify as official at their compiled-in baseline hash.
     if (!e.official_verified && e.kind == 0) {
-        const char* bsrc = nullptr;
-        size_t blen = 0;
         int bvc = 0;
-        if (catalog_builtin_baseline(e.slug.c_str(), e.slug.size(), &bsrc, &blen, &bvc) &&
-            bsrc && blen > 0 && e.version_code == bvc) {
-            const std::string bsha = sha256_hex(reinterpret_cast<const uint8_t*>(bsrc), blen);
-            if (ct_equal_str(bsha, e.sha256_hex)) {
-                e.official_verified = true;
-            }
+        std::string bsha;
+        if (catalog_builtin_baseline(e.slug.c_str(), e.slug.size(), nullptr, nullptr, &bvc) &&
+            e.version_code == bvc && catalog_baseline_sha(e.slug.c_str(), e.slug.size(), bsha) &&
+            ct_equal_str(bsha, e.sha256_hex)) {
+            e.official_verified = true;
         }
     }
 
