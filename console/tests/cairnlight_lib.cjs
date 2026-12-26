@@ -87,7 +87,7 @@ fn tick() {
     if (op == 15) { tracen(g_hit); tracen(place_target()); tracen(g_sel); tracen(g_yaw16); tracen(g_pitch16); }
     if (op == 13) { g_cl_viol = 0; }
     if (op == 16) { vox_set(load(51), load(52), load(53), load(54)); }
-    if (op == 99) { let n: i64 = load(54); for (let mut i: i64 = 0; i < n; i += 1) { for (let mut k: i64 = 0; k < n; k += 1) { vox_set(load(51) + i, load(52), load(53) + k, load(55)); } } }   // a flat raft of blocks, n x n
+    if (op == 99) { let nx: i64 = load(54); let mut ny: i64 = load(56); let mut nz: i64 = load(57); if (ny < 1) { ny = 1; } if (nz < 1) { nz = nx; } for (let mut i: i64 = 0; i < nx; i += 1) { for (let mut j: i64 = 0; j < ny; j += 1) { for (let mut k: i64 = 0; k < nz; k += 1) { vox_set(load(51) + i, load(52) + j, load(53) + k, load(55)); } } } }   // a box of blocks nx x ny x nz (slots 56, 57 hold ny and nz; ny 0 is 1, nz 0 is nx): a raft, a wall
     if (op == 17) { save_world(); }
     if (op == 18) { fall_check(load(51), load(52), load(53)); }
     if (op == 19) { g_fall = 0; }

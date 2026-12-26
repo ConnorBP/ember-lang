@@ -83,7 +83,7 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
     const fa = fb(above.M);
     let differ = 0; for (let x = 0; x < 160; x++) for (let y = 12; y < 60; y++) if (px(x, y) !== fa[y * 160 + x]) differ++;
     check(tide > 300, 'water: the view under water is the water\'s blue (' + tide + ' TIDE pixels in the top rows)');
-    check(differ > 0.15 * 48 * 160, 'water: the view under water is not the open sky\'s picture (' + differ + ' of ' + 48 * 160 + ' pixels differ from the look above the sea; the sea's top rows share the sky's blue)');
+    check(differ > 0.15 * 48 * 160, 'water: the view under water is not the open sky\'s picture (' + differ + ' of ' + 48 * 160 + ' pixels differ from the look above the sea; both are blue at the top)');
   }
   if (failures) { console.log('cairnlight_gpu_fix_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_gpu_fix_test: PASS');
