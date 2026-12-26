@@ -878,21 +878,25 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     ember::pocket::OverlapSwitch overlap(ember::pocket::OverlapSwitch::mode_from(std::getenv("EMBER_OVERLAP")));
     bool overlap_pending = false;   // a frame is drawn and flushed, not swapped yet
     void (*gl_flush)() = nullptr;
-    // EMBER_GL_COUNTS=1: what a picture costs in GL work (draws, framebuffer switches, texture uploads and their bytes). The median of the pictures with shader
+    // EMBER_GL_COUNTS=1: what a picture costs in GL work (draws, framebuffer switches, texture uploads and their bytes). The median of the first pictures after a tick with shader
     // calls, from the third on, is printed once at the end as a GLCOUNT line (a median: a picture that sends the world's rows once must not decide it). The count
     // is of calls, not of time: console/linux/test_gl_counts.sh keeps a list of it per game.
     const bool gl_counts_on = std::getenv("EMBER_GL_COUNTS") != nullptr;
     ember::display::gl::GlCounts gl_counts_before = ember::display::gl::g_counts;
     std::vector<long long> gl_counts_d[4];
     long long gl_counts_pictures = 0, gl_counts_renders = 0;
+    const int* gl_counts_ticks = nullptr;   // (the tick count, set where it is made)
+    int gl_counts_last_tick = -1;
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
         if (gl_counts_on) {
             const auto& n = ember::display::gl::g_counts;
             const long long rn = glp.sg.renders();
-            const bool shaded = rn != gl_counts_renders;   // (a window drawn again with the same picture, or a plain one, is not what is counted)
-            gl_counts_renders = rn;
+            const int tk = gl_counts_ticks ? *gl_counts_ticks : 0;
+            // the first picture after a tick: it carries the tick's own work too (the walk pass, the grid fills, the arrays that changed); a picture drawn again for the same tick, or a plain one, is not counted
+            const bool shaded = rn != gl_counts_renders && tk != gl_counts_last_tick;
+            gl_counts_renders = rn; gl_counts_last_tick = tk;
             if (shaded && ++gl_counts_pictures >= 3) {
                 gl_counts_d[0].push_back(n.draws - gl_counts_before.draws);
                 gl_counts_d[1].push_back(n.switches - gl_counts_before.switches);
@@ -1231,6 +1235,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     int chord_ticks = 0;
     bool wait_chord_release = false;
     int total_ticks = 0;
+    gl_counts_ticks = &total_ticks;
     int launch_count = 0;
     ember::console::ScriptFrame scripted;
     int exit_code = 0;

@@ -2,9 +2,10 @@
 # What a picture costs in GL work, counted instead of timed: for every bundled game that uses a shader and every shader example, the real binary under
 # SDL's offscreen driver on a software EGL device (Mesa llvmpipe) runs a few ticks with EMBER_GL_COUNTS=1 and prints the median picture's draw calls (passes),
 # framebuffer switches, texture uploads and bytes uploaded (ShaderGl and the display together; the block world's own rows are not counted: they depend on when the world
-# is built). EMBER_POCKET_FIXED_STEP=1 shows the same number of pictures for every tick, so the median does not depend on how fast the machine is. The numbers are compared with the list
+# is built). The picture counted is the first one after each tick, which carries the tick's work too (the walk pass, the grid fills, the arrays that changed), and the
+# median of them is taken. EMBER_POCKET_FIXED_STEP=1 makes the pictures and ticks follow each other the same way on every machine (the grid fills and the sweeps of a tick wait for the clock otherwise). The numbers are compared with the list
 # console/tests/gl_counts.txt, one line a game: `name passes switches uploads bytes`. A game that needs MORE of any of them fails, with a line that names the game and
-# both numbers (a picture that falls back to the long way through the shader pipeline is the same picture, only a third of the speed: no picture test sees it).
+# both numbers (a picture that falls back to the long way through the shader pipeline is the same picture, only slower: no picture test sees it).
 # Fewer is fine but is said, so that the list is brought down (--update rewrites it from this run). Exit 77 (ctest SKIP) without a software EGL device;
 # EMBER_REQUIRE_GL=1 turns the SKIP into a failure.
 # Usage: test_gl_counts.sh <ember_pocket_native> <pocket_display_gl_test> <repo> [--update]
@@ -22,9 +23,8 @@ idx="$(echo "$devs" | sed -n 's/^software=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
 export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 EMBER_SHADER_PACE=off EMBER_DISPLAY_LADDER=off EMBER_POCKET_FIXED_STEP=1 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy EMBER_GL_COUNTS=1
 T="$(mktemp -d "${TMPDIR:-/tmp}/ember_gl_counts.XXXXXX")"
 mkdir "$T/scripts" "$T/saves"
+# (the folder with the copied carts is left where it is: it is small, and the temp folder of the machine is cleaned by the machine)
 FILES=()
-cleanup() { for f in "${FILES[@]}"; do rm -f "$f"; done; rmdir "$T/scripts" "$T/saves" "$T" 2>/dev/null || true; }
-trap cleanup EXIT
 # the games that show nothing of their shader before a button is pressed get a few presses of A (mask 16)
 press() { case "$1" in lantern_cross|romis_castle) echo "--input 10:16,12:0,30:16,32:0,60:16,62:0,90:16,92:0,120:16,122:0,150:16,152:0" ;; esac; }
 ticks() { case "$1" in romis_castle) echo 160 ;; *) echo "${NT:-30}" ;; esac; }

@@ -1,21 +1,21 @@
 # name passes switches uploads bytes: what the median picture costs (draw calls, framebuffer switches, texture uploads, bytes uploaded) in ShaderGl and the display, on a software
 # GL context; written by console/linux/test_gl_counts.sh --update. A game that needs more of any of them fails the test.
 array_far 12 9 2 46080
-arrays 12 9 2 46080
+arrays 12 9 3 48128
 bits 38 35 9 207360
-cairnlight 12 9 2 46080
+cairnlight 13 11 2 46080
 coarse 12 9 2 46080
 drift_rock 12 9 2 46080
-grid_heat 15 12 2 46080
-grid_neg 15 12 2 46080
-grid_water 15 12 2 46080
+grid_heat 16 14 3 48128
+grid_neg 16 14 2 46080
+grid_water 17 16 2 46080
 ints 12 9 1 23040
 kiln_stack 12 9 2 46080
 lantern_cross 12 9 2 46080
-last_drift 15 12 2 46080
-last_gap 15 12 2 46080
+last_drift 16 13 2 46080
+last_gap 16 13 2 46080
 last_halves 15 12 1 23040
-last_ripples 15 12 1 23040
+last_ripples 16 13 1 23040
 layers 18 15 4 92160
 nan_cast 12 9 2 46080
 noise 12 9 2 46080
@@ -26,7 +26,7 @@ romis_castle 18 15 4 92160
 room_404 12 9 3 92160
 smoothstep 38 35 9 207360
 turns 12 9 1 23040
-vectors 12 9 2 46080
+vectors 12 9 3 48128
 vox_leave 12 9 5 161280
 vox_smoke 12 9 2 46080
 vox_top 12 9 2 46080

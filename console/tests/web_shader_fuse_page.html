@@ -44,13 +44,18 @@ void main() {
   o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));
 }
 `;
+    // the generated main of a call with a picture beneath it: a negative number leaves the game's pixel, which the fused main reads from u_snap (r colour, a light)
+    const LANDL = LAND.replace('return (dp', 'if (xi % 7 == 0 || (((xi >> 2) + (yi >> 2)) % 6) == 0) return -1;\n  return (dp');
+    const FUSED_SNAP = FUSED.replace('uniform sampler2D u_fb, u_lp, u_hu, u_dz;', 'uniform sampler2D u_fb, u_lp, u_hu, u_dz, u_snap;').replace(LAND, LANDL).replace(
+      '    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n    d16 = dp == 0 ? 65535 : dp - 1;\n    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;\n',
+      '    if (v < 0) {\n      if (u_fuse == 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }\n      vec4 sn = texelFetch(u_snap, p, 0);\n      sidx = int(sn.r * 255.0 + 0.5); slvl = floor(sn.a * 255.0 + 0.5);\n    } else {\n    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n    d16 = dp == 0 ? 65535 : dp - 1;\n    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;\n    }\n');
     const LEGACY = PRE + 'out vec4 o;\n' + LAND + 'void main() {\n  int v = e_land(floor(gl_FragCoord.x) + u_view.x, floor(gl_FragCoord.y) + u_view.y);\n  int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n' +
       '  int d16 = dp == 0 ? 65535 : dp - 1;\n  int idx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n' +
       '  o = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0);\n}\n';
     // the stand-in module
     const heap = new Uint8Array(1 << 20), enc = new TextEncoder();
-    const FB = 0x1000, LP = 0x8000, HU = 0xE000, DZ = 0x14000, GL = 0x30000;
-    const st = { glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0, count: 1, rx0: 0, ry0: 0, rx1: 160, ry1: 144 };
+    const FB = 0x1000, LP = 0x8000, HU = 0xE000, DZ = 0x14000, SNAP = 0x20000, SNAPLP = 0x26000, GL = 0x30000;
+    const st = { snap: 0, glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0, count: 1, rx0: 0, ry0: 0, rx1: 160, ry1: 144 };
     const M = {
       HEAPU8: heap, UTF8ToString: (p, n) => new TextDecoder().decode(heap.subarray(p, p + (n === undefined ? heap.indexOf(0, p) - p : n))),
       _ec_shade_host: (on) => { st.hostOn = on; }, _ec_shade_count: () => st.count,
@@ -58,7 +63,7 @@ void main() {
       _ec_shader_info: (k, w) => w === 0 ? 0 : w === 1 ? st.flags : w === 2 ? st.hash : 0,
       _ec_shader_uniform_name: () => 0, _ec_shader_uniform_kind: () => 0, _ec_shader_array_count: () => 0,
       _ec_shader_glsl: () => { const b = enc.encode(st.glsl); heap.set(b, GL); heap[GL + b.length] = 0; st.glslLen = b.length; return GL; }, _ec_shader_glsl_len: () => enc.encode(st.glsl).length,
-      _ec_shade_uniforms: () => 0, _ec_shade_snap_fb: () => 0, _ec_shade_snap_lp: () => 0,
+      _ec_shade_uniforms: () => 0, _ec_shade_snap_fb: () => st.snap ? SNAP : 0, _ec_shade_snap_lp: () => st.snap && st.plane ? SNAPLP : 0,
       _ec_framebuffer: () => FB, _ec_light_plane: () => LP, _ec_away_hu: () => st.away ? HU : 0, _ec_away_dist: () => st.away ? DZ : 0
     };
     const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
@@ -90,8 +95,9 @@ void main() {
           const i = y * 160 + x; heap[FB + i] = c; heap[LP + i] = rnd(101);
           heap[HU + i] = (rnd(3) && !(o.rect && (x < st.rx0 || x >= st.rx1 || y < st.ry0 || y >= st.ry1))) ? 16 : 0; heap[DZ + i * 2] = d & 255; heap[DZ + i * 2 + 1] = d >> 8; } }
     };
+    const fillSnap = (k) => { for (let i = 0; i < 23040; i++) { heap[SNAP + i] = (i * 5 + ((i / 160) | 0) + k) & 15; heap[SNAPLP + i] = (i % 7 === 0) ? 255 : (i * 11 + k) % 101; } };
     const disp = (o) => ({ level: o.level, plane: o.plane ? heap.subarray(LP, LP + 23040) : null });
-    const frame = (o) => { st.plane = o.plane ? 1 : 0; st.away = o.sprites ? 1 : 0; R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp(o), M); return grab(); };
+    const frame = (o) => { if (o.snap) fillSnap(o.snapK || 0); st.snap = o.snap ? 1 : 0; st.plane = o.plane ? 1 : 0; st.away = o.sprites ? 1 : 0; R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp(o), M); return grab(); };
     const scene = (name, o, expectFused) => {
       fill(o); seed = 777;
       R.setFuse(true); const a = frame(o); const fa = R.shadeInfo().fused, ea = R.gl.getError();
@@ -138,6 +144,25 @@ void main() {
     st.flags = 1; frame({ level: 80, hud: true, plane: true });
     ok(R.shadeInfo().fused === false, 'a call that reads the picture takes the separate passes');
     st.flags = 0;
+    // a call with a picture beneath it fuses too: the fused main reads the game's pixel from the snapshot where the shader leaves it; the window is the separate passes'
+    {
+      st.glsl = FUSED_SNAP; st.hash = 3; st.flags = 2;
+      const sa = scene('snap_plain', { level: 100, snap: true }, true);
+      scene('snap_hud_plane', { level: 80, hud: true, plane: true, snap: true }, true);
+      const sb = scene('snap_sprites', { level: 90, hud: true, plane: true, sprites: true, snap: true }, true);
+      st.rx0 = 20; st.ry0 = 30; st.rx1 = 120; st.ry1 = 110;
+      scene('snap_rect_sprites', { level: 85, hud: true, plane: true, sprites: true, rect: true, snap: true }, true);
+      st.rx0 = 0; st.ry0 = 0; st.rx1 = 160; st.ry1 = 144;
+      // control: another snapshot makes another window (the comparison sees what the call leaves)
+      { fill({ level: 100 }); seed = 777; const k = frame({ level: 100, snap: true, snapK: 5 }); ok(same(sa, k) > 100, 'control: a different picture beneath the call shows where it leaves (' + same(sa, k) + ' pixels)'); }
+      ok(same(sa, sb) > 100, 'control: sprites show over a call with a picture beneath it');
+      // a program whose text has no u_snap (an older module) is not fused with a snapshot, and draws the same window as the separate passes
+      st.glsl = FUSED; st.hash = 1;
+      fill({ level: 80, hud: true, plane: true }); seed = 777;
+      R.setFuse(true); const ol = frame({ level: 80, hud: true, plane: true, snap: true });
+      ok(R.shadeInfo().fused === false, 'a program without u_snap is drawn by the separate passes when the call has a picture beneath it');
+      st.flags = 0;
+    }
     // Calm reads the merged picture back before it knows the level: today's way
     R.setCalm(true); frame({ level: 80, hud: true, plane: true });
     ok(R.shadeInfo().fused === false, 'Calm takes the separate passes');

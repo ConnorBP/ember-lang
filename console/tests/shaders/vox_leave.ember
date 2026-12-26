@@ -96,6 +96,8 @@ fn tick() {
     vox_cam(16 * 256, 7 * 256, 3 * 256);
     vox_look(0, 0 - 60, 40, 0);
     cls(0);
+    palreset();
+    pal(3, 12);   // a remap that the bars drawn next go through, and then one for the shader's own colours (the pixels it leaves keep the first)
     for (let mut i: i64 = 0; i < 8; i += 1) {   // the game's own picture beneath the call: bars of colour at light levels
         light(30 + i * 10);
         color(2 + i); rect(i * 20, 0, 20, 144);
@@ -103,8 +105,10 @@ fn tick() {
     light(100);
     color(15); cursor(4, 120); text("BENEATH");
     color(10); rect(0, 100, 160, 1);
+    pal(9, 14); pal(11, 6);
     vox_view();
     shade(6, 4, 150, 130, land);
+    pal(1, 4);
     if (g_rev == 1) { far_sprites(); }
     // the near sprite (colour F, texture 2): in front of the hill
     if (g_only == 0 || g_only == 1) {

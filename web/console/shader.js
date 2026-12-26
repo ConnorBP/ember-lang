@@ -215,7 +215,7 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const tFb = tex(gl.LUMINANCE), tLp = tex(gl.LUMINANCE), tHu = tex(gl.LUMINANCE), tDz = tex(gl.LUMINANCE_ALPHA), tSnap = tex(gl.LUMINANCE_ALPHA);   // tSnap: the game's colour (r) and light (a) at a call with a picture beneath it
-    let awayOn = false;
+    let awayOn = false, snapIl = null;   // snapIl: the snapshot's colour and light interleaved, made once
     const E = [], pTmp = target(), sT = target(), oIdx = target(), oLvl = target(), lastT = target();
     for (let i = 0; i < MAXCALLS; i++) E.push(target());
     if (!pTmp.ok || !sT.ok || !oIdx.ok || !oLvl.ok || !lastT.ok || E.some(function (e) { return !e.ok; })) return null;
@@ -617,7 +617,7 @@
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
           if (c.snapFb) {   // the picture as it was at the call: colour and light in one texture, one upload
-            const il = new Uint8Array(W * H * 2), lpOn = c.plane && c.snapLp;
+            const il = snapIl || (snapIl = new Uint8Array(W * H * 2)), lpOn = c.plane && c.snapLp;
             for (let i = 0, n = W * H; i < n; i++) { il[2 * i] = c.snapFb[i]; il[2 * i + 1] = lpOn ? c.snapLp[i] : 255; }
             bind(U_SCRATCH, tSnap); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE, il);
           }
