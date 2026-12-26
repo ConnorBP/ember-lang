@@ -1004,6 +1004,28 @@ static void sec_migration() {
         const std::string vmsg(ec_diag_ptr(), size_t(ec_diag_len()));
         check(vtrapped && contains(vmsg, "the map 'lines' needs") && contains(vmsg, "bytes"),
               "text values: at the quota the cart stops, and the message names the map (got: " + vmsg.substr(0, 200) + ")");
+        // the allowance reached in the middle of a write: an entry that is REPLACED keeps its old text, and a NEW key that got no text
+        // is there with the empty text. Seen from a second cart that is swapped in after the stop (same declarations: the map is kept).
+        for (int fresh = 0; fresh < 2; ++fresh) {
+            const std::string decl = "global m: map[u32]string;\nglobal big: u8[..];\nglobal TK: i64;\nglobal h: i64;\nglobal h2: i64;\n@on_tick\nfn tick() {\n  TK += 1;\n";
+            cold_start_defaults();
+            check(load(decl + "  if (TK == 2) { for (let mut i: i64 = 0; i < 60000; i += 1) { push(big, 65); } return; }\n"
+                              "  if (TK == 3) { m[1] = \"old value\"; return; }\n"
+                              "  if (TK == 4) { for (let mut i: u32 = 100; i < 169; i += 1) { m[i] = big[..]; } return; }\n"
+                              "  if (TK == 5) { " + std::string(fresh ? "m[999] = big[..];" : "m[1] = big[..];") + " }\n}\n", 1) == 0,
+                  "text values: the allowance cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+            int stopped = 0;
+            for (int i = 0; i < 5 && !stopped; ++i) stopped = ec_tick(0) != 0;
+            const std::string omsg(ec_diag_ptr(), size_t(ec_diag_len()));
+            check(stopped && gi("TK") == 5 && contains(omsg, "the map 'm' needs"), "text values: the write at the allowance stops the cart (got: " + omsg.substr(0, 160) + ")");
+            check(load(decl + "  h = len(m[1]) * 1000 + len(m) + (m[1] == \"old value\" ? 500000 : 0);\n"
+                              "  h2 = has(m, 999) ? 1000 + len(m[999]) : 0;\n}\n", 0) == 1,
+                  "text values: the reader cart is swapped in after the stop: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+            check(ec_tick(0) == 0, "text values: the reader cart runs");
+            if (!fresh) check(gi("h") == 509000 + 70 && gi("h2") == 0, "text values: a replace refused at the allowance left the old text (h " + std::to_string(gi("h")) + ")");
+            else check(gi("h") == 509000 + 71 && gi("h2") == 1000, "text values: a new key refused at the allowance is there with the empty text (h " +
+                       std::to_string(gi("h")) + ", h2 " + std::to_string(gi("h2")) + ")");
+        }
         // the example cart: a village whose people say what the story gives them
         std::string talk;
         check(read_file(g_repo + "/console/examples/dialogue.ember", &talk), "text values: read the dialogue example");
