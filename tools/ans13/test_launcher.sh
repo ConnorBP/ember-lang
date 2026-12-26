@@ -252,7 +252,11 @@ run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUS
 check "free at once: no wait (0 polls)" 'LOGF | grep -q "the display is free after [0-9]* ms (0 polls)"'
 echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
 run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=100000
-check "never free: it goes on after about a second and says so" 'LOGF | grep -q "the display is still held after 1[0-9][0-9][0-9] ms: going on"'
+check "never free: it goes on after about a second and says so" 'LOGF | grep -q "the display is still held after 1[0-9][0-9][0-9] ms ([0-9]* polls): going on"'
+make_cmd "$T/bin" date 'case "$*" in *%N*) echo "$('"$(command -v date)"' +%s)%N" ;; *) exec '"$(command -v date)"' "$@" ;; esac'
+echo 0 > "$T/state/fuser.n"; : > "$T/out.log"
+run_launcher x STUB_MODE=quick STUB_QUICK_SECS=1 EMBER_POCKET_IN_UNIT=1 STUB_FUSER_HELD=100000
+check "never free and a clock without nanoseconds: 60 polls, then it goes on and starts the game" 'LOGF | grep -q "the display is still held after 0 ms (60 polls): going on" && [ "$(grep -c "^args:" $T/out.log)" -ge 1 ]'
 check "no fixed sleep of a second is left after the menu stops" '! grep -q "^  sleep 1$" "$SCRIPT_DIR/Ember Pocket.sh"'
 
 echo

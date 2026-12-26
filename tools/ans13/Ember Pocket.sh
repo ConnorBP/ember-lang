@@ -440,13 +440,15 @@ if [ "$STOP_ES" = 1 ]; then
     fi
     [ -z "$(ls -l /proc/[0-9]*/fd 2>/dev/null | grep -m1 -e '/dev/dri/' -e '/dev/fb0')" ]
   }
-  w0=$(date +%s%N 2>/dev/null); w=0; held=0
+  # A clock without nanoseconds (some busybox builds print the letters) counts as 0: then the number of polls ends the wait.
+  now_ns() { local t; t=$(date +%s%N 2>/dev/null); case "$t" in ""|*[!0-9]*) echo 0 ;; *) echo "$t" ;; esac; }
+  w0=$(now_ns); w=0; held=0
   while ! display_free; do
-    [ $(( $(date +%s%N 2>/dev/null) - w0 )) -ge 1000000000 ] && { held=1; break; }
+    if [ "$w" -ge 60 ] || [ $(( $(now_ns) - w0 )) -ge 1000000000 ]; then held=1; break; fi
     sleep 0.02; w=$((w + 1))
   done
-  w1=$(date +%s%N 2>/dev/null)
-  if [ "$held" = 1 ]; then echo "  the display is still held after $(( (w1 - w0) / 1000000 )) ms: going on"
+  w1=$(now_ns)
+  if [ "$held" = 1 ]; then echo "  the display is still held after $(( (w1 - w0) / 1000000 )) ms ($w polls): going on"
   else echo "  the display is free after $(( (w1 - w0) / 1000000 )) ms ($w polls)"; fi
 fi
 
