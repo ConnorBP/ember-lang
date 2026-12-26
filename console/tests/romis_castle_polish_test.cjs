@@ -37,7 +37,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     // the four shrines: room, x (left edge of Romi's box), feet; and the gift bit each teaches
     const SH = [['Flutter', 7, 133, 72, 1], ['Glide', 10, 85, 40, 2], ['Dash', 15, 77, 120, 4], ['Hover', 18, 21, 48, 8]];
     for (const [nm, room, x, feet, bit] of SH) {
-      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 21), 2: 4 | (3 << 3) }));     // the last lantern is the Spire Stair's (4): the way home resets it to the Foyer's
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 21), 2: 4 | (3 << 3) }));     // the last lantern is the Spire Stair's (4): the way home leaves it
       let s = S.tp(room, x, feet); s = S.idle(10);
       check(s.room === room && s.ground === 1, 'home: ' + nm + ': Romi stands at the shrine in room ' + room + ' (room ' + s.room + ')');
       s = S.st(U); s = S.idle(5);
@@ -48,7 +48,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
       s = S.idle(30);
       check(s.room === 3 && s.mode === 1, 'home: ' + nm + ': kneeling at the used shrine leads to the Foyer in ' + (t + 24) + ' ticks (room ' + s.room + ')');
       check(t + 24 + 30 < 1200, 'home: ' + nm + ': well under 20 seconds (' + ((t + 54) / 60).toFixed(1) + ' s)');
-      check(s.hp === s.maxhp && (S.slot(2) & 7) === 0, 'home: ' + nm + ': hearts are full and the Foyer lantern is the wake point (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
+      check(s.hp === s.maxhp && (S.slot(2) & 7) === 4, 'home: ' + nm + ': hearts are full and the saved lantern (the retry point, the Spire Stair) is left alone (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
     }
     // UP held through a hover landing: Romi falls on the Hover shrine holding UP (hovering all the way) and stays; a long hold from a jump never counts
     boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 4 | (3 << 3) }));

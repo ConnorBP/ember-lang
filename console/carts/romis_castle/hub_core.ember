@@ -6,7 +6,8 @@ global g_hub_menu: i64 = 0;
 // where Romi wakes: at the last lantern once its room has been visited and that visit was saved (g_sv_rooms_c is the rooms word
 // as last written, so a quit to the title wakes where a cold boot would), otherwise in G0 where the game starts
 fn hub_wake_room() -> i64 {
-    let lant: i64 = sv_field(SAV_POS, 0, 7);
+    let mut lant: i64 = sv_field(SAV_POS, 0, 7);
+    if (g_hub_home_wake) { lant = 0; }      // the kneel for home: the Foyer lantern this once, the saved lantern (the retry point) stays
     let room: i64 = HUB_LANT_ROOM[lant];
     if (((HUB_BUILT >> room) & 1) == 1 && ((g_sv_rooms_c >> room) & 1) == 1) { return room; }
     return HUB_START_ROOM;
@@ -75,6 +76,7 @@ fn hub_enter() {
     g_hub_chk = true;
     g_hub_web = false;
     let r: i64 = hub_wake_room();
+    g_hub_home_wake = false;
     hub_load_whole(r);
     if (r == HUB_START_ROOM) {
         hub_place(HUB_START_X >> 3, hub_floor_feet(HUB_START_X >> 3));

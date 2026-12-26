@@ -5,6 +5,7 @@ const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
 const POL_GOAL: i64 = 3;         // the first-time toast in the Moat Garden that says where the goal is kept (START)
+global g_hub_home_wake: bool = false;    // the next wake is the kneel's way home: the Foyer, not the saved lantern
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
 
 fn pol_seen(b: i64) -> bool {
@@ -38,9 +39,7 @@ fn hub_home_kneel() {
 }
 
 fn hub_go_home() {
-    sv_set_field(SAV_POS, 0, 7, 0);
-    sv_set_field(SAV_PROGRESS, 15, 1, 1);
-    sv_commit();
+    g_hub_home_wake = true;      // Romi wakes at the Foyer lantern once; the saved lantern (where a death or a retry starts) is left alone
     play_jingle(STING_LANTERN);
     mode_enter(M_HUB, 1);
 }
