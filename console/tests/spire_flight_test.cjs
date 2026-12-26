@@ -418,7 +418,7 @@ const INSTR = lib.instrument(SRC);
     const titleOf = (over) => { S.start(INSTR, { saves: over ? lib.validBlock(over) : [] }); S.idle(40); return { h: goalInk(), star: S.fb()[66 * 160 + 14], star2: S.fb()[66 * 160 + 146] }; };
     const fresh = titleOf(null), done = titleOf({ 1: 15, 8: 1, 10: 0 }), clean = titleOf({ 1: 15, 8: 1, 9: 1, 10: 1 });
     check(fresh.star !== 14 && fresh.star2 !== 14 && done.star === 14 && done.star2 === 14 && clean.star === 14, 'the finished mark shows on both sides after the ending only (' + [fresh.star, done.star, clean.star].join(',') + ')');
-    check(done.h[12] > 40 && fresh.h[12] < 10, 'after the ending the goal line is the amber "ALL STAGES WITHOUT A CONTINUE" (amber ' + done.h[12] + ' vs ' + fresh.h[12] + ')');
+    check(done.h[12] > 40 && fresh.h[12] < 10, 'after the ending the goal line is an amber next goal (amber ' + done.h[12] + ' vs ' + fresh.h[12] + ')');
     check(clean.h[13] > 40 && done.h[13] < 10, 'a finish without a continue turns the line into a lit "DONE" (' + clean.h[13] + ' vs ' + done.h[13] + ')');
     // the goal line says how the goal can still be reached: a run that used a continue (or a save older than the mark) needs NEW GAME
     const line = () => { const f = S.fb(), o = []; for (let y = 131; y < 141; y++) for (let x = 0; x < 160; x++) o.push((f[y * 160 + x] & 15) === 12 ? 1 : 0); return o.join(''); };
