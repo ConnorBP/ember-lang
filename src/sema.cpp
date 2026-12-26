@@ -3691,16 +3691,21 @@ struct Checker {
     // global-rooted target (even when a local of the same name exists
     // somewhere in the fn - conservative), a target that dereferences a slice
     // (or a value of unknown type) on the way, or a non-Ident root.
+    // `says[who] = what;` of a map of texts: the map takes a copy of the letters, so neither the map nor anything else keeps the value's
+    // memory. Such a store binds nothing (a helper `fn say(who: u8[], what: u8[])` may be given a literal, a view of a local buffer or
+    // the text of a map, and a map that was given such a text is no holder of a stack view).
+    bool store_copies_text(const Expr& target, const PrepassEnv& env) const {
+        auto* ix = ast_as<const IndexExpr*>(&target);
+        return ix && ix->base && tc::is_text_value_map(prepass_path_type(*ix->base, env));
+    }
     bool store_target_may_escape(const Expr& target, const PrepassEnv& env) const {
         const Expr* r = &target;
         while (true) {
             if (auto* fe = ast_as<const FieldExpr*>(r)) { r = fe->base.get(); continue; }
             if (auto* ix = ast_as<const IndexExpr*>(r)) {
                 const Type* bt = prepass_path_type(*ix->base, env);
+                if (r == &target && tc::is_text_value_map(bt)) return false;   // the map copies the letters: store_copies_text
                 if (!bt || bt->is_slice) return true;
-                // `says[who] = what;` of a map of texts: the map copies the letters, so the value is not kept (a helper
-                // `fn say(who: u8[], what: u8[])` may be given a literal, a view of a local buffer or the text of a map)
-                if (r == &target && tc::is_text_value_map(bt)) return false;
                 r = ix->base.get(); continue;
             }
             break;
@@ -3795,6 +3800,7 @@ struct Checker {
         for (const auto& st : scan.stores) {
             std::string root = assign_root_name(*st.first);
             if (root.empty() || !env.locals.count(root)) continue;
+            if (store_copies_text(*st.first, env)) continue;
             const Type* want = nullptr;
             if (ast_as<const Ident*>(st.first)) {
                 auto it = env.types.find(root);

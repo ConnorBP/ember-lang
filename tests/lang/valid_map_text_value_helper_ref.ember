@@ -1,0 +1,22 @@
+// expect: 77
+// A map that was given a view (of a local buffer, of a text held in a local) holds a copy and nothing of the view: it may go on into a
+// helper, also one that stores a key of the map back into it; and such a helper keeps nothing of the map it was given.
+global g: map[string]string;
+fn spread(p: map[string]string, d: i64) -> i64 { for (a in p) { for (b in p) { p[get(p, a, "gone")] = b; } } return d + len(p); }
+fn first(p: map[string]string, d: i64) -> i64 { for (a in p) { p["x"] = a; } return d; }
+fn top(q: map[string]string, d: i64) -> i64 {
+    let mut bb: u8[4];
+    bb[0] = 111; bb[1] = 110;
+    { let hv = get(q, "key4", "nothing here"); q["ROPE"] = hv[..]; }
+    q["on"] = bb[0..2];
+    let v = bb[..];
+    q["buf"] = v[1..3];
+    if (len(q["ROPE"]) != 12 || len(q["buf"]) != 2 || q["on"][1] != 110) { return -100; }
+    return first(q, d) + spread(q, d);
+}
+fn main() -> i64 {
+    g["b"] = "bee";
+    let r = top(g, 1);
+    if (!has(g, "x") || !has(g, "ROPE")) { return 1; }
+    return r > 0 ? 77 : 2;
+}
