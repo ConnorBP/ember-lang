@@ -3,6 +3,8 @@
 //   LEFT RIGHT  page     UP DOWN  what the page shows (fighter, stage, step)     A  on the figures page: the next pose, on WHO FIGHTS the small question     B  the other colours
 import "colours.ember";
 import "roster.ember";
+import "fight.ember";
+import "head.ember";
 import "art_common.ember";
 import "art_flint1.ember";
 import "art_flint2.ember";

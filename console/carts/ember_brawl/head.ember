@@ -1,0 +1,215 @@
+// EMBER BRAWL - the rival's head: ported from `think` in docs/planning/ember_brawl/brawl_model.cjs. It plays like a second player: it returns buttons,
+// and f_step treats them like the pad's. It sees the fight `delay` ticks late through the history g_hs (what can be seen: state, move, tick of the move,
+// place, height, the number of the move), answers a share of what it saw, a share of that wrongly, and remembers what the player does (g_mem).
+// RULE: this file never reads the player's buttons (g_pad, g_want, g_wantt, g_pa, g_pb, g_back of side 0) and never calls btn().
+
+global g_hs: i64[768];                   // 64 ticks of history, 12 numbers each: per side state, move, t, x, y, move number
+global g_at: i64[2];                     // the buttons held for this many more ticks
+global g_am: i64[2];
+global g_aseen: i64[2];
+global g_ashot: i64[2];
+global g_await: i64[2] = [30, 30];       // ticks until the next idea
+global g_atap: i64[2];                   // a press for the next tick
+global g_apun: i64[2];
+global g_agd: i64[2];
+global g_astr: i64[2];
+global g_mem: i64[20];                   // per side ten numbers: how often each move was seen (0 = a jump)
+
+fn h_reset(p: i64) {
+    g_at[p] = 0; g_am[p] = 0; g_aseen[p] = 0; g_ashot[p] = 0; g_await[p] = 30; g_atap[p] = 0; g_apun[p] = 0; g_agd[p] = 0; g_astr[p] = 0;
+    for (let mut i: i64 = 0; i < 10; i += 1) { g_mem[p * 10 + i] = 0; }
+}
+fn h_round(p: i64) { g_at[p] = 0; g_atap[p] = 0; g_await[p] = 30; g_apun[p] = 0; g_agd[p] = 0; g_astr[p] = 0; }
+
+// at the end of every tick, for both sides: what can be seen
+fn h_note() {
+    let e: i64 = (g_tick & 63) * 12;
+    for (let mut p: i64 = 0; p < 2; p += 1) {
+        let k: i64 = e + p * 6;
+        g_hs[k] = g_st[p]; g_hs[k + 1] = g_mv[p]; g_hs[k + 2] = g_t[p]; g_hs[k + 3] = g_x[p]; g_hs[k + 4] = g_y[p]; g_hs[k + 5] = g_nid[p];
+    }
+}
+fn h_pct(n: i64) -> bool { return f_rnd(100) < n; }
+fn h_say(p: i64, m: i64, t: i64) { g_am[p] = m; g_at[p] = t; }
+fn h_hd(l: i64, k: i64) -> i64 { return HEAD[l * 8 + k]; }
+fn h_like(f: i64, k: i64) -> i64 { return LIKES[f * 11 + k]; }
+// what reaches over d pixels: 1 light, 2 heavy, 3 special 1 (who runs with it), 0 nothing
+fn h_reach(p: i64, d: i64) -> i64 {
+    let f: i64 = g_f[p];
+    let h: i64 = f_stat(1 - p, 6);
+    return d <= row(f, 1, W_X1) + h ? 1 : (d <= row(f, 2, W_X1) + h ? 2 : (f < 2 ? 3 : 0));
+}
+fn h_strike(q: i64) -> i64 { return q == 3 ? (I_FW | I_B) : (q == 2 ? I_B : I_A); }
+
+fn h_think(p: i64, level: i64) -> i64 {
+    let o: i64 = 1 - p;
+    let f: i64 = g_f[p];
+    let fo: i64 = g_f[o];
+    let delay: i64 = h_hd(level, 0);
+    let mm: i64 = p * 10;                                                                   // g_mem[mm + i] is M[i]
+    let e: i64 = ((g_tick - delay + 64) & 63) * 12;
+    let k: i64 = e + o * 6;
+    let os: i64 = g_hs[k];
+    let om: i64 = g_hs[k + 1];
+    let ot: i64 = g_hs[k + 2];
+    let oid: i64 = g_hs[k + 5];
+    let d: i64 = f_abs(g_x[o] - g_x[p]) / FP;
+    let s: i64 = g_st[p];
+    let knows: i64 = KNOWS[level];
+    if (g_tick % 240 == 0) { for (let mut i: i64 = 0; i < 10; i += 1) { if (g_mem[mm + i] > 0) { g_mem[mm + i] -= 1; } } }
+    // 1 a move it has not seen yet: does it answer, and right?
+    if (oid != g_aseen[p] && os == ST_MOVE && om > 0) {
+        g_aseen[p] = oid; if (g_mem[mm + om] < 8) { g_mem[mm + om] += 1; }
+        let kind: i64 = row(fo, om, W_KIND);
+        let reach: i64 = kind == K_SLIP || kind == K_DASH || kind == K_TANK ? 90 : row(fo, om, W_X1) + f_stat(p, 6) + 8;
+        if (kind != K_SHOT && d <= reach && h_pct(h_hd(level, 1) + g_mem[mm + om] * 5)) {
+            let mut right: bool = true;
+            if (g_mem[mm + om] < knows) { right = !h_pct(h_hd(level, 2)); }
+            let how: i64 = row(fo, om, W_HOW);
+            if (how == GRAB) { if (right) { h_say(p, I_BK | I_U, 3); } }
+            else {
+                let mut low: bool = false;
+                if (how == LOW) { low = right; } else if (how == OVER) { low = !right; } else { low = f_rnd(2) == 0; }
+                h_say(p, I_BK | (low ? I_D : 0), f_max(14, row(fo, om, W_WIND) + row(fo, om, W_ACT) - delay + 12)); g_apun[p] = 1;
+            }
+            g_await[p] = 4;
+        }
+    }
+    // 2 somebody jumps at it
+    if (oid != g_aseen[p] && os == ST_JUMP && ot > 6 && d < 64) {
+        g_aseen[p] = oid; if (g_mem[mm] < 8) { g_mem[mm] += 1; }
+        if (h_pct(h_hd(level, 1) + g_mem[mm] * 5)) {
+            if (h_pct(h_hd(level, 3)) && f != 3 && s == ST_FREE) { g_atap[p] = f == 0 || f == 2 ? (I_BK | I_B) : I_B; g_at[p] = 0; } else { h_say(p, I_BK, 22); }
+            g_await[p] = 4;
+        }
+    }
+    // 3 something flies
+    if (g_son[o] != 0 && g_sid[o] != g_ashot[p] && !(f == 4 && g_door[p] == 0)) {            // the king walks through it while his door is shut
+        let q: i64 = f_abs(g_sx[o] - g_x[p]) / FP;
+        if (q < 26 + delay) {
+            let w: i64 = g_smv[o];
+            g_ashot[p] = g_sid[o]; if (g_mem[mm + w] < 8) { g_mem[mm + w] += 1; }
+            if (h_pct(h_hd(level, 1) + 10 + g_mem[mm + w] * 5)) {
+                let mut right: bool = true;
+                if (g_mem[mm + w] < knows) { right = !h_pct(h_hd(level, 2)); }
+                let duck: bool = row(fo, w, W_Y0) > f_stat(p, 8);
+                let known: bool = g_mem[mm + w] >= knows;
+                if (right && duck && known) { h_say(p, I_D, q * FP / row(fo, w, W_AUX) + 5); }      // it knows this one: under it or over it, and closer
+                else if (right && known) { h_say(p, I_U | I_FW, 3); }
+                else if (row(fo, w, W_HOW) == LOW) {
+                    if (right && f_rnd(2) == 0) { h_say(p, I_U | I_FW, 3); } else { h_say(p, I_BK | (right ? I_D : 0), 26); }
+                }
+                else if (right && duck) { if (f_rnd(3) == 0) { h_say(p, I_U | I_FW, 3); } else { h_say(p, I_D, 22); } }
+                else { h_say(p, I_BK, 26); }
+                g_await[p] = 2;
+            }
+        }
+    }
+    // 4 its own chain goes on when the blow touched
+    if (s == ST_MOVE && g_hit[p] > 0 && g_astr[p] > 0 && g_stop == 0 && g_t[p] > g_hit[p] + 1) {
+        let n: i64 = RANK[g_mv[p]] == 1 ? 2 : 3;
+        g_astr[p] -= 1;
+        if (n == 2) { return I_B; }
+        return (f == 2 ? I_BK : (f == 1 || f == 0 || f == 4 ? I_FW : I_BK)) | I_B;
+    }
+    if (g_atap[p] > 0) { let m: i64 = g_atap[p]; g_atap[p] = 0; g_am[p] = 0; return m; }
+    // 5 it guarded: strike back, once the other stands on the floor
+    if (s == ST_GUARD && g_late[p] != 3) { g_agd[p] = 1; }
+    if (s == ST_HURT || s == ST_FALL) { g_agd[p] = 0; }
+    if (g_agd[p] == 1 && s == ST_FREE) {
+        if (g_y[o] > 6 * FP && d < 50) { return I_BK; }
+        g_agd[p] = 0;
+        if (d < 60 && g_son[o] == 0 && h_pct(h_hd(level, 3) + g_mem[mm + g_mv[o]] * 6)) {
+            g_at[p] = 0;
+            let mut n: i64 = 0;
+            if (g_mem[mm + g_mv[o]] >= knows) { n = 2; } else if (h_pct(h_hd(level, 5))) { n = 2; } else if (h_pct(h_hd(level, 5) + 20)) { n = 1; }
+            g_astr[p] = n;
+            let q: i64 = h_reach(p, d);
+            if (q != 0) { return h_strike(q); }
+        }
+    }
+    // it saw a miss: strike back
+    if (s == ST_FREE && d < 60) {
+        let seen: bool = om > 0 && os == ST_MOVE;
+        let mut left: i64 = 0;
+        let mut wa: i64 = 0;
+        if (seen) { wa = row(fo, om, W_WIND) + row(fo, om, W_ACT); left = wa + row(fo, om, W_REC) - ot - delay; }
+        if (seen && ot > wa && left > 3 && g_apun[p] != 2) {
+            g_apun[p] = 2;
+            if (h_pct(h_hd(level, 3))) {
+                g_at[p] = 0; g_astr[p] = h_pct(h_hd(level, 5)) ? 2 : 0;
+                let q: i64 = h_reach(p, d);
+                if (q != 0) { return h_strike(q); }
+            }
+        }
+    }
+    if (os != ST_MOVE) { g_apun[p] = 0; }
+    if (g_at[p] > 0) { g_at[p] -= 1; return g_am[p]; }
+    if (s != ST_FREE) { return g_am[p] & (I_BK | I_D); }
+    // 6 an idea of its own
+    let mut top: i64 = 0;
+    for (let mut i: i64 = 0; i < 10; i += 1) { if (g_mem[mm + i] > g_mem[mm + top]) { top = i; } }
+    let flies: bool = g_mem[mm + top] >= knows && top > 0 && row(fo, top, W_KIND) == K_SHOT;
+    let k0: i64 = h_like(f, 0);
+    if (g_await[p] > 0) {
+        g_await[p] -= 1;
+        if (g_mem[mm + top] >= knows) {                                                      // it knows you by now: it waits on guard for the one move, walks up to who only throws
+            let mut how: i64 = OVER;
+            let mut kd: i64 = K_BLOW;
+            if (top != 0) { how = row(fo, top, W_HOW); kd = row(fo, top, W_KIND); }
+            if (kd == K_SHOT) { return d > k0 + 10 || f == 4 ? I_FW : (I_BK | (how == LOW ? I_D : 0)); }
+            if (how != GRAB && d < (kd == K_BLOW ? 62 : 110)) { return I_BK | (how == OVER ? 0 : I_D); }
+        }
+        return d > k0 + 30 && g_await[p] % 3 != 0 ? I_FW : 0;
+    }
+    let pause: i64 = h_hd(level, 4);
+    g_await[p] = pause + f_rnd(pause);
+    if (d < 56 && !flies && h_pct(h_hd(level, 6) + g_mem[mm + top] * 7)) {                  // it waits for what it has seen most
+        let how: i64 = top == 0 ? OVER : row(fo, top, W_HOW);
+        if (how == GRAB) { if (f_rnd(2) == 0) { h_say(p, I_BK | I_U, 3); } else { g_atap[p] = I_A; } }
+        else {
+            let mut dn: bool = how == LOW;
+            if (!dn && how == MID) { dn = f_rnd(2) == 0; }
+            let len: i64 = 16 + f_rnd(24);
+            h_say(p, I_BK | (dn ? I_D : 0), len);
+        }
+        return 0;
+    }
+    if (flies && d > k0 + 10) { h_say(p, I_FW, 10); return I_FW; }
+    if (d > k0 + 14) {
+        let c: i64 = f_rnd(100);
+        if (c < h_like(f, 8)) { g_atap[p] = I_FW | I_B; return 0; }
+        if (c < h_like(f, 8) + h_like(f, 9)) { g_atap[p] = I_BK | I_B; return 0; }
+        if (c < h_like(f, 8) + h_like(f, 9) + h_like(f, 10)) { h_say(p, I_U | I_FW, 3); g_astr[p] = 0; g_await[p] = 0; g_atap[p] = 0; g_am[p] = I_U | I_FW; return I_U | I_FW; }
+        let len: i64 = 8 + f_rnd(20);
+        h_say(p, I_FW, len); return I_FW;
+    }
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 1; i < 8; i += 1) { sum += h_like(f, i); }
+    let mut c: i64 = f_rnd(sum);
+    let mut i: i64 = 1;
+    while (c >= h_like(f, i)) { c -= h_like(f, i); i += 1; }
+    let ch: i64 = h_hd(level, 5);
+    if (h_pct(ch)) { g_astr[p] = h_pct(ch) ? 2 : 1; } else { g_astr[p] = 0; }
+    if (i == 1) { if (f_rnd(3) == 0) { h_say(p, I_D, 2); return I_D | I_A; } return I_A; }
+    if (i == 2) { return I_B; }
+    if (i == 3) { return I_D | I_B; }
+    if (i == 4) { return I_A | I_B; }
+    if (i == 5) { h_say(p, I_U | I_FW, 3); return I_U | I_FW; }
+    if (i == 6) { return I_FW | I_B; }
+    return I_BK | I_B;
+}
+// the head says forward and back; here they become LEFT and RIGHT at the moment they are pressed
+fn h_turn(p: i64, m: i64) -> i64 {
+    let r: bool = g_x[1 - p] > g_x[p];
+    return (m & 63) | ((m & I_FW) != 0 ? (r ? I_R : I_L) : 0) | ((m & I_BK) != 0 ? (r ? I_L : I_R) : 0);
+}
+// in the air its head has one thought: strike on the way down
+fn h_air(p: i64) -> i64 {
+    if (g_st[p] == ST_JUMP && g_vy[p] < 0 && g_air[p] == 0 && f_abs(g_x[1 - p] - g_x[p]) < 34 * FP) { return f_rnd(2) != 0 ? I_A : I_B; }
+    return 0;
+}
+fn h_head(p: i64, level: i64) -> i64 {
+    let m: i64 = h_think(p, level);
+    return g_st[p] == ST_JUMP ? h_air(p) : h_turn(p, m);
+}
