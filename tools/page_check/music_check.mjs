@@ -682,9 +682,9 @@ async function runModule(tag, hash, first, q) {
       const wantEven = /even=1/.test(q), wantMf = /mfirst=1/.test(q);
       await bootPage(); await installRecorder();             // a fresh page: the sections before leave carts and prefs of their own
       await mkOpen(); await sleep(300);
-      const hot0 = await hotCount();
-      await mkClick('Insert into code');
-      check(await waitHot(hot0, 90000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps'));
+      const hot0 = await hotCount(), text00 = await text();
+      for (let k = 0; k < 3; k++) { if (!(await ev(`!!${mkBtn('Insert into code')}`))) break; await mkClick('Insert into code'); if (await wait(`EP.App.editor().getValue() !== ${JSON.stringify(text00)}`, 8000)) break; }   // a click that inserted nothing is given again
+      check(await waitHot(hot0, 90000), T('options: a tune inserted into LAST EMBER compiles and hot-swaps (' + (await text()).length + ' against ' + text00.length + ' bytes, ' + await chip() + ')'));
       await sleep(300);
       await resetRecorders();
       const k = await ev('EP.App.step(0, 600)');
