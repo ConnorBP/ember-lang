@@ -6708,7 +6708,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             } else {
                 // Every run-time cast tests each run of values, so a script could buy a lot of code with a few letters:
                 // an enum with very many separate runs, and very many such tests in one program, are refused.
-                enum_cast_tests_total += rs.size();
+                if (rs.size() > 1) enum_cast_tests_total += rs.size();   // one run (no gaps) is two compares: not counted
                 if (rs.size() > MAX_ENUM_CAST_RUNS)
                     sema_err("enum '" + to->enum_name + "' has " + std::to_string(rs.size()) + " separate runs of values, and a checked `n as " +
                              to->enum_name + "` tests each of them (at most " + std::to_string(MAX_ENUM_CAST_RUNS) +
