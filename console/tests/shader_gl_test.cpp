@@ -1431,7 +1431,7 @@ void cairnlight_see_test(ShaderGl& sg) {
 // Cairnlight at its three view distances (64, 128 and 160 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
 // whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water (looking out, up, at a slope, down at the bed, under a raft, at dusk and at night: the program `sea`), the far teeth. The cart is the bundled one with a small driver that starts the
 // world by itself and stands the player at a place (the way tools/make_cairnlight_bench_carts.cjs does), drawn by the shaders on the processor (gl_force) and by the chip.
-struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; };
+struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; bool mlamps = false; };
 void cairnlight_views_test(ShaderGl& sg) {
   std::string src;
   for (int i = 0; i < ec_catalog_count(); ++i)
@@ -1452,6 +1452,8 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"under_dusk", 1, 92.5, 78.5, -1, -2, 180, 30, 26500, false, false},
     {"under_night", 1, 92.5, 78.5, -1, -2, 180, 30, 31000, false, false},
     {"teeth_far", 1, 62.5, 128.5, -1, 0, 0, 6, 9000, false, false},
+    {"moving_lamps", 1, 60.5, 68.5, -1, 0, 0, 4, 31000, false, false, false, true},   // eight lamps that move (lamp_moving), at night
+    {"moving_lamps_dusk", 1, 75.5, 76.5, -1, 0, 75, -3, 26500, false, false, false, true},
   };
   const char* only = std::getenv("CL_VIEW_ONLY");
   const int views[3] = {64, 128, 160};
@@ -1467,8 +1469,9 @@ void cairnlight_views_test(ShaderGl& sg) {
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";
+    if (sc.mlamps) d += "fn bv_ml() {\n for (let mut k: i64 = 0; k < 8; k += 1) {\n  let a: i64 = k * 512 + bv_t * 6;\n  let r: i64 = (2 + k % 4 * 2) * 256;\n  lamp_moving(g_px + (isin(a) * r) / 16384, g_py + 300 + k * 90, g_pz + (icos(a) * r) / 16384, 6 + k % 3 * 2, 6 + k * 1);\n }\n}\n";
     if (sc.reeds) d += "fn bv_plants(c: i64) {\n let x: i64 = 46 + c;\n for (let mut z: i64 = 56; z < 86; z += 1) {\n  let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;\n  let y: i64 = top_cell(x, z, 46) + 1;\n  if (h < 50 && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) { vox_set(x, y, z, B_REEDS); }\n }\n}\n";
-    d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
+    d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n " + std::string(sc.mlamps ? "if (g_mode == M_PLAY) { bv_ml(); }\n " : "") + "cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
     if (sc.lamps) d += "  if (bv_play == 2) { bv_lamps(); }\n";
     if (sc.raft) d += "  if (bv_play == 2) { bv_raft(); }\n";
     if (sc.reeds) d += "  if (bv_play >= 3 && bv_play < 33) { bv_plants(bv_play - 3); }\n";
@@ -1514,6 +1517,13 @@ void cairnlight_views_test(ShaderGl& sg) {
       std::printf("CAIRNLIGHT_VIEW %-12s view %3d: chip vs processor %d px differ (%d at an edge-free place), %d colours of 16\n", sc.name, views[vi], d.total, d.interior, colours);
       ok(colours >= 4, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the picture is a world, not a loading screen");
       ok(d.total * 1000 <= 23040 * 5, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the chip's picture is the processor's (<= 0.5%)");
+      if (sc.mlamps && vi == 2) {   // the control: the same view without the eight lamps is another picture (the lamps are seen, by the chip as by the processor)
+        ClScene off = sc; off.mlamps = false;
+        const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), chip0 = one(off, vi, 1, err);
+        const int a = cpu0.size() == 23040 ? compare_pics(cpu0, cpu).total : 0, b = chip0.size() == 23040 ? compare_pics(chip0, chip).total : 0;
+        std::printf("CAIRNLIGHT_VIEW %-12s eight lamps change %d px on the processor, %d on the chip\n", sc.name, a, b);
+        ok(a > 300 && b > 300, std::string("cairnlight view ") + sc.name + ": the eight lamps that move are seen (a control: the comparison above can fail; " + std::to_string(a) + " and " + std::to_string(b) + " px)");
+      }
     }
     if (std::string(sc.name).compare(0, 6, "under_") == 0 && cpu_by[1].size() == 23040) unders.emplace_back(sc.name, cpu_by[1]);
     // the control: the setting is seen. Where the land reaches beyond 40 blocks, the picture at 160 is not the one at 64, on the chip and on the processor, and the chip at 160 is

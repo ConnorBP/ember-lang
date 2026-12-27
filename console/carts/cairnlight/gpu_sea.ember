@@ -48,12 +48,13 @@ fn sea(x: f32, y: f32) -> i64 {
         let facing: f32 = clamp(dot(h.out, gl_beam) * 1.7, 0.0, 1.0);
         let seen: f32 = facing > 0.02 ? vox_sunlit(h) : 0.0;
         let lp: f32 = lt.y;
-        let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
+        let lan: f32 = g_world == 3 ? 0.0 : max(1.0 - h.far / gl_lantern, 0.0);
+        let ml: f32 = gl_ln > 0 ? ml_light(h.at, h.out) : 0.0;   // the lamps that move (long_light.ember)
         // the net of light on what the sun reaches, softer with depth and distance
         let net: f32 = sea_net(h.at.x + ox + gl_shx * below, h.at.z + oz + gl_shz * below, t);
         let nk: f32 = gl_rays * clamp(1.0 - h.far * 0.07, 0.0, 1.0);
         let sun: f32 = facing * seen * gl_beams * (1.0 + nk * (smoothstep(0.35, 0.85, net) * 1.3 - 0.35));
-        let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day);
+        let mut b: f32 = 0.10 + lt.x * (0.22 + 0.34 * gl_day) * face * ao + sun * 0.8 + lp * lp * (0.45 + 0.55 * lp) * 0.95 + lan * lan * 0.3 * (1.2 - gl_day) + ml;
         let kd: i64 = vox_kind(h);
         if ((kd & 2) != 0 || ((kd & 128) != 0 && (c == C_AMBER || c == C_EMBER || c == C_FLAME))) { b = 1.0; }   // a light, or the glowing texels of a look (veins, lit windows, slag)
         b = min(b, 1.0) * vox_skin_light(skin);
