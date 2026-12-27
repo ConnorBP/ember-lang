@@ -150,7 +150,16 @@ Or an emberstone: five minutes of cave and danger, no limit. A straight way betw
 **The goal line is never empty.** Its sources, in this order: the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.
 
-**What is seen from far** (counted in the trial [PC]): with smoke 60 blocks high at least one of the four neighbours is in sight from the foot of a fire in 97 % of all cases, from any place in 93 %. For the rest there are the road and the strip.
+**The four ways from home**, as the file's rule makes them [PC]. All four towers can be seen from the bowl of home's own, so the promise of 1:30 holds:
+
+| | Land | Straight way | At a walk | On the way | Set by hand in `ll-land` |
+|---|---|---|---|---|---|
+| west | Emberwood | 360 blocks | 86 s | no water: the dry way is the longest | |
+| north | the Rime | 298 | 71 s | a river of 10 blocks, ground up to 43 | the bridge has a gap of 6 |
+| south | Low Fens | 254 | 60 s | a river of 9, then two pools of 16 and 18 | the bridge has a gap of 8; no road over the pools |
+| east | the Teeth, a Great Cairn | 359 | 86 s | a river of 6 | the bridge is whole; the bowl refuses the flame until its four fires burn |
+
+**What is seen from far** [PC]: from the bowl of a tower, where one stands when it catches, smoke 60 blocks high shows all four neighbours in 177 of 192 marches, three or more in 185, and in none fewer than one. From any place in a land at least one in 93 %. For the rest there are the road and the strip.
 
 ---
 
@@ -166,7 +175,7 @@ Tried in the real engine inside Cairnlight's text, 400 random pieces:
 |---|---|---|---|
 | units a piece, mean / most | 837,000 / 1,640,000 | **458,000 / 639,000** | 400,000 / 650,000 with everything of wave 1 in it |
 | a piece inside one land, no road | | 263,000 | |
-| a far cell, asked piece by piece, mean | 12,800 | 4,230 | 3,500 |
+| a far cell, asked piece by piece, mean | 12,800 | 4,190 | 3,500 |
 | ready 64 / 112 blocks after the start | | 190 to 245 / 570 to 660 ticks | under 240 / 700 |
 | on the handheld [W, 2.5 ns a unit as the example] | 2.1 / 4.1 ms | 1.1 / 1.6 ms, in one tick | the same |
 
@@ -325,7 +334,7 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 - **A cart is not a body on rails but a number:** which piece of track, and how far along it. It cannot leave them. Downhill it gains, uphill it loses, loads count, iron doubly; on the flat it rolls a hundred blocks. At most 10 blocks a second. 400 units a tick, 540 at most [PC].
 - **Points** are thrown by looking left or right as you come up; **the stop** holds a cart until you leave it. The cart stops at the edge of what is ready. One nobody sits in stops when its land sleeps.
 
-**Why 10 blocks a second is the limit for everything:** the horizon has to be made as fast as one rides. 10.7 far cells a tick are needed straight ahead; 50,000 units pay for 11.8 at 4,230 units a cell, for 14 at 3,500. The near land has three times what it needs.
+**Why 10 blocks a second is the limit for everything:** the horizon has to be made as fast as one rides. 10.7 far cells a tick are needed straight ahead; 50,000 units pay for 11.9 at 4,190 units a cell, for 14 at 3,500. The near land has three times what it needs.
 
 ### 5.5 Belts, cords, lift, bells (wave 5)
 

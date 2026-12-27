@@ -65,8 +65,8 @@ fn ll_land_h(b: i64, x: i64, z: i64, cd: i64) -> i64 {
     if (b == LL_KETTLE) { return 18 + ll_hills(3, 5, x, z, 9) * 3; }
     return ll_h_cinder(x, z, cd);
 }
-// the ground a fire's tower stands on: a knoll of its own
-fn ll_fire_y(b: i64, x: i64, z: i64) -> i64 { return clamp(ll_land_h(b, x, z, 90) + 6, 24, 44); }
+// the ground a fire's tower stands on: a knoll of its own, or the cone's bitten top
+fn ll_fire_y(b: i64, x: i64, z: i64) -> i64 { return b == LL_CINDER ? 46 : clamp(ll_land_h(b, x, z, 90) + 6, 24, 44); }
 
 // ---- what is near a place: a pure cache, worked out from the place alone. t: the nine marches round one; q: those that matter for one piece of 16 x 16 columns ----
 global ll_t_mx: i64 = 99999999; global ll_t_mz: i64 = 0;
