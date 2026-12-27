@@ -124,7 +124,7 @@ fn tick() {
     if (op == 32) { tracen(hearth_near(load(51), load(52), load(53), load(54)) ? 1 : 0); }
     if (op == 33) { creatures_clear(false); }
     if (op == 34) { try_sleep(load(51), load(52), load(53)); }
-    if (op == 35) { g_face = 3; g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(do_use_target() ? 1 : 0); }
+    if (op == 35) { g_face = 3; g_hit = cell(load(51), load(52), load(53)) | (g_world == 3 ? 0 : 3 << 24); tracen(do_use_target() ? 1 : 0); }
     if (op == 36) { tracen(rec_missing(load(51))); tracen(NREC); }
     if (op == 37) { g_inv_id[load(51)] = load(52); g_inv_n[load(51)] = load(53); }
     if (op == 38) { g_wnext = 0; g_time = g_time; }
@@ -160,7 +160,7 @@ fn tick() {
     if (op == 65) { tracen(season()); tracen(g_sleet); tracen(g_ashfall); tracen(g_lake); tracen(g_crops_ripe); tracen(g_cp_k[0]); tracen(g_cp_t[0]); tracen(night_level()); tracen(g_msg); tracen(g_sow); }
     if (op == 67) { g_won = 1; g_won_t = 1; g_cairns = 31; }
     if (op == 68) { g_led_page = load(51); }
-    if (op == 66) { g_face = 3; g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(sow_selected() ? 1 : 0); }
+    if (op == 66) { g_face = 3; g_hit = cell(load(51), load(52), load(53)) | (g_world == 3 ? 0 : 3 << 24); tracen(sow_selected() ? 1 : 0); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 83) { tracen(g_think_n); tracen(g_think_max); tracen(g_gap_max); tracen(c_count(false) + c_count(true)); g_think_max = 0; g_gap_max = 0; }
     if (op == 84) { g_think_all = load(51); }

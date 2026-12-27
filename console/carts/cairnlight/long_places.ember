@@ -9,14 +9,26 @@ fn ll_b(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) {       /
 }
 fn ll_s(x: i64, y: i64, z: i64, id: i64) { if (x >= ll_px0 && x < ll_px0 + 16 && z >= ll_pz0 && z < ll_pz0 + 16) { vox_set(x, y, z, id); } }
 
-// a hut of 5 x 5 with its floor at hy (the first free cell over the ground at its middle), the door in its -z wall, two dark windows, a crate in the middle
+// the side a hut's door is in (0 -z, 1 +z, 2 -x, 3 +x): where the ground before it lies nearest to the floor, so one can walk in (this moves the piece's cache: call it after the columns)
+fn ll_hut_side(cx: i64, hy: i64, cz: i64) -> i64 {
+    let mut q: i64 = 0; let mut best: i64 = 1 << 30;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let g: i64 = ll_ground(cx + (i == 2 ? 0 - 4 : (i == 3 ? 4 : 0)), cz + (i == 0 ? 0 - 4 : (i == 1 ? 4 : 0))); let d: i64 = abs(g - hy) * 2 + (g > hy ? 1 : 0) + (g <= LL_SEA ? 40 : 0);
+        if (d < best) { best = d; q = i; }
+    }
+    return q;
+}
+// a hut of 5 x 5 with its floor at hy (the first free cell over the ground at its middle), a door, two dark windows in the walls beside it, a crate in the middle
 fn ll_hut(cx: i64, hy: i64, cz: i64, bd: i64) {
+    let q: i64 = ll_hut_side(cx, hy, cz); let ox: i64 = q == 2 ? 0 - 1 : (q == 3 ? 1 : 0); let oz: i64 = q == 0 ? 0 - 1 : (q == 1 ? 1 : 0);
+    ll_b(cx + 3 * ox, hy - 3, cz + 3 * oz, cx + 3 * ox, hy - 1, cz + 3 * oz, B_LOAM);          // the doorstep: level with the floor, and nothing over it
+    ll_b(cx + 3 * ox, hy, cz + 3 * oz, cx + 3 * ox, hy + 2, cz + 3 * oz, 0);
     ll_b(cx - 2, hy - 4, cz - 2, cx + 2, hy - 1, cz + 2, B_LOAM);              // a foot, whatever the ground does under it
     ll_b(cx - 2, hy, cz - 2, cx + 2, hy + 6, cz + 2, 0);                         // and room, whatever stood there
     ll_b(cx - 2, hy, cz - 2, cx + 2, hy + 2, cz + 2, bd);
     ll_b(cx - 1, hy, cz - 1, cx + 1, hy + 2, cz + 1, 0);
-    ll_b(cx, hy, cz - 2, cx, hy + 1, cz - 2, 0);                                 // the door
-    ll_s(cx - 2, hy + 1, cz, B_WIN_DARK); ll_s(cx + 2, hy + 1, cz, B_WIN_DARK);
+    ll_b(cx + 2 * ox, hy, cz + 2 * oz, cx + 2 * ox, hy + 1, cz + 2 * oz, 0);     // the door
+    ll_s(cx - 2 * oz, hy + 1, cz - 2 * ox, B_WIN_DARK); ll_s(cx + 2 * oz, hy + 1, cz + 2 * ox, B_WIN_DARK);
     ll_b(cx - 2, hy + 3, cz - 2, cx + 2, hy + 3, cz + 2, B_ROOF);
     ll_s(cx, hy, cz, B_CRATE);
 }

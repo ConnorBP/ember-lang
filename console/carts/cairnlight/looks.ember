@@ -159,6 +159,7 @@ fn side_tex(id: i64) -> i64 {
     if (id == B_STONE) { return T_STONE; }
     if (id == B_CAIRN) { return T_CAIRN_SIDE; }
     if (id == B_FIRE) { return T_FIRE; }
+    if (lt_has(id)) { return lt_tex(id); }
     if (id >= 12) { return 2 + id; }
     return T_KEEL;
 }

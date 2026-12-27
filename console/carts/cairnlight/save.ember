@@ -111,6 +111,7 @@ fn write_header(a: u8[]) {
     put32(a, EXT0 + 5, g_won); put32(a, EXT0 + 6, g_drain); put32(a, EXT0 + 7, g_drain_i); put32(a, EXT0 + 8, g_lake); put32(a, EXT0 + 9, g_lake_i);
     put32(a, EXT0 + 10, g_fly); put32(a, EXT0 + 11, g_last_fails); put32(a, EXT0 + 12, g_crops_ripe);
     put32(a, EXT0 + 13, g_ll_seed); put32(a, EXT0 + 14, LL_LAND_NO); put32(a, EXT0 + 15, g_ll_wn);      // the Long Land: its seed, its land number (the rule the changes were made against) and how many were begun
+    put32(a, EXT0 + 16, g_world == 3 ? g_hint_seen >> 32 : 0);      // the hints from the 33rd on (the Long Land's saves; word 162 holds 32 bits)
     for (let mut i: i64 = 0; i < NCROP; i += 1) {
         put32(a, EXT0 + 20 + 5 * i, g_cp_k[i]); put32(a, EXT0 + 21 + 5 * i, g_cp_x[i]); put32(a, EXT0 + 22 + 5 * i, g_cp_y[i]); put32(a, EXT0 + 23 + 5 * i, g_cp_z[i]); put32(a, EXT0 + 24 + 5 * i, g_cp_t[i]);
     }
@@ -251,7 +252,7 @@ fn apply_save() {
     g_home = ld[147]; g_home_x = ld[148]; g_home_y = ld[149]; g_home_z = ld[150];
     g_deaths = ld[151]; g_wood_taken = ld[152]; g_logs = ld[153];
     for (let mut q: i64 = 0; q < 4; q += 1) { g_tool[q] = ld[154 + q]; g_edge[q] = ld[158 + q]; }
-    g_hint_seen = ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
+    g_hint_seen = g_world == 3 ? (ld[162] & 0xFFFFFFFF) | ((ld[EXT0 + 16] & 0xFF) << 32) : ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
     g_toll_stuffed = ld[165]; g_ms_fed = ld[166]; g_ms_day = ld[167]; g_ms_tame = ld[168]; g_toll_gone = ld[169]; g_slag_gone = ld[170];
     g_rim_day = ld[172]; g_rim_used = ld[173]; g_stat_made = ld[174]; g_stat_found = ld[175]; g_stat_used = ld[176];
     g_kills = ld[177]; g_blows = ld[178]; g_sleep_to = ld[179];

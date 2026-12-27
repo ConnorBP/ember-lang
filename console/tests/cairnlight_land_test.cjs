@@ -287,6 +287,40 @@ async function placesOf(s) {
   if (kinds.size < 4) { ok = false; console.log('  only the kinds ' + [...kinds].join(',') + ' of the small places found'); }
   return ok;
 }
+// 13b. one can walk into a hut: its doorway and the step before it are free, two high, on firm ground, and the ground beyond is at most one block up or two down from the step
+async function hutDoors(mut) {
+  let ok = true;
+  for (const seed of SEEDS.slice(0, QUICK ? 3 : 8)) {
+    const s = await lib.session(REPO, MODULE, mut, seed); const g = (x, y, z) => s.op(7, x, y, z)[0];
+    for (let i = 0; i < 3; i++) {
+      const [x, y, z] = s.op(9, 5, i); s.settle(x, z, 112); let door = 0, in_ = 0;
+      for (const [ox, oz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        if (g(x + 2 * ox, y, z + 2 * oz) !== 0 || g(x + 2 * ox, y + 1, z + 2 * oz) !== 0) continue; door++;
+        const beyond = [1, 0, -1, -2].some((d) => g(x + 4 * ox, y + d, z + 4 * oz) === 0 && g(x + 4 * ox, y + d + 1, z + 4 * oz) === 0 && g(x + 4 * ox, y + d - 1, z + 4 * oz) > 0);
+        if (g(x + 3 * ox, y, z + 3 * oz) === 0 && g(x + 3 * ox, y + 1, z + 3 * oz) === 0 && g(x + 3 * ox, y - 1, z + 3 * oz) > 0 && beyond) in_++;
+      }
+      if (door !== 1 || in_ !== 1) { ok = false; console.log('  seed ' + seed + ': home hut ' + i + ' at ' + [x, y, z] + ' has ' + door + ' doors, ' + in_ + ' one can walk into'); }
+    }
+  }
+  return ok;
+}
+// 13c. the water of the Fens' pool and the ice of a Rime lake lie in the ground: no cell of their two upper layers has air beside it (a cave may touch the bed)
+async function poolsLie(mut) {
+  let ok = true, seen = 0;
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 6)) {
+    const s = await lib.session(REPO, MODULE, mut, seed); const g = (x, y, z) => s.op(7, x, y, z)[0];
+    for (const mz of [1, -1]) {
+      const [x, y, z] = s.op(9, 2, 0, mz), fy = y - 12; s.settle(x, z, 112); let open = 0;
+      for (let dx = -12; dx <= 12; dx++) for (let dz = -12; dz <= 12; dz++) for (let dy = 1; dy <= 2; dy++) {
+        const v = g(x + dx, fy - dy, z + dz); if (v !== BLOCK.WATER && v !== BLOCK.ICE) continue; seen++;
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (g(x + dx + a, fy - dy, z + dz + b) === 0) open++;
+      }
+      if (open) { ok = false; console.log('  seed ' + seed + ': the pool round the tower of march 0,' + mz + ' stands open to the air at ' + open + ' sides'); }
+    }
+  }
+  if (seen < 100) { ok = false; console.log('  no pool found (' + seen + ' cells)'); }
+  return ok;
+}
 // 14. the huts of home stand where the first minutes need them: dry, on home's own land (before the river of their way), for every seed
 const ALL_SEEDS = Array.from({ length: 20 }, (_, i) => (i * 7919 + 3) % 100003);
 async function hutsDry(s) {
@@ -518,6 +552,10 @@ async function main() {
   // 13. places
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 6)) { const c = await lib.session(REPO, MODULE, undefined, seed); check(await placesOf(c), 'seed ' + seed + ': three huts with a crate by home, and the hut, the ring, the crater and the watch post of the lots stand as they should'); s.other.push(...c.other); }
   await control('huts without their crate', mutate('long_places.ember', '    ll_s(cx, hy, cz, B_CRATE);\n}\nfn ll_ring', '}\nfn ll_ring'), placesOf);
+  check(await hutDoors(), 'the door of each hut of home stands open to level ground');
+  check((await hutDoors((t, n) => { const m = mutate('long_places.ember', '    let q: i64 = ll_hut_side(cx, hy, cz);', '    let q: i64 = 0;')(t, n); return m && m.replace(/    ll_b\(cx \+ 3 \* ox, hy.*\n/g, ''); })) === false, 'control: every hut with its door to the north and no step before it is caught');
+  check(await poolsLie(), 'the pool round the Fens\' tower and the ice round the Rime\'s lie in the ground');
+  check((await poolsLie(mutate('long_land.ember', 'return b == LL_FEN ? 10 : (b == LL_RIME ? 12 : 7);', 'return 7;'))) === false, 'control: a knoll that is level for 7 blocks under a pool of 9 is caught');
   // 14. and 15.
   check(await hutsDry(await lib.session(REPO, MODULE)), 'the three huts of home stand dry and on home\'s own land for 20 seeds');
   await control('huts at 110 blocks whatever lies there', mutate('long_places.ember', 'if (ll_hh_ok(ll_hh_x[i], ll_hh_z[i])) { return; }', 'if (c >= 0) { return; }'), hutsDry);

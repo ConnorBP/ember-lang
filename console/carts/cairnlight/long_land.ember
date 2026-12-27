@@ -169,7 +169,8 @@ fn ll_two(x: i64, z: i64) -> i64 {       // more than one march is near: whose l
     let h: i64 = ll_land_h(ll_o_b, x, z, ll_o_cd);
     return ll_w_bd < 24 ? ll_border(x, z, h, i1, ll_w_i2, ll_w_bd) : h;
 }
-fn ll_knoll(h: i64, cd: i64, fy: i64) -> i64 { return cd <= 7 ? fy : min(max(h, fy - (cd - 7) / 2), fy + 2 + cd / 3); }          // (a fire is seen from afar: round it the ground rises 1 in 3 at most)
+fn ll_knoll(h: i64, cd: i64, fy: i64, r: i64) -> i64 { return cd <= r ? fy : min(max(h, fy - (cd - r) / 2), fy + 2 + cd / 3); }          // (a fire is seen from afar: round it the ground rises 1 in 3 at most)
+fn ll_knoll_r(b: i64) -> i64 { return b == LL_FEN ? 10 : (b == LL_RIME ? 12 : 7); }          // how far round a tower the ground is level: one block farther than the pool of the Fens and the ice of the Rime's lakes reach, so the water lies in the ground and does not stand on it
 fn ll_flat(x: i64, z: i64, h: i64, i1: i64) -> i64 {       // the village's flat of 44 x 44, worked into the slope over 12 blocks
     let m: i64 = max(abs(x - ll_t_vx[i1]), abs(z - ll_t_vz[i1])); let vy: i64 = ll_t_vy[i1];
     if (m >= 34) { return h; }
@@ -181,7 +182,7 @@ fn ll_ground_near(x: i64, z: i64) -> i64 {
     let i0: i64 = ll_q[0]; let ex: i64 = x - ll_t_x[i0]; let ez: i64 = z - ll_t_z[i0];
     ll_o_i = i0; ll_o_b = ll_t_b[i0]; ll_o_v = 0; ll_o_cd = ll_isq(ex * ex + ez * ez);
     let mut h: i64 = ll_q_n > 1 ? ll_two(x, z) : ll_land_h(ll_o_b, x, z, ll_o_cd);
-    if (ll_o_cd < 40 && (ll_o_b != LL_CINDER || ll_o_cd <= 7)) { h = ll_knoll(h, ll_o_cd, ll_t_fy[ll_o_i]); }
+    if (ll_o_cd < 40 && (ll_o_b != LL_CINDER || ll_o_cd <= 7)) { h = ll_knoll(h, ll_o_cd, ll_t_fy[ll_o_i], ll_knoll_r(ll_o_b)); }
     if (ll_t_vy[ll_o_i] != 0 && abs(x - ll_t_vx[ll_o_i]) < 34 && abs(z - ll_t_vz[ll_o_i]) < 34) { h = ll_flat(x, z, h, ll_o_i); }
     return clamp(h, 3, 61);
 }

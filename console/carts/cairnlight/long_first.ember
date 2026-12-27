@@ -19,7 +19,12 @@ fn ll_clear(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64) -> bool {     
     for (let mut k: i64 = 1; k < n - 1; k += 1) { if (vox_get((x0 + (dx * k) / n) >> 8, (y0 + (dy * k) / n) >> 8, (z0 + (dz * k) / n) >> 8) > 0) { return false; } }
     return true;
 }
-// how many of nine points of the tower's front one sees from over the cell (x, y, z)
+// how many of nine points of the tower's front one sees from over the cell (x, y, z): the three at its foot count 1, the six above them 10 (the edge of its knoll may hide the foot)
+fn ll_seen_v(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += k < 3 ? 1 : 10; } }
+    return n;
+}
 fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
     let mut n: i64 = 0;
     for (let mut k: i64 = 0; k < 9; k += 1) { if (ll_clear(x * 256 + 128, y * 256 + EYE, z * 256 + 128, (fx + (k % 3 - 1) * 2) * 256 + 128, (fy + (k / 3) * 5 + 1) * 256 + 128, (fz - 3) * 256 + 128)) { n += 1; } }
@@ -35,11 +40,11 @@ const LW_S: i64[7] = [8, 11, 5, 2, 0 - 4, 0 - 8, 14];       // east of the door'
 fn ll_wake_before(mx: i64, mz: i64) {        // (the land round the tower is there: vox_ready)
     fire_bowl(mx, mz);
     let fx: i64 = g_fb_x; let fy: i64 = g_fb_y - LL_BOWL; let fz: i64 = g_fb_z;
-    let mut best: i64 = 0 - 1000; let mut bx: i64 = fx; let mut by: i64 = 0; let mut bz: i64 = fz - 4;
-    for (let mut i: i64 = 0; i < 7 && best < 880; i += 1) { for (let mut s: i64 = 0; s < 7 && best < 880; s += 1) {
+    let mut best: i64 = 0 - 9999; let mut bx: i64 = fx; let mut by: i64 = 0; let mut bz: i64 = fz - 4;
+    for (let mut i: i64 = 0; i < 7 && best < 560; i += 1) { for (let mut s: i64 = 0; s < 7 && best < 560; s += 1) {
         let x: i64 = fx + LW_S[s]; let z: i64 = fz - LW_D[i]; let y: i64 = ll_stand_y(x, z, fy);
         if (y > 0) {
-            let v: i64 = ll_seen(x, y, z, fx, fy, fz) * 100 - i * 6 - s * 2;
+            let v: i64 = ll_seen_v(x, y, z, fx, fy, fz) * 10 - i * 6 - s * 2 - (LW_D[i] < 18 ? 250 : 0);       // (nearer than 18 blocks the tower does not fit into the picture)
             if (v > best) { best = v; bx = x; by = y; bz = z; }
         }
     } }
