@@ -3718,6 +3718,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_headless.sh
                         $<TARGET_FILE:ember_pocket_native>)
             set_tests_properties(linux_console_headless PROPERTIES TIMEOUT 120)
+            # The values pinned in console/linux/test_qemu_oldglibc.sh (twelve games' frame hashes after a launch, the 720x720 window, the
+            # launcher's order), rehearsed on this build without QEMU: the weekly old-glibc run must not be the first to see a stale one.
+            if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_test(NAME oldglibc_pins_host
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_qemu_oldglibc.sh --host --build-dir ${CMAKE_BINARY_DIR})
+                set_tests_properties(oldglibc_pins_host PROPERTIES TIMEOUT 300)
+            endif()
 
             add_executable(linux_save_format_test console/tests/linux_save_format_test.cpp)
             add_test(NAME linux_save_format COMMAND linux_save_format_test)
