@@ -56,7 +56,6 @@
     const b0 = boxDraws(); await shot(cubesSee, false);
     ck(boxDraws() === b0, 'a world of cubes draws no second pass (' + (boxDraws() - b0) + ')');
     // a renderer for each picture: two renderers on one module fight over its shade host, and one that draws the same picture again presents nothing
-    const fresh_unused = (boxOff) => { const k = document.createElement('canvas'); k.width = wpx; k.height = hpx; document.body.appendChild(k); const r = EP.Render.create(k, null); if (boxOff) r.setSeeBoxOff(true); return r; };
     let worst = 0, seen = 0;
     let vi = -1;
     for (const [name, cam] of views) {

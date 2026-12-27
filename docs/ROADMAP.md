@@ -3989,3 +3989,12 @@ The owner's wish, planned with measured trials first (`docs/planning/plan_CAIRNL
 - **CI.** All 29 games are compared at level 2 and level 0 with the interpreter on Linux and on a real Mac; the language suite runs under the sanitizers, also on the interpreter; a weekly run on an old system library; the pins of that run are rehearsed on every pull request.
 
 The open points are in `TODO.md`, "Wave Four, First Part". Real stairs, slabs, doors and ladders (`cairnlight-shapes`) are the second part.
+
+## Blocks That Are Not Cubes, and the Light of Big Changes (2026-12-27, `feat/block-shapes`)
+
+- **One table of boxes** (`kShapes`, plan in `docs/planning/plan_BLOCK_SHAPES.md`): slabs low and high, stairs in four directions, thin panels for doors, shutters and ladders. The picture (chip, processor, browser), the pick, bodies, light, sun and the paths of creatures all read it.
+- **Drawing:** a second pass, drawn only while a shaped block is in view (+0.03 ms without one; a village of 470 shaped blocks +1.6 ms, the game holds 60 pictures a second). The first walk's text stays as it was: anything added to it halves the threads of the handheld's chip.
+- **Cairnlight:** doors and shutters that swing, stairs walked up without a jump, half blocks, ladders; old saves get their directions once (save version 3).
+- **Light:** a big `vox_box` or `vox_ball` takes the old light out and lets the new in with one queue for all its cells; a relight from nothing is left for changes of more than 32,768 cells.
+
+In endless worlds the chip still shows shapes as cubes. The next work on block worlds is the endless Cairnlight (`docs/planning/plan_LONG_LAND.md` comes with it). Open points: `TODO.md`, "Cairnlight: Stairs, Half Blocks, Doors and Ladders".
