@@ -1509,6 +1509,7 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
 ## A Mute Button On The Console (2026-12-26, branch `feat/mute-button`)
 
 - [x] A speaker button on the console itself (both shells, a phone upright and sideways) and the key M: the same setting as the toolbar's Sound button, remembered (the owner's wish: listening to one's own music). Page check `mute_check.mjs`, in the page checks on GitHub.
+- [x] Wave 3 (#143) is merged (2026-12-26): Ember Brawl, the author tools, the handheld settings, things that wake. A new game moves the others in the launcher: `test_live_run.sh` and `test_qemu_aarch64.sh` work the way to a game out now.
 - [x] Wave 2 (#141) is merged and live: the games are files the page fetches, the shader extras, the clearer messages.
 - [x] #142 is merged (2026-12-26). The Steamworks test had taken 50 to 56 minutes on GitHub since #141, because its bots gave up waiting for the compiler's thread and played everything through the interpreter; they compile at once now (5.5 minutes).
 - [ ] Muted, the page's audio context goes on running (silent). Whether a phone's own music player ever pauses for that is not tried on a real phone.
