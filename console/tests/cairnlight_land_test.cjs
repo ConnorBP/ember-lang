@@ -702,7 +702,7 @@ async function main() {
   const near = (k, dx, dz) => async (c) => { const m = findMarch(c, k, 0), f = c.op(4, m[0], m[1]); return waterIn(c, [[f[1] + dx, f[2] + dz]]); };
   await control('the old pool of the Fens, on a knoll that falls away behind its shore', mutate('long_land.ember', 'b == LL_FEN ? 4 :', 'b == LL_FEN ? 0 :'), near(LAND.FEN, 0, 0));
   await control('the old lake of the Rime', mutate('long_stands.ember', 'else if (ll_t_e[i] == 6) {', 'else if (b == LL_RIME) {'), async (c) => { const m = [0, 1, 2, 3, 4, 5].map((i) => findMarch(c, LAND.RIME, i)); return waterIn(c, m.map(([a, b]) => { const f = c.op(4, a, b); return [f[1], f[2]]; })); });
-  await control('a Kettle\'s terraces without rims', mutate('long_water.ember', 'level ? B_WATER : B_CRUST', 'level || h > 0 ? B_WATER : B_CRUST'), near(LAND.KETTLE, -90, 30));
+  await control('a Kettle\'s terraces without rims', mutate('long_water.ember', 'xi, zi, h) ? B_WATER : B_CRUST', 'xi, zi, h) || h > 0 ? B_WATER : B_CRUST'), near(LAND.KETTLE, -90, 30));
   await control('drifts and huts cut into a Kettle\'s pools', mutate('long_water.ember', 'if (x0 <= x1 && z0 <= z1) { vox_box(at(x0, ay, z0), at(x1, by, z1), id, B_WATER); }', 'if (x0 > x1) { vox_box(at(x0, ay, z0), at(x1, by, z1), id, B_WATER); }'), async (c) => waterIn(c, [[-150, 760]]));
   await control('water in the caves at the height of each floor', (tx, n) => (n === 'long_caves.ember' ? tx.replace('max(5 + ll_hills(52, 6, x, z, 26), 8)', '5 + ll_hills(52, 6, x, z, 26)') : undefined), near(LAND.MEADOW, -140, -20));
   await control('caves that open the rivers', mutate('long_caves.ember', '(ll_c_y > LL_SEA || ', '(ll_c_y >= 0 || '), near(LAND.CINDER, -79, -155));
