@@ -32,11 +32,14 @@
 #                  unreliable on Windows/MinGW. macOS ASAN has no LeakSanitizer,
 #                  so the per-test __lsan_do_recoverable_leak_check() that
 #                  `ember_cli test` runs in each child (F165) is a no-op here:
-#                  no CI job leak-checks EXECUTED scripts yet.
+#                  the leak check of EXECUTED scripts is sanitizer-linux's.
 #   sanitizer-linux — Linux + g++ ASAN+UBSAN+LSAN: the whole lang suite EXECUTED
-#                  through ember_cli (JIT code on x64 Linux), a leak or a sanitizer
-#                  report fails it (tools/ci/lsan_suppressions.txt lists accepted
-#                  leaks, empty today), plus the .em loader hardening test.
+#                  through ember_cli (JIT code on x64 Linux) and its valid_ and
+#                  runtime_ scripts once more on the ThinIR interpreter (compiled
+#                  C++, so the sanitizers see what it does for a script); a leak
+#                  or a sanitizer report fails it (tools/ci/lsan_suppressions.txt
+#                  lists accepted leaks, empty today), plus the .em loader
+#                  hardening test.
 #   cppcheck     — static analysis (Linux for speed); fails on error/portability
 #   clang-tidy   — ADVISORY static bug-finding via compile_commands.json (Linux);
 #                  prints findings, never fails the workflow
@@ -110,8 +113,9 @@ jobs:
         run: |
           cd build
           # Excludes are ANCHORED: only the two timing benchmarks are skipped
-          # (in_context_threads runs again: it was excluded after a runner SEGFAULT in ba88e27, and
-          # 3,800 runs on Linux, also under ASan and ThreadSanitizer, found nothing). The old unanchored 'bench' also dropped the
+          # (in_context_threads runs again. It was excluded after a SEGFAULT in THIS job in ba88e27, the only job that ran ctest then;
+          # no cause was found: 3,800 runs on Linux, also under ASan and ThreadSanitizer, found nothing, and no Windows run was
+          # possible before this line changed. If it crashes here again, that is the defect to open, with this platform). The old unanchored 'bench' also dropped the
           # bench_output_names / bench_codegen_paths_selftest correctness tests.
           # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 runs all of them (linux-arm64-qemu runs only filter_lab_selftest).
           ctest -E '^(bench_ember_vs_as|bench_codegen_paths|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
@@ -558,11 +562,11 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
             -DEMBER_BUILD_VST3=OFF \
             -B build_asan
-      - name: Build (the checkers, the command line and the loader test)
-        run: cmake --build build_asan -j $(nproc) --target ember_check sema_check ember_cli em_loader_hardening_test
+      - name: Build (the checkers, the command line, the interpreter runner and the loader test)
+        run: cmake --build build_asan -j $(nproc) --target ember_check sema_check ember_cli backend_conf_runner em_loader_hardening_test
       # The whole language suite EXECUTED (every run fixture goes through ember_cli's code generator: JIT code on x64 Linux, the natives and the
       # stores around it) under AddressSanitizer + UBSan + LeakSanitizer; a sanitizer report, a leak or a wrong verdict fails the step.
-      # (The ThinIR interpreter has no ember_cli switch on Linux; the console carts on it run in the wasm and macos-arm64 jobs.)
+      # (ember_cli has no switch for the ThinIR interpreter on Linux: the next step runs the scripts on it. The sanitizers cannot see into JIT code.)
       # Leaks that are known and accepted go into tools/ci/lsan_suppressions.txt, each with its reason; the list is empty today.
       - name: Language suite executed under ASAN+UBSAN+LSAN
         env:
@@ -578,6 +582,18 @@ jobs:
           passed=$(sed -n 's|^\([0-9][0-9]*\) passed, 0 failed, 0 skipped$|\1|p' lang.log | tail -1)
           echo "language checks passed: ${passed:-none}"
           if [ -z "$passed" ] || [ "$passed" -lt 2000 ]; then echo "::error::language suite ran ${passed:-no} checks (expected >= 2000, 2311 when this was written)"; exit 1; fi
+      # The same scripts on the ThinIR interpreter, the code that runs strangers' scripts on the web page: every valid_ and runtime_ script
+      # through backend_conf_runner --no-jit (704 of 767 when this was written: 676 ran, 28 on the collector's heap are skipped by the runner;
+      # the rest need coroutines, threads or natives its small host does not have). Results are compared in the backend-conf job; here a
+      # sanitizer report, a leak, a crash or fewer than 600 scripts run fails. Locally 90 s on three cores.
+      - name: Language scripts executed on the ThinIR interpreter under ASAN+UBSAN+LSAN
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:print_stacktrace=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/ci/lsan_suppressions.txt:print_suppressions=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          bash tools/ci/test_lang_on_interp.sh "$RUNNER_TEMP"
+          bash tools/ci/lang_on_interp.sh build_asan/backend_conf_runner
       # The tooth: reads at and past the end of arrays through the natives. Nothing in tests/lang reads that far, so a native whose bounds check is
       # off by a few bytes passed the suite above (checked on 2026-12-26 with a deliberately broken array_get_u8: the suite stayed green).
       - name: Native reads past the end of an array under ASAN
@@ -585,7 +601,11 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:print_stacktrace=1
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/ci/lsan_suppressions.txt
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: ./build_asan/ember_cli run tests/sanitizer/array_reads_past_end.ember
+        run: |
+          ./build_asan/ember_cli run tests/sanitizer/array_reads_past_end.ember
+          # and on the interpreter (checked with the same broken native: this line went red, the interpreter step above stayed green)
+          ./build_asan/backend_conf_runner --no-jit tests/sanitizer/array_reads_past_end.ember | tee tooth_interp.log
+          grep -q '^interp main RESULT 0x0000000000000000 ' tooth_interp.log
       - name: .em loader hardening (no execution) under ASAN+UBSAN
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:print_stacktrace=1
