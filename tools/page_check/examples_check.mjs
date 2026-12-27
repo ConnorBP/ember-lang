@@ -19,10 +19,14 @@ const pickValue = () => ev("document.getElementById('cartPick').value");
 async function openGuide(phone) {
   if (phone) await ev("EP.App.phone.open('docs')"); else await ev("document.getElementById('apiPanel').open = true");
   check(await wait("document.querySelector('#docsRoot .dx-main')", 20000), 'the Docs build');
-  await sleep(400);
-  const ok = await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return /GPU Shaders/.test(x.querySelector('.dx-rtxt').textContent); })[0]; if (!b) return false; b.click(); return true; })()`);
-  if (!ok) { await S.pressSel('#dxTab-guide'); await sleep(300); await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return /GPU Shaders/.test(x.querySelector('.dx-rtxt').textContent); })[0]; if (b) b.click(); })()`); }
-  await sleep(600);
+  // the list of pages and the page itself are laid out a moment after the Docs open: press the page's row until its buttons stand there
+  const row = "(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return /GPU Shaders/.test(x.querySelector('.dx-rtxt').textContent); })[0]; if (!b) return false; b.click(); return true; })()";
+  for (let k = 0; k < 12; k++) {
+    await sleep(400);
+    if (!(await ev(row))) { await S.pressSel('#dxTab-guide'); await sleep(300); await ev(row); }
+    if (await wait("document.querySelectorAll('.dx-openex').length >= 5", 2500)) break;
+  }
+  await sleep(300);
 }
 
 for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 390, 844, true]]) {
