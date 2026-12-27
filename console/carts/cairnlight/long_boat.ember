@@ -21,6 +21,7 @@ const BT_ACC: i64 = 64;             // full speed after 2 seconds
 const BT_DEC: i64 = 42;             // it glides on for 3
 const BT_DRAW_R: i64 = 24;
 const BT_MAX_DRAW: i64 = 4;
+const BT_REACH: i64 = 1280;          // you get in from five blocks: from the dry bank over the shallows, so the pot stays dry (1/256 block)
 const BT_BOARDS: i64 = 6;
 const BT_RESIN: i64 = 1;
 const BT_MSG_BUILT: i64 = 1; const BT_MSG_NEEDS: i64 = 2; const BT_MSG_OUT: i64 = 3; const BT_MSG_SHALLOW: i64 = 4; const BT_MSG_BEACHED: i64 = 5;
@@ -43,7 +44,7 @@ global bt_drawn: i64 = 0;
 global bt_ids: i64[8];
 global bt_mark_x: i64 = 0 - 1;        // where the strip's mark was drawn this tick (-1: none)
 global bt_prompt: i64 = 0; global bt_prompt_t: i64 = 0;
-global bt_out_t: i64 = 0 - 1;         // the tick of play in which you left a boat: the press that let you out does nothing more
+global bt_out_t: i64 = 0 - 1;         // the tick of play in which the boat answered a press (you left it, got in, pushed off, built one): the same press does nothing more
 
 // ---- the model and its pictures ----
 fn bm(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64, glow: bool) {      // a box in sixteenths of a block; t its picture, glow: drawn at full light
@@ -168,6 +169,14 @@ fn bo_nearest(r: i64) -> i64 {
     if (n <= 0) { return 0; }
     return thing_nth(0);
 }
+// the boat you can get into from where you stand, 0 for none: the line on the screen and the press ask the same question
+fn bo_reach() -> i64 {
+    let b: i64 = bo_nearest(6);
+    if (b <= 0) { return 0; }
+    let dx: i64 = bt_x(b) - g_px; let dz: i64 = bt_z(b) - g_pz;
+    if (dx * dx + dz * dz <= BT_REACH * BT_REACH && abs(thing_get(b, 2) - (g_py >> 8)) <= 4) { return b; }
+    return 0;
+}
 // one tick of the boat's own life: speed, heading, the water under its edge, the body that keeps it out of the blocks (fwd and steer as a stick gives them, -127 to 127)
 fn bo_move(fwd: i64, steer: i64) {
     // speed: after 2 seconds full, 3 seconds of gliding; the stick back brakes
@@ -217,6 +226,7 @@ fn bo_ride() -> bool {
     } else {
         if (bt(2)) { fwd = 127; }
         if (bt(3)) { fwd = 0 - 127; }
+        if (bp(3) && bt_sp == 0 && bt_push == 0) { bt_push = 20; sfx_place(); }      // B gets you out here, so DOWN pushes a boat that stands a block back (off the bank)
         if (bt(0)) { steer = 0 - 127; }
         if (bt(1)) { steer = 127; }
     }
@@ -300,16 +310,17 @@ fn bo_aim() -> bool {
 fn bo_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }           // the use button (X; on the D-pad alone B places or uses): not L2, which places blocks
     if (bt_out_t == g_play_t) { return true; }      // on the D-pad alone B both leaves the boat and uses: the press that let you out must not get you in again
+    if (bo_use2(id)) { bt_out_t = g_play_t; return true; }
+    return false;
+}
+fn bo_use2(id: i64) -> bool {
     if (bt_on) {                              // push off: a block back along the heading
         bt_push = 20; bt_sp = 0; sfx_place();
         return true;
     }
     if (id != 0 && usable(id)) { return false; }
-    let b: i64 = bo_nearest(4);
-    if (b > 0) {
-        let dx: i64 = bt_x(b) - g_px; let dz: i64 = bt_z(b) - g_pz;
-        if (dx * dx + dz * dz <= 896 * 896 && abs(thing_get(b, 2) - (g_py >> 8)) <= 4) { bo_board(b); sfx_place(); return true; }
-    }
+    let b: i64 = bo_reach();
+    if (b > 0) { bo_board(b); sfx_place(); return true; }
     // a boat of its own: look at deep water with the boards and the resin in the satchel
     if (bo_aim()) {
         if (inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) {
@@ -339,7 +350,9 @@ fn bo_tick() {
         let b: i64 = bo_nearest(4);
         if (b > 0) { bo_board(b); }
     }
-    bt_near = bo_nearest(4);
+    bt_near = bo_reach();
+    // on the D-pad alone B uses through the hand that places, and a full hand (the ember pot) places nothing: the boat hears that press itself, so the pot can go by water
+    if (g_stk == 0 && !g_blind && btnp(5) && ll_busy()) { bo_use(0, 0, 0, 0); }
 }
 
 // ---- the picture ----
@@ -379,6 +392,7 @@ fn bo_msg_text(m: i64) -> i64 {
     if (m == BT_MSG_NEEDS) { text("A BOAT NEEDS "); num(BT_BOARDS); text(" BOARDS AND "); num(BT_RESIN); return text(" RESIN"); }
     if (m == BT_MSG_OUT) { return text(""); }
     if (m == BT_MSG_SHALLOW) { return text("THREE BLOCKS OF WATER"); }
+    if (g_stk == 0) { return text("BEACHED: DOWN PUSHES IT OFF"); }
     text("BEACHED: "); bo_key(); return text(" PUSHES IT OFF");
 }
 fn bo_hud() {

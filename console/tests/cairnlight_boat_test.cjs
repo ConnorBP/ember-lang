@@ -539,7 +539,32 @@ async function wallScene(src) {
   return out;
 }
 // the D-pad layout (a touch screen alone, a pad without sticks: no X, B both uses and leaves): with empty hands B gets you in, UP rows, and B at the bank lets you out and you stay out
-async function dpadScene(src) {
+// the last dry place north of a boat at (bx, bz): the first column going north whose block at the water's level is not water; null when it is more than 5 blocks off
+async function shoreOf(s, bx, ys, bz) {
+  for (let z = bz - 1; z >= bz - 5; z--) { const v = await getBlock(s, bx, ys - 1, z); if (v !== K.B_WATER && v !== 0) return z; }
+  return null;
+}
+// with the lit pot in the hand, from the dry bank: the line says a boat can be entered, the press gets you in, the pot never touched the water
+async function shoreScene(src) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  if (!R.made) return { ok: false };
+  const l = await listBoats(s, R.x0, R.fz + 120);
+  const [bx, ys, bz] = l[1].split(',').map(Number);
+  const z0 = await shoreOf(s, bx, ys, bz);
+  if (z0 === null) return { ok: false, far: true };
+  await hop(s, bx, ys, z0, 0, -10, 12);
+  s.cmd(308, 10, 10); await tk(s, 0);
+  await run(s, 30, 0);
+  let b = await B(s, 8);
+  const out = { ok: true, blocks: bz - z0, wet0: b.wet, pot0: b.pot, prompt: b.nearId > 0 ? 1 : 0 };
+  await pressX(s);
+  b = await B(s, 8);
+  out.on = b.on; out.pot = b.pot; out.ps = b.ps;
+  return out;
+}
+async function dpadScene(src, pot) {
   CAPS = 512;
   try {
     const host = new Host();
@@ -554,16 +579,29 @@ async function dpadScene(src) {
     if (!b.made) return { ok: false };
     const l = await listBoats(s, x0, fz + 120);
     const [bx, , bz] = l[1].split(',').map(Number);
-    await hop(s, bx, sea, bz - 2, 0, -10, 8);
-    s.cmd(319); await tk(s, 0);                 // empty hands (the pot's own rules belong to the fires)
+    if (pot) {          // the lit pot in the hand, on the dry bank
+      const z0 = await shoreOf(s, bx, sea + 1, bz);
+      if (z0 === null) return { ok: false, far: true };
+      await hop(s, bx, sea + 1, z0, 0, -10, 12);
+      s.cmd(308, 10, 10); await tk(s, 0); await run(s, 20, 0);
+    } else { await hop(s, bx, sea, bz - 2, 0, -10, 8); s.cmd(319); await tk(s, 0); }      // or empty hands, in the water beside it
     await tk(s, bit(BTN.B)); await run(s, 3, 0);
-    const out = { ok: true, on: (await B(s, 8)).on };
+    b = await B(s, 8);
+    const out = { ok: true, on: b.on, ps: b.ps, pot: b.pot };
     if (!out.on) return out;
     s.cmd(307, 2048, 0); await tk(s, 0);        // the bow to the north bank, a few blocks off
     await run(s, 130, bit(BTN.UP));
     out.rowed = Math.hypot((await B(s, 8)).px - (bx * 256 + 128), (await B(s, 8)).pz - (bz * 256 + 128)) / 256;
     await run(s, 200, bit(BTN.UP));
     out.beach = (await B(s, 8)).beach;
+    {       // DOWN pushes the beached boat off (B would get you out), then it is rowed to the bank again
+      const p0 = await B(s, 8);
+      await run(s, 25, bit(BTN.DOWN));
+      const p1 = await B(s, 8);
+      out.pushed = Math.hypot(p1.px - p0.px, p1.pz - p0.pz) / 256; out.onPushed = p1.on;
+      await run(s, 200, bit(BTN.UP));
+      out.beach2 = (await B(s, 8)).beach;
+    }
     await tk(s, bit(BTN.B));
     out.onNext = (await B(s, 8)).on;
     await run(s, 10, 0);
@@ -577,6 +615,14 @@ async function dpadScene(src) {
     s.cmd(320); out.keyDpad = (await tk(s, 0)).extra[0];
     await tk(s, bit(BTN.B)); await run(s, 3, 0);      // (out again, so the game reads the pad's kind)
     CAPS = 128; await run(s, 3, 0); s.cmd(320); out.keyKeys = (await tk(s, 0)).extra[0];
+    // the keyboard as the web page sends it: C is the X button, W the D-pad's up and the left stick's up, X the B button
+    await tk(s, bit(BTN.X)); await run(s, 3, 0);
+    out.kbOn = (await B(s, 8)).on;
+    s.cmd(307, 1024, 0); await tk(s, 0);
+    await run(s, 60, bit(BTN.UP), 0, -127);
+    out.kbSp = (await B(s, 8)).sp;
+    await tk(s, bit(BTN.B)); await run(s, 3, 0);
+    out.kbOut = (await B(s, 8)).on === 0;
     CAPS = 3; await run(s, 3, 0); s.cmd(320); out.keyPad = (await tk(s, 0)).extra[0];
     return out;
   } finally { CAPS = -1; M._ec_set_pad_caps(0); }
@@ -670,6 +716,14 @@ async function controls() {
   control(u1.made === 1, 'a boat that cost 2 boards would be built from 3');
   const dp2 = await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }'));
   control(dp2.ok && (dp2.keyDpad !== 66 || dp2.keyKeys !== 67), 'lines that always say X name a key the keyboard and the D-pad do not have for it');
+  const dp3 = await dpadScene(mutate(CART, 'if (g_stk == 0 && !g_blind && btnp(5) && ll_busy()) { bo_use(0, 0, 0, 0); }', ''), true);
+  control(dp3.ok && dp3.on === 0, 'a boat that does not hear B itself cannot be entered with the pot in the hand on the D-pad');
+  const dp4 = await dpadScene(mutate(CART, 'if (bp(3) && bt_sp == 0 && bt_push == 0) { bt_push = 20; sfx_place(); }', ''));
+  control(dp4.ok && !(dp4.pushed > 0.8), 'without DOWN nothing pushes a beached boat off on the D-pad');
+  const sh1 = await shoreScene(mutate(CART, 'const BT_REACH: i64 = 1280;', 'const BT_REACH: i64 = 896;'));
+  control(sh1.ok && (sh1.on !== 1 || sh1.prompt !== 1), 'a reach of three and a half blocks does not get the pot into the found boat from the dry bank (' + JSON.stringify(sh1) + ')');
+  const sh2 = await shoreScene(mutate(CART, '    bt_near = bo_reach();', '    bt_near = bo_nearest(6);').replace('const BT_REACH: i64 = 1280;', 'const BT_REACH: i64 = 896;'));
+  control(sh2.ok && sh2.prompt === 1 && sh2.on !== 1, 'a line that asks another question than the press offers a boat that cannot be entered');
   const dp1 = await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', ''));
   control(dp1.ok && dp1.on === 1 && dp1.onNext === 1, 'on the D-pad the press that lets you out would get you in again in the same tick (' + JSON.stringify(dp1) + ')');
   const w1 = await wallScene(mutate(CART, 'if (bt_wet_way(x, z, ys, a, d)) {', 'if (k == 0) {'));
@@ -680,7 +734,7 @@ async function main() {
   M = await L.openModule(MODULE);
   if (process.env.BOAT_ONLY === 'dig') { console.log(JSON.stringify(await digScene(CART))); console.log(JSON.stringify(await digScene(mutate(CART, 'fn bo_busy() -> bool { return bt_on; }', 'fn bo_busy() -> bool { return false; }')))); return; }
   if (process.env.BOAT_ONLY === 'terrain') { for (const w of ['reeds', 'ice']) console.log(w, JSON.stringify(await terrainScene(CART, w))); return; }
-  if (process.env.BOAT_ONLY === 'out') { console.log('dpad', JSON.stringify(await dpadScene(CART))); console.log('dpad keys control', JSON.stringify(await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }')))); console.log('dpad control', JSON.stringify(await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', '')))); console.log('walls', JSON.stringify(await wallScene(CART))); return; }
+  if (process.env.BOAT_ONLY === 'out') { console.log('dpad', JSON.stringify(await dpadScene(CART))); console.log('shore', JSON.stringify(await shoreScene(CART))); console.log('shore control', JSON.stringify(await shoreScene(mutate(CART, 'const BT_REACH: i64 = 1280;', 'const BT_REACH: i64 = 896;')))); console.log('dpad pot', JSON.stringify(await dpadScene(CART, true))); console.log('dpad pot control', JSON.stringify(await dpadScene(mutate(CART, 'if (g_stk == 0 && !g_blind && btnp(5) && ll_busy()) { bo_use(0, 0, 0, 0); }', ''), true))); console.log('dpad keys control', JSON.stringify(await dpadScene(mutate(CART, 'fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }', 'fn bo_keych() -> i64 { return 88; }')))); console.log('dpad control', JSON.stringify(await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', '')))); console.log('walls', JSON.stringify(await wallScene(CART))); return; }
   if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
   if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
   const host = new Host();
@@ -704,11 +758,20 @@ async function main() {
   const w0 = await wallScene(CART);
   check(w0.ok && w0.tries === 4 && w0.left === 4 && w0.inside === 0, 'B in a basin with walls 4 blocks off never puts you into a wall (' + JSON.stringify(w0) + ')');
   check(w0.ok && w0.wet === 4, 'each time you are in the water beside the boat (' + w0.wet + ' of 4)');
+  section('from the bank with the pot');
+  const sh = await shoreScene(CART);
+  check(sh.ok && sh.wet0 === 0 && sh.pot0 > 0 && sh.prompt === 1, 'on the dry bank, ' + sh.blocks + ' blocks from the found boat, the line offers the boat and the pot is lit (' + JSON.stringify(sh) + ')');
+  check(sh.ok && sh.on === 1 && sh.ps === 1 && sh.pot > 0, 'the press gets you in from there and the pot is still lit: it never touched the water');
   section('the D-pad layout');
   const dp = await dpadScene(CART);
   check(dp.ok && dp.on === 1 && dp.rowed > 0.5, 'on the D-pad alone B gets you into the boat and UP rows it (' + JSON.stringify(dp) + ')');
   check(dp.ok && dp.beach >= 20 && dp.onNext === 0 && dp.onLater === 0 && dp.feet !== 0 && dp.feet !== K.B_WATER, 'B at the bank lets you out and you stay out, on the ground (in the boat the next tick ' + dp.onNext + ', later ' + dp.onLater + ', under you ' + dp.feet + ')');
   check(dp.ok && dp.again === 1, 'the next press of B gets you in again');
+  check(dp.ok && dp.pushed > 0.8 && dp.onPushed === 1 && dp.beach2 >= 20, 'DOWN pushes the beached boat off and you stay in it (' + (dp.pushed || 0).toFixed(2) + ' blocks back)');
+  check(dp.kbOn === 1 && dp.kbSp > 3000 && dp.kbOut, 'on a keyboard C gets you in, W rows and X gets you out (speed ' + dp.kbSp + ')');
+  const dpp = await dpadScene(CART, true);
+  check(dpp.ok && dpp.on === 1 && dpp.ps === 1 && dpp.pot > 0, 'on the D-pad alone B gets you in with the lit pot in the hand, and it stays lit (' + JSON.stringify({ on: dpp.on, ps: dpp.ps, pot: dpp.pot }) + ')');
+  check(dpp.ok && dpp.onNext === 0 && dpp.onLater === 0, 'and B at the bank lets you out with it');
   check(dp.keyDpad === 66 && dp.keyKeys === 67 && dp.keyPad === 88, 'the lines name the key of the pad in the hand: B on the D-pad alone, C on a keyboard, X on a pad with sticks (' + [dp.keyDpad, dp.keyKeys, dp.keyPad].map((c) => String.fromCharCode(c)).join(' ') + ')');
   section('the four ways from home');
   await fourWays();
