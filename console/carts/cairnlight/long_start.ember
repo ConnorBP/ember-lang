@@ -11,6 +11,7 @@ global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: 
 global g_ll_end: i64 = 0;               // the length, in words, of the save that was last read or written
 global g_ll_ask: i64 = 0;       // the title asks before it erases the Long Land
 global g_ll_wait: i64 = 0;              // ticks the title has waited for the store before it leaves the Long Land
+global g_ll_go: i64 = 0;                // what the title does when the store has everything: 1 or 3 the next or the last world, 4 a new world
 
 // ---- the seed and the first place ----
 fn ll_new_seed() {
@@ -54,11 +55,15 @@ fn ll_load_step() {
     }
 }
 // leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
+// Asked once a tick while the title waits (g_ll_go). A store that is full, refuses or is damaged (bits 2, 4, 16) is never waited for: it would never end, and a new world is
+// the one thing that frees a full store. Ten seconds are the most.
 fn ll_leave_ok() -> bool {
     if (g_world != 3) { return true; }
-    if ((vox_saved() & 1) == 0) { g_ll_wait = 0; return true; }
+    let s: i64 = vox_saved();
+    if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }
     g_ll_wait += 1;
-    return g_ll_wait > 1800;       // a minute of waiting, then the bits 2, 4 and 16 say what is wrong; nothing is lost either way (the changes stay in memory only while we run)
+    if (g_ll_wait > 600) { g_ll_wait = 0; return true; }
+    return false;
 }
 
 // ---- the places the old game knew by their region number: the Fens 1, the Teeth 2, the Rime 3, the rest 0 ----

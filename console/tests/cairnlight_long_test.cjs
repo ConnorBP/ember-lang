@@ -240,6 +240,7 @@ async function main() {
   if (process.env.LL_ONLY === 'kill') { await killSection(); return; }
   if (process.env.LL_ONLY === 'far') { await farSection(); return; }
   if (process.env.LL_ONLY === 'caches') { await cachesSection(); return; }
+  if (process.env.LL_ONLY === 'leftovers') { await leftoversSection(); return; }
   const results = [];
   section('the bot at four distances');
   for (let i = 0; i < PLACES.length; i++) {
@@ -258,6 +259,7 @@ async function main() {
   if (!QUICK) await cachesSection();
   if (!QUICK) await killSection();
   if (!QUICK) await farSection();
+  if (!QUICK) await leftoversSection();
   if (!QUICK) {
     check(results[0].farHops === 30, 'the bot hops 3,000 blocks to the north west, 30 steps of 100 blocks, and the land is there at every step');
     // 1,000,000 and 100,000,000 blocks out the places in 1/256 block are two words in the save: the place is the same after the save and the load (also its part of a block)
@@ -412,6 +414,89 @@ async function farSection() {
   section('the place in the header');
   check(await farPlace(null), 'at 100,000,000 blocks out (and at -100,000,000) the save and the load return the same block');
   control(!(await farPlace(mutate(CART, 'fn pos_out(v: i64) -> i64 { if (g_world == 3) { return v >> 8; } return v; }', 'fn pos_out(v: i64) -> i64 { return v; }'))), 'a header written with put32 of the place: the place is lost 100,000,000 blocks out');
+}
+
+// ---- what the islands must not leave in the Long Land, and what the title does when the store cannot take the changes ----
+async function playAt(src, hostIn) {
+  const host = hostIn || new Host(); const s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0);
+  return s;
+}
+// an emberstone put, with real input, into the cell that is the small isle's bowl: 1 when "the cairn" lit
+async function bowlLights(src) {
+  const s = await playAt(src); await cmd(s, 88); await cmd(s, 33);
+  const CX = K.CX, CZ = K.CZ, BY = K.BOWL_Y;
+  await hopTo(s, CX, CZ);
+  await setBlock(s, CX, BY - 1, CZ - 1, K.B_SLATE); await setBlock(s, CX, BY - 1, CZ, K.B_SLATE);
+  for (let y = BY; y < BY + 4; y++) { await setBlock(s, CX, y, CZ - 1, 0); await setBlock(s, CX, y, CZ, 0); }
+  for (let i = 0; i < 10; i++) await tele(s, CX, BY, CZ - 1, 0, -50);
+  await give(s, 0, K.B_STONE, 2); await cmd(s, 6, 0);
+  await tk(s, bit(BTN.B)); const st = await run(s, 20, 0);
+  return { put: (await getBlock(s, CX, BY, CZ)) !== 0, lit: st.lit !== 0 || st.banner !== 0 };
+}
+// fifteen seconds between the islands' standing stones, knoll and glowing hall (all three are within reach of the home tower): which of their creatures came
+async function islandFolk(src) {
+  const s = await playAt(src); await cmd(s, 3, 9000);
+  const x = K.STONES_X + 4, z = K.STONES_Z;
+  await hopTo(s, x, z); const t = (await info(s, x, z)).top; await standAt(s, x, t, z);
+  for (let i = 0; i < 900; i++) { await tk(s, 0); if (i % 50 === 0) { s.cmd(21, 600, 0); await tk(s, 0); s.cmd(19); await tk(s, 0); } }
+  s.cmd(23); const e = (await tk(s, 0)).extra; const kinds = [];
+  for (let i = 0; i + 6 < e.length; i += 7) kinds.push(e[i]);
+  return kinds.filter((k) => k === K.K_TOLL || k === K.K_MOSS || k === K.K_SLAG);
+}
+// the name and the use line of every block from 98 on, as widths in pixels
+async function names(src) {
+  const s = await playAt(src); let named = 0, used = 0;
+  for (let id = 98; id <= 124; id++) { s.cmd(124, id); const e = (await tk(s, 0)).extra; if (e[0] > e[2]) named++; if (e[1] > 0) used++; }
+  return { named, used };
+}
+// the ledger (SELECT): the pixels of its middle that are not the panel's ground (the nine steps of the islands are written there)
+async function ledgerInk(src) {
+  const s = await playAt(src); await run(s, 30, 0);
+  await pressOnce(s, BTN.SELECT, 3); const st = await run(s, 10, 0);
+  const fb = s.fb(); const ground = fb[60 * 160 + 80]; let ink = 0;
+  for (let y = 44; y < 98; y++) for (let x = 10; x < 150; x++) if (fb[y * 160 + x] !== ground) ink++;
+  return { mode: st.mode, ink };
+}
+// a store that is full: does the title still let one leave the Long Land (0 another world, 1 a new world)?
+async function leavesFull(src, how) {
+  const host = new Host();
+  host.be.put = async function () { await tick(); return 2; };
+  const s = await playAt(src, host);
+  let sp = null; for (let k = 0; k < 6 && !sp; k++) { await hopTo(s, 5000 + 400 * k, -7000); sp = await findSpot(s, 5000 + 400 * k, -7000); }
+  await standAt(s, sp.x, sp.top, sp.z);
+  await setBlock(s, sp.x + 1, sp.top, sp.z, K.B_BRICKS);
+  await cmd(s, 17); await run(s, 400, 0);
+  const owed = (await info(s, 0, 0)).saved;
+  await pressOnce(s, BTN.START, 3); await run(s, 3, 0); await pressOnce(s, BTN.B, 3); let st = await run(s, 3, 0);
+  if (st.mode !== 1) return { owed, left: false, why: 'no title' };
+  if (how === 0) { await pressOnce(s, BTN.RIGHT, 3); }
+  else { for (let i = 0; i < 100; i++) await tk(s, bit(BTN.B)); await run(s, 3, 0); await pressOnce(s, BTN.A, 3); }
+  let left = false;
+  for (let i = 0; i < 120 && !left; i++) { st = await tk(s, 0); if (st.mode === 0) left = true; }
+  if (left && how === 0) { await untilMode(s, 1, 4000); await pressOnce(s, BTN.LEFT, 3); await untilMode(s, 1, 4000); }      // back: the title's choice is kept between runs
+  return { owed, left };
+}
+async function leftoversSection() {
+  section('the islands leave nothing in the Long Land; a full store');
+  const b = await bowlLights(null);
+  check(b.put && !b.lit, 'an emberstone in the cell that is the small isle\'s bowl is a block like any other: no cairn lights, no banner');
+  control((await bowlLights(mutate(CART, 'if (g_world == 3) { return 0 - 1; }       // the Long Land has no cairn of the islands', '//'))).lit, 'the islands\' bowl left in the Long Land: the small isle\'s cairn lights there');
+  const f = await islandFolk(null);
+  check(f.length === 0, 'no Toll, Mossback or Slagling of the islands\' places comes near the home tower (' + f.join(',') + ')');
+  control((await islandFolk(mutate(CART, 'if (g_world == 3) { return; }             // the knoll and the standing stones', '//'))).length > 0, 'the islands\' places left in: the Toll or the Mossback stands in the Long Land');
+  control((await islandFolk(mutate(CART, 'if (g_world != 3 && g_time >= g_slag_gone', 'if (g_time >= g_slag_gone'))).length > 0, 'the glowing hall left in: Slaglings come out of the ground');
+  const n = await names(null);
+  check(n.named === 27 && n.used === 0, 'the blocks 98 to 124 have their names (' + n.named + ' of 27), and none shows its name as its use (' + n.used + ')');
+  control((await names(mutate(CART, 'if (lt_has(id)) { return lt_name(id); }\n    return text("?");', 'return text("?");'))).named === 0, 'the table\'s names left out of item_name: every new block reads "?"');
+  const l = await ledgerInk(null);
+  check(l.mode === 4 && l.ink === 0, 'the ledger of the Long Land does not list the small isle\'s nine steps (' + l.ink + ' pixels)');
+  control((await ledgerInk(mutate(CART, 'if (g_world == 3) { draw_goal(); }', 'if (g_world == 9) { draw_goal(); }'))).ink > 200, 'the islands\' steps left in the ledger');
+  for (const how of [0, 1]) {
+    const r = await leavesFull(null, how);
+    check(r.owed !== 0 && r.left, 'the store is full (vox_saved ' + r.owed + '): the title still ' + (how ? 'begins a new world (which is what frees it)' : 'goes to another world'));
+  }
+  const bad = mutate(CART, 'if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }', 'if ((s & 1) == 0) { g_ll_wait = 0; return true; }');
+  control(!(await leavesFull(bad, 0)).left, 'a full store waited for: the title does not leave the Long Land');
 }
 
 main().then(() => {

@@ -45,6 +45,7 @@ fn cairn_lit(k: i64) -> bool { return ((g_cairns >> k) & 1) != 0; }
 fn cairns_lit_n() -> i64 { let mut n: i64 = 0; for (let mut k: i64 = 0; k < 4; k += 1) { if (cairn_lit(k)) { n += 1; } } return n; }
 // the bowl at a cell, or -1 (only on the wide island, and the first cairn of the small isle)
 fn cairn_k_at(x: i64, y: i64, z: i64) -> i64 {
+    if (g_world == 3) { return 0 - 1; }       // the Long Land has no cairn of the islands: its fires are long_fires.ember's
     if (g_world != 1) { return (x == CX && y == BOWL_Y && z == CZ) ? 0 : 0 - 1; }
     for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
         if (x == CAIRN_X[k] && y == CAIRN_GY[k] + 4 && z == CAIRN_Z[k]) { return k; }

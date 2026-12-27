@@ -320,17 +320,24 @@ fn tick() {
         if (btnp(7)) { g_set_back = M_TITLE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         // left and right: the four worlds (the island is laid again; the Long Land waits for the card first)
         let mut wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 3 : 0);
-        if (wd != 0 && !ll_leave_ok()) { wd = 0; }
+        if (g_ll_ask != 0) { wd = 0; }      // the question is answered first: no other world while it stands
+        if (g_ll_go != 0) {       // the Long Land is being left: the card gets what it is owed first, and the title says so
+            if (!ll_leave_ok()) { panel(30, 56, 100, 18); ctext(61, C_SAND, "SAVING THE LAND"); return; }
+            let go: i64 = g_ll_go;
+            g_ll_go = 0;
+            if (go == 4) { g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
+            wd = go;
+        } else if (wd != 0 && !ll_leave_ok()) { g_ll_go = wd; return; }
         if (wd != 0) { g_world = (g_world + wd) % 4; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
         if (g_ll_ask != 0) {      // the Long Land asks first: A erases the world, B keeps it
             panel(14, 50, 132, 32); ctext(54, C_FLAME, "ERASE THIS WORLD?"); ctext(64, C_SAND, "ALL YOU BUILT IS LOST"); ctext(73, C_SAND, "A YES   B NO");
-            if (btnp(4)) { g_ll_ask = 0; g_hold_b = 0; if (ll_leave_ok()) { g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; } return; }
+            if (btnp(4)) { g_ll_ask = 0; g_hold_b = 0; g_ll_go = 4; return; }
             if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
             return;
         }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
-        if (g_hold_b >= 90 && ll_leave_ok()) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
+        if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();

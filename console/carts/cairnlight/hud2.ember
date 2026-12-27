@@ -255,7 +255,8 @@ fn draw_ledger() {
     panel(4, 14, 152, 112);
     ctext(18, C_SAND, "THE LEDGER");
     let step: i64 = goal_step();
-    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) { ledger_line(28 + i * 8, i, step); }
+    if (g_world == 3) { draw_goal(); }        // the Long Land has no list of nine steps: its own two lines stand over the ledger (long_fires.ember)
+    else { for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) { ledger_line(28 + i * 8, i, step); } }
     color(C_LINE); rect(6, 101, 148, 1);
     // the day and your things
     color(C_DIM);
@@ -265,7 +266,7 @@ fn draw_ledger() {
     if (b >= 0) {
         color(C_FROST); text("BUNDLE "); num(dist2d(g_px, g_pz, g_bd_x[b] * 256, g_bd_z[b] * 256) / 256); text(" BLOCKS AWAY");
     } else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
-    else { text("X DONE   > NOW   - NEXT"); }
+    else if (g_world != 3) { text("X DONE   > NOW   - NEXT"); }
     // the hints seen: up and down read them
     let mut n: i64 = 0;
     for (let mut h: i64 = 0; h < NHINT; h += 1) { if (((g_hint_seen >> h) & 1) != 0) { n += 1; } }

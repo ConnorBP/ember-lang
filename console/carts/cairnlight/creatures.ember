@@ -220,7 +220,7 @@ fn spawn_tick() {
             }
         }
         // the slaglings of the glowing hall, when you are near it
-        if (g_time >= g_slag_gone && c_count_kind(K_SLAG) < 2 && abs_i64(cx(g_px) - GX) < 30 && abs_i64(cx(g_pz) - GZ) < 30) {
+        if (g_world != 3 && g_time >= g_slag_gone && c_count_kind(K_SLAG) < 2 && abs_i64(cx(g_px) - GX) < 30 && abs_i64(cx(g_pz) - GZ) < 30) {
             c_spawn_cell(K_SLAG, cell(GX - 1 + 3 * c_count_kind(K_SLAG), GROUND, GZ - 2 + 4 * c_count_kind(K_SLAG)));
         }
     }
@@ -266,6 +266,7 @@ fn spawn_peaceful() {
         }
     }
     // the Mossback of the knoll, once you are within reach of it (a tamed one comes with you)
+    if (g_world == 3) { return; }             // the knoll and the standing stones are places of the islands: nothing of theirs lives at those numbers in the Long Land
     if (c_count_kind(K_MOSS) == 0) {
         if (g_ms_tame != 0) { c_add(K_MOSS, g_px + 400, g_py, g_pz + 400); }
         else if (abs_i64(cx(g_px) - KNOLL_X) < 40 && abs_i64(cx(g_pz) - KNOLL_Z) < 40) {

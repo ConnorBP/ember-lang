@@ -85,6 +85,7 @@ fn item_name(id: i64) -> i64 {
     if (id == I_SEED_K) { return text("RIMEKALE SEED"); }
     if (id == I_SKYIRON) { return text("SKY-IRON"); }
     if (id == I_KALE) { return text("RIMEKALE LEAF"); }
+    if (lt_has(id)) { return lt_name(id); }
     return text("?");
 }
 // what a thing is for, in a few words
@@ -120,7 +121,6 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
     if (id == I_SKYIRON) { return text("THE BEST PICK"); }
     if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
-    if (lt_has(id)) { return lt_name(id); }
     return text("");
 }
 
