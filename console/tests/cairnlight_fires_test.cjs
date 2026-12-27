@@ -81,6 +81,8 @@ fn tick() {
     if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
     if (op == 45) { gl_force = load(51); set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); tracen(fi_drawn); tracen(fi_seln); tracen(fi_cols); }
     if (op == 46) { gl_force = load(51); set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } }
+    if (op == 49) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } }
+    if (op == 48) { tracen(lf_fire_dist(load(51), load(52))); }
     if (op == 47) { for (let mut i: i64 = 0; i < load(53); i += 1) { fi_add(load(51) + i, load(52)); } tracen(fi_n); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
@@ -226,8 +228,12 @@ async function main() {
   testLabelFar(text);
   testBegunLine(text);
   testNightLine(text);
+  testFillHint(text);
+  testFireDist(text);
+  testHudCost(text);
   testBigLoad(text);
   testTwin(text);
+  testWhiteSeen(text);
   testDrawCost(text);
   testControls(text);
   if (process.env.PROBE) probe(text);
@@ -865,6 +871,38 @@ function testBegunLine(text) {
   check(d.fmx === rime.x * 256 + 128 && d.fmz === rime.z * 256 + 128, 'and its marker still leads to that bowl');
   foot(g, rime); d = tk(g, 45); check(d.n === 2, 'back at the tower the waiting stone catches');
 }
+function testFillHint(text) {
+  // the first fire is lit with the pot: the pot is empty now. Beside the fire the second line says how to take a flame along; with a flame, or away from the fire, it does not
+  const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); let d = tk(g, 200);
+  const hint = lines(g).w2;
+  check(d.ps === 0 && d.g === G.CHOOSE && hint > 60 && hint <= 158, 'after the first fire, pot empty, at its foot: the second line is USE ON THE FIRE FILLS YOUR POT (' + hint + ' px)');
+  refill(g); tk(g, 12); const full = lines(g).w2;
+  check(full !== hint && full > 60, 'with the pot filled the second line is the usual one again (' + full + ' px)');
+  const wood = bowlOf(g, -1, 0); stand(g, home.x - 40, home.y - K.LL_BOWL, home.z); g.cmd(6, 9000, 600, 0, 0, 2); d = tk(g, 15);
+  check(d.g === G.OUT && lines(g).w2 !== hint, '40 blocks away with the ember out the second line leads to the fire, by land and distance');
+  foot(g, home); tk(g, 12);
+  check(lines(g).w2 === hint, 'back at the fire with the ember out: USE ON THE FIRE FILLS YOUR POT');
+  give(g, K.B_STONE, 1); tk(g, 12);
+  check(lines(g).w2 !== hint, 'with an emberstone in the satchel the hint is not shown');
+}
+function testHudCost(text) {
+  // the HUD of the fires with the pot in the hands (ring, strip, 25 marches): what one picture costs
+  const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 200); refill(g); tk(g, 300);
+  g.cmd(49, 1); g.cmd(49, 0); const u0 = g.units; g.cmd(49, 10); const u = Math.round((g.units - u0) / 10);
+  console.log('  lf_hud with the pot in the hands: ' + u + ' units a picture');
+  check(u <= HUD_LIMIT, 'lf_hud with the pot in the hands costs at most ' + HUD_LIMIT + ' units a picture (' + u + ')');
+}
+const HUD_LIMIT = 10000;
+function testFireDist(text) {
+  // what the game asks for creatures and the night's cold: blocks to the nearest burning fire, 100000 when none is near
+  const g = world(text); const home = bowlOf(g, 0, 0), fen = bowlOf(g, 0, 1); foot(g, home); tk(g);
+  check(g.cmd(48, home.x, home.z)[0] === 100000, 'no fire burns: the distance is 100000');
+  catchHome(g); tk(g, 3);
+  check(g.cmd(48, home.x, home.z)[0] === 0 && g.cmd(48, home.x + 30, home.z - 40)[0] === 50, 'home burns: 0 at its bowl, 50 at 30 and 40 blocks from it');
+  addFire(g, 0, 1);
+  const want = Math.floor(Math.hypot(fen.x - home.x - 100, fen.z - home.z - 200)), got = g.cmd(48, home.x + 100, home.z + 200)[0];
+  check(Math.abs(got - Math.min(want, 223)) <= 1, 'with two fires the nearer one counts (' + got + ')');
+}
 function testNightLine(text) {
   const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const fen = bowlOf(g, 0, 1); foot(g, fen); clock(g, 33000, 600, 0, 0); const d = tk(g, 12); const l = lines(g);
@@ -910,6 +948,16 @@ function testTwin(text) {
   }
   g.cmd(39, 0);
 }
+function testWhiteSeen(text) {
+  // without a chip the far sky is nearly white: the smoke of a fire that burns must still be seen. From the Fens tower, looking back at home by day: its smoke has a shaded side and a burning foot
+  const g = world(text, 7); const home = bowlOf(g, 0, 0), fen = bowlOf(g, 0, 1); foot(g, home); tk(g); catchHome(g); tk(g, 520);
+  stand(g, fen.x + 2, fen.y, fen.z + 2, yawTo(home.x - fen.x - 2, home.z - fen.z - 2), 0); clock(g, 9000, 600, 0, 0); tk(g, 9);
+  for (let k = 0; k < 3; k++) g.cmd(2, g._x, g._y, g._z, g._yaw, g._pitch);
+  g.cmd(46, 0); const before = Uint8Array.from(g.s.fb()); const r = g.cmd(45, 0); const fb = g.s.fb();
+  let changed = 0, dark = 0, flame = 0, sky = {};
+  for (let y = 0; y < 144; y++) for (let x = 60; x < 100; x++) { const a = before[y * 160 + x] & 15, b = fb[y * 160 + x] & 15; if (a !== b) { changed++; sky[a] = (sky[a] || 0) + 1; if (b === K.C_FOG || b === K.C_SLATE) dark++; if (b === K.C_FLAME || b === K.C_AMBER) flame++; } }
+  check(r[2] >= 1 && changed >= 8 && dark >= 3 && flame >= 2, 'without a chip the burning fire of home is seen from the next tower against the pale sky: ' + changed + ' pixels of smoke, ' + dark + ' of them shaded and ' + flame + ' of flame (sky colours behind it ' + JSON.stringify(sky) + ')');
+}
 function testDrawCost(text) {
   // eight smokes round the player (every second march burns, the others answer): what lf_draw costs in one picture, on both ways of drawing, by day and by night.
   // Measured as the same picture with and without lf_draw, the second of two alike each time (the first after a turn makes the land's own cost jump).
@@ -940,8 +988,8 @@ function testDrawCost(text) {
 const DRAW_LIMIT = 5000, DRAW_LIMIT_GL = 14000;
 // controls: each is a change of the cart on purpose; the named tests have to turn red with it, else they check nothing
 function runRed(name, text, from, to, tests) {
-  if (!text.includes(from)) { check(false, 'control ' + name + ': the place to change was not found'); return; }
-  const bad = text.replace(from, to);
+  const bad = typeof from === 'function' ? from(text) : text.replace(from, to);
+  if (bad === text) { check(false, 'control ' + name + ': the place to change was not found'); return; }
   const f0 = fails, c0 = checks, log = console.log; const lines = [];
   console.log = (s) => { lines.push(String(s)); };
   let threw = false;
@@ -963,9 +1011,12 @@ function testControls(text) {
   runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
   runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
   runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) {', 'else if (night) {', [testNightLine]);
+  runRed('"nothing says how to take a flame along"', text, 'if (fi_gfill != 0) { return text("USE ON THE FIRE FILLS YOUR POT"); }', '', [testFillHint]);
   runRed('"the top of the tower still talks of the stair"', text, '(g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN")', 'text("STAIR BROKEN: USE SETS THE POT DOWN")', [testNightLine]);
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
+  runRed('"white smoke without a shaded side and a burning foot"', text, (t) => { const a = t.indexOf('sprite(r"""', t.indexOf('fn lf_load()')), b = t.indexOf('""", 53);', a); return a < 0 || b < 0 ? t : t.slice(0, a) + t.slice(a, b).replace(/[5ac]/g, '7') + t.slice(b); }, null, [testWhiteSeen]);
+  runRed('"64 sines for the ring in every picture"', text, 'let x: i64 = cx + fi_rgx[k]; let y: i64 = cy - fi_rgy[k];', 'let x: i64 = cx + ((r * isin(k * 128)) >> 14); let y: i64 = cy - ((r * icos(k * 128)) >> 14);', [testHudCost]);
   runRed('"the smokes chosen anew in every picture"', text, 'if (fi_sdirty == 0 && fi_tk >= fi_selt && fi_tk - fi_selt < 8) { return; }', '', [testDrawCost]);
   runRed('"the hash walked whole when a save is read"', text, 'fi_slot[s] = 0;\n    }\n    fi_n = 0;', 'fi_slot[s] = 0;\n    }\n    for (let mut s: i64 = 0; s < 16384; s += 1) { fi_slot[s] = 0; }\n    fi_n = 0;', [testBigLoad]);
 }

@@ -34,36 +34,37 @@ fn fi_at(i: i64) -> i64 {                      // "THE RIME: 298 BLOCKS NORTH" f
 }
 
 // ---- the pictures of the smoke for a world without a chip: white when the fire burns (53), grey when it answers (54) ----
+// Without a chip the far sky is nearly white: the white smoke has a shaded side and a burning foot, else a fire that burns could not be seen at all.
 fn lf_load() {
     sprite(r"""
-        ...7676.....
-        ..767676....
-        ..7677767...
-        ...76767....
-        ..67767676..
-        .7676776767.
-        ..767676767.
-        ...6767667..
-        ..76767767..
-        ...767676...
-        ..6767767...
-        ..7676767...
-        ...767676...
-        ..67767676..
-        ..7676767...
-        ...676767...
-        ..67676776..
-        ...7676767..
-        ....676767..
-        ...7676776..
-        ...6767676..
-        ....767667..
-        ....676767..
-        ...7676776..
-        ....67676...
-        ....76767...
-        .....6767...
-        .....7676...
+        ...7655.....
+        ..767655....
+        ..7677755...
+        ...76755....
+        ..67767655..
+        .7676776755.
+        ..767676755.
+        ...6767655..
+        ..76767755..
+        ...767655...
+        ..6767755...
+        ..7676755...
+        ...767655...
+        ..67767655..
+        ..7676755...
+        ...676755...
+        ..67676755..
+        ...7676755..
+        ....676755..
+        ...7676755..
+        ...6767655..
+        ....767655..
+        ....cacaca..
+        ...acacaca..
+        ....cacac...
+        ....acaca...
+        .....caca...
+        .....acac...
     """, 53);
     sprite(r"""
         ...5353.....
@@ -190,12 +191,13 @@ fn fi_strip() {
     for (let mut i: i64 = 0; i < 25; i += 1) {
         let d: i64 = fi_d2(i);
         if (d > 480 * 480 && !(ft_mx[i] == 0 && ft_mz[i] == 0)) { continue; }
-        let x: i64 = fi_stripx(i); let b: bool = ft_b[i] != 0; let a: bool = ft_a[i] != 0;
+        let rel: i64 = fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8));          // the bearing once: it places the tick and says whether you look at it
+        let x: i64 = clamp(80 + (rel * 76) / 1024, 2, 157); let b: bool = ft_b[i] != 0; let a: bool = ft_a[i] != 0;
         if (ft_mx[i] == 0 && ft_mz[i] == 0) { fi_house(x, b ? C_FLAME : C_DIM); continue; }
         color(b ? C_FLAME : (a ? C_FOG : C_SLATE));
         rect(x, 0, ft_g[i] != 0 ? 2 : 1, b || a ? 3 : 2);
         if (b) { color(C_AMBER); rect(x, 0, 1, 1); }
-        if ((b || a) && abs(fi_rel(ft_x[i] - (g_px >> 8), ft_z[i] - (g_pz >> 8))) < 30) { looked = i; }
+        if ((b || a) && abs(rel) < 30) { looked = i; }
     }
     if (fi_cmx == 1 << 40) { return; }
     if (looked >= 0 && looked == fi_look_i) { fi_look_t += 1; } else { fi_look_i = looked; fi_look_t = looked >= 0 ? 1 : 0; }
@@ -250,12 +252,14 @@ fn fi_show(m: i64, p: i64) {                    // the message: a panel with the
     color(C_TEXT); cursor(x, 96); fi_msg1(m, p);
     color(C_ACCENT); cursor(x, 104); fi_msg2(m, p);
 }
+global fi_rgx: i64[32]; global fi_rgy: i64[32]; global fi_rgr: i64 = 0;      // the ring's 32 points for one radius, worked out once (64 sines a picture cost more than all the smoke)
 fn fi_ring_draw(cx: i64, cy: i64, r: i64) {
+    if (fi_rgr != r) { fi_rgr = r; for (let mut k: i64 = 0; k < 32; k += 1) { fi_rgx[k] = (r * isin(k * 128)) >> 14; fi_rgy[k] = (r * icos(k * 128)) >> 14; } }
     let lit: i64 = (g_pot * 32 + FI_POT_MAX - 1) / FI_POT_MAX;
     let last: bool = g_pot <= FI_POT_MAX / 10 && fi_n > 0;
     let blink: bool = last && ((fi_tk >> 3) & 1) == 0;
     for (let mut k: i64 = 0; k < 32; k += 1) {
-        let a: i64 = k * 128; let x: i64 = cx + ((r * isin(a)) >> 14); let y: i64 = cy - ((r * icos(a)) >> 14);
+        let x: i64 = cx + fi_rgx[k]; let y: i64 = cy - fi_rgy[k];
         if (k < lit) { pset(x, y, last ? (blink ? C_EMBER : C_FLAME) : C_AMBER); } else { pset(x, y, C_CINDER); }
     }
 }
@@ -301,6 +305,7 @@ fn fires_line2(y: i64) -> i64 {
         if (t >= 0 && fi_d2(t) < 14 * 14) { return (g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN"); }
         return text("WALK TO THE TOWER. USE ON THE BOWL");
     }
+    if (fi_gfill != 0) { return text("USE ON THE FIRE FILLS YOUR POT"); }      // nobody walks to the next tower without a flame for want of being told
     if (g == G_CHOOSE) { return text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }
