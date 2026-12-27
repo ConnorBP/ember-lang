@@ -10,6 +10,8 @@
 //       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the bare picture (within 1) inside;
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
 //   (e) draw_gpu(): a picture a shader drew into two textures (index, light plane) gives the same bytes as the same picture uploaded.
+//   (f) set_halo_compute(): the halo in one compute dispatch against the reference of (a) and against the six passes (at most 3 of 255 apart).
+//   (g) begin_now() / begun_done(): the chip is told to begin with a big picture; asked with a wait it is through, asked at once it is not always.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
 //
@@ -407,6 +409,30 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     std::printf("%-34s non-bloom max %d mean %.4f (%ld) | bloom max %d mean %.4f (%ld) | all mean %.4f\n", c.name.c_str(), S.max_plain,
                 S.mean_plain(), S.n_plain / 3, S.max_bloom, S.mean_bloom(), S.n_bloom / 3, S.mean_all());
     all_stats.emplace_back(c.name, S);
+    // the same picture with the halo in one compute dispatch, against the reference with the same limits
+    {
+      const bool was_cpu = rig.dg.halo_cpu();
+      rig.dg.set_halo_cpu(false);
+      rig.dg.set_halo_compute(true);
+      std::vector<uint8_t> cs;
+      const bool made = render_composite(rig, st, fb.data(), c.plane ? rig.plane : nullptr, cs);
+      if (rig.dg.halo_compute_on()) {
+        Stats T;
+        for (size_t p = 0; made && cs.size() == got.size() && p < size_t(img.w) * img.h; ++p) {
+          const bool bloom = img.rgba[p * 4 + 3] == 254;
+          for (int ch = 0; ch < 3; ++ch) {
+            const int d = std::abs(int(cs[p * 4 + ch]) - int(img.rgba[p * 4 + ch]));
+            if (bloom) { T.sum_bloom += d; ++T.n_bloom; T.max_bloom = std::max(T.max_bloom, d); }
+            else { T.sum_plain += d; ++T.n_plain; T.max_plain = std::max(T.max_plain, d); }
+          }
+        }
+        std::printf("%-34s  halo in one dispatch: non-bloom max %d mean %.4f | bloom max %d mean %.4f\n", "", T.max_plain, T.mean_plain(), T.max_bloom, T.mean_bloom());
+        ok(made && cs.size() == got.size() && T.max_plain <= 2 && T.mean_plain() <= 0.08 && T.max_bloom <= 4 && T.mean_bloom() <= 0.75, c.name + ": the halo in one dispatch keeps the limits");
+        ok(T.mean_bloom() <= S.mean_bloom() + 0.01, c.name + ": the halo in one dispatch is as near to the reference as the passes are");
+      }
+      rig.dg.set_halo_compute(false);
+      rig.dg.set_halo_cpu(was_cpu);
+    }
     // the same picture the other way (the processor's halo against the GPU passes), with the limits of the reference
     {
       rig.dg.set_halo_cpu(!rig.dg.halo_cpu());
@@ -637,8 +663,13 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       }
     };
     rig.dg.clear_border();
+    int pictures = 0;
+    for (int way = 0; way < 2; ++way)                         // the passes, then the halo (and the cells of an uploaded picture) in one compute dispatch
     for (int look : {soft, 2, kLookOff})
       for (int plane = 0; plane < 2; ++plane) {
+        rig.dg.set_halo_compute(way == 1);
+        if (!rig.dg.halo_compute_on() && way == 1) continue;
+        ++pictures;
         rig.set_look(look);
         DrawState st;
         st.level = 85; st.s = 4; st.fx = look != kLookOff; st.plane = plane != 0;
@@ -653,16 +684,108 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
         rig.dg.draw_gpu(st, idx.tex, plane ? lvl.tex : 0, true);
         rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
         ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, got), "readback (from the GPU)");
-        const std::string what = std::string("draw_gpu ") + look_name(look) + (plane ? " + light plane" : "");
+        const std::string what = std::string("draw_gpu ") + look_name(look) + (plane ? " + light plane" : "") + (way ? " (dispatch)" : "");
         ok(!want.empty() && want == got, what + " equals draw() of the same picture, byte for byte");
         rig.dg.draw_gpu(st, idx.tex, plane ? lvl.tex : 0, false);
         rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
         ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, dark) && (dark == want) == !st.fx, what + ": glows = false leaves the halo out");
       }
-    std::printf("6 pictures compared\n");
+    rig.dg.set_halo_compute(false);
+    std::printf("%d pictures compared\n", pictures);
     for (Win* w : {&idx, &lvl, &win}) w->destroy();
     g.DeleteProgram(prog);
     g.DeleteBuffers(1, &vb);
+  }
+
+  // ---- (f) the halo in one compute dispatch ----
+  std::printf("-- (f) the halo in one compute dispatch against the six passes: every expected frame, three looks, two levels, with and without the light plane, Calm\n");
+  {
+    rig.dg.set_halo_compute(true);
+    // a context that has compute shaders must take the dispatch: one that builds it and then finds it apart from its passes would otherwise pass every check below unseen
+    ok(!rig.dg.halo_compute_refused(), "the context has compute shaders and the dispatch is kept (the comparison at the start found it " + std::to_string(rig.dg.halo_compute_apart()) + " of 255 apart)");
+    const bool was_cpu = rig.dg.halo_cpu();
+    rig.dg.set_halo_cpu(false);
+    rig.set_look(soft);
+    std::vector<std::string> frames;
+    for (size_t ci = 0; ci < cases.size(); ++ci) { const std::string f = cases.at(ci).at("frame").s; if (std::find(frames.begin(), frames.end(), f) == frames.end()) frames.push_back(f); }
+    long pictures = 0, off1 = 0, bytes = 0, dispatches = 0, lit = 0;
+    int worst = 0;
+    auto passes_now = [] { return gl::g_counts.draws; };
+    for (const std::string& f : frames)
+      for (int look = 0; look < kPresetCount; ++look)
+        for (int k = 0; k < 7; ++k) {
+          std::vector<uint8_t> fb, a, b, dark;
+          if (!load_frame(repo, f, fb)) { ok(false, "load " + f); continue; }
+          rig.set_look(look);
+          DrawState st;
+          st.s = k == 5 ? 3 : 4; st.fx = k != 6; st.level = k & 1 ? 30 : 100; st.plane = k >= 2; st.glow = k == 4 ? 0.5 : 1;
+          rig.dg.set_halo_compute(false);
+          const long long d0 = passes_now();
+          ok(render_composite(rig, st, fb.data(), st.plane ? rig.plane : nullptr, a), "readback (passes)");
+          const long long d1 = passes_now();
+          rig.dg.set_halo_compute(true);
+          ok(render_composite(rig, st, fb.data(), st.plane ? rig.plane : nullptr, b), "readback (dispatch)");
+          const long long d2 = passes_now();
+          if (!rig.dg.halo_compute_on()) continue;
+          ++pictures;
+          int w = 0;
+          for (size_t i = 0; i < a.size() && a.size() == b.size(); ++i) { const int d = std::abs(int(a[i]) - int(b[i])); w = std::max(w, d); off1 += d != 0; }
+          bytes += long(a.size());
+          worst = std::max(worst, w);
+          if (!st.fx) ok(w == 0 && d2 - d1 == 2, f + ": with the look off the dispatch makes the same cells, byte for byte");
+          ok(!a.empty() && a.size() == b.size() && w <= 3, f + " " + kPresets[look].name + " #" + std::to_string(k) + ": the dispatch is at most 3 beside the passes (" + std::to_string(w) + ")");
+          if (d1 - d0 > 2) { ++lit; dispatches += d2 - d1 == 2; }   // (the passes drew a halo: the other way took one dispatch and the window)
+        }
+    if (rig.dg.halo_compute_on()) {
+      std::printf("%ld pictures (%ld with a halo), %ld of %ld bytes differ, by at most %d\n", pictures, lit, off1, bytes, worst);
+      ok(lit > 20 && dispatches == lit, "every picture with a halo took one dispatch and one pass");
+      ok(off1 * 25 <= bytes, "at most one byte in 25 differs at all");   // (llvmpipe rounds what LINEAR gives to 8 bits, the dispatch does not: (a) shows it nearer to the reference)
+      // the start's comparison sees a dispatch that draws something else (one weight of nine 20 percent too small), and the passes stay
+      DisplayGl wrong, right;
+      std::string e2;
+      wrong.test_halo_fault(true);
+      wrong.set_halo_compute(true);   // wished before init, made by it
+      right.set_halo_compute(true);
+      ok(wrong.init(rig.g, e2) && !wrong.halo_compute_on() && wrong.halo_compute_refused() && wrong.halo_compute_apart() > 4, "a dispatch with a wrong weight is found out at the start");
+      ok(right.init(rig.g, e2) && right.halo_compute_on() && !right.halo_compute_refused() && right.halo_compute_apart() >= 0 && right.halo_compute_apart() <= 4, "the right one is kept");
+      wrong.destroy();
+      right.destroy();
+    } else {
+      std::printf("this context has no compute shaders: the passes were kept\n");
+    }
+    rig.dg.set_halo_compute(false);
+    rig.dg.set_halo_cpu(was_cpu);
+  }
+
+  // ---- (g) the chip is told to begin (begin_now) and asked for its rest (begun_done) ----
+  std::printf("-- (g) begin_now() and begun_done(): a big picture, asked at once and with a wait\n");
+  if (rig.g.can_fence()) {
+    ok(rig.dg.begun_done() && rig.dg.begun_done(0.5), "nothing was begun: through");
+    rig.set_look(2);
+    rig.dg.clear_border();
+    Win win;
+    DrawState st;
+    st.level = 85; st.s = 12; st.fx = true;
+    ok(win.make(rig.g, kW * st.s, kH * st.s), "a window of 1920 x 1728");
+    std::vector<uint8_t> fb(size_t(kW) * kH);
+    int through = 0, at_once = 0;
+    for (int i = 0; i < 16; ++i) {
+      for (size_t p = 0; p < fb.size(); ++p) fb[p] = uint8_t((p % kW + p / kW * 3 + size_t(i)) & 15);
+      rig.dg.draw(st, fb.data(), nullptr);
+      rig.dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
+      ok(rig.dg.begin_now(), "begin_now");
+      if (i & 1) through += rig.dg.begun_done(10.0) ? 1 : 0;   // waits for the chip
+      else at_once += rig.dg.begun_done() ? 1 : 0;             // asks once
+      ok(rig.dg.begun_done(), "asked again: nothing is left begun");
+    }
+    std::printf("asked at once the chip was through with %d of 8 pictures, with a wait with %d of 8\n", at_once, through);
+    ok(through == 8, "with a wait the chip is through with every picture");
+    if (at_once == 8) std::printf("note: this chip was through at once every time, so the wait had nothing to wait for here\n");
+    std::vector<uint8_t> px;
+    ok(rig.dg.read_pixels(win.fbo, 0, 0, 4, 4, px), "the window reads back after it");
+    win.destroy();
+  } else {
+    std::printf("this context has no sync objects\n");
   }
 
   ok(rig.g.GetError() == gl::NO_ERROR_, "no GL error left at the end");

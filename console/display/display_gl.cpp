@@ -21,6 +21,127 @@ constexpr int kTexUnitIdx = 0, kTexUnitLut = 1, kTexUnitLvl = 2;   // display.js
 const char kBlitVS[] =
     "attribute vec2 a_pos; uniform vec4 u_xf; varying vec2 v;"
     " void main() { v = (a_pos * 0.5 + 0.5) * u_xf.xy + u_xf.zw; gl_Position = vec4(a_pos, 0.0, 1.0); }";
+// The halo (P1 to P6) in ONE compute dispatch, for a tile chip whose driver takes half a millisecond of the processor for every small pass (display_gl.hpp,
+// set_halo_compute). The same sums as the six passes, rounded to 8 bits where they wrote a target (q8): P1 emission of 2 x 2 cells, P2 and P3 the level 1 blur sideways
+// and down, P4 and P5 the level 2 blur of the means of 2 x 2, P6 both levels as one. u_mode.w: also P0, the cells of a picture in memory. One work group of 80, a thread for
+// each column of the halo (four neighbours read what lies side by side); the steps wait for each other at sync().
+// ga .. gd are the targets A to D. They hold numbers and not bytes, because unpacking is dear here; where the next step wants light (a tap squared) the square is stored.
+// gm holds the squared means of 2 x 2 texels of A with four columns more on either side (the edge texel twice, as CLAMP_TO_EDGE reads it).
+// What is dark is not worked out: u_glow has a bit for each colour that gives off light at any level (the table is read only for those), lit1 and lit2 say which rows of
+// A and of the means hold light, near1 and near2 which rows a light four rows away can reach.
+const char kHaloCS[] = R"(#version 310 es
+precision highp float; precision highp int; precision highp sampler2D;
+layout(local_size_x = 80) in;
+layout(binding = 0) uniform sampler2D u_idx;
+layout(binding = 1) uniform sampler2D u_lut;
+layout(binding = 2) uniform sampler2D u_lvl;
+layout(rgba8, binding = 0) uniform writeonly highp image2D o_halo;
+layout(rgba8, binding = 1) uniform writeonly highp image2D o_cells;
+layout(std430, binding = 0) coherent buffer Work { vec4 ga[5760]; vec4 gb[5760]; vec4 gm[1728]; vec4 gc[1440]; vec4 gd[1440]; };
+shared uint lit1[72], near1[72], lit2[36], near2[36];
+uniform ivec4 u_mode;      // the backlight level; 1 with a light plane; 1 with level 2; 1 with the cells
+uniform int u_glow;
+uniform float u_w1[5], u_w2[5];
+uniform vec2 u_k;
+vec3 ra(int i) { vec3 v = ga[i].rgb; return v; }   // (a member of a coherent buffer may not be an argument itself)
+vec3 rb(int i) { vec3 v = gb[i].rgb; return v; }
+vec3 rc(int i) { vec3 v = gc[i].rgb; return v; }
+vec3 rd(int i) { vec3 v = gd[i].rgb; return v; }
+vec3 rm(int i) { vec3 v = gm[i].rgb; return v; }
+vec3 q8(vec3 s) { return floor(sqrt(s) * 255.0 + 0.5) * (1.0 / 255.0); }   // what a target of 8 bits keeps of sqrt(s)
+vec3 em(int i, int l) { vec3 e = texelFetch(u_lut, ivec2(i, 128 + l), 0).rgb; return e * e; }
+#define sync() memoryBarrierBuffer(); memoryBarrierShared(); barrier()
+void main() {
+  int x = int(gl_LocalInvocationID.x);
+  if (x < 72) lit1[x] = 0u;
+  if (x < 36) lit2[x] = 0u;
+  sync();
+  for (int y = 0; y < 72; ++y) {
+    vec2 uv = (vec2(x, y) * 2.0 + 1.0) / vec2(160.0, 144.0);   // the corner the four cells share: 0 1, 1 1, 1 0, 0 0
+    ivec4 i = min(ivec4(textureGather(u_idx, uv) * 255.0 + 0.5), 15), g = (ivec4(u_glow) >> i) & 1, l = ivec4(u_mode.x);
+    bool glows = (g.x | g.y | g.z | g.w) != 0;
+    if (u_mode.y != 0 && (glows || u_mode.w != 0)) { ivec4 q = ivec4(textureGather(u_lvl, uv) * 255.0 + 0.5); l = mix(q, l, greaterThan(q, ivec4(100))); }
+    vec3 t = vec3(0.0);
+    if (glows) {
+      vec3 s = vec3(0.0);
+      if (g.x != 0) s += em(i.x, l.x);
+      if (g.y != 0) s += em(i.y, l.y);
+      if (g.z != 0) s += em(i.z, l.z);
+      if (g.w != 0) s += em(i.w, l.w);
+      t = q8(0.25 * s);
+      if (t.r + t.g + t.b > 0.0) { lit1[y] = 1u; lit2[y >> 1] = 1u; }
+    }
+    ga[y * 80 + x] = vec4(t * t, 0.0);
+    if (u_mode.w != 0) {
+      ivec2 c = ivec2(x, y) * 2;
+      imageStore(o_cells, c + ivec2(0, 1), texelFetch(u_lut, ivec2(i.x, l.x), 0));
+      imageStore(o_cells, c + ivec2(1, 1), texelFetch(u_lut, ivec2(i.y, l.y), 0));
+      imageStore(o_cells, c + ivec2(1, 0), texelFetch(u_lut, ivec2(i.z, l.z), 0));
+      imageStore(o_cells, c, texelFetch(u_lut, ivec2(i.w, l.w), 0));
+    }
+  }
+  sync();
+  if (x < 72) { uint n = 0u; for (int y = max(x - 4, 0); y <= min(x + 4, 71); ++y) n |= lit1[y]; near1[x] = n; }
+  int l1 = max(x - 1, 0), l2 = max(x - 2, 0), l3 = max(x - 3, 0), l4 = max(x - 4, 0), r1 = min(x + 1, 79), r2 = min(x + 2, 79), r3 = min(x + 3, 79), r4 = min(x + 4, 79);
+  for (int y = 0; y < 72; ++y) {
+    int o = y * 80;
+    vec3 t = vec3(0.0);
+    if (lit1[y] != 0u) t = q8(u_w1[0] * ra(o + x) + u_w1[1] * (ra(o + r1) + ra(o + l1)) + u_w1[2] * (ra(o + r2) + ra(o + l2)) + u_w1[3] * (ra(o + r3) + ra(o + l3)) + u_w1[4] * (ra(o + r4) + ra(o + l4)));
+    gb[o + x] = vec4(t * t, 0.0);
+  }
+  sync();
+  if (x < 36) lit2[x] = near1[x * 2] | near1[x * 2 + 1];
+  int end = 5680 + x;
+  for (int y = 0; y < 72; ++y) {   // (a row no light reaches holds 0 from the first step)
+    int i = y * 80 + x;
+    if (near1[y] != 0u) ga[i] = vec4(q8(u_w1[0] * rb(i) + u_w1[1] * (rb(min(i + 80, end)) + rb(max(i - 80, x))) + u_w1[2] * (rb(min(i + 160, end)) + rb(max(i - 160, x)))
+                                        + u_w1[3] * (rb(min(i + 240, end)) + rb(max(i - 240, x))) + u_w1[4] * (rb(min(i + 320, end)) + rb(max(i - 320, x)))), 0.0);
+  }
+  sync();
+  if (u_mode.z != 0) {
+    if (x < 36) { uint n = 0u; for (int y = max(x - 4, 0); y <= min(x + 4, 35); ++y) n |= lit2[y]; near2[x] = n; }
+    int hx = x < 40 ? x : x - 40, h0 = x < 40 ? 0 : 18;   // two threads a column of the 40 x 36 targets, each half of its rows
+    for (int y = h0; y < h0 + 18; ++y) {
+      if (lit2[y] == 0u) continue;
+      int i = y * 160 + hx * 2, o = y * 48 + 4;
+      vec3 a = ra(i) + ra(i + 80), b = ra(i + 1) + ra(i + 81), t = 0.25 * (a + b);
+      gm[o + hx] = vec4(t * t, 0.0);
+      if (hx == 0) { t = 0.5 * a; for (int k = 1; k <= 4; ++k) gm[o - k] = vec4(t * t, 0.0); }
+      if (hx == 39) { t = 0.5 * b; for (int k = 40; k <= 43; ++k) gm[o + k] = vec4(t * t, 0.0); }
+    }
+    sync();
+    for (int y = h0; y < h0 + 18; ++y) {
+      int i = y * 48 + 4 + hx;
+      vec3 t = vec3(0.0);
+      if (lit2[y] != 0u) t = q8(u_w2[0] * rm(i) + u_w2[1] * (rm(i + 1) + rm(i - 1)) + u_w2[2] * (rm(i + 2) + rm(i - 2)) + u_w2[3] * (rm(i + 3) + rm(i - 3)) + u_w2[4] * (rm(i + 4) + rm(i - 4)));
+      gc[y * 40 + hx] = vec4(t * t, 0.0);
+    }
+    sync();
+    int low = 1400 + hx;
+    for (int y = h0; y < h0 + 18; ++y) {
+      int i = y * 40 + hx;
+      vec3 t = vec3(0.0);
+      if (near2[y] != 0u) t = q8(u_w2[0] * rc(i) + u_w2[1] * (rc(min(i + 40, low)) + rc(max(i - 40, hx))) + u_w2[2] * (rc(min(i + 80, low)) + rc(max(i - 80, hx)))
+                                 + u_w2[3] * (rc(min(i + 120, low)) + rc(max(i - 120, hx))) + u_w2[4] * (rc(min(i + 160, low)) + rc(max(i - 160, hx))));
+      gd[i] = vec4(t, 0.0);
+    }
+    sync();
+  }
+  int x0 = max((x - 1) >> 1, 0), x1 = min((x + 1) >> 1, 39);   // level 2 stretched to 80 x 72 as LINEAR does: 3/4 and 1/4
+  float fx = (x & 1) == 0 ? 0.75 : 0.25;
+  for (int y = 0; y < 72; ++y) {
+    vec3 s = vec3(0.0);
+    if (near1[y] != 0u) { vec3 t = ra(y * 80 + x); s = u_k.x * t * t; }
+    int y0 = max((y - 1) >> 1, 0), y1 = min((y + 1) >> 1, 35);
+    if (u_mode.z != 0 && (near2[y0] | near2[y1]) != 0u) {
+      y0 *= 40; y1 *= 40;
+      vec3 d = mix(mix(rd(y0 + x0), rd(y0 + x1), fx), mix(rd(y1 + x0), rd(y1 + x1), fx), (y & 1) == 0 ? 0.75 : 0.25);
+      s += u_k.y * d * d;
+    }
+    imageStore(o_halo, ivec2(x, y), vec4(sqrt(s), 1.0));
+  }
+}
+)";
 const char kBlitFSBody[] = "uniform sampler2D u_tex; varying vec2 v; void main() { gl_FragColor = texture2D(u_tex, v); }";
 }  // namespace
 
@@ -34,7 +155,7 @@ bool DisplayGl::compile(unsigned type, const std::string& src, unsigned& out, st
   if (!ok) {
     GLchar log[1024] = {};
     g_.GetShaderInfoLog(s, (GLsizei)sizeof log - 1, nullptr, log);
-    err = std::string(type == VERTEX_SHADER ? "vertex" : "fragment") + " shader: " + log;
+    err = std::string(type == VERTEX_SHADER ? "vertex" : type == COMPUTE_SHADER ? "compute" : "fragment") + " shader: " + log;
     g_.DeleteShader(s);
     return false;
   }
@@ -50,6 +171,7 @@ ProgramCache::Key DisplayGl::cache_key(const std::string& vs, const std::string&
 }
 
 // One program: from a saved binary when the cache has one that fits and the driver takes it, else compiled and linked (and then saved).
+// (vs empty: fs is a compute shader)
 bool DisplayGl::link_cached(const std::string& vs, const std::string& fs, unsigned& id, std::string& err, const char* what) {
   using Clock = std::chrono::steady_clock;
   const auto t0 = Clock::now();
@@ -79,16 +201,16 @@ bool DisplayGl::link_cached(const std::string& vs, const std::string& fs, unsign
   }
   const auto t1 = Clock::now();
   unsigned v = 0, f = 0;
-  if (!compile(VERTEX_SHADER, vs, v, err)) { err = std::string(what) + ": " + err; return false; }
-  if (!compile(FRAGMENT_SHADER, fs, f, err)) { g_.DeleteShader(v); err = std::string(what) + ": " + err; return false; }
+  if (!vs.empty() && !compile(VERTEX_SHADER, vs, v, err)) { err = std::string(what) + ": " + err; return false; }
+  if (!compile(vs.empty() ? COMPUTE_SHADER : FRAGMENT_SHADER, fs, f, err)) { if (v) g_.DeleteShader(v); err = std::string(what) + ": " + err; return false; }
   const unsigned p = g_.CreateProgram();
-  g_.AttachShader(p, v);
+  if (v) g_.AttachShader(p, v);
   g_.AttachShader(p, f);
   g_.BindAttribLocation(p, 0, "a_pos");
   g_.BindAttribLocation(p, 1, "a_loc");
   if (save) g_.ProgramParameteri(p, PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
   g_.LinkProgram(p);
-  g_.DeleteShader(v);
+  if (v) g_.DeleteShader(v);
   g_.DeleteShader(f);
   GLint ok = 0;
   g_.GetProgramiv(p, LINK_STATUS, &ok);
@@ -169,6 +291,131 @@ void DisplayGl::bind_vertices() {
   g_.EnableVertexAttribArray(1);
   g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 16, nullptr);
   g_.VertexAttribPointer(1, 2, FLOAT, FALSE_, 16, reinterpret_cast<const void*>(8));
+}
+
+void DisplayGl::set_halo_compute(bool on) {
+  halo_cs_ = on;
+  if (on && ready_) make_halo_compute();
+}
+
+// The halo's compute program, its buffer and its textures, made once and compared with the passes. False: this context cannot, and the passes draw the halo for good.
+bool DisplayGl::make_halo_compute() {
+  if (cs_state_ != 0) return cs_state_ > 0;
+  cs_state_ = -1;
+  const char* v = std::strstr(info_.version.c_str(), "OpenGL ES 3.");
+  if (!info_.bloom_ok || !g_.can_compute() || !g_.Uniform1fv || !g_.Uniform4iv || !v || v[12] < '1' || v[12] > '9') return false;
+  g_.GetError();
+  GLint most = 0;
+  g_.GetIntegerv(MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &most);
+  if (most < 80) return false;
+  cs_state_ = -2;            // from here on the context could: what stops the dispatch now is a fault, not a lack
+  cs_apart_ = -1;
+  std::string e;
+  if (!make_prog("halo in one dispatch", std::string(), kHaloCS, cs_p_, e)) { std::fprintf(stderr, "display: %s\n", e.c_str()); g_.GetError(); return false; }
+  cs_mode_ = g_.GetUniformLocation(cs_p_.id, "u_mode");
+  cs_glow_ = g_.GetUniformLocation(cs_p_.id, "u_glow");
+  cs_w1_ = g_.GetUniformLocation(cs_p_.id, "u_w1");
+  cs_w2_ = g_.GetUniformLocation(cs_p_.id, "u_w2");
+  cs_p_.u_k = g_.GetUniformLocation(cs_p_.id, "u_k");
+  g_.GenBuffers(1, &cs_buf_);
+  g_.BindBuffer(SHADER_STORAGE_BUFFER, cs_buf_);
+  g_.BufferData(SHADER_STORAGE_BUFFER, (5760 * 2 + 1728 + 1440 * 2) * 16, nullptr, DYNAMIC_COPY);
+  auto image = [&](int w, int h, unsigned filter) {   // (an image a shader stores into must be of a fixed format: glTexStorage2D)
+    unsigned t = 0;
+    g_.ActiveTexture(TEXTURE0);
+    g_.GenTextures(1, &t);
+    g_.BindTexture(TEXTURE_2D, t);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)filter);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)filter);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.TexStorage(TEXTURE_2D, 1, RGBA8, w, h);
+    return t;
+  };
+  for (int i = 0; i < 2; ++i) { cs_halo_[i] = image(80, 72, LINEAR); cs_cells_[i] = image(kW, kH, NEAREST); }
+  if (g_.GetError() != NO_ERROR_) return false;
+  const int off = halo_compute_off();
+  cs_apart_ = off;
+  if (off > 4) { std::fprintf(stderr, "display: the halo in one dispatch is not the passes' on this chip (%d of 255 apart): the passes draw it\n", off); return false; }
+  cs_state_ = 1;
+  return true;
+}
+
+// How far the dispatch is from the passes on this very chip and driver, for one made-up picture (every colour and level, a dark band across the middle), 256 after a GL error.
+// Two small read-backs, once a start: no other driver than the one handheld's could be tried, and a wrong halo has nothing else that would notice it.
+int DisplayGl::halo_compute_off() {
+  const std::vector<uint8_t> look = lut_;
+  const int mask = glow_mask_;
+  std::vector<uint8_t> idx((size_t)kW * kH), lvl(idx.size()), a, b, c, d;
+  uint32_t r = 1;
+  auto next = [&]() { r = r * 1664525u + 1013904223u; return r >> 16; };
+  for (size_t i = 0; i < idx.size(); ++i) { const size_t y = i / kW; idx[i] = (uint8_t)(y >= 40 && y < 110 ? next() % 8 : next() % 16); lvl[i] = (uint8_t)(next() % 3 == 0 ? 255 : next() % 101); }
+  for (size_t i = 0; i < lut_.size(); ++i) lut_[i] = (uint8_t)((i / 4 & 15) < 8 && i >= 128 * 16 * 4 ? 0 : next());   // colours 0 to 7 give off no light
+  glow_mask_ = 0xff00;
+  bind(kTexUnitIdx, t_idx_);
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, idx.data());
+  bind(kTexUnitLvl, t_lvl_);
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lvl.data());
+  bind(kTexUnitLut, t_lut_);
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
+  DrawState st;
+  st.level = 70; st.plane = true; st.s = 1; st.fx = true;
+  const PassPlan pl = plan_passes(st, kPresets[kPresetCount - 1], 0, true);
+  bind_vertices();
+  g_.ClearColor(0, 0, 0, 1);
+  cells_pass(pl);
+  halo_passes(pl);
+  bool ok = read_pixels(halo_.fbo, 0, 0, 80, 72, a) && read_pixels(cells_.fbo, 0, 0, kW, kH, c);
+  halo_compute(pl, t_idx_, t_lvl_, true);
+  unsigned fbo = 0;
+  g_.GenFramebuffers(1, &fbo);
+  g_.bind_fbo(FRAMEBUFFER, fbo);
+  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cs_halo_[cs_at_], 0);
+  ok = ok && read_pixels(fbo, 0, 0, 80, 72, b);
+  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cs_cells_[cs_at_], 0);
+  ok = ok && read_pixels(fbo, 0, 0, kW, kH, d);
+  g_.bind_fbo(FRAMEBUFFER, 0);
+  g_.DeleteFramebuffers(1, &fbo);
+  ok = g_.GetError() == NO_ERROR_ && ok;
+  cells_src_ = halo_src_ = 0;
+  lut_ = look;
+  glow_mask_ = mask;
+  bind(kTexUnitIdx, t_lut_);
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
+  if (!ok) return 256;
+  int worst = c == d ? 0 : 255;   // (the cells are copied out of the table: equal or wrong)
+  for (size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::abs((int)a[i] - (int)b[i]));
+  return worst;
+}
+
+// P1 to P6 (and P0 with `cells`) in one dispatch, into the next of two pairs of textures.
+void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells) {
+  cs_at_ ^= 1;
+  g_.UseProgram(cs_p_.id);
+  bind(kTexUnitIdx, idx);
+  bind(kTexUnitLut, t_lut_);
+  bind(kTexUnitLvl, lvl);
+  const GLint mode[4] = {(GLint)pl.u_level, pl.u_plane > 0.5 ? 1 : 0, pl.wide ? 1 : 0, cells ? 1 : 0};
+  g_.Uniform4iv(cs_mode_, 1, mode);
+  g_.Uniform1i(cs_glow_, glow_mask_);
+  float w[2][5] = {};
+  for (int l = 0; l < (pl.wide ? 2 : 1); ++l) {
+    const BlurPass& b = pl.blur[l * 2];
+    w[l][0] = (float)b.w0;
+    for (int i = 0; i < 4; ++i) w[l][i + 1] = (float)b.w[i];
+  }
+  if (cs_fault_) w[0][0] *= 0.8f;
+  g_.Uniform1fv(cs_w1_, 5, w[0]);
+  g_.Uniform1fv(cs_w2_, 5, w[1]);
+  const double k = pl.u_k1 + pl.u_k2;
+  g_.Uniform2f(cs_p_.u_k, (float)(pl.u_k1 / k), (float)(pl.u_k2 / k));
+  g_.BindBase(SHADER_STORAGE_BUFFER, 0, cs_buf_);
+  g_.BindImage(0, cs_halo_[cs_at_], 0, FALSE_, 0, WRITE_ONLY, RGBA8);
+  g_.BindImage(1, cs_cells_[cs_at_], 0, FALSE_, 0, WRITE_ONLY, RGBA8);
+  g_.dispatch(1, 1, 1);
+  g_.MemBarrier(TEXTURE_FETCH_BARRIER_BIT);
+  halo_src_ = cs_halo_[cs_at_];
+  if (cells) cells_src_ = cs_cells_[cs_at_];
 }
 
 bool DisplayGl::init(const Gles2& gl, std::string& err) {
@@ -254,6 +501,7 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
 
   ready_ = true;
   lut_.assign(kLutBytes, 0);
+  if (halo_cs_) make_halo_compute();
   if (have_look_) upload_lut(nullptr);
   info_.init_gl_error = g_.GetError();
   return true;
@@ -267,10 +515,14 @@ void DisplayGl::free_all() {
     t = Target();
   };
   for (Target* t : {&A_, &B_, &C_, &D_, &halo_, &cells_, &comp_t_}) del_target(*t);
-  for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1]}) del_tex(*t);
+  for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
-  for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_}) {
+  if (begun_) { g_.DeleteSync(begun_); begun_ = nullptr; }
+  if (cs_buf_) { g_.DeleteBuffers(1, &cs_buf_); cs_buf_ = 0; }
+  cs_state_ = 0;
+  cs_apart_ = -1;
+  for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_, &cs_p_}) {
     if (p->id) g_.DeleteProgram(p->id);
     *p = Prog();
   }
@@ -291,8 +543,9 @@ void DisplayGl::upload_lut(const uint8_t* lut) {
   if (!ready_) return;
   if (lut) std::memcpy(lut_.data(), lut, kLutBytes);
   else build_lut(pal_, P_, floor_, lut_.data(), glow_);
-  lut_glow_ = false;
-  for (const uint8_t* e = lut_.data() + 128 * 16 * 4, *end = e + 101 * 16 * 4; e < end && !lut_glow_; e += 4) lut_glow_ = (e[0] | e[1] | e[2]) != 0;
+  glow_mask_ = 0;
+  for (int k = 128 * 16; k < (128 + 101) * 16; ++k) if ((lut_[size_t(k) * 4] | lut_[size_t(k) * 4 + 1] | lut_[size_t(k) * 4 + 2]) != 0) glow_mask_ |= 1 << (k & 15);
+  lut_glow_ = glow_mask_ != 0;
   bind(kTexUnitIdx, t_lut_);
   g_.tex_sub(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
 }
@@ -439,18 +692,25 @@ void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glo
   const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
   cells_src_ = fused ? fused : cells_.tex;
   halo_src_ = 0;
+  if (pl.bloom && halo_compute_on()) { halo_compute(pl, idx, lvl, !fused); return; }
   bind_vertices();
   g_.ClearColor(0, 0, 0, 1);
   bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
   bind(kTexUnitLvl, lvl);
-  if (!fused) {
-    into(cells_.fbo, cells_.w, cells_.h);                                   // P0
-    g_.UseProgram(cells_p_.id);
-    cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
-    g_.draw(TRIANGLE_STRIP, 0, 4);
-  }
-  if (!pl.bloom) return;
+  if (!fused) cells_pass(pl);
+  if (pl.bloom) halo_passes(pl);
+}
+
+// (the index, the table and the levels are bound to their units, the vertices and the clear colour set)
+void DisplayGl::cells_pass(const PassPlan& pl) {
+  into(cells_.fbo, cells_.w, cells_.h);                                     // P0
+  g_.UseProgram(cells_p_.id);
+  cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+}
+
+void DisplayGl::halo_passes(const PassPlan& pl) {
   into(A_.fbo, A_.w, A_.h);                                                 // P1
   g_.UseProgram(emit_.id);
   cell_uniforms(emit_, pl.u_level, pl.u_plane);
@@ -566,6 +826,23 @@ void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, 
   g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)(nearest ? NEAREST : LINEAR));
   g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)(nearest ? NEAREST : LINEAR));
   blit(comp_t_.tex, same);
+}
+
+bool DisplayGl::begin_now() {
+  if (!ready_ || !g_.can_fence()) return false;
+  if (begun_) g_.DeleteSync(begun_);
+  begun_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!begun_) { g_.GetError(); return false; }
+  g_.ClientWaitSync(begun_, SYNC_FLUSH_COMMANDS_BIT, 0);
+  return true;
+}
+
+bool DisplayGl::begun_done(double wait_s) {
+  if (!begun_) return true;
+  const GLenum r = g_.ClientWaitSync(begun_, 0, wait_s > 0.0 ? (GLuint64)(wait_s * 1e9) : 0);
+  g_.DeleteSync(begun_);
+  begun_ = nullptr;
+  return r == ALREADY_SIGNALED || r == CONDITION_SATISFIED;
 }
 
 bool DisplayGl::read_pixels(unsigned fbo, int x, int y, int w, int h, std::vector<uint8_t>& rgba) {

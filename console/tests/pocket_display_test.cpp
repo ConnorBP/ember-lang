@@ -46,6 +46,20 @@ static std::string hex(const uint8_t* p, size_t n) {
 }
 static bool near(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
 
+// Where the halo goes to one compute dispatch without being asked: the one chip and driver it was measured on, and nowhere else.
+static void check_halo_compute_wanted() {
+  const char* g31 = "Mali-G31";
+  const char* r13 = "OpenGL ES 3.2 v1.r13p0-01rel0.0123456789abcdef0123456789abcdef";
+  ok(halo_compute_wanted(nullptr, g31, r13) && halo_compute_wanted("", g31, r13), "the dispatch is the default on the measured chip and driver");
+  for (const char* v : {"OpenGL ES 3.2 v1.r12p0-01rel0.0123", "OpenGL ES 3.2 v1.r20p0-01rel0.0123", "OpenGL ES 3.2 v1.g2p0-01eac0.0123", "OpenGL ES 3.1 Mesa 22.3.6", ""})
+    ok(!halo_compute_wanted(nullptr, g31, v), std::string("another driver of the same chip keeps the passes: ") + v);
+  for (const char* r : {"Mali-G52", "Mali-400 MP", "Mali-T860", "Mali-G610", "llvmpipe (LLVM 15.0.6, 256 bits)", "AMD Radeon Graphics", "Adreno (TM) 630", ""})
+    ok(!halo_compute_wanted(nullptr, r, r13), std::string("another chip keeps the passes: ") + r);
+  ok(!halo_compute_wanted(nullptr, "Mali-G31 (Panfrost)", "OpenGL ES 3.1 Mesa 23.0.0"), "the free driver for the same chip keeps the passes");
+  ok(halo_compute_wanted("compute", "llvmpipe", "OpenGL ES 3.2 Mesa 22.3.6") && halo_compute_wanted("compute", "", ""), "EMBER_HALO=compute asks for it anywhere");
+  ok(!halo_compute_wanted("gpu", g31, r13) && !halo_compute_wanted("cpu", g31, r13) && !halo_compute_wanted("passes", g31, r13), "any other word keeps the passes on the measured chip too");
+}
+
 static void check_glsl() {
   struct G { const char* n; const char* s; unsigned len; uint32_t fnv; };
 #define EMBER_G(n) {#n, glsl::k##n, glsl::k##n##Len, glsl::k##n##Fnv}
@@ -1008,6 +1022,7 @@ int main(int argc, char** argv) {
   if (!in || !jl::parse(ss.str(), V)) { std::fprintf(stderr, "cannot read display_lut_vectors.json under %s\n", repo.c_str()); return 2; }
 
   check_glsl();
+  check_halo_compute_wanted();
   check_palettes(V);
 
   ok(kPresetCount == 3 && kDefaultPreset == 1 && std::string(kPresets[kDefaultPreset].name) == "soft", "preset table order and default");

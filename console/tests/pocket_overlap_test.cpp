@@ -1,6 +1,7 @@
 // pocket_overlap_test: the switch of "tick while the GPU draws" (console/native/pocket_overlap.hpp). SDL-free.
 #include "pocket_overlap.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -70,7 +71,30 @@ static double sim_jitter(OverlapSwitch& s, double panel_hz, double miss, double 
     return first;
 }
 
+// The main loop with the overlap on, as pocket_sdl.cpp runs it: the chip is told to begin, the next tick runs beside it (`tick_ms`), then the loop asks whether
+// the chip is through and waits for it at most kChipWaitSeconds; `chip_ms` is the chip's work on a picture, `draw_ms` the processor's. 60 turns a second.
+static void play(OverlapSwitch& s, double tick_ms, double draw_ms, double chip_ms, double seconds, double& t) {
+    const double end = t + seconds, wait_ms = OverlapSwitch::kChipWaitSeconds * 1000.0;
+    while (t < end) {
+        t += 1.0 / 60.0;
+        s.swapped(t);
+        const bool done = chip_ms <= tick_ms + wait_ms;
+        const double since_begin_ms = done ? std::max(tick_ms, chip_ms) : tick_ms + wait_ms;
+        s.turn(1, t, (tick_ms + draw_ms) / 1000.0 + OverlapSwitch::chip_rest_s(done, since_begin_ms / 1000.0));
+    }
+}
+
 int main() {
+    // the chip's rest in the busy time (measured on the handheld: a small game with a shader, tick 0.7 ms, draw 1.2 ms, the chip 5.3 ms behind the draw calls;
+    // a heavy one, 2.6, 3.3 and 12): the small one goes off again a minute after a slow start switched it on, the heavy one stays on
+    CHECK(OverlapSwitch::chip_rest_s(true, 0.004) == 0.004 && OverlapSwitch::chip_rest_s(true, -1.0) == 0.0 && OverlapSwitch::chip_rest_s(false, 0.004) == 1.0, "the chip's rest: its time when it is through, a second when it is not");
+    CHECK(OverlapSwitch::kChipWaitSeconds >= 0.012 && OverlapSwitch::kChipWaitSeconds <= 0.05, "the loop waits for the chip long enough to learn the rest of a picture that fits a period, and not for long");
+    { OverlapSwitch s(2); s.set_named_hz(60.0); double t = 500.0; sim(s, 60.0, 0.09, 0.6, 6.0, t); CHECK(s.on(), "a slow start: on");
+      play(s, 0.7, 1.2, 5.3, 75.0, t); CHECK(!s.on(), "a small game whose chip is not through when its short tick ends goes off again"); }
+    { OverlapSwitch s(2); s.set_named_hz(60.0); double t = 500.0; sim(s, 60.0, 0.09, 0.6, 6.0, t); CHECK(s.on(), "a slow start: on");
+      play(s, 2.6, 3.3, 12.0, 200.0, t); CHECK(s.on(), "a game whose chip has no room stays on, though its processor has"); }
+    { OverlapSwitch s(2); s.set_named_hz(60.0); double t = 500.0; sim(s, 60.0, 0.09, 0.6, 6.0, t);
+      play(s, 2.6, 3.3, 40.0, 200.0, t); CHECK(s.on(), "a chip that is not through after the wait: on"); }
     CHECK(OverlapSwitch::mode_from(nullptr) == 2 && OverlapSwitch::mode_from("") == 2 && OverlapSwitch::mode_from("0") == 0 && OverlapSwitch::mode_from("1") == 1, "mode text");
     { OverlapSwitch s(2); s.set_named_hz(60.0); CHECK(run(s, 60.0, 60.0, 20) == 0 && !s.on(), "a game at 60 frames never switches it on"); }
     { OverlapSwitch s(2); s.set_named_hz(60.0); CHECK(run(s, 59.6, 60.0, 20) == 0 && !s.on(), "59.6 frames a second is no reason"); }

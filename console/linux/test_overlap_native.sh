@@ -60,5 +60,20 @@ for c in cairnlight kiln_stack mosskeep; do
     echo "  [ok] $c: overlap on == overlap off"
     n=$((n + 1))
 done
+# A walk through an endless world, as the CHIP drew it: with the overlap on the plan and the uploads of the world run before the swap of the picture before (world_early).
+# The last ticks stand still, so that both runs have every piece of the land on the chip, however many pictures the machine made on the way. (What the runs save stays in the
+# temp folder: the machine cleans that.)
+c=endless
+cp "$REPO/console/examples/$c.ember" "$T/scripts/"; FILES+=("$T/scripts/$c.ember")
+for m in 0 1; do
+    S="$T/endless$m"; mkdir "$S"
+    o="$(EMBER_OVERLAP=$m EMBER_DUMP_WINDOW_GPU=1 EMBER_SHADER_PACE=off EMBER_DISPLAY_LADDER=off timeout -k 5 150 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$S" --cart "$c" --seed 7 --ticks 260 --no-audio \
+        --width 640 --height 480 --border handheld --status off --display soft --jit-retry --input 5:17,60:25,90:17,120:32,122:17,170:0 --dump-window-ppm "$T/$c.$m.ppm" 2>&1)" || fail "$c: run $m failed: $o"
+    FILES+=("$T/$c.$m.ppm")
+    grep -q '^SHADER gpu on' <<<"$o" || fail "$c: the chip did not draw it: $o"
+done
+cmp -s "$T/$c.0.ppm" "$T/$c.1.ppm" || { ppm_diff "$T/$c.0.ppm" "$T/$c.1.ppm" >&2; fail "$c: the chip's picture differs with the overlap on"; }
+echo "  [ok] $c: the chip's picture with the overlap on == off"
+n=$((n + 1))
 [ "$n" -gt 0 ] || fail "no cart found"
 echo "test_overlap_native: PASS ($n carts)"

@@ -195,7 +195,8 @@ class ShaderGl {
     std::vector<int> locs;
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
-    int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    int u_fuse = -1, u_snap = -1, u_plane = -1, u_away = -1, u_level = -1, u_planes = -1, u_lut = -1;   // the fused main (-1: not there)
+    bool planes_ok = false;   // its reads of the planes were found and read the one texture (send_planes)
     bool snap_ok = false;   // the text has the fused main that reads the game's pixel from u_snap (the driver may drop the uniform when the shader can never return a negative number)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
@@ -217,7 +218,7 @@ class ShaderGl {
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
-    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1, u_under[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    int u_planes = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_away = -1, u_under[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1};
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool link(const std::string& fs, unsigned& id, std::string& err, bool cacheable = false);
@@ -270,7 +271,12 @@ class ShaderGl {
   bool ready_ = false;
   std::string version_;
   unsigned quad_ = 0, vs_ = 0;
-  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0, t_hu_ = 0, t_dz_ = 0;
+  unsigned t_sfb_ = 0, t_slp_ = 0;
+  struct PlaneTex { unsigned tex = 0; bool owed[kH] = {}; };   // the picture's planes in one texture: 40 x 144 texels RGBA32UI, a word a pixel; the rows that changed since this copy was written
+  PlaneTex planes_[3];
+  int planes_at_ = 0;
+  std::vector<uint32_t> plane_words_;   // the words sent last (all three copies, but for the rows they are owed)
+  void send_planes(const uint8_t* fb, const uint8_t* lp, const uint8_t* hu, const uint16_t* dz);
   const uint8_t* away_hu_ = nullptr;
   const uint16_t* away_dz_ = nullptr;
   Fixed resolve_, fixup_;

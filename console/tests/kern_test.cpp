@@ -4,6 +4,7 @@
 // flush against a no-access page (POSIX: a read or write past the row stops the program) or with guard bytes around it (checked after).
 // Under QEMU in CI and on the handheld the NEON side is real; elsewhere both sides are the twin and the test still checks the twin.
 #include "kern.hpp"
+#include "../display/plane_words.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -282,6 +283,35 @@ static void check_sun_pack(const char* name, SunPackFn fn) {
     }
 }
 
+using PlaneWordsFn = bool (*)(const uint8_t*, const uint8_t*, const uint8_t*, const uint16_t*, int, uint32_t*);
+static void check_plane_words(const char* name, PlaneWordsFn fn) {
+    for (int n : kLens) {
+        for (int round = 0; round < (n <= 40 ? 24 : 12); ++round) {
+            const bool flush = (round & 1) != 0, with_lp = (round % 3) != 1, with_away = (round & 2) != 0;
+            const size_t un = size_t(n);
+            Buf fb(un, (round >> 1) & 3, flush), lp(un, 1, flush), hu(un, 3, flush), dz(un * 2, 2, flush), out(un * 4, 0, flush);
+            std::vector<uint32_t> want(un);
+            for (size_t j = 0; j < un; ++j) {
+                fb.data[j] = uint8_t(rnd() % 3 == 0 ? 16 + rnd() % 8 : rnd() % 16);
+                lp.data[j] = uint8_t(rnd() % 4 == 0 ? 255 : rnd() % 101);
+                hu.data[j] = uint8_t(rnd() % 3 == 0 ? 16 + rnd() % 8 : rnd() % 5 == 0 ? rnd() % 16 : 0);
+                const uint16_t d = uint16_t(rnd() % 7 == 0 ? 65535 : rnd()); std::memcpy(dz.data + 2 * j, &d, 2);
+                const bool call = fb.data[j] >= 16, waits = !call && with_away && hu.data[j] >= 16;
+                want[j] = call ? uint32_t(fb.data[j]) + 128u
+                               : uint32_t(fb.data[j]) + (waits ? 16u * (uint32_t(hu.data[j]) - 15u) + 65536u * d : 0u) + (with_lp ? 256u * lp.data[j] : 0u);
+            }
+            const auto* z = reinterpret_cast<const uint16_t*>(dz.data);
+            auto run = [&] { return fn(fb.data, with_lp ? lp.data : nullptr, with_away ? hu.data : nullptr, with_away ? z : nullptr, n, reinterpret_cast<uint32_t*>(out.data)); };
+            if (n > 0) { std::memcpy(out.data, want.data(), un * 4); }
+            const bool still = run();                                             // the same words: nothing changed
+            bool one = true;
+            if (n > 0) { out.data[size_t(rnd()) % (un * 4)] ^= uint8_t(1u << (rnd() % 8)); one = run(); }   // one bit of one word was another
+            ok(!still && one && (n == 0 || std::memcmp(out.data, want.data(), un * 4) == 0) && fb.guards_ok() && lp.guards_ok() && hu.guards_ok() && dz.guards_ok() && out.guards_ok(),
+               std::string(name) + ": n=" + std::to_string(n) + " round=" + std::to_string(round));
+        }
+    }
+}
+
 using SunGatherFn = void (*)(const uint8_t*, const uint8_t*, const uint8_t*, int, int, bool, int16_t*, int16_t*, int16_t*);
 static void check_sun_gather(const char* name, SunGatherFn fn) {
     for (int M : kLens) {
@@ -321,6 +351,8 @@ int main() {
     check_sun_pack("sun_pack", kern::sun_pack);
     check_sun_gather("sun_gather_plain", kern::sun_gather_plain);
     check_sun_gather("sun_gather", kern::sun_gather);
+    check_plane_words("plane_words_plain", ember::display::plane_words_plain);
+    check_plane_words("plane_words", ember::display::plane_words);
 #ifdef KERN_NEON
     check_spr("spr_row_neon", kern::spr_row_neon, 0);
     check_spr("spr_row2_neon", kern::spr_row2_neon, 1);
@@ -329,6 +361,7 @@ int main() {
     check_sun_step("sun_step_neon", kern::sun_step_neon);
     check_sun_pack("sun_pack_neon", kern::sun_pack_neon);
     check_sun_gather("sun_gather_neon", kern::sun_gather_neon);
+    check_plane_words("plane_words_neon", ember::display::plane_words_neon);
 #endif
     std::printf("kern_test: %s (%d checks, %s)\n", g_fails ? "FAIL" : "PASS", g_checks,
 #ifdef KERN_NEON
