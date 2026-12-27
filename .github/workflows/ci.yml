@@ -193,7 +193,7 @@ jobs:
             --timeout 120 --output-on-failure
       # Every bundled game, 1,800 scripted ticks, on the real AArch64 JIT at level 2 and at level 0, each against the interpreter (so level 2 against level 0
       # as well). A game that fails to load, never runs its ticks, differs in any tick summary or falls back to the interpreter is a failure.
-      # Shard 1 only (the games do not depend on the shard); about 1 minute on a hosted Mac.
+      # Shard 1 only (the games do not depend on the shard). Measured on x64 Linux: about 41 s per level; a hosted Mac is not measured yet (read the step time in the first run).
       - name: Games (level 2 and level 0 against the interpreter)
         if: matrix.shard == 1
         run: |
