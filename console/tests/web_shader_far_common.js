@@ -22,8 +22,9 @@ const PAGE = window.EPAGE;
     }
     const cart = await (await fetch('../tests/shaders_vox/far_view.ember')).text();
     const repl = (t, a, b) => { const i = t.indexOf(a); ok(i >= 0, 'text to change is there: ' + a.slice(0, 30)); return i < 0 ? t : t.slice(0, i) + b + t.slice(i + a.length); };
+    let cartBase = null;   // (the shapes' part: the same land with a scatter of shapes)
     const cartFor = (p) => {
-      let t = cart;
+      let t = cartBase || cart;
       t = repl(t, 'const DX: i64 = 0;', 'const DX: i64 = ' + p.dx + ';');
       t = repl(t, 'const DZ: i64 = 0;', 'const DZ: i64 = ' + p.dz + ';');
       t = repl(t, 'const PX: i64 = 40 * 256;', 'const PX: i64 = ' + (p.px * 256 + 64) + ';');
@@ -58,8 +59,8 @@ const PAGE = window.EPAGE;
     };
     const state = EPS.newState();
     // the calls of this tick; a control edits the far pass's own text, in every picture of the run (the program is made once and kept)
-    const framesCalls = () => { const cl = EPS.frame(M, edit ? pipeEdit : pipe, state); if (editSee) for (const c of cl) if (c.see) { ok(c.see.indexOf(editSee[0]) >= 0, 'the text to change is in the far pass'); c.see = c.see.replace(editSee[0], editSee[1]); } return cl; };
-    let edit = null, editSee = null;
+    const framesCalls = () => { const cl = EPS.frame(M, edit ? pipeEdit : pipe, state); if (editSee) for (const c of cl) if (c.see) { ok(c.see.indexOf(editSee[0]) >= 0, 'the text to change is in the far pass'); c.see = c.see.replace(editSee[0], editSee[1]); } if (noBoxes) for (const c of cl) c.seeBoxes = null; return cl; };
+    let edit = null, editSee = null, noBoxes = false;
     const pipeEdit = { seeOk: true, addProgram: (h, g, n, k, a) => ((edit && g.indexOf(edit[0]) >= 0) ? (pipeEdit.used = true, pipe.addProgram(h + 'e', g.replace(edit[0], edit[1]), n, k, a)) : pipe.addProgram(h, g, n, k, a)) };
     Object.defineProperty(pipeEdit, 'addProgram', { value: pipeEdit.addProgram });
     const gpuPic = (p, noReset) => {
@@ -144,6 +145,26 @@ const PAGE = window.EPAGE;
     }
     say('FAR_WEB_CONTROL the map read one cell off was caught in ' + caught + ' of 4 directions');
     ok(caught >= 3, 'control: with the far map read one cell off the picture is seen to be wrong (' + caught + ' of 4)');
+    // 2b. shapes made of boxes in the far world (slabs, stairs, panels, a post on about one column in 6, over every border of a piece): the second pass of vox_see has a text of its
+    // own for an endless world with the far map, and the page draws it; with the second pass left out the chip shows cubes. (An older module has that text for a bounded world only.)
+    if (typeof M._ec_vox_boxes === 'function' && typeof M._ec_see_glsl_boxes === 'function' && M.UTF8ToString(M._ec_see_glsl_boxes(2)).length > 0) {
+      const anchor = 'if (tower(lx, lz)) { vox_box(at(x, h, z), at(x, 59, z), TOWER, -1); }';
+      let sc = repl(cart, anchor, anchor + '\n            if (h > 22 && h < 34 && hash(lx + 17, lz) % 6 == 0) { vox_set(x, h, z, 8 + hash(lz, lx + 5) % 12); }');
+      sc = repl(sc, '    vox_endless(1);', [4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20].map((sh, k) => '    vox_block(' + (8 + k) + ', 3, 3, 2 + ' + sh + ' * 256);\n').join('') + '    vox_endless(1);');
+      cartBase = sc;
+      let sn = 0, sbad = 0, boxed = 0, worst = 0, scaught = 0;
+      for (const d of [P[0], P[1], P[4]]) for (const yaw of [0, 1536, 3072]) {
+        const p = pose({ dx: d[0], dz: d[1], px: d[2], pz: d[3], yaw: yaw });
+        const g = gpuPic(p); const bx = M._ec_vox_boxes(); const c = cpuPic(p), df = cmp(g, c);
+        sn++; boxed += bx ? 1 : 0; worst = Math.max(worst, df.n);
+        if (!df.ok || df.n > 40) { sbad++; say('  shapes far place (' + d[0] + ', ' + d[1] + ') yaw ' + yaw + ': ' + df.n + ' px differ (' + df.inner + ' inside a face), light ' + df.light); }
+        if (yaw === 0) { noBoxes = true; const g2 = gpuPic(p); noBoxes = false; const d2 = cmp(g2, c); if (!d2.ok || d2.n > 40) scaught++; }
+      }
+      cartBase = null;
+      say('FAR_SHAPES_WEB ' + sn + ' pictures with shapes (in view in ' + boxed + '), ' + sbad + ' differ from the processor, worst ' + worst + ' px; control (the second pass left out) caught in ' + scaught + ' of 3');
+      ok(sbad === 0 && boxed >= 7, 'shapes in the far world: the chip\'s second pass draws the processor\'s picture (' + sbad + ' of ' + sn + ' differ, shapes in view in ' + boxed + ')');
+      ok(scaught >= 2, 'shapes in the far world control: with the second pass left out the picture is seen to be wrong (' + scaught + ' of 3)');
+    } else say('INFO this module has no second pass for an endless world yet (rebuild due): the shapes are not compared');
     // 3. a lost context: the pipeline is made again, the far map goes up again whole, the picture returns
     {
       const a = pose({ yaw: 512 });
