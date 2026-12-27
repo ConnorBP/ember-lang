@@ -430,6 +430,16 @@ async function keptSection() {
   control(w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
   w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3)', 'blob_save(g_sv[..], 3 + 16 * 8)'));
   control(w.damaged && w.bricks === 0, 'the new world writes eight bytes over the damaged block: the store refuses (' + JSON.stringify(w) + ')');
+  // the same way out on the island (its world lies in slot 1): whoever has a damaged island stays there, is told, and HOLD B lays a new one that is saved
+  const isle = async (src) => {
+    const host = new Host(), b = new Bot(M, host, K); host.bs.slots[1] = { a: { counter: 5, bytes: new Uint8Array(64), torn: true }, b: { counter: 4, bytes: new Uint8Array(64), torn: true } }; host.bs.damaged[1] = true;
+    await b.boot(src); await b.toTitle(); const world = (await b.state()).world; for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); let n = 0; while (b.st.mode !== 1 && n++ < 6000) await b.idle(1); await b.idle(40);
+    await b.press(BTN.A, 20); await b.cmd(17); await b.idle(40); await b.flush(); const best = host.bs.best(1); return { world, damaged: host.bs.damaged[1], kept: best ? best.bytes.length : 0 };
+  };
+  let il = await isle(CART);
+  check(il.world === 1 && !il.damaged && il.kept > 1000, 'a damaged island: HOLD B lays a new one, and it is saved (' + JSON.stringify(il) + ')');
+  il = await isle(mutate(CART, 'if (g_new != 0) { save_bad_clear(); }', ''));
+  control(il.damaged && il.kept === 0, 'the new island is laid over a damaged one that stays in the store: never saved (' + JSON.stringify(il) + ')');
   const crate = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(88); await b.setPot(); await b.cmd(17); await b.idle(40);
     const keep = JSON.stringify([...Object.values(host.bs.slots[3])].map((q) => q && q.counter)); await b.cmd(4, 0, K.B_CRATE, 1); await b.look((b.st.yaw16 + 16384) & 65535, -6500); let s = await b.state(); const at = [s.tx, s.ty, s.tz];
