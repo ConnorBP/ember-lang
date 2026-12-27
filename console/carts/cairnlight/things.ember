@@ -93,6 +93,10 @@ fn item_use(id: i64) -> i64 {
     if (id == B_LEAF) { return text("KINDLING"); }
     if (id == B_STONE) { return text("HEARTH, LAMP, FUEL"); }
     if (id == B_BOARDS) { return text("WALLS AND CRATES"); }
+    if (id == B_SLAB) { return text("HALF A BLOCK: LOW OR HIGH"); }
+    if (id == B_STAIRS) { return text("RISE THE WAY YOU LOOK"); }
+    if (id == B_DOOR || id == B_SHUTTER) { return text("USE TO OPEN AND SHUT"); }
+    if (id == B_LADDER) { return text("PUSH AGAINST IT TO CLIMB"); }
     if (id == B_HEARTH) { return text("WARMTH AND FOOD"); }
     if (id == B_RUSH) { return text("LIGHT FOR ONE NIGHT"); }
     if (id == B_CRATE) { return text("KEEPS 16 THINGS"); }
