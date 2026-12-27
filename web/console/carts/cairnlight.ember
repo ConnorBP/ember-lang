@@ -10688,6 +10688,7 @@ fn bo_move(fwd: i64, steer: i64) {
     bt_px = body_get(BT_BODY, 0); bt_pz = body_get(BT_BODY, 2);
 }
 // the player's step of the game while in a boat (the first line of player_tick): returns false when you do not sit in one
+fn bo_look(v: i64, k: i64) -> i64 { return (v * k * g_set_look) / 3; }      // the right stick looks as it does on foot (the player's own factors)
 fn bo_ride() -> bool {
     if (!bt_on) { return false; }
     if (g_px != bt_px || g_pz != bt_pz) { bt_on = false; return false; }      // somebody moved the player (a death, a test): the boat stays
@@ -10696,8 +10697,8 @@ fn bo_ride() -> bool {
         fwd = 0 - dead(sk(0, 1)); steer = dead(sk(0, 0));
         let rx: i64 = dead(sk(1, 0)); let ry: i64 = dead(sk(1, 1));
         if (rx != 0 || ry != 0) { free = true; }
-        g_yaw16 += (shape(rx) * 5 * g_set_look) / 3;
-        g_pitch16 += (shape(g_set_inv != 0 ? ry : 0 - ry) * 3 * g_set_look) / 3;
+        g_yaw16 += bo_look(shape(rx), 5);
+        g_pitch16 += bo_look(shape(g_set_inv != 0 ? ry : 0 - ry), 3);
         g_pitch16 = clamp(g_pitch16, 0 - 15900, 15900);
         g_stk = 1;
     } else {
