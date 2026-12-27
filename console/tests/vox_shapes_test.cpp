@@ -132,9 +132,10 @@ int main(int argc, char** argv) {
   // 5. walking up a stair and over slabs without a jump
   vx::reset(); looks(true); world(32, 32, 32); for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
   for (int k = 0; k < 5; ++k) for (int w = 0; w < 2; ++w) { setb(8 + w, 1 + k, 10 + k, 12); for (int y = 1; y <= k; ++y) setb(8 + w, y, 10 + k, 1); } for (int z = 15; z < 20; ++z) for (int w = 0; w < 2; ++w) { setb(8 + w, 5, z, 1); if (z > 16) setb(8 + w, 6, z, 10); }
-  body::size(0, 154, 434, 1); body::set(0, 9 * 256, 256, 8 * 256); int climbs = 0; std::string path; for (int t = 0; t < 160; ++t) { body::vel(0, 0, body::get(0, 4), 288); const int64_t r = body::step(0); climbs += (r >> 6) & 1; if (t % 10 == 0) path += " " + std::to_string(body::get(0, 1)); }
+  body::size(0, 154, 434, 1); body::set(0, 9 * 256, 256, 8 * 256); int climbs = 0; int64_t maxrise = 0; std::string path; for (int t = 0; t < 160; ++t) { body::vel(0, 0, body::get(0, 4), 288); const int64_t y0 = body::get(0, 1); const int64_t r = body::step(0); maxrise = std::max(maxrise, body::get(0, 1) - y0); climbs += (r >> 6) & 1; if (t % 10 == 0) path += " " + std::to_string(body::get(0, 1)); }
   printf("stair: ends at y %lld z %lld after %d climbs:%s\n", (long long)body::get(0, 1), (long long)body::get(0, 2), climbs, path.c_str());
   CHECK(body::get(0, 1) == 6 * 256 + 128, "the body did not end on the slabs");
+  CHECK(maxrise <= 128 && maxrise > 0, "no tick of the climb rises more than half a block (a stair is half a block a step): %lld", (long long)maxrise);
   // 6. paths (creatures): up a flight of stairs, over a floor of low slabs, through an open door and not through a closed one
   {
     auto cellp = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
@@ -173,8 +174,8 @@ int main(int argc, char** argv) {
   // control: the same flight with plain cubes for steps ends elsewhere (a stair is half a block a step)
   { vx::reset(); looks(true); world(32, 32, 32); for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
     for (int k = 0; k < 5; ++k) for (int w = 0; w < 2; ++w) { setb(8 + w, 1 + k, 10 + k, 1); for (int y = 1; y <= k; ++y) setb(8 + w, y, 10 + k, 1); }
-    body::size(0, 154, 434, 1); body::set(0, 9 * 256, 256, 8 * 256); int climbs2 = 0; for (int t = 0; t < 160; ++t) { body::vel(0, 0, body::get(0, 4), 288); climbs2 += (body::step(0) >> 6) & 1; }
-    CHECK(climbs2 != climbs, "control: stairs taken for cubes climb exactly as stairs (%d)", climbs2); printf("control: cubes for stairs: %d climbs instead of %d\n", climbs2, climbs); }
+    body::size(0, 154, 434, 1); body::set(0, 9 * 256, 256, 8 * 256); int climbs2 = 0; int64_t maxrise2 = 0; for (int t = 0; t < 160; ++t) { body::vel(0, 0, body::get(0, 4), 288); const int64_t y0 = body::get(0, 1); climbs2 += (body::step(0) >> 6) & 1; maxrise2 = std::max(maxrise2, body::get(0, 1) - y0); }
+    CHECK(climbs2 != climbs && maxrise2 > 128, "control: stairs taken for cubes climb as stairs do (%d climbs, rise %lld)", climbs2, (long long)maxrise2); printf("control: cubes for stairs: %d climbs instead of %d\n", climbs2, climbs); }
   // control: a body put inside a stair is seen by the check
   { vx::reset(); looks(true); world(16, 16, 16); setb(3, 3, 3, 12); body::size(0, 154, 434, 1); body::set(0, 3 * 256 + 128, 3 * 256, 3 * 256 + 64); CHECK(inside(body::get(0, 0) * 16, body::get(0, 1) * 16, body::get(0, 2) * 16, 154 * 8 - 16, 434 * 16 - 16), "control: a body in a stair was not seen"); }
   printf(fails ? "vox_shapes_test: %d FAILED\n" : "vox_shapes_test: PASS\n", fails); return fails != 0;
