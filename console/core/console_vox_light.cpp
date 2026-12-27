@@ -386,7 +386,7 @@ int64_t light_change(int x, int y, int z, int id) {
     return r;
 }
 
-// The light after many cells were written at once (a crater, a wall): the cells hold their new blocks already (air as 0x80, a plant with xl 0x80), `list` says what the light saw in each before.
+// The light after many cells were written at once (a crater, a wall): the cells hold their new blocks already (air as 0x80, a plant or a shape with xl 0x80), `list` says what the light saw in each before.
 // One removal queue for all of them, then one spreading, for each of the two kinds of light: the result is the one of a relight from nothing, and only what the cells reached is looked at.
 void light_change_many(const std::vector<ManyCell>& list, int64_t* units) {
     State& S = mut();
@@ -398,19 +398,24 @@ void light_change_many(const std::vector<ManyCell>& list, int64_t* units) {
             const int l = (m.old & 0x80) ? get(m.old, ch) : (ch == 1 ? emit_of(m.old) : 0);
             if (l) g_remq->push_back(pack(m.x, m.y, m.z, l));
         }
+        // The changed cells first, over all six sides: what a new shape closes was open to the light that goes now (a neighbour that was not lit from here gets its light back by the spreading).
+        const size_t seeds = g_remq->size();
+        const bool closed = S.closed_on;
         for (size_t h = 0; h < g_remq->size(); ++h) {
             const uint32_t e = (*g_remq)[h];
             ++L.visited;
             const int el = int(e >> 24);
+            S.closed_on = closed && h >= seeds;
             around(e, [&](int nx, int ny, int nz, bool down) { darken_look(ch, nx, ny, nz, el, down, lamps); });
         }
+        S.closed_on = closed;
         g_remq->clear();
         for (const uint32_t e : lamps)
             around(e, [&](int nx, int ny, int nz, bool) { raise(1, nx, ny, nz, int(e >> 24) - 1); });
         for (const ManyCell& m : list) {
             const uint8_t now = slot(idx(m.x, m.y, m.z));
             if (now & 0x80) {   // open now: what stands round it shines in
-                if (ch == 0 && m.y + 1 >= S.sy) raise(0, m.x, m.y, m.z, 7);
+                if (ch == 0 && m.y + 1 >= S.sy && !(closed_byte(S.cells[idx(m.x, m.y, m.z)]) & 8)) raise(0, m.x, m.y, m.z, 7);
                 around(pack(m.x, m.y, m.z, 0), [&](int nx, int ny, int nz, bool) {
                     const uint8_t n = slot(idx(nx, ny, nz));
                     if (n & 0x80) { if (get(n, ch) > 1) g_addq->push_back(pack(nx, ny, nz, 0)); }

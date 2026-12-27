@@ -90,6 +90,18 @@ int main(int argc, char** argv) {
         if (!vx::light_check()) ++badr; } }
   }
   CHECK(badl == 0, "light differs from the flood in %ld cells", badl); CHECK(badr == 0, "repairs differ from a relight %ld times", badr); printf("light: %ld edits, %ld cells wrong, %ld relights differ\n", edits, badl, badr);
+  // 3b. boxes and balls of more than 64 cells (their light is repaired in one go): equal to a relight from nothing, with shapes, plants and lamps among what goes and what comes
+  { long many = 0, badm = 0, stale = 0;
+    for (int rep = 0; rep < 40; ++rep) {
+      vx::reset(); looks(rep % 4 != 3); world(24, 24, 24); int64_t u;   // (every fourth world without shapes: the way of a game that has none)
+      auto any = [&] { const int k = rnd(12); return k < 3 ? 0 : k < 5 ? 1 : k == 5 ? 2 : k == 6 ? 3 : k == 7 ? 4 : rep % 4 != 3 ? 10 + rnd(15) : 1; };
+      for (int i = 0; i < 2500; ++i) setb(rnd(24), rnd(24), rnd(24), any());
+      while (!vx::relight(&u)) {}
+      for (int i = 0; i < 25; ++i) {
+        const int x = rnd(18), y = rnd(18), z = rnd(18), id = rnd(2) ? 0 : any(); auto c = [](int a, int b, int d) { return int64_t(a) | int64_t(b) << 8 | int64_t(d) << 16; }; bool bad = false;
+        if (rnd(2)) vx::box(c(x, y, z), c(x + 4 + rnd(4), y + 3 + rnd(4), z + 4 + rnd(4)), id, rnd(4) ? -1 : 0, &u, &bad); else vx::ball(c(x + 3, y + 3, z + 3), 32 + rnd(48), id, -1, &u, &bad);
+        ++many; stale += !vx::lit(); badm += !vx::light_check(); } }
+    CHECK(stale == 0, "a big change left the light stale %ld times", stale); CHECK(badm == 0, "the light after a big change differs from a relight %ld times of %ld", badm, many); printf("light, big changes: %ld, %ld differ\n", many, badm); }
   // 4. walks against brute force, pick against the walk
   const long rays = N / 4;
   auto walks = [&](bool mirror) -> long {

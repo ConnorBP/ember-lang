@@ -175,9 +175,9 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
                     write_cell_phys(x, y, z, id, &u);
                     extra += u;
                 } else {
-                    if (small_mode == kMany) {   // (a plant's own light lies in xl)
+                    if (small_mode == kMany) {   // (the light of a plant's or a shape's cell lies in xl)
                         const int64_t i = col * g.sy + y;
-                        const bool was = g.xl_on && !(cur & 0x80) && cur != 0 && flags_cross(g.blk[cur].flags), will = id != 0 && flags_cross(g.blk[id].flags);
+                        const bool was = g.xl_on && !(cur & 0x80) && cur != 0 && g.blk[cur].open, will = id != 0 && g.blk[id].open;
                         g_many.push_back(ManyCell{uint8_t(x), uint8_t(y), uint8_t(z), was ? uint8_t(g.xl[i] | 0x80) : uint8_t(cur)});
                         if (g.xl_on && (was || will)) { g.xl[i] = will ? 0x80 : 0; touch_ptr(&g.xl[i]); }
                     }

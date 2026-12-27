@@ -379,6 +379,11 @@ int64_t land_step(int64_t budget, LandRule rule, void* ctx, int* made) {
     State& S = mut();
     *made = 0;
     if (!S.cells || !S.endless || W.active) return 0;
+    if (!lit()) {   // a change too big for a repair (or a new look of a lamp): the window is lit again, a slice a tick. A cart that draws with vox_draw does that there; one drawn by a shader has nobody else for it
+        int64_t u = 0;
+        relight(&u);
+        return u;
+    }
     const int64_t pcx = piece_of_cam(S.cx), pcz = piece_of_cam(S.cz);
     const int64_t bx = fl_shr(S.cx, 8), bz = fl_shr(S.cz, 8);
     // what a tick did not use (or went over) is carried to the next one, so that a stage that does not fit does not waste the tick: the mean is the budget, the most a tick spends is the budget and the carry

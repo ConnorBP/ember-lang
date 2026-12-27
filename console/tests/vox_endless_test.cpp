@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <random>
 #include <tuple>
 #include <string>
 #include <vector>
@@ -789,6 +790,55 @@ void hostile_land_tests() {
   const int64_t full = kept_after_jumps(0), capped = kept_after_jumps(30), loose = kept_after_jumps(1000000);
   ok(capped == 30 && loose > 30 && full > 0, "the pieces that keep changes are capped (a cap of 30 pieces keeps " + std::to_string(capped) + " changes, none capped " + std::to_string(loose) + ")");
   control("step 6 no cap on the pieces that keep changes (the store grows past the cap)", loose > 30);
+}
+
+// Boxes and balls of more than 64 cells beside the eye (a crater, a wall), over the borders of pieces: the light is right at once, so the near land stays ready. (It was lit again from nothing:
+// nothing was ready meanwhile, and in a world drawn by a shader the coarse land stood there for good.)
+void big_change_tests() {
+  auto run = [](bool many, int64_t* low, int64_t* wrong) {
+    new_window(21, -70000, 40);
+    Land L;
+    for (int k = 0; k < 400 && vox::ready_radius_at(-70000 * 256, 40 * 256, 0) < 40; ++k) { pump(L); int64_t u; vox::relight(&u); }
+    vox::set_many(many);
+    std::mt19937 r(5);
+    auto n = [&](int k) { return int(r() % unsigned(k)); };
+    int64_t u = 0;
+    *low = 1 << 20; *wrong = 0;
+    for (int i = 0; i < 60; ++i) {
+      const int64_t x = -70000 - 24 + n(48), y = 14 + n(22), z = 40 - 24 + n(48);
+      const int what[6] = {0, 0, B_STONE, B_LAMP, B_WATER, B_PLANT}, id = what[n(6)];
+      bool bad = false;
+      if (n(2)) vox::box(vox::wide_place(x, y, z), vox::wide_place(x + 4 + n(9), y + 3 + n(4), z + 4 + n(9)), id, -1, &u, &bad);
+      else vox::ball(vox::wide_place(x, y, z), 24 + n(32), id, -1, &u, &bad);   // (a radius of 6 to 13 blocks)
+      *low = std::min(*low, vox::ready_radius_at(-70000 * 256, 40 * 256, 0));
+      *wrong += !vox::lit() || !vox::light_check();
+      for (int k = 0; k < 400 && !vox::lit(); ++k) vox::relight(&u);
+    }
+    vox::set_many(true);
+  };
+  int64_t low = 0, wrong = 0, low_old = 0, wrong_old = 0;
+  run(true, &low, &wrong);
+  run(false, &low_old, &wrong_old);
+  ok(low >= 40, "a box or a ball of more than 64 cells leaves the near land ready (lowest: " + std::to_string(low) + " blocks)");
+  ok(wrong == 0, "and its light is right at once, over the borders of pieces too (" + std::to_string(wrong) + " of 60 wrong)");
+  // a change beyond the repair's reach (40 x 30 x 40 blocks): the console's own tick lights the window again, nobody has to draw
+  auto huge = [](int steps, int* ticks) {
+    new_window(22, 5000, 5000);
+    Land L;
+    for (int k = 0; k < 400 && vox::ready_radius_at(5000 * 256, 5000 * 256, 0) < 40; ++k) { pump(L); int64_t u; vox::relight(&u); }
+    int64_t u = 0;
+    bool bad = false;
+    vox::box(vox::wide_place(4980, 12, 4980), vox::wide_place(5019, 41, 5019), 0, -1, &u, &bad);
+    const bool gone = vox::ready_radius_at(5000 * 256, 5000 * 256, 0) == 0;
+    int made = 0;
+    for (*ticks = 0; *ticks < steps && vox::ready_radius_at(5000 * 256, 5000 * 256, 0) < 40; ++*ticks) vox::land_step(vox::kLandTickBudget, &land_rule, &L, &made);
+    return gone && vox::ready_radius_at(5000 * 256, 5000 * 256, 0) >= 40 && vox::light_check();
+  };
+  int ticks = 0, none = 0;
+  const bool back = huge(60, &ticks);
+  ok(back, "after a change of 48,000 cells the near land is back after " + std::to_string(ticks) + " ticks of the console, without a draw call");
+  control("the same with no tick of the console (nothing is ready)", !huge(0, &none));
+  control("the world lit again after every big change (ready then: " + std::to_string(low_old) + " blocks)", low_old < 40 && wrong_old > 0);
 }
 
 // ------------------------------------------------------------------ Ember carts: @land, natives, the log
@@ -2309,6 +2359,7 @@ int main(int argc, char** argv) {
   land_tests();
   step_tests();
   hostile_land_tests();
+  big_change_tests();
   cart_tests();
   things_tests();
   wake_tests();
