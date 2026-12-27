@@ -55,14 +55,14 @@ fn ll_load_step() {
     }
 }
 // leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
-// Asked once a tick while the title waits (g_ll_go). A store that is full, refuses or is damaged (bits 2, 4, 16) is never waited for: it would never end, and a new world is
-// the one thing that frees a full store. Ten seconds are the most.
+// Asked once a tick while the title waits (g_ll_go). A store that is full or refuses (bit 2) is never waited for: it takes nothing, and a new world is the one thing that
+// frees it. A new world does not wait for a store with a damaged region or full world files either (bits 4, 16). Thirty seconds are the most.
 fn ll_leave_ok() -> bool {
     if (g_world != 3) { return true; }
     let s: i64 = vox_saved();
-    if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }
+    if ((s & 1) == 0 || (s & 2) != 0 || (g_ll_go == 4 && (s & 20) != 0)) { g_ll_wait = 0; return true; }
     g_ll_wait += 1;
-    if (g_ll_wait > 600) { g_ll_wait = 0; return true; }
+    if (g_ll_wait > 1800) { g_ll_wait = 0; return true; }
     return false;
 }
 

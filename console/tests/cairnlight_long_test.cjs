@@ -495,7 +495,7 @@ async function leftoversSection() {
     const r = await leavesFull(null, how);
     check(r.owed !== 0 && r.left, 'the store is full (vox_saved ' + r.owed + '): the title still ' + (how ? 'begins a new world (which is what frees it)' : 'goes to another world'));
   }
-  const bad = mutate(CART, 'if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }', 'if ((s & 1) == 0) { g_ll_wait = 0; return true; }');
+  const bad = mutate(CART, 'if ((s & 1) == 0 || (s & 2) != 0 || (g_ll_go == 4', 'if ((s & 1) == 0 || (g_ll_go == 4');
   control(!(await leavesFull(bad, 0)).left, 'a full store waited for: the title does not leave the Long Land');
 }
 
