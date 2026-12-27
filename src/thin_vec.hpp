@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
@@ -72,7 +73,8 @@ public:
     T* insert(const T* at, T v) { return insert(at, &v, &v + 1); }
     template <class It>
     T* insert(const T* at, It first, It last) {   // [first, last) must not lie in this vector
-        const size_t i = size_t(at - data()), n = size(), k = size_t(std::distance(first, last));
+        const T* const b = data();
+        const size_t i = size_t(std::distance(b, at)), n = size(), k = size_t(std::distance(first, last));
         if (k == 0) return data() + i;
         if (n + k > capacity()) grow(std::max(n + k, n * 2));
         T* d = vals();
@@ -83,7 +85,8 @@ public:
     }
     T* erase(const T* at) { return erase(at, at + 1); }
     T* erase(const T* first, const T* last) {
-        const size_t i = size_t(first - data()), k = size_t(last - first), n = size();
+        const T* const b = data();
+        const size_t i = size_t(std::distance(b, first)), k = size_t(std::distance(first, last)), n = size();
         if (k == 0) return data() + i;
         T* d = vals();
         std::memmove(d + i, d + i + k, (n - i - k) * sizeof(T));
