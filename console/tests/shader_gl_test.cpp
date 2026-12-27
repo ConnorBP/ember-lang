@@ -1876,7 +1876,10 @@ void shapes_endless_tests(ShaderGl& sg, const std::string& repo) {
       return good && last >= 112;
     };
     std::vector<uint8_t> g1, g2, c1, c2; int gk = 0, ck = 0, gb = 0, cb = 0;
-    const bool gok = run(1, g1, g2, gk, gb), cok = run(0, c1, c2, ck, cb);
+    sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed);   // (with the coarse start, as the console has it by default)
+    const bool gok = run(1, g1, g2, gk, gb);
+    aim_rest(sg);
+    const bool cok = run(0, c1, c2, ck, cb);
     Diff d1, d2;
     const bool m1 = gok && cok && chip_matches(g1, c1, &d1) && d1.total <= 40, m2 = gok && cok && chip_matches(g2, c2, &d2) && d2.total <= 40;
     std::printf("SHAPES_BOTH_WORLDS one run, bounded then endless: kinds seen %d (3: both), shapes in view in %d of 2 pictures; bounded %d px differ from the processor, endless %d px (%d inside a face)\n",

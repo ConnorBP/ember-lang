@@ -404,13 +404,14 @@ void walk_picture_tests() {
 // is moved one 256th of a block at a time over a border of the pieces. The picture one step before and one step after the crossing must differ no more than two pictures one step apart
 // elsewhere: the spots of the haze, the foam, the waves and the lamps' flicker are functions of the place, not of the window. Control: `vox_home` taken out of the text (every place read as the
 // window's) makes every wave and spot jump at the crossing.
-std::string home_cart(const std::string& repo, bool without_home) {
+std::string home_cart(const std::string& repo, bool without_home, int axis, long long start) {
   std::string t;
   if (!read_file(repo + "/console/carts/cairnlight.ember", t)) return std::string();
   t = repl(t, "@on_tick\nfn tick() {", "fn cl_inner_tick() {");
   t = repl(t, "@land\nfn ll_land(", "fn ll_land(");
   t = repl(t, "@far\nfn ll_far(", "fn ll_far(");
   if (without_home) { t = repl(t, "let hx: i64 = vox_home(0);", "let hx: i64 = 0;"); t = repl(t, "let hz: i64 = vox_home(1);", "let hz: i64 = 0;"); }
+  t += "const HJ_AXIS: i64 = " + std::to_string(axis) + ";\nconst HJ_START: i64 = " + std::to_string(start) + ";\n";
   t += R"EMBER(
 @land
 fn hj_land(x0: i64, z0: i64) {
@@ -429,29 +430,32 @@ global bn_t: i64 = 0; global bn_x: i64 = 0;
 @on_tick
 fn tick() {
     gl_force = 1;
-    if (bn_t == 0) { ll_load_pictures(); ll_load_blocks(); g_world = 3; g_mode = M_PLAY; g_set_view = 2; vox_endless(1); bn_x = 99999999 * 256 + 128; }
+    if (bn_t == 0) { ll_load_pictures(); ll_load_blocks(); g_world = 3; g_mode = M_PLAY; g_set_view = 2; vox_endless(1); bn_x = HJ_START * 256 + 128; }
     bn_t += 1;
     if (btn(0)) { bn_x += 64; } if (btn(1)) { bn_x += 1; } if (btn(2)) { bn_x -= 64; } if (btn(3)) { bn_x -= 1; }
-    g_time = 9000; g_px = bn_x; g_py = 22 * 256; g_pz = (0 - 50000000) * 256 + 1280; g_wet = 0; g_mprog = 0;
-    view_setup(bn_x, 22 * 256 + EYE, g_pz, 600, 0 - 110, false); gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1;
+    // (the eye moves along x, or along z: HJ_AXIS)
+    g_time = 9000; g_px = HJ_AXIS == 0 ? bn_x : 99999999 * 256 + 128; g_py = 22 * 256; g_pz = HJ_AXIS == 0 ? (0 - 50000000) * 256 + 1280 : bn_x; g_wet = 0; g_mprog = 0;
+    view_setup(g_px, 22 * 256 + EYE, g_pz, 600, 0 - 110, false); gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1;
     vox_mark(0 - 1, 0, 0); set_sky(); gl_draw();
 }
 )EMBER";
   return t;
 }
 struct HomePic { Pic pic; int64_t home = 0; };
+int g_home_axis = 0;   // the axis the eye moves along: home's x (0) or z (1)
 HomePic home_snap() {   // the picture of the tick just drawn, and home as the shader had it
   HomePic h;
   h.pic.idx.assign(ec_framebuffer(), ec_framebuffer() + 23040);
   const uint8_t* lp = ec_light_plane();
   h.pic.lvl.assign(lp ? lp : ec_framebuffer(), (lp ? lp : ec_framebuffer()) + 23040);
-  h.home = vox::home_low(0);
+  h.home = vox::home_low(g_home_axis);
   return h;
 }
-struct HomeResult { int within = -1, across = -1; bool crossed = false; };
-HomeResult home_jump(const std::string& repo, bool without_home) {
+struct HomeResult { int within = -1, across = -1; bool crossed = false; long long from = 0, to = 0; };
+HomeResult home_jump(const std::string& repo, bool without_home, int axis = 0, long long start = 99999999) {
   HomeResult r;
-  const std::string cart = home_cart(repo, without_home);
+  g_home_axis = axis;
+  const std::string cart = home_cart(repo, without_home, axis, start);
   if (cart.empty()) return r;
   ec_shade_host(0);
   if (!load_cart(cart)) return r;
@@ -461,16 +465,16 @@ HomeResult home_jump(const std::string& repo, bool without_home) {
     if (t % 4 == 0 && t > 300 && vox::ready_radius(&u) >= 112 && ec_far_info(3) >= 126 && ec_far_info(2) >= 126) break;
   }
   ec_tick(0);
-  const int64_t h0 = vox::home_low(0);
-  for (int t = 0; t < 400 && vox::home_low(0) == h0; ++t) ec_tick(1);   // a quarter of a block a tick, forward, until home moves
-  const int64_t h1 = vox::home_low(0);
+  const int64_t h0 = vox::home_low(axis);
+  for (int t = 0; t < 400 && vox::home_low(axis) == h0; ++t) ec_tick(1);   // a quarter of a block a tick, forward, until home moves
+  const int64_t h1 = vox::home_low(axis);
   if (h1 == h0) return r;
   std::vector<HomePic> seq;
   seq.push_back(home_snap());
   for (int k = 0; k < 200; ++k) { ec_tick(8); seq.push_back(home_snap()); if (seq.back().home != h1) break; }   // one 256th of a block back a tick, until home moves back
   const size_t n = seq.size();
   if (n < 2 || seq[n - 1].home == h1) return r;
-  r.crossed = true;
+  r.crossed = true; r.from = h0; r.to = h1;
   r.across = diff_px(seq[n - 2].pic, seq[n - 1].pic);
   ec_tick(8); const HomePic a = home_snap();
   ec_tick(8); const HomePic b = home_snap();
@@ -484,6 +488,14 @@ void home_jump_tests(const std::string& repo) {
   ok(good.crossed && good.across <= good.within + 300, "home jump: Cairnlight's land and sea differ across a border of the pieces no more than one step elsewhere (" + std::to_string(good.across) + " px against " + std::to_string(good.within) + ")");
   const HomeResult bad = home_jump(repo, true);
   control("vox_home left out of Cairnlight's shaders: every spot and wave jumps at the crossing", bad.crossed && bad.across > bad.within + 1500);
+  // The waves and the foam take the place modulo a power of two, so that a float holds it: where that wraps (home over a multiple of it, here in z and in x) nothing may jump either.
+  // Every sine is a whole number of turns in 256 blocks, and the foam's noise must come round too (its lattice repeats every 1,024 cells: 3.5 cells a block need 4,096 blocks).
+  for (int axis = 1; axis >= 0; --axis) {
+    const long long start = axis ? -50003841LL : 100003967LL;   // (home is the eye's piece less 128: it goes over a multiple of 4,096 one block on)
+    const HomeResult w = home_jump(repo, false, axis, start);
+    ok(w.crossed && ((w.from ^ w.to) & ~4095LL) != 0, std::string("home wrap: home went over a multiple of 4,096 blocks in ") + (axis ? "z" : "x") + " (" + std::to_string(w.from) + " to " + std::to_string(w.to) + ")");
+    ok(w.crossed && w.across <= w.within + 300, std::string("home wrap: where the place modulo 4,096 wraps in ") + (axis ? "z" : "x") + ", Cairnlight's waves and foam do not jump (" + std::to_string(w.across) + " px against " + std::to_string(w.within) + ")");
+  }
 }
 }  // namespace
 

@@ -362,10 +362,10 @@ fn land(x: f32, y: f32) -> i64 {
     // an endless world counts its places from home, which jumps 16 blocks: what is hashed or drawn by place takes the true place (0 in the islands)
     let hx: i64 = vox_home(0);
     let hz: i64 = vox_home(1);
-    // the waves and the foam run on the true place too, taken modulo 1024: every frequency below is a whole number of turns in 256 blocks, so the sines do not jump when home does,
-    // and the foam's noise (whole numbers of cells in 1,024 blocks) keeps its lattice
-    let ox: f32 = (hx & 1023) as f32;
-    let oz: f32 = (hz & 1023) as f32;
+    // the waves and the foam run on the true place too, taken modulo 4,096: every frequency below is a whole number of turns in 256 blocks, so the sines do not jump where that wraps,
+    // and the foam's noise (its lattice repeats every 1,024 cells; 3.5 and 1.75 cells a block come round in 4,096 blocks) keeps its lattice
+    let ox: f32 = (hx & 4095) as f32;
+    let oz: f32 = (hz & 4095) as f32;
     // the whole reach in every direction: the cairns and the peaks are the goals, and a cut for steep rays took the tops of the tall ones away
     let h: Hit = vox_see(x, y, gl_reach);   // the engine walks the ray in a pass of its own, before these colours (measured on the handheld: a third less time on the chip)
     // the sky's colour and brightness, once a pixel: for the sky in the look's own direction, for the land at the horizon (what far land turns into, what flat water mirrors)
@@ -462,7 +462,7 @@ fn land(x: f32, y: f32) -> i64 {
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
                     // its width breathes slowly; a soft noise cuts it into two flat steps
-                    let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.9081 + az * 0.7118);
+                    let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.908117 + az * 0.711767);
                     let cut: f32 = plain ? 0.5 : mix(0.5, gl_noise(ax * 3.0 + t * 0.5, az * 3.5 - t * 0.3), near);
                     foam = (1.0 - e / 0.6) * 1.3 - cut * 0.75 + breath;
                 }
@@ -471,7 +471,7 @@ fn land(x: f32, y: f32) -> i64 {
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
                     // two waves that bend each other and drift the same way: crests up, troughs down
-                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.3071 - t * 1.7 + 1.9 * sin(az * 1.1045 + ax * 0.4418 - t * 0.6)) * sin(az * 2.8962 - t * 1.3 + 1.7 * sin(ax * 0.9081 - az * 0.4909 - t * 0.5));
+                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.307107 - t * 1.7 + 1.9 * sin(az * 1.104466 + ax * 0.441786 - t * 0.6)) * sin(az * 2.896156 - t * 1.3 + 1.7 * sin(ax * 0.908117 - az * 0.490874 - t * 0.5));
                     let crest: f32 = ripple * near;
                     // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
                     let dy: f32 = 0.0 - d.y;
@@ -493,7 +493,7 @@ fn land(x: f32, y: f32) -> i64 {
                         if (m <= 1 && h.far < 9.0 && gl_noise(gx * 1.75, gz * 1.75) > 0.70 + h.far * 0.02) { col = ground_colour(fl % 64); b = b * 0.72; }
                         // and light dances on it, by day only
                         if (gl_day > 0.5 && sk > 0.5) {
-                            let ln: f32 = abs(sin(gx * 2.1108 + t * 0.9 + sin(gz * 1.6935 - t * 0.5))) + abs(sin(gz * 2.3071 - t * 0.7 + sin(gx * 1.3008 + t * 0.4)));
+                            let ln: f32 = abs(sin(gx * 2.110758 + t * 0.9 + sin(gz * 1.693515 - t * 0.5))) + abs(sin(gz * 2.307107 - t * 0.7 + sin(gx * 1.300816 + t * 0.4)));
                             if (ln < 0.5 * near) { b = b * 1.2; }
                         }
                     }
@@ -521,7 +521,7 @@ fn land(x: f32, y: f32) -> i64 {
                 // water seen from the side or from under the surface: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
                 let ax: f32 = h.at.x + ox;
                 let az: f32 = h.at.z + oz;
-                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3071 + t * 1.7 + sin(az * 1.1045 + t * 0.6)) * sin(az * 2.8962 - t * 1.3 + sin(ax * 0.9081 - t * 0.5));
+                let ripple: f32 = plain ? 0.0 : sin(ax * 2.307107 + t * 1.7 + sin(az * 1.104466 + t * 0.6)) * sin(az * 2.896156 - t * 1.3 + sin(ax * 0.908117 - t * 0.5));
                 col = ripple > 0.62 ? C_MIST : C_TIDE;
                 b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
                 let nx: f32 = ripple * 0.05;

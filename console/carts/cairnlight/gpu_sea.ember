@@ -3,8 +3,8 @@
 // ---- under water ----
 // the light the waves throw down: 1 in the bright lines of the net, 0 between them (x, z: where the beam came through the surface)
 fn sea_net(x: f32, z: f32, t: f32) -> f32 {
-    let a: f32 = x * 1.6935 + 1.3 * sin(z * 1.1045 + t * 0.7);
-    let b: f32 = z * 1.8899 + 1.3 * sin(x * 1.3008 - t * 0.6);
+    let a: f32 = x * 1.693515 + 1.3 * sin(z * 1.104466 + t * 0.7);
+    let b: f32 = z * 1.889864 + 1.3 * sin(x * 1.300816 - t * 0.6);
     return 1.0 - 0.5 * (abs(sin(a + t * 0.5)) + abs(sin(b - t * 0.4)));
 }
 // the whole picture while the eye is under water: one pass, a program of its own. The walk's result is read at a place a pixel or two beside this one (the water bends the look),
@@ -24,8 +24,8 @@ fn sea(x: f32, y: f32) -> i64 {
     // frequency is a whole number of turns in 256 blocks, so nothing jumps when home does
     let hx: i64 = vox_home(0);
     let hz: i64 = vox_home(1);
-    let ox: f32 = (hx & 1023) as f32;
-    let oz: f32 = (hz & 1023) as f32;
+    let ox: f32 = (hx & 4095) as f32;
+    let oz: f32 = (hz & 4095) as f32;
     let h: Hit = vox_see(bx, by, gl_reach);
     let dth: f32 = dither(x, y);
     let up: f32 = max(gl_surf - eye.y, 0.2);
@@ -62,7 +62,7 @@ fn sea(x: f32, y: f32) -> i64 {
         // the surface from below: straight up the sky shines through (a round window), farther out it mirrors the dark water; slow swells bend the rim, nothing is cut into tiles
         let px: f32 = eye.x + ox + d.x * tl;
         let pz: f32 = eye.z + oz + d.z * tl;
-        let w: f32 = sin(px * 0.9081 + t * 0.9 + 1.2 * sin(pz * 0.7118 - t * 0.4)) + sin(pz * 1.1045 - t * 0.7 + 1.1 * sin(px * 0.5890 + t * 0.5));
+        let w: f32 = sin(px * 0.908117 + t * 0.9 + 1.2 * sin(pz * 0.711767 - t * 0.4)) + sin(pz * 1.104466 - t * 0.7 + 1.1 * sin(px * 0.589049 + t * 0.5));
         let fade: f32 = clamp(1.1 - tl * 0.08, 0.0, 1.0);
         let s: f32 = smoothstep(0.42, 0.80, d.y + 0.06 * w * fade);
         // the sun through the window: a bright spot that the swell pulls about
@@ -90,7 +90,7 @@ fn sea(x: f32, y: f32) -> i64 {
                 let px: f32 = ux + vx * s;
                 let pz: f32 = uz + vz * s;
                 q.at = eye + d * s;
-                let g: f32 = sin(px * 1.4972 + t * 0.35 + 1.4 * sin(pz * 0.4418 + t * 0.1)) + sin(pz * 1.6935 - t * 0.28);
+                let g: f32 = sin(px * 1.497165 + t * 0.35 + 1.4 * sin(pz * 0.441786 + t * 0.1)) + sin(pz * 1.693515 - t * 0.28);
                 ray = ray + w * smoothstep(0.6, 1.9, g) * vox_sunlit(q) * clamp(1.05 - 0.10 * (gl_surf - q.at.y), 0.2, 1.0);
             }
             rr = rr * 1.75;
