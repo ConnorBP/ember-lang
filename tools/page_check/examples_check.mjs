@@ -30,6 +30,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
   check(await S.boot(w, h, mobile), T('the page loads'));
   await section(T('guide button'), async () => {
     await openGuide(mobile);
+    await wait("document.querySelectorAll('.dx-openex').length >= 5", 20000);   // the guide's page is laid out a moment after the Docs open
     const n = await ev("document.querySelectorAll('code[data-example]').length"), b = await ev("document.querySelectorAll('.dx-openex').length");
     check(n >= 5 && b === n, T(n + ' examples named on the page, ' + b + ' buttons'));
     const names = await evj("Array.prototype.map.call(document.querySelectorAll('.dx-openex'), function (x) { return x.previousSibling.getAttribute('data-example'); })");
