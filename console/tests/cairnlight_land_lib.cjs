@@ -36,6 +36,20 @@ fn dr_ball(cx: i64, cy: i64, cz: i64, r: i64, id: i64) -> i64 {
     } } }
     return n;
 }
+fn dr_road(ax: i64, az: i64, k: i64, t0: i64, t1: i64) {
+    tracen(road_at(ax, az, k, 0));
+    for (let mut t: i64 = t0; t <= t1; t += 1) { road_at(ax, az, k, t); tracen(g_rd_x); tracen(g_rd_z); tracen(vox_get(g_rd_x, LL_SEA, g_rd_z)); tracen(vox_get(g_rd_x, LL_SEA + 2, g_rd_z)); }
+}
+fn dr_roadt(ax: i64, az: i64, k: i64, t0: i64, t1: i64) {          // for each t: the middle of the road, and the t and the road number the rule itself finds at that column
+    for (let mut t: i64 = t0; t <= t1; t += 1) {
+        road_at(ax, az, k, t); let x: i64 = g_rd_x; let z: i64 = g_rd_z;
+        ll_gather(x, z); ll_edges(x, z, 4);
+        let mut v: i64 = 0 - 1; let mut tt: i64 = 0 - 1;
+        for (let mut i: i64 = 0; i < ll_e_n; i += 1) { if (ll_e_ax[i] == ax && ll_e_az[i] == az && ll_e_k[i] == k) { v = ll_road1(x, z, i); tt = ll_r_t; } }
+        tracen(x); tracen(z); tracen(v); tracen(tt); tracen(ll_ground(x, z));
+    }
+    tracen(ll_bs_g0); tracen(ll_bs_g1);
+}
 fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 0) { g_ll_seed = a; }
     if (k == 1) { march_at(a, b); tracen(g_ma_x); tracen(g_ma_z); }
@@ -62,6 +76,8 @@ fn tick() {
     if (op == 9) { dr_api(load(51), load(52), load(53)); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
+    if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
+    if (op == 14) { dr_roadt(load(51), load(52), load(53), load(54), load(55)); }
     if (op == 10) { for (let mut y: i64 = 0; y < 64; y += 1) { tracen(vox_get(load(51), y, load(52))); } }
 }
 @shader
@@ -73,7 +89,7 @@ function loadFiles(repo, mut) {
   const rd = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
   const consts = rd('looks.ember').split('\n').filter((l) => /^const B_[A-Z_0-9]+: i64 = \d+;/.test(l)).join('\n') + '\n';
   const files = { 'consts.ember': consts, 'driver.ember': DRIVER + '\n', 'mathx.ember': rd('mathx.ember') };
-  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|village|caves|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
+  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|roads|village|caves|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
   if (mut) for (const n of Object.keys(files)) { const m = mut(files[n], n); if (m !== undefined) files[n] = m; }
   files['main.ember'] = 'import "consts.ember";\nimport "mathx.ember";\nimport "long_blocks.ember";\nimport "long_land.ember";\nimport "driver.ember";\n';
   return files;

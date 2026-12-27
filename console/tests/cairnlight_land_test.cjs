@@ -15,7 +15,7 @@ const control = async (name, mut, fn) => { const s = await lib.session(REPO, MOD
 const mutate = (file, from, to) => (t, n) => { if (n !== file) return undefined; if (t.split(from).length !== 2) throw new Error('control text not found exactly once in ' + file + ': ' + from); return t.replace(from, to); };
 
 const LAND = { MEADOW: 0, WOOD: 1, FEN: 2, TEETH: 3, RIME: 4, SANDS: 5, KETTLE: 6, CINDER: 7 };
-const BLOCK = { AIR: 0, SAND: 4, WATER: 5, CAIRN: 9, CRATE: 18, ICE: 42, SKYIRON: 43, RLEAF: 98, SLAG: 101, ROAD: 103 };
+const BLOCK = { AIR: 0, BOARDS: 12, SAND: 4, WATER: 5, CAIRN: 9, CRATE: 18, ICE: 42, SKYIRON: 43, RLEAF: 98, SLAG: 101, ROAD: 103 };
 // the first march of a kind, looking outward from home (a seed has all eight in 13 x 17 marches)
 function findMarch(s, kind, skip) {
   let n = 0;
@@ -41,6 +41,50 @@ async function seedCheck(s) {
   const diff = seen.some((q, i) => seen.some((q2, j) => q.split(':')[0] !== q2.split(':')[0] && q.split(':')[1] !== q2.split(':')[1]));
   return ok && diff;
 }
+// 4. bridges: a run of water along a road has its deck whole, or with ONE gap (a third of them); by hand home's north gap is 6, its south gap 8, its east whole. The road is followed
+// with road_at (the middle of it), one sample a block along the line; a sample is deck when a deck block lies in its cell or beside it (the road is 3 wide and the line is the rule's middle, rounded), so a gap measures up to 2 short.
+const DECK_Y = 18;
+async function crossings(s, ax, az, k) {
+  const l = s.op(13, ax, az, k, 0, 0)[0]; const mid = s.op(13, ax, az, k, l >> 1, l >> 1);
+  s.settle(mid[1], mid[2], 112);
+  const t0 = Math.max(0, (l >> 1) - 60), t1 = Math.min(l, (l >> 1) + 60);
+  const r = s.op(14, ax, az, k, t0, t1); const out = [];          // x, z, road, t, ground for each t of the road's middle; the rule's own ground says where the water is
+  let cur = null;
+  for (let i = 0; i + 4 < r.length - 2; i += 5) {
+    const x = r[i], z = r[i + 1];
+    if (r[i + 4] > 16) { if (cur) { out.push(cur); cur = null; } continue; }
+    const deck = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => s.op(7, x + dx, DECK_Y, z + dz)[0] === BLOCK.BOARDS);
+    if (!cur) { cur = []; cur.at = i / 5; }
+    cur.push(deck);
+  }
+  if (cur) out.push(cur);
+  const res = out.filter((c) => c.length >= 4); res.midi = (r.length - 2) / 10; return res;          // a crossing: a run of water along the road (a puddle on the way is no bridge)
+}
+function gaps(run) {      // the runs of missing deck inside a crossing: [{len, edge: it touches an end of the water}]
+  const g = []; let start = -1;
+  for (let i = 0; i <= run.length; i++) {
+    const missing = i < run.length && !run[i];
+    if (missing && start < 0) start = i;
+    if (!missing && start >= 0) { g.push({ len: i - start, edge: start === 0 || i === run.length }); start = -1; }
+  }
+  return g;
+}
+async function bridgesOf(s, edges) {
+  let ok = true, seen = 0;
+  for (const [ax, az, k, want] of edges) {
+    const runs = await crossings(s, ax, az, k);
+    const midi = runs.midi; runs.sort((p, q) => Math.abs(p.at + p.length / 2 - midi) - Math.abs(q.at + q.length / 2 - midi));
+    for (const run of (want > 0 ? runs.slice(0, 1) : runs)) {          // by hand: the crossing at the middle of the road; a pond along the road is no bridge
+      const g = gaps(run).filter((q) => !q.edge); seen++;
+      if (g.length > 1) { ok = false; console.log('  edge ' + [ax, az, k] + ': ' + g.length + ' gaps in one bridge'); }
+      if (want === 0 && g.length) { ok = false; console.log('  edge ' + [ax, az, k] + ': should be whole'); }
+      if (want > 0 && (g.length !== 1 || g[0].len < want - 2 || g[0].len > want + 1)) { ok = false; console.log('  edge ' + [ax, az, k] + ': gap ' + JSON.stringify(g) + ', wanted about ' + want); }
+      if (g.length === 1 && !want && (g[0].len < 3 || g[0].len > 10)) { ok = false; console.log('  edge ' + [ax, az, k] + ': gap of ' + g[0].len); }
+    }
+  }
+  return ok && seen > 0;
+}
+const HOME_EDGES = [[0, -1, 1, 6], [0, 0, 1, 8], [0, 0, 0, 0]];
 towers.what = 'every land has what it should round its tower (red leaves 30 to 60 within 3 of the bowl, sand to the rim, a pool of 9, ice, a pool at the vent, slag)';
 async function towers(s, seed) { return towersOf(s, [0, 1, 2, 3, 4, 5, 6, 7]); }
 async function towersOf(s, kinds) {
@@ -91,6 +135,15 @@ async function main() {
   await control('Sands without their sand', mutate('long_stands.ember', 'if (d >= 1 && d <= 14 && !(d == 2))', 'if (d >= 99)'), (c) => towersOf(c, [LAND.SANDS]));
   await control('Fens without their pool', mutate('long_stands.ember', 'dx * dx + dz * dz <= r * r)', 'dx * dx + dz * dz < 0)'), (c) => towersOf(c, [LAND.FEN]));
   await control('Cinderlands without their slag', mutate('long_stands.ember', 'if (d == 2) { vox_set(x, fy + LL_BOWL, z, B_SLAG); }', 'if (d == 99) { vox_set(x, fy + LL_BOWL, z, B_SLAG); }'), (c) => towersOf(c, [LAND.CINDER]));
+  // 4. bridges
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 6)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed);
+    const edges = HOME_EDGES.slice(); for (let i = 0; i < (QUICK ? 6 : 14); i++) edges.push([(i * 5) % 7 - 3, (i * 3) % 7 - 3, i & 1, -1]);
+    check(await bridgesOf(c, edges), 'seed ' + seed + ': bridges are whole or have one gap of 5 to 9; home north 6, south 8, east whole');
+    s.other.push(...c.other);
+  }
+  await control('bridges with the old random holes', mutate('long_roads.ember', 'if (t >= ll_bs_g0 && t < ll_bs_g1) { return; }', 'if (t >= ll_bs_g0 && t < ll_bs_g1 || (hash(x, z) & 3) == 0) { return; }'), (c) => bridgesOf(c, HOME_EDGES));
+  await control('bridges without a gap by hand', mutate('long_roads.ember', 'g = 6; }', 'g = 0; }'), (c) => bridgesOf(c, HOME_EDGES));
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');
