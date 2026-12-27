@@ -10,6 +10,11 @@
 // stack may also be smaller than the caller's, so a refusal of the depth guards on a helper says nothing about the cart).
 // When no helper can be started, the calling thread does everything.
 //
+// for_each_on(threads, n, fn, own): the same, and `own()` runs once on the CALLING thread, beside the helpers, before the calling thread takes its
+// share of the indexes. A helper has the stack the platform gives a new thread (512 KB on macOS, 2 MB on Linux when the limit is "unlimited"),
+// the calling thread has the program's: work that is sized for the stack of the loading thread (the shaders of a cart) must be
+// `own`, never an index. An exception out of `own` counts like one out of fn.
+//
 // The web build (EMBER_WASM_INTERP) has no threads: there the calling thread does everything.
 #pragma once
 #include <atomic>
@@ -27,8 +32,8 @@ namespace ember::console {
 
 inline constexpr int kMaxLoadThreads = 8;
 
-template <class F>
-bool for_each_on(int threads, size_t n, F&& fn) {
+template <class F, class Own>
+bool for_each_on(int threads, size_t n, F&& fn, Own&& own) {
     std::atomic<size_t> next{0};
     std::atomic<bool> failed{false};
     auto work = [&]() noexcept {
@@ -52,13 +57,20 @@ bool for_each_on(int threads, size_t n, F&& fn) {
             catch (const std::system_error&) { break; }   // no more threads on this machine: fewer helpers
         }
     }
+    try { own(); } catch (...) { failed.store(true, std::memory_order_relaxed); }
     work();
     for (std::thread& h : helpers) h.join();
 #else
     (void)threads;
+    try { own(); } catch (...) { failed.store(true, std::memory_order_relaxed); }
     work();
 #endif
     return !failed.load(std::memory_order_relaxed);
+}
+
+template <class F>
+bool for_each_on(int threads, size_t n, F&& fn) {
+    return for_each_on(threads, n, static_cast<F&&>(fn), [] {});
 }
 
 }  // namespace ember::console

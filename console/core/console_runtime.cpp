@@ -311,7 +311,7 @@ struct ShaderJob {
     }
 };
 
-// Every function of the checked program lowered on `threads` threads (and `shaders` run beside them), one result per function in the program's
+// Every function of the checked program lowered on `threads` threads (and `shaders` run beside them, on the calling thread), one result per function in the program's
 // order. Empty: lower them one after the other on this thread instead (one thread, a tiny program, an exception, a shader that was refused, or a
 // cart over kMaxCartInstrs, whose message names the function at which the limit was passed).
 struct Lowered { ThinFunction fn; ThinCallFacts facts; };
@@ -329,19 +329,19 @@ std::vector<Lowered> lower_ahead(Module& m, int threads, ShaderJob& shaders) {
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
     out.resize(n);
     std::atomic<size_t> instrs{0};
-    const size_t first = shaders.prep ? 1 : 0;   // the shaders are the longest single piece: they go first
-    const bool ok = for_each_on(threads, n + first, [&](size_t i) {
-        if (i < first) {
-            shaders.run(m);
-            if (!shaders.ok) throw std::runtime_error("shader");   // the cart is refused: the functions are not needed any more
-            return;
-        }
-        const size_t k = order[i - first].second;
+    const bool ok = for_each_on(threads, n, [&](size_t i) {
+        const size_t k = order[i].second;
         out[k].fn = lower_function(funcs[k], m.ctx);
         out[k].facts = thin_call_facts(out[k].fn);
         size_t c = 0;
         for (const ThinBlock& b : out[k].fn.blocks) c += b.instrs.size();
         if (instrs.fetch_add(c, std::memory_order_relaxed) + c > kMaxCartInstrs) throw std::length_error("too many instructions");
+    }, [&] {
+        // The shaders, on this thread: their work is sized for the stack of the thread that loads, and a helper's stack can be a
+        // fraction of it (load_workers.hpp).
+        if (!shaders.prep) return;
+        shaders.run(m);
+        if (!shaders.ok) throw std::runtime_error("shader");   // the cart is refused: the functions are not needed any more
     });
     if (!ok) out.clear();
     return out;

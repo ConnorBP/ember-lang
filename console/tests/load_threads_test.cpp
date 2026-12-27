@@ -7,7 +7,10 @@
 //     instruction limit (the function at which it is passed).
 //   * An indirect call whose layout no function has: its number in the code does not depend on the order of emission. The control: a table that
 //     is not frozen gives numbers by order.
-//   * for_each_on itself: every index once, an exception comes back as false and nothing is left running.
+//   * for_each_on itself: every index once, an exception comes back as false and nothing is left running; its `own` job runs on the calling thread.
+//   * A shader with a long expression, where a helper's stack is a fraction of the loading thread's (every helper on macOS; here the test starts
+//     itself again with a small stack limit, which is what a new thread gets, and raises the limit of its own stack): the shaders
+//     are written on the loading thread, whose stack the load is sized for.
 #include "call_layout.hpp"
 #include "ember_console.hpp"
 #include "load_workers.hpp"
@@ -17,9 +20,24 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+#if defined(__linux__)
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace dbg = ember::console::debug;
+
+// A build with a sanitizer needs several times the stack: the start with small helper stacks says nothing there.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define LOAD_THREADS_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define LOAD_THREADS_SANITIZED 1
+#endif
+#endif
 
 static int g_fail = 0, g_pass = 0;
 static void check(bool c, const std::string& m) {
@@ -80,9 +98,45 @@ static Seen look(const std::string& src, int threads, int ticks) {
     return s;
 }
 
-int main() {
+// A cart whose shader (and a function the shader calls) is one sum of `terms` terms.
+static std::string deep_shader_cart(int terms) {
+    std::string sum = "v";
+    for (int k = 0; k < terms; ++k) sum += " + v";
+    std::string src;
+    for (int k = 0; k < 12; ++k) src += "fn ok" + std::to_string(k) + "(x: i64) -> i64 {\n  return x * " + std::to_string(k) + " + 1;\n}\n";
+    src += "fn long_sum(v: i64) -> i64 {\n  return " + sum + ";\n}\n";
+    src += "@shader\nfn far(x: f32, y: f32) -> i64 {\n  let v: i64 = x as i64;\n  return lit(1 + (" + sum + " + long_sum(v)) % 7, 70);\n}\n";
+    src += "@on_tick\nfn tick() {\n  shade(far);\n}\n";
+    return src;
+}
+// The same on one thread and on several; 0 when it is. (450 terms: little for the stack of a loading thread. Which thread takes which piece
+// of work is not defined, so every number of threads loads it `rounds` times.)
+static int deep_shader_same(int rounds) {
+    const std::string src = deep_shader_cart(450);
+    const Seen one = look(src, 1, 2);
+    check(one.rc >= 0, "the cart with a long shader expression loads: " + first_line(one.diag));
+    for (int r = 0; r < rounds; ++r)
+        for (int t : {2, 3, 8}) { const Seen many = look(src, t, 2); check(one == many, "a long shader expression on " + std::to_string(t) + " threads differs in " + differs(one, many)); }
+    return g_fail ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
     using ember::console::for_each_on;
     const int kThreads[] = {2, 3, 8};
+#if defined(__linux__)
+    if (argc > 1 && std::strcmp(argv[1], "--small-helper-stacks") == 0) {
+        // Started again by the test below with a stack limit of 256 KB: that is what a new thread gets from here on. This thread's own stack
+        // may grow to the limit of the moment, so it gets its megabytes back.
+        rlimit rl{};
+        if (getrlimit(RLIMIT_STACK, &rl) != 0) return 77;
+        const rlim_t want = rlim_t(8) << 20;
+        rl.rlim_cur = rl.rlim_max == RLIM_INFINITY || rl.rlim_max > want ? want : rl.rlim_max;
+        if (rl.rlim_cur < (rlim_t(4) << 20) || setrlimit(RLIMIT_STACK, &rl) != 0) return 77;   // no room to give back: nothing to show
+        return deep_shader_same(4) == 0 ? 0 : 3;
+    }
+#else
+    (void)argc; (void)argv;
+#endif
 
     // ---- the helper ----
     for (int t : {0, 1, 2, 3, 8, 99}) {
@@ -94,6 +148,52 @@ int main() {
         check(for_each_on(t, 0, [&](size_t) { throw std::runtime_error("never"); }), "nothing to do is no failure");
         check(!for_each_on(t, 100, [&](size_t i) { if (i == 40) throw std::runtime_error("x"); }), "an exception comes back as false");
     }
+
+    {   // the `own` job: on the calling thread, once, also when there is nothing else to do; an exception out of it is a failure
+        const std::thread::id me = std::this_thread::get_id();
+        for (int t : {1, 3, 8})
+            for (size_t n : {size_t(0), size_t(1), size_t(200)}) {
+                std::atomic<int> runs{0}, done{0};
+                bool here = false;
+                const bool ok = for_each_on(t, n, [&](size_t) { done.fetch_add(1); }, [&] { runs.fetch_add(1); here = std::this_thread::get_id() == me; });
+                check(ok && runs.load() == 1 && here && size_t(done.load()) == n, "the own job runs once on the calling thread (" + std::to_string(t) + " threads, " + std::to_string(n) + " indexes)");
+            }
+        check(!for_each_on(3, 50, [&](size_t) {}, [] { throw std::runtime_error("own"); }), "an exception out of the own job comes back as false");
+    }
+
+    // ---- a shader that goes deep, with helpers whose stack is small ----
+    deep_shader_same(2);   // (on macOS every helper has 512 KB)
+#if defined(__linux__) && defined(LOAD_THREADS_SANITIZED)
+    std::printf("load_threads_test: a sanitizer build: the start with small helper stacks is skipped\n");
+#elif defined(__linux__)
+    {
+        rlimit rl{};
+        const bool have = getrlimit(RLIMIT_STACK, &rl) == 0;
+        const rlim_t small = rlim_t(256) << 10;
+        if (have && (rl.rlim_max == RLIM_INFINITY || rl.rlim_max >= (rlim_t(4) << 20))) {
+            std::fflush(nullptr);
+            const pid_t kid = fork();
+            if (kid == 0) {
+                rlimit low = rl;
+                low.rlim_cur = small;
+                if (setrlimit(RLIMIT_STACK, &low) != 0) _exit(77);
+                execl("/proc/self/exe", argv[0], "--small-helper-stacks", static_cast<char*>(nullptr));
+                _exit(77);
+            }
+            int st = 0;
+            const bool waited = kid > 0 && waitpid(kid, &st, 0) == kid;
+            // 0: the same on every number of threads. 3: not the same. A signal: a helper ran out of stack. Any other end is a place where
+            // the test cannot start itself again (77, or an emulator that takes the program's place and stops with its own code).
+            const bool done = waited && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+            const bool bad = !waited || WIFSIGNALED(st) || (WIFEXITED(st) && WEXITSTATUS(st) == 3);
+            if (!done && !bad) std::printf("load_threads_test: the small-stack start could not be set up here (ended with %d): skipped\n", WEXITSTATUS(st));
+            else check(done, "a long shader expression loads when the helpers have 256 KB of stack" +
+                                 std::string(waited && WIFSIGNALED(st) ? " (died of signal " + std::to_string(WTERMSIG(st)) + ")" : ""));
+        } else {
+            std::printf("load_threads_test: the stack limit cannot be raised again here: the small-stack start is skipped\n");
+        }
+    }
+#endif
 
     // ---- every bundled cart ----
     int carts = 0;
