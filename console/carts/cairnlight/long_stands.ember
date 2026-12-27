@@ -21,13 +21,22 @@ fn ll_stand_leaves(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {         // a t
         }
     } } }
 }
-fn ll_stand_sand(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {      // sand fills the stairwell, and lies round the tower in a slope from the rim of the bowl to the ground
-    for (let mut x: i64 = max(x0, fx - 14); x <= min(x0 + 15, fx + 14); x += 1) { for (let mut z: i64 = max(z0, fz - 14); z <= min(z0 + 15, fz + 14); z += 1) {
-        let d: i64 = max(abs(x - fx), abs(z - fz));
-        if (d >= 1 && d <= 14 && !(d == 2)) {
-            let top: i64 = fy + LL_BOWL - 1 - (d > 2 ? d - 2 : 0);
-            vox_box(at(x, max(fy - 2, 1), z), at(x, top, z), B_SAND, 0);
-        }
+fn ll_lf(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64) {          // red leaves where nothing stands, cut to the piece
+    let x0: i64 = max(ax, ll_px0); let x1: i64 = min(bx, ll_px0 + 15); let z0: i64 = max(az, ll_pz0); let z1: i64 = min(bz, ll_pz0 + 15);
+    if (x0 <= x1 && z0 <= z1) { vox_box(at(x0, ay, z0), at(x1, by, z1), B_RLEAF, 0); }
+}
+// the crown goes on round the head and one bough stands far over it: a red cap that one sees over the whole wood (outside of the 3 blocks that the bowl asks about)
+fn ll_stand_crown(fx: i64, fz: i64, y: i64) {
+    ll_b(fx + 3, y + 2, fz, fx + 3, y + 5, fz, B_WOOD); ll_lf(fx + 3, y + 4, fz - 2, fx + 7, y + 6, fz + 2); ll_lf(fx + 4, y + 7, fz - 1, fx + 6, y + 7, fz + 1);
+    for (let mut s: i64 = 0 - 1; s <= 1; s += 2) {
+        ll_lf(fx + 4 * s, y - 1, fz - 3, fx + 4 * s, y + 2, fz + 3); ll_lf(fx - 3, y - 1, fz + 4 * s, fx + 3, y + 2, fz + 4 * s);
+        ll_lf(fx + 5 * s, y, fz - 2, fx + 5 * s, y + 1, fz + 2); ll_lf(fx - 2, y, fz + 5 * s, fx + 2, y + 1, fz + 5 * s);
+    }
+}
+fn ll_stand_sand(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {      // sand fills the stairwell, and lies round the tower in a slope from the rim of the bowl down to the ground, one block at a step (24 blocks out where the knoll falls away)
+    for (let mut x: i64 = max(x0, fx - 24); x <= min(x0 + 15, fx + 24); x += 1) { for (let mut z: i64 = max(z0, fz - 24); z <= min(z0 + 15, fz + 24); z += 1) {
+        let d: i64 = max(abs(x - fx), abs(z - fz)); let h: i64 = ll_g[(x - x0) * 16 + z - z0] & 255; let top: i64 = fy + LL_BOWL - 1 - (d > 2 ? d - 2 : 0);
+        if (d >= 1 && d != 2 && top >= h) { vox_box(at(x, h, z), at(x, top, z), B_SAND, 0); }
     } }
 }
 fn ll_stand_slag(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {       // the bowl's rim and a ring of three blocks round the tower's top are slag already (wave 3 makes it run)
@@ -43,13 +52,17 @@ fn ll_stand_kettle(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {      // the po
     } }
 }
 fn ll_lake_here(mx: i64, mz: i64) -> bool { return (mx == 0 && mz == 0 - 1) || (hash(g_ll_seed * 7919 + mx * 19 + 7, mz * 23 + 2) & 1) == 0; }
+fn ll_pools(x0: i64, z0: i64) {          // the waters round a tower come before it: its foot stands in them
+    let i: i64 = ll_q[0]; let b: i64 = ll_t_b[i];
+    if (b == LL_FEN) { ll_stand_pool(x0, z0, ll_t_x[i], ll_t_z[i], ll_t_fy[i], 9, false); }
+    else if (ll_t_e[i] == 6) { ll_stand_pool(x0, z0, ll_t_x[i], ll_t_z[i], ll_t_fy[i], 11, true); }
+    else if (b == LL_KETTLE) { ll_stand_kettle(x0, z0, ll_t_x[i], ll_t_z[i], ll_t_fy[i]); }
+}
 fn ll_stands(x0: i64, z0: i64) {        // for a piece that lies near a fire (see ll_land)
     let i: i64 = ll_q[0]; let fx: i64 = ll_t_x[i]; let fz: i64 = ll_t_z[i]; let fy: i64 = ll_t_fy[i]; let b: i64 = ll_t_b[i];
     ll_px0 = x0; ll_pz0 = z0;
-    if (b == LL_FEN) { ll_stand_pool(x0, z0, fx, fz, fy, 9, false); }
-    else if (b == LL_WOOD) { ll_stand_leaves(x0, z0, fx, fz, fy); }
+    if (b == LL_WOOD) { ll_stand_leaves(x0, z0, fx, fz, fy); ll_stand_crown(fx, fz, fy + LL_BOWL); }
     else if (b == LL_SANDS) { ll_stand_sand(x0, z0, fx, fz, fy); }
-    else if (b == LL_RIME) { if (ll_lake_here(ll_t_ax[i], ll_t_az[i])) { ll_stand_pool(x0, z0, fx, fz, fy, 11, true); } }
-    else if (b == LL_KETTLE) { ll_stand_kettle(x0, z0, fx, fz, fy); }
     else if (b == LL_CINDER) { ll_stand_slag(x0, z0, fx, fz, fy); }
+    ll_tower_mark(i);
 }
