@@ -30,6 +30,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 const K = {};
 for (const f of fs.readdirSync(DIR)) { if (f.endsWith('.ember')) for (const m of fs.readFileSync(path.join(DIR, f), 'utf8').matchAll(/const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/g)) K[m[1]] = +m[2]; }
 const W = { COLD: 0, IDLE: 1, WALK: 2, DWELL: 3, LOST: 4, GIFT: 5 };
+const DOWN = -8920;          // the pitch (1/16 of 1/4096 turn) that points at the middle of a Wick one block ahead
 
 // ---- part A: the driver. Slot 50 is the command, 51.. its numbers; results come back as traced numbers ----
 const DRIVER = `
@@ -65,7 +66,7 @@ fn tick() {
     if (op == 12) { tracen(lw_use(0, 0, 0, 0) ? 1 : 0); tracen(fw_sp_n); tracen(fw_sp_t); }
     if (op == 13) { fw_st[load(51)] = load(52); }
     if (op == 14) { tracen(c_add(K_WING, load(51), load(52), load(53))); }
-    if (op == 15) { g_yaw16 = load(51); }
+    if (op == 15) { g_yaw16 = load(51); g_pitch16 = load(52); }
     if (op == 16) { tracen(fw_gd); tracen(inv_count(I_SILK)); tracen(inv_count(I_RESIN)); tracen(inv_count(I_CLAY)); tracen(inv_count(I_BRONZE)); tracen(inv_count(I_BROTH)); tracen(inv_count(I_KINDLING)); tracen(inv_count(I_COPPER)); tracen(inv_count(I_TIN)); tracen(thing_near(fw_bell_x(), fw_bell_z(), 0, 40)); }
     if (op == 17) { let a: u8[] = zt_buf[..]; let n: i64 = lf_save(a, 0); tracen(n); for (let mut i: i64 = 0; i < n; i += 1) { tracen(get32(a, i)); } }
     if (op == 18) { let a: u8[] = zt_buf[..]; zt_n = lf_save(a, 0); tracen(zt_n); }
@@ -83,7 +84,10 @@ fn tick() {
     if (op == 29) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; let u0: i64 = 0; lw_tick(); } }
     if (op == 30) { fw_far_draw(); tracen(fi_sx); tracen(fi_sy); }
     if (op == 40) { g_mode = M_PLAY; fw_sp_t = 0; zt_view(); g_hit = pick_at(REACH); tracen(aimed_id()); tracen(do_use_target() ? 1 : 0); tracen(fw_sp_t); tracen(g_mode == M_BAG ? 1 : 0); g_mode = M_PLAY; }
-    if (op == 42) { g_mode = M_PLAY; fw_sp_t = 0; zt_view(); g_hit = pick_at(REACH); let c: i64 = hit_cell(); let e: bool = is_none(c); tracen(fw_who(e ? 0 : aimed_id(), e ? 0 : px_of(c), e ? 0 : py_of(c), e ? 0 : pz_of(c))); cls(0); ll_hud(); zt_n = 0; for (let mut y: i64 = 89; y < 96; y += 1) { for (let mut x: i64 = 30; x < 130; x += 1) { if (pget(x, y) == C_ACCENT) { zt_n += 1; } } } tracen(zt_n); }
+    if (op == 42) { g_mode = M_PLAY; fw_sp_t = 0; g_play_t = load(51); g_aimc = 0 - 1; zt_view(); g_hit = pick_at(REACH); let c: i64 = hit_cell(); let e: bool = is_none(c); tracen(fw_who(e ? 0 : aimed_id(), e ? 0 : px_of(c), e ? 0 : py_of(c), e ? 0 : pz_of(c))); cls(0); ll_hud(); zt_n = 0; for (let mut y: i64 = 89; y < 96; y += 1) { for (let mut x: i64 = 30; x < 130; x += 1) { if (pget(x, y) == C_ACCENT) { zt_n += 1; } } } tracen(zt_n); }
+    if (op == 43) { g_mode = M_PLAY; fw_sp_t = 0; g_force_place = false; inv_add_n(B_BOARDS, 5); for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0 && g_inv_id[i] == B_BOARDS) { g_sel = i; } } zt_view(); g_hit = pick_at(REACH); let n0: i64 = inv_count(B_BOARDS); let ps: i64 = fi_ps; fi_ps = FP_EMPTY; tracen(place_or_use() ? 1 : 0); tracen(fw_sp_t); tracen(n0 - inv_count(B_BOARDS)); fi_ps = ps; g_mode = M_PLAY; }
+    if (op == 44) { ll_load_blocks(); vox_world(LL_WORLD_ID); tracen(vox_endless(g_ll_seed)); }
+    if (op == 45) { let a: u8[] = zt_buf[..]; zt_n = ll_save(a, 0); ll_load_save(a, 0, zt_n); tracen(fw_on); tracen(fw_n); }
     if (op == 41) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); }
 }
 `;
@@ -143,28 +147,44 @@ async function partA() {
   control(r.ws === 0 && g.get(g.vx - 2, g.vy + 2, g.vz - 2) !== K.B_BELL && g.get(g.vx + 2, g.vy + 2, g.vz + 2) !== K.B_LAMP, 'waking without the fire: 3,000 ticks, no lamp, no bell, no window (the control that the waking needs its fire)');
   // using a cold one
   let wx = g.wicks()[0]; const px = Math.floor(wx.x / 256) - 1, pz = Math.floor(wx.z / 256);
-  g.ready(px, g.vy, pz, 16384 * 1, 0);            // looks along +x at it
-  g.cmd(15, 16384);
+  g.ready(px, g.vy, pz, 16384 * 1, DOWN);            // looks along +x and down at it: a Wick is knee-high
+  g.cmd(15, 16384, DOWN);
   let u = g.cmd(12);
   check(u[0] === 1 && u[1] === -1 && u[2] > 0, 'USE on a cold Wick answers with the cold line (code -1)');
-  // the real USE button (do_use_target): a workstone pointed at, with a Wick sitting beside the line of sight, opens the workstone; the Wick answers when the ground is pointed at
+  // the real buttons (do_use_target, place_or_use) and the prompt. A Wick answers only when the crosshair is on it: a workstone behind it that is pointed at opens,
+  // a block is put down beside it, and the screen says which button talks when it is the Wick that is pointed at
   {
-    const ux = g.vx + 9, uz = g.vz - 14;                      // open ground north of the square
-    g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
-    for (let dx = 0; dx <= 3; dx++) for (let dz = 0; dz <= 1; dz++) { g.cmd(9, ux + dx, g.vy, uz + dz, 0); g.cmd(9, ux + dx, g.vy + 1, uz + dz, 0); }
-    g.cmd(41, 0, ux + 1, g.vy, uz + 1);                       // Wick 0 one block ahead, one to the side
-    g.cmd(9, ux + 2, g.vy + 1, uz, K.B_WORKSTONE);
-    g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
-    let d = g.cmd(40);
-    let h = g.cmd(42);
+    const ux = g.vx + 9, uz = g.vz - 14, AIM = -4660;         // open ground north of the square; AIM points over a Wick one block ahead at the block behind it
+    for (let dx = 0; dx <= 4; dx++) for (let dz = -1; dz <= 1; dz++) { g.cmd(9, ux + dx, g.vy, uz + dz, 0); g.cmd(9, ux + dx, g.vy + 1, uz + dz, 0); }
+    g.cmd(41, 0, ux + 1, g.vy, uz);                           // Wick 0 one block ahead
+    g.cmd(9, ux + 2, g.vy, uz, K.B_WORKSTONE);                // a workstone right behind it
+    g.ready(ux, g.vy, uz, 16384, AIM); g.cmd(15, 16384, AIM);
+    let h = g.cmd(42, 2000);
     check(h[0] === -1 && h[1] === 0, 'with the workstone pointed at the screen does not offer the Wick (who ' + h[0] + ', prompt pixels ' + h[1] + ')');
-    check(d[0] === K.B_WORKSTONE && d[1] === 1 && d[2] === 0 && d[3] === 1, 'USE on a workstone with a Wick beside it opens the workstone, the Wick does not take the button (aimed ' + d[0] + ', used ' + d[1] + ', speech ' + d[2] + ', bag ' + d[3] + ')');
-    g.cmd(9, ux + 2, g.vy + 1, uz, 0);
-    g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
+    let d = g.cmd(40);
+    check(d[0] === K.B_WORKSTONE && d[1] === 1 && d[2] === 0 && d[3] === 1, 'USE on a workstone with a Wick in front of it opens the workstone, the Wick does not take the button (aimed ' + d[0] + ', used ' + d[1] + ', speech ' + d[2] + ', bag ' + d[3] + ')');
+    g.cmd(9, ux + 2, g.vy, uz, 0);
+    g.ready(ux, g.vy, uz, 16384, AIM); g.cmd(15, 16384, AIM);
+    h = g.cmd(42, 2000);
+    check(h[0] === 0 && h[1] > 20, 'a Wick under the crosshair: the screen says which button talks to it (who ' + h[0] + ', prompt pixels ' + h[1] + ')');
+    h = g.cmd(42, 0);
+    check(h[0] === 0 && h[1] === 0, 'in the first seconds the prompt keeps off the panel of the controls (prompt pixels ' + h[1] + ')');
     d = g.cmd(40);
-    h = g.cmd(42);
-    check(h[0] === 0 && h[1] > 20, 'a Wick in front of you: the screen says which button talks to it (who ' + h[0] + ', prompt pixels ' + h[1] + ')');
     check(d[1] === 1 && d[2] > 0 && d[3] === 0, 'the same place without the workstone: USE reaches the Wick (used ' + d[1] + ', speech ' + d[2] + ')');
+    // a wall between: the Wick two blocks ahead, two blocks of wood before it, the crosshair on where it stands
+    g.cmd(41, 0, ux + 2, g.vy, uz); g.cmd(9, ux + 1, g.vy, uz, K.B_WOOD); g.cmd(9, ux + 1, g.vy + 1, uz, K.B_WOOD);
+    g.ready(ux, g.vy, uz, 16384, -5440); g.cmd(15, 16384, -5440);
+    h = g.cmd(42, 2000);
+    check(h[0] === -1 && h[1] === 0, 'a Wick behind a wall is not offered and not talked to through it (who ' + h[0] + ')');
+    g.cmd(9, ux + 1, g.vy, uz, 0); g.cmd(9, ux + 1, g.vy + 1, uz, 0);
+    g.ready(ux, g.vy, uz, 16384, -5440); g.cmd(15, 16384, -5440);
+    h = g.cmd(42, 2000);
+    check(h[0] === 0, 'the wall taken away: it is offered, two blocks ahead (who ' + h[0] + ')');
+    // the Wick one block to the side of the line of sight: the button that places and uses puts the block down, the Wick says nothing
+    g.cmd(41, 0, ux + 1, g.vy, uz + 1);
+    g.ready(ux, g.vy, uz, 16384, AIM); g.cmd(15, 16384, AIM);
+    d = g.cmd(43);
+    check(d[0] === 1 && d[1] === 0 && d[2] === 1, 'a block is put down beside a Wick: it does not take the button for placing (button answered ' + d[0] + ', speech ' + d[1] + ', boards put down ' + d[2] + ')');
     g.cmd(41, 0, Math.floor(wx.x / 256), g.vy, Math.floor(wx.z / 256));
   }
   // ---- the fire burns: the village wakes ----
@@ -184,6 +204,13 @@ async function partA() {
   g.ready(g.vx, g.vy, g.vz + 150); g.run(200);
   g.ready(g.vx, g.vy, g.vz - 22); r = g.run(600);
   check(r.on === 1 && r.ws >= 1 && g.get(g.vx + 2, g.vy + 2, g.vz + 2) !== K.B_LAMP && g.get(g.vx - 2, g.vy + 2, g.vz - 2) !== K.B_BELL && g.get(g.vx + 2, g.vy, g.vz + 2) === 0, 'a lamp and a bell that were dug away do not come back when the village is found again');
+  // the saved game is read again in the same run (the title, another world and back): the land is made anew, and the Wicks must not stay behind as they were
+  g.cmd(44); g.cmd(45);
+  g.ready(g.vx, g.vy, g.vz - 22); r = g.run(60);
+  {
+    const ws2 = g.wicks().slice(0, r.n).filter((c) => c.st !== 9);
+    check(r.on === 1 && r.n >= 3 && ws2.every((c) => Math.abs(c.x / 256 - g.vx) < 40 && Math.abs(c.z / 256 - g.vz) < 40 && c.y > 0), 'after the save is read again in one run the Wicks are in their village (' + ws2.map((c) => (c.x >> 8) + ' ' + (c.y >> 8) + ' ' + (c.z >> 8)).join(', ') + ')');
+  }
   // the stage is in the fire's entry and nothing else is saved
   g.cmd(19);
   // ---- state: the stage is kept in the fire list; the windows are not a list ----
@@ -282,7 +309,8 @@ async function partGift() {
   let said = 0;
   for (let i = 0; i < 6; i++) {
     if (wk[i].st === W.COLD || wk[i].st === 9) continue;
-    g.ready(Math.floor(wk[i].x / 256) - 1, g.vy, Math.floor(wk[i].z / 256), 0, 0); g.cmd(15, 16384); g.cmd(13, i, W.DWELL);
+    g.cmd(13, i, W.DWELL); g.cmd(41, i, Math.floor(wk[i].x / 256), g.vy, Math.floor(wk[i].z / 256));
+    g.ready(Math.floor(wk[i].x / 256) - 1, g.vy, Math.floor(wk[i].z / 256), 16384, DOWN); g.cmd(15, 16384, DOWN);
     const u = g.cmd(12); if (u[0] === 1 && u[1] >= 0) said++;
   }
   check(said >= 1, 'USE on an awake Wick gives one of its lines (' + said + ' answered)');
@@ -304,7 +332,8 @@ async function partGift() {
     check(g.wicks()[out].st === W.LOST, 'and stays grey: light lost, not dead');
     // hold a flame to it
     g.cmd(25);
-    g.ready(Math.floor(ws[out].x / 256) - 1, g.vy, Math.floor(ws[out].z / 256), 0, 0); g.cmd(15, 16384);
+    g.cmd(41, out, Math.floor(ws[out].x / 256), g.vy, Math.floor(ws[out].z / 256));
+    g.ready(Math.floor(ws[out].x / 256) - 1, g.vy, Math.floor(ws[out].z / 256), 16384, DOWN); g.cmd(15, 16384, DOWN);
     g.cmd(12);
     check(g.wicks()[out].st !== W.LOST, 'a flame held to it, USE: its light is back');
     // dawn
