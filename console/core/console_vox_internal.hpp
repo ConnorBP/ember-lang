@@ -71,6 +71,8 @@ bool light_fresh();
 // Writes block `id` (0 = air) at the cell, repairing the light and the column covers when the world is lit. Returns the cells
 // the repair visited (the caller charges 2 each).
 int64_t light_change(int x, int y, int z, int id);
+struct ManyCell { uint8_t x, y, z, old; };      // a cell that was written, and the byte the light saw there before (air and plants: 0x80 | light)
+void light_change_many(const std::vector<ManyCell>& list, int64_t* units);   // repairs the light after the cells were written raw
 // The window's light (console_vox_light.cpp): a piece that came in (its columns hold cells and nothing else), a piece that goes (the light it gave
 // to its neighbours is taken out first), and the whole window again.
 void light_piece_add(int slot, int64_t* units);

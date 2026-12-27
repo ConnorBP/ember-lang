@@ -49,11 +49,10 @@ static void sec_light() {
             bad += !vx::light_check();
             (void)before;
         }
-        if (i % 4000 == 3999) {   // a big change: stale, relit in slices
+        if (i % 4000 == 3999) {   // a big change: the light of all its cells is repaired at once
             a.box(cellv(2, 4, 2), cellv(20, 9, 20), (i / 4000) % 2 ? 0 : 1, -1);
             ++big;
-            bad += vx::lit();
-            lit_all();
+            bad += !vx::lit();
             bad += !vx::light_check();
         }
     }

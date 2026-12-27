@@ -139,6 +139,11 @@ void rescan_all(int64_t* scanned) {
     for (int64_t col = 0; col < int64_t(g.sx) * g.sz; ++col) g.top[col] = uint8_t(rescan(col, g.sy - 1, scanned));
 }
 
+constexpr int kMany = 2;   // fill_region: write raw and note what was there, the caller repairs the light of all of it at once (light_change_many)
+std::vector<ManyCell> g_many;
+bool g_many_on = true;
+bool many_ok(int64_t volume) { return g_many_on && volume <= 32768 && lit(); }
+
 // Fills the region, keeping the column heights and the covers. `inside(x, y, z)` is the shape test (always true for a box).
 // A small region goes cell by cell through write_cell (the light is repaired); a big one is written raw and the world is lit again.
 template <class Inside>
@@ -146,7 +151,13 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
     int64_t changed = 0, visited = 0, columns = 0, scanned = 0;
     const bool solid_new = id != 0 && !liquid(id);
     const int64_t volume = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-    const bool small = small_mode >= 0 ? small_mode != 0 : volume <= 64;   // an endless box over several pieces decides once for all of them
+    if (small_mode < 0 && volume > 64 && many_ok(volume)) {   // more than a few cells: written raw, then one repair for all of them
+        g_many.clear();
+        const int64_t n = fill_region(x0, x1, y0, y1, z0, z1, id, over, inside, units, kMany);
+        if (n > 0) light_change_many(g_many, units);
+        return n;
+    }
+    const bool small = small_mode >= 0 ? small_mode == 1 : volume <= 64;   // an endless box over several pieces decides once for all of them
     int64_t extra = 0;
     for (int x = x0; x <= x1; ++x)
         for (int z = z0; z <= z1; ++z) {
@@ -164,6 +175,12 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
                     write_cell_phys(x, y, z, id, &u);
                     extra += u;
                 } else {
+                    if (small_mode == kMany) {   // (a plant's own light lies in xl)
+                        const int64_t i = col * g.sy + y;
+                        const bool was = g.xl_on && !(cur & 0x80) && cur != 0 && flags_cross(g.blk[cur].flags), will = id != 0 && flags_cross(g.blk[id].flags);
+                        g_many.push_back(ManyCell{uint8_t(x), uint8_t(y), uint8_t(z), was ? uint8_t(g.xl[i] | 0x80) : uint8_t(cur)});
+                        if (g.xl_on && (was || will)) { g.xl[i] = will ? 0x80 : 0; touch_ptr(&g.xl[i]); }
+                    }
                     c[y] = id == 0 ? uint8_t(0x80) : uint8_t(id);
                     touch_ptr(&c[y]);
                     note_change(x, y, z);
@@ -181,13 +198,14 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
             }
             light_recover(col);
         }
-    if (changed > 0 && !small) light_restart();
+    if (changed > 0 && !small && small_mode != kMany) light_restart();
     *units = 1 + columns + (visited >> 4) + (scanned >> 3) + extra;
     return changed;
 }
 
 }  // namespace
 
+void set_many(bool on) { g_many_on = on; }
 int rescan_col(int64_t col, int from, int64_t* scanned) { return rescan(col, from, scanned); }
 
 int64_t wide_place(int64_t x, int64_t y, int64_t z) {
@@ -483,6 +501,8 @@ int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool
         auto span = [](int64_t l, int64_t h) { return std::min<int64_t>(h - l + 1, kWinCols); };
         const bool small = span(lo[0], hi[0]) * span(lo[1], hi[1]) * span(lo[2], hi[2]) <= 64;
         int64_t changed = 0, total = 1;
+        const bool many = !small && many_ok(span(lo[0], hi[0]) * span(lo[1], hi[1]) * span(lo[2], hi[2]));
+        g_many.clear();
         for (int slot = 0; slot < 256; ++slot) {
             int64_t cx, cz;
             if (!win_piece_at(slot, &cx, &cz)) continue;
@@ -492,9 +512,10 @@ int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool
             const int ox = (slot >> 4) * 16 - int(cx * 16), oz = (slot & 15) * 16 - int(cz * 16);   // world -> physical, inside this piece
             int64_t u = 0;
             changed += fill_region(int(wx0 + ox), int(wx1 + ox), int(lo[1]), int(hi[1]), int(wz0 + oz), int(wz1 + oz), int(id), int(over),
-                                   [](int, int, int) { return true; }, &u, small ? 1 : 0);
+                                   [](int, int, int) { return true; }, &u, small ? 1 : many ? kMany : 0);
             total += u;
         }
+        if (many && changed > 0) light_change_many(g_many, &total);
         *units = total;
         return changed;
     }
@@ -526,6 +547,8 @@ int64_t ball(int64_t c, int64_t r, int64_t id, int64_t over, int64_t* units, boo
         if (hi[1] >= g.sy) hi[1] = g.sy - 1;
         if (lo[1] > hi[1]) return 0;
         const bool small = (2 * rb + 1) * (hi[1] - lo[1] + 1) * (2 * rb + 1) <= 64;
+        const bool many = !small && many_ok((2 * rb + 1) * (hi[1] - lo[1] + 1) * (2 * rb + 1));
+        g_many.clear();
         int64_t changed = 0, total = 1;
         for (int slot = 0; slot < 256; ++slot) {
             int64_t pcx, pcz;
@@ -540,9 +563,10 @@ int64_t ball(int64_t c, int64_t r, int64_t id, int64_t over, int64_t* units, boo
                                        const int64_t dx = x - ox - cx, dy = y - cy, dz = z - oz - cz;
                                        return 16 * (dx * dx + dy * dy + dz * dz) <= r * r;
                                    },
-                                   &u, small ? 1 : 0);
+                                   &u, small ? 1 : many ? kMany : 0);
             total += u;
         }
+        if (many && changed > 0) light_change_many(g_many, &total);
         *units = total;
         return changed;
     }

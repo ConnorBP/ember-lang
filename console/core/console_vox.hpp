@@ -266,6 +266,7 @@ int icon_shade(int c);                   // the colour one step darker than c in
 // Test hooks: helpers that must behave the same everywhere.
 int64_t fl_shr(int64_t v, int n);       // floor(v / 2^n), no shift of a negative value
 int64_t isqrt(uint64_t v);              // floor(sqrt(v))
+void set_many(bool on);                 // measuring: big boxes and balls repair the light of all their cells at once (default on), or light the world again (off)
 int16_t sinq(int64_t a);                // sin, 4,096 to a turn, Q14
 int16_t cosq(int64_t a);
 extern const uint8_t kShade[5][16];     // [level][colour]
