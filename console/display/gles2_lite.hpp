@@ -140,6 +140,8 @@ enum : GLenum {
   X(DeleteSync, void, (GLsync))                                                                                                 \
   X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))                                                                       \
   X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))                                                                         \
+  X(Enable, void, (GLenum))                                                                                                     \
+  X(DisableVertexAttribArray, void, (GLuint))                                                                                   \
   X(Uniform1iv, void, (GLint, GLsizei, const GLint*))
 
 // What a picture costs, counted at the four calls that decide it (a plain struct of integers: reading it costs nothing in a release run).
