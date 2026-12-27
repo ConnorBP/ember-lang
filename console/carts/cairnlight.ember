@@ -10407,13 +10407,6 @@ fn ll_square(x: i64, z: i64, i: i64) -> bool { let ax: i64 = abs(x - ll_t_vx[i])
 fn ll_deep(b: i64) -> i64 { return b == LL_CINDER ? B_CLINKER : B_SLATE; }
 fn ll_under(b: i64) -> i64 { return b == LL_SANDS || b == LL_KETTLE ? B_SAND : (b == LL_TEETH ? B_SLATE : (b == LL_CINDER ? B_CLINKER : (b == LL_RIME ? B_SNOW : B_LOAM))); }
 // --- end import: long_land.ember ---
-// --- import skipped (already included): long_stands.ember ---
-// --- import skipped (already included): long_roads.ember ---
-// --- import skipped (already included): long_places.ember ---
-// --- import skipped (already included): long_fill.ember ---
-// --- import skipped (already included): long_far.ember ---
-// --- import skipped (already included): long_caves.ember ---
-// --- import skipped (already included): long_api.ember ---
 // --- begin import: long_table.ember ---
 // THE LONG LAND: what the game says about the new blocks from 98 on (plan_LONG_LAND.md, section 4.5): how long each takes by hand, the tool that is quick on it, what it leaves, its name and
 // the line it shows when one looks at it to use it. things.ember and hud2.ember ask these functions for any id from LT_FIRST up, so the table is one file and no old function grows a row.
