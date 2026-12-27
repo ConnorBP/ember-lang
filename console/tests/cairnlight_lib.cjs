@@ -238,6 +238,7 @@ class Sess {
       if (--q.left > 0) continue;
       this.queue.splice(this.queue.indexOf(q), 1);
       if (this.store.damaged[q.slot] && q.bytes.length > 0) { M._ec_blob_done(q.slot, q.ctr, 0); continue; }   // a damaged world is never written over
+      if (this.store.damaged[q.slot]) { this.store.damaged[q.slot] = false; this.store.slots[q.slot] = { a: null, b: null }; }   // the cart's own delete (length 0): both copies are replaced, as the hosts do
       this.store.write(q.slot, q.ctr, q.bytes, false);
       M._ec_blob_done(q.slot, q.ctr, 1);
     }

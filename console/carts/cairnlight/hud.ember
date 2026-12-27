@@ -355,9 +355,11 @@ fn draw_title() {
         cursor(12, 112); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
-    if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
-    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
+    let bad: bool = g_have_save == 0 && save_bad();      // the stored world cannot be read and is never written over: say so, and say the way out
+    cursor(12, 123);
+    if (bad) { color(C_FLAME); text("THE SAVE IS DAMAGED"); color(C_DIM); } else { text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS"); }
+    if (g_have_save != 0 || bad) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else if (bad) { cursor(116, 131); text("A: BEGIN"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
 }
 
 

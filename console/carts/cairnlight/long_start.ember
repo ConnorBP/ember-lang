@@ -38,7 +38,8 @@ fn ll_load_step() {
             // the block is damaged: the regions still hold what was built, so the land keeps its seed (slot 12) and only the run begins again. Asked for a new world, or never begun one: a new seed
             if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }
             save(12, g_ll_seed);
-            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], 3 + 16 * 8); }      // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
+            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }      // (over a damaged block: length 0, the one write the store lets through; see save_bad)
+                 // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
             ll_home_place();
         }
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)

@@ -201,8 +201,26 @@ fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; 
 fn fi_pot_out(why: i64) {
     g_pot = 0; fi_ps = FP_EMPTY; fi_outf = 1; fi_gdirty = 1; fi_say(FM_OUT); sfx_hiss(); save_soon();
 }
-// The pot is carried before the chest, a block over the feet: wading through water one block deep keeps the flame, deeper water or swimming puts it out
-fn fi_pot_wet() -> bool { return g_wet >= 2 || (g_wet != 0 && vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER); }
+// The pot is carried before the chest, a block over the feet: wading through water one block deep keeps the flame, deeper water or swimming puts it out.
+// And only near a bank: dry ground to stand on within two blocks. A puddle, a pool's rim, a brook up to four wide can be waded; out in a river the spray takes the ember
+// (the river stays what the plan makes of it: its bridge is mended, or one swims without the pot, or walks on to the dry pass)
+fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
+    for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) {
+        for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) {
+            let c: i64 = vox_get(x + dx, y, z + dz);
+            if (c != B_WATER) {
+                let o: i64 = vox_get(x + dx, y + (c == 0 ? 0 - 1 : 1), z + dz);      // air over ground, or ground with air over it (level with the water, or one step up)
+                if (c == 0 ? (o > 0 && o != B_WATER) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
+            }
+        }
+    }
+    return false;
+}
+fn fi_pot_wet() -> bool {
+    if (g_wet == 0) { return false; }
+    if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }
+    return !fi_bank_near(g_px >> 8, (g_py + 64) >> 8, g_pz >> 8);
+}
 fn fi_pot_tick() {
     if (fi_ps != FP_HAND) { return; }
     let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8;
@@ -221,6 +239,7 @@ fn fi_pot_set(x: i64, y: i64, z: i64) -> bool {      // USE on the ground: the p
 }
 // A pot is as solid as a block, and it goes into a column beside the one you stand in: where your body reaches over into that column you step back from it, toward the middle of your own
 // (never more than a third of a block, so it works on a causeway one block wide, too)
+fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && u != B_WATER; }      // the column one stands in holds one by itself
 fn fi_step_clear(cx: i64, cz: i64) {
     let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
     if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
@@ -234,7 +253,14 @@ fn fi_pot_near() -> bool {
         let s: i64 = (q + (k == 0 ? 0 : (k == 1 ? 1 : (k == 2 ? 3 : 2)))) & 3;
         for (let mut d: i64 = 1; d >= 0 - 1; d -= 1) {
             let under: i64 = vox_get(x + sdx(s), y + d - 1, z + sdz(s));
-            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) { fi_step_clear(x + sdx(s), z + sdz(s)); return fi_pot_set(x + sdx(s), y + d, z + sdz(s)); }
+            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) {
+                // a pot is as solid as a block: where the body reaches into its cell one steps back first, and only onto ground of one's own (at an edge, held by that very block, the pot goes elsewhere)
+                let hits: bool = cell_hits_body(x + sdx(s), y + d, z + sdz(s));
+                if (!hits || fi_footing(x, y, z)) {
+                    if (hits) { fi_step_clear(x + sdx(s), z + sdz(s)); }
+                    return fi_pot_set(x + sdx(s), y + d, z + sdz(s));
+                }
+            }
         }
     }
     return false;

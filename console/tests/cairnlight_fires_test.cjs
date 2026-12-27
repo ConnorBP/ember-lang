@@ -1020,7 +1020,7 @@ function testControls(text) {
   runRed('"the 4,097th fire accepted"', text, 'const FI_MAX: i64 = 4096;', 'const FI_MAX: i64 = 4200;', [testSave, testCost]);
   // the review's repairs, each taken out again
   runRed('"water puts the ember out before the first fire"', text, 'if (fi_n == 0) { if (g_pot > FI_POT_FLOOR) { g_pot -= 1; } else { g_pot = FI_POT_FLOOR; } return; }', 'if (g_wet != 0) { fi_pot_out(1); return; } if (fi_n == 0 && g_pot <= FI_POT_FLOOR) { g_pot = FI_POT_FLOOR; return; }', [testStartKept]);
-  runRed('"wet feet put the ember out"', text, 'fn fi_pot_wet() -> bool { return g_wet >= 2 || ', 'fn fi_pot_wet() -> bool { return g_wet != 0 || ', [testPotMoves]);
+  runRed('"wet feet put the ember out"', text, 'if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }', 'if (g_wet != 0) { return true; }', [testPotMoves]);
   runRed('"land that is not loaded counts as a pot taken away"', text, 'if (v < 0) { i += 1; continue; }', '', [testPotFar]);
   runRed('"the ember that went out is not in the save"', text, 'fi_ps | (fi_outf << 8) | (fi_gap << 9)', 'fi_ps | (fi_gap << 9)', [testPotFar]);
   runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);

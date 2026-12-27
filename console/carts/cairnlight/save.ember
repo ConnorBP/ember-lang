@@ -118,6 +118,10 @@ fn write_header(a: u8[]) {
 }
 
 fn save_soon() { g_save_req = 1; }
+// The store holds this world and cannot read it (both copies fail their check), or refused the last save: it writes nothing over a damaged world, so nothing would ever be saved again.
+// The way out is the player's: HOLD B at the title begins a new world, and that takes the damaged one out of the store (a save of length 0, the one write the store lets through)
+fn save_bad() -> bool { let st: i64 = blob_info(g_world, 0); return st == 3 || st == 4; }
+fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], g_world); } }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {

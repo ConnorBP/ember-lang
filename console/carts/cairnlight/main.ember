@@ -303,6 +303,7 @@ fn tick() {
                 vox_base();
                 g_lt = 2;
                 // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
+                if (g_new != 0) { save_bad_clear(); }      // (a new world was asked for over a damaged one)
                 g_have_save = (g_new == 0 && blob_info(g_world, 0) == 2 && blob_info(g_world, 1) > V1_BYTES) ? 1 : 0;
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
@@ -340,7 +341,7 @@ fn tick() {
             if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
             return;
         }
-        if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if ((g_have_save != 0 || save_bad()) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }

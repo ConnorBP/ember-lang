@@ -415,7 +415,21 @@ async function keptSection() {
     await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return inv(b, K.B_BRICKS);
   };
   check((await left(CART)) === 0, 'a new world is begun and left at the title: the next start does not find the old satchel');
-  control((await left(mutate(CART, 'if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], 3 + 16 * 8); }', ''))) === 9, 'the old block left in the store');
+  control((await left(mutate(CART, 'if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }', ''))) === 9, 'the old block left in the store');
+  // the store never writes over a damaged world: without a way out nothing would ever be saved again. HOLD B at the title is that way: the damaged block leaves the store, the next save is kept
+  const wayOut = async (src) => {
+    const host = new Host(), b = new Bot(M, host, K); host.bs.slots[3] = { a: { counter: 5, bytes: new Uint8Array(64), torn: true }, b: { counter: 4, bytes: new Uint8Array(64), torn: true } }; host.bs.damaged[3] = true;
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(17); await b.idle(40); await b.flush(); const stuck = host.bs.damaged[3] && !host.bs.best(3); saves(b);
+    await b.boot(src); await b.toTitle(); for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); await b.press(BTN.A, 3); let n = 0; while (b.st.mode !== 1 && n++ < 4000) await b.idle(1); await b.idle(40);
+    await b.press(BTN.A, 20); await b.cmd(4, 3, K.B_BRICKS, 9); await b.cmd(17); await b.idle(40); await b.flush(); saves(b); const best = host.bs.best(3);
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return { stuck, damaged: host.bs.damaged[3], kept: best ? best.bytes.length : 0, bricks: await inv(b, K.B_BRICKS) };
+  };
+  let w = await wayOut(CART);
+  check(w.stuck && !w.damaged && w.kept > 1000 && w.bricks === 9, 'a damaged world is never written over, and HOLD B at the title begins a new one that is saved and found again (' + JSON.stringify(w) + ')');
+  w = await wayOut(mutate(CART, '(g_have_save != 0 || save_bad()) && btn(5)', 'g_have_save != 0 && btn(5)'));
+  control(w.damaged && w.bricks === 0, 'HOLD B asks for a save that can be read: a damaged world stays for good (' + JSON.stringify(w) + ')');
+  w = await wayOut(mutate(CART, 'blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3)', 'blob_save(g_sv[..], 3 + 16 * 8)'));
+  control(w.damaged && w.bricks === 0, 'the new world writes eight bytes over the damaged block: the store refuses (' + JSON.stringify(w) + ')');
   const crate = async (src) => {
     const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(88); await b.setPot(); await b.cmd(17); await b.idle(40);
     const keep = JSON.stringify([...Object.values(host.bs.slots[3])].map((q) => q && q.counter)); await b.cmd(4, 0, K.B_CRATE, 1); await b.look((b.st.yaw16 + 16384) & 65535, -6500); let s = await b.state(); const at = [s.tx, s.ty, s.tz];
@@ -447,8 +461,19 @@ async function padsSection() {
   let w = await wade(CART);
   check(w[0] === 1 && w[1] === 1 && w[2] === 0, 'the feet in water one block deep for a second: the ember burns on (pot ' + w[0] + ', wet ' + w[1] + ')');
   check(w[3] === 0 && w[4] === 1, 'water up to the chest puts it out (pot ' + w[3] + ')');
-  w = await wade(mutate(CART, 'fn fi_pot_wet() -> bool { return g_wet >= 2 || ', 'fn fi_pot_wet() -> bool { return g_wet != 0 || '));
+  w = await wade(mutate(CART, 'if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }', 'if (g_wet != 0) { return true; }'));
   control(w[0] === 0, 'wet feet put the ember out');
+  // and only near a bank: in the middle of water one block deep and seven wide the ember goes out (a river is not waded with the pot: its bridge stays the way), in a pool three wide it burns on
+  const pool = async (src, r) => {
+    const q = new Bot(M, new Host(), K); await q.boot(src); await q.toTitle(); await q.press(BTN.A, 20); await q.cmd(152, 0, 0); await q.idle(10); const at = await q.cell(), x = at.x + 12, y = at.y + 8, z = at.z;
+    for (let dx = -r - 1; dx <= r + 1; dx++) for (let dz = -r - 1; dz <= r + 1; dz++) { await q.cmd(16, x + dx, y - 1, z + dz, K.B_BRICKS); await q.cmd(16, x + dx, y, z + dz, Math.max(Math.abs(dx), Math.abs(dz)) <= r ? K.B_WATER : K.B_BRICKS); }
+    await q.cmd(120, x, y, z, 0, 0); await q.idle(40); const t = await q.state(); return [t.ps, t.wet, t.outf, (t.py >> 8) - y];
+  };
+  let pw = await pool(CART, 3), pn = await pool(CART, 1);
+  check(pw[0] === 0 && pw[1] === 1 && pw[2] === 1 && pw[3] === 0, 'standing in the middle of water one deep and seven wide: no bank within two blocks, the ember goes out (' + pw + ')');
+  check(pn[0] === 1 && pn[1] === 1 && pn[2] === 0, 'in a pool three wide it burns on (' + pn + ')');
+  pw = await pool(mutate(CART, 'return !fi_bank_near(g_px >> 8, (g_py + 64) >> 8, g_pz >> 8);', 'return false;'), 3);
+  control(pw[0] === 1, 'water one block deep keeps the ember however wide it is: every shallow river is a way round its bridge (' + pw + ')');
   // a causeway one block wide: the only place for the pot is the block behind, and the body reaches over into it. One steps back from the pot, it is set down, nobody stands inside it
   const narrow = async (src) => {
     const q = new Bot(M, new Host(), K); await q.boot(src); await q.toTitle(); await q.press(BTN.A, 20); const at = await q.cell(), x = at.x + 3, y = at.y + 4, z = at.z;
@@ -460,8 +485,20 @@ async function padsSection() {
   const b2z = (q) => q.st.pz & 255;
   let n = await narrow(CART);
   check(n.cellz === 0 && n.near < 77 && n.ps === 2 && n.pot[0] === 0 && n.pot[2] === -1 && n.viol === 0 && n.after >= 77, 'on a causeway one block wide the pot goes onto the block behind and one steps clear of it (' + JSON.stringify(n) + ')');
-  n = await narrow(mutate(CART, 'fi_step_clear(x + sdx(s), z + sdz(s)); return fi_pot_set', 'return fi_pot_set'));
+  n = await narrow(mutate(CART, 'if (hits) { fi_step_clear(x + sdx(s), z + sdz(s)); }', ''));
   control(n.viol > 0, 'the pot set into the cell the body reaches into (' + JSON.stringify(n) + ')');
+  // at an edge, the middle of the body over the gap and held by the one block behind: stepping back from that block would be a fall. The pot stays in the hands, nobody falls
+  const edge = async (src) => {
+    const q = new Bot(M, new Host(), K); await q.boot(src); await q.toTitle(); await q.press(BTN.A, 20); const at = await q.cell(), x = at.x + 3, y = at.y + 6, z = at.z;
+    await q.cmd(16, x, y - 1, z - 1, K.B_BRICKS); await q.cmd(13); await q.cmd(120, x, y, z - 1, 0, 0); await q.idle(10);
+    for (let i = 0; i < 80 && !((q.st.pz >> 8) === z && (q.st.pz & 255) >= 16); i++) await q.raw(0, 0, -24, 0, 0);
+    await q.idle(6); const over = (q.st.pz >> 8) - z, in0 = q.st.pz & 255, y0 = q.st.py, g0 = q.st.ground; await q.press(BTN.L2, 10); await q.idle(20); const t = await q.state();
+    return { over, in0, g0, ps: t.ps, fell: y0 - t.py, viol: t.viol };
+  };
+  let e = await edge(CART);
+  check(e.over === 0 && e.in0 < 77 && e.g0 === 1 && e.ps === 1 && e.fell === 0 && e.viol === 0, 'held by one block at an edge, the pot is not set onto that block: nobody is pushed off it (' + JSON.stringify(e) + ')');
+  e = await edge(mutate(CART, 'if (!hits || fi_footing(x, y, z)) {', 'if (true) {'));
+  control(e.ps === 2 && e.fell > 256, 'one steps back from the pot without asking for ground: a fall (' + JSON.stringify(e) + ')');
 }
 
 // ---- the picture: nothing about digging or placing while both hands hold the pot; the strip and the goal's lines keep their rows ----

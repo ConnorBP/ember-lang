@@ -6673,6 +6673,10 @@ fn write_header(a: u8[]) {
 }
 
 fn save_soon() { g_save_req = 1; }
+// The store holds this world and cannot read it (both copies fail their check), or refused the last save: it writes nothing over a damaged world, so nothing would ever be saved again.
+// The way out is the player's: HOLD B at the title begins a new world, and that takes the damaged one out of the store (a save of length 0, the one write the store lets through)
+fn save_bad() -> bool { let st: i64 = blob_info(g_world, 0); return st == 3 || st == 4; }
+fn save_bad_clear() { if (save_bad()) { blob_save(g_sv[..], g_world); } }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {
@@ -7415,9 +7419,11 @@ fn draw_title() {
         cursor(12, 112); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
-    if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
-    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
+    let bad: bool = g_have_save == 0 && save_bad();      // the stored world cannot be read and is never written over: say so, and say the way out
+    cursor(12, 123);
+    if (bad) { color(C_FLAME); text("THE SAVE IS DAMAGED"); color(C_DIM); } else { text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS"); }
+    if (g_have_save != 0 || bad) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else if (bad) { cursor(116, 131); text("A: BEGIN"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
 }
 
 
@@ -10876,7 +10882,8 @@ fn ll_load_step() {
             // the block is damaged: the regions still hold what was built, so the land keeps its seed (slot 12) and only the run begins again. Asked for a new world, or never begun one: a new seed
             if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }
             save(12, g_ll_seed);
-            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], 3 + 16 * 8); }      // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
+            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], st == 2 ? 3 + 16 * 8 : 3); }      // (over a damaged block: length 0, the one write the store lets through; see save_bad)
+                 // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
             ll_home_place();
         }
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
@@ -11213,8 +11220,26 @@ fn fi_roofed(x: i64, y: i64, z: i64) -> bool { for (let mut k: i64 = 1; k <= 6; 
 fn fi_pot_out(why: i64) {
     g_pot = 0; fi_ps = FP_EMPTY; fi_outf = 1; fi_gdirty = 1; fi_say(FM_OUT); sfx_hiss(); save_soon();
 }
-// The pot is carried before the chest, a block over the feet: wading through water one block deep keeps the flame, deeper water or swimming puts it out
-fn fi_pot_wet() -> bool { return g_wet >= 2 || (g_wet != 0 && vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER); }
+// The pot is carried before the chest, a block over the feet: wading through water one block deep keeps the flame, deeper water or swimming puts it out.
+// And only near a bank: dry ground to stand on within two blocks. A puddle, a pool's rim, a brook up to four wide can be waded; out in a river the spray takes the ember
+// (the river stays what the plan makes of it: its bridge is mended, or one swims without the pot, or walks on to the dry pass)
+fn fi_bank_near(x: i64, y: i64, z: i64) -> bool {
+    for (let mut dx: i64 = 0 - 2; dx <= 2; dx += 1) {
+        for (let mut dz: i64 = 0 - 2; dz <= 2; dz += 1) {
+            let c: i64 = vox_get(x + dx, y, z + dz);
+            if (c != B_WATER) {
+                let o: i64 = vox_get(x + dx, y + (c == 0 ? 0 - 1 : 1), z + dz);      // air over ground, or ground with air over it (level with the water, or one step up)
+                if (c == 0 ? (o > 0 && o != B_WATER) : (o == 0 || vox_get(x + dx, y + 2, z + dz) == 0)) { return true; }
+            }
+        }
+    }
+    return false;
+}
+fn fi_pot_wet() -> bool {
+    if (g_wet == 0) { return false; }
+    if (g_wet >= 2 || vox_get(g_px >> 8, (g_py + 256) >> 8, g_pz >> 8) == B_WATER) { return true; }
+    return !fi_bank_near(g_px >> 8, (g_py + 64) >> 8, g_pz >> 8);
+}
 fn fi_pot_tick() {
     if (fi_ps != FP_HAND) { return; }
     let x: i64 = g_px >> 8; let y: i64 = g_py >> 8; let z: i64 = g_pz >> 8;
@@ -11233,6 +11258,7 @@ fn fi_pot_set(x: i64, y: i64, z: i64) -> bool {      // USE on the ground: the p
 }
 // A pot is as solid as a block, and it goes into a column beside the one you stand in: where your body reaches over into that column you step back from it, toward the middle of your own
 // (never more than a third of a block, so it works on a causeway one block wide, too)
+fn fi_footing(x: i64, y: i64, z: i64) -> bool { let u: i64 = vox_get(x, y - 1, z); return u > 0 && u != B_WATER; }      // the column one stands in holds one by itself
 fn fi_step_clear(cx: i64, cz: i64) {
     let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
     if (cx > x) { g_px = min(g_px, cx * 256 - HW - 1); } else if (cx < x) { g_px = max(g_px, cx * 256 + 256 + HW); }
@@ -11246,7 +11272,14 @@ fn fi_pot_near() -> bool {
         let s: i64 = (q + (k == 0 ? 0 : (k == 1 ? 1 : (k == 2 ? 3 : 2)))) & 3;
         for (let mut d: i64 = 1; d >= 0 - 1; d -= 1) {
             let under: i64 = vox_get(x + sdx(s), y + d - 1, z + sdz(s));
-            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) { fi_step_clear(x + sdx(s), z + sdz(s)); return fi_pot_set(x + sdx(s), y + d, z + sdz(s)); }
+            if (vox_get(x + sdx(s), y + d, z + sdz(s)) == 0 && under > 0 && under != B_WATER && under != B_POT && !(d == 1 && vox_get(x + sdx(s), y + 1, z + sdz(s)) != 0)) {
+                // a pot is as solid as a block: where the body reaches into its cell one steps back first, and only onto ground of one's own (at an edge, held by that very block, the pot goes elsewhere)
+                let hits: bool = cell_hits_body(x + sdx(s), y + d, z + sdz(s));
+                if (!hits || fi_footing(x, y, z)) {
+                    if (hits) { fi_step_clear(x + sdx(s), z + sdz(s)); }
+                    return fi_pot_set(x + sdx(s), y + d, z + sdz(s));
+                }
+            }
         }
     }
     return false;
@@ -12532,6 +12565,7 @@ fn tick() {
                 vox_base();
                 g_lt = 2;
                 // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
+                if (g_new != 0) { save_bad_clear(); }      // (a new world was asked for over a damaged one)
                 g_have_save = (g_new == 0 && blob_info(g_world, 0) == 2 && blob_info(g_world, 1) > V1_BYTES) ? 1 : 0;
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
@@ -12569,7 +12603,7 @@ fn tick() {
             if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
             return;
         }
-        if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if ((g_have_save != 0 || save_bad()) && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
