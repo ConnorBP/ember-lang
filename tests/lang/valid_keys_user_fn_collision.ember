@@ -1,0 +1,7 @@
+// expect: 14
+// A program that has its own keys, values and resize keeps them: the new names are taken only for a map or a list named in the call.
+fn keys(a: i64) -> i64 { return a + 1; }
+fn values(a: i64[]) -> i64 { return a[0] * 2; }
+fn resize(a: i64, b: i64) -> i64 { return a * b; }
+global m: map[i64]i64;
+fn main() -> i64 { let a: i64[2] = [3, 4]; m[1] = 1; return keys(2) + values(a[..]) + resize(1, 5); }

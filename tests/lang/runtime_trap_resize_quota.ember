@@ -1,0 +1,5 @@
+// flags: --mem-limit=4096
+// expect-trap: the list 'xs' needs
+// resize takes its memory from the same allowance as push.
+global xs: i64[..];
+fn main() -> i64 { resize(xs, 100000); return len(xs); }

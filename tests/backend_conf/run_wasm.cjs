@@ -453,9 +453,12 @@ function makeListStore(meta, mem, places, host) {
         pl.len = 0; pl.buildProbes = 0; if (!isTextVal(pl)) pl.blen = 0; pl.blive = 0; pl.found = -1; publish(pl); return 0n;
       }
       if (n > BigInt(pl.len)) {
+        // the order of the C++ store: the zeroing is charged first (a 64-bit unsigned product, as there), then the size is checked, so a
+        // count that is too large for any list ends with the same trap on every back end (`resize(xs, n)` hands a script's n to this)
+        const esz = pl.p.esz;
+        if (!charge(BigInt.asUintN(64, (n - BigInt(pl.len)) * BigInt(esz)) / 16n)) return -1n;
         if (n > BigInt(MAXE)) return raise('out of memory');
-        const nn = Number(n), add = nn - pl.len, esz = pl.p.esz;
-        if (!charge(Math.floor(add * esz / 16))) return -1n;
+        const nn = Number(n);
         if (!ensure(pl, nn, false)) return -1n;
         new Uint8Array(mem.buffer).fill(0, pl.blk + pl.len * esz, pl.blk + nn * esz);
         pl.len = nn;

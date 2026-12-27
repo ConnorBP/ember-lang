@@ -1382,6 +1382,13 @@ a[i]`; assign to a local first (`let e = pop(c); return e;`). Likewise for
 
 ### 16.5 for-each
 
+**Index calls.** `c[f()]` where the index runs script code reads `len` after the index was worked out: it is written as the view
+`c.items[f()..c.len][0]` (a view takes base, lower bound, upper bound in that order; the lower bound traps when negative or above `len`,
+element 0 traps when it equals `len`). A list inside a GC box keeps the old order, because the call could drop the box the length
+would be read through; so does a list inside an element of a growable list or a value of a map, because the call could grow that and
+move the element (the new order would read the new length and write the block the element left). A stop of the rewritten form
+keeps the plain text "index out of range": the numbers of the view are not the index and length the author wrote.
+
 `for (x in c)` over a bounded list or a fixed array variable path is desugared
 in sema into an index loop (§13.2). For a list the loop **re-reads `len` on
 every iteration** (the body may push or pop, and a pop that shrinks the list
@@ -1500,9 +1507,21 @@ It is a compiler-known closed type like `T[..N]` (§16), not a generic.
 ### 17.3 Operations, order of evaluation, costs
 
 `len`, `l.len`, `push`, `pop`, `insert`, `remove`, `remove_swap`, `clear`, `l[i]`, `l[..]`, `l[a..b]`, `for (x in l)`,
-`reserve(l, n)`; no `cap`. `ys = xs` copies the elements (the target keeps its memory); `xs = [a, b]` replaces them.
+`reserve(l, n)`, `resize(l, n)`, `for (i, x in l)`; no `cap`. `ys = xs` copies the elements (the target keeps its memory); `xs = [a, b]` replaces them.
 In a statement the value is worked out first, then the index, then the element is looked up; an index that calls a
 script function is an error (the list could move while it runs: compute it into a local first).
+
+**Phase 4 forms (2026-12).** `for (i, x in l)` is the same loop as `for (x in l)` with `i` (an `i64`, a copy) declared first and `x` second; it is
+also accepted on a bounded list and a fixed array named by a variable path, and is an error on a slice or an expression
+(a loop with two variables walks a map or a list that is named by a path). `resize(l, n)` is a statement: for a growable list it is the
+store's `set_len` (negative `n`: a bounds trap naming the list; growth zeroes the new places and is charged like `reserve` plus the zeroed bytes
+and takes the memory from the quota); for a bounded list it checks `n` with one index into `items` (`items[n - 1]`, or `items[n]` when `n` is 0: a negative `n` or one above the capacity is a bounds-check trap; `n` is any whole number type, a float is refused like a float index),
+zeroes the places from the old length up and sets the length. `keys(m)`/`values(m)` are not values: they are accepted only as the
+right side of `ys = keys(m);` or `let ys: K[..] = keys(m);` (the same for `values` and the value type), and lower to the length of the map,
+`reserve` and `clear` (assignment only), and a loop of `push` of the unchecked key (value) view in the order of the map. Maps with text keys
+or text values are refused (a list of texts does not exist yet). A program's own `keys`, `values` or `resize` (a function, a native or a
+variable, also a function of the namespace the call is in) keeps its meaning for every call: these words came with phase 4, and an
+older program may already have them.
 
 Growth doubles from 8 elements; `reserve` on a list without memory gives exactly `n`; `clear` keeps the memory.
 Costs (budget units, same on every back end): `l[i]` 9, `len` 8, `push` 25, `pop` 16, `insert` about 30,
@@ -1594,6 +1613,8 @@ globals block, memory owned by the module's `ListStore`, freed with the module. 
 | `get(m, k, d)` | the value, or `d` (worked out only when the key is missing) | | 38 (the key is looked up twice) |
 | `remove(m, k)` | statement; an unknown key is no error; O(n), keeps the order | | 22 for a miss |
 | `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` | as for lists | | 10, 18, |
+| `for (k, v in m)` | the key, then a copy of its value (a text: a `u8[]` view into the letters, as for a key) | | one round about 40 |
+| `ys = keys(m)`, `ys = values(m)` | copy the keys (values) in order into the list `ys`; see §17.3 | quota | `reserve` + `push` per entry |
 
 Work charged on top (budget units, before anything changes): a lookup `probes / 4`; a growth `moved bytes / 16 + entries / 2 + rebuild probes / 4`; `remove`
 `shifted bytes / 16 + index slots / 16 + rebuild probes / 4` (the index table is filled again from the keys; without collisions that is about one probe per entry); clearing a map with entries `index slots / 4`. Keys chosen to collide therefore cost what they take

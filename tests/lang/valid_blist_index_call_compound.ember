@@ -1,0 +1,18 @@
+// expect: 6304593591
+// The index runs once also in `pool[f()] += 1`, `pool[f()].hp += 1` and `pool[f()]++`; the index may be any integer type.
+struct Unit { hp: i64; at: i64; }
+global pool: Unit[..8];
+global nums: i64[..8];
+global calls: i64;
+fn spawn() -> i64 { calls += 1; push(pool, Unit { hp: 10 * calls, at: calls }); return len(pool) - 1; }
+fn spawn_n() -> i32 { calls += 1; push(nums, 100 * calls); return len(nums) as i32 - 1; }
+fn spawn_b() -> u8 { calls += 1; push(nums, 7); return (len(nums) - 1) as u8; }
+fn main() -> i64 {
+    pool[spawn()].hp += 5;
+    pool[spawn()].at = 9;
+    nums[spawn_n()] += 1;
+    nums[spawn_n()]++;
+    nums[spawn_b()] = 3;
+    let a = pool[spawn()].hp;
+    return pool[0].hp * 100000 + pool[1].at * 10000 + nums[0] * 10 + nums[1] + len(nums) * 1000000 + len(pool) * 100000000 + calls * 1000000000 + a * 3;
+}

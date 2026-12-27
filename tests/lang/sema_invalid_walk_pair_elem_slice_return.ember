@@ -1,0 +1,5 @@
+// expect-error: cannot store a slice/view derived from a stack local in a global
+// `for (i, x in arr)`: x is the element. A function that gives back an element borrows its parameter, so the result may not be kept.
+global keep: u8[];
+fn f(t: u8[]) -> u8[] { let arr: u8[][2] = [t, t]; for (i, x in arr) { return x; } return t; }
+fn main() -> i64 { let b: u8[4]; keep = f(b[..]); return 0; }

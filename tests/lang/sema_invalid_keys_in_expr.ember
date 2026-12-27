@@ -1,0 +1,3 @@
+// expect-error: only copies into a list
+global m: map[i64]i64;
+fn main() -> i64 { m[1] = 1; return len(keys(m)); }

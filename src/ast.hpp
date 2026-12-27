@@ -555,7 +555,7 @@ struct HostIterable {
 bool register_host_iterable(const HostIterable& d);
 // Lookup by constructor native name; nullptr if none.
 const HostIterable* find_host_iterable_by_ctor(const std::string& ctor_native);
-struct ForEachStmt final: Stmt { std::string var; ExprPtr iter; Block body; const Type* array_elem_ty = nullptr;
+struct ForEachStmt final: Stmt { std::string var; std::string var2; /* `for (k, v in m)`, `for (i, x in xs)`: the second name; empty for the one-name form */ ExprPtr iter; Block body; const Type* array_elem_ty = nullptr;
     IterableKind kind = IterableKind::Slice;
     // len_native/get_native: set for Map/Host kinds (empty otherwise)
     std::string len_native, get_native; };

@@ -1,0 +1,4 @@
+// expect-trap: bounds check
+// GA-LANG-14 phase 4: a bounded list cannot be made longer than its size.
+global xs: i64[..4];
+fn main() -> i64 { let n: i64 = 5; push(xs, 1); resize(xs, n); return len(xs); }

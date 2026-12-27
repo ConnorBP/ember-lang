@@ -13,6 +13,10 @@ runtime_struct_reassign_loop.ember	refused:struct_arg,struct_return
 runtime_struct_reassign_multi.ember	refused:struct_arg,struct_return
 runtime_struct_reassign_single.ember	refused:struct_arg,struct_return
 runtime_trap_assert_not_caught.ember	refused:CatchCleanup,TryCatch
+runtime_trap_blist_index_call_moved.ember	refused:aggregate_slot
+runtime_trap_blist_index_call_moved_map.ember	refused:aggregate_slot
+runtime_trap_blist_index_call_negative.ember	refused:aggregate_slot
+runtime_trap_blist_index_call_past_len.ember	refused:aggregate_slot
 runtime_trap_blist_view_past_len.ember	refused:aggregate_param,aggregate_slot
 runtime_trap_debugloc_pending.ember	refused:native:array_new
 runtime_trap_debugloc_slice_bounds.ember	refused:aggregate_param,aggregate_slot
@@ -39,6 +43,7 @@ runtime_trap_gc_null_deref.ember	native-skip:gc-heap
 runtime_trap_gc_uaf_delete.ember	frontend
 runtime_trap_hostile_bounds_one_past.ember	refused:aggregate_param,aggregate_slot
 runtime_trap_hostile_bounds_store_negative.ember	refused:aggregate_param,aggregate_slot
+runtime_trap_keys_quota.ember	refused:aggregate_slot
 runtime_trap_math_div_min_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_divassign_min_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_mod_min_rt.ember	refused:CatchCleanup,TryCatch
@@ -50,6 +55,9 @@ runtime_trap_math_ovf_neg_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_ovf_sub_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_math_udiv0_rt.ember	refused:CatchCleanup,TryCatch
 runtime_trap_meter_big_struct_copy_loop.ember	refused:CopyBytes
+runtime_trap_resize_huge.ember	refused:aggregate_slot
+runtime_trap_resize_negative.ember	refused:aggregate_slot
+runtime_trap_resize_quota.ember	refused:aggregate_slot
 runtime_trap_store_array_cap_oom.ember	refused:native:array_new
 runtime_trap_store_array_lazy_charge_oom.ember	refused:native:array_new
 runtime_trap_store_array_oom.ember	refused:native:array_new
@@ -62,6 +70,7 @@ runtime_trap_subslice_loop.ember	refused:MakeSlice,undefined_vreg
 runtime_trap_subslice_loop_hi.ember	refused:MakeSlice
 runtime_trap_subslice_negative.ember	refused:aggregate_slot
 runtime_trap_throw_uncaught.ember	refused:Throw
+runtime_trap_values_quota_local.ember	refused:aggregate_slot
 runtime_trap_wasm_move_pair_clobber.ember	refused:aggregate_slot
 valid_array_clear.ember	refused:native:array_clear,native:array_get_i64,native:array_length,native:array_new,native:array_push_i64
 valid_array_negative_index.ember	refused:native:array_get_i64,native:array_new,native:array_push_i64,native:array_set_i64
@@ -72,6 +81,9 @@ valid_blist_elem_shapes.ember	refused:CopyBytes
 valid_blist_gc_box.ember	native-skip:gc-heap
 valid_blist_handle_field_collisions.ember	refused:CallIndirect,CallTargetGuard
 valid_blist_index.ember	native-skip:gc-heap
+valid_blist_index_call_compound.ember	refused:CopyBytes,aggregate_slot
+valid_blist_index_call_grows.ember	refused:aggregate_slot
+valid_blist_index_call_shrinks.ember	refused:CopyBytes,aggregate_slot
 valid_blist_index_compound.ember	refused:CopyBytes
 valid_blist_insert_remove.ember	refused:CopyBytes
 valid_blist_len_user_fn.ember	refused:aggregate_param,aggregate_slot
@@ -82,6 +94,7 @@ valid_blist_pop_struct_positions.ember	refused:CopyBytes
 valid_blist_pop_struct_return.ember	refused:struct_arg,struct_return
 valid_blist_push_pop.ember	native-skip:gc-heap
 valid_blist_push_pop_debug.ember	native-skip:gc-heap
+valid_blist_resize_gc_box.ember	native-skip:gc-heap
 valid_blist_store_from_clearing_call.ember	refused:CopyBytes,struct_arg,struct_return
 valid_blist_struct_elem_arg.ember	refused:CopyBytes,aggregate_param,struct_arg
 valid_blist_struct_field.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
@@ -276,6 +289,10 @@ valid_global_view_struct_field.ember	refused:aggregate_return,aggregate_slot
 valid_global_view_two_levels.ember	refused:aggregate_param,aggregate_return,aggregate_slot
 valid_ir_string.ember	refused:ConstStringRef,native:string_from_slice,native:string_length
 valid_ir_struct.ember	refused:aggregate_param,struct_arg,struct_return
+valid_keys_user_fn_collision.ember	refused:aggregate_param,aggregate_slot
+valid_keys_user_fn_namespace.ember	refused:aggregate_param,aggregate_slot
+valid_keys_values_copy.ember	refused:aggregate_param,aggregate_slot
+valid_keys_values_targets.ember	refused:aggregate_param,aggregate_slot
 valid_lambda.ember	refused:aggregate_slot
 valid_lambda_as_arg.ember	refused:aggregate_param,aggregate_slot
 valid_lambda_nested.ember	refused:aggregate_slot
@@ -330,6 +347,8 @@ valid_ns_types_fstring.ember	frontend
 valid_ns_types_import.ember	refused:aggregate_param,struct_arg,struct_return
 valid_obf_str_encrypt.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
 valid_repeat_local.ember	refused:CopyBytes
+valid_resize_lists.ember	refused:aggregate_param,aggregate_slot
+valid_resize_user_fn.ember	refused:aggregate_param,aggregate_slot
 valid_ssa_tco_pipeline.ember	refused:CatchCleanup,TryCatch
 valid_store_array_clear_releases_quota.ember	refused:native:array_clear,native:array_length,native:array_new
 valid_store_array_resize0_releases_quota.ember	refused:native:array_length,native:array_new,native:array_resize
@@ -369,6 +388,10 @@ valid_try_catch.ember	refused:Throw,TryCatch
 valid_try_return.ember	refused:CatchCleanup,TryCatch
 valid_typed_enum_array_elem_global_struct.ember	refused:aggregate_param,aggregate_slot
 valid_view_index_fastpath.ember	native-skip:gc-heap
+valid_walk_pair_copy_and_growth.ember	refused:aggregate_slot
+valid_walk_pair_list_kinds.ember	refused:aggregate_slot
+valid_walk_pair_map_kinds.ember	refused:aggregate_slot
+valid_walk_pair_text_map.ember	refused:aggregate_slot
 valid_zero_global_all_types.ember	native-skip:gc-heap
 runtime_trap_meter_big_struct_copy_loop.ember	refused:CopyBytes
 valid_match_struct_captures.ember	refused:aggregate_param,aggregate_slot

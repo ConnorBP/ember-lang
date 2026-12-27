@@ -1,0 +1,10 @@
+// expect: 4141
+// A function named keys or values that lives in a namespace keeps its meaning for the calls inside that namespace, also when its
+// argument is a map (a program written before phase 4 may have one).
+namespace util {
+    fn keys(m: map[i64]i64) -> i64 { return len(m) + 40; }
+    fn values(m: map[i64]i64) -> i64 { return len(m) + 40; }
+    fn go(m: map[i64]i64) -> i64 { return keys(m) * 100 + values(m); }
+}
+global m: map[i64]i64;
+fn main() -> i64 { m[1] = 2; return util::go(m); }

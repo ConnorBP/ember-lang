@@ -1,0 +1,4 @@
+// expect-trap: cannot hold -1 elements
+// GA-LANG-14 phase 4: a negative length is a trap, like a bad index.
+global xs: i64[..];
+fn main() -> i64 { let n: i64 = -1; push(xs, 1); resize(xs, n); return len(xs); }

@@ -19,6 +19,7 @@ bounded list, so your own `fn push` still works for other types.
 | `remove(c, i)` | delete at `i`, keeps order (statement) | `i >= len` |
 | `remove_swap(c, i)` | delete at `i`, moves the last element into the hole (statement) | `i >= len` |
 | `clear(c)` | set the length to 0 (statement) | never |
+| `resize(c, n)` | set the length to `n`; new places are zero (statement) | `n < 0` or `n > cap(c)` |
 | `c.len`, `len(c)`, `c.len()` | current length | never |
 | `cap(c)` | capacity `N` (compile-time constant) | never |
 
@@ -52,8 +53,8 @@ checks (`len <= N`, then `i < len`); a fixed array costs one. See
 ## Growable Lists `T[..]` (language-level, no handle)
 
 `global xs: T[..];` is the list without a fixed capacity. It has the bounded-list builtins (`push pop insert
-remove remove_swap clear len`, `xs[i]`, `xs[..]`, `for (x in xs)`) and `reserve(xs, n)`, which makes room for
-`n` elements at once (no `cap`). A function that takes `l: T[..]` works on the caller's list. `ys = xs;`
+remove remove_swap clear len`, `xs[i]`, `xs[..]`, `for (x in xs)`, `for (i, x in xs)`), `reserve(xs, n)`, which makes room for
+`n` elements at once (no `cap`), and `resize(xs, n)`, which sets the length (new places are zero). `ys = keys(m);` and `ys = values(m);` copy the keys or values of a map into a list. A function that takes `l: T[..]` works on the caller's list. `ys = xs;`
 copies. Memory is shared by all lists of the program (16 MiB console, 256 MiB elsewhere) and every refusal
 (full, empty, out of range) stops the program with a message naming the list. See
 [Types](../10-language/10-types.md#growable-lists-t).
@@ -61,7 +62,7 @@ copies. Memory is shared by all lists of the program (16 MiB console, 256 MiB el
 ## Maps `map[K]V` (language-level, no handle)
 
 `global m: map[u32]Loot;` finds values by an integer, `bool` or enum key. `m[k] = v;` adds or changes, `m[k]` reads (the key must
-be there), `has(m, k)`, `get(m, k, d)`, `remove(m, k)`, `len(m)`, `clear(m)`, `reserve(m, n)` and `for (k in m)` (keys in the order they were
+be there), `has(m, k)`, `get(m, k, d)`, `remove(m, k)`, `len(m)`, `clear(m)`, `reserve(m, n)`, `for (k in m)` and `for (k, v in m)` (keys in the order they were
 first added). The memory is shared with the growable lists of the program. This is separate from the `map_*` extension natives below
 the handle section, which stay as they are. See [Types](../10-language/10-types.md#maps-mapkv).
 

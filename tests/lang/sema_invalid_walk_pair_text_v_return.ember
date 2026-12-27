@@ -1,0 +1,4 @@
+// expect-error: cannot return a key or a text of a map
+global m: map[i64]string;
+fn first() -> u8[] { for (k, v in m) { return v; } return ""; }
+fn main() -> i64 { m[1] = "abc"; return len(first()); }

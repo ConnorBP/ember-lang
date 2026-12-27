@@ -1,0 +1,37 @@
+// expect: 629952223
+// GA-LANG-14 phase 4: `for (k, v in m)` walks the entries in the order the keys were first put in, for every key and value kind.
+enum Kind : u8 { A, B, C }
+struct Loot { gold: i64; tag: u8; w: f32; }
+global by_u8: map[u8]i64;
+global by_i32: map[i32]f64;
+global by_bool: map[bool]u8;
+global by_kind: map[Kind]Loot;
+global rows: map[u16]i64[3];
+global parts: map[u8]i64[..3];
+global flags: map[i64]bool;
+global kinds: map[i64]Kind;
+
+fn main() -> i64 {
+    by_u8[200] = 7; by_u8[3] = 9; by_u8[100] = 1;
+    by_i32[-5] = 2.5; by_i32[8] = 0.5;
+    by_bool[true] = 4; by_bool[false] = 6;
+    by_kind[Kind::C] = Loot { gold: 10, tag: 2, w: 1.5 };
+    by_kind[Kind::A] = Loot { gold: 20, tag: 3, w: 0.25 };
+    rows[9] = [1, 2, 3]; rows[2] = [4, 5, 6];
+    let none: i64[..3];
+    parts[5] = none; parts[4] = none;
+    push(parts[5], 11); push(parts[4], 5); push(parts[4], 6);
+    flags[10] = true; flags[20] = false; flags[30] = true;
+    kinds[1] = Kind::B; kinds[2] = Kind::C;
+    let mut order: i64 = 0;
+    let mut sum: i64 = 0;
+    for (k, v in by_u8) { order = order * 1000 + k as i64; sum += v; }
+    for (k, v in by_i32) { order = order * 10 + (k as i64 < 0 ? 1 : 2); sum += (v * 2.0) as i64; }
+    for (k, v in by_bool) { order = order * 10 + (k ? 1 : 0); sum += v as i64 * 10; }
+    for (k, v in by_kind) { order = order * 10 + (k as i64); sum += v.gold + (v.tag as i64) + (v.w * 4.0) as i64; }
+    for (k, v in rows) { order = order * 100 + k as i64; sum += v[0] + v[1] + v[2]; }
+    for (k, v in parts) { sum += (k as i64) * len(v); }
+    for (k, v in flags) { if (v) { sum += k; } }
+    for (k, v in kinds) { sum += k * (v as i64); }
+    return order % 1000000007 * 3 + sum;
+}
