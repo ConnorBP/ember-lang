@@ -41,6 +41,7 @@ class ShaderGl {
     const uint8_t* arr_data[kMaxArrays] = {};
     int arr_len[kMaxArrays] = {};
     const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
+    const char* see_boxes = nullptr;        // ec_see_glsl_boxes while ec_vox_boxes() is 1, else null: the second pass of vox_see
     const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* sun = nullptr;             // ec_shade_sun: the 9 floats of the sun map the call kept (null: none); its buffer is ec_shade_info(i, 17)
     int sun_buf = -1;
@@ -231,7 +232,7 @@ class ShaderGl {
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
-  int hit_at_ = 0, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
+  int hit_at_ = 0, see_box_ = -1, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
   unsigned far_tex_ = 0;
   uint32_t far_seen_ = 0;
   bool see_ok_ = false;
@@ -245,6 +246,7 @@ class ShaderGl {
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);
+  bool see_draw(int prog, const CallDesc& c, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

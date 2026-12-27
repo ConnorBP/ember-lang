@@ -35,7 +35,7 @@ int world_top();
 constexpr int kSeeGroups = 64;   // vox_see (the walk pass, shader_glsl.cpp pass_walk) crosses 64 groups, a walk in a shader 48: 160 blocks along the diagonal are 57
 // Walks from `from` along `dir` (one long) for at most `reach` blocks through the world; liquid is passed from inside liquid and a cut-out
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f, int groups = 48);   // start: the ray is known to be free up to here; groups: of 4 x 4 columns it may cross
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f, int groups = 48, bool boxes = false);   // start: the ray is known to be free up to here; groups: of 4 x 4 columns it may cross
 // vox_see of a world with a far map: the near blocks as far as they are ready (and to the near view, cut short by `dth` (0..1) times kFarBand: the seam is sprinkled), then the far map to `reach`.
 extern int g_far_near;
 void far_set_near(int blocks);   // the near view of vox_see with a far map, 8 to 127 blocks (default kFarNear)
@@ -54,6 +54,7 @@ int paint(int id, int side, float u, float v, bool near = true);
 int paint_main(int id, int side);
 constexpr int kKindCross = 16;   // in block_flags(): the block is a cross (vox_block shape 1); its hit has side kSideCross
 constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of its own cell
+int box_cells();   // how many cells of the world hold a shape made of boxes
 int block_flags(int id);   // the kind of a block as a shader reads it: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4 a cross (the light a block gives off is not in it)
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).

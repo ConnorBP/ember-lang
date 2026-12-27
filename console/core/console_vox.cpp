@@ -587,7 +587,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     b.side = uint8_t(side);
     b.top = uint8_t(top);
     const int old_emit = (b.flags >> kFlagEmitShift) & 15;
-    const bool was_open = b.open, was_thin = b.thin;
+    const bool was_open = b.open, was_thin = b.thin, was_boxes = b.set && flags_boxes(b.flags);
     const uint8_t was_closed = b.closed;
     b.flags = uint16_t(flags & kFlagMask);
     b.set = true;
@@ -595,7 +595,9 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     look_changed();
     if (b.open) g.xl_on = true;   // the texture holds the light of the crosses and the shapes from here on; stays on until a new world
     if (b.closed) g.closed_on = true;
-    if (flags_boxes(b.flags)) g.boxes_on = true;
+    const bool is_boxes = flags_boxes(b.flags);
+    if (is_boxes) g.boxes_on = true;
+    if (g.cells && was_boxes != is_boxes) heights_kinds_changed();
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && (was_liquid != is_liquid || was_thin != b.thin)) sun_flags_changed();   // what throws a shadow: everything but liquids, plants and thin shapes
     if (g.cells && was_liquid != is_liquid) {
