@@ -27,6 +27,8 @@
 #include <cassert>
 #include <cstring>
 #include <algorithm>
+#include <array>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -111,12 +113,58 @@ struct LoweredValue {
     bool homed = false;
 };
 
+// The names in scope and what each stands for. A block, a loop and an if-chain keep a copy of the map on entry and put it back on exit, so
+// copying must cost nothing: the entries are never changed once another map may see them, a new entry goes in front of the older ones of its
+// bucket, and a copy is the array of bucket heads. (With hash tables here, a function with many names and many blocks spent its time copying
+// them.) The entries live in the lowerer's pool, until the function is done.
+template <class V>
+class ScopeMap {
+public:
+    struct Entry { size_t hash; const Entry* next; std::string name; V second; };
+    using Pool = std::deque<Entry>;
+    ScopeMap() = default;                       // empty; good for find and for being assigned to
+    explicit ScopeMap(Pool* pool) : pool_(pool) {}
+    const Entry* find(const std::string& n) const {
+        const size_t h = std::hash<std::string>{}(n);
+        for (const Entry* e = head_[h % kBuckets]; e; e = e->next)
+            if (e->hash == h && e->name == n) return e;
+        return nullptr;
+    }
+    static const Entry* end() { return nullptr; }
+    size_t count(const std::string& n) const { return find(n) ? 1 : 0; }
+    void set(const std::string& n, V v) {
+        const size_t h = std::hash<std::string>{}(n);
+        const Entry*& head = head_[h % kBuckets];
+        pool_->push_back(Entry{h, head, n, std::move(v)});
+        head = &pool_->back();
+    }
+private:
+    static constexpr size_t kBuckets = 16;
+    std::array<const Entry*, kBuckets> head_{};
+    Pool* pool_ = nullptr;
+};
+using LocalOffsets = ScopeMap<int32_t>;
+using LocalTypes = ScopeMap<const Type*>;
+
+// What each vreg of the function being lowered is mapped to: the ids are dense from 1, so an array (grown in steps) with a mark for "nothing".
+template <class V, V kNone>
+class VregMap {
+public:
+    V get(VReg v) const { return size_t(v) < a_.size() ? a_[v] : kNone; }
+    void set(VReg v, V x) {
+        if (a_.size() <= size_t(v)) a_.resize(std::max(size_t(v) + 64, a_.size() * 2), kNone);
+        a_[v] = x;
+    }
+private:
+    std::vector<V> a_;
+};
+
 // One recorded defer site (mirrors CG::DeferSite).
 struct DeferSite {
     const DeferStmt* stmt = nullptr;
     int32_t flag_offset = 0;
-    std::unordered_map<std::string, int32_t> locals_at_decl;
-    std::unordered_map<std::string, const Type*> types_at_decl;
+    LocalOffsets locals_at_decl;
+    LocalTypes types_at_decl;
     bool lowered = false;   // the DeferStmt itself has been lowered (locals_at_decl captured)
 };
 struct CleanupScope {
@@ -151,15 +199,17 @@ struct ThinLowerer {
 
     // --- vreg + block management ---
     VReg next_vreg = 1;     // 0 = invalid/none; allocate from 1
-    std::unordered_map<VReg, const Type*> vreg_types;
+    VregMap<const Type*, nullptr> vreg_types;
     uint32_t cur_bb = 0;    // index of the block currently being filled
 
     // --- frame layout (mirrors CG) ---
     int32_t rbx_save_offset = -8;
     int32_t next_local_off = 0;          // grows downward
     int64_t instr_total = 0;             // instructions emitted for this function so far (see MAX_LOWERED_INSTRS)
-    std::unordered_map<std::string, int32_t> locals;
-    std::unordered_map<std::string, const Type*> local_types;
+    LocalOffsets::Pool local_pool;
+    LocalTypes::Pool local_type_pool;
+    LocalOffsets locals{&local_pool};
+    LocalTypes local_types{&local_type_pool};
     int32_t struct_ret_ptr_offset = 0;
     int32_t arg_temps_base = 0;
     int32_t frame_size = 0;
@@ -170,17 +220,7 @@ struct ThinLowerer {
     // (Fu@429: the former write-only `makes_calls` flag is gone.)
     int max_args = 0;
 
-    // --- synthesized temp slot counters (mirrors CG) ---
-    int32_t temp_counter = 0;
     int32_t delptr_off = 0;   // shared rooted `delete` pointer slot (0 = not allocated)
-    int32_t arr_temp_counter = 0;
-    int32_t str_temp_counter = 0;
-    // for-each / match internal-slot unique-suffix counters (mirrors CG's
-    // fe_counter; match needs one too for the subject slot + struct-destructure
-    // capture locals). A nested for-each/match would otherwise overwrite the
-    // outer's locals-map entry.
-    int32_t fe_counter = 0;
-    int32_t match_counter = 0;
     std::vector<std::shared_ptr<Type>> arr_temp_types;
     std::vector<std::shared_ptr<Type>> str_temp_types;
 
@@ -345,7 +385,7 @@ struct ThinLowerer {
         if (g_thin_lower_fault == 3 && !lowering_failed && cur_block().term.kind == TermKind::None) emit_scope_poison(closing);
     }
     void emit_scope_poison(uint32_t closing) {
-        if (poison_scratch == 0) poison_scratch = alloc_local("__poison", &type_i64());
+        if (poison_scratch == 0) poison_scratch = alloc_temp(&type_i64());
         VReg pv = new_vreg(&type_i64());
         ThinInstr& c = emit(ThinOp::ConstInt, pv, 0, 0, Loc{});
         c.imm.i = 0x5A5A5A5A5A5A5A5All; c.meta.type = &type_i64(); c.meta.width = 8;
@@ -367,13 +407,13 @@ struct ThinLowerer {
         }
     }
     // A frame slot for a value the lowering writes and reads itself: pooled while a statement scope is open.
-    int32_t alloc_scoped(const std::string& n, const Type* t) {
-        if (!share_slots || cur_scope == 0) return alloc_local(n, t);
+    int32_t alloc_scoped(const Type* t) {
+        if (!share_slots || cur_scope == 0) return alloc_temp(t);
         const std::string key = std::to_string(local_width_bytes(t, ctx.structs)) + ":" + (t ? t->to_string() : std::string());
         auto& fl = free_pool[key];
         int32_t off;
         if (!fl.empty()) { off = fl.back(); fl.pop_back(); }
-        else { off = alloc_local(n, t); if (lowering_failed) return off; }
+        else { off = alloc_temp(t); if (lowering_failed) return off; }
         tc_scopes[cur_scope].pooled.push_back({off, key});
         tc_scopes[cur_scope].pooled_bytes.push_back(local_width_bytes(t, ctx.structs));
         return off;
@@ -451,7 +491,15 @@ struct ThinLowerer {
 
     // ─────────────── locals + temp allocation (mirrors CG) ───────────────
 
+    // A slot for the name `n`, which the code that follows can look up.
     int32_t alloc_local(const std::string& n, const Type* t) {
+        const int32_t off = alloc_temp(t);
+        locals.set(n, off);
+        local_types.set(n, t);
+        return off;
+    }
+    // A slot without a name.
+    int32_t alloc_temp(const Type* t) {
         int32_t width = local_width_bytes(t, ctx.structs);
         // Accumulate in int64 + check against MAX_FRAME_SIZE before assigning
         // back to the int32 next_local_off, so a pathological count of locals
@@ -467,8 +515,6 @@ struct ThinLowerer {
         }
         next_local_off = int32_t(acc);
         int32_t off = -next_local_off;
-        locals[n] = off;
-        local_types[n] = t;
         if (t && !t->is_slice && !t->is_lambda && (t->array_len > 0 || (t->prim == Prim::Void && !t->struct_name.empty())))
             out.frame.agg_exts.push_back({off, width});
         // Precise GC: record every GC-pointer byte offset inside this local
@@ -506,8 +552,7 @@ struct ThinLowerer {
         out.frame.gc_ptr_frame_offs.push_back(off);
     }
     int32_t alloc_struct_temp(const Type* t) {
-        std::string name = "__tmp$" + std::to_string(temp_counter++);
-        return alloc_local(name, t);
+        return alloc_temp(t);
     }
     // ── RC30: reusable aggregate VALUE temps ──
     // A struct / fixed-array value temp (a call result, a struct argument's
@@ -535,9 +580,9 @@ struct ThinLowerer {
     std::unordered_map<int32_t, int32_t> pooled_reserved;   // off -> reserved bytes
     std::vector<std::pair<int32_t, int32_t>> free_value_temps;  // {off, reserved}
     std::unordered_set<int32_t> live_value_temps;
-    int32_t acquire_value_temp(const std::string& prefix, const Type* t) {
+    int32_t acquire_value_temp(const Type* t) {
         if (!is_by_value_aggregate(t))
-            return alloc_local(prefix + std::to_string(temp_counter++), t);
+            return alloc_temp(t);
         const int32_t need = local_width_bytes(t, ctx.structs);
         size_t best = free_value_temps.size();
         for (size_t i = 0; i < free_value_temps.size(); ++i)
@@ -556,7 +601,7 @@ struct ThinLowerer {
             }
             return off;
         }
-        const int32_t off = alloc_local(prefix + std::to_string(temp_counter++), t);
+        const int32_t off = alloc_temp(t);
         if (lowering_failed) return off;  // frame overflow: never pool the poison offset
         pooled_reserved[off] = need;
         live_value_temps.insert(off);
@@ -574,11 +619,10 @@ struct ThinLowerer {
     // per 8 bytes copied: a 6 KB element read added ~6 KB of homes).
     int32_t chunk_home_off = 0;
     int32_t alloc_arr_temp(const Type* elem, uint32_t count) {
-        std::string name = "__arrtmp$" + std::to_string(arr_temp_counter++);
         auto bt = std::make_shared<Type>(*elem);
         Type t; t.prim = elem->prim; t.array_len = count; t.elem = bt;
         arr_temp_types.push_back(std::make_shared<Type>(std::move(t)));
-        return alloc_local(name, arr_temp_types.back().get());
+        return alloc_temp(arr_temp_types.back().get());
     }
     int64_t str_decrypt_bytes = 0;  // F78: per-function decrypt-buffer total
     int32_t alloc_str_temp(int64_t baked_len) {
@@ -590,21 +634,19 @@ struct ThinLowerer {
                  "literals or split the function");
             baked_len = 1;  // keep the frame small; the function will not be emitted
         }
-        std::string name = "__strtmp$" + std::to_string(str_temp_counter++);
         auto bt = std::make_shared<Type>(make_prim(Prim::U8));
         Type t; t.prim = Prim::U8; t.array_len = uint32_t(baked_len); t.elem = bt;
         str_temp_types.push_back(std::make_shared<Type>(std::move(t)));
-        return alloc_local(name, str_temp_types.back().get());
+        return alloc_temp(str_temp_types.back().get());
     }
     // #20: alloc a frame temp of `env_size` (rounded to 8) bytes for a lambda's
     // stack env (a fixed-array-of-u8 backing, mirroring CG's __envtmp$N).
     int32_t alloc_env_temp(int32_t env_size) {
-        std::string name = "__envtmp$" + std::to_string(temp_counter++);
         int32_t rounded = (env_size + 7) & ~7;
         auto bt = std::make_shared<Type>(make_prim(Prim::U8));
         Type t; t.prim = Prim::U8; t.array_len = uint32_t(rounded); t.elem = bt;
         arr_temp_types.push_back(std::make_shared<Type>(std::move(t)));
-        return alloc_local(name, arr_temp_types.back().get());
+        return alloc_temp(arr_temp_types.back().get());
     }
 
     uint32_t append_rodata(const uint8_t* data, size_t size) {
@@ -618,7 +660,7 @@ struct ThinLowerer {
     VReg new_vreg(const Type* ty = nullptr) {
         VReg v = next_vreg++;
         note_vreg_scope(v);
-        if (ty) vreg_types[v] = ty;
+        if (ty) vreg_types.set(v, ty);
         return v;
     }
     // Allocate a slice's two consecutive vregs; return the ptr vreg (len = v+1).
@@ -626,7 +668,7 @@ struct ThinLowerer {
         VReg ptr = next_vreg++;
         VReg len = next_vreg++;  // consecutive
         note_vreg_scope(ptr); note_vreg_scope(len);
-        if (ty) { vreg_types[ptr] = ty; vreg_types[len] = &type_i64(); }
+        if (ty) { vreg_types.set(ptr, ty); vreg_types.set(len, &type_i64()); }
         return ptr;
     }
 
@@ -650,12 +692,13 @@ struct ThinLowerer {
     // reference is only valid until the next push into this block's instrs vector
     // (a push may reallocate). Populate the instr fully BEFORE any other emit.
     ThinInstr& emit(ThinOp op, VReg dst = 0, VReg src1 = 0, VReg src2 = 0, Loc loc = {}) {
-        ThinInstr in;
-        in.op = op; in.dst = dst; in.src1 = src1; in.src2 = src2; in.loc = loc; in.tc_scope = cur_scope;
         if (++instr_total == MAX_LOWERED_INSTRS + 1)
             fail("the function needs more than " + std::to_string(MAX_LOWERED_INSTRS) + " IR instructions; split the function");
-        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
-        return cur_block().instrs.back();
+        std::vector<ThinInstr>& v = cur_block().instrs;
+        if (v.capacity() == 0) v.reserve(6);   // an instruction is large to move: not through 1, 2 and 4
+        ThinInstr& in = v.emplace_back();
+        in.op = op; in.dst = dst; in.src1 = src1; in.src2 = src2; in.loc = loc; in.tc_scope = cur_scope;
+        return in;
     }
     void set_term_jmp(uint32_t target) {
         ThinTerm t; t.kind = TermKind::Jmp; t.target = target; t.tc_scope = cur_scope;
@@ -1624,7 +1667,7 @@ struct ThinLowerer {
     // a home). Park it in an 8-byte slot and reload, so the returned vreg is
     // frame-backed and survives later loads, calls and chunked copies.
     VReg durable_addr(VReg a, Loc loc, bool is_gc_root = false) {
-        int32_t slot = alloc_scoped("__addr$" + std::to_string(temp_counter++), &type_i64());
+        int32_t slot = alloc_scoped(&type_i64());
         if (is_gc_root && ctx.use_gc_env) {
             add_gc_ptr_slot(slot);
             stmt_gc_temps.push_back(slot);
@@ -1769,7 +1812,7 @@ struct ThinLowerer {
     }
     // (R2) Park v in a fresh rooted temp (both words of a lambda pair).
     int32_t snapshot_store(const LoweredValue& v, Loc loc) {
-        int32_t tmp = alloc_local("__argsnap$" + std::to_string(temp_counter++), v.ty);
+        int32_t tmp = alloc_temp(v.ty);
         stmt_gc_temps.push_back(v.ty->is_lambda ? tmp + 8 : tmp);
         ThinInstr& st = emit(ThinOp::StoreFrame, 0, v.vreg, 0, loc);
         st.meta.frame_off = tmp; st.meta.type = v.ty; st.meta.width = 8;
@@ -1908,7 +1951,7 @@ struct ThinLowerer {
             fail("slice/lambda value with no lowering");
             return v;
         }
-        int32_t tmp = alloc_scoped("__slhome$" + std::to_string(temp_counter++), v.ty);
+        int32_t tmp = alloc_scoped(v.ty);
         if (ctx.use_gc_env && v.ty && v.ty->is_lambda) stmt_gc_temps.push_back(tmp + 8);
         ThinInstr& st = emit(ThinOp::StoreFrame, 0, v.vreg, 0, loc);
         st.meta.frame_off = tmp; st.meta.type = v.ty; st.meta.width = 8;
@@ -1920,7 +1963,7 @@ struct ThinLowerer {
     void copy_addr_to_frame(VReg addr, int32_t disp, int32_t dst_off, int32_t len, Loc loc) {
         // RC30: every chunk value shares ONE 8-byte home (see chunk_home_off).
         if (len > 0 && chunk_home_off == 0)
-            chunk_home_off = alloc_local("__chunkhome$", &type_i64());
+            chunk_home_off = alloc_temp(&type_i64());
         for (int32_t k = 0; k < len; ) {
             int32_t c = chunk_width(len - k);
             const Type* ct = chunk_type(c);
@@ -1948,7 +1991,7 @@ struct ThinLowerer {
     // Materialize a by-value aggregate held in the globals block into a frame
     // temp and return it as an Aggregate value.
     LoweredValue global_aggregate_value(int32_t goff, const Type* t, Loc loc) {
-        int32_t tmp = acquire_value_temp("__gagg$", t);  // RC30: pooled
+        int32_t tmp = acquire_value_temp(t);  // RC30: pooled
         copy_global_frame(tmp, goff, value_bytes(t, ctx.structs), loc);
         return { LoweredValue::Aggregate, 0, tmp, t };
     }
@@ -2132,7 +2175,7 @@ struct ThinLowerer {
     int32_t unwind_slot() {
         if (unwind_off == 0) {
             auto saved_locals = locals; auto saved_types = local_types;
-            unwind_off = alloc_local("__unwind$", &type_i64());
+            unwind_off = alloc_temp(&type_i64());
             locals = std::move(saved_locals); local_types = std::move(saved_types);
         }
         return unwind_off;
@@ -2288,7 +2331,7 @@ struct ThinLowerer {
                 "frame that created it; compile with GC lambda environments "
                 "(CodeGenCtx::use_gc_env)";
             out.blocks.clear();
-            return out;
+            return std::move(out);
         }
 
         // Obf fallback (Stage A): the transforms have no ThinOp representation.
@@ -2298,7 +2341,7 @@ struct ThinLowerer {
                 "obfuscation transforms (MBA/opaque/keyed) have no ThinOp representation; "
                 "falling back to tree-walker at Stage A";
             out.blocks.clear();
-            return out;
+            return std::move(out);
         }
 
         // ForEachStmt + MatchStmt are now lowered to ThinFunction IR (Phase
@@ -2521,13 +2564,13 @@ struct ThinLowerer {
             for (size_t i = 0; i < f.params.size(); ++i) {
                 if (!f.params[i].is_byref_cell) continue;
                 const Type* pt = f.params[i].ty.get();
-                int32_t off = locals[f.params[i].name];
+                int32_t off = locals.find(f.params[i].name)->second;
                 LoweredValue init_val = load_scalar_local(off, pt, f.params[i].loc);
-                int32_t init_save = alloc_local("__pinit$" + std::to_string(temp_counter++), pt);
+                int32_t init_save = alloc_temp(pt);
                 store_scalar_local(init_val, init_save, f.params[i].loc);
                 std::vector<uint32_t> cell_refs;
                 if (pt && pt->is_gc_ref) cell_refs.push_back(0);
-                int32_t home = alloc_local("__pcell$" + std::to_string(temp_counter++), &type_i64());
+                int32_t home = alloc_temp(&type_i64());
                 add_gc_ptr_slot(home);
                 VReg cp = emit_gc_alloc_obj(8, cell_refs, &type_i64(), home, f.params[i].loc);
                 ThinInstr& stp = emit(ThinOp::StoreFrame, 0, cp, 0, f.params[i].loc);
@@ -2612,19 +2655,18 @@ struct ThinLowerer {
                 ? std::string("unhandled expression node in IR lowering; falling back to tree-walker")
                 : non_serializable_reason;
             out.blocks.clear();
-            return out;
+            return std::move(out);
         }
 
         // Statement scopes (see share_slots): prove every vreg stays inside the scope subtree it was made in, or lower again
         // without sharing. The check reads every def and every use, so it does not depend on how the lowering was written.
         if (share_slots && tc_scopes.size() > 1) {
-            if (g_thin_lower_fault == 2) { share_violation = true; return out; }   // test control: the retry path
+            if (g_thin_lower_fault == 2) { share_violation = true; return std::move(out); }   // test control: the retry path
             auto outside = [&](VReg v, uint32_t at) {
                 if (v == 0) return false;
                 const uint32_t sv = scope_of_vreg(v);
                 if (sv != 0 && !scope_encloses(sv, at)) return true;
-                auto it = vreg_types.find(v);
-                if (it != vreg_types.end() && is_pair_type(it->second)) {   // the length of a slice is the next vreg
+                if (is_pair_type(vreg_types.get(v))) {   // the length of a slice is the next vreg
                     const uint32_t sl = scope_of_vreg(v + 1);
                     if (sl != 0 && !scope_encloses(sl, at)) return true;
                 }
@@ -2634,10 +2676,10 @@ struct ThinLowerer {
                 for (const auto& in : blk.instrs) {
                     bool bad = outside(in.dst, in.tc_scope) || outside(in.src1, in.tc_scope) || outside(in.src2, in.tc_scope);
                     for (VReg a : in.args) bad = bad || outside(a, in.tc_scope);
-                    if (bad) { share_violation = true; return out; }
+                    if (bad) { share_violation = true; return std::move(out); }
                 }
                 if (outside(blk.term.cond, blk.term.tc_scope) || outside(blk.term.ret, blk.term.tc_scope)) {
-                    share_violation = true; return out;
+                    share_violation = true; return std::move(out);
                 }
             }
         }
@@ -2702,7 +2744,7 @@ struct ThinLowerer {
         // slot across all its defs, or load_int_vreg would read the wrong slot at
         // the join. Map each dst vreg to its slot the first time we see it; reuse
         // the same slot for every subsequent def of that vreg.
-        std::unordered_map<VReg, int32_t> vreg_spill_slot;
+        VregMap<int32_t, 0> vreg_spill_slot;   // 0 = none (a slot is below the frame base)
         auto is_plain_scalar_dst = [&](const ThinInstr& in) -> bool {
             if (in.dst == 0) return false;
             if (in.meta.frame_off != 0) return false;  // already frame-backed
@@ -2826,9 +2868,8 @@ struct ThinLowerer {
                     continue;
                 }
                 if (is_plain_scalar_dst(in)) {
-                    auto it = vreg_spill_slot.find(in.dst);
-                    int32_t slot;
-                    if (it == vreg_spill_slot.end()) {
+                    int32_t slot = vreg_spill_slot.get(in.dst);
+                    if (slot == 0) {
                         spill_top += 8;
                         int32_t slot32 = 0;
                         if (!checked_frame_cast(spill_top, slot32)) {
@@ -2837,13 +2878,11 @@ struct ThinLowerer {
                             continue;
                         }
                         slot = -slot32;
-                        vreg_spill_slot[in.dst] = slot;
-                    } else {
-                        slot = it->second;  // reuse the same slot for this vreg
-                    }
+                        vreg_spill_slot.set(in.dst, slot);
+                    }   // else: the same slot for every definition of this vreg
                     in.meta.frame_off = slot;
                     if (ctx.use_gc_env) {
-                        const Type* dt = (in.dst < vreg_types.size()) ? vreg_types[in.dst] : nullptr;
+                        const Type* dt = vreg_types.get(in.dst);
                         if (!dt) dt = (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
                                        in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule)
                                       ? in.ret_type : in.meta.type;
@@ -3034,7 +3073,7 @@ struct ThinLowerer {
             out.non_serializable_reason = non_serializable_reason.empty()
                 ? std::string("IR lowering failed") : non_serializable_reason;
             out.blocks.clear();
-            return out;
+            return std::move(out);
         }
         // F-struct (blob v4): capture the transitive closure of every by-value
         // struct layout referenced by this function so IR serialization,
@@ -3043,8 +3082,12 @@ struct ThinLowerer {
         if (ctx.structs && !ctx.structs->empty()) {
             std::unordered_set<std::string> seen;
             std::vector<std::string> names;
+            std::array<const Type*, 64> before{};   // types looked at lately (most instructions name one of a few): their closure is in `names`
             std::function<void(const Type*)> collect_ty = [&](const Type* t) {
                 if (!t) return;
+                const Type*& b = before[(reinterpret_cast<uintptr_t>(t) >> 4) % before.size()];
+                if (b == t) return;
+                b = t;
                 if (t->elem) collect_ty(t->elem.get());
                 if (t->prim == Prim::Void && !t->struct_name.empty() &&
                     !t->is_slice && !t->is_lambda && !t->is_fn_handle && t->array_len == 0) {
@@ -3086,7 +3129,7 @@ struct ThinLowerer {
         }
         out.non_serializable = non_serializable;
         out.non_serializable_reason = non_serializable_reason;
-        return out;
+        return std::move(out);   // a member: without the move here and above the whole function would be copied
     }
 };
 
@@ -3347,7 +3390,7 @@ LoweredValue ThinLowerer::read_place(const Place& p, Loc loc) {
     if (p.kind == Place::Global) {
         if (is_by_value_aggregate(t)) return global_aggregate_value(p.off, t, loc);
         if (is_pair_type(t)) {
-            int32_t tmp = alloc_local("__gld$" + std::to_string(temp_counter++), t);
+            int32_t tmp = alloc_temp(t);
             if (t->is_slice && !p.embedded) {
                 // K2: a TOP-LEVEL slice global stores word0 base-relative; the
                 // slice-typed LoadGlobal adds globals_base back.
@@ -3381,7 +3424,7 @@ LoweredValue ThinLowerer::read_place(const Place& p, Loc loc) {
     // Addr: [p.addr + p.off]
     if (is_by_value_aggregate(t)) {
         VReg a = p.durable ? p.addr : durable_addr(p.addr, loc);
-        int32_t tmp = acquire_value_temp("__eagg$", t);  // RC30: pooled
+        int32_t tmp = acquire_value_temp(t);  // RC30: pooled
         copy_addr_to_frame(a, p.off, tmp, value_bytes(t, ctx.structs), loc);
         return { LoweredValue::Aggregate, 0, tmp, t };
     }
@@ -3431,7 +3474,7 @@ void ThinLowerer::store_place(const Place& p, const LoweredValue& lv, Loc loc) {
             }
             // K2: a pair embedded in a global aggregate holds ABSOLUTE words:
             // write them as two plain i64 words (no rebase).
-            int32_t tmp = alloc_local("__gst$" + std::to_string(temp_counter++), t);
+            int32_t tmp = alloc_temp(t);
             store_scalar_local(lv, tmp, loc);
             for (int w = 0; w < 2; ++w) {
                 VReg wv = new_vreg(&type_i64());
@@ -3530,10 +3573,10 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         ref_offs.reserve(raw_offs.size());
         for (int32_t o : raw_offs) if (o >= 0) ref_offs.push_back(uint32_t(o));
 
-        int32_t obj_off = alloc_local("__newobj$" + std::to_string(temp_counter++), &type_i64());
+        int32_t obj_off = alloc_temp(&type_i64());
         add_gc_ptr_slot(obj_off);
         stmt_gc_temps.push_back(obj_off);
-        int32_t alloc_home = alloc_local("__newret$" + std::to_string(temp_counter++), &type_i64());
+        int32_t alloc_home = alloc_temp(&type_i64());
         add_gc_ptr_slot(alloc_home);
         stmt_gc_temps.push_back(alloc_home);
         VReg obj_v = emit_gc_alloc_obj(int64_t(obj_size), ref_offs, ex.ty, alloc_home, loc);
@@ -3626,7 +3669,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             // Frame-back the string handle result: a DepthCheck is emitted before
             // the next call (string_length etc.), which clobbers rax. Without a
             // frame slot, the handle is lost (load_int_vreg takes stale-rax).
-            int32_t handle_slot = alloc_local("__strhdl$" + std::to_string(str_temp_counter++), &type_i64());
+            int32_t handle_slot = alloc_temp(&type_i64());
             ThinInstr in;
             in.op = ThinOp::CallNative;
             in.loc = loc;
@@ -3759,7 +3802,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 // IndexAddr slice base computed ptr+idx*width from a junk
                 // near-zero address and the element load segfaulted. The slice
                 // LoadGlobal path absolute-izes, fixing `s[i]` on a global slice.
-                int32_t tmp = alloc_local("__gld$" + std::to_string(temp_counter++), gt);
+                int32_t tmp = alloc_temp(gt);
                 VReg sv = new_slice_vregs(gt);  // sv = ptr vreg, sv+1 = len vreg
                 ThinInstr& lg = emit(ThinOp::LoadGlobal, sv, 0, 0, loc);
                 lg.meta.base_kind = AbsFixup::GlobalsBase; lg.meta.addend = uint32_t(goff);
@@ -3778,7 +3821,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                 // 2 frame-backed vregs). This avoids the slice-LoadGlobal emit
                 // (which absolute-izes word0) — wrong for a lambda whose slot is
                 // a raw value, not a relative ptr.
-                int32_t tmp = alloc_local("__gld$" + std::to_string(temp_counter++), gt);
+                int32_t tmp = alloc_temp(gt);
                 VReg w0 = new_vreg(&type_i64());
                 ThinInstr& p = emit(ThinOp::LoadGlobal, w0, 0, 0, loc);
                 p.meta.base_kind = AbsFixup::GlobalsBase; p.meta.addend = uint32_t(goff);
@@ -4110,14 +4153,13 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         if (gc_env) {
             // Reserve an 8-byte frame slot to hold the heap env ptr returned by
             // __ember_gc_alloc_env (the env itself lives on the GC heap).
-            std::string name = "__envptr$" + std::to_string(temp_counter++);
-            envptr_off = alloc_local(name, &type_i64());
+            envptr_off = alloc_temp(&type_i64());
             // Precise GC: envptr_off holds the heap env pointer (a GC object
             // pointer) for this lambda's whole frame lifetime. Record it so the
             // collector marks it as a root while the frame is live.
             add_gc_ptr_slot(envptr_off);
             stmt_gc_temps.push_back(envptr_off);
-            int32_t env_ptr_slot = alloc_local("__envptrt$" + std::to_string(temp_counter++), &type_i64());
+            int32_t env_ptr_slot = alloc_temp(&type_i64());
             add_gc_ptr_slot(env_ptr_slot);
             stmt_gc_temps.push_back(env_ptr_slot);
             VReg env_ptr = 0;
@@ -4171,7 +4213,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                             s.meta.frame_off = coff; s.meta.type = &type_i64(); s.meta.width = 8;
                             emit_gc_write_barrier(ep2, cp, loc);
                         } else {
-                            int32_t addr_spill = alloc_local("__capaddr$" + std::to_string(temp_counter++), &type_i64());
+                            int32_t addr_spill = alloc_temp(&type_i64());
                             VReg addr = new_vreg(&type_i64());
                             ThinInstr& a = emit(ThinOp::FieldAddr, addr, 0, 0, loc);
                             a.meta.frame_off = 0; a.meta.field_off = loff;
@@ -4410,7 +4452,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // the FieldAddr op's result-spill-to-frame_off semantics (which would
         // corrupt the env region) + ensures both words are durably frame-backed
         // for any consumer (StoreFrame to a local, a lambda call, etc.).
-        int32_t lam_slot = alloc_local("__lamval$" + std::to_string(temp_counter++), lty);
+        int32_t lam_slot = alloc_temp(lty);
         // slot word. The slot is an i64 fn-handle value (the dispatch slot),
         // NOT a 2-word lambda value — the env_ptr word is stored separately
         // below. Store it as a SCALAR i64 (type=&type_i64()), NOT lty (the
@@ -4650,8 +4692,8 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         const bool res_void = !rt || rt->is_void();
         int32_t res_tmp = 0;
         VReg res = 0;
-        if (res_agg) res_tmp = acquire_value_temp("__tern$", rt);  // RC30: pooled
-        else if (res_pair) res_tmp = alloc_local("__tern$" + std::to_string(temp_counter++), rt);
+        if (res_agg) res_tmp = acquire_value_temp(rt);  // RC30: pooled
+        else if (res_pair) res_tmp = alloc_temp(rt);
         else if (!res_void) res = new_vreg(rt);
         auto arm = [&](const Expr& arm_e) {
             LoweredValue v = lower_expr(arm_e);
@@ -4706,7 +4748,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                         if (resolve_global(id->name, goff, gty)) {
                             // materialize into a temp, then copy temp -> global
                             // (RC30: pooled; a discarding statement releases it)
-                            int32_t temp_off = acquire_value_temp("__tmp$", ct);
+                            int32_t temp_off = acquire_value_temp(ct);
                             lower_call(*call, temp_off, 0, loc);
                             copy_frame_global(goff, temp_off, struct_size(ct), loc);
                             // R1: the expression's value is the FRAME temp that
@@ -4912,7 +4954,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
             if (!sub) return sv;
         } else if (!base_slice) {
             // element / pointer-based array: build {addr+disp, N} in a 16-byte temp
-            int32_t tmp = alloc_local("__view$" + std::to_string(temp_counter++), st);
+            int32_t tmp = alloc_temp(st);
             VReg pv = bp.addr;
             if (bp.off != 0) {
                 pv = new_vreg(&type_i64());
@@ -4980,7 +5022,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         VReg nl = new_vreg(&type_i64());
         ThinInstr& sb = emit(ThinOp::Sub, nl, hi, lo, loc);
         sb.meta.type = &type_i64(); sb.meta.width = 8;
-        int32_t tmp = alloc_scoped("__subslice$" + std::to_string(temp_counter++), st);
+        int32_t tmp = alloc_scoped(st);
         ThinInstr& sp = emit(ThinOp::StoreFrame, 0, np, 0, loc);
         sp.meta.frame_off = tmp; sp.meta.type = &type_i64(); sp.meta.width = 8;
         ThinInstr& sl = emit(ThinOp::StoreFrame, 0, nl, 0, loc);
@@ -5033,7 +5075,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
     if (auto* sl = ast_as<const StructLit*>(&ex)) {
         const Type* st = ex.ty;
         if (st && is_registered_struct_ty(st)) {
-            int32_t off = acquire_value_temp("__tmp$", st);  // RC30: pooled
+            int32_t off = acquire_value_temp(st);  // RC30: pooled
             store_value_to_frame(*sl, st, off, loc);
             return { LoweredValue::Aggregate, 0, off, st };
         }
@@ -5194,7 +5236,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
         } else {
             // no dest provided (call used as a scalar expr value but returns a struct):
             // materialize into a fresh temp (RC30: pooled; the consumer releases it).
-            int32_t temp_off = acquire_value_temp("__tmp$", ret_ty);
+            int32_t temp_off = acquire_value_temp(ret_ty);
             dest_is_private_temp = true;
             in.args.push_back(0);
             in.arg_frame_offs.push_back(temp_off);
@@ -5298,7 +5340,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                     const int32_t n = struct_size(op.ty);
                     if (n > 0 && (ranges_overlap(later, src, int64_t(src) + n) ||
                                   (later_calls[op_i] && local_view_exposed(id->name)))) {
-                        int32_t temp_off = acquire_value_temp("__tmp$", op.ty);
+                        int32_t temp_off = acquire_value_temp(op.ty);
                         copy_frame_frame(temp_off, src, n, op.e->loc);
                         arg_value_temps.push_back(temp_off);
                         if (ctx.use_gc_env) {
@@ -5320,7 +5362,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 int32_t goff = 0; const Type* gty = nullptr;
                 if (resolve_global(id->name, goff, gty)) {
                     // copy global -> temp, use temp as the source
-                    int32_t temp_off = acquire_value_temp("__tmp$", op.ty);  // RC30
+                    int32_t temp_off = acquire_value_temp(op.ty);  // RC30
                     copy_global_frame(temp_off, goff, struct_size(op.ty), op.e->loc);
                     in.args.push_back(0);
                     in.arg_frame_offs.push_back(temp_off);
@@ -5330,7 +5372,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 }
             }
             if (auto* sl = ast_as<const StructLit*>(op.e)) {
-                int32_t temp_off = acquire_value_temp("__tmp$", op.ty);  // RC30
+                int32_t temp_off = acquire_value_temp(op.ty);  // RC30
                 store_value_to_frame(*sl, op.ty, temp_off, op.e->loc);
                 in.args.push_back(0);
                 in.arg_frame_offs.push_back(temp_off);
@@ -5339,7 +5381,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 continue;
             }
             if (auto* call = ast_as<const CallExpr*>(op.e)) {
-                int32_t temp_off = acquire_value_temp("__tmp$", op.ty);  // RC30
+                int32_t temp_off = acquire_value_temp(op.ty);  // RC30
                 lower_call(*call, temp_off, 0, op.e->loc);
                 in.args.push_back(0);
                 in.arg_frame_offs.push_back(temp_off);
@@ -5414,7 +5456,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
         if (dest_is_private_temp) {
             zero_frame_bytes(hidden_dest_off, n, loc);  // our own fresh temp: no alias
         } else {
-            keyed_tmp = acquire_value_temp("__keyedret$", ret_ty);
+            keyed_tmp = acquire_value_temp(ret_ty);
             zero_frame_bytes(keyed_tmp, n, loc);
             if (in.args[0] != 0) keyed_dest_vreg = in.args[0];
             else keyed_dest_off = in.arg_frame_offs[0];
@@ -5466,7 +5508,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
             if (ret_struct) return { LoweredValue::Aggregate, 0, hidden_dest_off, ret_ty };
             if (!ret_ty || ret_ty->is_void()) return { LoweredValue::Scalar, 0, 0, ret_ty };
             if (ret_slice) {
-                int32_t tmp = alloc_local("__xmz$" + std::to_string(temp_counter++), ret_ty);
+                int32_t tmp = alloc_temp(ret_ty);
                 for (int w = 0; w < 2; ++w) {
                     VReg zw = new_vreg(&type_i64());
                     ThinInstr& zi = emit(ThinOp::ConstInt, zw, 0, 0, loc);
@@ -5597,9 +5639,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             const Type* t = ls->init ? ls->init->ty : ls->ty.get();
             std::vector<uint32_t> cell_refs;
             if (t && t->is_gc_ref) cell_refs.push_back(0);
-            int32_t off = alloc_local("__cell$" + std::to_string(temp_counter++), &type_i64());
+            int32_t off = alloc_temp(&type_i64());
             add_gc_ptr_slot(off);
-            int32_t home = alloc_local("__cellh$" + std::to_string(temp_counter++), &type_i64());
+            int32_t home = alloc_temp(&type_i64());
             add_gc_ptr_slot(home);
             VReg cp = emit_gc_alloc_obj(8, cell_refs, &type_i64(), home, loc);
             ThinInstr& sp = emit(ThinOp::StoreFrame, 0, cp, 0, loc);
@@ -5612,8 +5654,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 Place p; p.kind = Place::Addr; p.off = 0; p.ty = t; p.addr = cp2; p.durable = true;
                 store_place(p, iv, loc);
             }
-            locals[ls->name] = off;
-            local_types[ls->name] = t;
+            locals.set(ls->name, off);
+            local_types.set(ls->name, t);
             byref_cell_locals.insert(ls->name);
             if (!cleanup_scopes.empty())
                 cleanup_scopes.back().gc_slots.push_back(off);
@@ -5628,12 +5670,12 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         auto reserve = [&](const Type* t) {
             // the hidden lets of a list or map statement (`__tc$...`) are pooled; a user's let never is
             if (share_slots && ls->name.compare(0, 5, "__tc$") == 0)
-                return alloc_scoped("__let$" + std::to_string(temp_counter++), t);
-            return alloc_local("__let$" + std::to_string(temp_counter++), t);
+                return alloc_scoped(t);
+            return alloc_temp(t);
         };
         auto bind = [&](int32_t off, const Type* t) {
-            locals[ls->name] = off;
-            local_types[ls->name] = t;
+            locals.set(ls->name, off);
+            local_types.set(ls->name, t);
             if (ctx.use_gc_env && !cleanup_scopes.empty())
                 collect_gc_ref_offsets(t, off, ctx.structs, cleanup_scopes.back().gc_slots);
         };
@@ -5841,7 +5883,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             // the deletes of a large function do not each grow the frame.
             if (delptr_off == 0) {
                 auto saved_locals = locals; auto saved_types = local_types;
-                delptr_off = alloc_local("__delptr$", &type_i64());
+                delptr_off = alloc_temp(&type_i64());
                 locals = std::move(saved_locals); local_types = std::move(saved_types);
             }
             const int32_t save_slot = delptr_off;
@@ -5890,7 +5932,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 } else if (auto* call = ast_as<const CallExpr*>(rs->value.get())) {
                     lower_call(*call, 0, hptr, loc);  // hidden dest = the loaded ptr
                 } else if (auto* sl = ast_as<const StructLit*>(rs->value.get())) {
-                    int32_t temp_off = acquire_value_temp("__tmp$", f.ret.get());  // RC30
+                    int32_t temp_off = acquire_value_temp(f.ret.get());  // RC30
                     store_value_to_frame(*sl, f.ret.get(), temp_off, loc);
                     copy_frame_vptr(hptr, temp_off, struct_size(f.ret.get()), loc);
                     release_value_temp(temp_off);
@@ -5957,14 +5999,14 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             // Phase 6e: this fixed return_slice_defer (slice return + defer SIGSEGV).
             VReg save_v = 0;
             if (is_slice_ret) {
-                int32_t slot = alloc_local("__retsave$slice", rv.ty ? rv.ty : &type_i64());
+                int32_t slot = alloc_temp(rv.ty ? rv.ty : &type_i64());
                 save_v = new_vreg(rv.ty);
                 VReg save_len = new_vreg(&type_i64());
                 ThinInstr& m1 = emit(ThinOp::Move, save_v, rv.vreg, 0, loc); m1.meta.type = rv.ty; m1.meta.width = 8; m1.meta.frame_off = slot;
                 ThinInstr& m2 = emit(ThinOp::Move, save_len, rv.vreg + 1, 0, loc); m2.meta.type = &type_i64(); m2.meta.width = 8; m2.meta.frame_off = slot + 8;
                 (void)save_len;  // slice len = save_v+1 (consecutive vregs, slice convention)
             } else {
-                int32_t slot = alloc_local("__retsave$scalar", rv.ty ? rv.ty : &type_i64());
+                int32_t slot = alloc_temp(rv.ty ? rv.ty : &type_i64());
                 save_v = new_vreg(rv.ty);
                 ThinInstr& m = emit(ThinOp::Move, save_v, rv.vreg, 0, loc);
                 m.meta.type = rv.ty; m.meta.width = value_bytes(rv.ty, ctx.structs);
@@ -6000,8 +6042,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // cleanup-scope growth (which made every return in arm k walk k
         // scopes) are gone.
         std::vector<uint32_t> end_bbs;
-        std::unordered_map<std::string, int32_t> chain_saved_locals;
-        std::unordered_map<std::string, const Type*> chain_saved_types;
+        LocalOffsets chain_saved_locals;
+        LocalTypes chain_saved_types;
         const IfStmt* is = first;
         Loc arm_loc = loc;
         for (;;) {
@@ -6184,15 +6226,14 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 auto gk = ctx.natives->find(get_name);
                 if (gk != ctx.natives->end()) get_fn = gk->second.fn_ptr;
             }
-            int fe_id = fe_counter++;
             // The loop variable is scoped to the loop (restored at exit) and
             // bound only AFTER the iterable is evaluated (`for (x in x)` reads
             // the outer x).
             auto fe_saved_locals = locals;
             auto fe_saved_types = local_types;
-            int32_t h_off   = alloc_local("__fe_h$"   + std::to_string(fe_id), &type_i64());
-            int32_t len_off = alloc_local("__fe_len$" + std::to_string(fe_id), &type_i64());
-            int32_t idx_off = alloc_local("__fe_idx$" + std::to_string(fe_id), &type_i64());
+            int32_t h_off   = alloc_temp(&type_i64());
+            int32_t len_off = alloc_temp(&type_i64());
+            int32_t idx_off = alloc_temp(&type_i64());
             // Evaluate the iterable -> the i64 array handle; store to h_off.
             LoweredValue iter_v = lower_expr(*fe->iter);
             store_scalar_local(iter_v, h_off, loc);
@@ -6318,7 +6359,6 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             fail("for-each over a value that is not a slice");
             return;
         }
-        int fe_id = fe_counter++;
         // The loop variable is scoped to the loop and bound only AFTER the
         // iterable is evaluated (`for (x in x)` reads the outer x).
         auto fe_saved_locals = locals;
@@ -6329,9 +6369,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             fail("for-each iterable has no slice lowering");
             return;
         }
-        int32_t slice_off = alloc_local("__fe_slice$" + std::to_string(fe_id), iter_ty);  // 16-byte {ptr,len}
+        int32_t slice_off = alloc_temp(iter_ty);  // 16-byte {ptr,len}
         store_scalar_local(iter_v, slice_off, loc);  // stores {ptr@off, len@off+8}
-        int32_t idx_off = alloc_local("__fe_idx$" + std::to_string(fe_id), &type_i64());
+        int32_t idx_off = alloc_temp(&type_i64());
         int32_t var_off = alloc_local(fe->var, elem_ty);
         // i = 0.
         {
@@ -6613,7 +6653,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // holds the subject across the compare chain in a frame slot, unlike
         // the tree-walker which holds it in a volatile register).
         LoweredValue subj = lower_expr(*ms->subject);
-        int32_t subj_off = alloc_local("__match_subj$" + std::to_string(match_counter++),
+        int32_t subj_off = alloc_temp(
                                        ms->subject->ty ? ms->subject->ty : &type_i64());
         store_scalar_local(subj, subj_off, loc);
         std::vector<uint32_t> arm_labels;
@@ -6716,7 +6756,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // uninitialized frame read: stale host stack) and after the statement
         // (the last thrown value). The name is bound only inside the catch
         // block below.
-        int32_t catch_off = alloc_local("__catch$" + std::to_string(temp_counter++), &type_i64());
+        int32_t catch_off = alloc_temp(&type_i64());
         // TryCatch: inline setjmp. meta.slot = catch block id (the catch-entry
         // rip saved into catch_bufs is block_labels[catch_bb]); meta.frame_off =
         // the catch_name slot (carried for the CatchEntry op's reference).
@@ -6747,8 +6787,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         {
             auto saved_locals = locals;
             auto saved_types = local_types;
-            locals[tc->catch_name] = catch_off;
-            local_types[tc->catch_name] = &type_i64();
+            locals.set(tc->catch_name, catch_off);
+            local_types.set(tc->catch_name, &type_i64());
             lower_block(tc->catch_body);
             locals = std::move(saved_locals);
             local_types = std::move(saved_types);

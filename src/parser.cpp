@@ -920,39 +920,37 @@ struct P {
         }
     }
 
-    // generic binary-left-assoc level helper
-    ExprPtr binlevel(ExprPtr (P::*lower)(), bool (P::*pred)(Tk) const, Tk) {
-        ExprPtr lhs = (this->*lower)();
-        while ((this->*pred)(peek().kind)) {
-            Tk op = adv().kind;
-            ExprPtr rhs = (this->*lower)();
+    // How tightly a binary operator binds: `||` 1, `&&` 2, `^` 3, `|` 4, `&` 5, `== !=` 6, `< <= > >=` 7, `<< >>` 8, `+ -` 9, `* / %` 10; 0: not one.
+    static int binds(Tk k) {
+        switch (k) {
+        case Tk::OrOr: return 1;
+        case Tk::AndAnd: return 2;
+        case Tk::Caret: return 3;
+        case Tk::Pipe: return 4;
+        case Tk::Amp: return 5;
+        case Tk::Eq: case Tk::Neq: return 6;
+        case Tk::Lt: case Tk::Le: case Tk::Gt: case Tk::Ge: return 7;
+        case Tk::Shl: case Tk::Shr: return 8;
+        case Tk::Plus: case Tk::Minus: return 9;
+        case Tk::Star: case Tk::Slash: case Tk::Percent: return 10;
+        default: return 0;
+        }
+    }
+    // Operands joined by operators that bind at least as tightly as `least` (1 or more), all left-associative. One loop instead of a function per
+    // level: a lone operand (nearly every expression) is one call and one look at the next token, not ten of each.
+    ExprPtr parse_binary(int least) {
+        ExprPtr lhs = parse_cast();
+        for (int level; (level = binds(peek().kind)) >= least;) {
+            const Tk op = adv().kind;
+            ExprPtr rhs = parse_binary(level + 1);
             auto b = std::make_unique<BinExpr>();
             b->loc = lhs->loc; b->op = bin_of(op); b->lhs = std::move(lhs); b->rhs = std::move(rhs);
             lhs = std::move(b);
         }
         return lhs;
     }
-    bool p_or(Tk k)const   { return k==Tk::OrOr; }
-    bool p_and(Tk k)const  { return k==Tk::AndAnd; }
-    bool p_bor(Tk k)const  { return k==Tk::Pipe; }
-    bool p_bxor(Tk k)const { return k==Tk::Caret; }
-    bool p_band(Tk k)const { return k==Tk::Amp; }
-    bool p_eq(Tk k)const   { return k==Tk::Eq||k==Tk::Neq; }
-    bool p_rel(Tk k)const  { return k==Tk::Lt||k==Tk::Le||k==Tk::Gt||k==Tk::Ge; }
-    bool p_shift(Tk k)const{ return k==Tk::Shl||k==Tk::Shr; }
-    bool p_add(Tk k)const  { return k==Tk::Plus||k==Tk::Minus; }
-    bool p_mul(Tk k)const  { return k==Tk::Star||k==Tk::Slash||k==Tk::Percent; }
-
-    ExprPtr parse_or()    { return binlevel(&P::parse_and, &P::p_or, Tk::OrOr); }
-    ExprPtr parse_and()   { return binlevel(&P::parse_bxor, &P::p_and, Tk::AndAnd); }
-    ExprPtr parse_bxor()  { return binlevel(&P::parse_bor, &P::p_bxor, Tk::Caret); }
-    ExprPtr parse_bor()   { return binlevel(&P::parse_band, &P::p_bor, Tk::Pipe); }
-    ExprPtr parse_band()  { return binlevel(&P::parse_eq, &P::p_band, Tk::Amp); }
-    ExprPtr parse_eq()    { return binlevel(&P::parse_rel, &P::p_eq, Tk::Eq); }
-    ExprPtr parse_rel()   { return binlevel(&P::parse_shift, &P::p_rel, Tk::Lt); }
-    ExprPtr parse_shift() { return binlevel(&P::parse_add, &P::p_shift, Tk::Shl); }
-    ExprPtr parse_add()   { return binlevel(&P::parse_mul, &P::p_add, Tk::Plus); }
-    ExprPtr parse_mul()   { return binlevel(&P::parse_cast, &P::p_mul, Tk::Star); }
+    ExprPtr parse_or()  { return parse_binary(1); }
+    ExprPtr parse_add() { return parse_binary(9); }
 
     ExprPtr parse_cast() {
         ExprPtr e = parse_unary();

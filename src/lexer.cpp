@@ -1,4 +1,5 @@
 #include "lexer.hpp"
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <cstring>
@@ -70,6 +71,30 @@ static const std::unordered_map<std::string, Tk>& keywords() {
     return m;
 }
 
+// The kind of a word. Most words are names: one look at the first letter and the length says so for nearly all of them, without a hash and a compare.
+static Tk word_kind(const std::string& id) {
+    static const std::array<uint32_t, 128> lengths = [] {   // first letter -> bit n: there is a keyword of n letters
+        std::array<uint32_t, 128> a{};
+        for (const auto& kv : keywords()) a[size_t(kv.first[0])] |= uint32_t(1) << kv.first.size();
+        return a;
+    }();
+    if (id.size() >= 32 || !(lengths[size_t(static_cast<unsigned char>(id[0])) & 127] >> id.size() & 1)) return Tk::Ident;
+    const auto it = keywords().find(id);
+    return it != keywords().end() ? it->second : Tk::Ident;
+}
+
+// Letters, digits and '_': what a word goes on with. ASCII only, whatever the C locale says.
+static bool is_word_byte(char ch) {
+    static const std::array<bool, 256> t = [] {
+        std::array<bool, 256> a{};
+        for (int c = '0'; c <= '9'; ++c) a[size_t(c)] = true;
+        for (int c = 'a'; c <= 'z'; ++c) a[size_t(c)] = a[size_t(c - 'a' + 'A')] = true;
+        a['_'] = true;
+        return a;
+    }();
+    return t[static_cast<unsigned char>(ch)];
+}
+
 const char* tok_spelling(Tk k) {
     switch (k) {
     case Tk::Eof: return "eof";
@@ -118,6 +143,9 @@ const char* tok_spelling(Tk k) {
 
 LexResult tokenize(std::string_view src, const char*) {
     LexResult r;
+    // Room for a token per three bytes and a half: the bundled games have one per four to eight. A list that grows by doubling writes everything
+    // twice, into pages nobody has touched before, and that was 40 % of the lexer's time; memory that is reserved and not used costs nothing.
+    r.toks.reserve(src.size() * 2 / 7 + 16);
     size_t i = 0;
     uint32_t line = 1, col = 1;
     auto adv = [&](size_t n){ i += n; col += uint32_t(n); };
@@ -249,13 +277,14 @@ LexResult tokenize(std::string_view src, const char*) {
             continue;
         }
         // identifier / keyword
-        if (std::isalpha((unsigned char)c) || c == '_') {
+        if (is_word_byte(c) && !(c >= '0' && c <= '9')) {
             uint32_t sl = line, sc = col; size_t s = i;
-            while (i < src.size() && (std::isalnum((unsigned char)src[i]) || src[i] == '_')) adv(1);
+            size_t e = i + 1;
+            while (e < src.size() && is_word_byte(src[e])) ++e;
+            adv(e - i);
             std::string id(src.substr(s, i - s));
-            auto it = keywords().find(id);
-            Tk k = (it != keywords().end()) ? it->second : Tk::Ident;
-            Token t{k, id, sl, sc};
+            const Tk k = word_kind(id);
+            Token t{k, std::move(id), sl, sc};
             if (k == Tk::Kw_true)  { t.bvalue = true;  t.kind = Tk::BoolLit; }
             if (k == Tk::Kw_false) { t.bvalue = false; t.kind = Tk::BoolLit; }
             r.toks.push_back(std::move(t));

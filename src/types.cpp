@@ -165,12 +165,13 @@ std::string Type::to_string() const {
     }
 }
 
-const Type& type_void() { static Type t; t.prim = Prim::Void; return t; }
-const Type& type_bool() { static Type t; t.prim = Prim::Bool; return t; }
-const Type& type_i64()  { static Type t; t.prim = Prim::I64;  return t; }
-const Type& type_u64()  { static Type t; t.prim = Prim::U64;  return t; }
-const Type& type_f32()  { static Type t; t.prim = Prim::F32;  return t; }
-const Type& type_f64()  { static Type t; t.prim = Prim::F64;  return t; }
+// One object each for the whole process, written once when it is made (several threads may lower functions at the same time).
+const Type& type_void() { static const Type t = make_prim(Prim::Void); return t; }
+const Type& type_bool() { static const Type t = make_prim(Prim::Bool); return t; }
+const Type& type_i64() { static const Type t = make_prim(Prim::I64); return t; }
+const Type& type_u64() { static const Type t = make_prim(Prim::U64); return t; }
+const Type& type_f32() { static const Type t = make_prim(Prim::F32); return t; }
+const Type& type_f64() { static const Type t = make_prim(Prim::F64); return t; }
 Type make_slice(std::shared_ptr<Type> e) { Type t; t.is_slice=true; t.elem=e; return t; }
 Type make_array(std::shared_ptr<Type> e, uint32_t n){ Type t; t.array_len=n; t.elem=e; return t; }
 Type make_gc_ref(std::shared_ptr<Type> e){ Type t; t.prim=Prim::I64; t.is_gc_ref=true; t.elem=std::move(e); return t; }

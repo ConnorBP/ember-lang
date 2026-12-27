@@ -28,9 +28,9 @@ namespace {
 
 using Slot = std::function<void(ExprPtr&)>;
 
-// The node types are never derived from one another, so "is it exactly this type" is the same question as dynamic_cast's here and costs a
-// type comparison instead of a walk of the class hierarchy (these walkers run over the whole program several times at load).
-template <class T, class B> inline T* exact_as(B& n) { return typeid(n) == typeid(T) ? static_cast<T*>(&n) : nullptr; }
+// ast_as (one compare of a pointer): the library's `typeid(a) == typeid(b)` is a call that also compares the names of two different types letter by
+// letter, and these walkers ask it several times for every node of the program, several times over at load.
+template <class T, class B> inline T* exact_as(B& n) { return ast_as<T*>(&n); }
 
 // every expression slot directly below `e` (not `e` itself)
 template <class F> void each_child(Expr& e, const F& f) {
@@ -907,11 +907,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    let at: vec3 = from + dir * tf + nrm * eps;\n"
              "    return " + lit(true) + ";\n"
              "}\n";
-    auto called = [&](const char* nm) {
-        bool yes = false;
-        for (FuncDecl& f : prog.funcs) walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) { if (auto* c = ast_as<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == nm) yes = true; });
-        return yes;
-    };
+    auto called = [&](const char* nm) { return census.calls(nm); };
     // vox_see is written only into a cart that calls it: the prelude's lines shift every other cart's `#line` numbers, and a shader that does not use it keeps its text byte for byte
     const bool see_called = census.calls("vox_see");
     if (see_called && !have("vox_see") && !have("vox_walk")) {
