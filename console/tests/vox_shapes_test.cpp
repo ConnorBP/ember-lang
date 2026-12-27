@@ -37,7 +37,9 @@ int main(int argc, char** argv) {
   const long N = argc > 1 ? atol(argv[1]) : 200000;
   for (int s : kSh) { const vx::Shape& k = vx::kShapes[s]; printf("%d:%d/%02x%s ", s, k.n, k.closed, k.sun ? "s" : ""); } printf("\n");
   // 1. bodies in a world of cubes: as before, tick by tick
-  vx::reset(); looks(false); world(32, 32, 32);
+  // (twice: with no shape defined, and with the shapes defined but none in the world, as in a game that has them: the bodies then take the way of the boxes for every cube)
+  for (int pass = 0; pass < 2; ++pass) {
+  vx::reset(); looks(pass == 1); world(32, 32, 32);
   for (int i = 0; i < 9000; ++i) setb(rnd(32), rnd(32), rnd(32), 1 + rnd(2));
   long diff = 0;
   for (long t = 0; t < N; ++t) {
@@ -47,7 +49,8 @@ int main(int argc, char** argv) {
     bool same = r1 == r2; for (int k = 0; k < 8; ++k) same = same && body::get(0, k) == body_old::oget(0, k);
     if (!same) { if (++diff < 4) printf("  tick %ld: %lld %lld\n", t, (long long)r1, (long long)r2); body::set(0, 100, 100, 100); body_old::oset(0, 100, 100, 100); }
   }
-  CHECK(diff == 0, "bodies differ in a world of cubes: %ld", diff); printf("bodies, cubes: %ld ticks, %ld differ\n", N, diff);
+  CHECK(diff == 0, "bodies differ in a world of cubes%s: %ld", pass ? " with the shapes defined" : "", diff); printf("bodies, cubes%s: %ld ticks, %ld differ\n", pass ? " (shapes defined, none in the world)" : "", N, diff);
+  }
   // 2. bodies among shapes: never inside a box
   vx::reset(); looks(true); world(32, 32, 32);
   for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
