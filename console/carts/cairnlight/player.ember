@@ -190,6 +190,7 @@ fn player_tick() {
     body_size(PB, 2 * HW, BH, flags);
     body_vel(PB, vx, vy, vz);
     curtains_open();
+    let py0: i64 = g_py;
     let r: i64 = body_step(PB);
     curtains_close(false);
     g_px = body_get(PB, 0);
@@ -200,7 +201,7 @@ fn player_tick() {
     g_vz = body_get(PB, 5);
     g_ground = r & 1;
     g_wet = wet_of(r);
-    if ((r & 64) != 0) { g_lag -= 256; }
+    if ((r & 64) != 0) { g_lag -= max_i64(0, body_get(PB, 1) - py0); }   // a step up (half a block on a slab or a stair): the eye follows softly
     let fallen: i64 = r >> 8;
     if (fallen >= 3) {
         g_fall = fallen;
@@ -213,12 +214,19 @@ fn player_tick() {
     if (g_ground != 0 && moving) { g_walk_t += (g_run != 0 ? 2 : 1); g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
 }
 
-// is a ladder touching the body's sides, at the feet or the chest?
+// is a ladder at the body, at the feet or the chest? The ladder is a thin panel in its cell: near enough is a quarter of a block
+fn ladder_at(x: i64, y: i64, z: i64) -> bool {
+    let v: i64 = vox_get(x, y, z);
+    if (kin(v) != B_LADDER) { return false; }
+    let q: i64 = side_of(v);
+    let d: i64 = q == 0 ? z * 256 + 224 - g_pz : (q == 1 ? x * 256 + 224 - g_px : (q == 2 ? g_pz - z * 256 - 32 : g_px - x * 256 - 32));
+    return d <= HW + 64 && d >= 0;
+}
 fn ladder_contact() -> bool {
-    for (let mut d: i64 = 0; d < 4; d += 1) {
+    for (let mut d: i64 = 0; d < 5; d += 1) {
         let dx: i64 = d == 0 ? HW + 50 : (d == 1 ? 0 - HW - 50 : 0);
         let dz: i64 = d == 2 ? HW + 50 : (d == 3 ? 0 - HW - 50 : 0);
-        if (vox_get(cx(g_px + dx), cx(g_py + 90), cx(g_pz + dz)) == B_LADDER || vox_get(cx(g_px + dx), cx(g_py + 300), cx(g_pz + dz)) == B_LADDER) { return true; }
+        if (ladder_at(cx(g_px + dx), cx(g_py + 8), cx(g_pz + dz)) || ladder_at(cx(g_px + dx), cx(g_py + 300), cx(g_pz + dz))) { return true; }
     }
     return false;
 }

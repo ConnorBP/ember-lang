@@ -289,6 +289,12 @@ const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leav
 const C_TIDE: i64 = 15;
 // block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
 const BF_CROSS: i64 = 256;
+// ... and the shapes made of boxes (vox_block flags bits 8..13). + q * 256: the side q as the look turns, 0 +z, 1 +x, 2 -z, 3 -x
+const BF_SLAB_LOW: i64 = 1024;
+const BF_SLAB_HIGH: i64 = 1280;
+const BF_STAIRS: i64 = 2048;     // rising to side q
+const BF_PANEL: i64 = 3072;      // a closed door on side q: a whole block to the sun
+const BF_LEAF: i64 = 4096;       // the same panel, but the sun comes through its cell: an open door, a ladder
 // jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
 const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;
@@ -339,11 +345,11 @@ const B_COPPERSTONE: i64 = 29;
 const B_LAMP: i64 = 30;
 const B_LAMP_OUT: i64 = 31;
 const B_GLAZED: i64 = 32;       // a lamp behind glass: Gutterwings cannot put it out
-const B_DOOR: i64 = 33;         // closed; an open door is air, kept in the door list
+const B_DOOR: i64 = 33;         // a closed door on side 0; this id is also the thing in the satchel, as with the four below
 const B_SHUTTER: i64 = 34;
 const B_LADDER: i64 = 35;       // climbed by pushing against its face
-const B_STAIRS: i64 = 36;       // stand-in cubes until shapes exist (plan 4.6)
-const B_HALF: i64 = 37;
+const B_STAIRS: i64 = 36;
+const B_HALF: i64 = 37;         // the lower half of a cell, in slate
 const B_SLATEBRICK: i64 = 38;
 const B_SIGN: i64 = 39;
 const B_MUD: i64 = 40;        // fen ground
@@ -376,6 +382,17 @@ const I_SEED_K: i64 = 64;     // rimekale seed
 const I_SKYIRON: i64 = 65;
 const I_KALE: i64 = 66;       // a cooked-free meal: rimekale, eaten raw
 const I_LAST: i64 = 66;
+// the other directions and states of the shaped blocks (kin() says which thing they are)
+const B_STAIRS_1: i64 = 67;      // stairs rising to side 1, 2, 3
+const B_DOOR_1: i64 = 70;        // a closed door on side 1, 2, 3
+const B_DOOR_O: i64 = 73;        // + 2 * q + h: the door of side q standing open, folded to the left (h 0) or the right (h 1) of one who looks at side q
+const B_SHUTTER_1: i64 = 81;
+const B_SHUTTER_O: i64 = 84;
+const B_LADDER_1: i64 = 92;
+const B_HALF_HIGH: i64 = 95;     // the upper half of a cell, in slate
+const B_SLAB: i64 = 96;          // the lower half, in boards: the thing in the satchel
+const B_SLAB_HIGH: i64 = 97;
+const B_LAST: i64 = 97;
 
 // ---- textures (0..95): the slot each block uses ----
 const T_TURF_TOP: i64 = 0;
@@ -1921,6 +1938,7 @@ fn player_tick() {
     body_size(PB, 2 * HW, BH, flags);
     body_vel(PB, vx, vy, vz);
     curtains_open();
+    let py0: i64 = g_py;
     let r: i64 = body_step(PB);
     curtains_close(false);
     g_px = body_get(PB, 0);
@@ -1931,7 +1949,7 @@ fn player_tick() {
     g_vz = body_get(PB, 5);
     g_ground = r & 1;
     g_wet = wet_of(r);
-    if ((r & 64) != 0) { g_lag -= 256; }
+    if ((r & 64) != 0) { g_lag -= max_i64(0, body_get(PB, 1) - py0); }   // a step up (half a block on a slab or a stair): the eye follows softly
     let fallen: i64 = r >> 8;
     if (fallen >= 3) {
         g_fall = fallen;
@@ -1944,12 +1962,19 @@ fn player_tick() {
     if (g_ground != 0 && moving) { g_walk_t += (g_run != 0 ? 2 : 1); g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
 }
 
-// is a ladder touching the body's sides, at the feet or the chest?
+// is a ladder at the body, at the feet or the chest? The ladder is a thin panel in its cell: near enough is a quarter of a block
+fn ladder_at(x: i64, y: i64, z: i64) -> bool {
+    let v: i64 = vox_get(x, y, z);
+    if (kin(v) != B_LADDER) { return false; }
+    let q: i64 = side_of(v);
+    let d: i64 = q == 0 ? z * 256 + 224 - g_pz : (q == 1 ? x * 256 + 224 - g_px : (q == 2 ? g_pz - z * 256 - 32 : g_px - x * 256 - 32));
+    return d <= HW + 64 && d >= 0;
+}
 fn ladder_contact() -> bool {
-    for (let mut d: i64 = 0; d < 4; d += 1) {
+    for (let mut d: i64 = 0; d < 5; d += 1) {
         let dx: i64 = d == 0 ? HW + 50 : (d == 1 ? 0 - HW - 50 : 0);
         let dz: i64 = d == 2 ? HW + 50 : (d == 3 ? 0 - HW - 50 : 0);
-        if (vox_get(cx(g_px + dx), cx(g_py + 90), cx(g_pz + dz)) == B_LADDER || vox_get(cx(g_px + dx), cx(g_py + 300), cx(g_pz + dz)) == B_LADDER) { return true; }
+        if (ladder_at(cx(g_px + dx), cx(g_py + 8), cx(g_pz + dz)) || ladder_at(cx(g_px + dx), cx(g_py + 300), cx(g_pz + dz))) { return true; }
     }
     return false;
 }
@@ -2346,6 +2371,16 @@ fn load_textures_d() {
 fn blk(id: i64, top: bool, flags: i64) {
     vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
 }
+fn shp(id: i64, t: i64, flags: i64) { vox_block(id, t, t, flags); }
+// the id of a thing that has a direction (stairs, a closed door or shutter, a ladder) turned to side q
+fn facing_id(id: i64, q: i64) -> i64 {
+    if (q == 0) { return id; }
+    if (id == B_STAIRS) { return B_STAIRS_1 + q - 1; }
+    if (id == B_DOOR) { return B_DOOR_1 + q - 1; }
+    if (id == B_SHUTTER) { return B_SHUTTER_1 + q - 1; }
+    if (id == B_LADDER) { return B_LADDER_1 + q - 1; }
+    return id;
+}
 fn load_blocks_b() {
     blk(B_BOARDS, false, 0);
     blk(B_WORKSTONE, true, 0);
@@ -2368,11 +2403,21 @@ fn load_blocks_b() {
     blk(B_LAMP, false, 2 + 14 * 16);
     blk(B_LAMP_OUT, false, 0);
     blk(B_GLAZED, false, 2 + 14 * 16);
-    blk(B_DOOR, false, 0);
-    blk(B_SHUTTER, false, 4);
-    blk(B_LADDER, false, 4);
-    blk(B_STAIRS, false, 0);
-    blk(B_HALF, false, 0);
+    for (let mut q: i64 = 0; q < 4; q += 1) {
+        shp(facing_id(B_STAIRS, q), 2 + B_STAIRS, BF_STAIRS + q * 256);
+        shp(facing_id(B_DOOR, q), 2 + B_DOOR, BF_PANEL + q * 256);
+        shp(facing_id(B_SHUTTER, q), 2 + B_SHUTTER, BF_PANEL + q * 256 + 4);
+        shp(facing_id(B_LADDER, q), 2 + B_LADDER, BF_LEAF + q * 256 + 4);
+        for (let mut h: i64 = 0; h < 2; h += 1) {
+            let s: i64 = (q + 3 + 2 * h) & 3;
+            shp(B_DOOR_O + 2 * q + h, 2 + B_DOOR, BF_LEAF + s * 256);
+            shp(B_SHUTTER_O + 2 * q + h, 2 + B_SHUTTER, BF_LEAF + s * 256 + 4);
+        }
+    }
+    shp(B_HALF, 2 + B_HALF, BF_SLAB_LOW);
+    shp(B_HALF_HIGH, 2 + B_HALF, BF_SLAB_HIGH);
+    shp(B_SLAB, 2 + B_BOARDS, BF_SLAB_LOW);
+    shp(B_SLAB_HIGH, 2 + B_BOARDS, BF_SLAB_HIGH);
     blk(B_SLATEBRICK, false, 0);
     blk(B_SIGN, false, 0);
     for (let mut i: i64 = I_FIRST; i <= I_LAST; i += 1) { blk(i, false, 4 + 8); }
@@ -2864,12 +2909,13 @@ const HOTBAR: i64 = 8;
 const STACK: i64 = 50;
 const NITEM: i64 = 8;
 
-fn placeable(id: i64) -> bool { return id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
+fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
 fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 // ticks a thing burns in a hearth or a kiln: a board 40 seconds, an emberstone a day and a half
 fn fuel_of(id: i64) -> i64 {
     if (id == B_BOARDS) { return 2400; }
+    if (id == B_SLAB) { return 1200; }
     if (id == B_WOOD) { return 1500; }
     if (id == B_STONE) { return 64800; }
     return 0;
@@ -2909,6 +2955,7 @@ fn item_name(id: i64) -> i64 {
     if (id == B_LADDER) { return text("LADDER"); }
     if (id == B_STAIRS) { return text("STAIRS"); }
     if (id == B_HALF) { return text("HALF BLOCK"); }
+    if (id == B_SLAB) { return text("SLAB"); }
     if (id == B_SLATEBRICK) { return text("SLATE BRICK"); }
     if (id == B_SIGN) { return text("SIGNPOST"); }
     if (id == I_DOWN) { return text("DOWN"); }
@@ -2948,6 +2995,10 @@ fn item_use(id: i64) -> i64 {
     if (id == B_LEAF) { return text("KINDLING"); }
     if (id == B_STONE) { return text("HEARTH, LAMP, FUEL"); }
     if (id == B_BOARDS) { return text("WALLS AND CRATES"); }
+    if (id == B_SLAB) { return text("HALF A BLOCK: LOW OR HIGH"); }
+    if (id == B_STAIRS) { return text("RISE THE WAY YOU LOOK"); }
+    if (id == B_DOOR || id == B_SHUTTER) { return text("USE TO OPEN AND SHUT"); }
+    if (id == B_LADDER) { return text("PUSH AGAINST IT TO CLIMB"); }
     if (id == B_HEARTH) { return text("WARMTH AND FOOD"); }
     if (id == B_RUSH) { return text("LIGHT FOR ONE NIGHT"); }
     if (id == B_CRATE) { return text("KEEPS 16 THINGS"); }
@@ -2974,7 +3025,9 @@ fn item_use(id: i64) -> i64 {
 
 // ---- breaking ----
 // ticks of holding to break a block by hand; 0 = cannot be broken
-fn hardness(id: i64) -> i64 {
+fn hardness(id0: i64) -> i64 {
+    let id: i64 = kin(id0);
+    if (id == B_SLAB) { return 20; }
     if (id == B_TURF) { return 36; }
     if (id == B_LOAM) { return 24; }
     if (id == B_SAND) { return 18; }
@@ -2997,7 +3050,9 @@ fn hardness(id: i64) -> i64 {
     return 0;
 }
 // which tool is quick on it: 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands are as good as any
-fn tool_for(id: i64) -> i64 {
+fn tool_for(id0: i64) -> i64 {
+    let id: i64 = kin(id0);
+    if (id == B_SLAB) { return 2; }
     if (id == B_TURF || id == B_LOAM || id == B_SAND || id == B_MUD || id == B_SNOW) { return 1; }
     if (id == B_WOOD || id == B_BOARDS || id == B_CRATE || id == B_DOOR || id == B_STAIRS || id == B_SIGN || id == B_LADDER || id == B_SHUTTER) { return 2; }
     if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL || id == B_SPROUT || id == B_RIMEKALE) { return 4; }
@@ -3020,7 +3075,8 @@ fn mine_need(id: i64) -> i64 {
     return max_i64(3, need);
 }
 // what a broken block leaves (the lit and open ones leave the plain one; a burnt-out lamp or rushlight can be lit again)
-fn drop_of(id: i64) -> i64 {
+fn drop_of(id0: i64) -> i64 {
+    let id: i64 = kin(id0);
     if (id == B_TURF) { return B_LOAM; }
     if (id == B_HEARTH_LIT) { return B_HEARTH; }
     if (id == B_KILN_LIT) { return B_KILN; }
@@ -3152,9 +3208,9 @@ fn tools_dull() -> bool {
 
 // ---- what you can make ----
 // a row is: out, how many, where (0 hands, 1 workstone, 2 hearth, 3 kiln), then three (thing, count) pairs. An out of 200 + 4 * tool + tier is a tool.
-const NREC: i64 = 35;
+const NREC: i64 = 36;
 const RC: i64 = 9;
-const REC: i64[315] = [
+const REC: i64[324] = [
     B_BOARDS, 3, 0,   B_WOOD, 1, 0, 0, 0, 0,
     I_KINDLING, 2, 0,   B_LEAF, 3, 0, 0, 0, 0,
     B_RUSH, 3, 0,   B_REEDS, 2, I_RESIN, 1, 0, 0,
@@ -3189,12 +3245,13 @@ const REC: i64[315] = [
     B_SIGN, 1, 1,   B_BOARDS, 2, 0, 0, 0, 0,
     I_BUCKET, 1, 1,   I_BRONZE, 3, 0, 0, 0, 0,
     B_SLATE, 1, 1,   B_HALF, 2, 0, 0, 0, 0,
-    203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0
+    203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0,
+    B_SLAB, 2, 1,   B_BOARDS, 1, 0, 0, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 // the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), in the order of REC
 const NGRP: i64 = 5;
-const REC_GRP: i64[35] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0];
+const REC_GRP: i64[36] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1];
 fn group_name(g: i64) -> i64 {
     if (g == 0) { return text("TOOLS"); }
     if (g == 1) { return text("HOUSE"); }
@@ -3485,50 +3542,7 @@ fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[]
     return left < n;
 }
 
-// ---- doors and curtains ----
-fn door_find(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < 16; i += 1) { if (g_dr_on[i] != 0 && g_dr_x[i] == x && g_dr_y[i] == y && g_dr_z[i] == z) { return i; } }
-    return 0 - 1;
-}
-fn door_open(x: i64, y: i64, z: i64) -> bool {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (g_dr_on[i] == 0) {
-            g_dr_on[i] = 1; g_dr_x[i] = x; g_dr_y[i] = y; g_dr_z[i] = z;
-            vox_set(x, y, z, B_AIR);
-            return true;
-        }
-    }
-    return false;
-}
-fn door_close(i: i64) -> bool {
-    let x: i64 = g_dr_x[i]; let y: i64 = g_dr_y[i]; let z: i64 = g_dr_z[i];
-    if (vox_get(x, y, z) != B_AIR) { g_dr_on[i] = 0; return true; }       // something was built there: the door is gone
-    if (cell_hits_body(x, y, z) || creature_in_cell(x, y, z)) { say(M_CLOSE); return false; }
-    vox_set(x, y, z, B_DOOR);
-    g_dr_on[i] = 0;
-    return true;
-}
-// the open door nearest the crosshair within 4 blocks, or -1
-fn door_aimed() -> i64 {
-    let yaw: i64 = g_yaw16 >> 4;
-    let pit: i64 = g_pitch16 >> 4;
-    let fx: i64 = (isin(yaw) * icos(pit)) >> 14;
-    let fy: i64 = isin(pit);
-    let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
-    let mut best: i64 = 0 - 1;
-    let mut bd: i64 = 1000000000;
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (g_dr_on[i] == 0) { continue; }
-        let dx: i64 = g_dr_x[i] * 256 + 128 - g_px;
-        let dy: i64 = g_dr_y[i] * 256 + 128 - eye_y();
-        let dz: i64 = g_dr_z[i] * 256 + 128 - g_pz;
-        let along: i64 = (dx * fx + dy * fy + dz * fz) >> 14;
-        if (along < 0 || along > 4 * 256) { continue; }
-        let d2: i64 = dx * dx + dy * dy + dz * dz - along * along;
-        if (d2 < 150 * 150 && along < bd) { bd = along; best = i; }
-    }
-    return best;
-}
+// ---- curtains (the doors are in shaped.ember) ----
 // the curtains the player is passing through are air while they are near (the console has no passable blocks, so the cart opens them)
 fn curtains_open() {
     let x0: i64 = cx(g_px) - 1; let z0: i64 = cx(g_pz) - 1; let y0: i64 = cx(g_py);
@@ -3663,7 +3677,7 @@ fn eat_selected() -> bool {
 
 // ---- the use button ----
 fn usable(id: i64) -> bool {
-    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || id == B_DOOR || id == B_RUSH_OUT || id == B_LAMP_OUT;
+    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || is_swing(id) || id == B_RUSH_OUT || id == B_LAMP_OUT;
 }
 fn aimed_cell() -> i64 { return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff); }
 fn aimed_id() -> i64 {
@@ -3674,14 +3688,14 @@ fn aimed_id() -> i64 {
 // use what is pointed at; returns true if there was something to use
 fn do_use_target() -> bool {
     if (creature_use()) { return true; }
-    let di: i64 = door_aimed();
     let c: i64 = aimed_cell();
     let id: i64 = aimed_id();
-    // an open door in front of the block you point at (closer than it) is the one to close
-    if (di >= 0) { door_close(di); sfx_place(); return true; }
+    // the open door you look through (before the block you point at) is the one to close
+    let di: i64 = is_swing(id) ? 0 - 1 : swing_aimed();
+    if (di >= 0) { if (swing(di & 255, (di >> 8) & 255, (di >> 16) & 255)) { sfx_place(); } return true; }
     if (c < 0 || !usable(id)) { return false; }
     let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
-    if (id == B_DOOR) { if (door_open(x, y, z)) { sfx_place(); } else { say(M_TOO_MANY); } return true; }
+    if (is_swing(id)) { if (swing(x, y, z)) { sfx_place(); } return true; }
     if (id == B_WORKSTONE) {
         if (tools_dull() && inv_count(B_SLATE) > 0) { inv_take(B_SLATE, 1); sharpen_all(); sfx_make(); say(M_SHARP); return true; }
         open_bag(1);
@@ -3816,6 +3830,208 @@ fn regrow_tick() {
     }
 }
 // --- end import: use.ember ---
+// --- begin import: shaped.ember ---
+// CAIRNLIGHT - the blocks that are not cubes: stairs, half blocks, doors, shutters and ladders. The console knows their boxes (vox_block flags, looks2.ember load_blocks_b); this file
+// knows their directions. A thing in the satchel (B_STAIRS, B_DOOR...) stands in the world as one of several block ids, one for each direction and state; kin() leads back from any of them
+// to the thing. A side q is counted as the look turns: 0 +z, 1 +x, 2 -z, 3 -x, so the way you look is q = ((yaw + 512) / 1024) & 3.
+
+fn kin(id: i64) -> i64 {
+    if (id < B_STAIRS_1 || id > B_LAST) { return id; }
+    if (id < B_DOOR_1) { return B_STAIRS; }
+    if (id < B_SHUTTER_1) { return B_DOOR; }
+    if (id < B_LADDER_1) { return B_SHUTTER; }
+    if (id < B_HALF_HIGH) { return B_LADDER; }
+    if (id == B_HALF_HIGH) { return B_HALF; }
+    return B_SLAB;
+}
+fn is_swing(id: i64) -> bool { let k: i64 = kin(id); return k == B_DOOR || k == B_SHUTTER; }
+// the id of the standing open leaf of this kind: for side q, folded to the left (h 0) or the right (h 1)
+fn open_base(k: i64) -> i64 { return k == B_DOOR ? B_DOOR_O : B_SHUTTER_O; }
+fn is_open(id: i64) -> bool { return (id >= B_DOOR_O && id < B_DOOR_O + 8) || (id >= B_SHUTTER_O && id < B_SHUTTER_O + 8); }
+// the side a closed door or shutter, an open one (the side it closes) or a ladder belongs to
+fn side_of(id: i64) -> i64 {
+    if (is_open(id)) { return (id - open_base(kin(id))) / 2; }
+    if (id >= B_DOOR_1 && id < B_DOOR_O) { return id - B_DOOR_1 + 1; }
+    if (id >= B_SHUTTER_1 && id < B_SHUTTER_O) { return id - B_SHUTTER_1 + 1; }
+    if (id >= B_LADDER_1 && id < B_HALF_HIGH) { return id - B_LADDER_1 + 1; }
+    if (id >= B_STAIRS_1 && id < B_DOOR_1) { return id - B_STAIRS_1 + 1; }
+    return 0;
+}
+fn sdx(q: i64) -> i64 { if (q == 1) { return 1; } if (q == 3) { return 0 - 1; } return 0; }
+fn sdz(q: i64) -> i64 { if (q == 0) { return 1; } if (q == 2) { return 0 - 1; } return 0; }
+fn look_q() -> i64 { return (((g_yaw16 >> 4) + 512) >> 10) & 3; }
+
+// does the thin panel on side q of the cell touch you or a creature?
+fn panel_hits(x: i64, y: i64, z: i64, q: i64) -> bool {
+    let x0: i64 = x * 256 + (q == 1 ? 224 : 0); let x1: i64 = x * 256 + (q == 3 ? 32 : 256);
+    let z0: i64 = z * 256 + (q == 0 ? 224 : 0); let z1: i64 = z * 256 + (q == 2 ? 32 : 256);
+    if (x0 < g_px + HW + 1 && x1 > g_px - HW && y * 256 < g_py + BH + 1 && y * 256 + 256 > g_py && z0 < g_pz + HW + 1 && z1 > g_pz - HW) { return true; }
+    return creature_in_cell(x, y, z);
+}
+// a door or a shutter swings: the cell and the ones like it right above and below, so a doorway two blocks high opens at one touch. It folds against the wall beside it (against the left
+// one when both sides have one or none), and to the other side when you stand in the way.
+fn swing(x: i64, y0: i64, z: i64) -> bool {
+    let id: i64 = vox_get(x, y0, z);
+    let k: i64 = kin(id);
+    let q: i64 = side_of(id);
+    let mut lo: i64 = y0; let mut hi: i64 = y0;
+    while (hi - lo < 3 && vox_get(x, lo - 1, z) == id) { lo -= 1; }
+    while (hi - lo < 3 && vox_get(x, hi + 1, z) == id) { hi += 1; }
+    let mut to: i64 = 0 - 1;
+    if (is_open(id)) {
+        let mut hit: bool = false;
+        for (let mut y: i64 = lo; y <= hi; y += 1) { if (panel_hits(x, y, z, q)) { hit = true; } }
+        if (!hit) { to = facing_id(k, q); }
+    } else {
+        let l: i64 = (q + 3) & 3;
+        let vl: i64 = vox_get(x + sdx(l), y0, z + sdz(l));
+        let vr: i64 = vox_get(x - sdx(l), y0, z - sdz(l));
+        let first: i64 = ((vl <= 0 || is_swing(vl)) && vr > 0 && !is_swing(vr)) ? 1 : 0;
+        for (let mut t: i64 = 0; t < 2 && to < 0; t += 1) {
+            let h: i64 = (first + t) & 1;
+            let mut hit: bool = false;
+            for (let mut y: i64 = lo; y <= hi; y += 1) { if (panel_hits(x, y, z, (q + 3 + 2 * h) & 3)) { hit = true; } }
+            if (!hit) { to = open_base(k) + 2 * q + h; }
+        }
+    }
+    if (to < 0) { say(M_CLOSE); return false; }
+    for (let mut y: i64 = lo; y <= hi; y += 1) { vox_set(x, y, z, to); }
+    return true;
+}
+// the open door or shutter you look through, before the block you point at (within four blocks): its cell, or -1
+fn swing_aimed() -> i64 {
+    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
+    let fx: i64 = (isin(yaw) * icos(pit)) >> 14; let fy: i64 = isin(pit); let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
+    let stop: i64 = aimed_cell();
+    for (let mut d: i64 = 0; d < 64; d += 1) {
+        let x: i64 = cx(g_px + ((fx * d) >> 10)); let y: i64 = cx(eye_y() + ((fy * d) >> 10)); let z: i64 = cx(g_pz + ((fz * d) >> 10));
+        if (x < 0 || y < 0 || z < 0 || x >= g_wx || y >= g_wy || z >= g_wz) { return 0 - 1; }
+        let v: i64 = vox_get(x, y, z);
+        if (is_open(v)) { return cell(x, y, z); }
+        if (stop >= 0 && cell(x, y, z) == stop) { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+// how high on the pointed face the crosshair lies, 0 to 255 up from the floor of the cell (for a face that looks sideways)
+fn aim_height(c: i64, f: i64) -> i64 {
+    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
+    let along: i64 = (f < 2 ? isin(yaw) : icos(yaw)) * icos(pit) / 16384;
+    if (along == 0) { return 0; }
+    let at: i64 = f < 2 ? ((c & 255) + f) * 256 - g_px : (((c >> 16) & 255) + f - 4) * 256 - g_pz;
+    return clamp_i64(eye_y() + isin(pit) * at / along - ((c >> 8) & 255) * 256, 0, 255);
+}
+// the block id a thing becomes when it is put at (x, y, z), by the way you look and the face you point at
+fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
+    let q: i64 = look_q();
+    let f: i64 = g_hit >> 24;
+    if (id == B_STAIRS) { return facing_id(id, q); }                    // they rise the way you look
+    if (id == B_DOOR || id == B_SHUTTER) {
+        for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let v: i64 = vox_get(x, y + d, z); if (kin(v) == id) { return v; } }   // on or under one of its kind: as that one
+        return facing_id(id, (q + 2) & 3);                              // on your side of the opening
+    }
+    if (id == B_LADDER) {
+        if (f == 0) { return facing_id(id, 1); }
+        if (f == 1) { return facing_id(id, 3); }
+        if (f == 4) { return facing_id(id, 0); }
+        if (f == 5) { return facing_id(id, 2); }
+        let up: i64 = vox_get(x, y + (f == 3 ? 0 - 1 : 1), z);
+        return kin(up) == B_LADDER ? up : facing_id(id, q);
+    }
+    if (id == B_HALF || id == B_SLAB) {
+        let high: bool = f == 2 || (f != 3 && aim_height(g_hit & 0xffffff, f) >= 128);
+        if (id == B_HALF) { return high ? B_HALF_HIGH : B_HALF; }
+        return high ? B_SLAB_HIGH : B_SLAB;
+    }
+    return id;
+}
+// a half block put to its other half makes the whole one again: the cell where that happens, or -1
+fn merge_cell(id: i64) -> i64 {
+    if (g_hit < 0 || (id != B_HALF && id != B_SLAB)) { return 0 - 1; }
+    let c: i64 = g_hit & 0xffffff; let f: i64 = g_hit >> 24;
+    let v: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (kin(v) == id && ((v == id && f == 3) || (v != id && f == 2))) { return c; }
+    let nx: i64 = (c & 255) + face_dx(f); let ny: i64 = ((c >> 8) & 255) + face_dy(f); let nz: i64 = ((c >> 16) & 255) + face_dz(f);
+    if (kin(vox_get(nx, ny, nz)) == id) { return cell(nx, ny, nz); }
+    return 0 - 1;
+}
+
+// is a block a wall against wind and cold? (an open door and a ladder are not)
+fn is_wall(v: i64) -> bool { return v > 0 && v != B_WATER && !is_open(v) && kin(v) != B_LADDER; }
+
+// ---- worlds saved before the blocks had shapes ----
+// They hold whole cubes with the plain ids. After such a world is read (try_load, then turn_step while it loads), every run of its packed changes that is a door, a shutter, a ladder or a stair gets its direction once, from
+// its neighbours. The packed form is the console's (guide, "Saving a block world"): the sizes and the number of chunks, then for each chunk its number, its length and runs of gap, block, length.
+global g_vi: i64 = 0;
+fn var_num(a: u8[]) -> i64 {
+    let mut v: i64 = 0; let mut sh: i64 = 0;
+    while (sh < 56) { let b: i64 = a[g_vi] as i64; g_vi += 1; v = v | ((b & 127) << sh); if (b < 128) { return v; } sh += 7; }
+    return v;
+}
+fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && v != B_WATER && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
+fn guess_side(id: i64, x: i64, y: i64, z: i64) -> i64 {
+    if (id == B_DOOR || id == B_SHUTTER) {
+        // the halves of one door are one thing: the half over or under one that has its side already takes that side. Else across the wall it stands in: the axis with more blocks beside it
+        for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let u: i64 = vox_get(x, y + d, z); if (kin(u) == id && u != id) { return side_of(u); } }
+        let ax: i64 = (solid_cube(x - 1, y, z) ? 1 : 0) + (solid_cube(x + 1, y, z) ? 1 : 0);
+        let az: i64 = (solid_cube(x, y, z - 1) ? 1 : 0) + (solid_cube(x, y, z + 1) ? 1 : 0);
+        return (ax > 0 && ax >= az) ? 2 : 3;
+    }
+    let mut best: i64 = 0; let mut top: i64 = 0 - 1;
+    for (let mut q: i64 = 0; q < 4; q += 1) {
+        let ax: i64 = x + sdx(q); let az: i64 = z + sdz(q); let bx: i64 = x - sdx(q); let bz: i64 = z - sdz(q);
+        let mut s: i64 = 0;
+        if (id == B_LADDER) { s = solid_cube(ax, y, az) ? 1 : 0; }
+        else {
+            if (kin(vox_get(ax, y + 1, az)) == B_STAIRS) { s += 4; }
+            if (kin(vox_get(bx, y - 1, bz)) == B_STAIRS) { s += 4; }
+            if (solid_cube(ax, y, az) && kin(vox_get(ax, y, az)) != B_STAIRS) { s += 2; }
+            if (vox_get(bx, y, bz) == B_AIR) { s += 1; }
+        }
+        if (s > top) { top = s; best = q; }
+    }
+    return best;
+}
+// in slices, a tick of the loading picture each: a world full of changes has 24,000 runs, 8 million units in one go (a tick may take 2)
+global g_vr: i64 = 0;       // chunks still to walk
+global g_ve: i64 = 0;       // where the present one ends
+global g_vc: i64 = 0;       // its number
+global g_vk: i64 = 0;       // the cell it has come to
+fn turn_old(a: u8[], at: i64) {
+    g_vi = at;
+    let sx: i64 = var_num(a); let sy: i64 = var_num(a); let sz: i64 = var_num(a);
+    g_vr = var_num(a);
+    g_ve = 0;
+}
+// true when there is nothing (more) to turn
+fn turn_step() -> bool {
+    if (g_vr <= 0) { return true; }
+    let a: u8[] = g_sv[..];
+    let nch: i64 = (g_wx + 15) / 16;
+    for (let mut n: i64 = 0; n < 2500; n += 1) {
+        if (g_ve == 0) { g_vc = var_num(a); let len: i64 = var_num(a); g_ve = g_vi + len; g_vk = 0; }
+        if (g_vi < g_ve) {
+            g_vk += var_num(a);
+            let id: i64 = var_num(a);
+            let run: i64 = var_num(a);
+            if (id == B_DOOR || id == B_SHUTTER || id == B_LADDER || id == B_STAIRS) {
+                let x0: i64 = (g_vc % nch) * 16; let z0: i64 = (g_vc / nch) * 16;
+                let d: i64 = min_i64(16, g_wz - z0); let wd: i64 = min_i64(16, g_wx - x0) * d;
+                for (let mut k: i64 = g_vk; k < g_vk + run; k += 1) {
+                    let y: i64 = k / wd; let x: i64 = x0 + (k % wd) / d; let z: i64 = z0 + k % d;
+                    vox_set(x, y, z, facing_id(id, guess_side(id, x, y, z)));
+                }
+                n += run * 8;
+            }
+            g_vk += run;
+        }
+        if (g_vi >= g_ve) { g_ve = 0; g_vr -= 1; if (g_vr <= 0) { return true; } }
+    }
+    return false;
+}
+// the doors that stood open in such a world were air and a list: they come back as open leaves
+fn open_old(x: i64, y: i64, z: i64) { if (vox_get(x, y, z) == B_AIR) { vox_set(x, y, z, B_DOOR_O + 2 * guess_side(B_DOOR, x, y, z)); } }
+// --- end import: shaped.ember ---
 // --- begin import: survive.ember ---
 // CAIRNLIGHT - survival: ONE meter, WARMTH, ten embers (600 points, 60 to an ember). Cold, blows, falls and drowning take from it; food banks up to
 // five extra embers that are burnt first (and while any are left the cold takes half as much). A lit hearth within four blocks warms; sleeping
@@ -3835,7 +4051,7 @@ fn day_index() -> i64 { return g_time / DAY_TICKS; }
 fn roof_over(x: i64, y: i64, z: i64) -> bool {
     for (let mut k: i64 = 1; k <= 10; k += 1) {
         let v: i64 = vox_get(x, y + k, z);
-        if (v > 0 && v != B_LEAF && v != B_WATER && v != B_CURTAIN && v != B_GLASS) { return true; }
+        if (is_wall(v) && v != B_LEAF && v != B_CURTAIN && v != B_GLASS) { return true; }
         if (v < 0) { return false; }
     }
     return false;
@@ -3849,7 +4065,7 @@ fn walled_in(x: i64, y: i64, z: i64) -> bool {
             let mut hit: bool = false;
             for (let mut k: i64 = 1; k <= 3 && !hit; k += 1) {
                 let v: i64 = vox_get(x + dx * k, y + h, z + dz * k);
-                if (v > 0 && v != B_WATER && v != B_LEAF && v != B_CURTAIN) { hit = true; }
+                if (is_wall(v) && v != B_LEAF && v != B_CURTAIN) { hit = true; }
                 if (v < 0) { hit = true; }
             }
             if (!hit) { return false; }
@@ -4205,10 +4421,10 @@ fn cairn_rule(k: i64) -> i64 {
         if (calm_hour()) { return 0; }
         let bx: i64 = cairn_bx(2); let by: i64 = cairn_by(2); let bz: i64 = cairn_bz(2);
         let mut closed: i64 = 0;
-        if (vox_get(bx - 1, by, bz) > 0) { closed += 1; }
-        if (vox_get(bx + 1, by, bz) > 0) { closed += 1; }
-        if (vox_get(bx, by, bz - 1) > 0) { closed += 1; }
-        if (vox_get(bx, by, bz + 1) > 0) { closed += 1; }
+        if (is_wall(vox_get(bx - 1, by, bz))) { closed += 1; }
+        if (is_wall(vox_get(bx + 1, by, bz))) { closed += 1; }
+        if (is_wall(vox_get(bx, by, bz - 1))) { closed += 1; }
+        if (is_wall(vox_get(bx, by, bz + 1))) { closed += 1; }
         if (closed < 4) { return M_CAIRN_WIND; }
         return 0;
     }
@@ -4439,8 +4655,8 @@ fn last_think(i: i64) -> bool {
 }
 
 // ---- the Builder world: every block, no cold, no creatures, flying ----
-const NBUILD: i64 = 42;
-const BUILD_IDS: i64[42] = [1, 2, 3, 4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 24, 26, 27, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 9, 11, 15, 17, 25, 31, 22, 23, 28, 29, 45];
+const NBUILD: i64 = 43;
+const BUILD_IDS: i64[43] = [1, 2, 3, 4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 24, 26, 27, 30, 32, 33, 34, 35, 36, 37, 96, 38, 39, 40, 41, 42, 43, 9, 11, 15, 17, 25, 31, 22, 23, 28, 29, 45];
 fn builder_fill() {
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = BUILD_IDS[i]; g_inv_n[i] = STACK; }
     for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 2; g_edge[k] = 99999; }
@@ -6203,19 +6419,21 @@ fn place_block() -> bool {
     if (g_inv_n[g_sel] <= 0) { return false; }
     let id: i64 = g_inv_id[g_sel];
     if (!placeable(id)) { return false; }
-    let t: i64 = place_target();
+    let m: i64 = merge_cell(id);
+    let t: i64 = m >= 0 ? m : place_target();
     if (t < 0) { return false; }
     let x: i64 = t & 255;
     let y: i64 = (t >> 8) & 255;
     let z: i64 = (t >> 16) & 255;
+    if (m >= 0 && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
     if (!place_ok(id)) { return false; }
-    vox_set(x, y, z, id);
+    vox_set(x, y, z, m >= 0 ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
     g_stat_used += 1;
-    g_lp_id = id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
+    g_lp_id = m >= 0 ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
     on_placed(id, x, y, z);
     if (id == B_STONE) { cairn_placed(x, y, z); }
@@ -6227,11 +6445,11 @@ fn place_block() -> bool {
 fn take_back() -> bool {
     if (g_lp_id == 0 || g_time - g_lp_t > 300) { return false; }
     let id: i64 = vox_get(g_lp_x, g_lp_y, g_lp_z);
-    if (id != g_lp_id || !drop_room(id)) { return false; }
+    if (kin(id) != g_lp_id || !drop_room(kin(id))) { return false; }
     if (id == B_CRATE && crate_used_at(g_lp_x, g_lp_y, g_lp_z) > 0) { return false; }
     on_broken(id, g_lp_x, g_lp_y, g_lp_z);
     vox_set(g_lp_x, g_lp_y, g_lp_z, water_beside(g_lp_x, g_lp_y, g_lp_z) ? B_WATER : B_AIR);
-    if (inv_add_n(id, 1) > 0) { spill(id, 1); }
+    if (inv_add_n(kin(id), 1) > 0) { spill(kin(id), 1); }
     g_stat_used -= 1;
     g_lp_id = 0;
     sfx_pickup();
@@ -6302,7 +6520,7 @@ fn get_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n;
 
 fn write_header(a: u8[]) {
     put32(a, 0, SAVE_MAGIC);
-    put32(a, 1, 2);
+    put32(a, 1, 3);
     put32(a, 2, g_time);
     put32(a, 3, g_px); put32(a, 4, g_py); put32(a, 5, g_pz);
     put32(a, 6, g_yaw16); put32(a, 7, g_pitch16);
@@ -6422,13 +6640,15 @@ fn try_load() -> i64 {
         for (let mut i: i64 = 0; i < 104; i += 1) { l1[i] = get32(a, i); }
         if (g_world == 1) { return 0; }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
-    } else if (ver == 2 && n > HDR_BYTES) {
+        turn_old(a, V1_BYTES);
+    } else if ((ver == 2 || ver == 3) && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
         let l: i64[] = g_ld[..];
         for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = i < used ? get32(a, i) : 0; }
         if (l[EXT0 - 1] == EXT_MAGIC && l[EXT0] != g_world) { return 0; }
         if (l[EXT0 - 1] != EXT_MAGIC && g_world == 1) { return 0; }
         if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }
+        if (ver == 2) { turn_old(a, HDR_BYTES); }   // from before the blocks had shapes
     } else { return 0; }
     g_ld_ver = ver;
     g_ld_ok = 1;
@@ -6515,7 +6735,7 @@ fn apply_save() {
     }
     for (let mut k: i64 = 0; k < ld[183]; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, 15);
-        g_dr_on[i] = 1; g_dr_x[i] = ld[p + 1]; g_dr_y[i] = ld[p + 2]; g_dr_z[i] = ld[p + 3];
+        open_old(ld[p + 1], ld[p + 2], ld[p + 3]);   // (an open door of an old save; nothing writes this list any more)
         p += 4;
     }
     for (let mut k: i64 = 0; k < ld[184]; k += 1) {
@@ -6839,7 +7059,6 @@ fn view_draw() {
     items_draw();
     falls_draw();
     bundles_draw();
-    doors_draw();
     creatures_draw();
 }
 
@@ -6998,7 +7217,7 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 74, 148, 34);
+    panel(6, 75, 148, 35);   // four lines of 7 rows (a line drawn at y covers y - 1 to y + 5 with its shadow), a row between them and a free row on each side of the lot; the crosshair (rows 70 to 74) stays clear above it
     if (kb()) {
         ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
         ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
@@ -7308,15 +7527,6 @@ fn bundles_draw() {
         }
     }
 }
-fn doors_draw() {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (g_dr_on[i] != 0) {
-            vox_at(g_dr_x[i] * 256 + 20, g_dr_y[i] * 256, g_dr_z[i] * 256 + 128);
-            vox_spr(14, 40, 480, 0);
-        }
-    }
-}
-
 // ---- the pause screen and the ledger ----
 fn draw_pause() {
     panel(14, 30, 132, 84);
@@ -9288,7 +9498,7 @@ fn tick() {
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
-            if (vox_relight() != 0 && gl_ready()) {
+            if (turn_step() && vox_relight() != 0 && gl_ready()) {
                 g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
                 g_mode = M_TITLE;
                 g_mt = 0;

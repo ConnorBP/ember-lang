@@ -1643,3 +1643,15 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
   - [ ] check_ci_coverage.py now gives a template the values of every loop over the same variable in the text. That is looser than needed: a file could count as run through another loop's values. It hides nothing today.
   - [ ] test_console_hint.sh configures two trees before its macOS skip (wasted work there only).
   - [ ] The zip step (5) of test_qemu_oldglibc.sh now takes its game from the zip's own list; it was not run (it needs --zip).
+
+## The Endless Cairnlight (the owner's wish, 2026-12-26)
+
+The owner's words: "Do that next [an endless world for Cairnlight], and look into modern voxel world optimization techniques for both storage and rendering, and then look into more to do, decorative generation like villages and cool stuff, biomes, caves, more dynamic blocks, tnt, lava, maybe conveyer belts, more advanced dynamic lighting and raymarching, cached and cumulative lighting calculation, glass refraction, and maybe other fun stuff. Oh vehicles like boats too and rail carts."
+
+- [ ] An endless world as a third world of Cairnlight, with the horizon of the far map (about 480 blocks); the two worlds of today stay.
+- [ ] A study of modern ways to store and to draw block worlds, each idea weighed for the handheld's chip and the web, and the ones that pay tried and measured.
+- [ ] Land worth walking through: biomes, caves, villages and other built places.
+- [ ] Blocks that do something: blocks that blast, lava, conveyor belts.
+- [ ] Light: more light that moves, light that is worked out once and kept, light that gathers over several pictures, glass that bends what lies behind it.
+- [ ] Things to ride: boats, carts on rails.
+

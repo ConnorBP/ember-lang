@@ -385,6 +385,16 @@ fn load_textures_d() {
 fn blk(id: i64, top: bool, flags: i64) {
     vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
 }
+fn shp(id: i64, t: i64, flags: i64) { vox_block(id, t, t, flags); }
+// the id of a thing that has a direction (stairs, a closed door or shutter, a ladder) turned to side q
+fn facing_id(id: i64, q: i64) -> i64 {
+    if (q == 0) { return id; }
+    if (id == B_STAIRS) { return B_STAIRS_1 + q - 1; }
+    if (id == B_DOOR) { return B_DOOR_1 + q - 1; }
+    if (id == B_SHUTTER) { return B_SHUTTER_1 + q - 1; }
+    if (id == B_LADDER) { return B_LADDER_1 + q - 1; }
+    return id;
+}
 fn load_blocks_b() {
     blk(B_BOARDS, false, 0);
     blk(B_WORKSTONE, true, 0);
@@ -407,11 +417,21 @@ fn load_blocks_b() {
     blk(B_LAMP, false, 2 + 14 * 16);
     blk(B_LAMP_OUT, false, 0);
     blk(B_GLAZED, false, 2 + 14 * 16);
-    blk(B_DOOR, false, 0);
-    blk(B_SHUTTER, false, 4);
-    blk(B_LADDER, false, 4);
-    blk(B_STAIRS, false, 0);
-    blk(B_HALF, false, 0);
+    for (let mut q: i64 = 0; q < 4; q += 1) {
+        shp(facing_id(B_STAIRS, q), 2 + B_STAIRS, BF_STAIRS + q * 256);
+        shp(facing_id(B_DOOR, q), 2 + B_DOOR, BF_PANEL + q * 256);
+        shp(facing_id(B_SHUTTER, q), 2 + B_SHUTTER, BF_PANEL + q * 256 + 4);
+        shp(facing_id(B_LADDER, q), 2 + B_LADDER, BF_LEAF + q * 256 + 4);
+        for (let mut h: i64 = 0; h < 2; h += 1) {
+            let s: i64 = (q + 3 + 2 * h) & 3;
+            shp(B_DOOR_O + 2 * q + h, 2 + B_DOOR, BF_LEAF + s * 256);
+            shp(B_SHUTTER_O + 2 * q + h, 2 + B_SHUTTER, BF_LEAF + s * 256 + 4);
+        }
+    }
+    shp(B_HALF, 2 + B_HALF, BF_SLAB_LOW);
+    shp(B_HALF_HIGH, 2 + B_HALF, BF_SLAB_HIGH);
+    shp(B_SLAB, 2 + B_BOARDS, BF_SLAB_LOW);
+    shp(B_SLAB_HIGH, 2 + B_BOARDS, BF_SLAB_HIGH);
     blk(B_SLATEBRICK, false, 0);
     blk(B_SIGN, false, 0);
     for (let mut i: i64 = I_FIRST; i <= I_LAST; i += 1) { blk(i, false, 4 + 8); }

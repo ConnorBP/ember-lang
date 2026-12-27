@@ -27,6 +27,24 @@ constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF;
 // through, both sides show it); nothing on the top and the bottom. The block casts no hard shadow and no corner shade, and its picture is lit by its own cell. It is air to the light: sky light and lamp light go through it, and its cell holds the light that is there (State::xl).
 constexpr int kShapeCross = 1;
 inline bool flags_cross(int flags) { return ((flags >> kFlagShapeShift) & 63) == kShapeCross; }
+// The shapes made of boxes: ONE table (console_vox.cpp kShapes, one or two boxes each, in sixteenths of a block) that both walks of the shaders, vox_draw, vox_pick, the bodies, the
+// light and the sun read. q is a side in the order the look turns: 0 +z, 1 +x, 2 -z, 3 -x (yaw 0, 1024, 2048, 3072), so a cart places by q = ((yaw + 512) >> 10) & 3.
+constexpr int kShapeSlabLow = 4, kShapeSlabHigh = 5;   // the lower and the upper half of the cell
+constexpr int kShapeStairs = 8;    // + q: the lower half and, on the side q they rise to, the upper one
+constexpr int kShapePanel = 12;    // + q: a thin upright panel on the side q (a closed door): to the sun a whole block
+constexpr int kShapeLeaf = 16;     // + q: the same panel, but the sun goes through its cell (an open door, a ladder)
+constexpr int kShapePost = 20;     // an upright post in the middle: the sun goes past it
+struct ShapeBox { uint8_t lo[3], hi[3]; };   // x, y, z in sixteenths, hi one past the end
+struct Shape {
+    uint8_t n = 0;          // boxes, 0: not a shape of boxes (a cube, a cross)
+    ShapeBox box[2] = {};
+    uint8_t closed = 0;     // the sides of the cell its boxes cover wholly (bit 0 -x, 1 +x, 2 -y, 3 +y, 4 -z, 5 +z: the faces of vox_pick): no light crosses them. Worked out from the boxes
+    bool sun = false;       // to the sun map it is a whole block
+};
+extern const Shape (&kShapes)[64];
+inline const Shape& shape_of(int flags) { return kShapes[(flags & kFlagLiquid) ? 0 : (flags >> kFlagShapeShift) & 63]; }   // a liquid has no shape
+inline bool flags_boxes(int flags) { return shape_of(flags).n != 0; }
+inline bool flags_open(int flags) { return flags_cross(flags) || flags_boxes(flags); }   // light goes through its cell (but for the closed sides) and lies in xl
 constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
 // Places. vox_new worlds: x | y << 8 | z << 16, each 0..255, so a place is 0 .. 2^24 - 1 and a negative number is a misuse. vox_endless worlds
 // (the window of 256 x 256 columns, see "the endless window" below): a WIDE place, the sign bit set as the mark, then x in bits 0..27 and z
@@ -55,6 +73,9 @@ struct Block {
     uint8_t side = kNoTex, top = kNoTex;
     uint16_t flags = 0;
     bool set = false;
+    bool open = false;      // flags_open(flags)
+    bool thin = false;      // the sun goes past it: a cross, a leaf, a post
+    uint8_t closed = 0;     // shape_of(flags).closed
 };
 
 struct State {
@@ -71,6 +92,8 @@ struct State {
     uint8_t* xl = nullptr;
     int64_t xl_off = 0;
     bool xl_on = false;
+    bool closed_on = false;     // some block is defined with a shape that has a closed side: the light asks at every step
+    bool boxes_on = false;      // some block is defined as a shape of boxes
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
@@ -243,6 +266,7 @@ int icon_shade(int c);                   // the colour one step darker than c in
 // Test hooks: helpers that must behave the same everywhere.
 int64_t fl_shr(int64_t v, int n);       // floor(v / 2^n), no shift of a negative value
 int64_t isqrt(uint64_t v);              // floor(sqrt(v))
+void set_many(bool on);                 // measuring: big boxes and balls repair the light of all their cells at once (default on), or light the world again (off)
 int16_t sinq(int64_t a);                // sin, 4,096 to a turn, Q14
 int16_t cosq(int64_t a);
 extern const uint8_t kShade[5][16];     // [level][colour]

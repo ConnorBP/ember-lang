@@ -36,7 +36,7 @@ fn get_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n;
 
 fn write_header(a: u8[]) {
     put32(a, 0, SAVE_MAGIC);
-    put32(a, 1, 2);
+    put32(a, 1, 3);
     put32(a, 2, g_time);
     put32(a, 3, g_px); put32(a, 4, g_py); put32(a, 5, g_pz);
     put32(a, 6, g_yaw16); put32(a, 7, g_pitch16);
@@ -156,13 +156,15 @@ fn try_load() -> i64 {
         for (let mut i: i64 = 0; i < 104; i += 1) { l1[i] = get32(a, i); }
         if (g_world == 1) { return 0; }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
-    } else if (ver == 2 && n > HDR_BYTES) {
+        turn_old(a, V1_BYTES);
+    } else if ((ver == 2 || ver == 3) && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
         let l: i64[] = g_ld[..];
         for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = i < used ? get32(a, i) : 0; }
         if (l[EXT0 - 1] == EXT_MAGIC && l[EXT0] != g_world) { return 0; }
         if (l[EXT0 - 1] != EXT_MAGIC && g_world == 1) { return 0; }
         if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }
+        if (ver == 2) { turn_old(a, HDR_BYTES); }   // from before the blocks had shapes
     } else { return 0; }
     g_ld_ver = ver;
     g_ld_ok = 1;
@@ -249,7 +251,7 @@ fn apply_save() {
     }
     for (let mut k: i64 = 0; k < ld[183]; k += 1) {
         let i: i64 = clamp_i64(ld[p], 0, 15);
-        g_dr_on[i] = 1; g_dr_x[i] = ld[p + 1]; g_dr_y[i] = ld[p + 2]; g_dr_z[i] = ld[p + 3];
+        open_old(ld[p + 1], ld[p + 2], ld[p + 3]);   // (an open door of an old save; nothing writes this list any more)
         p += 4;
     }
     for (let mut k: i64 = 0; k < ld[184]; k += 1) {

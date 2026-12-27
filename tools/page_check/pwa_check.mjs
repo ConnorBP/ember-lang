@@ -103,7 +103,8 @@ const setOffline = async (on) => {   // the server drops every connection, and t
 // the list of games (carts/index.json) has no stamp in its address, so the worker asks the network for it first, as it does for the page (a newer page must
 // not get an older list), and answers from its cache only when the network gives nothing: it reaches the server on purpose, like a navigation
 const LIST = '/app/carts/index.json';
-const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js' && s.path !== LIST);   // the browser's own update check of the worker is not a cache miss
+// The Market's own requests (/api/: catalog, sign-in providers) are no files of the page: the launcher asks for them when it has been open for a moment, so a slow machine sees them here
+const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js' && s.path !== LIST && !s.path.startsWith('/api/'));   // the browser's own update check of the worker is not a cache miss
 const precacheOf = (site) => JSON.parse(/^const PRECACHE = (\[[\s\S]*?\n\]);$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1]);
 const probe = () => g.nav(ORIGIN + '/probe.html');
 

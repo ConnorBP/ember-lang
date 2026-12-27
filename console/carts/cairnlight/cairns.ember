@@ -61,10 +61,10 @@ fn cairn_rule(k: i64) -> i64 {
         if (calm_hour()) { return 0; }
         let bx: i64 = cairn_bx(2); let by: i64 = cairn_by(2); let bz: i64 = cairn_bz(2);
         let mut closed: i64 = 0;
-        if (vox_get(bx - 1, by, bz) > 0) { closed += 1; }
-        if (vox_get(bx + 1, by, bz) > 0) { closed += 1; }
-        if (vox_get(bx, by, bz - 1) > 0) { closed += 1; }
-        if (vox_get(bx, by, bz + 1) > 0) { closed += 1; }
+        if (is_wall(vox_get(bx - 1, by, bz))) { closed += 1; }
+        if (is_wall(vox_get(bx + 1, by, bz))) { closed += 1; }
+        if (is_wall(vox_get(bx, by, bz - 1))) { closed += 1; }
+        if (is_wall(vox_get(bx, by, bz + 1))) { closed += 1; }
         if (closed < 4) { return M_CAIRN_WIND; }
         return 0;
     }
@@ -295,8 +295,8 @@ fn last_think(i: i64) -> bool {
 }
 
 // ---- the Builder world: every block, no cold, no creatures, flying ----
-const NBUILD: i64 = 42;
-const BUILD_IDS: i64[42] = [1, 2, 3, 4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 24, 26, 27, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 9, 11, 15, 17, 25, 31, 22, 23, 28, 29, 45];
+const NBUILD: i64 = 43;
+const BUILD_IDS: i64[43] = [1, 2, 3, 4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 24, 26, 27, 30, 32, 33, 34, 35, 36, 37, 96, 38, 39, 40, 41, 42, 43, 9, 11, 15, 17, 25, 31, 22, 23, 28, 29, 45];
 fn builder_fill() {
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = BUILD_IDS[i]; g_inv_n[i] = STACK; }
     for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 2; g_edge[k] = 99999; }

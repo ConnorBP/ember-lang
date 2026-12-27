@@ -16,7 +16,7 @@ fn day_index() -> i64 { return g_time / DAY_TICKS; }
 fn roof_over(x: i64, y: i64, z: i64) -> bool {
     for (let mut k: i64 = 1; k <= 10; k += 1) {
         let v: i64 = vox_get(x, y + k, z);
-        if (v > 0 && v != B_LEAF && v != B_WATER && v != B_CURTAIN && v != B_GLASS) { return true; }
+        if (is_wall(v) && v != B_LEAF && v != B_CURTAIN && v != B_GLASS) { return true; }
         if (v < 0) { return false; }
     }
     return false;
@@ -30,7 +30,7 @@ fn walled_in(x: i64, y: i64, z: i64) -> bool {
             let mut hit: bool = false;
             for (let mut k: i64 = 1; k <= 3 && !hit; k += 1) {
                 let v: i64 = vox_get(x + dx * k, y + h, z + dz * k);
-                if (v > 0 && v != B_WATER && v != B_LEAF && v != B_CURTAIN) { hit = true; }
+                if (is_wall(v) && v != B_LEAF && v != B_CURTAIN) { hit = true; }
                 if (v < 0) { hit = true; }
             }
             if (!hit) { return false; }

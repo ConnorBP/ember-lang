@@ -135,6 +135,7 @@ struct Compared {
   std::vector<uint8_t> gpu_idx, gpu_lvl, cpu_idx, cpu_lvl;
 };
 
+bool g_no_boxes = std::getenv("NOBOXES") != nullptr;   // for development: the second pass of vox_see left out
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
 std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
 int g_last_vend4 = -1;       // the ready cells of the first call of an endless world in the last draw_gpu (after the plan cut it to the chip's copy)
@@ -238,7 +239,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
     c.serial = ec_shade_info(i, 16); c.reads_last = (ec_shader_info(k, 1) & 64) != 0;
-    c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); if (c.sun) { const float* now = c.sun; static float held[9]; std::memcpy(held, g_sun_last, sizeof held); if (g_sun_last_ok && g_sun_old) c.sun = held; std::memcpy(g_sun_last, now, sizeof g_sun_last); g_sun_last_ok = true; if (g_sun_nohome) { static float nh[9]; std::memcpy(nh, c.sun, sizeof nh); nh[7] = nh[8] = 0.0f; c.sun = nh; } } c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
+    c.vcam = ec_shade_vcam(i); c.sun = ec_shade_sun(i); c.sun_buf = ec_shade_info(i, 17); if (c.sun) { const float* now = c.sun; static float held[9]; std::memcpy(held, g_sun_last, sizeof held); if (g_sun_last_ok && g_sun_old) c.sun = held; std::memcpy(g_sun_last, now, sizeof g_sun_last); g_sun_last_ok = true; if (g_sun_nohome) { static float nh[9]; std::memcpy(nh, c.sun, sizeof nh); nh[7] = nh[8] = 0.0f; c.sun = nh; } } c.vend = ec_shade_vend(i); if (i == 0) g_last_vend4 = c.vend ? c.vend[4] : -1; c.aim = ec_shade_aim(i); const int sr = ec_shader_see_info(ec_shade_info(i, 0)); if (sr) { const int sk = ec_shader_info(k, 9); c.see_endless = sk >= 1; c.see_far = sk == 2; c.see = sk == 2 ? ec_see_glsl_far() : (c.see_endless ? ec_see_glsl_endless() : ec_see_glsl()); { const int bx = ec_vox_boxes(); c.see_boxes = bx && !g_no_boxes ? ec_see_glsl_boxes(sk) : nullptr; c.see_alone = bx == 2; } c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     if (c.see && !g_glsl_edit.first.empty()) { static std::string edited; edited = c.see; const size_t at = edited.find(g_glsl_edit.first); if (at != std::string::npos) { edited.replace(at, g_glsl_edit.first.size(), g_glsl_edit.second); c.see = edited.c_str(); } }   // (the control edits the walk pass's text, too)
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
@@ -406,6 +407,100 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(t.total > 23040 / 50, "vox view control: a changed texture colour is seen by the comparison (" + std::to_string(t.total) + " px)");
       const std::vector<uint8_t> P = picture(sg, 1, repl(src, "1, 0 - 1);\n    vox_box(14", "0, 0 - 1);\n    vox_box(14"), 3, err);   // the ground box gone
       ok(compare_pics(sky1(A), sky1(P)).total > 23040 / 20, "vox view control: a world without its ground is seen by the comparison");
+    }
+  }
+  // ---- 1b. blocks that are not cubes (plan_BLOCK_SHAPES.md): stairs, slabs, panels, a leaf and a post from every side and from inside a leaf's cell; the graphics chip (its second pass), the
+  //      processor's walk and vox_draw see the same boxes ----
+  {
+    const std::string src = rd("shapes_view.ember");
+    const std::string cam0 = "vox_cam(16 * 256, 8 * 256, 1 * 256);\n    vox_look(0, 0 - 250, 40, 0);";
+    struct View { const char* name; const char* cam; };
+    // (cameras at odd numbers of 1/256 block: an eye exactly on the border of a cell or on half a block gives rays that meet an edge exactly, which the two walks may settle either way)
+    const View views[] = {
+      {"south", "vox_cam(16 * 256 + 97, 8 * 256 + 83, 1 * 256 + 61);\n    vox_look(0, 0 - 250, 40, 0);"},
+      {"west", "vox_cam(2 * 256 + 41, 8 * 256 + 83, 16 * 256 + 77);\n    vox_look(1024, 0 - 250, 40, 0);"},
+      {"north", "vox_cam(16 * 256 + 97, 8 * 256 + 83, 30 * 256 + 53);\n    vox_look(2048, 0 - 250, 40, 0);"},
+      {"east", "vox_cam(30 * 256 + 59, 8 * 256 + 83, 16 * 256 + 101);\n    vox_look(3072, 0 - 250, 40, 0);"},
+      {"above", "vox_cam(4 * 256 + 37, 14 * 256 + 83, 4 * 256 + 71);\n    vox_look(512, 0 - 450, 40, 0);"},
+      {"in a leaf's cell", "vox_cam(19 * 256 + 117, 4 * 256 + 203, 17 * 256 + 139);\n    vox_look(3072, 0 - 40, 40, 0);"},
+      {"in the doorway", "vox_cam(15 * 256 + 117, 4 * 256 + 203, 14 * 256 + 79);\n    vox_look(0, 0 - 40, 40, 0);"},
+    };
+    if (src.find(cam0) == std::string::npos) ok(false, "shapes view: the fixture's camera line is there");
+    auto sky1 = [](std::vector<uint8_t> v) { for (uint8_t& c : v) if (c == 2) c = 1; return v; };
+    std::vector<uint8_t> first_voxdraw, doorway_chip;   // (the chip's picture of the first view) std::string first_cam;
+    for (const View& v : views) {
+      const std::string s1 = repl(src, cam0, v.cam);
+      const std::string cpu_src = repl(s1, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 1;");
+      const std::vector<uint8_t> A = picture(sg, 0, cpu_src, 3, err), B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err);
+      ok(A.size() == 23040 && B.size() == 23040 && C.size() == 23040, std::string("shapes view ") + v.name + ": the three pictures were made (" + err + ")");
+      write_ppm(outdir, std::string("vox_shapes.") + v.name + ".voxdraw", A); write_ppm(outdir, std::string("vox_shapes.") + v.name + ".cpu_shader", B); write_ppm(outdir, std::string("vox_shapes.") + v.name + ".gpu_shader", C);
+      const Diff ab = compare_pics(sky1(A), sky1(B)), ac = compare_pics(sky1(A), sky1(C)), bc = compare_pics(B, C);
+      std::printf("VOX_SHAPES %s: vox_draw vs cpu shader %d px (%d inside a face); vs gpu shader %d (%d inside); cpu vs gpu shader %d (%d inside)\n", v.name, ab.total, ab.interior, ac.total, ac.interior, bc.total, bc.interior);
+      int kinds = 0; for (int c = 10; c <= 15; ++c) kinds += count_of(A, c) > 20;
+      ok(kinds >= (std::string(v.name) == "in the doorway" ? 1 : 2), std::string("shapes view ") + v.name + ": the picture shows the shapes (" + std::to_string(kinds) + " kinds of colour)");
+      // the chip's second pass draws what the processor's walk draws; vox_draw draws rows of two pixels (the same boxes, 5% of the pixels at the edges of thin shapes may differ)
+      ok(bc.total * 1000 <= 23040 * 5, std::string("shapes view ") + v.name + ": the chip matches the processor (<= 0.5%) " + std::to_string(bc.total));
+      ok(ab.total * 1000 <= 23040 * 50 && ac.total * 1000 <= 23040 * 50, std::string("shapes view ") + v.name + ": the processor and the chip match vox_draw's rows of two pixels (<= 5%) " + std::to_string(ab.total) + " " + std::to_string(ac.total));
+      if (first_voxdraw.empty()) first_voxdraw = C;
+      if (std::string(v.name) == "in the doorway") doorway_chip = C;
+    }
+    // ... and from many places chosen by a fixed seed (SHAPES_PLACES of them, 200 when it is not set), a third of them with the eye inside the cell of a shape (the chip then walks alone, in one
+    // flat loop, where the processor walks its nested loops): the chip against the processor. Half of them in a world whose leaves, panels and stairs are cut out (a ladder, a shutter: a
+    // clear texel of a box lets the ray through to the next box or the next cell).
+    {
+      const char* pe = std::getenv("SHAPES_PLACES");
+      const int places = pe ? std::atoi(pe) : 200;
+      const std::string holes = repl(repl(repl(repl_all(repl_all(src, "DDDDDDDD", "D.DD.D.D"), "CCCCCCCC", ".CC..CC."), "vox_block(12, 4, 4, 2 + 16 * 256);", "vox_block(12, 4, 4, 2 + 4 + 16 * 256);"),
+                                          "vox_block(9, 3, 3, 2 + 13 * 256);", "vox_block(9, 3, 3, 2 + 4 + 13 * 256);"), "vox_block(11, 3, 3, 2 + 15 * 256);", "vox_block(11, 3, 3, 2 + 4 + 15 * 256);");
+      ok(holes.find("2 + 4 + 16 * 256") != std::string::npos && holes.find("D.DD.D.D") != std::string::npos, "shapes places: the cut-out world was made");
+      {   // (the cut-out world is another picture: a shutter seen from three blocks away shows what is behind its clear texels)
+        const std::string cam = "vox_cam(21 * 256 + 153, 5 * 256 + 101, 19 * 256 + 103);\n    vox_look(3072, 0, 40, 0);";
+        const Diff d = compare_pics(picture(sg, 1, repl(src, cam0, cam), 3, err), picture(sg, 1, repl(holes, cam0, cam), 3, err));
+        ok(d.total * 100 > 23040, "shapes places: the clear texels of a cut-out panel show what is behind it (" + std::to_string(d.total) + " px differ from the solid panel)");
+      }
+      // the fixture's colour says which block is at a pixel. This one says the rest of the hit as well: its cell, its face, how far it is (in half blocks), where on the face (in quarters) and
+      // whether the face lies inside its cell: a hit on the wrong box of a stair, on the wrong face or at the wrong depth is another colour
+      const std::string paint = "    return lit(vox_paint(h), 100);";
+      const std::string told = "    let inner: i64 = (h.out.x * h.out.x + h.out.y * h.out.y + h.out.z * h.out.z) < 0.999 ? 1 : 0;\n"
+                               "    return lit(2 + (h.side * 3 + (floor(h.far * 2.0) as i64) + (floor(h.u * 4.0) as i64) * 5 + (floor(h.v * 4.0) as i64) * 7 + h.x + h.y * 2 + h.z * 3 + inner * 6 + h.id) % 14, 100);";
+      ok(src.find(paint) != std::string::npos, "shapes places: the fixture's colour line is there");
+      static const int in_shape[][3] = {{19, 4, 17}, {19, 5, 17}, {15, 4, 14}, {16, 5, 14}, {14, 4, 10}, {17, 4, 11}, {14, 5, 7}, {15, 7, 9}, {21, 4, 6}, {22, 5, 6}, {15, 4, 18}, {16, 4, 19}, {17, 4, 19}, {13, 4, 20}, {13, 4, 16}, {12, 5, 18}, {19, 5, 19}};
+      uint32_t r = 0x51A9E5u;
+      auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return int((r >> 8) % uint32_t(n)); };
+      int worst = 0, bad = 0, eye_in = 0; std::string worst_cam;
+      for (int i = 0; i < places; ++i) {
+        int x, y, z;
+        if (i % 3 == 0) { const int* c = in_shape[rnd(int(sizeof in_shape / sizeof in_shape[0]))]; x = c[0] * 256 + 3 + 2 * rnd(125); y = c[1] * 256 + 3 + 2 * rnd(125); z = c[2] * 256 + 3 + 2 * rnd(125); ++eye_in; }
+        else { x = 256 + 1 + 2 * rnd(15 * 256 - 1); y = 4 * 256 + 3 + 2 * rnd(5 * 128); z = 256 + 1 + 2 * rnd(15 * 256 - 1); }
+        const std::string cam = "vox_cam(" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) + ");\n    vox_look(" + std::to_string(rnd(4096)) + ", " + std::to_string(rnd(700) - 450) + ", 40, 0);";
+        std::string s1 = repl((i & 1) ? holes : src, cam0, cam);
+        if (i & 2) s1 = repl(s1, paint, told);   // every other pair of places: the colour says the whole hit, not the block alone
+        const std::vector<uint8_t> B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err);
+        if (B.size() != 23040 || C.size() != 23040) { ok(false, "shapes places: the pictures of place " + std::to_string(i) + " were made (" + err + ")"); break; }
+        const Diff bc = compare_pics(B, C);
+        if (bc.total > worst) { worst = bc.total; worst_cam = cam; }
+        if (bc.total * 1000 > 23040 * 5) { ++bad; if (bad <= 8) std::printf("VOX_SHAPES_PLACE %d (%s world%s): chip vs processor %d px (%d inside a face): %s\n", i, (i & 1) ? "cut-out" : "solid", (i & 2) ? ", the whole hit" : "", bc.total, bc.interior, cam.c_str()); }
+      }
+      std::printf("VOX_SHAPES_PLACES %d places (%d with the eye in a shape's cell): worst %d px, %d over 0.5%%\n", places, eye_in, worst, bad);
+      ok(bad == 0, "shapes places: the chip matches the processor (<= 0.5%) from " + std::to_string(places) + " places, worst " + std::to_string(worst) + " px at " + worst_cam);
+    }
+    // controls: the sides of the panels swapped in the world the chip sees (a door on the other side of its cell) and the steps' directions swapped must show in the comparison
+    {
+      const std::string s1 = repl(src, cam0, views[0].cam);
+      const std::string s6 = repl(src, cam0, views[6].cam);   // the eye in front of a closed door's panel
+      std::string swapped = repl(s6, "vox_block(8, 3, 3, 2 + 12 * 256);", "vox_block(8, 3, 3, 2 + 14 * 256);");
+      swapped = repl(swapped, "vox_block(10, 3, 3, 2 + 14 * 256);", "vox_block(10, 3, 3, 2 + 12 * 256);");
+      const std::vector<uint8_t> S = picture(sg, 1, swapped, 3, err);
+      const Diff d = compare_pics(doorway_chip, S);
+      std::printf("VOX_SHAPES_CONTROL two sides of the panels swapped: %d px differ\n", d.total);
+      ok(d.total * 1000 > 23040 * 2, "shapes view control: panels on swapped sides are seen by the comparison (" + std::to_string(d.total) + " px)");
+      std::string st = repl(s1, "vox_block(4, 2, 2, 2 + 8 * 256);", "vox_block(4, 2, 2, 2 + 10 * 256);");
+      const std::vector<uint8_t> T = picture(sg, 1, st, 3, err);
+      const Diff d2 = compare_pics(first_voxdraw, T);
+      ok(d2.total * 1000 > 23040 * 2, "shapes view control: stairs turned the other way are seen by the comparison (" + std::to_string(d2.total) + " px)");
+      std::string cube = repl(s1, "vox_block(4, 2, 2, 2 + 8 * 256);", "vox_block(4, 2, 2, 2);");
+      const std::vector<uint8_t> Q = picture(sg, 1, cube, 3, err);
+      ok(compare_pics(first_voxdraw, Q).total * 1000 > 23040 * 2, "shapes view control: stairs drawn as cubes are seen by the comparison");
     }
   }
   // ---- 2. sprites in front of and behind a hill ----
@@ -2150,6 +2245,7 @@ void sun_gpu_tests(ShaderGl& sg, gl::Gles2& table, const std::string& repo, cons
   if (!read_file(repo + "/console/tests/shaders_vox/sun_view.ember", base)) { ok(false, "read sun_view.ember"); return; }
   static const int D[8][3] = {{600, 700, 250}, {-500, 800, 300}, {200, 600, -700}, {-300, 500, -800}, {900, 500, 0}, {0, 500, 900}, {-900, 450, 100}, {-400, 400, -400}};
   g_sun_skip = g_sun_old = false;
+  g_vox_budget = 1 << 30;   // (the endless tests before leave 500,000 bytes a frame: a picture of this world of 786 KB would be drawn before all of it is on the chip)
   int worst = 0, shaded_dirs = 0;
   std::vector<uint8_t> first_cpu;
   for (int i = 0; i < 8; ++i) {
@@ -2490,6 +2586,15 @@ int main(int argc, char** argv) {
   }
   std::printf("GL %s\n", sg.version().c_str());
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
+  if (const char* seq = std::getenv("SEQ")) {   // for development: SEQ=vox,see,skip,endless,sun runs only those sections, in that order (a leak of state from one into the next shows)
+    ec_set_backend(0);
+    for (std::string q = seq; !q.empty();) {
+      const size_t c = q.find(','); const std::string w = q.substr(0, c); q = c == std::string::npos ? "" : q.substr(c + 1);
+      if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
+      else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
+    }
+    sg.destroy(); std::printf("shader_gl_test (seq): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0;
+  }
   if (only_sun) { ec_set_backend(0); sun_gpu_tests(sg, table, repo, outdir); sun_endless_tests(sg, repo, outdir); sg.destroy(); std::printf("shader_gl_test (sun only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }
   const std::vector<std::pair<std::string, int>> grid_carts = {{"/console/tests/shaders/grid_water.ember", 130}, {"/console/examples/shaders/pond.ember", 120}, {"/console/examples/shaders/sand.ember", 150}, {"/console/tests/shaders/grid_heat.ember", 60}, {"/console/tests/shaders/grid_neg.ember", 40}, {"/console/tests/shaders/grid_sprite.ember", 40}};
   if (only_last) { ec_set_backend(0); last_tests(sg, table, repo, outdir); sheet_tests(sg, repo); grid_tests(sg, table, repo, grid_carts); sg.destroy(); std::printf("shader_gl_test (before only): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0; }

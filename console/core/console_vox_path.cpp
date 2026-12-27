@@ -25,15 +25,24 @@ Field F;
 // the cell of a world place: -1 outside the world (or the window), else the raw byte. A place is a whole number that can be huge in an endless world.
 inline int cell_of_place(int64_t x, int64_t y, int64_t z) { return int(world_cell(x, y, z)); }
 
+// the shape of what stands in a cell (kShape*), 0 for air, a cube and the outside; an open door or a ladder (a leaf) leaves room to walk through its cell
+inline int shape_no(int v) { return v > 0 && !is_air(v) && flags_boxes(mut().blk[v].flags) ? (mut().blk[v].flags >> kFlagShapeShift) & 63 : 0; }
+inline bool leaf(int v) { const int s = shape_no(v); return s >= kShapeLeaf && s < kShapeLeaf + 4; }
 bool free_cell(int64_t x, int64_t y, int64_t z) {
     const State& S = mut();
     if (y < 0 || cell_of_place(x, 0, z) < 0) return false;   // below the world, or no such column (outside the world, or its piece is not in the window)
     if (y >= S.sy) return true;
-    return is_air(cell_of_place(x, y, z));
+    const int v = cell_of_place(x, y, z);
+    return is_air(v) || leaf(v);
 }
+// a low slab holds up a body inside its own cell, not on top of it; a stair does both
 bool solid_floor(int64_t x, int64_t y, int64_t z) {
     const int v = cell_of_place(x, y, z);
-    return v >= 0 && !is_air(v) && !liquid_id(v);
+    return v >= 0 && !is_air(v) && !liquid_id(v) && !leaf(v) && shape_no(v) != kShapeSlabLow;
+}
+bool half_floor(int64_t x, int64_t y, int64_t z) {
+    const int v = cell_of_place(x, y, z), s = shape_no(v);
+    return s == kShapeSlabLow || (s >= kShapeStairs && s < kShapeStairs + 4);
 }
 bool lit_wall(int64_t x, int64_t y, int64_t z, int wall) {
     if (wall == 0) return false;
@@ -43,7 +52,7 @@ bool lit_wall(int64_t x, int64_t y, int64_t z, int wall) {
     return v >= 0 && is_air(v) && ((v >> 3) & 15) >= wall;
 }
 bool standable(int64_t x, int64_t y, int64_t z, int wall) {
-    return y >= 1 && free_cell(x, y, z) && free_cell(x, y + 1, z) && solid_floor(x, y - 1, z) && !lit_wall(x, y, z, wall) && !lit_wall(x, y + 1, z, wall);
+    return y >= 1 && ((free_cell(x, y, z) && solid_floor(x, y - 1, z)) || (half_floor(x, y, z) && free_cell(x, y + 2, z))) && free_cell(x, y + 1, z) && !lit_wall(x, y, z, wall) && !lit_wall(x, y + 1, z, wall);
 }
 // can a body at v walk to u (both standing places, next to each other)?
 bool can_walk(int64_t vx, int vy, int64_t vz, int64_t ux, int uy, int64_t uz) {

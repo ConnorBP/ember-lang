@@ -553,7 +553,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear(); see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; see_key_valid_ = false;
+  by_hash_.clear(); see_box_ = -1; see_prog_ = -1; see_prog_e_ = -1; see_prog_f_ = -1; see_key_valid_ = false;
 }
 
 void ShaderGl::free_all() {
@@ -779,7 +779,7 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   if (sp < 0) { sp = add_program(c.see_far ? 0x5EE5EE5EE5EE5F0ull : (c.see_endless ? 0x5EE5EE5EE5EE5EFull : 0x5EE5EE5EE5EE5EEull), c.see, {}, {}, err, {}); if (sp < 0) return false; }   // the same text for every cart: a saved program keeps it
   const int see_prog = sp;
   SeeKey k;
-  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog; k.reach = c.see_reach; k.gen = see_gen_;
+  k.cam_x = c.cam_x; k.cam_y = c.cam_y; k.display = vox_display_; k.prog = see_prog * 4 + (c.see_boxes && *c.see_boxes ? 1 + c.see_alone : 0); k.reach = c.see_reach; k.gen = see_gen_;
   std::memcpy(k.dims, vox_dims_, sizeof k.dims);
   if (c.vcam) std::memcpy(k.vcam, c.vcam, sizeof k.vcam);
   if (c.vend) std::memcpy(k.ve, c.vend, sizeof k.ve);
@@ -790,6 +790,18 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   see_key_ = k;
   see_key_valid_ = true;
   ++see_draws_;
+  const bool boxes = c.see_boxes && *c.see_boxes;
+  if (!boxes || !c.see_alone)
+    if (!see_draw(see_prog, c, err)) return false;
+  if (boxes) {   // the shapes made of boxes: a second pass over the hits of the first, into the next target (or alone, with the eye in the cell of one)
+    if (see_box_ < 0) { see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.see_boxes, {}, {}, err, {}); if (see_box_ < 0) return false; }
+    if (!see_draw(see_box_, c, err)) return false;
+  }
+  return true;
+}
+// one pass of vox_see into the next of the three targets (the one before is what the second pass reads as u_hit)
+bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
+  const unsigned first = hit_[hit_at_].tex;
   hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
   if (!h.tex) {
     g_.GenTextures(1, &h.tex); bind(5, h.tex);
@@ -798,10 +810,11 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
     g_.GenFramebuffers(1, &h.fbo); g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
     if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
   }
-  const Prog& pr = progs_[size_t(see_prog)];
+  const Prog& pr = progs_[size_t(prog)];
   CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
   bind(5, 0);
   set_call_state(pr, d);
+  if (pr.u_hit >= 0) { bind(5, first); g_.Uniform1i(pr.u_hit, 5); }
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
   g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};
