@@ -230,6 +230,14 @@ fn bo_ride() -> bool {
     g_blind = true;             // the hand is not seen in a boat (and a tick of input has been read)
     return true;
 }
+// open water leads d blocks from (x, z) along the turn a: every block of the way is water with two cells of air over it
+fn bt_wet_way(x: i64, z: i64, ys: i64, a: i64, d: i64) -> bool {
+    for (let mut i: i64 = 1; i <= d; i += 1) {
+        let cx: i64 = (x + ((isin(a) * i) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * i) >> 6)) >> 8;
+        if (vox_get(cx, ys - 1, cz) != B_WATER || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
+    }
+    return true;
+}
 // B: out at the bank within three blocks (the way you look first), or into the water
 fn bo_leave() {
     let x: i64 = bt_px; let z: i64 = bt_pz; let ys: i64 = bt_ys;
@@ -249,7 +257,14 @@ fn bo_leave() {
             }
         }
     }
-    if (!done) { g_px = x + ((isin(yaw + 1024) * 1) >> 4); g_pz = z + ((icos(yaw + 1024) * 1) >> 4); g_py = ys * 256 - 40; }
+    if (!done) {          // into the water: four blocks to a side if open water leads there (right, left, behind, ahead), else two, else where the boat floats; never into a wall
+        g_px = x; g_pz = z; g_py = ys * 256 - 40;
+        for (let mut k: i64 = 0; k < 8 && !done; k += 1) {
+            let a: i64 = yaw + (((k & 3) == 0) ? 1024 : (((k & 3) == 1) ? 3072 : (((k & 3) == 2) ? 2048 : 0)));
+            let d: i64 = k < 4 ? 4 : 2;
+            if (bt_wet_way(x, z, ys, a, d)) { g_px = x + ((isin(a) * d) >> 6); g_pz = z + ((icos(a) * d) >> 6); done = true; }
+        }
+    }
     bt_on = false; bt_sp = 0; bt_lx = bt_px >> 8; bt_lz = bt_pz >> 8;
     bo_sync_off();
     g_vx = 0; g_vz = 0; g_vy = 0; g_lag = 0;

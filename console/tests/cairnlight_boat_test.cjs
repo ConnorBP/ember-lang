@@ -2,7 +2,7 @@
 // cairnlight_boat_test.cjs <REPO> <module.js>
 // CAIRNLIGHT in THE LONG LAND: the boat (console/carts/cairnlight/long_boat.ember, plan_LONG_LAND.md 5.3). A bot plays it from the title on the first river south of home with real input:
 // the boat found there, a boat made of 6 BOARDS and 1 RESIN (and what is said when the things are missing), getting in, the 2 seconds to full speed, the 3 of gliding, the turn of 45 degrees a
-// second, the look that follows, the beach and the push off, getting out at the bank and into the water (a pot lit in the boat dies in the water), the boats asleep over 1,000 blocks away and
+// second, the look that follows, the beach and the push off, getting out at the bank and into the water (a pot lit in the boat dies in the water; between walls never into a wall), the boats asleep over 1,000 blocks away and
 // over a restart (never two, never none), 100,000 random ticks of rowing in which no body is inside a block and no boat sits over less than three blocks of water, and the strip's small mark.
 // Each rule has a control: the same cart with the rule broken must fail its check. Points that need another package's real code are marked AT THE JOIN. ASCII only; prints "cairnlight_boat_test: PASS".
 'use strict';
@@ -502,6 +502,40 @@ async function digScene(src) {
   return { ok: b.beach >= 21, mined: m1 - m0 };
 }
 // a boat built with 3 boards and 1 resin?
+// B where no bank is near and walls stand round the water: the found boat in a basin 7 blocks wide with stone 4 blocks from it on every side. Looking each way, B must put you into water, never into a wall
+async function wallScene(src) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  if (!R.made) return { ok: false };
+  const l = await listBoats(s, R.x0, R.fz + 120);
+  const [bx, ys, bz] = l[1].split(',').map(Number);
+  await hop(s, bx, R.sea, bz - 2, 0, -10, 8);
+  await pressX(s);
+  let b = await B(s, 8);
+  if (!b.on) return { ok: false };
+  const cx = b.px >> 8, cz = b.pz >> 8;
+  for (let x = cx - 5; x <= cx + 5; x++) for (let z = cz - 5; z <= cz + 5; z++) {
+    const d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+    for (let y = ys - 4; y <= ys + 5; y++) await cmd(s, 16, x, y, z, d >= 4 ? K.B_STONE : (y < ys ? K.B_WATER : 0));
+  }
+  const out = { ok: true, inside: 0, wet: 0, left: 0, tries: 0 };
+  for (let k = 0; k < 4; k++) {
+    if (!(await B(s, 8)).on) { await hop(s, cx, ys - 1, cz, 0, 0, 4); await pressX(s); }
+    if (!(await B(s, 8)).on) { out.ok = false; break; }
+    for (let i = 0; i < 20 + 37 * k; i++) await tk(s, 0, 0, 0, 127, 0);        // the look turned another way each time
+    await tk(s, bit(BTN.B));
+    const pl = await player(s);
+    const body = await getBlock(s, pl.bx, pl.py >> 8, pl.bz), head = await getBlock(s, pl.bx, (pl.py >> 8) + 1, pl.bz);
+    out.tries++;
+    if ((body !== 0 && body !== K.B_WATER) || (head !== 0 && head !== K.B_WATER)) out.inside++;
+    await run(s, 12, 0);
+    b = await B(s, 8);
+    if (!b.on) out.left++;
+    if (b.wet >= 1) out.wet++;
+  }
+  return out;
+}
 async function buildScene(src, boards) {
   const host = new Host();
   const R = await toRiver(host, src);
@@ -589,6 +623,8 @@ async function controls() {
   check(u0.aim && u0.made === 0, 'with 3 boards and 1 resin no boat is built (' + JSON.stringify(u0) + ')');
   const u1 = await buildScene(mut('const BT_BOARDS: i64 = 6;', 'const BT_BOARDS: i64 = 2;'), 3);
   control(u1.made === 1, 'a boat that cost 2 boards would be built from 3');
+  const w1 = await wallScene(mutate(CART, 'if (bt_wet_way(x, z, ys, a, d)) {', 'if (k == 0) {'));
+  control(w1.ok && w1.inside > 0, 'a boat that lets you out four blocks to the right without looking puts you into the wall (' + JSON.stringify(w1) + ')');
 }
 
 async function main() {
@@ -614,6 +650,10 @@ async function main() {
   check(bank.water > 0 && bank.top > 0, 'the north bank of the river is found at z ' + bank.z + ' (water from ' + bank.water + ')');
   savePng(s, 'bank');
   await rowSections(R, s, bank, bx, bz);
+  section('B between walls');
+  const w0 = await wallScene(CART);
+  check(w0.ok && w0.tries === 4 && w0.left === 4 && w0.inside === 0, 'B in a basin with walls 4 blocks off never puts you into a wall (' + JSON.stringify(w0) + ')');
+  check(w0.ok && w0.wet === 4, 'each time you are in the water beside the boat (' + w0.wet + ' of 4)');
   section('the four ways from home');
   await fourWays();
   if (!process.env.BOAT_NO_CONTROLS) await controls();
