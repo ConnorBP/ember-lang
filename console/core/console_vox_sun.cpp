@@ -22,6 +22,10 @@ int g_front = -1, g_back = 0, g_row = -1;     // g_row: the next row of the swee
 float g_want[3] = {0, 1, 0}, g_prev[3] = {0, 1, 0};
 bool g_have_prev = false;
 uint32_t g_done_gen = 0, g_gen = 1; float g_done_dir[3] = {9, 9, 9};
+// An endless world: land that changed far from the eye (new pieces come in at the window's edge at every step one walks) is counted apart. It is swept, too, but at the pace of a light that moves:
+// at a run every sweep of the map was an urgent one, and half the time of a tick went into it. What is near (a block dug, one put down) is seen within 8 ticks as before.
+uint32_t g_done_far = 0, g_far = 1;
+constexpr int kSunNear = 48;   // blocks from the middle of the window (the eye is within 8 of it)
 uint32_t g_row_gen = 0;
 struct St { int16_t s[3 * W], b0[3 * W], b1[3 * W]; } g_st[kSunLines];   // 1/256 block
 int g_owed[3][2] = {};   // rows [0] .. [1] - 1 of each buffer that the chip does not have yet
@@ -32,7 +36,7 @@ bool g_all = false;      // a block changed what it is (liquid, plant): every co
 int g_knob = 0;          // tests only: 1 sweep from the wrong side, 2 no bands, 4 lines read one off, 8 no restart of a sweep for a change
 const SunView* g_cur = nullptr;   // the call being worked out on the processor (null: the live map)
 
-struct Sweep { bool ax; int st, N, M; float sl, rise; uint32_t gen; float dir[3]; int slices; int rowh, lineh; int64_t hx, hz; } G;
+struct Sweep { bool ax; int st, N, M; float sl, rise; uint32_t gen, far; float dir[3]; int slices; int rowh, lineh; int64_t hx, hz; } G;
 
 // the step along a class of lines through a row (kern::sun_step: whole numbers of 16 bits, eight lanes at a time on the handheld) is in console/kern/kern.hpp
 constexpr int16_t kNone0 = kern::kSunNone0, kNone1 = kern::kSunNone1;
@@ -55,7 +59,7 @@ void start_sweep(int slices) {
     const float a = std::max(std::fabs(G.ax ? x : z), 0.0001f);
     G.st = (G.ax ? x : z) >= 0.0f ? 1 : -1;
     G.N = G.ax ? S.sx : S.sz; G.M = G.ax ? S.sz : S.sx;
-    G.sl = (G.ax ? z : x) / a; G.rise = std::min(y / a, kSunMaxRise); G.gen = g_gen;
+    G.sl = (G.ax ? z : x) / a; G.rise = std::min(y / a, kSunMaxRise); G.gen = g_gen; G.far = g_far;
     std::memcpy(G.dir, g_want, sizeof G.dir);
     for (St& t : g_st) for (int i = 0; i < 3 * W; ++i) { t.s[i] = 0; t.b0[i] = kNone0; t.b1[i] = kNone1; }
     g_owed[g_back][0] = g_owed[g_back][1] = 0;
@@ -81,7 +85,13 @@ void read_column(int x, int z, const uint8_t* c, int sy) {
     const uint8_t v[3] = {uint8_t(g), uint8_t(k), uint8_t(k == 255 ? 0 : h)};
     if (g_col[0][x][0][z] != v[0] || g_col[0][x][1][z] != v[1] || g_col[0][x][2][z] != v[2]) {
         for (int i = 0; i < 3; ++i) { g_col[0][x][i][z] = v[i]; g_col[1][z][i][x] = v[i]; }
-        ++g_gen;
+        bool near = true;
+        if (S.endless) {
+            int64_t hx, hz; window_home(&hx, &hz);
+            const int dx = int((x - hx) & 255) - 136, dz = int((z - hz) & 255) - 136;       // the eye stands at 128 to 143 of the window
+            near = std::max(dx < 0 ? -dx : dx, dz < 0 ? -dz : dz) <= kSunNear;
+        }
+        if (near) ++g_gen; else ++g_far;
     }
 }
 float angle_between(const float* a, const float* b) {   // degrees
@@ -113,7 +123,7 @@ int sun_want(float x, float y, float z) {
     std::memcpy(g_prev, g_want, sizeof g_prev); g_have_prev = true;
     const bool running = g_row >= 0;
     if (!running) {
-        if (g_front >= 0 && g_done_gen == g_gen && std::memcmp(g_done_dir, g_want, sizeof g_want) == 0) return 1;   // nothing moved: no work
+        if (g_front >= 0 && g_done_gen == g_gen && g_done_far == g_far && std::memcmp(g_done_dir, g_want, sizeof g_want) == 0) return 1;   // nothing moved: no work
         start_sweep(slices_wanted(false, jump));
     } else if (const int need = slices_wanted(true, jump); need < G.slices && !(g_knob & 8)) start_sweep(need);   // an idle sweep (16) is begun again for a change of land or a jump; one of 8 or 2 is never thrown away
     const auto t0 = std::chrono::steady_clock::now();
@@ -139,7 +149,7 @@ int sun_want(float x, float y, float z) {
         --g_row;
     }
     if (g_owed[g_back][1] == 0) { g_owed[g_back][0] = g_row + 1; g_owed[g_back][1] = from + 1; } else { g_owed[g_back][0] = std::min(g_owed[g_back][0], g_row + 1); g_owed[g_back][1] = std::max(g_owed[g_back][1], from + 1); }
-    if (g_row < 0) { g_front = g_back; g_back = (g_back + 1) % 3; g_done_gen = G.gen; std::memcpy(g_done_dir, G.dir, sizeof G.dir); ++g_sweeps; }
+    if (g_row < 0) { g_front = g_back; g_back = (g_back + 1) % 3; g_done_gen = G.gen; g_done_far = G.far; std::memcpy(g_done_dir, G.dir, sizeof G.dir); ++g_sweeps; }
     g_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return g_front >= 0 ? 1 : 0;
 }
@@ -161,7 +171,7 @@ void sun_sent(int buf) { if (buf >= 0 && buf < 3) g_owed[buf][0] = g_owed[buf][1
 void sun_resend() { for (int b = 0; b < 3; ++b) if (g_ever[b]) { g_owed[b][0] = 0; g_owed[b][1] = kSunRows; } }   // (a cart that never asked for a map owes nothing)
 double sun_ms(bool reset) { const double v = g_sweeps ? g_ms / double(g_sweeps) : 0.0; if (reset) { g_ms = 0; g_sweeps = 0; } return v; }
 void sun_test_knob(int v) { g_knob = v; }
-int sun_state(int which) { switch (which) { case 4: return g_front >= 0 && g_row < 0 && g_done_gen == g_gen && std::memcmp(g_done_dir, g_want, sizeof g_want) == 0 ? 1 : 0; case 0: return g_front; case 1: return g_row; case 2: return G.slices; case 3: return int(g_sweeps); default: return 0; } }
+int sun_state(int which) { switch (which) { case 4: return g_front >= 0 && g_row < 0 && g_done_gen == g_gen && g_done_far == g_far && std::memcmp(g_done_dir, g_want, sizeof g_want) == 0 ? 1 : 0; case 0: return g_front; case 1: return g_row; case 2: return G.slices; case 3: return int(g_sweeps); default: return 0; } }
 
 float sunlit(const float* at, const float* n) {   // the GLSL's e_vox_sunlit
     SunView live;
