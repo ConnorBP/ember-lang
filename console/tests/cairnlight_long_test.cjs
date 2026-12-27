@@ -460,8 +460,9 @@ async function ledgerInk(src) {
 // a store that is full: does the title still let one leave the Long Land (0 another world, 1 a new world)?
 async function leavesFull(src, how) {
   const host = new Host();
-  host.be.put = async function () { await tick(); return 2; };
+  if (how < 2) host.be.put = async function () { await tick(); return 2; };
   const s = await playAt(src, host);
+  if (how === 2) host.drv.store.cap = 10;       // the world files have reached their total: a new region is not stored (vox_saved 16)
   let sp = null; for (let k = 0; k < 6 && !sp; k++) { await hopTo(s, 5000 + 400 * k, -7000); sp = await findSpot(s, 5000 + 400 * k, -7000); }
   await standAt(s, sp.x, sp.top, sp.z);
   await setBlock(s, sp.x + 1, sp.top, sp.z, K.B_BRICKS);
@@ -469,11 +470,11 @@ async function leavesFull(src, how) {
   const owed = (await info(s, 0, 0)).saved;
   await pressOnce(s, BTN.START, 3); await run(s, 3, 0); await pressOnce(s, BTN.B, 3); let st = await run(s, 3, 0);
   if (st.mode !== 1) return { owed, left: false, why: 'no title' };
-  if (how === 0) { await pressOnce(s, BTN.RIGHT, 3); }
+  if (how !== 1) { await pressOnce(s, BTN.RIGHT, 3); }
   else { for (let i = 0; i < 100; i++) await tk(s, bit(BTN.B)); await run(s, 3, 0); await pressOnce(s, BTN.A, 3); }
   let left = false;
   for (let i = 0; i < 120 && !left; i++) { st = await tk(s, 0); if (st.mode === 0) left = true; }
-  if (left && how === 0) { await untilMode(s, 1, 4000); await pressOnce(s, BTN.LEFT, 3); await untilMode(s, 1, 4000); }      // back: the title's choice is kept between runs
+  if (left && how !== 1) { await untilMode(s, 1, 4000); await pressOnce(s, BTN.LEFT, 3); await untilMode(s, 1, 4000); }      // back: the title's choice is kept between runs
   return { owed, left };
 }
 async function leftoversSection() {
@@ -491,12 +492,12 @@ async function leftoversSection() {
   const l = await ledgerInk(null);
   check(l.mode === 4 && l.ink === 0, 'the ledger of the Long Land does not list the small isle\'s nine steps (' + l.ink + ' pixels)');
   control((await ledgerInk(mutate(CART, 'if (g_world == 3) { draw_goal(); }', 'if (g_world == 9) { draw_goal(); }'))).ink > 200, 'the islands\' steps left in the ledger');
-  for (const how of [0, 1]) {
+  for (const how of [0, 1, 2]) {
     const r = await leavesFull(null, how);
-    check(r.owed !== 0 && r.left, 'the store is full (vox_saved ' + r.owed + '): the title still ' + (how ? 'begins a new world (which is what frees it)' : 'goes to another world'));
+    check(r.owed !== 0 && r.left, (how === 2 ? 'the world files are full' : 'the store is full') + ' (vox_saved ' + r.owed + '): the title still ' + (how === 1 ? 'begins a new world (which is what frees it)' : 'goes to another world'));
   }
-  const bad = mutate(CART, 'if ((s & 1) == 0 || (s & 2) != 0 || (g_ll_go == 4', 'if ((s & 1) == 0 || (g_ll_go == 4');
-  control(!(await leavesFull(bad, 0)).left, 'a full store waited for: the title does not leave the Long Land');
+  control(!(await leavesFull(mutate(CART, 'if ((s & 1) == 0 || (s & 22) != 0) {', 'if ((s & 1) == 0) {'), 0)).left, 'a full store waited for: the title does not leave the Long Land');
+  control(!(await leavesFull(mutate(CART, 'if ((s & 1) == 0 || (s & 22) != 0) {', 'if ((s & 1) == 0 || (s & 6) != 0) {'), 2)).left, 'full world files waited for: every press at the title stands thirty seconds');
 }
 
 main().then(() => {
