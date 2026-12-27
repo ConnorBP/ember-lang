@@ -3,6 +3,8 @@
 # Own workflow, weekly and by hand: it builds three more aarch64 programs on top of what handheld-export (ci.yml) builds, and its time on a
 # runner is not measured yet (the step prints its own time; read it after the first run and move it into ci.yml if it is under 10 minutes).
 # The default run of the script (steps 1 to 5) is meant; the 47 minute golden run under QEMU (--full-headless) stays a manual step.
+# The values the script pins (frame hashes of twelve games, the window, the launcher's order) are rehearsed on every pull request by the
+# ctest oldglibc_pins_host (the script with --host, no QEMU), so a red run here points at the old-glibc build, not at a game that changed.
 name: oldglibc-weekly
 
 on:
