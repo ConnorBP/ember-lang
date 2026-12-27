@@ -33,7 +33,7 @@ const M_SLEEP: i64 = 8;     // the night passes
 global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
-global g_world: i64 = 1;    // 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying)
+global g_world: i64 = 1;    // 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying), 3 THE LONG LAND (endless: long_start.ember)
 global g_na: i64[100];
 global g_nb: i64[400];
 
@@ -82,16 +82,17 @@ global g_edge: i64[4];
 global g_logs: i64 = 0;         // wood broken with a hatchet (every third frees resin)
 
 // ---- mining and placing ----
-global g_mcell: i64 = 0 - 1;
+global g_mcell: i64 = 1 << 40;          // NONE (mathx.ember)
 global g_mprog: i64 = 0;
 global g_mkind: i64 = 0;        // the kind of the block being dug, when the digging began
-global g_mno: i64 = 0 - 1;      // the cell pointed at that cannot be dug (told once)
+global g_mno: i64 = 1 << 40;      // the cell pointed at that cannot be dug (told once)
 global g_mo_c: i64[2];          // the two blocks left behind: cell, progress, kind, ticks since
 global g_mo_p: i64[2];
 global g_mo_k: i64[2];
 global g_mo_t: i64[2];
 global g_mslip: i64 = 0;        // ticks the aim has been off the cracked block
-global g_hit: i64 = 0 - 1;      // this tick's pick
+global g_hit: i64 = 1 << 40;      // this tick's pick: NONE, a cell (with its face in bits 24 and up in a world that is not the Long Land), or a wide place
+global g_face: i64 = 0;         // the face of this tick's pick: vox_face() when it was made
 global g_place_t: i64 = 0;
 global g_n_mined: i64 = 0;      // blocks broken
 global g_n_placed: i64 = 0;     // blocks placed
@@ -737,6 +738,19 @@ const KNOLL_X: i64 = 89;
 const KNOLL_Z: i64 = 59;
 const JETTY_X: i64 = 73;
 const JETTY_Z: i64 = 82;
+
+// ---- the edge of the land (the Long Land has none) ----
+// Is the column (x, z) one the game may read and write now? A bounded world: inside it. The Long Land: inside the square round you that the console has made (vox_ready),
+// never less than 32 blocks while it waits for a thing to wake. Everything that looks for a spot, a target or a creature's place asks this and not g_wx.
+const LL_NEAR: i64 = 32;
+fn ready_r() -> i64 { return max_i64(vox_ready(), LL_NEAR) - 2; }
+fn in_land(x: i64, z: i64) -> bool {
+    if (g_world == 3) { let r: i64 = ready_r(); return abs_i64(x - cx(g_px)) <= r && abs_i64(z - cx(g_pz)) <= r; }
+    return x >= 0 && x < g_wx && z >= 0 && z < g_wz;
+}
+// a column near you, kept inside the world (a bounded world's edge; the Long Land has none: the value is kept)
+fn land_x(x: i64) -> i64 { if (g_world == 3) { return x; } return clamp_i64(x, 2, g_wx - 3); }
+fn land_z(z: i64) -> i64 { if (g_world == 3) { return z; } return clamp_i64(z, 2, g_wz - 3); }
 // --- end import: places.ember ---
 // --- begin import: mathx.ember ---
 // CAIRNLIGHT - small integer helpers: a quarter-wave sine table, sin and cos of a 4096-step turn (Q14), an integer square root,
@@ -744,7 +758,18 @@ const JETTY_Z: i64 = 82;
 
 const SIN_Q: i64[65] = [0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3981, 4370, 4756, 5139, 5520, 5897, 6270, 6639, 7005, 7366, 7723, 8076, 8423, 8765, 9102, 9434, 9760, 10080, 10394, 10702, 11003, 11297, 11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379, 16384];
 
-fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+// A place. Three kinds: a cell of a bounded world (x | y << 8 | z << 16, never negative; a pick adds its face in bits 24 and up), a wide place of the Long Land (always negative: x and z
+// 28 bits each, y 7 bits, see at()), and NONE. A test "c < 0" or "c >= 0" is wrong in the Long Land, where every place is below zero: use is_none().
+const NONE: i64 = 1 << 40;
+fn is_none(c: i64) -> bool { return c == NONE || c == 0 - 1; }       // (-1 is no place in any world; the console's own answer for "nothing" is turned into NONE where it is read)
+fn px_of(c: i64) -> i64 { if (c < 0) { return (c << 36) >> 36; } return c & 255; }
+fn py_of(c: i64) -> i64 { if (c < 0) { return (c >> 28) & 127; } return (c >> 8) & 255; }
+fn pz_of(c: i64) -> i64 { if (c < 0) { return (c << 1) >> 36; } return (c >> 16) & 255; }
+// at(x, y, z) of the console, as the packed cell in a bounded world (cheaper than a native call: the islands are laid with thousands of them)
+fn cell(x: i64, y: i64, z: i64) -> i64 { if (g_world == 3) { return at(x, y, z); } return x | (y << 8) | (z << 16); }
+// this tick's pick, in the cart's words: NONE for nothing; the face is read at once (vox_face is the face of the LAST pick)
+fn pick_at(reach: i64) -> i64 { let p: i64 = vox_pick(reach); g_face = vox_face(); return p == 0 - 1 ? NONE : p; }
+fn hit_cell() -> i64 { if (is_none(g_hit)) { return NONE; } return g_hit < 0 ? g_hit : (g_hit & 0xffffff); }
 
 // sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
 fn sin_quarter(f: i64) -> i64 {
@@ -1062,7 +1087,7 @@ global g_cur_m: i64 = 0;                // the second noise of the column being 
 global g_rows_per: i64 = 4;
 const GEN_ROWS: i64 = 32;               // 128 / 4 ticks of columns
 const GEN_FEATURES: i64 = 9;
-fn gen_total() -> i64 { if (g_world != 1) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
+fn gen_total() -> i64 { if (g_world == 3) { return LL_READY; } if (g_world != 1) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
 
 fn hash2(i: i64, j: i64) -> i64 {
     let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
@@ -1431,6 +1456,7 @@ fn bridge_h(x: i64, z: i64, x0: i64, z0: i64, x1: i64, z1: i64, hw: i64) -> i64 
 }
 
 fn region_of(x: i64, z: i64) -> i64 {
+    if (g_world == 3) { return ll_region(x, z); }
     let dp: i64 = d8(x - PEAK_X, z - PEAK_Z);
     if (dp < PEAK_R - 4) { return 4; }
     let df: i64 = d8(x - FEN_X, z - FEN_Z);
@@ -1894,7 +1920,7 @@ fn player_tick() {
     let mut vx: i64 = approach(g_vx, tx, acc) + g_kn_x;
     let mut vz: i64 = approach(g_vz, tz, acc) + g_kn_z;
     // beyond the shelf a current pushes a swimmer back toward the island
-    if (wet > 0) {
+    if (wet > 0 && g_world != 3) {
         let gx: i64 = (g_wx / 2) * 256 - g_px;
         let gz: i64 = (g_wz / 2) * 256 - g_pz;
         let rr: i64 = g_wx > 128 ? 150 : 56;
@@ -2909,7 +2935,9 @@ const HOTBAR: i64 = 8;
 const STACK: i64 = 50;
 const NITEM: i64 = 8;
 
-fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
+// a thing of the satchel (48 to 66; ids from 98 on are blocks of the Long Land, and 128 on will be things again): never `id < I_FIRST`, which called every new block a thing
+fn is_thing(id: i64) -> bool { return id >= I_FIRST && id <= I_LAST; }
+fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
 fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 // ticks a thing burns in a hearth or a kiln: a board 40 seconds, an emberstone a day and a half
@@ -3020,6 +3048,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
     if (id == I_SKYIRON) { return text("THE BEST PICK"); }
     if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
+    if (lt_has(id)) { return lt_name(id); }
     return text("");
 }
 
@@ -3047,6 +3076,7 @@ fn hardness(id0: i64) -> i64 {
     if (id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN) { return 8; }
     if (id == B_BEDROLL || id == B_GLASS || id == B_LADDER || id == B_SIGN) { return 20; }
     if (id == B_LAMP || id == B_LAMP_OUT || id == B_GLAZED || id == B_SHUTTER) { return 30; }
+    if (lt_has(id)) { return lt_hard(id); }
     return 0;
 }
 // which tool is quick on it: 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands are as good as any
@@ -3056,6 +3086,7 @@ fn tool_for(id0: i64) -> i64 {
     if (id == B_TURF || id == B_LOAM || id == B_SAND || id == B_MUD || id == B_SNOW) { return 1; }
     if (id == B_WOOD || id == B_BOARDS || id == B_CRATE || id == B_DOOR || id == B_STAIRS || id == B_SIGN || id == B_LADDER || id == B_SHUTTER) { return 2; }
     if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL || id == B_SPROUT || id == B_RIMEKALE) { return 4; }
+    if (lt_has(id)) { return lt_tool(id); }
     return 0;
 }
 // the edge of a new tool, in blocks
@@ -3087,6 +3118,7 @@ fn drop_of(id0: i64) -> i64 {
     if (id == B_SPROUT) { return 0; }
     if (id == B_RIMEKALE) { return I_KALE; }
     if (id == B_RUSH_OUT || id == B_SLUICE) { return 0; }
+    if (lt_has(id)) { return lt_drop(id); }
     return id;
 }
 fn drop_count(id: i64) -> i64 {
@@ -3375,6 +3407,7 @@ const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
+    if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
     if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
     if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
     if (m == M_LIT) { return text("LIT"); }
@@ -3679,11 +3712,11 @@ fn eat_selected() -> bool {
 fn usable(id: i64) -> bool {
     return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || is_swing(id) || id == B_RUSH_OUT || id == B_LAMP_OUT;
 }
-fn aimed_cell() -> i64 { return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff); }
+fn aimed_cell() -> i64 { return hit_cell(); }
 fn aimed_id() -> i64 {
     let c: i64 = aimed_cell();
-    if (c < 0) { return 0; }
-    return vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (is_none(c)) { return 0; }
+    return vox_get(px_of(c), py_of(c), pz_of(c));
 }
 // use what is pointed at; returns true if there was something to use
 fn do_use_target() -> bool {
@@ -3691,10 +3724,11 @@ fn do_use_target() -> bool {
     let c: i64 = aimed_cell();
     let id: i64 = aimed_id();
     // the open door you look through (before the block you point at) is the one to close
-    let di: i64 = is_swing(id) ? 0 - 1 : swing_aimed();
-    if (di >= 0) { if (swing(di & 255, (di >> 8) & 255, (di >> 16) & 255)) { sfx_place(); } return true; }
-    if (c < 0 || !usable(id)) { return false; }
-    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    let di: i64 = is_swing(id) ? NONE : swing_aimed();
+    if (!is_none(di)) { if (swing(px_of(di), py_of(di), pz_of(di))) { sfx_place(); } return true; }
+    if (g_world == 3 && ll_use(is_none(c) ? 0 : id, is_none(c) ? 0 : px_of(c), is_none(c) ? 0 : py_of(c), is_none(c) ? 0 : pz_of(c))) { return true; }
+    if (is_none(c) || !usable(id)) { return false; }
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     if (is_swing(id)) { if (swing(x, y, z)) { sfx_place(); } return true; }
     if (id == B_WORKSTONE) {
         if (tools_dull() && inv_count(B_SLATE) > 0) { inv_take(B_SLATE, 1); sharpen_all(); sfx_make(); say(M_SHARP); return true; }
@@ -3703,7 +3737,7 @@ fn do_use_target() -> bool {
     }
     if (id == B_HEARTH || id == B_KILN) { light_fire(x, y, z, id); return true; }
     if (id == B_HEARTH_LIT || id == B_KILN_LIT) { light_fire(x, y, z, id == B_HEARTH_LIT ? B_HEARTH : B_KILN); return true; }
-    if (id == B_CRATE) { let ci: i64 = crate_find(x, y, z); if (ci >= 0) { g_bag_crate = ci; open_bag(0); } return true; }
+    if (id == B_CRATE) { let ci: i64 = g_world == 3 ? ll_crate_use(x, y, z) : crate_find(x, y, z); if (ci >= 0) { g_bag_crate = ci; open_bag(0); } return true; }
     if (id == B_BEDROLL) { try_sleep(x, y, z); return true; }
     if (id == B_RUSH_OUT || id == B_LAMP_OUT) { relight(x, y, z, id); return true; }
     return false;
@@ -3804,6 +3838,7 @@ fn sow_wide(x: i64, z: i64) {
 }
 // the whole island over about 130 ticks (the small isle) or 512 (the wide one), 128 columns a tick, once per world
 fn sow_tick() {
+    if (g_world == 3) { return; }      // nothing is sown over the Long Land: whatever vox_set writes outside the rule is kept for ever
     let total: i64 = g_wx * g_wz;
     if (g_sow >= total) { return; }
     let per: i64 = g_world == 1 ? 64 : 128;
@@ -3821,7 +3856,7 @@ fn sow_tick() {
 }
 // afterwards, a few tries a minute near you keep the island growing
 fn regrow_tick() {
-    if (g_time < g_sow_t) { return; }
+    if (g_world == 3 || g_time < g_sow_t) { return; }
     g_sow_t = g_time + 240;
     for (let mut k: i64 = 0; k < 6; k += 1) {
         let x: i64 = clamp_i64(cx(g_px) + rnd(41) - 20, 2, g_wx - 3);
@@ -3898,19 +3933,19 @@ fn swing(x: i64, y0: i64, z: i64) -> bool {
     for (let mut y: i64 = lo; y <= hi; y += 1) { vox_set(x, y, z, to); }
     return true;
 }
-// the open door or shutter you look through, before the block you point at (within four blocks): its cell, or -1
+// the open door or shutter you look through, before the block you point at (within four blocks): its cell, or NONE
 fn swing_aimed() -> i64 {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let fx: i64 = (isin(yaw) * icos(pit)) >> 14; let fy: i64 = isin(pit); let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
     let stop: i64 = aimed_cell();
     for (let mut d: i64 = 0; d < 64; d += 1) {
         let x: i64 = cx(g_px + ((fx * d) >> 10)); let y: i64 = cx(eye_y() + ((fy * d) >> 10)); let z: i64 = cx(g_pz + ((fz * d) >> 10));
-        if (x < 0 || y < 0 || z < 0 || x >= g_wx || y >= g_wy || z >= g_wz) { return 0 - 1; }
+        if (!in_land(x, z) || y < 0 || y >= g_wy) { return NONE; }
         let v: i64 = vox_get(x, y, z);
         if (is_open(v)) { return cell(x, y, z); }
-        if (stop >= 0 && cell(x, y, z) == stop) { return 0 - 1; }
+        if (!is_none(stop) && cell(x, y, z) == stop) { return NONE; }
     }
-    return 0 - 1;
+    return NONE;
 }
 
 // how high on the pointed face the crosshair lies, 0 to 255 up from the floor of the cell (for a face that looks sideways)
@@ -3918,13 +3953,13 @@ fn aim_height(c: i64, f: i64) -> i64 {
     let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
     let along: i64 = (f < 2 ? isin(yaw) : icos(yaw)) * icos(pit) / 16384;
     if (along == 0) { return 0; }
-    let at: i64 = f < 2 ? ((c & 255) + f) * 256 - g_px : (((c >> 16) & 255) + f - 4) * 256 - g_pz;
-    return clamp_i64(eye_y() + isin(pit) * at / along - ((c >> 8) & 255) * 256, 0, 255);
+    let at: i64 = f < 2 ? (px_of(c) + f) * 256 - g_px : ((pz_of(c)) + f - 4) * 256 - g_pz;
+    return clamp_i64(eye_y() + isin(pit) * at / along - (py_of(c)) * 256, 0, 255);
 }
 // the block id a thing becomes when it is put at (x, y, z), by the way you look and the face you point at
 fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
     let q: i64 = look_q();
-    let f: i64 = g_hit >> 24;
+    let f: i64 = g_face;
     if (id == B_STAIRS) { return facing_id(id, q); }                    // they rise the way you look
     if (id == B_DOOR || id == B_SHUTTER) {
         for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let v: i64 = vox_get(x, y + d, z); if (kin(v) == id) { return v; } }   // on or under one of its kind: as that one
@@ -3939,21 +3974,21 @@ fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
         return kin(up) == B_LADDER ? up : facing_id(id, q);
     }
     if (id == B_HALF || id == B_SLAB) {
-        let high: bool = f == 2 || (f != 3 && aim_height(g_hit & 0xffffff, f) >= 128);
+        let high: bool = f == 2 || (f != 3 && aim_height(hit_cell(), f) >= 128);
         if (id == B_HALF) { return high ? B_HALF_HIGH : B_HALF; }
         return high ? B_SLAB_HIGH : B_SLAB;
     }
     return id;
 }
-// a half block put to its other half makes the whole one again: the cell where that happens, or -1
+// a half block put to its other half makes the whole one again: the cell where that happens, or NONE
 fn merge_cell(id: i64) -> i64 {
-    if (g_hit < 0 || (id != B_HALF && id != B_SLAB)) { return 0 - 1; }
-    let c: i64 = g_hit & 0xffffff; let f: i64 = g_hit >> 24;
-    let v: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (is_none(g_hit) || (id != B_HALF && id != B_SLAB)) { return NONE; }
+    let c: i64 = hit_cell(); let f: i64 = g_face;
+    let v: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
     if (kin(v) == id && ((v == id && f == 3) || (v != id && f == 2))) { return c; }
-    let nx: i64 = (c & 255) + face_dx(f); let ny: i64 = ((c >> 8) & 255) + face_dy(f); let nz: i64 = ((c >> 16) & 255) + face_dz(f);
+    let nx: i64 = px_of(c) + face_dx(f); let ny: i64 = (py_of(c)) + face_dy(f); let nz: i64 = (pz_of(c)) + face_dz(f);
     if (kin(vox_get(nx, ny, nz)) == id) { return cell(nx, ny, nz); }
-    return 0 - 1;
+    return NONE;
 }
 
 // is a block a wall against wind and cold? (an open door and a ladder are not)
@@ -4090,6 +4125,7 @@ fn warmth_rate() -> i64 {
         if (roof && walled_in(x, y, z)) { g_where = 2; r = 0 - 1; }
         else { g_where = roof ? 1 : 0; r = 0 - 2; }
     }
+    if (g_world == 3 && r < 0 && night) { r = ll_fire_dist(x, z) <= 160 ? r / 2 : (r * 3) / 2; }      // the night takes half as much within 160 blocks of a burning fire, one and a half times outside
     if (g_time < g_wet_until && g_wet == 0) { r -= 1; }
     return r;
 }
@@ -4212,7 +4248,7 @@ fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; l
 fn bundle_drop_all() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     if (inv_total() == 0) { return; }
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     // an existing bundle within three blocks takes more; else a new one
     let mut b: i64 = 0 - 1;
     for (let mut k: i64 = 0; k < NBD; k += 1) {
@@ -4237,7 +4273,7 @@ fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
         // never buried: a block or water that comes over it lifts it to the nearest free cell
         if ((g_time & 31) == 0) {
             let v: i64 = vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]);
-            if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = c & 255; g_bd_y[b] = (c >> 8) & 255; g_bd_z[b] = (c >> 16) & 255; }
+            if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); }
         }
         let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
         let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
@@ -4293,11 +4329,12 @@ fn respawn() {
     g_breath = 600;
     g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
     g_sprint = 0;
-    if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; }
+    if (g_world == 3) { fires_home(); }      // the last fire that was lit (the tower you woke at, before any); long_fires.ember
+    else if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; }
     else { g_px = SPAWN_X * 256 + 128; g_py = GROUND * 256; g_pz = SPAWN_Z * 256 + 128; }
     // the nearest free standing place at that spot
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    g_px = (c & 255) * 256 + 128; g_py = ((c >> 8) & 255) * 256; g_pz = ((c >> 16) & 255) * 256 + 128;
+    g_px = px_of(c) * 256 + 128; g_py = (py_of(c)) * 256; g_pz = (pz_of(c)) * 256 + 128;
     player_place();
     g_lag = 0;
     g_mode = M_PLAY;
@@ -4748,8 +4785,8 @@ fn sow_selected() -> bool {
     let k: i64 = seed_kind(id);
     if (k == 0 || g_inv_n[g_sel] <= 0) { return false; }
     let t: i64 = place_target();
-    if (t < 0) { return true; }
-    let x: i64 = t & 255; let y: i64 = (t >> 8) & 255; let z: i64 = (t >> 16) & 255;
+    if (is_none(t)) { return true; }
+    let x: i64 = px_of(t); let y: i64 = py_of(t); let z: i64 = pz_of(t);
     if (vox_get(x, y, z) != B_AIR) { return true; }
     let r: i64 = crop_place_rule(k, x, y, z);
     if (r != 0) { say(r); return true; }
@@ -5017,18 +5054,18 @@ fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
     let r: i64 = rmin + rnd(rmax - rmin + 1);
     let x: i64 = cx(g_px) + (icos(a) * r) / 16384;
     let z: i64 = cx(g_pz) + (isin(a) * r) / 16384;
-    if (x < 2 || z < 2 || x > g_wx - 3 || z > g_wz - 3) { return 0 - 1; }
+    if (!in_land(x - 2, z - 2) || !in_land(x + 2, z + 2)) { return NONE; }
     let y: i64 = top_cell(x, z, g_wy - 3);
-    if (y < 2 || y > g_wy - 4) { return 0 - 1; }
+    if (y < 2 || y > g_wy - 4) { return NONE; }
     let below: i64 = vox_get(x, y, z);
-    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return 0 - 1; }
+    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return NONE; }
     return cell(x, y + 1, z);
 }
 fn near_cairn(x: i64, z: i64) -> bool { return g_lit != 0 && abs_i64(x - CX) <= 24 && abs_i64(z - CZ) <= 24; }
 // the other lit cairns keep the cold ones off their ground too
 fn near_lit_cairn(x: i64, z: i64) -> bool { for (let mut k: i64 = 1; k < 4; k += 1) { if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 24 && abs_i64(z - CAIRN_Z[k]) <= 24) { return true; } } return false; }
 fn c_spawn_cell(k: i64, c: i64) -> i64 {
-    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     g_sp_n += 1;
     // rules every spawn is checked against: out of sight (further than the view), and never in light, near a lit hearth or the lit cairn, for the cold ones
     if (hostile_kind(k) && (hearth_near(x, y, z, 12) || near_cairn(x, z))) { g_sp_bad += 1; }
@@ -5057,10 +5094,10 @@ fn spawn_tick() {
         let quota: i64 = min_i64(15, 5 + 2 * d);
         if (c_count_kind(K_RIMER) < at_once && g_rim_used < quota) {
             let c: i64 = spawn_spot(20, 40);
-            if (c >= 0) {
-                let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+            if (!is_none(c)) {
+                let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
                 let l: i64 = vox_light(x, y, z);
-                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z)) {
+                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z) && (g_world != 3 || ll_fire_dist(x, z) > 48)) {
                     c_spawn_cell(K_RIMER, c);
                     g_rim_used += 1;
                 }
@@ -5069,7 +5106,7 @@ fn spawn_tick() {
         // a Gutterwing from the second night, when something burns that it can put out
         if (d >= 1 && c_count_kind(K_WING) < 2 && lights_to_snuff() > 0) {
             let c2: i64 = spawn_spot(20, 40);
-            if (c2 >= 0) { c_spawn_cell(K_WING, c2 - 0); }
+            if (!is_none(c2)) { c_spawn_cell(K_WING, c2); }
         }
     }
     if (!quiet && hc < 8) {
@@ -5077,12 +5114,12 @@ fn spawn_tick() {
         let l0: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
         if (l0 >= 0 && ((l0 >> 4) & 7) <= 1 && c_count_kind(K_GNAWL) < 3 && (rnd(3) == 0)) {
             let c3: i64 = spawn_cave_spot();
-            if (c3 >= 0) { c_spawn_cell(K_GNAWL, c3); hint_show(H_GNAWL); }
+            if (!is_none(c3)) { c_spawn_cell(K_GNAWL, c3); hint_show(H_GNAWL); }
         }
         if (gale_now() && c_count_kind(K_DRIFT) < 3) {
             let c4: i64 = spawn_spot(14, 26);
-            if (c4 >= 0) {
-                let l4: i64 = vox_light((c4 & 255), ((c4 >> 8) & 255), ((c4 >> 16) & 255));
+            if (!is_none(c4)) {
+                let l4: i64 = vox_light(px_of(c4), (py_of(c4)), (pz_of(c4)));
                 if (l4 >= 0 && ((l4 >> 4) & 7) >= 6) { c_spawn_cell(K_DRIFT, c4); hint_show(H_GALE); }
             }
         }
@@ -5096,17 +5133,17 @@ fn spawn_tick() {
 fn spawn_cave_spot() -> i64 {
     let a: i64 = rnd(4096);
     let r: i64 = 14 + rnd(17);
-    let x: i64 = clamp_i64(cx(g_px) + (icos(a) * r) / 16384, 2, g_wx - 3);
-    let z: i64 = clamp_i64(cx(g_pz) + (isin(a) * r) / 16384, 2, g_wz - 3);
+    let x: i64 = land_x(cx(g_px) + (icos(a) * r) / 16384);
+    let z: i64 = land_z(cx(g_pz) + (isin(a) * r) / 16384);
     let y0: i64 = clamp_i64(cx(g_py) + rnd(9) - 4, 6, 40);
     for (let mut y: i64 = y0; y > 5; y -= 1) {
         if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
             let l: i64 = vox_light(x, y, z);
             if (l >= 0 && ((l >> 4) & 7) == 0 && (l & 15) < 4 && !hearth_near(x, y, z, 12)) { return cell(x, y, z); }
-            return 0 - 1;
+            return NONE;
         }
     }
-    return 0 - 1;
+    return NONE;
 }
 fn lights_to_snuff() -> i64 {
     let mut n: i64 = 0;
@@ -5123,12 +5160,12 @@ fn spawn_peaceful() {
     let day: bool = night_level() < 4;
     if (day && c_count_kind(K_TUFT) < 5) {
         let c: i64 = spawn_spot(18, 38);
-        if (c >= 0 && vox_get(c & 255, ((c >> 8) & 255) - 1, (c >> 16) & 255) == B_TURF && (c >> 16) > 52) { c_spawn_cell(K_TUFT, c); }
+        if (!is_none(c) && vox_get(px_of(c), py_of(c) - 1, pz_of(c)) == B_TURF && (g_world == 3 || pz_of(c) > 52)) { c_spawn_cell(K_TUFT, c); }
     }
     if (day && c_count_kind(K_STILT) < 2) {
         let c2: i64 = spawn_spot(14, 40);
-        if (c2 >= 0) {
-            let x: i64 = c2 & 255; let y: i64 = (c2 >> 8) & 255; let z: i64 = (c2 >> 16) & 255;
+        if (!is_none(c2)) {
+            let x: i64 = px_of(c2); let y: i64 = py_of(c2); let z: i64 = pz_of(c2);
             if (vox_get(x, y - 1, z) == B_SAND && (vox_get(x + 1, y - 1, z) == B_WATER || vox_get(x - 1, y - 1, z) == B_WATER || vox_get(x, y - 1, z + 1) == B_WATER || vox_get(x, y - 1, z - 1) == B_WATER)) { c_spawn_cell(K_STILT, c2); hint_show(H_STILT); }
         }
     }
@@ -5174,8 +5211,9 @@ fn c_goal(i: i64) {
     let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
     g_goal_x = g_px; g_goal_z = g_pz;
     if (g_field_n > 0 && abs_i64(x - cx(g_px)) <= 24 && abs_i64(z - cx(g_pz)) <= 24) {
-        let nx: i64 = vox_toward(x, y, z);
-        if (nx >= 0) { g_goal_x = (nx & 255) * 256 + 128; g_goal_z = ((nx >> 16) & 255) * 256 + 128; }
+        let mut nx: i64 = vox_toward(x, y, z);
+        if (nx == 0 - 1) { nx = NONE; }
+        if (!is_none(nx)) { g_goal_x = px_of(nx) * 256 + 128; g_goal_z = (pz_of(nx)) * 256 + 128; }
     }
 }
 fn field_tick() {
@@ -5436,7 +5474,7 @@ fn aim_creature(reach: i64) -> i64 {
     }
     if (best >= 0) {
         let h: i64 = vox_pick(max_i64(8, bd - 40));
-        if (h >= 0) { return 0 - 1; }
+        if (h != 0 - 1) { return 0 - 1; }
     }
     return best;
 }
@@ -5775,7 +5813,7 @@ fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
-    if (g_world == 1 && (g_time & 31) == 5) { region_hints(); }
+    if ((g_world == 1 || g_world == 3) && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
@@ -5796,7 +5834,7 @@ fn region_hints() {
     if (g_world == 1 && season() == SEASON_FROST) { hint_show(H_FROST); }
     if (g_world == 1 && season() == SEASON_ASH) { hint_show(H_ASH); }
     if (g_last != 0) { hint_show(H_LAST); }
-    if (g_hit >= 0 && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
+    if (!is_none(g_hit) && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
 }
 // --- end import: hints.ember ---
 // --- begin import: menu.ember ---
@@ -6273,9 +6311,9 @@ fn can_break(id: i64, x: i64, y: i64, z: i64) -> bool {
 }
 
 fn break_block(c: i64) {
-    let x: i64 = c & 255;
-    let y: i64 = (c >> 8) & 255;
-    let z: i64 = (c >> 16) & 255;
+    let x: i64 = px_of(c);
+    let y: i64 = py_of(c);
+    let z: i64 = pz_of(c);
     let id: i64 = vox_get(x, y, z);
     if (!can_break(id, x, y, z)) {
         if (id == B_CRATE) { say(M_CRATE_FULL); }
@@ -6286,6 +6324,7 @@ fn break_block(c: i64) {
     vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
     g_n_mined += 1;
     g_mine_acts += 1;
+    if (g_world == 3) { ll_dug(id, x, y, z); }
     let k: i64 = tool_for(id);
     if (k < 4) { tool_use(k); }
     if (g_world != 2) { drop_out(d, drop_count(id), x, y, z); }
@@ -6301,14 +6340,14 @@ fn break_block(c: i64) {
 // (g_mo_*: cell, progress, kind, ticks since you left). Leaving one never waits: with the button held, the block under the crosshair is
 // dug at once, and its own cracks come back if you return within two seconds. A block that changed its kind (sand landed, water came in)
 // starts again from zero, because the old progress belongs to the old block.
-fn mine_cell_id(c: i64) -> i64 { return c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255); }
+fn mine_cell_id(c: i64) -> i64 { return is_none(c) ? 0 : vox_get(px_of(c), py_of(c), pz_of(c)); }
 fn mine_forget() {
     g_mprog = 0; g_mslip = 0; g_mkind = 0;
-    for (let mut i: i64 = 0; i < 2; i += 1) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+    for (let mut i: i64 = 0; i < 2; i += 1) { g_mo_p[i] = 0; g_mo_c[i] = NONE; }
 }
 // the dug block goes to the front of the left-behind ones (the older one is lost)
 fn mine_leave() {
-    if (g_mprog <= 0 || g_mcell < 0) { return; }
+    if (g_mprog <= 0 || is_none(g_mcell)) { return; }
     g_mo_c[1] = g_mo_c[0]; g_mo_p[1] = g_mo_p[0]; g_mo_k[1] = g_mo_k[0]; g_mo_t[1] = g_mo_t[0];
     g_mo_c[0] = g_mcell; g_mo_p[0] = g_mprog; g_mo_k[0] = g_mkind; g_mo_t[0] = g_mslip;
     g_mprog = 0;
@@ -6318,7 +6357,7 @@ fn mine_recall(c: i64, id: i64) -> i64 {
     for (let mut i: i64 = 0; i < 2; i += 1) {
         if (g_mo_p[i] > 0 && g_mo_c[i] == c) {
             let p: i64 = g_mo_k[i] == id ? g_mo_p[i] : 0;
-            g_mo_p[i] = 0; g_mo_c[i] = 0 - 1;
+            g_mo_p[i] = 0; g_mo_c[i] = NONE;
             return p;
         }
     }
@@ -6326,12 +6365,12 @@ fn mine_recall(c: i64, id: i64) -> i64 {
 }
 // the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
 fn mark_cell() -> i64 {
-    if (g_hit >= 0) { return g_hit & 0xffffff; }
-    return (g_mprog > 0 && g_mcell >= 0) ? g_mcell : 0 - 1;
+    if (!is_none(g_hit)) { return hit_cell(); }
+    return (g_mprog > 0 && !is_none(g_mcell)) ? g_mcell : NONE;
 }
 // the digging done on a cell: the block being dug, or one of the two left behind (zero when its kind changed since)
 fn mine_done_on(c: i64, id: i64) -> i64 {
-    if (c < 0) { return 0; }
+    if (is_none(c)) { return 0; }
     if (c == g_mcell && g_mprog > 0) { return g_mkind == id ? g_mprog : 0; }
     for (let mut i: i64 = 0; i < 2; i += 1) {
         if (g_mo_p[i] > 0 && g_mo_c[i] == c) { return g_mo_k[i] == id ? g_mo_p[i] : 0; }
@@ -6342,26 +6381,26 @@ fn sfx_nope() { voice(4, 3); tone(110, 60, 40); }
 
 // one tick of mining: hit is this tick's pick, held is the mine button
 fn mine_tick(held: bool) {
-    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    let c: i64 = hit_cell();
     let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
     // the left-behind blocks fade after two seconds, or when their cell is no longer what it was
     for (let mut i: i64 = 0; i < 2; i += 1) {
         if (g_mo_p[i] > 0) {
             g_mo_t[i] += 1;
-            if (g_mo_t[i] >= 120 || mine_cell_id(g_mo_c[i]) != g_mo_k[i]) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+            if (g_mo_t[i] >= 120 || mine_cell_id(g_mo_c[i]) != g_mo_k[i]) { g_mo_p[i] = 0; g_mo_c[i] = NONE; }
         }
     }
     // the dug block turned into another (sand landed, water came in) or went: the old progress is gone
     if (g_mprog > 0 && mine_cell_id(g_mcell) != g_mkind) { g_mprog = 0; g_mslip = 0; }
-    if (!held || c < 0 || need == 0) {
-        if (held && c >= 0 && need == 0 && c != g_mno) { sfx_nope(); }
-        g_mno = (held && c >= 0 && need == 0) ? c : 0 - 1;
+    if (!held || is_none(c) || need == 0) {
+        if (held && !is_none(c) && need == 0 && c != g_mno) { sfx_nope(); }
+        g_mno = (held && !is_none(c) && need == 0) ? c : NONE;
         // the aim is off (or the button up): the cracks stay for two seconds, then they heal
         if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; }
         return;
     }
-    g_mno = 0 - 1;
+    g_mno = NONE;
     if (c != g_mcell) {
         mine_leave();
         g_mcell = c;
@@ -6383,7 +6422,7 @@ fn mine_tick(held: bool) {
 // the crack stage of the marked cell, 0..8
 fn crack_stage() -> i64 {
     let c: i64 = mark_cell();
-    if (c < 0) { return 0; }
+    if (is_none(c)) { return 0; }
     let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
     if (need == 0) { return 0; }
@@ -6400,18 +6439,18 @@ fn cell_hits_body(x: i64, y: i64, z: i64) -> bool {
     return x * 256 < g_px + HW + 1 && x * 256 + 256 > g_px - HW && y * 256 < g_py + BH + 1 && y * 256 + 256 > g_py && z * 256 < g_pz + HW + 1 && z * 256 + 256 > g_pz - HW;
 }
 
-// where a block would go: the cell in front of the pointed face, or -1 when it cannot go there
+// where a block would go: the cell in front of the pointed face, or NONE when it cannot go there
 fn place_target() -> i64 {
-    if (g_hit < 0) { return 0 - 1; }
-    let c: i64 = g_hit & 0xffffff;
-    let f: i64 = g_hit >> 24;
-    let nx: i64 = (c & 255) + face_dx(f);
-    let ny: i64 = ((c >> 8) & 255) + face_dy(f);
-    let nz: i64 = ((c >> 16) & 255) + face_dz(f);
-    if (nx < 0 || nx >= g_wx || nz < 0 || nz >= g_wz || ny < 1 || ny > g_wy - 5) { return 0 - 1; }
+    if (is_none(g_hit)) { return NONE; }
+    let c: i64 = hit_cell();
+    let f: i64 = g_face;
+    let nx: i64 = px_of(c) + face_dx(f);
+    let ny: i64 = (py_of(c)) + face_dy(f);
+    let nz: i64 = (pz_of(c)) + face_dz(f);
+    if (!in_land(nx, nz) || ny < 1 || ny > g_wy - 5) { return NONE; }
     let there: i64 = vox_get(nx, ny, nz);
-    if (there != B_AIR && there != B_WATER) { return 0 - 1; }
-    if (cell_hits_body(nx, ny, nz)) { return 0 - 1; }
+    if (there != B_AIR && there != B_WATER) { return NONE; }
+    if (cell_hits_body(nx, ny, nz)) { return NONE; }
     return cell(nx, ny, nz);
 }
 
@@ -6420,20 +6459,21 @@ fn place_block() -> bool {
     let id: i64 = g_inv_id[g_sel];
     if (!placeable(id)) { return false; }
     let m: i64 = merge_cell(id);
-    let t: i64 = m >= 0 ? m : place_target();
-    if (t < 0) { return false; }
-    let x: i64 = t & 255;
-    let y: i64 = (t >> 8) & 255;
-    let z: i64 = (t >> 16) & 255;
-    if (m >= 0 && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
+    let t: i64 = !is_none(m) ? m : place_target();
+    if (is_none(t)) { return false; }
+    let x: i64 = px_of(t);
+    let y: i64 = py_of(t);
+    let z: i64 = pz_of(t);
+    if (!is_none(m) && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
     if (!place_ok(id)) { return false; }
-    vox_set(x, y, z, m >= 0 ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
+    vox_set(x, y, z, !is_none(m) ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
+    if (g_world == 3) { ll_put(id, x, y, z); }
     g_stat_used += 1;
-    g_lp_id = m >= 0 ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
+    g_lp_id = !is_none(m) ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
     on_placed(id, x, y, z);
     if (id == B_STONE) { cairn_placed(x, y, z); }
@@ -6518,11 +6558,15 @@ fn get32(a: u8[], i: i64) -> i64 {
 fn put_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { put32(a, at + i, v[i]); } }
 fn get_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { v[i] = get32(a, at + i); } }
 
+// a place in 1/256 block: whole in versions 1 to 3; in the Long Land (version 4) the header holds the block and the part of it is a section (long_start.ember), because a place in 1/256
+// block is more than 31 bits beyond 8.4 million blocks
+fn pos_out(v: i64) -> i64 { if (g_world == 3) { return v >> 8; } return v; }
+fn pos_in(v: i64) -> i64 { if (g_world == 3) { return v << 8; } return v; }
 fn write_header(a: u8[]) {
     put32(a, 0, SAVE_MAGIC);
-    put32(a, 1, 3);
+    put32(a, 1, g_world == 3 ? 4 : 3);
     put32(a, 2, g_time);
-    put32(a, 3, g_px); put32(a, 4, g_py); put32(a, 5, g_pz);
+    put32(a, 3, pos_out(g_px)); put32(a, 4, g_py); put32(a, 5, pos_out(g_pz));
     put32(a, 6, g_yaw16); put32(a, 7, g_pitch16);
     put32(a, 8, g_sel); put32(a, 9, g_done); put32(a, 10, g_lit);
     put32(a, 11, g_loam_taken); put32(a, 12, g_stone_taken);
@@ -6531,11 +6575,11 @@ fn write_header(a: u8[]) {
     put32(a, 18, g_play_t); put32(a, 19, g_jumps); put32(a, 20, g_dist_walked); put32(a, 21, g_fl_n);
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { put32(a, 22 + 2 * i, g_inv_id[i]); put32(a, 23 + 2 * i, g_inv_n[i]); }
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
-        put32(a, 70 + 5 * i, g_it_id[i]); put32(a, 71 + 5 * i, g_it_x[i]); put32(a, 72 + 5 * i, g_it_y[i]); put32(a, 73 + 5 * i, g_it_z[i]); put32(a, 74 + 5 * i, g_it_n[i]);
+        put32(a, 70 + 5 * i, g_it_id[i]); put32(a, 71 + 5 * i, pos_out(g_it_x[i])); put32(a, 72 + 5 * i, g_it_y[i]); put32(a, 73 + 5 * i, pos_out(g_it_z[i])); put32(a, 74 + 5 * i, g_it_n[i]);
     }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         put32(a, 110 + 4 * f, g_fl_id[f]);
-        put32(a, 111 + 4 * f, body_get(8 + f, 0)); put32(a, 112 + 4 * f, body_get(8 + f, 1)); put32(a, 113 + 4 * f, body_get(8 + f, 2));
+        put32(a, 111 + 4 * f, pos_out(body_get(8 + f, 0))); put32(a, 112 + 4 * f, body_get(8 + f, 1)); put32(a, 113 + 4 * f, pos_out(body_get(8 + f, 2)));
     }
     put32(a, 142, g_warm); put32(a, 143, g_bank); put32(a, 144, g_wet_until); put32(a, 145, g_breath); put32(a, 146, g_diff);
     put32(a, 147, g_home); put32(a, 148, g_home_x); put32(a, 149, g_home_y); put32(a, 150, g_home_z);
@@ -6590,6 +6634,7 @@ fn write_header(a: u8[]) {
     put32(a, EXT0, g_world); put32(a, EXT0 + 1, g_cairns); put32(a, EXT0 + 2, g_last); put32(a, EXT0 + 3, g_last_day); put32(a, EXT0 + 4, g_flame);
     put32(a, EXT0 + 5, g_won); put32(a, EXT0 + 6, g_drain); put32(a, EXT0 + 7, g_drain_i); put32(a, EXT0 + 8, g_lake); put32(a, EXT0 + 9, g_lake_i);
     put32(a, EXT0 + 10, g_fly); put32(a, EXT0 + 11, g_last_fails); put32(a, EXT0 + 12, g_crops_ripe);
+    put32(a, EXT0 + 13, g_ll_seed); put32(a, EXT0 + 14, LL_LAND_NO); put32(a, EXT0 + 15, g_ll_wn);      // the Long Land: its seed, its land number (the rule the changes were made against) and how many were begun
     for (let mut i: i64 = 0; i < NCROP; i += 1) {
         put32(a, EXT0 + 20 + 5 * i, g_cp_k[i]); put32(a, EXT0 + 21 + 5 * i, g_cp_x[i]); put32(a, EXT0 + 22 + 5 * i, g_cp_y[i]); put32(a, EXT0 + 23 + 5 * i, g_cp_z[i]); put32(a, EXT0 + 24 + 5 * i, g_cp_t[i]);
     }
@@ -6603,6 +6648,16 @@ fn save_world() {
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
+    if (g_world == 3) {      // the Long Land: the console keeps the blocks (regions); the game's block is the header and the sections
+        g_sv_t = 0;
+        write_header(a);
+        let end: i64 = ll_save_all(a, HDR_WORDS);
+        if (end > 32768 || blob_save(a, 3 + 16 * (end * 4)) == 0) { g_sv_state = 3; return; }
+        g_ll_end = end;
+        g_sv_state = 1;
+        g_sv_n += 1;
+        return;
+    }
     for (let mut k: i64 = 0; k < 40; k += 1) {
         r = vox_pack(a, HDR_BYTES);
         if (r != PACK_BUSY) { break; }
@@ -6641,6 +6696,12 @@ fn try_load() -> i64 {
         if (g_world == 1) { return 0; }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
         turn_old(a, V1_BYTES);
+    } else if (ver == 4 && g_world == 3 && n >= HDR_BYTES) {
+        let l: i64[] = g_ld[..];
+        for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = get32(a, i); }
+        if (l[EXT0 - 1] != EXT_MAGIC || l[EXT0] != 3) { return 0; }
+        g_ll_seed = l[EXT0 + 13]; g_ll_wn = l[EXT0 + 15];
+        g_ll_end = n / 4;
     } else if ((ver == 2 || ver == 3) && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
         let l: i64[] = g_ld[..];
@@ -6671,7 +6732,7 @@ fn apply_save() {
     let ld: i64[] = g_ld[..];
     g_ld_ok = 0;
     g_time = ld[2];
-    g_px = ld[3]; g_py = ld[4]; g_pz = ld[5];
+    g_px = pos_in(ld[3]); g_py = ld[4]; g_pz = pos_in(ld[5]);
     g_yaw16 = ld[6]; g_pitch16 = ld[7];
     g_sel = clamp_i64(ld[8], 0, HOTBAR - 1);
     g_done = ld[9]; g_lit = ld[10];
@@ -6699,12 +6760,12 @@ fn apply_save() {
     }
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = ld[22 + 2 * i]; g_inv_n[i] = ld[23 + 2 * i]; }
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
-        g_it_id[i] = ld[70 + 5 * i]; g_it_x[i] = ld[71 + 5 * i]; g_it_y[i] = ld[72 + 5 * i]; g_it_z[i] = ld[73 + 5 * i]; g_it_n[i] = ld[74 + 5 * i];
+        g_it_id[i] = ld[70 + 5 * i]; g_it_x[i] = pos_in(ld[71 + 5 * i]); g_it_y[i] = ld[72 + 5 * i]; g_it_z[i] = pos_in(ld[73 + 5 * i]); g_it_n[i] = ld[74 + 5 * i];
         g_it_t[i] = 0;
     }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         g_fl_id[f] = ld[110 + 4 * f];
-        if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, ld[111 + 4 * f], ld[112 + 4 * f], ld[113 + 4 * f]); }
+        if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, pos_in(ld[111 + 4 * f]), ld[112 + 4 * f], pos_in(ld[113 + 4 * f])); }
     }
     g_warm = ld[142]; g_bank = ld[143]; g_wet_until = ld[144]; g_breath = ld[145]; g_diff = ld[146];
     g_home = ld[147]; g_home_x = ld[148]; g_home_y = ld[149]; g_home_z = ld[150];
@@ -6754,6 +6815,7 @@ fn apply_save() {
     if (g_lit != 0) { g_cairns = g_cairns | 1; }
     g_wnext = g_time + 60;
     g_lag = 0;
+    if (g_world == 3) { ll_load_all(g_sv[..], HDR_WORDS, g_ll_end); }      // the parts of the places in 1/256 block, and the sections of the systems
     player_place();
 }
 
@@ -6765,7 +6827,7 @@ fn save_world_pick() { save(8, g_world + 1); }
 // choices as 10 + blocks (26 30 34 for the processor's 16 20 24, 34 50 66 for the chip's 24 40 56) or 1 to 3: the old default (50, 30, 1 to 3: written by any change of any
 // setting) takes the new default, the shortest old views (24 and below) take the shortest, 56 (the old FARTHEST) takes 80.
 const VIEW_DEFAULT: i64 = 1;
-fn view_blocks(v: i64) -> i64 { return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says and gl_reach_of draws
+fn view_blocks(v: i64) -> i64 { if (g_world == 3) { return v == 0 ? 160 : (v == 1 ? 320 : 480); } return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says (the Long Land: 160, 320, 480) and gl_reach_of draws
 fn view_code(v: i64) -> i64 { return v == 0 ? 140 : (v == 1 ? 180 : 212); }      // what the save holds: never change these three
 fn view_from_save(code: i64) -> i64 {
     if (code >= 100) { return code <= 140 ? 0 : (code <= 180 ? 1 : 2); }
@@ -6774,7 +6836,7 @@ fn view_from_save(code: i64) -> i64 {
     return VIEW_DEFAULT;                                        // none, 1 to 3, 30, 50 and anything unknown: the default
 }
 fn load_settings() {
-    if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
+    if (load(8) >= 1 && load(8) <= 4) { g_world = load(8) - 1; }
     g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
@@ -6870,6 +6932,7 @@ fn dist2d(ax: i64, az: i64, bx: i64, bz: i64) -> i64 {
 // the chain (plan 7.6): the cairn, eight loam, four cinderwood, a workstone, a pick; at first dusk, whatever you were doing, a fire or a hole; live
 // until dawn; an emberstone; the bowl. A step is done by a latched flag, except "an emberstone", which is true while you hold one.
 fn goal_update() {
+    if (g_world == 3) { return; }
     if ((g_done & 1) == 0 && dist2d(g_px, g_pz, CX * 256 + 128, CZ * 256 + 128) < 4 * 256) { g_done = g_done | 1; sfx_goal(); }
     if ((g_done & 2) == 0 && g_loam_taken >= NEED_LOAM) { g_done = g_done | 2; sfx_goal(); }
     if ((g_done & 4) == 0 && g_wood_taken >= NEED_WOOD) { g_done = g_done | 4; sfx_goal(); }
@@ -6885,6 +6948,7 @@ fn goal_update() {
 
 // the first open step, 0..8, or 9 when the cairn burns. The night steps are only in play on the first night
 fn goal_step() -> i64 {
+    if (g_world == 3) { return fires_goal(); }
     if (g_lit != 0) { if (g_world == 1) { return wide_step(); } return 9; }
     if (day_index() == 0 && night_level() >= 2) {
         if ((g_done & 32) == 0) { return 5; }
@@ -6897,20 +6961,23 @@ fn goal_step() -> i64 {
     return 8;
 }
 
-// the world position the marker points at (x, z), or -1 for none
+// the world position the marker points at (x, z), or NONE (not -1: half of all places in the Long Land are below zero). In the Long Land the fires say (long_fires.ember)
 fn goal_tx(step: i64) -> i64 {
-    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 - 1 : CAIRN_X[k] * 256 + 128; }
-    if (step == 5 || step == 6) { return g_home != 0 ? g_home_x * 256 + 128 : 0 - 1; }
+    if (g_world == 3) { fires_marker(); return g_fm_x; }
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? NONE : CAIRN_X[k] * 256 + 128; }
+    if (step == 5 || step == 6) { return g_home != 0 ? g_home_x * 256 + 128 : NONE; }
     if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }
     return CX * 256 + 128;
 }
 fn goal_tz(step: i64) -> i64 {
-    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 - 1 : CAIRN_Z[k] * 256 + 128; }
-    if (step == 5 || step == 6) { return g_home != 0 ? g_home_z * 256 + 128 : 0 - 1; }
+    if (g_world == 3) { fires_marker(); return g_fm_z; }
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? NONE : CAIRN_Z[k] * 256 + 128; }
+    if (step == 5 || step == 6) { return g_home != 0 ? g_home_z * 256 + 128 : NONE; }
     if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
     return CZ * 256 + 128;
 }
 fn goal_ty(step: i64) -> i64 {
+    if (g_world == 3) { return g_py + EYE; }
     if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 : (CAIRN_GY[k] + 4) * 256 + 128; }
     if (step == 8) { return BOWL_Y * 256 + 128; }
     return GROUND * 256 + 128;
@@ -7027,22 +7094,26 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     // the shaders' reach, not the CPU renderer's: the core shows a sprite (a creature) only within what vox_look is given
     vox_look(yaw, pitch, gl_on != 0 ? gl_reach_now() as i64 : view_dist(), 1 + fov * 16);
     if (gl_on != 0) { vox_view(); }     // the camera is known without a vox_draw, so vox_pick and vox_spr work while the shaders draw
-    if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+    if (pick) { g_hit = pick_at(REACH); } else { g_hit = NONE; }
     if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
-    vox_mark(mark_cell(), crack_stage(), C_OUTLINE);
+    let mk: i64 = mark_cell();
+    vox_mark(is_none(mk) ? 0 - 1 : mk, crack_stage(), C_OUTLINE);
     set_sky();
     if (gl_on != 0) { gl_draw(); }
     else {
     vox_draw();
     }
     // far sprites first: the smoke over the cave, the fire column once the cairn burns
+    if (g_world != 3) {
     vox_at(112 * 256, g_smoke_y, 87 * 256);
     vox_spr(1, 1100, 2560, 4);
     vox_at(112 * 256 + 128, g_smoke_y + 2400, 87 * 256);
     vox_spr(1, 900, 2100, 4);
-    if (g_world == 1) {
+    }
+    if (g_world == 3) {
+    } else if (g_world == 1) {
         for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
             if (cairn_lit(k)) { vox_at(CAIRN_X[k] * 256 + 128, (CAIRN_GY[k] + 5) * 256, CAIRN_Z[k] * 256 + 128); vox_spr(2, 1500, 3400, 6); }
         }
@@ -7060,6 +7131,7 @@ fn view_draw() {
     falls_draw();
     bundles_draw();
     creatures_draw();
+    if (g_world == 3) { ll_draw(); }
 }
 
 // ---- the satchel bar ----
@@ -7145,6 +7217,17 @@ fn goal_line2(y: i64, step: i64) -> i64 {
 
 fn draw_goal() {
     if (g_world == 2) { return; }
+    if (g_world == 3) {      // the Long Land: its own goal, its own two lines (long_fires.ember)
+        color(C_TEXT);
+        let w1: i64 = fires_line1(0 - 30);
+        color(C_PANEL); rect(0, 0, w1 + 3, 9); color(C_LINE); rect(0, 9, w1 + 3, 1);
+        color(C_TEXT); fires_line1(2);
+        color(C_DIM);
+        let w2: i64 = fires_line2(0 - 30);
+        color(C_PANEL); rect(0, 10, w2 + 3, 8);
+        color(C_DIM); fires_line2(11);
+        return;
+    }
     let step: i64 = goal_step();
     color(C_TEXT);
     let w1: i64 = goal_line1(0 - 30, step);
@@ -7179,7 +7262,7 @@ fn marker_sx(step: i64) -> i64 { return marker_sx_to(goal_tx(step), goal_tz(step
 
 // a marker: a diamond over the place when it is in view, an arrow at the edge when it is not, the distance below. my is the screen row
 fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
-    if (tx < 0) { return; }
+    if (tx == NONE) { return; }
     let dx: i64 = tx - g_px;
     let dz: i64 = tz - g_pz;
     let d: i64 = isqrt(dx * dx + dz * dz) / 256;
@@ -7203,7 +7286,7 @@ fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
     }
 }
 fn draw_marker() {
-    let step: i64 = goal_step();
+    let step: i64 = g_world == 3 ? 0 : goal_step();
     if ((step == 9 && g_world != 1) || step == 12) { return; }
     marker_at(goal_tx(step), goal_tz(step), 44, C_ACCENT);
     // your bundle: a second marker, in frost
@@ -7244,7 +7327,7 @@ fn draw_move_hint() {
 fn draw_loading() {
     cls(C_NIGHT);
     ctext(52, C_SAND, "CAIRNLIGHT");
-    ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
+    ctext(68, C_DIM, g_world == 3 ? "MAKING THE LAND" : (g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND"));
     color(C_LINE);
     rectb(40, 82, 80, 8);
     color(C_SAND);
@@ -7254,9 +7337,9 @@ fn draw_loading() {
 fn draw_title() {
     // the island turns slowly behind the title
     let a: i64 = (g_mt * 3) & 4095;
-    let ex: i64 = CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
-    let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
-    view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
+    let ex: i64 = g_world == 3 ? g_px + (isin(a) * 9 * 256) / 16384 : CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
+    let ez: i64 = g_world == 3 ? g_pz + (icos(a) * 9 * 256) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
+    view_setup(ex, g_world == 3 ? g_py + 6 * 256 : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
     // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
     title_logo_draw(3, 2, g_mt);
@@ -7264,7 +7347,7 @@ fn draw_title() {
     ctext(63, C_SAND, "SURVIVE THE NIGHT");
     // the three worlds: left and right choose
     color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
-    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
+    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else if (g_world == 3) { ctext(71, C_TEXT, "THE LONG LAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
     if (kb()) {
@@ -7295,6 +7378,7 @@ fn draw_title() {
 
 // the corner: SAVING, SAVED or NOT SAVED, for a moment after each save
 fn draw_save_corner() {
+    if (g_world == 3) { ll_draw_corner(); return; }
     if (g_sv_state == 0 || g_sv_t > 300 && g_sv_state != 3) { return; }
     if (g_sv_state == 1) { otext(2, 2, C_DIM, "SAVING"); }
     else if (g_sv_state == 2) { otext(2, 2, C_GOOD, "SAVED"); }
@@ -7369,9 +7453,9 @@ fn draw_prompt() {
         if (k == K_TUFT && g_hint_seen != 0) { ctext(93, C_DIM, g_stk != 0 ? "SLOWLY, THEN X" : "SLOWLY, THEN B"); }
         return;
     }
-    if (g_hit >= 0) {
-        let c: i64 = g_hit & 0xffffff;
-        let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (!is_none(g_hit)) {
+        let c: i64 = hit_cell();
+        let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
         if (usable(id)) {
             oname(id, 80, C_TEXT);
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
@@ -7383,9 +7467,9 @@ fn draw_prompt() {
         }
         if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
-    if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0 && placeable(g_inv_id[g_sel])) {
+    if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && !is_none(place_target()) && placeable(g_inv_id[g_sel])) {
         if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
-    } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
+    } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && !is_none(place_target())) {
         if (kb()) { ctext(88, C_DIM, "EMPTY SLOT: Q E CHOOSE"); } else if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
     }
 }
@@ -7487,6 +7571,7 @@ fn draw_play_hud() {
     if (g_banner_t > 0) { draw_finale(); }
     if (g_won != 0 && g_won_t < 700 && g_won_t > 0) { draw_ending(); }
     draw_save_corner();
+    if (g_world == 3) { ll_hud(); }
 }
 fn draw_finale() {
     panel(10, 40, 140, 44);
@@ -7724,8 +7809,8 @@ fn hand_light_target() -> i64 {
 // the tool the dig uses, if one is in the belt
 fn hand_tool_now() -> i64 {
     if (g_swing_t > 12 && g_tool[3] > 0) { return 3; }
-    if (g_hd_sw > 0 && g_mcell >= 0) {
-        let k: i64 = tool_for(g_mcell < 0 ? 0 : mine_cell_id(g_mcell));
+    if (g_hd_sw > 0 && !is_none(g_mcell)) {
+        let k: i64 = tool_for(mine_cell_id(g_mcell));
         if (k < 4 && g_tool[k] > 0) { return k; }
         let k2: i64 = tool_for(g_mkind);
         if (k2 < 4 && g_tool[k2] > 0) { return k2; }
@@ -7886,7 +7971,7 @@ fn draw_hand() {
         let keep: i64 = g_hd_st;
         g_hd_st = (glow || g_hd_lp != 0) ? 0 : max_i64(g_hd_st - 1, 0);
         let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
-        if (id < I_FIRST) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
+        if (!is_thing(id)) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
         else {
             color(C_VOID); rect(ix - 1, iy, 18, 16); rect(ix, iy - 1, 16, 18);
             hd_flat(id, ix, iy);
@@ -8734,7 +8819,7 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
         gl_rays = g_set_light != 0 ? 0.0f : gl_day * clamp(gl_sun.y * 3.0f, 0.0f, 1.0f);   // (PLAIN has no beams and no net of light on the bed)
     }
     let mc: i64 = mark_cell();
-    if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
+    if (!is_none(mc)) { gl_mx = px_of(mc); gl_my = py_of(mc); gl_mz = pz_of(mc); } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
     gl_light = g_set_light;
     // the great flame: the bowl's fire (the small isle), or the Great Cairn's (the wide island)
@@ -9758,12 +9843,305 @@ fn ll_far(x: i64, z: i64) -> i64 {
     return far(h, ll_top(b, h, x, z));
 }
 // --- end import: long_land.ember ---
+// --- begin import: long_table.ember ---
+// THE LONG LAND: what the game says about the new blocks from 98 on (plan_LONG_LAND.md, section 4.5): how long each takes by hand, the tool that is quick on it, what it leaves, its name and
+// the line it shows when one looks at it to use it. things.ember and hud2.ember ask these functions for any id from LT_FIRST up, so the table is one file and no old function grows a row.
+// Hardness is ticks by hand (0: cannot be dug by hand); the tools are 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands.
+const LT_FIRST: i64 = 98;
+const LT_LAST: i64 = 124;
+
+fn lt_has(id: i64) -> bool { return id >= LT_FIRST && id <= LT_LAST; }
+fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= LT_LAST; }
+fn lt_hard(id: i64) -> i64 {
+    if (id == B_RLEAF) { return 12; }
+    if (id == B_ASH) { return 18; }
+    if (id == B_CLINKER) { return 160; }
+    if (id == B_CRUST) { return 40; }
+    if (id == B_ROAD) { return 60; }
+    if (id == B_ROOF) { return 40; }
+    if (id == B_THATCH) { return 12; }
+    if (id == B_PLASTER) { return 50; }
+    if (id == B_WIN_DARK || id == B_WIN_LIT) { return 20; }
+    if (id == B_KEG || id == B_BLAZE) { return 30; }
+    if (id == B_BOARD) { return 40; }
+    if (id == B_BELL) { return 60; }
+    if (id == B_SHINE) { return 8; }
+    if (lt_is_track(id)) { return 30; }
+    return 0;           // SLAG, the pot (taken with USE) and the light door's stone cannot be dug by hand
+}
+fn lt_tool(id: i64) -> i64 {
+    if (id == B_ASH) { return 1; }
+    if (id == B_ROOF || id == B_BOARD) { return 2; }
+    if (id == B_RLEAF || id == B_THATCH || id == B_WIN_DARK || id == B_WIN_LIT || id == B_KEG || id == B_BLAZE || id == B_SHINE) { return 4; }
+    return 0;
+}
+// what a broken block leaves: itself, but a lit window leaves the dark one, a blaze nothing and every piece of track the first
+fn lt_drop(id: i64) -> i64 {
+    if (id == B_WIN_LIT) { return B_WIN_DARK; }
+    if (id == B_BLAZE) { return 0; }
+    if (lt_is_track(id)) { return B_TRACK; }
+    return id;
+}
+fn lt_name(id: i64) -> i64 {
+    if (id == B_RLEAF) { return text("RED LEAF"); }
+    if (id == B_ASH) { return text("ASH"); }
+    if (id == B_CLINKER) { return text("CLINKER"); }
+    if (id == B_SLAG) { return text("SLAG"); }
+    if (id == B_CRUST) { return text("SALT CRUST"); }
+    if (id == B_ROAD) { return text("ROADSTONE"); }
+    if (id == B_ROOF) { return text("SHINGLES"); }
+    if (id == B_THATCH) { return text("THATCH"); }
+    if (id == B_PLASTER) { return text("PLASTER"); }
+    if (id == B_WIN_DARK || id == B_WIN_LIT) { return text("WINDOW"); }
+    if (id == B_POT) { return text("EMBER POT"); }
+    if (id == B_KEG || id == B_BLAZE) { return text("KEG"); }
+    if (id == B_BOARD) { return text("ORDER BOARD"); }
+    if (id == B_BELL) { return text("BELL"); }
+    if (id == B_SHINE) { return text("SHINE MOSS"); }
+    if (id == B_LDOOR) { return text("LIGHT DOOR"); }
+    if (lt_is_track(id)) { return text("TRACK"); }
+    return text("");
+}
+// the line under a block that can be used (0 when there is none): the packages that give a block its use set it here
+fn lt_use_text(id: i64) -> i64 {
+    if (id == B_POT) { return text("TAKE THE POT UP"); }
+    if (id == B_BOARD) { return text("READ THE ORDERS"); }
+    if (id == B_BELL) { return text("RING THE BELL"); }
+    return 0;
+}
+// --- end import: long_table.ember ---
+// --- begin import: long_hooks.ember ---
+// THE LONG LAND: the one file through which every system of the Long Land hangs in the game (plan_LONG_LAND.md, section 7). A package adds its import to main.ember and ONE line to a function
+// here; it changes no other line of the game. The game calls these only in the Long Land (g_world == 3), so the three old worlds never run them.
+// ll-game owns this file's frame; the lines of the other packages stay, both sides, when a wave is joined.
+
+fn ll_load() { }                                         // once, after load_looks(): pictures, blocks, models
+fn ll_new() { }                                          // a fresh world (no save was read)
+fn ll_tick() { }                                         // each tick of play, after the creatures, before the camera
+fn ll_draw() { }                                         // after the land is drawn: vox_spr, vox_body, rectangles with away()
+fn ll_hud() { }                                          // last
+fn ll_busy() -> bool { return false; }                   // both hands are full: no digging, no placing, no blow
+fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return false; }       // USE on a block (id 0: on nothing); true: answered
+fn ll_put(id: i64, x: i64, y: i64, z: i64) { }           // a block was put down
+fn ll_dug(id: i64, x: i64, y: i64, z: i64) { }           // a block was broken or blown away
+fn ll_wake(id: i64, kind: i64, slept: i64) { }           // from @wake (kind 40, a cache that was emptied, needs nothing)
+fn ll_save(a: u8[], at: i64) -> i64 { return at; }       // writes the sections, returns the next word
+fn ll_load_save(a: u8[], at: i64, end: i64) { }          // reads them (tags it does not know are skipped by the caller's loop; here each package finds its own)
+
+// a cart has one @wake: this one, which passes the thing on
+@wake
+fn woke(id: i64, kind: i64, slept: i64) { ll_wake(id, kind, slept); }
+
+// AT THE JOIN (ll-fires): the distance to the nearest burning fire in blocks, or 100000 where none is known. No Rimer appears within 48 blocks of a burning fire; within 160 the night takes
+// half as much warmth, outside it one and a half times.
+fn ll_fire_dist(x: i64, z: i64) -> i64 { return 100000; }
+// --- end import: long_hooks.ember ---
+// --- begin import: long_start.ember ---
+// THE LONG LAND (world 3): how it starts, how it is saved, and the places the game finds in it without a list (plan_LONG_LAND.md, sections 3, 4.5 and 6.5).
+// The land itself is long_land.ember (its rule runs inside the console), the fires are long_fires.ember; this file is the game's side: the seed, the loading, the save,
+// the caches, the lands as the old game knew them.
+const LL_WORLD_ID: i64 = 4000;          // the number the console keeps the Long Land's changes under (one Long Land a cart; vox_world_erase(4000) forgets it)
+const LL_READY: i64 = 64;               // blocks round you that must be made before you may walk
+const LL_LAND_NO: i64 = 1;              // the land number in the save: which rule the changes were made against (a file without one means 1)
+const M_CACHE: i64 = 43;
+const K_DONE: i64 = 40;                 // the kind of thing that says "this cache has been emptied" (plan 4.9)
+const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
+global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: a new world never gets the seed of the one before
+global g_ll_end: i64 = 0;               // the length, in words, of the save that was last read or written
+global g_ll_ask: i64 = 0;       // the title asks before it erases the Long Land
+global g_ll_wait: i64 = 0;              // ticks the title has waited for the store before it leaves the Long Land
+
+// ---- the seed and the first place ----
+fn ll_new_seed() {
+    g_ll_wn += 1;
+    g_ll_seed = 1 + ((hash(rnd(1 << 30), g_ll_wn * 7919 + 13) ^ rnd(1 << 20)) & 0x3fffffff);
+}
+// where one wakes in a new world: at the foot of the home tower, on the ground its rule gives (the world is looked at again when the land is made: start_play)
+fn ll_home_place() {
+    let fx: i64 = march_x(0, 0); let fz: i64 = march_z(0, 0);
+    g_px = fx * 256 + 128; g_pz = (fz + 4) * 256 + 128; g_py = ll_ground(fx, fz + 4) * 256;
+}
+// the world of the title: wait for the store's answer, then the console's endless world under its number, and the camera on the place; until 64 blocks are made
+fn ll_load_step() {
+    if (g_lt == 0) {
+        if (g_mt < 3 || blob_info(3, 0) == 1) { return; }      // the host hands the stored game over a moment after the cart is loaded; a save being written is waited for
+        let st: i64 = blob_info(3, 0);
+        g_have_save = (g_new == 0 && st == 2 && blob_info(3, 1) > V1_BYTES) ? 1 : 0;
+        if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
+        if (g_have_save != 0) {
+            let l: i64[] = g_ld[..];
+            g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
+        } else {
+            ll_new_seed();
+            ll_home_place();
+        }
+        ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
+        vox_world(LL_WORLD_ID);
+        vox_endless(g_ll_seed);
+        // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold.)
+        if (g_new != 0 || st == 0) { vox_world_erase(LL_WORLD_ID); }
+        g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
+        g_lt = 1;
+        g_gen = 0;
+    }
+    vox_cam(g_px, g_py + EYE + 2048, g_pz);
+    g_gen = min_i64(vox_ready(), LL_READY);
+    if (g_lt == 1 && vox_ready() >= LL_READY) { g_lt = 2; }
+    if (g_lt == 2 && gl_ready()) {
+        g_smoke_y = 0;
+        g_mode = M_TITLE; g_mt = 0; g_lt = 0; g_new = 0;
+    }
+}
+// leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
+fn ll_leave_ok() -> bool {
+    if (g_world != 3) { return true; }
+    if ((vox_saved() & 1) == 0) { g_ll_wait = 0; return true; }
+    g_ll_wait += 1;
+    return g_ll_wait > 1800;       // a minute of waiting, then the bits 2, 4 and 16 say what is wrong; nothing is lost either way (the changes stay in memory only while we run)
+}
+
+// ---- the places the old game knew by their region number: the Fens 1, the Teeth 2, the Rime 3, the rest 0 ----
+fn ll_kind_at(x: i64, z: i64) -> i64 { march_at(x, z); return march_kind(g_ma_x, g_ma_z); }
+fn ll_region(x: i64, z: i64) -> i64 {
+    let k: i64 = ll_kind_at(x, z);
+    if (k == LL_FEN) { return 1; }
+    if (k == LL_TEETH) { return 2; }
+    if (k == LL_RIME) { return 3; }
+    return 0;
+}
+
+// ---- a crate the rule put there is a cache (it takes none of the sixteen) ----
+// what a cache gives, by land (a table of eight rows: two things each), and one more of the first thing by the hash of its place
+const LL_CACHE: i64[32] = [B_BOARDS, 3, I_KINDLING, 4,   B_WOOD, 3, I_KINDLING, 6,   B_REEDS, 6, I_BROTH, 1,   I_TIN, 2, I_COPPER, 1,
+                           I_KALE, 2, I_DOWN, 1,   B_BRICKS, 3, I_ROAST, 1,   I_CLAY, 3, B_REEDS, 4,   B_SLATE, 6, I_KINDLING, 3];
+fn ll_give(id: i64, n: i64) { if (n <= 0) { return; } g_stat_found += n; let left: i64 = inv_add_n(id, n); if (left > 0) { spill(id, left); } }
+fn ll_is_hut(x: i64, z: i64) -> bool {
+    for (let mut i: i64 = 0; i < 3; i += 1) { home_hut(i); if (g_hh_x == x && g_hh_z == z) { return true; } }
+    return false;
+}
+fn ll_cache_done(x: i64, y: i64, z: i64) -> bool {
+    let n: i64 = thing_near(x, z, 0, K_DONE);
+    for (let mut i: i64 = 0; i < n; i += 1) { if (thing_get(thing_nth(i), 2) == y) { return true; } }
+    return false;
+}
+fn ll_cache_open(x: i64, y: i64, z: i64) {
+    let k: i64 = ll_kind_at(x, z);
+    let h: i64 = hash(x * 3 + y, z * 5 + k);
+    ll_give(LL_CACHE[k * 4], LL_CACHE[k * 4 + 1] + ((h >> 3) & 1));
+    ll_give(LL_CACHE[k * 4 + 2], LL_CACHE[k * 4 + 3] + ((h >> 5) & 1));
+    if (ll_is_hut(x, z)) { ll_give(B_STONE, 1); }
+    thing_put(K_DONE, x, y, z, 0, 0, 0, 0);       // done: from now on it is an empty crate like any other
+    say(M_CACHE);
+}
+// USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)
+fn ll_crate_use(x: i64, y: i64, z: i64) -> i64 {
+    let ci: i64 = crate_find(x, y, z);
+    if (ci >= 0) { return ci; }
+    if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); return 0 - 1; }
+    if (!crate_has_room()) { say(M_TOO_MANY); return 0 - 1; }
+    crate_new(x, y, z);                           // a cache that was emptied is an empty crate: it is one of the sixteen only from the moment one uses it
+    return crate_find(x, y, z);
+}
+
+// ---- the save: header version 4 (the old header, the places as whole blocks) and sections: tag, length in words, words ----
+fn ll_pos_words(a: u8[], at: i64) {         // the parts of the places in 1/256 block: you, eight things lying about, eight falling blocks
+    put32(a, at, TAG_FRAC); put32(a, at + 1, 34);
+    put32(a, at + 2, g_px & 255); put32(a, at + 3, g_pz & 255);
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { put32(a, at + 4 + 2 * i, g_it_x[i] & 255); put32(a, at + 5 + 2 * i, g_it_z[i] & 255); }
+    for (let mut f: i64 = 0; f < 8; f += 1) { put32(a, at + 20 + 2 * f, body_get(8 + f, 0) & 255); put32(a, at + 21 + 2 * f, body_get(8 + f, 2) & 255); }
+}
+fn ll_save_all(a: u8[], at: i64) -> i64 {
+    ll_pos_words(a, at);
+    return ll_save(a, at + 36);
+}
+fn ll_apply_pos(a: u8[], at: i64) {
+    g_px += get32(a, at + 2); g_pz += get32(a, at + 3);
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_x[i] += get32(a, at + 4 + 2 * i); g_it_z[i] += get32(a, at + 5 + 2 * i); }
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] != 0) { body_set(8 + f, body_get(8 + f, 0) + get32(a, at + 20 + 2 * f), body_get(8 + f, 1), body_get(8 + f, 2) + get32(a, at + 21 + 2 * f)); }
+    }
+}
+fn ll_load_all(a: u8[], at0: i64, end: i64) {
+    let mut at: i64 = at0;
+    while (at + 2 <= end) {
+        let tag: i64 = get32(a, at); let len: i64 = get32(a, at + 1);
+        if (len < 0 || at + 2 + len > end) { break; }
+        if (tag == TAG_FRAC && len >= 34) { ll_apply_pos(a, at); }
+        at += 2 + len;
+    }
+    ll_load_save(a, at0, end);
+}
+// the corner of the screen: the blob and the console's regions together (vox_saved: 1 waiting, 2 store full or refuses, 4 a region is damaged, 8 changes lost, 16 world files full)
+fn ll_corner() -> i64 {
+    let s: i64 = vox_saved();
+    if ((s & 16) != 0) { return 4; }
+    if ((s & 4) != 0) { return 5; }
+    if ((s & 2) != 0) { return 6; }
+    if ((s & 8) != 0) { return 3; }
+    if ((s & 1) != 0 || g_sv_state == 1) { return 1; }
+    return g_sv_state;
+}
+fn ll_draw_corner() {
+    let c: i64 = ll_corner();
+    if (c == 0 || (g_sv_t > 300 && c < 3)) { return; }
+    if (c == 1) { otext(2, 2, C_DIM, "SAVING"); }
+    else if (c == 2) { otext(2, 2, C_GOOD, "SAVED"); }
+    else if (c == 4) { otext(2, 2, C_FLAME, "WORLD FILES FULL"); }
+    else if (c == 5) { otext(2, 2, C_FLAME, "A SAVED PLACE IS DAMAGED"); }
+    else if (c == 6) { otext(2, 2, C_FLAME, "THE STORE IS FULL OR REFUSES"); }
+    else { otext(2, 2, C_FLAME, "NOT SAVED"); }
+}
+// a new world has begun in the Long Land (no save was read): the player stands at the foot of the home tower, on the ground the console made
+fn ll_start_new() {
+    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+    g_px = px_of(c) * 256 + 128; g_py = py_of(c) * 256; g_pz = pz_of(c) * 256 + 128;
+    player_place();
+    ll_new();
+}
+// --- end import: long_start.ember ---
+// --- begin import: stubs_ll-game.ember ---
+// STUBS of ll-game (dropped at the join of wave 1: every name here must have its real function then). They stand in for what the other packages of the wave build:
+// ll-land (long_land.ember: march_at, fire_bowl, village_at, land_name, fire_vent, home_hut, the seed) and ll-fires (long_fires.ember: the goal, the lines, the marker,
+// the way home after a death, the light). Nothing here may be called by a test of the old worlds.
+
+global g_ll_seed: i64 = 0;
+global g_ma_x: i64 = 0; global g_ma_z: i64 = 0;
+global g_fb_x: i64 = 0; global g_fb_y: i64 = 0; global g_fb_z: i64 = 0;
+global g_vp_x: i64 = 0; global g_vp_y: i64 = 0; global g_vp_z: i64 = 0;
+global g_hh_x: i64 = 0; global g_hh_y: i64 = 0; global g_hh_z: i64 = 0;
+global g_fm_x: i64 = 1 << 40; global g_fm_z: i64 = 1 << 40;
+
+// whose land (x, z) is: the nearest fire of the nine marches round it (the true border is bent by a noise)
+fn march_at(x: i64, z: i64) {
+    let cx0: i64 = fdiv(x, LL_MS); let cz0: i64 = fdiv(z, LL_MS);
+    let mut best: i64 = 1 << 60;
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let ax: i64 = cx0 + i % 3 - 1; let az: i64 = cz0 + i / 3 - 1;
+        let dx: i64 = x - march_x(ax, az); let dz: i64 = z - march_z(ax, az);
+        let d: i64 = dx * dx + dz * dz;
+        if (d < best) { best = d; g_ma_x = ax; g_ma_z = az; }
+    }
+}
+fn fire_bowl(mx: i64, mz: i64) { g_fb_x = march_x(mx, mz); g_fb_z = march_z(mx, mz); g_fb_y = ll_fire_y(march_kind(mx, mz), g_fb_x, g_fb_z) + LL_BOWL; }
+fn village_at(mx: i64, mz: i64) -> bool { return false; }
+fn land_name(kind: i64) -> i64 { return text("THE LAND"); }
+fn home_hut(i: i64) { g_hh_x = march_x(0, 0) + (i == 0 ? 0 - 100 : 0); g_hh_z = march_z(0, 0) + (i == 1 ? 0 - 100 : (i == 2 ? 100 : 0)); g_hh_y = 0; }
+
+// ll-fires: the goal step of the Long Land, its two lines, the marker (g_fm_x, g_fm_z or NONE), the way back after a death
+fn fires_goal() -> i64 { return 0; }
+fn fires_line1(y: i64) -> i64 { cursor(3, y); return text("LIGHT THE FIRES"); }
+fn fires_line2(y: i64) -> i64 { cursor(3, y); return text("WALK. THE LAND IS WIDE"); }
+fn fires_marker() { g_fm_x = NONE; g_fm_z = NONE; }
+fn fires_home() { if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; } else { ll_home_place(); } }
+// --- end import: stubs_ll-game.ember ---
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
+    if (g_world == 3) { ll_home_place(); } else {
     g_px = SPAWN_X * 256 + 128;
     g_py = GROUND * 256;
     g_pz = SPAWN_Z * 256 + 128;
+    }
     g_sprint = 0;
     g_sprint_t = 0;
     g_dtap = 0;
@@ -9788,9 +10166,9 @@ fn reset_run() {
     g_fl_n = 0;
     g_sel = 0;
     g_lab_key = 0 - 1; g_hd_pa = 0 - 1; g_hd_dip = 0; g_hd_push = 0; g_hd_sw = 0; g_hd_lv = 15;
-    g_mcell = 0 - 1;
+    g_mcell = NONE;
     g_mprog = 0;
-    g_hit = 0 - 1;
+    g_hit = NONE;
     g_place_t = 0;
     g_n_mined = 0;
     g_n_placed = 0;
@@ -9842,6 +10220,7 @@ fn boot() -> i64 {
     load_looks();
     load_hand_art();
     title_logo_load();
+    ll_load();
     gen_init_noise();
     load_settings();
     g_new = 0;
@@ -9865,6 +10244,7 @@ fn start_play() {
     reset_run();
     if (g_have_save != 0) { apply_save(); }
     if (g_world == 2) { builder_fill(); }
+    if (g_world == 3 && g_have_save == 0) { ll_start_new(); }
     g_mode = M_PLAY;
     g_mt = 0;
     sfx_tick();
@@ -9890,9 +10270,10 @@ fn world_tick(control: bool) {
     falls_tick();
     survive_tick();
     creatures_tick();
+    if (g_world == 3) { ll_tick(); }
     cairns_tick();
     year_tick();
-    if ((g_play_t & 3) == 0) { vox_tidy(); bundles_tick(); }
+    if ((g_play_t & 3) == 0) { if (g_world != 3) { vox_tidy(); } bundles_tick(); }
     if ((g_play_t % 20) == 7) { fires_tick(); }
     if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }
     if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
@@ -9935,9 +10316,10 @@ fn world_tick(control: bool) {
                 if (btnp(17)) { if (!eat_selected()) { say(M_NOTHING); } }
             }
         }
-        let striking: bool = swing_tick(mine_held);
-        if (!striking) { mine_tick(mine_held); } else { g_mprog = 0; }
-        place_tick(place_held && !striking, place_press);
+        let busy: bool = g_world == 3 && ll_busy();     // both hands are full (the ember pot): no blow, no digging, no placing
+        let striking: bool = !busy && swing_tick(mine_held);
+        if (!striking && !busy) { mine_tick(mine_held); } else { g_mprog = 0; }
+        if (!busy) { place_tick(place_held && !striking, place_press); }
         if (g_cr_open_pannier != 0) { g_cr_open_pannier = 0; g_bag_crate = 15; open_bag(0); }
     } else {
         if (g_swing_t > 0) { g_swing_t -= 1; }
@@ -9986,6 +10368,7 @@ fn tick() {
         if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
     } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
+        if (g_world == 3) { ll_load_step(); draw_loading(); gl_loading(); return; }      // the Long Land: no island is laid; the console makes the land round the camera
         if (g_lt == 0) {
             let done: i64 = gen_step();
             if (done != 0) { g_lt = 1; }
@@ -10015,11 +10398,19 @@ fn tick() {
         read_layout();
         draw_title();
         if (btnp(7)) { g_set_back = M_TITLE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
-        // left and right: the three worlds (the island is laid again)
-        let wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 2 : 0);
-        if (wd != 0) { g_world = (g_world + wd) % 3; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
+        // left and right: the four worlds (the island is laid again; the Long Land waits for the card first)
+        let mut wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 3 : 0);
+        if (wd != 0 && !ll_leave_ok()) { wd = 0; }
+        if (wd != 0) { g_world = (g_world + wd) % 4; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
+        if (g_ll_ask != 0) {      // the Long Land asks first: A erases the world, B keeps it
+            panel(14, 50, 132, 32); ctext(54, C_FLAME, "ERASE THIS WORLD?"); ctext(64, C_SAND, "ALL YOU BUILT IS LOST"); ctext(73, C_SAND, "A YES   B NO");
+            if (btnp(4)) { g_ll_ask = 0; g_hold_b = 0; if (ll_leave_ok()) { g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; } return; }
+            if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
+            return;
+        }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
-        if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
+        if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
+        if (g_hold_b >= 90 && ll_leave_ok()) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
