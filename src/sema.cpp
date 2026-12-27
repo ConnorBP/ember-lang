@@ -3652,6 +3652,8 @@ struct Checker {
         std::vector<const Expr*> write_targets;   // every assignment target (plain, compound, ++/--)
         std::vector<std::string> names;
         uint64_t nodes = 0;   // statements + expressions scanned (sizes the borrow/retain budget)
+        bool has_view = false;      // a view `x[..]` stands somewhere in the body
+        bool has_literal = false;   // an array or string literal does (as a slice it lives in the frame)
     };
     void scan_body_for_escapes(const Block& b, BorrowScan& out) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_body_for_escapes");
@@ -3797,7 +3799,7 @@ struct Checker {
             return;
         }
         if (auto* fe = ast_as<const FieldExpr*>(&e)) { scan_expr_for_escapes(*fe->base, out); return; }
-        if (auto* v = ast_as<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&e)) { out.has_view = true; scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
         if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             if (t->cond) scan_expr_for_escapes(*t->cond, out);
             scan_expr_for_escapes(*t->then_e, out);
@@ -3820,9 +3822,11 @@ struct Checker {
             return;
         }
         if (auto* al = ast_as<const ArrayLit*>(&e)) {
+            out.has_literal = true;
             for (const auto& el : al->elements) if (el) scan_expr_for_escapes(*el, out);
             return;
         }
+        if (ast_as<const StringLit*>(&e)) { out.has_literal = true; return; }
         // IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr/OffsetofExpr/
         // EnumAccessExpr/FnHandleExpr: no nested shapes. (A LambdaExpr body is
         // its own synthetic fn, scanned on its own.)
@@ -4018,6 +4022,9 @@ struct Checker {
     // retains its arguments, or a bare name that is neither a native nor a
     // script fn (a call through a fn-handle or lambda local / param; an
     // unknown name is a sema error later anyway).
+    static bool is_container_word(const std::string& n) {
+        return n == "has" || n == "get" || n == "remove" || n == "len" || n == "clear" || n == "reserve";
+    }
     bool call_body_is_opaque(const CallExpr& c, const std::string& ns, const PrepassEnv* env = nullptr) const {
         if (c.indirect_target || c.lambda_target || c.is_indirect || c.is_lambda_call) return true;
         if (!c.module_alias.empty()) return !namespace_names.count(c.module_alias);
@@ -4039,7 +4046,7 @@ struct Checker {
         // the container builtins (`has(m, key)`, `get(m, key, d)`, `remove(m, key)`, ...) only read their arguments: a text key is
         // copied into the map, nothing is kept (they are lowered to natives that copy, in check_expr)
         // Only when the first argument is a list or a map (a place or a reference), so a fn handle that happens to be called `remove` stays opaque.
-        if (env && (c.name == "has" || c.name == "get" || c.name == "remove" || c.name == "len" || c.name == "clear" || c.name == "reserve") &&
+        if (env && is_container_word(c.name) &&
             !env->locals.count(c.name) && !env->captures.count(c.name) && !is_global_in(c.name, ns)) {
             const Expr* a0 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
             const Type* t0 = a0 ? prepass_path_type(*a0, *env) : nullptr;
@@ -4162,6 +4169,7 @@ struct Checker {
         FuncDecl* f; ScriptSig* sig; BorrowScan scan; PrepassEnv env; PrepassGraph graph;
         std::vector<std::unordered_set<std::string>> alias;   // per param; empty = not slice-holding
         std::vector<uint8_t> store_escapes;   // per scan.stores entry: store_target_may_escape
+        bool holds_slice = false;             // a parameter holds a slice; without one `graph` and `store_escapes` stay empty
     };
     static constexpr uint64_t BORROW_RETAIN_MIN_STEPS = uint64_t(1) << 23;
     static constexpr uint64_t BORROW_RETAIN_STEPS_PER_NODE = 64;
@@ -4176,18 +4184,24 @@ struct Checker {
         for (auto& f : prog->funcs) {
             auto ssi = script_sigs.find(fn_key(f));
             if (ssi == script_sigs.end()) continue;
-            BorrowRetainInfo fi{&f, &ssi->second, {}, {}, {}, {}, {}};
+            BorrowRetainInfo fi{&f, &ssi->second, {}, {}, {}, {}, {}, false};
             scan_body_for_escapes(f.body, fi.scan);
-            fi.env = build_prepass_env(f, fi.scan);
-            fi.graph = build_prepass_graph(fi.scan, fi.env);
+            // The name environment and the binding graph answer questions about parameters that hold a slice (analyze_borrow_retain) and about
+            // the calls whose name may be a container word (call_body_is_opaque): most functions have neither.
+            for (const auto& p : f.params) fi.holds_slice = fi.holds_slice || (p.ty && type_contains_slice(p.ty.get()));
+            bool asks_env = fi.holds_slice;
+            for (size_t k = 0; k < fi.scan.script_calls.size() && !asks_env; ++k) asks_env = is_container_word(fi.scan.script_calls[k]->name);
+            if (asks_env) fi.env = build_prepass_env(f, fi.scan);
+            nodes += fi.scan.nodes + f.params.size() + 1;
             fi.alias.resize(f.params.size());
+            if (!fi.holds_slice) { infos.push_back(std::move(fi)); continue; }
+            fi.graph = build_prepass_graph(fi.scan, fi.env);
             // Whether a store target may outlive the call depends only on
             // the target, the fn's env and the globals: decided once here
             // instead of once per slice param per analysis.
             fi.store_escapes.reserve(fi.scan.stores.size());
             for (const auto& st : fi.scan.stores)
                 fi.store_escapes.push_back(store_target_may_escape(*st.first, fi.env) ? 1 : 0);
-            nodes += fi.scan.nodes + f.params.size() + 1;
             infos.push_back(std::move(fi));
         }
         const size_t n = infos.size();
@@ -4594,15 +4608,27 @@ struct Checker {
         }
         return false;
     }
-    std::unordered_set<std::string> compute_preseed_taint(const FuncDecl& f) {
-        BorrowScan scan;
-        scan_body_for_escapes(f.body, scan);
-        PrepassEnv env = build_prepass_env(f, scan);
+    // What the two seeds of a body are computed from, once for both. `graph` and `env` are filled when a seed can be anything but empty: a
+    // value may be a view of the frame only through a view, an array literal or a string literal somewhere in the body.
+    struct PreseedBody { BorrowScan scan; PrepassEnv env; PrepassGraph graph; };
+    PreseedBody scan_preseed_body(const FuncDecl& f) {
+        PreseedBody b;
+        scan_body_for_escapes(f.body, b.scan);
+        if (!b.scan.has_view && !b.scan.has_literal) return b;
+        b.env = build_prepass_env(f, b.scan);
+        const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
+        b.graph = build_prepass_graph(b.scan, b.env);
+        prepass_ns = saved_ns; prepass_gns = saved_gns;
+        return b;
+    }
+    std::unordered_set<std::string> compute_preseed_taint(const FuncDecl& f, const PreseedBody& body) {
+        if (!body.scan.has_view && !body.scan.has_literal) return {};
+        const PrepassEnv& env = body.env;
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
         prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_set<std::string> T;
-        const PrepassGraph graph = build_prepass_graph(scan, env);
-        run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
+        run_prepass_closure(T, body.graph, [&](const PrepassBinding& b) {
             return prepass_may_local_view(*b.value, T, env, b.want);
         }, [](const PrepassBinding&) {});
         prepass_ns = saved_ns; prepass_gns = saved_gns;
@@ -4654,10 +4680,10 @@ struct Checker {
     // flow-insensitive closure over let / assignment bindings, so a write that precedes the
     // binding in a loop is still caught). A name declared more than once in the fn (shadowing)
     // is left out: by-name facts would blame an unrelated variable. Returns local -> const root.
-    std::unordered_map<std::string, std::string> compute_preseed_const_views(const FuncDecl& f) {
-        BorrowScan scan;
-        scan_body_for_escapes(f.body, scan);
-        PrepassEnv env = build_prepass_env(f, scan);
+    std::unordered_map<std::string, std::string> compute_preseed_const_views(const FuncDecl& f, const PreseedBody& body) {
+        if (!body.scan.has_view) return {};   // a const view starts at a view
+        const BorrowScan& scan = body.scan;
+        const PrepassEnv& env = body.env;
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
         prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_map<std::string, int> decls;
@@ -4667,8 +4693,7 @@ struct Checker {
         for (const auto& l : scan.lets) if (l.is_const) const_locals.insert(l.name);
         std::unordered_map<std::string, std::string> roots;
         std::unordered_set<std::string> T;
-        const PrepassGraph graph = build_prepass_graph(scan, env);
-        run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
+        run_prepass_closure(T, body.graph, [&](const PrepassBinding& b) {
             auto d = decls.find(b.target);
             if (d != decls.end() && d->second > 1) return false;
             auto ty = env.types.find(b.target);
@@ -8307,7 +8332,8 @@ void Checker::check_func(FuncDecl& f) {
     current_func = &f;  // #21: track for yield->coroutine marking
     scopes.clear();
     // F7 (loop/defer order): flow-insensitive taint seed for this body.
-    const std::unordered_set<std::string> taint_seed = compute_preseed_taint(f);
+    const PreseedBody preseed_body = scan_preseed_body(f);
+    const std::unordered_set<std::string> taint_seed = compute_preseed_taint(f, preseed_body);
     struct PreseedScope {
         const std::unordered_set<std::string>*& slot; const std::unordered_set<std::string>* saved;
         ~PreseedScope() { slot = saved; }
@@ -8315,7 +8341,7 @@ void Checker::check_func(FuncDecl& f) {
     // PreseedScope restores preseed_taint before taint_seed goes out of scope.
     // cppcheck-suppress danglingLifetime
     preseed_taint = &taint_seed;
-    const std::unordered_map<std::string, std::string> cv_seed = compute_preseed_const_views(f);
+    const std::unordered_map<std::string, std::string> cv_seed = compute_preseed_const_views(f, preseed_body);
     struct CvScope {
         const std::unordered_map<std::string, std::string>*& slot; const std::unordered_map<std::string, std::string>* saved;
         ~CvScope() { slot = saved; }
