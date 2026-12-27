@@ -1448,7 +1448,10 @@ void cairnlight_views_test(ShaderGl& sg) {
     std::string t = repl(src, "global g_set_view: i64 = 1;", "global g_set_view: i64 = " + std::to_string(vi) + ";", &f1);
     t = repl(t, "global gl_force: i64 = 0;", "global gl_force: i64 = 1;", &f2);
     t = repl(t, "@on_tick\nfn tick() {", "fn cl_inner_bench() {", &f3);
-    *good = f1 && f2 && f3;
+    const std::string gw = "global g_world: i64 = ";          // the scene's own world from the first tick, whatever world a first start shows
+    const size_t at = t.find(gw);
+    if (at != std::string::npos) t[at + gw.size()] = char('0' + sc.world);
+    *good = f1 && f2 && f3 && at != std::string::npos;
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";

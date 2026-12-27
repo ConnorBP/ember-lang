@@ -308,6 +308,11 @@ bool load_island(const std::string& repo) {
   char buf[65536]; size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) src.append(buf, n);
   std::fclose(f);
+  // the island (world 1), whatever world a first start shows
+  const std::string gw = "global g_world: i64 = ";
+  const size_t at = src.find(gw);
+  if (at == std::string::npos) { std::fprintf(stderr, "cairnlight has no g_world\n"); return false; }
+  src[at + gw.size()] = '1';
   ec_set_backend(1);
   char* sb = ec_src_buffer(int(src.size()));
   std::memcpy(sb, src.data(), src.size());
