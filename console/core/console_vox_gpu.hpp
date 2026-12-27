@@ -8,7 +8,10 @@
 namespace ember::console::vox {
 
 constexpr int kLookW = 256, kLookH = 336;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
-                                            // 163 its kind (block_flags), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made (see look_pack)
+                                            // 163 its kind (block_flags), 167 .. 172 the boxes of its shape (kLookBoxes), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made (see look_pack)
+constexpr int kLookBoxes = 167;             // rows 167 .. 169 the first box of a shaped block's x, y, z: the low end in sixteenths in bits 0..3, the high end less one in bits 4..7; rows 170 .. 172 the second, 15 in its first byte: none
+constexpr int kKindBoxes = 64;              // block_flags: a shape of boxes (console_vox.hpp kShapes)
+constexpr float kInnerNormal = 0.998f;      // how long the normal of a hit's face is when the face lies inside its cell (a slab's top), else 1: its whole part is 0, so the light is read from the block's own cell, not from the one in front
 constexpr int kKindLoose = 32;              // block_flags: shape 2, a cube of loose stuff (vox_skin shifts its picture from block to block)
 int skin(int id, int side, int x, int y, int z, float u, float v, float far, const float* d, float focal, float calm);   // vox_skin: the block's picture at every distance (the GLSL's e_vox_skin)
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
@@ -19,6 +22,7 @@ constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4;   // the map of hei
 // The first block hit by a walk (id 0: none, far = reach).
 struct WalkHit {
     int id = 0, x = 0, y = 0, z = 0, side = 0, kind = 0;   // kind: the block's flags & 255
+    int inner = 0;  // 1: the face lies inside the cell (a shape of boxes)
     int land = 0;   // vox_see in a world with a far map: 1 when the hit is a cell of the far map (x, z the cell's first block, y its top block; u, v and side as for a face of that cell)
     float far = 0, u = 0, v = 0;
 };
@@ -31,7 +35,7 @@ int world_top();
 constexpr int kSeeGroups = 64;   // vox_see (the walk pass, shader_glsl.cpp pass_walk) crosses 64 groups, a walk in a shader 48: 160 blocks along the diagonal are 57
 // Walks from `from` along `dir` (one long) for at most `reach` blocks through the world; liquid is passed from inside liquid and a cut-out
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
-void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f, int groups = 48);   // start: the ray is known to be free up to here; groups: of 4 x 4 columns it may cross
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h, float start = 0.0f, int groups = 48, bool boxes = false);   // start: the ray is known to be free up to here; groups: of 4 x 4 columns it may cross
 // vox_see of a world with a far map: the near blocks as far as they are ready (and to the near view, cut short by `dth` (0..1) times kFarBand: the seam is sprinkled), then the far map to `reach`.
 extern int g_far_near;
 void far_set_near(int blocks);   // the near view of vox_see with a far map, 8 to 127 blocks (default kFarNear)
@@ -50,6 +54,8 @@ int paint(int id, int side, float u, float v, bool near = true);
 int paint_main(int id, int side);
 constexpr int kKindCross = 16;   // in block_flags(): the block is a cross (vox_block shape 1); its hit has side kSideCross
 constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of its own cell
+int box_cells();   // how many cells of the world hold a shape made of boxes
+bool boxes_in_view();
 int block_flags(int id);   // the kind of a block as a shader reads it: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4 a cross (the light a block gives off is not in it)
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).

@@ -36,6 +36,7 @@
       if (cam) text = text.replace('vox_cam(16 * 256, 7 * 256, 3 * 256);', cam);
       ck((await load(text)) >= 0, 'a cart loads');
       R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+      if (!cpu) M._ec_shade_host(1);   // (a processor picture before this one has switched the chip off: without this line every later view compared the processor with itself)
       for (let t = 0; t < 3; t++) M._ec_tick(0);
       if (cpu) { M._ec_shade_host(0); R.draw(fbv(), dp()); R.invalidate(); R.draw(fbv(), dp()); return grab(); }
       R.draw(fbv(), dp(), M); R.draw(fbv(), dp(), M);

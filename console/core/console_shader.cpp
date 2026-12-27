@@ -700,7 +700,7 @@ bool g_aim_on = false;               // the aim costs the processor time; off un
 int g_vgroups = 48;                  // vox_see's walk (it says __vox_start first) may cross more groups than a walk in a shader
 float n_vox_start(float x, float y) { g_vgroups = vox::kSeeGroups; g_vt0 = g_vaim ? vox::aim_start(vcam_now(), g_vaim, x, y) : 0.0f; return g_vt0; }
 int64_t n_vox_walk(float reach) {
-    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit, std::max(g_vt0, 0.0f), g_vgroups);
+    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit, std::max(g_vt0, 0.0f), g_vgroups, g_vgroups == vox::kSeeGroups);   // vox_see alone knows the shapes made of boxes; a shader's own walk takes them as whole blocks
     g_vt0 = 0.0f; g_vgroups = 48;
     return g_vhit.id;
 }
@@ -713,7 +713,7 @@ int64_t n_vox_seefar(float x, float y, float reach) {
 // the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map)
 int64_t n_vox_hi(int64_t i) {
     const vox::WalkHit& h = g_vhit;
-    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : h.kind)))));
+    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : h.kind | h.inner << 8)))));   // (5: bit 8 a face inside its cell, for vox_see)
 }
 float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
 float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit
@@ -1558,6 +1558,7 @@ EC_API int ec_shader_see_info(int k) {
 EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a cart loads: 0 when the host cannot draw the walk pass (the shader then walks itself)
 EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)
 EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); return t.c_str(); }
+EC_API const char* ec_see_glsl_boxes(int kind) { static const std::string t = see_boxes_glsl(); return kind == 0 ? t.c_str() : ""; }
 EC_API const char* ec_see_glsl_endless(void) { static const std::string t = see_glsl_endless(); return t.c_str(); }
 EC_API const char* ec_see_glsl_far(void) { static const std::string t = see_glsl_far(); return t.c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {

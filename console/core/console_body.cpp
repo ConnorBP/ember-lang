@@ -50,39 +50,66 @@ bool liquid_at(int64_t x, int64_t y, int64_t z) {
     return !vx::is_air(v) && (S.blk[v].flags & vx::kFlagLiquid) != 0;
 }
 
+// ---- the boxes a body meets ----
+// Everything solid is a box in 1/4,096 block, lo up to but not with hi: a whole cell for a cube (and for the outside of the world), the one or two boxes of a shape (vox::kShapes) for a
+// shaped block. each_box calls f(lo, hi) for every box that has a point in the space from a to b (both ends counted); f returns true to stop.
+template <class F>
+bool each_box(const int64_t a[3], const int64_t b[3], F f) {
+    const vx::State& S = vx::state();
+    for (int64_t x = cell_of(a[0]); x <= cell_of(b[0]); ++x)
+        for (int64_t y = cell_of(a[1]); y <= cell_of(b[1]); ++y)
+            for (int64_t z = cell_of(a[2]); z <= cell_of(b[2]); ++z) {
+                if (!solid(x, y, z)) continue;
+                const int64_t c[3] = {x * 4096, y * 4096, z * 4096};
+                const vx::Shape* sh = nullptr;
+                if (S.boxes_on) { const int64_t w = vx::world_cell(x, y, z); if (w > 0 && w < 128 && vx::flags_boxes(S.blk[w].flags)) sh = &vx::shape_of(S.blk[w].flags); }
+                for (int k = 0; k < (sh ? sh->n : 1); ++k) {
+                    int64_t lo[3], hi[3];
+                    bool in = true;
+                    for (int i = 0; i < 3; ++i) {
+                        lo[i] = c[i] + (sh ? sh->box[k].lo[i] * 256 : 0);
+                        hi[i] = c[i] + (sh ? sh->box[k].hi[i] * 256 : 4096);
+                        in = in && lo[i] <= b[i] && hi[i] > a[i];
+                    }
+                    if (in && f(lo, hi)) return true;
+                }
+            }
+    return false;
+}
 bool free_box(const Body& b, int64_t x, int64_t y, int64_t z) {
-    for (int64_t a = cell_of(x - b.hw); a <= cell_of(x + b.hw); ++a)
-        for (int64_t c = cell_of(y); c <= cell_of(y + b.hh - 1); ++c)
-            for (int64_t d = cell_of(z - b.hw); d <= cell_of(z + b.hw); ++d)
-                if (solid(a, c, d)) return false;
-    return true;
+    const int64_t lo[3] = {x - b.hw, y, z - b.hw}, hi[3] = {x + b.hw, y + b.hh - 1, z + b.hw};
+    return !each_box(lo, hi, [](const int64_t*, const int64_t*) { return true; });
 }
-bool slab_x(const Body& b, int64_t ex, int64_t y, int64_t z) {
-    for (int64_t c = cell_of(y); c <= cell_of(y + b.hh - 1); ++c)
-        for (int64_t d = cell_of(z - b.hw); d <= cell_of(z + b.hw); ++d)
-            if (solid(ex, c, d)) return true;
-    return false;
-}
-bool slab_z(const Body& b, int64_t ez, int64_t x, int64_t y) {
-    for (int64_t c = cell_of(y); c <= cell_of(y + b.hh - 1); ++c)
-        for (int64_t a = cell_of(x - b.hw); a <= cell_of(x + b.hw); ++a)
-            if (solid(a, c, ez)) return true;
-    return false;
-}
-bool slab_y(const Body& b, int64_t ey, int64_t x, int64_t z) {
-    for (int64_t a = cell_of(x - b.hw); a <= cell_of(x + b.hw); ++a)
-        for (int64_t d = cell_of(z - b.hw); d <= cell_of(z + b.hw); ++d)
-            if (solid(a, ey, d)) return true;
-    return false;
+// A move of `v` along the axis: the plane of the nearest box the body's front enters on the way, false when the way is free. A box the body stands in already does not hold it: it can always leave.
+// `top`: the highest top of the boxes that are in the way of the whole step (what a climb must get over).
+bool blocked(const Body& b, int axis, int64_t v, int64_t* plane, int64_t* top) {
+    int64_t lo[3] = {b.x - b.hw, b.y, b.z - b.hw}, hi[3] = {b.x + b.hw, b.y + b.hh - 1, b.z + b.hw};
+    const int64_t front = v > 0 ? hi[axis] : lo[axis];
+    if (!vx::state().boxes_on && cell_of(front) == cell_of(front + v)) return false;   // whole cells only: nothing new is entered
+    if (v > 0) { lo[axis] = front + 1; hi[axis] = front + v; } else { hi[axis] = front - 1; lo[axis] = front + v; }
+    bool any = false;
+    each_box(lo, hi, [&](const int64_t* l, const int64_t* h) {
+        const int64_t p = v > 0 ? l[axis] : h[axis];
+        if (v > 0 ? p <= front : p > front) return false;   // the front is in this box already
+        if (!any || (v > 0 ? p < *plane : p > *plane)) *plane = p;
+        if (top && (!any || h[1] > *top)) *top = h[1];
+        any = true;
+        return false;
+    });
+    return any;
 }
 bool supported(const Body& b, int64_t x, int64_t y, int64_t z) {
-    const int64_t cy = cell_of(y - 1);
-    return solid(cell_of(x - b.hw), cy, cell_of(z - b.hw)) || solid(cell_of(x + b.hw), cy, cell_of(z - b.hw)) ||
-           solid(cell_of(x - b.hw), cy, cell_of(z + b.hw)) || solid(cell_of(x + b.hw), cy, cell_of(z + b.hw));
+    for (int k = 0; k < 4; ++k) {   // something under one of the four corners, at most half a block down (the next step of a stair is no edge)
+        const int64_t cx = (k & 1) ? x + b.hw : x - b.hw, cz = (k & 2) ? z + b.hw : z - b.hw;
+        const int64_t lo[3] = {cx, vx::state().boxes_on ? y - 2048 : y - 1, cz}, hi[3] = {cx, y - 1, cz};
+        if (each_box(lo, hi, [](const int64_t*, const int64_t*) { return true; })) return true;
+    }
+    return false;
 }
-bool try_step(Body& b, int64_t nx, int64_t nz, bool wet) {
-    if (!(b.flags & kStepsUp) || !b.ground || wet) return false;
-    const int64_t ny = (cell_of(b.y) + 1) * 4096;
+// up onto what is in the way: at most one block, exactly as high as it stands (half a block for a slab, twice half a block for a stair)
+bool try_step(Body& b, int64_t nx, int64_t nz, bool wet, int64_t top) {
+    if (!(b.flags & kStepsUp) || !b.ground || wet || top > b.y + 4096) return false;
+    const int64_t ny = top;
     if (free_box(b, b.x, ny, b.z) && free_box(b, nx, ny, nz)) {
         b.x = nx; b.z = nz; b.y = ny;
         return true;
@@ -163,10 +190,10 @@ int64_t step(int64_t i) {
     // x
     if (b.vx != 0) {
         const int64_t nx = b.x + b.vx;
-        const int64_t oe = cell_of(b.vx > 0 ? b.x + b.hw : b.x - b.hw), ne = cell_of(b.vx > 0 ? nx + b.hw : nx - b.hw);
-        if (ne != oe && slab_x(b, ne, b.y, b.z)) {
-            if (try_step(b, nx, b.z, wet)) bits |= kSteppedUp;
-            else { b.x = b.vx > 0 ? ne * 4096 - b.hw - 1 : (ne + 1) * 4096 + b.hw; b.vx = 0; bits |= kHitX; }
+        int64_t plane = 0, top = 0;
+        if (blocked(b, 0, b.vx, &plane, &top)) {
+            if (try_step(b, nx, b.z, wet, top)) bits |= kSteppedUp;
+            else { b.x = b.vx > 0 ? plane - b.hw - 1 : plane + b.hw; b.vx = 0; bits |= kHitX; }
         } else if (!(careful && !supported(b, nx, b.y, b.z))) {
             b.x = nx;
         }
@@ -174,10 +201,10 @@ int64_t step(int64_t i) {
     // z
     if (b.vz != 0) {
         const int64_t nz = b.z + b.vz;
-        const int64_t oe = cell_of(b.vz > 0 ? b.z + b.hw : b.z - b.hw), ne = cell_of(b.vz > 0 ? nz + b.hw : nz - b.hw);
-        if (ne != oe && slab_z(b, ne, b.x, b.y)) {
-            if (try_step(b, b.x, nz, wet)) bits |= kSteppedUp;
-            else { b.z = b.vz > 0 ? ne * 4096 - b.hw - 1 : (ne + 1) * 4096 + b.hw; b.vz = 0; bits |= kHitZ; }
+        int64_t plane = 0, top = 0;
+        if (blocked(b, 2, b.vz, &plane, &top)) {
+            if (try_step(b, b.x, nz, wet, top)) bits |= kSteppedUp;
+            else { b.z = b.vz > 0 ? plane - b.hw - 1 : plane + b.hw; b.vz = 0; bits |= kHitZ; }
         } else if (!(careful && !supported(b, b.x, b.y, nz))) {
             b.z = nz;
         }
@@ -185,19 +212,16 @@ int64_t step(int64_t i) {
     // y
     b.ground = false;
     if (b.vy != 0) {
-        const int64_t ny = b.y + b.vy;
-        if (b.vy > 0) {
-            const int64_t ne = cell_of(ny + b.hh - 1);
-            if (ne != cell_of(b.y + b.hh - 1) && slab_y(b, ne, b.x, b.z)) { b.y = ne * 4096 - b.hh; b.vy = 0; bits |= kHitHead; }
-            else b.y = ny;
-        } else {
-            const int64_t ne = cell_of(ny);
-            if (ne != cell_of(b.y) && slab_y(b, ne, b.x, b.z)) { b.y = (ne + 1) * 4096; b.vy = 0; b.ground = true; }
-            else b.y = ny;
-        }
+        int64_t plane = 0;
+        if (!blocked(b, 1, b.vy, &plane, nullptr)) b.y += b.vy;
+        else if (b.vy > 0) { b.y = plane - b.hh; b.vy = 0; bits |= kHitHead; }
+        else { b.y = plane; b.vy = 0; b.ground = true; }
     }
     // a body at rest on the floor stays "on ground" (nothing moved it down this tick)
-    if (!b.ground && b.vy == 0 && solid(cell_of(b.x), cell_of(b.y - 1), cell_of(b.z)) && (b.y & 4095) == 0) b.ground = true;
+    if (!b.ground && b.vy == 0) {
+        const int64_t under[3] = {b.x, b.y - 1, b.z};
+        if (each_box(under, under, [&](const int64_t*, const int64_t* h) { return h[1] == b.y; })) b.ground = true;
+    }
     if (b.ground) bits |= kOnGround;
     const bool wet2 = liquid_at(cell_of(b.x), cell_of(b.y + 640), cell_of(b.z));
     if (wet2) bits |= kWet;

@@ -222,7 +222,7 @@ function v1Section() {
   s.cmd(17); s.tick(0); run(s, 5);
   const b = store.best(0);
   const v = b ? (b.bytes[4] | (b.bytes[5] << 8)) : 0;
-  check(v === 2, 'v1: the next save is written as version 2');
+  check(v === 3, 'v1: the next save is written as version 3 (version 2 was before the blocks had shapes)');
 }
 
 // ------------------------------------------------------------------------------------------------------------ the scripted player

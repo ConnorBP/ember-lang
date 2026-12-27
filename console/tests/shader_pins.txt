@@ -1,5 +1,5 @@
-console/carts/cairnlight.ember 0 52783 80c207d61dfb32e4
-console/carts/cairnlight.ember 1 37671 540d7d9d0dadb956
+console/carts/cairnlight.ember 0 53085 644bac2b1d34cb46
+console/carts/cairnlight.ember 1 37973 53f4453672333492
 console/carts/drift_rock.ember 0 7917 1a14a8352b55ea21
 console/carts/kiln_stack.ember 0 5673 2cd7c78c42e86b7e
 console/carts/lantern_cross.ember 0 15896 898e8e9a510cf003
@@ -28,7 +28,7 @@ console/examples/shaders/pond.ember 1 2733 57e148f02a3c1bf0
 console/examples/shaders/pond.ember 2 4574 2505507f55766308
 console/examples/shaders/sand.ember 0 10567 b27f029cd577dc0c
 console/examples/shaders/sand.ember 1 11178 728cc8b3d64bfa88
-console/examples/shaders/sunlit.ember 0 24904 ab3ea8b9c77b8da6
+console/examples/shaders/sunlit.ember 0 25087 297a05e06177507b
 console/examples/shaders/tilemap.ember 0 4719 8e5b5a650c020d2e
 console/examples/shaders/tunnel.ember 0 5107 9ed563641751bad1
 console/examples/shaders/voxel.ember 0 6893 329eafaca9fe7bb7
@@ -38,6 +38,7 @@ console/examples/voxel.ember 0 16721 47ac6317f1079025
 console/tests/shaders/array_far.ember 0 4366 490797d6891b94eb
 console/tests/shaders/arrays.ember 0 4769 a4051bbd664222aa
 console/tests/shaders/bits.ember 0 11245 9ca173796cd06bb3
+console/tests/shaders/block_shapes.ember 0 23134 68c7e3caf9bfc336
 console/tests/shaders/coarse.ember 0 4056 7ad0b2cbf9bcb9a9
 console/tests/shaders/grid_heat.ember 0 2601 343495875ae8c3f2
 console/tests/shaders/grid_heat.ember 1 4306 753d97cae741eabb
@@ -79,14 +80,15 @@ console/tests/shaders_vox/big.ember refused
 console/tests/shaders_vox/changes.ember 0 23875 f6caa084dfa940d5
 console/tests/shaders_vox/endless_view.ember 0 31478 f7e85a1d9fed7bc9
 console/tests/shaders_vox/endless_view.ember 1 31971 47e49c8004eff115
-console/tests/shaders_vox/far_view.ember 0 32479 583099c7f3b437b2
-console/tests/shaders_vox/far_view.ember 1 33662 7e35df3d1269bc99
+console/tests/shaders_vox/far_view.ember 0 32598 ac92fa5caea11552
+console/tests/shaders_vox/far_view.ember 1 33781 260eb085cb31eb55
 console/tests/shaders_vox/hostile.ember 0 23924 d1680333cffcf7bb
 console/tests/shaders_vox/looktable.ember 0 23133 c9e6f3ed9ac085b9
 console/tests/shaders_vox/plants.ember 0 25348 eb07a3a26b2f6ddb
+console/tests/shaders_vox/shapes_view.ember 0 23134 68c7e3caf9bfc336
 console/tests/shaders_vox/skin_view.ember 0 25286 3c6c99d198d56b0e
 console/tests/shaders_vox/skin_walk.ember 0 24368 0073c7de77c247f9
 console/tests/shaders_vox/sprites.ember 0 23918 1b7d40d5277f8f58
-console/tests/shaders_vox/sun_view.ember 0 24905 17128eae25931dbb
+console/tests/shaders_vox/sun_view.ember 0 25088 503bee1aec5d7cb4
 console/tests/shaders_vox/view.ember 0 23276 d4be754c68ed532a
 console/tests/shaders_vox/writes.ember refused
