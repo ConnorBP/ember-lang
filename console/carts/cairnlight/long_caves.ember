@@ -81,6 +81,8 @@ fn ll_caves(x0: i64, z0: i64) {
 }
 // roots, kale and ores by the hash of the piece (a few tries each: sow_tick sows 1 in 90 columns with roots, 1 in 110 with kale, 12 in 400 with ore)
 fn ll_try(x0: i64, z0: i64, k: i64) -> i64 { return hash(g_ll_seed * 7919 + (x0 >> 4) * 17 + k, (z0 >> 4) * 29 + 5 + k * 3); }
+// what an ore in the stone is, of eight: three emberstone where it lies deep (tin higher up), three tin, two copper. A hash of its own: hash gives 16 bits, and the try's are spent on the place
+fn ll_ore_kind(x0: i64, z0: i64, k: i64, y: i64) -> i64 { let r: i64 = (ll_try(x0, z0, k + 40) >> 5) & 7; return r < 3 ? (y <= 8 ? 0 : 3) : (r < 6 ? 3 : 6); }
 fn ll_scatter(x0: i64, z0: i64) {
     for (let mut a: i64 = 0; a < 3; a += 1) { for (let mut c: i64 = 0; c < 3; c += 1) {          // trees: one in a cell of 4 x 4, never in the piece's last cells
         let x: i64 = x0 + a * 4 + 2; let z: i64 = z0 + c * 4 + 2; let v: i64 = ll_g[(a * 4 + 2) * 16 + c * 4 + 2];
@@ -95,6 +97,6 @@ fn ll_scatter(x0: i64, z0: i64) {
     }
     for (let mut k: i64 = 0; k < 8; k += 1) {          // ore in the stone, 6 to 14 blocks down
         let q: i64 = ll_try(x0, z0, k + 9) >> 2; let v: i64 = ll_g[q & 255]; let y: i64 = 6 + (q >> 8) % 9;
-        if (y <= (v & 255) - 5 && ((v >> 8) & 15) != LL_CINDER && vox_get(x0 + ((q & 255) >> 4), y, z0 + (q & 15)) == B_SLATE) { ll_ore(x0 + ((q & 255) >> 4), y, z0 + (q & 15), (q >> 12) % 8 < 3 ? (y <= 8 ? 0 : 3) : (q >> 12) % 8 < 6 ? 3 : 6); }
+        if (y <= (v & 255) - 5 && ((v >> 8) & 15) != LL_CINDER && vox_get(x0 + ((q & 255) >> 4), y, z0 + (q & 15)) == B_SLATE) { ll_ore(x0 + ((q & 255) >> 4), y, z0 + (q & 15), ll_ore_kind(x0, z0, k, y)); }
     }
 }

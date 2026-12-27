@@ -130,7 +130,7 @@ async function mouthStats(seeds, mut, kinds) {
   }
   return counts;
 }
-const mouthsOk = (counts) => { const n = counts.length, m = counts.reduce((x, y) => x + y, 0) / (n || 1), few = n < 8; return n > 0 && Math.max(...counts) <= 20 && (few || counts.filter((c) => c >= 3 && c <= 15).length >= 0.7 * n) && m >= (few ? 5 : 6) && m <= (few ? 12 : 10); };          // about 8 a march (plan 4.6: the rule is noise, so a march has 1 to 16): the mean of the run is held to 6..10, nine in ten marches to 3..15
+const mouthsOk = (counts) => { const n = counts.length, m = counts.reduce((x, y) => x + y, 0) / (n || 1), few = n < 8; return n > 0 && Math.max(...counts) <= 20 && (few || counts.filter((c) => c >= 3 && c <= 15).length >= 0.7 * n) && m >= (few ? 5 : 6) && m <= (few ? 12 : 10); };          // about 8 a march (plan 4.6: the rule is noise, so a march has 1 to 16): the mean of the run is held to 6..10, seven in ten marches to 3..15, none over 20
 // 6. villages: every house has its door in the wall that looks to the square (the shapes' side ids 33, 70, 71, 72 for the sides +z, +x, -z, -x, two blocks high), one thing of its trade at the back wall, and dark windows
 const LOTX = [-17, -6, 5, 16, -17, 16, -17, -6, 5, 16], LOTZ = [-16, -17, -16, -17, -3, -3, 13, 14, 13, 14];
 const FACE = (k) => (k < 4 ? 0 : k === 4 ? 1 : k === 5 ? 3 : 2), DOORID = [33, 70, 71, 72], TRADE = [18, 24, 13, 14, 21], WINDARK = 107;
@@ -287,6 +287,112 @@ async function placesOf(s) {
   if (kinds.size < 4) { ok = false; console.log('  only the kinds ' + [...kinds].join(',') + ' of the small places found'); }
   return ok;
 }
+// 14. the huts of home stand where the first minutes need them: dry, on home's own land (before the river of their way), for every seed
+const ALL_SEEDS = Array.from({ length: 20 }, (_, i) => (i * 7919 + 3) % 100003);
+async function hutsDry(s) {
+  let ok = true;
+  for (const seed of ALL_SEEDS) {
+    s.seed(seed);
+    for (let i = 0; i < 3; i++) {
+      const [x, y, z] = s.op(9, 5, i); const m = s.op(9, 1, x, z); let lo = y; for (const [dx, dz] of [[2, 2], [2, -2], [-2, 2], [-2, -2]]) lo = Math.min(lo, s.op(5, x + dx, z + dz)[0]);
+      if (lo <= 17 || m[0] !== 0 || m[1] !== 0) { ok = false; console.log('  seed ' + seed + ': home hut ' + i + ' at ' + [x, y, z] + ' stands in water (ground ' + lo + ') or in the land of march ' + m); }
+    }
+  }
+  return ok;
+}
+// 15. no road runs into a house: the road to the east fire passes the village (which lies east of its fire) on the other side
+const VILLAGE_MARCHES = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [3, 2], [-4, 5], [2, -6], [5, 1], [-2, -3], [6, -4], [-7, 2]];
+async function villageRoads(s) {
+  let hits = 0, n = 0;
+  for (const seed of ALL_SEEDS) { s.seed(seed); for (const [mx, mz] of VILLAGE_MARCHES) { const r = s.op(31, mx, mz)[0]; if (r < 0) continue; n++; if (r > 0) { hits++; console.log('  seed ' + seed + ': the east road of march ' + [mx, mz] + ' runs through a house (' + r + ' places)'); } } }
+  return n >= 100 && hits === 0;
+}
+// 16. the far map says the things of the land, each against the blocks: the tower, the roofs, the trees, the decks and the gap of a bridge, the sand round the Sands' tower, the ice of a Rime lake only where one is
+const farAt = (s, x, z) => { const v = s.op(3, x, z)[0]; return [v & 255, v >> 8]; };          // [the first free cell, the block]
+const topAt = (s, x, z) => { const col = s.op(10, x, z); let y = 63; while (y > 0 && col[y] === 0) y--; return [y + 1, col[y]]; };
+const FB = { LEAF: 7, RLEAF: 98, ROOFS: [104, 105, 102, 41, 107] };
+async function farTower(s) {
+  let ok = true;
+  for (const kind of [LAND.MEADOW, LAND.WOOD]) {
+    const m = findMarch(s, kind, 0); const [bx, by, bz] = s.op(9, 2, m[0], m[1]); s.settle(bx, bz, 112); const f = farAt(s, bx, bz);
+    if (kind === LAND.MEADOW && !(f[1] === BLOCK.CAIRN && Math.abs(f[0] - by) <= 1)) { ok = false; console.log('  far: the tower of march ' + m + ' is ' + f + ', the bowl is at ' + by); }
+    if (kind === LAND.WOOD && !(f[1] === BLOCK.RLEAF && f[0] >= by)) { ok = false; console.log('  far: the Emberwood tower of march ' + m + ' is ' + f + ', the bowl is at ' + by); }
+  }
+  return ok;
+}
+async function farRoofs(s) {
+  const v = s.op(9, 3, 0, 0); const [, vx, vy, vz] = v; s.settle(vx, vz, 112); let n = 0, ok = true;
+  for (let k = 0; k < 10; k++) {
+    const hx = vx + LOTX[k], hz = vz + LOTZ[k]; if (!(s.op(7, hx + 3, vy, hz + 2)[0] > 0 && s.op(7, hx + 3, vy + 1, hz + 2)[0] > 0)) continue;
+    n++; const f = farAt(s, hx, hz), t = topAt(s, hx, hz);
+    if (Math.abs(f[0] - t[0]) > 1 || f[0] < vy + 5 || !FB.ROOFS.includes(f[1])) { ok = false; console.log('  far: house ' + k + ' is ' + f + ', its roof ends at ' + t[0] + ' (the flat is at ' + vy + ')'); }
+  }
+  return ok && n >= 5;
+}
+async function farTrees(s) {          // the trees of home's west (the Emberwood), 60 blocks west of its fire
+  const [bx, , bz] = s.op(9, 2, -1, 0); let n = 0, good = 0;
+  for (const [ox, oz] of [[-60, 40], [-60, -40]]) {
+    s.settle(bx + ox, bz + oz, 112);
+    for (let x = ((bx + ox - 24) >> 2 << 2) + 2; x < bx + ox + 24; x += 4) for (let z = ((bz + oz - 24) >> 2 << 2) + 2; z < bz + oz + 24; z += 4) {
+      const gr = s.op(5, x, z)[0], t = topAt(s, x, z); if (!((t[1] === FB.RLEAF || t[1] === FB.LEAF) && t[0] >= gr + 5)) continue;
+      n++; const f = farAt(s, x, z); if ((f[1] === FB.RLEAF || f[1] === FB.LEAF) && f[0] >= gr + 5) good++;
+    }
+  }
+  if (!(n >= 10 && good >= 0.9 * n)) console.log('  far: ' + good + ' of ' + n + ' trees of the Emberwood are trees on the far map');
+  return n >= 10 && good >= 0.9 * n;
+}
+async function farDecks(s) {          // home's bridges to the east (whole) and the north (a gap of 6): a deck where boards lie, water where they do not
+  let deck = 0, deckGood = 0, gap = 0, gapGood = 0;
+  for (const [ax, az, k] of [[0, 0, 0], [0, -1, 1]]) {
+    const l = s.op(13, ax, az, k, 0, 0)[0]; const mid = s.op(13, ax, az, k, l >> 1, l >> 1); s.settle(mid[1], mid[2], 112);
+    const r = s.op(14, ax, az, k, Math.max(0, (l >> 1) - 60), Math.min(l, (l >> 1) + 60));
+    for (let i = 0; i + 4 < r.length - 2; i += 5) {
+      const x = r[i], z = r[i + 1]; if (r[i + 4] > 16) continue;
+      const here = s.op(7, x, DECK_Y, z)[0] === BLOCK.BOARDS, round = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].some(([dx, dz]) => s.op(7, x + dx, DECK_Y, z + dz)[0] === BLOCK.BOARDS);
+      const f = farAt(s, x, z);
+      if (here) { deck++; if (f[1] === BLOCK.BOARDS) deckGood++; } else if (!round) { gap++; if (f[1] !== BLOCK.BOARDS) gapGood++; }
+    }
+  }
+  const ok = deck >= 8 && deckGood >= 0.8 * deck && gap >= 3 && gapGood >= 0.6 * gap;
+  if (!ok) console.log('  far: ' + deckGood + ' of ' + deck + ' places of a deck are a deck on the far map, ' + gapGood + ' of ' + gap + ' places of the gap are open');
+  return ok;
+}
+async function farSand(s) {
+  const m = findMarch(s, LAND.SANDS, 0); const [bx, , bz] = s.op(9, 2, m[0], m[1]); s.settle(bx, bz, 112); let ok = true;
+  for (const [dx, dz] of [[4, 0], [-7, 3], [0, 10], [6, -6]]) { const f = farAt(s, bx + dx, bz + dz), t = topAt(s, bx + dx, bz + dz); if (Math.abs(f[0] - t[0]) > 2 || f[1] !== BLOCK.SAND) { ok = false; console.log('  far: the sand round the tower of march ' + m + ' at ' + [dx, dz] + ' is ' + f + ', the land ends at ' + t[0]); } }
+  return ok;
+}
+async function farRime(s) {          // the far map shows a lake's ice round a Rime tower where the land has the lake, and only there
+  let lakes = 0, bare = 0, ok = true; const list = [[0, -1]]; for (let i = 0; i < 6; i++) { const m = findMarch(s, LAND.RIME, i); if (m && !(m[0] === 0 && m[1] === -1)) list.push(m); }
+  for (const m of list) {
+    const [bx, by, bz] = s.op(9, 2, m[0], m[1]); s.settle(bx, bz, 112); const lake = s.op(7, bx + 8, by - LL_BOWL - 1, bz)[0] === BLOCK.ICE; const f = farAt(s, bx + 8, bz);
+    if (lake) lakes++; else bare++;
+    if ((f[1] === BLOCK.ICE) !== lake) { ok = false; console.log('  far: the Rime tower of march ' + m + (lake ? ' stands on a lake that the far map does not show' : ' has no lake, the far map shows ice')); }
+  }
+  return ok && lakes >= 1 && bare >= 1;
+}
+// 17. what lies in the ground and grows on it (nothing is sown later in this world): emberstone, tin and copper in the stone, cellarcaps in the caves, roots on the turf, kale on the Rime's snow, reeds in the Fens
+const ORE = { emberstone: 8, tin: 28, copper: 29, cellarcap: 23, ashroot: 22, rimekale: 45, reeds: 19 };
+async function groundOf(s) {
+  const sum = {}; for (const k of Object.keys(ORE)) sum[k] = 0;
+  for (const [mx, mz] of [[0, 0], [0, -1], [0, 1]]) {          // home's meadow, the Rime north of it, the Fens south of it
+    const [bx, , bz] = s.op(9, 2, mx, mz); const cx = bx - 60, cz = bz + 50; s.settle(cx, cz, 64);
+    for (const [k, id] of Object.entries(ORE)) sum[k] += s.op(8, cx - 40, 0, cz - 40, cx + 39, 63, cz + 39, id)[0];
+  }
+  const ok = sum.emberstone >= 30 && sum.tin >= 30 && sum.copper >= 30 && sum.cellarcap >= 5 && sum.ashroot >= 10 && sum.rimekale >= 3 && sum.reeds >= 30;
+  if (!ok) console.log('  in three squares of 80 x 80: ' + JSON.stringify(sum));
+  return ok;
+}
+// 18. a waystone stands beside the road every 12 blocks: along home's dry road to the west, at seven places of ten
+async function waystonesOf(s) {
+  const l = s.op(13, -1, 0, 0, 0, 0)[0]; let want = 0, got = 0;
+  for (let t = 24; t < l - 24; t += 12) {
+    const [, x, z] = s.op(13, -1, 0, 0, t, t); s.settle(x, z, 64); want++;
+    if (s.op(8, x - 3, 0, z - 3, x + 3, 63, z + 3, 46)[0] > 0) got++;
+  }
+  if (!(want >= 10 && got >= 0.7 * want)) console.log('  ' + got + ' waystones at ' + want + ' places of the road');
+  return want >= 10 && got >= 0.7 * want;
+}
 async function main() {
   if (process.env.LL_COLOURS) {          // a table of the distances between the lands (for tuning)
     const names = ['Meadows', 'Emberwood', 'Fens', 'Teeth', 'Rime', 'Sands', 'Kettles', 'Cinder'];
@@ -350,6 +456,19 @@ async function main() {
   }
   check(fg >= 0.98 * fn, 'the far map is within 3 blocks of the land in 98% of ' + fn + ' cells (' + fg + ')');
   await control('a far map one block off by six', mutate('long_far.ember', 'return far(h, ll_top(b, h, x, z));', 'return far(h + 6, ll_top(b, h, x, z));'), async (c) => { const [g, n] = await farOf(c, 7, 4); return g >= 0.98 * n; });
+  for (const seed of SEEDS.slice(0, QUICK ? 1 : 4)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed);
+    const parts = [await farTower(c), await farRoofs(c), await farTrees(c), await farDecks(c), await farSand(c), await farRime(c)];
+    check(parts.every((p) => p), 'seed ' + seed + ': the far map shows the tower, the roofs, the trees, the decks and the gap of a bridge, the sand of the Sands and the ice of a Rime lake where the land has them');
+    s.other.push(...c.other);
+  }
+  await control('a far map without towers', mutate('long_far.ember', 'if (cd <= 3) { return far(min(h + LL_BOWL', 'if (cd <= 0 - 1) { return far(min(h + LL_BOWL'), farTower);
+  await control('a far map without houses', mutate('long_far.ember', 'if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }', ''), farRoofs);
+  await control('a far map without trees', (tx, n) => (n === 'long_far.ember' ? tx.replace('if (!near && ll_tree(', 'if (h < 0 && ll_tree(').replace('if (b == LL_WOOD && !near && (', 'if (h < 0 && (') : undefined), farTrees);
+  await control('a far map without decks', mutate('long_far.ember', 'if (ll_far_deck(x, z)) { return far(LL_SEA + 3, B_BOARDS); }', ''), farDecks);
+  await control('a far map whose bridges have no gap', mutate('long_far.ember', 'return t < ll_bs_g0 || t >= ll_bs_g1 ? 1 : 0;', 'return 1;'), farDecks);
+  await control('a far map without the sand round the Sands\' tower', mutate('long_far.ember', 'if (b == LL_SANDS && cd <= 20) { return ll_far_sand(x, z, h, ll_o_i); }', ''), farSand);
+  await control('a far map with ice round every Rime tower', mutate('long_far.ember', 'if (ll_lake_here(ll_t_ax[ll_o_i], ll_t_az[ll_o_i])) { return far(fy, B_ICE); }', '{ return far(fy, B_ICE); }'), farRime);
   // 8. order independence
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
     const a = await lib.session(REPO, MODULE, undefined, seed), b = await lib.session(REPO, MODULE, undefined, seed);
@@ -399,6 +518,20 @@ async function main() {
   // 13. places
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 6)) { const c = await lib.session(REPO, MODULE, undefined, seed); check(await placesOf(c), 'seed ' + seed + ': three huts with a crate by home, and the hut, the ring, the crater and the watch post of the lots stand as they should'); s.other.push(...c.other); }
   await control('huts without their crate', mutate('long_places.ember', '    ll_s(cx, hy, cz, B_CRATE);\n}\nfn ll_ring', '}\nfn ll_ring'), placesOf);
+  // 14. and 15.
+  check(await hutsDry(await lib.session(REPO, MODULE)), 'the three huts of home stand dry and on home\'s own land for 20 seeds');
+  await control('huts at 110 blocks whatever lies there', mutate('long_places.ember', 'if (ll_hh_ok(ll_hh_x[i], ll_hh_z[i])) { return; }', 'if (c >= 0) { return; }'), hutsDry);
+  check(await villageRoads(await lib.session(REPO, MODULE)), 'no road to the east fire runs through a house of its village (20 seeds, 12 marches)');
+  await control('villages on either side of their road by a hash', mutate('long_land.ember', '(march_z(ax + 1, az) < z ? 44 : 0 - 44)', '(((hv >> 7) & 1) == 0 ? 44 : 0 - 44)'), villageRoads);
+  // 17. and 18.
+  for (const seed of SEEDS.slice(0, QUICK ? 1 : 4)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed);
+    check(await groundOf(c), 'seed ' + seed + ': emberstone, tin and copper lie in the stone, cellarcaps in the caves, roots, kale and reeds grow');
+    check(await waystonesOf(c), 'seed ' + seed + ': a waystone stands beside the road every 12 blocks');
+    s.other.push(...c.other);
+  }
+  await control('ores whose kind hangs on bits the hash does not have (no copper)', mutate('long_caves.ember', 'll_ore_kind(x0, z0, k, y)); }', '(q >> 12) % 8 < 3 ? (y <= 8 ? 0 : 3) : (q >> 12) % 8 < 6 ? 3 : 6); }'), groundOf);
+  await control('roads without waystones', mutate('long_roads.ember', 'll_rd[x * 16 + z] == 0) { ll_rd[x * 16 + z] = 8; }', 'll_rd[x * 16 + z] == 0) { ll_rd[x * 16 + z] = 0; }'), waystonesOf);
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');
