@@ -1,0 +1,115 @@
+// cairnlight_land_lib.cjs - a session for cairnlight_land_test.cjs: a small cart made of the real files of the Long Land's rule (long_blocks, long_land and the files
+// it imports), the block names of looks.ember, mathx.ember and a driver, run in a real Ember Pocket module (wasm or wasm2js in node). The land is made by the console's own
+// @land path: the driver only moves the camera and reads blocks (op 1, 6, 7, 10, 12). Op 2 calls the rule directly (its units; a piece it writes outside of itself is not
+// clipped there, so nothing but the units is read from that). `mut(text, name)` may return changed text for a file (the controls of the test). ASCII only.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const DRIVER = String.raw`
+@entry
+fn dr_start() {
+    palette(r"""
+        10141f:NIGHT 5f9fd0:SKY d3e3ea:HAZE 9fbdd2:FAR
+        2a6468:MOSS 63b39a:MEADOW b5654a:CLAY e5cf93:SAND
+        525a70:CLIFF a39b8f:ROCK f2f7ff:SNOW 24608f:DEEP
+        49aec4:SHALLOW fff0b0:SUN d8453a:POPPY d9a441:OCHRE
+    """);
+    vox_endless(1);
+}
+global dr_x: i64 = 0; global dr_z: i64 = 0; global dr_sink: i64 = 0;
+fn dr_piece_hash(x0: i64, z0: i64) -> i64 {
+    let mut h: i64 = 7;
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { for (let mut y: i64 = 0; y < 64; y += 1) { h = (h * 31 + vox_get(x, y, z) + 1) & 0xFFFFFFF; } } }
+    return h;
+}
+fn dr_count(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, id: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut x: i64 = x0; x <= x1; x += 1) { for (let mut z: i64 = z0; z <= z1; z += 1) { for (let mut y: i64 = y0; y <= y1; y += 1) { if (vox_get(x, y, z) == id) { n += 1; } } } }
+    return n;
+}
+fn dr_api(k: i64, a: i64, b: i64) {
+    if (k == 0) { g_ll_seed = a; }
+    if (k == 1) { march_at(a, b); tracen(g_ma_x); tracen(g_ma_z); }
+    if (k == 2) { fire_bowl(a, b); tracen(g_fb_x); tracen(g_fb_y); tracen(g_fb_z); }
+    if (k == 3) { tracen(village_at(a, b) ? 1 : 0); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
+    if (k == 4) { fire_vent(a, b); tracen(g_fv_x); tracen(g_fv_y); tracen(g_fv_z); }
+    if (k == 5) { home_hut(a); tracen(g_hh_x); tracen(g_hh_y); tracen(g_hh_z); }
+}
+@on_tick
+fn tick() {
+    let op: i64 = load(50); if (op != 0) { save(50, 0); }
+    if (op == 0 || op == 1) {
+        if (op == 1) { dr_x = load(51); dr_z = load(52); }
+        vox_cam(dr_x * 256, 40 * 256, dr_z * 256); vox_look(0, 0, 20, 0);
+        if (op == 1) { tracen(vox_ready()); }
+    }
+    if (op == 2) { ll_land(load(51), load(52)); }
+    if (op == 3) { tracen(ll_far(load(51), load(52))); }
+    if (op == 4) { let mx: i64 = load(51); let mz: i64 = load(52); tracen(march_kind(mx, mz)); tracen(march_x(mx, mz)); tracen(march_z(mx, mz)); tracen(is_great(mx, mz) ? 1 : 0); tracen(ll_fire_y(march_kind(mx, mz), march_x(mx, mz), march_z(mx, mz))); }
+    if (op == 5) { tracen(ll_ground(load(51), load(52))); tracen(ll_o_b); tracen(ll_t_ax[ll_o_i]); tracen(ll_t_az[ll_o_i]); tracen(ll_t_x[ll_o_i]); tracen(ll_t_z[ll_o_i]); }
+    if (op == 6) { tracen(dr_piece_hash(load(51), load(52))); }
+    if (op == 7) { tracen(vox_get(load(51), load(52), load(53))); }
+    if (op == 8) { tracen(dr_count(load(51), load(52), load(53), load(54), load(55), load(56), load(57))); }
+    if (op == 9) { dr_api(load(51), load(52), load(53)); }
+    if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
+    if (op == 10) { for (let mut y: i64 = 0; y < 64; y += 1) { tracen(vox_get(load(51), y, load(52))); } }
+}
+@shader
+fn dr_view(x: f32, y: f32) -> i64 { return 1; }
+`;
+
+function loadFiles(repo, mut) {
+  const dir = path.join(repo, 'console', 'carts', 'cairnlight');
+  const rd = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
+  const consts = rd('looks.ember').split('\n').filter((l) => /^const B_[A-Z_0-9]+: i64 = \d+;/.test(l)).join('\n') + '\n';
+  const files = { 'consts.ember': consts, 'driver.ember': DRIVER + '\n', 'mathx.ember': rd('mathx.ember') };
+  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|village|caves|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
+  if (mut) for (const n of Object.keys(files)) { const m = mut(files[n], n); if (m !== undefined) files[n] = m; }
+  files['main.ember'] = 'import "consts.ember";\nimport "mathx.ember";\nimport "long_blocks.ember";\nimport "long_land.ember";\nimport "driver.ember";\n';
+  return files;
+}
+function cartText(repo, mut) {
+  const Bundle = require(path.join(repo, 'web', 'console', 'cart_bundle.js'));
+  const b = Bundle.bundle({ files: loadFiles(repo, mut), entry: 'main.ember' });
+  if (b.rows.length) throw new Error('bundle: ' + JSON.stringify(b.rows));
+  return b.text;
+}
+
+// a session: s.op(n, a, b, ...) runs one tick of the driver and returns the numbers it traced; s.other are the lines of the log that are not numbers (the cart must make none)
+async function session(repo, modPath, mut, seed) {
+  const M = await require(path.resolve(modPath))();
+  M._ec_set_limits(400000000, 10000000, 256); M._ec_set_seed(1); M._ec_log_clear();
+  const b = new TextEncoder().encode(cartText(repo, mut));
+  M.HEAPU8.set(b, M._ec_src_buffer(b.length));
+  const rc = M._ec_load(b.length, 1);
+  const diag = M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len());
+  if (rc !== 0) throw new Error('the test cart does not load: ' + diag);
+  M._ec_log_clear();
+  const s = { M, other: [], units: 0, base: 0, ticks: 0 };
+  const setSlot = (i, v) => { M.HEAP32[(M._ec_saves() >> 2) + i] = v; };
+  s.op = (op, ...a) => {
+    setSlot(50, op); a.forEach((v, i) => setSlot(51 + i, v | 0));
+    const r = M._ec_tick_ex(0, 0, 0, 0, 0);
+    if (r !== 0) throw new Error('tick rc ' + r + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+    s.units = M._ec_stat(1); s.ticks++;
+    const t = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len()); M._ec_log_clear();
+    const nums = [];
+    for (const l of t.split('\n')) { if (!l) continue; if (/^-?\d+$/.test(l)) nums.push(+l); else s.other.push(l); }
+    return nums;
+  };
+  s.seed = (v) => s.op(9, 0, v);
+  // the camera to (x, z) and ticks until the land round it is made (vox_ready 64 or more); returns the ticks it took
+  s.settle = (x, z, want) => {
+    let n = 0;
+    for (; n < 4000; n++) { const r = s.op(1, x, z); if (r[0] >= (want || 64)) break; }
+    if (n >= 4000) throw new Error('the land at ' + x + ',' + z + ' was not made in 4000 ticks');
+    return n;
+  };
+  s.measureBase = () => { for (let i = 0; i < 3; i++) s.op(0); s.op(0); s.base = s.units; };
+  if (seed !== undefined) s.seed(seed);
+  s.op(1, 160, 160);
+  s.measureBase();
+  return s;
+}
+module.exports = { session, cartText, loadFiles };

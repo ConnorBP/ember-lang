@@ -1,0 +1,37 @@
+// THE LONG LAND: what the other packages ask of the rule (plan_LONG_LAND.md, section 7). Every answer is a pure function of the seed and the place; the answer of a function
+// that gives more than one number is left in globals, as the plan's packages expect: march_at -> g_ma_x, g_ma_z; fire_bowl -> g_fb_*; village_at -> g_vp_*; fire_vent -> g_fv_*; home_hut -> g_hh_*.
+// None of them writes a block or touches the piece's cache but through ll_gather (which is keyed on the place and the seed).
+global g_ma_x: i64 = 0; global g_ma_z: i64 = 0;
+global g_fb_x: i64 = 0; global g_fb_y: i64 = 0; global g_fb_z: i64 = 0;
+global g_vp_x: i64 = 0; global g_vp_y: i64 = 0; global g_vp_z: i64 = 0;
+global g_fv_x: i64 = 0; global g_fv_y: i64 = 0; global g_fv_z: i64 = 0;
+global g_hh_x: i64 = 0; global g_hh_y: i64 = 0; global g_hh_z: i64 = 0;
+
+// whose land is the column (x, z): the march (mx, mz) of the nearest fire, with the border bent as the ground bends it
+fn march_at(x: i64, z: i64) { ll_ground(x, z); g_ma_x = ll_t_ax[ll_o_i]; g_ma_z = ll_t_az[ll_o_i]; }
+// the cell of the flame: the fire's ground and the height of the tower (the tower's top stands at LL_BOWL - 1 over the ground)
+fn fire_bowl(mx: i64, mz: i64) {
+    let x: i64 = march_x(mx, mz); let z: i64 = march_z(mx, mz);
+    g_fb_x = x; g_fb_z = z; g_fb_y = ll_fire_y(march_kind(mx, mz), x, z) + LL_BOWL;
+}
+// the village of a march: true, and its middle (the square) in g_vp_x, g_vp_y (the ground of its flat), g_vp_z
+fn village_at(mx: i64, mz: i64) -> bool {
+    let b: i64 = march_kind(mx, mz); let vy: i64 = ll_village(mx, mz, b, march_x(mx, mz), march_z(mx, mz));
+    g_vp_x = ll_vx; g_vp_y = vy; g_vp_z = ll_vz;
+    return vy != 0;
+}
+// the Kettles' vent: the middle of the pool beside the tower (the cell of its surface); the other lands have it where the pool would be, too, so a package may ask any march
+fn fire_vent(mx: i64, mz: i64) {
+    let x: i64 = march_x(mx, mz); let z: i64 = march_z(mx, mz);
+    g_fv_x = x + LL_POOL_DX; g_fv_z = z; g_fv_y = ll_fire_y(march_kind(mx, mz), x, z) - 1;
+}
+fn land_name(kind: i64) -> i64 {       // draws the name at the cursor, returns the x after it (as item_name does)
+    if (kind == LL_MEADOW) { return text("THE MEADOWS"); }
+    if (kind == LL_WOOD) { return text("THE EMBERWOOD"); }
+    if (kind == LL_FEN) { return text("THE LOW FENS"); }
+    if (kind == LL_TEETH) { return text("THE TEETH"); }
+    if (kind == LL_RIME) { return text("THE RIME"); }
+    if (kind == LL_SANDS) { return text("THE PALE SANDS"); }
+    if (kind == LL_KETTLE) { return text("THE KETTLES"); }
+    return text("THE CINDERLANDS");
+}
