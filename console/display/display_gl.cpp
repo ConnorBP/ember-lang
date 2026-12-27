@@ -308,6 +308,8 @@ bool DisplayGl::make_halo_compute() {
   GLint most = 0;
   g_.GetIntegerv(MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &most);
   if (most < 80) return false;
+  cs_state_ = -2;            // from here on the context could: what stops the dispatch now is a fault, not a lack
+  cs_apart_ = -1;
   std::string e;
   if (!make_prog("halo in one dispatch", std::string(), kHaloCS, cs_p_, e)) { std::fprintf(stderr, "display: %s\n", e.c_str()); g_.GetError(); return false; }
   cs_mode_ = g_.GetUniformLocation(cs_p_.id, "u_mode");
@@ -333,6 +335,7 @@ bool DisplayGl::make_halo_compute() {
   for (int i = 0; i < 2; ++i) { cs_halo_[i] = image(80, 72, LINEAR); cs_cells_[i] = image(kW, kH, NEAREST); }
   if (g_.GetError() != NO_ERROR_) return false;
   const int off = halo_compute_off();
+  cs_apart_ = off;
   if (off > 4) { std::fprintf(stderr, "display: the halo in one dispatch is not the passes' on this chip (%d of 255 apart): the passes draw it\n", off); return false; }
   cs_state_ = 1;
   return true;
@@ -518,6 +521,7 @@ void DisplayGl::free_all() {
   if (begun_) { g_.DeleteSync(begun_); begun_ = nullptr; }
   if (cs_buf_) { g_.DeleteBuffers(1, &cs_buf_); cs_buf_ = 0; }
   cs_state_ = 0;
+  cs_apart_ = -1;
   for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_, &cs_p_}) {
     if (p->id) g_.DeleteProgram(p->id);
     *p = Prog();

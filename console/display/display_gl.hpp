@@ -111,6 +111,10 @@ class DisplayGl : public Sink {
   // once, on a made-up picture) keeps the passes: halo_compute_on() says which way it went.
   void set_halo_compute(bool on);
   bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
+  // The context has compute shaders, and the dispatch still is not used: its program was not built, a GL error, or the comparison at the start found it apart from
+  // the passes (halo_compute_apart(): by how much of 255; -1 before any comparison). A test must not take that for a context without compute shaders.
+  bool halo_compute_refused() const { return cs_state_ == -2; }
+  int halo_compute_apart() const { return cs_apart_; }
   void test_halo_fault(bool on) { cs_fault_ = on; }   // tests only, before set_halo_compute: a wrong weight in the dispatch, which the comparison must see
   // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
   // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
@@ -205,7 +209,8 @@ class DisplayGl : public Sink {
   unsigned cpu_cells_[2] = {}, cpu_halo_[2] = {};   // the uploads, one pair for each of two frames
   int cpu_at_ = 0;
   bool halo_cs_ = false;     // the halo in one dispatch is wanted
-  int cs_state_ = 0;         // 0 not tried yet, 1 ready, -1 this context cannot
+  int cs_state_ = 0;         // 0 not tried yet, 1 ready, -1 this context has no compute shaders, -2 it has, and the dispatch was refused
+  int cs_apart_ = -1;        // what the comparison at the start found
   bool cs_fault_ = false;
   Prog cs_p_;
   int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;

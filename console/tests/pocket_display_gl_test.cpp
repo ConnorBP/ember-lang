@@ -701,6 +701,8 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
   std::printf("-- (f) the halo in one compute dispatch against the six passes: every expected frame, three looks, two levels, with and without the light plane, Calm\n");
   {
     rig.dg.set_halo_compute(true);
+    // a context that has compute shaders must take the dispatch: one that builds it and then finds it apart from its passes would otherwise pass every check below unseen
+    ok(!rig.dg.halo_compute_refused(), "the context has compute shaders and the dispatch is kept (the comparison at the start found it " + std::to_string(rig.dg.halo_compute_apart()) + " of 255 apart)");
     const bool was_cpu = rig.dg.halo_cpu();
     rig.dg.set_halo_cpu(false);
     rig.set_look(soft);
@@ -744,8 +746,8 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       wrong.test_halo_fault(true);
       wrong.set_halo_compute(true);   // wished before init, made by it
       right.set_halo_compute(true);
-      ok(wrong.init(rig.g, e2) && !wrong.halo_compute_on(), "a dispatch with a wrong weight is found out at the start");
-      ok(right.init(rig.g, e2) && right.halo_compute_on(), "the right one is kept");
+      ok(wrong.init(rig.g, e2) && !wrong.halo_compute_on() && wrong.halo_compute_refused() && wrong.halo_compute_apart() > 4, "a dispatch with a wrong weight is found out at the start");
+      ok(right.init(rig.g, e2) && right.halo_compute_on() && !right.halo_compute_refused() && right.halo_compute_apart() >= 0 && right.halo_compute_apart() <= 4, "the right one is kept");
       wrong.destroy();
       right.destroy();
     } else {
@@ -755,8 +757,6 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     rig.dg.set_halo_cpu(was_cpu);
   }
 
-  ok(rig.g.GetError() == gl::NO_ERROR_, "no GL error left at the end");
-  std::printf("%d checks, %d failed\n", g_checks, g_fails);
   // ---- (g) the chip is told to begin (begin_now) and asked for its rest (begun_done) ----
   std::printf("-- (g) begin_now() and begun_done(): a big picture, asked at once and with a wait\n");
   if (rig.g.can_fence()) {
@@ -788,6 +788,8 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     std::printf("this context has no sync objects\n");
   }
 
+  ok(rig.g.GetError() == gl::NO_ERROR_, "no GL error left at the end");
+  std::printf("%d checks, %d failed\n", g_checks, g_fails);
   if (g_fails) {
     std::printf("pocket_display_gl_test: FAIL\n");
     return 1;
