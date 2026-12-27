@@ -1679,3 +1679,10 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] The Plus shell settles fingers whose `pointerup` the browser lost, as the classic pad does: when no finger is on the glass, no stick and no button stays held.
 - [x] Three tests left their large files in the temp folder after every good run (138, 36 and 40 MB); they take their own files away, by name.
   - [ ] The browser tests still leave the browser's profile folder (7 to 40 MB a run).
+
+## Games Start Faster (2026-12-27)
+
+- [x] A game loads 2.2 to 2.5 times faster on the handheld (Cairnlight's endless branch 2.74 to 1.09 s, Steamworks 1.12 to 0.49, Homefire 0.97 to 0.39): functions are lowered and emitted on up to three threads into one mapping, tokens, nodes and instructions are smaller, no walk over the whole program is repeated. The program, its messages and its machine code are the same for every number of threads.
+  - [ ] A thread sanitizer job in CI for `load_threads`; "the same code as before" is held only between thread counts, not against a kept record of whole carts at level 2.
+  - [ ] The helper threads have no alternate signal stack: an overflow there leaves no crash record.
+  - [ ] The switch for shared number types (speed only) is seen by no test.
