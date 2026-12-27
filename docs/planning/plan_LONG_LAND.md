@@ -22,7 +22,7 @@ their pictures), `eight_lands.png` and `from_home.png` (that rule drawn by Cairn
 3. **Our storage is already the modern one for this case.** Flat cells near the player, a coarse far map, only the player's changes on the card. Trees, brick maps and palettes would save memory that is not short and
    cost reads that are dear here (section 2.6).
 4. **Two things pay at once:** a coarse start of the rays made by the chip (0.8 to 1.6 ms) and lighting only what a blast touched (0.24 ms instead of 59) [H].
-5. **24 packages in six waves**, about 170 hours of building. Wave 1 is the endless world with its first goal, from the title to the second fire. Every later wave gives something new to do.
+5. **24 packages in six waves**, about 175 hours of building. Wave 1 is the endless world with its first goal, from the title to the second fire. Every later wave gives something new to do.
 
 What decides whether it is fun is one question, and wave 1 answers it: **does a player walk to the third smoke without being told?** If not, change the gifts, not the number of places.
 
@@ -32,7 +32,7 @@ What decides whether it is fun is one question, and wave 1 answers it: **does a 
 
 | Wave | New to do | Belongs to the wish |
 |---|---|---|
-| **1. The Long Land** | A third kind of world in the title. Carry an ember up a tower, light it, see four smokes rise, choose one, find a way over rivers and through a night, light the second. Eight lands, rivers, roads, dark villages, caves. Saved wherever you go | endless, horizon, biomes, villages, caves |
+| **1. The Long Land** | A fourth entry in the title. Carry an ember up a tower, light it, see four smokes rise, choose one, find a way over rivers and through a night, light the second. Eight lands, rivers, roads, dark villages, caves. Saved wherever you go | endless, horizon, biomes, villages, caves |
 | **2. Awake** | Row a boat, with the ember dry in it. Blow holes with kegs; leaves burn. A village wakes when its fire burns: windows, lamps, small people. Lamps that move with you, and villages as points of light on the night horizon | boats, TNT, villages, dynamic light |
 | **3. Slag and glass** | Lead glowing slag through a cut, pour water on it for black stone. Fill a village's orders and see it build. Windows and ice one sees through, bent. The last three kinds of fire | lava, glass refraction |
 | **4. The line** | Lay track, ride a cart over hills and through your own cutting. Caves with signs one can read from outside. As many crates and lamps as you like | rail carts, caves |
@@ -77,7 +77,7 @@ So the walk is not the dear part, and **the dearest thing about moving is sendin
 
 | Choice | Reason | Number |
 |---|---|---|
-| **The coarse start of the rays, made by the chip** (trial commit `2a7a6370`) | A pass of 20 x 18 pixels asks the map of heights how far every square of 8 x 8 rays is free. The walk starts there. The picture stays the same | land 13.5 to 12.0, endless with horizon 12.6 to 11.9 ms [H] |
+| **The coarse start of the rays, made by the chip** (trial commit `2a7a6370`) | A pass of 20 x 18 pixels asks the map of heights how far every square of 8 x 8 rays is free. The walk starts there. The picture stays the same. (For worlds of a fixed size the processor makes such a table today and sends it with each call; endless worlds have none. The chip's pass takes its place: one table, never two) | land 13.5 to 12.0, endless with horizon 12.6 to 11.9 ms [H] |
 | **The horizon at 480 with today's far map** | At 480 blocks a cell of 4 blocks is one pixel; one ring is enough | + 0.7 to 0.8 ms [H] |
 | **Rare things in a pass of their own, drawn only when they are in view** | Anything added to the first walk's text costs all land: the chip runs half as many threads once a program needs more than 32 registers [S1] | wrapping the walk: + 4.6 ms on all land; a pass of its own: 0 when absent, 0.2 when drawn for nothing [H] |
 | **Shapes in endless worlds: the same second pass**, with a second text | Today the chip shows cubes there and the processor shapes | shapes in play + 0.13 ms [D] |
@@ -94,7 +94,7 @@ So the walk is not the dear part, and **the dearest thing about moving is sendin
 | **Only the player's changes on the card** | Land one looks at costs 0 bytes; stored whole, a walk of 2,000 blocks would be 0.4 to 0.9 MB [W] | 89 KB for 30 minutes of building [D] |
 | **A number of the land for every region** (wave 3, before the rule changes for the first time) | The changes are only true for the rule they were made against. A region built in under rule 1 keeps rule 1; one never built in takes the newest. **A file without a number means rule 1**, so wave 1 can ship without it, as long as nobody changes the rule | 2 bytes a region; where old and new meet there may be a cliff |
 | **Light only what a change touched** (trial commit `9f731e00`) | One removal and one spreading for all cells of a box or ball, instead of the whole window. It also repairs a fault: in an endless world drawn by a shader the near land vanished for good after a `vox_box` of more than 64 cells | radius 4: 0.24 ms, 0.93 with a lamp in it, before 59; sent 123 KB instead of 6,817 [H, PC] |
-| **Send what changed, not the piece** (wave 4, before carts at 10 blocks a second) | One placed block sends 96 KB today: three copies of a piece. The far map goes up whole although 64 cells changed | far map 88 KB a picture to about 1; a run 102 to about 55 KB [W] |
+| **Send what changed, not the piece** (the far map in wave 2, the rest in wave 4, before carts at 10 blocks a second) | One placed block sends 96 KB today: three copies of a piece. The far map goes up whole although 64 cells changed, and wave 2 doubles its bytes: so its part is built with that change, not after it | far map 88 KB a picture (176 with four bytes a cell) to about 2; a run 102 to about 55 KB [W] |
 | **Things on the horizon and in villages by a rule of the place** | "Which march is this?" is a pure function, so nothing about villages is stored until somebody changes them | 0 bytes |
 
 ### 2.5 Chosen: light
@@ -138,7 +138,7 @@ A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12
 | 1:20 | The bowl catches: the sound, the light, white smoke | |
 | 1:30 | **The fires answer.** One after the other four grey smokes rise, each with a note. The one in the east is double: a Great Cairn, it wants four fires round it. `THREE FIRES ANSWER. CHOOSE ONE` | **the hook of the game, before minute two** |
 | 1:50 | Look at a smoke: its land's name, its distance | the first real choice. West: the Emberwood, a dry road. North: the Rime, over a river, cold. South: the Fens, over a river, wet |
-| 2 to 4 | The road through the meadow; a hut with a crate; the first village, dark | wood, reeds, a pick |
+| 2 to 4 | The road through the meadow; a hut with a crate; the first village, dark | wood, reeds, a pick, **and one emberstone** (set by hand in the first hut of each of the three ways) |
 | 4 to 6 | The river (north, south) or the wood's edge (west). A bridge with a gap of five to nine blocks | mend it, swim (wet, cold, and no pot can cross), or walk on to the dry pass |
 | 6 to 8 | Another land, other colours. The sun goes down | what the cold does |
 | 8 to 10 | The second fire asks its question. Light it, or sit out the night beside it | the first fire that needs a thought |
@@ -146,6 +146,8 @@ A walker makes 4.2 blocks a second, a runner 5.7 [D]. A day has 43,200 ticks (12
 
 **The pot or the stone.** A flame comes from any burning fire: in the pot it lives 9,000 ticks (150 seconds), dies in water and takes both hands (no digging, no placing, no blows; it can be set down and burns on).
 Or an emberstone: five minutes of cave and danger, no limit. A straight way between neighbours takes 49 to 106 seconds. So the pot is best where the way is ready, the stone where it is not, and there is a reason to mend a bridge *before* one needs it.
+
+**The table above is a first player's pace, and the pot does not last it:** filled at 1:20 it is out at 3:50, long before the second tower. That must never be a dead end. When a pot goes out the goal line says at once where flame is (`THE EMBER IS OUT. YOUR FIRE HAS MORE`, with the strip's mark for home), and on the first trip the hut's emberstone is the flame for the second fire. A player who goes straight (60 to 86 seconds) makes it with the pot. Whether the first trip should be won by the stone or by a second run with the pot is the owner's to say (section 9).
 
 **The goal line is never empty.** Its sources, in this order: the night, when it is near; something begun (an order, a fire half solved); the nearest smoke that answers; the Great Cairn.
 A strip along the top edge shows the directions: a tick for each fire within 480 blocks, bright when it burns, and one for home.
@@ -230,7 +232,9 @@ The tower: 5 x 5 blocks of cairnstone, 12 high, hollow, a stair round its middle
 **The balance rule**, because two of the three hard cairns of the wide island fail it today (cost of the best answer against the second: Teeth 0.03, Rime 0.01 [D]): bots play every answer on 50 seeds; no answer costs less than half of the second best on average,
 and in at least three places of ten another answer than the usual one is the cheapest. `ll-slag` builds that test for all eight.
 
-**Remembered:** a list in the game's own save, 8 bytes a fire (march, burning, stage of its village), up to 4,096. It cannot lie in the regions: a fire 400 blocks away must be known before its region is loaded.
+**Remembered:** a list in the game's own save, 8 bytes a fire (march, burning, stage of its village), up to 4,096. It cannot lie in the regions: a fire 400 blocks away must be known before its region is loaded. Only fires that burn have an entry (answering follows from the neighbours). 4,096 burning fires are about 680 hours at ten minutes a fire; the 4,097th bowl refuses with a line that says so, and a test lights 4,097.
+
+**The Great Cairn before wave 6.** Closing the first ring takes about an hour, and the long night that belongs to it comes five waves later. Until then it must still pay: its double smoke turns white and is seen from all four fires, its crate holds what no other fire gives (default: sky-iron and four emberstones), a banner, and the goal line names the next ring by its direction. Never an empty line after the biggest thing one has done.
 
 ### 4.5 Block numbers
 
@@ -256,6 +260,22 @@ A number that is once in a region file never changes its meaning. So **all are g
 
 Free after all of it: 61 to 66 and 125 to 127. Before wave 5 may use 48 to 60, **the 19 things of the satchel move from 48..66 to 128..146** (`ll-stores`, wave 4). Two traps: `vox_icon` takes blocks up to 127 only, so it must learn to draw a picture by its number;
 and every old save's satchel, crates and bundles are translated once (`id >= 48 && id <= 66: id + 80`).
+
+**Three more traps, all of wave 1.** (a) The game tells a block from a thing of the satchel by `id < I_FIRST` (48): the new blocks from 98 on would be taken for things, could not be placed and would be drawn flat in the hand. One function `is_thing(id)` (48 to 66 until wave 4) replaces every such test. (b) **A satchel number never goes into a region file as 48 to 66:** a region cannot be translated at loading as the game's block can. Whatever is stored in a thing's words in the Long Land is stored as `id + 80` from wave 1 on, and goods of loads have numbers of their own (0 to 7). (c) The list of 16 crates is full after the sixteenth crate one has opened, and the rule puts a crate at every hut and tower. **So in the Long Land a crate is a thing from wave 1** (kind 30, 16 slots of 16 bits in its four words, changed with `thing_set`); lamps, crops and bundles follow in wave 4.
+
+### 4.9 Numbers that are given out once
+
+Like block numbers, the kind of a thing lies in region files for ever. Nobody picks a number that is not in this table; whoever needs one adds a row first.
+
+| What | Numbers |
+|---|---|
+| kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate, 31 lit thing (hearth, lamp, rushlight, kiln), 32 crop, 33 bundle (four things, part number in `d`, 12 stacks in the other three words), 34 pot set down, 35 sign; 40 a place's mark "done", 41 light door, 42 page taken; 50 goods of a belt, 51 pull or plate state, 52 lift; 60 star crater, 61 lost Wick |
+| models of `vox_model` (8) | 0 boat, 1 cart and wagon, 2 load, 3 sled, 4 lift platform, 5 kite; 6 and 7 free |
+| bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
+| sprites (64) | 0 to 48 are the game's today; 49 to 51 Wicks; 52 sparks; 53 a puff of smoke (the fallback without a chip); 58 to 60 DIGGER and birds; 54 to 57 and 61 to 63 free |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took |
+| tags of the save's sections (four letters) | FIRE, POTS, KEGS, FOLK, SLAG, ORDR, TRAK, BELT, CORD, GLID, GREA, STRG, WILD |
+| shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
 
 ### 4.6 Caves
 
@@ -334,14 +354,14 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 - **A cart is not a body on rails but a number:** which piece of track, and how far along it. It cannot leave them. Downhill it gains, uphill it loses, loads count, iron doubly; on the flat it rolls a hundred blocks. At most 10 blocks a second. 400 units a tick, 540 at most [PC].
 - **Points** are thrown by looking left or right as you come up; **the stop** holds a cart until you leave it. The cart stops at the edge of what is ready. One nobody sits in stops when its land sleeps.
 
-**Why 10 blocks a second is the limit for everything:** the horizon has to be made as fast as one rides. 10.7 far cells a tick are needed straight ahead; 50,000 units pay for 11.9 at 4,190 units a cell, for 14 at 3,500. The near land has three times what it needs.
+**Why 10 blocks a second is the limit for everything:** the horizon has to be made as fast as one rides. 10.7 far cells a tick are needed straight ahead and **15.1 on the diagonal**; 50,000 units pay for 11.9 at 4,190 units a cell, for 14.3 at 3,500. So the diagonal does not fit today's budget: `ll-fast` raises it to 60,000 while moving fast (17 cells), and that step is not optional. The near land is made at about one piece in three ticks (64 blocks are ready after 190 to 245 ticks); 10 blocks a second need one in six straight and one in 4.2 on the diagonal: twice and 1.4 times what is needed, not more [W]. A dearer rule (rule 2, 480,000 units) must not add a tick to a piece.
 
 ### 5.5 Belts, cords, lift, bells (wave 5)
 
 - **Belt:** carries what lies or stands on it at 2.5 blocks a second: heaps, loads, sand, creatures, you. A line is one thing with a list of *gaps* between its goods: when all move, one number changes (32 lines 2,200 units a tick [PC]; a factory game reports 50 to 100 times faster belts from this [S5]). At most 12 goods drawn. A moat of belts against the Rimers is allowed, and wanted.
   Its slats move by the picture flag of 5.8, **not** by exchanging the picture: a changed picture sends the whole table of looks, 86 KB, every time.
 - **Cord:** pulled or not. **PULL** stays as you leave it, **PLATE** is pulled while something stands on it. The pull runs 12 cells a tick (one sees it), 13,000 units while it runs, nothing at rest; 48 cells a net. What listens: lamps, doors, shutters, the sluice, points, stops, belts, the lift, bells, kegs. No gates, no memory; one more block, the DUSK EYE.
-- **Bell:** heard 64 blocks; its note by the block under it. It calls the nearest empty boat to a harbour and cart to a station. **Lift:** a platform that goes a block every 8 ticks between two marks; 2 `vox_set` a step.
+- **Bell:** heard 64 blocks; its note by the block under it. It calls the nearest empty boat to a harbour and cart to a station. **Lift:** a platform that goes a block every 8 ticks between two marks; 2 `vox_set` a step. LIFT (4 BRONZE, 2 BOARDS, 4 CORD) and DUSK EYE (1 GLASS, 1 EMBERSTONE, 1 BRONZE) are made at the workstone from wave 5 on: they are not gifts of a Great Cairn (a thing cannot be built in wave 5 and given for the first time in wave 6).
 
 ### 5.6 Sled and kite (wave 6)
 
@@ -401,7 +421,7 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 |---|---|
 | core: cells, light, map of heights, sun, far map | 15.4 MB |
 | chip: three copies of the cells and all maps | 28.5 MB |
-| new: far map 64 KB more, start table 1.4 KB, light in the air 131 KB, glass target 0.4 MB | 0.6 MB |
+| new: far map 147 KB more in the core and 147 KB on the chip (256 x 288 cells, two bytes more each), start table 1.4 KB, light in the air 131 KB, glass target 0.4 MB | 0.8 MB |
 | the regions in memory, at most | 24 MB |
 | **together, at most** | **about 69 MB of 326 free** [H] |
 
@@ -418,6 +438,8 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 | mirror (6) | + 1,000 |
 | **sum** | **62,554** |
 
+**A second limit: 20,000 steps** of the program written out in full (`kShaderSizeLimit`; both sides of every `if`, a helper once for each call). No report says where `land` stands against it. `ll-picture` reports the number first; every package that owns the picture gives steps and bytes before and after; under 2,000 steps left is told to the main session before the next wave starts.
+
 2,900 bytes are left. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
 ### 6.5 The save
@@ -425,9 +447,11 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 | | |
 |---|---|
 | the game's own block, slot 3 of the four of 128 KB (0 to 2 are the islands and the Builder) | 8 KB header, 32 KB fires (4,096), 8 KB for the systems' sections: 48 KB |
-| the cart's text | 418 KB today, + about 150: 570 of 1,024 KB |
+| the cart's text (limit 1,048,576 bytes, comments included) | 405 KB today. The first two new files are 28 KB; 26 more of up to 600 lines follow: **+ 400 to 600 KB, about 800 to 1,000 KB at the end [W]**. An earlier "+ 150" had no ground. Every package gives the bundle's size before and after; a wave may add 120 KB; at 900 KB the main session decides before the next wave (the bundler leaves comments out, or the limit is raised: a change of the console and the Market) |
+| compiling the cart at its start | grows with the text, so about 2.5 times today's at the end [W]; not measured. Each wave measures title-to-picture on the handheld; the limit is 0.4 s over wave 0 for wave 1 and 1.5 s at the end |
+| a place in the header | `put32` holds a place in 1/256 block only to 8.4 million blocks. In version 4 every place of the Long Land is two words (the block and the part of it); tested at 100 million blocks |
 | regions: ordinary play / building without a pause | about 10 / 180 KB an hour [W / D] |
-| all region files together | 64 MiB: over 200 hours of building without a pause |
+| all region files together | 64 MiB for both copies: about 180 hours of building without a pause, thousands of ordinary play. When it is reached `vox_saved()` says so (16) and nothing stored is lost: the corner then reads `WORLD FILES FULL`, not a bare NOT SAVED |
 
 A section of the save is: tag, length in words, words. An unknown tag is skipped, so a newer save does not break an older game.
 
@@ -439,16 +463,23 @@ A section of the save is: tag, length in words, words. An unknown tag is skipped
 | The land between two fires is empty walking | the owner plays as soon as wave 1 stands. Boat, kegs and villages are built meanwhile (they are wished for anyway); what he says changes gifts first, then what lies on the way, never the number of fires |
 | A block is saved and the satchel is not (power lost between two writes) | wave 3: the regions are written in the same tick as the game's block. Until then up to 30 seconds can differ; a block may be lost or doubled |
 | Old worlds after a change of the rule | the land number (wave 3) before any second rule (wave 4) |
-| One walks 100,000 blocks | nothing grows: only built regions are stored, the list of fires holds 4,096, places are whole numbers of 28 bits. Tried at 130 million blocks [PC]. The haze's spots and the waves need the true place (`vox_home`), see `ll-picture` |
+| No graphics chip (the processor's view is 20 blocks, there is no horizon) | The game's idea is seen from far, so it must stand without it: smokes and flames are drawn over everything (`vox_spr`, rectangles), the strip and the roads lead. The bots in node play this way anyway; a person plays the first ten minutes so before wave 1 is joined |
+| The browser runs the cart without the native compiler | units are the same, time is not: `ll-land` gives the time of a piece in the web module (limit: 4 ms on the desk computer's browser, else the rule's dear parts are spread over two stages) |
+| The rule changes after somebody has played | **Rule 1 is frozen on the day wave 1 is joined:** the hashes of 200 pieces are pinned in `cairnlight_land_test` from then on. What a later wave wants in the land comes by `vox_set` of the game (a board, a bell, lit windows) or by a new rule number after `ll-keep`. So wave 1's rule already holds what waves 2 and 3 stand on: slag round the Cinderlands' bowl, the place of the Kettles' vent |
+| A new world over an old one | the Long Land is stored under one number; `A NEW WORLD` there asks, then erases it (`vox_world_erase`) before the new seed: else yesterday's houses hang in today's hills |
+| The cart's text reaches its megabyte, or starts too slowly | see 6.5: counted by every package, decided at 900 KB |
+| One walks 100,000 blocks | nothing grows: only built regions are stored, the list of fires holds 4,096, places are whole numbers of 28 bits. The rule was tried at 130 million blocks [PC]; the game's own save was not (see 6.5: a place needs two words). The haze's spots and the waves need the true place (`vox_home`), see `ll-picture` |
 
 ---
 
 ## 7. The packages
 
-**Before wave 1:** the shapes have landed. The trial commits (`2a7a6370`, `9f731e00`, `bc6ebe59`, `3b16e762`, `7edc59ca` on `study/vox-trials`) were written before the shapes: whoever takes one over joins it with them and proves it again.
+**Before wave 1:** the shapes have landed. The trial commits (`2a7a6370`, `9f731e00`, `bc6ebe59`, `3b16e762`, `7edc59ca` on the branch `study/vox-trials`, which has to be in the repository before a builder is sent to it) were written before the shapes: whoever takes one over joins it with them and proves it again.
 
 **How four packages stay out of each other's way.**
-- Every system of the Long Land has a file of its own in `console/carts/cairnlight/` (under 600 lines). It hangs in the game through **one file, `long_hooks.ember`**: a package adds its import and one line to a function and changes no other line. `long_blocks.ember` is used the same way. When a wave is joined, both sides of these two files are kept.
+- Every system of the Long Land has a file of its own in `console/carts/cairnlight/` (under 600 lines). It hangs in the game through **one file, `long_hooks.ember`**: a package adds its import and one line to a function and changes no other line. `long_blocks.ember` is used the same way (the block constants and pictures are `ll-land`'s; the table of hardness, tool, drop and name for the ids from 98 on is `ll-game`'s and lies in a file of its own, `long_table.ember`). When a wave is joined, both sides of these files are kept.
+- **Stubs.** A package that calls a function another package of the same wave builds writes its stub into `long_stubs.ember`, never into the other's file. At the join the stub goes and the real file comes; a stub left over fails the bundle (two functions of one name).
+- **The old worlds.** Their blocks, saves and endings stay as they are in every wave. Two packages change how they *look* on purpose and say so with the renewed pins: `ll-glow` (emberstone and veins glow by texel) and `ll-glass` (light goes through glass and ice). If a bot of the islands plays differently after `ll-glass`, clear blocks stay with the Long Land.
 
 ```ember
 fn ll_load()                                             // once, after load_looks(): pictures, blocks, models
@@ -473,12 +504,12 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 |---|---|---|---|---|
 | 1 | `ll-picture` | Cairnlight's colours without an edge, horizon 480, coarse start, shapes on the chip | the picture | 8 |
 | 1 | `ll-land` | the rule: eight lands, towers, bridges, villages, caves, four small places; the tours | `long_land`, `long_blocks` | 7 |
-| 1 | `ll-game` | the world in the title, places without edges, loading, saving, creatures, the hooks | all old cart files but the picture's | 8 |
+| 1 | `ll-game` | the world in the title, places without edges, loading, saving, creatures, the hooks | all old cart files but the picture's | 10 |
 | 1 | `ll-fires` | the pot, five kinds of fire, answers, smoke, strip, goal line, the first ten minutes | `long_fires` | 7 |
 | 2 | `ll-boat` | boat, `vox_model`, `vox_body` | the words, `long_boat` | 7 |
 | 2 | `ll-kegs` | light repaired where it was touched, keg, blaze | `console_vox_light`, `long_kegs` | 7 |
 | 2 | `ll-folk` | Wicks, a village that wakes | `long_folk` | 7 |
-| 2 | `ll-glow` | lamps in the pixel, glowing and sliding pictures, far shade, lamps on the horizon | the picture | 8 |
+| 2 | `ll-glow` | lamps in the pixel, glowing and sliding pictures, far shade, lamps on the horizon, the far map sent by thin rectangles | the picture | 9 |
 | 3 | `ll-slag` | slag, clinker, bucket, the last three fires, the balance test | `long_slag`, `long_fires` | 7 |
 | 3 | `ll-orders` | loads, boards, stages 1 to 3, workshop, harbour | `long_orders`, `long_folk` | 8 |
 | 3 | `ll-glass` | clear blocks: light, bend, tint | the picture, the words | 8 |
@@ -486,7 +517,7 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 4 | `ll-track` | track, carts, points, stops, station | `long_track` | 8 |
 | 4 | `ll-places` | caves with signs, light doors, twelve small places (rule 2) | `long_land`, `long_caves` | 7 |
 | 4 | `ll-stores` | crates, lamps, crops, bundles as things; the satchel's numbers move | `use`, `things`, `survive`, `year`, `save` | 7 |
-| 4 | `ll-fast` | send only what changed | the planner and the hosts' upload | 7 |
+| 4 | `ll-fast` | send only what changed (the far map's part is in wave 2) | the planner and the hosts' upload | 6 |
 | 5 | `ll-belts` | belts, spouts | `long_belts` | 7 |
 | 5 | `ll-cords` | cords, plates, pulls, bells, lift, dusk eye | `long_cords` | 7 |
 | 5 | `ll-air` | mist, cloud shadows, light in the air | the picture | 8 |
@@ -505,7 +536,10 @@ What each builder has to know is in the brief of the package; the data is in sec
 4. `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack` refuse there. The regions save themselves; the game's block holds the rest.
 5. A shader counts from the window's corner, which jumps 16 blocks: spots and waves must use the true place, or the whole land twinkles every 16 steps.
 6. `vox_ready()` is 0 while `@wake` still runs: wait for 64 before the player may move.
-7. A cart may go from `vox_new` to `vox_endless` and back while it runs (tried [PC]; the guide says "`@entry` only", which is wrong). What the player built comes back only when a host keeps the regions: a test in node must attach a store, as `region_store_test.cjs` does.
+7. World 3 falls into every branch written as `g_world != 1` (the small island's sizes, its one cairn, its ending). There are 49 tests of `g_world` in 18 files: each is looked at, none is left to chance.
+8. `id < I_FIRST` means "a block" today; the blocks from 98 on are not things (section 4.5).
+9. A place in 1/256 block does not fit `put32` beyond 8.4 million blocks (section 6.5).
+10. A cart may go from `vox_new` to `vox_endless` and back while it runs (tried [PC]; the guide says "`@entry` only", which is wrong). What the player built comes back only when a host keeps the regions: a test in node must attach a store, as `region_store_test.cjs` does.
 
 ---
 
@@ -532,5 +566,9 @@ Each has a default that is used until he does.
 | 2 | May a keg break a house of boards? | yes: bricks, slate brick and clinker hold, boards and plaster do not |
 | 3 | A wall of glass right before the nose costs a third of the pictures for as long as one stands there. | allowed; windows, ice and greenhouses from a few steps away stay at 60 |
 | 4 | Really no jump from fire to fire? | none; you wake at the last fire you lit, boats and carts come when a bell calls |
-| 5 | The names: Wick, Emberwood, Kettles, Pale Sands, Cinderlands, march. | as here, after the usual check against other games and trade marks |
+| 5 | The names: Wick, Emberwood, Kettles, Pale Sands, Cinderlands, march, "the long night" of a Great Cairn. | as here, after the usual check against other games, books and trade marks; "the long night" is the one most likely to be taken for somebody else's |
 | 6 | Arm's offline compiler shows the registers of a shader at the desk (a free download with its own licence). | not used; the handheld decides |
+| 7 | On the first trip, what lights the second fire: the emberstone from the first hut, or only a pot carried fast? | the hut on each of the three ways holds one emberstone; the pot is for those who go straight |
+| 8 | What does the first Great Cairn give before its long night exists (waves 1 to 5)? | a white double smoke, sky-iron and four emberstones, a banner, the next ring named |
+| 9 | Has the Long Land the wide island's seasons? | no: the land is the weather (the Rime is always frost); gale and sleet come by land, day and hour |
+| 10 | LIFT and DUSK EYE: made at the workstone from wave 5, or kept as gifts of the Great Cairns? | made; the Great Cairns give KITE and BOILER, then a stone with your mark and a second kite or boiler for a friend village |
