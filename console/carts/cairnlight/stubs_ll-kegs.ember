@@ -1,0 +1,2 @@
+// STUB of package ll-kegs: what ll-glow gives (a moving lamp worked out in the pixel). Not merged at the join: dropped, and the joiner checks that the name has its real function.
+fn lamp_moving(slot: i64, x: i64, y: i64, z: i64, reach: i64, strength: i64) { }
