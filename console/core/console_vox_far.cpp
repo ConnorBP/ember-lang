@@ -1,7 +1,8 @@
 // console_vox_far.cpp - the far map of an endless block world: what lies beyond the window (docs/guide/40-console/00-ember-pocket.md "Endless worlds", "The far horizon").
 //
-// 256 x 256 cells of 4 x 4 blocks round the camera, wrapping like the window (the cell (cx, cz) lives at (cx & 255, cz & 255)), two bytes a cell: how high (1 + the y of its
-// top block, 0 for none) and what block. The author's `@far fn(x, z) -> i64` (far(h, block)) is asked for the middle of a cell; where a piece of the window is whole the cell
+// 256 x 256 cells of 4 x 4 blocks round the camera, wrapping like the window (the cell (cx, cz) lives at (cx & 255, cz & 255)), four bytes a cell: how high (1 + the y of its
+// top block, 0 for none), what block, how much sun reaches it (two nibbles: the horizon's slope in sixteenths toward each way the light can come from) and the light of a lamp
+// that stands in it (16 times the light 0 to 15; 128 and over is a lamp for the eye at night). The author's `@far fn(x, z) -> i64` (far(h, block)) is asked for the middle of a cell; where a piece of the window is whole the cell
 // takes what the real land is instead (the highest block of its 16 columns, plants left out), so the horizon agrees with the near blocks at the seam and shows what the player
 // built and what the land rule put higher than its height. A cell that was made stays when its piece leaves; it is lost only when the camera has gone 128 cells away and the
 // slot is wanted by a cell on the other side.
@@ -28,7 +29,13 @@ namespace {
 constexpr int N = kFarW;            // 256
 constexpr int kMaxRing = 127;       // cells at most this far (Chebyshev) from the camera cell are kept
 struct Far {
-    uint8_t data[size_t(kFarW) * kFarRows * 2];   // texel (col = z slot, row = x slot): r height, g block; rows 256..287 the largest height of each 8 x 8 cells
+    uint8_t data[size_t(kFarW) * kFarRows * 4];   // texel (col = z slot, row = x slot): r height, g block, b sun (high nibble the slope of the horizon toward + x, low toward - x), a lamp; rows 256..287 the largest height of each 8 x 8 cells (r only)
+    struct Chg { uint32_t stamp; uint16_t row, col; };
+    Chg chg[kFarLog];                             // the texels that changed, newest last: a host that holds an older stamp is sent the texels since (far_rects)
+    uint32_t chg_n = 0;
+    uint8_t mark[size_t(kFarW) * kFarRows];       // far_rects' scratch (always clear between calls)
+    uint8_t sun_dirty[kFarW / 2];                 // 1: a slice of two rows must be swept again (a height within 60 rows of it changed)
+    int sun_cur = 0;
     uint16_t tag[N * N];                          // which world cell the slot holds: (cx >> 8) & 255 | ((cz >> 8) & 255) << 8
     uint8_t st[N * N];                            // 0 nothing, 1 coarse, 2 exact (made by the rule or by the real land)
     uint32_t row_stamp[kFarRows];
@@ -62,31 +69,42 @@ Far& F() {
 }
 
 void touch_row(Far& f, int row) { f.row_stamp[row] = f.stamp; }
+// a texel changed: the stamp moves, the row is marked and the texel is logged (first the stamp: a row is marked with a stamp above the one a host saw before the change)
+void bump(Far& f, int row, int col) {
+    ++f.stamp;
+    touch_row(f, row);
+    f.chg[f.chg_n++ & (kFarLog - 1)] = {f.stamp, uint16_t(row), uint16_t(col)};
+}
 
 // the largest height of the 8 x 8 cells of the group of slot (sx, sz)
 void group_update(Far& f, int sx, int sz) {
     const int gx = sx >> 3, gz = sz >> 3;
     int m = 0;
     for (int i = 0; i < 8; ++i)
-        for (int k = 0; k < 8; ++k) m = std::max<int>(m, f.data[(size_t(gx * 8 + i) * kFarW + gz * 8 + k) * 2]);
-    uint8_t* g = &f.data[(size_t(kFarW + gx) * kFarW + gz) * 2];
-    if (g[0] != m) { g[0] = uint8_t(m); touch_row(f, kFarW + gx); }
+        for (int k = 0; k < 8; ++k) m = std::max<int>(m, f.data[(size_t(gx * 8 + i) * kFarW + gz * 8 + k) * 4]);
+    uint8_t* g = &f.data[(size_t(kFarW + gx) * kFarW + gz) * 4];
+    if (g[0] != m) { g[0] = uint8_t(m); bump(f, kFarW + gx, gz); }
+}
+
+// the slices of rows that can see the row sx along the sweep's reach (60 cells each way) are swept again
+void mark_sun(Far& f, int sx) {
+    for (int d = -60; d <= 60; d += 2) f.sun_dirty[((sx + d) & 255) >> 1] = 1;
+    f.sun_dirty[((sx + 60) & 255) >> 1] = 1;
 }
 
 // sets a cell; returns true when the texel changed
-bool put_cell(Far& f, int64_t cx, int64_t cz, int h, int id, int st) {
+bool put_cell(Far& f, int64_t cx, int64_t cz, int h, int id, int st, int lamp = 0) {
     const int sx = int(cx & 255), sz = int(cz & 255), s = sx * N + sz;
-    uint8_t* t = &f.data[size_t(s) * 2];
-    const uint8_t nh = uint8_t(std::min(std::max(h, 0), 64)), nb = uint8_t(h > 0 ? id & 127 : 0);
-    const bool changed = t[0] != nh || t[1] != nb;
+    uint8_t* t = &f.data[size_t(s) * 4];
+    const uint8_t nh = uint8_t(std::min(std::max(h, 0), 64)), nb = uint8_t(h > 0 ? id & 127 : 0), nl = uint8_t(std::min(std::max(lamp, 0), 255));
+    const bool changed = t[0] != nh || t[1] != nb || t[3] != nl;
     f.tag[s] = tag_of(cx, cz);
     f.st[s] = uint8_t(st);
     if (changed) {
         const uint8_t old = t[0];
-        t[0] = nh; t[1] = nb;
-        ++f.stamp;   // (first: a row is marked with a stamp above the one a host saw before the change, so `row_stamp > seen` finds it)
-        touch_row(f, sx);
-        if (old != nh) group_update(f, sx, sz);
+        t[0] = nh; t[1] = nb; t[3] = nl;
+        bump(f, sx, sz);
+        if (old != nh) { group_update(f, sx, sz); mark_sun(f, sx); }
     }
     return changed;
 }
@@ -110,13 +128,13 @@ inline void ring_at(int r, int i, int* dx, int* dz) {
 }
 
 // the real land: the cell (cx, cz) from the window's cells when its piece is whole there. Returns false when it is not.
-bool real_cell(int64_t cx, int64_t cz, int* h, int* id) {
+bool real_cell(int64_t cx, int64_t cz, int* h, int* id, int* lamp = nullptr) {
     const State& S = state();
     int px, pz;
     // the cell's first block is (cx * 4, cz * 4): its four columns are in the same piece (a piece is 16 blocks, a cell 4, both aligned)
     if (!win_locate(cx * 4, cz * 4, &px, &pz)) return false;
     if (!win_slot_whole(win_slot(px, pz))) return false;
-    int bh = 0, bid = 0;
+    int bh = 0, bid = 0, em = 0;
     for (int i = 0; i < 4; ++i)
         for (int k = 0; k < 4; ++k) {
             const uint8_t* c = S.cells + (int64_t(px + i) * 256 + (pz + k)) * 64;
@@ -127,20 +145,26 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id) {
                 if (y + 1 > bh) { bh = y + 1; bid = v; }
                 break;
             }
+            if (lamp)
+                for (int y = S.sy - 1; y >= 0; --y) {
+                    const int v = c[y];
+                    if (v != 0 && !(v & 0x80)) em = std::max(em, emit_of(v));   // a light block anywhere in the four columns: a lamp stands here
+                }
         }
     *h = bh;
     *id = bid;
+    if (lamp) *lamp = em * 16;
     return true;
 }
 
 // what the player changed in a piece that is not in the window is on the horizon too: the cell of a piece with changes is what the real land was when the piece
 // left (the highest block of its 4 x 4 columns), a block taken away as much as a block built (console_vox_region.cpp keeps it with the piece's changes)
-void keep_built(int64_t cx, int64_t cz, int* h, int* id) {
+void keep_built(int64_t cx, int64_t cz, int* h, int* id, int* lamp) {
     if (g_far_knob & 4) return;   // (tests only: the control that leaves the player's changes out)
-    int bh = 0, bid = 0;
-    if (reg_far_override(cx, cz, &bh, &bid)) {
+    int bh = 0, bid = 0, bl = 0;
+    if (reg_far_override(cx, cz, &bh, &bid, &bl)) {
         if (g_far_knob & 8) { if (bh > *h) { *h = bh; *id = bid; } return; }   // (tests only: the old rule, a higher block only)
-        *h = bh; *id = bid;
+        *h = bh; *id = bid; *lamp = (g_far_knob & 16) ? 0 : bl;   // (16: tests only, the control that leaves the lamp out)
     }
 }
 
@@ -157,14 +181,53 @@ void sync_pieces(Far& f, int cap, int64_t* cost) {
         *cost += 2000;
         for (int i = 0; i < 4; ++i)
             for (int k = 0; k < 4; ++k) {
-                int h = 0, id = 0;
+                int h = 0, id = 0, lamp = 0;
                 const int64_t cx = pcx * 4 + i, cz = pcz * 4 + k;
-                if (!real_cell(cx, cz, &h, &id)) continue;
+                if (!real_cell(cx, cz, &h, &id, &lamp)) continue;
                 const bool within = f.have_cam && std::max(std::llabs(cx - f.ccx), std::llabs(cz - f.ccz)) <= kMaxRing;
                 if (!within) continue;   // not a cell the map keeps (its slot belongs to a cell on the other side)
-                put_cell(f, cx, cz, h, id, 2);
+                put_cell(f, cx, cz, h, id, 2, lamp);
             }
     }
+}
+
+
+// The sun's byte of every cell, two rows of the map (512 cells) each tick while a height within reach has moved, nothing else (256 x 256 cells in 128 slices): how steeply the land rises toward the light, as the sine of the angle of the
+// horizon in sixteenths (0 to 15), for the light coming from the + side (high nibble) and from the - side (low nibble). The cart's light keeps one fixed azimuth (x : z = 1 : 0.42),
+// so the horizon is read along that line: ten samples a side at growing steps, each from a cell of the same world cell (its tag says). The cart compares the nibble with the
+// light's own height. The byte of a cell moves only when its horizon does, so a map that lies still costs a host nothing.
+void sun_sweep(Far& f) {
+    static const int kStep[10] = {1, 2, 3, 5, 8, 12, 18, 27, 40, 60};
+    int sl = -1;
+    for (int i = 0; i < kFarW / 2; ++i) {
+        const int c = (f.sun_cur + i) & (kFarW / 2 - 1);
+        if (f.sun_dirty[c]) { sl = c; break; }
+    }
+    if (sl < 0) return;   // nothing moved: nothing to do
+    f.sun_dirty[sl] = 0;
+    f.sun_cur = (sl + 1) & (kFarW / 2 - 1);
+    const int r0 = sl * 2;
+    for (int sx = r0; sx < r0 + 2; ++sx)
+        for (int sz = 0; sz < N; ++sz) {
+            const int s = sx * N + sz;
+            if (f.st[s] == 0) continue;
+            uint8_t* t = &f.data[size_t(s) * 4];
+            const int h = t[0];
+            const int cx = ((f.tag[s] & 255) << 8) | sx, cz = ((f.tag[s] >> 8) << 8) | sz;
+            int q[2] = {0, 0};
+            for (int d = 0; d < 2; ++d) {
+                const int sg = d == 0 ? 1 : -1;
+                for (int i = 0; i < 10; ++i) {
+                    const int k = kStep[i];
+                    const int nx = (sx + sg * k) & 255, nz = (sz + sg * ((k * 42 + 50) / 100)) & 255, ns = nx * N + nz;
+                    if (f.st[ns] == 0 || f.tag[ns] != tag_of((cx + sg * k) & 0xFFFF, (cz + sg * ((k * 42 + 50) / 100)) & 0xFFFF)) continue;
+                    const int dh = int(f.data[size_t(ns) * 4]) - h;
+                    if (dh > 0) q[d] = std::max(q[d], std::min(15, dh * 3686 / (k * 1000)));
+                }
+            }
+            const uint8_t nb = uint8_t(q[0] << 4 | q[1]);
+            if (t[2] != nb) { t[2] = nb; bump(f, sx, sz); }
+        }
 }
 
 }  // namespace
@@ -200,6 +263,51 @@ int far_dirty_rows(uint32_t seen, int* first) {
     *first = a;
     return b - a + 1;
 }
+int far_rects(uint32_t seen, FarRect* out, int max) {
+    Far& f = F();
+    if (f.stamp == seen) return 0;
+    const uint32_t have = f.chg_n < uint32_t(kFarLog) ? f.chg_n : uint32_t(kFarLog);
+    if (have == 0 || f.stamp - seen > have) return -1;   // (the stamps run one by one: more changes than the log holds, or a stamp from another life)
+    const uint32_t n = f.stamp - seen;
+    int rc[kFarRows] = {}, cc[kFarW] = {};
+    int nr = 0;
+    auto at = [&](uint32_t i) -> const Far::Chg& { return f.chg[(f.chg_n - 1 - i) & (kFarLog - 1)]; };
+    for (uint32_t i = 0; i < n; ++i) {
+        const Far::Chg& c = at(i);
+        uint8_t& m = f.mark[size_t(c.row) * kFarW + c.col];
+        if (!m) { m = 1; ++rc[c.row]; }
+    }
+    auto done = [&]() { for (uint32_t i = 0; i < n; ++i) { const Far::Chg& c = at(i); f.mark[size_t(c.row) * kFarW + c.col] = 0; } };
+    auto push = [&](int x, int y, int w, int h) { if (nr < max) out[nr] = {x, y, w, h}; ++nr; };
+    // a row with many texels changed (a new row of cells): the row; then a column of the cells' rows with many (a new column): a rectangle one texel wide and all the rows high
+    for (int r = 0; r < kFarRows; ++r)
+        if (rc[r] > kFarRowMin) {
+            push(0, r, kFarW, 1);
+            for (int c = 0; c < kFarW; ++c) f.mark[size_t(r) * kFarW + c] = 0;
+            rc[r] = 0;
+        }
+    for (uint32_t i = 0; i < n; ++i) { const Far::Chg& c = at(i); if (c.row < kFarW && f.mark[size_t(c.row) * kFarW + c.col] == 1) { f.mark[size_t(c.row) * kFarW + c.col] = 2; ++cc[c.col]; } }
+    for (uint32_t i = 0; i < n; ++i) { const Far::Chg& c = at(i); if (c.row < kFarW && f.mark[size_t(c.row) * kFarW + c.col] == 2) f.mark[size_t(c.row) * kFarW + c.col] = 1; }
+    for (int c = 0; c < kFarW; ++c)
+        if (cc[c] > kFarColMin) {
+            push(c, 0, 1, kFarW);
+            for (int r = 0; r < kFarW; ++r) { if (f.mark[size_t(r) * kFarW + c]) --rc[r]; f.mark[size_t(r) * kFarW + c] = 0; }
+        }
+    // what is left: runs of texels along a row
+    for (int r = 0; r < kFarRows; ++r) {
+        if (rc[r] <= 0) continue;
+        for (int c = 0; c < kFarW;) {
+            if (!f.mark[size_t(r) * kFarW + c]) { ++c; continue; }
+            int e = c;
+            while (e + 1 < kFarW && f.mark[size_t(r) * kFarW + e + 1]) ++e;
+            push(c, r, e - c + 1, 1);
+            for (int k = c; k <= e; ++k) f.mark[size_t(r) * kFarW + k] = 0;
+            c = e + 1;
+        }
+    }
+    done();
+    return nr > max ? -1 : nr;
+}
 int64_t far_pack(int64_t h, int64_t block) {
     const int64_t hh = std::min<int64_t>(std::max<int64_t>(h, 0), 64);
     const int64_t bb = std::min<int64_t>(std::max<int64_t>(block, 0), 127);
@@ -231,6 +339,7 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
     int64_t cost = 0;
     sync_pieces(f, 8, &cost);
     spent += cost;
+    sun_sweep(f);
     // the rings: the pass 0 makes every cell at least coarse, then the pass 1 exact, each nearest first
     int64_t calls = 0;
     int visits = 0;
@@ -254,9 +363,9 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
         ++visits;
         spent += 1;
         // the real land wins where its piece is whole
-        int h = 0, id = 0;
-        if (real_cell(cx, cz, &h, &id)) { put_cell(f, cx, cz, h, id, 2); spent += 60; continue; }
-        if (!rule) { put_cell(f, cx, cz, 0, 0, 2); continue; }
+        int h = 0, id = 0, lamp = 0;
+        if (real_cell(cx, cz, &h, &id, &lamp)) { put_cell(f, cx, cz, h, id, 2, lamp); spent += 60; continue; }
+        if (!rule) { put_cell(f, cx, cz, 0, 0, 2, 0); continue; }
         if (pass == 0) {
             // coarse: one call for the aligned 4 x 4 cells, the middle of them; every cell of them within the kept range that is not better takes it
             const int64_t bx = cx & ~int64_t(3), bz = cz & ~int64_t(3);
@@ -269,20 +378,20 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
                     const int64_t px = bx + a, pz = bz + b;
                     if (std::max(std::llabs(px - f.ccx), std::llabs(pz - f.ccz)) > kMaxRing) continue;
                     if (cell_valid(f, px, pz, 1)) continue;
-                    int rh = 0, rid = 0;
-                    if (real_cell(px, pz, &rh, &rid)) { put_cell(f, px, pz, rh, rid, 2); continue; }
-                    int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0;
-                    keep_built(px, pz, &ch, &ci);
-                    put_cell(f, px, pz, ch, ci, 1);
+                    int rh = 0, rid = 0, rl = 0;
+                    if (real_cell(px, pz, &rh, &rid, &rl)) { put_cell(f, px, pz, rh, rid, 2, rl); continue; }
+                    int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0, cl = ok_rule ? int((out >> 16) & 15) * 16 : 0;
+                    keep_built(px, pz, &ch, &ci, &cl);
+                    put_cell(f, px, pz, ch, ci, 1, cl);
                 }
         } else {
             int64_t u = 0, out = 0;
             const bool ok_rule = call_rule(rule, ctx, cx * 4 + 2, cz * 4 + 2, &u, &out);
             spent += u;
             ++calls;
-            int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0;
-            keep_built(cx, cz, &ch, &ci);
-            put_cell(f, cx, cz, ch, ci, 2);
+            int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0, cl = ok_rule ? int((out >> 16) & 15) * 16 : 0;
+            keep_built(cx, cz, &ch, &ci, &cl);
+            put_cell(f, cx, cz, ch, ci, 2, cl);
         }
     }
     f.prof.units += spent;
@@ -340,7 +449,7 @@ bool far_walk(float fx, float fy, float fz, float dx, float dy, float dz, float 
         const float y0 = fy + dy * t;
         if (dy >= 0.0f && y0 > 64.0f) return false;
         const int gu = u >> 3, gw = w >> 3;
-        const float g = float(D[(size_t(kFarW + (gu & 31)) * kFarW + (gw & 31)) * 2]);
+        const float g = float(D[(size_t(kFarW + (gu & 31)) * kFarW + (gw & 31)) * 4]);
         const float tgx = (float(gu << 5) + 32.0f * qx - px) * ix, tgz = (float(gw << 5) + 32.0f * qz - pz) * iz;
         const float ge = std::min(tgx, tgz);
         if (std::min(y0, fy + dy * ge) >= g) {   // all of the 8 x 8 cells lie below the ray: over them in one step
@@ -355,7 +464,7 @@ bool far_walk(float fx, float fy, float fz, float dx, float dy, float dz, float 
         if (knob & 1) su = u + 1;           // the control: the map read one cell to the east
         int rx = su & 255;
         if (knob & 2) rx = std::min(su, 255);   // the control: the wrap of the cells left out (the last slot is read again beyond it)
-        const float hh = float(D[(size_t(rx) * kFarW + (sw & 255)) * 2]);
+        const float hh = float(D[(size_t(rx) * kFarW + (sw & 255)) * 4]);
         int s = -1;
         float th = t;
         if (hh > 0.0f) {
@@ -367,7 +476,9 @@ bool far_walk(float fx, float fy, float fz, float dx, float dy, float dz, float 
             h->hit = true;
             h->side = s;
             h->t = th;
-            h->id = D[(size_t(rx) * kFarW + (sw & 255)) * 2 + 1];
+            h->id = D[(size_t(rx) * kFarW + (sw & 255)) * 4 + 1];
+            h->sun = D[(size_t(rx) * kFarW + (sw & 255)) * 4 + 2];
+            h->lamp = D[(size_t(rx) * kFarW + (sw & 255)) * 4 + 3];
             h->y = int(hh) - 1;
             h->cx = u - ofc;   // the cell counted from home (u was shifted by 1,024 blocks = 256 cells, a multiple of 256)
             h->cz = w - ofz;

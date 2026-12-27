@@ -367,13 +367,22 @@
         gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
         if (!farTex) {
           farTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, farTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, FAR_W, FAR_ROWS, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, v.far.data);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, FAR_W, FAR_ROWS, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.far.data);
           farSeen = v.far.stamp; seeGen++;
         } else if (v.far.stamp !== farSeen) {
-          if (v.far.rows > 0 && v.far.first >= 0 && v.far.first + v.far.rows <= FAR_ROWS) {
-            gl.bindTexture(gl.TEXTURE_2D, farTex);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, v.far.first, FAR_W, v.far.rows, gl.RG_INTEGER, gl.UNSIGNED_BYTE, v.far.data.subarray(v.far.first * FAR_W * 2, (v.far.first + v.far.rows) * FAR_W * 2));
-            voxCalls++; voxBytes += v.far.rows * FAR_W * 2;
+          gl.bindTexture(gl.TEXTURE_2D, farTex);
+          if (v.far.n < 0) {   // the whole map (a stamp the core cannot answer, or more rectangles than it lists)
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FAR_W, FAR_ROWS, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.far.data);
+            voxCalls++; voxBytes += FAR_W * FAR_ROWS * 4;
+          } else if (v.far.n > 0) {   // thin rectangles: a row, a column one texel wide, runs of single texels (the rows of the map are FAR_W texels apart)
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, FAR_W);
+            for (let i = 0; i < v.far.n; i++) {
+              const x = v.far.rects[i * 4], y = v.far.rects[i * 4 + 1], w = v.far.rects[i * 4 + 2], h = v.far.rects[i * 4 + 3];
+              if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > FAR_W || y + h > FAR_ROWS) continue;
+              gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.far.data.subarray((y * FAR_W + x) * 4, ((y + h - 1) * FAR_W + x + w) * 4));
+              voxCalls++; voxBytes += w * h * 4;
+            }
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
           }
           farSeen = v.far.stamp; seeGen++;
         }
@@ -927,7 +936,7 @@
              paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
-             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 2, new Uint8Array(FAR_W * FAR_ROWS * 2)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
+             paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, farSeen: function () { return farSeen; }, readFar: function () { return farTex ? readInt(farTex, FAR_W, FAR_ROWS, 4, new Uint8Array(FAR_W * FAR_ROWS * 4)) : null; }, readVhCopy: readVhCopy, sunHas: function () { return !!sunTex[0]; }, sunStat: function () { return { calls: sunCalls, bytes: sunBytes }; },
              fused: function () { return lastFused; },
              seeStat: function () { return { boxDraws: seeBoxDraws, draws: seeDraws, skips: seeSkips, aimUploads: aimUploads, aimDraws: aimDraws, snapUploads: snapUploads, flatCalls: flatCalls }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; }, setFlatUnder: function (on) { flatUnderOn = !!on; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
@@ -1012,7 +1021,8 @@
         }
         if (M._ec_far_info && M._ec_far_info(0)) {   // the far map: its texels, the stamp and the rows that changed since the stamp the pipeline holds
           const seen = pipe.farSeen ? pipe.farSeen() : 0, fp = M._ec_far_data(), nb = M._ec_far_info(4);
-          state.vox.far = { data: M.HEAPU8.subarray(fp, fp + nb), stamp: M._ec_far_info(1), first: M._ec_far_rows(seen, 0), rows: M._ec_far_rows(seen, 1) };
+          state.vox.far = { data: M.HEAPU8.subarray(fp, fp + nb), stamp: M._ec_far_info(1), n: M._ec_far_rects(seen), rects: null };
+          if (state.vox.far.n > 0) { const rp = M._ec_far_rect_data(); state.vox.far.rects = new Int32Array(M.HEAP32.buffer.slice(rp, rp + state.vox.far.n * 16)); }
         }
       }
       calls.push({

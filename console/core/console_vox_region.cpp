@@ -204,7 +204,7 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
     for (int f = 0; f < 16; ++f) {
         if (!(mask & (1u << f))) continue;
         const int i0 = (f >> 2) * 4, k0 = (f & 3) * 4;
-        int bh = 0, bid = 0;
+        int bh = 0, bid = 0, em = 0;
         for (int i = 0; i < 4; ++i)
             for (int k = 0; k < 4; ++k) {
                 const uint8_t* c = S.cells + (int64_t(px0 + i0 + i) * 256 + (pz0 + k0 + k)) * 64;
@@ -215,9 +215,13 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
                     if (y + 1 > bh) { bh = y + 1; bid = v; }
                     break;
                 }
+                for (int y = S.sy - 1; y >= 0; --y) {
+                    const int v = c[y];
+                    if (v != 0 && !(v & 0x80)) em = std::max(em, emit_of(v));
+                }
             }
         r->far[n * 2] = uint8_t(bh);
-        r->far[n * 2 + 1] = uint8_t(bid);
+        r->far[n * 2 + 1] = uint8_t(bid | (em >= 8 ? 128 : 0));   // (the block is 7 bits: bit 7 says a lamp stands in the cell, with the changes it is kept and saved like the two bytes)
         ++n;
     }
 }
@@ -293,7 +297,7 @@ bool parse(const uint8_t* p, size_t n, int64_t world, int64_t rx, int64_t rz, st
         for (int j = 0; j < cnt; ++j) {
             const uint8_t h = p[at], id = p[at + 1];
             at += 2;
-            if (!g_knob[2] && (h > 64 || id >= kBlocks)) return false;
+            if (!g_knob[2] && (h > 64 || (id & 127) >= kBlocks)) return false;   // (bit 7: a lamp stands in the cell)
             rec.far[j * 2] = h; rec.far[j * 2 + 1] = id;
         }
         if (out) out->emplace(int(idx), std::move(rec));
@@ -669,7 +673,7 @@ bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot) {
     r.pieces[idx_of_piece(cx, cz)] = std::move(rec);
     return true;
 }
-bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id) {
+bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id, int* lamp) {
     const int64_t cx = fx >> 2, cz = fz >> 2;
     const auto it = g_regs.find(key_of_piece(cx, cz));
     if (it == g_regs.end()) return false;
@@ -680,7 +684,8 @@ bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id) {
     int n = 0;
     for (int j = 0; j < f; ++j) n += (p->second.farmask >> j) & 1;
     *h = p->second.far[n * 2];
-    *id = p->second.far[n * 2 + 1];
+    *id = p->second.far[n * 2 + 1] & 127;
+    *lamp = (p->second.far[n * 2 + 1] & 128) ? 128 : 0;
     return true;
 }
 int64_t reg_edit_count() { return g_nedits; }

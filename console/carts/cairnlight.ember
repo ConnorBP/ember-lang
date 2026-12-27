@@ -8885,6 +8885,8 @@ fn lm_frame(ex: i64, ey: i64, ez: i64) {
     lm_hand(vox_home(0), vox_home(1));
 }
 // --- end import: long_light.ember ---
+// the walk's hit as this cart reads it: the default Hit and `farx`, for a cell of the far map its sun byte (bits 0..7) and a lamp bit (bit 8)
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; land: i64; farx: i64; }
 
 // the tick tells the shaders (globals are read when `shade` is called)
 global gl_on: i64 = 0;              // this tick draws the world with the shaders
@@ -9250,6 +9252,13 @@ fn ml_light(at: vec3, n: vec3) -> f32 {
     }
     return s;
 }
+// far land in the light: the far map's sun byte holds, for each way the light can come from along its fixed azimuth, how steeply the land rises toward it (sixteenths); the light's own
+// height over its direction on the ground says if it clears that (a soft edge of one step)
+fn far_seen(fx: i64) -> f32 {
+    let hl: f32 = sqrt(gl_beam.x * gl_beam.x + gl_beam.z * gl_beam.z) + 0.0001;
+    let b: i64 = fx & 255;
+    return clamp(gl_beam.y / hl * 16.0 + 0.5 - ((gl_beam.x >= 0.0 ? b >> 4 : b & 15) as f32), 0.0, 1.0);
+}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -9293,7 +9302,10 @@ fn land(x: f32, y: f32) -> i64 {
     let mut b: f32 = 0.6;
     // the haze: rises smoothly (f) from a tenth of the view, the last blocks a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_fog0) / gl_fogw, 0.0, 1.0);
-    if ((kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
+    // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
+    let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5;
+    if (farlamp) { col = C_AMBER; }
+    if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = (gl_tone[2048 + col] as i64) as f32;
         fogf = fogf * (0.2 + 0.8 * gl_day);
@@ -9316,7 +9328,7 @@ fn land(x: f32, y: f32) -> i64 {
         // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit)
         let mut seen: f32 = 0.0;
         let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
-        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = vox_sunlit(h); }   // water never uses it
+        if (facing > 0.02 && gl_beams > 0.0 && !wet) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }   // water never uses it; far land has its own map (the far map's third byte)
         let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
         // and a little fill in the day's shade (a shaded face is never black)
         let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);

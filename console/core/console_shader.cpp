@@ -710,10 +710,10 @@ int64_t n_vox_seefar(float x, float y, float reach) {
     g_vt0 = 0.0f;
     return g_vhit.id;
 }
-// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map)
+// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255, 6 land (1: a cell of the far map), 7 farx (its sun byte and lamp bit)
 int64_t n_vox_hi(int64_t i) {
     const vox::WalkHit& h = g_vhit;
-    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : h.kind | h.inner << 8)))));   // (5: bit 8 a face inside its cell, for vox_see)
+    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : (i == 7 ? h.farx : h.kind | h.inner << 8))))));   // (5: bit 8 a face inside its cell, for vox_see)
 }
 float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
 float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit

@@ -418,15 +418,25 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
       g_.GenTextures(1, &far_tex_);
       g_.BindTexture(TEXTURE_2D, far_tex_);
       set_params();
-      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG8UI, kFarW, kFarRows, 0, kRGInteger, UNSIGNED_BYTE, f.far_data);
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kFarW, kFarRows, 0, kRGBAInteger, UNSIGNED_BYTE, f.far_data);
       far_seen_ = f.far_stamp;
       ++see_gen_;
     } else if (f.far_stamp != far_seen_) {
-      if (f.far_rows > 0 && f.far_first >= 0 && f.far_first + f.far_rows <= kFarRows) {
-        bind(10, far_tex_);
-        g_.TexSubImage2D(TEXTURE_2D, 0, 0, f.far_first, kFarW, f.far_rows, kRGInteger, UNSIGNED_BYTE, f.far_data + size_t(f.far_first) * kFarW * 2);
+      bind(10, far_tex_);
+      if (f.far_n < 0 || !f.far_rects) {   // the whole map (a stamp the core cannot answer, or too many rectangles)
+        g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kFarW, kFarRows, kRGBAInteger, UNSIGNED_BYTE, f.far_data);
         ++vox_calls_;
-        vox_bytes_ += (long long)f.far_rows * kFarW * 2;
+        vox_bytes_ += (long long)kFarW * kFarRows * 4;
+      } else if (f.far_n > 0) {   // thin rectangles: a row, a column of one texel's width, single runs (the map's rows are 1,024 bytes apart)
+        g_.PixelStorei(UNPACK_ROW_LENGTH, kFarW);
+        for (int i = 0; i < f.far_n; ++i) {
+          const int x = f.far_rects[i * 4], y = f.far_rects[i * 4 + 1], w = f.far_rects[i * 4 + 2], h = f.far_rects[i * 4 + 3];
+          if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > kFarW || y + h > kFarRows) continue;
+          g_.TexSubImage2D(TEXTURE_2D, 0, x, y, w, h, kRGBAInteger, UNSIGNED_BYTE, f.far_data + (size_t(y) * kFarW + size_t(x)) * 4);
+          ++vox_calls_;
+          vox_bytes_ += (long long)w * h * 4;
+        }
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 0);
       }
       far_seen_ = f.far_stamp;
       ++see_gen_;
@@ -515,14 +525,14 @@ bool ShaderGl::read_far(std::vector<uint8_t>& out) {
   g_.bind_fbo(FRAMEBUFFER, fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, far_tex_, 0);
   g_.PixelStorei(PACK_ALIGNMENT, 1);
-  out.resize(size_t(kFarW) * kFarRows * 2);
+  out.resize(size_t(kFarW) * kFarRows * 4);
   std::vector<uint32_t> px(size_t(kFarW) * 16 * 4);
   bool ok = true;
   for (int r = 0; r < kFarRows && ok; r += 16) {
     const int n = std::min(16, kFarRows - r);
     g_.ReadPixels(0, r, kFarW, n, 0x8D99 /* RGBA_INTEGER */, 0x1405 /* UNSIGNED_INT */, px.data());
     ok = g_.GetError() == NO_ERROR_;
-    for (int i = 0; ok && i < kFarW * n; ++i) { out[(size_t(r) * kFarW + size_t(i)) * 2] = uint8_t(px[size_t(i) * 4]); out[(size_t(r) * kFarW + size_t(i)) * 2 + 1] = uint8_t(px[size_t(i) * 4 + 1]); }
+    for (int i = 0; ok && i < kFarW * n; ++i) { for (int k = 0; k < 4; ++k) out[(size_t(r) * kFarW + size_t(i)) * 4 + size_t(k)] = uint8_t(px[size_t(i) * 4 + size_t(k)]); }
   }
   g_.bind_fbo(FRAMEBUFFER, 0);
   g_.DeleteFramebuffers(1, &fbo);

@@ -59,7 +59,7 @@ bool reg_cell_ok(int64_t fx, int64_t fz);                  // the same for far c
 void reg_note(int64_t cx, int64_t cz);                     // the cart wrote a cell of this piece
 bool reg_take(int64_t cx, int64_t cz, Edits* out);         // the changes kept for a piece that is not here (they are the window's from now on)
 bool reg_put(int64_t cx, int64_t cz, const Edits& e, int slot);   // a piece that is leaving: its changes (and what its far cells look like) are kept
-bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id);   // far cell of a piece with changes that is not in the window
+bool reg_far_override(int64_t fx, int64_t fz, int* h, int* id, int* lamp);   // far cell of a piece with changes that is not in the window
 int64_t reg_edit_count();                                  // changed cells kept for pieces that are not in the window
 const char* reg_take_message();                            // a line for the log (or null)
 void reg_flush();                                          // save everything that changed now (the game stops, pauses, goes away)

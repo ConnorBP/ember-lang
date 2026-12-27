@@ -1223,9 +1223,12 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     FarHit fh;
     if (!far_walk(fx, fy, fz, dx, dy, dz, t0, reach, E, &fh)) return;
     if (fh.dcx < 0 || fh.dcz < 0 || fh.dcx > 255 || fh.dcz > 255) return;   // (the pass packs the cell beside the eye's in 8 bits)
+    {   // the pass packs the hit's distance with the low nine bits cleared (they carry the cell's sun byte and its lamp bit): the same here
+        uint32_t tb; std::memcpy(&tb, &fh.t, 4); tb &= ~511u; std::memcpy(&fh.t, &tb, 4);
+    }
     const float px = fx + dx * fh.t, py = fy + dy * fh.t, pz = fz + dz * fh.t;
     const float rx = (px - float(fh.cx * 4)) * 0.25f, rz = (pz - float(fh.cz * 4)) * 0.25f, ry = py - float(fh.y);
-    h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1;
+    h->id = fh.id; h->kind = block_flags(fh.id); h->x = fh.cx * 4; h->y = fh.y; h->z = fh.cz * 4; h->side = fh.side; h->far = fh.t; h->land = 1; h->farx = fh.sun | (fh.lamp >= 128 ? 256 : 0);
     h->u = std::min(std::max(fh.side == 1 ? rz : rx, 0.0f), 0.999f);
     h->v = std::min(std::max((fh.side == 1 || fh.side == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
 }
@@ -1233,7 +1236,7 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
 
 // ------------------------------------------------------------------ the far map for a host (console_vox_far.hpp)
 // 0 a far map is kept (an endless world whose cart has an @far function), 1 its stamp (raised when a texel changes), 2 the cells all valid round the eye (-1 none),
-// 3 of them not coarse, 4 the bytes of ec_far_data (256 x 288 RG8UI texels), 5 the near view in blocks, 6 the most a tick spent on the map in microseconds since the last look
+// 3 of them not coarse, 4 the bytes of ec_far_data (256 x 288 RGBA8UI texels), 5 the near view in blocks, 6 the most a tick spent on the map in microseconds since the last look
 EC_API int ec_far_info(int which) {
     switch (which) {
     case 0: return vox::far_active() && vox::state().endless ? 1 : 0;
@@ -1247,7 +1250,18 @@ EC_API int ec_far_info(int which) {
     }
 }
 EC_API const uint8_t* ec_far_data(void) { return vox::far_data(); }
+// the rectangles of the texture that changed since the stamp `seen` (console_vox_far.hpp far_rects): ec_far_rects(seen) says how many (0 none, -1 the whole map), then
+// ec_far_rect_data() their x, y, width and height, four ints each
 // the rows of the texture that changed since the stamp `seen`: which 0 the first, 1 how many (0: none)
+static vox::FarRect g_rects[256];
+static int g_rect_ints[256 * 4];
+static int g_nrects = 0;
+EC_API int ec_far_rects(int seen) {
+    g_nrects = vox::far_rects(uint32_t(seen), g_rects, 256);
+    for (int i = 0; i < g_nrects; ++i) { g_rect_ints[i * 4] = g_rects[i].x; g_rect_ints[i * 4 + 1] = g_rects[i].y; g_rect_ints[i * 4 + 2] = g_rects[i].w; g_rect_ints[i * 4 + 3] = g_rects[i].h; }
+    return g_nrects;
+}
+EC_API const int* ec_far_rect_data(void) { return g_rect_ints; }   // x, y, w, h of each rectangle ec_far_rects counted
 EC_API int ec_far_rows(int seen, int which) {
     int first = 0;
     const int n = vox::far_dirty_rows(uint32_t(seen), &first);

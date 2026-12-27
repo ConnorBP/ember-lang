@@ -1131,7 +1131,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6); vf.look_h = ec_vox_info(12);
         for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
         vf.dims[3] = ec_vox_info(4);
-        if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_first = ec_far_rows(int(glp.sg.far_seen()), 0); vf.far_rows = ec_far_rows(int(glp.sg.far_seen()), 1); }
+        if (ec_far_info(0)) { vf.far_data = ec_far_data(); vf.far_stamp = uint32_t(ec_far_info(1)); vf.far_n = ec_far_rects(int(glp.sg.far_seen())); vf.far_rects = ec_far_rect_data(); }
         glp.sg.vox_frame(vf);
         if (!glp.sg.sun_has()) ec_sun_resend();   // the textures are new (the first picture, or a lost context): every row is owed
         for (int b = 0; b < 3; ++b) { const int n = ec_sun_rows(b, 1); if (n > 0) { glp.sg.sun_upload(b, ec_sun_data(b), ec_sun_rows(b, 0), n); ec_sun_sent(b); } }

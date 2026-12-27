@@ -835,10 +835,10 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     std::vector<FieldDecl> hf;
     bool has_out = false, land_field = false;
     if (hit) {
-        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land"};
+        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out", "land", "farx"};
         for (const FieldDecl& f : hit->fields) {
             if (!known.count(f.name)) {
-                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out and land"});
+                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at, out, land and farx"});
                 return t;
             }
             hf.push_back(f);
@@ -876,6 +876,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             else if (f.name == "y") v = hitcase ? asint("__vox_hi(1)") : "0 as " + ty;
             else if (f.name == "z") v = hitcase ? asint("__vox_hi(2)") : "0 as " + ty;
             else if (f.name == "land") v = hitcase ? asint("__vox_hi(6)") : "0 as " + ty;
+            else if (f.name == "farx") v = hitcase ? asint("__vox_hi(7)") : "0 as " + ty;
             else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";

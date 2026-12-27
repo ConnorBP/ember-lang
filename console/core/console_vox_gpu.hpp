@@ -26,6 +26,7 @@ constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4;   // the map of hei
 struct WalkHit {
     int id = 0, x = 0, y = 0, z = 0, side = 0, kind = 0;   // kind: the block's flags & 255
     int inner = 0;  // 1: the face lies inside the cell (a shape of boxes)
+    int farx = 0;   // for a far cell: its sun byte (bits 0..7) and a lamp bit (bit 8)
     int land = 0;   // vox_see in a world with a far map: 1 when the hit is a cell of the far map (x, z the cell's first block, y its top block; u, v and side as for a face of that cell)
     float far = 0, u = 0, v = 0;
 };

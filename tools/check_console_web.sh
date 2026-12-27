@@ -526,6 +526,9 @@ wave2_cairnlight_wide() {
   grep -q '^cairnlight_view_test: PASS' "$LOGDIR/cairnlight_view.log" || { show_log 20 "$LOGDIR/cairnlight_view.log"; echo "::error::cairnlight_view_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_caps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_caps.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test failed"; sub_rc=1; }
   grep -q '^cairnlight_caps_test: PASS' "$LOGDIR/cairnlight_caps.log" || { show_log 20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test printed no PASS line"; sub_rc=1; }
+  # the lamps that move (lamp_moving): the best eight, no flicker, the fade, the home jump, the lantern
+  node "$ROOT/console/tests/cairnlight_lamps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_lamps.log" 2>&1 || { show_log 20 "$LOGDIR/cairnlight_lamps.log"; echo "::error::cairnlight_lamps_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_lamps_test: PASS' "$LOGDIR/cairnlight_lamps.log" || { show_log 20 "$LOGDIR/cairnlight_lamps.log"; echo "::error::cairnlight_lamps_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 

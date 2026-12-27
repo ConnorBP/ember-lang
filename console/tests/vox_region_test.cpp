@@ -159,8 +159,11 @@ void build(Host& h, const Plan& p) {
   cmd(1, p.tx + 1, 22, p.tz + 1, p.tx + 1, 44, p.tz + 1, 0); tick(h);
   cmd(1, p.px, 8, p.pz, p.px + 7, 19, p.pz + 7, 0); tick(h);
 }
+bool g_lamp = false;   // the run that has a lamp (light 12) on the ground in a cell of its own, 8 blocks from the tower (the pinned file is written without it)
+void build_lamp(Host& h, const Plan& p) { cmd(2, p.tx + 8, 20, p.tz + 8, 9, 0, 0, 0); tick(h); g_lamp = true; }
 int expect_at(const Plan& p, int64_t x, int64_t y, int64_t z) {
   if (x >= p.tx && x <= p.tx + 2 && z >= p.tz && z <= p.tz + 2 && y >= 20 && y <= 44) return (x == p.tx + 1 && z == p.tz + 1 && y >= 22) ? 0 : 7;
+  if (g_lamp && x == p.tx + 8 && z == p.tz + 8 && y == 20) return 9;
   if (x >= p.px && x <= p.px + 7 && z >= p.pz && z <= p.pz + 7 && y >= 8 && y <= 19) return 0;
   return expect_land(y);
 }
@@ -181,9 +184,10 @@ int64_t check_blocks(const Plan& p, int64_t* looked) {
 // the far cell (fx, fz) as the map holds it now: height, block
 void far_cell(int64_t fx, int64_t fz, int* h, int* id) {
   const uint8_t* d = vox::far_data();
-  const size_t i = (size_t(fx & 255) * 256 + size_t(fz & 255)) * 2;
+  const size_t i = (size_t(fx & 255) * 256 + size_t(fz & 255)) * 4;
   *h = d[i]; *id = d[i + 1];
 }
+int far_lamp(int64_t fx, int64_t fz) { return vox::far_data()[(size_t(fx & 255) * 256 + size_t(fz & 255)) * 4 + 3]; }
 // the pit seen from far away: a camera 300 blocks off, the far map filled; the cells of the pit hold the lowered land
 bool pit_in_far_map(Host& h, const Plan& p, bool* tower_ok) {
   cam(p.px + 300, p.pz);
@@ -308,7 +312,7 @@ bool hostile_load_ok() {
 }
 
 // ------------------------------------------------------------------ the tower, the pit, the walk, the restart
-struct Outcome { int64_t bad_before = -1, bad_after = -1; bool pit_far = false, tower_far = false, left_ram = false, wrote = false; int files = 0; };
+struct Outcome { int64_t bad_before = -1, bad_after = -1; bool pit_far = false, tower_far = false, lamp_far = false, lamp_gone = false, left_ram = false, wrote = false; int files = 0; };
 // bx, bz: where the world is built (blocks); `mode` breaks one rule for a control: 0 none, 1 changes forgotten at a piece's leaving, 2 the old far rule (a higher block only), 3 the host loses every write
 Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   Outcome o;
@@ -316,7 +320,7 @@ Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   vox::test_knob(4, mode == 1 ? 1 : 0);
   if (mode == 1) vox::reg_test_knob(3, 1000000);   // (the saves wait, so that they come after the pieces have left)
   if (mode == 4) vox::reg_test_knob(3, 2);   // a save is begun every 2 ticks: the slices run while the player builds and while the pieces leave the window
-  vox::far_test_knob(mode == 2 ? 8 : 0);
+  vox::far_test_knob(mode == 2 ? 8 : (mode == 5 ? 16 : 0));
   Dir d;
   Host h;
   h.base = d.base();
@@ -325,6 +329,7 @@ Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   Plan p{bx + 20, bz + 21, bx + 40, bz + 36};
   if (!start(h, bx, bz)) { stop(h); return o; }
   build(h, p);
+  build_lamp(h, p);
   settle(h);
   int64_t looked = 0;
   o.bad_before = check_blocks(p, &looked);
@@ -348,6 +353,7 @@ Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   const bool pit_far = pit_in_far_map(h2, p, &tower_far);
   o.pit_far = pit_far;
   o.tower_far = tower_far;
+  { int hh, ii; far_cell((p.tx + 8) >> 2, (p.tz + 8) >> 2, &hh, &ii); o.lamp_far = hh == 21 && ii == 9 && far_lamp((p.tx + 8) >> 2, (p.tz + 8) >> 2) >= 128; }
   // back at the tower: every block is there
   cam(bx + 30, bz + 30);
   settle(h2);
@@ -356,6 +362,7 @@ Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   stop(h2);
   vox::test_knob(4, 0);
   vox::far_test_knob(0);
+  g_lamp = false;
   return o;
 }
 
@@ -954,6 +961,7 @@ int main(int argc, char** argv) {
     ok(o.files > 0, "the changes reached the store, " + where);
     ok(o.bad_after == 0, "the program started again and back at the tower: every block is there (tower, hollow, pit), " + where);
     ok(o.pit_far && o.tower_far, "the far map shows the pit and the tower from far away after the restart, " + where);
+    ok(o.lamp_far, "the far map shows the lamp (the fourth byte, 128 or more) of a piece that left, after the restart, " + where);
     std::printf("RESTART %s: blocks wrong before %lld, after %lld; files %d; far pit %d tower %d; left memory %d\n", where.c_str(), (long long)o.bad_before, (long long)o.bad_after, o.files, o.pit_far, o.tower_far, o.left_ram);
   }
   {
@@ -961,6 +969,8 @@ int main(int argc, char** argv) {
     control("restart: changes forgotten when a piece leaves", o1.bad_after != 0);
     const Outcome o2 = restart_run(100, 100, 2);
     control("restart: the far map that keeps only a higher block (a hole is forgotten)", !o2.pit_far);
+    const Outcome o5 = restart_run(100, 100, 5);
+    control("restart: the lamp left out of a far cell that a piece keeps", !o5.lamp_far);
     const Outcome o3 = restart_run(100, 100, 3);
     control("restart: the store loses every write", o3.bad_after != 0);
   }
