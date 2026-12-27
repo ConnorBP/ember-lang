@@ -444,6 +444,39 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       if (first_voxdraw.empty()) first_voxdraw = C;
       if (std::string(v.name) == "in the doorway") doorway_chip = C;
     }
+    // ... and from many places chosen by a fixed seed (SHAPES_PLACES of them, 200 when it is not set), a third of them with the eye inside the cell of a shape (the chip then walks alone, in one
+    // flat loop, where the processor walks its nested loops): the chip against the processor. Half of them in a world whose leaves, panels and stairs are cut out (a ladder, a shutter: a
+    // clear texel of a box lets the ray through to the next box or the next cell).
+    {
+      const char* pe = std::getenv("SHAPES_PLACES");
+      const int places = pe ? std::atoi(pe) : 200;
+      const std::string holes = repl(repl(repl(repl_all(repl_all(src, "DDDDDDDD", "D.DD.D.D"), "CCCCCCCC", ".CC..CC."), "vox_block(12, 4, 4, 2 + 16 * 256);", "vox_block(12, 4, 4, 2 + 4 + 16 * 256);"),
+                                          "vox_block(9, 3, 3, 2 + 13 * 256);", "vox_block(9, 3, 3, 2 + 4 + 13 * 256);"), "vox_block(11, 3, 3, 2 + 15 * 256);", "vox_block(11, 3, 3, 2 + 4 + 15 * 256);");
+      ok(holes.find("2 + 4 + 16 * 256") != std::string::npos && holes.find("D.DD.D.D") != std::string::npos, "shapes places: the cut-out world was made");
+      {   // (the cut-out world is another picture: a shutter seen from three blocks away shows what is behind its clear texels)
+        const std::string cam = "vox_cam(21 * 256 + 153, 5 * 256 + 101, 19 * 256 + 103);\n    vox_look(3072, 0, 40, 0);";
+        const Diff d = compare_pics(picture(sg, 1, repl(src, cam0, cam), 3, err), picture(sg, 1, repl(holes, cam0, cam), 3, err));
+        ok(d.total * 100 > 23040, "shapes places: the clear texels of a cut-out panel show what is behind it (" + std::to_string(d.total) + " px differ from the solid panel)");
+      }
+      static const int in_shape[][3] = {{19, 4, 17}, {19, 5, 17}, {15, 4, 14}, {16, 5, 14}, {14, 4, 10}, {17, 4, 11}, {14, 5, 7}, {15, 7, 9}, {21, 4, 6}, {22, 5, 6}, {15, 4, 18}, {16, 4, 19}, {17, 4, 19}, {13, 4, 20}, {13, 4, 16}, {12, 5, 18}, {19, 5, 19}};
+      uint32_t r = 0x51A9E5u;
+      auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return int((r >> 8) % uint32_t(n)); };
+      int worst = 0, bad = 0, eye_in = 0; std::string worst_cam;
+      for (int i = 0; i < places; ++i) {
+        int x, y, z;
+        if (i % 3 == 0) { const int* c = in_shape[rnd(int(sizeof in_shape / sizeof in_shape[0]))]; x = c[0] * 256 + 3 + 2 * rnd(125); y = c[1] * 256 + 3 + 2 * rnd(125); z = c[2] * 256 + 3 + 2 * rnd(125); ++eye_in; }
+        else { x = 256 + 1 + 2 * rnd(15 * 256 - 1); y = 4 * 256 + 3 + 2 * rnd(5 * 128); z = 256 + 1 + 2 * rnd(15 * 256 - 1); }
+        const std::string cam = "vox_cam(" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) + ");\n    vox_look(" + std::to_string(rnd(4096)) + ", " + std::to_string(rnd(700) - 450) + ", 40, 0);";
+        const std::string s1 = repl((i & 1) ? holes : src, cam0, cam);
+        const std::vector<uint8_t> B = picture(sg, 0, s1, 3, err), C = picture(sg, 1, s1, 3, err);
+        if (B.size() != 23040 || C.size() != 23040) { ok(false, "shapes places: the pictures of place " + std::to_string(i) + " were made (" + err + ")"); break; }
+        const Diff bc = compare_pics(B, C);
+        if (bc.total > worst) { worst = bc.total; worst_cam = cam; }
+        if (bc.total * 1000 > 23040 * 5) { ++bad; if (bad <= 8) std::printf("VOX_SHAPES_PLACE %d (%s world): chip vs processor %d px (%d inside a face): %s\n", i, (i & 1) ? "cut-out" : "solid", bc.total, bc.interior, cam.c_str()); }
+      }
+      std::printf("VOX_SHAPES_PLACES %d places (%d with the eye in a shape's cell): worst %d px, %d over 0.5%%\n", places, eye_in, worst, bad);
+      ok(bad == 0, "shapes places: the chip matches the processor (<= 0.5%) from " + std::to_string(places) + " places, worst " + std::to_string(worst) + " px at " + worst_cam);
+    }
     // controls: the sides of the panels swapped in the world the chip sees (a door on the other side of its cell) and the steps' directions swapped must show in the comparison
     {
       const std::string s1 = repl(src, cam0, views[0].cam);
