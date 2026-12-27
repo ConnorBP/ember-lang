@@ -205,6 +205,10 @@ async function partA() {
   return g;
 }
 
+async function partSize() {
+  const now = fs.statSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember')).size;
+  check(now - 567833 <= 30 * 1024, 'the cart grew by ' + (now - 567833) + ' bytes from 567,833 (limit 30 KB; the committed bundle must be made anew)');
+}
 async function partLines() {
   section('the lines');
   const g = await village();
@@ -376,6 +380,7 @@ async function sheets() {
 (async () => {
   M = await L.openModule(MODULE);
   await partA();
+  await partSize();
   await partLines();
   await partGift();
   await partB();

@@ -1,31 +1,24 @@
-// THE LONG LAND, package ll-folk: the pictures, the names and the lines of the Wicks (long_folk.ember is what they do).
-// A Wick is knee-high, in a hood; where a face would be there is a small flame. Three pictures of 16 x 16, sprites 49 (walking), 50 (walking, the other foot), 51 (sitting):
-// H is the hood, K its shade; a cold or a lost Wick has grey ones and no flame. The flame is in colours 10 and 12, which glow in the dark by themselves; the rest never does.
-// 55 and 56 are the flames of 49 and 50 alone (holes round them), drawn over them with flag 2: full brightness, so that the flame stays bright in the dark while the hood is dark. 49 and 50 take the hood colour of the land; 51, the sitter, is always grey and without a flame: that is what a cold Wick and a Wick that has lost its light look like.
-// The block of the bell is the one new block picture of this package: T_LL + 16 (122 + 16 = 138); wave 2's pictures stay in 134 to 139 at most, this is the last of them.
+// ll-folk art: sprites 49-51, 55, 56; bell 138
 const FW_T_BELL: i64 = 138;
 global fw_pix: u8[512];
-// one picture from a text: H and K are made the hood's colours, F the flame's two (a flame of a Wick that has lost its light is not drawn: the picture is made with F as the shade)
 fn fw_pic(src: u8[], id: i64, hood: i64, shade: i64, lit: bool) {
-    let hc: u8 = (hood < 10 ? 48 + hood : 87 + hood) as u8; let kc: u8 = (shade < 10 ? 48 + shade : 87 + shade) as u8;
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < src.len && n < 500; i += 1) {
-        let c: u8 = src[i];
-        fw_pix[n] = c == 72 ? hc : (c == 75 ? kc : (c == 97 ? (lit ? c : kc) : (c == 99 ? (lit ? c : hc) : c)));
-        n += 1;
-    }
-    let o: u8[] = fw_pix[..];
-    sprite(o[..n], id);
+ let hc: u8 = (hood < 10 ? 48 + hood : 87 + hood) as u8; let kc: u8 = (shade < 10 ? 48 + shade : 87 + shade) as u8;
+ let mut n: i64 = 0;
+ for (let mut i: i64 = 0; i < src.len && n < 500; i += 1) {
+  let c: u8 = src[i];
+  fw_pix[n] = c == 72 ? hc : (c == 75 ? kc : (c == 97 ? (lit ? c : kc) : (c == 99 ? (lit ? c : 54) : c)));
+  n += 1;
+ }
+ let o: u8[] = fw_pix[..];
+ sprite(o[..n], id);
 }
-// the flame alone (the same picture, every texel but the flame's two colours a hole): drawn over the walking picture with flag 2 (full brightness) so that the flame stays bright in the dark
 fn fw_flame(src: u8[], id: i64) {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < src.len && n < 500; i += 1) { let c: u8 = src[i]; fw_pix[n] = (c == 97 || c == 99 || c <= 32) ? c : (46 as u8); n += 1; }
-    let o: u8[] = fw_pix[..];
-    sprite(o[..n], id);
+ let mut n: i64 = 0;
+ for (let mut i: i64 = 0; i < src.len && n < 500; i += 1) { let c: u8 = src[i]; fw_pix[n] = (c == 97 || c == 99 || c <= 32) ? c : (46 as u8); n += 1; }
+ let o: u8[] = fw_pix[..];
+ sprite(o[..n], id);
 }
 fn fw_pair(src: u8[], id: i64, fid: i64, hood: i64, shade: i64) { fw_pic(src, id, hood, shade, true); fw_flame(src, fid); }
-// the walking pictures take the hood of the land (hood, shade): made again when another village is near
 fn fw_pics(hood: i64, shade: i64) {
     fw_pair(r"""
         ................
@@ -64,7 +57,6 @@ fn fw_pics(hood: i64, shade: i64) {
         ................
     """, 50, 56, hood, shade);
 }
-// the sitter is always the grey one (a cold Wick, a Wick that has lost its light): made once
 fn fw_sit_pic() {
     fw_pic(r"""
         ................
@@ -85,73 +77,65 @@ fn fw_sit_pic() {
         ................
     """, 51, 5, 3, false);
 }
-// the hood of a land: [colour, shade] by the land's number (the order of land_name's lands: meadows, wood, fens, teeth, rime, sands, kettles, cinderlands); 5 and 3 are the grey of the cold
 fn fw_hood(kind: i64) -> i64 {
-    if (kind == LL_MEADOW) { return 14 * 16 + 4; }
-    if (kind == LL_WOOD) { return 9 * 16 + 8; }
-    if (kind == LL_FEN) { return 4 * 16 + 1; }
-    if (kind == LL_TEETH) { return 3 * 16 + 2; }
-    if (kind == LL_RIME) { return 7 * 16 + 6; }
-    if (kind == LL_SANDS) { return 13 * 16 + 11; }
-    if (kind == LL_KETTLE) { return 6 * 16 + 5; }
-    return 8 * 16 + 1;
+ if (kind == LL_MEADOW) { return 14 * 16 + 4; }
+ if (kind == LL_WOOD) { return 9 * 16 + 8; }
+ if (kind == LL_FEN) { return 4 * 16 + 1; }
+ if (kind == LL_TEETH) { return 3 * 16 + 2; }
+ if (kind == LL_RIME) { return 7 * 16 + 6; }
+ if (kind == LL_SANDS) { return 13 * 16 + 11; }
+ if (kind == LL_KETTLE) { return 6 * 16 + 5; }
+ return 8 * 16 + 1;
 }
-
-// ---- names, from the seed of the village and the number of the Wick: a start and an end ----
 fn fw_syl(i: i64) -> i64 {
-    if (i == 0) { return text("BRI"); } if (i == 1) { return text("MOS"); } if (i == 2) { return text("TAL"); } if (i == 3) { return text("FEN"); }
-    if (i == 4) { return text("ASH"); } if (i == 5) { return text("WIS"); } if (i == 6) { return text("COR"); } if (i == 7) { return text("LUM"); }
-    if (i == 8) { return text("SED"); } if (i == 9) { return text("PIP"); } if (i == 10) { return text("NOR"); } return text("KIN");
+ if (i == 0) { return text("BRI"); } if (i == 1) { return text("MOS"); } if (i == 2) { return text("TAL"); } if (i == 3) { return text("FEN"); }
+ if (i == 4) { return text("ASH"); } if (i == 5) { return text("WIS"); } if (i == 6) { return text("COR"); } if (i == 7) { return text("LUM"); }
+ if (i == 8) { return text("SED"); } if (i == 9) { return text("PIP"); } if (i == 10) { return text("NOR"); } return text("KIN");
 }
 fn fw_end(i: i64) -> i64 {
-    if (i == 0) { return text("A"); } if (i == 1) { return text("EL"); } if (i == 2) { return text("IN"); } if (i == 3) { return text("O"); }
-    if (i == 4) { return text("WICK"); } if (i == 5) { return text("ET"); } if (i == 6) { return text("ORA"); } return text("IE");
+ if (i == 0) { return text("A"); } if (i == 1) { return text("EL"); } if (i == 2) { return text("IN"); } if (i == 3) { return text("O"); }
+ if (i == 4) { return text("WICK"); } if (i == 5) { return text("ET"); } if (i == 6) { return text("ORA"); } return text("IE");
 }
 fn fw_name_h(vx: i64, vz: i64, n: i64) -> i64 { return hash(g_ll_seed * 31 + vx * 7 + n * 101, vz + n) >> 3; }
 fn fw_name(h: i64) -> i64 { fw_syl(h % 12); return fw_end((h / 12) & 7); }
-
-// ---- what they say: one short line each (26 characters at most), each true and of use. fw_line draws line n at the cursor and returns where it ended.
-// who: the Wick's name number; t: the entry of long_fires' table of the nearest fire that is not burning but answers (or -1); the lines 23 to 33 speak of it.
 const FW_LINES: i64 = 40;
 fn fw_short(kind: i64) -> i64 {
-    if (kind == LL_MEADOW) { return text("MEADOWS"); } if (kind == LL_WOOD) { return text("EMBERWOOD"); } if (kind == LL_FEN) { return text("FENS"); }
-    if (kind == LL_TEETH) { return text("TEETH"); } if (kind == LL_RIME) { return text("RIME"); } if (kind == LL_SANDS) { return text("SANDS"); }
-    if (kind == LL_KETTLE) { return text("KETTLES"); }
-    return text("CINDERS");
+ if (kind == LL_MEADOW) { return text("MEADOWS"); } if (kind == LL_WOOD) { return text("EMBERWOOD"); } if (kind == LL_FEN) { return text("FENS"); }
+ if (kind == LL_TEETH) { return text("TEETH"); } if (kind == LL_RIME) { return text("RIME"); } if (kind == LL_SANDS) { return text("SANDS"); }
+ if (kind == LL_KETTLE) { return text("KETTLES"); }
+ return text("CINDERS");
 }
-fn fw_wants(kind: i64) -> i64 {                 // what the fire of a land asks (plan 4.4)
-    if (kind == LL_MEADOW) { return text(": THE STAIR FELL"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": WET HANDS NO SPARK"); }
-    if (kind == LL_TEETH) { return text(": WIND TAKES FLAME"); } if (kind == LL_RIME) { return text(": COLD HANDS NO SPARK"); } if (kind == LL_SANDS) { return text(": SAND BURIES BOWL"); }
-    if (kind == LL_KETTLE) { return text(": A JET PUTS IT OUT"); }
-    return text(": BOWL IN SLAG");
+fn fw_wants(kind: i64) -> i64 {
+ if (kind == LL_MEADOW) { return text(": THE STAIR FELL"); } if (kind == LL_WOOD) { return text(": CUT THE LEAVES"); } if (kind == LL_FEN) { return text(": WET HANDS NO SPARK"); }
+ if (kind == LL_TEETH) { return text(": WIND TAKES FLAME"); } if (kind == LL_RIME) { return text(": COLD HANDS NO SPARK"); } if (kind == LL_SANDS) { return text(": SAND BURIES BOWL"); }
+ if (kind == LL_KETTLE) { return text(": A JET PUTS IT OUT"); }
+ return text(": BOWL IN SLAG");
 }
 fn fw_line_a(n: i64) -> i64 {
-    if (n == 1) { return text("OUR FIRE BURNS. WE WAKE."); } if (n == 2) { return text("THE NIGHT IS LONG HERE."); } if (n == 3) { return text("KEEP A LAMP BEHIND GLASS."); }
-    if (n == 4) { return text("MOTHS PUT OUT A HOOD."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS THE MOTHS OFF."); }
-    if (n == 7) { return text("HOODS FEAR THE MOTHS."); } if (n == 8) { return text("COLD GREYS A HOOD."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
-    if (n == 10) { return text("WE COME OUT AT DAWN."); } if (n == 11) { return text("ROADS RUN EAST AND SOUTH."); } if (n == 12) { return text("A BRIDGE MAY HAVE A GAP."); }
-    return text("STONE RINGS HOLD BRONZE.");
+ if (n == 1) { return text("OUR FIRE BURNS. WE WAKE."); } if (n == 2) { return text("THE NIGHT IS LONG HERE."); } if (n == 3) { return text("KEEP A LAMP BEHIND GLASS."); }
+ if (n == 4) { return text("MOTHS PUT OUT A HOOD."); } if (n == 5) { return text("A FLAME WAKES A GREY ONE."); } if (n == 6) { return text("GLASS KEEPS THE MOTHS OFF."); }
+ if (n == 7) { return text("HOODS FEAR THE MOTHS."); } if (n == 8) { return text("COLD GREYS A HOOD."); } if (n == 9) { return text("WE GO IN WHEN DUSK COMES."); }
+ if (n == 10) { return text("WE COME OUT AT DAWN."); } if (n == 11) { return text("ROADS RUN EAST AND SOUTH."); } if (n == 12) { return text("A BRIDGE MAY HAVE A GAP."); }
+ return text("STONE RINGS HOLD BRONZE.");
 }
 fn fw_line_b(n: i64) -> i64 {
-    if (n == 14) { return text("A STAR CRATER HIDES IRON."); } if (n == 15) { return text("HUTS KEEP A CRATE."); } if (n == 16) { return text("A WATCH POST SEES FAR."); }
-    if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
-    if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("RIVERS ARE GOOD ROADS."); }
-    if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
-    if (n == 37) { return text("A HOOD TAKES ITS LAND HUE"); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
-    return text("MIND THE NIGHT, WALKER.");
+ if (n == 14) { return text("A STAR CRATER HIDES IRON."); } if (n == 15) { return text("HUTS KEEP A CRATE."); } if (n == 16) { return text("A WATCH POST SEES FAR."); }
+ if (n == 17) { return text("GREY SMOKE: A FIRE ANSWERS"); } if (n == 18) { return text("A GREAT CAIRN WANTS FOUR."); } if (n == 19) { return text("FILL YOUR POT AT A FIRE."); }
+ if (n == 20) { return text("OUR BELL RINGS FOR YOU."); } if (n == 21) { return text("WE WARM AT YOUR HEARTH."); } if (n == 22) { return text("RIVERS ARE GOOD ROADS."); }
+ if (n == 34) { return text("DARK FIRES WANT A VISIT."); } if (n == 35) { return text("THE LAMP KEEPS THE SQUARE."); } if (n == 36) { return text("WALK LONG, LIGHT THE NEXT."); }
+ if (n == 37) { return text("A HOOD TAKES ITS LAND HUE"); } if (n == 38) { return text("SLEEP BY A FIRE. IT HELPS."); }
+ return text("MIND THE NIGHT, WALKER.");
 }
 fn fw_line(n: i64, who: i64, t: i64) -> i64 {
-    if (n == 0) { text("I AM "); return fw_name(who); }
-    if (n < 14) { return fw_line_a(n); }
-    if (n < 23 || n >= 34) { return fw_line_b(n); }
-    if (n < 31) { let k: i64 = n - 23; fw_short(k); return fw_wants(k); }     // 23 to 30: one for each land (the land of the fire that answers is told by line 31)
-    if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
-    if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
-    if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
-    return text("MIND THE NIGHT, WALKER.");
+ if (n == 0) { text("I AM "); return fw_name(who); }
+ if (n < 14) { return fw_line_a(n); }
+ if (n < 23 || n >= 34) { return fw_line_b(n); }
+ if (n < 31) { let k: i64 = n - 23; fw_short(k); return fw_wants(k); }
+ if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
+ if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
+ if (n == 33) { if (t >= 0) { num(fi_dist(t)); text(" BLOCKS "); return fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)); } return text("LOOK FOR SMOKE."); }
+ return text("MIND THE NIGHT, WALKER.");
 }
-
-// the bell: a texture of 8 x 8 (drawn as a cross of two planes, holes round it)
 fn fw_bell_pic() {
     vox_tex(r"""
         ...bb...
@@ -163,5 +147,5 @@ fn fw_bell_pic() {
         bbbbbbbb
         ...cc...
     """, FW_T_BELL);
-    vox_block(B_BELL, FW_T_BELL, FW_T_BELL, BF_CROSS);
+ vox_block(B_BELL, FW_T_BELL, FW_T_BELL, BF_CROSS);
 }
