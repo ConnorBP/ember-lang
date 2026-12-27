@@ -357,7 +357,7 @@ bm(1, -10, 0, -8, -8, 4, -4, W);   bm(1, 8, 0, -8,  10, 4, -4, W);    bm(1, -10,
 
 ### 5.8 Living light (wave 2) and weather (wave 5)
 
-- **No new flag bits.** The flags of `vox_block` are full, but their shape number (times 256) has 43 values that mean a plain cube today. Some of them get a meaning: **32** only the texels of glowing colours are at full strength (veins, lit windows, slag under a crust); **33** clear (5.7);
+- **No new flag bits.** The flags of `vox_block` are full, but their shape number (times 256) has 43 values (21 to 63) that mean a plain cube today. Some of them get a meaning: **32** only the texels of glowing colours are at full strength (veins, lit windows, slag under a crust); **33** clear (5.7);
   **36 + q** the picture on top slides by the clock toward side q; **40 + q** slides and glows. Bodies, paths and the walk go on seeing cubes; the look table gets one row for it.
 - **Up to 8 lamps in the pixel:** place, reach, strength. The cart chooses them by strength over distance, with a bonus for those in use, so none flickers; one that drops out fades for 8 ticks. A branch on their number, so a picture without lamps pays nothing.
 - **The far map's third and fourth byte:** how much of the sun reaches a far cell (0 to 255), and a lamp standing there. A village at night 300 blocks away is a handful of sparks, and a reason to walk there.
