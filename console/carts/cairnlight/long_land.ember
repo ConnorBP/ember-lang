@@ -12,6 +12,7 @@ import "long_stands.ember";
 import "long_roads.ember";
 import "long_fill.ember";
 import "long_caves.ember";
+import "long_far.ember";
 const LL_POOL_DX: i64 = 6;   // the Kettles' pool beside the tower: its middle lies 6 blocks east of the fire
 const LL_SEA: i64 = 16;      // water fills the cells up to and with y = 16
 const LL_MS: i64 = 320;      // a march is 320 x 320 blocks
@@ -275,24 +276,3 @@ fn ll_tower(x: i64, z: i64, h: i64, i: i64) {
 fn ll_square(x: i64, z: i64, i: i64) -> bool { let ax: i64 = abs(x - ll_t_vx[i]); let az: i64 = abs(z - ll_t_vz[i]); return ax <= 1 || az <= 1 || (ax < 6 && az < 6); }
 fn ll_deep(b: i64) -> i64 { return b == LL_CINDER ? B_CLINKER : B_SLATE; }
 fn ll_under(b: i64) -> i64 { return b == LL_SANDS || b == LL_KETTLE ? B_SAND : (b == LL_TEETH ? B_SLATE : (b == LL_CINDER ? B_CLINKER : (b == LL_RIME ? B_SNOW : B_LOAM))); }
-// what the far map shows of a cell of 4 x 4 blocks
-fn ll_far_village(x: i64, z: i64, h: i64, b: i64, i: i64) -> i64 {
-    let k: i64 = ll_lot(ll_t_vx[i], ll_t_vz[i], x, z);
-    if (k < 0) { return far(h, B_ROAD); }
-    let r: i64 = h + ll_house_h(ll_t_vx[i], ll_t_vz[i], k, z) + 1;
-    return far(r, ((x >> 2) + (z >> 2)) % 3 == 0 ? B_WIN_DARK : (b == LL_RIME ? B_SNOW : (b == LL_SANDS || b == LL_KETTLE ? B_CRUST : (b == LL_FEN ? B_THATCH : B_ROOF))));
-}
-@far
-fn ll_far(x: i64, z: i64) -> i64 {
-    let h: i64 = ll_ground(x, z); let b: i64 = ll_o_b;
-    if (h <= LL_SEA) { return far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER); }
-    if (ll_plain == 0) {
-        if (ll_o_cd <= 3) { return far(min(h + LL_BOWL, 64), B_CAIRN); }
-        if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }
-    }
-    if (ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
-    if (b == LL_WOOD) { return far(h, B_RLEAF); }                                    // (a wood from afar is one roof of leaves)
-    if (b == LL_FEN && (hash((x >> 2) + g_ll_seed * 7919, z >> 2) & 1) == 0) { return far(h, B_REEDS); }
-    if (b == LL_KETTLE && (h - 18) % 3 == 0 && ll_kpool(x, z)) { return far(h, B_WATER); }
-    return far(h, ll_top(b, h, x, z));
-}

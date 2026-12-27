@@ -153,6 +153,20 @@ async function villageOf(s, mx, mz) {
   return { houses, bad };
 }
 const villageOk = async (s, mx, mz) => { const r = await villageOf(s, mx, mz); r.bad.forEach((b) => console.log('  village ' + mx + ',' + mz + ': ' + b)); return r.bad.length === 0; };
+// 7. the far map: the cell's top (the low byte of what @far returns) against the highest block of the cell's column in the real land, 3 blocks allowed
+async function farOf(s, seed, npieces) {
+  let n = 0, good = 0; let r = (seed * 2654435761) >>> 0;
+  const rnd = (m) => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return (r >>> 8) % m; };
+  for (let p = 0; p < npieces; p++) {
+    const x0 = (rnd(200) - 100) * 16, z0 = (rnd(200) - 100) * 16; s.settle(x0 + 8, z0 + 8, 112);
+    for (let k = 0; k < 20; k++) {
+      const x = x0 + rnd(4) * 4, z = z0 + rnd(4) * 4; const v = s.op(3, x, z)[0]; const h = v & 255;
+      let y = 63; while (y > 0 && s.op(7, x, y, z)[0] === 0) y--;
+      n++; if (Math.abs(h - (y + 1)) <= 3) good++;
+    }
+  }
+  return [good, n];
+}
 async function main() {
   const s = await lib.session(REPO, MODULE);
   check(await seedCheck(s), 'a seed gives its own land, and going back and forth between two seeds answers from no stale cache');
@@ -204,6 +218,13 @@ async function main() {
   }
   await control('doors on the wrong side', mutate('long_land.ember', 'fn ll_face(k: i64) -> i64 { return k < 4 ? 0 : (k == 4 ? 1 : (k == 5 ? 3 : 2)); }', 'fn ll_face(k: i64) -> i64 { return 0; }'), (c) => villageOk(c, 0, 0));
   await control('houses without a thing of their trade', mutate('long_land.ember', 'vox_set(x, vy, z, ll_trade(vx, vz, k)); }', 'vox_set(x, vy, z, 0); }'), (c) => villageOk(c, 0, 0));
+  // 7. the far map
+  let fg = 0, fn = 0;
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed); const [g, n] = await farOf(c, seed, QUICK ? 4 : 5); fg += g; fn += n; s.other.push(...c.other);
+  }
+  check(fg >= 0.98 * fn, 'the far map is within 3 blocks of the land in 98% of ' + fn + ' cells (' + fg + ')');
+  await control('a far map one block off by six', mutate('long_far.ember', 'return far(h, ll_top(b, h, x, z));', 'return far(h + 6, ll_top(b, h, x, z));'), async (c) => { const [g, n] = await farOf(c, 7, 4); return g >= 0.98 * n; });
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');

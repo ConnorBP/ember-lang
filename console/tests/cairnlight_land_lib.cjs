@@ -91,6 +91,9 @@ fn tick() {
     if (op == 22) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_land_h(0, x, z, 90); } } tracen(s); }
     if (op == 23) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_top(0, 20, x, z); } } tracen(s); }
     if (op == 24) { let b: i64 = load(51); let x0: i64 = load(52); let z0: i64 = load(53); let mut s: i64 = 0; for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { s += ll_land_h(b, x, z, 90); } } tracen(s); }
+    if (op == 26) { tracen(ll_q_px); tracen(ll_q_pz); tracen(ll_q_s); tracen(ll_t_mx); tracen(ll_t_mz); tracen(ll_t_s); tracen(ll_q_n); }
+    if (op == 27) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += ll_far(x0 + i * 4, z0 + j * 4); } } tracen(s); }
+    if (op == 28) { let x0: i64 = load(51); let z0: i64 = load(52); let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 4; j += 1) { s += x0 + i * 4 + z0 + j; } } tracen(s); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
