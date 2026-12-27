@@ -820,7 +820,7 @@ end then kills the process. Each program runs in a child; death by a signal is a
 
 ### 9.4 Later
 
-- [ ] **Phase 4:** `resize`, `keys(m)`, `values(m)`, `for (k, v in m)`, a copying bridge from `array_*`, `.em` support with a loader that knows list places, `push` without a call when there is room (if a game needs it).
+- [ ] **Phase 4:** `resize`, `keys(m)`, `values(m)`, `for (k, v in m)`, a copying bridge from `array_*`, `.em` support with a loader that knows list places, `push` without a call when there is room (if a game needs it). (2026-12-26: `resize`, `keys(m)`, `values(m)`, `for (k, v in m)` and `for (i, x in xs)` done. The box stays open for the `array_*` bridge, `.em` support and `push` without a call.)
 - [ ] **Phase 5:** strings as elements and keys, after GA-RT-01.
 
 ---
@@ -1030,4 +1030,3 @@ native, then the store, so the block is looked up after the native ran), `has`, 
 - The key in the trap text is printed as the `i64` the native got (a `u64` key above 2^63 prints negative).
 - Fault 1 (an old block freed) cannot be seen by a script that only uses maps, because a script never holds a map's pair across a native;
   `list_store_test` reads old map blocks after growth instead. Faults 7 to 9 are the map faults.
-
