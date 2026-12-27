@@ -144,8 +144,9 @@ class DisplayGl : public Sink {
   // before it swaps. glFlush does not do that on the Mali's driver: the passes into textures begin, the window's own pass waits for the swap (measured on the
   // handheld: 6 ms after a flush the swap still took 2.4 ms, after this 0.4). A sync object that is asked with the flush bit does. False without sync objects (ES 2.0).
   bool begin_now();
-  // Is the chip through with what begin_now() started? Asks once and does not wait (true when nothing was started).
-  bool begun_done();
+  // Is the chip through with what begin_now() started? Waits for it at most wait_s seconds (0: asks once and does not wait); true when it is, or when nothing
+  // was started. The caller swaps next, which waits for the chip anyway: the wait here only tells how long the chip's rest was.
+  bool begun_done(double wait_s = 0.0);
 
   // Read a rect back from fbo. x, y are GL coordinates (origin bottom-left); rgba receives w*h*4 bytes, rows flipped to
   // top-down. False on a bad size or a GL error.

@@ -7,8 +7,8 @@
 // kGoodSecondsToOff good seconds in a row (the rate kept, and the busy time of a turn at most kRoomFraction of the panel's period: room to
 // spare), and changes at most kMaxChangesPerMinute times a minute (a switch-off only when no change happened in the last minute, so the
 // second change of the minute is always left for a switch-on). A switch-off that is followed by a switch-on within kFlapSeconds was a
-// mistake: that cart then stays on until it ends. (The busy time holds the chip's rest behind the draw calls as far as it was hidden beside the tick, and a second when the swap still had to
-// wait for the chip: a game whose processor has room and whose chip has none stays on.)
+// mistake: that cart then stays on until it ends. (The busy time holds the chip's rest behind the draw calls, which the overlap hides beside the tick: chip_rest_s.
+// A game whose processor has room and whose chip has none stays on; a light game whose chip is merely not through yet when its short tick ends goes off again.)
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +34,13 @@ public:
     static constexpr double kTickHz = 60.0;              // the console's tick rate: more turns a second than this cannot have a tick in them
     static constexpr int kUnknownSeconds = 5;            // so many seconds of play with no rate known at all, then the tick rate stands in
     static constexpr double kMinBelievedHz = 45.0;       // a measured rate under this, with no named rate, is a slow game and not a panel
+
+    static constexpr double kChipWaitSeconds = 0.02;     // so long the loop waits for the chip before the swap to learn its rest (the swap would wait for it anyway)
+
+    // The chip's rest behind the draw calls of a picture, for the busy time of turn(): `done` says the chip was through when it was asked before the swap
+    // (after a wait of at most kChipWaitSeconds), `since_begin_s` is the time from the moment it was told to begin until then. Without the overlap the turn
+    // would be longer by this. A chip that is not through after the wait has no room at all: a second.
+    static double chip_rest_s(bool done, double since_begin_s) { return done ? std::max(0.0, since_begin_s) : 1.0; }
 
     // mode: 0 never, 1 always, 2 automatic (from a text such as the environment's; null or empty = automatic)
     static int mode_from(const char* text) {

@@ -1000,7 +1000,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     double turn_wait_s = 0.0;       // the time of this turn spent waiting (the buffer swap, the sleep for the next tick): what is left of the turn is its work
     double turn_top_s = 0.0;        // when this turn began
     uint64_t begun_at = 0;          // when the chip was told to begin (overlap)
-    double turn_chip_s = 0.0;       // the chip's rest behind the draw calls that this turn hid beside the tick (at most so long; a second when the swap still had to wait for it): without the overlap the turn would be longer by it
+    double turn_chip_s = 0.0;       // the chip's rest behind the draw calls that this turn hid beside the tick (OverlapSwitch::chip_rest_s): without the overlap the turn would be longer by it
     bool panel_logged = false;      // the panel's rate is printed once, when a quiet stretch of swaps has measured it
     { SDL_DisplayMode dm; if (win && SDL_GetWindowDisplayMode(win, &dm) == 0 && dm.refresh_rate > 0) overlap.set_named_hz(double(dm.refresh_rate)); }   // the rate the system names; the swaps measure the real one
     void (*gl_flush)() = nullptr;
@@ -2161,7 +2161,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (overlap_pending) {   // show the frame the GPU was working on (this waits for it)
             overlap_pending = false;
             const uint64_t s0 = SDL_GetPerformanceCounter();
-            turn_chip_s = glp.dg.begun_done() ? double(s0 - begun_at) / freq : 1.0;
+            // The chip's rest: waited for here (the swap would wait for it anyway), so that it is known how long it was. Asked without a wait, a light game whose tick is
+            // shorter than the chip's few milliseconds never looked as if it had room, and the overlap, once on, stayed on with its tick of input delay (measured on the handheld).
+            const bool chip_done = glp.dg.begun_done(ember::pocket::OverlapSwitch::kChipWaitSeconds);
+            turn_chip_s = ember::pocket::OverlapSwitch::chip_rest_s(chip_done, double(SDL_GetPerformanceCounter() - begun_at) / freq);
             SDL_GL_SwapWindow(win);
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_poll();

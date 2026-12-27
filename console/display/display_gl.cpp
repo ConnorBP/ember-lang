@@ -833,9 +833,9 @@ bool DisplayGl::begin_now() {
   return true;
 }
 
-bool DisplayGl::begun_done() {
+bool DisplayGl::begun_done(double wait_s) {
   if (!begun_) return true;
-  const GLenum r = g_.ClientWaitSync(begun_, 0, 0);
+  const GLenum r = g_.ClientWaitSync(begun_, 0, wait_s > 0.0 ? (GLuint64)(wait_s * 1e9) : 0);
   g_.DeleteSync(begun_);
   begun_ = nullptr;
   return r == ALREADY_SIGNALED || r == CONDITION_SATISFIED;

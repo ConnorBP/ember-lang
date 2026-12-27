@@ -11,6 +11,7 @@
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
 //   (e) draw_gpu(): a picture a shader drew into two textures (index, light plane) gives the same bytes as the same picture uploaded.
 //   (f) set_halo_compute(): the halo in one compute dispatch against the reference of (a) and against the six passes (at most 3 of 255 apart).
+//   (g) begin_now() / begun_done(): the chip is told to begin with a big picture; asked with a wait it is through, asked at once it is not always.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
 //
@@ -756,6 +757,37 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
 
   ok(rig.g.GetError() == gl::NO_ERROR_, "no GL error left at the end");
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
+  // ---- (g) the chip is told to begin (begin_now) and asked for its rest (begun_done) ----
+  std::printf("-- (g) begin_now() and begun_done(): a big picture, asked at once and with a wait\n");
+  if (rig.g.can_fence()) {
+    ok(rig.dg.begun_done() && rig.dg.begun_done(0.5), "nothing was begun: through");
+    rig.set_look(2);
+    rig.dg.clear_border();
+    Win win;
+    DrawState st;
+    st.level = 85; st.s = 12; st.fx = true;
+    ok(win.make(rig.g, kW * st.s, kH * st.s), "a window of 1920 x 1728");
+    std::vector<uint8_t> fb(size_t(kW) * kH);
+    int through = 0, at_once = 0;
+    for (int i = 0; i < 16; ++i) {
+      for (size_t p = 0; p < fb.size(); ++p) fb[p] = uint8_t((p % kW + p / kW * 3 + size_t(i)) & 15);
+      rig.dg.draw(st, fb.data(), nullptr);
+      rig.dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
+      ok(rig.dg.begin_now(), "begin_now");
+      if (i & 1) through += rig.dg.begun_done(10.0) ? 1 : 0;   // waits for the chip
+      else at_once += rig.dg.begun_done() ? 1 : 0;             // asks once
+      ok(rig.dg.begun_done(), "asked again: nothing is left begun");
+    }
+    std::printf("asked at once the chip was through with %d of 8 pictures, with a wait with %d of 8\n", at_once, through);
+    ok(through == 8, "with a wait the chip is through with every picture");
+    if (at_once == 8) std::printf("note: this chip was through at once every time, so the wait had nothing to wait for here\n");
+    std::vector<uint8_t> px;
+    ok(rig.dg.read_pixels(win.fbo, 0, 0, 4, 4, px), "the window reads back after it");
+    win.destroy();
+  } else {
+    std::printf("this context has no sync objects\n");
+  }
+
   if (g_fails) {
     std::printf("pocket_display_gl_test: FAIL\n");
     return 1;
