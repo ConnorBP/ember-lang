@@ -50,12 +50,18 @@ import "gpu.ember";
 import "gpu_sea.ember";
 import "long_blocks.ember";
 import "long_land.ember";
+import "long_stands.ember";
+import "long_roads.ember";
+import "long_places.ember";
+import "long_fill.ember";
+import "long_far.ember";
+import "long_caves.ember";
+import "long_api.ember";
 import "long_table.ember";
 import "long_hooks.ember";
 import "long_start.ember";
 import "long_fires.ember";
 import "long_fires_hud.ember";
-import "stubs_ll-game.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
