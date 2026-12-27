@@ -932,11 +932,31 @@ int main() {
 
     // ── 6b-2. follow-ups of GA-PLAT-01 (2): shapes whose placement the host C callee defines ──
     {
+        {   // f32 past v7: a slot of 8 bytes by AAPCS64; Apple packs stacked arguments at their own size, and the emitter refuses that call
+            const char* src =
+                "fn f32s() -> f32 { return f32x10(1.0 as f32, 2.0 as f32, 3.0 as f32, 4.0 as f32, 5.0 as f32, 6.0 as f32, 7.0 as f32, 8.0 as f32, 9.0 as f32, 10.5 as f32); }\n"
+                "fn main() -> i64 { return 0; }\n";
+#if defined(__APPLE__)
+            bool refused = false;
+            try { auto f = compile(src); refused = f.get() == nullptr; } catch (const std::exception& e) { refused = std::strstr(e.what(), "Apple arm64 packs") != nullptr; }
+            ck(refused, "[6b-2] Apple: a stacked f32 argument to a native is refused (Apple packs stack args)");
+#else
+            auto f = compile(src);
+            ck(f.get() != nullptr, "[6b-2] stacked f32: compiles");
+            if (f) {
+                const float want = n_f32x10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10.5f);
+                using F0 = float (*)();
+                const float r = reinterpret_cast<F0>(f->table->get(f->slots["f32s"]))();
+                char fb[160];
+                std::snprintf(fb, sizeof fb, "[6b-2] f32 stacked after v0-v7 (want %g got %g)", double(want), double(r));
+                ck(r == want, fb);
+            }
+#endif
+        }
         auto m = compile(
             "struct SPair16 { a: i64; b: i64; }\n"
             "struct SQuad { x: f32; y: f32; z: f32; w: f32; }\n"
             "struct SBig3 { a: i64; b: i64; c: i64; }\n"
-            "fn f32s() -> f32 { return f32x10(1.0 as f32, 2.0 as f32, 3.0 as f32, 4.0 as f32, 5.0 as f32, 6.0 as f32, 7.0 as f32, 8.0 as f32, 9.0 as f32, 10.5 as f32); }\n"
             "fn pst() -> i64 { let p: SPair16 = SPair16 { a: 3, b: 4 }; return pair_stack(1, 2, 3, 4, 5, 6, 7, 8, p, 5); }\n"
             "fn preg() -> i64 { let p: SPair16 = SPair16 { a: 3, b: 4 }; return pair_regs(p, 5); }\n"
             "fn hreg() -> f32 { let q: SQuad = SQuad { x: 1.0 as f32, y: 2.0 as f32, z: 3.0 as f32, w: 4.0 as f32 }; let r: SQuad = SQuad { x: 0.5 as f32, y: 1.5 as f32, z: 2.5 as f32, w: 3.5 as f32 }; return hfa_regs(q, r); }\n"
@@ -945,7 +965,7 @@ int main() {
             "fn bst() -> i64 { let b: SBig3 = SBig3 { a: 3, b: 4, c: 5 }; return big_stack(1, 2, 3, 4, 5, 6, 7, 8, b, 6); }\n"
             "fn sst() -> i64 { let arr: i64[3] = [4, 8, 15]; return slice_stack(1, 2, 3, 4, 5, 6, 7, 8, arr[..]); }\n"
             "fn main() -> i64 { return 0; }\n");
-        ck(m.get() != nullptr, "[6b-2] stacked f32 / small struct / HFA / large struct / slice natives: compiles");
+        ck(m.get() != nullptr, "[6b-2] small struct / HFA / large struct / slice natives: compiles");
         if (m) {
             char b[160];
             auto cnt = [&](const char* what, bool okv, const char* got) {
@@ -953,13 +973,6 @@ int main() {
                 ck(okv, b);
             };
             char g[64];
-            {
-                float want = n_f32x10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10.5f);
-                using F0 = float (*)();
-                float r = reinterpret_cast<F0>(m->table->get(m->slots["f32s"]))();
-                std::snprintf(g, sizeof g, "want %g got %g", double(want), double(r));
-                cnt("f32 stacked after v0-v7", r == want, g);
-            }
             auto i0 = [&](const char* fn, const char* what, int64_t want) {
                 int64_t r = call0(*m, fn);
                 std::snprintf(g, sizeof g, "want %lld got %lld", (long long)want, (long long)r);

@@ -694,7 +694,8 @@ static NativeArgVal classify_native_arg(const Type* ty, int64_t word) {
 template <class R, class... A> static R native_probe_fn(A...) { return R(); }
 template <class F> struct NativeProbe;
 template <class R, class... A> struct NativeProbe<R (*)(A...)> {
-    static R (*get())(A...) { return &native_probe_fn<R, A...>; }
+    using Fn = R (*)(A...);
+    static Fn get() { return &native_probe_fn<R, A...>; }
 };
 #define NATIVE_FN(F) (fn_ptr ? (F)fn_ptr : NativeProbe<F>::get())
 

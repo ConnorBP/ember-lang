@@ -12078,18 +12078,19 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
         stmt(tc::assign(lenW(l), bin(BinExpr::Op::Sub, id("n", l), num(1, l), l), l, false), l);
         break;
     }
-    case Resize: {   // `i != 0 ? items[i - 1] : items[0]` traps when i is negative or above the capacity (items is only indexed: a list in a GC box has no views); the places from the old length up are zeroed
+    case Resize: {   // `if (i != 0) { items[i - 1]; } else { items[x]; }` traps when i is negative or above the capacity (items is only indexed: a list in a GC box has no views); the places from the old length up are zeroed
         out.push_back(tc::let(tc::temp_name("x", K), nullptr, std::move(arg_i), false, il));
         out.push_back(tc::let(tc::temp_name("i", K), i64t(), tc::cast(id("x", il), i64t(), il), false, il));
         {
-            auto tern = std::make_unique<TernaryExpr>();
-            tern->loc = il;
-            tern->cond = bin(BinExpr::Op::Neq, id("i", il), num(0, il), il);
-            tern->then_e = tc::index(itemsOf(il), bin(BinExpr::Op::Sub, id("i", il), num(1, il), il), il);
+            auto guard = std::make_unique<IfStmt>();   // two statements, not `c ? a : b`: an element may be a struct, and the x86 tree-walker has no struct ternary
+            guard->loc = il;
+            guard->cond = bin(BinExpr::Op::Neq, id("i", il), num(0, il), il);
+            guard->then_b.stmts.push_back(tc::expr_stmt(tc::index(itemsOf(il), bin(BinExpr::Op::Sub, id("i", il), num(1, il), il), il), il));
             // (the count itself, which is 0 here, is the index of this arm: an index must be a whole number, so `resize(pool, 2.5)` is
             // refused like `remove(pool, 2.5)` and is never cut to 2 by the cast above)
-            tern->else_e = tc::index(itemsOf(il), id("x", il), il);
-            stmt(std::move(tern), il);
+            guard->has_else = true;
+            guard->else_b.stmts.push_back(tc::expr_stmt(tc::index(itemsOf(il), id("x", il), il), il));
+            out.push_back(std::move(guard));
         }
         out.push_back(tc::let(tc::temp_name("z", K), elemt(), nullptr, false, l));   // no initializer: every back end zero-fills it
         out.push_back(tc::let(tc::temp_name("j", K), i64t(), lenR(l), true, l));

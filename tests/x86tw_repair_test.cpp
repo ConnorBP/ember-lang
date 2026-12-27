@@ -1569,6 +1569,13 @@ int main() {
             {"bounded list shrinking bound",
              "fn main() -> i64 { let mut c: i64[..4] = [1, 2, 3]; let mut n: i64 = 0; for (x in c) { pop(c); n += 1; } return n * 10 + c.len; }",
              20 + 1},
+            {"resize of a bounded list of structs",   // its length check must not be a struct ternary (Windows runs the CLI on this back end)
+             "struct Loot { gold: i64; tag: u8; }\n"
+             "fn main() -> i64 { let mut c: Loot[..4]; push(c, Loot { gold: 7, tag: 1 }); resize(c, 3); let a: i64 = c[0].gold * 100 + c[2].gold * 10 + c.len; resize(c, 0); resize(c, 2); return a * 10 + c[0].gold + c.len; }",
+             7030 + 2},
+            {"walk with index over a bounded list",
+             "fn main() -> i64 { let mut c: i64[..4]; push(c, 4); push(c, 5); let mut s: i64 = 0; for (i, x in c) { s = s * 10 + x * (i + 1); } return s; }",
+             50},
         };
         for (const Leaf& lf : leaves) {
             int64_t v = -1; std::string e;
