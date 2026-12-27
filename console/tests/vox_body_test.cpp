@@ -374,13 +374,26 @@ void units_test() {
   load_scene(s);
   int64_t un = 0, uf = 0;
   const auto farp = draw(0, 32 * 256, 8 * 256, 50 * 256, 300, 0, 0, 100, &uf);
-  ok(uf == 24 + 8 * vox::body_test_stat(1) + vox::body_test_stat(0) + vox::body_test_stat(2), "units: the charge is 24 + 8 a box + 1 a pixel looked at + 1 a pixel drawn");
+  auto charge = [] { return 24 + 8 * int64_t(vox::body_boxes(0)) + vox::body_test_stat(3) + vox::body_test_stat(0) + vox::body_test_stat(2) + (vox::body_test_stat(4) >> 4); };
+  ok(uf == charge(), "units: the charge is 24 + 8 a box + 1 a row of a box + 1 a pixel looked at + 1 a pixel drawn + a sixteenth a pixel of the rectangle round them");
   const auto nearp = draw(0, 32 * 256, 8 * 256, 28 * 256, 300, 0, 0, 100, &un);
-  ok(un == 24 + 8 * vox::body_test_stat(1) + vox::body_test_stat(0) + vox::body_test_stat(2), "units: the same for a body near");
+  ok(un == charge(), "units: the same for a body near");
   ok(!nearp.empty() && !farp.empty() && un > uf && uf >= 24, "units: a body near the eye costs more than one far off (" + std::to_string(un) + " against " + std::to_string(uf) + ")");
   ok(un < 20000, "units: three boxes near the eye stay under 20,000 units (" + std::to_string(un) + ")");
   int64_t u0 = 0; draw(0, 32 * 256, 8 * 256, 300 * 256, 0, 0, 0, 100, &u0);
   ok(u0 == 1, "units: a body out of reach costs one unit");
+  // work that reaches no pixel is charged all the same: 16 tall boxes beside the screen (every row of every box is walked), and a model wholly behind the eye (its corners are turned)
+  std::vector<Box> side; for (int i = 0; i < 16; ++i) side.push_back(Box{{48 + i * 4, -64, -8}, {52 + i * 4, 64, 8}, 0, 1, false});
+  make_model(0, side);
+  int64_t us = 0, ns = -1; const auto sp = draw(0, 32 * 256, 10 * 256, 26 * 256, 0, 0, 0, 100, &us, &ns);
+  ok(ns == 0 && sp.empty() && vox::body_test_stat(0) == 0, "units: 16 boxes beside the screen draw nothing and look at no pixel");
+  ok(vox::body_test_stat(3) >= 16 * 100 && us == 24 + 8 * 16 + vox::body_test_stat(3), "units: their rows are charged all the same (" + std::to_string(us) + " units for " + std::to_string(vox::body_test_stat(3)) + " rows)");
+  int64_t ub = 0; draw(0, 32 * 256, 10 * 256, 4 * 256, 0, 0, 0, 100, &ub);
+  ok(ub == 24 + 8 * 16, "units: a model behind the eye costs 24 + 8 a box (" + std::to_string(ub) + ")");
+  // two small boxes in opposite corners of the screen: the rectangle round them is cleared and read, so it is charged
+  make_model(0, {Box{{-21, 17, 0}, {-19, 19, 1}, 0, 1, false}, Box{{19, -19, 0}, {21, -17, 1}, 0, 1, false}});
+  int64_t uc = 0; const auto cp = draw(0, 32 * 256, 10 * 256, 26 * 256, 0, 0, 0, 100, &uc);
+  ok(!cp.empty() && vox::body_test_stat(4) > 15000 && uc == charge() && uc > (vox::body_test_stat(4) >> 4), "units: two small boxes in opposite corners pay for the rectangle between them (" + std::to_string(uc) + " units, " + std::to_string(vox::body_test_stat(4)) + " pixels in the rectangle)");
 }
 
 void bench() {

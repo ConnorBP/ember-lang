@@ -21,12 +21,12 @@ struct BodyBox { float lo[3], hi[3]; int side, top; bool glow; };
 struct Model { int n = 0; BodyBox b[kBodyBoxes]; };
 Model g_model[kBodyModels];
 int g_mode = 0;
-int64_t g_stat[3] = {0, 0, 0};
+int64_t g_stat[5] = {0, 0, 0, 0, 0};
 }  // namespace
 
 void body_reset() { for (Model& m : g_model) m.n = 0; }
 void body_test_mode(int mode) { g_mode = mode; }
-int64_t body_test_stat(int which) { return which >= 0 && which < 3 ? g_stat[which] : 0; }
+int64_t body_test_stat(int which) { return which >= 0 && which < 5 ? g_stat[which] : 0; }
 int body_boxes(int m) { return m >= 0 && m < kBodyModels ? g_model[m].n : 0; }
 
 void body_model(int m, int64_t lo, int64_t hi, int64_t tex) {
@@ -59,7 +59,7 @@ inline float safe(float d) { return d >= 0.0f ? std::max(d, 1e-20f) : std::min(d
 
 int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, int roll, int lit, const SpriteSink& sink, int64_t* units) {
     *units = 1;
-    g_stat[0] = g_stat[1] = g_stat[2] = 0;
+    g_stat[0] = g_stat[1] = g_stat[2] = g_stat[3] = g_stat[4] = 0;
     const State& S = state();
     if (m < 0 || m >= kBodyModels || !S.cells) return 0;
     const bool by_depth = S.drawn;
@@ -81,6 +81,10 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
     float o[3], F[3], R[3], U[3];
     { const float r[3] = {c[0] - P[0], c[1] - P[1], c[2] - P[2]}; into(r, o); into(c + 3, F); into(c + 6, R); into(c + 9, U); }
     if (o[0] * o[0] + o[1] * o[1] + o[2] * o[2] > float(kBodyReach) * float(kBodyReach)) return 0;
+    // The charge follows the work, also the work that reaches no pixel (a cart must not get it free): 8 a box of the model for its corners, a unit for every row of a box's outline,
+    // a unit for every pixel looked at and one for every pixel drawn, and a sixteenth for every pixel of the rectangle round the boxes (it is cleared and read once).
+    int64_t rows = 0;
+    *units = 24 + 8 * int64_t(M.n);
     float face[3][2];   // the light of a face by its direction, as `land` has it for blocks
     for (int a = 0; a < 3; ++a) for (int h = 0; h < 2; ++h) { const float g = h ? 1.0f : -1.0f, ny = A[a][1] * g; face[a][h] = A[a][0] * A[a][0] * 0.84f + A[a][2] * A[a][2] * 0.72f + ny * ny * (ny > 0.0f ? 1.0f : 0.55f); }
     const float k = 2.0f / c[12], ik = 1.0f / k;
@@ -114,6 +118,7 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
         Span& s = sp_[i];
         s.y0 = std::max(int(std::floor(std::max(ymin, -1.0f))) - 1, 0); s.y1 = std::min(int(std::floor(std::min(ymax, 1e4f))) + 1, kScreenH - 1);
         bool any = false;
+        rows += s.y1 - s.y0 + 1;
         for (int j = s.y0; j <= s.y1; ++j) {
             float lo = 1e30f, hi = -1e30f; const float fy = float(j);
             for (int e = 0; e < nh; ++e) {
@@ -134,7 +139,9 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
         live[i] = true;
         Y0 = std::min(Y0, s.y0); Y1 = std::max(Y1, s.y1);
     }
+    *units += rows; g_stat[3] = rows;
     if (X1 < X0 || Y1 < Y0) return 0;
+    const int64_t area = int64_t(X1 - X0 + 1) * (Y1 - Y0 + 1);
     for (int j = Y0; j <= Y1; ++j) for (int i = X0; i <= X1; ++i) zb[j][i] = 1.0e9f;
     int64_t touched = 0, boxes = 0;
     for (int n = 0; n < M.n; ++n) {
@@ -175,8 +182,8 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
         else sink.put_z(sink.ctx, i, j, cb[j][i], lb[j][i], zz);
         ++drawn;
     }
-    g_stat[0] = touched; g_stat[1] = boxes; g_stat[2] = drawn;
-    *units = 24 + 8 * boxes + touched + drawn;   // calibrated against the wall time (vox_wall_test.cjs, the interpreter build): a pixel looked at costs a unit, a pixel drawn one more
+    g_stat[0] = touched; g_stat[1] = boxes; g_stat[2] = drawn; g_stat[4] = area;
+    *units += touched + drawn + (area >> 4);   // calibrated against the wall time (vox_wall_test.cjs, the interpreter build), also for boxes beside the screen and in its corners
     return drawn;
 }
 
