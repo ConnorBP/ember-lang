@@ -512,6 +512,9 @@ wave2_cairnlight_long() {
   node "$ROOT/console/tests/cairnlight_long_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_long.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test failed"; sub_rc=1; }
   grep -q '^cairnlight_long_test: PASS' "$LOGDIR/cairnlight_long.log" || { show_log 20 "$LOGDIR/cairnlight_long.log"; echo "::error::cairnlight_long_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_long_test: $((SECONDS - t_cl)) s (time is information only)"
+  # the village that wakes (ll-folk): sleeps, wakes with its fire, restart and a walk away and back, Wicks never in blocks, lines fit, gift once, light lost and found
+  node "$ROOT/console/tests/cairnlight_folk_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_folk.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_folk_test: PASS' "$LOGDIR/cairnlight_folk.log" || { show_log 20 "$LOGDIR/cairnlight_folk.log"; echo "::error::cairnlight_folk_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 
