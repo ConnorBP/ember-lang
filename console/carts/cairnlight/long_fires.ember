@@ -388,7 +388,7 @@ fn fi_goal_calc() {
     let mut g: i64 = G_FAR; let mut t: i64 = home;
     if (fi_outf != 0 && !fi_hasflame()) { g = G_OUT; }
     else if (fi_n == 0) { g = G_CARRY; t = fi_ti(0, 0); }
-    else if (night) { g = G_NIGHT; t = fi_near_cold(70); if (t < 0) { t = home; } }
+    else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) { g = G_NIGHT; t = fi_near_cold(70); if (t < 0) { t = home; } }      // beside a burning fire the night is no news: the line stays with what comes next (TWO FIRES at minute ten is lit after dusk)
     else if (fi_gw >= 0 && fi_begun(fi_gw)) { g = G_BEGUN; t = fi_gw; }
     else if (fi_n == 1 && home >= 0 && fi_count_ans() > 0 && fi_d2(home) < 3600) { g = G_CHOOSE; t = fi_pick(2); }
     else if (fi_ring > 0 && fi_n > 1 && fi_pick(2) >= 0) { g = G_RING; t = fi_pick(2); }
@@ -429,12 +429,16 @@ fn lf_save(a: u8[], at: i64) -> i64 {
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { put32(a, p + 5 + i * 4, fi_pt_x[i]); put32(a, p + 6 + i * 4, fi_pt_y[i]); put32(a, p + 7 + i * 4, fi_pt_z[i]); put32(a, p + 8 + i * 4, fi_pt_t[i]); }
     return p + 5 + fi_pt_n * 4;
 }
+fn fi_load_end() {                             // a save that says "no fire burns and no flame is left" cannot be: the start is never lost
+    if (fi_n == 0 && fi_ps == FP_EMPTY) { fi_ps = FP_HAND; g_pot = FI_POT_FLOOR; }
+    if (fi_n == 0 || fi_ps != FP_EMPTY) { fi_outf = 0; }
+}
 fn lf_load_save(a: u8[], at: i64, end: i64) {
     fi_clear(); fi_pt_n = 0; fi_rv_n = 0; fi_ps = FP_HAND; g_pot = FI_POT_MAX; fi_outf = 0; fi_cmx = 1 << 40; fi_lc_x = 1 << 40;
     let mut p: i64 = at;
     while (p + 2 <= end) {
         let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
-        if (len < 0 || p + 2 + len > end) { return; }
+        if (len < 0 || p + 2 + len > end) { fi_load_end(); return; }
         if (tag == FI_TAG_FIRE && len >= 1) {
             let n: i64 = min(get32(a, p + 2), min(FI_MAX, (len - 1) / 2));
             fi_read(a, (p + 3) * 4, n);
@@ -446,10 +450,10 @@ fn lf_load_save(a: u8[], at: i64, end: i64) {
             for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { fi_pt_x[i] = get32(a, p + 5 + i * 4); fi_pt_y[i] = get32(a, p + 6 + i * 4); fi_pt_z[i] = get32(a, p + 7 + i * 4); fi_pt_t[i] = get32(a, p + 8 + i * 4); }
             for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { fi_pt_t[i] = clamp(fi_pt_t[i], 1, FI_POT_MAX); }
             if (fi_ps == FP_DOWN && fi_pt_n == 0) { fi_ps = FP_EMPTY; }
-            if (fi_ps != FP_EMPTY) { fi_outf = 0; }
         }
         p += 2 + len;
     }
+    fi_load_end();
 }
 fn lf_tick() {
     fi_tk += 1;

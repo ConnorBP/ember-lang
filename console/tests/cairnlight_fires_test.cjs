@@ -869,6 +869,16 @@ function testNightLine(text) {
   const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const fen = bowlOf(g, 0, 1); foot(g, fen); clock(g, 33000, 600, 0, 0); const d = tk(g, 12); const l = lines(g);
   check(d.g === G.NIGHT && l.w1 <= 158 && l.w2 <= 158 && l.w2 > 100, 'at night beside a cold bowl that answers both lines fit the screen (LIGHT IT, OR SIT THE NIGHT OUT HERE: ' + l.w2 + ' px of 160)');
+  // the second fire is lit after dusk at a first player's pace (plan 3, minute ten): beside it the line is TWO FIRES, not the night; away from it the night again
+  give(g, K.B_STONE, 1); setb(g, fen.x, fen.y, fen.z, K.B_STONE); let e = put(g, K.B_STONE, fen.x, fen.y, fen.z);
+  e = tk(g, 12);
+  check(e.n === 2 && e.g === G.WIDER && lines(g).w1 === WORDS(g, 3), 'the second fire lit at night: TWO FIRES. THE LAND IS WIDER THAN THIS (goal ' + e.g + ')');
+  stand(g, fen.x + 100, fen.y - K.LL_BOWL, fen.z); e = tk(g, 12);
+  check(e.g === G.NIGHT, '100 blocks from it the night is the line again (goal ' + e.g + ')');
+  // a damaged save that holds no fire and no flame: the pot is in the hands with its last tenth
+  for (const [i, v] of [[0, 0x504f5453], [1, 3], [2, 0 | (1 << 8)], [3, 0], [4, 0]]) g.cmd(16, i, v);
+  g.cmd(1, 7); e = dump(g.cmd(15, 5, 0));
+  check(e.n === 0 && e.ps === 1 && e.pot === 900 && e.outf === 0, 'a save with no fire and no flame gives the pot back with its last tenth (' + e.ps + ', ' + e.pot + ')');
   // CARRY THE EMBER UP: at the foot the second line is about the stair, at the top about the bowl
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2, 12); const a = lines(g2);
   stand(g2, h2.x, h2.y, h2.z + 1); tk(g2, 12); const b = lines(g2);
@@ -952,6 +962,7 @@ function testControls(text) {
   runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);
   runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
   runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
+  runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) {', 'else if (night) {', [testNightLine]);
   runRed('"the top of the tower still talks of the stair"', text, '(g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN")', 'text("STAIR BROKEN: USE SETS THE POT DOWN")', [testNightLine]);
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
