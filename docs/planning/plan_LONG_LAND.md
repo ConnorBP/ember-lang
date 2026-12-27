@@ -436,10 +436,10 @@ A section of the save is: tag, length in words, words. An unknown tag is skipped
 | Risk | What we do |
 |---|---|
 | The tours fall under 60 with creatures, HUD, lamps and horizon together: nobody has measured them together | `ll-picture` measures first. Reserves, in this order: the flat loop with the shapes inside (2.6, up to 1.7 ms in villages); the display's own passes (8 of 13.5 ms, never looked at for this); near view 80 instead of 96 |
-| The land between two fires is empty walking | the owner plays after wave 1, before wave 2 is begun. Then gifts first, not more places |
+| The land between two fires is empty walking | the owner plays as soon as wave 1 stands. Boat, kegs and villages are built meanwhile (they are wished for anyway); what he says changes gifts first, then what lies on the way, never the number of fires |
 | A block is saved and the satchel is not (power lost between two writes) | wave 3: the regions are written in the same tick as the game's block. Until then up to 30 seconds can differ; a block may be lost or doubled |
 | Old worlds after a change of the rule | the land number (wave 3) before any second rule (wave 4) |
-| One walks 100,000 blocks | nothing grows: only built regions are stored, the lists of fires holds 4,096, places are whole numbers of 28 bits. Tried at 130 million blocks [PC]. The haze's spots and the waves need the true place (`vox_home`), see `ll-picture` |
+| One walks 100,000 blocks | nothing grows: only built regions are stored, the list of fires holds 4,096, places are whole numbers of 28 bits. Tried at 130 million blocks [PC]. The haze's spots and the waves need the true place (`vox_home`), see `ll-picture` |
 
 ---
 
