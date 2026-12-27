@@ -41,6 +41,7 @@ global bt_nav: i64 = 0;
 global bt_nx: i64 = 0; global bt_nz: i64 = 0;
 global bt_drawn: i64 = 0;
 global bt_ids: i64[8];
+global bt_mark_x: i64 = 0 - 1;        // where the strip's mark was drawn this tick (-1: none)
 global bt_prompt: i64 = 0; global bt_prompt_t: i64 = 0;
 
 // ---- the model and its pictures ----
@@ -360,6 +361,7 @@ fn bo_msg_text(m: i64) -> i64 {
     return text("BEACHED: X PUSHES IT OFF");
 }
 fn bo_hud() {
+    bt_mark_x = 0 - 1;
     if (g_mode != M_PLAY) { return; }
     // the strip's small mark for the nearest boat (awake in 120 blocks, else the last one you left)
     if (!bt_on) {
@@ -372,7 +374,7 @@ fn bo_hud() {
             if (dx * dx + dz * dz > 100) {
                 let rel: i64 = fi_rel(dx, dz);
                 let x: i64 = clamp(80 + (rel * 76) / 1024, 2, 157);
-                color(C_SAND); rect(x - 2, 5, 5, 1); rect(x - 1, 6, 3, 1);
+                bt_mark_x = x; color(C_SAND); rect(x - 2, 5, 5, 1); rect(x - 1, 6, 3, 1);
             }
         }
     }

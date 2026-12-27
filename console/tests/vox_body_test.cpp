@@ -373,10 +373,12 @@ void units_test() {
   s.bs = {Box{{-8, 0, -16}, {8, 2, 16}, 0, 1, false}, Box{{-10, 1, -16}, {-8, 8, 16}, 0, 1, false}, Box{{8, 1, -16}, {10, 8, 16}, 0, 1, false}};
   load_scene(s);
   int64_t un = 0, uf = 0;
-  const auto nearp = draw(0, 32 * 256, 8 * 256, 28 * 256, 300, 0, 0, 100, &un);
   const auto farp = draw(0, 32 * 256, 8 * 256, 50 * 256, 300, 0, 0, 100, &uf);
+  ok(uf == 24 + 8 * vox::body_test_stat(1) + vox::body_test_stat(0) + vox::body_test_stat(2), "units: the charge is 24 + 8 a box + 1 a pixel looked at + 1 a pixel drawn");
+  const auto nearp = draw(0, 32 * 256, 8 * 256, 28 * 256, 300, 0, 0, 100, &un);
+  ok(un == 24 + 8 * vox::body_test_stat(1) + vox::body_test_stat(0) + vox::body_test_stat(2), "units: the same for a body near");
   ok(!nearp.empty() && !farp.empty() && un > uf && uf >= 24, "units: a body near the eye costs more than one far off (" + std::to_string(un) + " against " + std::to_string(uf) + ")");
-  ok(un < 4000, "units: three boxes near the eye stay under 4,000 units (" + std::to_string(un) + ")");
+  ok(un < 20000, "units: three boxes near the eye stay under 20,000 units (" + std::to_string(un) + ")");
   int64_t u0 = 0; draw(0, 32 * 256, 8 * 256, 300 * 256, 0, 0, 0, 100, &u0);
   ok(u0 == 1, "units: a body out of reach costs one unit");
 }

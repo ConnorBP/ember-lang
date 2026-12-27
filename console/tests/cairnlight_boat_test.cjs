@@ -30,7 +30,7 @@ const VMAX = 7648;          // 478 of 1/4,096 block a tick, in 1/65,536
 
 // what the tests ask of the cart besides the driver of cairnlight_lib: the state of the boat, a step of its own life, and the rules' checks
 const OPS = `
-    if (op == 300) { tracen(bt_on ? 1 : 0); tracen(bt_id); tracen(bt_sp); tracen(bt_h); tracen(bt_px); tracen(bt_pz); tracen(bt_ys); tracen(bt_made); tracen(bt_lx); tracen(bt_lz); tracen(bt_beach); tracen(thing_near(g_px >> 8, g_pz >> 8, load(51), 10)); tracen(thing_nth(0)); tracen(bt_msg_t > 0 ? bt_msg : 0); tracen(g_blind ? 1 : 0); tracen(fi_ps); tracen(g_pot); tracen(g_lag); tracen(g_wet); tracen(bt_push); tracen(bt_near); tracen(fi_n); tracen(g_yaw16); tracen(bt_msg_t); tracen(g_py); }
+    if (op == 300) { tracen(bt_on ? 1 : 0); tracen(bt_id); tracen(bt_sp); tracen(bt_h); tracen(bt_px); tracen(bt_pz); tracen(bt_ys); tracen(bt_made); tracen(bt_lx); tracen(bt_lz); tracen(bt_beach); tracen(thing_near(g_px >> 8, g_pz >> 8, load(51), 10)); tracen(thing_nth(0)); tracen(bt_msg_t > 0 ? bt_msg : 0); tracen(g_blind ? 1 : 0); tracen(fi_ps); tracen(g_pot); tracen(g_lag); tracen(g_wet); tracen(bt_push); tracen(bt_near); tracen(fi_n); tracen(g_yaw16); tracen(bt_msg_t); tracen(g_py); tracen(bt_mark_x); }
     if (op == 302) { tracen(march_x(0, 0)); tracen(march_z(0, 0)); tracen(LL_SEA); }
     if (op == 305) { tracen(thing_get(load(51), 0)); tracen(thing_get(load(51), 1)); tracen(thing_get(load(51), 2)); tracen(thing_get(load(51), 3)); tracen(thing_get(load(51), 4)); tracen(thing_get(load(51), 7)); }
     if (op == 306) {      // n steps of rowing with random commands held for 20 ticks each: tracen(bodies inside a block), (centres over less than three blocks of water), (steps that moved), (the farthest from the start in blocks)
@@ -50,7 +50,8 @@ const OPS = `
             } }
             far = max(far, max(abs(bt_px - x0), abs(bt_pz - z0)) >> 8);
         }
-        tracen(bad); tracen(shallow); tracen(moved); tracen(far);
+        g_px = bt_px; g_pz = bt_pz;
+        tracen(bad); tracen(shallow); tracen(moved); tracen(far); tracen(bt_on ? 1 : 0); tracen(bt_px); tracen(bt_pz);
     }
     if (op == 307) { bt_h = load(51) * 16; bt_sp = load(52); }
     if (op == 308) { fi_add(load(51), load(52)); fi_ps = FP_HAND; g_pot = FI_POT_MAX; }
@@ -59,6 +60,12 @@ const OPS = `
     if (op == 314) { let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4; let sy: i64 = isin(yaw); let cy: i64 = icos(yaw); let sp: i64 = isin(pit); let cp: i64 = icos(pit);
         let dx: i64 = (sy * cp) >> 14; let dy: i64 = sp; let dz: i64 = (cy * cp) >> 14; let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz; tracen(y); tracen(dy); tracen(dz);
         for (let mut i: i64 = 0; i < 24; i += 1) { x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14; let v: i64 = vox_get(x >> 8, y >> 8, z >> 8); if (v != 0) { tracen(i); tracen(x >> 8); tracen(y >> 8); tracen(z >> 8); tracen(v); tracen(bt_surface(x >> 8, y >> 8, z >> 8)); break; } } }
+    if (op == 316) { let n: i64 = thing_near(load(51), load(52), 100, BT_KIND); tracen(n); for (let mut i: i64 = 0; i < n; i += 1) { let id: i64 = thing_nth(i); tracen(id); tracen(thing_get(id, 1)); tracen(thing_get(id, 2)); tracen(thing_get(id, 3)); tracen(thing_get(id, 4)); tracen(thing_get(id, 5)); } }
+    if (op == 317) { let x0: i64 = march_x(0, 0) + 14; let fz: i64 = march_z(0, 0); tracen(bt_made); tracen(g_play_t & 15); tracen(vox_ready()); tracen(g_px >> 8); tracen(g_pz >> 8); tracen(x0); tracen(fz); let mut f: i64 = 0 - 1; for (let mut z: i64 = max(fz + 30, (g_pz >> 8) - 88); z < min((g_pz >> 8) + 88, fz + 330); z += 1) { if (bt_ok(x0, z, LL_SEA + 1)) { f = z; break; } } tracen(f); tracen(g_mode); tracen(bt_on ? 1 : 0); }
+    if (op == 318) { let hx: i64 = march_x(0, 0); let hz: i64 = march_z(0, 0); for (let mut k: i64 = 0; k < 4; k += 1) {
+            let dx: i64 = k == 0 ? 0 - 1 : (k == 3 ? 1 : 0); let dz: i64 = k == 1 ? 0 - 1 : (k == 2 ? 1 : 0);
+            let tx: i64 = march_x(dx, dz); let tz: i64 = march_z(dx, dz);
+            tracen(river_between(0, 0, dx, dz) ? 1 : 0); tracen(hx); tracen(hz); tracen(tx); tracen(tz); } }
     if (op == 310) { tracen(bt_air(load(51)) ? 1 : 0); }
 `;
 const cartWith = (src) => L.instrument(src || CART, 3).replace('    if (op == 12 || op == 60) {', OPS + '    if (op == 12 || op == 60) {');
@@ -95,7 +102,7 @@ const tele = (s, x, y, z, yawDeg, pitchDeg) => cmd(s, 120, x, y, z, Math.round((
 const ready = () => M._ec_vox_info(9);
 const B = async (s, r) => {     // the boat's state, and what the player is doing
   s.cmd(300, r === undefined ? 8 : r); const st = await tk(s, 0), e = st.extra;
-  return { on: e[0], id: e[1], sp: e[2], h: e[3], px: e[4], pz: e[5], ys: e[6], made: e[7], lx: e[8], lz: e[9], beach: e[10], near: e[11], first: e[12], msg: e[13], blind: e[14], ps: e[15], pot: e[16], lag: e[17], wet: e[18], push: e[19], nearId: e[20], fires: e[21], yaw: e[22], msgT: e[23], py: e[24], st };
+  return { on: e[0], id: e[1], sp: e[2], h: e[3], px: e[4], pz: e[5], ys: e[6], made: e[7], lx: e[8], lz: e[9], beach: e[10], near: e[11], first: e[12], msg: e[13], blind: e[14], ps: e[15], pot: e[16], lag: e[17], wet: e[18], push: e[19], nearId: e[20], fires: e[21], yaw: e[22], msgT: e[23], py: e[24], markX: e[25], st };
 };
 const player = async (s) => { s.cmd(121, 0, 0); const e = (await tk(s, 0)).extra; return { ready: e[0], bx: e[3], py: e[4], bz: e[5], fx: e[6], fz: e[7] }; };
 const savePng = (s, name) => { if (SHOTS) fs.writeFileSync(path.join(SHOTS, name + '.png'), L.png(s.fb(), s.palette(), 3)); };
@@ -106,6 +113,31 @@ async function hop(s, x, y, z, yawDeg, pitchDeg, n) {
   for (let i = 0; i < (n || 50); i++) { await tele(s, x, y, z, yawDeg, pitchDeg); }
   for (let i = 0; i < 12; i++) { s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0); }
   await settle(s);
+}
+async function listBoats(s2, x, z) {
+  s2.cmd(316, x, z); const st = await tk(s2, 0);
+  const e = st.extra, out = [e[0]];       // n, then x, y, z, a, d per boat (the id is not kept: a boat that slept gets a new one), sorted
+  const rows = [];
+  for (let i = 0; i < e[0]; i++) rows.push(e.slice(1 + i * 6 + 1, 1 + i * 6 + 6).join(','));
+  return out.concat(rows.sort());
+}
+
+const markSeen = async (s) => {      // the mark: five pixels in row 5 over three in row 6, in the sand colour, where the cart says it drew it (1 when it is there, else 0)
+  s.cmd(300, 8); const e = (await tk(s, 0)).extra, x = e[25];
+  if (x < 2 || x > 157) return 0;
+  const fb = s.fb();
+  for (let k = -2; k <= 2; k++) if (fb[5 * 160 + x + k] !== K.C_SAND) return 0;
+  for (let k = -1; k <= 1; k++) if (fb[6 * 160 + x + k] !== K.C_SAND) return 0;
+  return 1;
+};
+async function hopFar(s, x, z) {
+  let n = 0, st;
+  for (; n < 4000; n++) { s.cmd(120, x, 58, z, 0, 0); await tk(s, 0); s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0); if (n > 4 && ready() >= 64) break; }
+  for (let i = 0; i < 60; i++) { s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0); }      // no fall is counted while it settles
+  { const t = await topOf(s, x, z); if (t > 0) await hop(s, x, t + 1, z, 0, 0, 10); }
+  await settle(s);
+  if (process.env.BOAT_DEBUG) console.log('  hopFar ' + x + ' ' + z + ': ' + n + ' ticks, ready ' + ready() + ' player ' + JSON.stringify(await player(s)));
+  return { ticks: n, ready: ready() };
 }
 async function topOf(s, x, z) { for (let y = 62; y > 0; y--) { const v = await getBlock(s, x, y, z); if (v !== 0 && v !== K.B_WATER) return y; } return 0; }
 // the game from the title, then to the first river south of home, until the boat that lies there is made
@@ -246,12 +278,266 @@ async function rowSections(R, s, bank, bx, bz) {
   const s1 = (await B(s, 8)).h;
   const stand = Math.abs((((s1 - s0 + 98304) & 65535) - 32768) / 65536 * 360);
   check(stand > 5 && stand < 25, 'standing still it turns less (' + stand.toFixed(1) + ' degrees in a second)');
+  await stick(s, 60, 0, FWD); await stick(s, 1, 0, 0, 0, 40); await stick(s, 20, 0, FWD, 0, 40);
+  savePng(s, 'rowing2');
+  // --- the beach: a boat that meets a bank stops, says so, and X pushes it off backwards
+  section('the bank');
+  s.cmd(307, 2048 + 1024 * 0 + 0, 0); await tk(s, 0);          // turned south-west by hand: the south bank is in front of it
+  await stick(s, 1, 0, 0);
+  s.cmd(307, 0, 0); await tk(s, 0);                             // heading 0 is south
+  let beachedMsg = false, bm0 = -1;
+  for (let i = 0; i < 80 && !beachedMsg; i++) { await stick(s, 25, 0, FWD); b = await B(s, 8); if (b.beach >= 21) { beachedMsg = b.msgT > 0 && b.msg === 5; bm0 = b.msg; break; } }
+  await stick(s, 100, 0, FWD);
+  b = await B(s, 8);
+  check(b.beach >= 20 && b.sp === 0, 'a boat that meets the bank stops and stays beached (' + b.beach + ' ticks, speed ' + b.sp + ')');
+  check(beachedMsg, 'it says it is beached (message ' + bm0 + ')');
+  const bx0 = b.px, bz0 = b.pz;
+  await pressX(s);
+  await stick(s, 25, 0, 0);
+  b = await B(s, 8);
+  const back = Math.hypot(b.px - bx0, b.pz - bz0) / 256;
+  check(b.beach === 0 && back > 0.8, 'X pushes it off the bank (' + back.toFixed(2) + ' blocks back, beached ' + b.beach + ')');
+  await stick(s, 120, 0, FWD);          // forward again: beached again, a new way is needed
+  // --- B at the bank: out on the ground, dry, the pot still lit
+  await stick(s, 120, 0, FWD);
+  b = await B(s, 8);
+  await tk(s, bit(BTN.B)); await run(s, 3, 0);
+  b = await B(s, 8);
+  let pl2 = await player(s);
+  const feet = await getBlock(s, pl2.bx, (pl2.py >> 8) - 1, pl2.bz), body = await getBlock(s, pl2.bx, pl2.py >> 8, pl2.bz);
+  check(b.on === 0 && feet !== 0 && feet !== K.B_WATER && body === 0, 'B at the bank puts you on the ground (block under you ' + feet + ', y ' + (pl2.py >> 8) + ')');
+  check(b.wet === 0 && b.blind === 0, 'you are dry and the hand is back (wet ' + b.wet + ', hidden ' + b.blind + ')');
+  b = await B(s, 8);
+  check(b.ps === 1 && b.pot > 0, 'the pot is still lit after getting out on the bank (' + b.pot + ')');
+  check(b.near >= 1, 'the boat stays where it was left');
+  savePng(s, 'bank_out');
+  // --- and into the water: out in the middle of the river, the pot dies
+  section('the water');
+  await pressX(s);
+  b = await B(s, 8);
+  check(b.on === 1, 'X at the bank gets you in again');
+  s.cmd(307, 2048, 0); await tk(s, 0);
+  await stick(s, 60, 0, FWD);
+  b = await B(s, 8);
+  await stick(s, 130, 0, 0);
+  await tk(s, bit(BTN.B)); await run(s, 20, 0);
+  b = await B(s, 8);
+  check(b.on === 0 && b.wet >= 1, 'B in the middle of the river puts you in the water (wet ' + b.wet + ')');
+  check(b.ps === 0 && b.pot === 0, 'the pot is put out by the water (' + b.pot + ')');
+  savePng(s, 'water_out');
+  if (SHOTS) {        // for the guide: the boat seen from the water a few blocks off, once the first-play panel has gone
+    await run(s, 400, 0);
+    const bxw = (b.px >> 8), bzw = (b.pz >> 8);
+    for (let k = 0; k < 4; k++) await tele(s, bxw - 6, R.sea, bzw + 1 - k * 0, 90, -8);
+    await run(s, 5, 0);
+    savePng(s, 'boat_view');
+  }
+  // --- sleeping with the land
+  section('sleep and wake');
+  const cx = bx, cz = 320;
+  let l0 = await listBoats(s, cx, cz);
+  check(l0[0] === 2, 'two boats lie at the river, the one found and the one built (' + l0[0] + ')');
+  const away = await hopFar(s, cx + 1500, cz);
+  check(away.ready >= 64, 'the player is 1,500 blocks away (the land there is made)');
+  const la = await listBoats(s, cx, cz);
+  if (process.env.BOAT_DEBUG) console.log('  l0 ' + JSON.stringify(l0) + '\n  la ' + JSON.stringify(la) + '\n  l1 ' + JSON.stringify(await listBoats(s, cx, cz)));
+  { await run(s, 30, 0); const mk = await markSeen(s); check(mk >= 1, 'the strip shows a small mark for the boat left behind, 1,500 blocks away (' + mk + ' places)'); }
+  check(la[0] < 2, 'the boats do not both stay awake out there (' + la[0] + ')');
+  await hopFar(s, cx, cz);
+  await run(s, 150, 0);
+  const l1 = await listBoats(s, cx, cz);
+  check(JSON.stringify(l1) === JSON.stringify(l0), 'back at the river both boats lie where they were, never two and never none (' + l1.slice(0, 1) + ' boats)');
+  // a restart: save, a new run from the same files
+  await flush(s);
+  const host2 = s.host;
+  const s2 = await boot(host2);
+  await toTitle(s2);
+  s2.cmd(2); await tk(s2, 0);
+  await hopFar(s2, cx, cz);
+  await run(s2, 150, 0);
+  const l2 = await listBoats(s2, cx, cz);
+  check(l2[0] === 2 && JSON.stringify(l2.slice(1)) === JSON.stringify(l0.slice(1)), 'after a restart both boats are in their places, none made again (' + l2[0] + ' boats)');
+  const b2 = await B(s2, 100);
+  check(b2.made === 1, 'and the game remembers that the found boat was made');
+  R.s2 = s2; R.cx = cx; R.cz = cz;
+  // --- 100,000 random ticks
+  section('random rowing');
+  const rr = await randomRows(R, s, QUICK ? 5000 : 100000, 7);
+  check(rr && rr.bad === 0, 'no body is inside a block in ' + (QUICK ? 5000 : 100000) + ' random ticks (' + (rr && rr.bad) + ' inside)');
+  check(rr && rr.off === 0, 'the player stays in the boat all the time, with no hand but its own on the oars (' + (rr && rr.off) + ' stretches out of it)');
+  check(rr && rr.shallow === 0, 'no boat is ever over less than three blocks of water (' + (rr && rr.shallow) + ')');
+  check(rr && rr.moved > (QUICK ? 5000 : 100000) / 10 && rr.far >= 3, 'and the boat did row about (' + (rr && rr.moved) + ' ticks moved, ' + (rr && rr.far) + ' blocks from where it began)');
   return b;
 }
 
+// 100,000 random ticks of rowing on the river: no body inside a block, no boat over less than three blocks of water. The cart runs bo_move itself, a stretch of 40 ticks to the command
+async function randomRows(R, s, total, seed) {
+  s.cmd(316, R.cx, R.cz); const e = (await tk(s, 0)).extra;
+  const bxx = e[2], bzz = e[4];
+  await hopFar(s, bxx, bzz - 3);
+  await hop(s, bxx, R.sea, bzz - 2, 0, -10, 8);
+  await pressX(s);
+  let b = await B(s, 8);
+  if (!b.on) return null;
+  let bad = 0, shallow = 0, moved = 0, far = 0, runs = 0, rr_first = 0, off = 0, p0 = null;
+  for (let i = 0; i < total; i += 40) {
+    s.cmd(306, 40, seed, i / 20); const st = await tk(s, 0);
+    if (process.env.BOAT_DEBUG && (st.extra[0] || st.extra[1]) && !rr_first) { rr_first = 1; s.cmd(300, 8); const e = (await tk(s, 0)).extra; console.log('  first trouble at tick ' + i + ' ' + JSON.stringify(st.extra) + ' boat ' + (e[4] / 256) + ',' + (e[5] / 256) + ' ys ' + e[6] + ' on ' + e[0] + ' sp ' + e[2]); }
+    bad += st.extra[0]; shallow += st.extra[1]; moved += st.extra[2]; if (p0 === null) p0 = [st.extra[5], st.extra[6]];
+    far = Math.max(far, Math.hypot(st.extra[5] - p0[0], st.extra[6] - p0[1]) / 256); runs++;
+    if (!st.extra[4]) { off++; if (off === 1 && process.env.BOAT_DEBUG) console.log('  boat left at tick ' + i); }
+  }
+  return { bad, shallow, moved, far, runs, off };
+}
+
+
+
+// ---- the controls: the cart with one rule broken must fail the check that guards it ----
+// the found boat, boarded by wading; returns what the ride showed
+async function rideScene(src) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  const out = { made: R.made, ok: false };
+  if (!R.made) return out;
+  const l = await listBoats(s, R.x0, R.fz + 120);
+  if (l[0] < 1) return out;
+  const [bx, , bz] = l[1].split(',').map(Number);
+  await hop(s, bx, R.sea, bz - 2, 0, -10, 8);
+  await pressX(s);
+  let b = await B(s, 8);
+  out.on = b.on;
+  if (!b.on) return out;
+  s.cmd(308, 10, 10); await tk(s, 0);
+  await stick(s, 130, 0, FWD);
+  b = await B(s, 8);
+  out.sp = b.sp; out.pot = b.pot; out.wet = b.wet; out.blind = b.blind; out.ok = true;
+  const rr = await randomRowsOn(s, 30000, 11);
+  out.rr = rr;
+  await tk(s, bit(BTN.B)); await run(s, 5, 0);
+  out.left = (await B(s, 8)).on === 0;
+  await hopFar(s, R.x0 + 1500, R.fz + 120);
+  await run(s, 30, 0);
+  out.mark = await markSeen(s);
+  return out;
+}
+async function randomRowsOn(s, total, seed) {
+  let bad = 0, shallow = 0, moved = 0, off = 0;
+  for (let i = 0; i < total; i += 40) {
+    s.cmd(306, 40, seed, i / 20); const st = await tk(s, 0);
+    bad += st.extra[0]; shallow += st.extra[1]; moved += st.extra[2]; if (!st.extra[4]) off++;
+  }
+  return { bad, shallow, moved, off };
+}
+// a restart after the found boat was rowed away: how many boats lie at the river
+async function restartScene(src) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  if (!R.made) return { n: -1 };
+  const l = await listBoats(s, R.x0, R.fz + 120);
+  const [bx, , bz] = l[1].split(',').map(Number);
+  await hop(s, bx, R.sea, bz - 2, 0, -10, 8);
+  await pressX(s);
+  const on = (await B(s, 8)).on;
+  await stick(s, 90, 0, FWD);
+  await tk(s, bit(BTN.B)); await run(s, 5, 0);
+  const l1 = await listBoats(s, R.x0, R.fz + 120);
+  if (process.env.BOAT_DEBUG) console.log('  restart scene: boarded ' + on + ', before ' + JSON.stringify(l[1]) + ' after ' + JSON.stringify(l1));
+  await hopFar(s, R.x0 + 1500, R.fz + 120);
+  await flush(s);
+  const s2 = await boot(host, src);
+  await toTitle(s2);
+  s2.cmd(2); await tk(s2, 0);
+  await hopFar(s2, R.x0, R.fz + 120);
+  await run(s2, 200, 0);
+  if (process.env.BOAT_DEBUG) for (let k = 0; k < 5; k++) { await run(s2, 100, 0); s2.cmd(317); console.log('   dbg ' + JSON.stringify((await tk(s2, 0)).extra)); console.log('   +' + (k + 1) * 100 + ' ready ' + ready() + ' made ' + (await B(s2, 8)).made + ' ' + JSON.stringify(await player(s2))); }
+  const l2 = await listBoats(s2, R.x0, R.fz + 120);
+  if (process.env.BOAT_DEBUG) console.log('  restart scene: after the restart ' + JSON.stringify(l2) + ' made ' + (await B(s2, 8)).made);
+  return { n: l2[0], on, moved: l1[1] !== l[1] };
+}
+// a boat built with 3 boards and 1 resin?
+async function buildScene(src, boards) {
+  const host = new Host();
+  const R = await toRiver(host, src);
+  const s = R.s;
+  const bank = await bankAt(s, R.x0 + 50, R.fz + 80, -45);
+  const aim = await findAim(s, bank);
+  if (!aim) return { aim: false };
+  const n0 = (await listBoats(s, bank.x, aim.z + 5))[0];
+  await cmd(s, 33);
+  await give(s, 0, K.B_BOARDS, boards); await give(s, 1, K.I_RESIN, 1);
+  await tele(s, bank.x, bank.top + 1, aim.z, 0, aim.pitch);
+  await pressX(s);
+  const n1 = (await listBoats(s, bank.x, aim.z + 5))[0];
+  return { aim: true, made: n1 - n0 };
+}
+
+
+// the four ways from home, as the land's rule makes them: on foot straight to the neighbour's fire, or on foot to the river on the border, by boat along it, on foot to the fire.
+// A model of the two ways with the plan's walking speed (360 blocks in 86 s), the boat's 7 blocks a second and 6 seconds to get in and out; not a bot that plays the boat
+async function fourWays() {
+  const host = new Host();
+  const s = await boot(host);
+  await toTitle(s);
+  s.cmd(2); await tk(s, 0);
+  s.cmd(318); const e = (await tk(s, 0)).extra;
+  const WALK = 360 / 86, BOAT = 7, LS = 320, names = ['west', 'north', 'south', 'east'];
+  let longer = 0; const rows = [];
+  for (let k = 0; k < 4; k++) {
+    const [river, hx, hz, tx, tz] = e.slice(k * 5, k * 5 + 5);
+    const dx = k === 0 ? -1 : k === 3 ? 1 : 0, dz = k === 1 ? -1 : k === 2 ? 1 : 0;
+    const walkT = Math.hypot(tx - hx, tz - hz) / WALK;
+    if (!river) { longer++; rows.push(names[k] + ': no river, on foot ' + walkT.toFixed(0) + ' s, no boat way'); continue; }
+    const border = dx !== 0 ? (dx > 0 ? LS : 0) : (dz > 0 ? LS : 0);
+    const perp1 = Math.abs((dx !== 0 ? hx : hz) - border), perp2 = Math.abs((dx !== 0 ? tx : tz) - border);
+    const tang = Math.abs((dx !== 0 ? tz - hz : tx - hx));
+    const boatT = (perp1 + perp2) / WALK + tang / BOAT + 6;
+    if (boatT > walkT) longer++;
+    rows.push(names[k] + ': on foot ' + walkT.toFixed(0) + ' s, by the river ' + boatT.toFixed(0) + ' s');
+  }
+  console.log('  ' + rows.join('\n  '));
+  check(longer >= 2, 'the river is the longer way in at least two of the four ways from home (' + longer + ' of 4): the boat is a choice, not a gift');
+}
+
+async function controls() {
+  console.log('AT THE JOIN: the lamp at the bow calls lamp_moving(x, y, z, reach, strength); until ll-glow brings the real one a stub (stubs_boat.ember) answers it. With the real one, look at a night ride by eye and with ec_shade_info.');
+  section('controls: each rule broken on purpose');
+  const base = await rideScene(CART);
+  check(base.ok && base.sp === VMAX && base.pot > 0 && base.wet === 0 && base.blind === 1, 'the plain cart rides: full speed, pot lit, dry, hand hidden (speed ' + base.sp + ', pot ' + base.pot + ', wet ' + base.wet + ', hidden ' + base.blind + ')');
+  check(base.rr && base.rr.bad === 0 && base.rr.shallow === 0 && base.rr.off === 0, 'and 30,000 random ticks of the plain cart keep it in the water (' + JSON.stringify(base.rr) + ')');
+  check(base.left === true && base.mark >= 1, 'it can be left, and its mark shows on the strip far away (' + base.mark + ' places)');
+  const mut = (a, b) => mutate(CART, a, b);
+  let c;
+  c = await rideScene(mut('const BT_ACC: i64 = 64;', 'const BT_ACC: i64 = 20;'));
+  control(c.sp !== VMAX, 'a boat that gains speed slowly does not reach full speed in 2 seconds');
+  c = await rideScene(mut('g_vy = 0; g_wet = 0; g_ground = 1; g_fall = 0;', 'g_vy = 0; g_wet = 2; g_ground = 1; g_fall = 0;'));
+  control(c.pot === 0 || c.wet !== 0, 'if the water counted while you sit in the boat the pot would go out');
+  c = await rideScene(mut('g_blind = true;             // the hand', 'g_blind = false;             // the hand'));
+  control(c.blind === 0, 'a boat that shows the hand');
+  c = await rideScene(mut('if (!bt_okp(lx, pz0, ys) || !bt_okp(lx, pz0 - 140, ys) || !bt_okp(lx, pz0 + 140, ys)) { vx = 0; blocked = true; }', 'if (false) { vx = 0; blocked = true; }'));
+  control(c.rr && (c.rr.bad > 0 || c.rr.shallow > 0), 'a boat that does not look ahead along x leaves the water: ' + JSON.stringify(c.rr));
+  c = await rideScene(mut('if (!bt_okp(px0, lz, ys) || !bt_okp(px0 - 140, lz, ys) || !bt_okp(px0 + 140, lz, ys)) { vz = 0; blocked = true; }', 'if (false) { vz = 0; blocked = true; }'));
+  control(c.rr && (c.rr.bad > 0 || c.rr.shallow > 0), 'a boat that does not look ahead along z leaves the water: ' + JSON.stringify(c.rr));
+  c = await rideScene(mut('bt_mark_x = x; color(C_SAND); rect(x - 2, 5, 5, 1); rect(x - 1, 6, 3, 1);', ''));
+  control(c.mark < 1, 'no mark on the strip: nothing is seen far away');
+  c = await rideScene(mut('    bo_found();', '    // bo_found();'));
+  control(c.made !== 1, 'no boat is found at the river when the call is left out');
+  const r0 = await restartScene(CART);
+  check(r0.on === 1 && r0.moved, 'the boat was boarded and rowed away from its block');
+  check(r0.n === 1, 'the found boat, rowed away and left, is still the only boat at the river after a restart (' + r0.n + ')');
+  const r1 = await restartScene(mut('bt_made = f & 1;', 'bt_made = 0;'));
+  control(r1.n === 2, 'a game that forgets it found the boat finds it again after a restart: two boats (' + r1.n + ')');
+  const u0 = await buildScene(CART, 3);
+  check(u0.aim && u0.made === 0, 'with 3 boards and 1 resin no boat is built (' + JSON.stringify(u0) + ')');
+  const u1 = await buildScene(mut('const BT_BOARDS: i64 = 6;', 'const BT_BOARDS: i64 = 2;'), 3);
+  control(u1.made === 1, 'a boat that cost 2 boards would be built from 3');
+}
 
 async function main() {
   M = await L.openModule(MODULE);
+  if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
+  if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
   const host = new Host();
   section('the boat of the first river');
   const R = await toRiver(host);
@@ -269,6 +555,9 @@ async function main() {
   check(bank.water > 0 && bank.top > 0, 'the north bank of the river is found at z ' + bank.z + ' (water from ' + bank.water + ')');
   savePng(s, 'bank');
   await rowSections(R, s, bank, bx, bz);
+  section('the four ways from home');
+  await fourWays();
+  if (!process.env.BOAT_NO_CONTROLS) await controls();
 }
 main().then(() => {
   console.log('cairnlight_boat_test: ' + (fails ? 'FAIL (' + fails + ' failures)' : 'PASS') + ' ' + checks + ' checks');

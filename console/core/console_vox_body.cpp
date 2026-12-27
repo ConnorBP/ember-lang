@@ -176,7 +176,7 @@ int64_t body_draw(int m, int64_t x, int64_t y, int64_t z, int yaw, int pitch, in
         ++drawn;
     }
     g_stat[0] = touched; g_stat[1] = boxes; g_stat[2] = drawn;
-    *units = 24 + 4 * boxes + (touched >> 3) + (drawn >> 4);
+    *units = 24 + 8 * boxes + touched + drawn;   // calibrated against the wall time (vox_wall_test.cjs, the interpreter build): a pixel looked at costs a unit, a pixel drawn one more
     return drawn;
 }
 
