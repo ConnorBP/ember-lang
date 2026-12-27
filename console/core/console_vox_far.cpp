@@ -138,18 +138,16 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id, int* lamp = nullptr) {
     for (int i = 0; i < 4; ++i)
         for (int k = 0; k < 4; ++k) {
             const uint8_t* c = S.cells + (int64_t(px + i) * 256 + (pz + k)) * 64;
-            for (int y = S.sy - 1; y >= bh; --y) {
+            int ct = -1;
+            for (int y = S.sy - 1; y >= 0; --y) {
                 const int v = c[y];
                 if (v == 0 || (v & 0x80)) continue;
                 if (S.blk[v].thin) continue;   // a plant, a post or an open door is not the horizon
+                ct = y;
                 if (y + 1 > bh) { bh = y + 1; bid = v; }
                 break;
             }
-            if (lamp)
-                for (int y = S.sy - 1; y >= 0; --y) {
-                    const int v = c[y];
-                    if (v != 0 && !(v & 0x80)) em = std::max(em, emit_of(v));   // a light block anywhere in the four columns: a lamp stands here
-                }
+            if (lamp && ct >= 0) em = std::max(em, column_emit_top(c, ct));   // a light block at the top of the four columns: a lamp stands here
         }
     *h = bh;
     *id = bid;

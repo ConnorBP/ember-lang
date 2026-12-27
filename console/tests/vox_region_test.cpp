@@ -160,10 +160,15 @@ void build(Host& h, const Plan& p) {
   cmd(1, p.px, 8, p.pz, p.px + 7, 19, p.pz + 7, 0); tick(h);
 }
 bool g_lamp = false;   // the run that has a lamp (light 12) on the ground in a cell of its own, 8 blocks from the tower (the pinned file is written without it)
-void build_lamp(Host& h, const Plan& p) { cmd(2, p.tx + 8, 20, p.tz + 8, 9, 0, 0, 0); tick(h); g_lamp = true; }
+void build_lamp(Host& h, const Plan& p) {
+  cmd(2, p.tx + 8, 20, p.tz + 8, 9, 0, 0, 0); tick(h);
+  cmd(2, p.tx + 16, 6, p.tz + 16, 9, 0, 0, 0); tick(h);   // the same block buried in the stone: a vein, not a lamp for the horizon
+  g_lamp = true;
+}
 int expect_at(const Plan& p, int64_t x, int64_t y, int64_t z) {
   if (x >= p.tx && x <= p.tx + 2 && z >= p.tz && z <= p.tz + 2 && y >= 20 && y <= 44) return (x == p.tx + 1 && z == p.tz + 1 && y >= 22) ? 0 : 7;
   if (g_lamp && x == p.tx + 8 && z == p.tz + 8 && y == 20) return 9;
+  if (g_lamp && x == p.tx + 16 && z == p.tz + 16 && y == 6) return 9;
   if (x >= p.px && x <= p.px + 7 && z >= p.pz && z <= p.pz + 7 && y >= 8 && y <= 19) return 0;
   return expect_land(y);
 }
@@ -312,7 +317,7 @@ bool hostile_load_ok() {
 }
 
 // ------------------------------------------------------------------ the tower, the pit, the walk, the restart
-struct Outcome { int64_t bad_before = -1, bad_after = -1; bool pit_far = false, tower_far = false, lamp_far = false, lamp_gone = false, left_ram = false, wrote = false; int files = 0; };
+struct Outcome { int64_t bad_before = -1, bad_after = -1; bool pit_far = false, tower_far = false, lamp_far = false, lamp_gone = false, buried_lit = false, left_ram = false, wrote = false; int files = 0; };
 // bx, bz: where the world is built (blocks); `mode` breaks one rule for a control: 0 none, 1 changes forgotten at a piece's leaving, 2 the old far rule (a higher block only), 3 the host loses every write
 Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   Outcome o;
@@ -353,7 +358,7 @@ Outcome restart_run(int64_t bx, int64_t bz, int mode) {
   const bool pit_far = pit_in_far_map(h2, p, &tower_far);
   o.pit_far = pit_far;
   o.tower_far = tower_far;
-  { int hh, ii; far_cell((p.tx + 8) >> 2, (p.tz + 8) >> 2, &hh, &ii); o.lamp_far = hh == 21 && ii == 9 && far_lamp((p.tx + 8) >> 2, (p.tz + 8) >> 2) >= 128; }
+  { int hh, ii; far_cell((p.tx + 8) >> 2, (p.tz + 8) >> 2, &hh, &ii); o.lamp_far = hh == 21 && ii == 9 && far_lamp((p.tx + 8) >> 2, (p.tz + 8) >> 2) >= 128; far_cell((p.tx + 16) >> 2, (p.tz + 16) >> 2, &hh, &ii); o.buried_lit = far_lamp((p.tx + 16) >> 2, (p.tz + 16) >> 2) != 0 || hh == 0; }
   // back at the tower: every block is there
   cam(bx + 30, bz + 30);
   settle(h2);
@@ -961,6 +966,7 @@ int main(int argc, char** argv) {
     ok(o.files > 0, "the changes reached the store, " + where);
     ok(o.bad_after == 0, "the program started again and back at the tower: every block is there (tower, hollow, pit), " + where);
     ok(o.pit_far && o.tower_far, "the far map shows the pit and the tower from far away after the restart, " + where);
+    ok(!o.buried_lit, "a lamp block buried in the stone is not a lamp of the far map, " + where);
     ok(o.lamp_far, "the far map shows the lamp (the fourth byte, 128 or more) of a piece that left, after the restart, " + where);
     std::printf("RESTART %s: blocks wrong before %lld, after %lld; files %d; far pit %d tower %d; left memory %d\n", where.c_str(), (long long)o.bad_before, (long long)o.bad_after, o.files, o.pit_far, o.tower_far, o.left_ram);
   }

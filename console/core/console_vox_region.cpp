@@ -208,17 +208,16 @@ void far_summary(int slot, const Edits& e, PieceRec* r) {
         for (int i = 0; i < 4; ++i)
             for (int k = 0; k < 4; ++k) {
                 const uint8_t* c = S.cells + (int64_t(px0 + i0 + i) * 256 + (pz0 + k0 + k)) * 64;
-                for (int y = S.sy - 1; y >= bh; --y) {
+                int ct = -1;
+                for (int y = S.sy - 1; y >= 0; --y) {
                     const int v = c[y];
                     if (v == 0 || (v & 0x80)) continue;
                     if (S.blk[v].thin) continue;
+                    ct = y;
                     if (y + 1 > bh) { bh = y + 1; bid = v; }
                     break;
                 }
-                for (int y = S.sy - 1; y >= 0; --y) {
-                    const int v = c[y];
-                    if (v != 0 && !(v & 0x80)) em = std::max(em, emit_of(v));
-                }
+                if (ct >= 0) em = std::max(em, column_emit_top(c, ct));
             }
         r->far[n * 2] = uint8_t(bh);
         r->far[n * 2 + 1] = uint8_t(bid | (em >= 8 ? 128 : 0));   // (the block is 7 bits: bit 7 says a lamp stands in the cell, with the changes it is kept and saved like the two bytes)

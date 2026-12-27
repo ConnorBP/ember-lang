@@ -336,14 +336,13 @@ void rect_tests() {
     const bool forget = pass == 1;
     if (!load(walk_cart())) { std::fprintf(stderr, "load failed\n"); std::exit(2); }
     Mirror mir;
-    long long walk_bytes = 0, walk_pics = 0, worst = 0, seg[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    long long walk_bytes = 0, walk_pics = 0, worst = 0;
     int bad_at = -1, sweeps = 0;
     for (int t = 0; t < 5000; ++t) {
       if (t == 700) vox::far_prof_reset();
       ec_tick(0);
       const long long b = mir.take(forget);
       // the first 700 ticks fill the map; a jump of the camera (every 400th tick) is followed by about 100 ticks of refilling, which is not a walk: a walk is counted from 150 ticks after a jump
-      if (t > 700) seg[(t % 400) / 50] += b;
       if (t > 700 && (t % 400) >= 150 && (t % 400) < 399) { walk_bytes += b; ++walk_pics; worst = std::max(worst, b); }
       if (t % 250 == 249 || t == 4999) {
         const bool eq = std::memcmp(mir.m.data(), vox::far_data(), mir.m.size()) == 0;
@@ -352,7 +351,6 @@ void rect_tests() {
     }
     (void)sweeps;
     if (!forget) { const vox::FarProf& pr = vox::far_prof(); std::printf("FAR_WALK_COST the far map's work a tick over the walks and jumps: %.3f ms on the mean (the sun sweep, the rings and the pieces), %.3f ms at most\n", pr.steps ? double(pr.ns) / double(pr.steps) / 1.0e6 : 0.0, double(pr.worst_ns) / 1.0e6); }
-    if (!forget && std::getenv("FAR_DEBUG")) for (int i = 0; i < 8; ++i) std::printf("  ticks %d..%d after a jump: %lld bytes a picture\n", i * 50, i * 50 + 49, seg[i] / (4300 / 8));
     if (!forget) {
       std::printf("FAR_RECTS 5,000 ticks of walks and jumps: %lld bytes sent in all (%d whole maps); at a walk %lld bytes a picture on the mean, %lld at most\n", mir.bytes, mir.whole, walk_pics ? walk_bytes / walk_pics : 0, worst);
       ok(bad_at < 0, "a host that copies the rectangles holds the far map byte for byte after 5,000 ticks of walks and jumps (first difference at tick " + std::to_string(bad_at) + ")");
@@ -425,12 +423,28 @@ void sun_tests() {
   control("the sweep read from the wrong side: the agreement falls", double(agree[1]) < 0.85 * double(total));
 }
 
+// ---- a window number from the rule: far(h, block) + (light << 16) ------------------------------------------------------------------------------------------------------------------------
+// the rule says a lamp stands in the cells of its tower (light 12): the map's fourth byte is 12 * 16 there and 0 in the cells that do not say so (the control: the rule without the number)
+void rule_lamp_tests() {
+  int lit[2] = {0, 0}, tower[2] = {0, 0};
+  for (int pass = 0; pass < 2; ++pass) {
+    std::string t = cart_for(Pose());
+    if (pass == 0) t = repl(t, "if (tower(lx, lz)) { return far(60, TOWER); }", "if (tower(lx, lz)) { return far(60, TOWER) + (12 << 16); }");
+    if (!settle(t)) { std::fprintf(stderr, "settle failed\n"); std::exit(2); }
+    const uint8_t* D = vox::far_data();
+    for (int i = 0; i < 256 * 256; ++i) { lit[pass] += D[i * 4 + 3] >= 128; tower[pass] += D[i * 4 + 1] == 12 || D[i * 4] == 60; }
+  }
+  std::printf("FAR_RULE_LAMP cells with a lamp byte: %d with the window number, %d without (the tower's cells: %d)\n", lit[0], lit[1], tower[0]);
+  ok(lit[0] > 0 && lit[0] <= tower[0] + 16, "the light that the rule adds to far() is the map's fourth byte (" + std::to_string(lit[0]) + " cells)");
+  control("the rule without the window number gives no lamp cell", lit[1] == 0 && lit[0] > 0);
+}
+
 int main(int argc, char** argv) {
   std::string repo = ".";
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
   setenv("EMBER_REPO", repo.c_str(), 1);
   if (!read_file(repo + "/console/tests/shaders_vox/far_view.ember", g_base)) { std::fprintf(stderr, "cannot read far_view.ember\n"); return 2; }
-  if (std::getenv("FAR_RECTS_ONLY")) { rect_tests(); rect_old_tests(); sun_tests(); return g_fails ? 1 : 0; }   // (a development run)
+  if (std::getenv("FAR_RECTS_ONLY")) { rect_tests(); rect_old_tests(); sun_tests(); rule_lamp_tests(); return g_fails ? 1 : 0; }   // (a development run)
   fill_tests();
   height_tests();
   example_tests();
@@ -441,6 +455,7 @@ int main(int argc, char** argv) {
   rect_tests();
   rect_old_tests();
   sun_tests();
+  rule_lamp_tests();
   if (g_fails) { std::fprintf(stderr, "vox_far_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("vox_far_test: PASS (%d checks, 0 failed)\n", g_checks);
   return 0;
