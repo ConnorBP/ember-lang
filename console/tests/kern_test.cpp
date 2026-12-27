@@ -4,6 +4,7 @@
 // flush against a no-access page (POSIX: a read or write past the row stops the program) or with guard bytes around it (checked after).
 // Under QEMU in CI and on the handheld the NEON side is real; elsewhere both sides are the twin and the test still checks the twin.
 #include "kern.hpp"
+#include "../display/plane_words.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -350,8 +351,8 @@ int main() {
     check_sun_pack("sun_pack", kern::sun_pack);
     check_sun_gather("sun_gather_plain", kern::sun_gather_plain);
     check_sun_gather("sun_gather", kern::sun_gather);
-    check_plane_words("plane_words_plain", kern::plane_words_plain);
-    check_plane_words("plane_words", kern::plane_words);
+    check_plane_words("plane_words_plain", ember::display::plane_words_plain);
+    check_plane_words("plane_words", ember::display::plane_words);
 #ifdef KERN_NEON
     check_spr("spr_row_neon", kern::spr_row_neon, 0);
     check_spr("spr_row2_neon", kern::spr_row2_neon, 1);
@@ -360,7 +361,7 @@ int main() {
     check_sun_step("sun_step_neon", kern::sun_step_neon);
     check_sun_pack("sun_pack_neon", kern::sun_pack_neon);
     check_sun_gather("sun_gather_neon", kern::sun_gather_neon);
-    check_plane_words("plane_words_neon", kern::plane_words_neon);
+    check_plane_words("plane_words_neon", ember::display::plane_words_neon);
 #endif
     std::printf("kern_test: %s (%d checks, %s)\n", g_fails ? "FAIL" : "PASS", g_checks,
 #ifdef KERN_NEON

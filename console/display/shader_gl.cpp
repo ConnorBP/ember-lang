@@ -1,7 +1,6 @@
 // ShaderGl: see shader_gl.hpp.
 #include "shader_gl.hpp"
-
-#include "../kern/kern.hpp"
+#include "plane_words.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +20,7 @@ const char kVS[] =
 
 // The planes a frame sends (the core's picture, its light plane, and for the sprites that wait on a shader's distance the two away planes) go up as ONE texture of
 // whole numbers, four pixels to a texel: this chip's driver takes its time by the texel, not by the byte (160 x 144 x 1 byte 0.26 ms, x 4 bytes 0.57, the same 92 KB as
-// 40 x 144 texels of 16 bytes 0.29; measured on the handheld), and three or four uploads a picture were 1.1 ms. A pixel's word (kern::plane_words):
+// 40 x 144 texels of 16 bytes 0.29; measured on the handheld), and three or four uploads a picture were 1.1 ms. A pixel's word (plane_words):
 //   bits 0..7   the picture and the call a sprite waits on: v < 144: colour v & 15, call (v >> 4) - 1 when v >= 16; v >= 144: call v - 144's pixel
 //   bits 8..15  the light plane, bits 16..31 the sprite's distance (the away planes)
 #define EMBER_PLANES_GLSL "uint e_word(ivec2 c) { return texelFetch(u_planes, ivec2(c.x >> 2, c.y), 0)[c.x & 3]; }\n"
@@ -680,7 +679,7 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   (void)lp;
 }
 
-// The planes of a picture into one texture (kern::plane_words: a pixel's word). Three copies in turn, so that none is written while the chip still draws from it;
+// The planes of a picture into one texture (plane_words: a pixel's word). Three copies in turn, so that none is written while the chip still draws from it;
 // a copy is sent only the rows that changed since it was last written, and a picture whose planes are those of the picture before sends nothing.
 void ShaderGl::send_planes(const uint8_t* fb, const uint8_t* lp, const uint8_t* hu, const uint16_t* dz) {
   const bool fresh = plane_words_.empty();
@@ -688,7 +687,7 @@ void ShaderGl::send_planes(const uint8_t* fb, const uint8_t* lp, const uint8_t* 
   bool any = fresh || !planes_[planes_at_].tex;
   for (int y = 0; y < kH; ++y) {
     const size_t at = size_t(y) * kW;
-    if (!kern::plane_words(fb + at, lp ? lp + at : nullptr, hu ? hu + at : nullptr, dz ? dz + at : nullptr, kW, plane_words_.data() + at)) continue;
+    if (!plane_words(fb + at, lp ? lp + at : nullptr, hu ? hu + at : nullptr, dz ? dz + at : nullptr, kW, plane_words_.data() + at)) continue;
     any = true;
     for (PlaneTex& t : planes_) t.owed[y] = true;
   }
