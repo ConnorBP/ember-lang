@@ -33,14 +33,18 @@ fn ll_load_step() {
         if (g_have_save != 0) {
             let l: i64[] = g_ld[..];
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
+            if (load(12) != g_ll_seed) { save(12, g_ll_seed); }
         } else {
-            ll_new_seed();
+            // the block is damaged: the regions still hold what was built, so the land keeps its seed (slot 12) and only the run begins again. Asked for a new world, or never begun one: a new seed
+            if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }
+            save(12, g_ll_seed);
+            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], 3 + 16 * 8); }      // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
             ll_home_place();
         }
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
         vox_world(LL_WORLD_ID);
         vox_endless(g_ll_seed);
-        // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold.)
+        // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold, and keeps its land.)
         if (g_new != 0 || st == 0) { vox_world_erase(LL_WORLD_ID); }
         g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
         g_lt = 1;
@@ -56,13 +60,14 @@ fn ll_load_step() {
 }
 // leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
 // Asked once a tick while the title waits (g_ll_go). A store that is full or refuses, has a damaged region or full world files (bits 2, 4, 16) is never waited for: what
-// it owes it will not take, and a new world is the one thing that frees a full store. Thirty seconds are the most for a slow one.
+// it owes it will not take, and a new world is the one thing that frees a full store. Four seconds are the most: what is still owed then the console writes by itself when the world goes
+// (it writes changed regions every thirty seconds, so waiting for all of it would hold the player for up to half a minute).
 fn ll_leave_ok() -> bool {
     if (g_world != 3) { return true; }
     let s: i64 = vox_saved();
     if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }
     g_ll_wait += 1;
-    if (g_ll_wait > 1800) { g_ll_wait = 0; return true; }
+    if (g_ll_wait > 240) { g_ll_wait = 0; return true; }
     return false;
 }
 
@@ -91,12 +96,12 @@ fn ll_cache_done(x: i64, y: i64, z: i64) -> bool {
     return false;
 }
 fn ll_cache_open(x: i64, y: i64, z: i64) {
+    if (thing_put(K_DONE, x, y, z, 0, 0, 0, 0) == 0) { say(M_TOO_MANY); return; }       // done: from now on it is an empty crate like any other (where the land holds no more things it stays shut: it would give for ever)
     let k: i64 = ll_kind_at(x, z);
     let h: i64 = hash(x * 3 + y, z * 5 + k);
     ll_give(LL_CACHE[k * 4], LL_CACHE[k * 4 + 1] + ((h >> 3) & 1));
     ll_give(LL_CACHE[k * 4 + 2], LL_CACHE[k * 4 + 3] + ((h >> 5) & 1));
     if (ll_is_hut(x, z)) { ll_give(B_STONE, 1); }
-    thing_put(K_DONE, x, y, z, 0, 0, 0, 0);       // done: from now on it is an empty crate like any other
     say(M_CACHE);
 }
 // USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)
@@ -163,4 +168,5 @@ fn ll_draw_corner() {
 fn ll_start_new() {
     ll_new();
     ll_begin();
+    save_soon();                 // (a run that has begun is there to go on with)
 }

@@ -110,7 +110,7 @@ fn gl_reach_of(v: i64) -> f32 {
 }
 
 // how far you see this tick: shorter under water
-fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view); }
+fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(set_view()); }
 
 // the haze grows with the view: it begins at a tenth of it and rises with the third power (`land`), so half way out it is an eighth, at three quarters less than a half, and only the
 // last blocks before the end of the view take the horizon's colour

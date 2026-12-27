@@ -5,7 +5,7 @@
 // a crate and a hearth, sleeps, dies, wakes, leaves to the title, plays an island, comes back and finds all of it. The same game is played at (100, 100), (-100, -100),
 // 1,000,000 and 100,000,000 blocks out and must give the same results, also after the save and the load. The region store is attached as region_store_test.cjs
 // attaches it (without a host the changes are lost), and a control for each guard shows that the test would catch its loss.
-// Points of the plan that wait for the other packages of the wave are marked AT THE JOIN and are run by the joiner. ASCII only; prints "cairnlight_long_test: PASS".
+// The fires and the first minutes are played by cairnlight_first_test.cjs; here the ember pot is set down at once (B), so that both hands are free. ASCII only; prints "cairnlight_long_test: PASS".
 'use strict';
 const path = require('path');
 const L = require('./cairnlight_lib.cjs');
@@ -66,6 +66,8 @@ const tele = async (s, x, y, z, yawDeg, pitchDeg) => cmd(s, 120, x, y, z, Math.r
 const give = async (s, slot, id, n) => cmd(s, 37, slot, id, n);
 const invCount = async (s, id) => { s.cmd(14, 0, 0, 0, id); const st = await tk(s, 0); return st.extra[1]; };
 const pressOnce = async (s, b, hold) => { await tk(s, bit(b)); return run(s, hold || 1, 0); };
+// a player starts with the ember pot in both hands: B sets it down on the ground, and the hands are free
+async function freeHands(s) { for (let i = 0; i < 20; i++) await tk(s, 0); await pressOnce(s, BTN.B, 10); }
 async function untilMode(s, mode, max) { let st = await tk(s, 0), n = 0; while (st.mode !== mode && n < (max || 3000)) { st = await tk(s, 0); n++; } return st; }
 
 // hop to a place and stand on its ground: the console makes the land round the camera, so the bot waits for it (vox_ready) before it looks for the ground
@@ -112,11 +114,11 @@ async function bot(host, X, Z, o) {
   R.title = st.mode === 1;
   s.cmd(2); st = await tk(s, 0);
   R.playing = st.mode === 2;
+  await freeHands(s);
   await cmd(s, 88); await cmd(s, 33);                        // no creatures arrive for now
   // a hop of 3,000 blocks to the north west and back toward the place, in steps of 100 (the walk's streaming: every step waits for the land)
   if (o.far) { for (let i = 1; i <= 30; i++) { await hopTo(s, X - 100 * i, Z - 100 * i); } R.farHops = 30; }
-  await hopTo(s, X, Z);
-  const spot = await findSpot(s, X, Z);
+  let spot = null; for (let k = 0; k < 10 && !spot; k++) { await hopTo(s, X + 130 * k, Z); spot = await findSpot(s, X + 130 * k, Z); }      // (ash, slate, a wood or a lake may lie there: another land is never far)
   R.ok.spot = !!spot;
   if (!spot) return R;
   const X0 = X, Z0 = Z;
@@ -317,7 +319,7 @@ async function persistSection() {
   const d = await persist(host3, bad, { second: true, newWorld: true, at: a.spot });
   control(d.spot && d.got[0] === K.B_BRICKS, 'vox_world_erase left out: the new world still shows the old bricks');
   // the blocks 98 to 109: id < I_FIRST left in placeable: the block cannot be put down
-  const placeNew = async (src) => { const h = new Host(); const s2 = await boot(h, src); await toTitle(s2); s2.cmd(2); await tk(s2, 0); await hopTo(s2, 900, 900);
+  const placeNew = async (src) => { const h = new Host(); const s2 = await boot(h, src); await toTitle(s2); s2.cmd(2); await tk(s2, 0); await freeHands(s2); await hopTo(s2, 900, 900);
     const sp = await findSpot(s2, 900, 900); await standAt(s2, sp.x, sp.top, sp.z); await tele(s2, sp.x, sp.top + 1, sp.z, 0, -50);
     await setBlock(s2, sp.x, sp.top, sp.z + 1, 0); await give(s2, 0, 98, 3); await cmd(s2, 6, 0); await tk(s2, bit(BTN.B)); await run(s2, 20, 0);
     return getBlock(s2, sp.x, sp.top, sp.z + 1); };
@@ -368,7 +370,7 @@ async function cachesSection() {
 
 // ---- digging and a kill: a place of the Long Land is dug with real input; a kill at any moment loses at most thirty seconds of play ----
 async function digOne(src) {
-  const host = new Host(); const s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0);
+  const host = new Host(); const s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0); await freeHands(s);
   let spot = null;
   for (let k = 0; k < 6 && !spot; k++) { await hopTo(s, 7000 + 400 * k, 7000); spot = await findSpot(s, 7000 + 400 * k, 7000); }
   await standAt(s, spot.x, spot.top, spot.z);
@@ -418,7 +420,7 @@ async function farSection() {
 
 // ---- what the islands must not leave in the Long Land, and what the title does when the store cannot take the changes ----
 async function playAt(src, hostIn) {
-  const host = hostIn || new Host(); const s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0);
+  const host = hostIn || new Host(); const s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0); await freeHands(s);
   return s;
 }
 // an emberstone put, with real input, into the cell that is the small isle's bowl: 1 when "the cairn" lit
@@ -458,7 +460,7 @@ async function ledgerInk(src) {
   return { mode: st.mode, ink };
 }
 // a store that is full: does the title still let one leave the Long Land (0 another world, 1 a new world)?
-async function leavesFull(src, how) {
+async function leavesFull(src, how, max) {
   const host = new Host();
   if (how < 2) host.be.put = async function () { await tick(); return 2; };
   const s = await playAt(src, host);
@@ -467,13 +469,14 @@ async function leavesFull(src, how) {
   await standAt(s, sp.x, sp.top, sp.z);
   await setBlock(s, sp.x + 1, sp.top, sp.z, K.B_BRICKS);
   await cmd(s, 17); await run(s, 400, 0);
+  if (how === 2) for (let i = 0; i < 20 && ((await info(s, 0, 0)).saved & 16) === 0; i++) await run(s, 100, 0);      // (the console writes changed regions every thirty seconds: the first refusal comes with the next write)
   const owed = (await info(s, 0, 0)).saved;
   await pressOnce(s, BTN.START, 3); await run(s, 3, 0); await pressOnce(s, BTN.B, 3); let st = await run(s, 3, 0);
   if (st.mode !== 1) return { owed, left: false, why: 'no title' };
   if (how !== 1) { await pressOnce(s, BTN.RIGHT, 3); }
   else { for (let i = 0; i < 100; i++) await tk(s, bit(BTN.B)); await run(s, 3, 0); await pressOnce(s, BTN.A, 3); }
   let left = false;
-  for (let i = 0; i < 120 && !left; i++) { st = await tk(s, 0); if (st.mode === 0) left = true; }
+  for (let i = 0; i < (max || 120) && !left; i++) { st = await tk(s, 0); if (st.mode === 0) left = true; }
   if (left && how !== 1) { await untilMode(s, 1, 4000); await pressOnce(s, BTN.LEFT, 3); await untilMode(s, 1, 4000); }      // back: the title's choice is kept between runs
   return { owed, left };
 }
@@ -490,8 +493,9 @@ async function leftoversSection() {
   check(n.named === 27 && n.used === 0, 'the blocks 98 to 124 have their names (' + n.named + ' of 27), and none shows its name as its use (' + n.used + ')');
   control((await names(mutate(CART, 'if (lt_has(id)) { return lt_name(id); }\n    return text("?");', 'return text("?");'))).named === 0, 'the table\'s names left out of item_name: every new block reads "?"');
   const l = await ledgerInk(null);
-  check(l.mode === 4 && l.ink === 0, 'the ledger of the Long Land does not list the small isle\'s nine steps (' + l.ink + ' pixels)');
-  control((await ledgerInk(mutate(CART, 'if (g_world == 3) { draw_goal(); }', 'if (g_world == 9) { draw_goal(); }'))).ink > 200, 'the islands\' steps left in the ledger');
+  const l9 = await ledgerInk(mutate(CART, 'if (g_world == 3) { fires_ledger(); }', 'if (g_world == 9) { fires_ledger(); }'));
+  check(l.mode === 4 && l.ink > 40 && l.ink < 400, 'the ledger of the Long Land shows the fires (none burns yet), not the small isle\'s nine steps (' + l.ink + ' pixels)');
+  control(l9.ink > 800, 'the islands\' steps left in the ledger (' + l9.ink + ' pixels)');
   for (const how of [0, 1, 2]) {
     const r = await leavesFull(null, how);
     check(r.owed !== 0 && r.left, (how === 2 ? 'the world files are full' : 'the store is full') + ' (vox_saved ' + r.owed + '): the title still ' + (how === 1 ? 'begins a new world (which is what frees it)' : 'goes to another world'));

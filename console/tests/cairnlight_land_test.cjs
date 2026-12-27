@@ -279,7 +279,7 @@ async function placesOf(s) {
   }
   for (let lx = -6; lx <= 6 && kinds.size < 4; lx++) for (let lz = -6; lz <= 6 && kinds.size < 4; lz++) {
     const [k, x, y, z] = s.op(11, lx * 64 + 32, lz * 64 + 32); if (k < 0 || kinds.has(k)) continue; s.settle(x, z, 112); kinds.add(k);
-    if (k === 0 && !(g(x, y, z) === 18 && g(x - 2, y, z) === 12)) { ok = false; console.log('  hut at ' + [x, y, z] + ' has no crate or boards'); }
+    if (k === 0 && !(g(x, y, z) === 18 && g(x - 2, y, z - 2) === 12 && g(x + 2, y, z + 2) === 12)) { ok = false; console.log('  hut at ' + [x, y, z] + ' has no crate or boards'); }
     if (k === 1 && !(g(x, y, z) === 18 && g(x + 4, y, z + 4) === 3 && g(x - 4, y, z - 4) === 3)) { ok = false; console.log('  ring at ' + [x, y, z] + ' has no crate or stones'); }
     if (k === 2 && !(g(x, y - 3, z + 1) === 43)) { ok = false; console.log('  crater at ' + [x, y, z] + ' has no sky-iron'); }
     if (k === 3 && !(g(x + 7, y, z) === 12 && g(x - 1, y, z - 1) === 6)) { ok = false; console.log('  watch post at ' + [x, y, z] + ' has no stair'); }

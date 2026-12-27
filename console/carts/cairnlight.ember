@@ -34,6 +34,7 @@ global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
 global g_world: i64 = 3;    // what a first start shows (ll_first_pick: whoever has an island stays there): 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying), 3 THE LONG LAND (endless: long_start.ember)
+const W_LONG: i64 = 3;      // THE LONG LAND's number (tools/make_cairnlight_bench_carts.cjs makes its tours when it finds this name)
 global g_na: i64[100];
 global g_nb: i64[400];
 
@@ -127,6 +128,7 @@ global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
 global g_set_view: i64 = 1;     // VIEW DISTANCE: 0, 1, 2 = 64, 128, 160 blocks on the graphics chip (gpu.ember gl_reach_of); the processor's renderer always draws 20 (hud.ember view_dist)
+global g_set_far: i64 = 2;      // the same in the Long Land: 160, 320, 480 blocks; a setting of its own, because its horizon is what one goes for (slot 13)
 global g_set_light: i64 = 0;    // 0 FULL, 1 PLAIN: the light of the shader renderer (gpu.ember)
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
@@ -6866,6 +6868,7 @@ fn save_world_pick() { save(8, g_world + 1); }
 // choices as 10 + blocks (26 30 34 for the processor's 16 20 24, 34 50 66 for the chip's 24 40 56) or 1 to 3: the old default (50, 30, 1 to 3: written by any change of any
 // setting) takes the new default, the shortest old views (24 and below) take the shortest, 56 (the old FARTHEST) takes 80.
 const VIEW_DEFAULT: i64 = 1;
+fn set_view() -> i64 { return g_world == 3 ? g_set_far : g_set_view; }          // the setting of the world one is in
 fn view_blocks(v: i64) -> i64 { if (g_world == 3) { return v == 0 ? 160 : (v == 1 ? 320 : 480); } return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says (the Long Land: 160, 320, 480) and gl_reach_of draws
 fn view_code(v: i64) -> i64 { return v == 0 ? 140 : (v == 1 ? 180 : 212); }      // what the save holds: never change these three
 fn view_from_save(code: i64) -> i64 {
@@ -6884,13 +6887,14 @@ fn load_settings() {
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
     g_set_view = view_from_save(load(7));
+    g_set_far = (load(13) >= 1 && load(13) <= 3) ? load(13) - 1 : 2;
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
     g_set_hand = load(10) == 1 ? 0 : 1;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, view_code(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, view_code(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1); save(11, g_mk_grp + 1); save(13, g_set_far + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -6901,7 +6905,7 @@ fn set_value_text(row: i64) -> i64 {
     if (row == 4) { return text(g_set_hints != 0 ? "ON" : "OFF"); }
     if (row == 5) { return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH")); }
     if (row == 6) {
-        num(view_blocks(g_set_view));
+        num(view_blocks(set_view()));
         return text(" BLOCKS");
     }
     if (row == 7) { return text(g_set_light == 0 ? "FULL" : "PLAIN"); }
@@ -6941,7 +6945,7 @@ fn settings_tick() {
         else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
-        else if (g_set_row == 6) { g_set_view = (g_set_view + d + 3) % 3; }
+        else if (g_set_row == 6) { if (g_world == 3) { g_set_far = (g_set_far + d + 3) % 3; } else { g_set_view = (g_set_view + d + 3) % 3; } }
         else if (g_set_row == 7) { g_set_light = 1 - g_set_light; }
         else { g_set_hand = 1 - g_set_hand; }
         store_settings();
@@ -7376,15 +7380,17 @@ fn draw_loading() {
 fn draw_title() {
     // the island turns slowly behind the title
     let a: i64 = (g_mt * 3) & 4095;
-    let ex: i64 = g_world == 3 ? g_px + (isin(a) * 9 * 256) / 16384 : CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
-    let ez: i64 = g_world == 3 ? g_pz + (icos(a) * 9 * 256) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
-    view_setup(ex, g_world == 3 ? g_py + 6 * 256 : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
+    let far: bool = g_world == 3 && g_have_save == 0;      // a new Long Land: round the cold tower, over the trees; one that was begun: round the place where one left it
+    let rr: i64 = far ? 21 * 256 : 9 * 256;
+    let ex: i64 = g_world == 3 ? g_px + (isin(a) * rr) / 16384 : CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
+    let ez: i64 = g_world == 3 ? g_pz - (far ? 1024 : 0) + (icos(a) * rr) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
+    view_setup(ex, g_world == 3 ? g_py + (far ? 11 * 256 : 6 * 256) : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
     // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
     title_logo_draw(3, 2, g_mt);
     panel(8, 61, 144, 18);
-    ctext(63, C_SAND, "SURVIVE THE NIGHT");
-    // the three worlds: left and right choose
+    ctext(63, C_SAND, g_world == 3 ? "LIGHT A FIRE. FAR ONES ANSWER" : "SURVIVE THE NIGHT");
+    // the four worlds: left and right choose
     color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
     if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else if (g_world == 3) { ctext(71, C_TEXT, "THE LONG LAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);
@@ -8837,7 +8843,7 @@ fn gl_reach_of(v: i64) -> f32 {
 }
 
 // how far you see this tick: shorter under water
-fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view); }
+fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(set_view()); }
 
 // the haze grows with the view: it begins at a tenth of it and rises with the third power (`land`), so half way out it is an eighth, at three quarters less than a half, and only the
 // last blocks before the end of the view take the horizon's colour
@@ -10615,14 +10621,18 @@ fn ll_load_step() {
         if (g_have_save != 0) {
             let l: i64[] = g_ld[..];
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;
+            if (load(12) != g_ll_seed) { save(12, g_ll_seed); }
         } else {
-            ll_new_seed();
+            // the block is damaged: the regions still hold what was built, so the land keeps its seed (slot 12) and only the run begins again. Asked for a new world, or never begun one: a new seed
+            if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }
+            save(12, g_ll_seed);
+            if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], 3 + 16 * 8); }      // (the old run goes with the old land: whoever leaves at the title does not find yesterday's satchel on an untouched land)
             ll_home_place();
         }
         ll_load_blocks();                      // (ll-land: the pictures and looks of the new blocks; the land rule writes them)
         vox_world(LL_WORLD_ID);
         vox_endless(g_ll_seed);
-        // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold.)
+        // a new world: yesterday's changes lie on nobody's land. (Only when the player asked, or nothing was ever saved: a damaged save never erases what the regions hold, and keeps its land.)
         if (g_new != 0 || st == 0) { vox_world_erase(LL_WORLD_ID); }
         g_wx = 1 << 28; g_wz = 1 << 28; g_wy = 64;
         g_lt = 1;
@@ -10638,13 +10648,14 @@ fn ll_load_step() {
 }
 // leaving the Long Land for another world or a new one: first what the console still holds for the card is written (a changed block never goes with the world)
 // Asked once a tick while the title waits (g_ll_go). A store that is full or refuses, has a damaged region or full world files (bits 2, 4, 16) is never waited for: what
-// it owes it will not take, and a new world is the one thing that frees a full store. Thirty seconds are the most for a slow one.
+// it owes it will not take, and a new world is the one thing that frees a full store. Four seconds are the most: what is still owed then the console writes by itself when the world goes
+// (it writes changed regions every thirty seconds, so waiting for all of it would hold the player for up to half a minute).
 fn ll_leave_ok() -> bool {
     if (g_world != 3) { return true; }
     let s: i64 = vox_saved();
     if ((s & 1) == 0 || (s & 22) != 0) { g_ll_wait = 0; return true; }
     g_ll_wait += 1;
-    if (g_ll_wait > 1800) { g_ll_wait = 0; return true; }
+    if (g_ll_wait > 240) { g_ll_wait = 0; return true; }
     return false;
 }
 
@@ -10673,12 +10684,12 @@ fn ll_cache_done(x: i64, y: i64, z: i64) -> bool {
     return false;
 }
 fn ll_cache_open(x: i64, y: i64, z: i64) {
+    if (thing_put(K_DONE, x, y, z, 0, 0, 0, 0) == 0) { say(M_TOO_MANY); return; }       // done: from now on it is an empty crate like any other (where the land holds no more things it stays shut: it would give for ever)
     let k: i64 = ll_kind_at(x, z);
     let h: i64 = hash(x * 3 + y, z * 5 + k);
     ll_give(LL_CACHE[k * 4], LL_CACHE[k * 4 + 1] + ((h >> 3) & 1));
     ll_give(LL_CACHE[k * 4 + 2], LL_CACHE[k * 4 + 3] + ((h >> 5) & 1));
     if (ll_is_hut(x, z)) { ll_give(B_STONE, 1); }
-    thing_put(K_DONE, x, y, z, 0, 0, 0, 0);       // done: from now on it is an empty crate like any other
     say(M_CACHE);
 }
 // USE on a crate in the Long Land: the index of its entry in the list of sixteen, or -1 (a cache is emptied by this press and takes no entry)
@@ -10745,6 +10756,7 @@ fn ll_draw_corner() {
 fn ll_start_new() {
     ll_new();
     ll_begin();
+    save_soon();                 // (a run that has begun is there to go on with)
 }
 // --- end import: long_start.ember ---
 // --- begin import: long_fires.ember ---
@@ -11168,6 +11180,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
 }
 // a block was put down: an emberstone in a bowl
 fn lf_put(id: i64, x: i64, y: i64, z: i64) {
+    if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }      // (kept with the block: a crate of your own never pays out as a cache, not even when the program was killed before the game's block was written)
     if (id != B_STONE) { return; }
     fi_sync();
     let b: i64 = fi_bowl_at(x, y, z);
@@ -11188,7 +11201,11 @@ fn fi_gift_waits(i: i64) -> bool {             // a burning fire whose crate cou
 fn fi_wait_poll() {
     for (let mut i: i64 = 0; i < 25; i += 1) {
         if (abs(ft_x[i] - (g_px >> 8)) >= 48 || abs(ft_z[i] - (g_pz >> 8)) >= 48) { continue; }
-        if (ft_b[i] == 0) { if (vox_get(ft_x[i], ft_y[i], ft_z[i]) == B_STONE) { fi_try(i, false, true); } }
+        if (ft_b[i] == 0) {
+            let v: i64 = vox_get(ft_x[i], ft_y[i], ft_z[i]);
+            if (v == B_STONE) { fi_try(i, false, true); }
+            else if (v == B_FIRE) { let e: i64 = fi_add(ft_mx[i], ft_mz[i]); if (e >= 0) { fi_es[e] = fi_es[e] | 16; fi_flags(); fi_gdirty = 1; } }      // it burns in the land and not in the list (the game's block was damaged): it burns, and its gift was given
+        }
         else if (fi_gift_waits(i)) { fi_crate_put(i); }
     }
 }
@@ -11229,6 +11246,10 @@ fn fi_goal_calc() {
     else if (fi_pick(3) >= 0) { g = G_GREAT; t = fi_pick(3); }
     else if (fi_pick(4) >= 0) { g = G_NEAR; t = fi_pick(4); }
     fi_g = g; fi_gt = t;
+    if (g == G_BEGUN && fi_bg / 1000 == FM_GREAT) {      // a stone waits in a Great Cairn's bowl: the mark leads to the cold side that the line names
+        let s: i64 = (fi_bg % 1000) / 10; let c: i64 = fi_ti(ft_mx[t] + (s == 1 ? 0 - 1 : (s == 2 ? 1 : 0)), ft_mz[t] + (s == 0 ? 0 - 1 : (s == 3 ? 1 : 0)));
+        if (c >= 0) { t = c; fi_gt = c; }
+    }
     if (t >= 0) { g_fm_x = ft_x[t] * 256 + 128; g_fm_z = ft_z[t] * 256 + 128; } else { g_fm_x = NONE; g_fm_z = NONE; }
     if (g == G_CARRY && fi_cs == FC_TAKE && fi_pt_n > 0) { g_fm_x = fi_pt_x[0] * 256 + 128; g_fm_z = fi_pt_z[0] * 256 + 128; }      // the mark leads to the pot
     if (g == G_CARRY && fi_cs == FC_DIG) { g_fm_x = NONE; g_fm_z = NONE; }                                                          // earth is everywhere
@@ -11424,7 +11445,13 @@ fn fi_high(i: i64) -> i64 {                    // how high the smoke of entry i 
 }
 global fi_sel: i64[8]; global fi_seld: i64[8]; global fi_seln: i64 = 0; global fi_drawn: i64 = 0; global fi_cols: i64 = 0;      // fi_cols: columns of smoke asked for in this picture (a Great Cairn has two)
 global fi_vsy: i64 = 0; global fi_vcy: i64 = 0; global fi_vsp: i64 = 0; global fi_vcp: i64 = 0; global fi_ln: i64 = 0;                 // the camera's sines and the lean of the day, worked out once a picture
-fn fi_cam() { let yaw: i64 = g_yaw16 >> 4; fi_vsy = isin(yaw); fi_vcy = icos(yaw); let p: i64 = g_pitch16 >> 4; fi_vsp = isin(p); fi_vcp = icos(p); fi_ln = fi_lean(); }
+global fi_camt: i64 = 0 - 1; global fi_camy: i64 = 0; global fi_camp: i64 = 0;
+fn fi_cam() {                                  // once a picture (the smokes, the ghosts of blocks and the marks all ask for it)
+    if (fi_camt == g_play_t && fi_camy == g_yaw16 && fi_camp == g_pitch16) { return; }
+    fi_camt = g_play_t; fi_camy = g_yaw16; fi_camp = g_pitch16;
+    fi_cam_new();
+}
+fn fi_cam_new() { let yaw: i64 = g_yaw16 >> 4; fi_vsy = isin(yaw); fi_vcy = icos(yaw); let p: i64 = g_pitch16 >> 4; fi_vsp = isin(p); fi_vcp = icos(p); fi_ln = fi_lean(); }
 fn fi_lean() -> i64 { return (hash(g_time / DAY_TICKS, 9) % 15) - 7 + (ll_gale() ? 6 : 0); }       // blocks of lean over 60 blocks of smoke
 global fi_selt: i64 = 0 - 1000;
 fn fi_select() {                               // the nearest eight within 480 blocks that have a smoke: a burning fire, or one that has answered. Chosen anew every eight ticks, and at once when a fire catches, answers or the table changes
@@ -11523,6 +11550,7 @@ fn fi_strip() {
         if (b) { color(C_AMBER); rect(x, 0, 1, 1); }
         if ((b || a) && abs(rel) < 30) { looked = i; }
     }
+    if (fi_ti(0, 0) < 0) { fi_house(clamp(80 + (fi_rel(march_x(0, 0) - (g_px >> 8), march_z(0, 0) - (g_pz >> 8)) * 76) / 1024, 2, 157), fi_burns(0, 0) ? C_FLAME : C_DIM); }      // home is farther than the table of 25 marches reaches
     if (fi_cmx == 1 << 40) { return; }
     if (looked >= 0 && looked == fi_look_i) { fi_look_t += 1; } else { fi_look_i = looked; fi_look_t = looked >= 0 ? 1 : 0; }
     if (fi_look_t >= 30 && fi_look_i >= 0 && fi_d2(fi_look_i) > 60 * 60 && !fi_panel_up()) {          // half a second on a smoke: its land and how far (not while a hint or a message stands there, nor beside the tower)
@@ -11618,7 +11646,7 @@ fn fi_marks_draw() {
 }
 // the ledger's middle in the Long Land (hud2.ember draw_ledger): the two lines of now, then the fires near you
 fn fires_ledger() {
-    color(C_TEXT); fires_line1(28); color(C_DIM); fires_line2(36);
+    fi_lx = 7; color(C_TEXT); fires_line1(28); color(C_DIM); fires_line2(36); fi_lx = 3;
     color(C_LINE); rect(6, 45, 148, 1);
     color(C_ACCENT); cursor(8, 49); text("FIRES LIT "); num(fi_n);
     let mut row: i64 = 0; let mut last: i64 = 0 - 1;
@@ -11642,7 +11670,7 @@ fn lf_hud() {
     ll_keys_draw();
     if (fi_m_t > 0) { fi_show(fi_m, fi_m_p); }
     if (fi_ban_t > 0) {
-        let y: i64 = 36 + (fi_ban_t > FI_BANNER - 10 ? FI_BANNER - 10 - fi_ban_t : 0);
+        let y: i64 = 86 + (fi_ban_t > FI_BANNER - 10 ? fi_ban_t - FI_BANNER + 10 : 0);      // low in the picture: the sky is where the answers rise
         panel(20, y, 120, 24);
         color(fi_ban_g != 0 ? C_SAND : C_FLAME); cursor(26, y + 4);
         if (fi_ban_g != 0) { text("A GREAT CAIRN CATCHES"); } else { text("THE FIRE CATCHES"); }
@@ -11651,14 +11679,15 @@ fn lf_hud() {
 }
 
 // ---- the goal line ----
+global fi_lx: i64 = 3;                         // where the lines begin (the ledger sets them inside its panel)
 fn fires_line1(y: i64) -> i64 {
-    cursor(3, y);
+    cursor(fi_lx, y);
     let g: i64 = fi_g;
     if (g == G_OUT) { return text("THE EMBER IS OUT. YOUR FIRE HAS MORE"); }
     if (g == G_CARRY) { return ll_carry1(); }      // (long_first.ember: what the way up the first tower waits for)
     if (g == G_NIGHT) { return text("THE NIGHT IS NEAR"); }
     if (g == G_BEGUN) { return fi_msg1(fi_bg / 1000, fi_bg % 1000); }
-    if (g == G_CHOOSE) { fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
+    if (g == G_CHOOSE) { if (fi_rv_n > 0) { return text("IT BURNS. LOOK ROUND"); } fi_numword(fi_count_ans()); return text(" FIRES ANSWER. CHOOSE ONE"); }
     if (g == G_WIDER) { return text("TWO FIRES. THE LAND IS WIDER THAN THIS"); }
     if (g == G_RING) { text("A RING CLOSES. THE NEXT: "); return fi_gt >= 0 ? land_name(ft_k[fi_gt]) : text("AHEAD"); }
     if (g == G_GREAT) { return text("THE GREAT CAIRN WILL TAKE A FLAME"); }
@@ -11666,12 +11695,12 @@ fn fires_line1(y: i64) -> i64 {
     return text("FOLLOW THE SMOKE");
 }
 fn fires_line2(y: i64) -> i64 {
-    cursor(3, y);
+    cursor(fi_lx, y);
     let g: i64 = fi_g; let t: i64 = fi_gt;
     if (g == G_CARRY) { return ll_carry2(); }
     if (fi_hut >= 0 && (g == G_CHOOSE || g == G_NEAR || g == G_OUT || g == G_FAR)) { return text("A HUT STANDS NEAR. LOOK IN ITS CRATE"); }
-    if (fi_gfill != 0 && g != G_RING && !(g == G_CHOOSE && (fi_tk / 300) % 2 == 0)) { text("FILL YOUR POT AT THE FIRE: "); return hint_place(); }      // nobody walks to the next tower without a flame for want of being told (after a Great Cairn the line keeps the next ring's direction)
-    if (g == G_CHOOSE) { return text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
+    if (fi_gfill != 0 && g != G_RING && !(g == G_CHOOSE && ((fi_tk / 300) % 2 == 0 || fi_rv_n > 0))) { text("FILL YOUR POT AT THE FIRE: "); return hint_place(); }      // nobody walks to the next tower without a flame for want of being told (after a Great Cairn the line keeps the next ring's direction)
+    if (g == G_CHOOSE) { return fi_rv_n > 0 ? text("FAR FIRES ANSWER, ONE BY ONE") : text("LOOK AT A SMOKE: ITS LAND, HOW FAR"); }
     if (g == G_WIDER) { return text("NEW SMOKES RISE BEHIND IT"); }
     if (g == G_BEGUN) { return fi_msg2(fi_bg / 1000, fi_bg % 1000); }
     if (t < 0) { return text("LOOK FOR SMOKE ON THE HORIZON"); }

@@ -256,15 +256,17 @@ async function afterwards(b, R) {
   b.tiles.clear(); const r = await b.go((x, y, z) => z <= h.z - 5 && Math.abs(x - h.x) <= 4, h.x, h.z - 6, { max: 4000 });
   check(r === 'ok' && (await b.setPot()), 'and set down before the door (' + r + ')'); const pot = b.pot;
   await b.cmd(3, 5000);
-  const leave = async () => { await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.flush(); };
+  const leave = async (noFlush) => { await b.press(BTN.START, 3); await b.press(BTN.B, 3); if (!noFlush) await b.flush(); };
+  await b.cmd(16, h.x + 5, h.foot + 1, h.z - 7, K.B_BRICKS);          // built a moment before one leaves: nothing has been written of it yet
   s = await b.state(); const was = { n: s.n, bx: s.bx, bz: s.bz, py: s.py };
-  await leave(); check(b.st.mode === 1, 'START and B: the title');
-  await b.press(BTN.RIGHT, 3); await b.idle(5); let k = 0; while (b.st.mode !== 1 && k++ < 4000) await b.idle(1);
+  await leave(true); check(b.st.mode === 1, 'START and B: the title');
+  await b.press(BTN.RIGHT, 3); let k = 0; while (b.st.mode === 1 && k++ < 600) await b.idle(1); check(k <= 260, 'the title goes to the next world within four seconds (' + k + ' ticks), the console writes what it still owes');
+  k = 0; while (b.st.mode !== 1 && k++ < 4000) await b.idle(1);
   await b.press(BTN.A, 100); s = await b.state(); check(s.world === 0 && s.mode === 2, 'an island is played in between');
   await leave(); await b.press(BTN.LEFT, 3); await b.idle(5); k = 0; while (b.st.mode !== 1 && k++ < 4000) await b.idle(1);
   await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz, 'back in the Long Land: three fires burn, the pot stands, one is where one was (' + [s.world, s.n, s.ps, s.bx - was.bx, s.bz - was.bz] + ')');
-  check((await block(b, pot.x, pot.y, pot.z)) === K.B_POT, 'the pot stands before the door');
+  check((await block(b, pot.x, pot.y, pot.z)) === K.B_POT && (await block(b, h.x + 5, h.foot + 1, h.z - 7)) === K.B_BRICKS, 'the pot stands before the door, and the bricks that were set a moment before leaving');
   await leave(); for (let i = 0; i < 24; i++) b.host.saves.set(i, b.M.HEAP32[(b.M._ec_saves() >> 2) + i]);
   await b.boot(CART); await b.toTitle(); await b.press(BTN.A, 40); s = await b.state();
   check(s.world === 3 && s.n === 3 && s.ps === 2 && s.bx === was.bx && s.bz === was.bz && (await block(b, pot.x, pot.y, pot.z)) === K.B_POT, 'another run of the program: the same fires, the same place, the pot where it was set down (' + [s.world, s.n, s.ps] + ')');
@@ -379,6 +381,10 @@ async function startSection() {
   b.M._ec_set_limits(2000000, 10000000, 256); b.maxUnits = 0; await b.cmd(17); await b.idle(30); const su = b.maxUnits; await b.flush();
   await b.boot(CART); b.M._ec_set_limits(2000000, 10000000, 256); await b.toTitle(); b.maxUnits = 0; await b.press(BTN.A, 10); const s = await b.state();
   check(s.n === 4096 && s.mode === 2, 'a save of 4,096 fires is written (' + su + ' units) and read (' + b.maxUnits + ' units) by the real game inside its ticks (' + s.n + ' fires)');
+  // the horizon: 480 blocks for a new player, a setting of its own that is kept, and the islands' one is not touched by it
+  let v = await b.cmd(157); check(v[0] === 480 && v[4] === 480 && v[1] === 1, 'a new player sees 480 blocks far in the Long Land (' + v + ')');
+  await b.press(BTN.START, 3); await b.press(BTN.SELECT, 3); for (let i = 0; i < 6; i++) await b.press(BTN.DOWN, 3); await b.press(BTN.LEFT, 3); v = await b.cmd(157);
+  check(v[0] === 320 && v[2] === 1 && v[3] === 2 && v[1] === 1, 'VIEW DISTANCE one step down is 320 here, kept, and the islands\' setting stays (' + v + ')'); await b.press(BTN.RIGHT, 3); await b.press(BTN.B, 3); await b.press(BTN.START, 3);
   // the pot leaves nothing for the satchel; the land of the game is the land of the rule's own test
   const e = await b.cmd(153, K.B_POT); check(e[0] === 0 && e[1] === 0, 'the ember pot drops nothing');
   const LL = require('./cairnlight_land_lib.cjs'); const seedNow = (await b.cmd(121, 0, 0))[1]; const g = await LL.session(REPO, MODULE, undefined, seedNow);
@@ -389,6 +395,37 @@ async function startSection() {
   check([53, 54, 55].every((v) => ids.filter((q) => q === v).length === 1), 'the sprites 53, 54 and 55 are defined once each (' + ids.length + ' sprites in the cart)');
 }
 function instrumentDefault(src) { const m = src.match(/global g_world: i64 = (\d);/); return L.instrument(src, +m[1]); }
+
+// ---- what is kept when something goes wrong: a damaged block of the game, a new world left at the title, a kill between a crate and the next save ----
+async function keptSection() {
+  section('what is kept when something goes wrong');
+  const saves = (b) => { for (let i = 0; i < 24; i++) b.host.saves.set(i, b.M.HEAP32[(b.M._ec_saves() >> 2) + i]); };
+  const damaged = async (src) => {
+    const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); const h = await b.bowl(0, 0); await b.setPot(); await b.cmd(152, 0, 0); await b.idle(30);
+    const c = await b.cell(); await b.cmd(16, c.x + 2, c.y + 1, c.z, K.B_BRICKS); await b.cmd(17); await b.idle(40); await b.flush(); const seed = (await b.cmd(121, 0, 0))[1]; saves(b);
+    host.bs.damaged[3] = true; await b.boot(src, { seed: 43 }); await b.toTitle(); await b.press(BTN.A, 200); const s = await b.state();
+    return { seed: seed === (await b.cmd(121, 0, 0))[1], bricks: (await block(b, c.x + 2, c.y + 1, c.z)) === K.B_BRICKS, n: s.n, h };
+  };
+  let r = await damaged(CART); check(r.seed && r.bricks && r.n === 1, 'the game\'s block is damaged: the land keeps its seed, what was built stands, and the fire that burns in the land burns in the list again (' + [r.seed, r.bricks, r.n] + ')');
+  r = await damaged(mutate(CART, 'if (g_new == 0 && st != 0 && load(12) > 0) { g_ll_seed = load(12); } else { ll_new_seed(); }', 'g_ll_wn += 1; ll_new_seed();'));
+  control(!r.seed, 'a damaged block takes a new seed: the old regions lie on another land');
+  const left = async (src) => {
+    const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(4, 3, K.B_BRICKS, 9); await b.cmd(17); await b.idle(40); await b.press(BTN.START, 3); await b.press(BTN.B, 3); await b.flush();
+    for (let i = 0; i < 100; i++) await b.raw(bit(BTN.B)); await b.idle(3); await b.press(BTN.A, 3); let n = 0; while (b.st.mode !== 1 && n++ < 4000) await b.idle(1); await b.idle(40); await b.flush(); saves(b);
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); return inv(b, K.B_BRICKS);
+  };
+  check((await left(CART)) === 0, 'a new world is begun and left at the title: the next start does not find the old satchel');
+  control((await left(mutate(CART, 'if (g_new != 0 && st != 0) { put32(g_sv[..], 0, 0); blob_save(g_sv[..], 3 + 16 * 8); }', ''))) === 9, 'the old block left in the store');
+  const crate = async (src) => {
+    const host = new Host(), b = new Bot(M, host, K); await b.boot(src); await b.toTitle(); await b.press(BTN.A, 20); await b.cmd(88); await b.setPot(); await b.cmd(17); await b.idle(40);
+    const keep = JSON.stringify([...Object.values(host.bs.slots[3])].map((q) => q && q.counter)); await b.cmd(4, 0, K.B_CRATE, 1); await b.look((b.st.yaw16 + 16384) & 65535, -6500); let s = await b.state(); const at = [s.tx, s.ty, s.tz];
+    const slot = Object.assign({}, host.bs.slots[3]); await b.press(BTN.L2, 5); const there = (await block(b, ...at)) === K.B_CRATE; await b.flush(); saves(b); host.bs.slots[3] = slot; void keep;       // the kill: the regions are written, the game's block is the one from before the crate
+    await b.boot(src); await b.toTitle(); await b.press(BTN.A, 40); await b.cmd(123, ...at); const e = await b.cmd(123, ...at); void e; s = await b.idle(3);
+    return { there: there && (await block(b, ...at)) === K.B_CRATE, got: b.st.found + b.st.inv };
+  };
+  const q = await crate(CART); check(q.there && q.got === 0, 'a kill between setting a crate and the next save: the crate stands and does not pay out as a cache (' + JSON.stringify(q) + ')');
+  const q2 = await crate(mutate(CART, "if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }      // (kept", '// (kept')); control(q2.there && q2.got > 0, 'a crate of one\'s own without its mark pays out (' + JSON.stringify(q2) + ')');
+}
 
 // ---- the picture: nothing about digging or placing while both hands hold the pot; the strip and the goal's lines keep their rows ----
 async function pictureSection() {
@@ -420,7 +457,7 @@ async function main() {
     let ok = await firstFire(b, R); if (ok) { ok = (await toTop(b, R.home)) === 'ok' && (await light(b, R.home, 'pot')) === 1; } if (ok) { R.lit1 = b.ticks - R.t0; await answers(b, R, f === 'pot' && w !== 'fens'); ok = await way(b, R, w, f, time ? { time: +time } : null); }
     console.log(ok, JSON.stringify(R)); console.log('ticks', b.ticks, 'units', b.maxUnits, 'ms', Date.now() - t0); return;
   }
-  const S = { ways: waysSection, wakes: wakesSection, crates: cratesSection, headers: headersSection, start: startSection, picture: pictureSection };
+  const S = { ways: waysSection, wakes: wakesSection, crates: cratesSection, headers: headersSection, start: startSection, kept: keptSection, picture: pictureSection };
   for (const [n, f] of Object.entries(S)) if (!ONLY || ONLY.includes(n)) await f();
   console.log('cairnlight_first_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
 }

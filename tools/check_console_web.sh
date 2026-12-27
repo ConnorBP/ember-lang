@@ -657,6 +657,29 @@ wave2_mod_wasm2js() {
 # the ABI test against the goldens), the cart bundles and the quick tests of the page, the installable site, the Market and the scoreboards.
 # Left out: the games played to their endings, the music kit, the editor's long tests and the fuzz. ci.yml runs all of them for every push and
 # pull request, and together they take longer than Cloudflare gives a build (a build of 2026-12-23 ran into its 20 minutes).
+wave2_cairnlight_first() {
+  local sub_rc=0 t_cl=$SECONDS
+  # THE LONG LAND, the whole way: a bot with the console's buttons and sticks wakes before the tower, mends its stair, lights the first fire and goes to the second by three lands, with the pot and
+  # with the stone, once through a night; then dying, a hearth, leaving, another run; the first picture on 24 lands, the crate at all eight kinds of tower, damaged save headers, which world shows first
+  node "$ROOT/console/tests/cairnlight_first_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_first.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_first.log"; echo "::error::cairnlight_first_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_first_test: PASS' "$LOGDIR/cairnlight_first.log" || { show_log 20 "$LOGDIR/cairnlight_first.log"; echo "::error::cairnlight_first_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_first_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_fires() {
+  local sub_rc=0 t_cl=$SECONDS
+  # THE LONG LAND: the fires (the pot, what each land asks of a bowl, the answers, the smoke, the strip, the goal line, 4,096 fires), then the rule of the land on five seeds with its pins
+  # (--quick; the twenty seeds are for whoever changes the rule), each with controls that must fail
+  node "$ROOT/console/tests/cairnlight_fires_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_fires.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_fires.log"; echo "::error::cairnlight_fires_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_fires_test: PASS' "$LOGDIR/cairnlight_fires.log" || { show_log 20 "$LOGDIR/cairnlight_fires.log"; echo "::error::cairnlight_fires_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_fires_test: $((SECONDS - t_cl)) s (time is information only)"; t_cl=$SECONDS
+  node "$ROOT/console/tests/cairnlight_land_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_land.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_land.log"; echo "::error::cairnlight_land_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_land_test: PASS' "$LOGDIR/cairnlight_land.log" || { show_log 20 "$LOGDIR/cairnlight_land.log"; echo "::error::cairnlight_land_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_land_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 deploy_quick_tests() {
   local sub_rc=0 t module
   for t in pwa_site_test pwa_install_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test docs_ui_test; do
@@ -679,6 +702,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
+run_wave wave2_cairnlight_first wave2_cairnlight_fires
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

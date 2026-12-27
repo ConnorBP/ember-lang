@@ -14,6 +14,7 @@ global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
 global g_world: i64 = 3;    // what a first start shows (ll_first_pick: whoever has an island stays there): 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying), 3 THE LONG LAND (endless: long_start.ember)
+const W_LONG: i64 = 3;      // THE LONG LAND's number (tools/make_cairnlight_bench_carts.cjs makes its tours when it finds this name)
 global g_na: i64[100];
 global g_nb: i64[400];
 
@@ -107,6 +108,7 @@ global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
 global g_set_view: i64 = 1;     // VIEW DISTANCE: 0, 1, 2 = 64, 128, 160 blocks on the graphics chip (gpu.ember gl_reach_of); the processor's renderer always draws 20 (hud.ember view_dist)
+global g_set_far: i64 = 2;      // the same in the Long Land: 160, 320, 480 blocks; a setting of its own, because its horizon is what one goes for (slot 13)
 global g_set_light: i64 = 0;    // 0 FULL, 1 PLAIN: the light of the shader renderer (gpu.ember)
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on

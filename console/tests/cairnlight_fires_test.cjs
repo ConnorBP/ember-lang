@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // cairnlight_fires_test.cjs <REPO> <module.js> [--sheets DIR]
-// THE LONG LAND, package ll-fires: the fires (console/carts/cairnlight/long_fires.ember, long_fires_hud.ember). The game's own files are bundled in memory, the two
-// fire files and their stubs (stubs_ll-fires.ember: what ll-land and ll-game give) are imported after them, and a small driver sets the player, the clock, the
-// warmth and the satchel and calls the fire functions the way the hooks of the game will. The world is the Long Land's own rule (long_land.ember) in an endless world.
-// What needs the real game or the real rule (the bot's whole way over rivers and bridges, the stair, the keys) is marked AT THE JOIN and is run there.
+// THE LONG LAND: the fires (console/carts/cairnlight/long_fires.ember, long_fires_hud.ember). The game's own files are bundled in memory as they are, and a small driver takes the place of
+// the game's tick: it sets the player, the clock, the warmth and the satchel and calls the fire functions one by one. The land is the real rule (long_land.ember) in an endless world.
+// The whole way with buttons and sticks (the stair, rivers, bridges, the hut's emberstone, the night, dying) is played by cairnlight_first_test.cjs.
 // ASCII only. Prints "cairnlight_fires_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -36,7 +35,7 @@ fn zt_view_setup() { view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch
 @on_tick
 fn tick() {
     let op: i64 = load(50); if (op != 0) { save(50, 0); }
-    if (op == 1) { ll_load_blocks(); lf_load(); lf_new(); tracen(vox_endless(load(51))); }
+    if (op == 1) { ll_load_blocks(); lf_load(); lf_new(); g_time = 0; g_dist_walked = 1000; g_ll_seed = load(51); tracen(vox_endless(load(51))); }
     if (op == 2) { zt_place(); zt_view_setup(); tracen(vox_ready()); }
     if (op == 3) { lf_tick(); zt_dump(); }
     if (op == 4) { tracen(lf_use(load(51), load(52), load(53), load(54)) ? 1 : 0); zt_dump(); }
@@ -63,7 +62,7 @@ fn tick() {
     if (op == 27) { fi_add(load(51), load(52)); fi_flags(); fi_gdirty = 1; }
     if (op == 28) { cursor(3, 0 - 30); let k: i64 = load(51);
         if (k == 0) { tracen(text("CARRY THE EMBER UP")); } if (k == 1) { tracen(text("THE EMBER IS OUT. YOUR FIRE HAS MORE")); }
-        if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } if (k == 4) { tracen(text("USE ON THE FIRE FILLS YOUR POT")); } }
+        if (k == 2) { tracen(text("THREE FIRES ANSWER. CHOOSE ONE")); } if (k == 3) { tracen(text("TWO FIRES. THE LAND IS WIDER THAN THIS")); } if (k == 4) { text("FILL YOUR POT AT THE FIRE: "); tracen(hint_place()); } }
     if (op == 29) { tracen(fi_units_probe()); }
     if (op == 30) { tracen(items_flying()); tracen(heaps()); }
     if (op == 31) { zt_place(); zt_view_setup(); lf_tick(); zt_dump(); }
@@ -75,7 +74,7 @@ fn tick() {
     if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
     if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
     if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
-    if (op == 41) { for (let mut k: i64 = 1; k <= 12; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
+    if (op == 41) { for (let mut k: i64 = 1; k <= 14; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
     if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 43) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } tracen(fi_look_i); tracen(fi_look_t); }
     if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
@@ -105,9 +104,8 @@ async function build(extra) {
   const files = Carts.readParts(DIR);
   if (!files['main.ember'].includes('@on_tick\nfn tick() {')) throw new Error('no cart tick');
   files['main.ember'] = files['main.ember'].replace('@on_tick\nfn tick() {', 'fn cl_inner() {');
-  for (const n of ['stubs_ll-fires.ember', 'long_fires.ember', 'long_fires_hud.ember']) { if (!files[n]) files[n] = fs.readFileSync(path.join(DIR, n), 'utf8'); }
   files['zz_driver.ember'] = DRIVER;
-  files['main.ember'] += '\nimport "stubs_ll-fires.ember";\nimport "long_fires.ember";\nimport "long_fires_hud.ember";\nimport "zz_driver.ember";\n';
+  files['main.ember'] += '\nimport "zz_driver.ember";\n';
   if (extra) extra(files);
   const b = Bundle.bundle({ files, entry: 'main.ember' });
   if (b.rows.length) throw new Error(b.rows.map((r) => r.path + ':' + r.line + ': ' + r.msg).join('\n'));
@@ -147,14 +145,15 @@ for (const f of fs.readdirSync(DIR)) {
 }
 const NONE = 2 ** 40;
 const G = { OUT: 20, CARRY: 21, NIGHT: 22, BEGUN: 23, CHOOSE: 24, WIDER: 25, NEAR: 26, GREAT: 27, RING: 28, FAR: 29 };
-const FM = { NONE: 0, NOFLAME: 1, LEAVES: 2, WET: 3, WIND: 4, COLD: 5, GREAT: 6, FULL: 7, DOWN: 8, CRATE: 9, OUT: 10, FILLED: 11, CRATE_COLD: 12 };
+const FM = { NONE: 0, NOFLAME: 1, LEAVES: 2, WET: 3, WIND: 4, COLD: 5, GREAT: 6, FULL: 7, DOWN: 8, CRATE: 9, OUT: 10, FILLED: 11, CRATE_HOME: 12, NOROOM: 13, FLOOR: 14 };
 
 // ---- helpers over a game ----
 const tk = (g, n) => { let d; for (let i = 0; i < (n || 1); i++) d = dump(g.cmd(3)); return d; };
 const bowlOf = (g, mx, mz) => { const r = g.cmd(12, mx, mz); return { x: r[0], y: r[1], z: r[2], kind: r[3], great: r[4] === 1, mx, mz }; };
 const ready = (g) => { for (let i = 0; i < 1500; i++) { const r = g.cmd(2, g._x, g._y, g._z, g._yaw || 0, g._pitch || 0); if (r[0] >= 64) return i; } throw new Error('the land never got ready'); };
 const stand = (g, x, y, z, yaw, pitch) => { g._x = x; g._y = y; g._z = z; g._yaw = yaw || 0; g._pitch = pitch || 0; return ready(g); };
-const foot = (g, b) => stand(g, b.x, b.y - K.LL_BOWL, b.z - 3);       // at the foot of a tower, at its door
+const foot = (g, b) => stand(g, b.x, b.y - K.LL_BOWL, b.z - 4);       // at the foot of a tower, two blocks before its door (the cell between is free for the pot)
+const clearLeaves = (g, b) => { for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) for (let dz = -3; dz <= 3; dz++) { const v = get(g, b.x + dx, b.y + dy, b.z + dz); if (v === K.B_RLEAF || v === K.B_LEAF) setb(g, b.x + dx, b.y + dy, b.z + dz, 0); } };      // the rule's own leaves round an Emberwood bowl
 const world = (text, seed) => { const g = new Game(text); g.cmd(1, seed === undefined ? 7 : seed); return g; };
 const get = (g, x, y, z) => g.cmd(9, x, y, z)[0];
 const setb = (g, x, y, z, b) => g.cmd(10, x, y, z, b);
@@ -186,7 +185,7 @@ fn zt_tour_add(mx: i64, mz: i64) { fi_add(mx, mz); }
 @on_tick
 fn tick() {
     zt_n += 1;
-    if (zt_n == 1) { ll_load_blocks(); lf_load(); lf_new(); vox_endless(7); }
+    if (zt_n == 1) { ll_load_blocks(); lf_load(); lf_new(); g_ll_seed = 7; vox_endless(7); }
     if (vox_ready() < 64) { return; }
     if (zt_n < 3) { return; }
     fire_bowl(0, 0);
@@ -313,10 +312,12 @@ function testPot(text) {
   // ---- Emberwood: no red leaf or emberleaf within 3 blocks of the bowl; the line says how many are left ----
   const wood = bowlOf(g, -1, 0);
   go(g, wood);
+  let r = lit(wood); check(r.ok && r.d.m === FM.LEAVES && r.d.mp >= 30 && r.d.mp <= 60, 'the Emberwood tower as the rule grows it has 30 to 60 leaves round its bowl (' + r.d.mp + ')');
+  clearLeaves(g, wood);
   let leaves = 0;
   for (const [dx, dy, dz, id] of [[1, 0, 0, K.B_RLEAF], [-3, -3, 3, K.B_RLEAF], [0, 3, -3, K.B_LEAF], [2, 1, 2, K.B_RLEAF], [3, 3, 3, K.B_LEAF]]) { setb(g, wood.x + dx, wood.y + dy, wood.z + dz, id); leaves++; }
   setb(g, wood.x + 4, wood.y, wood.z, K.B_RLEAF);          // 4 blocks away: does not count
-  let r = lit(wood);
+  r = lit(wood);
   expect(r, FM.LEAVES, leaves, 'Emberwood with ' + leaves + ' leaves near the bowl');
   check(r.d.n === 1 && get(g, wood.x, wood.y, wood.z) === 0, 'the bowl stays cold and nothing burns');
   setb(g, wood.x + 1, wood.y, wood.z, 0);
@@ -412,20 +413,22 @@ function testGreat(text) {
   check(dump(g.cmd(3)).g === G.RING, 'after a Great Cairn the goal line is the next ring (' + dump(g.cmd(3)).g + ')');
   // the gift of a land: Emberwood 12 boards and 2 resin
   const wood = bowlOf(g, -1, 0);
-  refill(g); go(g, wood);
+  refill(g); go(g, wood); clearLeaves(g, wood);
   r = use(g, K.B_CAIRN, wood.x, wood.y - 1, wood.z);
   check(r.d.n === 6, 'Emberwood catches');
   const wc = [wood.x + 1, wood.y - K.LL_BOWL, wood.z - 3];
   const bo = count(g, K.B_BOARDS), re = count(g, K.I_RESIN);
   r = use(g, K.B_CRATE, ...wc);
   check(r.ok && count(g, K.B_BOARDS) - bo === 12 && count(g, K.I_RESIN) - re === 2, 'Emberwood: 12 boards and 2 resin');
-  // a crate whose fire does not burn gives nothing
+  // before the fire burns no crate stands there: one that a player sets at a cold tower is his own, the fires leave it to the game
   const fen = bowlOf(g, 0, 1);
   go(g, fen);
   const fc = [fen.x + 1, fen.y - K.LL_BOWL, fen.z - 3];
+  check(get(g, ...fc) === 0, 'no crate stands at a cold tower');
   setb(g, ...fc, K.B_CRATE);
   r = use(g, K.B_CRATE, ...fc);
-  check(r.ok && r.d.m === FM.CRATE_COLD, 'a crate at a cold tower is empty (the line says it fills when the fire burns)');
+  check(!r.ok, 'a crate that a player sets there is his own (the fires do not answer it)');
+  setb(g, ...fc, 0);
   // a full satchel: the rest lies at the feet as heaps
   for (let i = 0; i < 30; i++) give(g, K.B_SLATE, 50);
   refill(g); go(g, fen); clock(g, 0, 600, 0, 0);
@@ -481,7 +484,7 @@ function testPotMoves(text) {
   clock(g, 100, 600, 0, 0); tk(g); clock(g, sl, 600, 0, 0);
   d = tk(g, 3);
   check(d.ps === 0 && d.outf === 1, 'a pot out in the sleet goes out');
-  refill(g); foot(g, rime); const px = rime.x, py = rime.y - K.LL_BOWL, pz = rime.z - 3;
+  refill(g); foot(g, rime); const px = rime.x, py = rime.y - K.LL_BOWL, pz = rime.z - 4;
   setb(g, px, py + 4, pz, K.B_SLATE);
   clock(g, sl, 600, 0, 0); d = tk(g, 5);
   check(d.ps === 1, 'under a roof the sleet does not reach it');
@@ -522,7 +525,7 @@ function testSave(text) {
   check(g.cmd(20, 3, 3)[0] === -1 && g.cmd(20, 4, 4)[1] === 0, 'a fire that was not lit is not there');
   // the last one lit is where you wake
   const h = g.cmd(17); const lastB = bowlOf(g, 123456, -654321);
-  check(h[0] === lastB.x * 256 + 128 && h[2] === (lastB.z - 3) * 256 + 128 && h[1] === (lastB.y - K.LL_BOWL) * 256, 'you wake at the foot of the tower that was lit last');
+  check(h[0] === lastB.x * 256 + 128 && h[2] === (lastB.z - 3) * 256 + 128 && h[1] === (lastB.y - K.LL_BOWL) * 256, 'you wake at the foot of the tower that was lit last (the exact place before its door is found when the land is there: cairnlight_first_test.cjs)');
   // a save with nothing after the unknown section, a damaged length, an end inside a section: no crash
   const d2 = dump(g.cmd(15, 10, 0)); check(d2.n === 0, 'a cut save with an end inside the first section loads nothing and does not crash');
   check(g.other.length === 0, 'no log line while saving and loading');
@@ -673,7 +676,7 @@ function runWay(text, way, flame, log) {
   const dEnd = dump(g.cmd(3));
   row.potLeft = flame === 'pot' ? dEnd.pot : null;
   check(flame === 'stone' || dEnd.ps === 1, way[0] + '/' + flame + ': the pot still burns when the walk ends (' + dEnd.pot + ' of 9000)');
-  foot(g, dest); lf(1200); clock(g, T, 600, 0, 0);               // the climb
+  foot(g, dest); if (way[0] === 'Emberwood') clearLeaves(g, dest); lf(1200); clock(g, T, 600, 0, 0);               // the climb (and the leaves round the bowl cut)
   if (flame === 'pot') r = use(g, K.B_CAIRN, dest.x, dest.y - 1, dest.z);
   else { setb(g, dest.x, dest.y, dest.z, K.B_STONE); r = { d: put(g, K.B_STONE, dest.x, dest.y, dest.z) }; }
   row.lit2 = T;
@@ -758,7 +761,7 @@ function testWidths(text) {
   foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const w = g.cmd(41);
   let worst = 0; for (const v of w) worst = Math.max(worst, v);
-  check(w.length === 24 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
+  check(w.length === 28 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
   let widest = 0, n = 0;
   for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000]) for (const ps of [0, 1, 2]) {
     const r = g.cmd(42, gc, ent, bg, ps); n++; widest = Math.max(widest, r[0], r[1]);
@@ -830,7 +833,7 @@ function testPotFar(text) {
   let worst = 2;
   for (const far of [200, 400, 900]) { stand(g, gx + far, gy, gz); const d = tk(g, 5); if (d.ps !== 2 || d.ptn !== 1 || d.outf !== 0) worst = d.ps; }
   check(worst === 2, 'walking 200, 400 and 900 blocks away does not lose the pot that stands at home');
-  stand(g, gx, gy, gz); tk(g, 5);
+  stand(g, gx, gy, gz - 1); tk(g, 5);
   check(get(g, gx, gy, gz) === K.B_POT, 'it still stands there when you come back');
   r = use(g, K.B_POT, gx, gy, gz); check(r.ok && r.d.ps === 1 && r.d.pot > 8900, 'and is taken up with its ember (it did not burn down while you were far: ' + r.d.pot + ')');
   // dug up by something else: in the hands, not out
@@ -873,18 +876,19 @@ function testBegunLine(text) {
 }
 function testFillHint(text) {
   // the first fire is lit with the pot: the pot is empty now. Beside the fire the second line says how to take a flame along; with a flame, or away from the fire, it does not
+  // (while one chooses, it takes turns of five seconds with LOOK AT A SMOKE)
+  const turns = (gg) => { const w = new Set(); for (let i = 0; i < 13; i++) { w.add(lines(gg).w2); tk(gg, 50); } return w; };
   const g = world(text); const home = bowlOf(g, 0, 0); foot(g, home); tk(g); catchHome(g); let d = tk(g, 200);
-  const hint = lines(g).w2;
-  check(d.ps === 0 && d.g === G.CHOOSE && hint > 60 && hint <= 158, 'after the first fire, pot empty, at its foot: the second line is USE ON THE FIRE FILLS YOUR POT (' + hint + ' px)');
-  refill(g); tk(g, 12); const full = lines(g).w2;
-  check(full !== hint && full > 60, 'with the pot filled the second line is the usual one again (' + full + ' px)');
+  const hint = WORDS(g, 4), w0 = turns(g); d = tk(g, 1);
+  check(d.ps === 0 && d.g === G.CHOOSE && w0.has(hint) && w0.size === 2 && hint > 60 && hint <= 158, 'after the first fire, pot empty, at its foot: the second line says FILL YOUR POT AT THE FIRE in turn with LOOK AT A SMOKE (' + [...w0] + ' px)');
+  refill(g); tk(g, 12); const w1 = turns(g);
+  check(!w1.has(hint) && w1.size === 1, 'with the pot filled the second line is the usual one again (' + [...w1] + ' px)');
   const wood = bowlOf(g, -1, 0); stand(g, home.x - 40, home.y - K.LL_BOWL, home.z); g.cmd(6, 9000, 600, 0, 0, 2); d = tk(g, 15);
   check(d.g === G.OUT && lines(g).w2 !== hint, '40 blocks away with the ember out the second line leads to the fire, by land and distance');
   foot(g, home); tk(g, 12);
-  check(lines(g).w2 === hint, 'back at the fire with the ember out: USE ON THE FIRE FILLS YOUR POT');
+  check(lines(g).w2 === hint, 'back at the fire with the ember out: FILL YOUR POT AT THE FIRE');
   give(g, K.B_STONE, 1); tk(g, 12);
-  check(lines(g).w2 !== hint, 'with an emberstone in the satchel the hint is not shown');
-  check(hint === WORDS(g, 4), 'the hint is the line USE ON THE FIRE FILLS YOUR POT');
+  check(!turns(g).has(hint), 'with an emberstone in the satchel the hint is not shown');
   // a Great Cairn lit with the pot: the pot is empty beside the fire, but the second line still names the next ring by its direction
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2); catchHome(g2); tk(g2, 200);
   for (const [mx, mz] of [[1, -1], [2, 0], [1, 1]]) addFire(g2, mx, mz);
@@ -900,7 +904,7 @@ function testHudCost(text) {
   console.log('  lf_hud with the pot in the hands: ' + u + ' units a picture');
   check(u <= HUD_LIMIT, 'lf_hud with the pot in the hands costs at most ' + HUD_LIMIT + ' units a picture (' + u + ')');
 }
-const HUD_LIMIT = 10000;
+const HUD_LIMIT = 22000;      // (since the join the marks over the smokes are drawn here, three of them while one chooses; the game's own marker of about 3,000 units is not drawn in this world)
 function testFireDist(text) {
   // what the game asks for creatures and the night's cold: blocks to the nearest burning fire, 100000 when none is near
   const g = world(text); const home = bowlOf(g, 0, 0), fen = bowlOf(g, 0, 1); foot(g, home); tk(g);
@@ -925,10 +929,10 @@ function testNightLine(text) {
   for (const [i, v] of [[0, 0x504f5453], [1, 3], [2, 0 | (1 << 8)], [3, 0], [4, 0]]) g.cmd(16, i, v);
   g.cmd(1, 7); e = dump(g.cmd(15, 5, 0));
   check(e.n === 0 && e.ps === 1 && e.pot === 900 && e.outf === 0, 'a save with no fire and no flame gives the pot back with its last tenth (' + e.ps + ', ' + e.pot + ')');
-  // CARRY THE EMBER UP: at the foot the second line is about the stair, at the top about the bowl
+  // CARRY THE EMBER UP: at the foot the second line is about the way up, at the top about the bowl
   const g2 = world(text); const h2 = bowlOf(g2, 0, 0); foot(g2, h2); tk(g2, 12); const a = lines(g2);
   stand(g2, h2.x, h2.y, h2.z + 1); tk(g2, 12); const b = lines(g2);
-  check(a.g === G.CARRY && b.g === G.CARRY && a.w2 !== b.w2 && b.w2 > 60 && b.w2 <= 158, 'with the pot at the top of the tower the second line is USE ON THE BOWL LIGHTS IT, not the broken stair (' + a.w2 + ' and ' + b.w2 + ' px)');
+  check(a.g === G.CARRY && b.g === G.CARRY && a.w2 !== b.w2 && b.w2 > 60 && b.w2 <= 158, 'with the pot at the top of the tower the second line is about the bowl, no more about the stair (' + a.w2 + ' and ' + b.w2 + ' px)');
 }
 function testBigLoad(text) {
   // 4,096 fires in a square of 64 x 64 marches, as a player lights them: saved, then read into a new world inside one tick of this test's budget (1,000,000 units, half of the console's).
@@ -1014,14 +1018,14 @@ function testControls(text) {
   // the review's repairs, each taken out again
   runRed('"water puts the ember out before the first fire"', text, 'if (fi_n == 0) { if (g_pot > FI_POT_FLOOR) { g_pot -= 1; } else { g_pot = FI_POT_FLOOR; } return; }', 'if (g_wet != 0) { fi_pot_out(1); return; } if (fi_n == 0 && g_pot <= FI_POT_FLOOR) { g_pot = FI_POT_FLOOR; return; }', [testStartKept]);
   runRed('"land that is not loaded counts as a pot taken away"', text, 'if (v < 0) { i += 1; continue; }', '', [testPotFar]);
-  runRed('"the ember that went out is not in the save"', text, 'put32(a, p + 2, fi_ps | (fi_outf << 8));', 'put32(a, p + 2, fi_ps);', [testPotFar]);
+  runRed('"the ember that went out is not in the save"', text, 'fi_ps | (fi_outf << 8) | (fi_gap << 9)', 'fi_ps | (fi_gap << 9)', [testPotFar]);
   runRed('"the look label only where home is in the table"', text, 'if (fi_cmx == 1 << 40) { return; }', 'if (fi_ti(0, 0) < 0 || fi_cmx == 1 << 40) { return; }', [testLabelFar]);
   runRed('"a waiting stone whose rule holds gives an empty line"', text, 'if (r == FM_NONE) { return false; }', '', [testBegunLine]);
   runRed('"the night line wider than the screen"', text, 'text("LIGHT IT, OR SIT THE NIGHT OUT HERE")', 'text("LIGHT THIS FIRE, OR SIT THE NIGHT OUT HERE")', [testNightLine]);
   runRed('"the night hides TWO FIRES beside the fire just lit"', text, 'else if (night && !(home >= 0 && fi_d2(home) < 48 * 48)) {', 'else if (night) {', [testNightLine]);
-  runRed('"nothing says how to take a flame along"', text, 'if (fi_gfill != 0 && g != G_RING) { return text("USE ON THE FIRE FILLS YOUR POT"); }', '', [testFillHint]);
-  runRed('"the hint hides the next ring after a Great Cairn"', text, 'if (fi_gfill != 0 && g != G_RING) {', 'if (fi_gfill != 0) {', [testFillHint]);
-  runRed('"the top of the tower still talks of the stair"', text, '(g_py >> 8) >= ft_y[t] - 2 ? text("USE ON THE BOWL LIGHTS IT") : text("STAIR BROKEN: USE SETS THE POT DOWN")', 'text("STAIR BROKEN: USE SETS THE POT DOWN")', [testNightLine]);
+  runRed('"nothing says how to take a flame along"', text, 'if (fi_gfill != 0 && g != G_RING && !(g == G_CHOOSE && ((fi_tk / 300) % 2 == 0 || fi_rv_n > 0))) {', 'if (false) {', [testFillHint]);
+  runRed('"the hint hides the next ring after a Great Cairn"', text, 'if (fi_gfill != 0 && g != G_RING && !(', 'if (fi_gfill != 0 && !(', [testFillHint]);
+  runRed('"the top of the tower still talks of the stair"', text, 'if (abs(dx) <= 3 && abs(dz) <= 3 && y >= LL_BOWL - 1) {', 'if (y < 0) {', [testNightLine]);
   runRed('"a Great Cairn that answers has one smoke (shaders)"', text, 'fi_plume(i, ft_g[i] != 0);', 'fi_plume(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"a Great Cairn that answers has one smoke (processor)"', text, 'fi_spr(i, ft_g[i] != 0);', 'fi_spr(i, ft_g[i] != 0 && ft_b[i] != 0);', [testTwin]);
   runRed('"white smoke without a shaded side and a burning foot"', text, (t) => { const a = t.indexOf('sprite(r"""', t.indexOf('fn lf_load()')), b = t.indexOf('""", 53);', a); return a < 0 || b < 0 ? t : t.slice(0, a) + t.slice(a, b).replace(/[5ac]/g, '7') + t.slice(b); }, null, [testWhiteSeen]);

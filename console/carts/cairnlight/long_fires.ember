@@ -418,6 +418,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
 }
 // a block was put down: an emberstone in a bowl
 fn lf_put(id: i64, x: i64, y: i64, z: i64) {
+    if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }      // (kept with the block: a crate of your own never pays out as a cache, not even when the program was killed before the game's block was written)
     if (id != B_STONE) { return; }
     fi_sync();
     let b: i64 = fi_bowl_at(x, y, z);
@@ -438,7 +439,11 @@ fn fi_gift_waits(i: i64) -> bool {             // a burning fire whose crate cou
 fn fi_wait_poll() {
     for (let mut i: i64 = 0; i < 25; i += 1) {
         if (abs(ft_x[i] - (g_px >> 8)) >= 48 || abs(ft_z[i] - (g_pz >> 8)) >= 48) { continue; }
-        if (ft_b[i] == 0) { if (vox_get(ft_x[i], ft_y[i], ft_z[i]) == B_STONE) { fi_try(i, false, true); } }
+        if (ft_b[i] == 0) {
+            let v: i64 = vox_get(ft_x[i], ft_y[i], ft_z[i]);
+            if (v == B_STONE) { fi_try(i, false, true); }
+            else if (v == B_FIRE) { let e: i64 = fi_add(ft_mx[i], ft_mz[i]); if (e >= 0) { fi_es[e] = fi_es[e] | 16; fi_flags(); fi_gdirty = 1; } }      // it burns in the land and not in the list (the game's block was damaged): it burns, and its gift was given
+        }
         else if (fi_gift_waits(i)) { fi_crate_put(i); }
     }
 }
@@ -479,6 +484,10 @@ fn fi_goal_calc() {
     else if (fi_pick(3) >= 0) { g = G_GREAT; t = fi_pick(3); }
     else if (fi_pick(4) >= 0) { g = G_NEAR; t = fi_pick(4); }
     fi_g = g; fi_gt = t;
+    if (g == G_BEGUN && fi_bg / 1000 == FM_GREAT) {      // a stone waits in a Great Cairn's bowl: the mark leads to the cold side that the line names
+        let s: i64 = (fi_bg % 1000) / 10; let c: i64 = fi_ti(ft_mx[t] + (s == 1 ? 0 - 1 : (s == 2 ? 1 : 0)), ft_mz[t] + (s == 0 ? 0 - 1 : (s == 3 ? 1 : 0)));
+        if (c >= 0) { t = c; fi_gt = c; }
+    }
     if (t >= 0) { g_fm_x = ft_x[t] * 256 + 128; g_fm_z = ft_z[t] * 256 + 128; } else { g_fm_x = NONE; g_fm_z = NONE; }
     if (g == G_CARRY && fi_cs == FC_TAKE && fi_pt_n > 0) { g_fm_x = fi_pt_x[0] * 256 + 128; g_fm_z = fi_pt_z[0] * 256 + 128; }      // the mark leads to the pot
     if (g == G_CARRY && fi_cs == FC_DIG) { g_fm_x = NONE; g_fm_z = NONE; }                                                          // earth is everywhere

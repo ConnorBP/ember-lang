@@ -320,15 +320,17 @@ fn draw_loading() {
 fn draw_title() {
     // the island turns slowly behind the title
     let a: i64 = (g_mt * 3) & 4095;
-    let ex: i64 = g_world == 3 ? g_px + (isin(a) * 9 * 256) / 16384 : CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
-    let ez: i64 = g_world == 3 ? g_pz + (icos(a) * 9 * 256) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
-    view_setup(ex, g_world == 3 ? g_py + 6 * 256 : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
+    let far: bool = g_world == 3 && g_have_save == 0;      // a new Long Land: round the cold tower, over the trees; one that was begun: round the place where one left it
+    let rr: i64 = far ? 21 * 256 : 9 * 256;
+    let ex: i64 = g_world == 3 ? g_px + (isin(a) * rr) / 16384 : CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
+    let ez: i64 = g_world == 3 ? g_pz - (far ? 1024 : 0) + (icos(a) * rr) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
+    view_setup(ex, g_world == 3 ? g_py + (far ? 11 * 256 : 6 * 256) : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
     // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
     title_logo_draw(3, 2, g_mt);
     panel(8, 61, 144, 18);
-    ctext(63, C_SAND, "SURVIVE THE NIGHT");
-    // the three worlds: left and right choose
+    ctext(63, C_SAND, g_world == 3 ? "LIGHT A FIRE. FAR ONES ANSWER" : "SURVIVE THE NIGHT");
+    // the four worlds: left and right choose
     color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
     if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else if (g_world == 3) { ctext(71, C_TEXT, "THE LONG LAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);

@@ -37,6 +37,7 @@ const OPS = `    if (op == 141) { cb_state(); }
     if (op == 154) { let mut h154: i64 = 7; for (let mut x: i64 = load(51); x < load(51) + 16; x += 1) { for (let mut z: i64 = load(52); z < load(52) + 16; z += 1) { for (let mut y: i64 = 0; y < 64; y += 1) { h154 = (h154 * 31 + vox_get(x, y, z) + 1) & 0xFFFFFFF; } } } tracen(h154); }
     if (op == 155) { let x155: i64 = g_px >> 8; let y155: i64 = g_py >> 8; let z155: i64 = g_pz >> 8; fire_bowl(load(51), load(52)); tracen(ll_seen(x155, y155, z155, g_fb_x, g_fb_y - LL_BOWL, g_fb_z)); tracen(vox_get(x155, y155 - 1, z155)); tracen(vox_get(x155, y155, z155)); tracen(vox_get(x155, y155 + 1, z155)); }
     if (op == 156) { tracen(g_home); tracen(g_home_x); tracen(g_home_y); tracen(g_home_z); tracen(ll_by_hearth() ? 1 : 0); }
+    if (op == 157) { tracen(view_blocks(set_view())); tracen(g_set_view); tracen(g_set_far); tracen(load(13)); tracen(gl_reach_now() as i64); }
     if (op == 147) { fi_sync(); fi_add(load(51), load(52)); fi_flags(); fi_gdirty = 1; }
     if (op == 148) { let l148: i64 = road_at(load(51), load(52), load(53), 0); for (let mut t148: i64 = load(54); t148 < load(54) + 60; t148 += 1) { if (t148 <= l148) { road_at(load(51), load(52), load(53), t148); tracen(g_rd_x); tracen(g_rd_z); } } }
 `;
