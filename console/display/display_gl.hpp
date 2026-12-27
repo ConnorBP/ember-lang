@@ -33,6 +33,14 @@ namespace ember::display {
 // anything else (unset, "gpu", "compute", any other word) keeps it on the GPU: in passes, or in one dispatch where the host asks for that (set_halo_compute).
 inline bool halo_cpu_from_env(const char* e) { return e && std::strcmp(e, "cpu") == 0; }
 inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HALO")); }
+// Where a host takes the halo in one compute dispatch (set_halo_compute) without being asked: only on the chip and driver it was measured and looked at on, a
+// Mali-G31 with the r13p0 driver. Another Mali (an older or newer driver, another core, the free driver that also names the chip) keeps the passes until its pictures
+// and its start were tried there: the comparison at the start sees a wrong halo for one picture, not a driver that stops in the compiler or is slower this way.
+// EMBER_HALO=compute asks for it on any chip, any other word (gpu, cpu) for none.
+inline bool halo_compute_wanted(const char* env, const std::string& renderer, const std::string& version) {
+  if (env && *env) return std::strcmp(env, "compute") == 0;
+  return renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos;
+}
 
 class DisplayGl : public Sink {
  public:
