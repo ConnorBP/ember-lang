@@ -10531,6 +10531,7 @@ global bt_drawn: i64 = 0;
 global bt_ids: i64[8];
 global bt_mark_x: i64 = 0 - 1;        // where the strip's mark was drawn this tick (-1: none)
 global bt_prompt: i64 = 0; global bt_prompt_t: i64 = 0;
+global bt_out_t: i64 = 0 - 1;         // the tick of play in which you left a boat: the press that let you out does nothing more
 
 // ---- the model and its pictures ----
 fn bm(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64, glow: bool) {      // a box in sixteenths of a block; t its picture, glow: drawn at full light
@@ -10753,7 +10754,7 @@ fn bo_leave() {
             if (bt_wet_way(x, z, ys, a, d)) { g_px = x + ((isin(a) * d) >> 6); g_pz = z + ((icos(a) * d) >> 6); done = true; }
         }
     }
-    bt_on = false; bt_sp = 0; bt_lx = bt_px >> 8; bt_lz = bt_pz >> 8;
+    bt_on = false; bt_sp = 0; bt_lx = bt_px >> 8; bt_lz = bt_pz >> 8; bt_out_t = g_play_t;
     bo_sync_off();
     g_vx = 0; g_vz = 0; g_vy = 0; g_lag = 0;
     player_place();
@@ -10786,6 +10787,7 @@ fn bo_aim() -> bool {
 // ---- USE: get in, push off, build ----
 fn bo_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }           // the use button (X; on the D-pad alone B places or uses): not L2, which places blocks
+    if (bt_out_t == g_play_t) { return true; }      // on the D-pad alone B both leaves the boat and uses: the press that let you out must not get you in again
     if (bt_on) {                              // push off: a block back along the heading
         bt_push = 20; bt_sp = 0; sfx_place();
         return true;

@@ -87,7 +87,8 @@ async function boot(host, src) {
   host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
   return s;
 }
-const tk = async (s, mask, lx, ly, rx, ry) => { const st = s.tick(mask || 0, lx, ly, rx, ry); s.host.drv.poll(); await tick(); return st; };
+let CAPS = -1;      // what pad_caps() tells the cart in a scene that asks for a layout (-1: as the module has it)
+const tk = async (s, mask, lx, ly, rx, ry) => { if (CAPS >= 0) M._ec_set_pad_caps(CAPS); const st = s.tick(mask || 0, lx, ly, rx, ry); s.host.drv.poll(); await tick(); return st; };
 const run = async (s, n, mask, lx, ly, rx, ry) => { let st; for (let i = 0; i < n; i++) st = await tk(s, mask, lx, ly, rx, ry); return st; };
 const cmd = async (s, ...a) => { s.cmd(...a); return tk(s, 0); };
 async function toTitle(s) { let st = await tk(s, 0), n = 0; while (st.mode !== 1 && n < 4000) { st = await tk(s, 0); n++; } return st; }
@@ -536,6 +537,44 @@ async function wallScene(src) {
   }
   return out;
 }
+// the D-pad layout (a touch screen alone, a pad without sticks: no X, B both uses and leaves): with empty hands B gets you in, UP rows, and B at the bank lets you out and you stay out
+async function dpadScene(src) {
+  CAPS = 512;
+  try {
+    const host = new Host();
+    const s = await boot(host, src);
+    await toTitle(s);
+    s.cmd(2); await tk(s, 0);
+    s.cmd(302); const e = (await tk(s, 0)).extra;
+    const fz = e[1], x0 = e[0] + 14, sea = e[2];
+    await cmd(s, 88); await cmd(s, 33);
+    let b;
+    for (let z = fz + 40; z <= fz + 160; z += 30) { await hop(s, x0, 58, z, 0, 0, 40); await run(s, 120, 0); b = await B(s, 100); if (b.made) break; }
+    if (!b.made) return { ok: false };
+    const l = await listBoats(s, x0, fz + 120);
+    const [bx, , bz] = l[1].split(',').map(Number);
+    await hop(s, bx, sea, bz - 2, 0, -10, 8);
+    s.cmd(319); await tk(s, 0);                 // empty hands (the pot's own rules belong to the fires)
+    await tk(s, bit(BTN.B)); await run(s, 3, 0);
+    const out = { ok: true, on: (await B(s, 8)).on };
+    if (!out.on) return out;
+    s.cmd(307, 2048, 0); await tk(s, 0);        // the bow to the north bank, a few blocks off
+    await run(s, 130, bit(BTN.UP));
+    out.rowed = Math.hypot((await B(s, 8)).px - (bx * 256 + 128), (await B(s, 8)).pz - (bz * 256 + 128)) / 256;
+    await run(s, 200, bit(BTN.UP));
+    out.beach = (await B(s, 8)).beach;
+    await tk(s, bit(BTN.B));
+    out.onNext = (await B(s, 8)).on;
+    await run(s, 10, 0);
+    b = await B(s, 8);
+    out.onLater = b.on; out.wet = b.wet;
+    const pl = await player(s);
+    out.feet = await getBlock(s, pl.bx, (pl.py >> 8) - 1, pl.bz);
+    await tk(s, bit(BTN.B)); await run(s, 3, 0);      // and the next press gets you in again
+    out.again = (await B(s, 8)).on;
+    return out;
+  } finally { CAPS = -1; M._ec_set_pad_caps(0); }
+}
 async function buildScene(src, boards) {
   const host = new Host();
   const R = await toRiver(host, src);
@@ -623,6 +662,8 @@ async function controls() {
   check(u0.aim && u0.made === 0, 'with 3 boards and 1 resin no boat is built (' + JSON.stringify(u0) + ')');
   const u1 = await buildScene(mut('const BT_BOARDS: i64 = 6;', 'const BT_BOARDS: i64 = 2;'), 3);
   control(u1.made === 1, 'a boat that cost 2 boards would be built from 3');
+  const dp1 = await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', ''));
+  control(dp1.ok && dp1.on === 1 && dp1.onNext === 1, 'on the D-pad the press that lets you out would get you in again in the same tick (' + JSON.stringify(dp1) + ')');
   const w1 = await wallScene(mutate(CART, 'if (bt_wet_way(x, z, ys, a, d)) {', 'if (k == 0) {'));
   control(w1.ok && w1.inside > 0, 'a boat that lets you out four blocks to the right without looking puts you into the wall (' + JSON.stringify(w1) + ')');
 }
@@ -631,6 +672,7 @@ async function main() {
   M = await L.openModule(MODULE);
   if (process.env.BOAT_ONLY === 'dig') { console.log(JSON.stringify(await digScene(CART))); console.log(JSON.stringify(await digScene(mutate(CART, 'fn bo_busy() -> bool { return bt_on; }', 'fn bo_busy() -> bool { return false; }')))); return; }
   if (process.env.BOAT_ONLY === 'terrain') { for (const w of ['reeds', 'ice']) console.log(w, JSON.stringify(await terrainScene(CART, w))); return; }
+  if (process.env.BOAT_ONLY === 'out') { console.log('dpad', JSON.stringify(await dpadScene(CART))); console.log('dpad control', JSON.stringify(await dpadScene(mutate(CART, 'if (bt_out_t == g_play_t) { return true; }', '')))); console.log('walls', JSON.stringify(await wallScene(CART))); return; }
   if (process.env.BOAT_ONLY === 'ways') { await fourWays(); return; }
   if (process.env.BOAT_ONLY === 'restart') { console.log(JSON.stringify(await restartScene(CART))); console.log(JSON.stringify(await restartScene(mutate(CART, 'bt_made = f & 1;', 'bt_made = 0;')))); return; }
   const host = new Host();
@@ -654,6 +696,11 @@ async function main() {
   const w0 = await wallScene(CART);
   check(w0.ok && w0.tries === 4 && w0.left === 4 && w0.inside === 0, 'B in a basin with walls 4 blocks off never puts you into a wall (' + JSON.stringify(w0) + ')');
   check(w0.ok && w0.wet === 4, 'each time you are in the water beside the boat (' + w0.wet + ' of 4)');
+  section('the D-pad layout');
+  const dp = await dpadScene(CART);
+  check(dp.ok && dp.on === 1 && dp.rowed > 0.5, 'on the D-pad alone B gets you into the boat and UP rows it (' + JSON.stringify(dp) + ')');
+  check(dp.ok && dp.beach >= 20 && dp.onNext === 0 && dp.onLater === 0 && dp.feet !== 0 && dp.feet !== K.B_WATER, 'B at the bank lets you out and you stay out, on the ground (in the boat the next tick ' + dp.onNext + ', later ' + dp.onLater + ', under you ' + dp.feet + ')');
+  check(dp.ok && dp.again === 1, 'the next press of B gets you in again');
   section('the four ways from home');
   await fourWays();
   if (!process.env.BOAT_NO_CONTROLS) await controls();
