@@ -28,6 +28,14 @@ fn dr_count(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, id: i64) -> i6
     for (let mut x: i64 = x0; x <= x1; x += 1) { for (let mut z: i64 = z0; z <= z1; z += 1) { for (let mut y: i64 = y0; y <= y1; y += 1) { if (vox_get(x, y, z) == id) { n += 1; } } } }
     return n;
 }
+fn dr_ball(cx: i64, cy: i64, cz: i64, r: i64, id: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut x: i64 = cx - r; x <= cx + r; x += 1) { for (let mut z: i64 = cz - r; z <= cz + r; z += 1) { for (let mut y: i64 = max(cy - r, 0); y <= min(cy + r, 63); y += 1) {
+        let d: i64 = (x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz);
+        if (d <= r * r && vox_get(x, y, z) == id) { n += 1; }
+    } } }
+    return n;
+}
 fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 0) { g_ll_seed = a; }
     if (k == 1) { march_at(a, b); tracen(g_ma_x); tracen(g_ma_z); }
@@ -53,6 +61,7 @@ fn tick() {
     if (op == 8) { tracen(dr_count(load(51), load(52), load(53), load(54), load(55), load(56), load(57))); }
     if (op == 9) { dr_api(load(51), load(52), load(53)); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
+    if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 10) { for (let mut y: i64 = 0; y < 64; y += 1) { tracen(vox_get(load(51), y, load(52))); } }
 }
 @shader

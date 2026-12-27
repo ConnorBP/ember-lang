@@ -8,6 +8,7 @@
 global g_ll_seed: i64 = 0;
 import "long_api.ember";
 import "long_places.ember";
+import "long_stands.ember";
 const LL_POOL_DX: i64 = 6;   // the Kettles' pool beside the tower: its middle lies 6 blocks east of the fire
 const LL_SEA: i64 = 16;      // water fills the cells up to and with y = 16
 const LL_MS: i64 = 320;      // a march is 320 x 320 blocks
@@ -320,6 +321,7 @@ fn ll_land(x0: i64, z0: i64) {
         return;
     }
     for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) { ll_col_near(x, z); } }
+    if (max(abs(x0 + 8 - ll_t_x[ll_q[0]]), abs(z0 + 8 - ll_t_z[ll_q[0]])) < 23) { ll_stands(x0, z0); }
     ll_places(x0, z0);
 }
 // what the far map shows of a cell of 4 x 4 blocks
