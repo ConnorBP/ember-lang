@@ -489,6 +489,9 @@ wave2_cairnlight_survive() {
   # cairnlight_label_test: the selected thing's label says what it is for (item_use) where that fits, for two seconds after a change
   node "$ROOT/console/tests/cairnlight_label_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_label.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test failed"; sub_rc=1; }
   grep -q '^cairnlight_label_test: PASS' "$LOGDIR/cairnlight_label.log" || { show_log 20 "$LOGDIR/cairnlight_label.log"; echo "::error::cairnlight_label_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_hint_test: the controls panel at the start of play holds its four lines with a free row each side, for every set of controls
+  node "$ROOT/console/tests/cairnlight_hint_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_hint.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_hint.log"; echo "::error::cairnlight_hint_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_hint_test: PASS' "$LOGDIR/cairnlight_hint.log" || { show_log 20 "$LOGDIR/cairnlight_hint.log"; echo "::error::cairnlight_hint_test printed no PASS line"; sub_rc=1; }
   # cairnlight_feel_test: digging goes on at once where the crosshair is (sweeps, refilling sand, aim off and back, changed blocks), then the item label and the hand
   node "$ROOT/console/tests/cairnlight_feel_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_feel.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test failed"; sub_rc=1; }
   grep -q '^cairnlight_feel_test: PASS' "$LOGDIR/cairnlight_feel.log" || { show_log 20 "$LOGDIR/cairnlight_feel.log"; echo "::error::cairnlight_feel_test printed no PASS line"; sub_rc=1; }

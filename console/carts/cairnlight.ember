@@ -7206,24 +7206,24 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 74, 148, 34);
+    panel(6, 66, 148, 40);   // four lines of 8 rows (7 and the shadow) with 4 rows round them: no line touches the border
     if (kb()) {
-        ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
-        ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
-        ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW");
-        ctext(102, C_DIM, "SHIFT LEDGER  ENTER PAUSE");
+        ctext(70, C_TEXT, "W A S D WALK  ARROWS LOOK");
+        ctext(78, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
+        ctext(86, C_TEXT, "G SPRINT  H LEVEL THE VIEW");
+        ctext(94, C_DIM, "SHIFT LEDGER  ENTER PAUSE");
     } else if (g_stk != 0) {
-        ctext(78, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
-        ctext(86, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
-        if ((g_caps & 64) != 0) { ctext(94, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
-        else if ((g_caps & 128) != 0) { ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
-        else { ctext(94, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
-        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
+        ctext(70, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(78, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(86, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(86, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(86, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
+        ctext(94, C_DIM, "SELECT LEDGER  START PAUSE");
     } else {
-        ctext(78, C_TEXT, (g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "UP DOWN WALK, LEFT RIGHT TURN");
-        ctext(86, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
-        ctext(94, C_TEXT, "TAP UP TWICE TO SPRINT");
-        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
+        ctext(70, C_TEXT, (g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(78, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(86, C_TEXT, "TAP UP TWICE TO SPRINT");
+        ctext(94, C_DIM, "SELECT LEDGER  START PAUSE");
     }
 }
 
