@@ -12,13 +12,13 @@ namespace ember::console::vox {
 extern State g_vox_state;
 inline State& mut() { return g_vox_state; }   // the one State (inline: the light's inner loops use it a dozen times a cell)
 inline bool is_air(int v) { return (v & 0x80) != 0; }
-inline bool cross_id(int id) { return id > 0 && id < kBlocks && flags_cross(mut().blk[id].flags); }
-inline int emit_of(int id) { const uint16_t f = mut().blk[id].flags; return flags_cross(f) ? 0 : (f >> kFlagEmitShift) & 15; }   // a plant gives no light
-// The byte that says what light is in a cell: an air cell's own byte, a cross cell's xl byte (always with bit 7: it is air to the light), a block's own byte.
+inline bool open_id(int id) { return id > 0 && id < kBlocks && mut().blk[id].open; }   // a plant or a shape of boxes: light goes through its cell
+inline int emit_of(int id) { const Block& b = mut().blk[id]; return b.open ? 0 : (b.flags >> kFlagEmitShift) & 15; }   // a plant and a shape give no light
+// The byte that says what light is in a cell: an air cell's own byte, a cross or shaped cell's xl byte (always with bit 7: it is air to the light), a block's own byte.
 inline int cell_lb(int64_t i) {
     const State& S = mut();
     const int v = S.cells[i];
-    if ((v & 0x80) || v == 0 || !S.xl_on || !flags_cross(S.blk[v].flags)) return v;
+    if ((v & 0x80) || v == 0 || !S.xl_on || !S.blk[v].open) return v;
     return S.xl[i] | 0x80;
 }
 inline bool liquid_id(int id) { return (mut().blk[id].flags & kFlagLiquid) != 0; }

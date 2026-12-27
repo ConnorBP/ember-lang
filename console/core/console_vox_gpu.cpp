@@ -143,7 +143,7 @@ int cell_raw(int64_t x, int64_t y, int64_t z) {
 int cell_lraw(int64_t x, int64_t y, int64_t z) {
     const int r = cell_raw(x, y, z);
     const State& S = state();
-    if (r > 0 && r < 128 && S.xl_on && flags_cross(S.blk[r].flags)) {
+    if (r > 0 && r < 128 && S.xl_on && S.blk[r].open) {
         if (S.endless && !(g_vox_knob[6] & 4)) { const int* E = end_now(); x = (x + E[0]) & 255; z = (z + E[1]) & 255; }
         return S.xl[(x * S.sz + z) * S.sy + y] | 0x80;
     }
@@ -286,7 +286,7 @@ int block_flags(int id) {
     const State& S = state();
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     const int f = S.blk[id].flags;
-    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0);
+    return (f & 15) | (flags_cross(f) ? kKindCross : 0) | (((f >> kFlagShapeShift) & 63) == 2 ? kKindLoose : 0) | (flags_boxes(f) ? kKindBoxes : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
     if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
@@ -372,6 +372,11 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+        const Shape& sh = shape_of(S.blk[id].flags);
+        for (int k = 0; k < 6 && sh.n; ++k) {
+            const ShapeBox& b = sh.box[k / 3];
+            out[size_t(kLookBoxes + k) * kLookW + id] = k / 3 < sh.n ? uint8_t(b.lo[k % 3] | (b.hi[k % 3] - 1) << 4) : 15;
+        }
     }
 }
 
@@ -427,6 +432,34 @@ inline bool cross_far_clear(int ti, int row, int col) {
     return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
 }
 
+// a block of boxes: the nearest box the ray enters (the GLSL's e_vox_box, operation for operation). A face at the border of the cell is a face like a cube's, one inside it says so (bit 16 of h.id).
+// h.t < 0 (clear): as far as the ray goes.
+bool box_cell(const WalkCtx& C, int id, int kind, int cx, int cy, int cz, float fx, float fy, float fz, float dx, float dy, float dz, VH& h) {
+    const Shape& sh = shape_of(C.S.blk[id].flags);
+    const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz}; const int c[3] = {cx, cy, cz};
+    float o[3], v[3]; bool q[3];
+    for (int a = 0; a < 3; ++a) { o[a] = (f[a] - float(c[a])) * 16.0f; q[a] = d[a] >= 0.0f; v[a] = 0.0625f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] ? 1.0f : -1.0f)); }
+    float m = h.t < 0.0f ? 1.0e9f : h.t; bool got = false;
+    for (int k = 0; k < sh.n; ++k) {
+        const ShapeBox& b = sh.box[k];
+        float a[3], e[3], w[3];
+        for (int i = 0; i < 3; ++i) { const float lo = float(b.lo[i]), hi = float(b.hi[i]); w[i] = q[i] ? lo : hi; a[i] = (w[i] - o[i]) * v[i]; e[i] = ((q[i] ? hi : lo) - o[i]) * v[i]; }
+        const float p = std::max(a[0], std::max(a[1], a[2]));
+        if (p < 0.0f || p >= m || p > std::min(e[0], std::min(e[1], e[2]))) continue;
+        const int side = p == a[0] ? 1 : (p == a[2] ? 2 : (q[1] ? 3 : 0));
+        const float at = side == 1 ? w[0] : (side == 2 ? w[2] : w[1]);
+        const float rx = fx + dx * p - float(cx), ry = fy + dy * p - float(cy), rz = fz + dz * p - float(cz);
+        const float u = std::min(std::max(side == 1 ? rz : rx, 0.0f), 0.999f), y = std::min(std::max((side == 1 || side == 2) ? 0.999f - ry : rz, 0.0f), 0.999f);
+        if ((kind & 4) != 0 && p < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {
+            const int ti = tex_of(id, side);
+            if (ti < 160 && C.S.tex[ti][int(y * 8.0f) * 8 + int(u * 8.0f)] == 255) continue;
+        }
+        h.cx = cx; h.cy = cy; h.cz = cz; h.side = side; h.id = id | (kind << 8) | (at > 0.0f && at < 16.0f ? 65536 : 0); h.t = p; h.u = u; h.v = y;
+        m = p; got = true;
+    }
+    return got;
+}
+
 // is the cell a block the ray stops at?
 bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
     if (cy < 0 || cy >= C.vdy || (!C.endless && (cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz))) { ++g_oob_reads; return false; }
@@ -434,6 +467,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
     if (id == 0 || id >= 128) return false;
     const int kind = block_flags(id);
     if (wet && (kind & 1) != 0) return false;
+    if ((kind & kKindBoxes) != 0) return box_cell(C, id, kind, cx, cy, cz, fx, fy, fz, dx, dy, dz, h);
     if ((kind & kKindCross) != 0) {   // two planes, x = z and x + z = 1, from corner to corner of the cell; the nearer first; a clear texel lets the ray through
         const float ox = fx - float(cx), oy = fy - float(cy), oz = fz - float(cz);
         const float b1 = dx - dz, b2 = dx + dz;
@@ -477,7 +511,9 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     const bool up = dy >= 0.0f;
     float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
     if (C.endless) far = std::min(far, C.square_exit(fx, fz, qx, qz, ix, iz));
-    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
+    const int id0 = cell_id(cx0, cy0, cz0), kd0 = block_flags(id0);
+    const bool wet = (kd0 & 1) != 0;
+    if ((kd0 & kKindBoxes) != 0 && box_cell(C, id0, kd0, cx0, cy0, cz0, fx, fy, fz, dx, dy, dz, h)) return;   // the eye in the cell of an open door: the one cell the walk does not try
     int gx = ifl(fx + dx * t0) >> 2, gz = ifl(fz + dz * t0) >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
     if (!C.endless && (gx < 0 || gz < 0 || gx >= gnx || gz >= gnz)) return;
@@ -560,6 +596,8 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     int side = -1;
     VH h;
     h.t = -1.0f;   // a cross block is never in the way of a sun ray: its planes need a hit time in [entry, h.t]
+    const int id0 = cell_id(cx0, cy0, cz0), kd0 = block_flags(id0);
+    if ((kd0 & kKindBoxes) != 0 && box_cell(C, id0, kd0, cx0, cy0, cz0, fx, fy, fz, dx, dy, dz, h)) return 0.0f;   // the lower step of a stair under its upper one
     for (int i = 0; i < 48; i++) {
         ++g_turns;
         const float te = std::min(tgx, tgz);
@@ -686,7 +724,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     VH v;
     go(C, fx, fy, fz, dx, dy, dz, reach, start, groups, v);
     if (v.id == 0) return;
-    h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+    h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }
 
 float clear(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
@@ -828,7 +866,7 @@ void fill_light_range(int64_t first, int64_t width) {
     if (len < width) std::memset(out + len, 0, size_t(width - len));
     bool cr[128];
     bool any = false;
-    for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && flags_cross(S.blk[v].flags));
+    for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && S.blk[v].open);
     if (!any) return;
     const uint8_t* src = S.cells + first;
     for (int64_t k = 0; k < len; ++k) {   // the plants: the light's own byte for the block
@@ -1085,7 +1123,7 @@ void see_far(float fx, float fy, float fz, float dx, float dy, float dz, float r
     VH v;
     go(C, fx, fy, fz, dx, dy, dz, rn, 0.0f, kSeeGroups, v);
     if (v.id != 0) {
-        h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+        h->id = v.id & 255; h->kind = (v.id >> 8) & 255; h->inner = v.id >> 16; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
         return;
     }
     if (!far_on) return;

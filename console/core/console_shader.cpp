@@ -715,7 +715,7 @@ int64_t n_vox_hi(int64_t i) {
     const vox::WalkHit& h = g_vhit;
     return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : (i == 6 ? h.land : h.kind)))));
 }
-float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
+float n_vox_h(int64_t i) { return i == 4 ? (g_vhit.inner ? vox::kInnerNormal : 1.0f) : i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
 float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit
 float n_vox_cfrom(float x, float y, float z) { g_cfrom[0] = x; g_cfrom[1] = y; g_cfrom[2] = z; return 0.0f; }
 float n_vox_cdir(float x, float y, float z) { g_cdir[0] = x; g_cdir[1] = y; g_cdir[2] = z; return 0.0f; }

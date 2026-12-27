@@ -123,7 +123,7 @@ bool real_cell(int64_t cx, int64_t cz, int* h, int* id) {
             for (int y = S.sy - 1; y >= bh; --y) {
                 const int v = c[y];
                 if (v == 0 || (v & 0x80)) continue;
-                if (flags_cross(S.blk[v].flags)) continue;   // a plant is not the horizon
+                if (S.blk[v].thin) continue;   // a plant, a post or an open door is not the horizon
                 if (y + 1 > bh) { bh = y + 1; bid = v; }
                 break;
             }

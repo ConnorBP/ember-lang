@@ -903,7 +903,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    if (side == 3) { nrm = vec3(z, m, z); }\n"
              "    else if (side == 1) { nrm = vec3(dir.x >= z ? m : o, z, z); }\n"
              "    else if (side == 2) { nrm = vec3(z, z, dir.z >= z ? m : o); }\n"
-             "    let eps: f32 = 0.002;\n"
+             "    let eps: f32 = 0.002; nrm = nrm * __vox_h(4);\n"
              "    let at: vec3 = from + dir * tf + nrm * eps;\n"
              "    return " + lit(true) + ";\n"
              "}\n";
@@ -933,7 +933,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
                  "    if (side == 3) { nrm = vec3(z, m, z); }\n"
                  "    else if (side == 1) { nrm = vec3(dir.x >= z ? m : o, z, z); }\n"
                  "    else if (side == 2) { nrm = vec3(z, z, dir.z >= z ? m : o); }\n"
-                 "    let eps: f32 = 0.002;\n"
+                 "    let eps: f32 = 0.002; nrm = nrm * __vox_h(4);\n"
                  "    let at: vec3 = from + dir * tf + nrm * eps;\n"
                  "    return " + lit(true) + ";\n"
                  "}\n";
