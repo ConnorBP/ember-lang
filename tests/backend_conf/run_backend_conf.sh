@@ -129,4 +129,6 @@ filters)
   if "$NODE" "$here/filter_wasm.cjs" "$tmp/howl.wasm" "$tmp/other" --check >/dev/null 2>&1; then echo "FAIL: control: the wrong reference compared equal"; fail=1; else echo "ok: control: the wrong reference is reported"; fi ;;
 *) echo "unknown mode $mode"; exit 2 ;;
 esac
+# the generated programs and pictures of a good run are of no use to anybody (138 MB a run): the loose files of this run's own folder go, by name; a failed run keeps them
+if [ $fail = 0 ]; then for f in "$tmp"/*; do [ -f "$f" ] && rm -f -- "$f"; done; rmdir "$tmp" 2>/dev/null; fi
 exit $fail

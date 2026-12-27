@@ -17,12 +17,12 @@ export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 EMBER_SHADER_PACE=off 
 T="$(mktemp -d "${TMPDIR:-/tmp}/ember_shader_e2e.XXXXXX")"
 mkdir "$T/scripts" "$T/saves"
 FILES=()
-cleanup() { for f in "${FILES[@]}"; do rm -f "$f"; done; rmdir "$T/scripts" "$T/saves" "$T" 2>/dev/null || true; }
+# (the pictures are not in FILES: run is called in a subshell, what it adds there is lost; 36 MB stayed behind after every run)
+cleanup() { for f in "${FILES[@]}" "$T"/*.ppm; do rm -f "$f"; done; rmdir "$T/switch/scripts" "$T/switch/saves" "$T/switch" "$T/scripts" "$T/saves" "$T" 2>/dev/null || true; }
 trap cleanup EXIT
 for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+=("$T/scripts/$(basename "$c")"); done
 run() {  # run <cart> <out.ppm> [env...]
     local cart="$1" out="$2"; shift 2
-    FILES+=("$out")
     env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
         --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" ${MORE:-} 2>&1
 }
@@ -102,7 +102,6 @@ sed 's/+ 1; }/+ 3; }/' "$T/switch/scripts/aa.ember" > "$T/switch/scripts/bb.embe
 FILES+=("$T/switch/scripts/aa.ember" "$T/switch/scripts/bb.ember")
 sw() {  # sw <out.ppm> [env...]
     local out="$1"; shift
-    FILES+=("$out")
     env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
         --border handheld --status off --display soft --jit-retry --messages on --input "10:16,12:0,40:192,45:0,60:8,62:0,65:8,67:0,70:16,72:0,90:2,92:0,100:16,102:0" \
         --dump-window-ppm "$out" 2>&1
