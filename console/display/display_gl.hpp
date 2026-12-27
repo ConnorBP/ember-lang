@@ -30,7 +30,7 @@
 namespace ember::display {
 
 // The halo on the processor is opt-in (EMBER_HALO=cpu) until the look gate of plan_ARM_SPEED.md step 2 has the user's yes on the picture pairs;
-// anything else (unset, "gpu", any other word) keeps the GPU passes.
+// anything else (unset, "gpu", "compute", any other word) keeps it on the GPU: in passes, or in one dispatch where the host asks for that (set_halo_compute).
 inline bool halo_cpu_from_env(const char* e) { return e && std::strcmp(e, "cpu") == 0; }
 inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HALO")); }
 
