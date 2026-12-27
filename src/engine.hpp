@@ -74,6 +74,9 @@ struct CompiledFn {
     // An embedder that runs JIT code on the thread stack multiplies the module's
     // largest value by the call depth limit (console/core/console_runtime.cpp).
     uint32_t stack_bytes = 0;
+    // The code must start on a 4 KiB boundary: it holds an address made of its page and an offset in the page (the ARM64 ADRP + ADD
+    // of a catch entry). finalize() maps every function at the start of pages; finalize_image() puts such a function on a boundary.
+    bool page_start = false;
 };
 
 // v0.1: build the compiled form of `fn add(a: i64, b: i64) -> i64 { return a + b; }`

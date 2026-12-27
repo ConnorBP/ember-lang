@@ -193,6 +193,19 @@ static CompiledFn returns_data(const std::string& text, uint32_t addend) {   // 
     f.abs_fixups.push_back({at, AbsFixup::FunctionRodataBase, addend});
     return f;
 }
+// A function that must start on a 4 KiB boundary (CompiledFn::page_start). On AArch64 it is the real thing: fn() -> the address of its
+// third instruction, made of the page of the first and the offset 8 in it (ADRP + ADD, as the emitter makes the entry of a catch).
+static CompiledFn page_bound(int64_t v) {
+    CompiledFn f = returns(v);
+    f.name = "p" + std::to_string(v);
+#if defined(__aarch64__)
+    const uint32_t ins[] = {0x90000000u, 0x91002000u, 0xD65F03C0u};   // adrp x0, . ; add x0, x0, #8 ; ret
+    f.bytes.resize(sizeof ins);
+    std::memcpy(f.bytes.data(), ins, sizeof ins);
+#endif
+    f.page_start = true;
+    return f;
+}
 static int64_t run(const CompiledFn& f) { return reinterpret_cast<int64_t (*)()>(f.entry)(); }
 
 static void image() {
@@ -220,6 +233,33 @@ static void image() {
     check(debug_locs_count() == before + 1 && debug_locs_find(fns[7].entry, &off) == locs && off == 0 && !debug_locs_find(fns[8].entry, &off), "the trap table is registered for its function alone");
     free_image(img, fns);
     check(debug_locs_count() == before, "and taken away with the image");
+
+    // functions that must start on a 4 KiB boundary, among others
+    {
+        std::vector<CompiledFn> mix;
+        for (int i = 0; i < 90; ++i) mix.push_back(i % 7 == 3 || i == 0 || i == 89 ? page_bound(i) : i % 3 == 2 ? returns_data("text " + std::to_string(i), 0) : returns(i));
+        void* im = finalize_image(mix, &bad);
+        check(im != nullptr, "90 functions, 14 of them bound to a page start, are mapped");
+        if (im) {
+            bool placed = true, right = true, packed = false;
+            for (size_t i = 0; i < mix.size(); ++i) {
+                const uintptr_t at = reinterpret_cast<uintptr_t>(mix[i].entry);
+                if (mix[i].page_start) placed = placed && at % 4096 == 0;
+                else { placed = placed && at % 64 == 0; packed = packed || at % 4096 != 0; }
+                if (i) placed = placed && at >= reinterpret_cast<uintptr_t>(mix[i - 1].entry) + mix[i - 1].bytes.size() + mix[i - 1].rodata.size();
+#if defined(__aarch64__)
+                if (mix[i].page_start) right = right && uintptr_t(run(mix[i])) == at + 8;
+                else
+#endif
+                if (mix[i].rodata.empty()) right = right && run(mix[i]) == int64_t(i);
+                else right = right && std::memcmp(reinterpret_cast<const char*>(run(mix[i])), mix[i].rodata.data(), mix[i].rodata.size()) == 0;
+            }
+            check(placed, "a function bound to a page start lies on a 4 KiB boundary, the others in steps of 64 bytes, none in another");
+            check(packed, "(control) the others are not all on a boundary");
+            check(right, "and each gives its number, its data or its own address");
+            free_image(im, mix);
+        }
+    }
 
     std::vector<CompiledFn> no;
     for (int i = 0; i < 5; ++i) no.push_back(returns(i));

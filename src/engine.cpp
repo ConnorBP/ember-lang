@@ -221,15 +221,16 @@ void* finalize_image(std::vector<CompiledFn>& fns, size_t* refused) {
     size_t none = 0;
     size_t& bad = refused ? *refused : none;
     bad = fns.size();
-    constexpr size_t kAlign = 64;
+    constexpr size_t kAlign = 64, kPageStart = 4096;
     std::vector<size_t> at(fns.size());
     size_t total = 0;
     for (size_t i = 0; i < fns.size(); ++i) {
         const CompiledFn& fn = fns[i];
         if (fn.bytes.empty() || !native_fixups_bound(fn)) { bad = i; return nullptr; }   // as finalize(): never a call to address 0
-        at[i] = total;
         const size_t n = fn.bytes.size() + fn.rodata.size();
-        if (n > SIZE_MAX / 2 - kAlign - total) return nullptr;
+        if (n > SIZE_MAX / 2 - kAlign - kPageStart - total) return nullptr;
+        if (fn.page_start) total = (total + (kPageStart - 1)) & ~(kPageStart - 1);   // (the mapping itself starts on a page)
+        at[i] = total;
         total = (total + n + (kAlign - 1)) & ~(kAlign - 1);
     }
     if (total == 0) return nullptr;

@@ -3204,6 +3204,7 @@ struct EmitCtx {
         out.name = thf.name;
         out.abs_fixups = e.abs_fixups();
         out.native_fixups = std::move(native_bindings);
+        out.page_start = e.needs_page_start();
         out.rodata = thf.rodata;
         if (non_serializable_reason.empty() && !thf.non_serializable_reason.empty())
             non_serializable_reason = thf.non_serializable_reason;

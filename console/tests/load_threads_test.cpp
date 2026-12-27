@@ -9,6 +9,9 @@
 //     is not frozen gives numbers by order.
 //   * Functions the emitter refuses (IR made by hand: no text of a cart gets that far): the first one in slot order and its words, whatever
 //     thread met which refusal first; the code of the others is the same for every number of threads.
+//   * try and catch in functions that lie anywhere in the code of the cart (among others, behind others): the same values on the
+//     interpreter and on this machine's JIT, at both levels. (The AArch64 entry of a catch is an address made of its page: a function
+//     with one must start on a 4 KiB boundary of the cart's one mapping.)
 //   * for_each_on itself: every index once, an exception comes back as false and nothing is left running; its `own` job runs on the calling thread.
 //   * A shader with a long expression, where a helper's stack is a fraction of the loading thread's (every helper on macOS; here the test starts
 //     itself again with a small stack limit, which is what a new thread gets, and raises the limit of its own stack): the shaders
@@ -355,6 +358,59 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+
+    // ---- try and catch anywhere in the code of the cart ----
+    {
+        std::string src = "global r0: i64 = 0; global r1: i64 = 0; global r2: i64 = 0; global r3: i64 = 0; global t: i64 = 0;\n";
+        auto pads = [&](int from, int to) {   // plain functions of different lengths between the ones that catch
+            for (int k = from; k < to; ++k) {
+                src += "fn pad" + std::to_string(k) + "(x: i64) -> i64 {\n  let mut v: i64 = x;\n";
+                for (int j = 0; j <= k % 7; ++j) src += "  v = v * " + std::to_string(3 + j) + " + " + std::to_string(k) + ";\n";
+                src += "  return v;\n}\n";
+            }
+        };
+        pads(0, 9);
+        src += "fn thrower(x: i64) -> i64 {\n  if (x > 2) { throw x * 10; }\n  return x;\n}\n";
+        pads(9, 14);
+        src += "fn guarded(x: i64) -> i64 {\n  let mut s: i64 = 0;\n  try { s = thrower(x) + 1; } catch (e) { s = e + 5; }\n  return s;\n}\n";
+        pads(14, 31);
+        src += "fn nested(x: i64) -> i64 {\n  let mut s: i64 = 0;\n"
+               "  try {\n    try { s = thrower(x); } catch (e) { s = e; throw s + 1; }\n  } catch (f) { s = s + f * 100; }\n  return s;\n}\n";
+        pads(31, 34);
+        src += "fn in_loop(n: i64) -> i64 {\n  let mut s: i64 = 0;\n  let mut i: i64 = 0;\n"
+               "  while (i < n) {\n    try { s = s + thrower(i); } catch (e) { s = s + e + pad3(i); }\n    i += 1;\n  }\n  return s;\n}\n";
+        pads(34, 60);
+        src += "@on_tick\nfn tick() {\n  t += 1;\n  r0 = r0 + guarded(t) + guarded(t + 2);\n  r1 = r1 + nested(t + 1);\n  r2 = r2 + in_loop(6);\n"
+               "  let mut k: i64 = 2;\n  let th = fn[&k](x: i64) -> i64 { k = 1000; if (x == 5) { throw 7; } return x; };\n"
+               "  try { r3 = pad0(th(5)); } catch (e) { r3 = r3 + k + e; }\n}\n";
+        auto values = [&](int backend, int level, int threads) {
+            dbg::set_load_threads(threads);
+            ec_set_backend(backend);
+            ec_set_codegen_level(level);
+            ec_set_seed(7);
+            std::string out;
+            const int rc = load(src);
+            if (rc < 0) return "does not load: " + first_line(diag());
+            for (int k = 0; k < 4; ++k) out += "tick " + std::to_string(ec_tick(0)) + " ";
+            for (const char* g : {"r0", "r1", "r2", "r3", "t"}) {
+                int64_t v = -1;
+                out += std::string(g) + "=" + (dbg::read_global_i64(g, &v) ? std::to_string(v) : std::string("?")) + " ";
+            }
+            return out + (backend == 1 ? "" : "backend " + std::to_string(ec_stat(16)));
+        };
+        const std::string want = values(1, 0, 1);
+        check(want == "tick 0 tick 0 tick 0 tick 0 r0=285 r1=12422 r2=23424 r3=4028 t=4 ", "(control) the interpreter's values of the cart that catches: " + want);
+        const int native = ember::console::jit_backend_id();
+        for (int level : {0, 2})
+            for (int t : {1, 3}) {
+                const std::string got = values(0, level, t);
+                check(got == want + "backend " + std::to_string(native),
+                      "try and catch anywhere in the code, level " + std::to_string(level) + ", " + std::to_string(t) + " threads: " + got + " (the interpreter: " + want + ")");
+            }
+        ec_set_backend(0);
+        ec_set_codegen_level(2);
+        dbg::set_load_threads(0);
+    }
 
     std::printf("load_threads_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
