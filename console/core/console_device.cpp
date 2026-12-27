@@ -175,7 +175,7 @@ bool native_is_overridable(const std::string& name) {
     if (!g_name_rule) return false;
     // The natives added after the published runtime 1.2.0 (natives 0..89). A cart written before they existed may have a
     // function of the same name; it keeps it. Add each new native here, which console_headless_test checks.
-    static const char* const kNames[] = {
+    static const std::unordered_set<std::string> names = {
         "stick", "palette", "palette_fade", "palette_set", "palette_ui", "vox_new", "vox_get", "vox_set", "vox_box",
         "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark", "vox_draw", "vox_pick",
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
@@ -183,9 +183,7 @@ bool native_is_overridable(const std::string& name) {
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
         "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth"};
-    for (const char* n : kNames)
-        if (name == n) return true;
-    return false;
+    return names.count(name) != 0;
 }
 
 void device_clear_audio() {

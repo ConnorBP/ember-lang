@@ -41,6 +41,9 @@
 #include <poll.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#if defined(__GLIBC__)
+#include <malloc.h>   // mallopt
+#endif
 #endif
 #include <filesystem>
 #include <fstream>
@@ -564,8 +567,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     }
     if (market) market->on_cart_changed();
     if (!cart.is_bootloader && !cart.market_slug.empty()) {
-        const std::string sha = ember::console::sha256_hex(
-            reinterpret_cast<const uint8_t*>(cart.src.data()), cart.src.size());
+        const std::string sha = cart_text_sha256(cart.src);
         ec_lb_set_cart(cart.market_slug.c_str(), sha.c_str(), cart.market_version_code);
     } else {
         ec_lb_clear_cart();
@@ -1071,7 +1073,18 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     return 0;
 }
 
+// Loading a game takes some 30 MB of small pieces and gives a part of them back on the way. As it comes, glibc hands memory at the top of the heap
+// back to the system as soon as 128 KB of it are free and asks for it again in steps of 128 KB, and every page that comes again is cleared and
+// mapped by a page fault: 5 to 10 % of a load on the handheld. So: larger steps, and only a large rest is given back. Untouched memory costs nothing.
+static void tune_allocator() {
+#if defined(__GLIBC__)
+    mallopt(M_TOP_PAD, 4 << 20);
+    mallopt(M_TRIM_THRESHOLD, 64 << 20);
+#endif
+}
+
 int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
+    tune_allocator();
     lt_event("main_start");
     install_signal_handlers();
 

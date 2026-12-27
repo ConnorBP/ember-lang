@@ -3,36 +3,6 @@
 
 namespace ember {
 
-bool Type::is_int() const {
-    switch (prim) {
-    case Prim::I8:case Prim::I16:case Prim::I32:case Prim::I64:
-    case Prim::U8:case Prim::U16:case Prim::U32:case Prim::U64:
-        return struct_name.empty() && !is_slice && !is_lambda && array_len==0;
-    default: return false;
-    }
-}
-bool Type::is_checked_signed() const {
-    switch (prim) {
-    case Prim::I8:case Prim::I16:case Prim::I32:case Prim::I64:
-        return struct_name.empty() && !is_slice && !is_lambda && array_len==0 &&
-               !is_fn_handle && !is_gc_ref;   // a typed enum with a signed backing is checked too (D2)
-    default: return false;
-    }
-}
-bool Type::is_uint() const {
-    switch (prim) {
-    case Prim::U8:case Prim::U16:case Prim::U32:case Prim::U64:
-        return struct_name.empty() && !is_slice && !is_gc_ref && array_len==0;
-    default: return false;
-    }
-}
-bool Type::is_float() const {
-    return (prim==Prim::F32 || prim==Prim::F64) && struct_name.empty() && !is_slice && !is_lambda && !is_gc_ref && array_len==0;
-}
-bool Type::is_bool() const {
-    return prim==Prim::Bool && struct_name.empty() && !is_slice && !is_lambda && !is_gc_ref && array_len==0;
-}
-
 size_t Type::byte_size() const {
     if (is_gc_ref) return 8;             // 8-byte managed GC heap pointer
     if (is_slice) return 16;             // {ptr,len}
@@ -165,12 +135,13 @@ std::string Type::to_string() const {
     }
 }
 
-const Type& type_void() { static Type t; t.prim = Prim::Void; return t; }
-const Type& type_bool() { static Type t; t.prim = Prim::Bool; return t; }
-const Type& type_i64()  { static Type t; t.prim = Prim::I64;  return t; }
-const Type& type_u64()  { static Type t; t.prim = Prim::U64;  return t; }
-const Type& type_f32()  { static Type t; t.prim = Prim::F32;  return t; }
-const Type& type_f64()  { static Type t; t.prim = Prim::F64;  return t; }
+// One object each for the whole process, written once when it is made (several threads may lower functions at the same time).
+const Type& type_void() { static const Type t = make_prim(Prim::Void); return t; }
+const Type& type_bool() { static const Type t = make_prim(Prim::Bool); return t; }
+const Type& type_i64() { static const Type t = make_prim(Prim::I64); return t; }
+const Type& type_u64() { static const Type t = make_prim(Prim::U64); return t; }
+const Type& type_f32() { static const Type t = make_prim(Prim::F32); return t; }
+const Type& type_f64() { static const Type t = make_prim(Prim::F64); return t; }
 Type make_slice(std::shared_ptr<Type> e) { Type t; t.is_slice=true; t.elem=e; return t; }
 Type make_array(std::shared_ptr<Type> e, uint32_t n){ Type t; t.array_len=n; t.elem=e; return t; }
 Type make_gc_ref(std::shared_ptr<Type> e){ Type t; t.prim=Prim::I64; t.is_gc_ref=true; t.elem=std::move(e); return t; }

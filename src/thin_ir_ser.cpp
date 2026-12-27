@@ -697,7 +697,9 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
             if (base_kind_raw > BASE_KIND_LAST) { if (err) *err = "thin_ir_ser: invalid meta.base_kind ordinal"; return false; }
             in.meta.base_kind = static_cast<AbsFixup::Kind>(base_kind_raw);
             if (!read_u32(cur, end, in.meta.addend)) { if (err) *err = "thin_ir_ser: truncated meta.addend"; return false; }
-            if (!read_name(cur, end, in.meta.native_name, MAX_NAME_SIZE, err, "native_name")) return false;
+            std::string native_name;
+            if (!read_name(cur, end, native_name, MAX_NAME_SIZE, err, "native_name")) return false;
+            in.meta.native_name = native_name;
             if (!read_type(cur, end, out.owned_types, in.meta.type, err, "meta.type")) return false;
             if (!read_u8(cur, end, in.meta.cmp)) { if (err) *err = "thin_ir_ser: truncated meta.cmp"; return false; }
             if (!read_u8(cur, end, in.meta.is_unsigned)) { if (err) *err = "thin_ir_ser: truncated meta.is_unsigned"; return false; }

@@ -25,6 +25,9 @@
 
 namespace ember::pocket {
 
+// sha256 of a cart's text in hex; the last one is remembered (any thread may ask).
+std::string cart_text_sha256(const std::string& src);
+
 // The key of a JIT load: sha256(source) + " " + cart id. A changed source is a new key, so an updated cart gets the JIT.
 std::string jit_key(const std::string& id, const std::string& src);
 

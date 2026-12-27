@@ -11,6 +11,7 @@
 #include <mutex>
 #include <climits>
 #include <cmath>
+#include <array>
 #include <cstring>
 #include <optional>
 #include <unordered_set>
@@ -69,6 +70,9 @@ const HostIterable* find_host_iterable_by_ctor(const std::string& c) {
 
 namespace {
 thread_local int sema_prepass_depth = 0;
+
+// name == "word" without a call into the library: the checks for the builtin words run for every call of the program.
+template <size_t N> inline bool is_word(const std::string& s, const char (&w)[N]) { return s.size() == N - 1 && std::memcmp(s.data(), w, N - 1) == 0; }
 constexpr int MAX_SEMA_PREPASS_DEPTH = 4000;
 
 // An `else if` chain is stored as nested IfStmts: an arm's else_b holds
@@ -960,9 +964,18 @@ struct Checker {
     // owning type store (lives on the Program so it outlives sema + codegen;
     // raw `ty` pointers stashed on AST nodes stay valid until codegen finishes).
     const Type* intern(Type t) {
+        const Type** plain = nullptr;
+        if (share_number_types && t.struct_name.empty() && !t.is_slice && t.array_len == 0 && !t.elem && t.enum_name.empty() && !t.is_fn_handle && !t.has_recorded_sig &&
+            !t.is_cross_module_handle && !t.is_lambda && !t.is_gc_ref && !t.is_error && !t.list_ref && size_t(t.prim) < plain_types.size()) {
+            plain = &plain_types[size_t(t.prim)];   // a bare i64, f32, ...: one object for the whole program, not one for every literal
+            if (*plain) return *plain;
+        }
         prog->type_store.push_back(std::make_shared<Type>(std::move(t)));
+        if (plain) *plain = prog->type_store.back().get();
         return prog->type_store.back().get();
     }
+    bool share_number_types = false;   // SemaLimits::share_number_types
+    std::array<const Type*, size_t(Prim::F64) + 1> plain_types{};
 
     void sema_err(const std::string& m, uint32_t l, uint32_t c) {
         // GA-DIAG-03: a message that names the poisoned type (`<error>`) is only the echo of an expression that
@@ -2754,6 +2767,7 @@ struct Checker {
             if (c->receiver) lower_enum_access_expr(c->receiver);
             if (c->indirect_target) lower_enum_access_expr(c->indirect_target);
             if (c->lambda_target) lower_enum_access_expr(c->lambda_target);
+            walk_saw_len = walk_saw_len || is_word(c->name, "len");
             for (auto& a : c->args) lower_enum_access_expr(a);
         } else if (auto* ix = ast_as<IndexExpr*>(slot.get())) {
             lower_enum_access_expr(ix->base); lower_enum_access_expr(ix->index);
@@ -2790,6 +2804,8 @@ struct Checker {
     // named len. User definitions shadow the builtin: a native / script fn named
     // len, a fn-typed global, or a possibly callable local binding named len
     // leaves the CallExpr alone (it then resolves exactly as before).
+    bool walk_saw_len = false;          // the slot walker came past a call named len
+    std::vector<char> fn_calls_len;     // per function: its body has a call named len (found by the enum pass; empty: not known)
     bool len_pass = false;
     bool len_post = false;              // post-check resolution of pending x.len() calls
     std::unordered_set<const CallExpr*> hidden_calls;   // calls of a `__ember_*` name the author wrote
@@ -3012,6 +3028,8 @@ struct Checker {
     std::vector<ExprPtr> tc_probes;                            // peek clones kept alive until sema ends
     bool tc_pass = false;                                      // slot-walker mode: swap handled builtin calls
     bool tc_calls_made = false;                                // any CallExpr got a tc_lowered
+    std::unordered_set<const FuncDecl*> tc_call_funcs;         // the functions whose body holds one (resolve_tc_calls walks only these)
+    void tc_note_call() { tc_calls_made = true; if (current_func) tc_call_funcs.insert(current_func); }
     std::unordered_set<const CallExpr*> tc_refused_;           // has / get calls an error was reported for: not checked (and not reported) again
     const Type* tc_peek(const Expr& path);
     ExprPtr tc_view_of(ExprPtr base, ExprPtr pristine, const Type* items, Loc l);
@@ -3652,6 +3670,8 @@ struct Checker {
         std::vector<const Expr*> write_targets;   // every assignment target (plain, compound, ++/--)
         std::vector<std::string> names;
         uint64_t nodes = 0;   // statements + expressions scanned (sizes the borrow/retain budget)
+        bool has_view = false;      // a view `x[..]` stands somewhere in the body
+        bool has_literal = false;   // an array or string literal does (as a slice it lives in the frame)
     };
     void scan_body_for_escapes(const Block& b, BorrowScan& out) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_body_for_escapes");
@@ -3797,7 +3817,7 @@ struct Checker {
             return;
         }
         if (auto* fe = ast_as<const FieldExpr*>(&e)) { scan_expr_for_escapes(*fe->base, out); return; }
-        if (auto* v = ast_as<const ViewExpr*>(&e)) { scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
+        if (auto* v = ast_as<const ViewExpr*>(&e)) { out.has_view = true; scan_expr_for_escapes(*v->base, out); if (v->lo) scan_expr_for_escapes(*v->lo, out); if (v->hi) scan_expr_for_escapes(*v->hi, out); return; }
         if (auto* t = ast_as<const TernaryExpr*>(&e)) {
             if (t->cond) scan_expr_for_escapes(*t->cond, out);
             scan_expr_for_escapes(*t->then_e, out);
@@ -3820,9 +3840,11 @@ struct Checker {
             return;
         }
         if (auto* al = ast_as<const ArrayLit*>(&e)) {
+            out.has_literal = true;
             for (const auto& el : al->elements) if (el) scan_expr_for_escapes(*el, out);
             return;
         }
+        if (ast_as<const StringLit*>(&e)) { out.has_literal = true; return; }
         // IntLit/FloatLit/BoolLit/StringLit/Ident/SizeofExpr/OffsetofExpr/
         // EnumAccessExpr/FnHandleExpr: no nested shapes. (A LambdaExpr body is
         // its own synthetic fn, scanned on its own.)
@@ -4018,6 +4040,9 @@ struct Checker {
     // retains its arguments, or a bare name that is neither a native nor a
     // script fn (a call through a fn-handle or lambda local / param; an
     // unknown name is a sema error later anyway).
+    static bool is_container_word(const std::string& n) {
+        return is_word(n, "has") || is_word(n, "get") || is_word(n, "remove") || is_word(n, "len") || is_word(n, "clear") || is_word(n, "reserve");
+    }
     bool call_body_is_opaque(const CallExpr& c, const std::string& ns, const PrepassEnv* env = nullptr) const {
         if (c.indirect_target || c.lambda_target || c.is_indirect || c.is_lambda_call) return true;
         if (!c.module_alias.empty()) return !namespace_names.count(c.module_alias);
@@ -4039,7 +4064,7 @@ struct Checker {
         // the container builtins (`has(m, key)`, `get(m, key, d)`, `remove(m, key)`, ...) only read their arguments: a text key is
         // copied into the map, nothing is kept (they are lowered to natives that copy, in check_expr)
         // Only when the first argument is a list or a map (a place or a reference), so a fn handle that happens to be called `remove` stays opaque.
-        if (env && (c.name == "has" || c.name == "get" || c.name == "remove" || c.name == "len" || c.name == "clear" || c.name == "reserve") &&
+        if (env && is_container_word(c.name) &&
             !env->locals.count(c.name) && !env->captures.count(c.name) && !is_global_in(c.name, ns)) {
             const Expr* a0 = c.receiver ? c.receiver.get() : (c.args.empty() ? nullptr : c.args[0].get());
             const Type* t0 = a0 ? prepass_path_type(*a0, *env) : nullptr;
@@ -4162,6 +4187,7 @@ struct Checker {
         FuncDecl* f; ScriptSig* sig; BorrowScan scan; PrepassEnv env; PrepassGraph graph;
         std::vector<std::unordered_set<std::string>> alias;   // per param; empty = not slice-holding
         std::vector<uint8_t> store_escapes;   // per scan.stores entry: store_target_may_escape
+        bool holds_slice = false;             // a parameter holds a slice; without one `graph` and `store_escapes` stay empty
     };
     static constexpr uint64_t BORROW_RETAIN_MIN_STEPS = uint64_t(1) << 23;
     static constexpr uint64_t BORROW_RETAIN_STEPS_PER_NODE = 64;
@@ -4172,22 +4198,31 @@ struct Checker {
     uint64_t br_steps_spent = 0;       // the steps the last run spent (SemaResult diagnostics)
     void compute_borrow_retain() {
         std::vector<BorrowRetainInfo> infos;
+        infos.reserve(prog->funcs.size());   // (large to move)
+        body_has_no_view.assign(prog->funcs.size(), 0);
         uint64_t nodes = 0;   // AST nodes the pass walks (sizes the budget)
         for (auto& f : prog->funcs) {
             auto ssi = script_sigs.find(fn_key(f));
             if (ssi == script_sigs.end()) continue;
-            BorrowRetainInfo fi{&f, &ssi->second, {}, {}, {}, {}, {}};
+            BorrowRetainInfo fi{&f, &ssi->second, {}, {}, {}, {}, {}, false};
             scan_body_for_escapes(f.body, fi.scan);
-            fi.env = build_prepass_env(f, fi.scan);
-            fi.graph = build_prepass_graph(fi.scan, fi.env);
+            body_has_no_view[size_t(&f - prog->funcs.data())] = !fi.scan.has_view && !fi.scan.has_literal;
+            // The name environment and the binding graph answer questions about parameters that hold a slice (analyze_borrow_retain) and about
+            // the calls whose name may be a container word (call_body_is_opaque): most functions have neither.
+            for (const auto& p : f.params) fi.holds_slice = fi.holds_slice || (p.ty && type_contains_slice(p.ty.get()));
+            bool asks_env = fi.holds_slice;
+            for (size_t k = 0; k < fi.scan.script_calls.size() && !asks_env; ++k) asks_env = is_container_word(fi.scan.script_calls[k]->name);
+            if (asks_env) fi.env = build_prepass_env(f, fi.scan);
+            nodes += fi.scan.nodes + f.params.size() + 1;
             fi.alias.resize(f.params.size());
+            if (!fi.holds_slice) { infos.push_back(std::move(fi)); continue; }
+            fi.graph = build_prepass_graph(fi.scan, fi.env);
             // Whether a store target may outlive the call depends only on
             // the target, the fn's env and the globals: decided once here
             // instead of once per slice param per analysis.
             fi.store_escapes.reserve(fi.scan.stores.size());
             for (const auto& st : fi.scan.stores)
                 fi.store_escapes.push_back(store_target_may_escape(*st.first, fi.env) ? 1 : 0);
-            nodes += fi.scan.nodes + f.params.size() + 1;
             infos.push_back(std::move(fi));
         }
         const size_t n = infos.size();
@@ -4594,15 +4629,34 @@ struct Checker {
         }
         return false;
     }
-    std::unordered_set<std::string> compute_preseed_taint(const FuncDecl& f) {
-        BorrowScan scan;
-        scan_body_for_escapes(f.body, scan);
-        PrepassEnv env = build_prepass_env(f, scan);
+    // What the two seeds of a body are computed from, once for both. `graph` and `env` are filled when a seed can be anything but empty: a
+    // value may be a view of the frame only through a view, an array literal or a string literal somewhere in the body.
+    struct PreseedBody { BorrowScan scan; PrepassEnv env; PrepassGraph graph; };
+    // Per function (its place in the program): compute_borrow_retain's scan came past neither a view nor a literal. What sema does to a body between
+    // that scan and the check of the function puts none there (a folded call becomes a number), so the seeds are empty without a second scan.
+    std::vector<char> body_has_no_view;
+    PreseedBody scan_preseed_body(const FuncDecl& f) {
+        PreseedBody b;
+        if (prog && !prog->funcs.empty() && &f >= prog->funcs.data() && &f < prog->funcs.data() + prog->funcs.size()) {
+            const size_t i = size_t(&f - prog->funcs.data());
+            if (i < body_has_no_view.size() && body_has_no_view[i]) return b;
+        }
+        scan_body_for_escapes(f.body, b.scan);
+        if (!b.scan.has_view && !b.scan.has_literal) return b;
+        b.env = build_prepass_env(f, b.scan);
+        const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
+        b.graph = build_prepass_graph(b.scan, b.env);
+        prepass_ns = saved_ns; prepass_gns = saved_gns;
+        return b;
+    }
+    std::unordered_set<std::string> compute_preseed_taint(const FuncDecl& f, const PreseedBody& body) {
+        if (!body.scan.has_view && !body.scan.has_literal) return {};
+        const PrepassEnv& env = body.env;
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
         prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_set<std::string> T;
-        const PrepassGraph graph = build_prepass_graph(scan, env);
-        run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
+        run_prepass_closure(T, body.graph, [&](const PrepassBinding& b) {
             return prepass_may_local_view(*b.value, T, env, b.want);
         }, [](const PrepassBinding&) {});
         prepass_ns = saved_ns; prepass_gns = saved_gns;
@@ -4654,10 +4708,10 @@ struct Checker {
     // flow-insensitive closure over let / assignment bindings, so a write that precedes the
     // binding in a loop is still caught). A name declared more than once in the fn (shadowing)
     // is left out: by-name facts would blame an unrelated variable. Returns local -> const root.
-    std::unordered_map<std::string, std::string> compute_preseed_const_views(const FuncDecl& f) {
-        BorrowScan scan;
-        scan_body_for_escapes(f.body, scan);
-        PrepassEnv env = build_prepass_env(f, scan);
+    std::unordered_map<std::string, std::string> compute_preseed_const_views(const FuncDecl& f, const PreseedBody& body) {
+        if (!body.scan.has_view) return {};   // a const view starts at a view
+        const BorrowScan& scan = body.scan;
+        const PrepassEnv& env = body.env;
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
         prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_map<std::string, int> decls;
@@ -4667,8 +4721,7 @@ struct Checker {
         for (const auto& l : scan.lets) if (l.is_const) const_locals.insert(l.name);
         std::unordered_map<std::string, std::string> roots;
         std::unordered_set<std::string> T;
-        const PrepassGraph graph = build_prepass_graph(scan, env);
-        run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
+        run_prepass_closure(T, body.graph, [&](const PrepassBinding& b) {
             auto d = decls.find(b.target);
             if (d != decls.end() && d->second > 1) return false;
             auto ty = env.types.find(b.target);
@@ -6451,10 +6504,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const OpOverload* oo = overloads->find(tname, int(b->op));
                 if (oo) {
                     b->is_overload = true;
-                    b->overload_fn = oo->fn_ptr;
-                    b->overload_name = oo->fn_name;
-                    b->overload_ret = oo->ret;
-                    b->overload_params = oo->params;
+                    b->overload = std::make_unique<BinExpr::Overload>();
+                    b->overload->fn = oo->fn_ptr;
+                    b->overload->name = oo->fn_name;
+                    b->overload->ret = oo->ret;
+                    b->overload->params = oo->params;
                     e.ty = intern(oo->ret);
                     return e.ty;
                 }
@@ -6474,10 +6528,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         inner->lhs = std::move(b->lhs);
                         inner->rhs = std::move(b->rhs);
                         inner->is_overload = true;
-                        inner->overload_fn = eq->fn_ptr;
-                        inner->overload_name = eq->fn_name;
-                        inner->overload_ret = eq->ret;
-                        inner->overload_params = eq->params;
+                        inner->overload = std::make_unique<BinExpr::Overload>();
+                        inner->overload->fn = eq->fn_ptr;
+                        inner->overload->name = eq->fn_name;
+                        inner->overload->ret = eq->ret;
+                        inner->overload->params = eq->params;
                         inner->ty = &type_bool();
                         auto fl = std::make_unique<BoolLit>();
                         fl->loc = b->loc;
@@ -6515,10 +6570,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             auto set_eq = [&](BinExpr& x) {
                 x.is_overload = true;
-                x.overload_fn = nit->second.fn_ptr;
-                x.overload_name = nit->first;
-                x.overload_ret = type_bool();
-                x.overload_params = nit->second.params;
+                x.overload = std::make_unique<BinExpr::Overload>();
+                x.overload->fn = nit->second.fn_ptr;
+                x.overload->name = nit->first;
+                x.overload->ret = type_bool();
+                x.overload->params = nit->second.params;
                 x.ty = &type_bool();
             };
             if (b->op == BinExpr::Op::Eq) { set_eq(*b); return b->ty; }
@@ -7121,7 +7177,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 ph->loc = ml; ph->v = 0; ph->computed = true; ph->ty = intern(type_i64());
                 ix->index = std::move(ph);
                 check_expr(*ix->tc_lowered);
-                tc_calls_made = true;
+                tc_note_call();
                 e.ty = ix->tc_lowered->ty ? ix->tc_lowered->ty : tc_u8s(); return e.ty;
             }
             ExprPtr cv = tc_gmap_values_view(*tc_pristine, bt, ml);
@@ -8307,7 +8363,8 @@ void Checker::check_func(FuncDecl& f) {
     current_func = &f;  // #21: track for yield->coroutine marking
     scopes.clear();
     // F7 (loop/defer order): flow-insensitive taint seed for this body.
-    const std::unordered_set<std::string> taint_seed = compute_preseed_taint(f);
+    const PreseedBody preseed_body = scan_preseed_body(f);
+    const std::unordered_set<std::string> taint_seed = compute_preseed_taint(f, preseed_body);
     struct PreseedScope {
         const std::unordered_set<std::string>*& slot; const std::unordered_set<std::string>* saved;
         ~PreseedScope() { slot = saved; }
@@ -8315,7 +8372,7 @@ void Checker::check_func(FuncDecl& f) {
     // PreseedScope restores preseed_taint before taint_seed goes out of scope.
     // cppcheck-suppress danglingLifetime
     preseed_taint = &taint_seed;
-    const std::unordered_map<std::string, std::string> cv_seed = compute_preseed_const_views(f);
+    const std::unordered_map<std::string, std::string> cv_seed = compute_preseed_const_views(f, preseed_body);
     struct CvScope {
         const std::unordered_map<std::string, std::string>*& slot; const std::unordered_map<std::string, std::string>* saved;
         ~CvScope() { slot = saved; }
@@ -8559,7 +8616,7 @@ void Checker::validate_realtime_expr(const Expr& e) {
         // like a named native call. (is_overload is set by the type check,
         // which always precedes this post-check walk.)
         if (b->is_overload) {
-            const std::string& binding = b->overload_name;
+            const std::string& binding = b->overload->name;
             if (const char* reason = realtime_forbidden_call_reason(binding)) {
                 sema_err(std::string("@realtime violation: operator overload ") + reason + " '" + binding +
                     "' (forbidden in realtime functions)", b->loc.line, b->loc.col);
@@ -9248,6 +9305,10 @@ void Checker::upgrade_lambda_param_types() {
     // more: types_compatible rejects lambda<->handle, so they become clean
     // sema errors instead of a one-word ABI shift. Bounded: each pass either
     // upgrades at least one param (finitely many) or stops.
+    // A program without a lambda (its body is a function of its own) and without a parameter of a lambda type has no such value: no walk.
+    if (std::none_of(prog->funcs.begin(), prog->funcs.end(), [](const FuncDecl& fn) {
+            return fn.is_lambda || std::any_of(fn.params.begin(), fn.params.end(), [](const Param& p) { return p.ty && p.ty->is_lambda; });
+        })) return;
     do {
         lambda_upgrade_changed = false;
         for (auto& fn : prog->funcs) {
@@ -10235,6 +10296,7 @@ void Checker::lower_len_calls() {
         const bool lambda_body = f.name.rfind("__lambda_", 0) == 0;
         len_visible = !len_user_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
         len_recv_visible = !len_nonscript_definition_visible(ns) && !(lambda_body ? any_callable : callable[i] != 0);
+        if (i < fn_calls_len.size() && !fn_calls_len[i]) continue;   // nothing to rewrite in it
         lower_enum_access_block(f.body);
     }
     len_pass = false;
@@ -10922,6 +10984,7 @@ SemaResult sema(Program& prog,
         c.gc_env_enabled = limits->gc_env;
         c.strict_globals = limits->strict_globals;
         c.checked_arith_ = limits->checked_arith;
+        c.share_number_types = limits->share_number_types;
     }
     c.natives = &natives;
     c.script_slots = &script_slots;
@@ -11100,8 +11163,11 @@ SemaResult sema(Program& prog,
     for (auto& sa : prog.static_asserts) {
         if (sa.cond) c.lower_enum_access_expr(sa.cond);
     }
+    c.fn_calls_len.reserve(prog.funcs.size());
     for (auto& f : prog.funcs) {
+        c.walk_saw_len = false;
         c.lower_enum_access_block(f.body);
+        c.fn_calls_len.push_back(c.walk_saw_len);
     }
     c.lower_len_calls();   // Pass 1.8: len(x) / x.len() -> FieldExpr, before every pre-pass
     // constexpr call folding pre-pass (Tier 1): after enum lowering (so enum
@@ -11114,13 +11180,16 @@ SemaResult sema(Program& prog,
     // Global initializers, static_asserts, and constexpr fn bodies come before
     // non-constexpr fn bodies, so ConstInitPass sees folded constexpr bodies
     // and gets the shared step budget before heavy runtime-body folds run.
+    // (A program without a constexpr function has nothing to fold: no walk.)
+    const bool any_constexpr = std::any_of(prog.funcs.begin(), prog.funcs.end(), [](const FuncDecl& f) { return f.is_constexpr; });
     for (auto& g : prog.globals) {
+        if (!any_constexpr) break;
         c.prepass_ns = g.ns; c.prepass_gns = g.ns;
         if (g.init) c.lower_constexpr_calls_expr(g.init);
     }
     c.prepass_ns.clear(); c.prepass_gns.clear();
     for (auto& sa : prog.static_asserts) {
-        if (sa.cond) c.lower_constexpr_calls_expr(sa.cond);
+        if (sa.cond && any_constexpr) c.lower_constexpr_calls_expr(sa.cond);
     }
     for (auto& f : prog.funcs) {
         if (!f.is_constexpr) continue;
@@ -11271,7 +11340,7 @@ SemaResult sema(Program& prog,
     // so heavy runtime-body folds cannot exhaust the shared step budget before
     // const-from-const global initializers finish folding.
     for (auto& f : prog.funcs) {
-        if (f.is_constexpr) continue;
+        if (f.is_constexpr || !any_constexpr) continue;
         c.prepass_ns = Checker::gns_of(f); c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
@@ -11731,12 +11800,15 @@ bool Checker::tc_arg_is_list(CallExpr& c) {
 // argument 1 is a pure path whose peeked type is a bounded list, so a user fn named len / cap that
 // takes anything else keeps its normal resolution.
 bool Checker::tc_try_builtin_call(CallExpr& c) {
-    const bool is_stmt_builtin = c.name == "push" || c.name == "insert" || c.name == "remove" ||
-                                 c.name == "remove_swap" || c.name == "clear" || c.name == "reserve" || c.name == "resize";
+    const std::string& w = c.name;
+    const bool is_stmt_builtin = is_word(w, "push") || is_word(w, "insert") || is_word(w, "remove") || is_word(w, "remove_swap") || is_word(w, "clear") ||
+                                 is_word(w, "reserve") || is_word(w, "resize");
     // An expression can be checked more than once (the index of a name that does not exist, a value tried against a wanted type): a call that is written out
     // already keeps what it got, and one that was refused (an error is reported) keeps its type without a second message.
     if (c.tc_lowered) return true;
-    if (tc_refused_.count(&c)) return true;
+    if (!tc_refused_.empty() && tc_refused_.count(&c)) return true;
+    if (!is_stmt_builtin && !is_word(w, "len") && !is_word(w, "cap") && !is_word(w, "pop") && !is_word(w, "swap_remove") && !is_word(w, "has") &&
+        !is_word(w, "get") && !is_word(w, "keys") && !is_word(w, "values")) return false;   // nearly every call: not a word of lists and maps
     if (c.name == "resize" && tc_own_resize()) return false;
     const bool is_map_fn = (c.name == "has" || c.name == "get") && tc_any_map();
     if ((c.name == "keys" || c.name == "values") && tc_any_map() && c.module_alias.empty() && !c.indirect_target && !c.lambda_target &&
@@ -11802,7 +11874,7 @@ bool Checker::tc_try_builtin_call(CallExpr& c) {
     c.tc_lowered = std::move(lowered);
     c.ty = c.tc_lowered->ty;
     c.name = "__tc$" + c.name;
-    tc_calls_made = true;
+    tc_note_call();
     return true;
 }
 
@@ -11836,7 +11908,7 @@ bool Checker::tc_try_pop(CallExpr& c) {
     c.tc_lowered = std::move(lowered);
     c.ty = c.tc_lowered->ty;
     c.name = "__tc$pop";
-    tc_calls_made = true;
+    tc_note_call();
     return true;
 }
 
@@ -11993,13 +12065,13 @@ void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     enum Kind { Push, Insert, Remove, RemoveSwap, Clear, Resize } kind;
     size_t want;
     const char* usage;
-    if (c->name == "push") { kind = Push; want = 1; usage = "push expects (list, value)"; }
-    else if (c->name == "insert") { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
-    else if (c->name == "remove") { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
-    else if (c->name == "remove_swap") { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
-    else if (c->name == "clear") { kind = Clear; want = 0; usage = "clear expects (list)"; }
-    else if (c->name == "resize") { if (tc_own_resize()) return; kind = Resize; want = 1; usage = "resize expects (list, count)"; }
-    else if (c->name != "reserve") return;
+    if (is_word(c->name, "push")) { kind = Push; want = 1; usage = "push expects (list, value)"; }
+    else if (is_word(c->name, "insert")) { kind = Insert; want = 2; usage = "insert expects (list, index, value)"; }
+    else if (is_word(c->name, "remove")) { kind = Remove; want = 1; usage = "remove expects (list, index)"; }
+    else if (is_word(c->name, "remove_swap")) { kind = RemoveSwap; want = 1; usage = "remove_swap expects (list, index)"; }
+    else if (is_word(c->name, "clear")) { kind = Clear; want = 0; usage = "clear expects (list)"; }
+    else if (is_word(c->name, "resize")) { if (tc_own_resize()) return; kind = Resize; want = 1; usage = "resize expects (list, count)"; }
+    else if (!is_word(c->name, "reserve")) return;
     ExprPtr* a1 = c->receiver ? &c->receiver : (c->args.empty() ? nullptr : &c->args[0]);
     if (!a1 || !tc::is_pure_path(**a1)) return;
     const Type* peeked = tc_peek(**a1);
@@ -12672,7 +12744,7 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
             c.tc_lowered = std::move(lowered);
             c.ty = c.tc_lowered->ty;
             c.name = "__tc$" + c.name;
-            tc_calls_made = true;
+            tc_note_call();
             return true;
         }
     }
@@ -12713,7 +12785,7 @@ bool Checker::tc_glist_expr_call(CallExpr& c, const Type* lt) {
     c.tc_lowered = std::move(lowered);
     c.ty = c.tc_lowered->ty;
     c.name = "__tc$" + c.name;
-    tc_calls_made = true;
+    tc_note_call();
     return true;
 }
 
@@ -13088,7 +13160,7 @@ void Checker::resolve_tc_calls() {
     tc_pass = true;
     for (auto& g : prog->globals) if (g.init) lower_enum_access_expr(g.init);
     for (auto& sa : prog->static_asserts) if (sa.cond) lower_enum_access_expr(sa.cond);
-    for (auto& f : prog->funcs) lower_enum_access_block(f.body);
+    for (auto& f : prog->funcs) if (tc_call_funcs.count(&f)) lower_enum_access_block(f.body);
     tc_pass = false;
 }
 

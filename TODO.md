@@ -1680,12 +1680,20 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] Three tests left their large files in the temp folder after every good run (138, 36 and 40 MB); they take their own files away, by name.
   - [ ] The browser tests still leave the browser's profile folder (7 to 40 MB a run).
 
+## Games Start Faster (2026-12-27)
+
+- [x] A game loads 2.2 to 2.5 times faster on the handheld (Cairnlight's endless branch 2.74 to 1.09 s, Steamworks 1.12 to 0.49, Homefire 0.97 to 0.39): functions are lowered and emitted on up to three threads into one mapping, tokens, nodes and instructions are smaller, no walk over the whole program is repeated. The program, its messages and its machine code are the same for every number of threads.
+  - [ ] A thread sanitizer job in CI for `load_threads`; "the same code as before" is held only between thread counts, not against a kept record of whole carts at level 2.
+  - [ ] The helper threads have no alternate signal stack: an overflow there leaves no crash record.
+  - [ ] The CI job `linux-arm64-qemu` is built without the console: console tests reach arm64 only on macOS and in `hostile-programs` (a `catch` that jumped to a wrong place was seen only there). Build the console in it, or give it `load_threads`, `load_speed_parts` and `console_headless_jit`.
+  - [ ] The switch for shared number types (speed only) is seen by no test.
+
 ## The Long Land, Wave One (2026-12-27)
 
 - [x] The endless world of Cairnlight: eight lands with towers of their own, rivers, roads, bridges, villages, caves; the ember pot, fires that answer with smoke, a goal line that is never empty; saved wherever one goes (plan: `docs/planning/plan_LONG_LAND.md`).
 - [x] The display works beside the tick (`docs/planning/plan_DISPLAY.md`, section 18): 4 to 5 ms less a picture in heavy scenes on the handheld.
   - [ ] A damaged save of the Long Land: the only way out begins a new world, although what was built is still whole in the regions. Offer to keep the land and begin the run again.
-  - [ ] The first picture comes about 0.8 s later than before the wave (925 functions instead of 610): the faster start (its own branch) wins it back.
+  - [x] The first picture came about 0.8 s later than before the wave (925 functions instead of 610): the faster start wins it back and more.
   - [ ] The cart's text is 640 KB of 1,024 (418 before): the bundler should leave comments out before wave three.
   - [ ] Wading keeps the ember only where dry ground is within two blocks: play it at real rivers.
   - [ ] Pictures: "L2: MEND THE STEP" lies partly behind the hand, "TOO HARD" over the ghost block, a count of 10 and more is cut by the frame of the chosen slot, the erase question names A and B on the keyboard layout; a night walker comes within seconds when the first start is at night.

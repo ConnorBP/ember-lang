@@ -122,7 +122,21 @@ uintptr_t script_stack_floor(size_t frame_slack);
 // unwinding + non-recursive callees (128 KB, or a quarter of the thread's
 // stack when the stack is smaller than 512 KB). Cheap: one thread_local
 // read + compare after the first call on a thread.
-bool stack_exhausted();
+bool stack_exhausted_slow();
+
+// Set by stack_exhausted_slow() once the bounds of this thread's stack are known: the stack addresses at which it answers no. Empty before.
+struct StackFineRange { uintptr_t low, size; };
+#if defined(__GNUC__) || defined(__clang__)
+extern __thread StackFineRange t_stack_fine;   // (__thread: a plain load; a thread_local of another file is read through a call)
+#endif
+
+// This runs at every step of every recursive walk of the frontend: one compare when all is well.
+inline bool stack_exhausted() {
+#if defined(__GNUC__) || defined(__clang__)
+    if (reinterpret_cast<uintptr_t>(__builtin_frame_address(0)) - t_stack_fine.low < t_stack_fine.size) return false;
+#endif
+    return stack_exhausted_slow();
+}
 
 // Throws DepthLimitExceeded(context) if stack_exhausted().
 void check_stack(const char* context);
@@ -144,6 +158,8 @@ inline int platform_depth_cap(int max_depth) {
 #endif
 }
 
+[[noreturn]] void throw_depth(const char* context);   // throws DepthLimitExceeded(context)
+
 // RAII recursion-depth guard. Increments `counter` on construction; if it
 // then exceeds `max`, OR the thread's native stack headroom is exhausted
 // (see stack_exhausted), throws DepthLimitExceeded(context). Decrements on
@@ -151,8 +167,13 @@ inline int platform_depth_cap(int max_depth) {
 //   int depth = 0;
 //   void recurse() { safety::DepthGuard g(depth, 4000, "codegen::eval"); ... recurse(); }
 struct DepthGuard {
-    DepthGuard(int& counter, int max_depth, const char* context);
-    ~DepthGuard();
+    DepthGuard(int& counter, int max_depth, const char* context) : counter_(counter) {
+        if (++counter_ > platform_depth_cap(max_depth) || stack_exhausted()) {
+            --counter_;   // first, so that a catch and a retry see a balanced counter
+            throw_depth(context);
+        }
+    }
+    ~DepthGuard() { --counter_; }
     DepthGuard(const DepthGuard&) = delete;
     DepthGuard& operator=(const DepthGuard&) = delete;
 private:

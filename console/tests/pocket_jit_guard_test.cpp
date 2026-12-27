@@ -80,6 +80,14 @@ __attribute__((noinline)) static int recurse(int n) {
 
 int main() {
     const std::string K1 = jit_key("cart", "source one"), K2 = jit_key("cart", "source two"), K3 = jit_key("other", "source one");
+    {   // the last text's hash is remembered: never for another text, also not for one of the same length at the same address
+        std::string t = "source one";
+        const std::string h1 = cart_text_sha256(t);
+        t[7] = 't'; t[8] = 'w'; t[9] = 'o';
+        const std::string h2 = cart_text_sha256(t);
+        check(h1 + " cart" == K1 && h2 + " cart" == K2 && h1 != h2, "a changed text gets its own hash");
+        check(cart_text_sha256("source one") == h1 && cart_text_sha256("source one") == h1 && cart_text_sha256("").size() == 64, "and the old one its old hash again");
+    }
     check(K1 != K2 && K1 != K3, "a changed source or id is a different key");
     check(K1.size() > 64 && K1.find(" cart") == 64, "the key is sha256 hex + ' ' + id");
 
