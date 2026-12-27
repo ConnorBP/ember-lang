@@ -13,12 +13,13 @@ tour's. The handheld's times wander by up to 1.5 ms from process to process: onl
 | a world without shapes, 16 views, median of 3 runs each in turn [H] | 13.81 ms | 13.84 ms |
 | the same worlds, pictures | | 28 views byte for byte as before |
 | forest, no shapes, 4 views, the same [H] | 14.03 ms | 14.26 ms |
-| village: 3 houses, about 470 shaped cells that fill the picture, 8 views, the same [H] | 13.51 ms | 14.90 ms |
+| village: 3 houses, about 470 shaped cells that fill the picture, 8 views, median of 5 runs [H] | 13.40 ms | 15.03 ms |
 | **the real game** walking round and through that village, 40 s, HUD and hand [H] | 60.0 pictures a second, draw + present 13.02 ms | **59.9**, 13.15 ms; at night 60.1, 13.97 ms |
 | text of `land` / `sea` (64 KB is the limit) | 52,783 / 37,671 bytes | 53,085 / 37,973 bytes |
 | chip against processor, 52 views with shapes | | equal in 47; in 5 borderline pixels, at most 37 of 23,040, all with the eye exactly on half a block (cubes: 35 from the same place) |
 
-The wish was 0.6 ms for the village. With `glFinish` it costs 1.4 ms; no variant came lower (section 7). In the game the chip has that room: the tour stays at 60.
+The wish was 0.6 ms for the village. **With `glFinish` it costs 1.6 ms; that wish is not met**, and no variant came
+clearly lower (section 7). In the game itself the difference is 0.13 ms and the tour stays at 60, in the street, in a room, in the doorway and on the ladder. It is the tour that decides.
 
 ## 2. The one table
 
@@ -51,7 +52,8 @@ second list. A block has a shape by bits 8 to 13 of its `vox_block` flags (numbe
    the ray through; past the boxes the ray goes on in **one flat loop** (`e_vox_seek`): cell by cell, or by the whole column or group of 4 x 4 columns where the map of heights says it is free.
 3. The boxes come from rows 167 to 172 of the look table (a nibble low, a nibble high less one; 15: no second box).
 4. **The eye in a shaped cell** (an open door, a ladder): a walk never tries its first cell. The processor says so in camera value 23, `ec_vox_boxes()` is 2, the host leaves the first pass
-   out and the flat loop does the whole walk from the eye. That is not dearer than any other view (@DOOR@ ms over 16 views in and at the door [H]).
+   out and the flat loop does the whole walk from the eye. 16 views in and at the door: 13.55 ms, the dearest (from the
+   doorway out over the open land) 16.8 [H].
 5. `land` and `sea` know nothing of shapes. `vox_see` gives the exact place and side; `u`, `v` follow from the place, so a slab shows the lower half of the block's picture.
 
 **A face inside its cell** (the top of a low slab, a step): bit 30 of the final hit, and the normal `h.out` then has the length **0.998**. The whole part of its numbers is 0, so
@@ -154,7 +156,7 @@ that stood open were air and an entry in the header's list: they come back as op
 | 5 | **Body tests** (a copy of the old rule in the test): cubes: 100,000 ticks equal; shapes: 100,000 random ticks never in a box; up a stair and over slabs without a jump; careful on a stair; a door that opens onto a body lets it go | controls: stairs as cubes; a step always one block high |
 | 6 | **Paths**: a creature comes up a stair, over a slab floor and through an open door, not through a closed one | control: leaves not free |
 | 7 | `shader_gl_test`: the house by day and night, the open door, the eye in the door and on the ladder, the jetty, under water; `pocket_gl_counts`: a row with shapes in view | chip = processor within 0.5 % |
-| 8 | **The game**: go through `shaped.ember` once; take the old door list out of `state.ember` and `main.ember` (the save keeps its zero); sprite 14 (the open door) goes; creatures at doors looked at; a sound of its own for a door; the hint for the doorway; the block in the hand and the icons of stairs, slab, door (a cube today: at least the slab half high); `item_use` for SLAB; where a slab or a stair may be put at your own feet (today: nowhere in your cell) | `cairnlight_shapes_test`: steps, door both halves, close through the doorway, refuse, all put by the look, two halves, ladder up and off at the top, shelter with the door open and shut |
+| 8 | **The game**: go through `shaped.ember` once; take the old door list out of `state.ember` and `main.ember` (the save keeps its zero); sprite 14 (the open door) goes; creatures at doors looked at; a sound of its own for a door; STAIRS are made of boards but painted as slate (make the recipe slate); the hint for the doorway; the block in the hand and the icons of stairs, slab, door (a cube today: at least the slab half high); `item_use` for SLAB; where a slab or a stair may be put at your own feet (today: nowhere in your cell) | `cairnlight_shapes_test`: steps, door both halves, close through the doorway, refuse, all put by the look, two halves, ladder up and off at the top, shelter with the door open and shut |
 | 9 | **Saves**: a world of version 2 with a door (open and closed), shutter, ladder, a flight of stairs and half blocks; one of version 1; one with 70 KB of changes (the budget); save, load, the same ids; the satchel | control: `turn_old` left out |
 | 10 | Guide: the table of section 2 with a picture, `vox_see` against `walk`, the closed sides, the sun; Cairnlight's page; `node tools/embed_console_docs.cjs` | |
 | 11 | Records, on purpose: `shader_pins` (6 of 92 move: cairnlight, `sunlit`, `sun_view`, `far_view`), `jit_level0_golden`, the docs fuzz row, `gl_counts`, `node tools/build_web_carts.cjs`; `cairnlight_make_page_test` counts 36 recipes | |
