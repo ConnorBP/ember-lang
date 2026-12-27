@@ -66,8 +66,7 @@ fn fw_set_stage(s: i64) {
 fn fw_wake_begin(fresh: bool) {
  fw_ws = 1; fw_wk = 0; fw_wt = 0; fw_stall = 0; fw_lit = 0; fw_rounds = 0;
  fw_t0 = fresh ? fw_tk : fw_tk - 100000;
- fw_wake_posts();
- if (fresh) { fw_set_stage(1); fw_ring(); }
+ if (fresh) { fw_wake_posts(); fw_set_stage(1); fw_ring(); }
 }
 fn fw_wake_step() {
  if (fw_wt > 0) { fw_wt -= 1; return; }
@@ -402,8 +401,11 @@ fn fw_flame_held() -> bool { return fi_ps == FP_HAND || hand_glows(hand_held());
 fn fw_relight(i: i64) { fw_st[i] = W_IDLE; fw_tm[i] = 20; fw_kd[i] = 0; sfx_light(); }
 fn lw_use(id: i64, x: i64, y: i64, z: i64) -> bool {
  if (fw_on == 0) { return false; }
+ if (id == B_BELL) { fw_ring(); return true; }
+ fi_sync();
+ if (id != 0 && (usable(id) || id == B_POT || fi_bowl_at(x, y, z) >= 0)) { return false; }
  let i: i64 = fw_in_front(3);
- if (i < 0) { if (id == B_BELL) { fw_ring(); return true; } return false; }
+ if (i < 0) { return false; }
  if (fw_st[i] == W_COLD) { fw_say(i, 0 - 1); return true; }
  if (fw_st[i] == W_LOST) {
   if (fw_flame_held()) { fw_relight(i); fw_say(i, 0 - 3); } else { fw_say(i, 0 - 2); }

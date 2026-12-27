@@ -82,6 +82,8 @@ fn tick() {
     if (op == 28) { fw_ws = 0 - 5; }
     if (op == 29) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; let u0: i64 = 0; lw_tick(); } }
     if (op == 30) { fw_far_draw(); tracen(fi_sx); tracen(fi_sy); }
+    if (op == 40) { g_mode = M_PLAY; fw_sp_t = 0; zt_view(); g_hit = pick_at(REACH); tracen(aimed_id()); tracen(do_use_target() ? 1 : 0); tracen(fw_sp_t); tracen(g_mode == M_BAG ? 1 : 0); g_mode = M_PLAY; }
+    if (op == 41) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); }
 }
 `;
 async function build(extra) {
@@ -144,6 +146,22 @@ async function partA() {
   g.cmd(15, 16384);
   let u = g.cmd(12);
   check(u[0] === 1 && u[1] === -1 && u[2] > 0, 'USE on a cold Wick answers with the cold line (code -1)');
+  // the real USE button (do_use_target): a workstone pointed at, with a Wick sitting beside the line of sight, opens the workstone; the Wick answers when the ground is pointed at
+  {
+    const ux = g.vx + 9, uz = g.vz - 14;                      // open ground north of the square
+    g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
+    for (let dx = 0; dx <= 3; dx++) for (let dz = 0; dz <= 1; dz++) { g.cmd(9, ux + dx, g.vy, uz + dz, 0); g.cmd(9, ux + dx, g.vy + 1, uz + dz, 0); }
+    g.cmd(41, 0, ux + 1, g.vy, uz + 1);                       // Wick 0 one block ahead, one to the side
+    g.cmd(9, ux + 2, g.vy + 1, uz, K.B_WORKSTONE);
+    g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
+    let d = g.cmd(40);
+    check(d[0] === K.B_WORKSTONE && d[1] === 1 && d[2] === 0 && d[3] === 1, 'USE on a workstone with a Wick beside it opens the workstone, the Wick does not take the button (aimed ' + d[0] + ', used ' + d[1] + ', speech ' + d[2] + ', bag ' + d[3] + ')');
+    g.cmd(9, ux + 2, g.vy + 1, uz, 0);
+    g.ready(ux, g.vy, uz, 16384, 0); g.cmd(15, 16384);
+    d = g.cmd(40);
+    check(d[1] === 1 && d[2] > 0 && d[3] === 0, 'the same place without the workstone: USE reaches the Wick (used ' + d[1] + ', speech ' + d[2] + ')');
+    g.cmd(41, 0, Math.floor(wx.x / 256), g.vy, Math.floor(wx.z / 256));
+  }
   // ---- the fire burns: the village wakes ----
   g.cmd(4, 0, 0);
   r = g.run(1);
@@ -156,6 +174,11 @@ async function partA() {
   check(K.B_BELL === 113, 'the bell is block 113');
   const wk = g.wicks().slice(0, r.n);
   check(wk.every((c) => c.st !== W.COLD), 'the Wicks are awake');
+  // the lamp and the bell are set once, at the waking: dug away, they do not grow again when the village is left and found again (no lamps for nothing)
+  for (let dy = 0; dy <= 2; dy++) { g.cmd(9, g.vx + 2, g.vy + dy, g.vz + 2, 0); g.cmd(9, g.vx - 2, g.vy + dy, g.vz - 2, 0); }
+  g.ready(g.vx, g.vy, g.vz + 150); g.run(200);
+  g.ready(g.vx, g.vy, g.vz - 22); r = g.run(600);
+  check(r.on === 1 && r.ws >= 1 && g.get(g.vx + 2, g.vy + 2, g.vz + 2) !== K.B_LAMP && g.get(g.vx - 2, g.vy + 2, g.vz - 2) !== K.B_BELL && g.get(g.vx + 2, g.vy, g.vz + 2) === 0, 'a lamp and a bell that were dug away do not come back when the village is found again');
   // the stage is in the fire's entry and nothing else is saved
   g.cmd(19);
   // ---- state: the stage is kept in the fire list; the windows are not a list ----
