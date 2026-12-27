@@ -5,6 +5,7 @@
 #
 # Usage:
 #   bash console/linux/test_qemu_oldglibc.sh --build-dir build_ans13 [--sysroot DIR] [--host-bin x64/ember_pocket_native] [--zip dist.zip] [--full-headless]
+#   bash console/linux/test_qemu_oldglibc.sh --host --build-dir build_x64
 #
 #   --build-dir DIR   configured with toolchain-aarch64-rk3326-oldglibc.cmake (built here if the binaries are missing)
 #   --sysroot DIR     default ~/sysroots/debian-buster-arm64
@@ -14,13 +15,17 @@
 #   --full-headless   also run the console_headless_test golden run under QEMU (about 47 minutes; progress every 5 minutes). Every failing
 #                     check must be one of the two known wall-clock limits (see PIN_WALLCLOCK below), and the summary must agree.
 #                     Without it step 6 is skipped and the script says so.
+#   --host            the rehearsal on this machine: --build-dir is a build for THIS machine (with the console and SDL2), and steps 2 to 4 run
+#                     its programs directly: no QEMU, no sysroot, no ELF checks, no old-glibc self-test. It keeps the values pinned below
+#                     (frame hashes, the window layout, the launcher's order) true on every pull request, so that the weekly QEMU run
+#                     fails only for a reason of the old-glibc build. Ends with "test_qemu_oldglibc: PASS (host rehearsal ...)".
 # The default run (steps 1-5) takes a few minutes and ends with "test_qemu_oldglibc: PASS (steps 1-5; step 6 skipped)".
 #
 # This script creates scratch under mktemp -d and never deletes anything (no recursive removal); scratch is /tmp, the path is printed.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BUILD_DIR=""; SYSROOT="$HOME/sysroots/debian-buster-arm64"; HOST_BIN=""; ZIP=""; FULL_HT=0
+BUILD_DIR=""; SYSROOT="$HOME/sysroots/debian-buster-arm64"; HOST_BIN=""; ZIP=""; FULL_HT=0; HOST=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-dir) BUILD_DIR="${2:-}"; shift 2 ;;
@@ -28,23 +33,32 @@ while [ $# -gt 0 ]; do
         --host-bin) HOST_BIN="${2:-}"; shift 2 ;;
         --zip) ZIP="${2:-}"; shift 2 ;;
         --full-headless) FULL_HT=1; shift ;;
+        --host) HOST=1; shift ;;
         --skip-headless-test) shift ;;   # old spelling: step 6 is skipped by default now
-        --help|-h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument '$1'" >&2; exit 2 ;;
     esac
 done
 [ -n "$BUILD_DIR" ] || { echo "error: --build-dir is required" >&2; exit 2; }
 case "$BUILD_DIR" in /*) ;; *) BUILD_DIR="$PWD/$BUILD_DIR" ;; esac
-[ -d "$SYSROOT/lib/aarch64-linux-gnu" ] || { echo "error: no sysroot at $SYSROOT" >&2; exit 1; }
-command -v qemu-aarch64 >/dev/null || { echo "error: qemu-aarch64 not found" >&2; exit 1; }
+if [ "$HOST" = 0 ]; then
+    [ -d "$SYSROOT/lib/aarch64-linux-gnu" ] || { echo "error: no sysroot at $SYSROOT" >&2; exit 1; }
+    command -v qemu-aarch64 >/dev/null || { echo "error: qemu-aarch64 not found" >&2; exit 1; }
+fi
 
 NATIVE="$BUILD_DIR/ember_pocket_native"; BOOT="$BUILD_DIR/console_bootloader_test"; HEADLESS="$BUILD_DIR/console_headless_test"
-if [ ! -x "$NATIVE" ] || [ ! -x "$BOOT" ] || [ ! -x "$HEADLESS" ]; then
+if [ "$HOST" = 1 ]; then   # the rehearsal is a ctest (oldglibc_pins_host): it builds nothing
+    { [ -x "$NATIVE" ] && [ -x "$BOOT" ]; } || { echo "error: --host needs ember_pocket_native and console_bootloader_test in $BUILD_DIR" >&2; exit 1; }
+elif [ ! -x "$NATIVE" ] || [ ! -x "$BOOT" ] || [ ! -x "$HEADLESS" ]; then
     cmake --build "$BUILD_DIR" -j "$(nproc)" --target ember_pocket_native console_bootloader_test console_headless_test
 fi
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ember_oldglibc.XXXXXX")"
 echo "scratch: $TMP (kept)"
 
+if [ "$HOST" = 1 ]; then
+echo "== [1/6] (host rehearsal: no ELF checks, no QEMU, no old-glibc self-test)"
+qemu_q() { "$@"; }
+else
 echo "== [1/6] ELF checks (glibc <= 2.28, static libstdc++, NEEDED allow-list)"
 ALLOWED_NEEDED="libSDL2-2.0.so.0 libm.so.6 libpthread.so.0 libdl.so.2 libc.so.6 ld-linux-aarch64.so.1"
 for b in "$NATIVE" "$BOOT" "$HEADLESS"; do
@@ -72,13 +86,16 @@ qemu_q() { "${Q[@]}" "$@" 2> >(grep -v 'no version information available' >&2); 
 Q=(qemu-aarch64 -cpu cortex-a35 -L "$SYSROOT" -E "LD_LIBRARY_PATH=$STUBS:$SYSROOT/usr/lib/aarch64-linux-gnu:$SYSROOT/lib/aarch64-linux-gnu")
 qemu_ver="$(qemu-aarch64 --version | head -1)"; echo "  emulator: $qemu_ver, -cpu cortex-a35, guest root $SYSROOT"
 echo "  guest glibc: $(strings -a "$SYSROOT/lib/aarch64-linux-gnu/libc-2.28.so" | grep -m1 'GNU C Library')"
+fi
 
 echo "== [2/6] console_bootloader_test under QEMU"
 qemu_q "$BOOT" | tail -2
 
+if [ "$HOST" = 0 ]; then
 echo "== [2b] oldglibc_selftest (exceptions via the gcc 8 unwinder, threads, timed waits, arc4random / __libc_single_threaded shims)"
 [ -x "$BUILD_DIR/oldglibc_selftest" ] || cmake --build "$BUILD_DIR" --target oldglibc_selftest
 qemu_q "$BUILD_DIR/oldglibc_selftest"
+fi
 echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 12 pinned host values$([ -n "$HOST_BIN" ] && echo " and the live host build")"
 # A PRIVATE copy of the carts. The binary arms a boot-watchdog marker (launcher.booting) in the scripts dir while it loads the launcher
 # override and clears it after the first good tick; a run that dies in between (here: SDL_Init failing after "BOOT launcher") leaves the
@@ -87,8 +104,8 @@ echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 12 
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
-declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=4df2524b [homefire]=8450cd5a [sunward]=f55ac0ac [tidewatch]=e7001dac [updraft]=9e082aa5
-                    [warmlings]=4a6d1f56 [cinder_run]=603f96d7 [lantern_wall]=a1c8c739 [ember_pinball]=342d3305 [spire_flight]=cbd822a6 [steamworks]=b247ea9a)
+declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=80282476 [homefire]=8450cd5a [sunward]=92ad14e4 [tidewatch]=39def171 [updraft]=160bc352
+                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=442d5ddd [ember_pinball]=e122175c [spire_flight]=33c09fcc [steamworks]=7973bb84)
 # The launcher shows the carts in the order of their file names, four to a row. The buttons that reach one are computed from that order, so
 # a new cart does not shift them (ROOM 404 did, unseen: the wrong games were pinned), and every run must end in the cart it names.
 ORDER="$(cd "$SCRIPTS" && ls -- *.ember | sed 's/\.ember$//' | grep -v -x launcher | LC_ALL=C sort)"
@@ -100,23 +117,33 @@ launch_input() {  # launch_input CART: Down once a row, Right once a column, the
     [ "$n" = 0 ] || t=$((t + 2))
     echo "$out$t:16,$((t + 1)):0"
 }
+WHERE="aarch64/glibc2.28"; [ "$HOST" = 1 ] && WHERE="this machine's build"
+stale=""
 for cart in cairnlight glasskey_hall homefire sunward tidewatch updraft warmlings cinder_run lantern_wall ember_pinball spire_flight steamworks; do
     inp="$(launch_input "$cart")"
     arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
     arm_fnv="$(echo "$arm" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     [ -n "$arm_fnv" ] || { echo "FAIL: no fb_fnv for $cart" >&2; echo "$arm" >&2; exit 1; }
     echo "$arm" | grep -q "DONE cart=$cart " || { echo "FAIL: the launcher did not start $cart" >&2; echo "$arm" >&2; exit 1; }
-    [ "$arm_fnv" = "${PIN_FNV[$cart]}" ] || { echo "FAIL: $cart aarch64 fb_fnv=$arm_fnv, pinned ${PIN_FNV[$cart]}" >&2; exit 1; }
+    if [ "$arm_fnv" != "${PIN_FNV[$cart]}" ]; then
+        echo "FAIL: $cart $WHERE fb_fnv=$arm_fnv, pinned ${PIN_FNV[$cart]}" >&2
+        # the rehearsal goes through all twelve, so that one run tells every value to renew
+        if [ "$HOST" = 1 ]; then stale="$stale [$cart]=$arm_fnv"; continue; fi
+        exit 1
+    fi
     if [ -n "$HOST_BIN" ]; then
         host="$("$HOST_BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/host_$cart" --seed 42 --ticks 55 --input "$inp")"
         host_fnv="$(echo "$host" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         [ "$host_fnv" = "$arm_fnv" ] || { echo "FAIL: $cart host=$host_fnv aarch64=$arm_fnv" >&2; exit 1; }
         echo "  [parity ok] launcher -> $cart: x64 host=$host_fnv == aarch64/glibc2.28=$arm_fnv"
     else
-        echo "  [pinned ok] launcher -> $cart: aarch64/glibc2.28 fb_fnv=$arm_fnv == the pinned host value (no --host-bin)"
+        echo "  [pinned ok] launcher -> $cart: $WHERE fb_fnv=$arm_fnv == the pinned host value (no --host-bin)"
     fi
 done
 
+if [ -n "$stale" ]; then
+    echo "FAIL: a game's first frames changed. If that was meant, put these into PIN_FNV in $0:$stale" >&2; exit 1
+fi
 echo "== [4/6] real SDL2 2.0.9 (dummy video/audio) on the 720x720 ANS13 window"
 win="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sdl_sv" --width 720 --height 720 --border handheld --seed 42 --ticks 5 --dump-window-ppm "$TMP/sdl720.ppm" 2>&1)" || { echo "$win" >&2; echo "FAIL: SDL run" >&2; exit 1; }
 echo "$win" | grep -E 'WINDOW|warning' || true
@@ -127,10 +154,12 @@ hf="$(echo "$hl" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"; sf="$(echo "$
 [ -n "$hf" ] && [ "$hf" = "$sf" ] || { echo "FAIL: SDL vs headless hash ($sf vs $hf)" >&2; exit 1; }
 echo "  [ok] SDL2 window run == headless (fb_fnv=$sf)"
 chord="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/ch_sv" --width 720 --height 720 --seed 42 --ticks 140 --input "10:8,11:0,14:8,15:0,20:16,21:0,40:192,66:0,70:192")"
-[ "$(echo "$chord" | grep -c 'BOOT launcher')" = 2 ] && echo "$chord" | grep -q 'LAUNCH t=20 target=homefire' || { echo "$chord" >&2; echo "FAIL: chord lifecycle" >&2; exit 1; }
+# two rows down, then A: the ninth game of the launcher's order (a fixed name here went stale when a game was added before it)
+chord_cart="$(echo "$ORDER" | sed -n 9p)"
+[ "$(echo "$chord" | grep -c 'BOOT launcher')" = 2 ] && echo "$chord" | grep -q "LAUNCH t=20 target=$chord_cart " || { echo "$chord" >&2; echo "FAIL: chord lifecycle" >&2; exit 1; }
 ft="$(echo "$chord" | sed -n 's/.*ticks=\([0-9]*\).*/\1/p' | tail -1)"
 [ -n "$ft" ] && [ "$ft" -lt 140 ] || { echo "FAIL: Select+Start did not quit (ticks=$ft)" >&2; exit 1; }
-echo "  [ok] Select+Start chord: launcher -> homefire -> menu -> quit at tick $ft"
+echo "  [ok] Select+Start chord: launcher -> $chord_cart -> menu -> quit at tick $ft"
 # the synth's rate: the AUDIO line prints the scheduler's own rate, so a scheduler left at its default would show here
 aud="$(echo "$win" | grep '^AUDIO ' || true)"
 echo "$aud" | grep -q '^AUDIO driver=dummy rate=48000 requested=48000 have=48000 hw=0 source=default ' || { echo "$win" >&2; echo "FAIL: AUDIO line without EMBER_POCKET_AUDIO_RATE (want rate=48000 source=default): $aud" >&2; exit 1; }
@@ -138,12 +167,18 @@ aud="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy EMBER_POCKET_AUDIO_RATE=32000
 echo "$aud" | grep -q '^AUDIO driver=dummy rate=32000 requested=32000 have=32000 hw=0 source=env ' || { echo "FAIL: AUDIO line with EMBER_POCKET_AUDIO_RATE=32000: $aud" >&2; exit 1; }
 echo "  [ok] AUDIO line: rate=48000 by default, rate=32000 with EMBER_POCKET_AUDIO_RATE=32000"
 
+if [ "$HOST" = 1 ]; then
+    echo "test_qemu_oldglibc: PASS (host rehearsal: steps 2 to 4 on this machine's build, nothing under QEMU)"
+    exit 0
+fi
 if [ -n "$ZIP" ]; then
     echo "== [5/6] packaged zip: unpack and run headless"
     mkdir -p "$TMP/zip"; unzip -q "$ZIP" -d "$TMP/zip"
     out="$(qemu_q "$TMP/zip/emberpocket/ember_pocket_native" --headless --scripts-dir "$TMP/zip/emberpocket/scripts" --saves-dir "$TMP/zip/emberpocket/saves" --seed 42 --ticks 55 --input "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0")"
-    echo "$out" | grep -q 'DONE cart=last_ember ticks=55 launches=1' || { echo "$out" >&2; echo "FAIL: zip run" >&2; exit 1; }
-    echo "  [ok] zip binary ran launcher -> last_ember"
+    # one row down, three to the right, then A: the eighth game of the zip's own list
+    zip_cart="$(cd "$TMP/zip/emberpocket/scripts" && ls -- *.ember | sed 's/\.ember$//' | grep -v -x launcher | LC_ALL=C sort | sed -n 8p)"
+    echo "$out" | grep -q "DONE cart=$zip_cart ticks=55 launches=1" || { echo "$out" >&2; echo "FAIL: zip run" >&2; exit 1; }
+    echo "  [ok] zip binary ran launcher -> $zip_cart"
 else
     echo "== [5/6] (no --zip)"
 fi
