@@ -135,6 +135,41 @@ int main(int argc, char** argv) {
   body::size(0, 154, 434, 1); body::set(0, 9 * 256, 256, 8 * 256); int climbs = 0; std::string path; for (int t = 0; t < 160; ++t) { body::vel(0, 0, body::get(0, 4), 288); const int64_t r = body::step(0); climbs += (r >> 6) & 1; if (t % 10 == 0) path += " " + std::to_string(body::get(0, 1)); }
   printf("stair: ends at y %lld z %lld after %d climbs:%s\n", (long long)body::get(0, 1), (long long)body::get(0, 2), climbs, path.c_str());
   CHECK(body::get(0, 1) == 6 * 256 + 128, "the body did not end on the slabs");
+  // 6. paths (creatures): up a flight of stairs, over a floor of low slabs, through an open door and not through a closed one
+  {
+    auto cellp = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
+    // walks from `from` toward `to` the way a creature does; true when it arrives
+    auto route = [&](int fx, int fy, int fz, int tx, int ty, int tz) {
+      int64_t u; if (vx::path(cellp(tx, ty, tz), 24, &u) < 0) return false;
+      int64_t at = cellp(fx, fy, fz);
+      for (int n = 0; n < 200; ++n) { if (at == cellp(tx, ty, tz)) return true; at = vx::toward(at & 255, (at >> 8) & 255, (at >> 16) & 255, &u); if (at < 0) return false; }
+      return false; };
+    auto room = [&](int doorid) {   // a floor, a wall across at z 10 with a doorway at x 5 (two blocks high) holding `doorid` (0 = open air)
+      vx::reset(); looks(true); world(32, 16, 32); vx::path_reset();
+      for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
+      for (int x = 0; x < 32; ++x) for (int y = 1; y <= 3; ++y) setb(x, y, 10, 1);
+      if (doorid) { setb(5, 1, 10, doorid); setb(5, 2, 10, doorid); } else { setb(5, 1, 10, 0); setb(5, 2, 10, 0); } };
+    room(0); const bool air = route(5, 1, 5, 5, 1, 15);
+    room(16); const bool shut = route(5, 1, 5, 5, 1, 15);          // a closed door: a thin panel, the cell is not free
+    room(20); const bool open = route(5, 1, 5, 5, 1, 15);          // an open door (shape 16, a leaf): the cell is free to walk through
+    CHECK(air, "paths: no way through an empty doorway"); CHECK(!shut, "paths: a way through a closed door"); CHECK(open, "paths: no way through an open door");
+    // a flight of stairs up to a platform two blocks high; without it no way
+    auto flight = [&](bool stairs) {
+      vx::reset(); looks(true); world(32, 16, 32); vx::path_reset();
+      for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
+      for (int x = 12; x < 32; ++x) for (int z = 0; z < 32; ++z) for (int y = 1; y <= 2; ++y) setb(x, y, z, 1);
+      if (stairs) { for (int z = 0; z < 32; ++z) { setb(9, 1, z, 12); setb(10, 1, z, 1); setb(10, 2, z, 12); setb(11, 1, z, 1); setb(11, 2, z, 1); setb(11, 3, z, 12); } }
+      return route(4, 1, 5, 14, 3, 5); };
+    const bool up = flight(true), none = flight(false);
+    CHECK(up, "paths: no way up a flight of stairs"); CHECK(!none, "paths: a way up a wall two blocks high");
+    // a floor of low slabs over the ground: walked across, one level up from the ground beside it
+    vx::reset(); looks(true); world(32, 16, 32); vx::path_reset();
+    for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
+    for (int x = 8; x < 20; ++x) for (int z = 4; z < 20; ++z) setb(x, 1, z, 10);
+    const bool slabs = route(2, 1, 6, 15, 1, 15);
+    CHECK(slabs, "paths: no way over a floor of slabs");
+    printf("paths: empty doorway %d, closed door %d (must be 0), open door %d, stairs %d, wall %d (must be 0), slabs %d\n", air, shut, open, up, none, slabs);
+  }
   // control: the same flight with plain cubes for steps ends elsewhere (a stair is half a block a step)
   { vx::reset(); looks(true); world(32, 32, 32); for (int x = 0; x < 32; ++x) for (int z = 0; z < 32; ++z) setb(x, 0, z, 1);
     for (int k = 0; k < 5; ++k) for (int w = 0; w < 2; ++w) { setb(8 + w, 1 + k, 10 + k, 1); for (int y = 1; y <= k; ++y) setb(8 + w, y, 10 + k, 1); }
