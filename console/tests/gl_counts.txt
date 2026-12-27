@@ -3,6 +3,7 @@
 array_far 12 9 2 46080
 arrays 12 9 3 48128
 bits 12 9 1 23040
+block_shapes 14 13 2 46080
 cairnlight 13 11 2 46080
 coarse 12 9 2 46080
 drift_rock 12 9 2 46080
