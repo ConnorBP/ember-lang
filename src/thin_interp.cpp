@@ -21,6 +21,7 @@
 //   - Try/catch: TryCatch / CatchCleanup / CatchEntry / Throw
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
+#include "native_call_generic.hpp"
 #include "trap_locs.hpp"    // GA-DIAG-04: make_trap_frame
 #include "checked_arith.hpp"
 #include "num_convert.hpp"
@@ -34,6 +35,8 @@
 #include <cstdio>
 #include <cstdlib>         // std::getenv
 #include <unordered_map>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <exception>
 #include <string>
@@ -127,31 +130,95 @@ static bool is_plain_bool(const Type* t) {
     return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
            t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
 }
-static int64_t normalize_int(int64_t v, const Type* t) {
-    if (is_plain_bool(t)) return int64_t(uint64_t(v) & 0xFF);
-    if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return v;
-    int bits = int_bits(t);
-    if (bits >= 64) return v;
-    if (t->is_uint()) return int64_t(zero_extend(v, bits));
-    return sign_extend(v, bits);
+// Type::is_int() and friends live in another file and cost a call each: the switch below is the same decision made on the
+// type's own fields, so the hot path (every register write and read) stays inline.
+static inline int64_t normalize_int(int64_t v, const Type* t) {
+    if (!t) return v;
+    int bits;
+    bool is_unsigned;
+    switch (t->prim) {
+    case Prim::I8:  bits = 8;  is_unsigned = false; break;
+    case Prim::I16: bits = 16; is_unsigned = false; break;
+    case Prim::I32: bits = 32; is_unsigned = false; break;
+    case Prim::U8:  bits = 8;  is_unsigned = true;  break;
+    case Prim::U16: bits = 16; is_unsigned = true;  break;
+    case Prim::U32: bits = 32; is_unsigned = true;  break;
+    case Prim::Bool:
+        if (is_plain_bool(t)) return int64_t(uint64_t(v) & 0xFF);
+        return v;
+    default: return v;   // 64-bit integers, floats, void: nothing to narrow
+    }
+    if (t->is_fn_handle || t->is_slice || t->is_lambda || t->array_len != 0 || !t->struct_name.empty()) return v;
+    return is_unsigned ? int64_t(zero_extend(v, bits)) : sign_extend(v, bits);
 }
 
 // ─── the interpreter frame + vreg state ───
+// Per-thread bump arena for one interpreter invocation's blocks (the frame and
+// the two dense VReg tables). Blocks are handed out zeroed and released in
+// LIFO order by the owning InterpCtx (its destructor rewinds to the mark taken
+// on entry, also while a trap unwinds). Chunks never move, so a pointer into a
+// live block stays valid across nested calls; they are kept for reuse, so a
+// call does not allocate once the thread has reached its deepest recursion.
+struct InterpArena {
+    struct Chunk { std::unique_ptr<uint8_t[]> mem; size_t size = 0; size_t used = 0; };
+    std::vector<Chunk> chunks;
+    size_t cur = 0;   // index of the chunk being filled
+    struct Mark { size_t chunk; size_t used; };
+    Mark mark() const { return {cur, chunks.empty() ? 0 : chunks[cur].used}; }
+    void rewind(Mark m) {
+        for (size_t i = m.chunk + 1; i <= cur && i < chunks.size(); ++i) chunks[i].used = 0;
+        cur = m.chunk;
+        if (!chunks.empty()) chunks[cur].used = m.used;
+        // Nothing live any more (the outermost invocation returned): give the extra chunks back, so a deep recursion's
+        // memory does not stay with the thread (the first chunk stays: most ticks fit in it).
+        if (m.chunk == 0 && m.used == 0 && chunks.size() > 1) chunks.resize(1);
+    }
+    void* alloc_zero(size_t n) {
+        n = (n + 15) & ~size_t(15);
+        if (n == 0) n = 16;
+        for (;;) {
+            if (!chunks.empty()) {
+                Chunk& c = chunks[cur];
+                if (c.size - c.used >= n) {
+                    void* p = c.mem.get() + c.used;
+                    c.used += n;
+                    std::memset(p, 0, n);
+                    return p;
+                }
+                if (cur + 1 < chunks.size()) { ++cur; chunks[cur].used = 0; continue; }
+            }
+            Chunk c;
+            c.size = std::max<size_t>(n, size_t(1) << 20);
+            c.mem.reset(new uint8_t[c.size + 16]);
+            // 16-align the usable start
+            uintptr_t a = reinterpret_cast<uintptr_t>(c.mem.get());
+            size_t pad = (16 - (a & 15)) & 15;
+            (void)pad;
+            c.used = 0;
+            chunks.push_back(std::move(c));
+            cur = chunks.size() - 1;
+        }
+    }
+};
+thread_local InterpArena t_interp_arena;
+
 struct InterpFrame {
     // The frame buffer: frame_size bytes, addressed as base + frame_off (off
     // is negative). Allocated on the C++ heap (survives recursive calls; the
     // callee's frame is a separate buffer).
-    std::vector<uint8_t> buf;
+    uint8_t* buf_ = nullptr;   // zeroed block from the invocation arena (InterpArena)
     int32_t frame_size = 0;
-    explicit InterpFrame(int32_t sz) : buf(size_t(sz > 0 ? sz : 0), 0), frame_size(sz) {}
+    InterpFrame() = default;
+    uint8_t* data() { return buf_; }
+    const uint8_t* data() const { return buf_; }
 
     // Raw byte pointer to a frame slot: base + off (off negative).
     uint8_t* addr(int32_t off) {
         // off is rbp-negative (<=0); base + off indexes into the buffer.
-        return buf.data() + intptr_t(frame_size) + intptr_t(off);
+        return buf_ + intptr_t(frame_size) + intptr_t(off);
     }
     const uint8_t* addr(int32_t off) const {
-        return buf.data() + intptr_t(frame_size) + intptr_t(off);
+        return buf_ + intptr_t(frame_size) + intptr_t(off);
     }
     // True when [off, off+len) lies inside the frame buffer.
     bool in_range(int32_t off, int64_t len) const {
@@ -172,15 +239,30 @@ struct InterpFrame {
     int64_t load_int(int32_t off, int32_t width, bool signed_) const {
         check_slot(off, width);
         const uint8_t* p = addr(off);
+        (void)signed_;   // the caller sign-extends via normalize
+        // the byte order is little-endian on every target (a memcpy of the width is the same value as composing the bytes)
+        switch (width) {
+            case 8: { uint64_t v; std::memcpy(&v, p, 8); return int64_t(v); }
+            case 4: { uint32_t v; std::memcpy(&v, p, 4); return int64_t(v); }
+            case 2: { uint16_t v; std::memcpy(&v, p, 2); return int64_t(v); }
+            case 1: return int64_t(p[0]);
+            default: break;
+        }
         uint64_t v = 0;
         for (int i = 0; i < width; ++i) v |= uint64_t(p[i]) << (8 * i);
-        if (signed_) return int64_t(v);  // caller sign-extends via normalize
         return int64_t(v);
     }
     void store_int(int32_t off, int32_t width, int64_t val) {
         check_slot(off, width);
         uint8_t* p = addr(off);
-        uint64_t u = uint64_t(val);
+        const uint64_t u = uint64_t(val);
+        switch (width) {
+            case 8: std::memcpy(p, &u, 8); return;
+            case 4: { uint32_t v = uint32_t(u); std::memcpy(p, &v, 4); return; }
+            case 2: { uint16_t v = uint16_t(u); std::memcpy(p, &v, 2); return; }
+            case 1: p[0] = uint8_t(u); return;
+            default: break;
+        }
         for (int i = 0; i < width; ++i) p[i] = uint8_t(u >> (8 * i));
     }
     // 8-byte load/store (the scalar slot width; mirrors frame_load64/store64).
@@ -261,6 +343,56 @@ thread_local Loc t_interp_trap_loc{0, 0};
 thread_local int t_interp_trap_nops = 0;
 thread_local int64_t t_interp_trap_ops[2] = {0, 0};
 
+// The per-function side tables of the interpreter, kept on the ThinFunction
+// itself (so they die with it: a swapped or dropped module frees them).
+} // namespace (anonymous)
+struct ThinFunction::InterpSide {
+    uint32_t nv = 0;                         // VReg table size: max VReg + 2
+    size_t n_instrs = 0;                     // fingerprint of the function the tables were made for
+    int32_t frame_size = 0;
+    std::shared_ptr<gc::GcFrameMap> gc_map;  // null when the function has no GC roots
+    bool entry_has_budget_check = false;     // block 0 holds an explicit BudgetCheck
+    int64_t entry_cost = 0;                  // the coarse entry charge: instructions + blocks
+};
+namespace {
+constexpr VReg kInterpMaxVReg = VReg(1) << 22;   // the largest register number the interpreter makes tables for
+const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f) {
+    size_t n = f.blocks.size() + f.frame.gc_ptr_frame_offs.size();
+    for (const ThinBlock& b : f.blocks) n += b.instrs.size();
+    ThinFunction::InterpSide* sd = f.interp_side.p.get();
+    if (sd && sd->n_instrs == n && sd->frame_size == f.frame.frame_size) return *sd;
+    auto ns = std::make_shared<ThinFunction::InterpSide>();
+    ns->n_instrs = n;
+    ns->frame_size = f.frame.frame_size;
+    VReg mx = 0;
+    auto see = [&](VReg v) { if (v > mx) mx = v; };
+    for (const ThinBlock& b : f.blocks) {
+        for (const ThinInstr& in : b.instrs) {
+            see(in.dst); see(in.src1); see(in.src2);
+            for (VReg a : in.args) see(a);
+        }
+        see(b.term.cond); see(b.term.ret);
+    }
+    // A register number far beyond anything the lowering can make (it stops at 131072 instructions for one function) is a
+    // malformed function: its dense tables would be gigabytes for every call, and on a 32-bit target their byte count would
+    // wrap. Refuse it here, before anything is allocated.
+    if (mx > kInterpMaxVReg)
+        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg number beyond the interpreter's limit");
+    ns->nv = mx + 2;
+    if (!f.blocks.empty())
+        for (const ThinInstr& in : f.blocks[0].instrs)
+            if (in.op == ThinOp::BudgetCheck) { ns->entry_has_budget_check = true; break; }
+    for (const ThinBlock& b : f.blocks) ns->entry_cost += int64_t(b.instrs.size()) + 1;
+    if (!f.frame.gc_ptr_frame_offs.empty()) {
+        ns->gc_map = std::make_shared<gc::GcFrameMap>();
+        ns->gc_map->offs = f.frame.gc_ptr_frame_offs;
+    } else if (f.frame.gc_rec_off != 0) {
+        ns->gc_map = std::make_shared<gc::GcFrameMap>();
+    }
+    f.interp_side.p = ns;
+    return *ns;
+}
+
 // ─── the interpreter context (one per interpret_thin invocation) ───
 struct InterpCtx {
     const ThinFunction& thf;
@@ -271,8 +403,21 @@ struct InterpCtx {
     const InterpHandleRecords* handle_records;
 
     InterpFrame frame;
-    std::unordered_map<VReg, VRegInfo> vregs;
-    std::unordered_map<VReg, VRegValue> val_vals;  // fallback for frame_off==0
+    // Dense per-invocation tables indexed by VReg (zeroed block from the
+    // arena; an all-zero entry is exactly what an absent map entry was).
+    VRegInfo* vinfo = nullptr;
+    VRegValue* vval = nullptr;
+    uint32_t nv = 0;
+    const VRegInfo& vi(VReg v) const { static const VRegInfo z{}; return v < nv ? vinfo[v] : z; }
+    VRegInfo& vw(VReg v) {
+        if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
+        return vinfo[v];
+    }
+    const VRegValue& vv(VReg v) const { static const VRegValue z{}; return v < nv ? vval[v] : z; }
+    VRegValue& vvw(VReg v) {
+        if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
+        return vval[v];
+    }
 
     // The catch stack for THIS invocation. A Throw restores to the top entry.
     // Cross-frame throws unwind through the C++ call stack: each interpret_thin
@@ -288,7 +433,10 @@ struct InterpCtx {
     // survives recursive calls (built once per function). For simplicity +
     // thread-safety in the native single-threaded test, we build it fresh per
     // invocation when needed (cheap: a vector of int32_t).
-    std::shared_ptr<gc::GcFrameMap> gc_map;
+    bool entry_has_budget_check = false;
+    int64_t entry_cost = 0;
+    gc::GcFrameMap* side_gc_map = nullptr;   // the function's map, kept in its side table
+    InterpArena::Mark arena_mark{};
 
     // The struct-return dest (the hidden return-ptr slot), or null.
     void* struct_ret_dest = nullptr;
@@ -302,12 +450,23 @@ struct InterpCtx {
               context_t* e, const InterpCrossModuleTables* cm,
               const InterpHandleRecords* hr, void* srd)
         : thf(f), dispatch(d), ctx(c), ectx(e), cross_module_tables(cm),
-          handle_records(hr), frame(f.frame.frame_size), struct_ret_dest(srd) {
+          handle_records(hr), struct_ret_dest(srd) {
+        const ThinFunction::InterpSide& sd = interp_side_of(f);
+        arena_mark = t_interp_arena.mark();
+        const int32_t fs = f.frame.frame_size;
+        frame.frame_size = fs;
+        frame.buf_ = static_cast<uint8_t*>(t_interp_arena.alloc_zero(size_t(fs > 0 ? fs : 0)));
+        nv = sd.nv;
+        vinfo = static_cast<VRegInfo*>(t_interp_arena.alloc_zero(sizeof(VRegInfo) * nv));
+        vval = static_cast<VRegValue*>(t_interp_arena.alloc_zero(sizeof(VRegValue) * nv));
+        side_gc_map = sd.gc_map.get();
+        entry_has_budget_check = sd.entry_has_budget_check;
+        entry_cost = sd.entry_cost;
         // (in the body: a throwing member init never leaves depth bumped)
         lits = t_lit_arena;
         if (lits) lit_depth = lits->depth++;
     }
-    ~InterpCtx() { if (lits) --lits->depth; }
+    ~InterpCtx() { if (lits) --lits->depth; t_interp_arena.rewind(arena_mark); }
     InterpCtx(const InterpCtx&) = delete;
     InterpCtx& operator=(const InterpCtx&) = delete;
 
@@ -326,45 +485,44 @@ struct InterpCtx {
     // ─── vreg read/write (mirror emit_arm64's load_int_vreg / pin_int_dst) ───
     // Read a scalar int vreg's value (normalized to its type width).
     int64_t read_int_vreg(VReg v) {
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            int64_t raw = frame.load64(it->second.frame_off);
-            return normalize_int(raw, it->second.type);
+        const VRegInfo& vr = vi(v);
+        if (vr.frame_off != 0) {
+            int64_t raw = frame.load64(vr.frame_off);
+            return normalize_int(raw, vr.type);
         }
         // fallback: the value table (emit_arm64's "in x9" case)
-        auto vit = val_vals.find(v);
-        if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Int)
-            return normalize_int(vit->second.i, it != vregs.end() ? it->second.type : nullptr);
+        const VRegValue& vl = vv(v);
+        if (vl.kind == VRegValue::K::Int)
+            return normalize_int(vl.i, vr.type);
         return undefined_read(v);
     }
     // Read a float vreg's value (f32 or f64 per its type).
     double read_float_vreg(VReg v) {
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
-            return is_f32 ? double(frame.load_f32(it->second.frame_off))
-                          : frame.load_f64(it->second.frame_off);
+        const VRegInfo& vr = vi(v);
+        if (vr.frame_off != 0) {
+            bool is_f32 = vr.type && vr.type->prim == Prim::F32;
+            return is_f32 ? double(frame.load_f32(vr.frame_off))
+                          : frame.load_f64(vr.frame_off);
         }
-        auto vit = val_vals.find(v);
-        if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Float)
-            return vit->second.f;
+        const VRegValue& vl = vv(v);
+        if (vl.kind == VRegValue::K::Float)
+            return vl.f;
         return double(undefined_read(v));
     }
     // Read a slice/lambda vreg's {ptr, len} (two consecutive frame words).
     // v is the ptr vreg; the len lives at the same frame_off + 8 (emit_arm64's
     // pin_slice_dst convention) OR in v+1's frame slot.
     void read_slice_vreg(VReg v, int64_t& ptr, int64_t& len) {
-        auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
-            ptr = frame.load64(it->second.frame_off);
-            len = frame.load64(it->second.frame_off + 8);
+        const VRegInfo& vr = vi(v);
+        if (vr.frame_off != 0) {
+            ptr = frame.load64(vr.frame_off);
+            len = frame.load64(vr.frame_off + 8);
             return;
         }
-        auto vit = val_vals.find(v);
-        if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Int) {
-            ptr = vit->second.i;
-            auto lit = val_vals.find(v + 1);
-            len = (lit != val_vals.end()) ? lit->second.i : 0;
+        const VRegValue& vl = vv(v);
+        if (vl.kind == VRegValue::K::Int) {
+            ptr = vl.i;
+            len = vv(v + 1).i;
             return;
         }
         ptr = undefined_read(v); len = 0;
@@ -372,23 +530,22 @@ struct InterpCtx {
 
     // Write a scalar int dst vreg (mirrors pin_int_dst). If meta.frame_off != 0,
     // store to the frame slot + record; else store to the value table.
-    void write_int_dst(VReg dst, const ThinMeta& meta, const Type* ty, int64_t val) {
+    void write_int_dst(VReg dst, int32_t off, const Type* ty, int64_t val) {
         if (dst == 0) return;
         int64_t norm = normalize_int(val, ty);
-        int32_t off = meta.frame_off;
         if (off != 0) {
             frame.store64(off, norm);
-            vregs[dst] = {off, ty};
+            vw(dst) = {off, ty};
         } else {
-            vregs[dst] = {0, ty};
-            val_vals[dst].kind = VRegValue::K::Int;
-            val_vals[dst].i = norm;
+            vw(dst) = {0, ty};
+            VRegValue& vl = vvw(dst);
+            vl.kind = VRegValue::K::Int;
+            vl.i = norm;
         }
     }
     // Write a float dst vreg (mirrors pin_float_dst).
-    void write_float_dst(VReg dst, const ThinMeta& meta, const Type* ty, double val) {
+    void write_float_dst(VReg dst, int32_t off, const Type* ty, double val) {
         if (dst == 0) return;
-        int32_t off = meta.frame_off;
         const bool is_f32 = ty && ty->prim == Prim::F32;
         // An f32 vreg never carries extra precision: the frame path stores a
         // float, and the value-table path must hold the same rounded value
@@ -398,35 +555,36 @@ struct InterpCtx {
         if (off != 0) {
             if (is_f32) frame.store_f32(off, float(val));
             else        frame.store_f64(off, val);
-            vregs[dst] = {off, ty};
+            vw(dst) = {off, ty};
         } else {
-            vregs[dst] = {0, ty};
-            val_vals[dst].kind = VRegValue::K::Float;
-            val_vals[dst].f = val;
+            vw(dst) = {0, ty};
+            VRegValue& vl = vvw(dst);
+            vl.kind = VRegValue::K::Float;
+            vl.f = val;
         }
     }
     // Write a slice/lambda dst vreg {ptr, len} (mirrors pin_slice_dst).
-    void write_slice_dst(VReg dst, const ThinMeta& meta, const Type* ty,
+    void write_slice_dst(VReg dst, int32_t off, const Type* ty,
                          int64_t ptr, int64_t len) {
         if (dst == 0) return;
-        vregs[dst].type = ty;
-        int32_t off = meta.frame_off;
+        vw(dst).type = ty;
+        vw(dst + 1);   // range check before any store
         if (off != 0) {
             frame.store64(off, ptr);
             frame.store64(off + 8, len);
-            vregs[dst].frame_off = off;
-            vregs[dst + 1].frame_off = off + 8;
-            vregs[dst + 1].type = ty;
+            vw(dst).frame_off = off;
+            vw(dst + 1).frame_off = off + 8;
+            vw(dst + 1).type = ty;
         } else {
-            vregs[dst].frame_off = 0;
+            vw(dst).frame_off = 0;
             // the len word's entry too: a stale frame_off left on dst+1 (a
             // param seed, an earlier homed def) would win over the value
             // table in read_int_vreg(dst + 1) — the word a BoundsCheck reads
-            vregs[dst + 1] = {0, ty};
-            val_vals[dst].kind = VRegValue::K::Int;
-            val_vals[dst].i = ptr;
-            val_vals[dst + 1].kind = VRegValue::K::Int;
-            val_vals[dst + 1].i = len;
+            vw(dst + 1) = {0, ty};
+            vvw(dst).kind = VRegValue::K::Int;
+            vvw(dst).i = ptr;
+            vvw(dst + 1).kind = VRegValue::K::Int;
+            vvw(dst + 1).i = len;
         }
     }
 
@@ -454,15 +612,12 @@ struct InterpCtx {
         if (thf.frame.gc_ptr_frame_offs.empty() && thf.frame.gc_rec_off == 0) return;
         // Build the per-function GcFrameMap (cheap; cached would need a
         // thread-local side map — fresh per invocation is fine for W0).
-        gc_map = std::make_shared<gc::GcFrameMap>();
-        if (!thf.frame.gc_ptr_frame_offs.empty())
-            gc_map->offs = thf.frame.gc_ptr_frame_offs;
         gc_rec.prev = ectx->gc_frame_head;
         // frame_base is the rbp/x29-equivalent (the TOP of the frame buffer):
         // gc_ptr_frame_offs are negative, so the collector's base + off must
         // land inside [buf.data(), buf.data() + frame_size).
         gc_rec.frame_base = frame.addr(0);
-        gc_rec.map = gc_map.get();
+        gc_rec.map = side_gc_map;
         ectx->gc_frame_head = &gc_rec;
     }
     void gc_unlink_frame() {
@@ -486,7 +641,7 @@ struct InterpCtx {
 // `words` is one int64_t per ARG WORD in declaration order (slices = 2 words
 // {ptr, len}). The dispatcher consumes words per the sig's param types.
 struct NativeCallResult {
-    enum class K { None, Int, Float } kind = K::None;
+    enum class K { None, Int, Float, Unsupported } kind = K::None;   // Unsupported: no typed shape fits (nothing was called)
     int64_t i = 0;
     double f = 0.0;
 };
@@ -533,6 +688,70 @@ static NativeArgVal classify_native_arg(const Type* ty, int64_t word) {
     return v;
 }
 
+// The shape query (interp_native_shape_typed) walks the same dispatcher with a null function pointer: every call site then
+// calls a function of exactly its own type that does nothing, so the query calls no native and never calls through a
+// pointer of another type (in WebAssembly such a call is a trap, and the console's own check runs there too).
+template <class R, class... A> static R native_probe_fn(A...) { return R(); }
+template <class F> struct NativeProbe;
+template <class R, class... A> struct NativeProbe<R (*)(A...)> {
+    static R (*get())(A...) { return &native_probe_fn<R, A...>; }
+};
+#define NATIVE_FN(F) (fn_ptr ? (F)fn_ptr : NativeProbe<F>::get())
+
+// One thunk per (return, argument kinds): the arguments come from the NativeArgVal words in their own C types.
+template <class T> static T native_arg_as(const NativeArgVal& v) {
+    if constexpr (std::is_same_v<T, double>) return v.d;
+    else if constexpr (std::is_same_v<T, float>) return v.fl;
+    else return v.i;
+}
+template <class R, class... A, size_t... Ix>
+static void mixed_call(void* fn, const NativeArgVal* a, NativeCallResult& r, std::index_sequence<Ix...>) {
+    using Fn = R (*)(A...);
+    if (!fn) {   // the shape query: the shape exists, nothing is called
+        r.kind = std::is_void_v<R> ? NativeCallResult::K::None
+               : std::is_floating_point_v<R> ? NativeCallResult::K::Float : NativeCallResult::K::Int;
+        return;
+    }
+    if constexpr (std::is_void_v<R>) {
+        reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...);
+        r.kind = NativeCallResult::K::None;
+    } else if constexpr (std::is_floating_point_v<R>) {
+        r.kind = NativeCallResult::K::Float; r.f = double(reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...));
+    } else {
+        r.kind = NativeCallResult::K::Int; r.i = reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...);
+    }
+}
+template <class R, class... Done>
+static bool dispatch_mixed_at(void* fn, const NativeArgVal* a, size_t n, NativeCallResult& r) {
+    if (sizeof...(Done) == n) { mixed_call<R, Done...>(fn, a, r, std::index_sequence_for<Done...>{}); return true; }
+    if constexpr (sizeof...(Done) < 4) {
+        switch (a[sizeof...(Done)].kind) {
+            case NArgK::I: return dispatch_mixed_at<R, Done..., int64_t>(fn, a, n, r);
+            case NArgK::D: return dispatch_mixed_at<R, Done..., double>(fn, a, n, r);
+            case NArgK::F: return dispatch_mixed_at<R, Done..., float>(fn, a, n, r);
+            default: return false;   // a pointer word: the typed pointer paths above
+        }
+    }
+    return false;
+}
+template <class R, size_t... Ix>
+static void ints_call(void* fn, const NativeArgVal* a, NativeCallResult& r, std::index_sequence<Ix...>) {
+    mixed_call<R, decltype((void(Ix), int64_t()))...>(fn, a, r, std::index_sequence<Ix...>{});
+}
+// 5 to 8 whole-number words with any return (1 to 4 words go through dispatch_mixed).
+template <class R> static bool dispatch_ints(void* fn, const NativeArgVal* a, size_t n, NativeCallResult& r) {
+    switch (n) {
+        case 5: ints_call<R>(fn, a, r, std::make_index_sequence<5>{}); return true;
+        case 6: ints_call<R>(fn, a, r, std::make_index_sequence<6>{}); return true;
+        case 7: ints_call<R>(fn, a, r, std::make_index_sequence<7>{}); return true;
+        case 8: ints_call<R>(fn, a, r, std::make_index_sequence<8>{}); return true;
+        default: return false;
+    }
+}
+template <class R> static bool dispatch_mixed(void* fn, const NativeArgVal* a, size_t n, NativeCallResult& r) {
+    return dispatch_mixed_at<R>(fn, a, n, r);
+}
+
 // The typed dispatch: generate calls for arities 0..4 with the arg kinds that
 // actually appear. We use a compact approach: build a small key from the arg
 // kinds + dispatch via nested switches. To keep it bounded, we handle the
@@ -558,10 +777,10 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     // int64_t call for arities up to 4; float/double/mixed use explicit cases.
 
     if (nargs == 0) {
-        if (ret_is_int())  { using F=int64_t(*)(); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(); return r; }
-        if (ret_is_double()){using F=double(*)();  r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(); return r; }
-        if (ret_is_float()) {using F=float(*)();   r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)()); return r; }
-        if (ret_is_void())  { using F=void(*)();   ((F)fn_ptr)(); r.kind=NativeCallResult::K::None; return r; }
+        if (ret_is_int())  { using F=int64_t(*)(); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(); return r; }
+        if (ret_is_double()){using F=double(*)();  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(); return r; }
+        if (ret_is_float()) {using F=float(*)();   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)()); return r; }
+        if (ret_is_void())  { using F=void(*)();   NATIVE_FN(F)(); r.kind=NativeCallResult::K::None; return r; }
     }
     // Pointer-first-arg path: a native whose first param is a raw C pointer
     // (a slice's {ptr} word). The ONLY such native in the standard set is
@@ -575,24 +794,24 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         void* p0 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[0].i));
         if (nargs == 2 && args[1].kind == NArgK::I) {
             // string_from_slice(uint8_t* p, int64_t len) -> int64_t handle
-            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0, ARG_I(1)); return r; }
-            if (ret_is_void())  { using F=void(*)(void*, int64_t);   ((F)fn_ptr)(p0, ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0, ARG_I(1)); return r; }
+            if (ret_is_void())  { using F=void(*)(void*, int64_t);   NATIVE_FN(F)(p0, ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
         }
         if (nargs == 1) {
             // (void*) -> int64_t  (no standard native uses this; kept for safety)
-            if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0); return r; }
         }
         if (nargs == 4 && args[1].kind == NArgK::I && args[2].kind == NArgK::P && args[3].kind == NArgK::I && ret_is_int()) {
             // two slices (pointer, length, pointer, length) -> int64_t: the maps with text keys and the comparison of two texts. Both
             // pointers go through pointer-typed parameters, for the reason above.
             void* p2 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[2].i));
             using F = int64_t(*)(void*, int64_t, void*, int64_t);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(p0, ARG_I(1), p2, ARG_I(3)); return r;
+            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(p0, ARG_I(1), p2, ARG_I(3)); return r;
         }
         if (nargs == 3 && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
             // (void*, int64_t, int64_t) -> int64_t
-            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t, int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(p0, ARG_I(1), ARG_I(2)); return r; }
-            if (ret_is_void())  { using F=void(*)(void*, int64_t, int64_t);   ((F)fn_ptr)(p0, ARG_I(1), ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t, int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0, ARG_I(1), ARG_I(2)); return r; }
+            if (ret_is_void())  { using F=void(*)(void*, int64_t, int64_t);   NATIVE_FN(F)(p0, ARG_I(1), ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
         }
     }
     // For nargs 1-4, dispatch on the arg-kind pattern. All-int (the most
@@ -603,31 +822,31 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::I) { all_int = false; break; }
     if (all_int) {
         if (nargs == 1) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0)); return r; }
-            if (ret_is_double()){using F=double(*)(int64_t);  r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_I(0)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_I(0))); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t);   ((F)fn_ptr)(ARG_I(0)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0)); return r; }
+            if (ret_is_double()){using F=double(*)(int64_t);  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0)); return r; }
+            if (ret_is_float()) {using F=float(*)(int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0))); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t);   NATIVE_FN(F)(ARG_I(0)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 2) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1)); return r; }
-            if (ret_is_double()){using F=double(*)(int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_I(0),ARG_I(1)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t,int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_I(0),ARG_I(1))); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1)); return r; }
+            if (ret_is_double()){using F=double(*)(int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0),ARG_I(1)); return r; }
+            if (ret_is_float()) {using F=float(*)(int64_t,int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0),ARG_I(1))); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 3) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
-            if (ret_is_double()){using F=double(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t,int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2))); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_double()){using F=double(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
+            if (ret_is_float()) {using F=float(*)(int64_t,int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2))); return r; }
         } else if (nargs == 4) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t,int64_t);   ((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); return r; }
+            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 5 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4)); return r;
         } else if (nargs == 6 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5)); return r;
         } else if (nargs == 7 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6)); return r;
         } else if (nargs == 8 && ret_is_int()) {   // thing_put (kind, x, y, z and four words)
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6),ARG_I(7)); return r;
+            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6),ARG_I(7)); return r;
         }
     }
     // All-double path (f64 natives like add_d).
@@ -635,13 +854,13 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::D) { all_double = false; break; }
     if (all_double) {
         if (nargs == 1) {
-            if (ret_is_double()){using F=double(*)(double); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_D(0)); return r; }
-            if (ret_is_int())  { using F=int64_t(*)(double); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_D(0)); return r; }
+            if (ret_is_double()){using F=double(*)(double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0)); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(double); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_D(0)); return r; }
         } else if (nargs == 2) {
-            if (ret_is_double()){using F=double(*)(double,double); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_D(0),ARG_D(1)); return r; }
-            if (ret_is_int())  { using F=int64_t(*)(double,double); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_D(0),ARG_D(1)); return r; }
+            if (ret_is_double()){using F=double(*)(double,double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0),ARG_D(1)); return r; }
+            if (ret_is_int())  { using F=int64_t(*)(double,double); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_D(0),ARG_D(1)); return r; }
         } else if (nargs == 3) {
-            if (ret_is_double()){using F=double(*)(double,double,double); r.kind=NativeCallResult::K::Float; r.f=((F)fn_ptr)(ARG_D(0),ARG_D(1),ARG_D(2)); return r; }
+            if (ret_is_double()){using F=double(*)(double,double,double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0),ARG_D(1),ARG_D(2)); return r; }
         }
     }
     // All-float path (f32 natives like add_f, f32add).
@@ -649,13 +868,13 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::F) { all_float = false; break; }
     if (all_float) {
         if (nargs == 1) {
-            if (ret_is_float()) {using F=float(*)(float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0))); return r; }
+            if (ret_is_float()) {using F=float(*)(float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0))); return r; }
         } else if (nargs == 2) {
-            if (ret_is_float()) {using F=float(*)(float,float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0),ARG_F(1))); return r; }
-            if (ret_is_void())  { using F=void(*)(float,float); ((F)fn_ptr)(ARG_F(0),ARG_F(1)); r.kind=NativeCallResult::K::None; return r; }
+            if (ret_is_float()) {using F=float(*)(float,float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0),ARG_F(1))); return r; }
+            if (ret_is_void())  { using F=void(*)(float,float); NATIVE_FN(F)(ARG_F(0),ARG_F(1)); r.kind=NativeCallResult::K::None; return r; }
         } else if (nargs == 3) {
-            if (ret_is_float()) {using F=float(*)(float,float,float); r.kind=NativeCallResult::K::Float; r.f=double(((F)fn_ptr)(ARG_F(0),ARG_F(1),ARG_F(2))); return r; }
-            if (ret_is_int())   {using F=int64_t(*)(float,float,float); r.kind=NativeCallResult::K::Int; r.i=((F)fn_ptr)(ARG_F(0),ARG_F(1),ARG_F(2)); return r; }   // __vox_seefar
+            if (ret_is_float()) {using F=float(*)(float,float,float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0),ARG_F(1),ARG_F(2))); return r; }
+            if (ret_is_int())   {using F=int64_t(*)(float,float,float); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_F(0),ARG_F(1),ARG_F(2)); return r; }   // __vox_seefar
         }
     }
     // Mixed paths (array_set_f32: I,I,F->void; array_get_f32: I,I->F;
@@ -664,24 +883,24 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         // I, F -> F  (array_get_f32)
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::F && ret_is_float()) {
             using F = float(*)(int64_t, float);
-            r.kind = NativeCallResult::K::Float; r.f = double(((F)fn_ptr)(ARG_I(0), ARG_F(1))); return r;
+            r.kind = NativeCallResult::K::Float; r.f = double(NATIVE_FN(F)(ARG_I(0), ARG_F(1))); return r;
         }
         // I, F -> void (array_push_f32)
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::F && ret_is_void()) {
             using F = void(*)(int64_t, float);
-            ((F)fn_ptr)(ARG_I(0), ARG_F(1)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_F(1)); r.kind = NativeCallResult::K::None; return r;
         }
     }
     if (nargs == 3) {
         // I, I, F -> void (array_set_f32)
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::F && ret_is_void()) {
             using F = void(*)(int64_t, int64_t, float);
-            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_F(2)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_F(2)); r.kind = NativeCallResult::K::None; return r;
         }
         // I, I, F -> F
         if (args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::F && ret_is_float()) {
             using F = float(*)(int64_t, int64_t, float);
-            r.kind = NativeCallResult::K::Float; r.f = double(((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_F(2))); return r;
+            r.kind = NativeCallResult::K::Float; r.f = double(NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_F(2))); return r;
         }
         // I, I, I -> F (array_get_f32 is 2 args; keep for safety)
     }
@@ -689,12 +908,12 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         // F -> I / handle(I) (e.g. string_from_f32: f32 -> string handle)
         if (args[0].kind == NArgK::F && ret_is_int()) {
             using F = int64_t(*)(float);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_F(0)); return r;
+            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(ARG_F(0)); return r;
         }
         // D -> I (f64->i64 native, rare)
         if (args[0].kind == NArgK::D && ret_is_int()) {
             using F = int64_t(*)(double);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_D(0)); return r;
+            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(ARG_D(0)); return r;
         }
     }
     // Audio / raw-buffer shapes (conformance W0): audio_store_sample (I,I,I,F)->V, audio_store_sample_f64 (I,I,I,D)->V,
@@ -702,25 +921,74 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
     if (nargs == 4 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
         if (args[3].kind == NArgK::F) {
             using F = void(*)(int64_t, int64_t, int64_t, float);
-            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_F(3)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_F(3)); r.kind = NativeCallResult::K::None; return r;
         }
         if (args[3].kind == NArgK::D) {
             using F = void(*)(int64_t, int64_t, int64_t, double);
-            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_D(3)); r.kind = NativeCallResult::K::None; return r;
+            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_D(3)); r.kind = NativeCallResult::K::None; return r;
         }
     }
     if (nargs == 3 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::D) {
         using F = void(*)(int64_t, int64_t, double);
-        ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_D(2)); r.kind = NativeCallResult::K::None; return r;
+        NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_D(2)); r.kind = NativeCallResult::K::None; return r;
     }
     if (nargs == 6 && all_int && ret_is_void()) {
         using F = void(*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_I(3), ARG_I(4), ARG_I(5)); r.kind = NativeCallResult::K::None; return r;
+        NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_I(3), ARG_I(4), ARG_I(5)); r.kind = NativeCallResult::K::None; return r;
+    }
+    // Every other mix of whole numbers (I), doubles (D) and floats (F) up to four arguments, with any return: one thunk per
+    // shape, picked by the argument kinds. (In WebAssembly a call through a pointer must match the callee's types exactly,
+    // so a shape is either in this list or not callable; natively native_call_generic takes what is left.)
+    if (nargs >= 1 && nargs <= 4) {
+        NativeCallResult mr;
+        bool done = false;
+        if (ret_is_int())         done = dispatch_mixed<int64_t>(fn_ptr, args, nargs, mr);
+        else if (ret_is_double()) done = dispatch_mixed<double>(fn_ptr, args, nargs, mr);
+        else if (ret_is_float())  done = dispatch_mixed<float>(fn_ptr, args, nargs, mr);
+        else if (ret_is_void())   done = dispatch_mixed<void>(fn_ptr, args, nargs, mr);
+        if (done) return mr;
+    }
+    if (nargs >= 5 && nargs <= 8 && all_int) {
+        NativeCallResult mr;
+        bool done = false;
+        if (ret_is_int())         done = dispatch_ints<int64_t>(fn_ptr, args, nargs, mr);
+        else if (ret_is_double()) done = dispatch_ints<double>(fn_ptr, args, nargs, mr);
+        else if (ret_is_float())  done = dispatch_ints<float>(fn_ptr, args, nargs, mr);
+        else if (ret_is_void())   done = dispatch_ints<void>(fn_ptr, args, nargs, mr);
+        if (done) return mr;
     }
     #undef ARG_I
     #undef ARG_D
     #undef ARG_F
-    // Unsupported combo — should not appear in the test natives.
+    r.kind = NativeCallResult::K::Unsupported;
+    return r;
+}
+
+// A native call: the typed list first (the only way in WebAssembly); a shape it lacks goes to the general call by the
+// machine's own rules where one exists (native_call_generic.hpp), else it traps as it always did.
+static NativeCallResult call_native(void* fn_ptr, const NativeSig& sig, const NativeArgVal* args, size_t nargs) {
+    NativeCallResult r = call_native_typed(fn_ptr, sig, args, nargs);
+    if (r.kind != NativeCallResult::K::Unsupported) return r;
+    if (native_call_generic_available() && nargs <= kGenericNativeMaxArgs) {
+        GenArg ga[kGenericNativeMaxArgs];
+        for (size_t i = 0; i < nargs; ++i) {
+            switch (args[i].kind) {
+                case NArgK::F: { uint32_t b; std::memcpy(&b, &args[i].fl, 4); ga[i] = GenArg{GenArgK::F32, b}; break; }
+                case NArgK::D: { uint64_t b; std::memcpy(&b, &args[i].d, 8); ga[i] = GenArg{GenArgK::F64, b}; break; }
+                default: ga[i] = GenArg{GenArgK::Int, uint64_t(args[i].i)}; break;
+            }
+        }
+        const GenRetK rk = sig.ret.is_void() ? GenRetK::Void
+                         : sig.ret.is_float() ? (sig.ret.prim == Prim::F32 ? GenRetK::F32 : GenRetK::F64)
+                         : GenRetK::Int;
+        GenRet gr;
+        if (native_call_generic(fn_ptr, ga, nargs, rk, gr)) {
+            NativeCallResult out;
+            if (rk == GenRetK::Int) { out.kind = NativeCallResult::K::Int; out.i = int64_t(gr.i); }
+            else if (rk != GenRetK::Void) { out.kind = NativeCallResult::K::Float; out.f = gr.f; }
+            return out;
+        }
+    }
     EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
         "interpret_thin: unsupported native signature '" + sig.name + "'");
 }
@@ -753,9 +1021,35 @@ struct CallWord {
     const Type* t = nullptr;  // SlicePtr / Agg: the full type (element / layout identity)
 };
 
+// A fixed-capacity vector whose storage comes from the invocation arena (zeroed, released in LIFO order by an ArenaScope):
+// a call's argument words and layout classes cost neither a heap allocation nor C++ stack, which keeps the native stack one
+// interpreted call needs as small as it was. Only what the interpreter uses: push_back, size, [], data.
+struct ArenaScope {
+    InterpArena::Mark mark;
+    ArenaScope() : mark(t_interp_arena.mark()) {}
+    ~ArenaScope() { t_interp_arena.rewind(mark); }
+    ArenaScope(const ArenaScope&) = delete;
+    ArenaScope& operator=(const ArenaScope&) = delete;
+};
+template <class T> class ArenaVec {
+public:
+    void init(size_t cap) { cap_ = cap; p_ = static_cast<T*>(t_interp_arena.alloc_zero(sizeof(T) * cap)); }
+    void push_back(const T& v) {
+        if (n_ >= cap_) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: call with more words than operands");
+        p_[n_++] = v;
+    }
+    size_t size() const { return n_; }
+    const T& operator[](size_t i) const { return p_[i]; }
+    T* data() { return p_; }
+    const T* data() const { return p_; }
+private:
+    T* p_ = nullptr;
+    size_t n_ = 0, cap_ = 0;
+};
+
 // Classify one declared param (callee side). Mirrors place_params' order.
-static void push_param_words(const Type* pt, const StructLayoutTable* structs,
-                             std::vector<CallWord>& out) {
+template <class Out>
+static void push_param_words(const Type* pt, const StructLayoutTable* structs, Out& out) {
     if (is_registered_struct(pt, structs) || (pt && pt->array_len > 0)) {
         out.push_back({WordKind::Agg, pt});
     } else if (pt && pt->is_slice) {
@@ -923,14 +1217,13 @@ static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
 // hidden dest encoding). The dest ptr is extracted + written to
 // *out_struct_ret_dest.
 struct MarshaledCall {
-    std::vector<int64_t> words;
-    std::vector<CallWord> kinds;      // parallel to words: the call site's layout (K1)
+    ArenaVec<int64_t> words;
+    ArenaVec<CallWord> kinds;      // parallel to words: the call site's layout (K1)
     void* struct_ret_dest = nullptr;  // the hidden dest for a struct-return callee
 };
 
-static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
-                                       bool ret_struct) {
-    MarshaledCall mc;
+static void marshal_call_args(InterpCtx& ic, const ThinInstr& in,
+                              bool ret_struct, MarshaledCall& mc) {
     size_t arg_start = 0;
     if (ret_struct) {
         // Decode the hidden dest (args[0]). Mirrors emit_arm64's marshal.
@@ -999,7 +1292,6 @@ static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
         mc.words.push_back(ic.read_int_vreg(v));
         mc.kinds.push_back({WordKind::Int, ty});
     }
-    return mc;
 }
 
 // ─── the main interpreter loop ───
@@ -1013,12 +1305,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     // budget check). Charges the fn's total instr+block count unless block 0
     // has an explicit BudgetCheck.
     if (ic.ectx && ic.ctx.emit_budget_checks) {
-        bool has_explicit = false;
-        for (const ThinInstr& in : thf.blocks[0].instrs)
-            if (in.op == ThinOp::BudgetCheck) { has_explicit = true; break; }
-        if (!has_explicit) {
-            int64_t cost = 0;
-            for (const auto& b : thf.blocks) cost += int64_t(b.instrs.size()) + 1;
+        if (!ic.entry_has_budget_check) {
+            const int64_t cost = ic.entry_cost;
             if (cost > 0 && ic.ectx->budget_remaining <= cost) {
                 ic.gc_unlink_frame();
                 EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
@@ -1064,15 +1352,15 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 
             // ── constants ──
             case ThinOp::ConstInt:
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, in.imm.i);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, in.imm.i);
                 break;
             case ThinOp::ConstBool:
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, in.imm.i ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, in.imm.i ? 1 : 0);
                 break;
             case ThinOp::ConstFloat: {
                 bool is_f32 = (in.meta.is_f32 != 0);
                 double v = is_f32 ? double(float(in.imm.f)) : in.imm.f;
-                ic.write_float_dst(in.dst, in.meta, in.meta.type, v);
+                ic.write_float_dst(in.dst, in.meta.frame_off, in.meta.type, v);
                 break;
             }
             case ThinOp::ConstStringRef:
@@ -1133,7 +1421,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 } else if (len > 0) {
                     std::memcpy(dst, src, size_t(len));
                 }
-                ic.write_slice_dst(in.dst, in.meta, in.meta.type, intptr_t(dst), len);
+                ic.write_slice_dst(in.dst, in.meta.frame_off, in.meta.type, intptr_t(dst), len);
                 break;
             }
 
@@ -1141,14 +1429,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             case ThinOp::Move: {
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
                 // recover src1's type if not stamped
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 if (ty && ty->is_float()) {
-                    ic.write_float_dst(in.dst, in.meta, ty, ic.read_float_vreg(in.src1));
+                    ic.write_float_dst(in.dst, in.meta.frame_off, ty, ic.read_float_vreg(in.src1));
                 } else if (ty && (ty->is_slice || ty->is_lambda)) {
                     int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
-                    ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                    ic.write_slice_dst(in.dst, in.meta.frame_off, ty, ptr, len);
                 } else {
-                    ic.write_int_dst(in.dst, in.meta, ty, ic.read_int_vreg(in.src1));
+                    ic.write_int_dst(in.dst, in.meta.frame_off, ty, ic.read_int_vreg(in.src1));
                 }
                 break;
             }
@@ -1162,16 +1450,16 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         double v;
                         if (ty->prim == Prim::F32) { float f; std::memcpy(&f, p, 4); v = double(f); }
                         else { std::memcpy(&v, p, 8); }
-                        ic.write_float_dst(in.dst, in.meta, ty, v);
+                        ic.write_float_dst(in.dst, in.meta.frame_off, ty, v);
                     } else if (ty && (ty->is_slice || ty->is_lambda)) {
                         int64_t ptr, len; std::memcpy(&ptr, p, 8); std::memcpy(&len, p + 8, 8);
-                        ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                        ic.write_slice_dst(in.dst, in.meta.frame_off, ty, ptr, len);
                     } else {
                         int64_t v = 0;
                         for (int b = 0; b < in.meta.width; ++b)
                             v = int64_t(uint64_t(v) | (uint64_t(p[b]) << (8 * b)));
                         v = normalize_int(v, ty);
-                        ic.write_int_dst(in.dst, in.meta, ty, v);
+                        ic.write_int_dst(in.dst, in.meta.frame_off, ty, v);
                     }
                     break;
                 }
@@ -1195,12 +1483,10 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // follow the slot together. thin_lower guarantees the slot is
                 // not written while such a value is live (R2: it copies the
                 // value to a rooted __argsnap$ temp first).
-                ThinMeta snap = in.meta;
-                snap.frame_off = 0;
                 if (ty && ty->is_float()) {
                     double v = (ty->prim == Prim::F32) ? double(ic.frame.load_f32(in.meta.frame_off))
                                                        : ic.frame.load_f64(in.meta.frame_off);
-                    ic.write_float_dst(in.dst, snap, ty, v);
+                    ic.write_float_dst(in.dst, 0, ty, v);
                     break;
                 }
                 if (ty && (ty->is_slice || ty->is_lambda)) {
@@ -1208,7 +1494,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int64_t len = ic.frame.load64(in.meta.frame_off + 8);
                     const bool rooted = ic.ctx.use_gc_env &&
                         (ty->is_lambda || ic.gc_root_slot(in.meta.frame_off + 8));
-                    ic.write_slice_dst(in.dst, rooted ? in.meta : snap, ty, ptr, len);
+                    ic.write_slice_dst(in.dst, rooted ? in.meta.frame_off : 0, ty, ptr, len);
                     break;
                 }
                 int64_t raw = ic.frame.load64(in.meta.frame_off);
@@ -1216,18 +1502,18 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.gc_root_slot(in.meta.frame_off);
                 if (rooted && in.dst != 0) {
                     // homed at the rooted slot (no store back: see above)
-                    ic.vregs[in.dst] = {in.meta.frame_off, ty};
+                    ic.vw(in.dst) = {in.meta.frame_off, ty};
                     // keep val_vals[dst]: a pair consumer of dst-1 reads its second
                     // word from the pair's own snapshot here (the emitters read both
                     // words from the pair home); scalar reads use the home first.
                     break;
                 }
-                ic.write_int_dst(in.dst, snap, ty, normalize_int(raw, ty));
+                ic.write_int_dst(in.dst, 0, ty, normalize_int(raw, ty));
                 break;
             }
             case ThinOp::StoreFrame: {
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 if (in.src2 != 0) {
                     // computed-address store: [src2-ptr + frame_off] = src1
                     int64_t base = ic.read_int_vreg(in.src2);
@@ -1287,7 +1573,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // [src2 + meta.frame_off] = src1 (indirect store). Mirrors
                 // emit_arm64 StoreAddr.
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 int64_t base = ic.read_int_vreg(in.src2);
                 uint8_t* p = reinterpret_cast<uint8_t*>(intptr_t(base)) + in.meta.frame_off;
                 if (ty && ty->is_float()) {
@@ -1312,14 +1598,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int64_t ptr, len;
                     std::memcpy(&ptr, gp, 8); std::memcpy(&len, gp + 8, 8);
                     if (ty->is_slice) ptr += gbase;  // relative -> absolute (mirrors emit_arm64)
-                    ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                    ic.write_slice_dst(in.dst, in.meta.frame_off, ty, ptr, len);
                     break;
                 }
                 if (ty && ty->is_float()) {
                     double v;
                     if (ty->prim == Prim::F32) { float f; std::memcpy(&f, gp, 4); v = double(f); }
                     else { std::memcpy(&v, gp, 8); }
-                    ic.write_float_dst(in.dst, in.meta, ty, v);
+                    ic.write_float_dst(in.dst, in.meta.frame_off, ty, v);
                     break;
                 }
                 // Read exactly the field's width: a packed narrow field at the
@@ -1328,12 +1614,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 uint64_t u = 0;
                 for (int b = 0; b < w; ++b) u |= uint64_t(gp[b]) << (8 * b);
                 int64_t v = normalize_int(int64_t(u), ty);
-                ic.write_int_dst(in.dst, in.meta, ty, v);
+                ic.write_int_dst(in.dst, in.meta.frame_off, ty, v);
                 break;
             }
             case ThinOp::StoreGlobal: {
                 const Type* ty = in.meta.type ? in.meta.type : nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end() && !ty) ty = it->second.type; }
+                { if (!ty) ty = ic.vi(in.src1).type; }
                 int64_t gbase = ic.ctx.globals_base;
                 uint8_t* gp = reinterpret_cast<uint8_t*>(intptr_t(gbase)) + in.meta.addend;
                 if (ty && ty->is_float()) {
@@ -1430,7 +1716,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     break;
                 default: break;
                 }
-                ic.write_int_dst(in.dst, in.meta, ty, r);
+                ic.write_int_dst(in.dst, in.meta.frame_off, ty, r);
                 break;
             }
             case ThinOp::Div: case ThinOp::Mod: {
@@ -1462,12 +1748,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 } else {
                     r = is_unsigned ? int64_t(uint64_t(a) % uint64_t(b)) : (a % b);
                 }
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, r);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, r);
                 break;
             }
             case ThinOp::Neg: {
                 int64_t a = ic.read_int_vreg(in.src1);
-                ic.write_int_dst(in.dst, in.meta, in.meta.type,
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type,
                                  int64_t(uint64_t(0) - uint64_t(a)));  // wraps INT64_MIN
                 break;
             }
@@ -1475,12 +1761,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // logical not: (x == 0) ? 1 : 0
                 int64_t a = ic.read_int_vreg(in.src1);
                 const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-                ic.write_int_dst(in.dst, in.meta, resty, (a == 0) ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, resty, (a == 0) ? 1 : 0);
                 break;
             }
             case ThinOp::BitNot: {
                 int64_t a = ic.read_int_vreg(in.src1);
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, ~a);
+                ic.write_int_dst(in.dst, in.meta.frame_off, in.meta.type, ~a);
                 break;
             }
 
@@ -1501,7 +1787,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 default: break;
                 }
                 if (is_f32) r = double(float(r));
-                ic.write_float_dst(in.dst, in.meta, in.meta.type, r);
+                ic.write_float_dst(in.dst, in.meta.frame_off, in.meta.type, r);
                 break;
             }
 
@@ -1554,7 +1840,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     }
                 }
                 const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-                ic.write_int_dst(in.dst, in.meta, resty, result_bool ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, resty, result_bool ? 1 : 0);
                 break;
             }
 
@@ -1567,21 +1853,21 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 bool b = ic.read_int_vreg(in.src2) != 0;
                 bool r = (in.op == ThinOp::LAnd) ? (a && b) : (a || b);
                 const Type* resty = in.meta.type ? in.meta.type : &type_bool();
-                ic.write_int_dst(in.dst, in.meta, resty, r ? 1 : 0);
+                ic.write_int_dst(in.dst, in.meta.frame_off, resty, r ? 1 : 0);
                 break;
             }
 
             // ── cast ──
             case ThinOp::Cast: {
                 const Type* from = nullptr;
-                { auto it = ic.vregs.find(in.src1); if (it != ic.vregs.end()) from = it->second.type; }
+                from = ic.vi(in.src1).type;
                 const Type* to = in.meta.type;
                 if (!from) from = to;
                 bool from_int = from && from->is_int() && !from->is_fn_handle && from->struct_name.empty();
                 bool to_int = to && to->is_int() && !to->is_fn_handle && to->struct_name.empty();
                 // same type: just move
                 if (from && to && from->same(*to)) {
-                    ic.write_int_dst(in.dst, in.meta, to, ic.read_int_vreg(in.src1));
+                    ic.write_int_dst(in.dst, in.meta.frame_off, to, ic.read_int_vreg(in.src1));
                     break;
                 }
                 // int -> int (width change): normalize to target width
@@ -1591,13 +1877,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // normalize_x9(from) before the convert), then to the TO width
                     v = normalize_int(v, from);
                     v = normalize_int(v, to);
-                    ic.write_int_dst(in.dst, in.meta, to, v);
+                    ic.write_int_dst(in.dst, in.meta.frame_off, to, v);
                     break;
                 }
                 // float -> float (f32<->f64)
                 if (from && to && from->is_float() && to->is_float()) {
                     double v = ic.read_float_vreg(in.src1);
-                    ic.write_float_dst(in.dst, in.meta, to, v);
+                    ic.write_float_dst(in.dst, in.meta.frame_off, to, v);
                     break;
                 }
                 // int -> float, signed and unsigned sources: ONE rounding to
@@ -1614,7 +1900,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     double d;
                     if (u64src) d = f32 ? double(numconv::u64_to_f32(uint64_t(v))) : numconv::u64_to_f64(uint64_t(v));
                     else        d = f32 ? double(numconv::i64_to_f32(v))           : numconv::i64_to_f64(v);
-                    ic.write_float_dst(in.dst, in.meta, to, d);
+                    ic.write_float_dst(in.dst, in.meta.frame_off, to, d);
                     break;
                 }
                 // float -> int: saturating at the TARGET width, signed and
@@ -1622,7 +1908,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (from && from->is_float() && to_int) {
                     double v = ic.read_float_vreg(in.src1);
                     int64_t r = numconv::f64_to_int_sat(v, int_bits(to), to->is_uint());
-                    ic.write_int_dst(in.dst, in.meta, to, r);
+                    ic.write_int_dst(in.dst, in.meta.frame_off, to, r);
                     break;
                 }
                 EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
@@ -1639,7 +1925,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // ret_struct check — registered struct or fixed-array return.)
                 bool ret_struct = is_registered_struct(in.ret_type, ic.structs()) ||
                                   (in.ret_type && in.ret_type->array_len > 0);
-                MarshaledCall mc = marshal_call_args(ic, in, ret_struct);
+                ArenaScope call_scope;   // the call's words live in the arena until the call is done
+                MarshaledCall mc;
+                mc.words.init(in.args.size() + 2);
+                mc.kinds.init(in.args.size() + 2);
+                marshal_call_args(ic, in, ret_struct, mc);
 
                 if (in.op == ThinOp::CallNative) {
                     // Resolve by native_name from ctx.natives.
@@ -1656,7 +1946,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     }
                     const NativeSig& sig = *sigp;
                     // Build the typed arg vals from the word array.
-                    std::vector<NativeArgVal> avals;
+                    ArenaVec<NativeArgVal> avals;
+                    avals.init(sig.params.size() * 2 + 1);
                     size_t wi = 0;
                     for (const Type& pte : sig.params) {
                         const Type* pt = &pte;
@@ -1682,7 +1973,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // depth-leave (mirrors emit_arm64's emit_depth_leave after a native call)
                     if (ic.ectx && ic.ctx.emit_depth_checks && ic.ectx->call_depth > 0)
                         ic.ectx->call_depth--;
-                    NativeCallResult ncr = call_native_typed(sig.fn_ptr, sig,
+                    NativeCallResult ncr = call_native(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
                     // GA-SAFE-03: an extension store refused an allocation (quota
                     // or bad_alloc) and raised a pending trap: deliver it now,
@@ -1710,16 +2001,16 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // place the result
                     if (in.dst != 0 && !ret_struct) {
                         if (in.ret_type && in.ret_type->is_float()) {
-                            ic.write_float_dst(in.dst, in.meta, in.ret_type, ncr.f);
+                            ic.write_float_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.f);
                         } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
                             // native slice return: the result is {ptr, len} in 2
                             // words — but call_native_typed returns a single int64_t.
                             // Slice-returning natives are not in the standard set;
                             // treat the int result as the ptr + read len from... we
                             // don't have it. This case is not exercised by the tests.
-                            ic.write_int_dst(in.dst, in.meta, in.ret_type, ncr.i);
+                            ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.i);
                         } else if (!in.ret_type || !in.ret_type->is_void()) {
-                            ic.write_int_dst(in.dst, in.meta, in.ret_type, ncr.i);
+                            ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.i);
                         }
                     }
                     break;
@@ -1809,13 +2100,17 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // target has another signature (or a malformed module); placing
                 // the words anyway forges slices / struct pointers / env ptrs.
                 {
-                    std::vector<CallWord> want;
-                    want.reserve(mc.kinds.size());
+                    // the callee's words are compared with the call site's as they are made (nothing is stored)
+                    struct WordMatcher {
+                        const ArenaVec<CallWord>& kinds; const StructLayoutTable* structs; size_t i = 0; bool ok = true;
+                        void push_back(const CallWord& w) {
+                            if (i >= kinds.size() || !call_words_match(kinds[i], w, structs)) ok = false;
+                            ++i;
+                        }
+                    } wm{mc.kinds, ic.structs()};
                     for (const auto& p : callee->frame.params)
-                        if (p.ty) push_param_words(p.ty, ic.structs(), want);
-                    bool ok = want.size() == mc.kinds.size();
-                    for (size_t w = 0; ok && w < want.size(); ++w)
-                        ok = call_words_match(mc.kinds[w], want[w], ic.structs());
+                        if (p.ty) push_param_words(p.ty, ic.structs(), wm);
+                    bool ok = wm.ok && wm.i == mc.kinds.size();
                     ok = ok && call_rets_match(in.ret_type, ret_struct, *callee, ic.structs());
                     if (ok && in.op == ThinOp::CallIndirect) {
                         // A lambda call passes {slot, env}: env is the hidden
@@ -1823,9 +2118,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         // handle would take the caller's first argument as its
                         // env pointer; a plain fn reached through a lambda
                         // value would see the env pointer as an integer.
-                        auto it = ic.vregs.find(in.src1);
-                        const bool caller_lambda = it != ic.vregs.end() && it->second.type &&
-                                                   it->second.type->is_lambda;
+                        const Type* cty = ic.vi(in.src1).type;
+                        const bool caller_lambda = cty && cty->is_lambda;
                         ok = caller_lambda == is_lambda_body(*callee);
                     }
                     if (!ok) {
@@ -1877,11 +2171,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // place the callee's result into the caller's dst vreg
                 if (in.dst != 0 && !ret_struct) {
                     if (in.ret_type && in.ret_type->is_float()) {
-                        ic.write_float_dst(in.dst, in.meta, in.ret_type, cr.f);
+                        ic.write_float_dst(in.dst, in.meta.frame_off, in.ret_type, cr.f);
                     } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
-                        ic.write_slice_dst(in.dst, in.meta, in.ret_type, cr.slice_ptr, cr.slice_len);
+                        ic.write_slice_dst(in.dst, in.meta.frame_off, in.ret_type, cr.slice_ptr, cr.slice_len);
                     } else if (!in.ret_type || !in.ret_type->is_void()) {
-                        ic.write_int_dst(in.dst, in.meta, in.ret_type, cr.i);
+                        ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, cr.i);
                     }
                 } else if (ret_struct && in.dst != 0) {
                     // struct-by-ptr: the callee wrote through mc.struct_ret_dest.
@@ -1890,9 +2184,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
                     VReg a0 = in.args.empty() ? 0 : in.args[0];
                     if (a0 == 0 && afo0 != -1) {
-                        ic.vregs[in.dst] = {afo0, in.ret_type};
+                        ic.vw(in.dst) = {afo0, in.ret_type};
                     } else {
-                        ic.vregs[in.dst] = {0, in.ret_type};
+                        ic.vw(in.dst) = {0, in.ret_type};
                     }
                 }
                 break;
@@ -1904,7 +2198,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int32_t addr_off = in.meta.frame_off + in.meta.field_off;
                 int64_t addr = intptr_t(ic.frame.addr(addr_off));
                 const Type* ty = in.meta.type ? in.meta.type : &type_i64();
-                ic.write_int_dst(in.dst, in.meta, ty, addr);
+                ic.write_int_dst(in.dst, in.meta.frame_off, ty, addr);
                 break;
             }
             case ThinOp::IndexAddr: {
@@ -1915,9 +2209,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t base;
                 // base: slice ptr (src1 is slice), vreg-held address, global, or local
                 if (in.src1 != 0) {
-                    auto it = ic.vregs.find(in.src1);
-                    if (it != ic.vregs.end() && it->second.type &&
-                        (it->second.type->is_slice || it->second.type->is_lambda)) {
+                    const Type* sty = ic.vi(in.src1).type;
+                    if (sty && (sty->is_slice || sty->is_lambda)) {
                         int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
                         base = ptr;
                     } else {
@@ -1934,8 +2227,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // Pin the dst with a FRESH meta (frame_off=0) so the address
                 // result does NOT overwrite the backing array slot (mirrors
                 // emit_arm64's IndexAddr pin with a temporary home meta).
-                ThinMeta home{}; home.type = &type_i64(); home.width = 8;
-                ic.write_int_dst(in.dst, home, &type_i64(), addr);
+                ic.write_int_dst(in.dst, 0, &type_i64(), addr);
                 break;
             }
             case ThinOp::BoundsCheck: {
@@ -1967,8 +2259,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // emit_arm64 MakeSlice). Both words are reset (no stale home
                 // can survive on the len word).
                 if (in.dst == 0) break;
-                ThinMeta home{}; home.type = in.meta.type;
-                ic.write_slice_dst(in.dst, home, in.meta.type, ptr, len);
+                ic.write_slice_dst(in.dst, 0, in.meta.type, ptr, len);
                 break;
             }
             case ThinOp::StructLitInit: {
@@ -2100,7 +2391,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 if (in.meta.frame_off != 0) {
                     ic.frame.store64(in.meta.frame_off, tv);
                     // record the catch_name vreg (dst) at the slot
-                    if (in.dst != 0) ic.vregs[in.dst] = {in.meta.frame_off, &type_i64()};
+                    if (in.dst != 0) ic.vw(in.dst) = {in.meta.frame_off, &type_i64()};
                 }
                 break;
             }
@@ -2412,6 +2703,19 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
     if (r.kind == InterpResult::K::Float) return int64_t(r.f);
     if (r.kind == InterpResult::K::Slice) return r.slice_ptr;
     return r.i;
+}
+
+bool interp_native_shape_typed(const NativeSig& sig) {
+    std::vector<NativeArgVal> av;
+    for (const Type& t : sig.params) {
+        if (t.is_lambda || t.array_len > 0 || !t.struct_name.empty()) return false;
+        if (t.is_slice) { av.push_back(classify_native_arg(&t, 0)); av.push_back(classify_native_arg(&type_i64(), 0)); }
+        else av.push_back(classify_native_arg(&t, 0));
+    }
+    if (sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len > 0 || !sig.ret.struct_name.empty()) return false;
+    // A null function pointer: the dispatcher picks the shape and calls nothing of the native (NATIVE_FN, mixed_call).
+    NativeCallResult r = call_native_typed(nullptr, sig, av.data(), av.size());
+    return r.kind != NativeCallResult::K::Unsupported;
 }
 
 Loc interp_last_trap_loc() { return t_interp_trap_loc; }

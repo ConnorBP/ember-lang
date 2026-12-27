@@ -19,6 +19,9 @@
 #include "console_body.hpp"
 #include "console_blob.hpp"
 #include "console_shader.hpp"
+#include "console_land.hpp"
+#include "list_store.hpp"
+#include "thin_interp.hpp"
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -2066,52 +2069,19 @@ void build_native_table(std::unordered_map<std::string, NativeSig>& m) {
 
 // ------------------------------------------------------------------ shape validator (2.5)
 namespace {
-// Word kinds as the interpreter's dispatcher sees them: I int64, D double, F float, P raw pointer.
+// Asks the interpreter's own typed list (the only native call in WebAssembly) whether it has a shape for the native, so the
+// check cannot drift from the dispatcher.
 bool shape_ok(const NativeSig& s, std::string* why) {
-    auto bad = [&](const std::string& m) {
-        if (why) *why = "native '" + s.name + "': " + m;
-        return false;
-    };
+    if (interp_native_shape_typed(s)) return true;
     std::string words;
     for (const Type& t : s.params) {
         if (t.is_slice) { words += "PI"; continue; }
-        if (t.is_lambda || t.array_len > 0 || !t.struct_name.empty()) return bad("unsupported parameter type");
         if (t.is_float()) words += (t.prim == Prim::F32) ? 'F' : 'D';
         else words += 'I';
     }
-    char ret;
-    if (s.ret.is_void()) ret = 'V';
-    else if (s.ret.is_slice || s.ret.is_lambda || s.ret.array_len > 0 || !s.ret.struct_name.empty())
-        return bad("unsupported return type");
-    else if (s.ret.is_float()) ret = (s.ret.prim == Prim::F32) ? 'F' : 'D';
-    else ret = 'I';
-    const size_t n = words.size();
-    auto is = [&](char c) { return ret == c; };
-    auto all = [&](char c) { return words.find_first_not_of(c) == std::string::npos; };
-    bool ok = false;
-    if (n >= 1 && words[0] == 'P') {
-        if (n == 2 && words[1] == 'I') ok = is('I') || is('V');
-        else if (n == 1) ok = is('I');
-        else if (n == 3 && words[1] == 'I' && words[2] == 'I') ok = is('I') || is('V');
-        else if (n == 4 && words[1] == 'I' && words[2] == 'P' && words[3] == 'I') ok = is('I');   // two slices: the maps with text keys
-    } else if (all('I')) {
-        if (n <= 3) ok = true;                              // returns I, D, F or V
-        else if (n == 4) ok = is('I') || is('V');
-        else if (n <= 8) ok = is('I');                      // thing_put (the interpreter's dispatcher takes up to eight int64 words)
-    } else if (all('D')) {
-        if (n == 1 || n == 2) ok = is('D') || is('I');
-        else if (n == 3) ok = is('D');
-    } else if (all('F')) {
-        if (n == 1) ok = is('F') || is('I');
-        else if (n == 2) ok = is('F') || is('V');
-        else if (n == 3) ok = is('F');
-    } else if (words == "IF") {
-        ok = is('F') || is('V');
-    } else if (words == "IIF") {
-        ok = is('V') || is('F');
-    }
-    if (!ok) return bad("shape '" + words + "' -> '" + std::string(1, ret) + "' is not supported by call_native_typed");
-    return true;
+    const char ret = s.ret.is_void() ? 'V' : s.ret.is_float() ? ((s.ret.prim == Prim::F32) ? 'F' : 'D') : 'I';
+    if (why) *why = "native '" + s.name + "': shape '" + words + "' -> '" + std::string(1, ret) + "' is not in the interpreter's typed list (call_native_typed)";
+    return false;
 }
 }  // namespace
 
@@ -2119,6 +2089,9 @@ namespace debug {
 bool validate_native_shapes(std::string* why) {
     std::unordered_map<std::string, NativeSig> m;
     build_native_table(m);
+    register_list_natives(m);      // the natives a cart can also get: lists, shaders, the land (each registered by its own file)
+    register_shader_natives(m);
+    register_land_natives(m);
     for (const auto& kv : m)
         if (!shape_ok(kv.second, why)) return false;
     return true;

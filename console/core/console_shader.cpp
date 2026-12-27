@@ -82,7 +82,7 @@ bool noise_call(CallExpr& c, std::vector<ShaderDiag>& errs) {
         std::vector<ExprPtr> inner = std::move(in->args);
         c.name = name;
         c.args.clear();   // the number and the inner call go; the inner arguments stay
-        if (dims == 2) {   // 2D takes the number as an f32 (a native with whole numbers and floats mixed is not safe in the JIT); 3D has it in the name
+        if (dims == 2) {   // 2D takes the number as an f32, 3D has it in the name. Kept for the GLSL text (its function takes a float, GLSL ES 3.00 has no int to float conversion) and its pins: the JIT never needed it, and the interpreter takes these shapes since the typed list and the general call cover them (interp_native_shape_typed)
             auto fl = std::make_unique<FloatLit>();
             fl->loc = nloc; fl->v = double(count); fl->is_f32 = true;
             c.args.push_back(std::move(fl));
@@ -643,11 +643,11 @@ float n_perlin2(float x, float y) { return nz::perlin2(x, y); }
 float n_perlin3(float x, float y, float z) { return nz::perlin3(x, y, z); }
 float n_layers2n(float n, float x, float y) { return nz::layers(int32_t(n < 1.0f ? 1.0f : (n > 6.0f ? 6.0f : n)), 0, x, y, 0.0f); }
 }   // extern "C"
-template <int N, int W> float n_layers3(float x, float y, float z) { return nz::layers(N, W, x, y, z); }   // n is part of the name: a native with 4 floats is not safe in the JIT
+template <int N, int W> float n_layers3(float x, float y, float z) { return nz::layers(N, W, x, y, z); }   // n is part of the name (kept for the GLSL names and pins; four floats are no problem for either back end)
 extern "C" {
 float n_layers2p(float n, float x, float y) { return nz::layers(int32_t(n < 1.0f ? 1.0f : (n > 6.0f ? 6.0f : n)), 2, x, y, 0.0f); }
 int64_t n_hills(int64_t seed, int64_t size, int64_t x, int64_t z) { return nz::hills(uint32_t(uint64_t(seed)), int32_t(std::min<int64_t>(std::max<int64_t>(size, 0), 16)), int32_t(uint32_t(uint64_t(x))), int32_t(uint32_t(uint64_t(z)))); }
-// hills3 gets its seed and size as one number, seed * 32 + size (a native takes 4 whole numbers at most): only the seed's low 27 bits count
+// hills3 gets its seed and size as one number, seed * 32 + size (kept for the GLSL function, which takes it so; five whole numbers are no problem for either back end): only the seed's low 27 bits count
 int64_t n_hills3(int64_t sd, int64_t x, int64_t y, int64_t z) {
     const int32_t w = int32_t(uint32_t(uint64_t(sd)));
     return nz::hills3(uint32_t(w >> 5), std::min(std::max(w & 31, 0), 16), int32_t(uint32_t(uint64_t(x))), int32_t(uint32_t(uint64_t(y))), int32_t(uint32_t(uint64_t(z))));

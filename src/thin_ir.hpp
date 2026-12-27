@@ -538,6 +538,21 @@ struct ThinFunction {
     // ADDITIVE: default-constructed {enabled=false} — emit_x64 checks
     // ra.enabled and falls back to the all-frame-slot path when false.
     RegAllocResult ra;
+    // The ThinIR interpreter's per-function side tables (VReg count, GC frame
+    // map), built on the first interpretation and kept with the function: they
+    // are freed with it, so a swapped or dropped module leaves nothing behind.
+    // Not serialized; a copy of the function starts without them (a moved one
+    // keeps them).
+    struct InterpSide;
+    struct InterpSideBox {
+        std::shared_ptr<InterpSide> p;
+        InterpSideBox() = default;
+        InterpSideBox(const InterpSideBox&) {}
+        InterpSideBox& operator=(const InterpSideBox&) { p.reset(); return *this; }
+        InterpSideBox(InterpSideBox&&) = default;
+        InterpSideBox& operator=(InterpSideBox&&) = default;
+    };
+    mutable InterpSideBox interp_side;
 };
 
 // Debug pretty-printer (src/thin_ir.cpp). Returns a human-readable dump of
