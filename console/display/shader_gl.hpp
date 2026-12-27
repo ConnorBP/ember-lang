@@ -199,7 +199,7 @@ class ShaderGl {
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
     int u_last = -1; // the picture of the tick before (before / before_light)
     int u_grid[4] = {-1, -1, -1, -1};   // the grids a shader fills (u_grid0 .. u_grid3)
-    int u_aim = -1, u_hit = -1, u_reach = -1, u_far = -1;
+    int u_aim = -1, u_hit = -1, u_hitb = -1, u_reach = -1, u_far = -1;
     int u_sun = -1, u_sunp = -1;   // the sun map (vox_sunlit)
     int u_ve = -1, u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
@@ -231,7 +231,7 @@ class ShaderGl {
   bool make_fused_target();
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
   unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
-  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
+  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3], hitb_[3];   // hitb_: what the second pass (the shapes made of boxes) found, for the pixels the first one marked
   int hit_at_ = 0, see_box_ = -1, see_prog_ = -1, see_prog_e_ = -1, see_prog_f_ = -1;
   unsigned far_tex_ = 0;
   uint32_t far_seen_ = 0;
@@ -246,7 +246,7 @@ class ShaderGl {
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);
-  bool see_draw(int prog, const CallDesc& c, std::string& err);
+  bool see_draw(int prog, const CallDesc& c, HitT& h, unsigned first, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

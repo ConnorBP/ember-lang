@@ -567,6 +567,7 @@ void ShaderGl::free_all() {
   arrays_.clear();
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (HitT& h : hit_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
+  for (HitT& h : hitb_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
   for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned& t : sun_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   if (blank_sun_) { g_.DeleteTextures(1, &blank_sun_); blank_sun_ = 0; }
@@ -622,7 +623,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_last = U("u_last");
   p.u_grid[0] = U("u_grid0"); p.u_grid[1] = U("u_grid1"); p.u_grid[2] = U("u_grid2"); p.u_grid[3] = U("u_grid3");
   p.u_ve = U("u_ve[0]");
-  p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
+  p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_hitb = U("u_hitb"); p.u_reach = U("u_reach"); p.u_far = U("u_far");
   p.u_sun = U("u_sun"); p.u_sunp = U("u_sunp[0]");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
@@ -694,6 +695,7 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
   }
   {   // vox_see: the walk pass's result (the colour pass) and the aim table (the walk pass); neither needs the block world's other names
     if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }
+    if (pr.u_hitb >= 0) { bind(7, hitb_[hit_at_].tex ? hitb_[hit_at_].tex : hit_[hit_at_].tex); g_.Uniform1i(pr.u_hitb, 7); }   // (unit 7 is the aim's in the walk pass, which has no u_hitb)
     if (pr.u_far >= 0 && far_tex_) { bind(15, far_tex_); g_.Uniform1i(pr.u_far, 15); }   // the far map (an endless world with an @far function)
     if (pr.u_aim >= 0 && c.aim) {   // the aim table (an R32F texture of 20 x 18, four copies in turn)
       if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.tex_image(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
@@ -790,17 +792,16 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   see_key_ = k;
   see_key_valid_ = true;
   ++see_draws_;
-  if (!see_draw(see_prog, c, err)) return false;
-  if (c.see_boxes && *c.see_boxes && !c.see_endless && !c.see_far) {   // the shapes made of boxes: a second pass over the hits of the first, into the next target
+  hit_at_ = (hit_at_ + 1) % 3;
+  if (!see_draw(see_prog, c, hit_[hit_at_], 0, err)) return false;
+  if (c.see_boxes && *c.see_boxes) {   // the shapes made of boxes: a second pass, only for the pixels whose ray met one (the colours read it there: u_hitb)
     if (see_box_ < 0) { see_box_ = add_program(0x5EE5EE5EE5EE5F1ull, c.see_boxes, {}, {}, err, {}); if (see_box_ < 0) return false; }
-    if (!see_draw(see_box_, c, err)) return false;
+    if (!see_draw(see_box_, c, hitb_[hit_at_], hit_[hit_at_].tex, err)) return false;
   }
   return true;
 }
-// one pass of vox_see into the next of the three targets (the one before is the one the second pass reads as u_hit)
-bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
-  const unsigned before = hit_[hit_at_].tex;
-  hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
+// one pass of vox_see into a target of whole numbers; `first`: the hits of the first pass, for the second
+bool ShaderGl::see_draw(int prog, const CallDesc& c, HitT& h, unsigned first, std::string& err) {
   if (!h.tex) {
     g_.GenTextures(1, &h.tex); bind(5, h.tex);
     g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
@@ -812,7 +813,7 @@ bool ShaderGl::see_draw(int prog, const CallDesc& c, std::string& err) {
   CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
   bind(5, 0);
   set_call_state(pr, d);
-  if (pr.u_hit >= 0) { bind(5, before); g_.Uniform1i(pr.u_hit, 5); }
+  if (pr.u_hit >= 0) { bind(5, first); g_.Uniform1i(pr.u_hit, 5); }
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
   g_.bind_fbo(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};

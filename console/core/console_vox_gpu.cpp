@@ -384,11 +384,7 @@ void look_pack(uint8_t* out) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
-        const Shape& sh = shape_of(S.blk[id].flags);
-        for (int k = 0; k < 6 && sh.n; ++k) {
-            const ShapeBox& b = sh.box[k / 3];
-            out[size_t(kLookBoxes + k) * kLookW + id] = k / 3 < sh.n ? uint8_t(b.lo[k % 3] | (b.hi[k % 3] - 1) << 4) : 15;
-        }
+        if (flags_boxes(S.blk[id].flags)) out[size_t(kLookShape) * kLookW + id] = uint8_t((S.blk[id].flags >> kFlagShapeShift) & 63);
     }
 }
 
@@ -586,37 +582,50 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
     }
 }
 
-// the walk and the shapes (the GLSL's e_vox_seek): the walk stops at a shaped cell as at a cube, then its boxes are tested, and a ray that passes them walks on from the middle of its way
-// through that cell. (Not inside the walk: there the text of the test doubled the time of a picture on the handheld.) Where the ray only touches a corner of the cell its middle may be rounded
-// into the next one, which a walk would then not try (a hole in the wall behind): there it goes on by whole cells until it is well inside one.
-void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t, int groups, VH& h) {
+// vox_see and the shapes. The walk takes a shaped cell as a cube (the first pass on the chip); this tests its boxes and goes on where the ray passes them (the second pass, e_vox_seek): one flat
+// loop, cell by cell, and by the column or the group of 4 x 4 where the map of heights says that the ray is free.
+void seek(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, float t0, int groups, VH& h) {
     const float f[3] = {fx, fy, fz}, d[3] = {dx, dy, dz};
     float q[3], v[3]; int c[3], st[3];
     for (int a = 0; a < 3; ++a) { q[a] = d[a] >= 0.0f ? 1.0f : 0.0f; v[a] = 1.0f / (std::max(std::fabs(d[a]), 0.000001f) * (q[a] * 2.0f - 1.0f)); c[a] = ifl(f[a]); st[a] = int(q[a]) * 2 - 1; }
     const int i0 = cell_id(c[0], c[1], c[2]), k0 = block_flags(i0);
-    bool gone = (k0 & kKindBoxes) == 0;   // else the eye is in the cell of a shape (an open door): the one cell a walk does not try
-    if (!gone) { h = VH(); h.cx = c[0]; h.cy = c[1]; h.cz = c[2]; h.id = i0 | (k0 << 8); }
+    if ((k0 & kKindBoxes) != 0) {   // the eye in the cell of a shape (an open door): the one cell a walk does not try
+        h = VH();
+        if (box_cell(C, i0, k0, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h)) return;
+    }
+    go(C, fx, fy, fz, dx, dy, dz, reach, t0, groups, h);
+    if ((h.id & (kKindBoxes << 8)) == 0) return;
+    c[0] = h.cx; c[1] = h.cy; c[2] = h.cz;
+    float t = h.t; int s = h.side;
+    h.id = 0; h.t = reach;
     float far = reach;
     if (C.endless) far = std::min(far, C.square_exit(fx, fz, q[0], q[2], v[0], v[2]));
-    for (int r = 0; r < 64; ++r) {
-        if (gone) { go(C, fx, fy, fz, dx, dy, dz, reach, t, groups, h); if ((h.id & (kKindBoxes << 8)) == 0) return; c[0] = h.cx; c[1] = h.cy; c[2] = h.cz; t = h.t; }
-        if (box_cell(C, h.id & 255, (h.id >> 8) & 255, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h)) return;
-        h.id = 0; h.t = reach; gone = false;
-        for (int k = 0; k < 8 && h.id == 0 && !gone; ++k) {
-            float e[3]; for (int a = 0; a < 3; ++a) e[a] = (float(c[a]) + q[a] - f[a]) * v[a];
-            const float te = std::min(e[0], std::min(e[1], e[2])), m = 0.5f * (t + te);
-            float w = 0.0f; for (int a = 0; a < 3; ++a) w = std::max(w, std::fabs(f[a] + d[a] * m - float(c[a]) - 0.5f));
-            if (w < 0.4995f) { t = m; gone = true; continue; }
-            const int a = e[0] == te ? 0 : e[2] == te ? 2 : 1, s = a == 0 ? 1 : a == 2 ? 2 : (q[1] > 0.0f ? 3 : 0);
-            c[a] += st[a];
-            t = te;
-            if (t > far || c[1] < 0 || c[1] >= C.vdy) return;
-            if (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) continue;
-            if (try_cell(C, (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1], c[0], c[1], c[2], t, s, fx, fy, fz, dx, dy, dz, (k0 & 1) != 0, h) && (h.id & (kKindBoxes << 8)) == 0) return;
+    const bool wet = (k0 & 1) != 0;
+    for (int i = 0; i < 224; ++i) {
+        ++g_turns;
+        const int j = (C.colx(c[0]) * C.vdz + C.colz(c[2])) * C.vdy + c[1], id = cell_at(C.S, C.padded, j);
+        if (id != 0 && id < 128) {
+            const int kind = block_flags(id);
+            if ((kind & kKindBoxes) != 0 ? box_cell(C, id, kind, c[0], c[1], c[2], fx, fy, fz, dx, dy, dz, reach, h) : try_cell(C, j, c[0], c[1], c[2], t, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
         }
-        if (h.id == 0) gone = true;   // (a ray along an edge for eight cells: on from where it is)
+        const float ex = (float(c[0]) + q[0] - fx) * v[0], ey = (float(c[1]) + q[1] - fy) * v[1], ez = (float(c[2]) + q[2] - fz) * v[2];
+        const float tn = std::min(ex, ez), y0 = fy + dy * t, y1 = fy + dy * tn;
+        auto open = [&](const uint8_t* m, float a, float b) { const float lo = std::min(a, b), hi = std::max(a, b); return lo >= float(wet ? m[3] : m[0]) || (lo >= float(m[1]) && hi <= float(m[2])); };
+        auto side_step = [&]() { t = tn; if (ex < ez) { c[0] += st[0]; s = 1; } else { c[2] += st[2]; s = 2; } };
+        if (open(C.texh(C.colx(c[0]), C.colz(c[2])), y0, y1)) {
+            const int gx = c[0] >> 2, gz = c[2] >> 2;
+            const float egx = (float(gx * 4) + 4.0f * q[0] - fx) * v[0], egz = (float(gz * 4) + 4.0f * q[2] - fz) * v[2], tg = std::min(egx, egz);
+            if (open(C.texh(256 + C.grpx(gx), C.grpz(gz)), y0, fy + dy * tg)) {
+                const int px = std::min(std::max(ifl(fx + dx * tg), gx * 4), gx * 4 + 3), pz = std::min(std::max(ifl(fz + dz * tg), gz * 4), gz * 4 + 3);
+                t = tg;
+                if (egx < egz) { c[0] = gx * 4 + (st[0] > 0 ? 4 : -1); c[2] = pz; s = 1; } else { c[2] = gz * 4 + (st[2] > 0 ? 4 : -1); c[0] = px; s = 2; }
+            } else side_step();
+            c[1] = ifl(fy + dy * t);
+        } else if (ey < tn) { t = ey; c[1] += st[1]; s = q[1] > 0.0f ? 3 : 0; }
+        else side_step();
+        if (t > far || (!C.endless && (c[0] < 0 || c[2] < 0 || c[0] >= C.vdx || c[2] >= C.vdz)) || c[1] < 0 || (c[1] >= C.vdt && dy >= 0.0f)) return;
+        c[1] = std::min(c[1], C.vdy - 1);
     }
-    h.id = 0;
 }
 
 // 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0 (a shape of boxes is a whole block to both); start inside the column area, finite numbers below 1e6
@@ -869,6 +878,10 @@ void camera(float* c) {
     c[18] = float(S.mark_col);
     c[19] = float(S.sky_high); c[20] = float(S.sky_low); c[21] = float(S.night);
     c[22] = float(S.lamp) * (1.0f / 256.0f);
+    if (S.boxes_on) {   // the eye stands in the cell of a shape made of boxes (an open door): the one cell a walk does not try, so the second pass of vox_see looks at every pixel
+        const int64_t w = world_cell(fl_shr(S.endless ? S.cx : ex, 8), fl_shr(ey, 8), fl_shr(S.endless ? S.cz : ez, 8));
+        c[23] = w > 0 && w < 128 && flags_boxes(S.blk[w].flags) ? 1.0f : 0.0f;
+    }
 }
 
 void latch_frame() {
