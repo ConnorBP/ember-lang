@@ -345,21 +345,21 @@ function testOwned(text) {
     const n = (bt[K.B_STONE] || 0) + (hp[K.B_STONE] || 0) + (crateOf(g, c).items[K.B_STONE] || 0);
     check(n === 190 && get(g, AX + 1, cy, AZ) === 0, 'a stack that a bundle takes only in part is not doubled: 190 emberstones before and after (' + n + ')');
   }
-  // thirteen crates, ten lamps and a kiln with a job in one hole (25 cells with a list entry): every entry is let go, the kiln's bricks are kept (before: the list of 24 forgot the kiln)
+  // thirteen crates, eleven lamps and a kiln with a job in one hole (25 cells with a list entry): every entry is let go, the kiln's bricks are kept (before: the list of 24 forgot the kiln)
   {
     const g = world(text); arena(g, 10);
     let n = 0;
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) {
       if (!dx && !dy && !dz) continue;
       if (n < 13) { setb(g, AX + dx, cy + dy, AZ + dz, K.B_CRATE); g.cmd(17, AX + dx, cy + dy, AZ + dz, 0, K.B_WOOD, 1); }
-      else if (n < 23) { setb(g, AX + dx, cy + dy, AZ + dz, K.B_LAMP); g.cmd(28, K.FK_LAMP, AX + dx, cy + dy, AZ + dz, 0); }
+      else if (n < 24) { setb(g, AX + dx, cy + dy, AZ + dz, K.B_LAMP); g.cmd(28, K.FK_LAMP, AX + dx, cy + dy, AZ + dz, 0); }
       n++;
     }
     setb(g, AX + 2, cy, AZ, K.B_KILN); g.cmd(28, K.FK_KILN, AX + 2, cy, AZ, 99999999); g.cmd(37, AX + 2, cy, AZ, K.B_BRICKS, 4);
     const before = g.cmd(63)[0];
     keg(g, AX, cy, AZ); blast(g, AX, cy, AZ);
     const bt = bundleTotals(g);
-    check(before === 11 && g.cmd(63)[0] === 0, 'all eleven lit things of the hole left the list (' + g.cmd(63)[0] + ' left)');
+    check(before === 12 && g.cmd(63)[0] === 0, 'all twelve lit things of the hole left the list (' + g.cmd(63)[0] + ' left)');
     check(get(g, AX + 2, cy, AZ) === 0 && bt[K.B_BRICKS] === 4 && bt[K.B_WOOD] === 13, 'the kiln broke and its four bricks lie in the bundle with the thirteen crates\' wood: ' + JSON.stringify(bt));
   }
 }
@@ -504,6 +504,14 @@ function testBlaze(text) {
   check(left() < total * 0.2, 'the fire on the left burnt most of its side (' + left() + ' of ' + total + ' cells left)');
   check(right() === total && get(g, AX, cy, AZ) === K.B_WATER, 'it never crossed the water: the far side is whole (' + right() + ' of ' + total + ')');
   check(state(g).bn === 0 && ticks < 4000, 'a blaze burns out (' + ticks + ' ticks for the whole field)');
+  // water puts out a blaze that burns beside it, at its first look (30 ticks); one that stands dry burns on
+  const gw = world(text); arena(gw, 10);
+  setb(gw, AX, cy, AZ, K.B_REEDS); setb(gw, AX + 1, cy, AZ, K.B_WATER); setb(gw, AX + 6, cy, AZ, K.B_REEDS);
+  gw.cmd(9, AX, cy, AZ); gw.cmd(9, AX + 6, cy, AZ);
+  tickN(gw, 29);
+  check(get(gw, AX, cy, AZ) === K.B_BLAZE && get(gw, AX + 6, cy, AZ) === K.B_BLAZE, 'reeds beside water burn for their first 29 ticks');
+  tickN(gw, 2);
+  check(get(gw, AX, cy, AZ) === 0 && get(gw, AX + 6, cy, AZ) === K.B_BLAZE && state(gw).bn === 1, 'the water beside it puts the blaze out at its first look, the dry one burns on');
   // the age: 120 ticks
   const g2 = world(text); arena(g2, 10);
   setb(g2, AX, cy, AZ, K.B_LEAF); g2.cmd(9, AX, cy, AZ);
