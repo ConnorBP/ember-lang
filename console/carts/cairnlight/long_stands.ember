@@ -33,13 +33,10 @@ fn ll_stand_crown(fx: i64, fz: i64, y: i64) {
         ll_lf(fx + 5 * s, y, fz - 2, fx + 5 * s, y + 1, fz + 2); ll_lf(fx - 2, y, fz + 5 * s, fx + 2, y + 1, fz + 5 * s);
     }
 }
-fn ll_stand_sand(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {      // sand fills the stairwell, and lies round the tower in a slope from the rim of the bowl to the ground
-    for (let mut x: i64 = max(x0, fx - 14); x <= min(x0 + 15, fx + 14); x += 1) { for (let mut z: i64 = max(z0, fz - 14); z <= min(z0 + 15, fz + 14); z += 1) {
-        let d: i64 = max(abs(x - fx), abs(z - fz));
-        if (d >= 1 && d <= 14 && !(d == 2)) {
-            let top: i64 = fy + LL_BOWL - 1 - (d > 2 ? d - 2 : 0);
-            vox_box(at(x, max(fy - 2, 1), z), at(x, top, z), B_SAND, 0);
-        }
+fn ll_stand_sand(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {      // sand fills the stairwell, and lies round the tower in a slope from the rim of the bowl down to the ground, one block at a step (24 blocks out where the knoll falls away)
+    for (let mut x: i64 = max(x0, fx - 24); x <= min(x0 + 15, fx + 24); x += 1) { for (let mut z: i64 = max(z0, fz - 24); z <= min(z0 + 15, fz + 24); z += 1) {
+        let d: i64 = max(abs(x - fx), abs(z - fz)); let h: i64 = ll_g[(x - x0) * 16 + z - z0] & 255; let top: i64 = fy + LL_BOWL - 1 - (d > 2 ? d - 2 : 0);
+        if (d >= 1 && d != 2 && top >= h) { vox_box(at(x, h, z), at(x, top, z), B_SAND, 0); }
     } }
 }
 fn ll_stand_slag(x0: i64, z0: i64, fx: i64, fz: i64, fy: i64) {       // the bowl's rim and a ring of three blocks round the tower's top are slag already (wave 3 makes it run)

@@ -480,6 +480,66 @@ async function farAsNear(s, marches) {          // the far map against what the 
   if (!ok) console.log('  ' + good + ' of ' + n + ' cells of the towers and ' + shown + ' of ' + marks + ' cells of their marks are the same (height within 3, block) on the far map and in the land');
   return ok;
 }
+// 21. to 24. what a walker finds: a flood of steps (one block up, three down, two cells high; doors are open to him) over the real blocks
+const OPENS = new Set([0, 16, 17, 19, 20, 22, 23, 45, 33, 70, 71, 72]);
+function walk(g, start, lim) {
+  const pass = (v) => OPENS.has(v), st = (x, y, z) => pass(g(x, y, z)) && pass(g(x, y + 1, z)) && g(x, y - 1, z) > 0 && !pass(g(x, y - 1, z)) && g(x, y - 1, z) !== BLOCK.WATER; const seen = new Set([start.join()]), q = [start];
+  for (let h = 0; h < q.length; h++) {
+    const [x, y, z] = q[h];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let dy = 1; dy >= -3; dy--) {
+      const n = [x + dx, y + dy, z + dz]; if (Math.max(Math.abs(n[0] - start[0]), Math.abs(n[2] - start[2])) > lim || !st(...n) || (dy === 1 && !pass(g(x, y + 2, z)))) continue;
+      let room = true; for (let k = n[1] + 2; k <= y + 1; k++) if (!pass(g(n[0], k, n[2]))) room = false;
+      if (!room) continue; if (!seen.has(n.join())) { seen.add(n.join()); q.push(n); } break;
+    }
+  }
+  return seen;
+}
+const round = (s, x, z, r) => { s.settle(x, z, 112); return grab(s, x - r, z - r, x + r, z + r); };
+function* lots(s, half) { for (let lx = -half; lx <= half; lx++) for (let lz = -half; lz <= half; lz++) { const [k, x, y, z] = s.op(11, lx * 64 + 32, lz * 64 + 32); if (k >= 0) yield [k, x, y, z]; } }
+async function hutDoors(s, half) {          // whoever stands in a hut walks out of its door and 12 blocks away: home's three and those of the lots
+  const huts = [0, 1, 2].map((i) => s.op(9, 5, i)); for (const [k, x, y, z] of lots(s, half)) if (k === 0) huts.push([x, y, z]); let ok = true;
+  for (const [x, y, z] of huts) { const seen = walk(round(s, x, z, 13), [x + 1, y, z], 13); let far = 0; for (const c of seen) { const [a, , b] = c.split(',').map(Number); if (Math.max(Math.abs(a - x), Math.abs(b - z)) >= 12) far++; } if (far < 5) { ok = false; console.log('  the hut at ' + [x, y, z] + ' has no way out of its door'); } }
+  return ok && huts.length >= 4;
+}
+async function villageWalk(s, marches) {          // from the square to each door and into the house, and out of the village on three sides at least
+  let ok = true, n = 0;
+  for (const [mx, mz] of marches) {
+    const [has, vx, vy, vz] = s.op(9, 3, mx, mz); if (!has) continue; const g = round(s, vx, vz, 38), seen = walk(g, [vx, vy, vz], 37), at = (x, z) => seen.has([x, vy, z].join()); n++;
+    for (let k = 0; k < 10; k++) { const hx = vx + LOTX[k], hz = vz + LOTZ[k]; if (OPENS.has(g(hx + 3, vy, hz + 2))) continue; const [dx, dz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][FACE(k)], d = dx ? 4 : 3; if (!at(hx + dx * d, hz + dz * d) || !at(hx + dx, hz + dz)) { ok = false; console.log('  village ' + [mx, mz] + ': one does not come into house ' + k); } }
+    const out = [0, 0, 0, 0]; for (const c of seen) { const [x, , z] = c.split(',').map(Number); if (x - vx === 36) out[0]++; if (vx - x === 36) out[1]++; if (z - vz === 36) out[2]++; if (vz - z === 36) out[3]++; }
+    if (out.filter((v) => v > 3).length < 3) { ok = false; console.log('  village ' + [mx, mz] + ': the ways out are ' + out); }
+  }
+  return ok && n > 0;
+}
+async function roadWalk(s, edges) {          // whoever walks along a road, 30 blocks at a time and never more than 5 beside it, gets on (one block up at a step at most, nothing dug or built); where a stretch has water in it, a bridge is there or its gap: not asked
+  let n = 0, bad = 0;
+  for (const [ax, az, k] of edges) {
+    const l = s.op(13, ax, az, k, 0, 0)[0];
+    for (let t = 6; t + 30 < l - 6; t += 30) {
+      const r = s.op(14, ax, az, k, t, t + 30), way = []; let wet = false; for (let i = 0; i + 4 < r.length - 2; i += 5) { way.push([r[i], r[i + 1]]); if (r[i + 4] <= 17) wet = true; } if (wet) continue;
+      const cx = (way[0][0] + way[30][0]) >> 1, cz = (way[0][1] + way[30][1]) >> 1, g0 = round(s, cx, cz, 26), g = (x, y, z) => (way.some(([a, b]) => Math.abs(a - x) <= 5 && Math.abs(b - z) <= 5) ? g0(x, y, z) : -1);
+      const top = ([x, z]) => { let y = 62; while (y > 0 && g(x, y, z) !== BLOCK.ROAD) y--; if (y) do y++; while (!OPENS.has(g(x, y, z))); return y; };          // (over the sand round a tower of the Sands)
+      const y0 = top(way[0]), y1 = top(way[30]); if (y0 < 2 || y1 < 2) continue;
+      n++; for (const [p, q] of [[[way[0][0], y0, way[0][1]], [way[30][0], y1, way[30][1]]], [[way[30][0], y1, way[30][1]], [way[0][0], y0, way[0][1]]]]) if (!walk(g, p, 60).has(q.join())) { bad++; if (bad < 4) console.log('  road ' + [ax, az, k] + ': one does not get from ' + p + ' to ' + q); }
+    }
+  }
+  if (n < 15) console.log('  only ' + n + ' stretches of road looked at');
+  return n >= 15 && bad === 0;
+}
+function floats(s, x0, z0, r) {          // how many blocks hang in the air: no way from face to face to the ground (what goes over the edge of the square is taken as held)
+  const g = round(s, x0, z0, r), key = (x, y, z) => (x - x0 + r) * 64 * 64 + (z - z0 + r) * 64 + y, seen = new Uint8Array(64 * 64 * 64), q = [];
+  for (let x = x0 - r; x <= x0 + r; x++) for (let z = z0 - r; z <= z0 + r; z++) for (let y = 0; y < 64; y++) if (g(x, y, z) > 0 && (y === 0 || Math.abs(x - x0) === r || Math.abs(z - z0) === r)) { seen[key(x, y, z)] = 1; q.push([x, y, z]); }
+  for (let h = 0; h < q.length; h++) for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const x = q[h][0] + a, y = q[h][1] + b, z = q[h][2] + c; if (y < 0 || y > 63 || Math.abs(x - x0) > r || Math.abs(z - z0) > r || !(g(x, y, z) > 0) || seen[key(x, y, z)]) continue; seen[key(x, y, z)] = 1; q.push([x, y, z]); }
+  let n = 0; for (let x = x0 - r; x <= x0 + r; x++) for (let z = z0 - r; z <= z0 + r; z++) for (let y = 1; y < 64; y++) if (g(x, y, z) > 0 && !seen[key(x, y, z)]) n++;
+  return n;
+}
+async function nothingFloats(s, half) {          // towers with their marks, home's huts, the small places and the trees round them. (Single leaves of the Emberwood's crowns and a stone of a crater over a cave are let pass.)
+  let ok = true; const say = (what, n) => { if (n > 8) { ok = false; console.log('  ' + n + ' blocks hang in the air round ' + what); } };
+  for (const m of kindMarches(s)) { const f = s.op(9, 2, m[0], m[1]); say('the tower of march ' + m, floats(s, f[0], f[2], 12)); }
+  for (let i = 0; i < 3; i++) { const h = s.op(9, 5, i); say('home hut ' + i, floats(s, h[0], h[2], 14)); }
+  for (const [k, x, , z] of lots(s, half)) say(['the hut', 'the ring', 'the crater', 'the watch post'][k] + ' at ' + [x, z], floats(s, x, z, 14));
+  return ok;
+}
 const kindMarches = (s, skip) => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => findMarch(s, k, skip || 0)).filter((m) => m);
 async function main() {
   if (process.env.LL_COLOURS) {          // a table of the distances between the lands (for tuning)
@@ -510,7 +570,7 @@ async function main() {
   }
   await control('Emberwood without its leaves', mutate('long_stands.ember', '>> 3) % 10) >= 4)', '>> 3) % 10) >= 14)'), (c) => towersOf(c, [LAND.WOOD]));
   await control('the Rime without its lake', mutate('long_stands.ember', 'if (ice) { vox_set(x, fy - 1, z, B_ICE); }', ''), (c) => towersOf(c, [LAND.RIME]));
-  await control('Sands without their sand', mutate('long_stands.ember', 'if (d >= 1 && d <= 14 && !(d == 2))', 'if (d >= 99)'), (c) => towersOf(c, [LAND.SANDS]));
+  await control('Sands without their sand', mutate('long_stands.ember', 'if (d >= 1 && d != 2 && top >= h)', 'if (d >= 99)'), (c) => towersOf(c, [LAND.SANDS]));
   await control('Fens without their pool', mutate('long_stands.ember', 'dx * dx + dz * dz <= r * r)', 'dx * dx + dz * dz < 0)'), (c) => towersOf(c, [LAND.FEN]));
   await control('Cinderlands without their slag', mutate('long_stands.ember', 'if (d == 2) { vox_set(x, fy + LL_BOWL, z, B_SLAG); }', 'if (d == 99) { vox_set(x, fy + LL_BOWL, z, B_SLAG); }'), (c) => towersOf(c, [LAND.CINDER]));
   // 4. bridges
@@ -650,6 +710,21 @@ async function main() {
   await control('towers without their marks in the land', mutate('long_stands.ember', '    ll_tower_mark(i);\n', ''), (c) => farAsNear(c, kindMarches(c)));
   await control('a stair without its eighth step', mutate('long_towers.ember', 'if (!home || (j != 4 && j != 5)) {', 'if ((!home || (j != 4 && j != 5)) && j != 7) {'), (c) => towerInside(c, 0, 1));
   await control('a second wall that closes the door', mutate('long_towers.ember', '    ll_t(0 - 1, 0, 0 - 4, 1, 2, 0 - 3, 0);\n', ''), (c) => towerInside(c, 1, 0));
+  // 21. to 24. huts, villages, roads, nothing in the air
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed);
+    check(await hutDoors(c, 6), 'seed ' + seed + ': one walks out of the door of every hut');
+    if (seed < 8000 * (QUICK ? 1 : 4)) {
+      check(await villageWalk(c, [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 2], [0, 4]]), 'seed ' + seed + ': from the square of a village one walks into every house, and out into the land');
+      check(await roadWalk(c, QUICK ? [[0, 0, 0], [1, 0, 1], [1, 2, 1]] : [[0, 0, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 1], [1, 0, 0], [1, 0, 1], [1, 2, 1], [0, 2, 0], [-2, 3, 0], [2, -4, 1]]), 'seed ' + seed + ': one walks along the roads without digging or building, through the Teeth and up the Kettles, too');
+    }
+    if (seed < 8000 * (QUICK ? 1 : 8)) check(await nothingFloats(c, QUICK ? 3 : 5), 'seed ' + seed + ': nothing hangs in the air at the towers, the huts and the small places');
+    s.other.push(...c.other);
+  }
+  await control('huts without a way cut to their doors', mutate('long_places.ember', 'for (let mut j: i64 = 0; j < 5; j += 1) {          // the way to the door', 'for (let mut j: i64 = 9; j < 5; j += 1) {          // the way to the door'), (c) => hutDoors(c, 1));
+  await control('houses without doors', mutate('long_land.ember', 'let id: i64 = q == 0 ? B_DOOR : B_DOOR_1 + q - 1;', 'let id: i64 = q < 9 ? B_BOARDS : B_DOOR_1 + q - 1;'), (c) => villageWalk(c, [[0, 0]]));
+  await control('roads that lie on the ground as it is', mutate('long_fill.ember', '    if (ll_e_n > 0) { ll_road_cols(); }\n', ''), (c) => roadWalk(c, [[1, 0, 1], [1, 2, 1]]));
+  await control('trees cut by the places that stand among them', mutate('long_caves.ember', ' && !ll_cleared(x, z)', ''), (c) => nothingFloats(c, 5));
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');

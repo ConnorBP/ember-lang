@@ -35,7 +35,7 @@ fn ll_flat_square(x: i64, z: i64) -> i64 {          // the height of a square of
 fn ll_out_flat(x: i64, z: i64, h: i64) -> bool {
     let k: i64 = ((x >> 2) << 30) + (z >> 2);
     if (k != ll_ok_k || ll_ok_s != g_ll_seed) { ll_ok_k = k; ll_ok_s = g_ll_seed; ll_ok_v = ll_flat_square((x >> 2) << 2, (z >> 2) << 2); }
-    return ll_ok_v == h;
+    return ll_ok_v == h && (ll_e_n == 0 || !ll_on_road(x, z));
 }
 // would a cave in this column (i in ll_g), up to y1, open a river or a pond beside it?
 fn ll_bank_in(i: i64, y1: i64) -> bool { let g: i64 = min(min(ll_g[i - 16] & 255, ll_g[i + 16] & 255), min(ll_g[i - 1] & 255, ll_g[i + 1] & 255)); return g <= LL_SEA && g <= y1; }

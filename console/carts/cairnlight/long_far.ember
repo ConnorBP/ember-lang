@@ -23,7 +23,7 @@ fn ll_far_village(x: i64, z: i64, h: i64, b: i64, i: i64) -> i64 {
 }
 fn ll_far_sand(x: i64, z: i64, h: i64, i: i64) -> i64 {          // the Sands' tower is buried to the rim of its bowl: the slope of sand round it (ll_stand_sand)
     let d: i64 = max(abs(x - ll_t_x[i]), abs(z - ll_t_z[i]));
-    return far(d <= 14 ? max(h, ll_t_fy[i] + LL_BOWL - (d - 2)) : h, B_SAND);
+    return far(d <= 24 ? max(h, ll_t_fy[i] + LL_BOWL - (d - 2)) : h, B_SAND);
 }
 fn ll_far_level(x: i64, z: i64, h: i64) -> bool { return ll_h_kettle(x + 1, z) == h && ll_h_kettle(x - 1, z) == h && ll_h_kettle(x, z + 1) == h && ll_h_kettle(x, z - 1) == h; }          // a pool, or its rim (ll_level)
 // the far map says what the piece does: the tower (leaves round the bowl in the Emberwood), the pool of the Fens, the ice of the Rime's lakes, the sand round the Sands' tower, the vent of the Kettles, houses with their roofs, a bridge's deck over water,
@@ -43,7 +43,7 @@ fn ll_far(x: i64, z: i64) -> i64 {
         let fy: i64 = ll_t_fy[ll_o_i];
         if (b == LL_FEN && cd <= 9) { return far(fy, B_WATER); }
         if (b == LL_RIME && cd <= 11) { if (ll_lake_here(ll_t_ax[ll_o_i], ll_t_az[ll_o_i])) { return far(fy, B_ICE); } }
-        if (b == LL_SANDS && cd <= 20) { return ll_far_sand(x, z, h, ll_o_i); }
+        if (b == LL_SANDS && cd <= 34) { return ll_far_sand(x, z, h, ll_o_i); }
         if (b == LL_KETTLE && abs(x - ll_t_x[ll_o_i] - LL_POOL_DX) <= 2 && abs(z - ll_t_z[ll_o_i]) <= 2) { return far(fy, B_WATER); }
         near = abs(x - ll_t_x[ll_o_i]) <= 7 && abs(z - ll_t_z[ll_o_i]) <= 7;
     }

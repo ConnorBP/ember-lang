@@ -85,12 +85,12 @@ fn ll_ore_kind(x0: i64, z0: i64, k: i64, y: i64) -> i64 { let r: i64 = (ll_try(x
 fn ll_scatter(x0: i64, z0: i64) {
     for (let mut a: i64 = 0; a < 3; a += 1) { for (let mut c: i64 = 0; c < 3; c += 1) {          // trees: one in a cell of 4 x 4, never in the piece's last cells
         let x: i64 = x0 + a * 4 + 2; let z: i64 = z0 + c * 4 + 2; let v: i64 = ll_g[(a * 4 + 2) * 16 + c * 4 + 2];
-        if (((v >> 20) & 1) == 0 && (abs(x - ll_t_x[ll_q[0]]) > 7 || abs(z - ll_t_z[ll_q[0]]) > 7) && ll_tree(x >> 2, z >> 2, (v >> 8) & 15, v & 255) && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255)) { ll_grow(x, z, (v >> 8) & 15, v & 255); }
+        if (((v >> 20) & 1) == 0 && (abs(x - ll_t_x[ll_q[0]]) > 7 || abs(z - ll_t_z[ll_q[0]]) > 7) && ll_tree(x >> 2, z >> 2, (v >> 8) & 15, v & 255) && vox_get(x, (v & 255) - 1, z) == (v >> 12 & 255) && !ll_cleared(x, z)) { ll_grow(x, z, (v >> 8) & 15, v & 255); }
     } }
     for (let mut k: i64 = 0; k < 4; k += 1) {          // roots on turf and loam, kale on the Rime's snow
         let q: i64 = ll_try(x0, z0, k); let v: i64 = ll_g[q & 255]; let h: i64 = v & 255; let x: i64 = x0 + ((q & 255) >> 4); let z: i64 = z0 + (q & 15);
-        if (((v >> 20) & 1) == 0 && h > LL_SEA + 1 && vox_get(x, h, z) == 0) {
-            let t: i64 = (v >> 12) & 255;
+        let t: i64 = (v >> 12) & 255;
+        if (((v >> 20) & 1) == 0 && h > LL_SEA + 1 && vox_get(x, h, z) == 0 && vox_get(x, h - 1, z) == t) {
             if (t == B_TURF && k < 3) { vox_set(x, h, z, B_ASHROOT); } else if (t == B_SNOW && k == 3 && ((v >> 8) & 15) == LL_RIME) { vox_set(x, h, z, B_RIMEKALE); }
         }
     }

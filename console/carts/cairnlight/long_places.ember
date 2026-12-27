@@ -9,6 +9,11 @@ fn ll_b(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) {       /
 }
 fn ll_s(x: i64, y: i64, z: i64, id: i64) { if (x >= ll_px0 && x < ll_px0 + 16 && z >= ll_pz0 && z < ll_pz0 + 16) { vox_set(x, y, z, id); } }
 
+fn ll_air(ax: i64, ay: i64, az: i64, bx: i64, by: i64, bz: i64, id: i64) {          // ... where nothing stands
+    let x0: i64 = max(ax, ll_px0); let x1: i64 = min(bx, ll_px0 + 15); let z0: i64 = max(az, ll_pz0); let z1: i64 = min(bz, ll_pz0 + 15);
+    if (x0 <= x1 && z0 <= z1 && ay <= by) { vox_box(at(x0, ay, z0), at(x1, by, z1), id, 0); }
+}
+
 // a hut of 5 x 5 with its floor at hy (the first free cell over the ground at its middle), the door in its -z wall, two dark windows, a crate in the middle
 fn ll_hut(cx: i64, hy: i64, cz: i64, bd: i64) {
     ll_b(cx - 2, hy - 4, cz - 2, cx + 2, hy - 1, cz + 2, B_LOAM);              // a foot, whatever the ground does under it
@@ -19,6 +24,10 @@ fn ll_hut(cx: i64, hy: i64, cz: i64, bd: i64) {
     ll_s(cx - 2, hy + 1, cz, B_WIN_DARK); ll_s(cx + 2, hy + 1, cz, B_WIN_DARK);
     ll_b(cx - 2, hy + 3, cz - 2, cx + 2, hy + 3, cz + 2, B_ROOF);
     ll_s(cx, hy, cz, B_CRATE);
+    for (let mut j: i64 = 0; j < 5; j += 1) {          // the way to the door, one block up or down at a step whatever the slope is: cut into it, or heaped up
+        ll_b(cx - 1, hy + j, cz - 3 - j, cx + 1, hy + 6, cz - 3 - j, 0); ll_air(cx - 1, hy - 4, cz - 3 - j, cx + 1, hy - 1 - j, cz - 3 - j, B_LOAM);
+    }
+    ll_b(cx - 1, hy - 1, cz - 3, cx + 1, hy - 1, cz - 3, B_ROAD);
 }
 fn ll_ring(cx: i64, hy: i64, cz: i64) {       // eight standing stones round a crate, on a floor of loam
     ll_b(cx - 4, hy - 4, cz - 4, cx + 4, hy - 1, cz + 4, B_LOAM); ll_b(cx - 4, hy, cz - 4, cx + 4, hy + 6, cz + 4, 0);
@@ -34,7 +43,7 @@ fn ll_crater(cx: i64, hy: i64, cz: i64) {     // a bowl 7 blocks wide and 3 deep
     for (let mut dx: i64 = 0 - 6; dx <= 6; dx += 1) { for (let mut dz: i64 = 0 - 6; dz <= 6; dz += 1) {
         let d: i64 = dx * dx + dz * dz; let dep: i64 = d <= 4 ? 3 : (d <= 16 ? 2 : (d <= 36 ? 1 : 0));
         if (dep > 0) { ll_b(cx + dx, hy - dep, cz + dz, cx + dx, hy - 1, cz + dz, 0); }
-        else if (d <= 41) { ll_s(cx + dx, hy, cz + dz, B_SLATE); }
+        else if (d <= 41) { ll_s(cx + dx, hy, cz + dz, B_SLATE); ll_air(cx + dx, hy - 4, cz + dz, cx + dx, hy - 1, cz + dz, B_SLATE); }
     } }
     ll_b(cx - 1, hy - 3, cz, cx, hy - 3, cz, B_SKYIRON); ll_s(cx, hy - 3, cz + 1, B_SKYIRON);
 }
@@ -44,7 +53,7 @@ fn ll_watch(cx: i64, hy: i64, cz: i64) {      // four posts, a platform six bloc
     ll_b(cx - 1, hy, cz + 1, cx - 1, hy + 5, cz + 1, B_WOOD); ll_b(cx + 1, hy, cz + 1, cx + 1, hy + 5, cz + 1, B_WOOD);
     ll_b(cx - 1, hy + 6, cz - 1, cx + 1, hy + 6, cz + 1, B_BOARDS);
     ll_b(cx + 2, hy - 3, cz, cx + 7, hy - 1, cz, B_LOAM);
-    for (let mut j: i64 = 0; j < 6; j += 1) { ll_b(cx + 7 - j, hy + j, cz, cx + 7 - j, hy + j, cz, B_BOARDS); }
+    for (let mut j: i64 = 0; j < 6; j += 1) { ll_b(cx + 7 - j, hy + max(j - 1, 0), cz, cx + 7 - j, hy + j, cz, B_BOARDS); }
     ll_s(cx, hy + 7, cz, B_RUSH);
 }
 
@@ -117,12 +126,14 @@ fn ll_hh_make() {
     }
 }
 fn home_hut(i: i64) { ll_hh_make(); g_hh_x = ll_hh_x[i]; g_hh_y = ll_hh_y[i]; g_hh_z = ll_hh_z[i]; }
+// which places reach into the piece is known before its columns are made (to find one asks the ground elsewhere): then no tree grows where a place will stand
+fn ll_places_find(x0: i64, z0: i64) { if (abs(x0) < 400 && abs(z0) < 500) { ll_hh_make(); } ll_plot(x0, z0); }
+fn ll_cleared_home(x: i64, z: i64) -> bool { let mut c: bool = false; for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(x - ll_hh_x[i]) < 6 && abs(z - ll_hh_z[i] + 2) < 8) { c = true; } } return c; }
+fn ll_cleared(x: i64, z: i64) -> bool { return (ll_l_k >= 0 && abs(x - ll_l_x) < 11 && abs(z - ll_l_z) < 10) || (abs(x) < 400 && abs(z) < 500 && ll_cleared_home(x, z)); }
 fn ll_places(x0: i64, z0: i64) {
     ll_px0 = x0; ll_pz0 = z0;
     if (abs(x0) < 400 && abs(z0) < 500) {
-        ll_hh_make();
-        for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(ll_hh_x[i] - x0 - 8) < 11 && abs(ll_hh_z[i] - z0 - 8) < 11) { ll_hut(ll_hh_x[i], ll_hh_y[i], ll_hh_z[i], B_BOARDS); } }
+        for (let mut i: i64 = 0; i < 3; i += 1) { if (abs(ll_hh_x[i] - x0 - 8) < 11 && abs(ll_hh_z[i] - z0 - 8) < 16) { ll_hut(ll_hh_x[i], ll_hh_y[i], ll_hh_z[i], B_BOARDS); } }
     }
-    ll_plot(x0, z0);
     if (ll_l_k >= 0 && abs(ll_l_x - x0 - 8) < 18 && abs(ll_l_z - z0 - 8) < 18) { ll_place_draw(ll_l_k, ll_l_x, ll_l_y, ll_l_z); }
 }

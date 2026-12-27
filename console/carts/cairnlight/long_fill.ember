@@ -11,36 +11,35 @@ fn ll_bil(o: i64, xi: i64, zi: i64) -> i64 {          // between the places: the
     let k: i64 = o + (xi >> 2) * 5 + (zi >> 2); let fx: i64 = xi & 3; let fz: i64 = zi & 3;
     return ((ll_nd[k] * (4 - fx) + ll_nd[k + 5] * fx) * (4 - fz) + (ll_nd[k + 1] * (4 - fx) + ll_nd[k + 6] * fx) * fz + 8) >> 4;
 }
+fn ll_col_march(xi: i64, zi: i64) {          // whose land the column is: asked of every 2 x 2 (the border is that fine)
+    let wx: i64 = ll_bil(25, xi, zi); let wz: i64 = ll_bil(50, xi, zi); let mut best: i64 = 1 << 60; let mut mi: i64 = 0;
+    for (let mut k: i64 = 0; k < ll_q_n; k += 1) { let i: i64 = ll_q[k]; let dx: i64 = wx - ll_t_x[i]; let dz: i64 = wz - ll_t_z[i]; let d: i64 = dx * dx + dz * dz; if (d < best) { best = d; mi = i; } }
+    ll_mc[(xi >> 1) * 8 + (zi >> 1)] = mi;
+}
 // ground at 25 places and between them: for the pieces without a fire's knoll or a village's flat (86 in 100), the ground is smooth to a block at that step
 fn ll_cols_coarse(x0: i64, z0: i64) {
     let multi: bool = ll_q_n > 1; let q0: i64 = ll_q[0];
     for (let mut ni: i64 = 0; ni < 5; ni += 1) { for (let mut nj: i64 = 0; nj < 5; nj += 1) {
         let x: i64 = x0 + ni * 4; let z: i64 = z0 + nj * 4; let k: i64 = ni * 5 + nj;
-        ll_nd[k] = ll_plain != 0 ? ll_ground_plain(x, z) : ll_ground_near(x, z);
+        ll_nd[k] = ll_ground_open(x, z);
         if (multi) { let wa: i64 = ll_warp(x, z); ll_nd[25 + k] = x + ll_hills(21, 5, x, z, wa) - wa / 2; ll_nd[50 + k] = z + ll_hills(22, 5, x, z, wa) - wa / 2; }
     } }
     ll_hmin = 99; ll_o_v = 0; ll_o_cd = 90;
     for (let mut c: i64 = 0; c < 16; c += 1) {          // a square of 4 x 4 whose middle the corners do not give (to a block) is worked out column by column
         let ci: i64 = (c >> 2) * 4; let cj: i64 = (c & 3) * 4; let k: i64 = (c >> 2) * 5 + (c & 3);
-        let hc: i64 = ll_plain != 0 ? ll_ground_plain(x0 + ci + 2, z0 + cj + 2) : ll_ground_near(x0 + ci + 2, z0 + cj + 2);
+        let hc: i64 = ll_ground_open(x0 + ci + 2, z0 + cj + 2);
         ll_ex[c] = abs(hc * 4 - ll_nd[k] - ll_nd[k + 1] - ll_nd[k + 5] - ll_nd[k + 6]) > 3 ? 1 : 0;
         if (ll_ex[c] != 0) { for (let mut xi: i64 = ci; xi < ci + 4; xi += 1) { for (let mut zi: i64 = cj; zi < cj + 4; zi += 1) {
-            ll_eh[xi * 16 + zi] = ll_plain != 0 ? ll_ground_plain(x0 + xi, z0 + zi) : ll_ground_near(x0 + xi, z0 + zi); ll_eb[xi * 16 + zi] = ll_o_i;
+            ll_eh[xi * 16 + zi] = ll_ground_open(x0 + xi, z0 + zi); ll_eb[xi * 16 + zi] = ll_o_i;
         } } }
     }
     ll_o_v = 0; ll_o_cd = 90;
     for (let mut xi: i64 = 0; xi < 16; xi += 1) { for (let mut zi: i64 = 0; zi < 16; zi += 1) {
         let x: i64 = x0 + xi; let z: i64 = z0 + zi; let ex: bool = ll_ex[(xi >> 2) * 4 + (zi >> 2)] != 0; let h: i64 = ex ? ll_eh[xi * 16 + zi] : ll_bil(0, xi, zi); let mut mi: i64 = q0;
         if (ex) { mi = ll_eb[xi * 16 + zi]; }
-        else if (multi) {          // whose land the column is: asked of every 2 x 2 (the border is that fine)
-            if (((xi | zi) & 1) == 0) {
-                let wx: i64 = ll_bil(25, xi, zi); let wz: i64 = ll_bil(50, xi, zi); let mut best: i64 = 1 << 60;
-                for (let mut k: i64 = 0; k < ll_q_n; k += 1) { let i: i64 = ll_q[k]; let dx: i64 = wx - ll_t_x[i]; let dz: i64 = wz - ll_t_z[i]; let d: i64 = dx * dx + dz * dz; if (d < best) { best = d; mi = i; } }
-                ll_mc[(xi >> 1) * 8 + (zi >> 1)] = mi;
-            } else { mi = ll_mc[(xi >> 1) * 8 + (zi >> 1)]; }
-        }
+        else if (multi) { if (((xi | zi) & 1) == 0) { ll_col_march(xi, zi); } mi = ll_mc[(xi >> 1) * 8 + (zi >> 1)]; }
         let b: i64 = ll_t_b[mi];
-        let rv: i64 = ll_e_n > 0 ? ll_rd[xi * 16 + zi] : 0; let way: bool = rv == 8; let road: i64 = way ? 0 : rv & 15;
+        let rv: i64 = ll_e_n > 0 ? ll_rd[xi * 16 + zi] : 0; let way: bool = (rv & 15) == 8; let road: i64 = way ? 0 : rv & 15;
         let paved: bool = h > LL_SEA && road != 0;
         let idx: i64 = xi * 16 + zi;
         let tp: i64 = paved ? B_ROAD : (b <= LL_WOOD && h > LL_SEA + 1 ? B_TURF : ll_top(b, h, x, z));
@@ -53,7 +52,7 @@ fn ll_cols_near(x0: i64, z0: i64) {
     ll_hmin = 99;
     for (let mut x: i64 = x0; x < x0 + 16; x += 1) { for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
         let h: i64 = ll_ground_near(x, z); let b: i64 = ll_o_b; let mi: i64 = ll_o_i;
-        let rv: i64 = ll_e_n > 0 ? ll_rd[(x - x0) * 16 + z - z0] : 0; let way: bool = rv == 8; let road: i64 = way ? 0 : rv & 15;
+        let rv: i64 = ll_e_n > 0 ? ll_rd[(x - x0) * 16 + z - z0] : 0; let way: bool = (rv & 15) == 8; let road: i64 = way ? 0 : rv & 15;
         let paved: bool = h > LL_SEA && (road != 0 || (ll_o_v != 0 && ll_square(x, z, mi)));
         let idx: i64 = (x - x0) * 16 + z - z0;
         ll_g[idx] = h | (b << 8) | ((paved ? B_ROAD : ll_top(b, h, x, z)) << 12) | ((paved || road != 0 || way || ll_o_v != 0 || ll_o_cd < 10 + ll_t_e[mi] ? 1 : 0) << 20) | ((way && ll_o_v == 0 && ll_o_cd > 10 + ll_t_e[mi] ? 1 : 0) << 21) | ((road != 0 ? 1 : 0) << 22) | (ll_o_v << 23) | (mi << 25);
@@ -102,20 +101,20 @@ fn ll_houses(x0: i64, z0: i64) {
     } }
 }
 fn ll_waystones(x0: i64, z0: i64) {
-    for (let mut xi: i64 = 0; xi < 16; xi += 1) { for (let mut zi: i64 = 0; zi < 16; zi += 1) {
-        let v: i64 = ll_g[xi * 16 + zi]; if (((v >> 21) & 1) != 0 && (v & 255) > LL_SEA) { vox_set(x0 + xi, v & 255, z0 + zi, B_WAYSTONE); }
-    } }
+    for (let mut n: i64 = 0; n < min(ll_wn, 8); n += 1) { let i: i64 = ll_ws[n]; let v: i64 = ll_g[i]; if (((v >> 21) & 1) != 0 && (v & 255) > LL_SEA) { vox_set(x0 + (i >> 4), v & 255, z0 + (i & 15), B_WAYSTONE); } }
 }
 fn ll_prepare(x0: i64, z0: i64) {          // the columns of the piece: their ground, land and top (ll_g), the roads over it (ll_rd, ll_gi), and ll_hmin, ll_f_v
     ll_px0 = x0; ll_pz0 = z0;
     ll_gather(x0, z0);
     ll_edges(x0 + 8, z0 + 8, 12);
     ll_f_v = 0;
-    if (ll_e_n > 0) { ll_rasterize(x0, z0); }
+    if (ll_e_n > 0) { ll_grades(x0, z0); ll_rasterize(x0, z0); }
     if (ll_coarse != 0) { ll_cols_coarse(x0, z0); } else { ll_cols_near(x0, z0); }
+    if (ll_e_n > 0) { ll_road_cols(); }
 }
 @land
 fn ll_land(x0: i64, z0: i64) {
+    ll_places_find(x0, z0);
     ll_prepare(x0, z0);
     ll_fill(x0, z0);
     ll_land_extras(x0, z0);
@@ -126,6 +125,6 @@ fn ll_land(x0: i64, z0: i64) {
     if (ll_e_n > 0) { ll_waystones(x0, z0); }
     ll_caves(x0, z0);
     ll_scatter(x0, z0);
-    if (fd < 24) { ll_stands(x0, z0); }
+    if (fd < 33) { ll_stands(x0, z0); }
     ll_places(x0, z0);
 }

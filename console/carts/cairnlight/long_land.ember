@@ -139,17 +139,16 @@ fn ll_gather(x: i64, z: i64) {               // for the piece that (x, z) lies i
 
 global ll_o_b: i64 = 0; global ll_o_i: i64 = 0; global ll_o_v: i64 = 0; global ll_o_cd: i64 = 0;    // what ll_ground found: the land, the march (its place in ll_t), 1 on a village's flat, the distance to the fire
 global ll_rb_s: i64 = 0 - 1; global ll_rb_a: i64 = 0; global ll_rb_b: i64 = 0; global ll_rb_r: bool = false;
-global ll_nb_q: i64 = 0; global ll_nb_k: i64 = 0 - 1; global ll_nb_s: i64 = 0; global ll_nb_i: i64 = 0 - 1; global ll_nb_h: i64 = 0;
+global ll_nb_new: bool = true; global ll_nb_h: i64 = 0;
 fn ll_border(x: i64, z: i64, h: i64, i1: i64, i2: i64, bd: i64) -> i64 {      // bd blocks before the border to march i2: blended, or a river
-    let kk: i64 = ((x >> 1) << 20) + (z >> 1) + 524288;
-    if (ll_nb_k != kk || ll_nb_s != g_ll_seed || ll_nb_i != i2 || ll_nb_q != ll_w_q) { ll_nb_k = kk; ll_nb_s = g_ll_seed; ll_nb_i = i2; ll_nb_q = ll_w_q; ll_nb_h = ll_land_h(ll_t_b[i2], (x >> 1) << 1, (z >> 1) << 1, 90); }      // the other land's ground: one for each square of 2 x 2
+    if (ll_nb_new) { ll_border_new(x, z, i1, i2); }
     let g: i64 = (h * (24 + bd) + ll_nb_h * (24 - bd)) / 48;
-    if (ll_rb_s != g_ll_seed || ll_rb_a != ll_t_ax[i1] * 4096 + ll_t_az[i1] || ll_rb_b != ll_t_ax[i2] * 4096 + ll_t_az[i2]) {      // the pair asked last (a border is asked for by the hundred)
-        ll_rb_s = g_ll_seed; ll_rb_a = ll_t_ax[i1] * 4096 + ll_t_az[i1]; ll_rb_b = ll_t_ax[i2] * 4096 + ll_t_az[i2];
-        ll_rb_r = river_between(ll_t_ax[i1], ll_t_az[i1], ll_t_ax[i2], ll_t_az[i2]);
-    }
-    if (!ll_rb_r) { return g; }
-    return min(g, bd < 9 ? 10 + bd : 19 + (bd - 9) * 2);
+    return ll_rb_r ? min(g, bd < 9 ? 10 + bd : 19 + (bd - 9) * 2) : g;
+}
+fn ll_border_new(x: i64, z: i64, i1: i64, i2: i64) {          // once for each square of 2 x 2: the other land's ground there, and is the border a river?
+    ll_nb_new = false; ll_nb_h = ll_land_h(ll_t_b[i2], (x >> 1) << 1, (z >> 1) << 1, 90);
+    let a: i64 = ll_t_ax[i1] * 4096 + ll_t_az[i1]; let b: i64 = ll_t_ax[i2] * 4096 + ll_t_az[i2];
+    if (ll_rb_s != g_ll_seed || ll_rb_a != a || ll_rb_b != b) { ll_rb_s = g_ll_seed; ll_rb_a = a; ll_rb_b = b; ll_rb_r = river_between(ll_t_ax[i1], ll_t_az[i1], ll_t_ax[i2], ll_t_az[i2]); }      // (the pair asked last)
 }
 // how far the borders of the marches are bent: 16 blocks round home (its rivers are straight and 13 wide: a bridge with a gap of 8 fits), up to 44 from 600 blocks out. A function of the place, so no border has a seam
 fn ll_warp(x: i64, z: i64) -> i64 { return clamp(16 + (max(abs(x - 160), abs(z - 160)) - 420) / 6, 16, 44); }
@@ -166,7 +165,7 @@ fn ll_two_cell(x: i64, z: i64) {
     let lx: i64 = ll_t_x[i2] - ll_t_x[i1]; let lz: i64 = ll_t_z[i2] - ll_t_z[i1];
     ll_w_i1 = i1; ll_w_i2 = i2; ll_w_bd = (d2 - d1) / (2 * ll_isq(lx * lx + lz * lz) + 1);
 }
-fn ll_w_at(x: i64, z: i64) { ll_w_kx = x >> 1; ll_w_kz = z >> 1; ll_w_s = g_ll_seed; ll_w_q = ll_q_px * 1000003 + ll_q_pz; ll_two_cell((x >> 1) << 1, (z >> 1) << 1); }
+fn ll_w_at(x: i64, z: i64) { ll_nb_new = true; ll_w_kx = x >> 1; ll_w_kz = z >> 1; ll_w_s = g_ll_seed; ll_w_q = ll_q_px * 1000003 + ll_q_pz; ll_two_cell((x >> 1) << 1, (z >> 1) << 1); }
 fn ll_two(x: i64, z: i64) -> i64 {       // more than one march is near: whose land is it, and how far is its border? (sets ll_o_i, ll_o_b)
     if ((x >> 1) != ll_w_kx || (z >> 1) != ll_w_kz || ll_w_s != g_ll_seed || ll_w_q != ll_q_px * 1000003 + ll_q_pz) { ll_w_at(x, z); }
     let i1: i64 = ll_w_i1; ll_o_i = i1; ll_o_b = ll_t_b[i1];
@@ -175,7 +174,7 @@ fn ll_two(x: i64, z: i64) -> i64 {       // more than one march is near: whose l
     let h: i64 = ll_land_h(ll_o_b, x, z, ll_o_cd);
     return ll_w_bd < 24 ? ll_border(x, z, h, i1, ll_w_i2, ll_w_bd) : h;
 }
-fn ll_knoll(h: i64, cd: i64, fy: i64, e: i64) -> i64 { let d: i64 = cd - 7 - e; return d <= 0 ? fy : min(max(h, fy - (e != 0 || fy > 38 ? (d * 2) / 3 : d / 2)), fy + 2 + cd / 3); }          // (a fire is seen from afar: round it the ground rises 1 in 3 at most)
+fn ll_knoll(h: i64, cd: i64, fy: i64, e: i64) -> i64 { let d: i64 = cd - 7 - e; return d <= 0 ? fy : min(max(h, fy - (e != 0 || fy > 38 ? (d * 2) / 3 : d / 2)), fy + d / 2); }          // (a fire is seen from afar: round it the ground rises 1 in 2 at most, and it does not stand in a pit)
 fn ll_flat(x: i64, z: i64, h: i64, i1: i64) -> i64 {       // the village's flat of 44 x 44, worked into the slope over 12 blocks
     let m: i64 = max(abs(x - ll_t_vx[i1]), abs(z - ll_t_vz[i1])); let vy: i64 = ll_t_vy[i1];
     if (m >= 34) { return h; }
@@ -196,6 +195,8 @@ fn ll_ground_plain(x: i64, z: i64) -> i64 {
     if (ll_o_b == LL_CINDER) { let ex: i64 = x - ll_t_x[i0]; let ez: i64 = z - ll_t_z[i0]; ll_o_cd = ll_isq(ex * ex + ez * ez); }
     return clamp(ll_land_h(ll_o_b, x, z, ll_o_cd), 3, 61);
 }
+// the same for a piece no fire's knoll and no village's flat reaches (ll_coarse)
+fn ll_ground_open(x: i64, z: i64) -> i64 { if (ll_q_n == 1) { return ll_ground_plain(x, z); } ll_o_v = 0; return clamp(ll_two(x, z), 3, 61); }
 // the height of the ground at any place (the first free cell), for the rule, the far map and the game
 fn ll_ground(x: i64, z: i64) -> i64 { ll_gather(x, z); return ll_plain != 0 ? ll_ground_plain(x, z) : ll_ground_near(x, z); }
 
