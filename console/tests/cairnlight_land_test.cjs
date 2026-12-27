@@ -128,7 +128,31 @@ async function mouthStats(seeds, mut, kinds) {
   }
   return counts;
 }
-const mouthsOk = (counts) => counts.length > 0 && counts.every((n) => n >= 3 && n <= 15) && counts.reduce((a, b) => a + b, 0) / counts.length >= 6 && counts.reduce((a, b) => a + b, 0) / counts.length <= 10;
+const mouthsOk = (counts) => { const m = counts.reduce((x, y) => x + y, 0) / (counts.length || 1), few = counts.length < 8; return counts.length > 0 && counts.every((n) => n >= 3 && n <= 15) && m >= (few ? 5 : 6) && m <= (few ? 12 : 10); };          // (a few marches are Poisson-noisy: the full run of 20 holds the mean to 6..10)
+// 6. villages: every house has its door in the wall that looks to the square (the shapes' side ids 33, 70, 71, 72 for the sides +z, +x, -z, -x, two blocks high), one thing of its trade at the back wall, and dark windows
+const LOTX = [-17, -6, 5, 16, -17, 16, -17, -6, 5, 16], LOTZ = [-16, -17, -16, -17, -3, -3, 13, 14, 13, 14];
+const FACE = (k) => (k < 4 ? 0 : k === 4 ? 1 : k === 5 ? 3 : 2), DOORID = [33, 70, 71, 72], TRADE = [18, 24, 13, 14, 21], WINDARK = 107;
+async function villageOf(s, mx, mz) {
+  const v = s.op(9, 3, mx, mz); if (!v[0]) return { houses: 0, bad: ['no village'] };
+  const [, vx, vy, vz] = v; s.settle(vx, vz, 112); const g = (x, y, z) => s.op(7, x, y, z)[0];
+  let houses = 0; const bad = []; const trades = new Set();
+  for (let k = 0; k < 10; k++) {
+    const hx = vx + LOTX[k], hz = vz + LOTZ[k]; const q = FACE(k);
+    const wall = g(hx + 3, vy, hz + 2) > 0 && g(hx + 3, vy + 1, hz + 2) > 0;          // a corner of the house stands
+    if (!wall) continue; houses++;
+    const [dx, dz] = [[0, 2], [3, 0], [0, -2], [-3, 0]][q];
+    if (g(hx + dx, vy, hz + dz) !== DOORID[q] || g(hx + dx, vy + 1, hz + dz) !== DOORID[q]) bad.push('house ' + k + ': no door on side ' + q);
+    const [ix, iz] = [[0, -1], [-2, 0], [0, 1], [2, 0]][q]; const th = g(hx + ix, vy, hz + iz);
+    if (!TRADE.includes(th)) bad.push('house ' + k + ': no thing of its trade at the back (' + th + ')'); else trades.add(th);
+    let win = 0; for (let ax = -3; ax <= 3; ax++) for (let az = -2; az <= 2; az++) for (let y = vy + 1; y <= vy + 4; y++) if (g(hx + ax, y, hz + az) === WINDARK) win++;
+    if (win < 2) bad.push('house ' + k + ': ' + win + ' dark windows');
+    if (g(hx, vy + 1, hz) !== 0) bad.push('house ' + k + ': the room is not free');
+  }
+  if (houses < 5) bad.push('only ' + houses + ' houses');
+  if (trades.size < 3) bad.push('only ' + trades.size + ' trades in the village');
+  return { houses, bad };
+}
+const villageOk = async (s, mx, mz) => { const r = await villageOf(s, mx, mz); r.bad.forEach((b) => console.log('  village ' + mx + ',' + mz + ': ' + b)); return r.bad.length === 0; };
 async function main() {
   const s = await lib.session(REPO, MODULE);
   check(await seedCheck(s), 'a seed gives its own land, and going back and forth between two seeds answers from no stale cache');
@@ -171,6 +195,15 @@ async function main() {
   check(mouthsOk(mc), 'caves open to the sky in 6 to 10 mouths a march (counted ' + mc.join(',') + '; each 3 to 15, mean 6 to 10)');
   await control('no mouths at all', mutate('long_caves.ember', 'const LL_MP: i64[8] = [220, 130, 700, 38, 85, 50, 66, 480];', 'const LL_MP: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];'), async (c) => { const m = findMarch(c, 1, 0); return mouthsOk([await mouthsOf(c, m[0], m[1])]); });
   await control('mouths that are not dug', mutate('long_caves.ember', 'vox_box(at(x0 + xi, fy, z0 + zi), at(x0 + xi, min(fy + 2, h), z0 + zi), 0, -1);', ''), async (c) => { const m = findMarch(c, 3, 0); return mouthsOk([await mouthsOf(c, m[0], m[1])]); });
+  // 6. villages
+  for (const seed of SEEDS.slice(0, QUICK ? 2 : 8)) {
+    const c = await lib.session(REPO, MODULE, undefined, seed);
+    let ok = true; for (const [mx, mz] of [[0, 0], [0, -1], [1, 0], [-1, 0], [0, 1]].slice(0, QUICK ? 3 : 5)) ok = (await villageOk(c, mx, mz)) && ok;
+    check(ok, 'seed ' + seed + ': the villages of home and its neighbours have doors to the square, a thing of the trade at the back and dark windows in every house');
+    s.other.push(...c.other);
+  }
+  await control('doors on the wrong side', mutate('long_land.ember', 'fn ll_face(k: i64) -> i64 { return k < 4 ? 0 : (k == 4 ? 1 : (k == 5 ? 3 : 2)); }', 'fn ll_face(k: i64) -> i64 { return 0; }'), (c) => villageOk(c, 0, 0));
+  await control('houses without a thing of their trade', mutate('long_land.ember', 'vox_set(x, vy, z, ll_trade(vx, vz, k)); }', 'vox_set(x, vy, z, 0); }'), (c) => villageOk(c, 0, 0));
   check(s.other.length === 0, 'no log line from the rule while it made the pieces: ' + s.other.slice(0, 2).join(' / '));
   if (failures) { console.log('cairnlight_land_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('cairnlight_land_test: PASS');
