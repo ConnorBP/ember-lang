@@ -3970,7 +3970,13 @@ fn var_num(a: u8[]) -> i64 {
 }
 fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && v != B_WATER && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
 fn guess_side(id: i64, x: i64, y: i64, z: i64) -> i64 {
-    if (id == B_DOOR || id == B_SHUTTER) { return (solid_cube(x - 1, y, z) || solid_cube(x + 1, y, z)) ? 2 : 3; }
+    if (id == B_DOOR || id == B_SHUTTER) {
+        // the halves of one door are one thing: the half over or under one that has its side already takes that side. Else across the wall it stands in: the axis with more blocks beside it
+        for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let u: i64 = vox_get(x, y + d, z); if (kin(u) == id && u != id) { return side_of(u); } }
+        let ax: i64 = (solid_cube(x - 1, y, z) ? 1 : 0) + (solid_cube(x + 1, y, z) ? 1 : 0);
+        let az: i64 = (solid_cube(x, y, z - 1) ? 1 : 0) + (solid_cube(x, y, z + 1) ? 1 : 0);
+        return (ax > 0 && ax >= az) ? 2 : 3;
+    }
     let mut best: i64 = 0; let mut top: i64 = 0 - 1;
     for (let mut q: i64 = 0; q < 4; q += 1) {
         let ax: i64 = x + sdx(q); let az: i64 = z + sdz(q); let bx: i64 = x - sdx(q); let bz: i64 = z - sdz(q);

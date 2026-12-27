@@ -7,7 +7,7 @@
 //   put      stairs rise the way you look, a door stands on your side of the opening, a slab is low or high by where the crosshair is, two slabs make a board block (not under your own
 //            feet), a ladder leans on the wall
 //   ladder   pushing against it climbs, and the top is walked off
-//   old      a world saved by the cart from before the shapes (whole cubes with the plain ids) loads: doors, shutters, ladders and stairs get a direction from their neighbours, once,
+//   old      a world saved by the cart from before the shapes (whole cubes with the plain ids, an open door as air and a list entry; the file cairnlight_old_save_v2.json) loads: doors, shutters, ladders and stairs get a direction from their neighbours, once,
 //            in slices (no tick over the budget), and a second load changes nothing
 // CONTROLS: stairs that are cubes must fail the flight; a cart that leaves turn_old out must fail the old save. ASCII only. Prints "cairnlight_shapes_test: PASS".
 'use strict';
@@ -183,8 +183,11 @@ async function ladderSection() {
 }
 
 // ------------------------------------------------------------------------------------------------------------ an old world
+// The old world is a file: console/tests/cairnlight_old_save_v2.json, the saves of the console as the cart from before the shapes (commit 731239ba) wrote them. A test must not need the
+// history of the repository (the gate runs on a checkout of one commit). `node cairnlight_shapes_test.cjs <REPO> <module.js> --make-old-save` writes the file again, from that commit.
+const OLD_SAVE = path.join(REPO, 'console', 'tests', 'cairnlight_old_save_v2.json');
 function oldCart() { return execFileSync('git', ['-C', REPO, 'show', '731239ba:console/carts/cairnlight.ember'], { maxBuffer: 1 << 28 }).toString('utf8'); }
-async function oldSection(cartNew, label, mustTurn) {
+async function makeOldSave() {
   const store = new L.BlobStore();
   const oi = L.instrument(oldCart(), 1);
   const o = await boot(oi.replace(HEADX, '    if (op == 207) { for (let mut x: i64 = load(51); x < load(51) + 1; x += 1) { for (let mut z: i64 = 0; z < 100; z += 1) { vox_set(x, 42, z, ((x + z) & 1) == 0 ? 33 : 3); } } tracen(0); cl_dump(); return; }\n' + HEADX), store);
@@ -198,10 +201,31 @@ async function oldSection(cartNew, label, mustTurn) {
   set(s, 34, 31, 29, B.SLATE); set(s, 34, 32, 29, B.SLATE);                         // a ladder with its wall to the +x side
   set(s, 33, 31, 29, B.LADDER); set(s, 33, 32, 29, B.LADDER);
   for (let k = 0; k < 4; k++) { for (let y = 31; y < 31 + k; y++) set(s, 36 + k, y, 25, B.SLATE); set(s, 36 + k, 31 + k, 25, B.STAIRS); }   // a flight rising to +x
+  // a wall along z (at x 44) with two doorways two blocks high, each with a block beside its lower half only (a step in front of the door): the first door stands open (in the old
+  // game an open door was air and an entry in a list), the second is closed. Both halves of a door must come out as ONE door, across its wall
+  box(s, 41, 30, 20, 7, 1, 11, B.SLATE); box(s, 41, 31, 20, 7, 5, 11, 0);
+  box(s, 44, 31, 21, 1, 3, 9, B.SLATE);
+  set(s, 44, 31, 24, B.DOOR); set(s, 44, 32, 24, B.DOOR); set(s, 45, 31, 24, B.SLATE);
+  set(s, 44, 31, 27, B.DOOR); set(s, 44, 32, 27, B.DOOR); set(s, 45, 31, 27, B.SLATE);
+  s.cmd(35, 44, 32, 24); s.tick(0); s.cmd(35, 44, 31, 24); s.tick(0);   // (the upper half first: the list holds it before the lower one)
+  if (get(s, 44, 31, 24) !== 0 || get(s, 44, 32, 24) !== 0) throw new Error('the old cart did not open its door');
   // a lot of changes besides: the packed form is big (the turn must be in slices)
   for (let x = 0; x < 100; x += 1) { s.cmd(207, x); s.tick(0); }   // a checkerboard of 5,000 doors and cubes: 5,000 runs for the turn
   s.cmd(17); s.tick(0); for (let i = 0; i < 5; i++) s.tick(0);
   s.kill(false);
+  const blobs = [];
+  for (let slot = 0; slot < 4; slot++) { const b = store.best(slot); if (b) blobs.push({ slot, counter: b.counter, b64: Buffer.from(b.bytes).toString('base64') }); }
+  fs.writeFileSync(OLD_SAVE, JSON.stringify({ from: 'the cart of commit 731239ba (save version 2)', blobs }) + '\n');
+  console.log('wrote ' + OLD_SAVE + ' (' + blobs.map((b) => 'slot ' + b.slot + ': ' + Buffer.from(b.b64, 'base64').length + ' bytes').join(', ') + ')');
+}
+function oldSave() {
+  const j = JSON.parse(fs.readFileSync(OLD_SAVE, 'utf8'));
+  const store = new L.BlobStore();
+  for (const b of j.blobs) store.write(b.slot, b.counter, Uint8Array.from(Buffer.from(b.b64, 'base64')), false);
+  return store;
+}
+async function oldSection(cartNew, label, mustTurn) {
+  const store = oldSave();
   const n = await boot(cartNew, store);
   const t = n.s;
   let st; let maxUnits = 0;
@@ -216,6 +240,9 @@ async function oldSection(cartNew, label, mustTurn) {
   check(!mustTurn || (bulk[0] >= B.DOOR && bulk[0] < B.DOOR_O && bulk[1] === B.SLATE && bulk[2] >= B.DOOR && bulk[3] === B.SLATE), label + ': the checkerboard of 5,000 doors came through the save (' + bulk + ')');
   const turned = door === B.DOOR_1 + 1 && door2 === door && lad === B.LADDER_1 && stair === B.STAIRS_1 && top === B.STAIRS_1;
   check(turned === mustTurn, label + ': door, ladder and the flight of stairs ' + (mustTurn ? 'get their directions from the walls and steps beside them (71, 92, 67, 67)' : 'are left as they were (so the check above can fail)') + ' (' + [door, door2, lad, stair, top] + ')');
+  const leaf = get(t, 44, 31, 24), leaf2 = get(t, 44, 32, 24), shut = get(t, 44, 31, 27), shut2 = get(t, 44, 32, 27);
+  check(!mustTurn || (leaf === B.DOOR_O + 6 && leaf2 === leaf), label + ': the door that stood open (air and a list entry in the old game) is an open leaf of a door across its wall, both halves alike (' + leaf + ', ' + leaf2 + ', want ' + (B.DOOR_O + 6) + ')');
+  check(!mustTurn || (shut === B.DOOR_1 + 2 && shut2 === shut), label + ': a door with a block beside its lower half only is one door across its wall, both halves alike (' + shut + ', ' + shut2 + ', want ' + (B.DOOR_1 + 2) + ')');
   if (mustTurn) {
     check(maxUnits < 2000000, label + ': no tick is over the 2 million units while it turns (' + maxUnits + ')');
     const again = [get(t, 28, 31, 30), get(t, 33, 31, 29), get(t, 36, 31, 25)];
@@ -226,6 +253,7 @@ async function oldSection(cartNew, label, mustTurn) {
 }
 
 (async () => {
+  if (process.argv.includes('--make-old-save')) { await makeOldSave(); return; }
   await stairsSection();
   await doorSection();
   await putSection();
