@@ -1453,8 +1453,8 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"under_night", 1, 92.5, 78.5, -1, -2, 180, 30, 31000, false, false},
     {"teeth_far", 1, 62.5, 128.5, -1, 0, 0, 6, 9000, false, false},
     {"far_lamps", 3, 60.5, 68.5, -1, 0, 0, 3, 31000, false, false, false, false, true},   // lamps 30 to 38 blocks round the eye with the near view cut to 24 blocks: they are sparks of the far map's fourth byte
-    {"far_shade_east", 3, 60.5, 68.5, -1, 16, 90, -8, 24000, false, false, false, false, false, true},   // dusk: walls of slate 10 high, 30 blocks east and west, seen from 16 blocks up with the near view cut to 24: the land behind them is in their shade
-    {"far_shade_west", 3, 60.5, 68.5, -1, 16, 270, -8, 24000, false, false, false, false, false, true},
+    {"far_shade_east", 3, 60.5, 68.5, -1, 30, 90, -20, 24000, false, false, false, false, false, true},   // dusk: walls of slate 10 high, 30 blocks east and west, seen from 16 blocks up with the near view cut to 24: the land behind them is in their shade
+    {"far_shade_west", 3, 60.5, 68.5, -1, 30, 270, -20, 24000, false, false, false, false, false, true},
     {"moving_lamps", 3, 60.5, 68.5, -1, 0, 0, 4, 31000, false, false, false, true},   // eight lamps that move (lamp_moving), at night
     {"moving_lamps_dusk", 3, 75.5, 76.5, -1, 0, 75, -3, 26500, false, false, false, true},
   };
@@ -1475,7 +1475,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";
     if (sc.flamps) d += "fn bv_fl() {\n for (let mut k: i64 = 0; k < 96; k += 1) {\n  let a: i64 = (k * 4096) / 96;\n  let r: i64 = 30 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 68 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.fshade) d += "fn bv_fsh() {\n for (let mut z: i64 = 30; z < 110; z += 1) {\n  for (let mut s: i64 = 0; s < 2; s += 1) {\n   let x: i64 = s == 0 ? 30 : 90;\n   let t: i64 = top_cell(x, z, 63) + 1;\n   for (let mut y: i64 = t; y < t + 10 && y < 62; y += 1) { vox_set(x, y, z, B_SLATE); }\n  }\n }\n}\n";
-    if (sc.mlamps) d += "fn bv_ml() {\n for (let mut k: i64 = 0; k < 8; k += 1) {\n  let a: i64 = k * 512 + bv_t * 6;\n  let r: i64 = (2 + k % 4 * 2) * 256;\n  lamp_moving(g_px + (isin(a) * r) / 16384, g_py + 300 + k * 90, g_pz + (icos(a) * r) / 16384, 6 + k % 3 * 2, 6 + k * 1);\n }\n lamp_moving(g_px, g_py + 512, g_pz, 30, 15);\n}\n";
+    if (sc.mlamps) d += "fn bv_ml() {\n for (let mut k: i64 = 0; k < 8; k += 1) {\n  let a: i64 = k * 512 + bv_t * 6;\n  let r: i64 = (3 + k % 2) * 256;\n  lamp_moving(g_px + (isin(a) * r) / 16384, g_py + 128 + k * 40, g_pz + (icos(a) * r) / 16384, 9, 8 + k);\n }\n}\n";
     if (sc.reeds) d += "fn bv_plants(c: i64) {\n let x: i64 = 46 + c;\n for (let mut z: i64 = 56; z < 86; z += 1) {\n  let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;\n  let y: i64 = top_cell(x, z, 46) + 1;\n  if (h < 50 && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) { vox_set(x, y, z, B_REEDS); }\n }\n}\n";
     d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n " + std::string(sc.mlamps ? "if (g_mode == M_PLAY) { bv_ml(); }\n " : "") + "cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + ";\n";
     if (sc.lamps) d += "  if (bv_play == 2) { bv_lamps(); }\n";
@@ -1505,10 +1505,12 @@ void cairnlight_views_test(ShaderGl& sg) {
       std::vector<int> prog_of;
       Compared r;
       if (draw_gpu(sg, prog_of, r, err, nullptr)) out = r.gpu_idx;
-      if (std::getenv("CL_FAR_EQ")) {   // (the chip's far texture is the core's)
+      if (sc.flamps || sc.fshade || std::getenv("CL_FAR_EQ")) {   // (the chip's far texture is the core's)
         std::vector<uint8_t> cf; int n = 0, first = -1;
         if (sg.read_far(cf) && cf.size() == size_t(vox::kFarBytes)) for (size_t i = 0; i < cf.size(); ++i) if (cf[i] != vox::far_data()[i]) { ++n; if (first < 0) first = int(i); }
-        std::printf("CL_FAR_EQ %s: %d bytes differ (first %d)\n", sc.name, n, first);
+        int lit = 0, mapped = 0; for (size_t i = 0; i < size_t(256) * 256; ++i) { mapped += vox::far_data()[i * 4] != 0; lit += vox::far_data()[i * 4 + 3] >= 128; }
+        ok(n == 0, std::string("cairnlight view ") + sc.name + ": the chip's far map is the core's after this and the scenes before (" + std::to_string(n) + " bytes differ)");
+        std::printf("CL_FAR_EQ %s: %d bytes differ (first %d); %d cells with a height, %d with a lamp byte\n", sc.name, n, first, mapped, lit);
       }
     }
     ec_shade_host(0);
