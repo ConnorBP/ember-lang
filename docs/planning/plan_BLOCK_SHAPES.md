@@ -16,7 +16,7 @@ tour's. The handheld's times wander by up to 1.5 ms from process to process: onl
 | village: 3 houses, about 470 shaped cells that fill the picture, 8 views, median of 5 runs [H] | 13.40 ms | 15.03 ms |
 | **the real game** walking round and through that village, 40 s, HUD and hand [H] | 60.0 pictures a second, draw + present 13.02 ms | **59.9**, 13.15 ms; at night 60.1, 13.97 ms |
 | text of `land` / `sea` (64 KB is the limit) | 52,783 / 37,671 bytes | 53,085 / 37,973 bytes |
-| chip against processor, 52 views with shapes | | equal in 47; in 5 borderline pixels, at most 37 of 23,040, all with the eye exactly on half a block (cubes: 35 from the same place) |
+| chip against processor, 52 views with shapes | | equal in 46; in 6 a few borderline pixels, at most 37 colours of 23,040, all with the eye exactly on half a block (cubes: 35 from the same place) |
 
 The wish was 0.6 ms for the village. **With `glFinish` it costs 1.6 ms; that wish is not met**, and no variant came
 clearly lower (section 7). In the game itself the difference is 0.13 ms and the tour stays at 60, in the street, in a room, in the doorway and on the ladder. It is the tour that decides.
