@@ -9,13 +9,13 @@ global ll_c_y: i64 = 0; global ll_c_hh: i64 = 0;
 fn ll_cave_at(x: i64, z: i64, n: i64) -> bool {
     let wide: i64 = hills(53 + g_ll_seed * 977, 5, x, z) > 42000 ? 5200 : 2100;
     if (n > wide) { return false; }
-    ll_c_y = 5 + ll_hills(52, 6, x, z, 26);
+    ll_c_y = max(5 + ll_hills(52, 6, x, z, 26), 8);          // (the deepest ways lie in water, all at one level: y = 8)
     ll_c_hh = wide > 3000 ? 3 + ((5200 - n) * 5) / 5200 : 3;
     return true;
 }
 fn ll_ore(x: i64, y: i64, z: i64, r: i64) { vox_set(x, y, z, r < 3 ? B_STONE : (r < 6 ? B_TINSTONE : B_COPPERSTONE)); }
 fn ll_dig(x: i64, z: i64, h: i64, b: i64) {       // one column of a tunnel: from its floor up, under the ground
-    let y0: i64 = ll_c_y; let mut y1: i64 = y0 + ll_c_hh - 1;
+    let y0: i64 = b == LL_CINDER ? max(ll_c_y, 9) : ll_c_y; let mut y1: i64 = ll_c_y + ll_c_hh - 1;
     if (y0 >= h - 3) { return; }
     if (y1 >= h - 2) { y1 = h - 3; }
     if (y1 < y0) { return; }
@@ -31,9 +31,7 @@ fn ll_cave_block(x0: i64, z0: i64, bi: i64, bj: i64, s: i64) {
         let v: i64 = ll_g[xi * 16 + zi]; let h: i64 = v & 255; let x: i64 = x0 + xi; let z: i64 = z0 + zi;
         if (((v >> 20) & 1) == 0 && h > LL_SEA + 1) {
             let n: i64 = abs(hills(s, 5, x, z) - 32768);
-            if (n <= 5200 && ll_cave_at(x, z, n)) {
-                ll_dig(x, z, h, (v >> 8) & 15);
-            }
+            if (n <= 5200 && ll_cave_at(x, z, n) && (ll_c_y > LL_SEA || ll_c_y + ll_c_hh <= 10 || !ll_bank(x0, z0, xi * 16 + zi, min(ll_c_y + ll_c_hh - 1, h - 3)))) { ll_dig(x, z, h, (v >> 8) & 15); }
         }
     } }
 }
@@ -59,6 +57,7 @@ fn ll_adit(x0: i64, z0: i64) {          // the drift: floor at the entrance's he
             if (s >= 3 && s < 9 && w == 0 && h >= fy + 5) { let q: i64 = hash(g_ll_seed * 7919 + x0 + xi, z0 + zi + 99) >> 3; if (q % 3 == 0) { ll_ore(x0 + xi + ll_mo_dz * 2, fy + 1 - (q & 1), z0 + zi + ll_mo_dx * 2, (q >> 2) % 9); } }
         }
     } }
+    ll_dry(x0 + ll_mo_x + min(ll_mo_dx * 9, 0) - 2, fy, z0 + ll_mo_z + min(ll_mo_dz * 9, 0) - 2, x0 + ll_mo_x + max(ll_mo_dx * 9, 0) + 2, fy + 2, z0 + ll_mo_z + max(ll_mo_dz * 9, 0) + 2, B_CRUST);
 }
 // cave_mouth: does the piece at (x0, z0) have a mouth; the cell is g_cm_x, g_cm_y, g_cm_z (free, on the floor) and the way in is g_cm_dx, g_cm_dz
 fn cave_mouth(x0: i64, z0: i64) -> bool {

@@ -76,6 +76,22 @@ fn dr_vroad(mx: i64, mz: i64) -> i64 {          // -1: the march has no village;
     for (let mut t: i64 = 0; t <= min(l, 160); t += 1) { road_at(mx, mz, 0, t); for (let mut s: i64 = 0 - 1; s <= 1; s += 1) { if (ll_lot(g_vp_x, g_vp_z, g_rd_x + s, g_rd_z) >= 0 || ll_lot(g_vp_x, g_vp_z, g_rd_x, g_rd_z + s) >= 0) { n += 1; } } }
     return n;
 }
+// water, and the ice of a lake, whose side or bed is open: a cell beside or under it that is free or holds a plant (op 32: how many cells of water, how many open, the first open one)
+fn dr_free(v: i64) -> bool { return v == 0 || v == B_REEDS || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_RUSH; }
+fn dr_opens(x: i64, y: i64, z: i64) -> bool { return dr_free(vox_get(x + 1, y, z)) || dr_free(vox_get(x - 1, y, z)) || dr_free(vox_get(x, y, z + 1)) || dr_free(vox_get(x, y, z - 1)) || dr_free(vox_get(x, y - 1, z)); }
+fn dr_wet(x0: i64, z0: i64, x1: i64, z1: i64) {
+    let mut n: i64 = 0; let mut bad: i64 = 0; let mut bx: i64 = 0; let mut by: i64 = 0; let mut bz: i64 = 0; let mut un: i64 = 0;
+    for (let mut x: i64 = x0; x <= x1; x += 1) { for (let mut z: i64 = z0; z <= z1; z += 1) {
+        if (vox_get(x, 0, z) <= 0) { un += 1; }
+        for (let mut y: i64 = 3; y < 62; y += 1) { let v: i64 = vox_get(x, y, z); if (v == B_WATER || v == B_ICE) { n += 1; if (dr_opens(x, y, z)) { if (bad == 0) { bx = x; by = y; bz = z; } bad += 1; } } }
+    } }
+    tracen(n); tracen(bad); tracen(bx); tracen(by); tracen(bz); tracen(un);
+}
+fn dr_high(x0: i64, z0: i64) {          // what the console takes for its far map where the land is made: the highest block of the cell of 4 x 4, plants left out (op 33: the first free cell over it, the block)
+    let mut h: i64 = 0; let mut id: i64 = 0;
+    for (let mut x: i64 = x0; x < x0 + 4; x += 1) { for (let mut z: i64 = z0; z < z0 + 4; z += 1) { let mut y: i64 = 63; while (y >= h) { let v: i64 = vox_get(x, y, z); if (!dr_free(v)) { h = y + 1; id = v; } y -= 1; } } }
+    tracen(h); tracen(id);
+}
 fn dr_api(k: i64, a: i64, b: i64) {
     if (k == 0) { g_ll_seed = a; }
     if (k == 1) { march_at(a, b); tracen(g_ma_x); tracen(g_ma_z); }
@@ -116,6 +132,8 @@ fn tick() {
     if (op == 29) { tracen(dr_smoke(load(51), load(52))); }
     if (op == 30) { tracen(river_between(load(51), load(52), load(53), load(54)) ? 1 : 0); }
     if (op == 31) { tracen(dr_vroad(load(51), load(52))); }
+    if (op == 32) { dr_wet(load(51), load(52), load(53), load(54)); }
+    if (op == 33) { dr_high(load(51), load(52)); }
     if (op == 11) { ll_plot(load(51), load(52)); tracen(ll_l_k); tracen(ll_l_x); tracen(ll_l_y); tracen(ll_l_z); }
     if (op == 12) { tracen(dr_ball(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 13) { dr_road(load(51), load(52), load(53), load(54), load(55)); }
@@ -131,7 +149,7 @@ function loadFiles(repo, mut) {
   const rd = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
   const consts = rd('looks.ember').split('\n').filter((l) => /^const B_[A-Z_0-9]+: i64 = \d+;/.test(l)).join('\n') + '\n';
   const files = { 'consts.ember': consts, 'driver.ember': DRIVER + '\n', 'mathx.ember': rd('mathx.ember') };
-  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|roads|fill|caves|village|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
+  for (const n of fs.readdirSync(dir)) if (/^long_(blocks|land|api|places|stands|roads|fill|water|towers|caves|village|far)[a-z0-9_]*\.ember$/.test(n)) files[n] = rd(n);
   if (mut) for (const n of Object.keys(files)) { const m = mut(files[n], n); if (m !== undefined) files[n] = m; }
   files['main.ember'] = 'import "consts.ember";\nimport "mathx.ember";\nimport "long_blocks.ember";\nimport "long_land.ember";\nimport "driver.ember";\n';
   return files;

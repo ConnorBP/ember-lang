@@ -83,6 +83,7 @@ fn ll_plot(x0: i64, z0: i64) {      // finds the place of the lot of this piece 
 }
 fn ll_place_draw(k: i64, cx: i64, hy: i64, cz: i64) {
     if (k == 0) { ll_hut(cx, hy, cz, B_BOARDS); } else if (k == 1) { ll_ring(cx, hy, cz); } else if (k == 2) { ll_crater(cx, hy, cz); } else { ll_watch(cx, hy, cz); }
+    ll_dry(cx - 7, hy - 3, cz - 7, cx + 9, hy + 12, cz + 7, B_CRUST);
 }
 // the huts of home: the first one on the way west (i 0), north (1) and south (2): some 110 blocks from home's fire along the straight line to the next fire, 22 blocks beside it (the road wanders at most 14 and is 3 wide).
 // A hut stands dry, on home's own land (before the river of its way) and off the village's flat: the first of eight places that is (110, 96, 82 and 68 blocks along, right of the way and left of it).
