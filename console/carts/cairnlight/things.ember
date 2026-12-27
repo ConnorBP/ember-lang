@@ -7,7 +7,9 @@ const HOTBAR: i64 = 8;
 const STACK: i64 = 50;
 const NITEM: i64 = 8;
 
-fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
+// a thing of the satchel (48 to 66; ids from 98 on are blocks of the Long Land, and 128 on will be things again): never `id < I_FIRST`, which called every new block a thing
+fn is_thing(id: i64) -> bool { return id >= I_FIRST && id <= I_LAST; }
+fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
 fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 // ticks a thing burns in a hearth or a kiln: a board 40 seconds, an emberstone a day and a half
@@ -118,6 +120,7 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
     if (id == I_SKYIRON) { return text("THE BEST PICK"); }
     if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
+    if (lt_has(id)) { return lt_name(id); }
     return text("");
 }
 
@@ -145,6 +148,7 @@ fn hardness(id0: i64) -> i64 {
     if (id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN) { return 8; }
     if (id == B_BEDROLL || id == B_GLASS || id == B_LADDER || id == B_SIGN) { return 20; }
     if (id == B_LAMP || id == B_LAMP_OUT || id == B_GLAZED || id == B_SHUTTER) { return 30; }
+    if (lt_has(id)) { return lt_hard(id); }
     return 0;
 }
 // which tool is quick on it: 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands are as good as any
@@ -154,6 +158,7 @@ fn tool_for(id0: i64) -> i64 {
     if (id == B_TURF || id == B_LOAM || id == B_SAND || id == B_MUD || id == B_SNOW) { return 1; }
     if (id == B_WOOD || id == B_BOARDS || id == B_CRATE || id == B_DOOR || id == B_STAIRS || id == B_SIGN || id == B_LADDER || id == B_SHUTTER) { return 2; }
     if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL || id == B_SPROUT || id == B_RIMEKALE) { return 4; }
+    if (lt_has(id)) { return lt_tool(id); }
     return 0;
 }
 // the edge of a new tool, in blocks
@@ -185,6 +190,7 @@ fn drop_of(id0: i64) -> i64 {
     if (id == B_SPROUT) { return 0; }
     if (id == B_RIMEKALE) { return I_KALE; }
     if (id == B_RUSH_OUT || id == B_SLUICE) { return 0; }
+    if (lt_has(id)) { return lt_drop(id); }
     return id;
 }
 fn drop_count(id: i64) -> i64 {

@@ -63,9 +63,9 @@ fn draw_prompt() {
         if (k == K_TUFT && g_hint_seen != 0) { ctext(93, C_DIM, g_stk != 0 ? "SLOWLY, THEN X" : "SLOWLY, THEN B"); }
         return;
     }
-    if (g_hit >= 0) {
-        let c: i64 = g_hit & 0xffffff;
-        let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (!is_none(g_hit)) {
+        let c: i64 = hit_cell();
+        let id: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
         if (usable(id)) {
             oname(id, 80, C_TEXT);
             ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
@@ -77,9 +77,9 @@ fn draw_prompt() {
         }
         if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
-    if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0 && placeable(g_inv_id[g_sel])) {
+    if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && !is_none(place_target()) && placeable(g_inv_id[g_sel])) {
         if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
-    } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
+    } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && !is_none(place_target())) {
         if (kb()) { ctext(88, C_DIM, "EMPTY SLOT: Q E CHOOSE"); } else if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
     }
 }
@@ -181,6 +181,7 @@ fn draw_play_hud() {
     if (g_banner_t > 0) { draw_finale(); }
     if (g_won != 0 && g_won_t < 700 && g_won_t > 0) { draw_ending(); }
     draw_save_corner();
+    if (g_world == 3) { ll_hud(); }
 }
 fn draw_finale() {
     panel(10, 40, 140, 44);

@@ -258,7 +258,7 @@ async function oldSection(cartNew, label, mustTurn) {
   await doorSection();
   await putSection();
   {
-    const guard = 'if (m >= 0 && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }';
+    const guard = 'if (!is_none(m) && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }';
     const c0 = L.cartSource(REPO);
     if (c0.split(guard).length !== 2) throw new Error('control: the guard of the merge is not in the bundle once');
     const o = await boot(mk(c0.replace(guard, '')));

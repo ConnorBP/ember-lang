@@ -11,6 +11,8 @@ const enc = new TextEncoder();
 // the tick of the cart is renamed and a driver runs it; save slots 50.. carry the driver's commands (the cart never uses them)
 const HEAD = '@on_tick\nfn tick() {';
 const DRIVER = `
+// the cart's "no place" is NONE (1 << 40); the tests were written when it was -1
+fn cl_n(v: i64) -> i64 { return is_none(v) ? 0 - 1 : v; }
 fn cl_set_player() {
     g_px = load(51); g_py = load(52); g_pz = load(53); g_yaw16 = load(54); g_pitch16 = load(55);
     g_vy = 0; g_lag = 0; g_ground = 0;
@@ -22,6 +24,16 @@ global g_cl_viol: i64 = 0;
 fn is_shaped(v: i64) -> bool { return (v >= 33 && v <= 37) || (v >= 67 && v <= 97); }
 fn cl_check() {
     if (g_mode == M_LOAD || g_mode == M_TITLE) { return; }
+    if (g_world == 3) {      // the Long Land: no edge, places below zero (floor by shifting), never inside a solid cube
+        let mut bad3: i64 = 0;
+        let x0: i64 = (g_px - 77) >> 8; let x1: i64 = (g_px + 76) >> 8; let y0: i64 = g_py >> 8; let y1: i64 = (g_py + 433) >> 8; let z0: i64 = (g_pz - 77) >> 8; let z1: i64 = (g_pz + 76) >> 8;
+        for (let mut a3: i64 = x0; a3 <= x1; a3 += 1) { for (let mut b3: i64 = y0; b3 <= y1; b3 += 1) { for (let mut c3: i64 = z0; c3 <= z1; c3 += 1) {
+            let v3: i64 = vox_get(a3, b3, c3);
+            if (v3 < 0 || (v3 > 0 && v3 != 5 && !is_shaped(v3))) { bad3 = 1; }
+        } } }
+        g_cl_viol += bad3;
+        return;
+    }
     let mut bad: i64 = 0;
     if (g_px - 77 < 0 || g_px + 77 >= g_wx * 256 || g_pz - 77 < 0 || g_pz + 77 >= g_wz * 256 || g_py < 256 || g_py + 434 >= (g_wy - 2) * 256) { bad = 1; }
     let x0: i64 = (g_px - 77 + 4096) / 256 - 16;
@@ -84,11 +96,14 @@ fn tick() {
     if (op == 9) { g_yaw16 = load(51); g_pitch16 = load(52); }
     if (op == 10) { for (let mut st: i64 = 0; st < 10; st += 1) { tracen(goal_line1(0 - 30, st) - 3); } }
     if (op == 20) { let keep: i64 = g_stk; for (let mut k: i64 = 0; k < 2; k += 1) { g_stk = k; for (let mut st: i64 = 0; st < 10; st += 1) { tracen(goal_line2(0 - 30, st) - 3); } } g_stk = keep; }
-    if (op == 11) { let st: i64 = load(51); tracen(marker_sx(st)); tracen(goal_tx(st)); tracen(goal_tz(st)); }
+    if (op == 11) { let st: i64 = load(51); tracen(marker_sx(st)); tracen(cl_n(goal_tx(st))); tracen(cl_n(goal_tz(st))); }
     if (op == 12) { cl_row(load(51)); }
-    if (op == 15) { tracen(g_hit); tracen(place_target()); tracen(g_sel); tracen(g_yaw16); tracen(g_pitch16); }
+    if (op == 15) { tracen(cl_n(g_hit)); tracen(cl_n(place_target())); tracen(g_sel); tracen(g_yaw16); tracen(g_pitch16); }
     if (op == 13) { g_cl_viol = 0; }
     if (op == 16) { vox_set(load(51), load(52), load(53), load(54)); }
+    if (op == 120) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_yaw16 = load(54); g_pitch16 = load(55); g_vy = 0; g_lag = 0; g_ground = 0; g_vx = 0; g_vz = 0; player_place(); }   // the Long Land: a place in whole blocks (a 1/256 place does not fit a slot at 100 million blocks)
+    if (op == 121) { tracen(vox_ready()); tracen(g_ll_seed); tracen(top_cell(load(51), load(52), 62)); tracen(g_px >> 8); tracen(g_py); tracen(g_pz >> 8); tracen(g_px & 255); tracen(g_pz & 255); tracen(vox_saved()); }
+    if (op == 122) { let mut n122: i64 = 0; for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n122 += 1; } } tracen(n122); tracen(crate_has_room() ? 1 : 0); }
     if (op == 99) { let nx: i64 = load(54); let mut ny: i64 = load(56); let mut nz: i64 = load(57); if (ny < 1) { ny = 1; } if (nz < 1) { nz = nx; } for (let mut i: i64 = 0; i < nx; i += 1) { for (let mut j: i64 = 0; j < ny; j += 1) { for (let mut k: i64 = 0; k < nz; k += 1) { vox_set(load(51) + i, load(52) + j, load(53) + k, load(55)); } } } }   // a box of blocks nx x ny x nz (slots 56, 57 hold ny and nz; ny 0 is 1, nz 0 is nx): a raft, a wall
     if (op == 17) { save_world(); }
     if (op == 18) { fall_check(load(51), load(52), load(53)); }
@@ -107,24 +122,24 @@ fn tick() {
     if (op == 32) { tracen(hearth_near(load(51), load(52), load(53), load(54)) ? 1 : 0); }
     if (op == 33) { creatures_clear(false); }
     if (op == 34) { try_sleep(load(51), load(52), load(53)); }
-    if (op == 35) { g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(do_use_target() ? 1 : 0); }
+    if (op == 35) { g_face = 3; g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(do_use_target() ? 1 : 0); }
     if (op == 36) { tracen(rec_missing(load(51))); tracen(NREC); }
     if (op == 37) { g_inv_id[load(51)] = load(52); g_inv_n[load(51)] = load(53); }
     if (op == 38) { g_wnext = 0; g_time = g_time; }
     if (op == 39) { tracen(g_time); tracen(g_home); tracen(g_home_x); tracen(g_home_y); tracen(g_home_z); }
     if (op == 40) { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }
     if (op == 41) { g_wet_until = 0; g_breath = 600; g_rate = 0; }
-    if (op == 42) { g_done = load(51); g_hit = 0 - 1; }
+    if (op == 42) { g_done = load(51); g_hit = NONE; }
     if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 46) { g_set_hints = load(51); }
     if (op == 47) { g_set_view = load(51); }
     if (op == 72) {
         // one tick of mining with a forced pick (cell or -1) and the button; reports: broken?, mcell, mprog, mkind, crack stage, left-behind progress x2, need of the pick, no-dig cell
         let pc: i64 = load(51);
-        g_hit = pc < 0 ? 0 - 1 : (pc | (3 << 24));
+        g_face = 3; g_hit = pc < 0 ? NONE : (pc | (3 << 24));
         let m0: i64 = g_n_mined;
         mine_tick(load(52) != 0);
-        tracen(g_n_mined - m0); tracen(g_mcell); tracen(g_mprog); tracen(g_mkind); tracen(crack_stage()); tracen(g_mo_p[0]); tracen(g_mo_p[1]); tracen(mine_need(mine_cell_id(pc))); tracen(g_mno); tracen(mark_cell());
+        tracen(g_n_mined - m0); tracen(cl_n(g_mcell)); tracen(g_mprog); tracen(g_mkind); tracen(crack_stage()); tracen(g_mo_p[0]); tracen(g_mo_p[1]); tracen(mine_need(mine_cell_id(pc < 0 ? NONE : pc))); tracen(cl_n(g_mno)); tracen(cl_n(mark_cell()));
         cl_dump(); return;
     }
     if (op == 74) { g_set_hand = load(51); }
@@ -134,7 +149,7 @@ fn tick() {
     if (op == 78) { load_settings(); tracen(g_set_hand); tracen(g_set_view); }
     if (op == 80) { g_lab_t = load(51); }
     if (op == 79) { g_msg_t = 0; }
-    if (op == 73) { g_mcell = 0 - 1; mine_forget(); g_hit = 0 - 1; }
+    if (op == 73) { g_mcell = NONE; mine_forget(); g_hit = NONE; }
     if (op == 69) { gl_force = load(51); }
     if (op == 70) { g_set_light = load(51); }
     if (op == 62) { tracen(g_cairns); tracen(g_last); tracen(g_flame); tracen(g_won); tracen(g_drain); tracen(g_world); tracen(g_msg); tracen(g_last_hit); tracen(g_last_fails); tracen(g_banner_t); tracen(g_wet); tracen(g_wet_until); tracen(g_warm); tracen(g_sp_bad); tracen(g_light_viol); }
@@ -143,7 +158,7 @@ fn tick() {
     if (op == 65) { tracen(season()); tracen(g_sleet); tracen(g_ashfall); tracen(g_lake); tracen(g_crops_ripe); tracen(g_cp_k[0]); tracen(g_cp_t[0]); tracen(night_level()); tracen(g_msg); tracen(g_sow); }
     if (op == 67) { g_won = 1; g_won_t = 1; g_cairns = 31; }
     if (op == 68) { g_led_page = load(51); }
-    if (op == 66) { g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(sow_selected() ? 1 : 0); }
+    if (op == 66) { g_face = 3; g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(sow_selected() ? 1 : 0); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 83) { tracen(g_think_n); tracen(g_think_max); tracen(g_gap_max); tracen(c_count(false) + c_count(true)); g_think_max = 0; g_gap_max = 0; }
     if (op == 84) { g_think_all = load(51); }
@@ -165,9 +180,10 @@ function instrument(src, world) {
   const i = src.indexOf(HEAD);
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
   const w = world === undefined ? 0 : world;
-  if (!src.includes('global g_world: i64 = 1;')) throw new Error('cannot find g_world');
+  const GW = /global g_world: i64 = \d;/;
+  if (!GW.test(src)) throw new Error('cannot find g_world');
   // GPU_PATH=1: every tick takes the code path of the shader renderer (gpu.ember: vox_view, the sun, the shades); a module with no graphics chip works the pixels out only when a picture is asked for
-  let out = src.replace('global g_world: i64 = 1;', 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER;
+  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER;
   if (process.env.GPU_PATH && process.env.GPU_PATH !== '0') {
     if (!out.includes('global gl_force: i64 = 0;')) throw new Error('cannot find gl_force');
     out = out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');

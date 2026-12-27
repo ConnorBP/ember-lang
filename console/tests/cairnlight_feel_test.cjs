@@ -235,8 +235,10 @@ function mutate(src, from, to) {
 function ctl(name, from, to, fn) {
   muted = true;
   let ok;
-  try { ok = fn(mutate(CART, from, to)); } catch (e) { ok = false; }
+  let stale = null;
+  try { ok = fn(mutate(CART, from, to)); } catch (e) { ok = false; if (/^control: /.test(String(e && e.message))) stale = e.message; }
   muted = false;
+  if (stale) { check(false, 'control ' + name + ' is stale: ' + stale); return; }   // a control whose text is not in the cart any more proves nothing
   check(!ok, 'control fails: ' + name);
 }
 
@@ -499,8 +501,8 @@ function costCheck(src) {
     ctl('the progress carries to a harder block', 'if (g_mprog > 0 && mine_cell_id(g_mcell) != g_mkind) { g_mprog = 0; g_mslip = 0; }', '', changedKindCheck);
     ctl('the cracks never heal', 'if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else {', 'if (g_mprog > 0) { g_mslip += 1; } else {', healCheck);
     ctl('the cracks heal at once on a slip', 'if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else {', 'if (false) { g_mslip += 1; } else {', (c) => offOneTickCheck(c));
-    ctl('a block that cannot be dug blocks the next', 'g_mno = 0 - 1;\n    if (c != g_mcell) {', 'if (g_mno >= 0) { g_mno = 0 - 1; return; }\n    g_mno = 0 - 1;\n    if (c != g_mcell) {', (c) => undiggableCheck(c));
-    ctl('the cracks are drawn on the wrong block', 'if (g_hit >= 0) { return g_hit & 0xffffff; }\n    return (g_mprog > 0', 'if (g_mprog > 0 && g_mcell >= 0) { return g_mcell; }\n    return (g_mprog > 0', markCheck);
+    ctl('a block that cannot be dug blocks the next', 'g_mno = NONE;\n    if (c != g_mcell) {', 'if (!is_none(g_mno)) { g_mno = NONE; return; }\n    g_mno = NONE;\n    if (c != g_mcell) {', (c) => undiggableCheck(c));
+    ctl('the cracks are drawn on the wrong block', 'if (!is_none(g_hit)) { return hit_cell(); }\n    return (g_mprog > 0', 'if (g_mprog > 0 && !is_none(g_mcell)) { return g_mcell; }\n    return (g_mprog > 0', markCheck);
     ctl('the dig is faster', 'if (g_mprog >= need) {\n        break_block(c);', 'if (g_mprog + 1 >= need) {\n        break_block(c);', ticksCheck);
     ctl('the label draws over a message', 'if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }\n    let id: i64 = hand_held();', 'if (g_mode != M_PLAY || g_blind) { return; }\n    let id: i64 = hand_held();', labelEmptyMsgCheck);
     ctl('the label is never dim', 'C_MIST) : C_MIST;', 'C_MIST) : C_TEXT;', labelCheck);

@@ -25,7 +25,7 @@ fn aim_creature(reach: i64) -> i64 {
     }
     if (best >= 0) {
         let h: i64 = vox_pick(max_i64(8, bd - 40));
-        if (h >= 0) { return 0 - 1; }
+        if (h != 0 - 1) { return 0 - 1; }
     }
     return best;
 }

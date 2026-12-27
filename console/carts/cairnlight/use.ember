@@ -37,6 +37,7 @@ const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
+    if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
     if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
     if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
     if (m == M_LIT) { return text("LIT"); }
@@ -341,11 +342,11 @@ fn eat_selected() -> bool {
 fn usable(id: i64) -> bool {
     return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || is_swing(id) || id == B_RUSH_OUT || id == B_LAMP_OUT;
 }
-fn aimed_cell() -> i64 { return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff); }
+fn aimed_cell() -> i64 { return hit_cell(); }
 fn aimed_id() -> i64 {
     let c: i64 = aimed_cell();
-    if (c < 0) { return 0; }
-    return vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    if (is_none(c)) { return 0; }
+    return vox_get(px_of(c), py_of(c), pz_of(c));
 }
 // use what is pointed at; returns true if there was something to use
 fn do_use_target() -> bool {
@@ -353,10 +354,10 @@ fn do_use_target() -> bool {
     let c: i64 = aimed_cell();
     let id: i64 = aimed_id();
     // the open door you look through (before the block you point at) is the one to close
-    let di: i64 = is_swing(id) ? 0 - 1 : swing_aimed();
-    if (di >= 0) { if (swing(di & 255, (di >> 8) & 255, (di >> 16) & 255)) { sfx_place(); } return true; }
-    if (c < 0 || !usable(id)) { return false; }
-    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    let di: i64 = is_swing(id) ? NONE : swing_aimed();
+    if (!is_none(di)) { if (swing(px_of(di), py_of(di), pz_of(di))) { sfx_place(); } return true; }
+    if (is_none(c) || !usable(id)) { return false; }
+    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     if (is_swing(id)) { if (swing(x, y, z)) { sfx_place(); } return true; }
     if (id == B_WORKSTONE) {
         if (tools_dull() && inv_count(B_SLATE) > 0) { inv_take(B_SLATE, 1); sharpen_all(); sfx_make(); say(M_SHARP); return true; }
@@ -365,7 +366,7 @@ fn do_use_target() -> bool {
     }
     if (id == B_HEARTH || id == B_KILN) { light_fire(x, y, z, id); return true; }
     if (id == B_HEARTH_LIT || id == B_KILN_LIT) { light_fire(x, y, z, id == B_HEARTH_LIT ? B_HEARTH : B_KILN); return true; }
-    if (id == B_CRATE) { let ci: i64 = crate_find(x, y, z); if (ci >= 0) { g_bag_crate = ci; open_bag(0); } return true; }
+    if (id == B_CRATE) { let ci: i64 = g_world == 3 ? ll_crate_use(x, y, z) : crate_find(x, y, z); if (ci >= 0) { g_bag_crate = ci; open_bag(0); } return true; }
     if (id == B_BEDROLL) { try_sleep(x, y, z); return true; }
     if (id == B_RUSH_OUT || id == B_LAMP_OUT) { relight(x, y, z, id); return true; }
     return false;
@@ -466,6 +467,7 @@ fn sow_wide(x: i64, z: i64) {
 }
 // the whole island over about 130 ticks (the small isle) or 512 (the wide one), 128 columns a tick, once per world
 fn sow_tick() {
+    if (g_world == 3) { return; }      // nothing is sown over the Long Land: whatever vox_set writes outside the rule is kept for ever
     let total: i64 = g_wx * g_wz;
     if (g_sow >= total) { return; }
     let per: i64 = g_world == 1 ? 64 : 128;
@@ -483,7 +485,7 @@ fn sow_tick() {
 }
 // afterwards, a few tries a minute near you keep the island growing
 fn regrow_tick() {
-    if (g_time < g_sow_t) { return; }
+    if (g_world == 3 || g_time < g_sow_t) { return; }
     g_sow_t = g_time + 240;
     for (let mut k: i64 = 0; k < 6; k += 1) {
         let x: i64 = clamp_i64(cx(g_px) + rnd(41) - 20, 2, g_wx - 3);

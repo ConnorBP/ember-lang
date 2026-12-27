@@ -74,8 +74,8 @@ fn sow_selected() -> bool {
     let k: i64 = seed_kind(id);
     if (k == 0 || g_inv_n[g_sel] <= 0) { return false; }
     let t: i64 = place_target();
-    if (t < 0) { return true; }
-    let x: i64 = t & 255; let y: i64 = (t >> 8) & 255; let z: i64 = (t >> 16) & 255;
+    if (is_none(t)) { return true; }
+    let x: i64 = px_of(t); let y: i64 = py_of(t); let z: i64 = pz_of(t);
     if (vox_get(x, y, z) != B_AIR) { return true; }
     let r: i64 = crop_place_rule(k, x, y, z);
     if (r != 0) { say(r); return true; }

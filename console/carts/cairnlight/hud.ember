@@ -77,22 +77,26 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     // the shaders' reach, not the CPU renderer's: the core shows a sprite (a creature) only within what vox_look is given
     vox_look(yaw, pitch, gl_on != 0 ? gl_reach_now() as i64 : view_dist(), 1 + fov * 16);
     if (gl_on != 0) { vox_view(); }     // the camera is known without a vox_draw, so vox_pick and vox_spr work while the shaders draw
-    if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+    if (pick) { g_hit = pick_at(REACH); } else { g_hit = NONE; }
     if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
-    vox_mark(mark_cell(), crack_stage(), C_OUTLINE);
+    let mk: i64 = mark_cell();
+    vox_mark(is_none(mk) ? 0 - 1 : mk, crack_stage(), C_OUTLINE);
     set_sky();
     if (gl_on != 0) { gl_draw(); }
     else {
     vox_draw();
     }
     // far sprites first: the smoke over the cave, the fire column once the cairn burns
+    if (g_world != 3) {
     vox_at(112 * 256, g_smoke_y, 87 * 256);
     vox_spr(1, 1100, 2560, 4);
     vox_at(112 * 256 + 128, g_smoke_y + 2400, 87 * 256);
     vox_spr(1, 900, 2100, 4);
-    if (g_world == 1) {
+    }
+    if (g_world == 3) {
+    } else if (g_world == 1) {
         for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
             if (cairn_lit(k)) { vox_at(CAIRN_X[k] * 256 + 128, (CAIRN_GY[k] + 5) * 256, CAIRN_Z[k] * 256 + 128); vox_spr(2, 1500, 3400, 6); }
         }
@@ -110,6 +114,7 @@ fn view_draw() {
     falls_draw();
     bundles_draw();
     creatures_draw();
+    if (g_world == 3) { ll_draw(); }
 }
 
 // ---- the satchel bar ----
@@ -195,6 +200,17 @@ fn goal_line2(y: i64, step: i64) -> i64 {
 
 fn draw_goal() {
     if (g_world == 2) { return; }
+    if (g_world == 3) {      // the Long Land: its own goal, its own two lines (long_fires.ember)
+        color(C_TEXT);
+        let w1: i64 = fires_line1(0 - 30);
+        color(C_PANEL); rect(0, 0, w1 + 3, 9); color(C_LINE); rect(0, 9, w1 + 3, 1);
+        color(C_TEXT); fires_line1(2);
+        color(C_DIM);
+        let w2: i64 = fires_line2(0 - 30);
+        color(C_PANEL); rect(0, 10, w2 + 3, 8);
+        color(C_DIM); fires_line2(11);
+        return;
+    }
     let step: i64 = goal_step();
     color(C_TEXT);
     let w1: i64 = goal_line1(0 - 30, step);
@@ -229,7 +245,7 @@ fn marker_sx(step: i64) -> i64 { return marker_sx_to(goal_tx(step), goal_tz(step
 
 // a marker: a diamond over the place when it is in view, an arrow at the edge when it is not, the distance below. my is the screen row
 fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
-    if (tx < 0) { return; }
+    if (tx == NONE) { return; }
     let dx: i64 = tx - g_px;
     let dz: i64 = tz - g_pz;
     let d: i64 = isqrt(dx * dx + dz * dz) / 256;
@@ -253,7 +269,7 @@ fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
     }
 }
 fn draw_marker() {
-    let step: i64 = goal_step();
+    let step: i64 = g_world == 3 ? 0 : goal_step();
     if ((step == 9 && g_world != 1) || step == 12) { return; }
     marker_at(goal_tx(step), goal_tz(step), 44, C_ACCENT);
     // your bundle: a second marker, in frost
@@ -294,7 +310,7 @@ fn draw_move_hint() {
 fn draw_loading() {
     cls(C_NIGHT);
     ctext(52, C_SAND, "CAIRNLIGHT");
-    ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
+    ctext(68, C_DIM, g_world == 3 ? "MAKING THE LAND" : (g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND"));
     color(C_LINE);
     rectb(40, 82, 80, 8);
     color(C_SAND);
@@ -304,9 +320,9 @@ fn draw_loading() {
 fn draw_title() {
     // the island turns slowly behind the title
     let a: i64 = (g_mt * 3) & 4095;
-    let ex: i64 = CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
-    let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
-    view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
+    let ex: i64 = g_world == 3 ? g_px + (isin(a) * 9 * 256) / 16384 : CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
+    let ez: i64 = g_world == 3 ? g_pz + (icos(a) * 9 * 256) / 16384 : CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
+    view_setup(ex, g_world == 3 ? g_py + 6 * 256 : 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
     // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
     title_logo_draw(3, 2, g_mt);
@@ -314,7 +330,7 @@ fn draw_title() {
     ctext(63, C_SAND, "SURVIVE THE NIGHT");
     // the three worlds: left and right choose
     color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
-    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
+    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else if (g_world == 3) { ctext(71, C_TEXT, "THE LONG LAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
     if (kb()) {
@@ -345,6 +361,7 @@ fn draw_title() {
 
 // the corner: SAVING, SAVED or NOT SAVED, for a moment after each save
 fn draw_save_corner() {
+    if (g_world == 3) { ll_draw_corner(); return; }
     if (g_sv_state == 0 || g_sv_t > 300 && g_sv_state != 3) { return; }
     if (g_sv_state == 1) { otext(2, 2, C_DIM, "SAVING"); }
     else if (g_sv_state == 2) { otext(2, 2, C_GOOD, "SAVED"); }
