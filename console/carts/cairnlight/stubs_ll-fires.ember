@@ -1,0 +1,19 @@
+// STUBS of package ll-fires for what ll-land and ll-game give. Dropped at the join (every name here has its real function there).
+//   ll-game: NONE, is_none          ll-land: g_fb_x, g_fb_y, g_fb_z, fire_bowl(mx, mz), land_name(kind)
+const NONE: i64 = 1 << 40;
+fn is_none(c: i64) -> bool { return c >= NONE; }
+global g_fb_x: i64 = 0; global g_fb_y: i64 = 0; global g_fb_z: i64 = 0;
+fn fire_bowl(mx: i64, mz: i64) {                 // the cell of the flame: the fire's ground + LL_BOWL
+    let x: i64 = march_x(mx, mz); let z: i64 = march_z(mx, mz);
+    g_fb_x = x; g_fb_z = z; g_fb_y = ll_fire_y(march_kind(mx, mz), x, z) + LL_BOWL;
+}
+fn land_name(kind: i64) -> i64 {
+    if (kind == LL_MEADOW) { return text("MEADOWS"); }
+    if (kind == LL_WOOD) { return text("EMBERWOOD"); }
+    if (kind == LL_FEN) { return text("LOW FENS"); }
+    if (kind == LL_TEETH) { return text("THE TEETH"); }
+    if (kind == LL_RIME) { return text("THE RIME"); }
+    if (kind == LL_SANDS) { return text("PALE SANDS"); }
+    if (kind == LL_KETTLE) { return text("THE KETTLES"); }
+    return text("CINDERLANDS");
+}
