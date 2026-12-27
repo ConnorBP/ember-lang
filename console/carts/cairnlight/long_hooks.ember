@@ -21,4 +21,4 @@ fn woke(id: i64, kind: i64, slept: i64) { ll_wake(id, kind, slept); }
 
 // AT THE JOIN (ll-fires): the distance to the nearest burning fire in blocks, or 100000 where none is known. No Rimer appears within 48 blocks of a burning fire; within 160 the night takes
 // half as much warmth, outside it one and a half times.
-fn ll_fire_dist() -> i64 { return 100000; }
+fn ll_fire_dist(x: i64, z: i64) -> i64 { return 100000; }

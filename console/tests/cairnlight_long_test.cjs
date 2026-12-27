@@ -61,7 +61,7 @@ async function flush(s) {
 const cmd = async (s, ...a) => { s.cmd(...a); return tk(s, 0); };
 const setBlock = (s, x, y, z, id) => cmd(s, 16, x, y, z, id);
 const getBlock = async (s, x, y, z) => { s.cmd(14, x, y, z, 0); const st = await tk(s, 0); return st.extra[0]; };
-const info = async (s, x, z) => { s.cmd(121, x, z); const e = (await tk(s, 0)).extra; return { ready: e[0], seed: e[1], top: e[2], bx: e[3], py: e[4], bz: e[5], fx: e[6], fz: e[7], saved: e[8] }; };
+const info = async (s, x, z) => { s.cmd(121, x, z); const e = (await tk(s, 0)).extra; return { ready: e[0], seed: e[1], top: e[2], bx: e[3], py: e[4], bz: e[5], fx: e[6], fz: e[7], saved: e[8], why: e[9], warm: e[10] }; };
 const tele = async (s, x, y, z, yawDeg, pitchDeg) => cmd(s, 120, x, y, z, Math.round(((yawDeg || 0) / 360) * 65536) & 65535, Math.round(((pitchDeg || 0) / 88) * 1000) * 16);
 const give = async (s, slot, id, n) => cmd(s, 37, slot, id, n);
 const invCount = async (s, id) => { s.cmd(14, 0, 0, 0, id); const st = await tk(s, 0); return st.extra[1]; };
@@ -71,13 +71,34 @@ async function untilMode(s, mode, max) { let st = await tk(s, 0), n = 0; while (
 // hop to a place and stand on its ground: the console makes the land round the camera, so the bot waits for it (vox_ready) before it looks for the ground
 async function hopTo(s, x, z) {
   let n = 0;
-  for (; n < 4000; n++) { s.cmd(120, x, 58, z, 0, 0); await tk(s, 0); if (n > 4 && ready() >= 64) break; }
-  let inf = await info(s, x, z);
-  await tele(s, x, inf.top + 1, z, 0, 0);
-  s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0);
-  await run(s, 20, 0);
-  inf = await info(s, x, z);
-  return { top: inf.top, ticks: n, ready: ready() };
+  for (; n < 4000; n++) { s.cmd(120, x, 58, z, 0, 0); await tk(s, 0); s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0); if (n > 4 && ready() >= 64) break; }
+  return { ticks: n, ready: ready() };
+}
+// a spot near (x, z) where the bot can dig: three columns in a row of the same height under soft ground (turf, loam, sand, mud, snow) and air above
+async function findSpot(s, x, z) {
+  const soft = new Set([K.B_TURF, K.B_LOAM, K.B_SAND, K.B_MUD, K.B_SNOW]);
+  for (let r = 0; r < 14; r++) {
+    for (let k = 0; k < 8; k++) {
+      const px = x + (k & 1 ? r : -r) * (k >> 1 & 1 ? 1 : 0) + (k >> 2) * 2, pz = z + (k >> 1 & 1 ? r : -r) * (k & 1 ? 1 : 0) + (k >> 2);
+      const t0 = (await info(s, px, pz)).top, t1 = (await info(s, px, pz + 1)).top, t2 = (await info(s, px, pz + 2)).top;
+      if (t0 < 8 || t0 !== t1 || t0 !== t2 || t0 > 55) continue;
+      if (!soft.has(await getBlock(s, px, t0, pz)) || !soft.has(await getBlock(s, px, t0, pz + 1))) continue;
+      if ((await getBlock(s, px, t0 + 1, pz)) !== 0 || (await getBlock(s, px, t0 + 2, pz)) !== 0 || (await getBlock(s, px, t0 + 3, pz)) !== 0) continue;
+      let dry = true;      // no water beside or under the block that will be dug (it would run in)
+      for (const [dx, dy, dz] of [[1, 0, 1], [-1, 0, 1], [0, 0, 3], [0, -1, 1], [1, 0, 0], [-1, 0, 0], [0, -1, 0], [1, -1, 1], [-1, -1, 1], [0, -2, 1]]) { if ((await getBlock(s, px + dx, t0 + dy, pz + dz)) === K.B_WATER) dry = false; }
+      if (!dry) continue;
+      return { x: px, z: pz, top: t0 };
+    }
+  }
+  return null;
+}
+// stand on the ground at a spot
+async function standAt(s, x, top, z) {
+  { const m = await tk(s, 0); if (m.mode === 7) await untilMode(s, 2, 3000); }      // the fall from the hop's height may have been the end of it
+  for (let i = 0; i < 40; i++) { const t = await tele(s, x, top + 1, z, 0, 0); if (process.env.LL_DEBUG && t.mode !== 2) { console.log('  tele ' + i + ' mode ' + t.mode); break; } }      // held in place while the ground under it is made
+  for (let i = 0; i < 30; i++) { s.cmd(19); await tk(s, 0); s.cmd(21, 600, 0); await tk(s, 0); }      // no fall is counted while the land settles
+  if (process.env.LL_DEBUG) { const i = await info(s, x, z); console.log('  settled: ' + i.bx + ',' + i.py + ',' + i.bz + ' why ' + i.why); }
+  if (process.env.LL_DEBUG) { const i = await info(s, x, z); console.log('  stand: wanted ' + x + ',' + (top + 1) + ',' + z + ' is ' + i.bx + ',' + i.py + ',' + i.bz + ' ready ' + i.ready); }
 }
 
 // ---- the bot: one game at a place (X, Z); returns what it saw, as numbers that must not depend on where the place is ----
@@ -94,16 +115,24 @@ async function bot(host, X, Z, o) {
   await cmd(s, 88); await cmd(s, 33);                        // no creatures arrive for now
   // a hop of 3,000 blocks to the north west and back toward the place, in steps of 100 (the walk's streaming: every step waits for the land)
   if (o.far) { for (let i = 1; i <= 30; i++) { await hopTo(s, X - 100 * i, Z - 100 * i); } R.farHops = 30; }
-  const g = await hopTo(s, X, Z);
-  const gy = g.top;                                           // the first solid block's y: the bot stands at gy + 1
+  await hopTo(s, X, Z);
+  const spot = await findSpot(s, X, Z);
+  R.ok.spot = !!spot;
+  if (!spot) return R;
+  const X0 = X, Z0 = Z;
+  X = spot.x; Z = spot.z;
+  await standAt(s, X, spot.top, Z);
+  const gy = spot.top;                                        // the first solid block's y: the bot stands at gy + 1
   R.ground = gy >= 1 && gy < 62;
+  R.spotDx = X - X0; R.spotDz = Z - Z0;
   const at = async (dx, dy, dz) => getBlock(s, X + dx, gy + dy, Z + dz);
   // --- digs the block under its feet with real input (A, looking down), then puts a block back (B)
   const was = await at(0, 0, 1);
   await tele(s, X, gy + 1, Z, 0, -50);
   const mined0 = (await tk(s, 0)).mined;
   let n = 0; st = null;
-  while (n < 600 && (await at(0, 0, 1)) === was) { st = await tk(s, bit(BTN.A)); n++; }
+  while (n < 600 && (await at(0, 0, 1)) === was) { st = await tk(s, bit(BTN.A)); n++; if (process.env.LL_DEBUG && (n % 20 === 0 || n < 14)) { const q = await info(s, X, Z); console.log('   t' + n + ' ' + q.bx + ',' + q.py + ',' + q.bz + ' mode ' + st.mode + ' ready ' + q.ready + ' why ' + q.why + ' warm ' + q.warm); } }
+  if (process.env.LL_DEBUG) { const inf0 = await info(s, X, Z); console.log('  dig: spot ' + X + ',' + Z + ' top ' + gy + ' block ahead was ' + was + ' now ' + (await at(0, 0, 1)) + ' ticks ' + n + ' player ' + inf0.bx + ',' + inf0.py + ',' + inf0.bz + ' ready ' + ready()); }
   R.ok.dug = (await at(0, 0, 1)) === 0 && (await tk(s, 0)).mined === mined0 + 1;
   await run(s, 90, 0);
   await give(s, 0, K.B_SLATE, 30); await cmd(s, 6, 0);
@@ -206,7 +235,11 @@ const verdict = (R) => Object.entries(R.ok).filter(([, v]) => !v).map(([k]) => k
 
 async function main() {
   M = await L.openModule(MODULE);
-  const PLACES = QUICK ? [[100, 100]] : [[100, 100], [-100, -100], [1000000, 1000000], [100000000, 100000000]];
+  const PLACES = process.env.LL_PLACES ? JSON.parse(process.env.LL_PLACES) : QUICK ? [[100, 100]] : [[100, 100], [-100, -100], [1000000, 1000000], [100000000, 100000000]];
+  if (process.env.LL_ONLY === 'persist') { await persistSection(); return; }
+  if (process.env.LL_ONLY === 'kill') { await killSection(); return; }
+  if (process.env.LL_ONLY === 'far') { await farSection(); return; }
+  if (process.env.LL_ONLY === 'caches') { await cachesSection(); return; }
   const results = [];
   section('the bot at four distances');
   for (let i = 0; i < PLACES.length; i++) {
@@ -221,11 +254,164 @@ async function main() {
   }
   const ref = JSON.stringify(Object.assign({}, results[0].ok, { newBlocks: results[0].newBlocks }));
   results.forEach((R, i) => check(JSON.stringify(Object.assign({}, R.ok, { newBlocks: R.newBlocks })) === ref, 'the same game gives the same results at ' + PLACES[i][0] + ',' + PLACES[i][1]));
+  if (!QUICK) await persistSection();
+  if (!QUICK) await cachesSection();
+  if (!QUICK) await killSection();
+  if (!QUICK) await farSection();
   if (!QUICK) {
     check(results[0].farHops === 30, 'the bot hops 3,000 blocks to the north west, 30 steps of 100 blocks, and the land is there at every step');
     // 1,000,000 and 100,000,000 blocks out the places in 1/256 block are two words in the save: the place is the same after the save and the load (also its part of a block)
     check(results[3].after.bx === results[3].before.bx && results[3].after.fx === results[3].before.fx, 'at 100,000,000 blocks out the place is exactly the saved place, with its part of a block');
   }
+}
+
+
+// ---- a short game: dig one block and build one, save, end the run, boot again on the same host; what does the second run find? ----
+async function persist(host, src, o) {
+  o = o || {};
+  const X = 5000, Z = -7000;
+  let s = await boot(host, src);
+  await toTitle(s);
+  if (o.newWorld) {
+    for (let i = 0; i < 100; i++) await tk(s, bit(BTN.B));       // HOLD B: it asks first
+    await run(s, 3, 0);
+    if (o.refuse) { await pressOnce(s, BTN.B, 3); if (o.refuse === 2) { s.cmd(2); await tk(s, 0); } }
+    else { await pressOnce(s, BTN.A, 3); await untilMode(s, 1, 4000); s.cmd(2); await tk(s, 0); }
+  }
+  else { s.cmd(2); await tk(s, 0); }
+  let spot = null;
+  if (o.at) { await hopTo(s, o.at.x, o.at.z); spot = o.at; }
+  else for (let k = 0; k < 6 && !spot; k++) { await hopTo(s, X + 400 * k, Z); spot = await findSpot(s, X + 400 * k, Z); }
+  if (process.env.LL_DEBUG) console.log('  persist spot ' + JSON.stringify(spot) + ' ready ' + ready());
+  if (!spot) return { spot: false };
+  await standAt(s, spot.x, spot.top, spot.z);
+  if (!o.second) { await setBlock(s, spot.x + 1, spot.top, spot.z, K.B_BRICKS); await setBlock(s, spot.x + 1, spot.top + 1, spot.z, 0 + 99); await cmd(s, 17); await run(s, 30, 0); await flush(s); }
+  if (process.env.LL_DEBUG) console.log('  persist ' + JSON.stringify(o) + ' spot ' + JSON.stringify(spot) + ' got ' + (await getBlock(s, spot.x + 1, spot.top, spot.z)) + ',' + (await getBlock(s, spot.x + 1, spot.top + 1, spot.z)));
+  return { spot, got: [await getBlock(s, spot.x + 1, spot.top, spot.z), await getBlock(s, spot.x + 1, spot.top + 1, spot.z)], seed: (await info(s, X, Z)).seed };
+}
+async function persistSection() {
+  section('what a second run finds');
+  const host = new Host();
+  const a = await persist(host, null, {});
+  check(a.spot && a.got[0] === K.B_BRICKS && a.got[1] === 99, 'a block of the old rule (bricks) and one of the new (99) stand after they are put down');
+  const hostSeed = a.seed;
+  const b = await persist(host, null, { second: true, at: a.spot });
+  check(b.spot && b.got[0] === K.B_BRICKS && b.got[1] === 99 && b.seed === hostSeed, 'a second run on the same host finds both and the same seed');
+  // control: the store not attached: the second run finds none
+  const h2 = new Host(false);
+  await persist(h2, null, { at: a.spot });
+  const c = await persist(h2, null, { second: true, at: a.spot });
+  control(!(c.spot && c.got[0] === K.B_BRICKS), 'the store not attached: a second run does not find the bricks');
+  // an answer of NO keeps the world
+  const k = await persist(host, null, { second: true, newWorld: true, refuse: 2, at: a.spot });
+  check(k.spot && k.got[0] === K.B_BRICKS, 'B at the question keeps the world: the bricks are still there');
+  // a NEW WORLD (HOLD B at the title) shows none of the old one's changes, and has another seed
+  const n = await persist(host, null, { second: true, newWorld: true, at: a.spot });
+  check(n.spot && n.got[0] !== K.B_BRICKS && n.seed !== hostSeed, 'a new world shows none of the old one\'s changes and has a new seed');
+  // control: vox_world_erase left out: the old changes are still there
+  const bad = mutate(CART, 'if (g_new != 0 || st == 0) { vox_world_erase(LL_WORLD_ID); }', '');
+  const host3 = new Host();
+  const d0 = await persist(host3, bad, { at: a.spot }); void d0;
+  const d = await persist(host3, bad, { second: true, newWorld: true, at: a.spot });
+  control(d.spot && d.got[0] === K.B_BRICKS, 'vox_world_erase left out: the new world still shows the old bricks');
+  // the blocks 98 to 109: id < I_FIRST left in placeable: the block cannot be put down
+  const placeNew = async (src) => { const h = new Host(); const s2 = await boot(h, src); await toTitle(s2); s2.cmd(2); await tk(s2, 0); await hopTo(s2, 900, 900);
+    const sp = await findSpot(s2, 900, 900); await standAt(s2, sp.x, sp.top, sp.z); await tele(s2, sp.x, sp.top + 1, sp.z, 0, -50);
+    await setBlock(s2, sp.x, sp.top, sp.z + 1, 0); await give(s2, 0, 98, 3); await cmd(s2, 6, 0); await tk(s2, bit(BTN.B)); await run(s2, 20, 0);
+    return getBlock(s2, sp.x, sp.top, sp.z + 1); };
+  check((await placeNew(null)) === 98, 'block 98 is put down');
+  control((await placeNew(mutate(CART, 'id >= 1 && !is_thing(id)', 'id >= 1 && id < I_FIRST'))) !== 98, 'id < I_FIRST left in placeable: block 98 cannot be put down');
+
+}
+
+// ---- caches: crates the rule placed. 40 are opened, none of the 16 of the list is taken; none gives twice after a restart ----
+async function cachesSection() {
+  section('caches');
+  const host = new Host();
+  let s = await boot(host); await toTitle(s); s.cmd(2); await tk(s, 0);
+  await hopTo(s, 3000, 3000);
+  const sp = await findSpot(s, 3000, 3000);
+  await standAt(s, sp.x, sp.top, sp.z);
+  const use = async (x, y, z) => { s.cmd(123, x, y, z); const e = (await tk(s, 0)).extra; return { r: e[0], found: e[1], list: e[2], room: e[3] }; };
+  const spots = [];
+  for (let i = 0; i < 40; i++) { const x = sp.x + (i % 8) - 4, z = sp.z - 3 - Math.floor(i / 8); spots.push([x, sp.top + 1, z]); await setBlock(s, x, sp.top + 1, z, K.B_CRATE); }
+  let found0 = (await use(spots[0][0], spots[0][1], spots[0][2])).found, gave = 0, ok = true, last = null;
+  for (let i = 1; i < 40; i++) { last = await use(...spots[i]); if (last.r !== -1 || last.list !== 0 || !last.room) ok = false; if (last.found > found0) gave++; found0 = last.found; }
+  check(ok && gave >= 30, '40 caches are opened: none takes one of the sixteen (list ' + (last && last.list) + ', room ' + (last && last.room) + '), ' + gave + ' of 39 give something');
+  const foundAll = last.found;
+  const again = await use(...spots[3]);
+  check(again.r >= 0 && again.found === foundAll, 'a cache opened is an empty crate: the second press gives nothing and takes one entry');
+  await cmd(s, 17); await run(s, 30, 0); await flush(s);
+  s = await boot(host);
+  await toTitle(s); s.cmd(2); await tk(s, 0); await hopTo(s, 3000, 3000);
+  await tele(s, sp.x, sp.top + 1, sp.z, 0, 0); await run(s, 10, 0);
+  s.cmd(123, spots[7][0], spots[7][1], spots[7][2]); let e = (await tk(s, 0)).extra;
+  const f0 = e[1];
+  let twice = false;
+  for (let i = 0; i < 40; i++) { s.cmd(123, ...spots[i]); e = (await tk(s, 0)).extra; if (e[1] !== f0) twice = true; }
+  check(!twice, 'after a restart none of the 40 gives a second time');
+  // control: the store not attached: after the restart the caches give again
+  const h2 = new Host(false);
+  let s2 = await boot(h2); await toTitle(s2); s2.cmd(2); await tk(s2, 0);
+  s = s2; await hopTo(s, 3000, 3000);
+  const sp2 = await findSpot(s, 3000, 3000); await standAt(s, sp2.x, sp2.top, sp2.z);
+  await setBlock(s, sp2.x, sp2.top + 1, sp2.z - 3, K.B_CRATE);
+  await use(sp2.x, sp2.top + 1, sp2.z - 3); await cmd(s, 17); await run(s, 30, 0);
+  s = await boot(h2); await toTitle(s); s.cmd(2); await tk(s, 0);
+  await hopTo(s, 3000, 3000); await setBlock(s, sp2.x, sp2.top + 1, sp2.z - 3, K.B_CRATE);
+  const g1 = await use(sp2.x, sp2.top + 1, sp2.z - 3); const g0 = (await use(sp2.x, sp2.top + 1, sp2.z - 3));
+  control(g1.r === -1, 'the store not attached: a cache gives again after a restart');
+  void g0;
+}
+
+// ---- digging and a kill: a place of the Long Land is dug with real input; a kill at any moment loses at most thirty seconds of play ----
+async function digOne(src) {
+  const host = new Host(); const s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0);
+  let spot = null;
+  for (let k = 0; k < 6 && !spot; k++) { await hopTo(s, 7000 + 400 * k, 7000); spot = await findSpot(s, 7000 + 400 * k, 7000); }
+  await standAt(s, spot.x, spot.top, spot.z);
+  await tele(s, spot.x, spot.top + 1, spot.z, 0, -50);
+  const was = await getBlock(s, spot.x, spot.top, spot.z + 1);
+  for (let n = 0; n < 500 && (await getBlock(s, spot.x, spot.top, spot.z + 1)) === was; n++) await tk(s, bit(BTN.A));
+  return (await getBlock(s, spot.x, spot.top, spot.z + 1)) !== was;
+}
+async function killSection() {
+  section('digging, and a kill');
+  check(await digOne(null), 'a place at 7,000 blocks is dug with real input');
+  control(!(await digOne(mutate(CART, 'fn mine_cell_id(c: i64) -> i64 { return is_none(c) ? 0 :', 'fn mine_cell_id(c: i64) -> i64 { return c < 0 ? 0 :'))), 'c < 0 left in mine_cell_id: nothing in the Long Land can be dug');
+  // a kill while the game is saving: two kills, one at a random moment of the autosave; at most 30 s of play are lost
+  for (const wait of [1790, 1000]) {
+    const host = new Host(); let s = await boot(host); await toTitle(s); s.cmd(2); await tk(s, 0);
+    let spot = null;
+    for (let k = 0; k < 6 && !spot; k++) { await hopTo(s, 9000 + 400 * k, 9000); spot = await findSpot(s, 9000 + 400 * k, 9000); }
+    await standAt(s, spot.x, spot.top, spot.z);
+    await setBlock(s, spot.x + 1, spot.top, spot.z, K.B_BRICKS);          // played 1 minute ago: kept
+    await run(s, 3700, 0);
+    await setBlock(s, spot.x + 2, spot.top, spot.z, K.B_BRICKS);          // played a moment ago
+    await run(s, wait, 0);
+    // the kill: the run ends here; the store keeps what it has finished writing, nothing is flushed
+    const s2 = await boot(host); await toTitle(s2); s2.cmd(2); await tk(s2, 0); await hopTo(s2, spot.x, spot.z);
+    const old = await getBlock(s2, spot.x + 1, spot.top, spot.z), recent = await getBlock(s2, spot.x + 2, spot.top, spot.z);
+    check(old === K.B_BRICKS, 'a kill after ' + wait + ' ticks: what was played a minute before is there');
+    check(recent === K.B_BRICKS, 'a kill after ' + wait + ' ticks: what was done 30 s before is there (' + recent + ')');
+  }
+}
+
+// ---- the header's places: a put32 of a place 100,000,000 blocks out would overflow; the header holds blocks, the FRAC section the rest ----
+async function farPlace(src) {
+  const host = new Host(); let s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0);
+  const X = 100000000 + 12, Z = -100000000 - 7;
+  await hopTo(s, X, Z);
+  await tele(s, X, 40, Z, 0, 0); await run(s, 2, 0);
+  s.cmd(17); await tk(s, 0); await run(s, 20, 0); await flush(s);
+  s = await boot(host, src); await toTitle(s); s.cmd(2); await tk(s, 0);
+  const i = await info(s, X, Z);
+  return i.bx === X && i.bz === Z;
+}
+async function farSection() {
+  section('the place in the header');
+  check(await farPlace(null), 'at 100,000,000 blocks out (and at -100,000,000) the save and the load return the same block');
+  control(!(await farPlace(mutate(CART, 'fn pos_out(v: i64) -> i64 { if (g_world == 3) { return v >> 8; } return v; }', 'fn pos_out(v: i64) -> i64 { return v; }'))), 'a header written with put32 of the place: the place is lost 100,000,000 blocks out');
 }
 
 main().then(() => {

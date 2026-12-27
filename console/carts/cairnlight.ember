@@ -33,7 +33,7 @@ const M_SLEEP: i64 = 8;     // the night passes
 global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
-global g_world: i64 = 1;    // 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying)
+global g_world: i64 = 1;    // 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying), 3 THE LONG LAND (endless: long_start.ember)
 global g_na: i64[100];
 global g_nb: i64[400];
 
@@ -3726,6 +3726,7 @@ fn do_use_target() -> bool {
     // the open door you look through (before the block you point at) is the one to close
     let di: i64 = is_swing(id) ? NONE : swing_aimed();
     if (!is_none(di)) { if (swing(px_of(di), py_of(di), pz_of(di))) { sfx_place(); } return true; }
+    if (g_world == 3 && ll_use(is_none(c) ? 0 : id, is_none(c) ? 0 : px_of(c), is_none(c) ? 0 : py_of(c), is_none(c) ? 0 : pz_of(c))) { return true; }
     if (is_none(c) || !usable(id)) { return false; }
     let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     if (is_swing(id)) { if (swing(x, y, z)) { sfx_place(); } return true; }
@@ -4124,6 +4125,7 @@ fn warmth_rate() -> i64 {
         if (roof && walled_in(x, y, z)) { g_where = 2; r = 0 - 1; }
         else { g_where = roof ? 1 : 0; r = 0 - 2; }
     }
+    if (g_world == 3 && r < 0 && night) { r = ll_fire_dist(x, z) <= 160 ? r / 2 : (r * 3) / 2; }      // the night takes half as much within 160 blocks of a burning fire, one and a half times outside
     if (g_time < g_wet_until && g_wet == 0) { r -= 1; }
     return r;
 }
@@ -5095,7 +5097,7 @@ fn spawn_tick() {
             if (!is_none(c)) {
                 let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
                 let l: i64 = vox_light(x, y, z);
-                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z)) {
+                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z) && (g_world != 3 || ll_fire_dist(x, z) > 48)) {
                     c_spawn_cell(K_RIMER, c);
                     g_rim_used += 1;
                 }
@@ -6322,6 +6324,7 @@ fn break_block(c: i64) {
     vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
     g_n_mined += 1;
     g_mine_acts += 1;
+    if (g_world == 3) { ll_dug(id, x, y, z); }
     let k: i64 = tool_for(id);
     if (k < 4) { tool_use(k); }
     if (g_world != 2) { drop_out(d, drop_count(id), x, y, z); }
@@ -6468,6 +6471,7 @@ fn place_block() -> bool {
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
+    if (g_world == 3) { ll_put(id, x, y, z); }
     g_stat_used += 1;
     g_lp_id = !is_none(m) ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
@@ -6823,7 +6827,7 @@ fn save_world_pick() { save(8, g_world + 1); }
 // choices as 10 + blocks (26 30 34 for the processor's 16 20 24, 34 50 66 for the chip's 24 40 56) or 1 to 3: the old default (50, 30, 1 to 3: written by any change of any
 // setting) takes the new default, the shortest old views (24 and below) take the shortest, 56 (the old FARTHEST) takes 80.
 const VIEW_DEFAULT: i64 = 1;
-fn view_blocks(v: i64) -> i64 { return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says and gl_reach_of draws
+fn view_blocks(v: i64) -> i64 { if (g_world == 3) { return v == 0 ? 160 : (v == 1 ? 320 : 480); } return v == 0 ? 64 : (v == 1 ? 128 : 160); }     // what the menu says (the Long Land: 160, 320, 480) and gl_reach_of draws
 fn view_code(v: i64) -> i64 { return v == 0 ? 140 : (v == 1 ? 180 : 212); }      // what the save holds: never change these three
 fn view_from_save(code: i64) -> i64 {
     if (code >= 100) { return code <= 140 ? 0 : (code <= 180 ? 1 : 2); }
@@ -6832,7 +6836,7 @@ fn view_from_save(code: i64) -> i64 {
     return VIEW_DEFAULT;                                        // none, 1 to 3, 30, 50 and anything unknown: the default
 }
 fn load_settings() {
-    if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
+    if (load(8) >= 1 && load(8) <= 4) { g_world = load(8) - 1; }
     g_mk_grp = clamp_i64(load(11) - 1, 0, NGRP - 1);   // the make page's group is kept by itself, also before the first settings are stored
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
@@ -9930,7 +9934,7 @@ fn woke(id: i64, kind: i64, slept: i64) { ll_wake(id, kind, slept); }
 
 // AT THE JOIN (ll-fires): the distance to the nearest burning fire in blocks, or 100000 where none is known. No Rimer appears within 48 blocks of a burning fire; within 160 the night takes
 // half as much warmth, outside it one and a half times.
-fn ll_fire_dist() -> i64 { return 100000; }
+fn ll_fire_dist(x: i64, z: i64) -> i64 { return 100000; }
 // --- end import: long_hooks.ember ---
 // --- begin import: long_start.ember ---
 // THE LONG LAND (world 3): how it starts, how it is saved, and the places the game finds in it without a list (plan_LONG_LAND.md, sections 3, 4.5 and 6.5).
@@ -9944,6 +9948,7 @@ const K_DONE: i64 = 40;                 // the kind of thing that says "this cac
 const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
 global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: a new world never gets the seed of the one before
 global g_ll_end: i64 = 0;               // the length, in words, of the save that was last read or written
+global g_ll_ask: i64 = 0;       // the title asks before it erases the Long Land
 global g_ll_wait: i64 = 0;              // ticks the title has waited for the store before it leaves the Long Land
 
 // ---- the seed and the first place ----
@@ -10397,7 +10402,14 @@ fn tick() {
         let mut wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 3 : 0);
         if (wd != 0 && !ll_leave_ok()) { wd = 0; }
         if (wd != 0) { g_world = (g_world + wd) % 4; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
+        if (g_ll_ask != 0) {      // the Long Land asks first: A erases the world, B keeps it
+            panel(14, 50, 132, 32); ctext(54, C_FLAME, "ERASE THIS WORLD?"); ctext(64, C_SAND, "ALL YOU BUILT IS LOST"); ctext(73, C_SAND, "A YES   B NO");
+            if (btnp(4)) { g_ll_ask = 0; g_hold_b = 0; if (ll_leave_ok()) { g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; } return; }
+            if (btnp(5)) { g_ll_ask = 0; g_hold_b = 0; }
+            return;
+        }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (g_hold_b >= 90 && g_world == 3) { g_hold_b = 0; g_ll_ask = 1; return; }
         if (g_hold_b >= 90 && ll_leave_ok()) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }

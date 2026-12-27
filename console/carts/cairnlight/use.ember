@@ -356,6 +356,7 @@ fn do_use_target() -> bool {
     // the open door you look through (before the block you point at) is the one to close
     let di: i64 = is_swing(id) ? NONE : swing_aimed();
     if (!is_none(di)) { if (swing(px_of(di), py_of(di), pz_of(di))) { sfx_place(); } return true; }
+    if (g_world == 3 && ll_use(is_none(c) ? 0 : id, is_none(c) ? 0 : px_of(c), is_none(c) ? 0 : py_of(c), is_none(c) ? 0 : pz_of(c))) { return true; }
     if (is_none(c) || !usable(id)) { return false; }
     let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
     if (is_swing(id)) { if (swing(x, y, z)) { sfx_place(); } return true; }

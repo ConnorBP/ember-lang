@@ -193,7 +193,7 @@ fn spawn_tick() {
             if (!is_none(c)) {
                 let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
                 let l: i64 = vox_light(x, y, z);
-                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z)) {
+                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z) && (g_world != 3 || ll_fire_dist(x, z) > 48)) {
                     c_spawn_cell(K_RIMER, c);
                     g_rim_used += 1;
                 }

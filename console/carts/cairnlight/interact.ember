@@ -168,6 +168,7 @@ fn break_block(c: i64) {
     vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
     g_n_mined += 1;
     g_mine_acts += 1;
+    if (g_world == 3) { ll_dug(id, x, y, z); }
     let k: i64 = tool_for(id);
     if (k < 4) { tool_use(k); }
     if (g_world != 2) { drop_out(d, drop_count(id), x, y, z); }
@@ -314,6 +315,7 @@ fn place_block() -> bool {
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
+    if (g_world == 3) { ll_put(id, x, y, z); }
     g_stat_used += 1;
     g_lp_id = !is_none(m) ? 0 : id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();

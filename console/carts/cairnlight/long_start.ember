@@ -9,6 +9,7 @@ const K_DONE: i64 = 40;                 // the kind of thing that says "this cac
 const TAG_FRAC: i64 = 0x43415246;       // "FRAC": the part of a place in 1/256 block (plan 4.9; a place is two words: the block, in the header, and this)
 global g_ll_wn: i64 = 0;                // how many Long Lands have been begun: a new world never gets the seed of the one before
 global g_ll_end: i64 = 0;               // the length, in words, of the save that was last read or written
+global g_ll_ask: i64 = 0;       // the title asks before it erases the Long Land
 global g_ll_wait: i64 = 0;              // ticks the title has waited for the store before it leaves the Long Land
 
 // ---- the seed and the first place ----
