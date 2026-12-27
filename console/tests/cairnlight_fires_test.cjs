@@ -70,6 +70,7 @@ fn tick() {
     if (op == 32) { for (let mut i: i64 = 0; i < load(51); i += 1) { g_time += 1; lf_tick(); } zt_dump(); }
     if (op == 34) { zt_dump(); }
     if (op == 35) { let a: u8[] = zt_buf[..]; tracen(lf_save(a, 0)); }
+    if (op == 36) { tracen(inv_take(B_STONE, 99) ? 1 : 0); }
     if (op == 25) { tracen(fi_es[load(51)]); tracen(fi_ex[load(51)]); tracen(fi_ez[load(51)]); }
 }
 fn fi_units_probe() -> i64 { return 0; }
@@ -160,6 +161,8 @@ async function main() {
   testSave(text);
   testCost(text);
   testWeather(text);
+  testGoalLine(text);
+  testWays(text);
   console.log('cairnlight_fires_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
 }
@@ -484,5 +487,153 @@ function testCost(text) {
   check(g.units < 1500000, 'saving 4,096 fires is one tick under the limit');
   check(g.other.length === 0, 'no log line');
 }
-function testWeather(text) {}
+function testWeather(text) {
+  const g = world(text);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g);
+  const at = (b) => { foot(g, b); tk(g); };
+  const w = (t) => { clock(g, t, 600, 0, 0); return g.cmd(18); };            // gale, sleet, calm, kind
+  // the Meadow: no wind, no sleet, day or night, on any day
+  let any = 0;
+  for (let day = 0; day < 6; day++) for (let h = 0; h < DAY; h += 1200) { const r = w(day * DAY + h); any += r[0] + r[1]; }
+  check(any === 0, 'the Meadows have no gale and no sleet on any day');
+  // pure: the same time, the same answer, twice
+  check(JSON.stringify(w(5 * DAY + 777)) === JSON.stringify(w(5 * DAY + 777)), 'the weather is a pure function of the land, the day and the hour');
+  const calmAll = []; for (let h = 0; h < DAY; h += 500) calmAll.push(w(h)[2] === 1);
+  check(calmAll.every((c, i) => c === (i * 500 >= 40000)), 'the calm hour is from tick 40,000 of the day, everywhere');
+  // the Teeth: a gale all day but the calm hour
+  const teeth = bowlOf(g, 1, 0); at(teeth);
+  let gale = 0, galeCalm = 0, sl0 = 0, sl = 0, slots = 0;
+  for (let h = 0; h < DAY; h += 400) { const r = w(h); if (h < 40000) gale += r[0]; else galeCalm += r[0]; sl0 += r[1]; }
+  check(gale === Math.ceil(40000 / 400) && galeCalm === 0, 'the Teeth: a gale all day but the calm hour');
+  check(sl0 === 0, 'no sleet on the first day, anywhere');
+  for (let day = 1; day < 9; day++) for (let h = 0; h < DAY; h += 2400) { slots++; sl += w(day * DAY + h)[1]; }
+  check(sl > 0 && sl < slots / 2, 'the Teeth have some sleet later (' + sl + ' of ' + slots + ' slices)');
+  const rime = bowlOf(g, 0, -1); at(rime);
+  let rsl = 0, rg = 0; slots = 0;
+  for (let day = 1; day < 9; day++) for (let h = 0; h < DAY; h += 2400) { slots++; rsl += w(day * DAY + h)[1]; }
+  for (let day = 0; day < 9; day++) for (let h = 0; h < 40000; h += 1200) rg += w(day * DAY + h)[0];
+  check(rsl > sl && rsl < slots, 'the Rime has more sleet than the Teeth (' + rsl + ' of ' + slots + ')');
+  check(rg > 0 && rg < 9 * 34, 'the Rime has gusty slices, not a gale all day (' + rg + ')');
+  // the land under the player: kind follows him
+  at(home); check(w(0)[3] === K.LL_MEADOW, 'the land under the player at home is the Meadows');
+  at(rime); check(w(0)[3] === K.LL_RIME, 'and at the north tower the Rime');
+}
+function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function testGoalLine(text) {
+  // 20,000 ticks of a player who walks, jumps in time, loses his pot, picks up stones and lights fires at random: the line is never empty and never wider than the screen
+  const g = world(text, 11);
+  const rnd = mulberry(12345);
+  const home = bowlOf(g, 0, 0);
+  foot(g, home); tk(g);
+  let px = home.x, pz = home.z - 3, py = home.y - K.LL_BOWL, yaw = 0, head = 0.7, bad = 0, hist = {}, samples = 0, minw = 999, maxw = 0;
+  let warm = 600, wet = 0, wetu = 0, time = 0;
+  g._x = px; g._y = py; g._z = pz;
+  const t0 = Date.now();
+  for (let i = 0; i < 20000; i++) {
+    if (i % 90 === 0) head += (rnd() - 0.5) * 1.4;
+    px += Math.round(Math.cos(head) * 0.07 * 10) / 10; pz += Math.round(Math.sin(head) * 0.07 * 10) / 10;
+    g._x = Math.round(px); g._z = Math.round(pz); g._y = py; yaw = (yaw + 7) & 65535; g._yaw = yaw;
+    if (i % 200 === 100) {
+      const e = rnd();
+      if (e < 0.2) time = Math.floor(rnd() * 5 * DAY);
+      else if (e < 0.35) { wet = 1; }
+      else if (e < 0.45) { wet = 0; warm = Math.floor(rnd() * 600); }
+      else if (e < 0.6) { const m = [Math.floor(px / 320), Math.floor(pz / 320)]; addFire(g, m[0] + Math.floor(rnd() * 5) - 2, m[1] + Math.floor(rnd() * 5) - 2); }
+      else if (e < 0.7) { give(g, K.B_STONE, 1); }
+      else if (e < 0.78) { g.cmd(36); }
+      else if (e < 0.85) { const h = bowlOf(g, 0, 0); if (Math.abs(h.x - px) < 300 && Math.abs(h.z - pz) < 300) { const r = use(g, K.B_CAIRN, h.x, h.y - 1, h.z); } }
+      clock(g, time, warm, wet, wetu);
+    }
+    if (i % 200 === 130) wet = 0;
+    time += 1;
+    g.cmd(31, g._x, g._y, g._z, g._yaw, 0);
+    clock(g, time, warm, wet, wetu);
+    if (i % 3 === 0) {
+      const r = g.cmd(11); const w1 = r[0], w2 = r[1], gg = r[2];
+      samples++; hist[gg] = (hist[gg] || 0) + 1; minw = Math.min(minw, w1, w2); maxw = Math.max(maxw, w1, w2);
+      if (!(gg >= 20 && gg <= 29) || w1 < 24 || w2 < 24 || w1 > 158 || w2 > 158) { if (bad++ < 5) console.log('  bad line at tick ' + i + ': goal ' + gg + ' widths ' + w1 + ' ' + w2); }
+    }
+  }
+  console.log('  20,000 random ticks (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s): goals seen ' + JSON.stringify(hist) + ', line ends from ' + minw + ' to ' + maxw + ' px');
+  check(bad === 0, 'the goal line is never empty, always a source of the plan, and fits the screen in 20,000 random ticks (' + samples + ' looks)');
+  check(Object.keys(hist).length >= 4, 'the random walk met at least four different sources of the goal line');
+  check(g.other.length === 0, 'no log line in 20,000 ticks (' + g.other.slice(0, 2) + ')');
+}
+
+// ---- a bot plays from the wake-up to the second fire by each of the three open ways, with the pot and with an emberstone ----
+// The pace is a first player's (plan 3): the stair mended at 1:20, a walk of 4.2 blocks a second. The bot walks in four legs; each leg stands the player at its end (the land is made there)
+// and lets the legs' ticks run in one step. What is not played here is AT THE JOIN: the broken stair by digging and placing, the rivers, bridges and gaps of ll-land, the hut's emberstone,
+// the survival of warmth and the fall of night on the way.
+const WAYS = [['Emberwood', -1, 0], ['Rime', 0, -1], ['Fens', 0, 1]];
+const MIN = (ticks) => (ticks / 3600).toFixed(1);
+function runWay(text, way, flame, log) {
+  const g = world(text, 7);
+  const home = bowlOf(g, 0, 0), dest = bowlOf(g, way[1], way[2]);
+  let T = 0; const row = { way: way[0], flame };
+  const lf = (n) => { let d; for (let left = n; left > 0; left -= 100) d = dump(g.cmd(32, Math.min(100, left))); T += n; return d; };
+  foot(g, home); clock(g, 0, 600, 0, 0); tk(g); T = 1;
+  check(dump(g.cmd(3)).g === G.CARRY, way[0] + '/' + flame + ': at 0:00 the line is CARRY THE EMBER UP');
+  lf(1199);
+  const gx = home.x, gy = home.y - K.LL_BOWL, gz = home.z - 3, below = get(g, gx, gy - 1, gz);
+  let r = use(g, below, gx, gy - 1, gz); check(r.ok && r.d.ps === 2, way[0] + '/' + flame + ': 0:20 the pot is set down for the stair');
+  lf(2400); r = use(g, K.B_POT, gx, gy, gz); check(r.ok && r.d.ps === 1 && r.d.pot > 5000, way[0] + '/' + flame + ': 1:00 the pot is taken up, it burned on (' + r.d.pot + ')');
+  lf(1199); clock(g, T, 600, 0, 0);
+  r = use(g, K.B_CAIRN, home.x, home.y - 1, home.z); row.lit1 = T;
+  check(r.ok && r.d.n === 1, way[0] + '/' + flame + ': 1:20 the bowl catches');
+  const notes = []; let prev = r.d.rv; for (let i = 0; i < 200; i++) { const d = lf(1); if (d.rv !== prev) { notes.push(i + 1); prev = d.rv; } }
+  row.notes = notes.join(',');
+  check(notes.length === 4 && notes.every((v, i) => Math.abs(v - 40 * (i + 1)) <= 1), way[0] + '/' + flame + ': four answers 40 ticks apart (' + notes.join(',') + ')');
+  const d1 = dump(g.cmd(3));
+  check(d1.g === G.CHOOSE && lines(g).w1 === WORDS(g, 2), way[0] + '/' + flame + ': THREE FIRES ANSWER. CHOOSE ONE');
+  if (flame === 'pot') { r = use(g, K.B_CAIRN, home.x, home.y - 1, home.z); check(r.d.ps === 1 && r.d.pot === 9000, way[0] + '/pot: filled at the new fire'); }
+  const dx = dest.x - home.x, dz = dest.z - home.z, dist = Math.hypot(dx, dz), walk = Math.ceil(dist / 4.2 * 60);
+  row.dist = Math.round(dist); row.walk = walk;
+  const goals = [];
+  for (let leg = 1; leg <= 4; leg++) {
+    const x = Math.round(home.x + dx * leg / 4), z = Math.round(home.z + dz * leg / 4);
+    stand(g, x, home.y - K.LL_BOWL, z);
+    const d = lf(Math.round(walk / 4)); goals.push(d.g);
+    if (flame === 'stone' && leg === 1) give(g, K.B_STONE, 1);
+  }
+  const dEnd = dump(g.cmd(3));
+  row.potLeft = flame === 'pot' ? dEnd.pot : null;
+  check(flame === 'stone' || dEnd.ps === 1, way[0] + '/' + flame + ': the pot still burns when the walk ends (' + dEnd.pot + ' of 9000)');
+  foot(g, dest); lf(1200); clock(g, T, 600, 0, 0);               // the climb
+  if (flame === 'pot') r = use(g, K.B_CAIRN, dest.x, dest.y - 1, dest.z);
+  else { setb(g, dest.x, dest.y, dest.z, K.B_STONE); r = { d: put(g, K.B_STONE, dest.x, dest.y, dest.z) }; }
+  row.lit2 = T;
+  check(r.d.n === 2 && get(g, dest.x, dest.y, dest.z) === K.B_FIRE, way[0] + '/' + flame + ': the second fire burns at ' + MIN(T) + ' minutes');
+  lf(12);
+  check(dump(g.cmd(3)).g === G.WIDER && lines(g).w1 === WORDS(g, 3), way[0] + '/' + flame + ': TWO FIRES. THE LAND IS WIDER THAN THIS');
+  row.goals = goals.join('');
+  log.push(row);
+  check(g.other.length === 0, way[0] + '/' + flame + ': no log line');
+}
+function testWays(text) {
+  const log = [];
+  for (const way of WAYS) for (const flame of ['pot', 'stone']) runWay(text, way, flame, log);
+  console.log('  the bot, ticks written down (60 a second; the first fire at 1:20 as in the plan):');
+  console.log('    way        flame   first fire  walk(blocks, ticks)   second fire        pot left   goal codes on the legs');
+  for (const r of log) console.log('    ' + r.way.padEnd(10) + ' ' + r.flame.padEnd(7) + ' ' + String(r.lit1).padStart(6) + '      ' + (r.dist + ' ' + r.walk).padEnd(20) + '  ' + (r.lit2 + ' (' + MIN(r.lit2) + ' min)').padEnd(18) + ' ' + String(r.potLeft).padStart(6) + '     ' + r.goals + '  answers at +' + r.notes);
+  // a first player is slow: the pot dies on the way and the line leads to flame
+  const g = world(text, 7);
+  const home = bowlOf(g, 0, 0), dest = bowlOf(g, -1, 0);
+  foot(g, home); clock(g, 0, 600, 0, 0); tk(g);
+  use(g, K.B_CAIRN, home.x, home.y - 1, home.z); tk(g, 200);
+  use(g, K.B_CAIRN, home.x, home.y - 1, home.z);
+  stand(g, Math.round(home.x + (dest.x - home.x) / 2), home.y - K.LL_BOWL, Math.round(home.z + (dest.z - home.z) / 2));
+  clock(g, 6000, 600, 0, 0, 20); g.cmd(32, 30);
+  let d = dump(g.cmd(3));
+  check(d.outf === 1 && d.ps === 0, 'a slow player: the pot dies on the way (the ring ran down)');
+  g.cmd(32, 10); d = dump(g.cmd(3));
+  check(d.g === G.OUT && lines(g).w1 === WORDS(g, 1), 'at once the goal line says THE EMBER IS OUT. YOUR FIRE HAS MORE');
+  check(d.fmx === home.x * 256 + 128 && d.fmz === home.z * 256 + 128, 'the strip and the marker lead to the nearest burning fire (home)');
+  // walking back and filling the pot again ends it
+  foot(g, home); tk(g);
+  use(g, K.B_CAIRN, home.x, home.y - 1, home.z); d = tk(g, 12);
+  check(d.outf === 0 && d.g !== G.OUT && d.ps === 1, 'a refilled pot ends the line');
+}
+
 main().catch((e) => { console.error(e); process.exit(1); });
+
