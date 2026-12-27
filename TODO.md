@@ -1685,4 +1685,5 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] A game loads 2.2 to 2.5 times faster on the handheld (Cairnlight's endless branch 2.74 to 1.09 s, Steamworks 1.12 to 0.49, Homefire 0.97 to 0.39): functions are lowered and emitted on up to three threads into one mapping, tokens, nodes and instructions are smaller, no walk over the whole program is repeated. The program, its messages and its machine code are the same for every number of threads.
   - [ ] A thread sanitizer job in CI for `load_threads`; "the same code as before" is held only between thread counts, not against a kept record of whole carts at level 2.
   - [ ] The helper threads have no alternate signal stack: an overflow there leaves no crash record.
+  - [ ] The CI job `linux-arm64-qemu` is built without the console: console tests reach arm64 only on macOS and in `hostile-programs` (a `catch` that jumped to a wrong place was seen only there). Build the console in it, or give it `load_threads`, `load_speed_parts` and `console_headless_jit`.
   - [ ] The switch for shared number types (speed only) is seen by no test.
