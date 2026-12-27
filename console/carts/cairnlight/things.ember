@@ -355,6 +355,8 @@ const REC: i64[333] = [
     B_KEG, 1, 1,   B_BOARDS, 3, I_RESIN, 2, B_STONE, 1
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
+// a recipe of this world: the keg belongs to the Long Land (its flame is the ember pot, and only there a keg is more than a barrel)
+fn rec_here(r: i64) -> bool { return REC[r * RC] != B_KEG || g_world == 3; }
 // the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, CAIRNS), in the order of REC
 const NGRP: i64 = 5;
 const REC_GRP: i64[37] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 1, 4, 4, 1, 4, 1, 0, 1, 1];
@@ -406,7 +408,7 @@ fn rec_missing(r: i64) -> i64 {
     return 0;
 }
 fn make_one(r: i64) -> bool {
-    if (rec_missing(r) != 0) { return false; }
+    if (!rec_here(r) || rec_missing(r) != 0) { return false; }
     let o: i64 = rec(r, 0);
     // a kiln recipe is a job: it is ready after KILN_TICKS on the clock, in the lit kiln beside you
     if (rec(r, 2) == 3) { if (!kiln_start(o, rec(r, 1))) { return false; } }

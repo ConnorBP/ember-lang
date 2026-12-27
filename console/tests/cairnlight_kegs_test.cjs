@@ -89,6 +89,14 @@ fn tick() {
     if (w == 20) { let cx0: i64 = load(52); let cy0: i64 = load(53); let cz0: i64 = load(54); let mut ml: i64 = 0; let mut mh: i64 = 0; for (let mut c: i64 = 0; c < 49; c += 1) { let h: i64 = LK_H[c]; if (h < 0) { continue; } let x: i64 = cx0 + c / 7 - 3; let z: i64 = cz0 + c % 7 - 3; for (let mut dy: i64 = 0 - h; dy <= h; dy += 1) { let v: i64 = vox_get(x, cy0 + dy, z); if (v <= 0 || v >= 128) { continue; } ml = ml | v; } } tracen(ml + mh); }
     if (w == 21) { let cx0: i64 = load(52); let cy0: i64 = load(53); let cz0: i64 = load(54); let mut ml: i64 = 0; let mut mh: i64 = 0; for (let mut c: i64 = 0; c < 49; c += 1) { let h: i64 = LK_H[c]; if (h < 0) { continue; } let x: i64 = cx0 + c / 7 - 3; let z: i64 = cz0 + c % 7 - 3; for (let mut dy: i64 = 0 - h; dy <= h; dy += 1) { let v: i64 = vox_get(x, cy0 + dy, z); if (v <= 0 || v >= 128) { continue; } ml = ml | (1 << (v & 63)); } } tracen(ml + mh); }
     if (w == 6) { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 343; i += 1) { s += vox_get(load(52) + i % 7, load(53), load(54)); } tracen(s); } if (w == 7) { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 343; i += 1) { s += i % 7; } tracen(s); } }
+    if (op == 60) { let b: i64 = load(51); g_bd_on[b] = 1; g_bd_x[b] = load(52); g_bd_y[b] = load(53); g_bd_z[b] = load(54); for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_id[b * 48 + s] = s < load(55) ? 200 + b * 48 + s : 0; g_bd_n[b * 48 + s] = s < load(55) ? 50 : 0; } }
+    if (op == 61) { let b: i64 = load(51); g_bd_id[b * 48 + load(52)] = load(53); g_bd_n[b * 48 + load(52)] = load(54); }
+    if (op == 62) { let c: i64 = crate_find(load(51), load(52), load(53)); for (let mut s: i64 = 0; s < 16; s += 1) { g_cr_id[c * 16 + s] = load(54) + s; g_cr_n[c * 16 + s] = load(55); } tracen(c); }
+    if (op == 63) { let mut n: i64 = 0; for (let mut f: i64 = 0; f < NF; f += 1) { if (g_f_k[f] != 0) { n += 1; } } tracen(n); }
+    if (op == 64) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += g_inv_n[i]; } tracen(n); }
+    if (op == 65) { for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_n[i] = 0; g_inv_id[i] = 0; } }
+    if (op == 66) { tracen(lk_qn); tracen(falls_busy()); }
+    if (op == 67) { let keep: i64 = g_world; g_world = load(51); let mut r: i64 = 0 - 1; for (let mut i: i64 = 0; i < NREC; i += 1) { if (rec(i, 0) == B_KEG) { r = i; } } g_mk_grp = REC_GRP[r]; build_order(); let mut seen: i64 = 0; for (let mut i: i64 = 0; i < g_norder; i += 1) { if (g_order[i] == r) { seen = 1; } } tracen(seen); g_stn = load(52); tracen(make_one(r) ? 1 : 0); g_world = keep; }
     if (op == 44) { fi_n = fi_n; tracen(fi_land_here()); }
 }
 `;
@@ -169,6 +177,8 @@ async function main() {
   testSave(text);
   testCache(text);
   testWood(text);
+  testPour(text);
+  testWorlds(text);
   console.log('cairnlight_kegs_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS (' + checks + ' checks)'));
   process.exit(fails ? 1 : 0);
 }
@@ -291,7 +301,94 @@ function testCrates(text) {
   const g3 = world(text);
   arena(g3, 10);
   setb(g3, AX + 1, cy, AZ, K.B_CRATE); keg(g3, AX, cy, AZ); blast(g3, AX, cy, AZ);
-  check(get(g3, AX + 1, cy, AZ) === 0 && sumObj(bundleTotals(g3)) === 0, 'a cache of the rule has no list entry and no bundle');
+  check(get(g3, AX + 1, cy, AZ) === K.B_CRATE && sumObj(bundleTotals(g3)) === 0, 'a crate of the land that nobody has opened (no list entry: what it holds is not given yet) is never blown away');
+  check(get(g3, AX - 1, cy, AZ) === 0 && get(g3, AX, cy - 3, AZ) === 0, 'and the rest of the hole is made round it');
+  testOwned(text);
+}
+
+// nothing owned is ever deleted, and nothing is doubled
+function testOwned(text) {
+  const cy = Y + 6;
+  const owned = (g, lo) => { let n = 0; for (const o of [bundleTotals(g), heaps(g)]) for (const k of Object.keys(o)) if (+k >= lo) n += o[k]; return n; };
+  // two full crates (32 stacks), room for 20 stacks in the bundles, a full satchel: the crates stay whole (before: both broke and four stacks were gone)
+  {
+    const g = world(text); arena(g, 10);
+    setb(g, AX + 1, cy, AZ, K.B_CRATE); setb(g, AX - 1, cy, AZ, K.B_CRATE);
+    g.cmd(17, AX + 1, cy, AZ, 0, 1, 1); g.cmd(17, AX - 1, cy, AZ, 0, 1, 1);
+    const c1 = g.cmd(62, AX + 1, cy, AZ, 1000, 50)[0], c2 = g.cmd(62, AX - 1, cy, AZ, 2000, 50)[0];
+    for (let b = 0; b < 4; b++) g.cmd(60, b, -100000, 1, 0, b === 0 ? 28 : 48);
+    g.cmd(65); for (let i = 0; i < 24; i++) give(g, 500 + i, 50);
+    keg(g, AX, cy, AZ); blast(g, AX, cy, AZ);
+    const all = owned(g, 1000) + sumObj(crateOf(g, c1).items) + sumObj(crateOf(g, c2).items);
+    check(all === 1600, 'two full crates in one hole and room for only 20 of their 32 stacks: all 1,600 things are still there (' + all + ')');
+    check(get(g, AX + 1, cy, AZ) === K.B_CRATE && get(g, AX - 1, cy, AZ) === K.B_CRATE, 'both crates stand: one that could be saved alone is not broken when the other cannot');
+    // with room for all of it both break and everything lies in bundles
+    const g2 = world(text); arena(g2, 10);
+    setb(g2, AX + 1, cy, AZ, K.B_CRATE); setb(g2, AX - 1, cy, AZ, K.B_CRATE);
+    g2.cmd(17, AX + 1, cy, AZ, 0, 1, 1); g2.cmd(17, AX - 1, cy, AZ, 0, 1, 1);
+    g2.cmd(62, AX + 1, cy, AZ, 1000, 50); g2.cmd(62, AX - 1, cy, AZ, 2000, 50);
+    for (let b = 0; b < 3; b++) g2.cmd(60, b, -100000, 1, 0, b === 0 ? 16 : 48);
+    g2.cmd(65); for (let i = 0; i < 24; i++) give(g2, 500 + i, 50);
+    keg(g2, AX, cy, AZ); blast(g2, AX, cy, AZ);
+    const bt = bundleTotals(g2); let inB = 0; for (const k of Object.keys(bt)) if (+k >= 1000) inB += bt[k];
+    check(get(g2, AX + 1, cy, AZ) === 0 && get(g2, AX - 1, cy, AZ) === 0 && inB === 1600, 'with room for all 32 stacks both crates break and all 1,600 things lie in bundles (' + inB + '), one of them a new one at the hole');
+  }
+  // a bundle beside the hole that takes only a part of a stack: the rest goes elsewhere, nothing is doubled (before: 190 emberstones became 220)
+  {
+    const g = world(text); arena(g, 10);
+    setb(g, AX + 1, cy, AZ, K.B_CRATE);
+    const c = g.cmd(17, AX + 1, cy, AZ, 0, K.B_STONE, 30)[1];
+    for (let b = 0; b < 4; b++) { g.cmd(60, b, b === 0 ? AX : -100000, b === 0 ? cy : 1, b === 0 ? AZ + 1 : 0, 48); g.cmd(61, b, 0, K.B_STONE, 40); }
+    g.cmd(61, 3, 47, 0, 0);
+    keg(g, AX, cy, AZ); blast(g, AX, cy, AZ);
+    const bt = bundleTotals(g), hp = heaps(g);
+    const n = (bt[K.B_STONE] || 0) + (hp[K.B_STONE] || 0) + (crateOf(g, c).items[K.B_STONE] || 0);
+    check(n === 190 && get(g, AX + 1, cy, AZ) === 0, 'a stack that a bundle takes only in part is not doubled: 190 emberstones before and after (' + n + ')');
+  }
+  // thirteen crates, ten lamps and a kiln with a job in one hole (25 cells with a list entry): every entry is let go, the kiln's bricks are kept (before: the list of 24 forgot the kiln)
+  {
+    const g = world(text); arena(g, 10);
+    let n = 0;
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) {
+      if (!dx && !dy && !dz) continue;
+      if (n < 13) { setb(g, AX + dx, cy + dy, AZ + dz, K.B_CRATE); g.cmd(17, AX + dx, cy + dy, AZ + dz, 0, K.B_WOOD, 1); }
+      else if (n < 23) { setb(g, AX + dx, cy + dy, AZ + dz, K.B_LAMP); g.cmd(28, K.FK_LAMP, AX + dx, cy + dy, AZ + dz, 0); }
+      n++;
+    }
+    setb(g, AX + 2, cy, AZ, K.B_KILN); g.cmd(28, K.FK_KILN, AX + 2, cy, AZ, 99999999); g.cmd(37, AX + 2, cy, AZ, K.B_BRICKS, 4);
+    const before = g.cmd(63)[0];
+    keg(g, AX, cy, AZ); blast(g, AX, cy, AZ);
+    const bt = bundleTotals(g);
+    check(before === 11 && g.cmd(63)[0] === 0, 'all eleven lit things of the hole left the list (' + g.cmd(63)[0] + ' left)');
+    check(get(g, AX + 2, cy, AZ) === 0 && bt[K.B_BRICKS] === 4 && bt[K.B_WOOD] === 13, 'the kiln broke and its four bricks lie in the bundle with the thirteen crates\' wood: ' + JSON.stringify(bt));
+  }
+}
+
+// sand over the hole comes down, column by column, until none hangs in the air
+function testPour(text) {
+  const g = world(text); arena(g, 12);
+  const cy = Y + 6;
+  box(g, AX - 4, Y, AZ - 4, AX + 4, cy + 6, AZ + 4, K.B_SAND);
+  keg(g, AX, cy, AZ);
+  blast(g, AX, cy, AZ);
+  const hanging = () => { let n = 0, sand = 0; for (let x = AX - 4; x <= AX + 4; x++) for (let z = AZ - 4; z <= AZ + 4; z++) for (let y = Y; y <= cy + 7; y++) { if (get(g, x, y, z) === K.B_SAND) { sand++; if (get(g, x, y - 1, z) === 0) n++; } } return { n, sand }; };
+  let maxU = 0, t = 0, q = [29, 0];
+  for (; t < 900; t++) { g.cmd(3, 1); maxU = Math.max(maxU, g.units); q = g.cmd(66); if (q[0] === 0 && q[1] === 0) break; }
+  const h = hanging();
+  check(h.n === 0 && h.sand === 930, 'a keg under four layers of sand: after ' + t + ' ticks no sand hangs over air and none is lost (' + h.n + ' hang, ' + h.sand + ' of 930 blocks of sand)');
+  check(t < 900 && maxU < 30000, 'the sand has come to rest within 15 seconds and no tick of it cost 30,000 units (' + t + ' ticks, ' + maxU + ')');
+  for (let x = AX - 1; x <= AX + 1; x++) { const col = []; for (let y = Y; y <= cy + 7; y++) col.push(get(g, x, y, AZ) === K.B_SAND ? 1 : 0); check(col.join('').replace(/0+$/, '').indexOf('0') < 0, 'the column at ' + (x - AX) + ' is whole from the floor up (' + col.join('') + ')'); }
+}
+
+// the keg belongs to the Long Land: the three old worlds have no pot and no keg on their make pages
+function testWorlds(text) {
+  const g = world(text);
+  for (const w of [0, 1, 2, 3]) {
+    g.cmd(65); give(g, K.B_BOARDS, 3); give(g, K.I_RESIN, 2); give(g, K.B_STONE, 1);
+    const r = g.cmd(67, w, 14);
+    if (w === 3) check(r[0] === 1 && r[1] === 1 && count(g, K.B_KEG) === 1, 'the Long Land\'s make page shows the keg and makes it');
+    else check(r[0] === 0 && r[1] === 0 && count(g, K.B_STONE) === 1 && count(g, K.B_KEG) === 0, 'world ' + w + ' does not show the keg and does not make one: the emberstone stays (shown ' + r[0] + ', made ' + r[1] + ')');
+  }
 }
 
 // kegs in reach go off 6 to 18 ticks later; a line of twelve and a clump of twelve
